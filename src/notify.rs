@@ -150,6 +150,56 @@ impl Settings {
     }
 }
 
+/// What checks need from the notifier; lets tests record messages.
+pub trait Notify: Send + Sync {
+    /// Sends a message (see [`Notifier::notify`]).
+    fn notify(&self, level: Level, subject: &str, text: &str, html: Option<&str>) -> Channel;
+}
+
+impl Notify for Notifier<'_> {
+    fn notify(&self, level: Level, subject: &str, text: &str, html: Option<&str>) -> Channel {
+        Notifier::notify(self, level, subject, text, html)
+    }
+}
+
+/// A [`Notify`] for tests: records every message and answers with a fixed
+/// channel.
+#[derive(Debug)]
+pub struct RecordingNotify {
+    channel: Channel,
+    sent: std::sync::Mutex<Vec<(Level, String, String)>>,
+}
+
+impl RecordingNotify {
+    /// Records messages and reports them as delivered to `channel`.
+    #[must_use]
+    pub fn new(channel: Channel) -> Self {
+        Self {
+            channel,
+            sent: std::sync::Mutex::default(),
+        }
+    }
+
+    /// All messages so far: level, subject, text.
+    ///
+    /// # Panics
+    /// If another thread panicked while holding the list.
+    #[must_use]
+    pub fn sent(&self) -> Vec<(Level, String, String)> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+impl Notify for RecordingNotify {
+    fn notify(&self, level: Level, subject: &str, text: &str, _html: Option<&str>) -> Channel {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((level, subject.to_owned(), text.to_owned()));
+        self.channel
+    }
+}
+
 type Sleep = Box<dyn Fn(Duration) + Send + Sync>;
 type NightlySink = Box<dyn Fn(&str, &str) + Send + Sync>;
 
@@ -388,11 +438,14 @@ fn matrix_body(subject: &str, text: &str, html: Option<&str>) -> String {
         },
         str::to_owned,
     );
+    // Keys in alphabetical order: `serde_json` keeps the written order
+    // (`preserve_order`, needed by the history display), and the body stays
+    // byte-identical to the one sent before.
     json!({
-        "msgtype": "m.text",
         "body": format!("{subject}\n{text}"),
         "format": "org.matrix.custom.html",
         "formatted_body": formatted,
+        "msgtype": "m.text",
     })
     .to_string()
 }

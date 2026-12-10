@@ -5,13 +5,35 @@ use crate::config::Config;
 use crate::fsutil::OwnerCheck;
 use crate::paths::Paths;
 use crate::redact::Redactor;
+use jiff::tz::TimeZone;
 use std::io::Write;
+
+/// The time as the commands see it: the current second and the zone for
+/// dates in the output (local time in production, fixed in tests).
+#[derive(Clone, Debug)]
+pub struct Clock {
+    /// Seconds since the Unix epoch.
+    pub now: i64,
+    pub zone: TimeZone,
+}
+
+impl Clock {
+    /// The real clock and the system's time zone.
+    #[must_use]
+    pub fn system() -> Self {
+        Self {
+            now: jiff::Timestamp::now().as_second(),
+            zone: TimeZone::system(),
+        }
+    }
+}
 
 const USAGE: &str = "\
 Usage: axiom [--debug] COMMAND
 
 Commands:
   config validate   Check the configuration files (syntax, rights, values)
+  health [status]   Show the open health findings
   version           Show the installed version
   help              Show this help
 ";
@@ -22,6 +44,7 @@ pub fn run(
     args: &[String],
     paths: &Paths,
     owner: OwnerCheck,
+    clock: &Clock,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
@@ -41,6 +64,13 @@ pub fn run(
             0
         }
         ["config", "validate"] => config_validate(paths, owner, out, err),
+        ["health"] | ["health", "status"] => match crate::health::show(paths, &clock.zone, out) {
+            Ok(()) => 0,
+            Err(error) => {
+                let _ = writeln!(err, "axiom: ERROR: {error}");
+                1
+            }
+        },
         _ => {
             let _ = write!(err, "{USAGE}");
             let _ = writeln!(err, "axiom: ERROR: Unknown command.");
@@ -85,6 +115,10 @@ mod tests {
             &args,
             &Paths::with_root(root.path()),
             OwnerCheck::Ignore,
+            &Clock {
+                now: 1_796_868_241,
+                zone: TimeZone::UTC,
+            },
             &mut out,
             &mut err,
         );
@@ -128,6 +162,48 @@ mod tests {
             assert!(err.contains("Usage: axiom"));
             assert!(err.contains("Unknown command."));
         }
+    }
+
+    #[test]
+    fn health_status_prints_the_hint_without_findings_and_the_findings_otherwise() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(root.path());
+        let clock = Clock {
+            now: 1_796_868_241,
+            zone: TimeZone::UTC,
+        };
+        let go = |words: &[&str]| {
+            let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(
+                &args,
+                &paths,
+                OwnerCheck::Ignore,
+                &clock,
+                &mut out,
+                &mut err,
+            );
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let (code, out, err) = go(&["health"]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert!(out.starts_with("No open finding."), "{out}");
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        std::fs::write(
+            paths.health_state(),
+            "raid:md127\tcritical\t1796868241\t1796868241\t2\tdegraded\n",
+        )
+        .unwrap();
+        let (code, out, _) = go(&["health", "status"]);
+        assert_eq!(code, 0);
+        assert_eq!(
+            out,
+            "critical  raid:md127 (since 2026-12-10, seen 2 times)\n          degraded\n"
+        );
     }
 
     #[test]

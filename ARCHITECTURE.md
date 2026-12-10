@@ -18,9 +18,11 @@ Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), ke
 | `history` | SQLite (WAL, `busy_timeout`), Ereignisse als Zeile mit JSON; Schreiben ist Beiwerk und warnt höchstens einmal; Schnappschuss per `VACUUM INTO` |
 | `notify` | Matrix direkt per HTTP (`Http`-Schnittstelle, `UreqHttp` echt), dann E-Mail (`mail`), dann Datei in `undelivered/`; Sammeln für die Nachtmeldung über eine Senke |
 | `schedule` | Zeitplan-Ausdrücke, Slots (Sommerzeit-fest), Nachholfenster, `decide` (reine Funktion je Job) |
-| `cli` | Argumente, Hilfe, Version, `config validate` |
+| `cli` | Argumente, Hilfe, Version, `config validate`, `health status`; `Clock` (Zeit und Zone als Parameter) |
+| `health` | Gesundheitsprüfung: SMART, RAID, Kernel-Log in einem Zustandsmodell (`health-state.tsv`), Alarm nur bei neu oder verschärft; Anzeige |
+| `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
 
-Schnittstellen zur Außenwelt (`Runner`, `Http`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein.
+Schnittstellen zur Außenwelt (`Runner`, `Http`, `Notify`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein (`RoutedRunner` antwortet je Kommandozeile, `RecordingNotify` merkt sich Meldungen).
 
 ## Fluss eines verändernden Laufs (Ziel für Phase C)
 

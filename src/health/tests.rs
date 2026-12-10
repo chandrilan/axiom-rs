@@ -1,0 +1,722 @@
+use super::kernel::{Kind, classify};
+use super::smart::parse_attributes;
+use super::*;
+use crate::history::Query;
+use crate::notify::Level;
+use crate::testing::{Bench, fixture, section};
+use serde_json::json;
+
+const NOW: i64 = 1_796_868_241; // 2026-12-10 03:04:01 Europe/Berlin
+const SINCE_DEFAULT: i64 = NOW - 26 * 3600;
+
+fn berlin() -> TimeZone {
+    TimeZone::get("Europe/Berlin").unwrap()
+}
+
+fn env(bench: &Bench, now: i64) -> Env<'_> {
+    Env {
+        paths: &bench.paths,
+        runner: &bench.runner,
+        notify: &bench.notify,
+        logger: &bench.logger,
+        history: Some(&bench.history),
+        now,
+        zone: berlin(),
+    }
+}
+
+/// One disk of `smartctl-each`: output and exit status of the plain call and
+/// of the `-d sat` call.
+struct Each {
+    plain: (i32, String),
+    sat: (i32, String),
+}
+
+fn each(disk: &str) -> Each {
+    let text = fixture("smartctl-each");
+    let body = section(&text, &format!("/dev/{disk}"));
+    let (plain, sat) = body.split_once("-- sat\n").unwrap();
+    let split = |part: &str| {
+        let mut lines: Vec<&str> = part.lines().collect();
+        let status = lines.pop().unwrap();
+        let code = status
+            .trim_end_matches(']')
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        (code, format!("{}\n", lines.join("\n")))
+    };
+    Each {
+        plain: split(plain),
+        sat: split(sat),
+    }
+}
+
+/// The four disks of the server: SSD sda, HDDs sdb to sdd (sdd answers only
+/// through the SAT pass-through). Returns the plain output per disk.
+fn server(bench: &Bench) -> std::collections::HashMap<&'static str, String> {
+    bench.route("smartctl --version", "smartctl 7.4\n");
+    bench.route(
+        "lsblk -dn -o NAME,TYPE,ROTA",
+        "sda disk 0\nsdb disk 1\nsdc disk 1\nsdd disk 1\nsr0 rom 1\nloop0 loop 0\n",
+    );
+    let mut plain = std::collections::HashMap::new();
+    for disk in ["sda", "sdb", "sdc", "sdd"] {
+        let each = each(disk);
+        bench.route_exit(
+            &format!("smartctl -H -A /dev/{disk}"),
+            each.plain.0,
+            &each.plain.1,
+        );
+        bench.route_exit(
+            &format!("smartctl -H -A -d sat /dev/{disk}"),
+            each.sat.0,
+            &each.sat.1,
+        );
+        plain.insert(
+            disk,
+            if parse_attributes(&each.plain.1).raw.is_empty() {
+                each.sat.1
+            } else {
+                each.plain.1
+            },
+        );
+    }
+    let by_id = bench.dir.path().join("dev/disk/by-id");
+    std::fs::create_dir_all(&by_id).unwrap();
+    for (name, target) in [
+        ("ata-SAMSUNG_MZNTY128HDHP-00000_SERIAL0001", "../../sda"),
+        (
+            "ata-SAMSUNG_MZNTY128HDHP-00000_SERIAL0001-part1",
+            "../../sda1",
+        ),
+        ("ata-ST2000DM008-2UB102_SERIAL0002", "../../sdd"),
+        ("ata-ST4000DM004-2U9104_SERIAL0003", "../../sdc"),
+        ("ata-TOSHIBA_MQ04UBD200_SERIAL0004", "../../sdb"),
+        ("usb-IB-377U3_USB3.0_Device_SERIAL0005-0:0", "../../sdc"),
+    ] {
+        std::os::unix::fs::symlink(target, by_id.join(name)).unwrap();
+    }
+    plain
+}
+
+fn journal(bench: &Bench, since: i64, warning: &str, info: &str) {
+    bench.route(
+        &format!("journalctl -k -p warning --since @{since} --no-pager -o short-iso"),
+        warning,
+    );
+    bench.route(
+        &format!("journalctl -k -p info --since @{since} --no-pager -o short-iso"),
+        info,
+    );
+}
+
+fn archive(bench: &Bench, kind: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
+    bench
+        .history
+        .events(&Query {
+            kind: Some(kind.to_owned()),
+            ..Query::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|event| event.data)
+        .collect()
+}
+
+#[test]
+fn the_attribute_table_gives_raw_and_normalized_values() {
+    let sdb = parse_attributes(&each("sdb").plain.1);
+    assert_eq!(sdb.raw[&194], 23, "only the first number of the raw value");
+    assert_eq!(sdb.raw[&5], 1);
+    assert_eq!(sdb.raw[&9], 12492);
+    assert_eq!(sdb.normalized[&199], 200);
+    let sda = parse_attributes(&each("sda").plain.1);
+    assert_eq!(sda.normalized[&233], 51);
+    assert_eq!(sda.raw[&233], 8_493_465);
+    assert!(parse_attributes("no table here").raw.is_empty());
+}
+
+#[test]
+fn a_healthy_server_is_quiet_and_leaves_one_smart_event_per_disk() {
+    let bench = Bench::new();
+    server(&bench);
+    journal(&bench, SINCE_DEFAULT, "", "");
+    bench.write("proc/mdstat", &fixture("mdstat"));
+    let alerts = run(&env(&bench, NOW));
+    assert_eq!(alerts, 0);
+    assert!(bench.notify.sent().is_empty());
+    assert_eq!(bench.read("var/lib/axiom/health-state.tsv"), "");
+    let events = archive(&bench, "smart");
+    assert_eq!(events.len(), 4);
+    assert_eq!(
+        events[0],
+        json!({"dev": "SAMSUNG_MZNTY128HDHP-00000", "tc": 36, "rs": 0, "pc": 0, "h": 14250})
+            .as_object()
+            .unwrap()
+            .clone()
+    );
+    assert_eq!(events[1]["dev"], "TOSHIBA_MQ04UBD200");
+    assert_eq!(events[1]["rs"], 1);
+    assert_eq!(events[1]["tc"], 23);
+    // The model of a disk with ata and usb links comes from the ata link.
+    assert_eq!(events[2]["dev"], "ST4000DM004-2U9104");
+    // The first sight is the baseline, pending and uncorrectable start at 0.
+    let baseline = bench.read("var/lib/axiom/smart-baseline.tsv");
+    assert!(
+        baseline.contains("TOSHIBA_MQ04UBD200\t5\t1\n"),
+        "{baseline}"
+    );
+    assert!(baseline.contains("TOSHIBA_MQ04UBD200\t197\t0\n"));
+}
+
+#[test]
+fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
+    let bench = Bench::new();
+    let all = server(&bench);
+    journal(&bench, SINCE_DEFAULT, "", "");
+    assert_eq!(run(&env(&bench, NOW)), 0);
+
+    // Pending sectors appear on the Toshiba disk.
+    let sdb = all["sdb"].clone().replace(
+        "197 Current_Pending_Sector  0x0032   100   100   000    Old_age   Always       -       0",
+        "197 Current_Pending_Sector  0x0032   100   100   000    Old_age   Always       -       8",
+    );
+    bench.route("smartctl -H -A /dev/sdb", &sdb);
+    let next = NOW + 86_400;
+    journal(&bench, NOW, "", "");
+    assert_eq!(run(&env(&bench, next)), 1);
+    let sent = bench.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(
+        sent[0].1,
+        "AXIOM health: critical: smart:TOSHIBA_MQ04UBD200:pending"
+    );
+    assert_eq!(
+        sent[0].2,
+        "Attribute 197 of TOSHIBA_MQ04UBD200 (/dev/sdb) rose from 0 to 8."
+    );
+    let hlth = archive(&bench, "hlth");
+    assert_eq!(hlth.len(), 1);
+    assert_eq!(hlth[0]["st"], "new");
+
+    // The same value the next night: still open, no second alert.
+    journal(&bench, next, "", "");
+    assert_eq!(run(&env(&bench, next + 86_400)), 0);
+    assert_eq!(bench.notify.sent().len(), 1);
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(
+        state.starts_with("smart:TOSHIBA_MQ04UBD200:pending\tcritical\t"),
+        "{state}"
+    );
+    assert!(state.contains("\t2\tAttribute 197"), "seen twice: {state}");
+
+    // After `health accept` the finding is closed and the value is the new base.
+    let mut out = Vec::new();
+    journal(&bench, next + 86_400, "", "");
+    accept(&env(&bench, next + 2 * 86_400), &mut out).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "The SMART counters of today are the accepted values now.\n"
+    );
+    assert_eq!(bench.read("var/lib/axiom/health-state.tsv"), "");
+    let last = archive(&bench, "hlth").pop().unwrap();
+    assert_eq!(
+        (last["s"].as_str(), last["st"].as_str()),
+        (Some("ok"), Some("clear"))
+    );
+    assert!(
+        bench
+            .read("var/lib/axiom/smart-baseline.tsv")
+            .contains("TOSHIBA_MQ04UBD200\t197\t8\n")
+    );
+}
+
+#[test]
+fn a_reallocated_sector_on_the_first_sight_is_not_an_alarm_but_growth_is() {
+    let bench = Bench::new();
+    let all = server(&bench);
+    journal(&bench, SINCE_DEFAULT, "", "");
+    assert_eq!(
+        run(&env(&bench, NOW)),
+        0,
+        "the Toshiba disk has 1 from the start"
+    );
+    let grown = all["sdb"].clone().replace(
+        "  5 Reallocated_Sector_Ct   0x0033   100   100   050    Pre-fail  Always       -       1",
+        "  5 Reallocated_Sector_Ct   0x0033   100   100   050    Pre-fail  Always       -       4",
+    );
+    bench.route("smartctl -H -A /dev/sdb", &grown);
+    journal(&bench, NOW, "", "");
+    assert_eq!(run(&env(&bench, NOW + 86_400)), 1);
+    assert_eq!(
+        bench.notify.sent()[0].1,
+        "AXIOM health: warning: smart:TOSHIBA_MQ04UBD200:reallocated"
+    );
+}
+
+#[test]
+fn smartctl_exit_bits_map_to_findings() {
+    for (code, key, severity, alerts) in [
+        (8, "status", "critical", 1),
+        (16, "status", "critical", 1),
+        (128, "selftest", "warning", 1),
+        (64, "errorlog", "notice", 0),
+    ] {
+        let bench = Bench::new();
+        let all = server(&bench);
+        bench.route_exit("smartctl -H -A /dev/sdc", code, &all["sdc"].clone());
+        journal(&bench, SINCE_DEFAULT, "", "");
+        assert_eq!(run(&env(&bench, NOW)), alerts, "exit {code}");
+        let state = bench.read("var/lib/axiom/health-state.tsv");
+        assert!(
+            state.starts_with(&format!("smart:ST4000DM004-2U9104:{key}\t{severity}\t")),
+            "exit {code}: {state}"
+        );
+    }
+}
+
+#[test]
+fn temperature_limits_differ_for_hdd_and_ssd() {
+    let bench = Bench::new();
+    let all = server(&bench);
+    let hot_hdd = all["sdc"].clone();
+    // sdc: raw temperature line is rewritten to 56 (warning) / sda to 71 (warning for an SSD).
+    let sdc = hot_hdd
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("194 ") {
+                "194 Temperature_Celsius     0x0022   100   100   000    Old_age   Always       -       56".to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    bench.route("smartctl -H -A /dev/sdc", &sdc);
+    let sda = all["sda"].clone().replace(
+        "194 Temperature_Celsius     0x0032   063   027   000    Old_age   Always       -       37",
+        "194 Temperature_Celsius     0x0032   063   027   000    Old_age   Always       -       69",
+    );
+    bench.route("smartctl -H -A /dev/sda", &sda);
+    journal(&bench, SINCE_DEFAULT, "", "");
+    assert_eq!(
+        run(&env(&bench, NOW)),
+        1,
+        "56 is too hot for an HDD, 69 is fine for an SSD"
+    );
+    assert!(
+        bench.notify.sent()[0]
+            .1
+            .ends_with("ST4000DM004-2U9104:temperature")
+    );
+    assert_eq!(
+        bench.notify.sent()[0].2,
+        "ST4000DM004-2U9104 (/dev/sdc) is at 56 °C."
+    );
+}
+
+#[test]
+fn ssd_wear_below_the_limits_alerts() {
+    let bench = Bench::new();
+    let all = server(&bench);
+    let worn = all["sda"].clone().replace(
+        "233 Media_Wearout_Indicator 0x0013   051   051   000",
+        "233 Media_Wearout_Indicator 0x0013   009   009   000",
+    );
+    bench.route("smartctl -H -A /dev/sda", &worn);
+    journal(&bench, SINCE_DEFAULT, "", "");
+    assert_eq!(run(&env(&bench, NOW)), 1);
+    let sent = bench.notify.sent();
+    assert_eq!(
+        sent[0].1,
+        "AXIOM health: critical: smart:SAMSUNG_MZNTY128HDHP-00000:wear"
+    );
+    assert_eq!(
+        sent[0].2,
+        "SAMSUNG_MZNTY128HDHP-00000 has 9 % of its life left."
+    );
+}
+
+#[test]
+fn a_usb_disk_is_read_again_through_the_sat_pass_through() {
+    let bench = Bench::new();
+    let all = server(&bench);
+    bench.route_exit(
+        "smartctl -H -A /dev/sdb",
+        2,
+        "Smartctl open device: /dev/sdb failed\n",
+    );
+    bench.route("smartctl -H -A -d sat /dev/sdb", &all["sdb"].clone());
+    journal(&bench, SINCE_DEFAULT, "", "");
+    assert_eq!(run(&env(&bench, NOW)), 0);
+    assert_eq!(archive(&bench, "smart").len(), 4);
+}
+
+#[test]
+fn an_unreadable_disk_is_unchecked_not_healthy_and_keeps_its_other_findings() {
+    let bench = Bench::new();
+    let all = server(&bench);
+    bench.route_exit("smartctl -H -A /dev/sdb", 2, "failed\n");
+    bench.route_exit("smartctl -H -A -d sat /dev/sdb", 2, "failed\n");
+    journal(&bench, SINCE_DEFAULT, "", "");
+    assert_eq!(run(&env(&bench, NOW)), 0, "a notice is not an alert");
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(
+        state.contains("smart:TOSHIBA_MQ04UBD200:unchecked\tnotice\t"),
+        "{state}"
+    );
+    assert!(state.contains("(smartctl status 2); the disk is NOT confirmed healthy."));
+    assert_eq!(archive(&bench, "smart").len(), 3);
+
+    // The disk answers again: the notice is closed.
+    bench.route("smartctl -H -A /dev/sdb", &all["sdb"].clone());
+    journal(&bench, NOW, "", "");
+    let _ = run(&env(&bench, NOW + 86_400));
+    assert_eq!(bench.read("var/lib/axiom/health-state.tsv"), "");
+}
+
+#[test]
+fn without_smartctl_or_disks_nothing_is_confirmed() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "cannot start smartctl: not found");
+    journal(&bench, SINCE_DEFAULT, "", "");
+    let _ = run(&env(&bench, NOW));
+    assert!(
+        bench
+            .read("var/lib/axiom/health-state.tsv")
+            .contains("smart:all:unchecked\tnotice\t")
+    );
+
+    let bench = Bench::new();
+    bench.route("smartctl --version", "x\n");
+    bench.route("lsblk -dn -o NAME,TYPE,ROTA", "sr0 rom 1\n");
+    journal(&bench, SINCE_DEFAULT, "", "");
+    let _ = run(&env(&bench, NOW));
+    assert!(
+        bench
+            .read("var/lib/axiom/health-state.tsv")
+            .contains("No physical disk was found: nothing is checked.")
+    );
+}
+
+#[test]
+fn a_finding_keeps_its_worst_severity_and_escalates_once() {
+    let bench = Bench::new();
+    let env = env(&bench, NOW);
+    let mut run = Run::new(&env, false);
+    run.report("kernel:oom", Severity::Warning, "first");
+    run.report("kernel:oom", Severity::Critical, "worse");
+    run.report("kernel:oom", Severity::Notice, "better");
+    run.report("kernel:oom", Severity::Notice, "again");
+    assert_eq!(run.finish(), 2, "new warning and the escalation");
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert_eq!(
+        state,
+        format!("kernel:oom\tcritical\t{NOW}\t{NOW}\t4\tagain\n")
+    );
+    let events = archive(&bench, "hlth");
+    let steps: Vec<&str> = events.iter().map(|e| e["st"].as_str().unwrap()).collect();
+    assert_eq!(steps, ["new", "esc"]);
+}
+
+#[test]
+fn details_are_single_line_and_at_most_300_characters() {
+    let bench = Bench::new();
+    let env = env(&bench, NOW);
+    let mut run = Run::new(&env, false);
+    let long = format!("a\tb\nc{}", "x".repeat(400));
+    run.report("kernel:oom", Severity::Warning, &long);
+    run.finish();
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    let detail = state.trim_end().rsplit('\t').next().unwrap();
+    assert_eq!(detail.chars().count(), 300);
+    assert!(detail.starts_with("a b cxxx"));
+}
+
+#[test]
+fn the_raid_status_is_judged_and_closed_only_when_readable() {
+    let bench = Bench::new();
+    journal(&bench, SINCE_DEFAULT, "", "");
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    bench.write(
+        "proc/mdstat",
+        "Personalities : [raid1]\nmd127 : active raid1 sdb1[1]\n      1953381376 blocks super 1.2 [2/1] [U_]\n\nmd1 : inactive sdc1[0](S)\n      100 blocks\n\nunused devices: <none>\n",
+    );
+    assert_eq!(run(&env(&bench, NOW)), 2);
+    let sent = bench.notify.sent();
+    assert_eq!(sent[0].1, "AXIOM health: critical: raid:md127");
+    assert_eq!(
+        sent[0].2,
+        "The RAID md127 is degraded (U_); a member is missing."
+    );
+    assert_eq!(sent[1].1, "AXIOM health: critical: raid:md1");
+    assert_eq!(sent[1].2, "The RAID md1 is inactive (it is not running).");
+
+    // Unreadable mdstat: nothing is judged, nothing is closed.
+    std::fs::remove_file(bench.dir.path().join("proc/mdstat")).unwrap();
+    journal(&bench, NOW, "", "");
+    let _ = run(&env(&bench, NOW + 86_400));
+    assert!(
+        bench
+            .read("var/lib/axiom/health-state.tsv")
+            .contains("raid:md127")
+    );
+
+    // Healthy again: closed.
+    bench.write("proc/mdstat", &fixture("mdstat"));
+    journal(&bench, NOW + 86_400, "", "");
+    let _ = run(&env(&bench, NOW + 2 * 86_400));
+    assert!(
+        !bench
+            .read("var/lib/axiom/health-state.tsv")
+            .contains("raid:")
+    );
+}
+
+#[test]
+fn a_running_sync_is_only_a_notice() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    journal(&bench, SINCE_DEFAULT, "", "");
+    bench.write(
+        "proc/mdstat",
+        "md127 : active raid1 sdb1[1] sdd1[0]\n      1953381376 blocks super 1.2 [2/2] [UU]\n      [=>...................]  resync = 12.6% (246/1953) finish=1.0min\n",
+    );
+    assert_eq!(run(&env(&bench, NOW)), 0);
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(state.contains("raid:md127-sync\tnotice\t"), "{state}");
+    assert!(state.contains("The RAID md127 is resyncing (12.6 %)."));
+}
+
+#[test]
+fn kernel_lines_are_classified_by_the_first_matching_rule() {
+    let cases = [
+        (
+            "blk_update_request: I/O error, dev sdb",
+            Kind::Rule("io-error", Severity::Critical),
+        ),
+        (
+            "EXT4-fs error (device md127): ext4_find_entry",
+            Kind::Rule("fs-error", Severity::Critical),
+        ),
+        (
+            "md/raid1:md127: Disk failure on sdb1, disabling device.",
+            Kind::Rule("raid", Severity::Critical),
+        ),
+        (
+            "mce: [Hardware Error]: Machine check events logged",
+            Kind::Rule("hardware", Severity::Critical),
+        ),
+        (
+            "Oops: 0000 [#1] SMP",
+            Kind::Rule("kernel-bug", Severity::Critical),
+        ),
+        (
+            "ata2.00: exception Emask 0x10 SAct 0x0 SErr 0x0",
+            Kind::Rule("ata-reset", Severity::Warning),
+        ),
+        (
+            "usb 2-1: reset SuperSpeed USB device number 3 using xhci_hcd",
+            Kind::Rule("usb-reset", Severity::Warning),
+        ),
+        (
+            "usb 2-1: USB disconnect, device number 3",
+            Kind::Rule("usb-reset", Severity::Warning),
+        ),
+        (
+            "CPU0: Core temperature above threshold, cpu clock throttled",
+            Kind::Rule("overheat", Severity::Warning),
+        ),
+        (
+            "Out of memory: Killed process 123 (java)",
+            Kind::Rule("oom", Severity::Warning),
+        ),
+        (
+            "INFO: task jbd2/md127-8:1234 blocked for more than 120 seconds.",
+            Kind::Rule("hung-task", Severity::Warning),
+        ),
+        ("ata3: SATA link down (SStatus 0 SControl 300)", Kind::Noise),
+        (
+            "br-1a2b3c4d5e6f: port 1(veth1a2b3c4) entered blocking state",
+            Kind::Noise,
+        ),
+        ("ACPI: Power Button [PWRF]", Kind::Noise),
+        ("something entirely new happened", Kind::Unknown),
+        (
+            "buffer i/o error on dev sdb1 (lower case)",
+            Kind::Rule("io-error", Severity::Critical),
+        ),
+    ];
+    for (line, expected) in cases {
+        assert_eq!(classify(line), expected, "{line}");
+    }
+}
+
+#[test]
+fn the_kernel_log_is_counted_per_rule_and_the_cursor_moves() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    let warning = "\
+2026-12-10T02:00:01+0100 srv kernel: ata2.00: exception Emask 0x10 SAct 0x0 SErr 0x0 action 0x6 frozen
+2026-12-10T02:00:02+0100 srv kernel: ata2: hard resetting link
+2026-12-10T02:00:03+0100 srv kernel: [UFW BLOCK] IN=enp0s31f6 OUT= SRC=192.168.178.1
+2026-12-10T02:00:04+0100 srv kernel: some unknown warning
+2026-12-10T02:00:05+0100 srv kernel: some other unknown warning
+2026-12-10T02:00:06+0100 srv kernel: veth12ab34: renamed from eth0
+";
+    let info = "\
+2026-12-10T02:10:00+0100 srv kernel: usb 2-1: USB disconnect, device number 3
+2026-12-10T02:10:01+0100 srv kernel: random info line that must not count
+";
+    journal(&bench, SINCE_DEFAULT, warning, info);
+    assert_eq!(run(&env(&bench, NOW)), 2);
+    let sent = bench.notify.sent();
+    assert_eq!(sent[0].1, "AXIOM health: warning: kernel:ata-reset");
+    assert!(
+        sent[0].2.starts_with("2 kernel message(s) of the kind ata-reset since 2026-12-09 01:04; first: srv kernel: ata2.00: exception"),
+        "{}",
+        sent[0].2
+    );
+    assert_eq!(sent[1].1, "AXIOM health: warning: kernel:usb-reset");
+    let counts: Vec<(String, i64)> = archive(&bench, "kern")
+        .iter()
+        .map(|e| {
+            (
+                e["r"].as_str().unwrap().to_owned(),
+                e["n"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("ata-reset".to_owned(), 2),
+            ("unknown".to_owned(), 2),
+            ("usb-reset".to_owned(), 1)
+        ]
+    );
+    assert_eq!(
+        bench.read("var/lib/axiom/health-kernel-cursor"),
+        format!("{NOW}\n")
+    );
+}
+
+#[test]
+fn a_valid_cursor_is_the_start_and_an_invalid_one_falls_back() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    bench.write(
+        "var/lib/axiom/health-kernel-cursor",
+        &format!("{}\n", NOW - 600),
+    );
+    journal(&bench, NOW - 600, "", "");
+    let _ = run(&env(&bench, NOW));
+    assert_eq!(
+        bench.read("var/lib/axiom/health-kernel-cursor"),
+        format!("{NOW}\n")
+    );
+
+    for bad in ["garbage\n", &format!("{}\n", NOW + 1000), "123\n"] {
+        let bench = Bench::new();
+        bench
+            .runner
+            .route_error("smartctl --version", "no smartctl");
+        bench.write("var/lib/axiom/health-kernel-cursor", bad);
+        journal(&bench, SINCE_DEFAULT, "", "");
+        let _ = run(&env(&bench, NOW));
+        assert_eq!(
+            bench.read("var/lib/axiom/health-kernel-cursor"),
+            format!("{NOW}\n"),
+            "{bad:?} must fall back to the last 26 hours"
+        );
+    }
+}
+
+#[test]
+fn the_real_firewall_noise_of_the_server_is_filtered() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    journal(&bench, SINCE_DEFAULT, &fixture("journal-kernel"), "");
+    assert_eq!(run(&env(&bench, NOW)), 0);
+    assert!(
+        archive(&bench, "kern").is_empty(),
+        "UFW lines are dropped before counting"
+    );
+}
+
+#[test]
+fn an_unreadable_kernel_log_is_a_notice_and_the_cursor_stays() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    bench.runner.route_error(
+        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o short-iso"),
+        "cannot start journalctl",
+    );
+    assert_eq!(run(&env(&bench, NOW)), 0);
+    assert!(
+        bench
+            .read("var/lib/axiom/health-state.tsv")
+            .contains("kernel:unchecked\tnotice\t")
+    );
+    assert_eq!(bench.read("var/lib/axiom/health-kernel-cursor"), "");
+}
+
+#[test]
+fn show_prints_two_lines_per_finding_or_the_hint() {
+    let bench = Bench::new();
+    let mut out = Vec::new();
+    show(&bench.paths, &berlin(), &mut out).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "No open finding. (Checks run once a night; \"axiom health run\" runs them now.)\n"
+    );
+    bench.write(
+        "var/lib/axiom/health-state.tsv",
+        &format!("kernel:io-error\tcritical\t{NOW}\t{NOW}\t3\t2 kernel message(s) of the kind io-error\nraid:md127\twarning\t{NOW}\t{NOW}\t1\tdegraded\n"),
+    );
+    let mut out = Vec::new();
+    show(&bench.paths, &berlin(), &mut out).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "critical  kernel:io-error (since 2026-12-10, seen 3 times)\n          2 kernel message(s) of the kind io-error\nwarning   raid:md127 (since 2026-12-10, seen 1 times)\n          degraded\n"
+    );
+}
+
+#[test]
+fn the_state_file_ignores_invalid_keys_and_is_written_sorted() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    journal(&bench, SINCE_DEFAULT, "", "");
+    bench.write(
+        "var/lib/axiom/health-state.tsv",
+        "bad key\tcritical\t1\t1\t1\tx\nraid:md9\twarning\t5\t6\t7\tkeep me\n",
+    );
+    // raid domain did not run (no mdstat), so the valid finding stays untouched.
+    let _ = run(&env(&bench, NOW));
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(
+        state.starts_with("raid:md9\twarning\t5\t6\t7\tkeep me\n"),
+        "{state}"
+    );
+    assert!(!state.contains("bad key"));
+}

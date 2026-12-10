@@ -370,6 +370,69 @@ impl Runner for FakeRunner {
     }
 }
 
+/// A runner for tests that answers by command line (`program arg arg`),
+/// independent of the order of the calls, and records them.
+#[derive(Debug, Default)]
+pub struct RoutedRunner {
+    routes: Mutex<Vec<(String, std::result::Result<Output, String>)>>,
+    calls: Mutex<Vec<Command>>,
+}
+
+impl RoutedRunner {
+    /// An empty set of routes; unknown commands fail like a missing program.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Answers `command_line` with `reply` (every time it is asked).
+    ///
+    /// # Panics
+    /// If another thread panicked while holding the routes.
+    pub fn route(&self, command_line: &str, reply: Output) {
+        self.routes
+            .lock()
+            .unwrap()
+            .push((command_line.to_owned(), Ok(reply)));
+    }
+
+    /// Makes `command_line` fail to start with `message`.
+    ///
+    /// # Panics
+    /// If another thread panicked while holding the routes.
+    pub fn route_error(&self, command_line: &str, message: &str) {
+        self.routes
+            .lock()
+            .unwrap()
+            .push((command_line.to_owned(), Err(message.to_owned())));
+    }
+
+    /// All commands run so far.
+    ///
+    /// # Panics
+    /// If another thread panicked while holding the routes.
+    #[must_use]
+    pub fn calls(&self) -> Vec<Command> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Runner for RoutedRunner {
+    fn run(&self, command: &Command) -> Result<Output> {
+        self.calls.lock().unwrap().push(command.clone());
+        let line = command.display();
+        let routes = self.routes.lock().unwrap();
+        match routes.iter().rev().find(|(key, _)| *key == line) {
+            Some((_, Ok(output))) => Ok(output.clone()),
+            Some((_, Err(message))) => Err(Error::failure(message.clone())),
+            None => Err(Error::failure(format!(
+                "cannot start {}: no such program (no route for `{line}`)",
+                command.program
+            ))),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

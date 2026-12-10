@@ -1,0 +1,110 @@
+//! Helpers shared by the unit tests of the check modules.
+
+use crate::exec::{Output, RoutedRunner};
+use crate::history::History;
+use crate::log::memory::Buffer;
+use crate::log::{Logger, RunId, Verbosity};
+use crate::notify::{Channel, RecordingNotify};
+use crate::paths::Paths;
+use crate::redact::Redactor;
+use std::path::PathBuf;
+
+/// A temporary installation root with everything a check needs.
+pub struct Bench {
+    pub dir: tempfile::TempDir,
+    pub paths: Paths,
+    pub runner: RoutedRunner,
+    pub notify: RecordingNotify,
+    pub logger: Logger,
+    #[allow(dead_code)]
+    pub log: Buffer,
+    pub history: History,
+}
+
+impl Bench {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        let log = Buffer::default();
+        let logger = Logger::new(
+            RunId::from_string("r1".to_owned()),
+            Redactor::new(),
+            Verbosity::default(),
+            None,
+            Box::new(log.clone()),
+            Box::new(|| "2026-12-10T03:00:00+01:00[Europe/Berlin]".parse().unwrap()),
+        );
+        let history = History::open(&paths.history_db()).unwrap();
+        Self {
+            dir,
+            paths,
+            runner: RoutedRunner::new(),
+            notify: RecordingNotify::new(Channel::Matrix),
+            logger,
+            log,
+            history,
+        }
+    }
+
+    /// Writes `content` to `relative` below the root (parents are created).
+    pub fn write(&self, relative: &str, content: &str) -> PathBuf {
+        let path = self.dir.path().join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    pub fn read(&self, relative: &str) -> String {
+        std::fs::read_to_string(self.dir.path().join(relative)).unwrap_or_default()
+    }
+
+    /// Answers `command_line` with exit status 0 and `stdout`.
+    pub fn route(&self, command_line: &str, stdout: &str) {
+        self.runner
+            .route(command_line, Output::exited(0, stdout, ""));
+    }
+
+    pub fn route_exit(&self, command_line: &str, code: i32, stdout: &str) {
+        self.runner
+            .route(command_line, Output::exited(code, stdout, ""));
+    }
+}
+
+/// A recorded output from `tests/fixtures/srv/<name>.txt`, without the
+/// leading `$ command` line and the trailing `[exit N]` line.
+pub fn fixture(name: &str) -> String {
+    let path = format!(
+        "{}/tests/fixtures/srv/{name}.txt",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.first().is_some_and(|l| l.starts_with("$ ")) {
+        lines.remove(0);
+    }
+    if lines.last().is_some_and(|l| l.starts_with("[exit ")) {
+        lines.pop();
+    }
+    let mut body = lines.join("\n");
+    body.push('\n');
+    body
+}
+
+/// The part of a fixture that follows the line `== <title>` up to the next
+/// `== ` line.
+pub fn section(text: &str, title: &str) -> String {
+    let marker = format!("== {title}");
+    let mut out = String::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with("== ") {
+            inside = line == marker;
+            continue;
+        }
+        if inside {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}

@@ -10,6 +10,7 @@ fn main() -> ExitCode {
         &args,
         &Paths::system(),
         OwnerCheck::Root,
+        &axiom::cli::Clock::system(),
         &mut std::io::stdout(),
         &mut std::io::stderr(),
     );

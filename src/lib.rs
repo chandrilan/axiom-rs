@@ -7,6 +7,7 @@ pub mod config;
 pub mod error;
 pub mod exec;
 pub mod fsutil;
+pub mod health;
 pub mod history;
 pub mod lock;
 pub mod log;
@@ -15,6 +16,10 @@ pub mod paths;
 pub mod redact;
 pub mod schedule;
 pub mod state;
+pub mod timefmt;
+
+#[cfg(test)]
+mod testing;
 
 /// Returns the crate version, shown by `axiom --version`.
 #[must_use]

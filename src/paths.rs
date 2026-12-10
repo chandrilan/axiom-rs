@@ -82,6 +82,36 @@ impl Paths {
         self.state_dir().join("undelivered")
     }
 
+    /// Open findings of the health checks.
+    #[must_use]
+    pub fn health_state(&self) -> PathBuf {
+        self.state_dir().join("health-state.tsv")
+    }
+
+    /// Accepted SMART counter values per disk and attribute.
+    #[must_use]
+    pub fn smart_baseline(&self) -> PathBuf {
+        self.state_dir().join("smart-baseline.tsv")
+    }
+
+    /// Epoch up to which the kernel log has been triaged.
+    #[must_use]
+    pub fn health_kernel_cursor(&self) -> PathBuf {
+        self.state_dir().join("health-kernel-cursor")
+    }
+
+    /// The kernel's RAID status (`/proc/mdstat`).
+    #[must_use]
+    pub fn mdstat(&self) -> PathBuf {
+        self.join("proc/mdstat")
+    }
+
+    /// Stable device names (`/dev/disk/by-id`).
+    #[must_use]
+    pub fn disk_by_id_dir(&self) -> PathBuf {
+        self.join("dev/disk/by-id")
+    }
+
     /// The installation root as given.
     #[must_use]
     pub fn root(&self) -> &Path {
