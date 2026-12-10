@@ -40,6 +40,24 @@ impl Paths {
         self.join("var/lib/axiom")
     }
 
+    /// Kernel and process information (`/proc`).
+    #[must_use]
+    pub fn proc_dir(&self) -> PathBuf {
+        self.join("proc")
+    }
+
+    /// Mount point of the backup disk.
+    #[must_use]
+    pub fn backup_mount(&self) -> PathBuf {
+        self.join("mnt/data-backup")
+    }
+
+    /// Mount point of the RAID.
+    #[must_use]
+    pub fn raid_mount(&self) -> PathBuf {
+        self.join("mnt/data-raid")
+    }
+
     /// Logs (`/var/log/axiom`).
     #[must_use]
     pub fn log_dir(&self) -> PathBuf {

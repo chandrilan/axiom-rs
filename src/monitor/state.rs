@@ -1,0 +1,476 @@
+//! The state machine: failure counters, thresholds, reminders, recovery and
+//! delivery of the messages; plus `status`, `hold` and `release`.
+
+use super::{CheckResult, Settings};
+use crate::error::{Error, Result};
+use crate::fsutil;
+use crate::log::Logger;
+use crate::notify::{Channel, Level, Notify};
+use crate::paths::Paths;
+use crate::timefmt::format_epoch;
+use jiff::tz::TimeZone;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Seconds between delivery attempts after a failed one.
+const DELIVERY_RETRY: i64 = 3600;
+/// Entries of checks that no longer exist are dropped after a week.
+const FORGET_AFTER: i64 = 604_800;
+/// Longest `hold`, in minutes.
+const HOLD_MAX_MINUTES: u64 = 1440;
+
+/// Reads `key=value` from a state file (regular file only).
+pub(crate) fn read_value(path: &Path, key: &str) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
+    let prefix = format!("{key}=");
+    text.lines()
+        .find_map(|line| line.strip_prefix(prefix.as_str()).map(str::to_owned))
+}
+
+/// Reads a `key=value` that must be an epoch number.
+pub(crate) fn read_epoch(path: &Path, key: &str) -> Option<i64> {
+    let value = read_value(path, key)?;
+    (!value.is_empty() && value.len() <= 12 && value.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| value.parse().ok())
+        .flatten()
+}
+
+pub(crate) fn state_file(paths: &Paths, name: &str) -> PathBuf {
+    paths.state_dir().join(name)
+}
+
+/// One tracked problem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub count: u64,
+    pub first: i64,
+    /// Time of the delivered alert; 0 = not yet alerted.
+    pub alerted: i64,
+    pub last_alert: i64,
+    pub last_seen: i64,
+    pub detail: String,
+}
+
+/// The keys an evaluation found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Evaluation {
+    pub new: Vec<String>,
+    pub remind: Vec<String>,
+    pub recovered: Vec<String>,
+}
+
+/// The persisted problem table (`monitor-state.tsv`).
+#[derive(Clone, Debug, Default)]
+pub struct Store {
+    entries: BTreeMap<String, Entry>,
+}
+
+impl Store {
+    /// Loads the table; malformed lines are skipped (returned as a count).
+    #[must_use]
+    pub fn load(path: &Path) -> (Self, usize) {
+        let mut store = Self::default();
+        let mut malformed = 0;
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return (store, 0);
+        };
+        if !meta.file_type().is_file() {
+            return (store, 0);
+        }
+        let text = fs::read_to_string(path).unwrap_or_default();
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let fields: Vec<&str> = line.splitn(7, '\t').collect();
+            let numbers: Option<Vec<i64>> = fields
+                .iter()
+                .skip(1)
+                .take(5)
+                .map(|f| {
+                    (!f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+                        .then(|| f.parse().ok())
+                        .flatten()
+                })
+                .collect();
+            match numbers {
+                Some(n) if n.len() == 5 && !fields[0].is_empty() => {
+                    store.entries.insert(
+                        fields[0].to_owned(),
+                        Entry {
+                            count: u64::try_from(n[0]).unwrap_or(0),
+                            first: n[1],
+                            alerted: n[2],
+                            last_alert: n[3],
+                            last_seen: n[4],
+                            detail: fields.get(6).copied().unwrap_or("").to_owned(),
+                        },
+                    );
+                }
+                _ => malformed += 1,
+            }
+        }
+        (store, malformed)
+    }
+
+    /// Writes the table atomically.
+    ///
+    /// # Errors
+    /// Failure if the file cannot be written.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let mut text = String::new();
+        for (key, e) in &self.entries {
+            let _ = writeln!(
+                text,
+                "{key}\t{}\t{}\t{}\t{}\t{}\t{}",
+                e.count, e.first, e.alerted, e.last_alert, e.last_seen, e.detail
+            );
+        }
+        fsutil::write_atomic(path, text.as_bytes(), 0o600)
+            .map_err(|e| Error::failure(format!("Cannot write the monitor state file: {e}")))
+    }
+
+    /// The tracked entries.
+    #[must_use]
+    pub fn entries(&self) -> &BTreeMap<String, Entry> {
+        &self.entries
+    }
+
+    /// Turns `results` into new, repeated and recovered problems.
+    pub fn evaluate(
+        &mut self,
+        results: &[CheckResult],
+        settings: &Settings,
+        now: i64,
+        redact: &dyn Fn(&str) -> String,
+    ) -> Evaluation {
+        let mut out = Evaluation::default();
+        let mut seen = BTreeSet::new();
+        for result in results {
+            if result.key.is_empty() || result.key.contains('\t') {
+                continue;
+            }
+            seen.insert(result.key.clone());
+            if result.ok {
+                if self.entries.get(&result.key).is_some_and(|e| e.alerted > 0) {
+                    out.recovered.push(result.key.clone());
+                } else {
+                    self.entries.remove(&result.key);
+                }
+                continue;
+            }
+            let entry = self.entries.entry(result.key.clone()).or_insert(Entry {
+                count: 0,
+                first: now,
+                alerted: 0,
+                last_alert: 0,
+                last_seen: now,
+                detail: String::new(),
+            });
+            entry.count += 1;
+            if entry.count == 1 {
+                entry.first = now;
+            }
+            entry.last_seen = now;
+            entry.detail = redact(&result.detail);
+            let threshold = u64::from(result.threshold.unwrap_or(settings.threshold));
+            if entry.count >= threshold {
+                if entry.alerted == 0 {
+                    out.new.push(result.key.clone());
+                } else if settings.remind_hours > 0
+                    && now - entry.last_alert
+                        >= i64::try_from(settings.remind_hours * 3600).unwrap_or(i64::MAX)
+                {
+                    out.remind.push(result.key.clone());
+                }
+            }
+        }
+        self.entries
+            .retain(|key, e| seen.contains(key) || now - e.last_seen <= FORGET_AFTER);
+        out
+    }
+}
+
+/// What reporting needs.
+pub struct Reporter<'a> {
+    pub paths: &'a Paths,
+    pub notify: &'a dyn Notify,
+    pub logger: &'a Logger,
+    pub hostname: &'a str,
+    pub zone: &'a TimeZone,
+    pub now: i64,
+}
+
+fn duration(seconds: i64) -> String {
+    if seconds >= 86_400 {
+        format!("{} d {} h", seconds / 86_400, seconds % 86_400 / 3600)
+    } else if seconds >= 3600 {
+        format!("{} h {} min", seconds / 3600, seconds % 3600 / 60)
+    } else {
+        format!("{} min", seconds / 60)
+    }
+}
+
+fn join_keys(keys: &[String]) -> String {
+    keys.iter()
+        .map(|k| k.replace(':', " "))
+        .collect::<Vec<_>>()
+        .join(", ")
+        .chars()
+        .take(120)
+        .collect()
+}
+
+impl Reporter<'_> {
+    fn deliver(&self, level: Level, subject: &str, body: &str) -> bool {
+        let file = state_file(self.paths, "monitor-delivery-failed");
+        if let Some(last) = read_epoch(&file, "failed_at")
+            && self.now - last < DELIVERY_RETRY
+        {
+            self.logger
+                .debug("The previous delivery failed recently; the next attempt waits.");
+            return false;
+        }
+        let channel = self.notify.notify(level, subject, body, None);
+        if channel == Channel::None {
+            if fsutil::write_atomic(&file, format!("failed_at={}\n", self.now).as_bytes(), 0o600)
+                .is_err()
+            {
+                self.logger.warn("Cannot record the failed delivery.");
+            }
+            return false;
+        }
+        let _ = fs::remove_file(&file);
+        true
+    }
+
+    fn alert_body(&self, store: &Store, eval: &Evaluation) -> String {
+        let at = |t: i64, p: &str| format_epoch(t, self.zone, p);
+        let mut body = format!(
+            "Host: {}\nTime: {}\n",
+            self.hostname,
+            at(self.now, "%Y-%m-%d %H:%M:%S %Z")
+        );
+        let entries = store.entries();
+        if !eval.new.is_empty() {
+            body.push_str("\nNew problems:\n");
+            for key in &eval.new {
+                let e = &entries[key];
+                let _ = writeln!(
+                    body,
+                    "  - {}: {} (since {})",
+                    key.replace(':', " "),
+                    e.detail,
+                    at(e.first, "%d.%m. %H:%M")
+                );
+            }
+        }
+        if !eval.remind.is_empty() {
+            body.push_str("\nStill open (reminder):\n");
+            for key in &eval.remind {
+                let e = &entries[key];
+                let _ = writeln!(
+                    body,
+                    "  - {}: {} (open for {})",
+                    key.replace(':', " "),
+                    e.detail,
+                    duration(self.now - e.first)
+                );
+            }
+        }
+        let others: Vec<_> = entries
+            .iter()
+            .filter(|(k, e)| e.alerted > 0 && !eval.new.contains(k) && !eval.remind.contains(k))
+            .collect();
+        if !others.is_empty() {
+            body.push_str("\nOther open problems:\n");
+            for (key, e) in others {
+                let _ = writeln!(body, "  - {}: {}", key.replace(':', " "), e.detail);
+            }
+        }
+        body
+    }
+
+    /// Reports new problems and recoveries; the state changes only for what
+    /// was delivered.
+    pub fn report(&self, store: &mut Store, eval: &Evaluation) {
+        if !eval.new.is_empty() || !eval.remind.is_empty() {
+            let keys: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
+            let subject = format!("Monitoring: {}", join_keys(&keys));
+            let body = self.alert_body(store, eval);
+            if self.deliver(Level::Alert, &subject, &body) {
+                for key in &eval.new {
+                    if let Some(e) = store.entries.get_mut(key) {
+                        e.alerted = self.now;
+                        e.last_alert = self.now;
+                    }
+                }
+                for key in &eval.remind {
+                    if let Some(e) = store.entries.get_mut(key) {
+                        e.last_alert = self.now;
+                    }
+                }
+            } else {
+                self.logger.warn(
+                    "The monitor alert could not be delivered; it is repeated in a later run.",
+                );
+            }
+        }
+        if !eval.recovered.is_empty() {
+            let subject = format!("Monitoring: recovered - {}", join_keys(&eval.recovered));
+            let mut body = format!("Host: {}\n", self.hostname);
+            for key in &eval.recovered {
+                let first = store.entries.get(key).map_or(self.now, |e| e.first);
+                let _ = writeln!(
+                    body,
+                    "  - {} (problem lasted {})",
+                    key.replace(':', " "),
+                    duration(self.now - first)
+                );
+            }
+            if self.deliver(Level::Info, &subject, &body) {
+                for key in &eval.recovered {
+                    store.entries.remove(key);
+                }
+            } else {
+                self.logger.warn(
+                    "The recovery message could not be delivered; it is repeated in a later run.",
+                );
+            }
+        }
+    }
+}
+
+/// The text of `axiom monitor status` (read-only).
+#[must_use]
+pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
+    let mut out = String::new();
+    let (store, _) = Store::load(&state_file(paths, "monitor-state.tsv"));
+    match read_epoch(&state_file(paths, "monitor-last-run"), "last_run") {
+        Some(t) => {
+            let _ = writeln!(out, "monitor-last-run: {}s ago", now - t);
+        }
+        None => out.push_str("monitor-last-run: never\n"),
+    }
+    match read_epoch(&state_file(paths, "monitor-hold"), "until") {
+        Some(t) if t > now => {
+            let _ = writeln!(
+                out,
+                "monitor-hold: until {}",
+                format_epoch(t, zone, "%F %T")
+            );
+        }
+        _ => out.push_str("monitor-hold: none\n"),
+    }
+    let open: Vec<_> = store
+        .entries
+        .iter()
+        .filter(|(_, e)| e.alerted > 0)
+        .collect();
+    let pending = store.entries.len() - open.len();
+    if open.is_empty() {
+        out.push_str("monitor-open-problems: none\n");
+    } else {
+        let _ = writeln!(out, "monitor-open-problems: {}", open.len());
+        let mut lines: Vec<String> = open
+            .iter()
+            .map(|(key, e)| {
+                format!(
+                    "  {} since {}: {}",
+                    key.replace(':', " "),
+                    format_epoch(e.first, zone, "%F %H:%M"),
+                    e.detail
+                )
+            })
+            .collect();
+        lines.sort();
+        for line in lines {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    if pending > 0 {
+        let _ = writeln!(out, "monitor-failing-below-threshold: {pending}");
+    }
+    if let Some(t) = read_epoch(&state_file(paths, "monitor-delivery-failed"), "failed_at") {
+        let _ = writeln!(
+            out,
+            "monitor-delivery: failed at {}; repeating later",
+            format_epoch(t, zone, "%F %T")
+        );
+    }
+    let undelivered = fs::read_dir(paths.undelivered_dir()).map_or(0, |dir| {
+        dir.filter_map(std::result::Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .count()
+    });
+    let _ = writeln!(out, "undelivered-messages: {undelivered}");
+    out
+}
+
+/// Silences alerts for `minutes` (default 60); returns the confirmation.
+///
+/// # Errors
+/// Usage error for a bad number of minutes, failure if the file cannot be written.
+pub fn hold(paths: &Paths, zone: &TimeZone, now: i64, minutes: Option<&str>) -> Result<String> {
+    let usage = || {
+        Error::usage(format!(
+            "Usage: axiom monitor hold [MINUTES]; MINUTES must be between 1 and {HOLD_MAX_MINUTES}."
+        ))
+    };
+    let minutes: u64 = match minutes {
+        None => 60,
+        Some(text) => {
+            let valid = (1..=5).contains(&text.len())
+                && text.bytes().all(|b| b.is_ascii_digit())
+                && !text.starts_with('0');
+            valid
+                .then(|| text.parse().ok())
+                .flatten()
+                .ok_or_else(usage)?
+        }
+    };
+    if !(1..=HOLD_MAX_MINUTES).contains(&minutes) {
+        return Err(usage());
+    }
+    fsutil::create_private_dir(&paths.state_dir())?;
+    let until = now + i64::try_from(minutes * 60).unwrap_or(0);
+    fsutil::write_atomic(
+        &state_file(paths, "monitor-hold"),
+        format!("until={until}\n").as_bytes(),
+        0o600,
+    )
+    .map_err(|_| Error::failure("Cannot write the hold file."))?;
+    Ok(format!(
+        "Monitor alerts are on hold until {}.",
+        format_epoch(until, zone, "%F %T")
+    ))
+}
+
+/// Removes the hold.
+///
+/// # Errors
+/// Failure if the file exists but cannot be removed.
+pub fn release(paths: &Paths) -> Result<String> {
+    match fs::remove_file(state_file(paths, "monitor-hold")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(Error::failure("Cannot remove the hold file.")),
+    }
+    Ok("The monitor hold was removed.".to_owned())
+}
+
+/// Records that the monitor is alive (also when it stays quiet on purpose).
+pub fn record_alive(paths: &Paths, logger: &Logger, now: i64) {
+    if fsutil::write_atomic(
+        &state_file(paths, "monitor-last-run"),
+        format!("last_run={now}\n").as_bytes(),
+        0o600,
+    )
+    .is_err()
+    {
+        logger.warn("Cannot record the time of this monitor run.");
+    }
+}

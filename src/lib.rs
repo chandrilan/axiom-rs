@@ -11,6 +11,7 @@ pub mod health;
 pub mod history;
 pub mod lock;
 pub mod log;
+pub mod monitor;
 pub mod notify;
 pub mod paths;
 pub mod redact;

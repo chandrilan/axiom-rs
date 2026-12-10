@@ -1,0 +1,527 @@
+//! Checks of running things: Docker, stacks, systemd, storage, RAID,
+//! resources, HTTP and TLS.
+
+use super::{
+    AIO_CORE_CONTAINERS, Ctx, DEFAULT_SERVICES, INODE_LIMIT, LOAD_FACTOR, MEMORY_MIN_MB,
+    TLS_MIN_DAYS,
+};
+use crate::exec::{Command, Output, Status};
+use crate::monitor::{CheckResult, HttpEntry};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::fs;
+use std::time::Duration;
+
+const INSPECT_FORMAT: &str = "{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}";
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+/// Runs a program; `None` if it cannot start, did not finish in time or failed.
+fn succeeded(ctx: &Ctx<'_>, program: &str, args: &[&str], limit: u64) -> Option<Output> {
+    ctx.runner
+        .run(&Command::new(program, args, secs(limit)))
+        .ok()
+        .filter(Output::success)
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| !l.is_empty()).collect()
+}
+
+pub(super) fn docker(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    if succeeded(ctx, "docker", &["info"], 20).is_none() {
+        return vec![CheckResult::fail_now(
+            "docker:daemon",
+            "the Docker daemon does not answer",
+        )];
+    }
+    out.push(CheckResult::ok("docker:daemon"));
+    let Some(ps) = succeeded(ctx, "docker", &["ps", "--format", "{{.Names}}"], 20) else {
+        out.push(CheckResult::fail(
+            "docker:list",
+            "the list of running containers cannot be read",
+        ));
+        return out;
+    };
+    out.push(CheckResult::ok("docker:list"));
+    let running: BTreeSet<&str> = lines(&ps.stdout).into_iter().collect();
+    for name in AIO_CORE_CONTAINERS
+        .iter()
+        .copied()
+        .chain(ctx.list.containers.iter().map(String::as_str))
+    {
+        if running.contains(name) {
+            continue;
+        }
+        // While the AIO Borg backup runs, the Nextcloud containers are stopped on purpose.
+        if name.starts_with("nextcloud-aio-") && running.contains("nextcloud-aio-borgbackup") {
+            continue;
+        }
+        out.push(CheckResult::fail(
+            &format!("container:{name}"),
+            "the container is not running",
+        ));
+    }
+    let Some(all) = succeeded(ctx, "docker", &["ps", "-aq"], 20) else {
+        out.push(CheckResult::fail(
+            "docker:container-list",
+            "the list of all containers cannot be read",
+        ));
+        return out;
+    };
+    let ids = lines(&all.stdout);
+    if ids.is_empty() {
+        return out;
+    }
+    let mut args = vec!["inspect", "--format", INSPECT_FORMAT];
+    args.extend(&ids);
+    let Some(details) = succeeded(ctx, "docker", &args, 30) else {
+        out.push(CheckResult::fail(
+            "docker:container-details",
+            "the state of all containers cannot be read",
+        ));
+        return out;
+    };
+    out.extend(container_states(ctx, &details.stdout, ids.len()));
+    out
+}
+
+/// One result per container from `docker inspect` lines
+/// `name|state|health|restart-policy`.
+fn container_states(ctx: &Ctx<'_>, details: &str, expected: usize) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    let mut counted = 0;
+    for line in details.lines() {
+        let mut f = line.split('|');
+        let name = f.next().unwrap_or("").trim_start_matches('/');
+        let (status, health, policy) = (
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+        );
+        if name.is_empty() {
+            continue;
+        }
+        counted += 1;
+        if ctx
+            .list
+            .ignore_containers
+            .as_ref()
+            .is_some_and(|re| re.is_match(name))
+        {
+            continue;
+        }
+        let key = format!("container:{name}");
+        match status {
+            "restarting" => out.push(CheckResult::fail(&key, "restart loop")),
+            "running" if health == "unhealthy" => out.push(CheckResult::fail(
+                &key,
+                "running, but its health check reports unhealthy",
+            )),
+            "running" => out.push(CheckResult::ok(&key)),
+            "paused" => out.push(CheckResult::fail(&key, "paused")),
+            "exited" | "dead" | "created" => {
+                if matches!(policy, "always" | "unless-stopped") {
+                    out.push(CheckResult::fail(&key, &format!("stopped ({status})")));
+                }
+            }
+            other => out.push(CheckResult::fail(
+                &key,
+                &format!(
+                    "unexpected container state: {}",
+                    if other.is_empty() { "unknown" } else { other }
+                ),
+            )),
+        }
+    }
+    if counted != expected {
+        out.push(CheckResult::fail(
+            "docker:container-details",
+            &format!("Docker returned details for {counted} of {expected} containers"),
+        ));
+    }
+    out
+}
+
+pub(super) fn stacks(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let list = ctx.compose_list();
+    let readable = fs::symlink_metadata(&list).is_ok_and(|m| m.file_type().is_file());
+    let Some(text) = readable.then(|| fs::read_to_string(&list).ok()).flatten() else {
+        return vec![CheckResult::fail_now(
+            "stack:list",
+            "the managed Compose list is missing, unsafe or unreadable",
+        )];
+    };
+    let mut out = Vec::new();
+    let mut entries = 0;
+    for file in text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        entries += 1;
+        let name = std::path::Path::new(file)
+            .parent()
+            .and_then(|p| p.file_name())
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let key = format!("stack:{name}");
+        let path = ctx.paths.root().join(file.trim_start_matches('/'));
+        if !path.is_file() {
+            out.push(CheckResult::fail(
+                &key,
+                &format!("the Compose file {file} is missing"),
+            ));
+            continue;
+        }
+        let args = [
+            "compose",
+            "-f",
+            file,
+            "ps",
+            "--services",
+            "--status",
+            "running",
+        ];
+        match succeeded(ctx, "docker", &args, 40) {
+            None => out.push(CheckResult::fail(
+                &key,
+                "the state of the stack cannot be read",
+            )),
+            Some(o) if lines(&o.stdout).is_empty() => out.push(CheckResult::fail(
+                &key,
+                "no service of this managed stack is running",
+            )),
+            Some(_) => out.push(CheckResult::ok(&key)),
+        }
+    }
+    if entries == 0 {
+        out.push(CheckResult::fail_now(
+            "stack:list",
+            "no managed Compose projects are configured",
+        ));
+    }
+    out
+}
+
+pub(super) fn systemd(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    for unit in DEFAULT_SERVICES
+        .iter()
+        .copied()
+        .chain(ctx.list.services.iter().map(String::as_str))
+    {
+        let key = format!("service:{unit}");
+        if succeeded(ctx, "systemctl", &["is-active", "--quiet", unit], 10).is_some() {
+            out.push(CheckResult::ok(&key));
+        } else {
+            out.push(CheckResult::fail(&key, "the systemd unit is not active"));
+        }
+    }
+    let run = ctx.runner.run(&Command::new(
+        "systemctl",
+        &["--failed", "--no-legend", "--plain"],
+        secs(10),
+    ));
+    match run {
+        Ok(o) if o.success() => {
+            let failed: Vec<&str> = o
+                .stdout
+                .lines()
+                .filter_map(|l| l.split_whitespace().next())
+                .collect();
+            if failed.is_empty() {
+                out.push(CheckResult::ok("systemd:failed"));
+            } else {
+                out.push(CheckResult::fail(
+                    "systemd:failed",
+                    &format!("failed units: {} ", failed.join(" ")),
+                ));
+            }
+        }
+        other => {
+            let code = other.ok().and_then(|o| o.code()).unwrap_or(1);
+            out.push(CheckResult::fail(
+                "systemd:failed",
+                &format!("the list of failed units cannot be read (exit status {code})"),
+            ));
+        }
+    }
+    out
+}
+
+/// Percentage in the fifth column of the second line of `df -P` output.
+fn df_percent(text: &str) -> Option<u64> {
+    let field = text.lines().nth(1)?.split_whitespace().nth(4)?;
+    field.trim_end_matches('%').parse().ok()
+}
+
+pub(super) fn storage(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    let backup = ctx.paths.backup_mount();
+    let raid = ctx.paths.raid_mount();
+    let display = |p: &std::path::Path| {
+        let root = ctx.paths.root();
+        format!("/{}", p.strip_prefix(root).unwrap_or(p).display())
+    };
+    for path in [&backup, &raid] {
+        let (shown, arg) = (display(path), path.to_string_lossy().into_owned());
+        let key = format!("mount:{shown}");
+        if succeeded(ctx, "mountpoint", &["-q", &arg], 10).is_none() {
+            out.push(CheckResult::fail_now(&key, "not mounted"));
+            continue;
+        }
+        let options = succeeded(ctx, "findmnt", &["-rno", "OPTIONS", "--target", &arg], 10)
+            .map(|o| o.stdout.trim().to_owned())
+            .filter(|o| !o.is_empty());
+        match options {
+            None => out.push(CheckResult::fail(&key, "mount options cannot be read")),
+            Some(o) if o.split(',').any(|x| x == "ro") => out.push(CheckResult::fail_now(
+                &key,
+                "mounted read-only (I/O error?)",
+            )),
+            Some(_) => out.push(CheckResult::ok(&key)),
+        }
+    }
+    let root = ctx.paths.root().to_string_lossy().into_owned();
+    let specs = [
+        (root, 90_u64),
+        (raid.to_string_lossy().into_owned(), 90),
+        (backup.to_string_lossy().into_owned(), 92),
+    ];
+    for (arg, limit) in specs {
+        let shown = display(std::path::Path::new(&arg));
+        let used = succeeded(ctx, "df", &["-P", &arg], 15).and_then(|o| df_percent(&o.stdout));
+        let Some(used) = used else {
+            out.push(CheckResult::fail(
+                &format!("disk:{shown}"),
+                "df returned nothing (timeout or mount problem)",
+            ));
+            continue;
+        };
+        if used >= limit {
+            out.push(CheckResult::fail_now(
+                &format!("disk:{shown}"),
+                &format!("{used}% used (limit {limit}%)"),
+            ));
+        } else {
+            out.push(CheckResult::ok(&format!("disk:{shown}")));
+        }
+        let inodes = succeeded(ctx, "df", &["-Pi", &arg], 15).and_then(|o| df_percent(&o.stdout));
+        match inodes {
+            Some(i) if i >= INODE_LIMIT => out.push(CheckResult::fail_now(
+                &format!("inodes:{shown}"),
+                &format!("{i}% of the inodes are used"),
+            )),
+            _ => out.push(CheckResult::ok(&format!("inodes:{shown}"))),
+        }
+    }
+    out
+}
+
+pub(super) fn raid(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let Ok(text) = fs::read_to_string(ctx.paths.mdstat()) else {
+        return Vec::new();
+    };
+    let mut bad = String::new();
+    let mut device = "";
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.len() >= 3 && words[0].starts_with("md") && words[1] == ":" {
+            device = words[0];
+            if words[2] == "inactive" {
+                let _ = write!(bad, "{device}(inactive) ");
+            }
+        }
+        if let Some(last) = words.last()
+            && last.starts_with('[')
+            && last.ends_with(']')
+            && last.len() > 2
+            && last[1..last.len() - 1]
+                .chars()
+                .all(|c| c == 'U' || c == '_')
+            && last.contains('_')
+        {
+            let _ = write!(bad, "{device}(degraded) ");
+        }
+    }
+    if bad.is_empty() {
+        vec![CheckResult::ok("raid:mdstat")]
+    } else {
+        vec![CheckResult::fail_now(
+            "raid:mdstat",
+            &format!("RAID problem: {bad}"),
+        )]
+    }
+}
+
+pub(super) fn resources(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    let cores: u64 = succeeded(ctx, "nproc", &[], 5)
+        .and_then(|o| o.stdout.trim().parse().ok())
+        .unwrap_or(1);
+    let load = fs::read_to_string(ctx.paths.proc_dir().join("loadavg"))
+        .ok()
+        .and_then(|t| t.split_whitespace().nth(2).map(str::to_owned))
+        .filter(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
+    match load.and_then(|l| l.parse::<f64>().ok().map(|v| (l, v))) {
+        Some((text, value)) => {
+            #[allow(clippy::cast_precision_loss)]
+            let limit = cores as f64 * LOAD_FACTOR;
+            if value > limit {
+                out.push(CheckResult::fail(
+                    "res:load",
+                    &format!("15 minute load {text} on {cores} cores"),
+                ));
+            } else {
+                out.push(CheckResult::ok("res:load"));
+            }
+        }
+        None => out.push(CheckResult::fail(
+            "res:load",
+            "the load average cannot be read",
+        )),
+    }
+    let available = fs::read_to_string(ctx.paths.proc_dir().join("meminfo"))
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("MemAvailable:"))
+                .and_then(|r| r.split_whitespace().next().map(str::to_owned))
+        })
+        .and_then(|kb| kb.parse::<u64>().ok())
+        .map(|kb| kb / 1024);
+    match available {
+        None => out.push(CheckResult::fail(
+            "res:memory",
+            "available memory cannot be read",
+        )),
+        Some(mb) if mb < MEMORY_MIN_MB => out.push(CheckResult::fail(
+            "res:memory",
+            &format!("only {mb} MB of memory are available"),
+        )),
+        Some(_) => out.push(CheckResult::ok("res:memory")),
+    }
+    out
+}
+
+pub(super) fn http(ctx: &Ctx<'_>, entry: &HttpEntry) -> CheckResult {
+    let key = format!("http:{}", entry.name);
+    let command = Command::new(
+        "curl",
+        &[
+            "--silent",
+            "--max-time",
+            "10",
+            "--connect-timeout",
+            "5",
+            "--retry",
+            "1",
+            "--retry-delay",
+            "3",
+            "--user-agent",
+            "axiom-monitor",
+            "--write-out",
+            "\n%{http_code}",
+            &entry.url,
+        ],
+        secs(30),
+    );
+    let Ok(output) = ctx.runner.run(&command) else {
+        return CheckResult::fail(&key, &format!("{}: curl exit status 127", entry.name));
+    };
+    if output.status != Status::Exited(0) {
+        let reason = match output.code() {
+            Some(6) => "DNS error".to_owned(),
+            Some(7) => "connection refused".to_owned(),
+            Some(35 | 51 | 58 | 60) => "TLS error".to_owned(),
+            Some(28) | None => "timeout".to_owned(),
+            Some(n) => format!("curl exit status {n}"),
+        };
+        return CheckResult::fail(&key, &format!("{}: {reason}", entry.name));
+    }
+    let (body, code) = output
+        .stdout
+        .rsplit_once('\n')
+        .unwrap_or(("", output.stdout.as_str()));
+    let code = code.trim();
+    if !entry.codes.iter().any(|c| c == code) {
+        return CheckResult::fail(
+            &key,
+            &format!(
+                "{}: HTTP {code} (expected: {})",
+                entry.name,
+                entry.codes.join(" ")
+            ),
+        );
+    }
+    if let Some(pattern) = &entry.pattern
+        && !pattern.is_match(body)
+    {
+        return CheckResult::fail(
+            &key,
+            &format!(
+                "{}: the response does not contain the expected content",
+                entry.name
+            ),
+        );
+    }
+    CheckResult::ok(&key)
+}
+
+/// Epoch of `Jan 18 06:04:16 2027 GMT` (openssl `notAfter`).
+pub(super) fn parse_not_after(text: &str) -> Option<i64> {
+    let value = text.trim().split_once('=')?.1;
+    let words: Vec<&str> = value.split_whitespace().collect();
+    if words.len() < 4 {
+        return None;
+    }
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .iter()
+    .position(|m| *m == words[0])?;
+    let day: i8 = words[1].parse().ok()?;
+    let mut time = words[2].split(':');
+    let (h, m, s): (i8, i8, i8) = (
+        time.next()?.parse().ok()?,
+        time.next()?.parse().ok()?,
+        time.next()?.parse().ok()?,
+    );
+    let year: i16 = words[3].parse().ok()?;
+    let date =
+        jiff::civil::DateTime::new(year, i8::try_from(month + 1).ok()?, day, h, m, s, 0).ok()?;
+    jiff::tz::TimeZone::UTC
+        .to_timestamp(date)
+        .ok()
+        .map(jiff::Timestamp::as_second)
+}
+
+pub(super) fn tls(ctx: &Ctx<'_>, host: &str) -> CheckResult {
+    let key = format!("tls:{host}");
+    let connect = format!("{host}:443");
+    let certificate = ctx
+        .runner
+        .run(&Command::new(
+            "openssl",
+            &["s_client", "-servername", host, "-connect", &connect],
+            secs(15),
+        ))
+        .ok()
+        .map(|o| o.stdout);
+    let end = certificate.and_then(|cert| {
+        let command = Command::new("openssl", &["x509", "-noout", "-enddate"], secs(10))
+            .stdin(cert.into_bytes());
+        ctx.runner.run(&command).ok().filter(Output::success)
+    });
+    let Some(expiry) = end.and_then(|o| parse_not_after(&o.stdout)) else {
+        return CheckResult::fail(&key, "the certificate cannot be read");
+    };
+    let days = (expiry - ctx.now) / 86_400;
+    if days < TLS_MIN_DAYS {
+        CheckResult::fail_now(&key, &format!("the certificate expires in {days} days"))
+    } else {
+        CheckResult::ok(&key)
+    }
+}

@@ -1,0 +1,72 @@
+//! The monitor: read-only checks of the whole server, with a small state
+//! machine that turns check results into alerts (`docs/verhalten/monitor.md`).
+//!
+//! A check yields a [`CheckResult`] per key (`<domain>:<thing>`). The state
+//! (`monitor-state.tsv`) counts consecutive failures; a problem is reported
+//! once it reached its threshold, reminded after a while and announced as
+//! recovered when it ends. None of the checks changes the system.
+
+pub mod checks;
+mod list;
+mod run;
+mod settings;
+mod state;
+
+pub use list::{HttpEntry, MonitorList};
+pub use run::{AioState, DryRun, Outcome, dry_run, quiet_reason, run};
+pub use settings::{OutOfRange, Settings};
+pub use state::{Entry, Evaluation, Reporter, Store, hold, record_alive, release, status};
+
+/// Result of one check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckResult {
+    /// `<domain>:<thing>`, whitespace replaced by `_`.
+    pub key: String,
+    /// True if the check found nothing wrong.
+    pub ok: bool,
+    /// What is wrong (single line, at most 300 characters); empty if ok.
+    pub detail: String,
+    /// Consecutive failures needed before an alert; `None` = the setting.
+    pub threshold: Option<u32>,
+}
+
+impl CheckResult {
+    /// A passing result.
+    #[must_use]
+    pub fn ok(key: &str) -> Self {
+        Self::new(key, true, "", None)
+    }
+
+    /// A failing result with the default threshold.
+    #[must_use]
+    pub fn fail(key: &str, detail: &str) -> Self {
+        Self::new(key, false, detail, None)
+    }
+
+    /// A failing result that alerts at once.
+    #[must_use]
+    pub fn fail_now(key: &str, detail: &str) -> Self {
+        Self::new(key, false, detail, Some(1))
+    }
+
+    fn new(key: &str, ok: bool, detail: &str, threshold: Option<u32>) -> Self {
+        let key: String = key
+            .chars()
+            .map(|c| if c.is_whitespace() { '_' } else { c })
+            .collect();
+        let detail: String = detail
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(300)
+            .collect();
+        Self {
+            key,
+            ok,
+            detail,
+            threshold,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

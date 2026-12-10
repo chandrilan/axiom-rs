@@ -1,0 +1,632 @@
+//! Checks that read the marker files of the other AXIOM parts.
+
+use super::{
+    BACKUP_MAX_HOURS, BORG_CHECK_MAX_DAYS, Ctx, REBOOT_PENDING_GRACE, STALE_RUN_SECONDS,
+    TICK_MAX_AGE, TOOLS_MAX_DAYS,
+};
+use crate::exec::PRODUCTION_PATH;
+use crate::monitor::CheckResult;
+use crate::monitor::state::{read_epoch, read_value, state_file};
+use crate::state::{RunState, RunStatus};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// State of the run marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunKind {
+    None,
+    /// A live process is working.
+    Active,
+    /// Left over: dead process, other boot, or a failed/interrupted state.
+    Stale,
+}
+
+/// The classified run marker.
+#[derive(Clone, Debug)]
+pub struct RunMarkerInfo {
+    pub kind: RunKind,
+    pub detail: String,
+    /// Start of the run (0 if unknown).
+    pub started: i64,
+}
+
+fn exists_or_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+/// Classifies the run marker (`active-run`).
+#[must_use]
+pub fn inspect_run_marker(ctx: &Ctx<'_>) -> RunMarkerInfo {
+    let none = |kind, detail: &str| RunMarkerInfo {
+        kind,
+        detail: detail.to_owned(),
+        started: 0,
+    };
+    let state = RunState::new(ctx.paths.run_marker());
+    let marker = match state.read() {
+        Ok(None) => return none(RunKind::None, ""),
+        Ok(Some(m)) => m,
+        Err(_) => return none(RunKind::Stale, "the run marker is not a regular file"),
+    };
+    let detail = format!("status={}, phase={}", marker.status.as_str(), marker.phase);
+    let started = marker.started_at.max(0);
+    if marker.status == RunStatus::FailedRecovered {
+        return RunMarkerInfo {
+            kind: RunKind::None,
+            detail,
+            started,
+        };
+    }
+    let alive = ctx.paths.proc_dir().join(marker.pid.to_string()).exists();
+    if marker.status == RunStatus::Running && alive {
+        let current = fs::read_to_string(ctx.paths.proc_dir().join("sys/kernel/random/boot_id"))
+            .ok()
+            .map(|t| t.trim().to_owned());
+        let same_boot = current.is_none_or(|c| {
+            marker.boot_id.is_empty() || marker.boot_id == c || marker.boot_id == "unknown"
+        });
+        if same_boot {
+            return RunMarkerInfo {
+                kind: RunKind::Active,
+                detail,
+                started,
+            };
+        }
+    }
+    RunMarkerInfo {
+        kind: RunKind::Stale,
+        detail,
+        started,
+    }
+}
+
+pub(super) fn run_marker(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let info = inspect_run_marker(ctx);
+    let mut out = Vec::new();
+    match info.kind {
+        RunKind::None => {
+            out.push(CheckResult::ok("run:unfinished"));
+            out.push(CheckResult::ok("run:duration"));
+        }
+        RunKind::Active => {
+            out.push(CheckResult::ok("run:unfinished"));
+            let limit = ctx.options.long_run_limit;
+            if info.started > 0 && ctx.now - info.started > limit {
+                out.push(CheckResult::fail_now(
+                    "run:duration",
+                    &format!(
+                        "a run has been active for {} min (usual: {} min at most; {})",
+                        (ctx.now - info.started) / 60,
+                        limit / 60,
+                        info.detail
+                    ),
+                ));
+            } else {
+                out.push(CheckResult::ok("run:duration"));
+            }
+        }
+        RunKind::Stale => {
+            out.push(CheckResult::ok("run:duration"));
+            let modified = file_epoch(&ctx.paths.run_marker()).unwrap_or(ctx.now);
+            if ctx.now - modified > STALE_RUN_SECONDS {
+                out.push(CheckResult::fail_now(
+                    "run:unfinished",
+                    &format!(
+                        "an unfinished run is left over ({}); recovery has not resolved it",
+                        info.detail
+                    ),
+                ));
+            } else {
+                out.push(CheckResult::ok("run:unfinished"));
+            }
+        }
+    }
+    out
+}
+
+/// Modification time of a file in epoch seconds.
+pub(crate) fn file_epoch(path: &Path) -> Option<i64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    match modified.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).ok(),
+        Err(_) => None,
+    }
+}
+
+/// `age` of a marker timestamp that must not lie in the future.
+fn marker_age(now: i64, stamp: i64) -> Option<i64> {
+    (stamp <= now).then_some(now - stamp)
+}
+
+pub(super) fn backups(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    let now = ctx.now;
+    let limit_hours = ctx.settings.missed_run_hours;
+    let limit_seconds = i64::try_from(limit_hours * 3600).unwrap_or(i64::MAX);
+    let nightly = state_file(ctx.paths, "last-nightly");
+    let success = state_file(ctx.paths, "last-successful-backup");
+    let aio_success = state_file(ctx.paths, "last-successful-aio-backup");
+    let nightly_present = fs::symlink_metadata(&nightly).is_ok_and(|m| m.file_type().is_file());
+    if nightly_present {
+        let status = read_value(&nightly, "status").unwrap_or_else(|| "unknown".to_owned());
+        let finished = read_epoch(&nightly, "finished_at").unwrap_or(0);
+        let reboot_marker = state_file(ctx.paths, "planned-reboot");
+        match marker_age(now, finished)
+            .filter(|_| finished > 0 || read_epoch(&nightly, "finished_at").is_some())
+        {
+            None => out.push(CheckResult::fail_now(
+                "run:missed",
+                "the nightly run marker has an invalid or future timestamp",
+            )),
+            Some(age) => {
+                if status != "ok" && status != "reboot-pending" {
+                    out.push(CheckResult::fail_now(
+                        "run:missed",
+                        &format!(
+                            "the last nightly run ended with status {status} {} h ago; no successful run since",
+                            age / 3600
+                        ),
+                    ));
+                } else if status == "reboot-pending"
+                    && age > REBOOT_PENDING_GRACE
+                    && exists_or_link(&reboot_marker)
+                {
+                    out.push(CheckResult::fail_now(
+                        "run:missed",
+                        &format!(
+                            "the nightly run requested a reboot {} min ago and the planned-reboot marker is still there; boot recovery has not confirmed the restart",
+                            age / 60
+                        ),
+                    ));
+                } else if age > limit_seconds {
+                    out.push(CheckResult::fail_now(
+                        "run:missed",
+                        &format!(
+                            "no successful nightly run for {} h (limit {limit_hours} h)",
+                            age / 3600
+                        ),
+                    ));
+                } else {
+                    out.push(CheckResult::ok("run:missed"));
+                }
+            }
+        }
+        out.push(backup_marker(
+            now,
+            read_epoch(&success, "timestamp"),
+            "backup:manual-borg",
+            "the local backup marker is dated in the future",
+            "no confirmed local backup for",
+            "no confirmed local backup is recorded",
+        ));
+    } else if let Some(stamp) = read_epoch(&success, "timestamp") {
+        match marker_age(now, stamp) {
+            None => out.push(CheckResult::fail_now(
+                "run:missed",
+                "the local backup marker is dated in the future",
+            )),
+            Some(age) if age > limit_seconds => out.push(CheckResult::fail_now(
+                "run:missed",
+                &format!(
+                    "no successful backup run was confirmed for {} h (limit {limit_hours} h)",
+                    age / 3600
+                ),
+            )),
+            Some(_) => out.push(CheckResult::ok("run:missed")),
+        }
+    } else {
+        out.push(CheckResult::fail_now(
+            "run:missed",
+            "no confirmed successful backup run is recorded",
+        ));
+    }
+    out.push(aio_backup(ctx, &aio_success));
+    out
+}
+
+fn backup_marker(
+    now: i64,
+    stamp: Option<i64>,
+    key: &str,
+    future: &str,
+    old_prefix: &str,
+    missing: &str,
+) -> CheckResult {
+    match stamp {
+        None => CheckResult::fail_now(key, missing),
+        Some(s) => match marker_age(now, s) {
+            None => CheckResult::fail_now(key, future),
+            Some(age) if age > BACKUP_MAX_HOURS * 3600 => {
+                CheckResult::fail_now(key, &format!("{old_prefix} {} h", age / 3600))
+            }
+            Some(_) => CheckResult::ok(key),
+        },
+    }
+}
+
+fn aio_backup(ctx: &Ctx<'_>, marker: &Path) -> CheckResult {
+    let key = "backup:aio-borg";
+    if exists_or_link(marker) {
+        return match read_epoch(marker, "timestamp") {
+            None => CheckResult::fail_now(key, "the AIO backup marker is malformed or unreadable"),
+            Some(_) => backup_marker(
+                ctx.now,
+                read_epoch(marker, "timestamp"),
+                key,
+                "the AIO backup marker is dated in the future",
+                "no confirmed AIO backup for",
+                "",
+            ),
+        };
+    }
+    let repo = ctx
+        .options
+        .aio_borg_repo
+        .clone()
+        .unwrap_or_else(|| ctx.paths.backup_mount().join("nextcloud-aio/borg"));
+    let repo = if repo.starts_with(ctx.paths.root()) {
+        repo
+    } else {
+        ctx.paths
+            .root()
+            .join(repo.strip_prefix("/").unwrap_or(&repo))
+    };
+    if !repo.is_dir() {
+        return CheckResult::fail_now(key, "the AIO repository path is missing");
+    }
+    let window = Duration::from_secs(u64::try_from(BACKUP_MAX_HOURS * 3600).unwrap_or(0));
+    if recent_file(&repo, 1, window) {
+        CheckResult::ok(key)
+    } else {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "no file in the AIO repository changed for more than {BACKUP_MAX_HOURS} h (file time only; no confirmed marker exists yet)"
+            ),
+        )
+    }
+}
+
+/// Is there a regular file (name without `lock`) below `dir`, at most two
+/// levels deep, changed within `window`?
+fn recent_file(dir: &Path, depth: u32, window: Duration) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file() {
+            let fresh = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age < window);
+            if fresh && !entry.file_name().to_string_lossy().contains("lock") {
+                return true;
+            }
+        } else if meta.is_dir() && depth < 2 && recent_file(&entry.path(), depth + 1, window) {
+            return true;
+        }
+    }
+    false
+}
+
+fn command_exists(ctx: &Ctx<'_>, name: &str) -> bool {
+    PRODUCTION_PATH.split(':').any(|dir| {
+        ctx.paths
+            .root()
+            .join(dir.trim_start_matches('/'))
+            .join(name)
+            .is_file()
+    })
+}
+
+fn timeshift_enabled(ctx: &Ctx<'_>) -> bool {
+    match ctx.options.timeshift_enabled {
+        Some(flag) => flag,
+        None => {
+            command_exists(ctx, "timeshift")
+                && ctx
+                    .paths
+                    .root()
+                    .join("etc/timeshift/timeshift.json")
+                    .is_file()
+        }
+    }
+}
+
+fn is_snapshot_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 19
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 | 13 | 16 => *c == b'-',
+            10 => *c == b'_',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+fn snapshot_epoch(ctx: &Ctx<'_>, name: &str) -> Option<i64> {
+    let n = |range: std::ops::Range<usize>| name.get(range)?.parse::<i16>().ok();
+    let date = jiff::civil::DateTime::new(
+        n(0..4)?,
+        i8::try_from(n(5..7)?).ok()?,
+        i8::try_from(n(8..10)?).ok()?,
+        i8::try_from(n(11..13)?).ok()?,
+        i8::try_from(n(14..16)?).ok()?,
+        i8::try_from(n(17..19)?).ok()?,
+        0,
+    )
+    .ok()?;
+    ctx.zone
+        .to_timestamp(date)
+        .ok()
+        .map(jiff::Timestamp::as_second)
+}
+
+pub(super) fn timeshift(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let key = "backup:timeshift";
+    if !timeshift_enabled(ctx) {
+        return Vec::new();
+    }
+    let dir = ctx
+        .options
+        .timeshift_snapshot_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("/mnt/data-backup/timeshift/snapshots"));
+    let shown = dir.display().to_string();
+    let dir = ctx.paths.root().join(dir.strip_prefix("/").unwrap_or(&dir));
+    if !dir.is_dir() {
+        return vec![CheckResult::fail_now(
+            key,
+            &format!(
+                "the Timeshift snapshot directory {shown} is missing (backup disk not mounted?)"
+            ),
+        )];
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return vec![CheckResult::fail_now(
+            key,
+            "the Timeshift snapshot directory cannot be read within 30 s",
+        )];
+    };
+    let newest = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| is_snapshot_name(n))
+        .max();
+    let Some(newest) = newest else {
+        return vec![CheckResult::fail_now(
+            key,
+            &format!("no Timeshift snapshot exists in {shown}"),
+        )];
+    };
+    let Some(epoch) = snapshot_epoch(ctx, &newest) else {
+        return vec![CheckResult::fail_now(
+            key,
+            &format!("the newest Timeshift snapshot name {newest} cannot be read"),
+        )];
+    };
+    let age = ctx.now - epoch;
+    vec![if epoch > ctx.now + 3600 {
+        CheckResult::fail_now(
+            key,
+            &format!("the newest Timeshift snapshot ({newest}) is dated in the future"),
+        )
+    } else if age > BACKUP_MAX_HOURS * 3600 {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "the newest Timeshift snapshot ({newest}) is {} h old (limit {BACKUP_MAX_HOURS} h)",
+                age / 3600
+            ),
+        )
+    } else {
+        CheckResult::ok(key)
+    }]
+}
+
+pub(super) fn borg_results(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    for id in ["aio-borg", "manual-borg"] {
+        let key = format!("borgcheck:{id}");
+        let file = state_file(ctx.paths, &format!("borg-check-{id}"));
+        let Ok(meta) = fs::symlink_metadata(&file) else {
+            out.push(CheckResult::fail_now(
+                &key,
+                "no repository check result has ever been recorded",
+            ));
+            continue;
+        };
+        if !meta.file_type().is_file() || fs::File::open(&file).is_err() {
+            out.push(CheckResult::fail_now(
+                &key,
+                "the repository check result file is unsafe or unreadable",
+            ));
+            continue;
+        }
+        let status = read_value(&file, "status").unwrap_or_else(|| "unknown".to_owned());
+        let Some(age) = read_epoch(&file, "finished_at").and_then(|f| marker_age(ctx.now, f))
+        else {
+            out.push(CheckResult::fail_now(
+                &key,
+                "the repository check result has an invalid or future timestamp",
+            ));
+            continue;
+        };
+        out.push(match status.as_str() {
+            "ok" if age > BORG_CHECK_MAX_DAYS * 86_400 => CheckResult::fail_now(
+                &key,
+                &format!("the last successful check is {} days old", age / 86_400),
+            ),
+            "ok" => CheckResult::ok(&key),
+            "failed" => CheckResult::fail_now(
+                &key,
+                &format!(
+                    "the last repository check failed {} h ago; run 'axiom borg check' after fixing it",
+                    age / 3600
+                ),
+            ),
+            "deferred" => CheckResult::fail_now(
+                &key,
+                "the last scheduled check was deferred (repository busy)",
+            ),
+            _ => CheckResult::fail_now(&key, "the result file of the last check is unreadable"),
+        });
+    }
+    out
+}
+
+pub(super) fn offsite_pull(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let key = "offsite:pull";
+    let file = state_file(ctx.paths, "last-offsite-pull");
+    let Ok(meta) = fs::symlink_metadata(&file) else {
+        return Vec::new();
+    };
+    if !meta.file_type().is_file() || fs::File::open(&file).is_err() {
+        return vec![CheckResult::fail_now(
+            key,
+            "the offsite pull record is unsafe or unreadable",
+        )];
+    }
+    let Some(served) = read_epoch(&file, "served_at") else {
+        return vec![CheckResult::fail_now(
+            key,
+            "the offsite pull record is malformed",
+        )];
+    };
+    if served > ctx.now + 3600 {
+        return vec![CheckResult::fail_now(
+            key,
+            "the offsite pull record is dated in the future",
+        )];
+    }
+    let age = ctx.now - served;
+    let limit = i64::try_from(ctx.settings.offsite_pull_overdue).unwrap_or(i64::MAX);
+    vec![if age > limit {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "the Pi has not pulled for {} h (limit {} h); check the Pi, its power and the Tor connection",
+                age / 3600,
+                limit / 3600
+            ),
+        )
+    } else {
+        CheckResult::ok(key)
+    }]
+}
+
+pub(super) fn tools_review(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let key = "tools:review";
+    let file = state_file(ctx.paths, "tool-versions");
+    if !exists_or_link(&file) {
+        return vec![CheckResult::fail_now(
+            key,
+            "no tool version review has ever been recorded",
+        )];
+    }
+    let Some(checked) = read_epoch(&file, "checked_at") else {
+        return vec![CheckResult::fail_now(
+            key,
+            "the tool version review record is malformed or unreadable",
+        )];
+    };
+    if checked > ctx.now {
+        return vec![CheckResult::fail_now(
+            key,
+            "the tool version review timestamp is in the future",
+        )];
+    }
+    let age = (ctx.now - checked) / 86_400;
+    vec![if age > TOOLS_MAX_DAYS {
+        CheckResult::fail_now(
+            key,
+            &format!("the quarterly tool version review is {age} days old"),
+        )
+    } else {
+        CheckResult::ok(key)
+    }]
+}
+
+pub(super) fn tick(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+    let schedule = state_file(ctx.paths, "schedule-state");
+    if !fs::symlink_metadata(&schedule).is_ok_and(|m| m.file_type().is_file()) {
+        return Vec::new();
+    }
+    let status = ctx.paths.run_dir().join("tick-status");
+    if !fs::symlink_metadata(&status).is_ok_and(|m| m.file_type().is_file()) {
+        return vec![CheckResult::fail_now(
+            "tick:heartbeat",
+            "the tick has not run since the boot (is the cron line 'axiom tick' in place and cron running?)",
+        )];
+    }
+    let mut out = Vec::new();
+    let last = read_epoch(&status, "last_tick");
+    out.push(match last {
+        None => CheckResult::fail_now("tick:heartbeat", "the tick status file is unreadable"),
+        Some(t) if ctx.now - t > TICK_MAX_AGE => CheckResult::fail_now(
+            "tick:heartbeat",
+            &format!(
+                "the tick last ran {} min ago (cron stopped or the tick line removed?)",
+                (ctx.now - t) / 60
+            ),
+        ),
+        Some(_) => CheckResult::ok("tick:heartbeat"),
+    });
+    let state = read_value(&status, "state").unwrap_or_default();
+    out.push(match state.as_str() {
+        "ok" => CheckResult::ok("tick:state"),
+        "config-invalid" => CheckResult::fail(
+            "tick:state",
+            "schedule.conf is invalid; the tick uses the default schedules ('axiom schedule check')",
+        ),
+        "clock-backwards" => CheckResult::fail(
+            "tick:state",
+            "the clock is behind a recorded start; the affected jobs start nothing until it has caught up ('axiom schedule check' names them, 'axiom schedule reset JOB' starts anew)",
+        ),
+        "overrun" => CheckResult::fail(
+            "tick:state",
+            "a tick took longer than its time limit within the last hour",
+        ),
+        other => CheckResult::fail(
+            "tick:state",
+            &format!(
+                "the tick reports state '{}' (see {})",
+                if other.is_empty() { "unknown" } else { other },
+                ctx.paths.log_file().display()
+            ),
+        ),
+    });
+    let text = fs::read_to_string(&schedule).unwrap_or_default();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('|').collect();
+        let job = f.first().copied().unwrap_or("");
+        let valid = !job.is_empty()
+            && job.len() <= 32
+            && job.starts_with(|c: char| c.is_ascii_lowercase())
+            && job.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        if !valid {
+            continue;
+        }
+        let slot = f.get(1).copied().unwrap_or("");
+        let key = format!("schedule:{job}");
+        out.push(match f.get(3).copied().unwrap_or("") {
+            "missed" => CheckResult::fail(
+                &key,
+                &format!("the slot {slot} of {job} was missed (outside its catch-up window); 'axiom schedule {job}' shows the next run"),
+            ),
+            "start-failed" => CheckResult::fail(
+                &key,
+                &format!("the tick could not start {job} for the slot {slot}"),
+            ),
+            "clock-reset" => CheckResult::fail(
+                &key,
+                &format!("the record of {job} lay more than a day in the future (wrong clock); the tick started counting anew from {slot}"),
+            ),
+            _ => CheckResult::ok(&key),
+        });
+    }
+    out
+}

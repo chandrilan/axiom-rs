@@ -6,3 +6,4 @@
 - feat: Grundgerüst (Phase B): Konfiguration (TOML), Fehler und Exit-Codes, Pfade, Schwärzung, Log, Prozessaufruf mit Zeitlimit, Sperren, Laufmarker, Historie (SQLite), Meldungen (Matrix, Mail, Datei), Zeitplan (Ausdrücke, Slots, Entscheidung), CLI (`version`, `help`, `config validate`)
 - feat: Health (Phase C, Schritt 1): SMART, RAID, Kernel-Log, Zustandsdatei, `axiom health [status]`
 - feat: History-Anzeige (Phase C, Schritt 1): `axiom history show`, Laufzeitgrenze, Speicherprognose; `Clock` im CLI
+- feat: Monitor (Phase C, Schritt 1): alle Prüfungen (Docker, Stacks, systemd, Speicher, RAID, Ressourcen, Backups, Borg-Check, Tool-Review, Taktgeber, Offsite-Pull, Timeshift, HTTP, TLS, Laufmarker), Zustandsautomat mit Schwelle, Erinnerung und Entwarnung, Ruhezeiten, Lauf mit Sperre, `axiom monitor status|hold|release|run --dry-run`

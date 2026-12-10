@@ -20,6 +20,7 @@ Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), ke
 | `schedule` | Zeitplan-Ausdrücke, Slots (Sommerzeit-fest), Nachholfenster, `decide` (reine Funktion je Job) |
 | `cli` | Argumente, Hilfe, Version, `config validate`, `health status`; `Clock` (Zeit und Zone als Parameter) |
 | `health` | Gesundheitsprüfung: SMART, RAID, Kernel-Log in einem Zustandsmodell (`health-state.tsv`), Alarm nur bei neu oder verschärft; Anzeige |
+| `monitor` | Überwachung: `checks` (alle Prüfungen, Ergebnisse je Schlüssel `<Bereich>:<Ding>`, parallel, nur lesend), `state` (Zähler, Schwelle, Erinnerung, Entwarnung, Zustellung, `status`/`hold`/`release`), `run` (Ruhezeiten, Sperre, Lauf, Trockenlauf), `list` (`monitor.list`), `settings`. Die Liste `managed-compose.list` liegt vorläufig in `/etc/axiom`; die AIO-Abfrage kommt als `AioState` von außen |
 | `history` (Auswertung) | `history show` (Anzeige wie Bash, Felder in Schreibreihenfolge), Laufzeitgrenze für den Monitor, Speicherprognose mit Meldung |
 | `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
 

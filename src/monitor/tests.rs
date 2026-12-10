@@ -1,0 +1,1053 @@
+//! Tests of the monitor: unit tests of each part and one run against the
+//! recorded outputs of the real server.
+
+use super::checks::{self, Ctx, Options};
+use super::state::Reporter;
+use super::{CheckResult, MonitorList, Settings, Store};
+use crate::monitor;
+use crate::notify::Level;
+use crate::testing::{Bench, fixture, section};
+use jiff::tz::TimeZone;
+
+const NOW: i64 = 1_796_899_100;
+
+fn berlin() -> TimeZone {
+    TimeZone::get("Europe/Berlin").unwrap()
+}
+
+fn redact(text: &str) -> String {
+    text.to_owned()
+}
+
+fn fail(key: &str) -> CheckResult {
+    CheckResult::fail(key, "broken")
+}
+
+// --- list and settings ---------------------------------------------------
+
+#[test]
+fn list_parses_entries_and_reports_the_last_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("monitor.list");
+    std::fs::write(
+        &path,
+        "# comment\n\nhttp|Web|https://a.example/x|200 301|ok.*\ncontainer|db\nservice|crowdsec\nignore-container|^tmp-\nhttp|Bad|ftp://x\nbogus|x\n",
+    )
+    .unwrap();
+    let list = MonitorList::load(&path);
+    assert_eq!(list.http.len(), 1);
+    assert_eq!(list.http[0].codes, ["200", "301"]);
+    assert_eq!(list.containers, ["db"]);
+    assert_eq!(list.services, ["crowdsec"]);
+    assert!(list.ignore_containers.unwrap().is_match("tmp-1"));
+    assert_eq!(list.problem.as_deref(), Some("line 8: unknown entry type"));
+}
+
+#[test]
+fn list_rejects_invalid_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("monitor.list");
+    for (line, problem) in [
+        ("http|n|https://a|20", "invalid http entry"),
+        ("http|n|https://a|200|(", "invalid regular expression"),
+        ("container|-x", "invalid container entry"),
+        ("service|a b", "invalid service entry"),
+        ("ignore-container|", "invalid ignore-container entry"),
+    ] {
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        let list = MonitorList::load(&path);
+        assert_eq!(list.problem, Some(format!("line 1: {problem}")), "{line}");
+    }
+}
+
+#[test]
+fn missing_list_is_a_problem() {
+    let list = MonitorList::load(std::path::Path::new("/nonexistent/monitor.list"));
+    assert_eq!(
+        list.problem.as_deref(),
+        Some("/nonexistent/monitor.list is missing")
+    );
+}
+
+// --- state machine -------------------------------------------------------
+
+#[test]
+fn problem_alerts_when_the_threshold_is_reached() {
+    let settings = Settings::default();
+    let mut store = Store::default();
+    let results = [fail("container:db")];
+    let first = store.evaluate(&results, &settings, NOW, &redact);
+    assert!(first.new.is_empty(), "threshold 2: no alert yet");
+    let second = store.evaluate(&results, &settings, NOW + 300, &redact);
+    assert_eq!(second.new, ["container:db"]);
+}
+
+#[test]
+fn threshold_one_alerts_at_once_and_ok_forgets_unalerted() {
+    let settings = Settings::default();
+    let mut store = Store::default();
+    let e = store.evaluate(
+        &[CheckResult::fail_now("mount:/x", "gone")],
+        &settings,
+        NOW,
+        &redact,
+    );
+    assert_eq!(e.new, ["mount:/x"]);
+    let mut store = Store::default();
+    store.evaluate(&[fail("a:b")], &settings, NOW, &redact);
+    let e = store.evaluate(&[CheckResult::ok("a:b")], &settings, NOW + 1, &redact);
+    assert!(e.recovered.is_empty());
+    assert!(store.entries().is_empty());
+}
+
+#[test]
+fn reminder_after_the_remind_period_and_recovery() {
+    let settings = Settings::default();
+    let bench = Bench::new();
+    let zone = berlin();
+    let reporter = |now| Reporter {
+        paths: &bench.paths,
+        notify: &bench.notify,
+        logger: &bench.logger,
+        hostname: "srv",
+        zone: &zone,
+        now,
+    };
+    let mut store = Store::default();
+    let down = [CheckResult::fail_now(
+        "service:ssh",
+        "the systemd unit is not active",
+    )];
+    let eval = store.evaluate(&down, &settings, NOW, &redact);
+    reporter(NOW).report(&mut store, &eval);
+    let sent = bench.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(sent[0].1, "Monitoring: service ssh");
+    assert!(sent[0].2.contains(
+        "New problems:\n  - service ssh: the systemd unit is not active (since 10.12. 11:38)"
+    ));
+    assert!(
+        sent[0]
+            .2
+            .starts_with("Host: srv\nTime: 2026-12-10 11:38:20 CET\n")
+    );
+    // No reminder before 24 h, one after.
+    let eval = store.evaluate(&down, &settings, NOW + 3600, &redact);
+    assert!(eval.remind.is_empty());
+    let later = NOW + 25 * 3600;
+    let eval = store.evaluate(&down, &settings, later, &redact);
+    assert_eq!(eval.remind, ["service:ssh"]);
+    reporter(later).report(&mut store, &eval);
+    let sent = bench.notify.sent();
+    assert!(sent[1].2.contains(
+        "Still open (reminder):\n  - service ssh: the systemd unit is not active (open for 1 d 1 h)"
+    ));
+    // Recovery.
+    let eval = store.evaluate(
+        &[CheckResult::ok("service:ssh")],
+        &settings,
+        later + 60,
+        &redact,
+    );
+    assert_eq!(eval.recovered, ["service:ssh"]);
+    reporter(later + 60).report(&mut store, &eval);
+    let sent = bench.notify.sent();
+    assert_eq!(sent[2].0, Level::Info);
+    assert_eq!(sent[2].1, "Monitoring: recovered - service ssh");
+    assert_eq!(
+        sent[2].2,
+        "Host: srv\n  - service ssh (problem lasted 1 d 1 h)\n"
+    );
+    assert!(store.entries().is_empty());
+}
+
+#[test]
+fn undelivered_alert_is_repeated_and_delivery_failure_backs_off() {
+    use crate::notify::{Channel, RecordingNotify};
+    let bench = Bench::new();
+    let notify = RecordingNotify::new(Channel::None);
+    let zone = berlin();
+    let settings = Settings::default();
+    let reporter = |now| Reporter {
+        paths: &bench.paths,
+        notify: &notify,
+        logger: &bench.logger,
+        hostname: "srv",
+        zone: &zone,
+        now,
+    };
+    let mut store = Store::default();
+    let down = [CheckResult::fail_now("disk:/", "95% used (limit 90%)")];
+    let eval = store.evaluate(&down, &settings, NOW, &redact);
+    reporter(NOW).report(&mut store, &eval);
+    assert_eq!(notify.sent().len(), 1);
+    assert_eq!(
+        store.entries()["disk:/"].alerted,
+        0,
+        "not delivered: not alerted"
+    );
+    assert!(
+        bench
+            .read("var/lib/axiom/monitor-delivery-failed")
+            .starts_with("failed_at=")
+    );
+    // Within the hour: no new attempt.
+    let eval = store.evaluate(&down, &settings, NOW + 300, &redact);
+    reporter(NOW + 300).report(&mut store, &eval);
+    assert_eq!(notify.sent().len(), 1);
+    // After the hour: tried again.
+    let eval = store.evaluate(&down, &settings, NOW + 3700, &redact);
+    reporter(NOW + 3700).report(&mut store, &eval);
+    assert_eq!(notify.sent().len(), 2);
+}
+
+#[test]
+fn state_file_round_trips_and_skips_malformed_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("monitor-state.tsv");
+    std::fs::write(
+        &path,
+        "a:b\t2\t100\t150\t150\t200\tdetail text\nbroken line\nc:d\tx\t1\t1\t1\t1\t\n",
+    )
+    .unwrap();
+    let (store, malformed) = Store::load(&path);
+    assert_eq!(malformed, 2);
+    assert_eq!(store.entries().len(), 1);
+    store.save(&path).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "a:b\t2\t100\t150\t150\t200\tdetail text\n"
+    );
+}
+
+#[test]
+fn entries_of_vanished_checks_are_dropped_after_a_week() {
+    let settings = Settings::default();
+    let mut store = Store::default();
+    store.evaluate(&[fail("old:check")], &settings, NOW, &redact);
+    store.evaluate(&[], &settings, NOW + 600_000, &redact);
+    assert_eq!(store.entries().len(), 1);
+    store.evaluate(&[], &settings, NOW + 700_000, &redact);
+    assert!(store.entries().is_empty());
+}
+
+#[test]
+fn status_hold_and_release() {
+    let bench = Bench::new();
+    let zone = berlin();
+    let text = monitor::status(&bench.paths, &zone, NOW);
+    assert_eq!(
+        text,
+        "monitor-last-run: never\nmonitor-hold: none\nmonitor-open-problems: none\nundelivered-messages: 0\n"
+    );
+    let msg = monitor::hold(&bench.paths, &zone, NOW, Some("30")).unwrap();
+    assert_eq!(msg, "Monitor alerts are on hold until 2026-12-10 12:08:20.");
+    assert!(
+        monitor::status(&bench.paths, &zone, NOW)
+            .contains("monitor-hold: until 2026-12-10 12:08:20\n")
+    );
+    assert_eq!(
+        monitor::release(&bench.paths).unwrap(),
+        "The monitor hold was removed."
+    );
+    for bad in ["0", "1441", "abc", "012", "123456"] {
+        let err = monitor::hold(&bench.paths, &zone, NOW, Some(bad)).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Usage: axiom monitor hold [MINUTES]; MINUTES must be between 1 and 1440."
+        );
+    }
+    assert!(
+        monitor::hold(&bench.paths, &zone, NOW, None)
+            .unwrap()
+            .ends_with("12:38:20.")
+    );
+}
+
+#[test]
+fn status_lists_open_and_pending_problems() {
+    let bench = Bench::new();
+    bench.write(
+        "var/lib/axiom/monitor-state.tsv",
+        "container:db\t3\t1796890000\t1796890100\t1796890100\t1796899000\tnot running\nres:load\t1\t1796899000\t0\t0\t1796899000\thigh\n",
+    );
+    bench.write("var/lib/axiom/monitor-last-run", "last_run=1796898605\n");
+    bench.write(
+        "var/lib/axiom/monitor-delivery-failed",
+        "failed_at=1796899000\n",
+    );
+    let text = monitor::status(&bench.paths, &berlin(), NOW);
+    assert_eq!(
+        text,
+        "monitor-last-run: 495s ago\nmonitor-hold: none\nmonitor-open-problems: 1\n  container db since 2026-12-10 09:06: not running\nmonitor-failing-below-threshold: 1\nmonitor-delivery: failed at 2026-12-10 11:36:40; repeating later\nundelivered-messages: 0\n"
+    );
+}
+
+// --- the real server -------------------------------------------------------
+
+fn df_reply(text: &str, row: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    format!("{}\n{}\n", lines[0], lines[row])
+}
+
+/// A bench that looks like the real server on 2026-12-10.
+#[allow(clippy::too_many_lines)]
+fn server() -> Bench {
+    let b = Bench::new();
+    let root = b.dir.path().display().to_string();
+    // files
+    b.write("etc/axiom/monitor.list", &fixture("monitor-list"));
+    let state_files = fixture("state-files");
+    for name in [
+        "last-nightly",
+        "last-successful-backup",
+        "last-successful-aio-backup",
+        "last-offsite-pull",
+        "tool-versions",
+        "borg-check-aio-borg",
+        "borg-check-manual-borg",
+        "schedule-state",
+    ] {
+        b.write(
+            &format!("var/lib/axiom/{name}"),
+            &section(&state_files, name),
+        );
+    }
+    b.write(
+        "run/axiom/tick-status",
+        &section(&state_files, "tick-status"),
+    );
+    let proc_misc = fixture("proc-misc");
+    let lines: Vec<&str> = proc_misc.lines().collect();
+    b.write("proc/loadavg", &format!("{}\n", lines[0]));
+    b.write("proc/meminfo", &format!("{}\n", lines[1..6].join("\n")));
+    b.write("proc/mdstat", &fixture("mdstat"));
+    b.write(
+        "mnt/data-backup/timeshift/snapshots/2026-12-10_03-00-02/info.json",
+        "{}",
+    );
+    let compose = fixture("compose-ps");
+    let mut list = String::new();
+    for line in compose.lines().filter(|l| l.starts_with("== ")) {
+        let file = line.trim_start_matches("== ");
+        list.push_str(file);
+        list.push('\n');
+        b.write(file.trim_start_matches('/'), "services: {}\n");
+        b.route(
+            &format!("docker compose -f {file} ps --services --status running"),
+            "db\n",
+        );
+    }
+    b.write("etc/axiom/managed-compose.list", &list);
+    // programs
+    b.route("docker info", "ok\n");
+    let ps = fixture("docker-ps");
+    let running: Vec<&str> = ps
+        .lines()
+        .filter(|l| l.split('|').nth(1) == Some("running"))
+        .map(|l| l.split('|').next().unwrap())
+        .collect();
+    b.route(
+        "docker ps --format {{.Names}}",
+        &format!("{}\n", running.join("\n")),
+    );
+    let inspect = fixture("docker-inspect-state");
+    let ids: Vec<String> = (0..inspect.lines().count())
+        .map(|i| format!("id{i}"))
+        .collect();
+    b.route("docker ps -aq", &format!("{}\n", ids.join("\n")));
+    b.route(
+        &format!(
+            "docker inspect --format {{{{.Name}}}}|{{{{.State.Status}}}}|{{{{if .State.Health}}}}{{{{.State.Health.Status}}}}{{{{else}}}}none{{{{end}}}}|{{{{.HostConfig.RestartPolicy.Name}}}} {}",
+            ids.join(" ")
+        ),
+        &inspect,
+    );
+    for unit in ["docker", "cron", "ssh", "smartmontools"] {
+        b.route(&format!("systemctl is-active --quiet {unit}"), "");
+    }
+    b.route("systemctl --failed --no-legend --plain", "");
+    let findmnt = fixture("findmnt-options");
+    let df = fixture("df-p");
+    let dfi = fixture("dfi");
+    let df_lines: Vec<&str> = df.lines().take(4).collect();
+    let df_text = df_lines.join("\n");
+    for (i, path) in [
+        root.clone(),
+        format!("{root}/mnt/data-raid"),
+        format!("{root}/mnt/data-backup"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        b.route(&format!("df -P {path}"), &df_reply(&df_text, i + 1));
+        b.route(&format!("df -Pi {path}"), &df_reply(&dfi, i + 1));
+    }
+    for (path, title) in [
+        (format!("{root}/mnt/data-raid"), "/mnt/data-raid"),
+        (format!("{root}/mnt/data-backup"), "/mnt/data-backup"),
+    ] {
+        b.route(&format!("mountpoint -q {path}"), "");
+        b.route(
+            &format!("findmnt -rno OPTIONS --target {path}"),
+            &section(&findmnt, title),
+        );
+    }
+    b.route("nproc", "4\n");
+    let tls = fixture("tls-checks");
+    let enddate = tls
+        .lines()
+        .find(|l| l.starts_with("notAfter="))
+        .unwrap()
+        .to_owned();
+    for host in [
+        "cloud.example.org",
+        "matrix-auth.example.org",
+        "matrix-rtc.example.org",
+        "matrix.example.org",
+    ] {
+        b.route(
+            &format!("openssl s_client -servername {host} -connect {host}:443"),
+            "CERT\n",
+        );
+    }
+    b.route("openssl x509 -noout -enddate", &format!("{enddate}\n"));
+    for url in [
+        "https://matrix.example.org/_matrix/client/versions",
+        "https://matrix-auth.example.org/.well-known/openid-configuration",
+        "https://matrix-rtc.example.org/livekit/jwt/healthz",
+        "https://cloud.example.org/status.php",
+    ] {
+        b.route(
+            &format!("curl --silent --max-time 10 --connect-timeout 5 --retry 1 --retry-delay 3 --user-agent axiom-monitor --write-out \n%{{http_code}} {url}"),
+            "{\"installed\":true,\"maintenance\":false}\n200",
+        );
+    }
+    b
+}
+
+fn run_checks(b: &Bench, started_by_tick: bool) -> Vec<CheckResult> {
+    let zone = berlin();
+    let settings = Settings::default();
+    let list = MonitorList::load(&b.paths.config_dir().join("monitor.list"));
+    let options = Options {
+        timeshift_enabled: Some(true),
+        hostname: "srv".to_owned(),
+        long_run_limit: 43_200,
+        ..Options::default()
+    };
+    let ctx = Ctx {
+        paths: &b.paths,
+        runner: &b.runner,
+        settings: &settings,
+        list: &list,
+        options: &options,
+        zone: &zone,
+        now: NOW,
+        started_by_tick,
+    };
+    checks::collect(&ctx)
+}
+
+#[test]
+fn the_real_server_is_healthy_and_yields_the_known_checks() {
+    let b = server();
+    let results = run_checks(&b, false);
+    let failing: Vec<_> = results.iter().filter(|r| !r.ok).collect();
+    assert!(failing.is_empty(), "{failing:#?}");
+    let mut keys: Vec<&str> = results.iter().map(|r| r.key.as_str()).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let dry = fixture("axiom-monitor-dry");
+    let expected: Vec<&str> = dry
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .filter(|k| k.contains(':'))
+        .collect();
+    let mut expected = expected;
+    expected.sort_unstable();
+    assert_eq!(keys, expected);
+}
+
+#[test]
+fn dry_run_lines_are_sorted_and_padded() {
+    let lines = checks::dry_run_lines(&[
+        CheckResult::fail("b:two", "broken"),
+        CheckResult::ok("a:one"),
+    ]);
+    // Whole lines are sorted, as `sort` did in the Bash version: FAIL before OK.
+    assert_eq!(lines[0], format!("{:<4} {:<40} broken", "FAIL", "b:two"));
+    assert_eq!(lines[1], format!("{:<4} {:<40} ", "OK", "a:one"));
+}
+
+// --- failures on the real-server bench -------------------------------------
+
+fn find<'a>(results: &'a [CheckResult], key: &str) -> &'a CheckResult {
+    results
+        .iter()
+        .find(|r| r.key == key)
+        .unwrap_or_else(|| panic!("no result for {key}"))
+}
+
+fn detail(results: &[CheckResult], key: &str) -> String {
+    let r = find(results, key);
+    assert!(!r.ok, "{key} should fail");
+    r.detail.clone()
+}
+
+#[test]
+fn docker_daemon_down_reports_only_the_daemon() {
+    let b = server();
+    b.runner.route(
+        "docker info",
+        crate::exec::Output::exited(1, "", "cannot connect"),
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "docker:daemon"),
+        "the Docker daemon does not answer"
+    );
+    assert!(results.iter().all(|r| !r.key.starts_with("container:")));
+    assert_eq!(find(&results, "docker:daemon").threshold, Some(1));
+}
+
+#[test]
+fn container_problems_are_named() {
+    let b = server();
+    b.runner.route(
+        "docker ps --format {{.Names}}",
+        crate::exec::Output::exited(0, "caddy\n", ""),
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "container:nextcloud-aio-apache"),
+        "the container is not running"
+    );
+}
+
+#[test]
+fn inspect_states_restarting_unhealthy_and_stopped() {
+    let b = server();
+    let inspect = "/a|restarting|none|always\n/b|running|unhealthy|always\n/c|exited|none|unless-stopped\n/d|exited|none|no\n/e|paused|none|no\n/f|weird|none|no\n/nextcloud-aio-memories|exited|none|always\n";
+    b.route("docker ps -aq", "1\n2\n3\n4\n5\n6\n7\n8\n");
+    b.route(
+        "docker inspect --format {{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}} 1 2 3 4 5 6 7 8",
+        inspect,
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(detail(&results, "container:a"), "restart loop");
+    assert_eq!(
+        detail(&results, "container:b"),
+        "running, but its health check reports unhealthy"
+    );
+    assert_eq!(detail(&results, "container:c"), "stopped (exited)");
+    assert!(
+        results.iter().all(|r| r.key != "container:d"),
+        "no restart policy: not monitored"
+    );
+    assert_eq!(detail(&results, "container:e"), "paused");
+    assert_eq!(
+        detail(&results, "container:f"),
+        "unexpected container state: weird"
+    );
+    assert!(
+        results
+            .iter()
+            .all(|r| r.key != "container:nextcloud-aio-memories")
+    );
+    assert_eq!(
+        detail(&results, "docker:container-details"),
+        "Docker returned details for 7 of 8 containers"
+    );
+}
+
+#[test]
+fn stack_without_running_service_fails() {
+    let b = server();
+    b.runner.route(
+        "docker compose -f /opt/docker/mariadb/compose.yml ps --services --status running",
+        crate::exec::Output::exited(0, "", ""),
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "stack:mariadb"),
+        "no service of this managed stack is running"
+    );
+}
+
+#[test]
+fn storage_problems() {
+    let b = server();
+    let raid = format!("{}/mnt/data-raid", b.dir.path().display());
+    b.runner.route(
+        &format!("findmnt -rno OPTIONS --target {raid}"),
+        crate::exec::Output::exited(0, "ro,noatime\n", ""),
+    );
+    b.runner.route(
+        &format!("df -P {raid}"),
+        crate::exec::Output::exited(
+            0,
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/md0 100 95 5 95% /x\n",
+            "",
+        ),
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "mount:/mnt/data-raid"),
+        "mounted read-only (I/O error?)"
+    );
+    assert_eq!(
+        detail(&results, "disk:/mnt/data-raid"),
+        "95% used (limit 90%)"
+    );
+    assert_eq!(find(&results, "disk:/mnt/data-raid").threshold, Some(1));
+}
+
+#[test]
+fn raid_degraded_and_inactive() {
+    let b = server();
+    b.write(
+        "proc/mdstat",
+        "Personalities : [raid1]\nmd0 : active raid1 sda1[0]\n      100 blocks [2/1] [U_]\nmd1 : inactive sdb1[0](S)\n      100 blocks\n",
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "raid:mdstat"),
+        "RAID problem: md0(degraded) md1(inactive) "
+    );
+}
+
+#[test]
+fn resources_load_and_memory() {
+    let b = server();
+    b.write("proc/loadavg", "9.00 9.00 9.50 1/100 1\n");
+    b.write("proc/meminfo", "MemAvailable:  102400 kB\n");
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "res:load"),
+        "15 minute load 9.50 on 4 cores"
+    );
+    assert_eq!(
+        detail(&results, "res:memory"),
+        "only 100 MB of memory are available"
+    );
+}
+
+#[test]
+fn http_and_tls_problems() {
+    let b = server();
+    let url = "https://cloud.example.org/status.php";
+    let prefix = "curl --silent --max-time 10 --connect-timeout 5 --retry 1 --retry-delay 3 --user-agent axiom-monitor --write-out \n%{http_code}";
+    b.runner.route(
+        &format!("{prefix} {url}"),
+        crate::exec::Output::exited(0, "{\"maintenance\":true}\n200", ""),
+    );
+    b.runner.route(
+        &format!("{prefix} https://matrix.example.org/_matrix/client/versions"),
+        crate::exec::Output::exited(0, "x\n503", ""),
+    );
+    b.runner.route(
+        &format!("{prefix} https://matrix-auth.example.org/.well-known/openid-configuration"),
+        crate::exec::Output::exited(7, "", ""),
+    );
+    b.runner.route(
+        "openssl x509 -noout -enddate",
+        crate::exec::Output::exited(0, "notAfter=Dec 20 06:04:16 2026 GMT\n", ""),
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "http:Nextcloud"),
+        "Nextcloud: the response does not contain the expected content"
+    );
+    assert_eq!(
+        detail(&results, "http:Matrix"),
+        "Matrix: HTTP 503 (expected: 200)"
+    );
+    assert_eq!(
+        detail(&results, "http:Matrix-Auth"),
+        "Matrix-Auth: connection refused"
+    );
+    assert_eq!(
+        detail(&results, "tls:cloud.example.org"),
+        "the certificate expires in 9 days"
+    );
+}
+
+#[test]
+fn unreadable_certificate_uses_the_default_threshold() {
+    let b = server();
+    b.runner.route(
+        "openssl x509 -noout -enddate",
+        crate::exec::Output::exited(1, "", "unable to load"),
+    );
+    let results = run_checks(&b, false);
+    let r = find(&results, "tls:cloud.example.org");
+    assert_eq!(r.detail, "the certificate cannot be read");
+    assert_eq!(r.threshold, None);
+}
+
+#[test]
+fn backup_markers_old_or_failed() {
+    let b = server();
+    b.write(
+        "var/lib/axiom/last-nightly",
+        "format=1\nfinished_at=1796700000\nstatus=ok\n",
+    );
+    b.write(
+        "var/lib/axiom/last-successful-backup",
+        "format=1\ntimestamp=1796700000\n",
+    );
+    b.write(
+        "var/lib/axiom/last-successful-aio-backup",
+        "format=1\ntimestamp=9999999999\n",
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "run:missed"),
+        "no successful nightly run for 55 h (limit 26 h)"
+    );
+    assert_eq!(
+        detail(&results, "backup:manual-borg"),
+        "no confirmed local backup for 55 h"
+    );
+    assert_eq!(
+        detail(&results, "backup:aio-borg"),
+        "the AIO backup marker is dated in the future"
+    );
+    b.write(
+        "var/lib/axiom/last-nightly",
+        "format=1\nfinished_at=1796868971\nstatus=failed\n",
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "run:missed"),
+        "the last nightly run ended with status failed 8 h ago; no successful run since"
+    );
+}
+
+#[test]
+fn reboot_pending_with_marker_still_present() {
+    let b = server();
+    b.write(
+        "var/lib/axiom/last-nightly",
+        "format=1\nfinished_at=1796890000\nstatus=reboot-pending\n",
+    );
+    b.write("var/lib/axiom/planned-reboot", "x\n");
+    let results = run_checks(&b, false);
+    assert!(
+        detail(&results, "run:missed")
+            .starts_with("the nightly run requested a reboot 151 min ago")
+    );
+}
+
+#[test]
+fn borg_check_offsite_and_tools_problems() {
+    let b = server();
+    b.write(
+        "var/lib/axiom/borg-check-aio-borg",
+        "status=failed\nfinished_at=1796890000\n",
+    );
+    b.write(
+        "var/lib/axiom/borg-check-manual-borg",
+        "status=ok\nfinished_at=1796000000\n",
+    );
+    b.write("var/lib/axiom/last-offsite-pull", "served_at=1796000000\n");
+    b.write("var/lib/axiom/tool-versions", "checked_at=1780000000\n");
+    let results = run_checks(&b, false);
+    assert!(
+        detail(&results, "borgcheck:aio-borg")
+            .starts_with("the last repository check failed 2 h ago")
+    );
+    assert_eq!(
+        detail(&results, "borgcheck:manual-borg"),
+        "the last successful check is 10 days old"
+    );
+    assert!(
+        detail(&results, "offsite:pull")
+            .starts_with("the Pi has not pulled for 249 h (limit 72 h)")
+    );
+    assert_eq!(
+        detail(&results, "tools:review"),
+        "the quarterly tool version review is 195 days old"
+    );
+}
+
+#[test]
+fn tick_problems_and_missing_status() {
+    let b = server();
+    b.write(
+        "run/axiom/tick-status",
+        "format=1\nlast_tick=1796898000\nstate=overrun\n",
+    );
+    b.write(
+        "var/lib/axiom/schedule-state",
+        "format=1\nnightly|2026-12-10T03:00|1796868001|missed|\ndyndns|2026-12-10T11:38|1796899081|started|\n",
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "tick:heartbeat"),
+        "the tick last ran 18 min ago (cron stopped or the tick line removed?)"
+    );
+    assert_eq!(
+        detail(&results, "tick:state"),
+        "a tick took longer than its time limit within the last hour"
+    );
+    assert!(
+        detail(&results, "schedule:nightly")
+            .starts_with("the slot 2026-12-10T03:00 of nightly was missed")
+    );
+    assert!(find(&results, "schedule:dyndns").ok);
+    std::fs::remove_file(b.dir.path().join("run/axiom/tick-status")).unwrap();
+    let results = run_checks(&b, false);
+    assert!(detail(&results, "tick:heartbeat").starts_with("the tick has not run since the boot"));
+}
+
+#[test]
+fn timeshift_old_snapshot_and_missing_dir() {
+    let b = server();
+    let snapshots = b.dir.path().join("mnt/data-backup/timeshift/snapshots");
+    std::fs::rename(
+        snapshots.join("2026-12-10_03-00-02"),
+        snapshots.join("2026-12-07_03-00-02"),
+    )
+    .unwrap();
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "backup:timeshift"),
+        "the newest Timeshift snapshot (2026-12-07_03-00-02) is 80 h old (limit 36 h)"
+    );
+    std::fs::remove_dir_all(&snapshots).unwrap();
+    let results = run_checks(&b, false);
+    assert!(detail(&results, "backup:timeshift").contains("is missing (backup disk not mounted?)"));
+}
+
+#[test]
+fn run_marker_stale_and_active() {
+    let b = server();
+    let marker = |status: &str, pid: u32, started: i64| {
+        format!(
+            "format = 1\nrun_id = \"r\"\nboot_id = \"unknown\"\npid = {pid}\nstarted_at = {started}\nphase = \"backup\"\nstatus = \"{status}\"\n"
+        )
+    };
+    b.write(
+        "var/lib/axiom/active-run",
+        &marker("incomplete", 1, NOW - 100),
+    );
+    let results = run_checks(&b, false);
+    // Fresh stale marker: recovery gets time (the file time is "now").
+    assert!(find(&results, "run:unfinished").ok);
+    // An active run beyond the limit.
+    b.write("proc/4242/stat", "x");
+    b.write(
+        "var/lib/axiom/active-run",
+        &marker("running", 4242, NOW - 50_000),
+    );
+    let results = run_checks(&b, false);
+    assert!(find(&results, "run:unfinished").ok);
+    assert!(
+        detail(&results, "run:duration")
+            .starts_with("a run has been active for 833 min (usual: 720 min at most;")
+    );
+}
+
+#[test]
+fn tick_started_monitor_reports_the_missing_cron_line() {
+    let b = server();
+    let results = run_checks(&b, true);
+    assert!(detail(&results, "monitor:cron").starts_with("no monitor run for 30 minutes"));
+}
+
+#[test]
+fn invalid_monitor_list_is_reported_with_threshold_one() {
+    let b = server();
+    b.write("etc/axiom/monitor.list", "bogus|x\n");
+    let results = run_checks(&b, false);
+    let r = find(&results, "monitor:list");
+    assert_eq!(r.threshold, Some(1));
+    assert!(
+        r.detail
+            .ends_with("monitor.list: line 1: unknown entry type")
+    );
+}
+
+// --- the run -----------------------------------------------------------------
+
+fn run_once(b: &Bench, now: i64, aio: monitor::AioState) -> monitor::Outcome {
+    let zone = berlin();
+    let settings = Settings::default();
+    let list = MonitorList::load(&b.paths.config_dir().join("monitor.list"));
+    let options = Options {
+        timeshift_enabled: Some(true),
+        hostname: "srv".to_owned(),
+        long_run_limit: 43_200,
+        ..Options::default()
+    };
+    let ctx = Ctx {
+        paths: &b.paths,
+        runner: &b.runner,
+        settings: &settings,
+        list: &list,
+        options: &options,
+        zone: &zone,
+        now,
+        started_by_tick: false,
+    };
+    let locks = crate::lock::Locks::open(b.paths.lock_dir()).unwrap();
+    monitor::run(&ctx, &locks, &b.notify, &b.logger, aio).unwrap()
+}
+
+#[test]
+fn healthy_run_records_state_and_stays_silent() {
+    let b = server();
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    let outcome = run_once(&b, NOW, monitor::AioState::Other);
+    assert!(matches!(outcome, monitor::Outcome::Checked(e) if e == monitor::Evaluation::default()));
+    assert!(b.notify.sent().is_empty());
+    assert_eq!(
+        b.read("var/lib/axiom/monitor-last-run"),
+        format!("last_run={NOW}\n")
+    );
+    assert_eq!(b.read("var/lib/axiom/monitor-state.tsv"), "");
+    assert_eq!(
+        b.read("run/axiom/monitor-heartbeat"),
+        format!("started={NOW}\n")
+    );
+}
+
+#[test]
+fn run_alerts_after_two_failing_runs_then_recovers() {
+    let b = server();
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    b.route_exit("systemctl is-active --quiet cron", 3, "");
+    let tick = |now: i64| {
+        b.write(
+            "run/axiom/tick-status",
+            &format!("format=1\nlast_tick={now}\nstate=ok\n"),
+        )
+    };
+    tick(NOW);
+    run_once(&b, NOW, monitor::AioState::Other);
+    assert!(
+        b.notify.sent().is_empty(),
+        "first failure: below the threshold"
+    );
+    assert!(
+        b.read("var/lib/axiom/monitor-state.tsv")
+            .starts_with("service:cron\t1\t")
+    );
+    tick(NOW + 300);
+    run_once(&b, NOW + 300, monitor::AioState::Other);
+    let sent = b.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, "Monitoring: service cron");
+    assert!(
+        b.read("var/lib/axiom/monitor-state.tsv")
+            .starts_with(&format!("service:cron\t2\t{NOW}\t{}", NOW + 300))
+    );
+    b.route("systemctl is-active --quiet cron", "");
+    tick(NOW + 600);
+    run_once(&b, NOW + 600, monitor::AioState::Other);
+    let sent = b.notify.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].1, "Monitoring: recovered - service cron");
+    assert_eq!(b.read("var/lib/axiom/monitor-state.tsv"), "");
+}
+
+#[test]
+fn quiet_reasons_in_order() {
+    let b = server();
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    let quiet = |aio| match run_once(&b, NOW, aio) {
+        monitor::Outcome::Quiet(reason) => Some(reason),
+        _ => None,
+    };
+    // hold
+    monitor::hold(&b.paths, &berlin(), NOW, Some("10")).unwrap();
+    assert_eq!(
+        quiet(monitor::AioState::Other).unwrap(),
+        "on hold until 2026-12-10 11:48:20"
+    );
+    monitor::release(&b.paths).unwrap();
+    // boot grace
+    b.write("proc/uptime", "100.00 100.00\n");
+    assert_eq!(
+        quiet(monitor::AioState::Other).unwrap(),
+        "grace period after boot"
+    );
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    // AIO busy: quiet, bounded to 8 h, unknown changes nothing, other resets
+    assert_eq!(
+        quiet(monitor::AioState::Busy).unwrap(),
+        "Nextcloud AIO reports busy"
+    );
+    assert_eq!(
+        b.read("var/lib/axiom/monitor-aio-quiet-since"),
+        format!("since={NOW}\n")
+    );
+    b.write(
+        "var/lib/axiom/monitor-aio-quiet-since",
+        &format!("since={}\n", NOW - 30_000),
+    );
+    b.write("var/lib/axiom/monitor-maintenance-seen", "");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_hours(2);
+    std::fs::File::options()
+        .write(true)
+        .open(b.dir.path().join("var/lib/axiom/monitor-maintenance-seen"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    assert!(
+        quiet(monitor::AioState::Busy).is_none(),
+        "busy for more than 8 h: checks run again"
+    );
+    assert!(quiet(monitor::AioState::Other).is_none());
+    assert_eq!(b.read("var/lib/axiom/monitor-aio-quiet-since"), "");
+}
+
+#[test]
+fn active_run_and_maintenance_grace_keep_the_monitor_quiet() {
+    let b = server();
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    b.write("proc/4242/stat", "x");
+    b.write(
+        "var/lib/axiom/active-run",
+        &format!("format = 1\nrun_id = \"r\"\nboot_id = \"unknown\"\npid = 4242\nstarted_at = {}\nphase = \"backup\"\nstatus = \"running\"\n", NOW - 600),
+    );
+    let outcome = run_once(&b, NOW, monitor::AioState::Other);
+    assert_eq!(
+        outcome,
+        monitor::Outcome::Quiet(
+            "a maintenance run is active (status=running, phase=backup)".to_owned()
+        )
+    );
+    assert_eq!(
+        b.read("var/lib/axiom/monitor-last-run"),
+        format!("last_run={NOW}\n")
+    );
+    // The run ended; the monitor stays quiet for the grace period, then checks.
+    std::fs::remove_file(b.dir.path().join("var/lib/axiom/active-run")).unwrap();
+    let outcome = run_once(&b, NOW, monitor::AioState::Other);
+    assert_eq!(
+        outcome,
+        monitor::Outcome::Quiet("grace period after maintenance".to_owned())
+    );
+}
+
+#[test]
+fn second_monitor_run_is_skipped_while_the_lock_is_held() {
+    let b = server();
+    let locks = crate::lock::Locks::open(b.paths.lock_dir()).unwrap();
+    let _held = locks
+        .acquire(
+            "monitor",
+            crate::lock::Mode::Exclusive,
+            std::time::Duration::ZERO,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        run_once(&b, NOW, monitor::AioState::Other),
+        monitor::Outcome::Skipped
+    );
+}

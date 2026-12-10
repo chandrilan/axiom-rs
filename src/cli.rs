@@ -35,6 +35,10 @@ Commands:
   config validate   Check the configuration files (syntax, rights, values)
   health [status]   Show the open health findings
   history show      Show the archive (--month, --kind, --grep, --days)
+  monitor status    Show the state of the monitor
+  monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
+  monitor release   Remove the hold
+  monitor run --dry-run   Run all checks and list the results
   version           Show the installed version
   help              Show this help
 ";
@@ -69,6 +73,7 @@ pub fn run(
             Ok(()) => 0,
             Err(error) => fail(err, &crate::error::Error::failure(error.to_string())),
         },
+        ["monitor", rest @ ..] => monitor_command(rest, paths, owner, clock, out, err),
         ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
         ["history"] | ["history", "status" | "pack"] => {
             let _ = writeln!(
@@ -125,6 +130,61 @@ fn history_show(
         }
         let history = crate::history::History::open(&database)?;
         crate::history::show(&history, &options, clock.now, &clock.zone, out)
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => fail(err, &error),
+    }
+}
+
+fn monitor_command(
+    args: &[&str],
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let result = (|| -> crate::error::Result<()> {
+        let usage = || {
+            crate::error::Error::usage(
+                "Usage: axiom monitor [status|hold [MINUTES]|release|run --dry-run]",
+            )
+        };
+        match args {
+            ["status"] => {
+                require_root(owner)?;
+                let _ = write!(
+                    out,
+                    "{}",
+                    crate::monitor::status(paths, &clock.zone, clock.now)
+                );
+            }
+            ["hold"] | ["hold", _] => {
+                require_root(owner)?;
+                let minutes = args.get(1).copied();
+                let text = crate::monitor::hold(paths, &clock.zone, clock.now, minutes)?;
+                let _ = writeln!(out, "{text}");
+            }
+            ["release"] => {
+                require_root(owner)?;
+                let _ = writeln!(out, "{}", crate::monitor::release(paths)?);
+            }
+            ["run", "--dry-run"] => {
+                require_root(owner)?;
+                let config = Config::load(paths, owner, &Redactor::new())?;
+                let runner = crate::exec::SystemRunner::with_path(crate::exec::PRODUCTION_PATH);
+                let dry = crate::monitor::dry_run(paths, &config, &runner, &clock.zone, clock.now);
+                for warning in &dry.warnings {
+                    let _ = writeln!(err, "axiom: WARN: {warning}");
+                }
+                for line in &dry.lines {
+                    let _ = writeln!(out, "{line}");
+                }
+            }
+            _ => return Err(usage()),
+        }
+        Ok(())
     })();
     match result {
         Ok(()) => 0,
@@ -320,6 +380,54 @@ mod tests {
         let (code, _, err) = go(&["history", "status"]);
         assert_eq!(code, 1);
         assert!(err.contains("V-008"));
+    }
+
+    #[test]
+    fn monitor_status_hold_release_and_usage() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(root.path());
+        let clock = Clock {
+            now: 1_796_899_100,
+            zone: TimeZone::get("Europe/Berlin").unwrap(),
+        };
+        let go = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(
+                &args,
+                &paths,
+                OwnerCheck::Ignore,
+                &clock,
+                &mut out,
+                &mut err,
+            );
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let (code, out, _) = go(&["monitor", "status"]);
+        assert_eq!(code, 0);
+        assert!(out.starts_with("monitor-last-run: never\nmonitor-hold: none\n"));
+        let (code, out, _) = go(&["monitor", "hold", "30"]);
+        assert_eq!(
+            (code, out.as_str()),
+            (0, "Monitor alerts are on hold until 2026-12-10 12:08:20.\n")
+        );
+        let (code, out, _) = go(&["monitor", "status"]);
+        assert_eq!(code, 0);
+        assert!(out.contains("monitor-hold: until 2026-12-10 12:08:20"));
+        let (code, out, _) = go(&["monitor", "release"]);
+        assert_eq!((code, out.as_str()), (0, "The monitor hold was removed.\n"));
+        let (code, _, err) = go(&["monitor", "hold", "0"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("MINUTES must be between 1 and 1440."));
+        let (code, _, err) = go(&["monitor", "frobnicate"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("Usage: axiom monitor"));
+        let (code, _, err) = go(&["monitor", "run", "--dry-run"]);
+        assert_eq!(code, 3, "{err}");
     }
 
     #[test]
