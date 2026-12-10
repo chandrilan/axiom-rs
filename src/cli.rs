@@ -34,6 +34,7 @@ const USAGE: &str = "\
 Usage: axiom [--debug] COMMAND
 
 Commands:
+  aio status        Show the Nextcloud AIO state (exit 1 unless ready)
   config validate   Check the configuration files (syntax, rights, values)
   health [status]   Show the open health findings
   health run        Run the health checks (SMART, RAID, kernel log)
@@ -83,6 +84,18 @@ pub fn run(
             })();
             match result {
                 Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["aio", "status"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::aio_status(&services, out)
+            })();
+            match result {
+                Ok(true) => 0,
+                Ok(false) => 1,
                 Err(error) => fail(err, &error),
             }
         }
@@ -450,6 +463,16 @@ mod tests {
         assert!(err.contains("Usage: axiom monitor"));
         let (code, _, err) = go(&["monitor", "run", "--dry-run"]);
         assert_eq!(code, 3, "{err}");
+    }
+
+    #[test]
+    fn aio_status_without_an_installation_exits_with_3() {
+        let (code, out, err) = run_args(&["aio", "status"]);
+        assert_eq!((code, out.as_str()), (3, ""));
+        assert!(err.contains("axiom setup"), "{err}");
+        let (code, _, err) = run_args(&["aio", "frobnicate"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("Unknown command."));
     }
 
     #[test]

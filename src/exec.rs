@@ -275,6 +275,30 @@ fn stop_group(
     child.wait().ok()
 }
 
+/// Fails with a configuration error naming every program of `tools` that
+/// is not an executable file in one of the `path` directories.
+///
+/// # Errors
+/// Exit status 3 (configuration) if any program is missing.
+pub fn require_tools(path: &str, tools: &[&str]) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let found = |tool: &str| {
+        path.split(':').filter(|dir| !dir.is_empty()).any(|dir| {
+            std::fs::metadata(std::path::Path::new(dir).join(tool))
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    };
+    let missing: Vec<&str> = tools.iter().copied().filter(|t| !found(t)).collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::config(format!(
+            "Required tools are not installed: {}",
+            missing.join(", ")
+        )))
+    }
+}
+
 /// The last `max` lines of `text`, preceded by a note if lines were cut.
 #[must_use]
 pub fn tail_lines(text: &str, max: usize) -> String {
@@ -445,6 +469,17 @@ mod tests {
 
     fn sh(script: &str, secs: u64) -> Command {
         Command::new("sh", &["-c", script], Duration::from_secs(secs))
+    }
+
+    #[test]
+    fn require_tools_names_every_missing_program() {
+        assert!(require_tools("/usr/bin:/bin", &["sh"]).is_ok());
+        let err = require_tools("/usr/bin:/bin", &["sh", "no-such-a", "no-such-b"]).unwrap_err();
+        assert_eq!(err.exit_code(), 3);
+        assert_eq!(
+            err.message(),
+            "Required tools are not installed: no-such-a, no-such-b"
+        );
     }
 
     #[test]

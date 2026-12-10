@@ -877,7 +877,7 @@ fn invalid_monitor_list_is_reported_with_threshold_one() {
 fn run_once(b: &Bench, now: i64, aio: monitor::AioState) -> monitor::Outcome {
     let ctx = context(b, now, false);
     let locks = crate::lock::Locks::open(b.paths.lock_dir()).unwrap();
-    monitor::run(&ctx, &locks, &b.notify, &b.logger, aio).unwrap()
+    monitor::run(&ctx, &locks, &b.notify, &b.logger, &|| aio).unwrap()
 }
 
 #[test]
@@ -986,6 +986,30 @@ fn quiet_reasons_in_order() {
     );
     assert!(quiet(monitor::AioState::Other).is_none());
     assert_eq!(b.read("var/lib/axiom/monitor-aio-quiet-since"), "");
+}
+
+#[test]
+fn aio_is_inspected_only_when_nothing_earlier_keeps_the_monitor_quiet() {
+    let b = server();
+    let asked = std::cell::Cell::new(0);
+    let run = |now| {
+        let ctx = context(&b, now, false);
+        let locks = crate::lock::Locks::open(b.paths.lock_dir()).unwrap();
+        monitor::run(&ctx, &locks, &b.notify, &b.logger, &|| {
+            asked.set(asked.get() + 1);
+            monitor::AioState::Other
+        })
+        .unwrap()
+    };
+    b.write("proc/uptime", "100.00 100.00\n");
+    assert!(matches!(run(NOW), monitor::Outcome::Quiet(_)));
+    monitor::hold(&b.paths, &berlin(), NOW, Some("10")).unwrap();
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    assert!(matches!(run(NOW), monitor::Outcome::Quiet(_)));
+    assert_eq!(asked.get(), 0, "boot grace and hold come first");
+    monitor::release(&b.paths).unwrap();
+    assert!(matches!(run(NOW), monitor::Outcome::Checked(_)));
+    assert_eq!(asked.get(), 1);
 }
 
 #[test]

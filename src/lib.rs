@@ -2,6 +2,7 @@
 //!
 //! Phase B (foundation, see `docs/plan.md`); nothing in here is productive yet.
 
+pub mod aio;
 pub mod cli;
 pub mod config;
 pub mod error;

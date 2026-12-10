@@ -18,7 +18,7 @@ const BOOT_GRACE: i64 = 600;
 const AIO_QUIET_MAX: i64 = 28_800;
 
 /// What the AIO inspection found (the inspection itself is not part of the
-/// monitor).
+/// monitor; the run asks for it only when it needs it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AioState {
     Busy,
@@ -49,7 +49,7 @@ fn touch_maintenance(ctx: &Ctx, logger: &Logger) {
 
 /// `Some(reason)` if the monitor must not check now.
 #[must_use]
-pub fn quiet_reason(ctx: &Ctx, aio: AioState, logger: &Logger) -> Option<String> {
+pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> Option<String> {
     let hold = state_file(&ctx.paths, "monitor-hold");
     if let Some(until) = read_epoch(&hold, "until") {
         if until > ctx.now {
@@ -77,6 +77,8 @@ pub fn quiet_reason(ctx: &Ctx, aio: AioState, logger: &Logger) -> Option<String>
         return Some(format!("a maintenance run is active ({})", marker.detail));
     }
     let aio_file = state_file(&ctx.paths, "monitor-aio-quiet-since");
+    // Inspected only now: hold, boot grace and an active run silence first.
+    let aio = aio();
     match aio {
         AioState::Busy | AioState::Restore => {
             let name = if aio == AioState::Busy {
@@ -128,7 +130,7 @@ pub fn run(
     locks: &Locks,
     notify: &dyn Notify,
     logger: &Logger,
-    aio: AioState,
+    aio: &dyn Fn() -> AioState,
 ) -> Result<Outcome> {
     let Some(_lock) = locks.acquire("monitor", Mode::Exclusive, Duration::ZERO)? else {
         logger.info("Another monitor run is active; this one is skipped.");
