@@ -1,7 +1,20 @@
 //! AXIOM 2 library: all behaviour lives here, the binary is a thin CLI.
 //!
-//! The crate is a skeleton (phase B of `docs/planung/rust-neubau.md`);
-//! nothing in here is productive yet.
+//! Phase B (foundation, see `docs/plan.md`); nothing in here is productive yet.
+
+pub mod cli;
+pub mod config;
+pub mod error;
+pub mod exec;
+pub mod fsutil;
+pub mod history;
+pub mod lock;
+pub mod log;
+pub mod notify;
+pub mod paths;
+pub mod redact;
+pub mod schedule;
+pub mod state;
 
 /// Returns the crate version, shown by `axiom --version`.
 #[must_use]

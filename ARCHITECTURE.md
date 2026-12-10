@@ -1,3 +1,31 @@
 # Architektur
 
-Entwurf folgt in Phase B. Rahmen: ein Cargo-Projekt, Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), kein Workspace. Fremdprogramme hinter austauschbarer Schnittstelle, History in SQLite.
+Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), kein Workspace. Das Verhalten steht in `docs/verhalten/`, die Entscheidungen in `DECISIONS.md`.
+
+## Module (Stand Phase B)
+
+| Modul | Aufgabe |
+|-------|---------|
+| `error` | Ein Fehlertyp mit Exit-Status (1 Fehlschlag, 2 Aufruf, 3 Konfiguration) |
+| `paths` | Alle Pfade (`/etc/axiom`, `/var/lib/axiom`, `/var/log/axiom`, `/run/axiom`) relativ zu einer austauschbaren Wurzel; ersetzt `AXIOM_TEST_ROOT` |
+| `fsutil` | Atomares Schreiben, private Verzeichnisse, Rechteprüfung (kein Symlink, 0600/0700, Besitzer root) |
+| `redact` | Geheimwerte (ab 6 Zeichen) aus jedem Text entfernen; wird von Log und Meldungen genutzt |
+| `config` | `config.toml` und `secrets.toml`, Schema in Code, Typprüfung, alle Fehler gesammelt (nur Namen, nie Werte) |
+| `exec` | Fremdprogramme hinter `Runner` (`SystemRunner` echt, `FakeRunner` für Tests): Zeitlimit mit Prozessgruppe, SIGTERM dann SIGKILL, `LC_ALL=C`, Wiederholung (`retry`) |
+| `log` | Logzeilen im dokumentierten Format, Schwärzung, stderr-Regeln, Lauf-ID |
+| `lock` | `flock`-Sperren (Wartung, Repository mit Reihenfolgeregel, Jobs); Sperrdateien bleiben bestehen |
+| `state` | Laufmarker `active-run` (TOML): wird nie überschrieben, nur der Besitzer ändert oder löscht ihn; `begin` verlangt den Beweis `MaintenanceLock` |
+| `history` | SQLite (WAL, `busy_timeout`), Ereignisse als Zeile mit JSON; Schreiben ist Beiwerk und warnt höchstens einmal; Schnappschuss per `VACUUM INTO` |
+| `notify` | Matrix direkt per HTTP (`Http`-Schnittstelle, `UreqHttp` echt), dann E-Mail (`mail`), dann Datei in `undelivered/`; Sammeln für die Nachtmeldung über eine Senke |
+| `schedule` | Zeitplan-Ausdrücke, Slots (Sommerzeit-fest), Nachholfenster, `decide` (reine Funktion je Job) |
+| `cli` | Argumente, Hilfe, Version, `config validate` |
+
+Schnittstellen zur Außenwelt (`Runner`, `Http`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein.
+
+## Fluss eines verändernden Laufs (Ziel für Phase C)
+
+1. `Locks::maintenance()` (belegt: Lauf überspringen), 2. `RunState::begin` (alter Marker: Abbruch), 3. Phasen mit `set_phase`, Werkzeuge über `Runner`, Ereignisse in `History`, Meldungen über `Notifier`, 4. `finish` nach geprüften Nachbedingungen, sonst `conclude` beim Beenden.
+
+## Noch nicht im Grundgerüst
+
+Logrotation, Signalbehandlung und Aufräum-Hooks, Lesen/Schreiben von `schedule.conf` und Zustand des Taktgebers samt Jobstart, Nachtfakten-Datei, Beweisdateien (Evidence), `umask 077`, `config sync`/`migrate`, Listen, alle Funktionsbereiche. Diese gehören zu Phase C.

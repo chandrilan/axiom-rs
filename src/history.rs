@@ -1,0 +1,414 @@
+//! Long-term archive of events in `SQLite` (see `docs/vorschlaege.md`, V-001).
+//!
+//! The history is a by-product: a failed write must never change the outcome
+//! of a run, so [`History::record`] reports a problem once as a warning and
+//! otherwise stays silent. Reading returns errors normally.
+
+use crate::error::{Error, Result};
+use crate::fsutil;
+use crate::log::Logger;
+use rusqlite::{Connection, params};
+use serde_json::{Map, Value};
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// Schema version stored in `PRAGMA user_version`.
+const SCHEMA_VERSION: i32 = 1;
+
+/// How long a writer waits for another writer.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// One stored event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// Seconds since the Unix epoch.
+    pub time: i64,
+    pub kind: String,
+    pub run: Option<String>,
+    /// The event's values (integers and strings).
+    pub data: Map<String, Value>,
+}
+
+/// Filter for [`History::events`].
+#[derive(Clone, Debug, Default)]
+pub struct Query {
+    pub kind: Option<String>,
+    /// Inclusive lower bound (epoch seconds).
+    pub since: Option<i64>,
+    /// Exclusive upper bound (epoch seconds).
+    pub until: Option<i64>,
+}
+
+/// The archive.
+pub struct History {
+    connection: Mutex<Connection>,
+    warned: AtomicBool,
+}
+
+impl History {
+    /// Opens (and if needed creates) the database at `path`; the directory
+    /// is created with mode 0700 and the file gets mode 0600.
+    ///
+    /// # Errors
+    /// Fails if the directory or database cannot be created or the schema
+    /// is newer than this program understands.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            fsutil::create_private_dir(dir)?;
+        }
+        let connection = Connection::open(path).map_err(db_error)?;
+        restrict_mode(path)?;
+        connection.busy_timeout(BUSY_TIMEOUT).map_err(db_error)?;
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(db_error)?;
+        let version: i32 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(db_error)?;
+        if version > SCHEMA_VERSION {
+            return Err(Error::failure(format!(
+                "history database has schema version {version}; this program knows {SCHEMA_VERSION}"
+            )));
+        }
+        connection
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS events (
+                     id   INTEGER PRIMARY KEY,
+                     time INTEGER NOT NULL,
+                     kind TEXT    NOT NULL,
+                     run  TEXT,
+                     data TEXT    NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS events_kind_time ON events (kind, time);
+                 CREATE INDEX IF NOT EXISTS events_time ON events (time);",
+            )
+            .map_err(db_error)?;
+        connection
+            .pragma_update(None, "user_version", SCHEMA_VERSION)
+            .map_err(db_error)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+            warned: AtomicBool::new(false),
+        })
+    }
+
+    /// Stores an event. Best effort: on failure the first problem of this
+    /// process is logged as a warning and the event is dropped.
+    pub fn record(
+        &self,
+        logger: &Logger,
+        time: i64,
+        kind: &str,
+        run: Option<&str>,
+        fields: &[(&str, Value)],
+    ) {
+        if let Err(err) = self.try_record(time, kind, run, fields)
+            && !self.warned.swap(true, Ordering::Relaxed)
+        {
+            logger.warn(&format!(
+                "History archive: {err} (the event is dropped; the run is not affected)"
+            ));
+        }
+    }
+
+    /// Stores an event and reports errors to the caller.
+    ///
+    /// # Errors
+    /// Fails on an invalid kind or key, a non-scalar value, or a database
+    /// error.
+    pub fn try_record(
+        &self,
+        time: i64,
+        kind: &str,
+        run: Option<&str>,
+        fields: &[(&str, Value)],
+    ) -> Result<()> {
+        check_ident(kind, "event kind")?;
+        let mut data = Map::new();
+        for (key, value) in fields {
+            check_ident(key, "event key")?;
+            if !(value.is_i64() || value.is_u64() || value.is_string()) {
+                return Err(Error::failure(format!(
+                    "event value of '{key}' must be an integer or a string"
+                )));
+            }
+            data.insert((*key).to_owned(), value.clone());
+        }
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| Error::failure("history connection is poisoned"))?;
+        connection
+            .execute(
+                "INSERT INTO events (time, kind, run, data) VALUES (?1, ?2, ?3, ?4)",
+                params![time, kind, run, Value::Object(data).to_string()],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Returns the events matching `query`, oldest first.
+    ///
+    /// # Errors
+    /// Fails on a database error or an unreadable row.
+    pub fn events(&self, query: &Query) -> Result<Vec<Event>> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| Error::failure("history connection is poisoned"))?;
+        let mut statement = connection
+            .prepare(
+                "SELECT time, kind, run, data FROM events
+                 WHERE (?1 IS NULL OR kind = ?1)
+                   AND (?2 IS NULL OR time >= ?2)
+                   AND (?3 IS NULL OR time <  ?3)
+                 ORDER BY time, id",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map(params![query.kind, query.since, query.until], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(db_error)?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (time, kind, run, data) = row.map_err(db_error)?;
+            let Value::Object(data) = serde_json::from_str(&data)
+                .map_err(|err| Error::failure(format!("corrupt history entry: {err}")))?
+            else {
+                return Err(Error::failure("corrupt history entry: not an object"));
+            };
+            events.push(Event {
+                time,
+                kind,
+                run,
+                data,
+            });
+        }
+        Ok(events)
+    }
+
+    /// Writes a consistent copy of the database to `target` (for the Borg
+    /// backup, instead of copying the live file). `target` must not exist.
+    ///
+    /// # Errors
+    /// Fails if the target exists or the copy fails.
+    pub fn snapshot_to(&self, target: &Path) -> Result<()> {
+        if target.exists() {
+            return Err(Error::failure(format!(
+                "{} already exists",
+                target.display()
+            )));
+        }
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| Error::failure("history connection is poisoned"))?;
+        connection
+            .execute("VACUUM INTO ?1", params![target.to_string_lossy()])
+            .map_err(db_error)?;
+        restrict_mode(target)
+    }
+}
+
+fn restrict_mode(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|err| Error::failure(format!("cannot restrict {}: {err}", path.display())))
+}
+
+/// Event kinds and keys: `^[a-z0-9_]+$`; keys may not be `t` or `k`.
+fn check_ident(text: &str, what: &str) -> Result<()> {
+    let valid = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::failure(format!("invalid {what} '{text}'")))
+    }
+}
+
+#[allow(clippy::needless_pass_by_value)] // used as a `map_err` function
+fn db_error(err: rusqlite::Error) -> Error {
+    Error::failure(format!("history database: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log::memory::Buffer;
+    use crate::log::{RunId, Verbosity};
+    use crate::redact::Redactor;
+    use serde_json::json;
+    use std::os::unix::fs::MetadataExt;
+
+    fn logger() -> (Logger, Buffer) {
+        let err = Buffer::default();
+        let logger = Logger::new(
+            RunId::from_string("r1".to_owned()),
+            Redactor::new(),
+            Verbosity::default(),
+            None,
+            Box::new(err.clone()),
+            Box::new(|| "2026-12-10T03:00:00+01:00[Europe/Berlin]".parse().unwrap()),
+        );
+        (logger, err)
+    }
+
+    fn open() -> (tempfile::TempDir, History) {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::open(&dir.path().join("history/history.db")).unwrap();
+        (dir, history)
+    }
+
+    #[test]
+    fn events_round_trip_with_integers_and_strings() {
+        let (_dir, history) = open();
+        history
+            .try_record(
+                100,
+                "step",
+                Some("run-1"),
+                &[("s", json!("backup")), ("st", json!(0)), ("d", json!(312))],
+            )
+            .unwrap();
+        let events = history.events(&Query::default()).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "step");
+        assert_eq!(events[0].run.as_deref(), Some("run-1"));
+        assert_eq!(events[0].data["s"], json!("backup"));
+        assert_eq!(events[0].data["d"], json!(312));
+    }
+
+    #[test]
+    fn queries_filter_by_kind_and_time_range() {
+        let (_dir, history) = open();
+        for (t, kind) in [(10, "bkp"), (20, "run"), (30, "bkp"), (40, "bkp")] {
+            history.try_record(t, kind, None, &[]).unwrap();
+        }
+        let query = Query {
+            kind: Some("bkp".to_owned()),
+            since: Some(20),
+            until: Some(40),
+        };
+        let times: Vec<i64> = history
+            .events(&query)
+            .unwrap()
+            .iter()
+            .map(|e| e.time)
+            .collect();
+        assert_eq!(times, [30]);
+        assert_eq!(history.events(&Query::default()).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn events_come_back_oldest_first() {
+        let (_dir, history) = open();
+        history.try_record(30, "a", None, &[]).unwrap();
+        history.try_record(10, "b", None, &[]).unwrap();
+        let times: Vec<i64> = history
+            .events(&Query::default())
+            .unwrap()
+            .iter()
+            .map(|e| e.time)
+            .collect();
+        assert_eq!(times, [10, 30]);
+    }
+
+    #[test]
+    fn invalid_kinds_keys_and_values_are_rejected() {
+        let (_dir, history) = open();
+        assert!(history.try_record(1, "Bad Kind", None, &[]).is_err());
+        assert!(
+            history
+                .try_record(1, "ok", None, &[("Bad", json!(1))])
+                .is_err()
+        );
+        assert!(
+            history
+                .try_record(1, "ok", None, &[("k", json!([1]))])
+                .is_err()
+        );
+        assert!(
+            history
+                .try_record(1, "ok", None, &[("k", json!(1.5))])
+                .is_err()
+        );
+        assert!(history.events(&Query::default()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_database_is_private_and_reopens_with_its_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h/history.db");
+        {
+            let history = History::open(&path).unwrap();
+            history.try_record(1, "bkp", None, &[]).unwrap();
+        }
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(path.parent().unwrap()).unwrap().mode() & 0o777,
+            0o700
+        );
+        let history = History::open(&path).unwrap();
+        assert_eq!(history.events(&Query::default()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_newer_schema_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        drop(History::open(&path).unwrap());
+        let connection = Connection::open(&path).unwrap();
+        connection.pragma_update(None, "user_version", 99).unwrap();
+        drop(connection);
+        assert!(History::open(&path).is_err());
+    }
+
+    #[test]
+    fn record_swallows_errors_and_warns_only_once() {
+        let (_dir, history) = open();
+        let (logger, err) = logger();
+        history.record(&logger, 1, "Bad Kind", None, &[]);
+        history.record(&logger, 2, "Bad Kind", None, &[]);
+        let text = err.text();
+        assert_eq!(text.matches("History archive").count(), 1, "{text}");
+        assert!(text.contains("the run is not affected"));
+        history.record(&logger, 3, "good", None, &[]);
+        assert_eq!(history.events(&Query::default()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_snapshot_is_a_consistent_private_copy() {
+        let (dir, history) = open();
+        history
+            .try_record(1, "bkp", None, &[("st", json!(0))])
+            .unwrap();
+        let copy = dir.path().join("snapshot.db");
+        history.snapshot_to(&copy).unwrap();
+        assert_eq!(std::fs::metadata(&copy).unwrap().mode() & 0o777, 0o600);
+        let restored = History::open(&copy).unwrap();
+        assert_eq!(restored.events(&Query::default()).unwrap().len(), 1);
+        assert!(history.snapshot_to(&copy).is_err(), "never overwrite");
+    }
+
+    #[test]
+    fn two_connections_can_write_the_same_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        let a = History::open(&path).unwrap();
+        let b = History::open(&path).unwrap();
+        a.try_record(1, "x", None, &[]).unwrap();
+        b.try_record(2, "y", None, &[]).unwrap();
+        assert_eq!(a.events(&Query::default()).unwrap().len(), 2);
+    }
+}

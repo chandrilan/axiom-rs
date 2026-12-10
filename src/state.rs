@@ -1,0 +1,396 @@
+//! The run marker (`active-run`): proof that a changing run is unfinished.
+//!
+//! A marker is never overwritten, except one with status `failed-recovered`.
+//! It is removed only by the run that owns it, after its postconditions were
+//! verified. Anything else leaves it for recovery to inspect.
+
+use crate::error::{Error, Result};
+use crate::fsutil;
+use crate::lock::MaintenanceLock;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Marker format version.
+pub const FORMAT: u32 = 1;
+
+/// State of a run as recorded in the marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunStatus {
+    Running,
+    Incomplete,
+    Failed,
+    FailedRecovered,
+    Interrupted,
+}
+
+impl RunStatus {
+    /// The text used in messages.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Incomplete => "incomplete",
+            Self::Failed => "failed",
+            Self::FailedRecovered => "failed-recovered",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}
+
+/// The content of the marker file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marker {
+    pub format: u32,
+    pub run_id: String,
+    pub boot_id: String,
+    pub pid: u32,
+    /// Start time, seconds since the Unix epoch.
+    pub started_at: i64,
+    pub phase: String,
+    pub status: RunStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_status: Option<i32>,
+}
+
+/// How a run ended, for [`RunState::conclude`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// Stopped by HUP, INT or TERM.
+    Signal,
+    /// The process exits with status 0.
+    Success,
+    /// The process exits with a failure; `safe` is true only if the caller
+    /// verified that nothing changed or everything was restored.
+    Failure { safe: bool, exit_status: i32 },
+}
+
+/// Access to the marker file.
+#[derive(Debug)]
+pub struct RunState {
+    path: PathBuf,
+}
+
+impl RunState {
+    /// Marker at `path` (normally `Paths::run_marker`).
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    /// Reads the marker; `None` if there is none.
+    ///
+    /// # Errors
+    /// Configuration error (exit 3) if the marker is a symlink, not a
+    /// regular file, or unreadable.
+    pub fn read(&self) -> Result<Option<Marker>> {
+        match fs::symlink_metadata(&self.path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(unusable(&self.path, &err.to_string())),
+            Ok(meta) if !meta.file_type().is_file() => {
+                return Err(unusable(&self.path, "not a regular file"));
+            }
+            Ok(_) => {}
+        }
+        let text =
+            fs::read_to_string(&self.path).map_err(|err| unusable(&self.path, &err.to_string()))?;
+        toml::from_str(&text)
+            .map(Some)
+            .map_err(|err| unusable(&self.path, err.message()))
+    }
+
+    /// Starts a run. Only possible while holding the maintenance lock.
+    ///
+    /// Returns a warning text if a `failed-recovered` marker was replaced.
+    ///
+    /// # Errors
+    /// Exit 1 if an unfinished marker exists (recovery must inspect it);
+    /// exit 3 if the marker file itself is unusable.
+    pub fn begin(
+        &self,
+        _proof: &MaintenanceLock,
+        run_id: &str,
+        boot_id: &str,
+        pid: u32,
+        now: i64,
+    ) -> Result<Option<String>> {
+        let mut warning = None;
+        if let Some(old) = self.read()? {
+            if old.status == RunStatus::FailedRecovered {
+                warning = Some(
+                    "The previous run failed, but its system state was verified as safe; \
+                     its marker is replaced."
+                        .to_owned(),
+                );
+            } else {
+                return Err(Error::failure(format!(
+                    "An unfinished AXIOM run exists (status={}, phase={}); recovery must \
+                     inspect it before another run starts; run 'axiom boot recover'.",
+                    old.status.as_str(),
+                    old.phase
+                )));
+            }
+        }
+        self.write(&Marker {
+            format: FORMAT,
+            run_id: run_id.to_owned(),
+            boot_id: boot_id.to_owned(),
+            pid,
+            started_at: now,
+            phase: "start".to_owned(),
+            status: RunStatus::Running,
+            exit_status: None,
+        })?;
+        Ok(warning)
+    }
+
+    /// Records the current phase of the own run.
+    ///
+    /// # Errors
+    /// Fails if the phase name is invalid, no marker exists or it belongs to
+    /// another run.
+    pub fn set_phase(&self, run_id: &str, phase: &str) -> Result<()> {
+        check_phase(phase)?;
+        let mut marker = self.own(run_id)?;
+        phase.clone_into(&mut marker.phase);
+        self.write(&marker)
+    }
+
+    /// Removes the marker after the caller verified the postconditions.
+    ///
+    /// # Errors
+    /// Fails if the marker belongs to another run.
+    pub fn finish(&self, run_id: &str) -> Result<()> {
+        self.own(run_id)?;
+        fs::remove_file(&self.path).map_err(|err| unusable(&self.path, &err.to_string()))?;
+        if let Some(dir) = self.path.parent() {
+            let _ = fs::File::open(dir).and_then(|d| d.sync_all());
+        }
+        Ok(())
+    }
+
+    /// Final marker write when the process ends without `finish`. Does
+    /// nothing if the marker is gone or belongs to another run. Returns the
+    /// status that was recorded.
+    ///
+    /// # Errors
+    /// Fails if the marker cannot be rewritten.
+    pub fn conclude(&self, run_id: &str, ending: Ending) -> Result<Option<RunStatus>> {
+        let Some(mut marker) = self.read()? else {
+            return Ok(None);
+        };
+        if marker.run_id != run_id || marker.status != RunStatus::Running {
+            return Ok(None);
+        }
+        let (status, exit_status) = match ending {
+            Ending::Signal => (RunStatus::Interrupted, None),
+            Ending::Success => (RunStatus::Incomplete, Some(0)),
+            Ending::Failure {
+                safe: true,
+                exit_status,
+            } => (RunStatus::FailedRecovered, Some(exit_status)),
+            Ending::Failure {
+                safe: false,
+                exit_status,
+            } => (RunStatus::Failed, Some(exit_status)),
+        };
+        marker.status = status;
+        marker.exit_status = exit_status;
+        self.write(&marker)?;
+        Ok(Some(status))
+    }
+
+    fn own(&self, run_id: &str) -> Result<Marker> {
+        match self.read()? {
+            Some(marker) if marker.run_id == run_id => Ok(marker),
+            Some(_) => Err(Error::failure("the run marker belongs to another run")),
+            None => Err(Error::failure("there is no run marker")),
+        }
+    }
+
+    fn write(&self, marker: &Marker) -> Result<()> {
+        let text = toml::to_string(marker)
+            .map_err(|err| Error::failure(format!("cannot serialize the run marker: {err}")))?;
+        fsutil::write_atomic(&self.path, text.as_bytes(), 0o600)
+    }
+
+    /// The marker path.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn check_phase(phase: &str) -> Result<()> {
+    let mut chars = phase.chars();
+    let valid = phase.len() <= 48
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::failure(format!("invalid phase name '{phase}'")))
+    }
+}
+
+fn unusable(path: &Path, why: &str) -> Error {
+    Error::config(format!("run marker {} is unusable: {why}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lock::Locks;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        state: RunState,
+        proof: MaintenanceLock,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = Locks::open(dir.path().join("locks")).unwrap();
+        let proof = locks.maintenance().unwrap().unwrap();
+        let state = RunState::new(dir.path().join("active-run"));
+        Fixture {
+            _dir: dir,
+            state,
+            proof,
+        }
+    }
+
+    fn begin(f: &Fixture, run: &str) -> Result<Option<String>> {
+        f.state.begin(&f.proof, run, "boot-1", 42, 1_000)
+    }
+
+    #[test]
+    fn a_run_goes_through_begin_phase_finish() {
+        let f = fixture();
+        assert!(f.state.read().unwrap().is_none());
+        begin(&f, "run-a").unwrap();
+        f.state.set_phase("run-a", "backup").unwrap();
+        let marker = f.state.read().unwrap().unwrap();
+        assert_eq!(marker.phase, "backup");
+        assert_eq!(marker.status, RunStatus::Running);
+        assert_eq!(marker.pid, 42);
+        f.state.finish("run-a").unwrap();
+        assert!(f.state.read().unwrap().is_none());
+    }
+
+    #[test]
+    fn an_existing_marker_is_never_overwritten() {
+        let f = fixture();
+        begin(&f, "run-a").unwrap();
+        f.state.set_phase("run-a", "backup").unwrap();
+        let err = begin(&f, "run-b").unwrap_err();
+        assert_eq!(err.exit_code(), 1);
+        let text = err.to_string();
+        assert!(text.contains("status=running, phase=backup"), "{text}");
+        assert!(text.contains("axiom boot recover"));
+        assert_eq!(f.state.read().unwrap().unwrap().run_id, "run-a");
+    }
+
+    #[test]
+    fn a_failed_recovered_marker_is_replaced_with_a_warning() {
+        let f = fixture();
+        begin(&f, "run-a").unwrap();
+        f.state
+            .conclude(
+                "run-a",
+                Ending::Failure {
+                    safe: true,
+                    exit_status: 1,
+                },
+            )
+            .unwrap();
+        let warning = begin(&f, "run-b").unwrap().expect("warning");
+        assert!(warning.contains("verified as safe"));
+        assert_eq!(f.state.read().unwrap().unwrap().run_id, "run-b");
+    }
+
+    #[test]
+    fn only_the_owner_may_change_or_remove_the_marker() {
+        let f = fixture();
+        begin(&f, "run-a").unwrap();
+        assert!(f.state.set_phase("run-b", "x").is_err());
+        assert!(f.state.finish("run-b").is_err());
+        assert!(f.state.read().unwrap().is_some());
+    }
+
+    #[test]
+    fn phase_names_are_validated() {
+        let f = fixture();
+        begin(&f, "run-a").unwrap();
+        for bad in ["", "Backup", "1x", "a b", &"a".repeat(49)] {
+            assert!(f.state.set_phase("run-a", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ending_decides_the_final_status() {
+        let cases = [
+            (Ending::Signal, RunStatus::Interrupted, None),
+            (Ending::Success, RunStatus::Incomplete, Some(0)),
+            (
+                Ending::Failure {
+                    safe: false,
+                    exit_status: 3,
+                },
+                RunStatus::Failed,
+                Some(3),
+            ),
+            (
+                Ending::Failure {
+                    safe: true,
+                    exit_status: 1,
+                },
+                RunStatus::FailedRecovered,
+                Some(1),
+            ),
+        ];
+        for (ending, status, exit) in cases {
+            let f = fixture();
+            begin(&f, "run-a").unwrap();
+            assert_eq!(f.state.conclude("run-a", ending).unwrap(), Some(status));
+            let marker = f.state.read().unwrap().unwrap();
+            assert_eq!((marker.status, marker.exit_status), (status, exit));
+        }
+    }
+
+    #[test]
+    fn conclude_leaves_foreign_or_already_concluded_markers_alone() {
+        let f = fixture();
+        assert_eq!(f.state.conclude("run-a", Ending::Signal).unwrap(), None);
+        begin(&f, "run-a").unwrap();
+        assert_eq!(f.state.conclude("run-b", Ending::Signal).unwrap(), None);
+        f.state.conclude("run-a", Ending::Signal).unwrap();
+        assert_eq!(
+            f.state.conclude("run-a", Ending::Success).unwrap(),
+            None,
+            "a concluded marker keeps its first final status"
+        );
+        assert_eq!(
+            f.state.read().unwrap().unwrap().status,
+            RunStatus::Interrupted
+        );
+    }
+
+    #[test]
+    fn a_symlink_or_directory_as_marker_is_a_configuration_error() {
+        let f = fixture();
+        let target = f.state.path().with_file_name("elsewhere");
+        fs::write(&target, "x").unwrap();
+        std::os::unix::fs::symlink(&target, f.state.path()).unwrap();
+        assert_eq!(f.state.read().unwrap_err().exit_code(), 3);
+        assert_eq!(begin(&f, "run-a").unwrap_err().exit_code(), 3);
+    }
+
+    #[test]
+    fn a_corrupt_marker_blocks_new_runs() {
+        let f = fixture();
+        fs::write(f.state.path(), "this is not toml = = =").unwrap();
+        assert_eq!(begin(&f, "run-a").unwrap_err().exit_code(), 3);
+    }
+}

@@ -1,0 +1,159 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+fn table(text: &str) -> toml::Table {
+    text.parse().unwrap()
+}
+
+const LOCAL: &str = r#"
+CONFIG_VERSION = 1
+HOSTNAME = "server.example.org"
+EMAIL_ADDRESS = "admin@example.org"
+MATRIX_URL = "https://matrix.example.org"
+MATRIX_ROOM_INFO = "!info:example.org"
+MATRIX_ROOM_ALERT = "!alert:example.org"
+BORG_REPO = "/mnt/data-backup/borg"
+MONITOR_THRESHOLD = 3
+BORG_RESTORE_SAMPLE = false
+"#;
+
+const SECRET: &str = r#"
+BORG_PASSPHRASE = "correct horse battery"
+MATRIX_TOKEN = "syt_abcdef123456"
+"#;
+
+#[test]
+fn a_complete_configuration_loads_with_typed_access() {
+    let config = Config::from_tables(&table(LOCAL), &table(SECRET)).unwrap();
+    assert_eq!(config.text("HOSTNAME"), Some("server.example.org"));
+    assert_eq!(config.integer("MONITOR_THRESHOLD"), Some(3));
+    assert_eq!(config.flag("BORG_RESTORE_SAMPLE"), Some(false));
+    assert_eq!(config.text("ADMIN_USER"), None);
+    assert!(config.unknown_keys().is_empty());
+}
+
+#[test]
+fn all_problems_are_reported_together_without_values() {
+    let local = table(
+        r#"
+CONFIG_VERSION = 1
+HOSTNAME = "bad_host"
+MATRIX_URL = "ftp://x"
+MONITOR_THRESHOLD = "three"
+"#,
+    );
+    let err = Config::from_tables(&local, &table("")).unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    let text = err.to_string();
+    assert!(
+        text.contains("Configuration is invalid (9 problem(s))"),
+        "{text}"
+    );
+    assert!(text.contains("HOSTNAME: has an invalid format"));
+    assert!(text.contains("MONITOR_THRESHOLD: must be an integer"));
+    assert!(text.contains("BORG_PASSPHRASE: is required but empty"));
+    assert!(!text.contains("bad_host"), "values must never be reported");
+}
+
+#[test]
+fn a_required_empty_string_counts_as_missing_but_optional_may_be_empty() {
+    let local = LOCAL.replace("HOSTNAME = \"server.example.org\"", "HOSTNAME = \"\"");
+    let err = Config::from_tables(&table(&local), &table(SECRET)).unwrap_err();
+    assert!(err.to_string().contains("HOSTNAME: is required but empty"));
+
+    let local = format!("{LOCAL}\nADMIN_USER = \"\"\n");
+    let config = Config::from_tables(&table(&local), &table(SECRET)).unwrap();
+    assert_eq!(config.text("ADMIN_USER"), None);
+}
+
+#[test]
+fn a_secret_in_the_local_file_is_an_error() {
+    let local = format!("{LOCAL}\nMATRIX_TOKEN = \"oops-oops-oops\"\n");
+    let err = Config::from_tables(&table(&local), &table(SECRET)).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("MATRIX_TOKEN: belongs in secrets.toml")
+    );
+}
+
+#[test]
+fn unknown_keys_are_collected_not_fatal() {
+    let local = format!("{LOCAL}\nOBSOLETE_SETTING = 1\n");
+    let config = Config::from_tables(&table(&local), &table(SECRET)).unwrap();
+    assert_eq!(
+        config.unknown_keys(),
+        [(Kind::Local, "OBSOLETE_SETTING".to_owned())]
+    );
+}
+
+#[test]
+fn only_config_version_one_is_accepted() {
+    let local = LOCAL.replace("CONFIG_VERSION = 1", "CONFIG_VERSION = 2");
+    let err = Config::from_tables(&table(&local), &table(SECRET)).unwrap_err();
+    assert!(err.to_string().contains("CONFIG_VERSION: expected 1"));
+}
+
+#[test]
+fn negative_integers_and_wrong_yesno_types_are_rejected() {
+    let local = format!("{LOCAL}\nMISSED_RUN_HOURS = -1\nTIMESHIFT_ENABLED = \"yes\"\n");
+    let err = Config::from_tables(&table(&local), &table(SECRET)).unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("MISSED_RUN_HOURS: must not be negative"));
+    assert!(text.contains("TIMESHIFT_ENABLED: must be true or false"));
+}
+
+fn write_installation(root: &Path, local: &str, secret: &str) -> Paths {
+    let paths = Paths::with_root(root);
+    let dir = paths.config_dir();
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    for (name, text) in [("config.toml", local), ("secrets.toml", secret)] {
+        fsutil::write_atomic(&dir.join(name), text.as_bytes(), 0o600).unwrap();
+    }
+    paths
+}
+
+#[test]
+fn loading_registers_secrets_for_redaction() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = write_installation(root.path(), LOCAL, SECRET);
+    let redactor = Redactor::new();
+    Config::load(&paths, OwnerCheck::Ignore, &redactor).unwrap();
+    assert_eq!(redactor.apply("token syt_abcdef123456"), "token [REDACTED]");
+    assert_eq!(
+        redactor.apply("host server.example.org"),
+        "host server.example.org"
+    );
+}
+
+#[test]
+fn loading_rejects_world_readable_secrets() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = write_installation(root.path(), LOCAL, SECRET);
+    let file = paths.config_dir().join("secrets.toml");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let err = Config::load(&paths, OwnerCheck::Ignore, &Redactor::new()).unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    assert!(err.to_string().contains("accessible by group or others"));
+}
+
+#[test]
+fn a_missing_directory_or_file_points_to_setup() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::with_root(root.path());
+    let err = Config::load(&paths, OwnerCheck::Ignore, &Redactor::new()).unwrap_err();
+    assert!(err.to_string().contains("axiom setup"));
+
+    fs::create_dir_all(paths.config_dir()).unwrap();
+    let err = Config::load(&paths, OwnerCheck::Ignore, &Redactor::new()).unwrap_err();
+    assert!(err.to_string().contains("config.toml is missing"));
+}
+
+#[test]
+fn toml_syntax_errors_name_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = write_installation(root.path(), "HOSTNAME = ", SECRET);
+    let err = Config::load(&paths, OwnerCheck::Ignore, &Redactor::new()).unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    assert!(err.to_string().contains("config.toml"));
+}

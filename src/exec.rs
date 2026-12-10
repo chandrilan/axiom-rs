@@ -1,0 +1,506 @@
+//! Running external programs behind a replaceable interface.
+//!
+//! Production code talks to [`Runner`]; [`SystemRunner`] spawns real
+//! processes with a time limit, [`FakeRunner`] replays recorded outputs in
+//! tests. Secrets are never passed as arguments (they appear in logs): use
+//! [`Command::stdin`] or [`Command::env`].
+
+use crate::error::{Error, Result};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Command as Process, Stdio};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Grace period between SIGTERM and SIGKILL when a time limit is hit.
+pub const KILL_AFTER: Duration = Duration::from_secs(30);
+
+/// Lines of tool output kept when logging.
+pub const LOG_TAIL_LINES: usize = 200;
+
+/// A program to run.
+#[derive(Clone, Debug)]
+pub struct Command {
+    /// Program name or absolute path.
+    pub program: String,
+    /// Arguments (never secrets).
+    pub args: Vec<String>,
+    /// Hard time limit.
+    pub timeout: Duration,
+    /// Grace period before SIGKILL after the limit.
+    pub kill_after: Duration,
+    /// Extra environment variables (may carry secrets).
+    pub env: Vec<(String, String)>,
+    /// Data written to stdin; `None` means `/dev/null`.
+    pub stdin: Option<Vec<u8>>,
+}
+
+impl Command {
+    /// A command with a time limit.
+    #[must_use]
+    pub fn new(program: &str, args: &[&str], timeout: Duration) -> Self {
+        Self {
+            program: program.to_owned(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            timeout,
+            kill_after: KILL_AFTER,
+            env: Vec::new(),
+            stdin: None,
+        }
+    }
+
+    /// Adds an environment variable.
+    #[must_use]
+    pub fn env(mut self, key: &str, value: &str) -> Self {
+        self.env.push((key.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// Sets the data piped to stdin.
+    #[must_use]
+    pub fn stdin(mut self, data: impl Into<Vec<u8>>) -> Self {
+        self.stdin = Some(data.into());
+        self
+    }
+
+    /// The command line for log messages (program and arguments only).
+    #[must_use]
+    pub fn display(&self) -> String {
+        std::iter::once(self.program.as_str())
+            .chain(self.args.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// How a program ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Exited with a status code.
+    Exited(i32),
+    /// Killed by a signal it received from elsewhere.
+    Signaled(i32),
+    /// Stopped by AXIOM because the time limit was reached.
+    TimedOut,
+}
+
+/// The result of a finished program.
+#[derive(Clone, Debug)]
+pub struct Output {
+    pub status: Status,
+    pub stdout: String,
+    pub stderr: String,
+    pub elapsed: Duration,
+}
+
+impl Output {
+    /// True only for a clean exit with status 0.
+    #[must_use]
+    pub fn success(&self) -> bool {
+        self.status == Status::Exited(0)
+    }
+
+    /// The exit code, if the program exited normally.
+    #[must_use]
+    pub fn code(&self) -> Option<i32> {
+        match self.status {
+            Status::Exited(code) => Some(code),
+            _ => None,
+        }
+    }
+
+    /// An output for tests: exited with `code`.
+    #[must_use]
+    pub fn exited(code: i32, stdout: &str, stderr: &str) -> Self {
+        Self {
+            status: Status::Exited(code),
+            stdout: stdout.to_owned(),
+            stderr: stderr.to_owned(),
+            elapsed: Duration::ZERO,
+        }
+    }
+}
+
+/// Runs external programs.
+pub trait Runner: Send + Sync {
+    /// Runs `command` to completion or until its time limit.
+    ///
+    /// # Errors
+    /// Fails only if the program cannot be started (for example because it
+    /// is not installed); a non-zero exit is a normal [`Output`].
+    fn run(&self, command: &Command) -> Result<Output>;
+}
+
+/// The fixed `PATH` of production runs (never the caller's).
+pub const PRODUCTION_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// Spawns real processes with `LC_ALL=C`; Borg credentials from the
+/// caller's environment are never passed on (they come from the
+/// configuration only).
+#[derive(Clone, Debug, Default)]
+pub struct SystemRunner {
+    path: Option<String>,
+}
+
+impl SystemRunner {
+    /// A runner that gives children a fixed `PATH` instead of the caller's.
+    #[must_use]
+    pub fn with_path(path: &str) -> Self {
+        Self {
+            path: Some(path.to_owned()),
+        }
+    }
+}
+
+impl Runner for SystemRunner {
+    fn run(&self, command: &Command) -> Result<Output> {
+        let started = Instant::now();
+        let mut process = Process::new(&command.program);
+        process
+            .args(&command.args)
+            .env("LC_ALL", "C")
+            .env_remove("BORG_REPO")
+            .env_remove("BORG_PASSPHRASE");
+        if let Some(path) = &self.path {
+            process.env("PATH", path);
+        }
+        process
+            .envs(command.env.iter().map(|(k, v)| (k, v)))
+            .stdin(if command.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let mut child = process
+            .spawn()
+            .map_err(|err| Error::failure(format!("cannot start {}: {err}", command.program)))?;
+
+        let writer = command.stdin.clone().and_then(|data| {
+            child.stdin.take().map(|mut pipe| {
+                thread::spawn(move || {
+                    let _ = pipe.write_all(&data);
+                })
+            })
+        });
+        let out_reader = child.stdout.take().map(read_all);
+        let err_reader = child.stderr.take().map(read_all);
+
+        let deadline = started + command.timeout;
+        let mut timed_out = false;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if Instant::now() >= deadline => {
+                    timed_out = true;
+                    break stop_group(&mut child, command.kill_after);
+                }
+                Ok(None) => thread::sleep(Duration::from_millis(10)),
+                Err(err) => {
+                    return Err(Error::failure(format!(
+                        "cannot wait for {}: {err}",
+                        command.program
+                    )));
+                }
+            }
+        };
+        if let Some(handle) = writer {
+            let _ = handle.join();
+        }
+        let stdout = out_reader.map(join_text).unwrap_or_default();
+        let stderr = err_reader.map(join_text).unwrap_or_default();
+        let status = if timed_out {
+            Status::TimedOut
+        } else {
+            match status {
+                Some(s) => s
+                    .code()
+                    .map(Status::Exited)
+                    .or_else(|| s.signal().map(Status::Signaled))
+                    .unwrap_or(Status::Exited(1)),
+                None => Status::Exited(1),
+            }
+        };
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+            elapsed: started.elapsed(),
+        })
+    }
+}
+
+fn read_all<R: Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = reader.read_to_end(&mut buffer);
+        buffer
+    })
+}
+
+fn join_text(handle: thread::JoinHandle<Vec<u8>>) -> String {
+    String::from_utf8_lossy(&handle.join().unwrap_or_default()).into_owned()
+}
+
+/// SIGTERM to the whole process group, SIGKILL after `grace`.
+fn stop_group(
+    child: &mut std::process::Child,
+    grace: Duration,
+) -> Option<std::process::ExitStatus> {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+    if let Some(pid) = pid {
+        let _ = kill_process_group(pid, Signal::TERM);
+    }
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    if let Some(pid) = pid {
+        let _ = kill_process_group(pid, Signal::KILL);
+    }
+    child.wait().ok()
+}
+
+/// The last `max` lines of `text`, preceded by a note if lines were cut.
+#[must_use]
+pub fn tail_lines(text: &str, max: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= max {
+        return text.trim_end_matches('\n').to_owned();
+    }
+    let omitted = lines.len() - max;
+    let mut out = format!("({omitted} earlier output lines omitted)\n");
+    out.push_str(&lines[omitted..].join("\n"));
+    out
+}
+
+/// What a retried attempt wants to happen next.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Attempt<T> {
+    /// Finished successfully.
+    Done(T),
+    /// Failed, try again if attempts are left.
+    Retry(T),
+    /// Failed for good, do not try again.
+    Abort(T),
+}
+
+/// Runs `attempt` up to `attempts` times, sleeping `pause` in between via
+/// `sleep`. Returns the value of the last attempt.
+pub fn retry<T>(
+    attempts: u32,
+    pause: Duration,
+    mut sleep: impl FnMut(Duration),
+    mut attempt: impl FnMut(u32) -> Attempt<T>,
+) -> T {
+    let mut number = 1;
+    loop {
+        match attempt(number) {
+            Attempt::Done(value) | Attempt::Abort(value) => return value,
+            Attempt::Retry(value) => {
+                if number >= attempts {
+                    return value;
+                }
+                sleep(pause);
+                number += 1;
+            }
+        }
+    }
+}
+
+/// A scripted runner for tests: answers calls in order and records them.
+#[derive(Debug, Default)]
+pub struct FakeRunner {
+    replies: Mutex<VecDeque<Result<Output>>>,
+    calls: Mutex<Vec<Command>>,
+}
+
+impl FakeRunner {
+    /// An empty script; every call fails until replies are queued.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Queues the next answer.
+    ///
+    /// # Panics
+    /// If another thread panicked while holding the script.
+    pub fn push(&self, reply: Output) {
+        self.replies.lock().unwrap().push_back(Ok(reply));
+    }
+
+    /// Queues a "cannot start" failure.
+    ///
+    /// # Panics
+    /// If another thread panicked while holding the script.
+    pub fn push_error(&self, message: &str) {
+        self.replies
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::failure(message)));
+    }
+
+    /// All commands run so far.
+    ///
+    /// # Panics
+    /// If another thread panicked while holding the script.
+    #[must_use]
+    pub fn calls(&self) -> Vec<Command> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Runner for FakeRunner {
+    fn run(&self, command: &Command) -> Result<Output> {
+        self.calls.lock().unwrap().push(command.clone());
+        self.replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(Error::failure("FakeRunner: no reply queued")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str, secs: u64) -> Command {
+        Command::new("sh", &["-c", script], Duration::from_secs(secs))
+    }
+
+    #[test]
+    fn captures_stdout_stderr_and_exit_code() {
+        let out = SystemRunner::default()
+            .run(&sh("echo out; echo err >&2; exit 3", 5))
+            .unwrap();
+        assert_eq!(out.status, Status::Exited(3));
+        assert_eq!(out.stdout, "out\n");
+        assert_eq!(out.stderr, "err\n");
+        assert!(!out.success());
+    }
+
+    #[test]
+    fn stdin_is_delivered_and_defaults_to_empty() {
+        let cmd = Command::new("cat", &[], Duration::from_secs(5)).stdin("secret-input");
+        assert_eq!(
+            SystemRunner::default().run(&cmd).unwrap().stdout,
+            "secret-input"
+        );
+        let out = SystemRunner::default()
+            .run(&Command::new("cat", &[], Duration::from_secs(5)))
+            .unwrap();
+        assert_eq!(out.stdout, "", "stdin must be /dev/null, not the terminal");
+    }
+
+    #[test]
+    fn environment_is_passed() {
+        let cmd = sh("printf %s \"$AXIOM_TEST_VAR\"", 5).env("AXIOM_TEST_VAR", "value");
+        assert_eq!(SystemRunner::default().run(&cmd).unwrap().stdout, "value");
+    }
+
+    #[test]
+    fn children_run_with_the_c_locale_and_an_optional_fixed_path() {
+        let out = SystemRunner::default()
+            .run(&sh("printf %s \"$LC_ALL\"", 5))
+            .unwrap();
+        assert_eq!(out.stdout, "C");
+        let out = SystemRunner::with_path(PRODUCTION_PATH)
+            .run(&sh("printf %s \"$PATH\"", 5))
+            .unwrap();
+        assert_eq!(out.stdout, PRODUCTION_PATH);
+    }
+
+    #[test]
+    fn a_program_that_exceeds_its_limit_is_stopped() {
+        let mut cmd = sh("sleep 30", 1);
+        cmd.kill_after = Duration::from_secs(2);
+        let started = Instant::now();
+        let out = SystemRunner::default().run(&cmd).unwrap();
+        assert_eq!(out.status, Status::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn children_of_a_timed_out_program_are_stopped_too() {
+        let marker = tempfile::NamedTempFile::new().unwrap();
+        let path = marker.path().display().to_string();
+        let mut cmd = sh(&format!("(sleep 3; echo late > {path}) & wait"), 1);
+        cmd.kill_after = Duration::from_secs(2);
+        let _ = SystemRunner::default().run(&cmd).unwrap();
+        thread::sleep(Duration::from_secs(4));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    }
+
+    #[test]
+    fn a_signal_from_elsewhere_is_reported_as_signaled() {
+        let out = SystemRunner::default().run(&sh("kill -9 $$", 5)).unwrap();
+        assert_eq!(out.status, Status::Signaled(9));
+    }
+
+    #[test]
+    fn a_missing_program_is_an_error_not_an_output() {
+        let err = SystemRunner::default()
+            .run(&Command::new(
+                "axiom-no-such-tool",
+                &[],
+                Duration::from_secs(1),
+            ))
+            .unwrap_err();
+        assert!(err.to_string().contains("cannot start axiom-no-such-tool"));
+    }
+
+    #[test]
+    fn tail_keeps_the_last_lines_and_says_what_was_cut() {
+        let text = "l1\nl2\nl3\nl4\nl5\n";
+        assert_eq!(tail_lines(text, 10), "l1\nl2\nl3\nl4\nl5");
+        assert_eq!(
+            tail_lines(text, 2),
+            "(3 earlier output lines omitted)\nl4\nl5"
+        );
+    }
+
+    #[test]
+    fn retry_stops_on_success_abort_or_exhaustion() {
+        let mut sleeps = 0;
+        let value = retry(
+            3,
+            Duration::from_secs(5),
+            |_| sleeps += 1,
+            |n| {
+                if n < 3 {
+                    Attempt::Retry(n)
+                } else {
+                    Attempt::Done(n)
+                }
+            },
+        );
+        assert_eq!((value, sleeps), (3, 2));
+
+        let mut sleeps = 0;
+        let value = retry(3, Duration::ZERO, |_| sleeps += 1, Attempt::Abort);
+        assert_eq!((value, sleeps), (1, 0));
+
+        let value = retry(3, Duration::ZERO, |_| {}, Attempt::Retry);
+        assert_eq!(value, 3);
+    }
+
+    #[test]
+    fn the_fake_runner_replays_and_records() {
+        let fake = FakeRunner::new();
+        fake.push(Output::exited(0, "ok", ""));
+        let cmd = Command::new("borg", &["--version"], Duration::from_secs(1));
+        assert_eq!(fake.run(&cmd).unwrap().stdout, "ok");
+        assert_eq!(fake.calls()[0].display(), "borg --version");
+        assert!(fake.run(&cmd).is_err(), "script exhausted");
+    }
+}

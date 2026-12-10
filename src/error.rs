@@ -1,0 +1,113 @@
+//! Error type shared by all modules, mapped to the documented exit codes.
+
+use std::fmt;
+
+/// Exit status of the process, see `docs/verhalten/cli.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitStatus {
+    /// The operation failed (exit 1).
+    Failure = 1,
+    /// Wrong usage or missing root rights (exit 2).
+    Usage = 2,
+    /// Configuration, lists, installation or prerequisites unusable (exit 3).
+    Config = 3,
+}
+
+/// An error with a human-readable message and the exit status it maps to.
+#[derive(Debug)]
+pub struct Error {
+    status: ExitStatus,
+    message: String,
+}
+
+/// Result alias used throughout the crate.
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// Creates an error with an explicit exit status.
+    #[must_use]
+    pub fn new(status: ExitStatus, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+
+    /// The operation failed (exit 1).
+    #[must_use]
+    pub fn failure(message: impl Into<String>) -> Self {
+        Self::new(ExitStatus::Failure, message)
+    }
+
+    /// Wrong usage (exit 2).
+    #[must_use]
+    pub fn usage(message: impl Into<String>) -> Self {
+        Self::new(ExitStatus::Usage, message)
+    }
+
+    /// Unusable configuration or prerequisites (exit 3).
+    #[must_use]
+    pub fn config(message: impl Into<String>) -> Self {
+        Self::new(ExitStatus::Config, message)
+    }
+
+    /// The exit status this error maps to.
+    #[must_use]
+    pub fn status(&self) -> ExitStatus {
+        self.status
+    }
+
+    /// The process exit code.
+    #[must_use]
+    pub fn exit_code(&self) -> u8 {
+        self.status as u8
+    }
+
+    /// The message without any prefix.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Adds context in front of the message, keeping the exit status.
+    #[must_use]
+    pub fn context(self, context: impl fmt::Display) -> Self {
+        Self {
+            status: self.status,
+            message: format!("{context}: {}", self.message),
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(err: std::io::Error) -> Self {
+        Self::failure(err.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_codes_match_the_documented_values() {
+        assert_eq!(Error::failure("x").exit_code(), 1);
+        assert_eq!(Error::usage("x").exit_code(), 2);
+        assert_eq!(Error::config("x").exit_code(), 3);
+    }
+
+    #[test]
+    fn context_keeps_the_status() {
+        let err = Error::config("bad").context("file");
+        assert_eq!(err.to_string(), "file: bad");
+        assert_eq!(err.status(), ExitStatus::Config);
+    }
+}

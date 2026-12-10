@@ -1,0 +1,428 @@
+//! Notifications: Matrix first, then e-mail, then a file as last resort
+//! (`docs/verhalten/meldungen.md`).
+//!
+//! Sending never fails: the result is the [`Channel`] that carried the
+//! message. The Matrix API is called directly over HTTP
+//! (`docs/vorschlaege.md`, V-005); e-mail goes through the local `mail`
+//! program.
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::exec::{Attempt, Command, Runner, retry};
+use crate::fsutil;
+use crate::log::Logger;
+use serde_json::json;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+/// Attempts per Matrix message and pause between them.
+pub const MATRIX_ATTEMPTS: u32 = 3;
+pub const MATRIX_PAUSE: Duration = Duration::from_secs(5);
+
+/// Time limit of the local mailer.
+const MAIL_TIMEOUT: Duration = Duration::from_mins(1);
+
+const MAIL_FOOTER: &str = "(Sent by e-mail because the Matrix delivery failed.)";
+
+/// Importance of a message; decides the Matrix room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Goes to the silent info room.
+    Info,
+    /// Goes to the alert room, never collected.
+    Alert,
+}
+
+impl Level {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Info => "INFO",
+            Self::Alert => "ALERT",
+        }
+    }
+}
+
+/// Where a message ended up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Matrix,
+    Mail,
+    /// Both channels accepted it (`notify_both`).
+    Both,
+    /// Collected in the nightly report instead of being sent.
+    Nightly,
+    /// Not delivered; saved as a file.
+    None,
+}
+
+/// HTTP access, replaceable in tests.
+pub trait Http: Send + Sync {
+    /// `PUT`s `body` as JSON with a bearer token and returns the HTTP
+    /// status code, or a transport error text.
+    ///
+    /// # Errors
+    /// Returns the transport error (no connection, timeout, TLS failure).
+    fn put_json(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String>;
+}
+
+/// The real HTTP client (rustls with the `ring` provider).
+pub struct UreqHttp {
+    agent: ureq::Agent,
+}
+
+impl UreqHttp {
+    /// A client with a 5 s connect and 20 s total timeout.
+    #[must_use]
+    pub fn new() -> Self {
+        // `ring::default_provider()` is deprecated only because it lacks
+        // post-quantum key exchange, which ring cannot offer anyway; the
+        // Matrix server is our own and uses classical TLS.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::Rustls)
+            .unversioned_rustls_crypto_provider(provider)
+            .build();
+        let config = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_global(Some(Duration::from_secs(20)))
+            .http_status_as_error(false)
+            .build();
+        Self {
+            agent: config.into(),
+        }
+    }
+}
+
+impl Default for UreqHttp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Http for UreqHttp {
+    fn put_json(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String> {
+        self.agent
+            .put(url)
+            .header("Authorization", &format!("Bearer {bearer}"))
+            .header("Content-Type", "application/json")
+            .send(body)
+            .map(|response| response.status().as_u16())
+            .map_err(|err| err.to_string())
+    }
+}
+
+/// The settings the notifier needs.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub hostname: String,
+    pub email: String,
+    pub matrix_url: String,
+    pub room_info: String,
+    pub room_alert: String,
+    pub matrix_token: String,
+}
+
+impl Settings {
+    /// Reads the settings from a loaded configuration.
+    ///
+    /// # Errors
+    /// Configuration error if a required setting is missing.
+    pub fn from_config(config: &Config) -> Result<Self> {
+        let get = |key: &str| {
+            config
+                .text(key)
+                .map(str::to_owned)
+                .ok_or_else(|| Error::config(format!("{key} is not set")))
+        };
+        Ok(Self {
+            hostname: get("HOSTNAME")?,
+            email: get("EMAIL_ADDRESS")?,
+            matrix_url: get("MATRIX_URL")?,
+            room_info: get("MATRIX_ROOM_INFO")?,
+            room_alert: get("MATRIX_ROOM_ALERT")?,
+            matrix_token: get("MATRIX_TOKEN")?,
+        })
+    }
+}
+
+type Sleep = Box<dyn Fn(Duration) + Send + Sync>;
+type NightlySink = Box<dyn Fn(&str, &str) + Send + Sync>;
+
+/// Sends notifications.
+pub struct Notifier<'a> {
+    settings: Settings,
+    http: &'a dyn Http,
+    runner: &'a dyn Runner,
+    logger: &'a Logger,
+    undelivered_dir: PathBuf,
+    sleep: Sleep,
+    counter: AtomicU32,
+    matrix_stopped: AtomicBool,
+    nightly_sink: Option<NightlySink>,
+}
+
+impl<'a> Notifier<'a> {
+    /// Creates a notifier. `undelivered_dir` receives messages that no
+    /// channel accepted.
+    #[must_use]
+    pub fn new(
+        settings: Settings,
+        http: &'a dyn Http,
+        runner: &'a dyn Runner,
+        logger: &'a Logger,
+        undelivered_dir: PathBuf,
+    ) -> Self {
+        Self {
+            settings,
+            http,
+            runner,
+            logger,
+            undelivered_dir,
+            sleep: Box::new(std::thread::sleep),
+            counter: AtomicU32::new(0),
+            matrix_stopped: AtomicBool::new(false),
+            nightly_sink: None,
+        }
+    }
+
+    /// Replaces the sleep between Matrix attempts (tests).
+    #[must_use]
+    pub fn with_sleep(mut self, sleep: impl Fn(Duration) + Send + Sync + 'static) -> Self {
+        self.sleep = Box::new(sleep);
+        self
+    }
+
+    /// During the nightly run, info messages are handed to `sink` (subject,
+    /// text) instead of being sent.
+    #[must_use]
+    pub fn with_nightly_sink(mut self, sink: impl Fn(&str, &str) + Send + Sync + 'static) -> Self {
+        self.nightly_sink = Some(Box::new(sink));
+        self
+    }
+
+    /// Tells the notifier that AXIOM stopped the Matrix stack itself: mail
+    /// is used at once, without waiting and without a warning.
+    pub fn set_matrix_stopped(&self, stopped: bool) {
+        self.matrix_stopped.store(stopped, Ordering::Relaxed);
+    }
+
+    /// Sends a message: Matrix, else e-mail, else a file. Never fails.
+    pub fn notify(&self, level: Level, subject: &str, text: &str, html: Option<&str>) -> Channel {
+        let subject = self.clean_subject(subject);
+        let text = self.logger.redactor().apply(text);
+        let html = html.map(|h| self.logger.redactor().apply(h));
+        if level == Level::Info
+            && let Some(sink) = &self.nightly_sink
+        {
+            sink(&subject, &text);
+            return Channel::Nightly;
+        }
+        let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let matrix_stopped = self.matrix_stopped.load(Ordering::Relaxed);
+        if !matrix_stopped && self.send_matrix(level, &subject, &text, html.as_deref(), number) {
+            return Channel::Matrix;
+        }
+        let body = if matrix_stopped {
+            text.clone()
+        } else {
+            format!("{text}\n\n{MAIL_FOOTER}")
+        };
+        if self.send_mail(level, &subject, &body) {
+            return Channel::Mail;
+        }
+        self.keep_undelivered(level, &subject, &text, number);
+        Channel::None
+    }
+
+    /// Announces on both channels at once (Matrix info room and e-mail),
+    /// even during the nightly run. Succeeds if at least one accepts.
+    pub fn notify_both(&self, subject: &str, text: &str) -> Channel {
+        let subject = self.clean_subject(subject);
+        let text = self.logger.redactor().apply(text);
+        let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let matrix = self.send_matrix(Level::Info, &subject, &text, None, number);
+        if !matrix {
+            self.logger
+                .warn("The announcement could not be delivered via Matrix.");
+        }
+        let mail = self.send_mail(Level::Info, &subject, &text);
+        if !mail {
+            self.logger
+                .warn("The announcement could not be delivered by e-mail.");
+        }
+        match (matrix, mail) {
+            (true, true) => Channel::Both,
+            (true, false) => Channel::Matrix,
+            (false, true) => Channel::Mail,
+            (false, false) => {
+                self.keep_undelivered(Level::Info, &subject, &text, number);
+                Channel::None
+            }
+        }
+    }
+
+    fn clean_subject(&self, subject: &str) -> String {
+        self.logger
+            .redactor()
+            .apply(&subject.replace(['\r', '\n'], " "))
+    }
+
+    fn send_matrix(
+        &self,
+        level: Level,
+        subject: &str,
+        text: &str,
+        html: Option<&str>,
+        number: u32,
+    ) -> bool {
+        let token = &self.settings.matrix_token;
+        if token.is_empty() || !token.chars().all(is_token_char) {
+            self.logger
+                .warn("MATRIX_TOKEN contains unsupported characters.");
+            return false;
+        }
+        let room = match level {
+            Level::Info => &self.settings.room_info,
+            Level::Alert => &self.settings.room_alert,
+        };
+        // The same transaction id on every attempt: a lost reply must not
+        // produce a duplicate message.
+        let transaction = format!("axiom-{}-{number}", self.logger.run_id());
+        let url = format!(
+            "{}/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
+            self.settings.matrix_url.trim_end_matches('/'),
+            percent_encode(room),
+            percent_encode(&transaction),
+        );
+        let body = matrix_body(subject, text, html);
+        retry(
+            MATRIX_ATTEMPTS,
+            MATRIX_PAUSE,
+            |pause| (self.sleep)(pause),
+            |attempt| match self.http.put_json(&url, token, &body) {
+                Ok(200) => Attempt::Done(true),
+                Ok(status) if status == 429 || (500..600).contains(&status) => {
+                    self.logger.debug(&format!(
+                        "Matrix answered HTTP {status} (attempt {attempt} of {MATRIX_ATTEMPTS})."
+                    ));
+                    Attempt::Retry(false)
+                }
+                Ok(status) => {
+                    self.logger
+                        .warn(&format!("Matrix rejected the message (HTTP {status})."));
+                    Attempt::Abort(false)
+                }
+                Err(err) => {
+                    self.logger.debug(&format!(
+                        "Matrix is not reachable: {err} (attempt {attempt} of {MATRIX_ATTEMPTS})."
+                    ));
+                    Attempt::Retry(false)
+                }
+            },
+        )
+    }
+
+    fn send_mail(&self, level: Level, subject: &str, body: &str) -> bool {
+        let full_subject = format!(
+            "[axiom {}] {}: {subject}",
+            self.settings.hostname,
+            level.label()
+        );
+        let command = Command::new(
+            "mail",
+            &["-s", &full_subject, &self.settings.email],
+            MAIL_TIMEOUT,
+        )
+        .stdin(body);
+        match self.runner.run(&command) {
+            Ok(output) if output.success() => true,
+            Ok(output) => {
+                self.logger
+                    .warn(&format!("The mailer failed (status {:?}).", output.code()));
+                false
+            }
+            Err(err) => {
+                self.logger
+                    .warn(&format!("The mailer could not run: {err}"));
+                false
+            }
+        }
+    }
+
+    fn keep_undelivered(&self, level: Level, subject: &str, text: &str, number: u32) {
+        let name = format!("{}-{number}.txt", self.logger.run_id());
+        let content = format!("{}: {subject}\n\n{text}\n", level.label());
+        let saved = fsutil::create_private_dir(&self.undelivered_dir).and_then(|()| {
+            fsutil::write_atomic(&self.undelivered_dir.join(&name), content.as_bytes(), 0o600)
+        });
+        match saved {
+            Ok(()) => self.logger.error(&format!(
+                "The notification \"{subject}\" could not be delivered; it is saved in {}/{name}.",
+                self.undelivered_dir.display()
+            )),
+            Err(err) => self.logger.error(&format!(
+                "The notification \"{subject}\" could not be delivered or saved: {err}"
+            )),
+        }
+    }
+}
+
+fn is_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '+' | '/' | '=' | '-')
+}
+
+/// The JSON payload of a Matrix text message.
+fn matrix_body(subject: &str, text: &str, html: Option<&str>) -> String {
+    let formatted = html.map_or_else(
+        || {
+            format!(
+                "<b>{}</b><br/>{}",
+                escape_html(subject),
+                escape_html(text).replace('\n', "<br/>")
+            )
+        },
+        str::to_owned,
+    );
+    json!({
+        "msgtype": "m.text",
+        "body": format!("{subject}\n{text}"),
+        "format": "org.matrix.custom.html",
+        "formatted_body": formatted,
+    })
+    .to_string()
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Percent-encodes everything except unreserved characters.
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

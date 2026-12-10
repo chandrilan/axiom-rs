@@ -1,6 +1,6 @@
 # AXIOM
 
-Automatisierung für Homeserver und Offsite-Raspberry-Pi (Backup, Updates, Monitoring, Nachtlauf), in Rust. Ablösung der Bash-Version aus dem Repo `axiom`. Status: Phase A (Verhaltenserfassung), noch nichts produktiv. Plan: [docs/plan.md](docs/plan.md).
+Automatisierung für Homeserver und Offsite-Raspberry-Pi (Backup, Updates, Monitoring, Nachtlauf), in Rust. Ablösung der Bash-Version aus dem Repo `axiom`. Status: Phase B (Grundgerüst) umgesetzt, noch nichts produktiv; die Funktionen folgen in Phase C. Plan: [docs/plan.md](docs/plan.md).
 
 ## Entwicklung
 

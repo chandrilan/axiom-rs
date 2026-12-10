@@ -1,0 +1,346 @@
+use super::*;
+use crate::exec::{FakeRunner, Output};
+use crate::log::memory::Buffer;
+use crate::log::{RunId, Verbosity};
+use crate::redact::Redactor;
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct FakeHttp {
+    replies: Mutex<VecDeque<std::result::Result<u16, String>>>,
+    requests: Mutex<Vec<(String, String, String)>>,
+}
+
+impl FakeHttp {
+    fn with(replies: Vec<std::result::Result<u16, String>>) -> Self {
+        Self {
+            replies: Mutex::new(replies.into()),
+            requests: Mutex::default(),
+        }
+    }
+}
+
+impl Http for FakeHttp {
+    fn put_json(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String> {
+        self.requests
+            .lock()
+            .unwrap()
+            .push((url.to_owned(), bearer.to_owned(), body.to_owned()));
+        self.replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Err("no reply scripted".to_owned()))
+    }
+}
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    logger: Logger,
+    stderr: Buffer,
+    http: FakeHttp,
+    runner: FakeRunner,
+}
+
+fn fixture(http: FakeHttp) -> Fixture {
+    let stderr = Buffer::default();
+    let redactor = Redactor::new();
+    redactor.register("syt_secret_token");
+    let logger = Logger::new(
+        RunId::from_string("20261210T030000-7".to_owned()),
+        redactor,
+        Verbosity::default(),
+        None,
+        Box::new(stderr.clone()),
+        Box::new(|| "2026-12-10T03:00:00+01:00[Europe/Berlin]".parse().unwrap()),
+    );
+    Fixture {
+        dir: tempfile::tempdir().unwrap(),
+        logger,
+        stderr,
+        http,
+        runner: FakeRunner::new(),
+    }
+}
+
+fn settings() -> Settings {
+    Settings {
+        hostname: "server".to_owned(),
+        email: "admin@example.org".to_owned(),
+        matrix_url: "https://matrix.example.org/".to_owned(),
+        room_info: "!info:example.org".to_owned(),
+        room_alert: "!alert:example.org".to_owned(),
+        matrix_token: "syt_secret_token".to_owned(),
+    }
+}
+
+fn notifier(f: &Fixture) -> Notifier<'_> {
+    Notifier::new(
+        settings(),
+        &f.http,
+        &f.runner,
+        &f.logger,
+        f.dir.path().join("undelivered"),
+    )
+    .with_sleep(|_| {})
+}
+
+#[test]
+fn matrix_success_sends_one_request_with_the_documented_shape() {
+    let f = fixture(FakeHttp::with(vec![Ok(200)]));
+    let channel = notifier(&f).notify(Level::Alert, "Backup failed", "See the log.\nLine 2", None);
+    assert_eq!(channel, Channel::Matrix);
+    let requests = f.http.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let (url, bearer, body) = &requests[0];
+    assert_eq!(
+        url,
+        "https://matrix.example.org/_matrix/client/v3/rooms/%21alert%3Aexample.org/send/m.room.message/axiom-20261210T030000-7-1"
+    );
+    assert_eq!(bearer, "syt_secret_token");
+    insta::assert_snapshot!("matrix_body_alert", body);
+    assert!(f.runner.calls().is_empty(), "no mail when Matrix works");
+}
+
+#[test]
+fn info_goes_to_the_info_room() {
+    let f = fixture(FakeHttp::with(vec![Ok(200)]));
+    notifier(&f).notify(Level::Info, "Done", "ok", None);
+    assert!(
+        f.http.requests.lock().unwrap()[0]
+            .0
+            .contains("%21info%3Aexample.org")
+    );
+}
+
+#[test]
+fn custom_html_replaces_the_generated_one() {
+    let body = matrix_body("S", "t", Some("<i>x</i>"));
+    assert!(body.contains(r#""formatted_body":"<i>x</i>""#));
+    let body = matrix_body("a<b", "x & y", None);
+    assert!(body.contains("<b>a&lt;b</b><br/>x &amp; y"));
+}
+
+#[test]
+fn transient_errors_are_retried_with_the_same_transaction_id() {
+    let f = fixture(FakeHttp::with(vec![
+        Err("timeout".to_owned()),
+        Ok(503),
+        Ok(200),
+    ]));
+    let sleeps = Mutex::new(Vec::new());
+    let n = Notifier::new(
+        settings(),
+        &f.http,
+        &f.runner,
+        &f.logger,
+        f.dir.path().join("undelivered"),
+    )
+    .with_sleep({
+        let sleeps = std::sync::Arc::new(sleeps);
+        let inner = std::sync::Arc::clone(&sleeps);
+        move |d| inner.lock().unwrap().push(d)
+    });
+    assert_eq!(n.notify(Level::Info, "s", "t", None), Channel::Matrix);
+    let requests = f.http.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(
+        requests.iter().all(|r| r.0 == requests[0].0),
+        "same transaction id"
+    );
+}
+
+#[test]
+fn http_429_is_transient_and_other_codes_are_final() {
+    let f = fixture(FakeHttp::with(vec![Ok(429), Ok(200)]));
+    assert_eq!(
+        notifier(&f).notify(Level::Info, "s", "t", None),
+        Channel::Matrix
+    );
+
+    let f = fixture(FakeHttp::with(vec![Ok(403)]));
+    f.runner.push(Output::exited(0, "", ""));
+    assert_eq!(
+        notifier(&f).notify(Level::Info, "s", "t", None),
+        Channel::Mail
+    );
+    assert_eq!(
+        f.http.requests.lock().unwrap().len(),
+        1,
+        "no retry after a rejection"
+    );
+    assert!(
+        f.stderr
+            .text()
+            .contains("Matrix rejected the message (HTTP 403).")
+    );
+}
+
+#[test]
+fn after_three_failed_attempts_mail_takes_over() {
+    let f = fixture(FakeHttp::with(vec![
+        Ok(500),
+        Ok(502),
+        Err("down".to_owned()),
+    ]));
+    f.runner.push(Output::exited(0, "", ""));
+    assert_eq!(
+        notifier(&f).notify(Level::Alert, "Disk full", "details", None),
+        Channel::Mail
+    );
+    assert_eq!(f.http.requests.lock().unwrap().len(), 3);
+    let calls = f.runner.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].program, "mail");
+    assert_eq!(
+        calls[0].args,
+        ["-s", "[axiom server] ALERT: Disk full", "admin@example.org"]
+    );
+    let stdin = String::from_utf8(calls[0].stdin.clone().unwrap()).unwrap();
+    insta::assert_snapshot!("mail_body_after_matrix_failure", stdin);
+}
+
+#[test]
+fn when_axiom_stopped_matrix_mail_is_used_at_once_without_footer() {
+    let f = fixture(FakeHttp::default());
+    f.runner.push(Output::exited(0, "", ""));
+    let n = notifier(&f);
+    n.set_matrix_stopped(true);
+    assert_eq!(
+        n.notify(Level::Info, "Maintenance", "text", None),
+        Channel::Mail
+    );
+    assert!(f.http.requests.lock().unwrap().is_empty());
+    let stdin = String::from_utf8(f.runner.calls()[0].stdin.clone().unwrap()).unwrap();
+    assert_eq!(stdin, "text");
+    assert_eq!(f.stderr.text(), "", "no warning");
+}
+
+#[test]
+fn when_nothing_works_the_message_is_saved_and_an_error_is_logged() {
+    let f = fixture(FakeHttp::with(vec![Ok(404)]));
+    f.runner.push(Output::exited(1, "", ""));
+    let channel = notifier(&f).notify(Level::Alert, "Lost\nsubject", "body text", None);
+    assert_eq!(channel, Channel::None);
+    let file = f.dir.path().join("undelivered/20261210T030000-7-1.txt");
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        "ALERT: Lost subject\n\nbody text\n"
+    );
+    assert!(f.stderr.text().contains("ERROR"));
+}
+
+#[test]
+fn secrets_never_leave_in_subject_text_or_html() {
+    let f = fixture(FakeHttp::with(vec![Ok(200)]));
+    notifier(&f).notify(
+        Level::Info,
+        "token syt_secret_token",
+        "text syt_secret_token",
+        Some("<b>syt_secret_token</b>"),
+    );
+    let body = f.http.requests.lock().unwrap()[0].2.clone();
+    assert!(!body.contains("syt_secret_token"));
+    assert!(body.contains("[REDACTED]"));
+}
+
+#[test]
+fn a_token_with_unsupported_characters_is_never_sent() {
+    let f = fixture(FakeHttp::default());
+    f.runner.push(Output::exited(0, "", ""));
+    let mut bad = settings();
+    bad.matrix_token = "tok en\nx".to_owned();
+    let n = Notifier::new(bad, &f.http, &f.runner, &f.logger, f.dir.path().join("u"));
+    assert_eq!(n.notify(Level::Info, "s", "t", None), Channel::Mail);
+    assert!(f.http.requests.lock().unwrap().is_empty());
+    assert!(
+        f.stderr
+            .text()
+            .contains("MATRIX_TOKEN contains unsupported characters.")
+    );
+}
+
+#[test]
+fn nightly_collects_info_but_alerts_go_out_immediately() {
+    let f = fixture(FakeHttp::with(vec![Ok(200)]));
+    let collected = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let sink = std::sync::Arc::clone(&collected);
+    let n = notifier(&f).with_nightly_sink(move |s, t| {
+        sink.lock().unwrap().push((s.to_owned(), t.to_owned()));
+    });
+    assert_eq!(
+        n.notify(Level::Info, "Update done", "3 packages", None),
+        Channel::Nightly
+    );
+    assert!(f.http.requests.lock().unwrap().is_empty());
+    assert_eq!(collected.lock().unwrap().len(), 1);
+    assert_eq!(n.notify(Level::Alert, "Broken", "x", None), Channel::Matrix);
+}
+
+#[test]
+fn notify_both_uses_both_channels_even_during_the_nightly_run() {
+    let f = fixture(FakeHttp::with(vec![Ok(200)]));
+    f.runner.push(Output::exited(0, "", ""));
+    let n = notifier(&f).with_nightly_sink(|_, _| panic!("must not be collected"));
+    assert_eq!(n.notify_both("Maintenance starts", "text"), Channel::Both);
+    assert_eq!(
+        f.runner.calls()[0].args[1],
+        "[axiom server] INFO: Maintenance starts"
+    );
+}
+
+#[test]
+fn notify_both_succeeds_with_one_channel_and_warns_about_the_other() {
+    let f = fixture(FakeHttp::with(vec![Ok(403)]));
+    f.runner.push(Output::exited(0, "", ""));
+    assert_eq!(notifier(&f).notify_both("s", "t"), Channel::Mail);
+    assert!(f.stderr.text().contains("via Matrix"));
+
+    let f = fixture(FakeHttp::with(vec![Ok(403)]));
+    f.runner.push(Output::exited(1, "", ""));
+    assert_eq!(notifier(&f).notify_both("s", "t"), Channel::None);
+    let file = f.dir.path().join("undelivered/20261210T030000-7-1.txt");
+    assert!(
+        std::fs::read_to_string(file)
+            .unwrap()
+            .starts_with("INFO: s")
+    );
+}
+
+#[test]
+fn a_missing_mailer_counts_as_a_failed_channel() {
+    let f = fixture(FakeHttp::with(vec![Ok(404)]));
+    f.runner.push_error("cannot start mail: not found");
+    assert_eq!(
+        notifier(&f).notify(Level::Info, "s", "t", None),
+        Channel::None
+    );
+}
+
+#[test]
+fn percent_encoding_keeps_only_unreserved_characters() {
+    assert_eq!(percent_encode("!a:b.c-d_e~f"), "%21a%3Ab.c-d_e~f");
+}
+
+#[test]
+fn settings_come_from_the_configuration() {
+    let local: toml::Table = r#"
+CONFIG_VERSION = 1
+HOSTNAME = "server.example.org"
+EMAIL_ADDRESS = "admin@example.org"
+MATRIX_URL = "https://matrix.example.org"
+MATRIX_ROOM_INFO = "!i:example.org"
+MATRIX_ROOM_ALERT = "!a:example.org"
+BORG_REPO = "/b"
+"#
+    .parse()
+    .unwrap();
+    let secret: toml::Table = "BORG_PASSPHRASE = \"passphrase-1\"\nMATRIX_TOKEN = \"tok-123456\"\n"
+        .parse()
+        .unwrap();
+    let config = Config::from_tables(&local, &secret).unwrap();
+    let settings = Settings::from_config(&config).unwrap();
+    assert_eq!(settings.room_alert, "!a:example.org");
+    assert_eq!(settings.matrix_token, "tok-123456");
+}

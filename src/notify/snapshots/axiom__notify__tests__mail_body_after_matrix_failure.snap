@@ -1,0 +1,7 @@
+---
+source: src/notify/tests.rs
+expression: stdin
+---
+details
+
+(Sent by e-mail because the Matrix delivery failed.)
