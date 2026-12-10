@@ -209,7 +209,7 @@ impl Failure<'_> {
             env.notify.notify(
                 Level::Alert,
                 "AXIOM: Timeshift snapshot failed",
-                &format!("{reason}. {consequence}"),
+                &format!("{} {consequence}", crate::error::sentence(&reason)),
                 None,
             );
         }

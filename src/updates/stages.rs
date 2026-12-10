@@ -257,7 +257,7 @@ impl Updates<'_> {
             let reason = self.crowdsec_reason.clone();
             return Err(self.abort(
                 "AXIOM CrowdSec maintenance failed",
-                &format!("{reason}."),
+                &crate::error::sentence(&reason),
                 &format!("CrowdSec hub maintenance failed: {reason}"),
             ));
         }
@@ -267,7 +267,7 @@ impl Updates<'_> {
         if let Err(reason) = self.healthchecks() {
             return Err(self.abort(
                 "AXIOM endpoint health checks failed",
-                &format!("{reason}."),
+                &crate::error::sentence(&reason),
                 &format!("Post-update endpoint health checks failed: {reason}"),
             ));
         }
@@ -282,7 +282,7 @@ impl Updates<'_> {
             self.rollback.finish((self.clock)());
             return Err(self.abort(
                 "AXIOM Watchtower update failed",
-                &format!("{reason}."),
+                &crate::error::sentence(&reason),
                 &format!("Watchtower update transaction failed: {reason}"),
             ));
         }

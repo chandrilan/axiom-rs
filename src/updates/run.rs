@@ -209,7 +209,12 @@ impl Updates<'_> {
         self.phase("apt-refresh");
         let planned = self.refresh_and_plan();
         if !planned.refresh_valid || planned.plan.is_err() {
-            let reason = planned.refresh_reason;
+            // V-011: the reason of the simulation, not the success text of the
+            // refresh that preceded it.
+            let reason = match (&planned.refresh_valid, &planned.plan) {
+                (true, Err(why)) => why.clone(),
+                _ => planned.refresh_reason,
+            };
             self.finish_marker();
             self.incident(&format!("apt refresh or simulation failed: {reason}"));
             self.env.notify.notify(
@@ -275,7 +280,7 @@ impl Updates<'_> {
                     return Err(self.fail(
                         &format!("Docker/containerd update transaction failed: {reason}"),
                         "AXIOM Docker update transaction failed",
-                        &format!("{reason}."),
+                        &crate::error::sentence(&reason),
                         &format!("Docker/containerd update transaction failed: {reason}"),
                     ));
                 }
@@ -290,7 +295,7 @@ impl Updates<'_> {
                     return Err(self.fail(
                         &format!("apt transaction failed: {reason}"),
                         "AXIOM apt transaction failed",
-                        &format!("{reason}."),
+                        &crate::error::sentence(&reason),
                         &format!("apt transaction failed: {reason}"),
                     ));
                 }
@@ -304,7 +309,7 @@ impl Updates<'_> {
                 return Err(self.fail(
                     &format!("System health degraded after apt: {reason}"),
                     "AXIOM system health degraded after apt",
-                    &format!("{reason}."),
+                    &crate::error::sentence(&reason),
                     &format!("Post-update system health check failed: {reason}"),
                 ));
             }

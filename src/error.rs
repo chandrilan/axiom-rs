@@ -93,9 +93,26 @@ impl From<std::io::Error> for Error {
     }
 }
 
+/// `text` as a sentence: a full stop is added unless it ends in one
+/// already (V-010: no doubled full stops).
+#[must_use]
+pub fn sentence(text: &str) -> String {
+    if text.ends_with('.') {
+        text.to_owned()
+    } else {
+        format!("{text}.")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_stop_is_added_only_once() {
+        assert_eq!(sentence("It failed"), "It failed.");
+        assert_eq!(sentence("It failed."), "It failed.");
+    }
 
     #[test]
     fn exit_codes_match_the_documented_values() {

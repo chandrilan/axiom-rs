@@ -588,9 +588,9 @@ impl<'a> Dyndns<'a> {
                                     &[("st", json!("changed")), ("h", json!(host.id))],
                                 );
                             }
-                            self.env.logger.info(&format!("{detail}."));
+                            self.env.logger.info(&crate::error::sentence(&detail));
                         } else {
-                            self.env.logger.debug(&format!("{detail}."));
+                            self.env.logger.debug(&crate::error::sentence(&detail));
                         }
                         self.seen.insert(format!("inwx-{}", host.id), true);
                         first_ok |= index == 0;

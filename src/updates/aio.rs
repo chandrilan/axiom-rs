@@ -270,7 +270,10 @@ impl<'a> Updates<'a> {
                 self.env.notify.notify(
                     Level::Alert,
                     "Nextcloud AIO backup not confirmed",
-                    &format!("{reason}. The backup was not recorded as successful."),
+                    &format!(
+                        "{} The backup was not recorded as successful.",
+                        crate::error::sentence(&reason)
+                    ),
                     None,
                 );
                 return Err(RunFailure {

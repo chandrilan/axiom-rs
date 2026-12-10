@@ -577,7 +577,7 @@ impl<'a> Backup<'a> {
                 self.env.notify.notify(
                     Level::Alert,
                     "AXIOM backup not started: backup disk full",
-                    &format!("{report}. No services were stopped and no archive was created. Free space on the backup disk; the AIO backup is held back as well."),
+                    &format!("{} No services were stopped and no archive was created. Free space on the backup disk; the AIO backup is held back as well.", crate::error::sentence(&report)),
                     None,
                 );
                 return Err(early(Error::failure(format!(
@@ -591,7 +591,10 @@ impl<'a> Backup<'a> {
                 self.env.notify.notify(
                     Level::Alert,
                     "AXIOM backup disk was full: space freed",
-                    &format!("{report}. The backup continues. Check what fills the backup disk."),
+                    &format!(
+                        "{} The backup continues. Check what fills the backup disk.",
+                        crate::error::sentence(&report)
+                    ),
                     None,
                 );
             }
@@ -619,7 +622,10 @@ impl<'a> Backup<'a> {
             self.env.notify.notify(
                 Level::Alert,
                 "AXIOM backup completed with warnings",
-                &format!("{result}. The backup archive was created, but review the Borg output."),
+                &format!(
+                    "{} The backup archive was created, but review the Borg output.",
+                    crate::error::sentence(&result)
+                ),
                 None,
             );
             let _ = self.state.finish(self.run_id());

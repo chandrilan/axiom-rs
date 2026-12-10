@@ -146,6 +146,8 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
     assert_eq!(last.finished_at, Some(START + 5));
     let history = history_kinds(&rig);
     assert_eq!(history.iter().filter(|(k, _)| k == "step").count(), 5);
+    let ver = history.iter().find(|(k, _)| k == "ver").unwrap();
+    assert_eq!(ver.1, format!("{{\"v\":\"{}\"}}", crate::version()));
     let run = history.iter().find(|(k, _)| k == "run").unwrap();
     assert!(
         run.1.contains("\"st\":\"ok\"") && run.1.contains("\"n\":5"),

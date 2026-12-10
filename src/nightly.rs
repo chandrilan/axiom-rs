@@ -262,7 +262,7 @@ impl Nightly<'_> {
                 Level::Alert,
                 "AXIOM Timeshift cleanup failed",
                 &format!(
-                    "{reason}. The snapshot {snapshot} of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status')."
+                    "{} The snapshot {snapshot} of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').", crate::error::sentence(&reason)
                 ),
                 None,
             );
@@ -271,7 +271,7 @@ impl Nightly<'_> {
                 Level::Alert,
                 "AXIOM Timeshift snapshot failed",
                 &format!(
-                    "{reason}. The updates run now without a fresh way back; 'axiom timeshift status' shows the snapshots."
+                    "{} The updates run now without a fresh way back; 'axiom timeshift status' shows the snapshots.", crate::error::sentence(&reason)
                 ),
                 None,
             );
@@ -378,6 +378,8 @@ impl Nightly<'_> {
         let facts_text = || facts_file.as_ref().map(FactsFile::text).unwrap_or_default();
 
         self.logger.info("Nightly run started.");
+        // V-013: the version of the binary, once per night.
+        self.event("ver", &[("v", json!(crate::version()))]);
         // A run marker left over by an earlier unconfirmed run would stop
         // the backup and every later step. Recovery inspects the real state
         // and restarts what the run left stopped, so the night continues

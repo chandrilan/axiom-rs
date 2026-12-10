@@ -211,6 +211,26 @@ fn a_failed_refresh_installs_nothing_and_removes_the_marker() {
 }
 
 #[test]
+fn a_failed_simulation_names_its_own_reason_not_the_refresh_success_text() {
+    let rig = Rig::new();
+    answer(
+        &rig.bench.runner,
+        "apt-get -s dist-upgrade",
+        100,
+        "E: broken\n",
+    );
+    let _busy = rig.busy_aio();
+    rig.run().unwrap_err();
+    let sent = rig.sent();
+    let (_, title, text) = sent.last().unwrap();
+    assert_eq!(title, "AXIOM apt refresh failed");
+    assert_eq!(
+        text,
+        "apt-get simulation failed with exit status 100. No package installation was attempted."
+    );
+}
+
+#[test]
 fn a_plan_with_removals_waits_for_the_operator() {
     let rig = Rig::new();
     simulate(&rig.bench.runner, REMOVAL);
@@ -300,7 +320,7 @@ fn a_failed_installation_keeps_the_marker_for_the_recovery() {
     );
     assert_eq!(
         text,
-        "The apt dist-upgrade (--no-remove) failed with exit status 100.. The run marker is retained for recovery."
+        "The apt dist-upgrade (--no-remove) failed with exit status 100. The run marker is retained for recovery."
     );
     assert!(rig.marker_exists());
 }

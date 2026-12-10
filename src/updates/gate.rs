@@ -158,7 +158,7 @@ pub fn check(env: &Env<'_>, context: &Context<'_>) -> Health {
         };
     }
     for error in &errors {
-        env.logger.warn(&format!("{error}."));
+        env.logger.warn(&crate::error::sentence(error));
     }
     Health {
         healthy: false,
