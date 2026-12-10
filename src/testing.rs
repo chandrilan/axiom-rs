@@ -108,3 +108,20 @@ pub fn section(text: &str, title: &str) -> String {
     }
     out
 }
+
+/// A logger that also writes info lines to the captured stderr.
+pub fn chatty_logger() -> (Logger, Buffer) {
+    let log = Buffer::default();
+    let logger = Logger::new(
+        RunId::from_string("r1".to_owned()),
+        Redactor::new(),
+        Verbosity {
+            debug: false,
+            info_on_stderr: true,
+        },
+        None,
+        Box::new(log.clone()),
+        Box::new(|| "2026-12-10T03:00:00+01:00[Europe/Berlin]".parse().unwrap()),
+    );
+    (logger, log)
+}

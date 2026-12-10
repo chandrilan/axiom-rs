@@ -3,6 +3,7 @@
 //! Phase B (foundation, see `docs/plan.md`); nothing in here is productive yet.
 
 pub mod aio;
+pub mod backup;
 pub mod cli;
 pub mod config;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod fsutil;
 pub mod health;
 pub mod history;
 pub mod job;
+pub mod lists;
 pub mod lock;
 pub mod log;
 pub mod monitor;

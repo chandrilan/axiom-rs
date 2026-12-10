@@ -1,9 +1,6 @@
 use super::*;
 use crate::exec::{Output, RoutedRunner};
-use crate::log::memory::Buffer;
-use crate::log::{RunId, Verbosity};
-use crate::redact::Redactor;
-use crate::testing::{Bench, fixture};
+use crate::testing::{Bench, chatty_logger, fixture};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -383,23 +380,6 @@ fn flip(command: &'static str, first: Output, times: u32) -> Flip {
         times,
         seen: AtomicU32::new(0),
     }
-}
-
-/// A logger that also writes info lines to the captured stderr.
-fn chatty_logger() -> (Logger, Buffer) {
-    let log = Buffer::default();
-    let logger = Logger::new(
-        RunId::from_string("r1".to_owned()),
-        Redactor::new(),
-        Verbosity {
-            debug: false,
-            info_on_stderr: true,
-        },
-        None,
-        Box::new(log.clone()),
-        Box::new(|| "2026-12-10T03:00:00+01:00[Europe/Berlin]".parse().unwrap()),
-    );
-    (logger, log)
 }
 
 /// Waits with a fake clock; returns the outcome and the sleeps.

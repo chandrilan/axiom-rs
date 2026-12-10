@@ -45,6 +45,7 @@ Commands:
   monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
   monitor release   Remove the hold
   monitor run [--dry-run]  Run all checks (dry run: only list the results)
+  backup run        Run the local Borg backup (services stand still meanwhile)
   timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
   timeshift status  Show device, snapshots, newest snapshot and deviations
   timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
@@ -99,6 +100,17 @@ pub fn run(
             match result {
                 Ok(true) => 0,
                 Ok(false) => 1,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["backup", "run"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::backup_run(&services, paths, clock)
+            })();
+            match result {
+                Ok(()) => 0,
                 Err(error) => fail(err, &error),
             }
         }
@@ -501,6 +513,14 @@ mod tests {
         let (code, _, err) = run_args(&["aio", "frobnicate"]);
         assert_eq!(code, 2);
         assert!(err.contains("Unknown command."));
+    }
+
+    #[test]
+    fn backup_run_without_an_installation_exits_with_3() {
+        let (code, out, err) = run_args(&["backup", "run"]);
+        assert_eq!((code, out.as_str()), (3, ""), "{err}");
+        let (code, _, _) = run_args(&["backup"]);
+        assert_eq!(code, 2);
     }
 
     #[test]

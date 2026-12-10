@@ -27,6 +27,8 @@ Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), ke
 | `job` | `Env`: alles, was ein ändernder Auftrag von außen braucht (Pfade, `Runner`, Logger, `Notify`, Historie, Fakten, Uhr) |
 | `storage` | Prüfung von Einhängepunkt, freiem Platz und Inodes (`mountpoint`, `df`) mit den Texten von Bash |
 | `timeshift` | Nächtlicher Snapshot (Plattenprüfung, `timeshift --create`, Prüfung auf der Platte, eigene Aufbewahrung der `axiom nightly`-Snapshots), `status`, `setup` (Konfiguration ableiten, Kopie, `--dry-run`, `--restore`) |
+| `lists` | Die vier versionierten Listen (`backup-targets`, `managed-compose`, `database-compose`, `healthcheck-urls`; vorläufig in `/etc/axiom`): Syntaxprüfung, Existenzprüfung, Meldungen wie Bash, `lists::validate` |
+| `backup` | Lokales Borg-Backup: Plattenprüfung mit Freiräumen (97 %), Dienstplan (`backup-services`), Stopp, `borg create`, Wiederherstellung mit Prüfung und Wartezeit, Datenbank-Images in der Lücke, Frischemarker, Pflege; `Backup::run` stellt auf jedem Weg die Dienste wieder her und meldet, ob der Laufmarker „sicher" ist |
 | `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
 
 Schnittstellen zur Außenwelt (`Runner`, `Http`, `Notify`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein (`RoutedRunner` antwortet je Kommandozeile, `RecordingNotify` merkt sich Meldungen).

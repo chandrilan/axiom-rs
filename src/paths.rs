@@ -94,6 +94,18 @@ impl Paths {
         self.log_dir().join("axiom.log")
     }
 
+    /// The services stopped for the backup (`backup-services`).
+    #[must_use]
+    pub fn backup_services_file(&self) -> PathBuf {
+        self.state_dir().join("backup-services")
+    }
+
+    /// The freshness marker of the local backup (`last-successful-backup`).
+    #[must_use]
+    pub fn backup_success_file(&self) -> PathBuf {
+        self.state_dir().join("last-successful-backup")
+    }
+
     /// The run marker of an unfinished run.
     #[must_use]
     pub fn run_marker(&self) -> PathBuf {

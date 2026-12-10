@@ -12,3 +12,4 @@
 - feat(history): `axiom history status` zeigt die SQLite-Datenbank (Größe, Ereignisse, ältestes und neuestes); `history pack` entfällt (V-008)
 - feat(aio): Nextcloud-AIO-Zustandsabfrage (`axiom aio status`, nur lesend), Warten auf Leerlauf; `monitor run` fragt AIO erst, wenn nichts früher schweigt (Phase C, Schritt 2)
 - feat(timeshift): `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]`; Snapshot mit Plattenprüfung, Prüfung auf der Platte und eigener Aufbewahrung; Vorfall-, Beweis- und Faktendateien (`record`), `job::Env`, `storage` (Phase C, Schritt 2)
+- feat(backup): `axiom backup run` (Plattenprüfung mit Notaufbewahrung, Dienstplan, Stopp und Wiederherstellung, `borg create`/`prune`/`compact`, Datenbank-Images im Nachtlauf, Frischemarker, Vorfälle und Meldungen); `lists` (Listenprüfung); `Notify::set_matrix_stopped`; Test `quiet_reasons_in_order` unabhängig von der Uhr

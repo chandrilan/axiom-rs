@@ -154,11 +154,19 @@ impl Settings {
 pub trait Notify: Send + Sync {
     /// Sends a message (see [`Notifier::notify`]).
     fn notify(&self, level: Level, subject: &str, text: &str, html: Option<&str>) -> Channel;
+
+    /// Tells the notifier that Matrix may be down (a service restoration
+    /// failed): messages then go by e-mail only.
+    fn set_matrix_stopped(&self, _stopped: bool) {}
 }
 
 impl Notify for Notifier<'_> {
     fn notify(&self, level: Level, subject: &str, text: &str, html: Option<&str>) -> Channel {
         Notifier::notify(self, level, subject, text, html)
+    }
+
+    fn set_matrix_stopped(&self, stopped: bool) {
+        Notifier::set_matrix_stopped(self, stopped);
     }
 }
 
@@ -168,6 +176,7 @@ impl Notify for Notifier<'_> {
 pub struct RecordingNotify {
     channel: Channel,
     sent: std::sync::Mutex<Vec<(Level, String, String)>>,
+    matrix_stopped: AtomicBool,
 }
 
 impl RecordingNotify {
@@ -177,7 +186,14 @@ impl RecordingNotify {
         Self {
             channel,
             sent: std::sync::Mutex::default(),
+            matrix_stopped: AtomicBool::new(false),
         }
+    }
+
+    /// Whether the Matrix channel was reported as stopped.
+    #[must_use]
+    pub fn matrix_stopped(&self) -> bool {
+        self.matrix_stopped.load(Ordering::Relaxed)
     }
 
     /// All messages so far: level, subject, text.
@@ -197,6 +213,10 @@ impl Notify for RecordingNotify {
             .unwrap()
             .push((level, subject.to_owned(), text.to_owned()));
         self.channel
+    }
+
+    fn set_matrix_stopped(&self, stopped: bool) {
+        self.matrix_stopped.store(stopped, Ordering::Relaxed);
     }
 }
 

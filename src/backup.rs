@@ -1,0 +1,651 @@
+//! The local Borg backup (`axiom backup run`): the managed Compose services
+//! stand still while Borg reads the data, and every way out puts them back.
+
+mod services;
+#[cfg(test)]
+mod tests;
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::exec::{Command, LogOptions, Output, run_logged, tail_lines};
+use crate::fsutil;
+use crate::job::Env;
+use crate::lock::{Locks, MaintenanceLock, Mode};
+use crate::notify::Level;
+use crate::record::Evidence;
+use crate::state::{Ending, RunState};
+use crate::storage;
+use serde_json::json;
+use std::cell::Cell;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::time::Duration;
+
+/// A backup disk this full (percent) gets no new archive.
+const DISK_MAX_PERCENT: u32 = 97;
+const KEEP_DAILY: u32 = 30;
+const KEEP_MONTHLY: u32 = 6;
+/// Retention on a disk that is still full after the normal prune.
+const EMERGENCY_KEEP_DAILY: u32 = 15;
+const EMERGENCY_KEEP_MONTHLY: u32 = 3;
+const REPOSITORY_ID: &str = "manual-borg";
+const EXCLUDES: [&str; 5] = [
+    "*/.cache/tealdeer",
+    "*/.local/share/tldr",
+    "/home/backup-puller/backup",
+    "/opt/docker/caddy/log",
+    "/opt/docker/caddy/not-cs-log",
+];
+
+const SYNC_LIMIT: Duration = Duration::from_mins(5);
+const INFO_LIMIT: Duration = Duration::from_mins(2);
+const CREATE_LIMIT: Duration = Duration::from_hours(6);
+const PRUNE_LIMIT: Duration = Duration::from_hours(2);
+const COMPACT_LIMIT: Duration = Duration::from_hours(6);
+
+/// What the run needs from the configuration.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub hostname: String,
+    pub repository: String,
+    pub passphrase: String,
+}
+
+impl Settings {
+    /// Reads `HOSTNAME`, `BORG_REPO` and `BORG_PASSPHRASE`.
+    ///
+    /// # Errors
+    /// Configuration error if one of them is missing.
+    pub fn from_config(config: &Config) -> Result<Self> {
+        let need = |key: &str| {
+            config
+                .text(key)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| Error::config(format!("{key} is not set.")))
+        };
+        Ok(Self {
+            hostname: need("HOSTNAME")?,
+            repository: need("BORG_REPO")?,
+            passphrase: need("BORG_PASSPHRASE")?,
+        })
+    }
+}
+
+/// The three versioned lists a backup uses.
+#[derive(Clone, Debug, Default)]
+pub struct Lists {
+    /// What Borg saves.
+    pub targets: Vec<String>,
+    /// Managed Compose files in startup order.
+    pub compose: Vec<String>,
+    /// Compose files whose images are pulled in the gap.
+    pub database: Vec<String>,
+}
+
+/// Why a run ended without success. `safe` says that nothing was changed or
+/// everything was put back, so the run marker needs no recovery.
+#[derive(Debug)]
+pub struct RunFailure {
+    pub error: Error,
+    pub safe: bool,
+}
+
+/// Everything one backup run owns.
+pub struct Backup<'a> {
+    env: &'a Env<'a>,
+    settings: &'a Settings,
+    lists: &'a Lists,
+    state: &'a RunState,
+    /// Seconds since the epoch, read again each time (duration of the run).
+    clock: &'a dyn Fn() -> i64,
+    sleep: &'a dyn Fn(Duration),
+    /// The nightly run also pulls the database images.
+    nightly: bool,
+    services: services::Plan,
+    safe: Cell<bool>,
+    /// What each Borg call said, for the evidence file.
+    borg_log: String,
+}
+
+/// Borg exit status of a call that did not end normally counts as critical.
+fn status_of(output: &Output) -> i32 {
+    output.code().unwrap_or(99)
+}
+
+impl<'a> Backup<'a> {
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        env: &'a Env<'a>,
+        settings: &'a Settings,
+        lists: &'a Lists,
+        state: &'a RunState,
+        clock: &'a dyn Fn() -> i64,
+        sleep: &'a dyn Fn(Duration),
+        nightly: bool,
+    ) -> Self {
+        Self {
+            env,
+            settings,
+            lists,
+            state,
+            clock,
+            sleep,
+            nightly,
+            services: services::Plan::default(),
+            safe: Cell::new(true),
+            borg_log: String::new(),
+        }
+    }
+
+    fn run_id(&self) -> &str {
+        self.env.logger.run_id().as_str()
+    }
+
+    fn phase(&self, phase: &str) {
+        if let Err(error) = self.state.set_phase(self.run_id(), phase) {
+            self.env.logger.warn(&format!(
+                "Cannot record the phase {phase}: {}",
+                error.message()
+            ));
+        }
+    }
+
+    fn mount(&self) -> std::path::PathBuf {
+        self.env.paths.backup_mount()
+    }
+
+    /// A Borg call: repository and passphrase only in its environment.
+    fn borg(&mut self, limit: Duration, args: &[String]) -> Output {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let command = Command::new("borg", &refs, limit)
+            .env("BORG_REPO", &self.settings.repository)
+            .env("BORG_PASSPHRASE", &self.settings.passphrase);
+        let output = run_logged(
+            self.env.runner,
+            self.env.logger,
+            &command,
+            LogOptions::default(),
+        )
+        .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+        let mut text = output.stdout.clone();
+        text.push_str(&output.stderr);
+        let status = output
+            .code()
+            .map_or_else(|| "none".to_owned(), |c| c.to_string());
+        let _ = writeln!(
+            self.borg_log,
+            "== {} (exit status {status})\n{}",
+            command.display(),
+            tail_lines(&text, 100)
+        );
+        output
+    }
+
+    fn borg_words(&mut self, limit: Duration, words: &[&str]) -> Output {
+        let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+        self.borg(limit, &args)
+    }
+
+    /// An incident with an evidence file (never fails the caller).
+    fn incident(&self, reason: &str) {
+        let env = self.env;
+        let mut evidence = Evidence::begin(reason, self.run_id());
+        let calls = tail_lines(&self.borg_log, 300);
+        evidence.add_text("Borg calls of this run", &calls);
+        let phase = self.state.read().ok().flatten().map(|m| m.phase);
+        evidence.add_system_state(env.runner, phase.as_deref(), &[self.mount().as_path()]);
+        let recorder = env.recorder();
+        let file = recorder.keep_evidence("backup", evidence);
+        let details = file.map(|f| format!("evidence: {}", f.display()));
+        recorder.note_incident("backup", reason, details.as_deref());
+    }
+
+    fn fail(&self, error: Error) -> RunFailure {
+        RunFailure {
+            error,
+            safe: self.safe.get(),
+        }
+    }
+
+    /// `df -P` use of the backup disk in percent; `None` if unreadable.
+    fn disk_use(&self) -> Option<u32> {
+        let mount = self.mount();
+        let command = Command::new(
+            "df",
+            &["-P", "--", &mount.display().to_string()],
+            Duration::from_secs(30),
+        );
+        let out = self.env.runner.run(&command).ok()?;
+        if !out.success() {
+            return None;
+        }
+        let field = out.stdout.lines().nth(1)?.split_whitespace().nth(4)?;
+        let digits = field.trim_end_matches('%');
+        if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    }
+
+    /// Whether the disk is too full (or unreadable) and why.
+    fn disk_full(&self) -> Option<(Option<u32>, String)> {
+        let mount = self.mount().display().to_string();
+        match self.disk_use() {
+            None => Some((None, format!("the use of {mount} cannot be read"))),
+            Some(used) if used >= DISK_MAX_PERCENT => Some((
+                Some(used),
+                format!("{mount} is {used}% full (limit {DISK_MAX_PERCENT}%)"),
+            )),
+            Some(_) => None,
+        }
+    }
+
+    fn prune(&mut self, daily: u32, monthly: u32) -> bool {
+        let pattern = format!("{}-*", self.settings.hostname);
+        let daily = format!("--keep-daily={daily}");
+        let monthly = format!("--keep-monthly={monthly}");
+        let prune = self.borg_words(
+            PRUNE_LIMIT,
+            &[
+                "prune",
+                "--list",
+                "--glob-archives",
+                &pattern,
+                &daily,
+                &monthly,
+            ],
+        );
+        prune.success() && self.borg_words(COMPACT_LIMIT, &["compact"]).success()
+    }
+
+    /// Frees space on a full disk. `Ok(report)` when the disk is fine
+    /// afterwards (the report is empty if nothing was needed), `Err(report)`
+    /// when it is still full, unreadable or Borg failed.
+    fn free_space_if_full(&mut self) -> std::result::Result<String, String> {
+        let Some((used, before)) = self.disk_full() else {
+            return Ok(String::new());
+        };
+        if used.is_none() {
+            return Err(format!("{before}. Nothing was pruned"));
+        }
+        self.phase("borg-prune-disk-full");
+        self.env.logger.warn(&format!(
+            "{before}; pruning with the normal retention ({KEEP_DAILY} daily, {KEEP_MONTHLY} monthly) first."
+        ));
+        if !self.prune(KEEP_DAILY, KEEP_MONTHLY) {
+            return Err(format!(
+                "{before}; prune or compact with the normal retention failed"
+            ));
+        }
+        let Some((used, now)) = self.disk_full() else {
+            return Ok(format!(
+                "{before}; prune and compact with the normal retention freed enough space"
+            ));
+        };
+        if used.is_none() {
+            return Err(format!("{before}; after the normal prune {now}"));
+        }
+        self.env.logger.warn(&format!(
+            "{now} after the normal prune; pruning with the emergency retention ({EMERGENCY_KEEP_DAILY} daily, {EMERGENCY_KEEP_MONTHLY} monthly)."
+        ));
+        if !self.prune(EMERGENCY_KEEP_DAILY, EMERGENCY_KEEP_MONTHLY) {
+            return Err(format!(
+                "{before}; prune or compact with the emergency retention failed"
+            ));
+        }
+        let emergency = format!("{EMERGENCY_KEEP_DAILY} daily, {EMERGENCY_KEEP_MONTHLY} monthly");
+        match self.disk_full() {
+            None => Ok(format!(
+                "{before}; the emergency retention ({emergency}) freed enough space"
+            )),
+            Some((_, still)) => Err(format!(
+                "{before}; still {still} after the emergency retention ({emergency})"
+            )),
+        }
+    }
+
+    fn check_hostname(&self) -> Result<()> {
+        let command = Command::new("hostname", &[], Duration::from_secs(10));
+        let out = self.env.runner.run(&command).ok().filter(Output::success);
+        let Some(out) = out else {
+            return Err(Error::failure("Cannot determine the system hostname."));
+        };
+        if out.stdout.trim() == self.settings.hostname {
+            Ok(())
+        } else {
+            Err(Error::config(
+                "Configured HOSTNAME does not match the system hostname; refusing to create or prune archives under a different name.",
+            ))
+        }
+    }
+
+    fn check_repository(&self) -> Result<()> {
+        let mount = self.mount();
+        let raid = self.env.paths.raid_mount();
+        for path in [&mount, &raid] {
+            storage::require_mountpoint(self.env.runner, path).map_err(Error::failure)?;
+        }
+        let repository = self.settings.repository.trim_end_matches('/');
+        let expected = mount.join(REPOSITORY_ID);
+        if Path::new(repository) != expected {
+            return Err(Error::config(format!(
+                "BORG_REPO must point to the manual repository at {}.",
+                expected.display()
+            )));
+        }
+        let real = Path::new(repository);
+        let is_dir = std::fs::symlink_metadata(real).is_ok_and(|m| m.file_type().is_dir());
+        if !is_dir {
+            return Err(Error::failure(format!(
+                "The configured Borg repository is missing or is not a real directory: {repository}."
+            )));
+        }
+        let resolved = real
+            .canonicalize()
+            .map_err(|_| Error::failure("Cannot resolve the configured Borg repository path."))?;
+        if resolved != real {
+            return Err(Error::failure(
+                "The configured Borg repository path contains a symlink or non-canonical component.",
+            ));
+        }
+        storage::require_available_space(self.env.runner, &mount, 1, 1).map_err(Error::failure)
+    }
+
+    fn create(&mut self) -> std::result::Result<i32, RunFailure> {
+        self.phase("borg-create");
+        let mut args: Vec<String> = ["create", "--stats", "--compression", "zstd,3"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        for pattern in EXCLUDES {
+            args.push("--exclude".to_owned());
+            args.push(pattern.to_owned());
+        }
+        args.push(format!(
+            "::{}-{{now:%Y-%m-%d_%H-%M}}",
+            self.settings.hostname
+        ));
+        args.extend(self.lists.targets.iter().cloned());
+        let output = self.borg(CREATE_LIMIT, &args);
+        let status = status_of(&output);
+        if status < 2 {
+            self.record_archive_facts(&output);
+            return Ok(status);
+        }
+        self.phase("restoring-services");
+        if !self.restore_services(false) {
+            let reason = "Borg create failed and service restoration was incomplete.";
+            self.incident(reason);
+            return Err(self.fail(Error::failure(reason)));
+        }
+        self.safe.set(true);
+        self.incident(&format!(
+            "borg create failed with critical exit status {status}; prune and compact were not run."
+        ));
+        self.env.notify.notify(
+            Level::Alert,
+            "AXIOM Borg backup failed",
+            &format!(
+                "borg create exited with status {status}. Prune and compact were not run; updates are not part of this package."
+            ),
+            None,
+        );
+        Err(self.fail(Error::failure(format!(
+            "Borg create failed with critical exit status {status}."
+        ))))
+    }
+
+    /// For the nightly message: archive name and sizes of `--stats`.
+    fn record_archive_facts(&self, output: &Output) {
+        let text = format!("{}{}", output.stdout, output.stderr);
+        let name = text
+            .lines()
+            .find_map(|l| l.strip_prefix("Archive name:"))
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        let sizes = text.lines().find_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() >= 8 && f[0] == "This" && f[1] == "archive:")
+                .then(|| format!("{} {}|{} {}", f[2], f[3], f[6], f[7]))
+        });
+        let facts = self.env.facts;
+        if let Some(name) = name {
+            facts.add(self.env.logger, "backup_archive", name);
+        }
+        if let Some(sizes) = sizes {
+            facts.add(self.env.logger, "backup_size", &sizes);
+        }
+    }
+
+    /// The freshness marker, only after create, sync and restoration.
+    fn record_success(&self) -> bool {
+        let body = format!(
+            "format=1\ntimestamp={}\nhostname={}\nrun_id={}\n",
+            (self.clock)(),
+            self.settings.hostname,
+            self.run_id()
+        );
+        fsutil::write_atomic(
+            &self.env.paths.backup_success_file(),
+            body.as_bytes(),
+            0o600,
+        )
+        .is_ok()
+    }
+
+    fn sync(&self, limit: Duration) -> i32 {
+        let command = Command::new("sync", &[], limit);
+        run_logged(
+            self.env.runner,
+            self.env.logger,
+            &command,
+            LogOptions::default(),
+        )
+        .map_or(127, |o| status_of(&o))
+    }
+
+    /// Everything after a successful create that needs the services down or
+    /// just restored; returns the sync and marker statuses.
+    fn after_create(&mut self) -> std::result::Result<(i32, i32), RunFailure> {
+        if self.nightly {
+            self.pull_database_images();
+        }
+        self.phase("restoring-services");
+        if !self.restore_services(false) {
+            let reason = "Borg create finished, but service restoration was incomplete.";
+            self.incident(reason);
+            return Err(self.fail(Error::failure(reason)));
+        }
+        self.safe.set(true);
+        self.phase("sync");
+        let sync = self.sync(SYNC_LIMIT);
+        let marker = i32::from(!(sync == 0 && self.record_success()));
+        Ok((sync, marker))
+    }
+
+    fn housekeeping(&mut self) -> (i32, i32, i32) {
+        self.phase("borg-prune");
+        let pattern = format!("{}-*", self.settings.hostname);
+        let daily = format!("--keep-daily={KEEP_DAILY}");
+        let monthly = format!("--keep-monthly={KEEP_MONTHLY}");
+        let prune = status_of(&self.borg_words(
+            PRUNE_LIMIT,
+            &[
+                "prune",
+                "--list",
+                "--glob-archives",
+                &pattern,
+                &daily,
+                &monthly,
+            ],
+        ));
+        self.phase("borg-compact");
+        let compact = status_of(&self.borg_words(COMPACT_LIMIT, &["compact"]));
+        self.phase("final-sync");
+        let sync = self.sync(SYNC_LIMIT);
+        (prune, compact, sync)
+    }
+
+    fn history_bkp(&self, status: &str, seconds: i64) {
+        if let Some(history) = self.env.history {
+            history.record(
+                self.env.logger,
+                self.env.now,
+                "bkp",
+                None,
+                &[("st", json!(status)), ("d", json!(seconds))],
+            );
+        }
+    }
+
+    fn begin_marker(&self, proof: &MaintenanceLock) -> Result<()> {
+        let boot_id =
+            std::fs::read_to_string(self.env.paths.proc_dir().join("sys/kernel/random/boot_id"))
+                .map_or_else(|_| "unknown".to_owned(), |t| t.trim().to_owned());
+        let warning = self.state.begin(
+            proof,
+            self.run_id(),
+            &boot_id,
+            std::process::id(),
+            self.env.now,
+        )?;
+        if let Some(text) = warning {
+            self.env.logger.warn(&text);
+        }
+        Ok(())
+    }
+
+    /// `axiom backup run`.
+    ///
+    /// The caller holds the maintenance lock. On failure the services were
+    /// restored if they had been stopped (or the failure says they were
+    /// not); the caller concludes the run marker with `RunFailure::safe`.
+    ///
+    /// # Errors
+    /// The reason the run stopped, after incident and message were written.
+    pub fn run(
+        &mut self,
+        proof: &MaintenanceLock,
+        locks: &Locks,
+    ) -> std::result::Result<(), RunFailure> {
+        let outcome = self.run_inner(proof, locks);
+        // Every way out puts the services back.
+        if self.services.stopped() {
+            self.env
+                .logger
+                .warn("Attempting to restore managed services before leaving the backup run.");
+            if self.restore_services(false) {
+                self.safe.set(true);
+            }
+        }
+        outcome
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn run_inner(
+        &mut self,
+        proof: &MaintenanceLock,
+        locks: &Locks,
+    ) -> std::result::Result<(), RunFailure> {
+        let early = |error: Error| RunFailure { error, safe: true };
+        self.check_hostname().map_err(early)?;
+        self.check_repository().map_err(early)?;
+        let Some(_repository) = locks
+            .repository(REPOSITORY_ID, Mode::Exclusive)
+            .map_err(early)?
+        else {
+            return Err(early(Error::failure(
+                "The manual Borg repository is busy; backup was deferred.",
+            )));
+        };
+        if !self.borg_words(INFO_LIMIT, &["info"]).success() {
+            let reason = "The manual Borg repository failed its read-only access check; no services were stopped.";
+            self.incident(reason);
+            return Err(early(Error::failure(reason)));
+        }
+        self.begin_marker(proof).map_err(early)?;
+        self.phase("backup-preflight");
+        self.safe.set(true);
+        let started = (self.clock)();
+
+        match self.free_space_if_full() {
+            Err(report) => {
+                let _ = self.state.finish(self.run_id());
+                let reason = format!("Backup not started: {report}. No services were stopped.");
+                self.incident(&reason);
+                self.env.notify.notify(
+                    Level::Alert,
+                    "AXIOM backup not started: backup disk full",
+                    &format!("{report}. No services were stopped and no archive was created. Free space on the backup disk; the AIO backup is held back as well."),
+                    None,
+                );
+                return Err(early(Error::failure(format!(
+                    "Backup not started: {report}."
+                ))));
+            }
+            Ok(report) if !report.is_empty() => {
+                self.incident(&format!(
+                    "The backup disk was full: {report}. The backup continues."
+                ));
+                self.env.notify.notify(
+                    Level::Alert,
+                    "AXIOM backup disk was full: space freed",
+                    &format!("{report}. The backup continues. Check what fills the backup disk."),
+                    None,
+                );
+            }
+            Ok(_) => {}
+        }
+
+        self.stop_or_abort()?;
+        let create = self.create()?;
+        let (sync, marker) = self.after_create()?;
+        let (prune, compact, final_sync) = self.housekeeping();
+
+        self.phase("reporting");
+        let seconds = (self.clock)() - started;
+        let result = format!(
+            "create={create}, prune={prune}, compact={compact}, sync={sync}, final-sync={final_sync}, services=restored, freshness-marker={}; duration={seconds}s",
+            i32::from(marker == 0)
+        );
+        if create == 1 || prune != 0 || compact != 0 || sync != 0 || final_sync != 0 || marker != 0
+        {
+            self.env
+                .logger
+                .warn(&format!("Backup completed with warnings: {result}"));
+            self.history_bkp("warn", seconds);
+            self.incident(&format!("Backup completed with warnings: {result}"));
+            self.env.notify.notify(
+                Level::Alert,
+                "AXIOM backup completed with warnings",
+                &format!("{result}. The backup archive was created, but review the Borg output."),
+                None,
+            );
+            let _ = self.state.finish(self.run_id());
+            return Ok(());
+        }
+        self.env
+            .facts
+            .add(self.env.logger, "backup_duration", &seconds.to_string());
+        self.history_bkp("ok", seconds);
+        self.env
+            .notify
+            .notify(Level::Info, "AXIOM backup completed", &result, None);
+        let _ = self.state.finish(self.run_id());
+        self.env
+            .logger
+            .info(&format!("Backup run completed: {result}"));
+        Ok(())
+    }
+
+    /// The marker ending that matches a failure.
+    #[must_use]
+    pub fn ending(failure: &RunFailure) -> Ending {
+        Ending::Failure {
+            safe: failure.safe,
+            exit_status: i32::from(failure.error.exit_code()),
+        }
+    }
+}

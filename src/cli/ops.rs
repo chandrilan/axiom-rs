@@ -249,3 +249,99 @@ pub(super) fn timeshift_command(
         }
     }
 }
+
+/// Runs `job` with the production [`crate::job::Env`]: notifier, history
+/// archive and nightly facts as they are on this machine.
+fn with_env<R>(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    job: impl FnOnce(&crate::job::Env<'_>) -> R,
+) -> Result<R> {
+    let http = UreqHttp::new();
+    let notifier = Notifier::new(
+        NotifySettings::from_config(&services.config)?,
+        &http,
+        &services.runner,
+        &services.logger,
+        paths.undelivered_dir(),
+    );
+    let history = History::open(&paths.history_db()).ok();
+    let facts = crate::record::Facts::from_env(paths);
+    let env = crate::job::Env {
+        paths,
+        runner: services.runner.as_ref(),
+        logger: &services.logger,
+        notify: &notifier,
+        history: history.as_ref(),
+        facts: &facts,
+        now: clock.now,
+        zone: clock.zone.clone(),
+        nightly_run_id: std::env::var("AXIOM_NIGHTLY_RUN_ID").ok(),
+    };
+    Ok(job(&env))
+}
+
+/// The state and log directories must exist and be private to root.
+fn check_private_dirs(paths: &Paths) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    for directory in [paths.state_dir(), paths.log_dir()] {
+        let shown = directory.display();
+        let meta = std::fs::symlink_metadata(&directory)
+            .map_err(|_| Error::config(format!("{shown} is missing; run 'axiom setup' first.")))?;
+        if meta.file_type().is_symlink() {
+            return Err(Error::config(format!("{shown} must not be a symlink.")));
+        }
+        if meta.mode() & 0o077 != 0 {
+            return Err(Error::config(format!(
+                "{shown} must not be accessible by group or others."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// `axiom backup run`.
+pub(super) fn backup_run(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    use crate::backup::{Backup, Lists, Settings};
+    use crate::lists::{self, List};
+    use crate::state::RunState;
+    crate::exec::require_tools(
+        PRODUCTION_PATH,
+        &["borg", "docker", "mountpoint", "df", "hostname", "sync"],
+    )?;
+    let locks = Locks::open(paths.lock_dir())?;
+    let proof = locks.maintenance()?.ok_or_else(|| {
+        Error::failure("Another AXIOM maintenance run is active; backup was not started.")
+    })?;
+    check_private_dirs(paths)?;
+    lists::validate(paths, &services.logger, true, true)?;
+    let settings = Settings::from_config(&services.config)?;
+    let load = |list| lists::entries(paths, &services.logger, list, false);
+    let lists = Lists {
+        targets: load(List::BackupTargets)?,
+        compose: load(List::ManagedCompose)?,
+        database: load(List::DatabaseCompose)?,
+    };
+    let state = RunState::new(paths.run_marker());
+    let nightly = std::env::var("AXIOM_NIGHTLY_STEP").is_ok_and(|v| v == "1");
+    let outcome = with_env(services, paths, clock, |env| {
+        let now = || Timestamp::now().as_second();
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        let mut backup = Backup::new(env, &settings, &lists, &state, &now, &sleep, nightly);
+        backup.run(&proof, &locks)
+    })?;
+    match outcome {
+        Ok(()) => Ok(()),
+        Err(failure) => {
+            let run_id = services.logger.run_id().as_str().to_owned();
+            if let Err(error) = state.conclude(&run_id, Backup::ending(&failure)) {
+                services.logger.warn(&format!(
+                    "Cannot conclude the run marker: {}",
+                    error.message()
+                ));
+            }
+            Err(failure.error)
+        }
+    }
+}
