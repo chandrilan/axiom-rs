@@ -956,3 +956,62 @@ pub(super) fn offsite(
         }
     })?
 }
+
+/// `axiom offsite-pi pull|scrub|disk-check` on the Raspberry Pi; returns the
+/// exit status of the script.
+pub(super) fn offsite_pi(
+    paths: &Paths,
+    clock: &Clock,
+    owner: OwnerCheck,
+    command: &str,
+    rest: &[&str],
+    err: &mut dyn Write,
+) -> i32 {
+    let who = match command {
+        "pull" => "pull",
+        "scrub" => "scrub",
+        _ => "disk-check",
+    };
+    let env = match crate::pi::read_env(
+        &paths.root().join("etc/offsite-backup.env"),
+        who,
+        owner == OwnerCheck::Root,
+    ) {
+        Ok(env) => env,
+        Err(hint) => {
+            let _ = writeln!(err, "{hint}");
+            return 2;
+        }
+    };
+    let url = env.get("SHOUTRRR_URL").cloned().unwrap_or_default();
+    if url.is_empty() {
+        let _ = writeln!(
+            err,
+            "offsite-{who}: SHOUTRRR_URL is not set in /etc/offsite-backup.env."
+        );
+        return 2;
+    }
+    let runner = crate::exec::SystemRunner::default();
+    let send = crate::pi::shoutrrr_sender(&runner, &url);
+    let say = |line: &str| eprintln_line(line);
+    let now = || Timestamp::now().as_second();
+    let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+    let pi = crate::pi::Pi {
+        root: paths.root().to_path_buf(),
+        runner: &runner,
+        zone: clock.zone.clone(),
+        clock: &now,
+        sleep: &sleep,
+        send: &send,
+        say: &say,
+    };
+    match command {
+        "pull" => pi.pull(),
+        "scrub" => pi.scrub(rest),
+        _ => pi.disk_check(rest == ["--boot"]),
+    }
+}
+
+fn eprintln_line(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}

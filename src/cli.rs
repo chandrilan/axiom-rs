@@ -63,6 +63,10 @@ Commands:
   borg check [--full|--quick]  Check both Borg repositories (default: by date)
   offsite check     Rehearse the offsite gate (read-only)
   offsite serve     Forced command of backup-puller: serve one pull (not for manual use)
+  offsite-pi pull|scrub [--dry-run]|disk-check [--boot]  Raspberry Pi jobs
+  state show [--json]  Show all state files (readable, in order)
+  status --json     The status report as JSON
+  schedule show --json  The schedule as JSON
   tools check       Record the versions of the core tools, report changes, check smartd
   tools status      Show the recorded tool versions
   nightly           Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary
@@ -250,17 +254,45 @@ pub fn run(
                 Err(error) => fail(err, &error),
             }
         }
-        ["status"] => {
+        ["status"] | ["status", "--json"] => {
+            let json = args.len() == 2;
+            let mut buffer = Vec::new();
             let result = (|| {
                 require_root(owner)?;
                 let services = ops::services(paths, owner, debug, clock)?;
-                ops::status(&services, paths, owner, clock, out)
+                let target: &mut dyn Write = if json { &mut buffer } else { out };
+                ops::status(&services, paths, owner, clock, target)
             })();
             match result {
-                Ok(code) => code,
+                Ok(code) => {
+                    if json {
+                        let text = String::from_utf8_lossy(&buffer).into_owned();
+                        let _ = out.write_all(crate::stateview::report_json(&text).as_bytes());
+                    }
+                    code
+                }
                 Err(error) => fail(err, &error),
             }
         }
+        ["offsite-pi", "pull" | "scrub" | "disk-check"]
+        | ["offsite-pi", "scrub", "--dry-run"]
+        | ["offsite-pi", "disk-check", "--boot"] => {
+            if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
+                let _ = writeln!(err, "axiom: ERROR: This operation must be run as root.");
+                return 2;
+            }
+            let rest: Vec<&str> = args[2..].iter().map(String::as_str).collect();
+            let code = ops::offsite_pi(paths, clock, owner, &args[1], &rest, err);
+            u8::try_from(code).unwrap_or(1)
+        }
+        ["state", "show"] | ["state", "show", "--json"] => match require_root(owner) {
+            Ok(()) => {
+                let text = crate::stateview::show(paths, args.len() == 3);
+                let _ = out.write_all(text.as_bytes());
+                0
+            }
+            Err(error) => fail(err, &error),
+        },
         ["tick", rest @ ..] => {
             if !matches!(rest, [] | ["--dry-run"]) {
                 let _ = writeln!(
@@ -277,12 +309,22 @@ pub fn run(
             u8::from(ops::tick(paths, clock, !rest.is_empty()).is_err())
         }
         ["schedule", rest @ ..] => {
+            let json = rest == ["show", "--json"];
+            let rest = if json { &rest[..1] } else { rest };
+            let mut buffer = Vec::new();
             let result = (|| {
                 require_root(owner)?;
-                ops::schedule(paths, owner, debug, clock, rest, out)
+                let target: &mut dyn Write = if json { &mut buffer } else { out };
+                ops::schedule(paths, owner, debug, clock, rest, target)
             })();
             match result {
-                Ok(()) => 0,
+                Ok(()) => {
+                    if json {
+                        let text = String::from_utf8_lossy(&buffer).into_owned();
+                        let _ = out.write_all(crate::stateview::report_json(&text).as_bytes());
+                    }
+                    0
+                }
                 Err(error) => fail(err, &error),
             }
         }

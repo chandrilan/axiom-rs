@@ -34,6 +34,7 @@ pub mod schedule;
 pub mod services;
 pub mod signals;
 pub mod state;
+pub mod stateview;
 pub mod storage;
 pub mod tick;
 pub mod timefmt;

@@ -61,3 +61,24 @@ fn the_help_lists_the_night_the_tick_and_the_recovery() {
         assert!(text.contains(command), "{command}: {text}");
     }
 }
+
+#[test]
+fn the_new_commands_are_listed_in_the_help() {
+    let out = axiom(&["help"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in [
+        "state show [--json]",
+        "status --json",
+        "offsite-pi pull|scrub",
+    ] {
+        assert!(text.contains(line), "{line} missing in the help");
+    }
+}
+
+#[test]
+fn offsite_pi_without_its_environment_file_gives_a_hint_and_exit_2() {
+    // Not root in the test, so the root check answers first: still exit 2.
+    let out = axiom(&["offsite-pi", "pull"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!out.stderr.is_empty());
+}
