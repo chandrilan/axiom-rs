@@ -6,9 +6,11 @@
 
 mod analysis;
 mod show;
+mod status;
 
 pub use analysis::{runtime_limit, storage_days, storage_forecast};
 pub use show::{ShowOptions, show};
+pub use status::{Stats, status};
 
 use crate::error::{Error, Result};
 use crate::fsutil;
@@ -45,6 +47,15 @@ pub struct Query {
     pub since: Option<i64>,
     /// Exclusive upper bound (epoch seconds).
     pub until: Option<i64>,
+}
+
+/// Event count and time span of the archive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Summary {
+    pub events: u64,
+    /// Epoch seconds; `None` while the archive is empty.
+    pub oldest: Option<i64>,
+    pub newest: Option<i64>,
 }
 
 /// The archive.
@@ -199,6 +210,30 @@ impl History {
             });
         }
         Ok(events)
+    }
+
+    /// Number of events and the times of the oldest and newest one.
+    ///
+    /// # Errors
+    /// Fails on a database error.
+    pub fn summary(&self) -> Result<Summary> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| Error::failure("history connection is poisoned"))?;
+        connection
+            .query_row(
+                "SELECT COUNT(*), MIN(time), MAX(time) FROM events",
+                [],
+                |row| {
+                    Ok(Summary {
+                        events: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
+                        oldest: row.get(1)?,
+                        newest: row.get(2)?,
+                    })
+                },
+            )
+            .map_err(db_error)
     }
 
     /// Writes a consistent copy of the database to `target` (for the Borg

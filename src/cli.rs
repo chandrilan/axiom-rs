@@ -38,6 +38,7 @@ Commands:
   health [status]   Show the open health findings
   health run        Run the health checks (SMART, RAID, kernel log)
   health accept     Accept today's SMART counters as the new baseline
+  history status    Show size, event count and time span of the archive
   history show      Show the archive (--month, --kind, --grep, --days)
   monitor status    Show the state of the monitor
   monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
@@ -91,17 +92,11 @@ pub fn run(
         },
         ["monitor", rest @ ..] => monitor_command(rest, paths, owner, clock, debug, out, err),
         ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
-        ["history"] | ["history", "status" | "pack"] => {
-            let _ = writeln!(
-                err,
-                "axiom: ERROR: 'history status' and 'history pack' wait for the decision on V-008 (docs/vorschlaege.md)."
-            );
-            1
-        }
+        ["history"] | ["history", "status"] => history_status(paths, owner, clock, out, err),
         ["history", ..] => {
             let _ = writeln!(
                 err,
-                "axiom: ERROR: Usage: axiom history [status|pack|show [--month YYYY-MM] [--kind KIND] [--grep TEXT] [--days N]]"
+                "axiom: ERROR: Usage: axiom history [status|show [--month YYYY-MM] [--kind KIND] [--grep TEXT] [--days N]]"
             );
             2
         }
@@ -126,6 +121,23 @@ fn require_root(owner: OwnerCheck) -> crate::error::Result<()> {
         ));
     }
     Ok(())
+}
+
+fn history_status(
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let result = (|| {
+        require_root(owner)?;
+        crate::history::status(&paths.history_db(), &clock.zone, out)
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => fail(err, &error),
+    }
 }
 
 fn history_show(
@@ -383,13 +395,13 @@ mod tests {
 
         let (code, _, err) = go(&["history", "frobnicate"]);
         assert_eq!(code, 2);
-        assert!(
-            err.contains("Usage: axiom history [status|pack|show"),
-            "{err}"
-        );
-        let (code, _, err) = go(&["history", "status"]);
-        assert_eq!(code, 1);
-        assert!(err.contains("V-008"));
+        assert!(err.contains("Usage: axiom history [status|show"), "{err}");
+        let (code, out, err) = go(&["history", "status"]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert!(out.contains("  Events:  1\n"), "{out}");
+        assert!(out.contains("  Newest:  2026-12-10 02:00\n"), "{out}");
+        let (code, _, _) = go(&["history", "pack"]);
+        assert_eq!(code, 2, "pack was removed (V-008)");
     }
 
     #[test]
