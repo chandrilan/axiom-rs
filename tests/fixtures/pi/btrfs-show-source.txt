@@ -1,0 +1,34 @@
+$ sudo btrfs subvolume show /mnt/backup/@backup
+@backup
+	Name: 			@backup
+	UUID: 			00000000-0000-4000-8000-000000000006
+	Parent UUID: 		-
+	Received UUID: 		-
+	Creation time: 		2026-04-02 23:30:38 +0200
+	Subvolume ID: 		257
+	Generation: 		27285
+	Gen at creation: 	10
+	Parent ID: 		5
+	Top level ID: 		5
+	Flags: 			-
+	Send transid: 		0
+	Send time: 		2026-04-02 23:30:38 +0200
+	Receive transid: 	0
+	Receive time: 		-
+	Snapshot(s):
+				@snapshots/2026-09-30_0430
+				@snapshots/2026-10-31_0430
+				@snapshots/2026-11-01_0430
+				@snapshots/2026-11-06_0430
+				@snapshots/2026-11-22_1838
+				@snapshots/2026-11-29_0430
+				@snapshots/2026-11-30_0430
+				@snapshots/2026-12-03_0430
+				@snapshots/2026-12-04_0430
+				@snapshots/2026-12-05_0430
+				@snapshots/2026-12-06_0430
+				@snapshots/2026-12-08_0430
+				@snapshots/2026-12-09_0430
+				@snapshots/2026-12-10_0430
+	Quota group:		n/a
+[exit 0]

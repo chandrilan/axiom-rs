@@ -1,0 +1,8 @@
+$ sudo /usr/local/sbin/offsite-update.sh --dry-run
+unchanged: offsite-pull.sh
+unchanged: offsite-scrub.sh
+unchanged: offsite-disk-check.sh
+unchanged: offsite-update.sh
+stable 94f8c85 (Mutationsprobe B-125-apps-message-limit auf die volle App-Liste nachgezogen)
+Nothing to do: the Pi scripts are up to date.
+[exit 0]

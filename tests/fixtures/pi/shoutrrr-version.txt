@@ -1,0 +1,3 @@
+$ shoutrrr --version
+shoutrrr version 0.8.0
+[exit 0]

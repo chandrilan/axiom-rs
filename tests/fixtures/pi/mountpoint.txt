@@ -1,0 +1,3 @@
+$ mountpoint /mnt/backup
+/mnt/backup is a mountpoint
+[exit 0]

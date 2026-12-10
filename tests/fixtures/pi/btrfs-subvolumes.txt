@@ -1,0 +1,18 @@
+$ sudo btrfs subvolume list /mnt/backup
+ID 256 gen 27286 top level 5 path @snapshots
+ID 257 gen 27285 top level 5 path @backup
+ID 409 gen 10168 top level 256 path @snapshots/2026-09-30_0430
+ID 441 gen 19434 top level 256 path @snapshots/2026-10-31_0430
+ID 442 gen 19738 top level 256 path @snapshots/2026-11-01_0430
+ID 447 gen 21255 top level 256 path @snapshots/2026-11-06_0430
+ID 450 gen 21567 top level 256 path @snapshots/2026-11-22_1838
+ID 457 gen 23512 top level 256 path @snapshots/2026-11-29_0430
+ID 458 gen 23827 top level 256 path @snapshots/2026-11-30_0430
+ID 461 gen 24927 top level 256 path @snapshots/2026-12-03_0430
+ID 462 gen 25426 top level 256 path @snapshots/2026-12-04_0430
+ID 463 gen 25725 top level 256 path @snapshots/2026-12-05_0430
+ID 464 gen 26025 top level 256 path @snapshots/2026-12-06_0430
+ID 465 gen 26679 top level 256 path @snapshots/2026-12-08_0430
+ID 466 gen 26984 top level 256 path @snapshots/2026-12-09_0430
+ID 467 gen 27285 top level 256 path @snapshots/2026-12-10_0430
+[exit 0]

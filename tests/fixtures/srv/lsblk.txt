@@ -1,0 +1,14 @@
+$ lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+NAME        SIZE FSTYPE            MOUNTPOINT
+sda       119,2G                   
+├─sda1      512M vfat              /boot/efi
+└─sda2    118,7G ext4              /
+sdb         1,8T                   
+└─sdb1      1,8T linux_raid_member 
+  └─md127   1,8T ext4              /mnt/data-raid
+sdc         3,6T                   
+└─sdc1      3,6T ext4              /mnt/data-backup
+sdd         1,8T                   
+└─sdd1      1,8T linux_raid_member 
+  └─md127   1,8T ext4              /mnt/data-raid
+[exit 0]

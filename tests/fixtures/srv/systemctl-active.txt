@@ -1,0 +1,8 @@
+$ sh -c for u in docker cron ssh smartmontools smartd crowdsec; do printf "%s: " $u; systemctl is-active $u; done
+docker: active
+cron: active
+ssh: active
+smartmontools: active
+smartd: active
+crowdsec: active
+[exit 0]

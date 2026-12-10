@@ -1,0 +1,9 @@
+$ sudo ./axiom timeshift status
+nightly-snapshot: on
+device: 00000000-0000-4000-8000-000000000002
+mode: rsync
+keep: 3 daily, 0 weekly
+snapshots: 3 (3 by AXIOM)
+newest: 2026-12-10_03-04-23 (8 h old)
+deviations: none
+[exit 0]

@@ -1,0 +1,6 @@
+$ df -Pi / /mnt/data-raid /mnt/data-backup
+Dateisystem       Inodes IBenutzt     IFrei IUse% Eingehängt auf
+/dev/sda2        7782400   696565   7085835    9% /
+/dev/md127     122093568  2358863 119734705    2% /mnt/data-raid
+/dev/sdc1      244195328    96301 244099027    1% /mnt/data-backup
+[exit 0]

@@ -1,0 +1,46 @@
+$ sudo sh -c ls -la /var/lib/offsite-disk-check /var/lib/offsite-pull/evidence /var/lib/offsite-scrub/evidence 2>&1; for f in /var/lib/offsite-disk-check/*; do echo "== $f"; head -c 1500 "$f"; echo; done
+ls: Zugriff auf '/var/lib/offsite-scrub/evidence' nicht möglich: Datei oder Verzeichnis nicht gefunden
+/var/lib/offsite-disk-check:
+insgesamt 32
+drwx------  2 root root 4096 10. Dez 11:07 .
+drwxr-xr-x 47 root root 4096  3. Dez 00:07 ..
+-rw-------  1 root root    2 10. Dez 11:07 btrfs-errors
+-rw-------  1 root root  122 10. Dez 11:07 last-dump
+-rw-------  1 root root   11  9. Dez 07:07 reboot-first-seen
+-rw-------  1 root root   28  9. Dez 18:07 smart-counters
+-rw-------  1 root root    7  9. Dez 18:07 smart-health
+-rw-------  1 root root   11  9. Dez 18:07 smart-last
+
+/var/lib/offsite-pull/evidence:
+insgesamt 76
+drwx------ 2 root root 4096  7. Dez 05:08 .
+drwxr-xr-x 3 root root 4096 22. Nov 13:50 ..
+-rw------- 1 root root 8057 22. Nov 13:50 offsite-pull-20261122T135049-Id1pH9.txt
+-rw------- 1 root root 9749 22. Nov 15:55 offsite-pull-20261122T155537-m8n72l.txt
+-rw------- 1 root root 9335 22. Nov 17:07 offsite-pull-20261122T170735-0Jt9Vz.txt
+-rw------- 1 root root 9310 22. Nov 17:10 offsite-pull-20261122T171025-Bgan8t.txt
+-rw------- 1 root root 9820 23. Nov 04:34 offsite-pull-20261123T043440-vZ9qj1.txt
+-rw------- 1 root root 9032  7. Dez 05:08 offsite-pull-20261207T050821-k2AOmH.txt
+== /var/lib/offsite-disk-check/btrfs-errors
+0
+
+== /var/lib/offsite-disk-check/last-dump
+dumped_at=2026-12-10 11:07:01
+uptime=up 1 week, 23 hours, 6 minutes
+disk=mounted
+power=throttled=0x0
+kernel (last lines):
+
+== /var/lib/offsite-disk-check/reboot-first-seen
+1796793290
+
+== /var/lib/offsite-disk-check/smart-counters
+5=0 187=0 197=0 198=0 199=0
+
+== /var/lib/offsite-disk-check/smart-health
+PASSED
+
+== /var/lib/offsite-disk-check/smart-last
+1796836021
+
+[exit 0]

@@ -1,0 +1,219 @@
+$ sudo ./axiom history show --days 14
+2026-12-04 03:03  backup    ok after 233s
+2026-12-04 03:03  step      backup exit 0 after 236s (run 20261204T030001-817556)
+2026-12-04 03:04  step      timeshift exit 0 after 26s (run 20261204T030001-817556)
+2026-12-04 03:14  step      updates exit 0 after 631s (run 20261204T030001-817556)
+2026-12-04 03:14  step      apps exit 0 after 0s (run 20261204T030001-817556)
+2026-12-04 03:14  step      reboot exit 0 after 3s (run 20261204T030001-817556)
+2026-12-04 03:14  run       ok after 896s, 5 steps (run 20261204T030001-817556)
+2026-12-04 04:39  pi-pull   ok
+2026-12-05 03:03  backup    ok after 231s
+2026-12-05 03:03  step      backup exit 0 after 235s (run 20261205T030001-2773562)
+2026-12-05 03:04  step      timeshift exit 0 after 22s (run 20261205T030001-2773562)
+2026-12-05 03:13  apt       openssl-provider-legacy 3.5.9-1_deb13u1 -> 3.5.10-1_deb13u1
+2026-12-05 03:13  apt       libssl3t64 3.5.9-1_deb13u1 -> 3.5.10-1_deb13u1
+2026-12-05 03:13  apt       openssl 3.5.9-1_deb13u1 -> 3.5.10-1_deb13u1
+2026-12-05 03:16  step      updates exit 0 after 708s (run 20261205T030001-2773562)
+2026-12-05 03:16  step      apps exit 0 after 39s (run 20261205T030001-2773562)
+2026-12-05 03:18  step      reboot exit 0 after 133s (run 20261205T030001-2773562)
+2026-12-05 03:18  run       reboot-pending after 1138s, 5 steps (run 20261205T030001-2773562)
+2026-12-05 04:37  pi-pull   ok
+2026-12-05 11:34  kern r=unknown n=20
+2026-12-05 11:34  command   borg-check by user1
+2026-12-05 11:39  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=37 rs=0 pc=0 h=14130
+2026-12-05 11:39  smart dev=TOSHIBA_MQ04UBD200 tc=24 rs=1 pc=0 h=12371
+2026-12-05 11:39  smart dev=ST4000DM004-2U9104 tc=38 rs=0 pc=0 h=10912
+2026-12-05 11:39  smart dev=ST2000DM008-2UB102 tc=33 rs=0 pc=0 h=12047
+2026-12-05 11:40  command   borg-check by user1
+2026-12-05 13:20  borgcheck aio-borg ok (quick) after 5996s, restore sample ok
+2026-12-05 13:26  borgcheck manual-borg ok (quick) after 339s, restore sample ok
+2026-12-06 01:30  ip st=changed h=srv
+2026-12-06 01:30  ip st=changed h=beta
+2026-12-06 03:00  ver c=445aa83 v=v1.8.0
+2026-12-06 03:03  backup    ok after 227s
+2026-12-06 03:03  alarm lvl=info
+2026-12-06 03:03  step      backup exit 0 after 235s (run 20261206T030001-1949744)
+2026-12-06 03:04  step      timeshift exit 0 after 24s (run 20261206T030001-1949744)
+2026-12-06 03:14  aio st=ok
+2026-12-06 03:14  nextcloud 35.0.3 (before: 35.0.3)
+2026-12-06 03:14  wt scanned=23 upd=0 fail=0 removed=0
+2026-12-06 03:14  alarm lvl=info
+2026-12-06 03:14  upd st=ok apt=0 ctr=0
+2026-12-06 03:14  alarm lvl=info
+2026-12-06 03:14  step      updates exit 0 after 617s (run 20261206T030001-1949744)
+2026-12-06 03:14  step      apps exit 0 after 0s (run 20261206T030001-1949744)
+2026-12-06 03:14  step      reboot exit 0 after 3s (run 20261206T030001-1949744)
+2026-12-06 03:14  alarm lvl=info
+2026-12-06 03:14  run       ok after 880s, 5 steps (run 20261206T030001-1949744)
+2026-12-06 03:14  mnt p=root u=54709227520 f=63795687424
+2026-12-06 03:14  mnt p=backup u=1032045105152 f=2704717672448
+2026-12-06 03:14  mnt p=raid u=1208001671168 f=659681263616
+2026-12-06 03:14  repo n=aio-borg b=987139381987
+2026-12-06 03:14  repo n=manual-borg b=40968537750
+2026-12-06 03:14  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=39 rs=0 pc=0 h=14145
+2026-12-06 03:14  smart dev=TOSHIBA_MQ04UBD200 tc=25 rs=1 pc=0 h=12387
+2026-12-06 03:14  smart dev=ST4000DM004-2U9104 tc=38 rs=0 pc=0 h=10927
+2026-12-06 03:14  smart dev=ST2000DM008-2UB102 tc=39 rs=0 pc=0 h=12062
+2026-12-06 03:14  kern r=unknown n=1
+2026-12-06 04:30  offg st=ok age=5182
+2026-12-06 04:36  pi-pull   ok
+2026-12-06 05:10  ip st=changed h=srv
+2026-12-06 05:10  ip st=changed h=beta
+2026-12-06 05:10  alarm lvl=alert
+2026-12-06 05:20  alarm lvl=info
+2026-12-06 07:39  borgcheck aio-borg ok (quick) after 5997s, restore sample ok
+2026-12-06 07:45  borgcheck manual-borg ok (quick) after 337s, restore sample ok
+2026-12-07 03:00  ver c=11ae9d3 v=v1.8.0
+2026-12-07 03:04  backup    ok after 237s
+2026-12-07 03:04  alarm lvl=info
+2026-12-07 03:04  step      backup exit 0 after 246s (run 20261207T030001-3908954)
+2026-12-07 03:04  step      timeshift exit 0 after 28s (run 20261207T030001-3908954)
+2026-12-07 03:15  aio st=ok
+2026-12-07 03:15  nextcloud 35.0.3 (before: 35.0.3)
+2026-12-07 03:15  apt       libde265-0 1.0.15-1+deb13u2 -> 1.1.3-0+deb13u1
+2026-12-07 03:16  wt scanned=23 upd=1 fail=0 removed=1
+2026-12-07 03:16  wtc run=20261207T030001-3908954 n=searxng img=searxng/searxng:latest v=30bf0e630e84
+2026-12-07 03:16  alarm lvl=info
+2026-12-07 03:16  upd st=ok apt=1 ctr=1
+2026-12-07 03:16  alarm lvl=info
+2026-12-07 03:16  step      updates exit 0 after 715s (run 20261207T030001-3908954)
+2026-12-07 03:16  step      apps exit 0 after 0s (run 20261207T030001-3908954)
+2026-12-07 03:16  step      reboot exit 0 after 2s (run 20261207T030001-3908954)
+2026-12-07 03:16  alarm lvl=info
+2026-12-07 03:16  run       ok after 991s, 5 steps (run 20261207T030001-3908954)
+2026-12-07 03:16  mnt p=root u=54714925056 f=63789989888
+2026-12-07 03:16  mnt p=backup u=1030527987712 f=2706234789888
+2026-12-07 03:16  mnt p=raid u=1208032522240 f=659650412544
+2026-12-07 03:16  repo n=aio-borg b=985552205172
+2026-12-07 03:16  repo n=manual-borg b=41037393176
+2026-12-07 03:16  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=40 rs=0 pc=0 h=14169
+2026-12-07 03:16  smart dev=TOSHIBA_MQ04UBD200 tc=25 rs=1 pc=0 h=12411
+2026-12-07 03:16  smart dev=ST4000DM004-2U9104 tc=39 rs=0 pc=0 h=10951
+2026-12-07 03:16  smart dev=ST2000DM008-2UB102 tc=38 rs=0 pc=0 h=12086
+2026-12-07 04:30  offg st=ok age=5170
+2026-12-07 05:07  ip st=changed h=srv
+2026-12-07 05:07  ip st=changed h=beta
+2026-12-07 05:20  alarm lvl=alert
+2026-12-07 05:30  alarm lvl=info
+2026-12-08 03:00  ver c=3bcc88c v=v1.9.0
+2026-12-08 03:04  backup    ok after 268s
+2026-12-08 03:04  alarm lvl=info
+2026-12-08 03:04  step      backup exit 0 after 277s (run 20261208T030001-1788759)
+2026-12-08 03:05  step      timeshift exit 0 after 29s (run 20261208T030001-1788759)
+2026-12-08 03:13  aio st=ok
+2026-12-08 03:13  nextcloud 35.0.3 (before: 35.0.3)
+2026-12-08 03:15  apt       linux-image-6.12.121+deb13-amd64 new -> 6.12.121-1
+2026-12-08 03:15  apt       crowdsec 1.8.2 -> 1.8.3
+2026-12-08 03:15  apt       linux-image-amd64 6.12.118-1 -> 6.12.121-1
+2026-12-08 03:15  apt       linux-libc-dev 6.12.118-1 -> 6.12.121-1
+2026-12-08 03:15  apt       wpasupplicant 2:2.10-24 -> 2:2.10-24+deb13u1
+2026-12-08 03:15  wt scanned=23 upd=2 fail=0 removed=2
+2026-12-08 03:15  wtc run=20261208T030001-1788759 n=matrix-admin img=ghcr.io/etkecc/ketesa:latest v=f97815cbfc14
+2026-12-08 03:15  wtc run=20261208T030001-1788759 n=matrix-cinny img=ajbura/cinny:latest v=4467d2fa1208
+2026-12-08 03:15  alarm lvl=info
+2026-12-08 03:16  upd st=ok apt=5 ctr=2
+2026-12-08 03:16  alarm lvl=info
+2026-12-08 03:16  step      updates exit 0 after 659s (run 20261208T030001-1788759)
+2026-12-08 03:16  step      apps exit 0 after 0s (run 20261208T030001-1788759)
+2026-12-08 03:16  alarm lvl=info
+2026-12-08 03:18  step      reboot exit 0 after 129s (run 20261208T030001-1788759)
+2026-12-08 03:18  run       reboot-pending after 1094s, 5 steps (run 20261208T030001-1788759)
+2026-12-08 03:18  mnt p=root u=54207959040 f=64296955904
+2026-12-08 03:18  mnt p=raid u=1207965913088 f=659717021696
+2026-12-08 03:18  repo n=aio-borg b=0
+2026-12-08 03:18  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=42 rs=0 pc=0 h=14193
+2026-12-08 03:18  smart dev=TOSHIBA_MQ04UBD200 tc=25 rs=1 pc=0 h=12435
+2026-12-08 03:18  smart dev=ST4000DM004-2U9104 tc=39 rs=0 pc=0 h=10975
+2026-12-08 03:18  smart dev=ST2000DM008-2UB102 tc=39 rs=0 pc=0 h=12110
+2026-12-08 03:22  rbt why=kernel st=ok
+2026-12-08 04:30  offg st=ok age=5140
+2026-12-08 04:44  pi-pull   ok
+2026-12-08 05:06  ip st=changed h=srv
+2026-12-08 05:06  ip st=changed h=beta
+2026-12-09 03:00  ver c=924dd53 v=v1.9.0
+2026-12-09 03:06  backup    ok after 369s
+2026-12-09 03:06  alarm lvl=info
+2026-12-09 03:06  step      backup exit 0 after 371s (run 20261209T030001-2674927)
+2026-12-09 03:06  step      timeshift exit 0 after 32s (run 20261209T030001-2674927)
+2026-12-09 03:16  aio st=ok
+2026-12-09 03:16  nextcloud 35.0.3 (before: 35.0.3)
+2026-12-09 03:17  apt       libc-devtools 2.41-12+deb13u5 -> 2.41-12+deb13u6
+2026-12-09 03:17  apt       libc6-dev 2.41-12+deb13u5 -> 2.41-12+deb13u6
+2026-12-09 03:17  apt       libc-dev-bin 2.41-12+deb13u5 -> 2.41-12+deb13u6
+2026-12-09 03:17  apt       libc6 2.41-12+deb13u5 -> 2.41-12+deb13u6
+2026-12-09 03:17  apt       libc-bin 2.41-12+deb13u5 -> 2.41-12+deb13u6
+2026-12-09 03:17  apt       dbus-session-bus-common 1.16.2-2 -> 1.16.6-0+deb13u1
+2026-12-09 03:17  apt       dbus-user-session 1.16.2-2 -> 1.16.6-0+deb13u1
+2026-12-09 03:17  apt       dbus-daemon 1.16.2-2 -> 1.16.6-0+deb13u1
+2026-12-09 03:17  apt       dbus-bin 1.16.2-2 -> 1.16.6-0+deb13u1
+2026-12-09 03:17  apt       dbus-system-bus-common 1.16.2-2 -> 1.16.6-0+deb13u1
+2026-12-09 03:17  apt       dbus 1.16.2-2 -> 1.16.6-0+deb13u1
+2026-12-09 03:17  apt       libdbus-1-3 1.16.2-2 -> 1.16.6-0+deb13u1
+2026-12-09 03:17  apt       libc-l10n 2.41-12+deb13u5 -> 2.41-12+deb13u6
+2026-12-09 03:17  apt       locales 2.41-12+deb13u5 -> 2.41-12+deb13u6
+2026-12-09 03:18  wt scanned=25 upd=4 fail=0 removed=4
+2026-12-09 03:18  wtc run=20261209T030001-2674927 n=wordpress-alpha img=wordpress:latest v=7d135dacfac5
+2026-12-09 03:18  wtc run=20261209T030001-2674927 n=wordpress-beta img=wordpress:latest v=5e9d82e4120a
+2026-12-09 03:18  wtc run=20261209T030001-2674927 n=matrix-synapse img=ghcr.io/element-hq/synapse:latest v=4ef73278ab80
+2026-12-09 03:18  wtc run=20261209T030001-2674927 n=matrix-auth-service img=ghcr.io/element-hq/matrix-authentication-service:latest v=4908b7e90870
+2026-12-09 03:18  alarm lvl=info
+2026-12-09 03:18  upd st=ok apt=14 ctr=4
+2026-12-09 03:18  alarm lvl=info
+2026-12-09 03:18  step      updates exit 0 after 704s (run 20261209T030001-2674927)
+2026-12-09 03:18  step      apps exit 0 after 0s (run 20261209T030001-2674927)
+2026-12-09 03:18  alarm lvl=info
+2026-12-09 03:20  step      reboot exit 0 after 124s (run 20261209T030001-2674927)
+2026-12-09 03:20  run       reboot-pending after 1231s, 5 steps (run 20261209T030001-2674927)
+2026-12-09 03:20  mnt p=root u=54434799616 f=64070115328
+2026-12-09 03:20  mnt p=raid u=1207923011584 f=659759923200
+2026-12-09 03:20  repo n=aio-borg b=0
+2026-12-09 03:20  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=42 rs=0 pc=0 h=14217
+2026-12-09 03:20  smart dev=TOSHIBA_MQ04UBD200 tc=25 rs=1 pc=0 h=12459
+2026-12-09 03:20  smart dev=ST4000DM004-2U9104 tc=39 rs=0 pc=0 h=10999
+2026-12-09 03:20  smart dev=ST2000DM008-2UB102 tc=39 rs=0 pc=0 h=12134
+2026-12-09 03:20  kern r=unknown n=20
+2026-12-09 03:24  rbt why=services:_containerd.service_cron.service_dbus.service_docker.service_getty@tty1.service_mdmonitor.service_networking.service_nmbd.service_ntpsec.service_rsyslog.service_smartmontools.service_smbd.service_ssh.service_systemd-logind.service_systemd-udevd.service st=ok
+2026-12-09 04:30  offg st=ok age=5046
+2026-12-09 04:40  pi-pull   ok
+2026-12-09 05:05  ip st=changed h=srv
+2026-12-09 05:05  ip st=changed h=beta
+2026-12-10 03:00  ver c=94f8c85 v=v1.9.0
+2026-12-10 03:04  backup    ok after 253s
+2026-12-10 03:04  alarm lvl=info
+2026-12-10 03:04  step      backup exit 0 after 262s (run 20261210T030001-2687103)
+2026-12-10 03:04  step      timeshift exit 0 after 24s (run 20261210T030001-2687103)
+2026-12-10 03:14  aio st=ok
+2026-12-10 03:14  nextcloud 35.0.3 (before: 35.0.3)
+2026-12-10 03:15  wt scanned=25 upd=7 fail=0 removed=7
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=wordpress-alpha-valkey img=valkey/valkey:alpine v=335135d1d21d
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=wordpress-beta-valkey img=valkey/valkey:alpine v=f5b68bd49976
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=website-gamma-mcp img=node:lts v=f816ecf3e601
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=searxng-valkey img=valkey/valkey:alpine v=68ef6e68a3bb
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=matrix-cinny img=ajbura/cinny:latest v=23f8d40c56c6
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=matrix-lk-jwt-service img=ghcr.io/element-hq/lk-jwt-service:latest v=eb48068e980c
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=authelia-valkey img=valkey/valkey:alpine v=f0acf605a38e
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=searxng img=searxng/searxng:latest v=a755fb16ddcd
+2026-12-10 03:15  wtc run=20261210T030001-2687103 n=authelia img=authelia/authelia:latest v=e097090e15e8
+2026-12-10 03:15  alarm lvl=info
+2026-12-10 03:16  upd st=ok apt=0 ctr=7
+2026-12-10 03:16  alarm lvl=info
+2026-12-10 03:16  step      updates exit 0 after 681s (run 20261210T030001-2687103)
+2026-12-10 03:16  step      apps exit 0 after 0s (run 20261210T030001-2687103)
+2026-12-10 03:16  step      reboot exit 0 after 3s (run 20261210T030001-2687103)
+2026-12-10 03:16  alarm lvl=info
+2026-12-10 03:16  run       ok after 970s, 5 steps (run 20261210T030001-2687103)
+2026-12-10 03:16  mnt p=root u=54491418624 f=64013496320
+2026-12-10 03:16  mnt p=backup u=1032558972928 f=2704203804672
+2026-12-10 03:16  mnt p=raid u=1207995297792 f=659687636992
+2026-12-10 03:16  repo n=aio-borg b=985984279032
+2026-12-10 03:16  repo n=manual-borg b=42170603607
+2026-12-10 03:16  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=41 rs=0 pc=0 h=14241
+2026-12-10 03:16  smart dev=TOSHIBA_MQ04UBD200 tc=26 rs=1 pc=0 h=12483
+2026-12-10 03:16  smart dev=ST4000DM004-2U9104 tc=39 rs=0 pc=0 h=11023
+2026-12-10 03:16  smart dev=ST2000DM008-2UB102 tc=39 rs=0 pc=0 h=12158
+2026-12-10 03:16  kern r=unknown n=20
+2026-12-10 04:30  offg st=ok age=5160
+2026-12-10 04:38  pi-pull   ok
+2026-12-10 05:04  ip st=changed h=srv
+2026-12-10 05:04  ip st=changed h=beta
+[exit 0]

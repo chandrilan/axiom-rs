@@ -1,0 +1,12 @@
+$ sudo ./axiom schedule nightly
+job:        nightly (runs "axiom nightly")
+schedule:   03:00
+catchup:    2h
+default:    03:00 (catchup 2h)
+last slot:  2026-12-10T03:00 started, started 2026-12-10 03:00
+next runs:  tomorrow 03:00
+            2026-12-12 (Sat) 03:00
+            2026-12-13 (Sun) 03:00
+            2026-12-14 (Mon) 03:00
+            2026-12-15 (Tue) 03:00
+[exit 0]

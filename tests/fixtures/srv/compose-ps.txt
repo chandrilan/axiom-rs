@@ -1,0 +1,61 @@
+$ sh -c for f in $(grep -v "^#" config/managed-compose.list); do echo "== $f"; sudo docker compose -f "$f" ps --services --status running; sudo docker compose -f "$f" config --services; sudo docker compose -f "$f" config --images; done
+== /opt/docker/mariadb/compose.yml
+db
+db
+mariadb:12.3
+== /opt/docker/postgres/compose.yml
+db
+db
+docker.io/postgres:18-alpine
+== /opt/docker/matrix/compose.yml
+ketesa
+auth
+cinny
+element
+livekit
+auth-service
+synapse
+element
+ketesa
+livekit
+synapse
+auth
+auth-service
+cinny
+ajbura/cinny:latest
+ghcr.io/etkecc/ketesa:latest
+ghcr.io/element-hq/matrix-authentication-service:latest
+vectorim/element-web:latest
+ghcr.io/element-hq/synapse:latest
+ghcr.io/element-hq/lk-jwt-service:latest
+docker.io/livekit/livekit-server:latest
+== /opt/docker/wordpress-alpha/compose.yml
+wordpress
+valkey
+valkey
+wordpress
+valkey/valkey:alpine
+wordpress:latest
+== /opt/docker/wordpress-beta/compose.yml
+wordpress
+valkey
+valkey
+wordpress
+valkey/valkey:alpine
+wordpress:latest
+== /opt/docker/joplin/compose.yml
+joplin-server
+joplin-server
+joplin/server:latest
+== /opt/docker/authelia/compose.yml
+authelia
+redis
+redis
+authelia
+authelia/authelia:latest
+valkey/valkey:alpine
+== /opt/docker/vaultwarden/compose.yml
+vaultwarden
+vaultwarden
+ghcr.io/dani-garcia/vaultwarden:alpine
+[exit 0]

@@ -1,0 +1,25 @@
+$ sudo /usr/local/sbin/offsite-scrub.sh --dry-run
+offsite-scrub: dry run, no scrub is started and no message is sent.
+Backup volume: /mnt/backup (btrfs)
+Last scrub status:
+UUID:             00000000-0000-4000-8000-000000000005
+Scrub started:    Wed Dec  2 23:36:51 2026
+Status:           finished
+Duration:         8:14:39
+	data_extents_scrubbed: 16682840
+	tree_extents_scrubbed: 137110
+	data_bytes_scrubbed: 1092317597696
+	tree_bytes_scrubbed: 2246410240
+	read_errors: 0
+	csum_errors: 0
+	verify_errors: 0
+	no_csum: 0
+	csum_discards: 0
+	super_errors: 0
+	malloc_errors: 0
+	uncorrectable_errors: 0
+	unverified_errors: 0
+	corrected_errors: 0
+	last_physical: 1119985139712
+Device error counters (sum): 0
+[exit 0]

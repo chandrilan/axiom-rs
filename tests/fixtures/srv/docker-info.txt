@@ -1,0 +1,3 @@
+$ sudo docker info --format {{.ServerVersion}} {{.Driver}} {{.CgroupVersion}}
+29.10.1 overlay2 2
+[exit 0]

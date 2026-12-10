@@ -1,0 +1,8 @@
+$ sudo ./axiom schedule check
+nightly         nothing due (last slot 2026-12-10T03:00)
+recovery-check  nothing due (last slot 2026-12-10T11:33)
+dyndns          nothing due (last slot 2026-12-10T11:38)
+previews        nothing due (last slot 2026-12-10T11:35)
+borg-check      nothing due (last slot 2026-12-06T06:00)
+tools-check     nothing due (last slot 2026-10-01T07:00)
+[exit 0]

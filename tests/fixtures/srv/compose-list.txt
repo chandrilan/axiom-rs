@@ -1,0 +1,11 @@
+$ cat config/managed-compose.list
+# Managed Compose projects, in startup order.
+/opt/docker/mariadb/compose.yml
+/opt/docker/postgres/compose.yml
+/opt/docker/matrix/compose.yml
+/opt/docker/wordpress-alpha/compose.yml
+/opt/docker/wordpress-beta/compose.yml
+/opt/docker/joplin/compose.yml
+/opt/docker/authelia/compose.yml
+/opt/docker/vaultwarden/compose.yml
+[exit 0]

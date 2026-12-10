@@ -1,0 +1,16 @@
+$ sudo timeshift --list --scripted
+Mounted '/dev/sdc1' at '/run/timeshift/3641721/backup'
+Device : /dev/sdc1
+UUID   : 00000000-0000-4000-8000-000000000002
+Path   : /run/timeshift/3641721/backup
+Mode   : RSYNC
+Status : OK
+3 snapshots, 2.7 TB free
+
+Num     Name                 Tags  Description                            
+------------------------------------------------------------------------------
+0    >  2026-12-08_03-04-39  D     axiom nightly 20261208T030001-1788759  
+1    >  2026-12-09_03-06-12  D     axiom nightly 20261209T030001-2674927  
+2    >  2026-12-10_03-04-23  D     axiom nightly 20261210T030001-2687103  
+
+[exit 0]

@@ -1,0 +1,2 @@
+$ sh -c sudo dmesg | grep -Ei 'usb|uas|sd[a-z]|btrfs|reset|disconnect|under-?voltage|i/o error' | tail -20
+[exit 0]

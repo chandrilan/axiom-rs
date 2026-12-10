@@ -1,0 +1,16 @@
+$ sh -c dpkg-query -W -f='${Package} ${Version} ${db:Status-Abbrev}\n' 'docker*' 'containerd*' 'needrestart' 'borgbackup' 'rsync' 'smartmontools' | head -40
+borgbackup 1.4.0-5 ii 
+containerd  un 
+containerd.io 2.4.2-4~debian.13~trixie ii 
+docker-buildx-plugin 0.39.1-1~debian.13~trixie ii 
+docker-ce 5:29.10.1-1~debian.13~trixie ii 
+docker-ce-cli 5:29.10.1-1~debian.13~trixie ii 
+docker-ce-rootless-extras 5:29.10.1-1~debian.13~trixie ii 
+docker-cli  un 
+docker-compose-plugin 5.8.1-1~debian.13~trixie ii 
+docker-model-plugin  un 
+docker.io  un 
+needrestart 3.11-1.1~deb13u2 ii 
+rsync 3.5.0+ds1-0+deb13u2 ii 
+smartmontools 7.4-3 ii 
+[exit 0]

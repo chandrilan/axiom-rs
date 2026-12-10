@@ -1,0 +1,33 @@
+$ sudo sh -c ls -la /mnt/backup/@backup /mnt/backup/@backup/manual-borg /mnt/backup/@backup/nextcloud-aio/borg | head -40
+/mnt/backup/@backup:
+insgesamt 20
+drwx------ 1 root root  88 10. Dez 04:30 .
+drwxr-xr-x 1 root root  54  7. Sep 19:10 ..
+drwxr-xr-x 1 root root 110 10. Dez 03:04 manual-borg
+drwxr-xr-x 1 root root   8  1. Sep 19:47 nextcloud-aio
+-rw-r--r-- 1 root root 315 10. Dez 04:30 OFFSITE-MANIFEST.txt
+
+/mnt/backup/@backup/manual-borg:
+insgesamt 19044
+drwxr-xr-x 1 root root      110 10. Dez 03:04 .
+drwx------ 1 root root       88 10. Dez 04:30 ..
+-rw------- 1 root root      700  6. Dez 07:45 config
+drwxr-xr-x 1 root root        8  3. Nov 03:03 data
+-rw------- 1 root root  1651462 10. Dez 03:04 hints.3613
+-rw------- 1 root root 17825978 10. Dez 03:04 index.3613
+-rw------- 1 root root      190 10. Dez 03:04 integrity.3613
+-rw------- 1 root root       16 10. Dez 03:04 nonce
+-rwxr-xr-x 1 root root       73 21. Mär 2026  README
+
+/mnt/backup/@backup/nextcloud-aio/borg:
+insgesamt 62256
+drwxr-xr-x 1 root root      116 10. Dez 03:11 .
+drwxr-xr-x 1 root root        8  1. Sep 19:47 ..
+-rw------- 1 root root      965  6. Dez 07:39 config
+drwxr-xr-x 1 root root       28 22. Nov 03:12 data
+-rw------- 1 root root 12211151 10. Dez 03:11 hints.11252
+-rw------- 1 root root 51516698 10. Dez 03:11 index.11252
+-rw------- 1 root root      190 10. Dez 03:11 integrity.11252
+-rw------- 1 root root       16 10. Dez 03:07 nonce
+-rwxr-xr-x 1 root root       73 27. Aug 2025  README
+[exit 0]

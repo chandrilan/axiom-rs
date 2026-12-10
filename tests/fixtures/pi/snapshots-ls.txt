@@ -1,0 +1,19 @@
+$ sh -c sudo ls -la /mnt/backup/@snapshots | tail -30
+insgesamt 16
+drwxr-xr-x 1 root root 420 10. Dez 04:38 .
+drwxr-xr-x 1 root root  54  7. Sep 19:10 ..
+drwxr-xr-x 1 1001 1001  48  4. Mai 2026  2026-09-30_0430
+drwxr-xr-x 1 1001 1001  48  4. Mai 2026  2026-10-31_0430
+drwxr-xr-x 1 1001 1001  48  4. Mai 2026  2026-11-01_0430
+drwxr-xr-x 1 1001 1001  48  4. Mai 2026  2026-11-06_0430
+drwx------ 1 root root  88 22. Nov 18:38 2026-11-22_1838
+drwx------ 1 root root  88 29. Nov 04:30 2026-11-29_0430
+drwx------ 1 root root  88 30. Nov 04:30 2026-11-30_0430
+drwx------ 1 root root  88  3. Dez 04:30 2026-12-03_0430
+drwx------ 1 root root  88  4. Dez 04:30 2026-12-04_0430
+drwx------ 1 root root  88  5. Dez 04:30 2026-12-05_0430
+drwx------ 1 root root  88  6. Dez 04:30 2026-12-06_0430
+drwx------ 1 root root  88  8. Dez 04:30 2026-12-08_0430
+drwx------ 1 root root  88  9. Dez 04:30 2026-12-09_0430
+drwx------ 1 root root  88 10. Dez 04:30 2026-12-10_0430
+[exit 0]

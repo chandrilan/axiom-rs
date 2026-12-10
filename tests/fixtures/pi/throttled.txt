@@ -1,0 +1,5 @@
+$ sh -c vcgencmd get_throttled; uptime -p; ls -la /run/reboot-required
+throttled=0x0
+up 1 week, 23 hours, 38 minutes
+-rw-r--r-- 1 root root 0  9. Dez 06:14 /run/reboot-required
+[exit 0]

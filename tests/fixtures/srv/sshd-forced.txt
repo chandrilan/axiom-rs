@@ -1,0 +1,4 @@
+$ sudo sh -c cat /home/backup-puller/.ssh/authorized_keys | sed "s/ssh-ed25519 [^ ]*/ssh-ed25519 KEY/"; cat /etc/sudoers.d/* 2>&1 | grep -i backup-puller
+restrict,no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty,command="/home/backup-puller/offsite-serve.sh" ssh-ed25519 KEY
+backup-puller ALL=(root) NOPASSWD:SETENV: /opt/axiom/axiom offsite serve
+[exit 0]

@@ -1,0 +1,67 @@
+$ sudo sh -c ls -la /var/lib/axiom /etc/axiom /run/axiom 2>&1; ls -la /var/lib/axiom/history /var/lib/axiom/diagnostics 2>&1 | head -30
+/etc/axiom:
+insgesamt 36
+drwxr-xr-x   2 root root  4096  8. Dez 17:29 .
+drwxr-xr-x 109 root root 12288  9. Dez 03:21 ..
+-rw-------   1 root root   891 29. Nov 01:04 config.conf
+-rw-------   1 root root   692 16. Nov 19:46 config.conf.bak-hostname
+-rw-------   1 root root  1500  7. Dez 09:27 monitor.list
+-rw-------   1 root root   111  6. Dez 14:16 schedule.conf
+-rw-------   1 root root   362 18. Nov 23:43 secrets.conf
+
+/run/axiom:
+insgesamt 8
+drwx------  3 root root 120 10. Dez 11:38 .
+drwxr-xr-x 29 root root 800 10. Dez 11:37 ..
+-rw-------  1 root root   0 10. Dez 03:17 defer-previews
+drwx------  2 root root 300 10. Dez 03:00 locks
+-rw-------  1 root root  19 10. Dez 11:30 monitor-heartbeat
+-rw-------  1 root root  90 10. Dez 11:38 tick-status
+
+/var/lib/axiom:
+insgesamt 100
+drwx------  5 root root 4096 10. Dez 11:38 .
+drwxr-xr-x 42 root root 4096  6. Dez 01:57 ..
+-rw-------  1 root root   76  9. Dez 03:24 boot-state
+-rw-------  1 root root  210  6. Dez 07:39 borg-check-aio-borg
+-rw-------  1 root root  208  6. Dez 07:45 borg-check-manual-borg
+drwx------  2 root root 4096 18. Nov 19:45 diagnostics
+-rw-------  1 root root   94 10. Dez 05:04 dyndns-quick
+-rw-------  1 root root   29 10. Dez 05:04 dyndns-state
+drwx------  2 root root 4096  3. Dez 03:05 evidence
+-rw-------  1 root root   11 10. Dez 03:16 health-kernel-cursor
+-rw-------  1 root root    0 10. Dez 03:16 health-state.tsv
+drwx------  2 root root 4096  4. Dez 03:03 history
+-rw-------  1 root root  177 25. Nov 03:16 last-interrupted-run
+-rw-------  1 root root  188 10. Dez 03:16 last-nightly
+-rw-------  1 root root   30 10. Dez 04:38 last-offsite-pull
+-rw-------  1 root root   84 10. Dez 03:14 last-successful-aio-backup
+-rw-------  1 root root   84 10. Dez 03:04 last-successful-backup
+-rw-------  1 root root   20 10. Dez 11:30 monitor-last-run
+-rw-------  1 root root    0 10. Dez 03:10 monitor-maintenance-seen
+-rw-------  1 root root    0 10. Dez 11:30 monitor-state.tsv
+-rw-------  1 root root   99 10. Dez 11:35 previews-state
+-rw-------  1 root root  279 10. Dez 11:38 schedule-state
+-rw-------  1 root root  549  5. Dez 11:34 smart-baseline.tsv
+-rw-------  1 root root  137 29. Nov 01:04 timeshift-hourly.20261129T010419
+-rw-------  1 root root  882 29. Nov 01:04 timeshift.json.20261129T010419
+-rw-------  1 root root 1076 29. Nov 02:29 timeshift.json.20261129T022935
+-rw-------  1 root root   37 17. Nov 03:31 tool-changes.log
+-rw-------  1 root root  620 17. Nov 03:31 tool-versions
+/var/lib/axiom/diagnostics:
+insgesamt 96
+drwx------ 2 root root  4096 18. Nov 19:45 .
+drwx------ 5 root root  4096 10. Dez 11:38 ..
+-rw------- 1 root root 13115 17. Nov 03:32 diagnose-20261117T023206Z-1252212.txt
+-rw------- 1 root root 16052 17. Nov 14:17 diagnose-20261117T131713Z-2157416.txt
+-rw------- 1 root root 16066 17. Nov 18:45 diagnose-20261117T174533Z-3027162.txt
+-rw------- 1 root root 16798 17. Nov 21:06 diagnose-20261117T200625Z-4034314.txt
+-rw------- 1 root root 16647 18. Nov 19:45 diagnose-20261118T184541Z-3310773.txt
+
+/var/lib/axiom/history:
+insgesamt 32
+drwx------ 2 root root  4096  4. Dez 03:03 .
+drwx------ 5 root root  4096 10. Dez 11:38 ..
+-rw------- 1 root root 16896 10. Dez 05:04 2026-12.jsonl
+-rw------- 1 root root     0  4. Dez 03:03 .lock
+[exit 0]

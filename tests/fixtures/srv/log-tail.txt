@@ -1,0 +1,143 @@
+$ sudo sh -c tail -120 /var/log/axiom/axiom.log; echo ==; tail -20 /var/log/axiom/cron.log
+2026-12-10T11:33:02+0100 INFO  [20261210T113301-3630786] backup list is syntactically valid (20 entries; existence not checked).
+2026-12-10T11:33:02+0100 INFO  [20261210T113301-3630786] compose list is valid and all 8 entries exist.
+2026-12-10T11:33:02+0100 INFO  [20261210T113301-3630786] compose list is syntactically valid (2 entries; existence not checked).
+2026-12-10T11:33:02+0100 INFO  [20261210T113301-3630786] No reboot and no unfinished maintenance evidence; nothing to recover.
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] Client: Docker Engine - Community
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Version:    29.10.1
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Context:    default
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Debug Mode: false
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Plugins:
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   buildx: Docker Buildx (Docker Inc.)
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]     Version:  v0.39.1
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]     Path:     /usr/libexec/docker/cli-plugins/docker-buildx
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   compose: Docker Compose (Docker Inc.)
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]     Version:  v5.8.1
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]     Path:     /usr/libexec/docker/cli-plugins/docker-compose
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] 
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] Server:
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Containers: 37
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Running: 35
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Paused: 0
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Stopped: 2
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Images: 40
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Server Version: 29.10.1
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Storage Driver: overlay2
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Backing Filesystem: extfs
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Supports d_type: true
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Using metacopy: false
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Native Overlay Diff: true
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   userxattr: false
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Logging Driver: json-file
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Cgroup Driver: systemd
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Cgroup Version: 2
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Plugins:
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Volume: local
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Network: bridge host ipvlan macvlan null overlay
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   Log: awslogs fluentd gcplogs gelf journald json-file local splunk syslog
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  CDI spec directories:
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   /etc/cdi
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   /var/run/cdi
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Swarm: inactive
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Runtimes: io.containerd.runc.v2 runc
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Default Runtime: runc
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Init Binary: docker-init
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  containerd version: b7a25261e029d68978bbf290df0a62fc819b3c51
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  runc version: v1.5.3-0-g46365c62
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  init version: de40ad0
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Security Options:
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   apparmor
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]    Profile: default
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   seccomp
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]    Profile: builtin
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   cgroupns
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Kernel Version: 6.12.121+deb13-amd64
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Operating System: Debian GNU/Linux 13 (trixie)
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  OSType: linux
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Architecture: x86_64
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  CPUs: 4
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Total Memory: 7.625GiB
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Name: debian-server
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  ID: 00000000-0000-4000-8000-000000000003
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Docker Root Dir: /var/lib/docker
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Debug Mode: false
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Experimental: false
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Insecure Registries:
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   127.0.0.0/8
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   ::1/128
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Live Restore Enabled: false
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]  Firewall Backend: iptables
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   EnableUserlandProxy: true
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165]   UserlandProxyPath: /usr/bin/docker-proxy
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] 
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] true
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] matrix-livekit running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] wordpress-alpha-valkey running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] wordpress-beta-valkey running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] website-gamma-mcp running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] searxng-valkey running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] matrix-cinny running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] matrix-lk-jwt-service running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] authelia-valkey running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] searxng running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] authelia running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-apache running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-nextcloud running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-imaginary running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-redis running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-database running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-whiteboard running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-notify-push running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-talk running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-eurooffice running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-memories running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-borgbackup exited
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-watchtower exited
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] vaultwarden running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] joplin running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] wordpress-beta running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] wordpress-alpha running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] matrix-admin running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] matrix-element-web running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] matrix-auth-service running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] matrix-synapse running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] postgres running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] mariadb running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] beszel running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] caddy running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] website-gamma-dateien running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] beszel-agent running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] nextcloud-aio-mastercontainer running
+2026-12-10T11:35:02+0100 OUT   [20261210T113502-3634165] healthy
+2026-12-10T11:35:03+0100 OUT   [20261210T113502-3634165]   - installed: true
+2026-12-10T11:35:03+0100 OUT   [20261210T113502-3634165]   - version: 35.0.3.2
+2026-12-10T11:35:03+0100 OUT   [20261210T113502-3634165]   - versionstring: 35.0.3
+2026-12-10T11:35:03+0100 OUT   [20261210T113502-3634165]   - edition: 
+2026-12-10T11:35:03+0100 OUT   [20261210T113502-3634165]   - maintenance: false
+2026-12-10T11:35:03+0100 OUT   [20261210T113502-3634165]   - needsDbUpgrade: false
+2026-12-10T11:35:03+0100 OUT   [20261210T113502-3634165]   - productname: Nextcloud
+2026-12-10T11:35:03+0100 OUT   [20261210T113502-3634165]   - extendedSupport: false
+2026-12-10T11:35:03+0100 INFO  [20261210T113502-3634165] Generating previews.
+2026-12-10T11:35:04+0100 INFO  [20261210T113502-3634165] Preview generation finished.
+==
+Reboot required: yes
+Reboot reason: kernel
+Reboot blocked: no
+axiom: WARN: Update rollback: could not keep the old image of wordpress-alpha.
+axiom: WARN: Update rollback: could not keep the old image of matrix-synapse.
+axiom: WARN: Update rollback: could not keep the old image of matrix-auth-service.
+axiom: WARN: Update rollback: could not keep the old image of wordpress-beta.
+Reboot required: yes
+Reboot reason: services: containerd.service cron.service dbus.service docker.service getty@tty1.service mdmonitor.service networking.service nmbd.service ntpsec.service rsyslog.service smartmontools.service smbd.service ssh.service systemd-logind.service systemd-udevd.service
+Reboot blocked: no
+axiom: ERROR: Another AXIOM maintenance run is active; boot recovery was not started.
+axiom: WARN: Update rollback: could not keep the old image of matrix-cinny.
+axiom: WARN: Update rollback: could not keep the old image of matrix-lk-jwt-service.
+axiom: WARN: Update rollback: could not keep the old image of wordpress-beta-valkey.
+axiom: WARN: Update rollback: could not keep the old image of wordpress-alpha-valkey.
+axiom: WARN: Update rollback: could not keep the old image of searxng-valkey.
+axiom: WARN: Update rollback: could not keep the old image of authelia-valkey.
+axiom: WARN: Update rollback: could not keep the old image of website-gamma-mcp.
+Reboot required: no
+Reboot blocked: no
+[exit 0]

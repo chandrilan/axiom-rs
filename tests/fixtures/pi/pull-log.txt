@@ -1,0 +1,103 @@
+$ sh -c sudo journalctl -t offsite-pull -n 80 --no-pager 2>&1; sudo tail -100 /var/log/offsite-pull.log 2>&1
+-- No entries --
+Create readonly snapshot of '/mnt/backup/@backup' in '/mnt/backup/@snapshots/2026-12-06_0430'
+✅ Offsite backup OK
+Snapshot 2026-12-06_0430 · 6 min 11 s · 13 snapshots (7 d / 4 w / 2 m; rule 7/4/6)
+Server backups: manual 2026-12-06 03:03, AIO 2026-12-06 03:14
+Removed 1 old snapshot(s).
+Transferred 921MB in 19 files · Disk 1023G of 3,7T (28%)
+Notification sent
+Starting the SSH rsync pull from backup-puller@example.org ...
+Timeout, server example.org not responding.
+rsync: connection unexpectedly closed (5710654969 bytes received so far) [receiver]
+rsync error: error in rsync protocol data stream (code 12) at io.c(285) [receiver=3.5.0]
+rsync: connection unexpectedly closed (42145 bytes received so far) [generator]
+rsync error: unexplained error (code 255) at io.c(285) [generator=3.5.0]
+rsync: [generator] write error: Broken pipe (32)
+offsite-pull: evidence kept in /var/lib/offsite-pull/evidence/offsite-pull-20261207T050821-k2AOmH.txt
+⚠️ Offsite backup FAILED: rsync exit status 255. No snapshot was created.
+
+rsync: connection unexpectedly closed (5710654969 bytes received so far) [receiver]
+rsync error: error in rsync protocol data stream (code 12) at io.c(285) [receiver=3.5.0]
+rsync: connection unexpectedly closed (42145 bytes received so far) [generator]
+rsync error: unexplained error (code 255) at io.c(285) [generator=3.5.0]
+rsync: [generator] write error: Broken pipe (32)
+Notification sent
+Starting the SSH rsync pull from backup-puller@example.org ...
+
+Number of files: 2.141 (reg: 2.119, dir: 22)
+Number of created files: 17 (reg: 17)
+Number of deleted files: 43 (reg: 43)
+Number of regular files transferred: 19
+Total file size: 1.026.672.856.886 bytes
+Total transferred file size: 2.205.359.238 bytes
+Literal data: 2.205.359.238 bytes
+Matched data: 0 bytes
+File list size: 42.171
+File list generation time: 0,114 seconds
+File list transfer time: 0,000 seconds
+Total bytes sent: 409
+Total bytes received: 2.205.940.634
+
+sent 409 bytes  received 2.205.940.634 bytes  2.633.959,45 bytes/sec
+total size is 1.026.672.856.886  speedup is 465,41
+Creating snapshot 2026-12-08_0430 ...
+Create readonly snapshot of '/mnt/backup/@backup' in '/mnt/backup/@snapshots/2026-12-08_0430'
+✅ Offsite backup OK
+Snapshot 2026-12-08_0430 · 14 min 1 s · 14 snapshots (7 d / 4 w / 3 m; rule 7/4/6)
+Server backups: manual 2026-12-08 03:04, AIO 2026-12-08 03:13
+Transferred 2,1GB in 19 files · Disk 1,1T of 3,7T (28%)
+Notification sent
+Starting the SSH rsync pull from backup-puller@example.org ...
+
+Number of files: 2.143 (reg: 2.121, dir: 22)
+Number of created files: 16 (reg: 16)
+Number of deleted files: 13 (reg: 13)
+Number of regular files transferred: 18
+Total file size: 1.027.583.135.293 bytes
+Total transferred file size: 1.705.847.114 bytes
+Literal data: 1.705.847.114 bytes
+Matched data: 0 bytes
+File list size: 42.197
+File list generation time: 0,069 seconds
+File list transfer time: 0,000 seconds
+Total bytes sent: 390
+Total bytes received: 1.706.306.541
+
+sent 390 bytes  received 1.706.306.541 bytes  2.639.299,20 bytes/sec
+total size is 1.027.583.135.293  speedup is 602,23
+Creating snapshot 2026-12-09_0430 ...
+Create readonly snapshot of '/mnt/backup/@backup' in '/mnt/backup/@snapshots/2026-12-09_0430'
+✅ Offsite backup OK
+Snapshot 2026-12-09_0430 · 10 min 48 s · 14 snapshots (7 d / 4 w / 3 m; rule 7/4/6)
+Server backups: manual 2026-12-09 03:05, AIO 2026-12-09 03:16
+Removed 1 old snapshot(s).
+Transferred 1,6GB in 18 files · Disk 1,1T of 3,7T (28%)
+Notification sent
+Starting the SSH rsync pull from backup-puller@example.org ...
+
+Number of files: 2.144 (reg: 2.122, dir: 22)
+Number of created files: 15 (reg: 15)
+Number of deleted files: 13 (reg: 13)
+Number of regular files transferred: 17
+Total file size: 1.028.154.882.954 bytes
+Total transferred file size: 1.398.328.303 bytes
+Literal data: 1.398.328.303 bytes
+Matched data: 0 bytes
+File list size: 42.215
+File list generation time: 0,026 seconds
+File list transfer time: 0,000 seconds
+Total bytes sent: 371
+Total bytes received: 1.398.712.641
+
+sent 371 bytes  received 1.398.712.641 bytes  2.621.767,60 bytes/sec
+total size is 1.028.154.882.954  speedup is 735,07
+Creating snapshot 2026-12-10_0430 ...
+Create readonly snapshot of '/mnt/backup/@backup' in '/mnt/backup/@snapshots/2026-12-10_0430'
+✅ Offsite backup OK
+Snapshot 2026-12-10_0430 · 8 min 57 s · 14 snapshots (7 d / 4 w / 3 m; rule 7/4/6)
+Server backups: manual 2026-12-10 03:04, AIO 2026-12-10 03:14
+Removed 1 old snapshot(s).
+Transferred 1,4GB in 17 files · Disk 1,1T of 3,7T (28%)
+Notification sent
+[exit 0]

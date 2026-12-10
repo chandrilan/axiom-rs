@@ -1,0 +1,21 @@
+$ sh -c n=$(sudo ls /mnt/backup/@snapshots | tail -1); sudo btrfs property get -ts "/mnt/backup/@snapshots/$n" ro; sudo btrfs subvolume show "/mnt/backup/@snapshots/$n"
+ro=true
+@snapshots/2026-12-10_0430
+	Name: 			2026-12-10_0430
+	UUID: 			00000000-0000-4000-8000-000000000007
+	Parent UUID: 		00000000-0000-4000-8000-000000000006
+	Received UUID: 		-
+	Creation time: 		2026-12-10 04:38:56 +0100
+	Subvolume ID: 		467
+	Generation: 		27285
+	Gen at creation: 	27285
+	Parent ID: 		256
+	Top level ID: 		256
+	Flags: 			readonly
+	Send transid: 		0
+	Send time: 		2026-12-10 04:38:56 +0100
+	Receive transid: 	0
+	Receive time: 		-
+	Snapshot(s):
+	Quota group:		n/a
+[exit 0]

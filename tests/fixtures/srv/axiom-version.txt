@@ -1,0 +1,3 @@
+$ ./axiom version
+AXIOM v1.9.0-21-g94f8c85 (commit 94f8c85)
+[exit 0]

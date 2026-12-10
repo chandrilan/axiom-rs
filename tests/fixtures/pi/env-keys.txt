@@ -1,0 +1,9 @@
+$ sudo sh -c sed -E "s/=.*/=<REDACTED>/" /etc/offsite-backup.env; ls -la /etc/offsite-backup.env /usr/local/sbin/offsite-*
+SHOUTRRR_URL=<REDACTED>
+
+-rw------- 1 root root   157 22. Nov 16:46 /etc/offsite-backup.env
+-rwxr-xr-x 1 root root 18459  3. Dez 22:30 /usr/local/sbin/offsite-disk-check.sh
+-rwxr-xr-x 1 root root 25325  2. Dez 23:32 /usr/local/sbin/offsite-pull.sh
+-rwxr-xr-x 1 root root 14714  2. Dez 23:32 /usr/local/sbin/offsite-scrub.sh
+-rwxr-xr-x 1 root root  5456  3. Dez 22:30 /usr/local/sbin/offsite-update.sh
+[exit 0]

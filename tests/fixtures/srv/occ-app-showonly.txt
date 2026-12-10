@@ -1,0 +1,7 @@
+$ sudo docker exec -u www-data nextcloud-aio-nextcloud php occ app:update --all --showonly
+contacts new version available: 8.10.1
+mail new version available: 5.13.6
+qownnotes new version available: 26.12.1
+forms new version available: 5.4.6
+cospend new version available: 4.6.1
+[exit 0]

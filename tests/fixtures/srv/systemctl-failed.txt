@@ -1,0 +1,2 @@
+$ systemctl --failed --no-legend --plain
+[exit 0]

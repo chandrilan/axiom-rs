@@ -1,0 +1,11 @@
+$ sudo ./axiom updates simulate
+APT simulation: The apt simulation contains no package changes.
+APT index refresh: apt package indexes have not been refreshed during this run.
+Package changes: no
+Confirmed backup today (needed only for Docker/containerd): yes
+Backup freshness: A confirmed successful backup is recorded.
+Policy decision: not evaluated (verified critical-error and Docker/AIO quiescence states are not supplied by this diagnostic command).
+Docker/containerd: none
+Removals: none
+Note: This classifies the current apt cache; it does not authorize installation.
+[exit 0]

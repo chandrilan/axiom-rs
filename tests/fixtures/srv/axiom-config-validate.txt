@@ -1,0 +1,2 @@
+$ sudo ./axiom config validate
+[exit 0]

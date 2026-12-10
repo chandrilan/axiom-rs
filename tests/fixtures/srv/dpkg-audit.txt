@@ -1,0 +1,2 @@
+$ sudo dpkg --audit
+[exit 0]

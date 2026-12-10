@@ -1,0 +1,10 @@
+$ sudo ./axiom schedule
+JOB             SCHEDULE                       NEXT                       LAST SLOT
+nightly         03:00                          tomorrow 03:00             2026-12-10T03:00 started, started 2026-12-10 03:00
+recovery-check  every 10m at :03               in 5 min                   2026-12-10T11:33 started, started 2026-12-10 11:33
+dyndns          every 1m                       in 1 min                   2026-12-10T11:38 started, started 2026-12-10 11:38
+previews        every 5m                       in 2 min                   2026-12-10T11:35 started, started 2026-12-10 11:35
+borg-check      sun 06:00                      2026-12-13 (Sun) 06:00     2026-12-06T06:00 started, started 2026-12-06 06:00
+tools-check     day 1 07:00 jan,apr,jul,oct    2027-01-01 (Fri) 07:00     2026-10-01T07:00 new
+tick: last run 47s ago, state ok, mode run
+[exit 0]

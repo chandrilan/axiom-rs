@@ -1,0 +1,81 @@
+$ ./axiom help
+Usage: axiom [--debug] COMMAND
+
+  setup                          Create AXIOM's directories and the local configuration files.
+  check                          Verify tools, configuration, installation and lists. Changes nothing.
+  config sync                    Add settings that are missing in /etc/axiom (existing content is kept).
+  config validate                Check syntax, permissions, required values and value types.
+  lists validate                 Check the versioned lists, including existence of every path.
+  lists validate --syntax-only   Check list syntax only (no root required, works on any machine).
+  notify test [info|alert] [TEXT]
+                                 Send a test message to the Matrix room (e-mail if Matrix fails).
+  notify nightly-sample          Send the nightly message once with example data (layout preview).
+  nightly                        Run the whole nightly job: backup, updates, reboot decision and
+                                 a summary with status and duration. This is the cron entry point.
+  backup run                     Run the local Borg backup and restore managed services.
+  aio status                     Inspect Nextcloud AIO state without changing it.
+  aio backup                     Run and verify the AIO daily backup and AIO updates.
+  timeshift snapshot             Create the nightly Timeshift snapshot (the nightly step between backup
+                                 and updates) and remove AXIOM's snapshots beyond TIMESHIFT_KEEP_DAILY
+                                 daily and TIMESHIFT_KEEP_WEEKLY weekly ones (default 3 and 0).
+  timeshift status               Show device, snapshots, the newest snapshot and deviations. Read-only.
+  timeshift setup [--dry-run|--restore FILE]
+                                 Write AXIOM's Timeshift configuration (no own schedules, keep
+                                 TIMESHIFT_KEEP_DAILY daily and TIMESHIFT_KEEP_WEEKLY weekly, default 3 and
+                                 0, excludes from config/timeshift-excludes.list); keeps a copy.
+  updates simulate               Simulate and classify apt changes; installs nothing.
+  updates run                    Apply policy-authorized apt updates, including guarded Docker/containerd updates.
+  health [status]                Show the open health findings (SMART, RAID, kernel log). Read-only.
+  health run                     Run the health checks now (they also run in the nightly run).
+  health accept                  Take today's SMART counters as the accepted values (after looking at a finding).
+  updates rollback               Show the old images kept after container updates and the commands that put one
+                                 back. Changes nothing.
+  apps update [--now]            Update the Nextcloud apps (occ app:update --all) on the configured weekday
+                                 after a confirmed AIO backup of the same day; --now ignores the weekday.
+  boot recover                   Recover Docker, mounts, AIO and managed services after a boot
+                                 or an interrupted run. Records unplanned reboots and incidents.
+  reboot evaluate                Evaluate needrestart reboot reasons and the critical errors
+                                 that block a reboot. Read-only; never reboots.
+  reboot run                     Reboot the server if needrestart requires it and no critical error
+                                 blocks it: stops AIO and the managed services, records the
+                                 planned-reboot marker, restarts. Boot recovery starts everything.
+  reboot run --test              Same, but also when no reboot is required (operator test of the
+                                 reboot and recovery path). Critical errors still block it.
+  status                         Show boot, run, backup, incident, AIO, service and monitor state.
+  monitor run [--dry-run]        Check endpoints, services, containers, mounts, space, RAID, load and
+                                 backup freshness; report problems and recoveries. --dry-run prints the
+                                 results and changes nothing.
+  monitor status                 Show open problems, the last run and delivery problems.
+  monitor hold [MINUTES]         Silence the monitor for a while (default 60, at most 1440).
+  monitor release                End a hold.
+  borg check [--full|--quick]    Check both Borg repositories one after the other under their locks.
+                                 Without a flag: data verification in the first week of January, April,
+                                 July and October, otherwise only the repository structure.
+  dyndns update [--force]        Check the addresses cheaply; on a change update both INWX hosts (Caddy and LiveKit
+                                 follow). --force always runs the full update.
+  dyndns status                  Show the last DynDNS run and open problems.
+  previews run                   Generate Nextcloud previews now (waits for a maintenance run; the tick retries).
+  previews status                Show the last run. The rhythm is set with "axiom schedule previews"; to stop
+                                 it for a while use "axiom schedule pause previews 2h".
+  tools check                    Record versions of the core tools, report changes, verify smartd (quarterly).
+  tools status                   Show the recorded tool versions.
+  diagnose [--print]             Write a redacted diagnostic export (about 40 KB; the newest 5 are kept).
+  history [status|pack|show [--month YYYY-MM] [--kind KIND] [--grep TEXT] [--days N]]
+                                 Long-term archive of run and measurement data (one JSON line per event).
+                                 status: size per file; pack: compress closed months (the nightly run does
+                                 it); show: readable list with filters (default: the last 7 days).
+  offsite serve                  Forced-command body for the Pi pull (sudo, started by the pull user's
+                                 SSH key only): waits for writers, exports both repositories read-only,
+                                 refuses without fresh backup confirmation. Reads SSH_ORIGINAL_COMMAND.
+  offsite check                  Evaluate the offsite gate without waiting, locking or mounting.
+  schedule [JOB [EXPRESSION|default|off|catchup DURATION]] [--force]
+                                 Show or change the schedules of the tick; 'axiom schedule help' lists the
+                                 forms (pause, resume, run, check).
+  tick [--dry-run]               Cron entry point, every minute: starts the jobs that are due, detached.
+                                 --dry-run only logs what it would start. Not for manual use.
+  version                        Show the installed AXIOM version (release tag and commit). Changes nothing.
+  help
+
+--debug prints additional technical detail. Secrets are never printed.
+Local Borg backup, explicit AIO daily backup, read-only AIO inspection, guarded apt updates (Docker/containerd only after same-day backup and verified service quiescence), read-only apt simulation, boot recovery, reboot evaluation and status are implemented.
+[exit 0]

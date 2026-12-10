@@ -1,0 +1,106 @@
+$ sh -c for d in $(sudo smartctl --scan | cut -d" " -f1); do echo "== $d"; sudo smartctl -H -A "$d"; done
+== /dev/sda
+smartctl 7.4 2023-08-01 r5530 [x86_64-linux-6.12.121+deb13-amd64] (local build)
+Copyright (C) 2002-23, Bruce Allen, Christian Franke, www.smartmontools.org
+
+=== START OF READ SMART DATA SECTION ===
+SMART overall-health self-assessment test result: PASSED
+
+SMART Attributes Data Structure revision number: 1
+Vendor Specific SMART Attributes with Thresholds:
+ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE
+  5 Reallocated_Sector_Ct   0x0033   100   100   010    Pre-fail  Always       -       0
+  9 Power_On_Hours          0x0032   097   097   000    Old_age   Always       -       14250
+ 12 Power_Cycle_Count       0x0032   098   098   000    Old_age   Always       -       1608
+170 Unused_Rsvd_Blk_Ct_Chip 0x0032   100   100   010    Old_age   Always       -       0
+171 Program_Fail_Count_Chip 0x0032   100   100   010    Old_age   Always       -       0
+172 Erase_Fail_Count_Chip   0x0032   100   100   010    Old_age   Always       -       0
+173 Wear_Leveling_Count     0x0033   053   053   005    Pre-fail  Always       -       395
+174 Unexpect_Power_Loss_Ct  0x0032   099   099   000    Old_age   Always       -       111
+178 Used_Rsvd_Blk_Cnt_Chip  0x0013   100   100   010    Pre-fail  Always       -       0
+180 Unused_Rsvd_Blk_Cnt_Tot 0x0013   100   100   010    Pre-fail  Always       -       914
+184 End-to-End_Error        0x0033   100   100   097    Pre-fail  Always       -       0
+187 Uncorrectable_Error_Cnt 0x0032   100   100   000    Old_age   Always       -       0
+194 Temperature_Celsius     0x0032   063   027   000    Old_age   Always       -       37
+199 CRC_Error_Count         0x003e   100   100   000    Old_age   Always       -       0
+233 Media_Wearout_Indicator 0x0013   051   051   000    Pre-fail  Always       -       8493465
+241 Total_LBAs_Written      0x0032   099   099   000    Old_age   Always       -       21024
+242 Total_LBAs_Read         0x0032   099   099   000    Old_age   Always       -       29078
+249 NAND_Writes_1GiB        0x0032   099   099   000    Old_age   Always       -       50608
+
+== /dev/sdb
+smartctl 7.4 2023-08-01 r5530 [x86_64-linux-6.12.121+deb13-amd64] (local build)
+Copyright (C) 2002-23, Bruce Allen, Christian Franke, www.smartmontools.org
+
+=== START OF READ SMART DATA SECTION ===
+SMART Status not supported: Incomplete response, ATA output registers missing
+SMART overall-health self-assessment test result: PASSED
+Warning: This result is based on an Attribute check.
+
+SMART Attributes Data Structure revision number: 16
+Vendor Specific SMART Attributes with Thresholds:
+ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE
+  1 Raw_Read_Error_Rate     0x000b   100   100   050    Pre-fail  Always       -       0
+  2 Throughput_Performance  0x0005   100   100   050    Pre-fail  Offline      -       0
+  3 Spin_Up_Time            0x0027   100   100   001    Pre-fail  Always       -       2188
+  4 Start_Stop_Count        0x0032   100   100   000    Old_age   Always       -       46932
+  5 Reallocated_Sector_Ct   0x0033   100   100   050    Pre-fail  Always       -       1
+  7 Seek_Error_Rate         0x000b   100   100   050    Pre-fail  Always       -       0
+  8 Seek_Time_Performance   0x0005   100   100   050    Pre-fail  Offline      -       0
+  9 Power_On_Hours          0x0032   069   069   000    Old_age   Always       -       12491
+ 10 Spin_Retry_Count        0x0033   253   100   030    Pre-fail  Always       -       0
+ 12 Power_Cycle_Count       0x0032   100   100   000    Old_age   Always       -       176
+191 G-Sense_Error_Rate      0x0032   100   100   000    Old_age   Always       -       28
+192 Power-Off_Retract_Count 0x0032   100   100   000    Old_age   Always       -       23
+193 Load_Cycle_Count        0x0032   089   089   000    Old_age   Always       -       114800
+194 Temperature_Celsius     0x0022   100   100   000    Old_age   Always       -       23 (Min/Max 12/57)
+196 Reallocated_Event_Count 0x0032   100   100   000    Old_age   Always       -       1
+197 Current_Pending_Sector  0x0032   100   100   000    Old_age   Always       -       0
+198 Offline_Uncorrectable   0x0030   100   100   000    Old_age   Offline      -       0
+199 UDMA_CRC_Error_Count    0x0032   200   200   000    Old_age   Always       -       0
+220 Disk_Shift              0x0002   100   100   000    Old_age   Always       -       0
+222 Loaded_Hours            0x0032   092   092   000    Old_age   Always       -       3301
+223 Load_Retry_Count        0x0032   100   100   000    Old_age   Always       -       0
+224 Load_Friction           0x0022   100   100   000    Old_age   Always       -       0
+226 Load-in_Time            0x0026   100   100   000    Old_age   Always       -       265
+240 Head_Flying_Hours       0x0001   100   100   001    Pre-fail  Offline      -       0
+
+== /dev/sdc
+smartctl 7.4 2023-08-01 r5530 [x86_64-linux-6.12.121+deb13-amd64] (local build)
+Copyright (C) 2002-23, Bruce Allen, Christian Franke, www.smartmontools.org
+
+=== START OF READ SMART DATA SECTION ===
+SMART Status not supported: Incomplete response, ATA output registers missing
+SMART overall-health self-assessment test result: PASSED
+Warning: This result is based on an Attribute check.
+
+SMART Attributes Data Structure revision number: 10
+Vendor Specific SMART Attributes with Thresholds:
+ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE
+  1 Raw_Read_Error_Rate     0x000f   080   064   006    Pre-fail  Always       -       103180266
+  3 Spin_Up_Time            0x0003   096   095   000    Pre-fail  Always       -       0
+  4 Start_Stop_Count        0x0032   088   088   020    Old_age   Always       -       12416
+  5 Reallocated_Sector_Ct   0x0033   100   100   010    Pre-fail  Always       -       0
+  7 Seek_Error_Rate         0x000f   080   060   045    Pre-fail  Always       -       92186321
+  9 Power_On_Hours          0x0032   088   088   000    Old_age   Always       -       11032h+09m+49.994s
+ 10 Spin_Retry_Count        0x0013   100   100   097    Pre-fail  Always       -       0
+ 12 Power_Cycle_Count       0x0032   100   100   020    Old_age   Always       -       37
+183 Runtime_Bad_Block       0x0032   100   100   000    Old_age   Always       -       0
+184 End-to-End_Error        0x0032   100   100   099    Old_age   Always       -       0
+187 Reported_Uncorrect      0x0032   100   100   000    Old_age   Always       -       0
+188 Command_Timeout         0x0032   100   100   000    Old_age   Always       -       0 0 0
+189 High_Fly_Writes         0x003a   100   100   000    Old_age   Always       -       0
+190 Airflow_Temperature_Cel 0x0022   062   042   040    Old_age   Always       -       38 (Min/Max 33/47)
+191 G-Sense_Error_Rate      0x0032   100   100   000    Old_age   Always       -       0
+192 Power-Off_Retract_Count 0x0032   100   100   000    Old_age   Always       -       21
+193 Load_Cycle_Count        0x0032   092   092   000    Old_age   Always       -       16616
+194 Temperature_Celsius     0x0022   038   058   000    Old_age   Always       -       38 (0 24 0 0 0)
+195 Hardware_ECC_Recovered  0x001a   080   064   000    Old_age   Always       -       103180266
+197 Current_Pending_Sector  0x0012   100   100   000    Old_age   Always       -       0
+198 Offline_Uncorrectable   0x0010   100   100   000    Old_age   Offline      -       0
+199 UDMA_CRC_Error_Count    0x003e   200   200   000    Old_age   Always       -       0
+240 Head_Flying_Hours       0x0000   100   253   000    Old_age   Offline      -       2670h+39m+45.654s
+241 Total_LBAs_Written      0x0000   100   253   000    Old_age   Offline      -       9362884080
+242 Total_LBAs_Read         0x0000   100   253   000    Old_age   Offline      -       56393104941
+
+[exit 0]

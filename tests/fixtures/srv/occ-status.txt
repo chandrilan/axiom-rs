@@ -1,0 +1,10 @@
+$ sudo docker exec -u www-data nextcloud-aio-nextcloud php occ status
+  - installed: true
+  - version: 35.0.3.2
+  - versionstring: 35.0.3
+  - edition: 
+  - maintenance: false
+  - needsDbUpgrade: false
+  - productname: Nextcloud
+  - extendedSupport: false
+[exit 0]

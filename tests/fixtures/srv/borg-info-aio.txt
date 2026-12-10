@@ -1,0 +1,20 @@
+$ borga info --last 1
+Archive name: 20261210_020706-nextcloud-aio
+Archive fingerprint: 90c0deb6dd93a5b472417ff7e3fad08ec8bca59111a0a72ad54ccedcba1db2d3
+Comment: 
+Hostname: nextcloud-aio-borgbackup
+Username: root
+Time (start): Thu, 2026-12-10 03:07:06
+Time (end): Thu, 2026-12-10 03:10:49
+Duration: 3 minutes 42.13 seconds
+Number of files: 274476
+Command line: /usr/bin/borg --warning create -v --stats --compression auto,zstd '--pattern=+/nextcloud_aio_volumes/nextcloud_aio_nextcloud_data/appdata_*/preview/.noaiobackup' --exclude '/nextcloud_aio_volumes/nextcloud_aio_nextcloud/data/nextcloud.log*' --exclude /nextcloud_aio_volumes/nextcloud_aio_nextcloud/data/audit.log --exclude /nextcloud_aio_volumes/nextcloud_aio_nextcloud_data/lost+found --exclude '/nextcloud_aio_volumes/nextcloud_aio_nextcloud_data/appdata_*/preview/' ::20261210_020706-nextcloud-aio /nextcloud_aio_volumes/ --exclude-from /borg_excludes
+Utilization of maximum supported archive size: 0%
+------------------------------------------------------------------------------
+                       Original size      Compressed size    Deduplicated size
+This archive:                1.13 TB              1.10 TB            296.05 MB
+All archives:               20.22 TB             19.57 TB            981.66 GB
+
+                       Unique chunks         Total chunks
+Chunk index:                  683499             12215968
+[exit 0]

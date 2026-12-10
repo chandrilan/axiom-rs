@@ -1,0 +1,3 @@
+$ sudo smartctl --scan
+/dev/sda -d sat # /dev/sda [SAT], ATA device
+[exit 0]

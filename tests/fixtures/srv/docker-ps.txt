@@ -1,0 +1,39 @@
+$ sudo docker ps -a --format {{.Names}}|{{.State}}|{{.Status}}|{{.Image}}
+matrix-livekit|running|Up 7 hours|livekit/livekit-server:latest
+wordpress-alpha-valkey|running|Up 8 hours (healthy)|valkey/valkey:alpine
+wordpress-beta-valkey|running|Up 8 hours (healthy)|valkey/valkey:alpine
+website-gamma-mcp|running|Up 8 hours (healthy)|node:lts
+searxng-valkey|running|Up 8 hours (healthy)|valkey/valkey:alpine
+matrix-cinny|running|Up 8 hours (healthy)|ajbura/cinny:latest
+matrix-lk-jwt-service|running|Up 8 hours|ghcr.io/element-hq/lk-jwt-service:latest
+authelia-valkey|running|Up 8 hours (healthy)|valkey/valkey:alpine
+searxng|running|Up 8 hours (healthy)|searxng/searxng:latest
+authelia|running|Up 8 hours (healthy)|authelia/authelia:latest
+nextcloud-aio-apache|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-apache:latest
+nextcloud-aio-nextcloud|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-nextcloud:latest
+nextcloud-aio-imaginary|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-imaginary:latest
+nextcloud-aio-redis|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-redis:latest
+nextcloud-aio-database|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-postgresql:latest
+nextcloud-aio-whiteboard|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-whiteboard:latest
+nextcloud-aio-notify-push|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-notify-push:latest
+nextcloud-aio-talk|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-talk:latest
+nextcloud-aio-eurooffice|running|Up 8 hours (healthy)|ghcr.io/nextcloud-releases/aio-eurooffice:latest
+nextcloud-aio-memories|running|Up 8 hours (healthy)|radialapps/go-vod:latest
+nextcloud-aio-borgbackup|exited|Exited (0) 8 hours ago|ghcr.io/nextcloud-releases/aio-borgbackup:latest
+nextcloud-aio-watchtower|exited|Exited (0) 9 hours ago|ghcr.io/nextcloud-releases/aio-watchtower:latest
+vaultwarden|running|Up 9 hours (healthy)|ghcr.io/dani-garcia/vaultwarden:alpine
+joplin|running|Up 9 hours (healthy)|joplin/server:latest
+wordpress-beta|running|Up 9 hours (healthy)|wordpress:latest
+wordpress-alpha|running|Up 9 hours (healthy)|wordpress:latest
+matrix-admin|running|Up 9 hours (healthy)|ghcr.io/etkecc/ketesa:latest
+matrix-element-web|running|Up 9 hours (healthy)|vectorim/element-web:latest
+matrix-auth-service|running|Up 9 hours|ghcr.io/element-hq/matrix-authentication-service:latest
+matrix-synapse|running|Up 9 hours (healthy)|ghcr.io/element-hq/synapse:latest
+postgres|running|Up 9 hours (healthy)|postgres:18-alpine
+mariadb|running|Up 9 hours (healthy)|mariadb:12.3
+beszel|running|Up 32 hours (healthy)|henrygd/beszel:latest
+caddy|running|Up 32 hours (healthy)|caddy:latest
+website-gamma-dateien|running|Up 32 hours (healthy)|gtstef/filebrowser:stable
+beszel-agent|running|Up 32 hours (healthy)|henrygd/beszel-agent:latest
+nextcloud-aio-mastercontainer|running|Up 32 hours (healthy)|ghcr.io/nextcloud-releases/all-in-one:latest
+[exit 0]

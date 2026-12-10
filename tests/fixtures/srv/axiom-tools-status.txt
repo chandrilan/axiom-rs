@@ -1,0 +1,14 @@
+$ sudo ./axiom tools status
+tools: reviewed 23 days ago
+  smartd service: active
+  borg: borg 1.4.0
+  docker: Docker version 29.9.3, build 5457199
+  docker-compose: Docker Compose version v5.7.1
+  needrestart: needrestart 3.11 - Restart daemons after library updates.
+  cscli: version: v1.8.2-debian-pragmatic-amd64-3d369d64
+  rsync: rsync  version 3.5.0  protocol version 32
+  rrsync: rrsync (rsync package 3.5.0+ds1-0+deb13u1)
+  btrfs: btrfs-progs v6.14
+  smartctl: smartctl 7.4 2023-08-01 r5530 [x86_64-linux-6.12.117+deb13-amd64] (local build)
+  smartd: smartd 7.4 2023-08-01 r5530 [x86_64-linux-6.12.117+deb13-amd64] (local build)
+[exit 0]

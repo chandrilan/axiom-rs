@@ -1,0 +1,4 @@
+$ sudo ./axiom aio status
+AIO state: idle
+AIO is configured, Nextcloud is running, Apache is healthy, and no maintenance signal was detected.
+[exit 0]

@@ -1,0 +1,24 @@
+$ borgm info --json
+{
+    "cache": {
+        "path": "/root/.cache/borg/21d17685962fa72b50ea3091e8afec2e76cc5bfaa2cb06852842d744dc309eff",
+        "stats": {
+            "total_chunks": 3912985,
+            "total_csize": 470965963673,
+            "total_size": 814683939165,
+            "total_unique_chunks": 229866,
+            "unique_csize": 41153727152,
+            "unique_size": 81968405352
+        }
+    },
+    "encryption": {
+        "mode": "repokey"
+    },
+    "repository": {
+        "id": "21d17685962fa72b50ea3091e8afec2e76cc5bfaa2cb06852842d744dc309eff",
+        "last_modified": "2026-12-10T03:04:07.000000",
+        "location": "/mnt/data-backup/manual-borg"
+    },
+    "security_dir": "/root/.config/borg/security/21d17685962fa72b50ea3091e8afec2e76cc5bfaa2cb06852842d744dc309eff"
+}
+[exit 0]

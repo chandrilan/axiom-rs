@@ -1,0 +1,12 @@
+$ sudo ./axiom offsite check
+ok: backup volume and repository directories are present
+ok: no unfinished maintenance run is recorded
+ok: aio-borg backup confirmed, run 20261210T030447-2698653
+ok: manual-borg backup confirmed, run 20261210T030001-2687347
+ok: export directories are root-owned and private (mode 0700)
+ok: export mount point /srv/axiom-offsite-export/nextcloud-aio is ready
+ok: export mount point /srv/axiom-offsite-export/manual-borg is ready
+ok: Timeshift cannot copy the export directory (excluded, or not rsync-based, or not configured)
+ok: rrsync is installed
+Locks were not probed: a read-only check never touches them.
+[exit 0]

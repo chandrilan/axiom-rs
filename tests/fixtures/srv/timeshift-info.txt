@@ -1,0 +1,22 @@
+$ sh -c sudo find /mnt/data-backup/timeshift/snapshots -maxdepth 2 -name info.json | tail -2 | xargs -r sudo cat
+{
+  "created" : "1796695479",
+  "sys-uuid" : "00000000-0000-4000-8000-000000000004",
+  "sys-distro" : "debian \"13\"",
+  "app-version" : "24.06.6",
+  "file_count" : "70392",
+  "tags" : "daily",
+  "comments" : "axiom nightly 20261208T030001-1788759",
+  "live" : "false",
+  "type" : "rsync"
+}{
+  "created" : "1796781972",
+  "sys-uuid" : "00000000-0000-4000-8000-000000000004",
+  "sys-distro" : "debian \"13\"",
+  "app-version" : "24.06.6",
+  "file_count" : "70406",
+  "tags" : "daily",
+  "comments" : "axiom nightly 20261209T030001-2674927",
+  "live" : "false",
+  "type" : "rsync"
+}[exit 0]

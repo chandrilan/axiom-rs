@@ -1,0 +1,6 @@
+$ sudo ./axiom monitor status
+monitor-last-run: 525s ago
+monitor-hold: none
+monitor-open-problems: none
+undelivered-messages: 0
+[exit 0]

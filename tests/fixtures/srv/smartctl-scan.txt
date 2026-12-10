@@ -1,0 +1,5 @@
+$ sudo smartctl --scan
+/dev/sda -d scsi # /dev/sda, SCSI device
+/dev/sdb -d sat # /dev/sdb [SAT], ATA device
+/dev/sdc -d sat # /dev/sdc [SAT], ATA device
+[exit 0]

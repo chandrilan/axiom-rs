@@ -1,0 +1,4 @@
+$ sh -c sudo git -C /opt/axiom-offsite log -1 --format="%h %cs %s" 2>&1; sudo git -C /opt/axiom-offsite rev-parse --abbrev-ref HEAD 2>&1
+e64022f 2026-12-03 Fix Review 3 Pi-Skript: Startmeldung vor dem Lock-Warten bauen, bei Zeitablauf aufheben (ungeprueft)
+stable
+[exit 0]

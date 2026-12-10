@@ -1,0 +1,5 @@
+$ borga list --last 3 --format {archive}{TAB}{time}{NL}
+20261208_020734-nextcloud-aio	Tue, 2026-12-08 03:07:35
+20261209_020911-nextcloud-aio	Wed, 2026-12-09 03:09:11
+20261210_020706-nextcloud-aio	Thu, 2026-12-10 03:07:06
+[exit 0]

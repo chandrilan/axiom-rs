@@ -1,0 +1,19 @@
+$ sh -c for u in https://ipv4.icanhazip.com https://api4.ipify.org https://checkip.amazonaws.com https://v4.ident.me https://ipv6.icanhazip.com https://api6.ipify.org https://v6.ident.me; do echo "== $u"; curl -s --max-time 10 "$u"; echo; done
+== https://ipv4.icanhazip.com
+203.0.113.10
+
+== https://api4.ipify.org
+203.0.113.10
+== https://checkip.amazonaws.com
+203.0.113.10
+
+== https://v4.ident.me
+203.0.113.10
+== https://ipv6.icanhazip.com
+2001:db8:0:2:200:ff:fe00:1
+
+== https://api6.ipify.org
+2001:db8:0:2:200:ff:fe00:1
+== https://v6.ident.me
+2001:db8:0:2:200:ff:fe00:1
+[exit 0]

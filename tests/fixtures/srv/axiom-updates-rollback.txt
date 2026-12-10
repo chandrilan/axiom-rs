@@ -1,0 +1,3 @@
+$ sudo ./axiom updates rollback
+No old image is kept: no container has been updated since the rollback tags exist.
+[exit 0]

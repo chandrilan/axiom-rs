@@ -1,0 +1,4 @@
+$ df -h /mnt/backup
+Dateisystem    Größe Benutzt Verf. Verw% Eingehängt auf
+/dev/sda1       3,7T    1,1T  2,7T   28% /mnt/backup
+[exit 0]

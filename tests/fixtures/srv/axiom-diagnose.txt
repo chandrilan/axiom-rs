@@ -1,0 +1,261 @@
+$ sudo ./axiom diagnose --print
+AXIOM diagnostic export (redacted)
+Sections:
+  - Overview
+  - Configuration keys (values are never exported)
+  - Status
+  - Schedule and Timeshift
+  - Incidents
+  - System
+  - Docker
+  - Log excerpt
+
+Redacted: configured secrets, passwords and tokens, e-mail addresses, IPv4/IPv6 and MAC addresses,
+host names, user names, Matrix rooms and users, UUIDs, long token-like strings.
+Left out: configuration values, credential files, environment values, full tool output.
+Raw state, logs and incident files stay protected on the host.
+
+=== Overview ===
+axiom: 94f8c85 2026-12-09
+created: 2026-12-10T10:38:57Z
+os: Debian GNU/Linux 13 (trixie)
+kernel: 6.12.121+deb13-amd64
+uptime: up 1 day, 8 hours, 17 minutes
+boot-id: 6c9b3778
+
+=== Configuration keys (values are never exported) ===
+set    CONFIG_VERSION = 1
+set    HOSTNAME (hostname)
+set    EMAIL_ADDRESS (email)
+set    ADMIN_USER (username)
+set    CADDY_EXTRA_CONF (path)
+set    USER_HOST (string)
+set    HOSTNAME_HOST (hostname)
+set    USER_BETA (string)
+set    HOSTNAME_BETA (hostname)
+set    MATRIX_URL (url)
+set    MATRIX_ROOM_INFO (matrix-room)
+set    MATRIX_ROOM_ALERT (matrix-room)
+unset  OFFSITE_WAIT_SECONDS (local, optional)
+unset  OFFSITE_MAX_AGE_SECONDS (local, optional)
+unset  OFFSITE_PULL_OVERDUE_SECONDS (local, optional)
+unset  NIGHTLY_RUNTIME_WARN_FACTOR (local, optional)
+unset  [TOKEN] (local, optional)
+set    OFFSITE_MAX_SESSION_SECONDS = 57600
+set    BORG_REPO (path)
+set    BORG_PASSPHRASE (secret)
+set    MATRIX_TOKEN (secret)
+set    PASSWORD_HOST (secret)
+set    PASSWORD_BETA (secret)
+set    AIO_BORG_REPO (path)
+set    LIVEKIT_ENV_FILE (path)
+set    LIVEKIT_COMPOSE_FILE (path)
+unset  MONITOR_THRESHOLD (local, optional)
+unset  MONITOR_REMIND_HOURS (local, optional)
+unset  MONITOR_MAINT_GRACE_MINUTES (local, optional)
+unset  NEXTCLOUD_APP_UPDATE_WEEKDAY (local, optional)
+unset  MISSED_RUN_HOURS (local, optional)
+unset  AIO_BORG_PASSPHRASE (secret, optional)
+unset  BORG_RESTORE_SAMPLE (local, optional)
+set    TIMESHIFT_ENABLED (yesno)
+unset  TIMESHIFT_SNAPSHOT_DIR (local, optional)
+unset  TIMESHIFT_MIN_FREE_GIB (local, optional)
+unset  TIMESHIFT_KEEP_DAILY (local, optional)
+unset  TIMESHIFT_KEEP_WEEKLY (local, optional)
+
+=== Status ===
+AXIOM status
+boot-id: [UUID]
+last-recorded-boot: [UUID]
+last-nightly: ok, finished 30166s ago
+last-interrupted-run: archived
+  run_id=20261125T030434-4118133
+  started_at=1795572275
+  phase=restore-managed-compose
+  status=failed
+last-successful-backup: 30894s ago
+last-successful-aio-backup: 30285s ago
+incidents: none
+aio-state: idle (AIO is configured, Nextcloud is running, Apache is healthy, and no maintenance signal was detected.)
+services running in /opt/docker/mariadb/compose.yml: db
+services running in /opt/docker/postgres/compose.yml: db
+services running in /opt/docker/matrix/compose.yml: ketesa, auth, cinny, element, livekit, auth-service, synapse
+services running in /opt/docker/wordpress-alpha/compose.yml: wordpress, valkey
+services running in /opt/docker/wordpress-beta/compose.yml: wordpress, valkey
+services running in /opt/docker/joplin/compose.yml: joplin-server
+services running in /opt/docker/authelia/compose.yml: authelia, redis
+services running in /opt/docker/vaultwarden/compose.yml: vaultwarden
+monitor-last-run: 535s ago
+monitor-hold: none
+monitor-open-problems: none
+undelivered-messages: 0
+borg-check aio-borg: ok (quick), 99 h ago
+borg-check manual-borg: ok (quick), 99 h ago
+dyndns: last run 394 min ago
+dyndns: no open problems
+previews last run: ok, 3 min ago
+tick: ok, last tick 12s ago
+tools: reviewed 23 days ago
+  smartd service: active
+  borg: borg 1.4.0
+  docker: Docker version 29.9.3, build 5457199
+  docker-compose: Docker Compose version v5.7.1
+  needrestart: needrestart 3.11 - Restart daemons after library updates.
+  cscli: version: v1.8.2-debian-pragmatic-amd64-3d369d64
+  rsync: rsync  version 3.5.0  protocol version 32
+  rrsync: rrsync (rsync package 3.5.0+ds1-0+deb13u1)
+  btrfs: btrfs-progs v6.14
+  smartctl: smartctl 7.4 2023-08-01 r5530 [x86_64-linux-6.12.117+deb13-amd64] (local build)
+  smartd: smartd 7.4 2023-08-01 r5530 [x86_64-linux-6.12.117+deb13-amd64] (local build)
+
+=== Schedule and Timeshift ===
+--- schedules (axiom schedule)
+JOB             SCHEDULE                       NEXT                       LAST SLOT
+nightly         03:00                          tomorrow 03:00             2026-12-10T03:00 started, started 2026-12-10 03:00
+recovery-check  every 10m at :03               in 4 min                   2026-12-10T11:33 started, started 2026-12-10 11:33
+dyndns          every 1m                       in 1 min                   2026-12-10T11:38 started, started 2026-12-10 11:38
+previews        every 5m                       in 1 min                   2026-12-10T11:35 started, started 2026-12-10 11:35
+borg-check      sun 06:00                      2026-12-13 (Sun) 06:00     2026-12-06T06:00 started, started 2026-12-06 06:00
+tools-check     day 1 07:00 jan,apr,jul,oct    2027-01-01 (Fri) 07:00     2026-10-01T07:00 new
+tick: last run 12s ago, state ok, mode dry-run
+--- Timeshift (axiom timeshift status)
+nightly-snapshot: on
+device: [UUID]
+mode: rsync
+keep: 3 daily, 0 weekly
+snapshots: 3 (3 by AXIOM)
+newest: 2026-12-10_03-04-23 (8 h old)
+deviations: none
+
+=== Incidents ===
+0 incident file(s) in total
+
+=== System ===
+--- load
+1.84 0.93 0.70 1/1407 3645855
+--- memory (MiB)
+               total        used        free      shared  buff/cache   available
+Mem:            7808        3979         275         595        4478        3828
+Swap:           8191        1099        7092
+--- disk space
+Filesystem     Type      Size  Used Avail Use% Mounted on
+efivarfs       efivarfs  128K   47K   77K  38% /sys/firmware/efi/efivars
+/dev/sda2      ext4      117G   51G   60G  46% /
+/dev/sda1      vfat      511M  4.6M  507M   1% /boot/efi
+/dev/sdc1      ext4      3.6T  962G  2.5T  28% /mnt/data-backup
+/dev/md127     ext4      1.8T  1.1T  615G  65% /mnt/data-raid
+--- inodes
+Filesystem        Inodes   IUsed     IFree IUse% Mounted on
+efivarfs               0       0         0     - /sys/firmware/efi/efivars
+/dev/sda2        7782400  696606   7085794    9% /
+/dev/sda1              0       0         0     - /boot/efi
+/dev/sdc1      244195328   96301 244099027    1% /mnt/data-backup
+/dev/md127     122093568 2358863 119734705    2% /mnt/data-raid
+--- block devices
+NAME        SIZE FSTYPE            MOUNTPOINT
+sda       119.2G                   
+|-sda1      512M vfat              /boot/efi
+`-sda2    118.7G ext4              /
+sdb         1.8T                   
+`-sdb1      1.8T linux_raid_member 
+  `-md127   1.8T ext4              /mnt/data-raid
+sdc         3.6T                   
+`-sdc1      3.6T ext4              /mnt/data-backup
+sdd         1.8T                   
+`-sdd1      1.8T linux_raid_member 
+  `-md127   1.8T ext4              /mnt/data-raid
+--- RAID
+Personalities : [raid0] [raid1] [raid6] [raid5] [raid4] [raid10] 
+md127 : active raid1 sdb1[1] sdd1[0]
+      1953381376 blocks super 1.2 [2/2] [UU]
+      bitmap: 0/15 pages [0KB], 65536KB chunk
+
+unused devices: <none>
+--- failed systemd units
+
+=== Docker ===
+server version: 29.10.1
+--- containers (name, state, status)
+matrix-livekit running Up 7 hours
+wordpress-alpha-valkey running Up 8 hours (healthy)
+wordpress-beta-valkey running Up 8 hours (healthy)
+website-gamma-mcp running Up 8 hours (healthy)
+searxng-valkey running Up 8 hours (healthy)
+matrix-cinny running Up 8 hours (healthy)
+matrix-lk-jwt-service running Up 8 hours
+authelia-valkey running Up 8 hours (healthy)
+searxng running Up 8 hours (healthy)
+authelia running Up 8 hours (healthy)
+nextcloud-aio-apache running Up 8 hours (healthy)
+nextcloud-aio-nextcloud running Up 8 hours (healthy)
+nextcloud-aio-imaginary running Up 8 hours (healthy)
+nextcloud-aio-redis running Up 8 hours (healthy)
+nextcloud-aio-database running Up 8 hours (healthy)
+nextcloud-aio-whiteboard running Up 8 hours (healthy)
+nextcloud-aio-notify-push running Up 8 hours (healthy)
+nextcloud-aio-talk running Up 8 hours (healthy)
+nextcloud-aio-eurooffice running Up 8 hours (healthy)
+nextcloud-aio-memories running Up 8 hours (healthy)
+nextcloud-aio-borgbackup exited Exited (0) 8 hours ago
+nextcloud-aio-watchtower exited Exited (0) 9 hours ago
+vaultwarden running Up 9 hours (healthy)
+joplin running Up 9 hours (healthy)
+wordpress-beta running Up 9 hours (healthy)
+wordpress-alpha running Up 9 hours (healthy)
+matrix-admin running Up 9 hours (healthy)
+matrix-element-web running Up 9 hours (healthy)
+matrix-auth-service running Up 9 hours
+matrix-synapse running Up 9 hours (healthy)
+postgres running Up 9 hours (healthy)
+mariadb running Up 9 hours (healthy)
+beszel running Up 32 hours (healthy)
+caddy running Up 32 hours (healthy)
+website-gamma-dateien running Up 32 hours (healthy)
+beszel-agent running Up 32 hours (healthy)
+nextcloud-aio-mastercontainer running Up 32 hours (healthy)
+
+=== Log excerpt ===
+--- newest warnings and errors
+--- newest log lines
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] joplin running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] wordpress-beta running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] wordpress-alpha running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] matrix-admin running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] matrix-element-web running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] matrix-auth-service running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] matrix-synapse running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] postgres running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] mariadb running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] beszel running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] caddy running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] website-gamma-dateien running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] beszel-agent running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] nextcloud-aio-mastercontainer running
+2026-12-10T11:38:58+0100 OUT   [20261210T113857-3644991] healthy
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991]   - installed: true
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991]   - version: [IPv4]
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991]   - versionstring: 35.0.3
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991]   - edition: 
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991]   - maintenance: false
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991]   - needsDbUpgrade: false
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991]   - productname: Nextcloud
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991]   - extendedSupport: false
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] db
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] db
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] ketesa
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] auth
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] cinny
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] element
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] livekit
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] auth-service
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] synapse
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] wordpress
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] valkey
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] wordpress
+2026-12-10T11:38:59+0100 OUT   [20261210T113857-3644991] valkey
+2026-12-10T11:39:00+0100 OUT   [20261210T113857-3644991] joplin-server
+2026-12-10T11:39:00+0100 OUT   [20261210T113857-3644991] authelia
+2026-12-10T11:39:00+0100 OUT   [20261210T113857-3644991] redis
+2026-12-10T11:39:00+0100 OUT   [20261210T113857-3644991] vaultwarden
+
+[exit 0]

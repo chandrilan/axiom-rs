@@ -1,0 +1,10 @@
+$ lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT
+NAME         SIZE FSTYPE MOUNTPOINT
+loop0        904M swap   
+sda          3,6T        
+└─sda1       3,6T btrfs  /mnt/backup
+mmcblk0     28,9G        
+├─mmcblk0p1  512M vfat   /boot/firmware
+└─mmcblk0p2 28,3G ext4   /
+zram0        904M swap   [SWAP]
+[exit 0]

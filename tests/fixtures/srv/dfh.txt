@@ -1,0 +1,8 @@
+$ df -hT -x tmpfs -x devtmpfs -x squashfs -x overlay
+Dateisystem    Typ      Größe Benutzt Verf. Verw% Eingehängt auf
+efivarfs       efivarfs  128K     47K   77K   38% /sys/firmware/efi/efivars
+/dev/sda2      ext4      117G     51G   60G   46% /
+/dev/sda1      vfat      511M    4,6M  507M    1% /boot/efi
+/dev/sdc1      ext4      3,6T    962G  2,5T   28% /mnt/data-backup
+/dev/md127     ext4      1,8T    1,1T  615G   65% /mnt/data-raid
+[exit 0]

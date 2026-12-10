@@ -1,0 +1,5 @@
+$ borgm list --last 3 --format {archive}{TAB}{time}{NL}
+debian-server-2026-12-08_03-00	Tue, 2026-12-08 03:00:29
+debian-server-2026-12-09_03-00	Wed, 2026-12-09 03:00:23
+debian-server-2026-12-10_03-00	Thu, 2026-12-10 03:00:28
+[exit 0]

@@ -1,0 +1,17 @@
+$ ip -6 -o addr show scope global
+2: enp0s31f6    inet6 2001:db8:0:2:200:ff:fe00:1/64 scope global dynamic mngtmpaddr proto kernel_ra \       valid_lft 6896sec preferred_lft 3296sec
+2: enp0s31f6    inet6 fd00:aaaa:bb:1111:e2d5:5eff:fe54:e406/64 scope global dynamic mngtmpaddr proto kernel_ra \       valid_lft 6896sec preferred_lft 3296sec
+4: br-5bfbb5ecfc39    inet6 fd10:b1d4:f3e9:7::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+5: br-99aac4ac90d8    inet6 fd10:b1d4:f3e9:4::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+6: br-a4918454e13f    inet6 fd10:b1d4:f3e9:c::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+7: br-13c9da779a7b    inet6 fd10:b1d4:f3e9:e::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+8: br-2d4c4a4b1e07    inet6 fd10:b1d4:f3e9::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+9: br-68d174159636    inet6 fd10:b1d4:f3e9:9::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+10: br-6f221e39949e    inet6 fd10:b1d4:f3e9:3::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+11: br-af03d02675e7    inet6 fd10:b1d4:f3e9:6::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+12: br-d9e28449019e    inet6 fd10:b1d4:f3e9:8::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+13: br-e72b32455365    inet6 fd10:b1d4:f3e9:a::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+14: docker0    inet6 fd00::1/80 scope global nodad \       valid_lft forever preferred_lft forever
+15: br-50c7578dc6e1    inet6 fd10:b1d4:f3e9:b::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+16: br-5b19667584d9    inet6 fd10:b1d4:f3e9:f::1/64 scope global nodad \       valid_lft forever preferred_lft forever
+[exit 0]

@@ -1,0 +1,33 @@
+$ sudo ./axiom status
+AXIOM status
+boot-id: 00000000-0000-4000-8000-000000000001
+last-recorded-boot: 00000000-0000-4000-8000-000000000001
+last-nightly: ok, finished 30153s ago
+last-interrupted-run: archived
+  run_id=20261125T030434-4118133
+  started_at=1795572275
+  phase=restore-managed-compose
+  status=failed
+last-successful-backup: 30881s ago
+last-successful-aio-backup: 30272s ago
+incidents: none
+aio-state: idle (AIO is configured, Nextcloud is running, Apache is healthy, and no maintenance signal was detected.)
+services running in /opt/docker/mariadb/compose.yml: db
+services running in /opt/docker/postgres/compose.yml: db
+services running in /opt/docker/matrix/compose.yml: ketesa, auth, cinny, element, livekit, auth-service, synapse
+services running in /opt/docker/wordpress-alpha/compose.yml: wordpress, valkey
+services running in /opt/docker/wordpress-beta/compose.yml: wordpress, valkey
+services running in /opt/docker/joplin/compose.yml: joplin-server
+services running in /opt/docker/authelia/compose.yml: authelia, redis
+services running in /opt/docker/vaultwarden/compose.yml: vaultwarden
+monitor-last-run: 522s ago
+monitor-hold: none
+monitor-open-problems: none
+undelivered-messages: 0
+borg-check aio-borg: ok (quick), 99 h ago
+borg-check manual-borg: ok (quick), 99 h ago
+dyndns: last run 394 min ago
+dyndns: no open problems
+previews last run: ok, 3 min ago
+tick: ok, last tick 46s ago
+[exit 0]

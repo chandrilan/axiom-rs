@@ -1,0 +1,31 @@
+$ sh -c sudo mdadm --detail --scan; for d in /dev/md[0-9]*; do sudo mdadm --detail "$d"; done
+ARRAY /dev/md/data-raid metadata=1.2 UUID=00000001:00000000:00000000:00000001
+/dev/md127:
+           Version : 1.2
+     Creation Time : Fri Jul 18 18:22:11 2025
+        Raid Level : raid1
+        Array Size : 1953381376 (1862.89 GiB 2000.26 GB)
+     Used Dev Size : 1953381376 (1862.89 GiB 2000.26 GB)
+      Raid Devices : 2
+     Total Devices : 2
+       Persistence : Superblock is persistent
+
+     Intent Bitmap : Internal
+
+       Update Time : Thu Dec 10 11:37:47 2026
+             State : clean 
+    Active Devices : 2
+   Working Devices : 2
+    Failed Devices : 0
+     Spare Devices : 0
+
+Consistency Policy : bitmap
+
+              Name : debian-server:data-raid  (local to host debian-server)
+              UUID : 00000001:00000000:00000000:00000001
+            Events : 58751
+
+    Number   Major   Minor   RaidDevice State
+       0       8       49        0      active sync   /dev/sdd1
+       1       8       17        1      active sync   /dev/sdb1
+[exit 0]

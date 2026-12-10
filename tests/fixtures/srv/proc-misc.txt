@@ -1,0 +1,10 @@
+$ sh -c cat /proc/loadavg; head -5 /proc/meminfo; head -1 /proc/uptime; cat /proc/sys/kernel/random/boot_id
+1.97 0.91 0.69 1/1408 3641903
+MemTotal:        7995496 kB
+MemFree:          293536 kB
+MemAvailable:    3933348 kB
+Buffers:          111940 kB
+Cached:          3753156 kB
+116249.21 400202.95
+00000000-0000-4000-8000-000000000001
+[exit 0]

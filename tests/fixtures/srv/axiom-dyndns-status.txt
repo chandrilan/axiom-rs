@@ -1,0 +1,4 @@
+$ sudo ./axiom dyndns status
+dyndns: last run 394 min ago
+dyndns: no open problems
+[exit 0]

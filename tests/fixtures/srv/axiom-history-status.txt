@@ -1,0 +1,5 @@
+$ sudo ./axiom history status
+History archive: /var/lib/axiom/history
+  2026-12.jsonl                 16896 bytes  current month
+Total: 1 files, 16896 bytes
+[exit 0]

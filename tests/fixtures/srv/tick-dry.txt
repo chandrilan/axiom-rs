@@ -1,0 +1,2 @@
+$ sudo ./axiom tick --dry-run
+[exit 0]

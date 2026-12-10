@@ -1,0 +1,4 @@
+$ sh -c mountpoint /mnt/data-raid; mountpoint /mnt/data-backup
+/mnt/data-raid is a mountpoint
+/mnt/data-backup is a mountpoint
+[exit 0]

@@ -1,0 +1,20 @@
+$ borgm info --last 1
+Archive name: debian-server-2026-12-10_03-00
+Archive fingerprint: 316ea274965c5c399634db9f29c78aee9f4377d7e81b148335a563351215ebde
+Comment: 
+Hostname: debian-server
+Username: root
+Time (start): Thu, 2026-12-10 03:00:28
+Time (end): Thu, 2026-12-10 03:03:40
+Duration: 3 minutes 11.30 seconds
+Number of files: 103528
+Command line: /usr/bin/borg create --stats --compression zstd,3 --exclude '*/.cache/tealdeer' --exclude '*/.local/share/tldr' --exclude /home/backup-puller/backup --exclude /opt/docker/caddy/log --exclude /opt/docker/caddy/not-cs-log '::debian-server-{now:%Y-%m-%d_%H-%M}' /var/lib/docker/volumes/wordpress-alpha-html /var/lib/docker/volumes/wordpress-beta-html /var/lib/docker/volumes/mariadb-data /var/lib/docker/volumes/postgres-data /var/lib/docker/volumes/caddy-data /var/lib/docker/volumes/beszel-data /var/lib/docker/volumes/beszel-agent /var/lib/docker/volumes/vaultwarden-data /opt/docker /home /root /etc /var/spool/cron/crontabs /mnt/data-raid/mail-archive /mnt/data-raid/matrix /mnt/data-raid/joplin-media /mnt/data-raid/website-gamma/inbox /mnt/data-backup/timeshift /opt/axiom /var/lib/axiom
+Utilization of maximum supported archive size: 0%
+------------------------------------------------------------------------------
+                       Original size      Compressed size    Deduplicated size
+This archive:               19.85 GB             11.37 GB            447.32 MB
+All archives:              814.68 GB            470.97 GB             41.15 GB
+
+                       Unique chunks         Total chunks
+Chunk index:                  229866              3912985
+[exit 0]

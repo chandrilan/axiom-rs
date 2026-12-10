@@ -1,0 +1,3 @@
+$ sudo ./axiom health status
+No open finding. (Checks run once a night; "axiom health run" runs them now.)
+[exit 0]

@@ -1,0 +1,6 @@
+$ df -P -B1 / /mnt/data-raid /mnt/data-backup
+Dateisystem         1-Blöcke       Benutzt     Verfügbar Kapazität Eingehängt auf
+/dev/sda2       124896559104   54480007168   64024907776       46% /
+/dev/md127     1967712837632 1207997911040  659685023744       65% /mnt/data-raid
+/dev/sdc1      3936818806784 1032558972928 2704203804672       28% /mnt/data-backup
+[exit 0]

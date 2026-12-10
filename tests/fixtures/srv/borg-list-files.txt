@@ -1,0 +1,22 @@
+$ borgf
+drwx-----x	0	var/lib/docker/volumes/wordpress-alpha-html
+drwxr-xr-x	0	var/lib/docker/volumes/wordpress-alpha-html/_data
+-rw-r--r--	2493	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-links-opml.php
+-rw-r--r--	5617	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-cron.php
+drwxr-xr-x	0	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes
+-rw-r--r--	37316	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/class-wp-entity-fields-registry.php
+-rw-r--r--	6650	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/entity-actions.php
+-rw-r--r--	5563	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/entity-utils.php
+-rw-r--r--	9420	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/entity-fields.php
+drwxr-xr-x	0	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/abilities
+-rw-r--r--	70870	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/abilities/class-wp-abilities-content.php
+-rw-r--r--	38194	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/abilities/class-wp-abilities-users.php
+-rw-r--r--	11756	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/abilities/class-wp-abilities-settings.php
+-rw-r--r--	24762	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/class-wp-entity-actions-registry.php
+-rw-r--r--	109669	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/option.php
+-rw-r--r--	39982	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/abilities-api.php
+drwxr-xr-x	0	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/block-patterns
+-rw-r--r--	951	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/block-patterns/social-links-shared-background-color.php
+-rw-r--r--	1666	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/block-patterns/navigation-overlay-centered.php
+-rw-r--r--	3349	var/lib/docker/volumes/wordpress-alpha-html/_data/wp-includes/block-patterns/navigation-overlay-centered-with-extras.php
+[exit 0]

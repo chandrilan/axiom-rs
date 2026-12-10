@@ -1,0 +1,26 @@
+$ sudo sh -c cat /mnt/backup/@backup/OFFSITE-MANIFEST.txt; n=$(ls /mnt/backup/@snapshots | tail -1); cat "/mnt/backup/@snapshots/$n/OFFSITE-MANIFEST.txt"
+format=1
+session_id=20261210T043003-2858291
+created_at=1796873403
+hostname=debian-server
+gate=passed
+stale=no
+max_age_seconds=129600
+aio_backup_timestamp=1796868852
+aio_backup_run_id=20261210T030447-2698653
+manual_backup_timestamp=1796868243
+manual_backup_run_id=20261210T030001-2687347
+monitor_last_run=1796872806
+format=1
+session_id=20261210T043003-2858291
+created_at=1796873403
+hostname=debian-server
+gate=passed
+stale=no
+max_age_seconds=129600
+aio_backup_timestamp=1796868852
+aio_backup_run_id=20261210T030447-2698653
+manual_backup_timestamp=1796868243
+manual_backup_run_id=20261210T030001-2687347
+monitor_last_run=1796872806
+[exit 0]

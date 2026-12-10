@@ -1,0 +1,3 @@
+$ sh -c sudo btrfs device stats / 2>&1; sudo btrfs filesystem show 2>&1
+ERROR: not a btrfs filesystem: /
+[exit 0]

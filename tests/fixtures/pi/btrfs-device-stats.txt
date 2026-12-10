@@ -1,0 +1,7 @@
+$ sudo btrfs device stats /mnt/backup
+[/dev/sda1].write_io_errs    0
+[/dev/sda1].read_io_errs     0
+[/dev/sda1].flush_io_errs    0
+[/dev/sda1].corruption_errs  0
+[/dev/sda1].generation_errs  0
+[exit 0]

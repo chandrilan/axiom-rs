@@ -1,0 +1,4 @@
+$ sudo ./axiom reboot evaluate
+Reboot required: no
+Reboot blocked: no
+[exit 0]

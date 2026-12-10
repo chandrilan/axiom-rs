@@ -1,0 +1,3 @@
+$ findmnt -n -o FSTYPE,SOURCE,OPTIONS --target /mnt/backup
+btrfs /dev/sda1 rw,relatime,compress=zstd:3,space_cache=v2,subvolid=5,subvol=/
+[exit 0]
