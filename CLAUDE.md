@@ -9,3 +9,4 @@ Rust rewrite of AXIOM (server and Raspberry Pi maintenance). Plan: `docs/plan.md
 5. Code, identifiers, CLI text and comments in English; project docs in German.
 6. No `unsafe` (forbidden), no new dependency without a short entry in `DECISIONS.md`.
 7. Docs stay slim: `README.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `CHANGELOG.md`, this file, `docs/`. No other process documents.
+8. Keep the progress section at the top of `docs/plan.md` current (emoji bars, status icons): update it in the same commit as any progress.
