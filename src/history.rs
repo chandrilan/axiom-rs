@@ -1,4 +1,4 @@
-//! Long-term archive of events in `SQLite` (see `docs/vorschlaege.md`, V-001).
+//! Long-term archive of events in `SQLite` (see `docs/proposals.md`, V-001).
 //!
 //! The history is a by-product: a failed write must never change the outcome
 //! of a run, so [`History::record`] reports a problem once as a warning and

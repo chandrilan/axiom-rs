@@ -2,7 +2,7 @@
 //! external core tools and the check of the SMART daemon.
 //!
 //! AXIOM only records and reports; it never upgrades anything. Behaviour
-//! reference: `docs/verhalten/tools.md`.
+//! reference: `docs/behaviour/tools.md`.
 
 use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, run_logged};

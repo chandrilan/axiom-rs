@@ -1,5 +1,5 @@
 //! Configuration: `config.toml` and `secrets.toml`, validated against the
-//! schema (see `docs/vorschlaege.md`, V-002).
+//! schema (see `docs/proposals.md`, V-002).
 //!
 //! Keys keep their names (`HOSTNAME`, `MATRIX_TOKEN`, …). Integers are TOML
 //! integers, `yesno` settings are TOML booleans, everything else is a string.

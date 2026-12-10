@@ -2,7 +2,7 @@
 //!
 //! AXIOM never starts or stops AIO containers itself; the executing parts
 //! only use the documented `/daily-backup.sh` of the mastercontainer (see
-//! `docs/verhalten/aio.md`). Every unclear answer counts as "not safe"
+//! `docs/behaviour/aio.md`). Every unclear answer counts as "not safe"
 //! (fail closed).
 
 use crate::error::{Error, Result};

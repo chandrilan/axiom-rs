@@ -1,5 +1,5 @@
 //! Schedule expressions, slots and the tick decision
-//! (`docs/verhalten/tick-zeitplan.md`).
+//! (`docs/behaviour/tick-schedule.md`).
 //!
 //! Everything here is pure: expressions are parsed, slots are computed from
 //! a time zone and a clock value, and [`decide`] turns the facts about one

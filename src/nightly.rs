@@ -1,4 +1,4 @@
-//! The nightly run (`axiom nightly`, `docs/verhalten/nightly.md`): backup,
+//! The nightly run (`axiom nightly`, `docs/behaviour/nightly.md`): backup,
 //! Timeshift snapshot, updates, app updates and the reboot decision as
 //! steps, each in a child process, then one summary message, the result in
 //! `last-nightly` and the history.

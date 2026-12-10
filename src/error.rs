@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// Exit status of the process, see `docs/verhalten/cli.md`.
+/// Exit status of the process, see `docs/behaviour/cli.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExitStatus {
     /// The operation failed (exit 1).

@@ -1,6 +1,6 @@
 //! Offsite delivery on the server: `axiom offsite serve` (the forced SSH
 //! command of `backup-puller`) and `axiom offsite check`. Behaviour
-//! reference: `docs/verhalten/offsite-server.md`.
+//! reference: `docs/behaviour/offsite-server.md`.
 //!
 //! A session exports both Borg repositories read-only (bind mounts) under
 //! shared repository locks and lets `rrsync` serve exactly one pull. The

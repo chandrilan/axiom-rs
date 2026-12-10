@@ -13,6 +13,6 @@ Benötigt `rustup`, `cargo-nextest`, `cargo-deny` (`cargo install --locked cargo
 
 ## Dokumente
 
-- [docs/verhalten/](docs/verhalten/README.md): Verhaltenserfassung (Phase A)
-- [docs/vorschlaege.md](docs/vorschlaege.md): Vorschlagsliste (Abweichungen und Neues)
+- [docs/behaviour/](docs/behaviour/README.md): Verhaltenserfassung (Phase A)
+- [docs/proposals.md](docs/proposals.md): Vorschlagsliste (Abweichungen und Neues)
 - [ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md), [CHANGELOG.md](CHANGELOG.md)

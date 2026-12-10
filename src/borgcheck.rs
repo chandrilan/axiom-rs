@@ -5,7 +5,7 @@
 //! exclusive repository lock, and each result is stored separately. A check
 //! that cannot run (repository busy, AIO active, mount missing) is recorded
 //! as `deferred`, reported and never counts as a success. Behaviour
-//! reference: `docs/verhalten/borgcheck.md`.
+//! reference: `docs/behaviour/borgcheck.md`.
 
 use crate::aio::{State, inspect};
 use crate::config::Config;

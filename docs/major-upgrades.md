@@ -31,7 +31,7 @@ Nachher
 - `axiom tools check` lesen: neue Versionen von borg, docker, compose, needrestart, rsync, btrfs, smartctl, cscli.
 - `axiom health run`: RAID, SMART, `smartd` aktiv, Mounts, Docker-Dienst.
 - Ein Probelauf `axiom updates` ohne Ausführung (Simulation): erkennt der Parser die neue `apt`-Ausgabe?
-- Fixtures: lesende Aufnahme (`docs/verhalten/fixtures.md`) neu laufen lassen und mit `tests/fixtures/srv` vergleichen; Abweichungen sind neue Parser-Tests.
+- Fixtures: lesende Aufnahme (`docs/behaviour/fixtures.md`) neu laufen lassen und mit `tests/fixtures/srv` vergleichen; Abweichungen sind neue Parser-Tests.
 - Pi ebenso, zeitlich getrennt vom Server.
 
 ## Werkzeug-Major

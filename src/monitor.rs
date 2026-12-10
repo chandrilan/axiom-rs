@@ -1,5 +1,5 @@
 //! The monitor: read-only checks of the whole server, with a small state
-//! machine that turns check results into alerts (`docs/verhalten/monitor.md`).
+//! machine that turns check results into alerts (`docs/behaviour/monitor.md`).
 //!
 //! A check yields a [`CheckResult`] per key (`<domain>:<thing>`). The state
 //! (`monitor-state.tsv`) counts consecutive failures; a problem is reported

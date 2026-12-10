@@ -1,4 +1,4 @@
-//! The look of the nightly message (`docs/verhalten/nightly.md`): text and
+//! The look of the nightly message (`docs/behaviour/nightly.md`): text and
 //! Matrix HTML built from the facts the steps recorded and the step results.
 //! Pure: no state, no commands, no network.
 
