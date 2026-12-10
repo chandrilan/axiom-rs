@@ -35,6 +35,8 @@ pub struct Command {
     pub env: Vec<(String, String)>,
     /// Data written to stdin; `None` means `/dev/null`.
     pub stdin: Option<Vec<u8>>,
+    /// Working directory; `None` keeps the caller's.
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 impl Command {
@@ -48,7 +50,15 @@ impl Command {
             kill_after: KILL_AFTER,
             env: Vec::new(),
             stdin: None,
+            cwd: None,
         }
+    }
+
+    /// Sets the working directory of the program.
+    #[must_use]
+    pub fn cwd(mut self, dir: &std::path::Path) -> Self {
+        self.cwd = Some(dir.to_path_buf());
+        self
     }
 
     /// Adds an environment variable.
@@ -195,6 +205,9 @@ impl Runner for SystemRunner {
             .env_remove("BORG_PASSPHRASE");
         if let Some(path) = &self.path {
             process.env("PATH", path);
+        }
+        if let Some(dir) = &command.cwd {
+            process.current_dir(dir);
         }
         process
             .envs(command.env.iter().map(|(k, v)| (k, v)))

@@ -59,6 +59,10 @@ Commands:
   timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
   timeshift status  Show device, snapshots, newest snapshot and deviations
   timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
+  apps update [--now]  Update the Nextcloud apps on the configured weekday (--now: today)
+  borg check [--full|--quick]  Check both Borg repositories (default: by date)
+  tools check       Record the versions of the core tools, report changes, check smartd
+  tools status      Show the recorded tool versions
   nightly           Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary
   notify nightly-sample  Send the nightly message once with example data (layout preview)
   boot recover      Recover Docker, mounts, AIO and services after a boot or an interrupted run
@@ -128,6 +132,75 @@ pub fn run(
                 Err(error) => fail(err, &error),
             }
         }
+        ["apps", "update"] | ["apps", "update", "--now"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::apps_update(&services, paths, clock, words.len() == 3)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["apps", "update", other, ..] => {
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: Unknown option for apps update: {other}."
+            );
+            2
+        }
+        ["borg", "check", rest @ ..] if rest.len() <= 1 => {
+            let depth = match rest {
+                [] => Ok(None),
+                ["--full"] => Ok(Some(crate::borgcheck::Depth::Full)),
+                ["--quick"] => Ok(Some(crate::borgcheck::Depth::Quick)),
+                [other, ..] => Err(*other),
+            };
+            match depth {
+                Err(other) => {
+                    let _ = writeln!(err, "axiom: ERROR: Unknown option for borg check: {other}.");
+                    2
+                }
+                Ok(depth) => {
+                    let result = (|| {
+                        require_root(owner)?;
+                        let services = ops::services(paths, owner, debug, clock)?;
+                        ops::borg_check(&services, paths, clock, depth)
+                    })();
+                    match result {
+                        Ok(()) => 0,
+                        Err(error) => fail(err, &error),
+                    }
+                }
+            }
+        }
+        ["borg", "check", other, ..] => {
+            let _ = writeln!(err, "axiom: ERROR: Unknown option for borg check: {other}.");
+            2
+        }
+        ["tools", "check"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::tools_check(&services, paths, clock)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["tools", "status"] => match require_root(owner) {
+            Ok(()) => {
+                let _ = write!(
+                    out,
+                    "{}",
+                    crate::tools::status(&paths.state_dir(), clock.now)
+                );
+                0
+            }
+            Err(error) => fail(err, &error),
+        },
         ["nightly"] => {
             let result = (|| {
                 require_root(owner)?;

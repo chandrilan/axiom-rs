@@ -844,3 +844,61 @@ pub(super) fn nightly_sample(services: &Services, paths: &Paths, clock: &Clock) 
         )))
     }
 }
+
+/// `axiom apps update [--now]`.
+pub(super) fn apps_update(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    now_flag: bool,
+) -> Result<()> {
+    let locks = Locks::open(paths.lock_dir())?;
+    let preflight = || {
+        check_private_dirs(paths)?;
+        crate::exec::require_tools(PRODUCTION_PATH, &["docker", "timeout"])
+    };
+    with_env(services, paths, clock, |env| {
+        let now = || Timestamp::now().as_second();
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        crate::apps::Apps {
+            env,
+            locks: &locks,
+            sleep: &sleep,
+            clock: &now,
+            weekday_setting: services.config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY"),
+            preflight: &preflight,
+        }
+        .run(now_flag)
+    })?
+}
+
+/// `axiom tools check`.
+pub(super) fn tools_check(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    fsutil::create_private_dir(&paths.state_dir())?;
+    with_env(services, paths, clock, |env| {
+        crate::tools::Tools {
+            env,
+            has_tool: &has_tool,
+        }
+        .check()
+    })?
+}
+
+/// `axiom borg check [--full|--quick]`.
+pub(super) fn borg_check(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    depth: Option<crate::borgcheck::Depth>,
+) -> Result<()> {
+    check_private_dirs(paths)?;
+    crate::exec::require_tools(PRODUCTION_PATH, &["borg", "mountpoint", "timeout"])?;
+    let settings = crate::borgcheck::Settings::from_config(&services.config, paths)?;
+    fsutil::create_private_dir(&paths.run_dir())?;
+    let locks = Locks::open(paths.lock_dir())?;
+    with_env(services, paths, clock, |env| {
+        let now = || Timestamp::now().as_second();
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        crate::borgcheck::BorgCheck::new(env, &settings, &locks, &sleep, &now).run_all(depth)
+    })?
+}

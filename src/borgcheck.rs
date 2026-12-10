@@ -1,0 +1,753 @@
+//! `axiom borg check [--full|--quick]`: the weekly integrity check of both
+//! Borg repositories, with a restore sample after a successful check.
+//!
+//! The repositories are checked one after the other, each under its own
+//! exclusive repository lock, and each result is stored separately. A check
+//! that cannot run (repository busy, AIO active, mount missing) is recorded
+//! as `deferred`, reported and never counts as a success. Behaviour
+//! reference: `docs/verhalten/borgcheck.md`.
+
+use crate::aio::{State, inspect};
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::exec::{Command, LogOptions, Output, run_logged, stopped_reason, tail_lines};
+use crate::fsutil::write_atomic;
+use crate::job::Env;
+use crate::lock::{Locks, Mode as LockMode};
+use crate::notify::Level;
+use crate::record::Evidence;
+use serde_json::json;
+use std::fmt::Write as _;
+use std::sync::mpsc;
+use std::time::Duration;
+
+/// The repositories, in lexical order as the lock rules demand.
+pub const REPOSITORIES: [&str; 2] = ["aio-borg", "manual-borg"];
+const WAIT_ATTEMPTS: u32 = 120;
+const WAIT_DELAY: Duration = Duration::from_mins(1);
+const QUICK_TIMEOUT: Duration = Duration::from_hours(8);
+const FULL_TIMEOUT: Duration = Duration::from_hours(72);
+/// One alert when the data verification still runs after a day.
+pub const FULL_WARN_AFTER: Duration = Duration::from_hours(24);
+const DETAIL_LINES: usize = 40;
+const SAMPLE_TIMEOUT: Duration = Duration::from_mins(15);
+const SAMPLE_MAX_BYTES: u64 = 1_048_576;
+const SAMPLE_CANDIDATES: u32 = 200;
+const NOTE_EVERY: i64 = 300;
+/// Regular file (a mode of ten characters starting with `-`), exactly three
+/// tab-separated fields, size 1 to `max`, no control character in the path.
+const SAMPLE_AWK: &str = r#"length($1) == 10 && $1 ~ /^-[-rwxsStT]+$/ && NF == 3 && $2 + 0 >= 1 && $2 + 0 <= max && $3 !~ /[[:cntrl:]]/ { print $2 "\t" $3; if (++n >= limit) exit 3 }"#;
+/// Lists the files of an archive; awk stops after enough candidates and Borg
+/// may then die of the closed pipe, which is fine.
+const SAMPLE_LIST: &str = r#"borg list --format "{mode}{TAB}{size}{TAB}{path}{NUL}" "$1" 2>/dev/null | tr "\0\n" "\n\001" | awk -F"\t" -v max="$2" -v limit="$3" "$4"
+s=("${PIPESTATUS[@]}"); b=${s[0]}; a=${s[2]}
+[ "$a" -eq 3 ] && exit 0
+[ "$a" -eq 0 ] || exit "$a"
+exit "$b""#;
+
+/// How thorough a check is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    /// `borg check --verify-data`: reads and decrypts everything.
+    Full,
+    /// `borg check --repository-only`.
+    Quick,
+}
+
+impl Depth {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Quick => "quick",
+        }
+    }
+
+    /// Data verification in the first week of January, April, July and
+    /// October, otherwise only the repository structure.
+    #[must_use]
+    pub fn for_date(date: jiff::civil::Date) -> Self {
+        if date.day() <= 7 && date.month() % 3 == 1 {
+            Self::Full
+        } else {
+            Self::Quick
+        }
+    }
+}
+
+/// The settings of the check.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub aio_repository: String,
+    pub repository: String,
+    pub passphrase: String,
+    pub aio_passphrase: Option<String>,
+    pub restore_sample: bool,
+    pub backup_mount: std::path::PathBuf,
+}
+
+impl Settings {
+    /// Reads the repositories and passphrases; `BORG_REPO` and
+    /// `BORG_PASSPHRASE` are required.
+    ///
+    /// # Errors
+    /// A required setting is missing.
+    pub fn from_config(config: &Config, paths: &crate::paths::Paths) -> Result<Self> {
+        let backup_mount = paths.backup_mount();
+        let need = |key: &str| {
+            config
+                .text(key)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| Error::config(format!("{key} is not set.")))
+        };
+        let aio = config
+            .text("AIO_BORG_REPO")
+            .filter(|v| !v.is_empty())
+            .map_or_else(
+                || format!("{}/nextcloud-aio/borg", backup_mount.display()),
+                str::to_owned,
+            );
+        Ok(Self {
+            aio_repository: aio.trim_end_matches('/').to_owned(),
+            repository: need("BORG_REPO")?.trim_end_matches('/').to_owned(),
+            passphrase: need("BORG_PASSPHRASE")?,
+            aio_passphrase: config
+                .text("AIO_BORG_PASSPHRASE")
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
+            restore_sample: config.flag("BORG_RESTORE_SAMPLE").unwrap_or(true),
+            backup_mount,
+        })
+    }
+
+    fn repository_for(&self, id: &str) -> Option<&str> {
+        match id {
+            "aio-borg" => Some(&self.aio_repository),
+            "manual-borg" => Some(&self.repository),
+            _ => None,
+        }
+    }
+
+    fn passphrase_for(&self, id: &str) -> &str {
+        if id == "aio-borg" {
+            self.aio_passphrase.as_deref().unwrap_or(&self.passphrase)
+        } else {
+            &self.passphrase
+        }
+    }
+}
+
+/// How one repository ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Ok,
+    Failed,
+    Deferred,
+}
+
+impl Verdict {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Failed => "failed",
+            Self::Deferred => "deferred",
+        }
+    }
+}
+
+/// The restore sample of a repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sample {
+    Ok,
+    Failed,
+    Skipped,
+    Off,
+}
+
+impl Sample {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+            Self::Off => "off",
+        }
+    }
+}
+
+/// The result of one repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub verdict: Verdict,
+    pub reason: String,
+    pub exit_status: i32,
+    pub sample: Sample,
+}
+
+/// What the check needs from the outside world.
+pub struct BorgCheck<'a> {
+    pub env: &'a Env<'a>,
+    pub settings: &'a Settings,
+    pub locks: &'a Locks,
+    pub sleep: &'a dyn Fn(Duration),
+    /// Seconds since the epoch, read again each time.
+    pub clock: &'a dyn Fn() -> i64,
+    /// How many times a busy repository or AIO is retried.
+    pub attempts: u32,
+    /// After this long the data verification triggers one alert.
+    pub warn_after: Duration,
+}
+
+impl<'a> BorgCheck<'a> {
+    #[must_use]
+    pub fn new(
+        env: &'a Env<'a>,
+        settings: &'a Settings,
+        locks: &'a Locks,
+        sleep: &'a dyn Fn(Duration),
+        clock: &'a dyn Fn() -> i64,
+    ) -> Self {
+        Self {
+            env,
+            settings,
+            locks,
+            sleep,
+            clock,
+            attempts: WAIT_ATTEMPTS,
+            warn_after: FULL_WARN_AFTER,
+        }
+    }
+
+    fn borg(&self, id: &str, seconds: Duration, args: &[&str]) -> Command {
+        Command::new("borg", args, seconds)
+            .env("BORG_REPO", self.settings.repository_for(id).unwrap_or(""))
+            .env("BORG_PASSPHRASE", self.settings.passphrase_for(id))
+    }
+
+    fn run(&self, command: &Command) -> Output {
+        run_logged(
+            self.env.runner,
+            self.env.logger,
+            command,
+            LogOptions::default(),
+        )
+        .unwrap_or_else(|_| Output::exited(127, "", ""))
+    }
+
+    /// Runs `command`; for a full check an alert goes out if it still runs
+    /// after `warn_after`.
+    fn run_watched(&self, command: &Command, watch: bool) -> Output {
+        if !watch || self.warn_after.is_zero() {
+            return self.run(command);
+        }
+        let (done, wait) = mpsc::channel::<()>();
+        let notify = self.env.notify;
+        let warn_after = self.warn_after;
+        let limit = command.timeout.as_secs();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                if wait.recv_timeout(warn_after) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    let hours = warn_after.as_secs() / 3600;
+                    notify.notify(
+                        Level::Alert,
+                        "AXIOM: borg is taking very long",
+                        &format!("It has been running for more than {hours} hours; the time limit is {} hours. Nothing needs to be done unless it ends in an error.", limit / 3600),
+                        None,
+                    );
+                }
+            });
+            let out = self.run(command);
+            let _ = done.send(());
+            out
+        })
+    }
+
+    /// Waits for the exclusive repository lock; two hours at most.
+    fn acquire(&self, id: &str) -> Result<Option<crate::lock::Lock>> {
+        for attempt in 1..=self.attempts {
+            if let Some(lock) = self.locks.repository(id, LockMode::Exclusive)? {
+                return Ok(Some(lock));
+            }
+            if attempt < self.attempts {
+                (self.sleep)(WAIT_DELAY);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Nextcloud AIO writes to its repository on its own schedule: wait while
+    /// it is busy or cannot be judged; refuse during a restore.
+    fn wait_for_aio(&self) -> std::result::Result<(), String> {
+        let mut last_note: Option<i64> = None;
+        for attempt in 1..=self.attempts {
+            let found = inspect(self.env.runner, self.env.logger);
+            match found.state {
+                State::Busy | State::Unknown => {
+                    let now = (self.clock)();
+                    if last_note.is_none_or(|t| now - t >= NOTE_EVERY) {
+                        last_note = Some(now);
+                        self.env.logger.info(&format!(
+                            "Borg check waits for Nextcloud AIO (state: {}), attempt {attempt} of {}, {}s apart.",
+                            found.state,
+                            self.attempts,
+                            WAIT_DELAY.as_secs()
+                        ));
+                    }
+                }
+                State::Restore => return Err("Nextcloud AIO is restoring a backup".to_owned()),
+                _ => return Ok(()),
+            }
+            if attempt < self.attempts {
+                (self.sleep)(WAIT_DELAY);
+            }
+        }
+        Err(
+            "Nextcloud AIO stayed busy or could not be judged for the whole waiting time"
+                .to_owned(),
+        )
+    }
+
+    fn keep_evidence(&self, id: &str, depth: Depth, status: i32, reason: &str, output: &str) {
+        let env = self.env;
+        let mut evidence = Evidence::begin(
+            &format!("Borg check ({}) of {id} failed: {reason}", depth.as_str()),
+            env.logger.run_id().as_str(),
+        );
+        evidence.add_text("borg exit status", &status.to_string());
+        evidence.add_text("borg check output", &tail_lines(output, 300));
+        let mount = self.settings.backup_mount.display().to_string();
+        evidence.add_command(
+            env.runner,
+            "backup volume",
+            Duration::from_secs(15),
+            &["df", "-h", &mount],
+        );
+        evidence.add_command(
+            env.runner,
+            "docker ps -a",
+            Duration::from_secs(15),
+            &["docker", "ps", "-a", "--format", "{{.Names}} {{.Status}}"],
+        );
+        let _ = env.recorder().keep_evidence("borg-check", evidence);
+    }
+
+    /// After a successful check one small file of the newest archive is
+    /// really restored and compared by checksum. The day number picks the
+    /// file, so over the weeks different parts of the repository are read.
+    #[allow(clippy::too_many_lines)]
+    fn restore_sample(&self, id: &str) -> (Sample, String) {
+        if !self.settings.restore_sample {
+            return (Sample::Off, String::new());
+        }
+        let env = self.env;
+        let run_dir = env.paths.run_dir();
+        // Leftovers of a sample killed in the middle.
+        if let Ok(entries) = std::fs::read_dir(&run_dir) {
+            for entry in entries.flatten() {
+                let old = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > Duration::from_hours(3));
+                if entry.file_name().to_string_lossy().starts_with(".sample.")
+                    && entry.path().is_dir()
+                    && old
+                {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        let listed = self.run(&self.borg(
+            id,
+            SAMPLE_TIMEOUT,
+            &["list", "--last", "1", "--format", "{archive}{NL}"],
+        ));
+        if !listed.success() {
+            return (
+                Sample::Failed,
+                format!("the newest archive of {id} could not be listed"),
+            );
+        }
+        let archive = listed.stdout.lines().next().unwrap_or("").to_owned();
+        if archive.is_empty() {
+            return (
+                Sample::Skipped,
+                format!("{id} has no archive to take a sample from"),
+            );
+        }
+        let reference = format!("::{archive}");
+        let max = SAMPLE_MAX_BYTES.to_string();
+        let limit = SAMPLE_CANDIDATES.to_string();
+        let files = files_command(self, id, &reference, &max, &limit);
+        let listing = self.run(&files);
+        if !listing.success() {
+            return (
+                Sample::Failed,
+                format!("the files of the newest archive of {id} could not be listed"),
+            );
+        }
+        let lines: Vec<&str> = listing.stdout.lines().filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() {
+            return (
+                Sample::Skipped,
+                format!(
+                    "the newest archive of {id} holds no regular file up to {SAMPLE_MAX_BYTES} bytes"
+                ),
+            );
+        }
+        let day = (self.clock)() / 86_400;
+        let index = usize::try_from(day).unwrap_or(0) % lines.len();
+        let line = lines[index];
+        let (size, path) = line.split_once('\t').unwrap_or(("", ""));
+        let Ok(size) = size.parse::<u64>() else {
+            return (
+                Sample::Failed,
+                format!("the file list of {id} was not understood"),
+            );
+        };
+        if path.is_empty() {
+            return (
+                Sample::Failed,
+                format!("the file list of {id} was not understood"),
+            );
+        }
+        let Some(directory) = SampleDir::create(&run_dir) else {
+            return (
+                Sample::Skipped,
+                "no temporary directory for the restore sample".to_owned(),
+            );
+        };
+        let extract = self
+            .borg(id, SAMPLE_TIMEOUT, &["extract", &reference, path])
+            .cwd(directory.path());
+        if !self.run(&extract).success() {
+            return (
+                Sample::Failed,
+                format!("restoring a sample file from the newest archive of {id} failed"),
+            );
+        }
+        let extracted = directory.path().join(path);
+        let regular = std::fs::symlink_metadata(&extracted).is_ok_and(|m| m.file_type().is_file());
+        if !regular {
+            return (
+                Sample::Failed,
+                format!("the restored sample file of {id} is missing"),
+            );
+        }
+        let actual = std::fs::metadata(&extracted).map_or(0, |m| m.len());
+        let shown = extracted.display().to_string();
+        let hash = self
+            .env
+            .runner
+            .run(&Command::new(
+                "sha256sum",
+                &["--", &shown],
+                Duration::from_mins(5),
+            ))
+            .ok()
+            .filter(Output::success)
+            .and_then(|o| o.stdout.split_whitespace().next().map(str::to_owned))
+            .unwrap_or_default();
+        drop(directory);
+        if actual != size {
+            return (
+                Sample::Failed,
+                format!(
+                    "the restored sample file of {id} has {actual} bytes, the archive lists {size}"
+                ),
+            );
+        }
+        let checksum = self.run(&self.borg(
+            id,
+            SAMPLE_TIMEOUT,
+            &["list", "--format", "{sha256}{NL}", &reference, path],
+        ));
+        if !checksum.success() {
+            return (
+                Sample::Failed,
+                format!("the reference checksum of the sample file of {id} could not be read"),
+            );
+        }
+        let expected = checksum.stdout.lines().next().unwrap_or("");
+        let valid =
+            hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !valid || hash != expected {
+            return (
+                Sample::Failed,
+                format!(
+                    "the restored sample file of {id} does not match the checksum of the archive"
+                ),
+            );
+        }
+        (
+            Sample::Ok,
+            format!("{size} bytes restored, sha256 {} matches", &hash[..12]),
+        )
+    }
+
+    /// Checks one repository and records the result. Never aborts the other
+    /// repository.
+    #[must_use]
+    pub fn check_one(&self, id: &str, depth: Depth) -> Outcome {
+        let env = self.env;
+        let started = (self.clock)();
+        let mut outcome = Outcome {
+            verdict: Verdict::Deferred,
+            reason: String::new(),
+            exit_status: 0,
+            sample: Sample::Off,
+        };
+        let repository = self.settings.repository_for(id).unwrap_or("").to_owned();
+        let (args, limit): (&[&str], Duration) = match depth {
+            Depth::Full => (&["check", "--verify-data"], FULL_TIMEOUT),
+            Depth::Quick => (&["check", "--repository-only"], QUICK_TIMEOUT),
+        };
+        let mounted =
+            crate::storage::require_mountpoint(env.runner, &self.settings.backup_mount).is_ok();
+        let is_dir = std::fs::symlink_metadata(&repository).is_ok_and(|m| m.is_dir());
+        let held;
+        if !mounted {
+            "the backup file system is not mounted".clone_into(&mut outcome.reason);
+            held = None;
+        } else if !is_dir {
+            outcome.verdict = Verdict::Failed;
+            outcome.reason =
+                format!("the repository path is missing or is a symlink: {repository}");
+            outcome.exit_status = 2;
+            held = None;
+        } else {
+            if let Ok(Some(lock)) = self.acquire(id) {
+                held = Some(lock);
+            } else {
+                {
+                    "the repository stayed locked by another AXIOM task for the whole waiting time"
+                        .clone_into(&mut outcome.reason);
+                    self.finish(id, depth, started, &outcome);
+                    return outcome;
+                }
+            }
+            let aio = if id == "aio-borg" {
+                self.wait_for_aio()
+            } else {
+                Ok(())
+            };
+            if let Err(reason) = aio {
+                outcome.reason = reason;
+            } else {
+                env.logger
+                    .info(&format!("Checking {id} ({}).", depth.as_str()));
+                let out = self.run_watched(&self.borg(id, limit, args), depth == Depth::Full);
+                let output = out.combined();
+                if out.success() {
+                    outcome.verdict = Verdict::Ok;
+                    outcome.reason = format!(
+                        "the check found no problems in {}s",
+                        ((self.clock)() - started).max(0)
+                    );
+                    let (sample, why) = self.restore_sample(id);
+                    outcome.sample = sample;
+                    match sample {
+                        Sample::Ok | Sample::Skipped => {
+                            let _ = write!(outcome.reason, "; restore sample: {why}");
+                        }
+                        Sample::Failed => {
+                            outcome.exit_status = 3;
+                            outcome.verdict = Verdict::Failed;
+                            outcome.reason =
+                                format!("the check passed, but the restore sample failed: {why}");
+                            self.fail(id, depth, &outcome, &output);
+                        }
+                        Sample::Off => {}
+                    }
+                } else {
+                    outcome.verdict = Verdict::Failed;
+                    outcome.exit_status = out.status_number();
+                    outcome.reason = if let Some(why) = stopped_reason(limit, &out) {
+                        format!("the check {why}")
+                    } else {
+                        format!("borg check exited with status {}", outcome.exit_status)
+                    };
+                    self.fail(id, depth, &outcome, &output);
+                }
+            }
+        }
+        drop(held);
+        self.finish(id, depth, started, &outcome);
+        outcome
+    }
+
+    fn fail(&self, id: &str, depth: Depth, outcome: &Outcome, output: &str) {
+        let details = tail_lines(output, DETAIL_LINES);
+        self.env.recorder().note_incident(
+            "borg-check-failed",
+            &format!(
+                "Borg check ({}) of {id} failed: {}",
+                depth.as_str(),
+                outcome.reason
+            ),
+            Some(&details),
+        );
+        self.keep_evidence(id, depth, outcome.exit_status, &outcome.reason, output);
+    }
+
+    /// Records the result (file and history) and logs it.
+    fn finish(&self, id: &str, depth: Depth, started: i64, outcome: &Outcome) {
+        let env = self.env;
+        let finished = (self.clock)();
+        let reason = env
+            .logger
+            .redactor()
+            .apply(&outcome.reason.replace('\n', " "));
+        let text = format!(
+            "format=1\nstatus={}\nmode={}\nstarted_at={started}\nfinished_at={finished}\nexit_status={}\nreason={reason}\nsample={}\n",
+            outcome.verdict.as_str(),
+            depth.as_str(),
+            outcome.exit_status,
+            outcome.sample.as_str()
+        );
+        let file = env.paths.state_dir().join(format!("borg-check-{id}"));
+        if write_atomic(&file, text.as_bytes(), 0o600).is_err() {
+            env.logger
+                .warn(&format!("Cannot record the check result of {id}."));
+        }
+        if let Some(history) = env.history {
+            history.record(
+                env.logger,
+                finished,
+                "bchk",
+                None,
+                &[
+                    ("r", json!(id)),
+                    ("st", json!(outcome.verdict.as_str())),
+                    ("mode", json!(depth.as_str())),
+                    ("d", json!((finished - started).max(0))),
+                    ("sm", json!(outcome.sample.as_str())),
+                ],
+            );
+        }
+        match outcome.verdict {
+            Verdict::Ok => env
+                .logger
+                .info(&format!("Borg check of {id}: ok ({}).", depth.as_str())),
+            Verdict::Failed => env.logger.error(&format!(
+                "Borg check of {id} FAILED ({}): {}",
+                depth.as_str(),
+                outcome.reason
+            )),
+            Verdict::Deferred => env.logger.warn(&format!(
+                "Borg check of {id} was deferred ({}): {}",
+                depth.as_str(),
+                outcome.reason
+            )),
+        }
+    }
+
+    /// `borg check [--full|--quick]`; without a choice the date decides.
+    ///
+    /// # Errors
+    /// A failed or deferred check, after the alert was sent.
+    pub fn run_all(&self, chosen: Option<Depth>) -> Result<()> {
+        let env = self.env;
+        let depth = chosen.unwrap_or_else(|| {
+            let stamp = jiff::Timestamp::from_second((self.clock)()).unwrap_or_default();
+            Depth::for_date(env.zone.to_datetime(stamp).date())
+        });
+        env.logger
+            .info(&format!("Borg integrity check, mode: {}.", depth.as_str()));
+        let (mut failed, mut deferred) = (false, false);
+        let mut text = String::new();
+        for id in REPOSITORIES {
+            let outcome = self.check_one(id, depth);
+            let _ = writeln!(
+                text,
+                "{id}: {} - {}",
+                outcome.verdict.as_str(),
+                outcome.reason
+            );
+            match outcome.verdict {
+                Verdict::Failed => failed = true,
+                Verdict::Deferred => deferred = true,
+                Verdict::Ok => {}
+            }
+        }
+        let mode = depth.as_str();
+        if failed {
+            env.notify.notify(
+                Level::Alert,
+                &format!("AXIOM Borg check ({mode}) found a problem"),
+                &text,
+                None,
+            );
+        } else if deferred {
+            env.notify.notify(
+                Level::Alert,
+                &format!("AXIOM Borg check ({mode}) could not run completely"),
+                &text,
+                None,
+            );
+        } else if depth == Depth::Full {
+            env.notify.notify(
+                Level::Info,
+                "AXIOM Borg data verification completed",
+                &text,
+                None,
+            );
+        }
+        if failed {
+            return Err(Error::failure("A Borg repository check failed."));
+        }
+        if deferred {
+            return Err(Error::failure("A Borg repository check was deferred."));
+        }
+        env.logger
+            .info(&format!("Both repositories passed the {mode} check."));
+        Ok(())
+    }
+}
+
+/// A private scratch directory that is removed again when dropped.
+struct SampleDir(std::path::PathBuf);
+
+impl SampleDir {
+    fn create(parent: &std::path::Path) -> Option<Self> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let path = parent.join(format!(".sample.{}.{nanos}", std::process::id()));
+        crate::fsutil::create_private_dir(&path).ok()?;
+        Some(Self(path))
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for SampleDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The command that lists the candidate files of an archive.
+fn files_command(
+    check: &BorgCheck<'_>,
+    id: &str,
+    reference: &str,
+    max: &str,
+    limit: &str,
+) -> Command {
+    Command::new(
+        "bash",
+        &["-c", SAMPLE_LIST, "_", reference, max, limit, SAMPLE_AWK],
+        SAMPLE_TIMEOUT,
+    )
+    .env("BORG_REPO", check.settings.repository_for(id).unwrap_or(""))
+    .env("BORG_PASSPHRASE", check.settings.passphrase_for(id))
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,7 +3,9 @@
 //! Phase B (foundation, see `docs/plan.md`); nothing in here is productive yet.
 
 pub mod aio;
+pub mod apps;
 pub mod backup;
+pub mod borgcheck;
 pub mod cli;
 pub mod config;
 pub mod defer;
@@ -33,6 +35,7 @@ pub mod storage;
 pub mod tick;
 pub mod timefmt;
 pub mod timeshift;
+pub mod tools;
 pub mod updates;
 
 #[cfg(test)]

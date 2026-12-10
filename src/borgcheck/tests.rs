@@ -1,0 +1,313 @@
+use super::*;
+use crate::aio::tests::idle_routes;
+use crate::exec::RoutedRunner;
+use crate::notify::Level;
+use crate::record::Facts;
+use crate::testing::Bench;
+use jiff::tz::TimeZone;
+
+/// 2026-12-12 10:00 UTC.
+const NOW: i64 = 1_797_069_600;
+const OCC_STATUS: &str = "docker exec -u www-data nextcloud-aio-nextcloud php occ status";
+
+struct Rig {
+    bench: Bench,
+    settings: Settings,
+    locks: Locks,
+    facts: Facts,
+}
+
+fn rig() -> Rig {
+    let bench = Bench::new();
+    let mount = bench.paths.backup_mount();
+    let aio = mount.join("nextcloud-aio/borg");
+    let manual = mount.join("borg");
+    std::fs::create_dir_all(&aio).unwrap();
+    std::fs::create_dir_all(&manual).unwrap();
+    bench.route(&format!("mountpoint -q -- {}", mount.display()), "");
+    idle_routes(&bench.runner);
+    bench.route(OCC_STATUS, "maintenance: false\nneedsDbUpgrade: false\n");
+    for depth in ["--repository-only", "--verify-data"] {
+        bench.route(&format!("borg check {depth}"), "");
+    }
+    let settings = Settings {
+        aio_repository: aio.display().to_string(),
+        repository: manual.display().to_string(),
+        passphrase: "secret".to_owned(),
+        aio_passphrase: None,
+        restore_sample: false,
+        backup_mount: mount,
+    };
+    let locks = Locks::open(bench.paths.lock_dir()).unwrap();
+    std::fs::create_dir_all(bench.paths.state_dir()).unwrap();
+    std::fs::create_dir_all(bench.paths.run_dir()).unwrap();
+    Rig {
+        bench,
+        settings,
+        locks,
+        facts: Facts::none(),
+    }
+}
+
+impl Rig {
+    fn run(&self, depth: Option<Depth>) -> Result<()> {
+        let env = Env {
+            paths: &self.bench.paths,
+            runner: self.bench.runner.as_ref(),
+            logger: &self.bench.logger,
+            notify: &self.bench.notify,
+            history: Some(&self.bench.history),
+            facts: &self.facts,
+            now: NOW,
+            zone: TimeZone::UTC,
+            nightly_run_id: None,
+        };
+        let sleep = |_: Duration| {};
+        let clock = || NOW;
+        let mut check = BorgCheck::new(&env, &self.settings, &self.locks, &sleep, &clock);
+        check.attempts = 2;
+        check.run_all(depth)
+    }
+
+    fn record(&self, id: &str) -> String {
+        self.bench.read(&format!("var/lib/axiom/borg-check-{id}"))
+    }
+
+    fn subjects(&self) -> Vec<(Level, String)> {
+        self.bench
+            .notify
+            .sent()
+            .into_iter()
+            .map(|(level, subject, _)| (level, subject))
+            .collect()
+    }
+}
+
+fn date(text: &str) -> jiff::civil::Date {
+    text.parse().unwrap()
+}
+
+#[test]
+fn the_data_verification_runs_in_the_first_week_of_each_quarter() {
+    assert_eq!(Depth::for_date(date("2026-01-07")), Depth::Full);
+    assert_eq!(Depth::for_date(date("2026-04-01")), Depth::Full);
+    assert_eq!(Depth::for_date(date("2026-10-05")), Depth::Full);
+    assert_eq!(Depth::for_date(date("2026-01-08")), Depth::Quick);
+    assert_eq!(Depth::for_date(date("2026-02-03")), Depth::Quick);
+    assert_eq!(Depth::for_date(date("2026-12-12")), Depth::Quick);
+}
+
+#[test]
+fn a_quick_check_of_both_repositories_is_recorded_and_stays_quiet() {
+    let rig = rig();
+    rig.run(Some(Depth::Quick)).unwrap();
+    for id in REPOSITORIES {
+        let record = rig.record(id);
+        assert!(record.contains("status=ok\nmode=quick\n"), "{record}");
+        assert!(record.contains("sample=off"), "{record}");
+    }
+    assert!(rig.subjects().is_empty());
+}
+
+#[test]
+fn a_completed_data_verification_is_announced() {
+    let rig = rig();
+    rig.run(Some(Depth::Full)).unwrap();
+    assert_eq!(
+        rig.subjects(),
+        vec![(
+            Level::Info,
+            "AXIOM Borg data verification completed".to_owned()
+        )]
+    );
+    assert!(rig.record("aio-borg").contains("mode=full"));
+}
+
+#[test]
+fn the_mode_follows_the_date_when_none_is_given() {
+    let rig = rig();
+    rig.run(None).unwrap();
+    // 2026-12-12 is no first week of a quarter.
+    assert!(rig.record("manual-borg").contains("mode=quick"));
+}
+
+#[test]
+fn an_unmounted_backup_volume_defers_both_checks() {
+    let rig = rig();
+    let mount = rig.settings.backup_mount.display().to_string();
+    rig.bench
+        .route_exit(&format!("mountpoint -q -- {mount}"), 1, "");
+    let error = rig.run(Some(Depth::Quick)).unwrap_err();
+    assert!(error.to_string().contains("was deferred"), "{error}");
+    let record = rig.record("aio-borg");
+    assert!(record.contains("status=deferred"), "{record}");
+    assert!(record.contains("reason=the backup file system is not mounted"));
+    assert_eq!(
+        rig.subjects(),
+        vec![(
+            Level::Alert,
+            "AXIOM Borg check (quick) could not run completely".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_failing_borg_check_is_recorded_reported_and_does_not_stop_the_other() {
+    let rig = rig();
+    rig.bench
+        .route_exit("borg check --repository-only", 2, "Segment 4 is corrupt\n");
+    let error = rig.run(Some(Depth::Quick)).unwrap_err();
+    assert!(error.to_string().contains("check failed"), "{error}");
+    for id in REPOSITORIES {
+        let record = rig.record(id);
+        assert!(record.contains("status=failed"), "{record}");
+        assert!(record.contains("exit_status=2"), "{record}");
+        assert!(record.contains("reason=borg check exited with status 2"));
+    }
+    assert_eq!(
+        rig.subjects(),
+        vec![(
+            Level::Alert,
+            "AXIOM Borg check (quick) found a problem".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_missing_repository_directory_is_a_failure() {
+    let rig = rig();
+    std::fs::remove_dir_all(&rig.settings.repository).unwrap();
+    let error = rig.run(Some(Depth::Quick)).unwrap_err();
+    assert!(error.to_string().contains("check failed"), "{error}");
+    assert!(rig.record("aio-borg").contains("status=ok"));
+    let record = rig.record("manual-borg");
+    assert!(record.contains("status=failed"), "{record}");
+    assert!(record.contains("the repository path is missing or is a symlink"));
+}
+
+#[test]
+fn a_repository_locked_for_the_whole_waiting_time_is_deferred() {
+    let rig = rig();
+    let other = Locks::open(rig.bench.paths.lock_dir()).unwrap();
+    let held = other
+        .repository("manual-borg", LockMode::Exclusive)
+        .unwrap();
+    assert!(held.is_some());
+    let error = rig.run(Some(Depth::Quick)).unwrap_err();
+    assert!(error.to_string().contains("was deferred"), "{error}");
+    assert!(rig.record("aio-borg").contains("status=ok"));
+    let record = rig.record("manual-borg");
+    assert!(record.contains("status=deferred"), "{record}");
+    assert!(record.contains("stayed locked by another AXIOM task"));
+}
+
+#[test]
+fn a_busy_aio_defers_only_its_own_repository() {
+    let rig = rig();
+    rig.bench
+        .route(OCC_STATUS, "maintenance: true\nneedsDbUpgrade: false\n");
+    let error = rig.run(Some(Depth::Quick)).unwrap_err();
+    assert!(error.to_string().contains("was deferred"), "{error}");
+    let record = rig.record("aio-borg");
+    assert!(record.contains("status=deferred"), "{record}");
+    assert!(
+        record.contains("stayed busy or could not be judged"),
+        "{record}"
+    );
+    assert!(rig.record("manual-borg").contains("status=ok"));
+}
+
+#[test]
+fn a_failed_restore_sample_fails_a_passed_check() {
+    let mut rig = rig();
+    rig.settings.restore_sample = true;
+    rig.bench.route(
+        "borg list --last 1 --format {archive}{NL}",
+        "nightly-2026-12-12\n",
+    );
+    // The fake borg restores nothing, so the sample file is missing.
+    let reference = "::nightly-2026-12-12";
+    let command = files_command_for_tests(&rig, reference);
+    rig.bench.runner.route(
+        &command,
+        crate::exec::Output::exited(0, "12\tdata/file.txt\n", ""),
+    );
+    rig.bench
+        .route(&format!("borg extract {reference} data/file.txt"), "");
+    let error = rig.run(Some(Depth::Quick)).unwrap_err();
+    assert!(error.to_string().contains("check failed"), "{error}");
+    let record = rig.record("manual-borg");
+    assert!(record.contains("status=failed"), "{record}");
+    assert!(record.contains("sample=failed"), "{record}");
+    assert!(
+        record.contains("the check passed, but the restore sample failed: the restored sample file of manual-borg is missing"),
+        "{record}"
+    );
+}
+
+#[test]
+fn an_archive_free_repository_skips_the_sample_without_failing() {
+    let mut rig = rig();
+    rig.settings.restore_sample = true;
+    rig.bench
+        .route("borg list --last 1 --format {archive}{NL}", "");
+    rig.run(Some(Depth::Quick)).unwrap();
+    let record = rig.record("aio-borg");
+    assert!(record.contains("status=ok"), "{record}");
+    assert!(record.contains("sample=skipped"), "{record}");
+    assert!(
+        record.contains("restore sample: aio-borg has no archive"),
+        "{record}"
+    );
+}
+
+#[test]
+fn the_history_gets_one_event_per_repository() {
+    let rig = rig();
+    rig.run(Some(Depth::Quick)).unwrap();
+    let events = rig
+        .bench
+        .history
+        .events(&crate::history::Query {
+            kind: Some("bchk".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(events.len(), 2, "{events:?}");
+}
+
+#[test]
+fn the_aio_repository_uses_its_own_passphrase_when_set() {
+    let mut settings = rig().settings;
+    assert_eq!(settings.passphrase_for("aio-borg"), "secret");
+    settings.aio_passphrase = Some("aio".to_owned());
+    assert_eq!(settings.passphrase_for("aio-borg"), "aio");
+    assert_eq!(settings.passphrase_for("manual-borg"), "secret");
+}
+
+fn files_command_for_tests(rig: &Rig, reference: &str) -> String {
+    let _ = RoutedRunner::new();
+    // Rebuild the check only to ask for the exact command line.
+    let env = Env {
+        paths: &rig.bench.paths,
+        runner: rig.bench.runner.as_ref(),
+        logger: &rig.bench.logger,
+        notify: &rig.bench.notify,
+        history: None,
+        facts: &rig.facts,
+        now: NOW,
+        zone: TimeZone::UTC,
+        nightly_run_id: None,
+    };
+    let sleep = |_: Duration| {};
+    let clock = || NOW;
+    let check = BorgCheck::new(&env, &rig.settings, &rig.locks, &sleep, &clock);
+    files_command(
+        &check,
+        "manual-borg",
+        reference,
+        &SAMPLE_MAX_BYTES.to_string(),
+        &SAMPLE_CANDIDATES.to_string(),
+    )
+    .display()
+}
