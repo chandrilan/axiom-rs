@@ -1,0 +1,220 @@
+#![allow(clippy::similar_names)]
+use super::*;
+use crate::exec::{Output, RoutedRunner};
+use jiff::tz::TimeZone;
+use std::sync::{Arc, Mutex};
+
+const FINISHED: &str = "UUID: x\nScrub started: Sat\nStatus: finished\nDuration: 1:00:00\n\tdata_bytes_scrubbed: 1073741824\n\ttree_bytes_scrubbed: 0\n\tread_errors: 0\n\tcsum_errors: 0\n\tverify_errors: 0\n\tsuper_errors: 0\n\tmalloc_errors: 0\n\tuncorrectable_errors: 0\n\tunverified_errors: 0\n\tcorrected_errors: 0\n";
+
+struct Rig {
+    dir: tempfile::TempDir,
+    base: Arc<RoutedRunner>,
+    sent: Arc<Mutex<Vec<String>>>,
+    said: Arc<Mutex<Vec<String>>>,
+}
+
+fn rig() -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let base = Arc::new(RoutedRunner::new());
+    let mount = dir.path().join("mnt/backup");
+    std::fs::create_dir_all(&mount).unwrap();
+    let m = mount.display().to_string();
+    base.route(&format!("mountpoint -q -- {m}"), Output::exited(0, "", ""));
+    base.route(
+        &format!("findmnt -no FSTYPE -- {m}"),
+        Output::exited(0, "btrfs\n", ""),
+    );
+    base.route(
+        &format!("btrfs scrub status -R {m}"),
+        Output::exited(0, FINISHED, ""),
+    );
+    base.route(
+        &format!("btrfs device stats {m}"),
+        Output::exited(
+            0,
+            "[/dev/sda1].write_io_errs 0\n[/dev/sda1].read_io_errs 0\n",
+            "",
+        ),
+    );
+    base.route(
+        &format!("ionice -c3 btrfs scrub start -B -R {m}"),
+        Output::exited(0, "", ""),
+    );
+    base.route(
+        &format!("df -P -B1 -- {m}"),
+        Output::exited(
+            0,
+            "h 1\n/dev/sda1 1000000000000 400000000000 600000000000 40% /mnt/backup\n",
+            "",
+        ),
+    );
+    Rig {
+        dir,
+        base,
+        sent: Arc::default(),
+        said: Arc::default(),
+    }
+}
+
+impl Rig {
+    fn m(&self) -> String {
+        self.dir.path().join("mnt/backup").display().to_string()
+    }
+
+    fn run(&self, args: &[&str]) -> i32 {
+        let (sent, said) = (self.sent.clone(), self.said.clone());
+        let send = move |m: &str| {
+            sent.lock().unwrap().push(m.to_owned());
+            true
+        };
+        let say = move |m: &str| said.lock().unwrap().push(m.to_owned());
+        let clock = || 1_797_069_600;
+        let sleep = |_: Duration| {};
+        Pi {
+            root: self.dir.path().to_path_buf(),
+            runner: self.base.as_ref(),
+            zone: TimeZone::UTC,
+            clock: &clock,
+            sleep: &sleep,
+            send: &send,
+            say: &say,
+        }
+        .scrub(args)
+    }
+}
+
+#[test]
+fn counters_are_judged_after_the_repairs() {
+    let status = Status::parse(
+        "Status: finished\nread_errors: 2\ncsum_errors: 3\ncorrected_errors: 5\nsuper_errors: 0\n",
+    );
+    assert_eq!(status.hard_errors(), 0);
+    let bad = Status::parse(
+        "Status: finished\nread_errors: 2\ncsum_errors: 3\ncorrected_errors: 1\nuncorrectable_errors: 1\n",
+    );
+    assert_eq!(bad.hard_errors(), 5);
+    assert_eq!(
+        device_errors("[/dev/a].x 0\n[/dev/a].y 4\n[/dev/a].z 1\n"),
+        5
+    );
+}
+
+#[test]
+fn affected_files_come_from_the_kernel_log() {
+    let log = "[1] BTRFS warning (device sda1): checksum error at logical 1 on dev /dev/sda1, physical 2, root 5, inode 6, offset 0, length 4096, links 1 (path: borg/data/0/12)\n[2] other line\n[3] BTRFS error (device sda1): bdev errs (path: borg/data/0/12)\n";
+    assert_eq!(affected_files(log), vec!["borg/data/0/12".to_owned()]);
+}
+
+#[test]
+fn a_clean_scrub_reports_success() {
+    let rig = rig();
+    assert_eq!(rig.run(&[]), 0);
+    let sent = rig.sent.lock().unwrap().clone();
+    assert_eq!(
+        sent,
+        vec![
+            "✅ Offsite scrub OK\nChecked 1.0GB in 0 s · Disk 373GB of 932GB (40%) · 0 errors"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn hard_errors_are_reported_with_the_affected_files_and_status_1() {
+    let rig = rig();
+    let bad = FINISHED.replace("uncorrectable_errors: 0", "uncorrectable_errors: 2");
+    rig.base.route(
+        &format!("btrfs scrub status -R {}", rig.m()),
+        Output::exited(0, &bad, ""),
+    );
+    rig.base.route(
+        &format!("ionice -c3 btrfs scrub start -B -R {}", rig.m()),
+        Output::exited(3, "", ""),
+    );
+    rig.base.route(
+        "dmesg",
+        Output::exited(
+            0,
+            "BTRFS warning (device sda1): x (path: borg/data/1/3)\n",
+            "",
+        ),
+    );
+    assert_eq!(rig.run(&[]), 1);
+    let message = rig.sent.lock().unwrap()[0].clone();
+    assert!(
+        message.starts_with("❌ Offsite scrub FOUND ERRORS: read_errors=0"),
+        "{message}"
+    );
+    assert!(message.contains("uncorrectable_errors=2"));
+    assert!(message.contains("• borg/data/1/3"));
+    assert!(message.contains("Repair: delete the affected file in @backup"));
+}
+
+#[test]
+fn exit_3_without_counters_is_an_error() {
+    let rig = rig();
+    rig.base.route(
+        &format!("ionice -c3 btrfs scrub start -B -R {}", rig.m()),
+        Output::exited(3, "", ""),
+    );
+    assert_eq!(rig.run(&[]), 1);
+    assert!(
+        rig.sent.lock().unwrap()[0]
+            .contains("ended with status 3 (uncorrectable errors), but the counters show none.")
+    );
+}
+
+#[test]
+fn corrected_errors_and_device_counters_are_only_a_warning() {
+    let rig = rig();
+    let fixed = FINISHED
+        .replace("csum_errors: 0", "csum_errors: 2")
+        .replace("corrected_errors: 0", "corrected_errors: 2");
+    rig.base.route(
+        &format!("btrfs scrub status -R {}", rig.m()),
+        Output::exited(0, &fixed, ""),
+    );
+    assert_eq!(rig.run(&[]), 0);
+    let message = rig.sent.lock().unwrap()[0].clone();
+    assert!(
+        message.starts_with("⚠️ Offsite scrub OK, but 2 errors were corrected\n"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_running_scrub_makes_the_start_do_nothing() {
+    let rig = rig();
+    rig.base.route(
+        &format!("btrfs scrub status -R {}", rig.m()),
+        Output::exited(0, "Status: running\n", ""),
+    );
+    assert_eq!(rig.run(&[]), 3);
+    assert!(rig.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_dry_run_sends_nothing_and_starts_nothing() {
+    let rig = rig();
+    assert_eq!(rig.run(&["--dry-run"]), 0);
+    assert!(rig.sent.lock().unwrap().is_empty());
+    assert!(rig.base.calls().iter().all(|c| c.program != "ionice"));
+    assert!(
+        rig.said
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("dry run, no scrub is started and no message is sent.")
+    );
+}
+
+#[test]
+fn an_unknown_option_is_a_usage_error() {
+    let rig = rig();
+    assert_eq!(rig.run(&["--now"]), 2);
+    assert_eq!(
+        rig.said.lock().unwrap()[0],
+        "offsite-scrub: unknown option --now (only --dry-run)."
+    );
+}

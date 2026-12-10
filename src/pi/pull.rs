@@ -1,0 +1,596 @@
+//! `axiom offsite-pi pull`: pulls the exported repositories from the server
+//! into the `@backup` subvolume of the Btrfs disk, checks the manifest and
+//! the repositories, snapshots read-only and applies the retention rules.
+
+use super::{EXIT_BUSY, EXIT_UNDELIVERED, MOUNT, Pi, iec, span};
+use crate::exec::{Command, Output, stopped_reason, tail_lines};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const TARGET: &str = "backup-puller@example.org";
+const PORT: &str = "2222";
+const KEY: &str = "/home/pi/.ssh/offsite-backup";
+type Key = fn(jiff::civil::DateTime) -> String;
+pub const KEEP_DAILY: usize = 7;
+pub const KEEP_WEEKLY: usize = 4;
+pub const KEEP_MONTHLY: usize = 6;
+pub const KEEP_STALE: usize = 3;
+const MANIFEST: &str = "OFFSITE-MANIFEST.txt";
+const MANIFEST_MAX_AGE: i64 = 43_200;
+const MONITOR_MAX_AGE: i64 = 7200;
+const TRANSFER_LIMIT: u64 = 72_000;
+const IDLE_TIMEOUT: &str = "7200";
+const BTRFS: u64 = 600;
+const REPOSITORIES: [&str; 2] = ["manual-borg", "nextcloud-aio/borg"];
+
+/// A failed pull: the reason for the message and the output kept with it.
+#[derive(Debug)]
+pub struct Failure {
+    pub reason: String,
+    pub output: String,
+}
+
+fn fail(reason: impl Into<String>) -> Failure {
+    Failure {
+        reason: reason.into(),
+        output: String::new(),
+    }
+}
+
+/// What the manifest says.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Manifest {
+    pub stale: bool,
+    pub note: Option<String>,
+    pub detail: String,
+    pub watchdog: Option<String>,
+}
+
+fn fields(text: &str) -> BTreeMap<&str, &str> {
+    text.lines().filter_map(|l| l.split_once('=')).collect()
+}
+
+fn numeric(value: Option<&&str>, digits: usize) -> Option<i64> {
+    let v = value?;
+    (!v.is_empty() && v.len() <= digits && v.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| v.parse().ok())
+        .flatten()
+}
+
+/// Judges the manifest of the transfer.
+///
+/// # Errors
+/// The reason the transfer must not be accepted.
+pub fn verify_manifest(
+    text: Option<&str>,
+    now: i64,
+    zone: &jiff::tz::TimeZone,
+) -> Result<Manifest, Failure> {
+    let Some(text) = text else {
+        return Err(fail(
+            "the server sent no offsite manifest; the transfer was not protected by the server-side gate.",
+        ));
+    };
+    let map = fields(text);
+    if map.get("format") != Some(&"1") || map.get("gate") != Some(&"passed") {
+        return Err(fail("the offsite manifest is not from a passed gate."));
+    }
+    let session_ok = map.get("session_id").is_some_and(|s| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "T._-".contains(c))
+    });
+    let created = numeric(map.get("created_at"), 12);
+    let aio = numeric(map.get("aio_backup_timestamp"), 12);
+    let manual = numeric(map.get("manual_backup_timestamp"), 12);
+    let max_age = match map.get("max_age_seconds") {
+        None => None,
+        Some(v) => {
+            Some(numeric(Some(v), 7).ok_or_else(|| fail("the offsite manifest is malformed."))?)
+        }
+    };
+    let stale_field = map.get("stale").copied().unwrap_or("");
+    let (true, Some(created), Some(aio), Some(manual), true) = (
+        session_ok,
+        created,
+        aio,
+        manual,
+        ["yes", "no", ""].contains(&stale_field),
+    ) else {
+        return Err(fail("the offsite manifest is malformed."));
+    };
+    let age = now - created;
+    if !(-600..=MANIFEST_MAX_AGE).contains(&age) {
+        return Err(fail(format!(
+            "the offsite manifest is not from this transfer (age {age}s)."
+        )));
+    }
+    let limit = max_age.unwrap_or(129_600);
+    let mut stale = stale_field == "yes";
+    let mut note = None;
+    if created - manual > limit || created - aio > limit {
+        stale = true;
+    }
+    if stale {
+        note = Some(format!(
+            "the server backups are older than the limit of {}: manual {} old, AIO {} old",
+            span(limit),
+            span(created - manual),
+            span(created - aio)
+        ));
+    }
+    let shown = |t: i64| crate::timefmt::format_epoch(t, zone, "%Y-%m-%d %H:%M");
+    let detail = format!(
+        "Server backups: manual {}, AIO {}",
+        shown(manual),
+        shown(aio)
+    );
+    let watchdog = match map.get("monitor_last_run").copied() {
+        Some("none") => Some("the AXIOM monitor on the server has never recorded a run".to_owned()),
+        Some(v) if numeric(Some(&v), 12).is_some() => {
+            let t = numeric(Some(&v), 12).unwrap_or(0);
+            let ago = now - t;
+            if (0..=MONITOR_MAX_AGE).contains(&ago) {
+                None
+            } else {
+                Some(format!(
+                    "the AXIOM monitor on the server last ran {} ({ago}s ago; limit {MONITOR_MAX_AGE}s)",
+                    shown(t)
+                ))
+            }
+        }
+        _ => Some("the AXIOM monitor on the server recorded an invalid last run".to_owned()),
+    };
+    Ok(Manifest {
+        stale,
+        note,
+        detail,
+        watchdog,
+    })
+}
+
+/// One valid snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub name: String,
+    pub stale: bool,
+}
+
+/// The date and time in a snapshot name `YYYY-MM-DD_HHMM`.
+#[must_use]
+pub fn parse_name(name: &str) -> Option<jiff::civil::DateTime> {
+    let (date, time) = name.split_once('_')?;
+    if time.len() != 4 || !time.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let date: jiff::civil::Date = date.parse().ok()?;
+    let hour: i8 = time[..2].parse().ok()?;
+    let minute: i8 = time[2..].parse().ok()?;
+    jiff::civil::DateTime::new(date.year(), date.month(), date.day(), hour, minute, 0, 0).ok()
+}
+
+/// What retention does.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    pub delete: Vec<String>,
+    pub daily: usize,
+    pub weekly: usize,
+    pub monthly: usize,
+}
+
+/// The retention rules. `stale_run`: the new snapshot is stale, so only
+/// stale snapshots beyond the newest `KEEP_STALE` are removed.
+#[must_use]
+pub fn retention(snapshots: &[Snapshot], stale_run: bool) -> Plan {
+    let mut plan = Plan::default();
+    if stale_run {
+        let mut stale: Vec<&Snapshot> = snapshots.iter().filter(|s| s.stale).collect();
+        stale.sort_by(|a, b| b.name.cmp(&a.name));
+        plan.delete = stale
+            .into_iter()
+            .skip(KEEP_STALE)
+            .map(|s| s.name.clone())
+            .collect();
+        plan.delete.sort();
+        return plan;
+    }
+    let mut good: Vec<&Snapshot> = snapshots.iter().filter(|s| !s.stale).collect();
+    good.sort_by(|a, b| b.name.cmp(&a.name));
+    let mut kept: BTreeSet<&str> = BTreeSet::new();
+    let rules: [(usize, Key); 3] = [
+        (KEEP_DAILY, |d| d.date().to_string()),
+        (KEEP_WEEKLY, |d| {
+            let w = d.date().iso_week_date();
+            format!("{}-{:02}", w.year(), w.week())
+        }),
+        (KEEP_MONTHLY, |d| format!("{}-{:02}", d.year(), d.month())),
+    ];
+    let mut counts = [0usize; 3];
+    for (index, (limit, key)) in rules.iter().enumerate() {
+        let mut periods = BTreeSet::new();
+        for snapshot in &good {
+            if *limit == 0 || periods.len() >= *limit {
+                break;
+            }
+            if kept.contains(snapshot.name.as_str()) {
+                continue;
+            }
+            let Some(date) = parse_name(&snapshot.name) else {
+                continue;
+            };
+            if periods.insert(key(date)) {
+                kept.insert(&snapshot.name);
+                counts[index] += 1;
+            }
+        }
+    }
+    plan.delete = good
+        .iter()
+        .filter(|s| !kept.contains(s.name.as_str()))
+        .map(|s| s.name.clone())
+        .collect();
+    plan.delete.sort();
+    [plan.daily, plan.weekly, plan.monthly] = counts;
+    plan
+}
+
+fn parse_stats(output: &str) -> (Option<u64>, Option<u64>) {
+    let number = |label: &str| {
+        output.lines().find_map(|l| {
+            let rest = l.strip_prefix(label)?;
+            let digits: String = rest
+                .trim()
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.')
+                .filter(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+    };
+    (
+        number("Total transferred file size:"),
+        number("Number of regular files transferred:")
+            .or_else(|| number("Number of files transferred:")),
+    )
+}
+
+impl Pi<'_> {
+    fn backup_dir(&self) -> PathBuf {
+        self.mount().join("@backup")
+    }
+
+    fn snapshots_dir(&self) -> PathBuf {
+        self.mount().join("@snapshots")
+    }
+
+    fn btrfs(&self, args: &[&str]) -> Option<Output> {
+        self.run("btrfs", args, BTRFS)
+    }
+
+    fn is_subvolume(&self, path: &Path) -> bool {
+        let shown = path.display().to_string();
+        self.btrfs(&["subvolume", "show", &shown])
+            .is_some_and(|o| o.success())
+    }
+
+    fn is_readonly(&self, path: &Path) -> bool {
+        let shown = path.display().to_string();
+        self.btrfs(&["property", "get", "-ts", &shown, "ro"])
+            .is_some_and(|o| o.success() && o.stdout.trim() == "ro=true")
+    }
+
+    fn checks(&self, name: &str) -> Result<(), Failure> {
+        if !self.ensure_mounted() {
+            let lsblk = self.text("lsblk", &[], 30).unwrap_or_default();
+            return Err(fail(format!(
+                "the backup disk is not mounted at {MOUNT}. {}",
+                lsblk.trim()
+            )));
+        }
+        if !self.is_btrfs() {
+            return Err(fail(format!("{MOUNT} is not a Btrfs file system.")));
+        }
+        if !self.is_subvolume(&self.backup_dir()) {
+            return Err(fail("@backup is not a Btrfs subvolume."));
+        }
+        let snaps = self.snapshots_dir();
+        if !std::fs::symlink_metadata(&snaps).is_ok_and(|m| m.is_dir()) {
+            return Err(fail("@snapshots does not exist or is a symbolic link."));
+        }
+        if parse_name(name).is_none() {
+            return Err(fail(format!(
+                "the snapshot name {name} has the wrong format."
+            )));
+        }
+        if std::fs::symlink_metadata(snaps.join(name)).is_ok() {
+            return Err(fail(format!(
+                "the snapshot {name} already exists (second start within a minute?)."
+            )));
+        }
+        Ok(())
+    }
+
+    fn transfer(&self) -> Result<Output, Failure> {
+        let target = format!("{TARGET}:/");
+        let destination = format!("{}/", self.backup_dir().display());
+        let ssh = format!(
+            "ssh -p {PORT} -i {KEY} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30"
+        );
+        let mut command = Command::new(
+            "rsync",
+            &[
+                "-a",
+                "--delete-after",
+                "--stats",
+                &format!("--timeout={IDLE_TIMEOUT}"),
+                "-e",
+                &ssh,
+                &target,
+                &destination,
+            ],
+            Duration::from_secs(TRANSFER_LIMIT),
+        );
+        command.kill_after = Duration::from_mins(1);
+        let out = self
+            .runner
+            .run(&command)
+            .map_err(|e| fail(format!("rsync could not be started: {}", e.message())))?;
+        let output = out.combined();
+        if out.success() {
+            return Ok(out);
+        }
+        let reason = if stopped_reason(Duration::from_secs(TRANSFER_LIMIT), &out).is_some() {
+            format!(
+                "the transfer was killed or exceeded {TRANSFER_LIMIT}s and was stopped. No snapshot was created."
+            )
+        } else if out.status_number() == 24 {
+            "rsync reported vanished source files (status 24). The server changed during the transfer. No snapshot was created.".to_owned()
+        } else {
+            format!(
+                "rsync exit status {}. No snapshot was created.",
+                out.status_number()
+            )
+        };
+        Err(Failure { reason, output })
+    }
+
+    fn complete(&self) -> Result<(), Failure> {
+        for repository in REPOSITORIES {
+            let base = self.backup_dir().join(repository);
+            if !base.join("config").is_file() || !base.join("data").is_dir() {
+                return Err(fail(format!(
+                    "the repository {repository} is incomplete (config or data is missing). No snapshot was created."
+                )));
+            }
+            if base.join("lock.exclusive").exists() {
+                return Err(fail(format!(
+                    "the repository {repository} contains a Borg exclusive lock (a writer was active or left a stale lock). No snapshot was created."
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self, name: &str) -> Result<PathBuf, Failure> {
+        let new = self.snapshots_dir().join(name);
+        let (src, dst) = (
+            self.backup_dir().display().to_string(),
+            new.display().to_string(),
+        );
+        if !self
+            .btrfs(&["subvolume", "snapshot", "-r", &src, &dst])
+            .is_some_and(|o| o.success())
+        {
+            return Err(fail("btrfs subvolume snapshot failed."));
+        }
+        if !self.is_subvolume(&new) || !self.is_readonly(&new) {
+            return Err(fail(format!(
+                "the snapshot {name} is not a read-only subvolume."
+            )));
+        }
+        let mount = self.mount().display().to_string();
+        let _ = self.btrfs(&["filesystem", "sync", &mount]);
+        Ok(new)
+    }
+
+    /// The valid snapshots and the number of foreign entries.
+    fn valid_snapshots(&self) -> (Vec<Snapshot>, usize) {
+        let mut found = Vec::new();
+        let mut foreign = 0;
+        let Ok(entries) = std::fs::read_dir(self.snapshots_dir()) else {
+            return (found, 0);
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            let real_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+            if parse_name(&name).is_none()
+                || !real_dir
+                || !self.is_subvolume(&path)
+                || !self.is_readonly(&path)
+            {
+                foreign += 1;
+                continue;
+            }
+            let stale = std::fs::read_to_string(path.join(MANIFEST))
+                .is_ok_and(|t| t.lines().any(|l| l == "stale=yes"));
+            found.push(Snapshot { name, stale });
+        }
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        (found, foreign)
+    }
+
+    fn mark_stale(&self) {
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .append(true)
+            .open(self.backup_dir().join(MANIFEST))
+        {
+            let _ = writeln!(file, "stale=yes");
+        }
+    }
+
+    /// Retention; the error is the hint for the message.
+    fn retain(&self, new: &str, stale_run: bool, summary: &mut String) -> Result<usize, String> {
+        let (all, foreign) = self.valid_snapshots();
+        if foreign > 0 {
+            let _ = writeln!(
+                summary,
+                "{foreign} foreign entr{} in the snapshot directory left untouched.",
+                if foreign == 1 { "y" } else { "ies" }
+            );
+        }
+        let newest = all.iter().map(|s| s.name.as_str()).max();
+        if newest != Some(new) {
+            return Err(
+                "the new snapshot is not the newest valid one; retention was skipped.".to_owned(),
+            );
+        }
+        let plan = retention(&all, stale_run);
+        let mut removed = 0;
+        let mut failed = None;
+        for name in &plan.delete {
+            let path = self.snapshots_dir().join(name).display().to_string();
+            if self
+                .btrfs(&["subvolume", "delete", &path])
+                .is_some_and(|o| o.success())
+            {
+                removed += 1;
+            } else {
+                failed = Some(format!("Could not delete the old snapshot {name}."));
+            }
+        }
+        let kept = all.len() - removed;
+        let stale_kept = all.iter().filter(|s| s.stale).count();
+        let head = if stale_run {
+            format!("{kept} snapshot(s) ({stale_kept} of them stale; the good ones are untouched)")
+        } else {
+            format!(
+                "{kept} snapshot(s) ({}/{}/{}; rule {KEEP_DAILY}/{KEEP_WEEKLY}/{KEEP_MONTHLY})",
+                plan.daily, plan.weekly, plan.monthly
+            )
+        };
+        summary.insert_str(0, &format!("{head}\n"));
+        if removed > 0 {
+            let _ = writeln!(summary, "Removed {removed} old snapshot(s).");
+        }
+        failed.map_or(Ok(removed), Err)
+    }
+
+    fn deliver(&self, message: &str, label: &str, code: i32) -> i32 {
+        if (self.send)(message) {
+            return code;
+        }
+        let _ = self.keep_evidence(
+            "var/lib/offsite-pull",
+            label,
+            &format!("reason: the report could not be delivered (result status {EXIT_UNDELIVERED})\n\n{message}\n"),
+        );
+        (self.say)("offsite-pull: the report could not be delivered.");
+        EXIT_UNDELIVERED
+    }
+
+    /// The whole pull; the process exit status.
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn pull(&self) -> i32 {
+        let Ok(Some(_lock)) = self.lock("offsite-pull") else {
+            (self.say)("offsite-pull: another run is still active; this start does nothing.");
+            return EXIT_BUSY;
+        };
+        let started = (self.clock)();
+        let name = crate::timefmt::format_epoch(started, &self.zone, "%Y-%m-%d_%H%M");
+        let failed = |failure: &Failure| -> i32 {
+            let mut message = format!("⚠️ Offsite backup FAILED: {}", failure.reason);
+            if !failure.output.is_empty() {
+                let _ = write!(message, "\n{}", tail_lines(&failure.output, 5));
+            }
+            let evidence = format!(
+                "reason: {}\nsnapshot: {name}\nstarted: {started}\n\n{message}\n\n== output\n{}\n== findmnt\n{}\n== df\n{}\n",
+                failure.reason,
+                tail_lines(&failure.output, 200),
+                self.text("findmnt", &["--", &self.mount().display().to_string()], 30)
+                    .unwrap_or_default(),
+                self.text("df", &["-h", "--", &self.mount().display().to_string()], 30)
+                    .unwrap_or_default(),
+            );
+            if let Some(file) = self.keep_evidence("var/lib/offsite-pull", "pull", &evidence) {
+                (self.say)(&format!(
+                    "offsite-pull: evidence kept in {}",
+                    file.display()
+                ));
+            }
+            let code = self.deliver(&message, "pull-undelivered", 1);
+            (self.say)(&message);
+            code
+        };
+        if let Err(failure) = self.checks(&name) {
+            return failed(&failure);
+        }
+        let _ = std::fs::remove_file(self.backup_dir().join(MANIFEST));
+        let transferred = match self.transfer() {
+            Ok(out) => out,
+            Err(failure) => return failed(&failure),
+        };
+        let manifest_text = {
+            let path = self.backup_dir().join(MANIFEST);
+            std::fs::symlink_metadata(&path)
+                .is_ok_and(|m| m.file_type().is_file())
+                .then(|| std::fs::read_to_string(path).ok())
+                .flatten()
+        };
+        let manifest = match verify_manifest(manifest_text.as_deref(), (self.clock)(), &self.zone) {
+            Ok(m) => m,
+            Err(failure) => return failed(&failure),
+        };
+        if let Err(failure) = self.complete() {
+            return failed(&failure);
+        }
+        if manifest.stale {
+            self.mark_stale();
+        }
+        if let Err(failure) = self.snapshot(&name) {
+            return failed(&failure);
+        }
+        let mut summary = String::new();
+        let retained = self.retain(&name, manifest.stale, &mut summary);
+        let duration = (self.clock)() - started;
+        let mut text = format!("Snapshot {name} · {}", span(duration));
+        let (first, rest) = summary.split_once('\n').unwrap_or((&summary, ""));
+        let _ = write!(text, " · {first}\n{}\n", manifest.detail);
+        text.push_str(rest);
+        let (bytes, files) = parse_stats(&transferred.combined());
+        if let (Some(bytes), Some(files)) = (bytes, files) {
+            let _ = write!(text, "Transferred {} in {files} file(s)", iec(bytes));
+            if let Some(disk) = self.disk_summary() {
+                let _ = write!(text, " · {disk}");
+            }
+            text.push('\n');
+        }
+        let text = text.trim_end().to_owned();
+        if let Err(hint) = retained {
+            let message = format!(
+                "⚠️ Offsite backup: the snapshot {name} was created, but the retention work failed.\n{hint}\n{text}"
+            );
+            let _ = self.keep_evidence("var/lib/offsite-pull", "retention", &message);
+            let code = self.deliver(&message, "pull-undelivered", 1);
+            (self.say)(&message);
+            return code;
+        }
+        let message = if let Some(note) = &manifest.note {
+            format!(
+                "⚠️ Offsite backup STALE: {note}.\n{text}\nThe snapshot is marked stale; the good snapshots were kept. Check the nightly run on the server (axiom status)."
+            )
+        } else if let Some(warning) = &manifest.watchdog {
+            format!("⚠️ Offsite backup OK, but {warning}\n{text}")
+        } else {
+            format!("✅ Offsite backup OK\n{text}")
+        };
+        self.deliver(&message, "pull-undelivered", 0)
+    }
+}
+
+#[cfg(test)]
+mod tests;

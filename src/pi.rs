@@ -1,0 +1,246 @@
+//! The scripts of the offsite Raspberry Pi as subcommands (V-003):
+//! `axiom offsite-pi pull|scrub|disk-check|update`. Behaviour reference:
+//! `docs/verhalten/offsite-pi.md`. The Pi has no AXIOM configuration; its
+//! only setting is `/etc/offsite-backup.env` with the message URL.
+
+#![allow(clippy::must_use_candidate)]
+
+pub mod disk;
+pub mod pull;
+pub mod scrub;
+pub mod update;
+
+use crate::exec::{Command, Runner};
+use crate::lock::{Lock, Locks, Mode};
+use crate::redact::Redactor;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The backup disk.
+pub const MOUNT: &str = "/mnt/backup";
+/// Exit status: another run is active.
+pub const EXIT_BUSY: i32 = 3;
+/// Exit status: the message could not be delivered.
+pub const EXIT_UNDELIVERED: i32 = 4;
+
+/// What a Pi command needs from the outside.
+pub struct Pi<'a> {
+    /// `/` in production, a temporary directory in tests.
+    pub root: PathBuf,
+    pub runner: &'a dyn Runner,
+    pub zone: jiff::tz::TimeZone,
+    pub clock: &'a dyn Fn() -> i64,
+    pub sleep: &'a dyn Fn(Duration),
+    /// Sends a message; true if it was delivered.
+    pub send: &'a dyn Fn(&str) -> bool,
+    /// Progress and hints for the operator (stderr).
+    pub say: &'a dyn Fn(&str),
+}
+
+impl Pi<'_> {
+    /// A path below the installation root.
+    #[must_use]
+    pub fn at(&self, absolute: &str) -> PathBuf {
+        self.root.join(absolute.trim_start_matches('/'))
+    }
+
+    #[must_use]
+    pub fn mount(&self) -> PathBuf {
+        self.at(MOUNT)
+    }
+
+    /// Runs a probe or tool; `None` if it could not even be started.
+    pub fn run(&self, program: &str, args: &[&str], seconds: u64) -> Option<crate::exec::Output> {
+        self.runner
+            .run(&Command::new(program, args, Duration::from_secs(seconds)))
+            .ok()
+    }
+
+    /// True if the command exited with status 0.
+    pub fn ok(&self, program: &str, args: &[&str], seconds: u64) -> bool {
+        self.run(program, args, seconds)
+            .is_some_and(|o| o.success())
+    }
+
+    /// The stdout of a successful command.
+    pub fn text(&self, program: &str, args: &[&str], seconds: u64) -> Option<String> {
+        self.run(program, args, seconds)
+            .filter(crate::exec::Output::success)
+            .map(|o| o.stdout)
+    }
+
+    /// An exclusive lock in the run directory; `None` if another run holds it.
+    ///
+    /// # Errors
+    /// The lock directory cannot be used.
+    pub fn lock(&self, name: &str) -> crate::error::Result<Option<Lock>> {
+        let locks = Locks::open(self.at("run"))?;
+        locks.acquire(name, Mode::Exclusive, Duration::ZERO)
+    }
+
+    /// Makes sure the backup disk is mounted (one `mount` attempt).
+    pub fn ensure_mounted(&self) -> bool {
+        let mount = self.mount().display().to_string();
+        if self.ok("mountpoint", &["-q", "--", &mount], 30) {
+            return true;
+        }
+        let _ = self.run("mount", &[&mount], 60);
+        self.ok("mountpoint", &["-q", "--", &mount], 30)
+    }
+
+    /// True if the mounted file system is Btrfs.
+    pub fn is_btrfs(&self) -> bool {
+        let mount = self.mount().display().to_string();
+        self.text("findmnt", &["-no", "FSTYPE", "--", &mount], 30)
+            .is_some_and(|t| t.trim() == "btrfs")
+    }
+
+    /// `used of total (percent)` of the backup disk.
+    pub fn disk_summary(&self) -> Option<String> {
+        let mount = self.mount().display().to_string();
+        let text = self.text("df", &["-P", "-B1", "--", &mount], 30)?;
+        let line = text.lines().last()?;
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let total: u64 = fields.get(1)?.parse().ok()?;
+        let used: u64 = fields.get(2)?.parse().ok()?;
+        let percent = (used * 100).checked_div(total).unwrap_or(0);
+        Some(format!("Disk {} of {} ({percent}%)", iec(used), iec(total)))
+    }
+
+    /// Keeps `text` (secrets redacted, at most 64 KiB) in `<dir>/evidence`
+    /// and the newest ten files; returns the file.
+    pub fn keep_evidence(&self, dir: &str, label: &str, text: &str) -> Option<PathBuf> {
+        let folder = self.at(dir).join("evidence");
+        std::fs::create_dir_all(&folder).ok()?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700));
+        }
+        let stamp = crate::timefmt::format_epoch((self.clock)(), &self.zone, "%Y%m%dT%H%M%S");
+        let file = folder.join(format!("{label}-{stamp}.txt"));
+        let mut body = Redactor::new().apply(text);
+        if body.len() > 65_536 {
+            let mut cut = 65_536;
+            while !body.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            body.truncate(cut);
+        }
+        crate::fsutil::write_atomic(&file, body.as_bytes(), 0o600).ok()?;
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&folder)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .collect();
+        files.sort();
+        while files.len() > 10 {
+            let _ = std::fs::remove_file(files.remove(0));
+        }
+        Some(file)
+    }
+}
+
+/// `1.5GiB` style sizes (`numfmt --to=iec --suffix=B`).
+#[must_use]
+pub fn iec(bytes: u64) -> String {
+    const UNITS: [&str; 6] = ["", "K", "M", "G", "T", "P"];
+    #[allow(clippy::cast_precision_loss)]
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes}B")
+    } else if value < 10.0 {
+        format!("{:.1}{}B", (value * 10.0).ceil() / 10.0, UNITS[unit])
+    } else {
+        format!("{:.0}{}B", value.ceil(), UNITS[unit])
+    }
+}
+
+/// `N d H h`, `N h M min`, `N min S s`, `N s`.
+#[must_use]
+pub fn span(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let (d, h, m, s) = (
+        seconds / 86_400,
+        seconds % 86_400 / 3600,
+        seconds % 3600 / 60,
+        seconds % 60,
+    );
+    if d > 0 {
+        format!("{d} d {h} h")
+    } else if h > 0 {
+        format!("{h} h {m} min")
+    } else if m > 0 {
+        format!("{m} min {s} s")
+    } else {
+        format!("{s} s")
+    }
+}
+
+/// Reads `/etc/offsite-backup.env`: a regular file owned by root without
+/// group or world access. Returns the settings or the hint text for exit 2.
+///
+/// # Errors
+/// The hint to print (`offsite-<x>: …`).
+pub fn read_env(
+    file: &Path,
+    who: &str,
+    check_owner: bool,
+) -> Result<BTreeMap<String, String>, String> {
+    use std::os::unix::fs::MetadataExt;
+    let shown = file.display();
+    let meta = std::fs::symlink_metadata(file)
+        .map_err(|_| format!("offsite-{who}: {shown} is missing."))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("offsite-{who}: {shown} must be a regular file."));
+    }
+    if check_owner && meta.uid() != 0 {
+        return Err(format!("offsite-{who}: {shown} must be owned by uid 0."));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(format!(
+            "offsite-{who}: {shown} must not be accessible by group or others (use mode 0600)."
+        ));
+    }
+    let text = std::fs::read_to_string(file)
+        .map_err(|_| format!("offsite-{who}: {shown} cannot be read."))?;
+    let mut found = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        if let Some((key, value)) = line.split_once('=') {
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+                .unwrap_or(value);
+            found.insert(key.trim().to_owned(), value.to_owned());
+        }
+    }
+    Ok(found)
+}
+
+/// A sender that calls `shoutrrr send`.
+pub fn shoutrrr_sender<'a>(runner: &'a dyn Runner, url: &'a str) -> impl Fn(&str) -> bool + 'a {
+    move |message: &str| {
+        runner
+            .run(&Command::new(
+                "shoutrrr",
+                &["send", "--url", url, "--message", message],
+                Duration::from_mins(1),
+            ))
+            .is_ok_and(|o| o.success())
+    }
+}
+
+#[cfg(test)]
+mod tests;

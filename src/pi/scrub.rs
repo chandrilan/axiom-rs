@@ -1,0 +1,300 @@
+//! `axiom offsite-pi scrub [--dry-run]`: the monthly Btrfs scrub of the
+//! backup disk and its report.
+
+use super::{EXIT_BUSY, EXIT_UNDELIVERED, MOUNT, Pi, iec, span};
+use crate::exec::{Command, stopped_reason, tail_lines};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::time::Duration;
+
+const LIMIT: u64 = 86_400;
+const BTRFS: u64 = 600;
+const MAX_FILES: usize = 10;
+const COUNTERS: [&str; 7] = [
+    "read_errors",
+    "csum_errors",
+    "verify_errors",
+    "super_errors",
+    "malloc_errors",
+    "uncorrectable_errors",
+    "unverified_errors",
+];
+
+/// The numbers of `btrfs scrub status -R`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    pub state: String,
+    pub values: BTreeMap<String, u64>,
+}
+
+impl Status {
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut status = Self::default();
+        for line in text.lines() {
+            let line = line.trim();
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            let value = value.trim();
+            if key == "Status" {
+                value.clone_into(&mut status.state);
+            } else if let Ok(number) = value.parse::<u64>() {
+                status.values.insert(key.to_owned(), number);
+            }
+        }
+        status
+    }
+
+    fn get(&self, key: &str) -> u64 {
+        self.values.get(key).copied().unwrap_or(0)
+    }
+
+    /// Errors that remain after the repairs: `(read + csum + verify -
+    /// corrected)` (not below zero) plus the others.
+    #[must_use]
+    pub fn hard_errors(&self) -> u64 {
+        let soft = self.get("read_errors") + self.get("csum_errors") + self.get("verify_errors");
+        soft.saturating_sub(self.get("corrected_errors"))
+            + self.get("super_errors")
+            + self.get("malloc_errors")
+            + self.get("uncorrectable_errors")
+            + self.get("unverified_errors")
+    }
+
+    #[must_use]
+    pub fn scrubbed_bytes(&self) -> u64 {
+        self.get("data_bytes_scrubbed") + self.get("tree_bytes_scrubbed")
+    }
+
+    fn counters(&self) -> String {
+        COUNTERS
+            .iter()
+            .map(|c| format!("{c}={}", self.get(c)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// The sum of `btrfs device stats` (`[/dev/x].write_io_errs 0` lines).
+#[must_use]
+pub fn device_errors(text: &str) -> u64 {
+    text.lines()
+        .filter_map(|l| l.split_whitespace().last()?.parse::<u64>().ok())
+        .sum()
+}
+
+/// File names from kernel lines `BTRFS (warning|error) … (path: …)`.
+#[must_use]
+pub fn affected_files(dmesg: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in dmesg.lines() {
+        if !(line.contains("BTRFS warning")
+            || line.contains("BTRFS error")
+            || line.contains("BTRFS: warning")
+            || line.contains("BTRFS: error"))
+        {
+            continue;
+        }
+        if let Some(start) = line.find("(path: ") {
+            let rest = &line[start + 7..];
+            if let Some(end) = rest.rfind(')') {
+                let path = rest[..end].to_owned();
+                if !path.is_empty() && !found.contains(&path) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    found.truncate(MAX_FILES);
+    found
+}
+
+impl Pi<'_> {
+    fn scrub_status(&self) -> Option<Status> {
+        let mount = self.mount().display().to_string();
+        self.text("btrfs", &["scrub", "status", "-R", &mount], BTRFS)
+            .map(|t| Status::parse(&t))
+    }
+
+    fn deliver_scrub(&self, message: &str, code: i32) -> i32 {
+        if (self.send)(message) {
+            return code;
+        }
+        let _ = self.keep_evidence(
+            "var/lib/offsite-scrub",
+            "scrub-undelivered",
+            &format!("reason: the report could not be delivered (result status {EXIT_UNDELIVERED})\n\n{message}\n"),
+        );
+        (self.say)("offsite-scrub: the report could not be delivered.");
+        EXIT_UNDELIVERED
+    }
+
+    fn scrub_failed(&self, reason: &str, output: &str) -> i32 {
+        let mut message = format!("⚠️ Offsite scrub FAILED: {reason}");
+        if !output.is_empty() {
+            let _ = write!(message, "\n{}", tail_lines(output, 5));
+        }
+        let mount = self.mount().display().to_string();
+        let evidence = format!(
+            "reason: {reason}\n\n{message}\n\n== output\n{}\n== scrub status\n{}\n== dmesg\n{}\n",
+            tail_lines(output, 80),
+            self.text("btrfs", &["scrub", "status", "-R", &mount], BTRFS)
+                .unwrap_or_default(),
+            tail_lines(&self.text("dmesg", &[], 30).unwrap_or_default(), 80),
+        );
+        if let Some(file) = self.keep_evidence("var/lib/offsite-scrub", "scrub", &evidence) {
+            (self.say)(&format!(
+                "offsite-scrub: evidence kept in {}",
+                file.display()
+            ));
+        }
+        let code = self.deliver_scrub(&message, 1);
+        (self.say)(&message);
+        code
+    }
+
+    /// The scrub; the process exit status.
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn scrub(&self, args: &[&str]) -> i32 {
+        let dry = match args {
+            [] => false,
+            ["--dry-run"] => true,
+            [other, ..] => {
+                (self.say)(&format!(
+                    "offsite-scrub: unknown option {other} (only --dry-run)."
+                ));
+                return 2;
+            }
+        };
+        let Ok(Some(_lock)) = self.lock("offsite-scrub") else {
+            (self.say)("offsite-scrub: another run is still active; this start does nothing.");
+            return EXIT_BUSY;
+        };
+        if !self.ensure_mounted() {
+            if dry {
+                (self.say)(&format!("offsite-scrub: {MOUNT} is not mounted."));
+                return 2;
+            }
+            return self.scrub_failed(&format!("the backup disk is not mounted at {MOUNT}."), "");
+        }
+        if !self.is_btrfs() {
+            if dry {
+                (self.say)(&format!(
+                    "offsite-scrub: {MOUNT} is not a Btrfs file system."
+                ));
+                return 2;
+            }
+            return self.scrub_failed(&format!("{MOUNT} is not a Btrfs file system."), "");
+        }
+        let mount = self.mount().display().to_string();
+        let before = self.scrub_status();
+        if before.as_ref().is_some_and(|s| s.state == "running") {
+            (self.say)("offsite-scrub: a scrub is already running; this start does nothing.");
+            return EXIT_BUSY;
+        }
+        let devices = self
+            .text("btrfs", &["device", "stats", &mount], BTRFS)
+            .map(|t| device_errors(&t));
+        if dry {
+            let state = before.map_or_else(|| "unknown".to_owned(), |s| s.state);
+            (self.say)(&format!("Last scrub: {state}"));
+            (self.say)(&format!(
+                "Device error counters: {}",
+                devices.map_or_else(|| "unreadable".to_owned(), |n| n.to_string())
+            ));
+            (self.say)("offsite-scrub: dry run, no scrub is started and no message is sent.");
+            return 0;
+        }
+        let started = (self.clock)();
+        let mut command = Command::new(
+            "ionice",
+            &["-c3", "btrfs", "scrub", "start", "-B", "-R", &mount],
+            Duration::from_secs(LIMIT),
+        );
+        command.kill_after = Duration::from_mins(1);
+        let Ok(out) = self.runner.run(&command) else {
+            return self.scrub_failed("btrfs scrub could not be started.", "");
+        };
+        let output = out.combined();
+        let status_code = out.status_number();
+        if stopped_reason(Duration::from_secs(LIMIT), &out).is_some() {
+            let _ = self.run("btrfs", &["scrub", "cancel", &mount], BTRFS);
+            return self.scrub_failed(
+                &format!("the scrub exceeded {LIMIT}s and was stopped. Nothing is known about the unchecked part."),
+                &output,
+            );
+        }
+        if status_code != 0 && status_code != 3 {
+            return self.scrub_failed(
+                &format!("btrfs scrub start ended with status {status_code}."),
+                &output,
+            );
+        }
+        let Some(status) = self.scrub_status().filter(|s| s.state == "finished") else {
+            return self.scrub_failed(
+                "btrfs scrub status does not report a finished scrub.",
+                &output,
+            );
+        };
+        let hard = status.hard_errors();
+        if status_code == 3 && hard == 0 {
+            return self.scrub_failed(
+                "btrfs scrub start ended with status 3 (uncorrectable errors), but the counters show none.",
+                &output,
+            );
+        }
+        let after = self
+            .text("btrfs", &["device", "stats", &mount], BTRFS)
+            .map(|t| device_errors(&t));
+        let duration = span((self.clock)() - started);
+        let size = iec(status.scrubbed_bytes());
+        let disk = self.disk_summary().unwrap_or_default();
+        if hard > 0 {
+            let files = affected_files(&self.text("dmesg", &[], 30).unwrap_or_default());
+            let mut message = format!(
+                "❌ Offsite scrub FOUND ERRORS: {}\nChecked {size} in {duration} · {disk}\n",
+                status.counters()
+            );
+            if files.is_empty() {
+                message.push_str("No affected file names in the kernel log (see dmesg and btrfs scrub status -R).\n");
+            } else {
+                message.push_str("Affected files (kernel log, up to 10):\n");
+                for file in &files {
+                    let _ = writeln!(message, "• {file}");
+                }
+            }
+            message.push_str("Repair: delete the affected file in @backup; the next pull fetches it from the server. Older snapshots keep the bad block until retention removes them (docs: Notfall Offsite).");
+            let _ = self.keep_evidence("var/lib/offsite-scrub", "scrub", &message);
+            let code = self.deliver_scrub(&message, 1);
+            (self.say)(&message);
+            return code;
+        }
+        let mut warnings = Vec::new();
+        if status.get("corrected_errors") > 0 {
+            warnings.push(format!(
+                "{} errors were corrected",
+                status.get("corrected_errors")
+            ));
+        }
+        match after {
+            None => warnings.push("the device error counters cannot be read".to_owned()),
+            Some(n) if n > 0 => warnings.push(format!("the device error counters are at {n}")),
+            Some(_) => {}
+        }
+        let summary = format!("Checked {size} in {duration} · {disk} · 0 errors");
+        if warnings.is_empty() {
+            return self.deliver_scrub(&format!("✅ Offsite scrub OK\n{summary}"), 0);
+        }
+        let message = format!(
+            "⚠️ Offsite scrub OK, but {}\n{summary}",
+            warnings.join(", ")
+        );
+        let _ = self.keep_evidence("var/lib/offsite-scrub", "scrub", &message);
+        self.deliver_scrub(&message, 0)
+    }
+}
+
+#[cfg(test)]
+mod tests;
