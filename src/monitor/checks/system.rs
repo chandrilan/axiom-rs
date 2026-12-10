@@ -19,7 +19,7 @@ fn secs(n: u64) -> Duration {
 }
 
 /// Runs a program; `None` if it cannot start, did not finish in time or failed.
-fn succeeded(ctx: &Ctx<'_>, program: &str, args: &[&str], limit: u64) -> Option<Output> {
+fn succeeded(ctx: &Ctx, program: &str, args: &[&str], limit: u64) -> Option<Output> {
     ctx.runner
         .run(&Command::new(program, args, secs(limit)))
         .ok()
@@ -30,7 +30,7 @@ fn lines(text: &str) -> Vec<&str> {
     text.lines().filter(|l| !l.is_empty()).collect()
 }
 
-pub(super) fn docker(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn docker(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     if succeeded(ctx, "docker", &["info"], 20).is_none() {
         return vec![CheckResult::fail_now(
@@ -91,7 +91,7 @@ pub(super) fn docker(ctx: &Ctx<'_>) -> Vec<CheckResult> {
 
 /// One result per container from `docker inspect` lines
 /// `name|state|health|restart-policy`.
-fn container_states(ctx: &Ctx<'_>, details: &str, expected: usize) -> Vec<CheckResult> {
+fn container_states(ctx: &Ctx, details: &str, expected: usize) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let mut counted = 0;
     for line in details.lines() {
@@ -146,7 +146,7 @@ fn container_states(ctx: &Ctx<'_>, details: &str, expected: usize) -> Vec<CheckR
     out
 }
 
-pub(super) fn stacks(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn stacks(ctx: &Ctx) -> Vec<CheckResult> {
     let list = ctx.compose_list();
     let readable = fs::symlink_metadata(&list).is_ok_and(|m| m.file_type().is_file());
     let Some(text) = readable.then(|| fs::read_to_string(&list).ok()).flatten() else {
@@ -205,7 +205,7 @@ pub(super) fn stacks(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     out
 }
 
-pub(super) fn systemd(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn systemd(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     for unit in DEFAULT_SERVICES
         .iter()
@@ -257,7 +257,7 @@ fn df_percent(text: &str) -> Option<u64> {
     field.trim_end_matches('%').parse().ok()
 }
 
-pub(super) fn storage(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn storage(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let backup = ctx.paths.backup_mount();
     let raid = ctx.paths.raid_mount();
@@ -320,7 +320,7 @@ pub(super) fn storage(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     out
 }
 
-pub(super) fn raid(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn raid(ctx: &Ctx) -> Vec<CheckResult> {
     let Ok(text) = fs::read_to_string(ctx.paths.mdstat()) else {
         return Vec::new();
     };
@@ -356,7 +356,7 @@ pub(super) fn raid(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     }
 }
 
-pub(super) fn resources(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let cores: u64 = succeeded(ctx, "nproc", &[], 5)
         .and_then(|o| o.stdout.trim().parse().ok())
@@ -406,7 +406,7 @@ pub(super) fn resources(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     out
 }
 
-pub(super) fn http(ctx: &Ctx<'_>, entry: &HttpEntry) -> CheckResult {
+pub(super) fn http(ctx: &Ctx, entry: &HttpEntry) -> CheckResult {
     let key = format!("http:{}", entry.name);
     let command = Command::new(
         "curl",
@@ -498,7 +498,7 @@ pub(super) fn parse_not_after(text: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_second)
 }
 
-pub(super) fn tls(ctx: &Ctx<'_>, host: &str) -> CheckResult {
+pub(super) fn tls(ctx: &Ctx, host: &str) -> CheckResult {
     let key = format!("tls:{host}");
     let connect = format!("{host}:443");
     let certificate = ctx

@@ -37,7 +37,7 @@ fn exists_or_link(path: &Path) -> bool {
 
 /// Classifies the run marker (`active-run`).
 #[must_use]
-pub fn inspect_run_marker(ctx: &Ctx<'_>) -> RunMarkerInfo {
+pub fn inspect_run_marker(ctx: &Ctx) -> RunMarkerInfo {
     let none = |kind, detail: &str| RunMarkerInfo {
         kind,
         detail: detail.to_owned(),
@@ -81,7 +81,7 @@ pub fn inspect_run_marker(ctx: &Ctx<'_>) -> RunMarkerInfo {
     }
 }
 
-pub(super) fn run_marker(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn run_marker(ctx: &Ctx) -> Vec<CheckResult> {
     let info = inspect_run_marker(ctx);
     let mut out = Vec::new();
     match info.kind {
@@ -139,19 +139,19 @@ fn marker_age(now: i64, stamp: i64) -> Option<i64> {
     (stamp <= now).then_some(now - stamp)
 }
 
-pub(super) fn backups(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let now = ctx.now;
     let limit_hours = ctx.settings.missed_run_hours;
     let limit_seconds = i64::try_from(limit_hours * 3600).unwrap_or(i64::MAX);
-    let nightly = state_file(ctx.paths, "last-nightly");
-    let success = state_file(ctx.paths, "last-successful-backup");
-    let aio_success = state_file(ctx.paths, "last-successful-aio-backup");
+    let nightly = state_file(&ctx.paths, "last-nightly");
+    let success = state_file(&ctx.paths, "last-successful-backup");
+    let aio_success = state_file(&ctx.paths, "last-successful-aio-backup");
     let nightly_present = fs::symlink_metadata(&nightly).is_ok_and(|m| m.file_type().is_file());
     if nightly_present {
         let status = read_value(&nightly, "status").unwrap_or_else(|| "unknown".to_owned());
         let finished = read_epoch(&nightly, "finished_at").unwrap_or(0);
-        let reboot_marker = state_file(ctx.paths, "planned-reboot");
+        let reboot_marker = state_file(&ctx.paths, "planned-reboot");
         match marker_age(now, finished)
             .filter(|_| finished > 0 || read_epoch(&nightly, "finished_at").is_some())
         {
@@ -245,7 +245,7 @@ fn backup_marker(
     }
 }
 
-fn aio_backup(ctx: &Ctx<'_>, marker: &Path) -> CheckResult {
+fn aio_backup(ctx: &Ctx, marker: &Path) -> CheckResult {
     let key = "backup:aio-borg";
     if exists_or_link(marker) {
         return match read_epoch(marker, "timestamp") {
@@ -312,7 +312,7 @@ fn recent_file(dir: &Path, depth: u32, window: Duration) -> bool {
     false
 }
 
-fn command_exists(ctx: &Ctx<'_>, name: &str) -> bool {
+fn command_exists(ctx: &Ctx, name: &str) -> bool {
     PRODUCTION_PATH.split(':').any(|dir| {
         ctx.paths
             .root()
@@ -322,7 +322,7 @@ fn command_exists(ctx: &Ctx<'_>, name: &str) -> bool {
     })
 }
 
-fn timeshift_enabled(ctx: &Ctx<'_>) -> bool {
+fn timeshift_enabled(ctx: &Ctx) -> bool {
     match ctx.options.timeshift_enabled {
         Some(flag) => flag,
         None => {
@@ -346,7 +346,7 @@ fn is_snapshot_name(name: &str) -> bool {
         })
 }
 
-fn snapshot_epoch(ctx: &Ctx<'_>, name: &str) -> Option<i64> {
+fn snapshot_epoch(ctx: &Ctx, name: &str) -> Option<i64> {
     let n = |range: std::ops::Range<usize>| name.get(range)?.parse::<i16>().ok();
     let date = jiff::civil::DateTime::new(
         n(0..4)?,
@@ -364,7 +364,7 @@ fn snapshot_epoch(ctx: &Ctx<'_>, name: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_second)
 }
 
-pub(super) fn timeshift(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "backup:timeshift";
     if !timeshift_enabled(ctx) {
         return Vec::new();
@@ -427,11 +427,11 @@ pub(super) fn timeshift(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     }]
 }
 
-pub(super) fn borg_results(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn borg_results(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     for id in ["aio-borg", "manual-borg"] {
         let key = format!("borgcheck:{id}");
-        let file = state_file(ctx.paths, &format!("borg-check-{id}"));
+        let file = state_file(&ctx.paths, &format!("borg-check-{id}"));
         let Ok(meta) = fs::symlink_metadata(&file) else {
             out.push(CheckResult::fail_now(
                 &key,
@@ -478,9 +478,9 @@ pub(super) fn borg_results(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     out
 }
 
-pub(super) fn offsite_pull(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn offsite_pull(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "offsite:pull";
-    let file = state_file(ctx.paths, "last-offsite-pull");
+    let file = state_file(&ctx.paths, "last-offsite-pull");
     let Ok(meta) = fs::symlink_metadata(&file) else {
         return Vec::new();
     };
@@ -518,9 +518,9 @@ pub(super) fn offsite_pull(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     }]
 }
 
-pub(super) fn tools_review(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub(super) fn tools_review(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "tools:review";
-    let file = state_file(ctx.paths, "tool-versions");
+    let file = state_file(&ctx.paths, "tool-versions");
     if !exists_or_link(&file) {
         return vec![CheckResult::fail_now(
             key,
@@ -550,8 +550,8 @@ pub(super) fn tools_review(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     }]
 }
 
-pub(super) fn tick(ctx: &Ctx<'_>) -> Vec<CheckResult> {
-    let schedule = state_file(ctx.paths, "schedule-state");
+pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
+    let schedule = state_file(&ctx.paths, "schedule-state");
     if !fs::symlink_metadata(&schedule).is_ok_and(|m| m.file_type().is_file()) {
         return Vec::new();
     }

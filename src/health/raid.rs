@@ -51,11 +51,15 @@ pub(super) fn run(run: &mut Run) {
         if !array.is_empty()
             && let Some(found) = SYNC.captures(line)
         {
-            // "recoverying" is the Bash wording, kept until V-007 is decided.
+            // V-007: "recovering", not the Bash typo "recoverying".
+            let action = match &found[1] {
+                "recovery" => "recovering".to_owned(),
+                other => format!("{other}ing"),
+            };
             run.report(
                 &format!("raid:{array}-sync"),
                 Severity::Notice,
-                &format!("The RAID {array} is {}ing ({} %).", &found[1], &found[2]),
+                &format!("The RAID {array} is {action} ({} %).", &found[2]),
             );
         }
     }

@@ -499,6 +499,26 @@ fn a_running_sync_is_only_a_notice() {
 }
 
 #[test]
+fn a_running_recovery_reads_recovering() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    journal(&bench, SINCE_DEFAULT, "", "");
+    bench.write(
+        "proc/mdstat",
+        "md127 : active raid1 sdb1[1] sdd1[0]\n      1953381376 blocks super 1.2 [2/1] [U_]\n      [=>...................]  recovery = 3.0% (60/1953) finish=1.0min\n",
+    );
+    // A rebuilding array is degraded, so this run also alerts; only the text counts here.
+    let _ = run(&env(&bench, NOW));
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(
+        state.contains("The RAID md127 is recovering (3.0 %)."),
+        "{state}"
+    );
+}
+
+#[test]
 fn kernel_lines_are_classified_by_the_first_matching_rule() {
     let cases = [
         (

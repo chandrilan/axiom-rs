@@ -133,6 +133,12 @@ pub trait Runner: Send + Sync {
     fn run(&self, command: &Command) -> Result<Output>;
 }
 
+impl<T: Runner + ?Sized> Runner for std::sync::Arc<T> {
+    fn run(&self, command: &Command) -> Result<Output> {
+        (**self).run(command)
+    }
+}
+
 /// The fixed `PATH` of production runs (never the caller's).
 pub const PRODUCTION_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 

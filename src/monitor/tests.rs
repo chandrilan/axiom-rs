@@ -8,6 +8,7 @@ use crate::monitor;
 use crate::notify::Level;
 use crate::testing::{Bench, fixture, section};
 use jiff::tz::TimeZone;
+use std::sync::Arc;
 
 const NOW: i64 = 1_796_899_100;
 
@@ -427,27 +428,27 @@ fn server() -> Bench {
     b
 }
 
-fn run_checks(b: &Bench, started_by_tick: bool) -> Vec<CheckResult> {
-    let zone = berlin();
-    let settings = Settings::default();
-    let list = MonitorList::load(&b.paths.config_dir().join("monitor.list"));
-    let options = Options {
-        timeshift_enabled: Some(true),
-        hostname: "srv".to_owned(),
-        long_run_limit: 43_200,
-        ..Options::default()
-    };
-    let ctx = Ctx {
-        paths: &b.paths,
-        runner: &b.runner,
-        settings: &settings,
-        list: &list,
-        options: &options,
-        zone: &zone,
-        now: NOW,
+fn context(b: &Bench, now: i64, started_by_tick: bool) -> std::sync::Arc<Ctx> {
+    std::sync::Arc::new(Ctx {
+        paths: b.paths.clone(),
+        runner: b.runner.clone(),
+        settings: Settings::default(),
+        list: MonitorList::load(&b.paths.config_dir().join("monitor.list")),
+        options: Options {
+            timeshift_enabled: Some(true),
+            hostname: "srv".to_owned(),
+            long_run_limit: 43_200,
+            ..Options::default()
+        },
+        zone: berlin(),
+        now,
         started_by_tick,
-    };
-    checks::collect(&ctx)
+        deadline: std::time::Duration::from_secs(30),
+    })
+}
+
+fn run_checks(b: &Bench, started_by_tick: bool) -> Vec<CheckResult> {
+    checks::collect(&context(b, NOW, started_by_tick))
 }
 
 #[test]
@@ -874,25 +875,7 @@ fn invalid_monitor_list_is_reported_with_threshold_one() {
 // --- the run -----------------------------------------------------------------
 
 fn run_once(b: &Bench, now: i64, aio: monitor::AioState) -> monitor::Outcome {
-    let zone = berlin();
-    let settings = Settings::default();
-    let list = MonitorList::load(&b.paths.config_dir().join("monitor.list"));
-    let options = Options {
-        timeshift_enabled: Some(true),
-        hostname: "srv".to_owned(),
-        long_run_limit: 43_200,
-        ..Options::default()
-    };
-    let ctx = Ctx {
-        paths: &b.paths,
-        runner: &b.runner,
-        settings: &settings,
-        list: &list,
-        options: &options,
-        zone: &zone,
-        now,
-        started_by_tick: false,
-    };
+    let ctx = context(b, now, false);
     let locks = crate::lock::Locks::open(b.paths.lock_dir()).unwrap();
     monitor::run(&ctx, &locks, &b.notify, &b.logger, aio).unwrap()
 }
@@ -1049,5 +1032,36 @@ fn second_monitor_run_is_skipped_while_the_lock_is_held() {
     assert_eq!(
         run_once(&b, NOW, monitor::AioState::Other),
         monitor::Outcome::Skipped
+    );
+}
+
+struct Hanging(std::sync::Arc<crate::exec::RoutedRunner>);
+
+impl crate::exec::Runner for Hanging {
+    fn run(&self, command: &crate::exec::Command) -> crate::error::Result<crate::exec::Output> {
+        if command.display() == "docker info" {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+        self.0.run(command)
+    }
+}
+
+#[test]
+fn a_blocked_check_is_reported_as_hang_after_the_deadline() {
+    let b = server();
+    let mut ctx = Arc::try_unwrap(context(&b, NOW, false)).ok().unwrap();
+    ctx.runner = Arc::new(Hanging(b.runner.clone()));
+    ctx.deadline = std::time::Duration::from_millis(500);
+    let started = std::time::Instant::now();
+    let results = checks::collect(&Arc::new(ctx));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(
+        detail(&results, "hang:docker"),
+        "the check did not finish within 0s (blocked file system or Docker?)"
+    );
+    assert_eq!(find(&results, "hang:docker").threshold, Some(1));
+    assert!(
+        find(&results, "raid:mdstat").ok,
+        "the other checks still report"
     );
 }

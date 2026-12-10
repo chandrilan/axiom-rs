@@ -11,6 +11,8 @@ use crate::exec::Runner;
 use crate::paths::Paths;
 use jiff::tz::TimeZone;
 use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 pub(crate) use files::file_epoch;
 pub use files::{RunKind, RunMarkerInfo, inspect_run_marker};
@@ -64,28 +66,74 @@ impl Options {
     }
 }
 
-/// Everything a check may look at.
-pub struct Ctx<'a> {
-    pub paths: &'a Paths,
-    pub runner: &'a dyn Runner,
-    pub settings: &'a Settings,
-    pub list: &'a MonitorList,
-    pub options: &'a Options,
-    pub zone: &'a TimeZone,
+/// Everything a check may look at. Owned, so that checks can run on their
+/// own threads and a blocked one can be abandoned.
+pub struct Ctx {
+    pub paths: Paths,
+    pub runner: Arc<dyn Runner>,
+    pub settings: Settings,
+    pub list: MonitorList,
+    pub options: Options,
+    pub zone: TimeZone,
     pub now: i64,
     /// `axiom monitor run` was started by the tick, not by cron.
     pub started_by_tick: bool,
+    /// All checks together must be done by then.
+    pub deadline: Duration,
 }
 
-impl Ctx<'_> {
+/// Time for all checks together.
+pub const JOB_DEADLINE: Duration = Duration::from_mins(2);
+
+impl Ctx {
     pub(crate) fn compose_list(&self) -> PathBuf {
         self.paths.config_dir().join("managed-compose.list")
     }
 }
 
-/// Runs all checks (in parallel) and returns every result, unsorted.
+type Job = Box<dyn FnOnce(&Ctx) -> Vec<CheckResult> + Send>;
+
+fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
+    let mut jobs: Vec<(String, Job)> = vec![
+        ("docker".into(), Box::new(system::docker)),
+        ("stacks".into(), Box::new(system::stacks)),
+        ("systemd".into(), Box::new(system::systemd)),
+        ("storage".into(), Box::new(system::storage)),
+        ("raid".into(), Box::new(system::raid)),
+        ("resources".into(), Box::new(system::resources)),
+        ("backups".into(), Box::new(files::backups)),
+        ("borg-results".into(), Box::new(files::borg_results)),
+        ("tools-review".into(), Box::new(files::tools_review)),
+        ("tick".into(), Box::new(files::tick)),
+        ("offsite-pull".into(), Box::new(files::offsite_pull)),
+        ("timeshift".into(), Box::new(files::timeshift)),
+    ];
+    let mut hosts: Vec<String> = Vec::new();
+    for entry in &ctx.list.http {
+        if let Some(rest) = entry.url.strip_prefix("https://") {
+            hosts.push(rest.split(['/', ':']).next().unwrap_or("").to_owned());
+        }
+        let entry = entry.clone();
+        jobs.push((
+            format!("http:{}", entry.name),
+            Box::new(move |c: &Ctx| vec![system::http(c, &entry)]),
+        ));
+    }
+    hosts.sort();
+    hosts.dedup();
+    for host in hosts {
+        jobs.push((
+            format!("tls:{host}"),
+            Box::new(move |c: &Ctx| vec![system::tls(c, &host)]),
+        ));
+    }
+    jobs
+}
+
+/// Runs all checks in parallel and returns every result, unsorted. A check
+/// that has not finished within the deadline is reported as `hang:<label>`.
 #[must_use]
-pub fn collect(ctx: &Ctx<'_>) -> Vec<CheckResult> {
+pub fn collect(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
     let mut out = Vec::new();
     if let Some(problem) = &ctx.list.problem {
         let path = ctx.paths.config_dir().join("monitor.list");
@@ -105,46 +153,39 @@ pub fn collect(ctx: &Ctx<'_>) -> Vec<CheckResult> {
     } else {
         CheckResult::ok("monitor:cron")
     });
-    let mut hosts: Vec<String> = ctx
-        .list
-        .http
-        .iter()
-        .filter_map(|e| e.url.strip_prefix("https://"))
-        .map(|rest| rest.split(['/', ':']).next().unwrap_or("").to_owned())
-        .collect();
-    hosts.sort();
-    hosts.dedup();
-    let jobs: Vec<Box<dyn Fn() -> Vec<CheckResult> + Send + Sync + '_>> = {
-        let mut jobs: Vec<Box<dyn Fn() -> Vec<CheckResult> + Send + Sync + '_>> = vec![
-            Box::new(|| system::docker(ctx)),
-            Box::new(|| system::stacks(ctx)),
-            Box::new(|| system::systemd(ctx)),
-            Box::new(|| system::storage(ctx)),
-            Box::new(|| system::raid(ctx)),
-            Box::new(|| system::resources(ctx)),
-            Box::new(|| files::backups(ctx)),
-            Box::new(|| files::borg_results(ctx)),
-            Box::new(|| files::tools_review(ctx)),
-            Box::new(|| files::tick(ctx)),
-            Box::new(|| files::offsite_pull(ctx)),
-            Box::new(|| files::timeshift(ctx)),
-        ];
-        for entry in &ctx.list.http {
-            jobs.push(Box::new(move || vec![system::http(ctx, entry)]));
-        }
-        for host in &hosts {
-            jobs.push(Box::new(move || vec![system::tls(ctx, host)]));
-        }
-        jobs
-    };
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = jobs.iter().map(|job| scope.spawn(job)).collect();
-        for handle in handles {
-            if let Ok(results) = handle.join() {
+    let (sender, receiver) = mpsc::channel();
+    let mut pending: Vec<String> = Vec::new();
+    for (index, (label, job)) in jobs(ctx).into_iter().enumerate() {
+        pending.push(label);
+        let (sender, ctx) = (sender.clone(), Arc::clone(ctx));
+        std::thread::spawn(move || {
+            let _ = sender.send((index, job(&ctx)));
+        });
+    }
+    drop(sender);
+    let end = Instant::now() + ctx.deadline;
+    let mut done = vec![false; pending.len()];
+    while done.iter().any(|d| !d) {
+        let wait = end.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(wait) {
+            Ok((index, results)) => {
+                done[index] = true;
                 out.extend(results);
             }
+            Err(_) => break,
         }
-    });
+    }
+    for (label, finished) in pending.iter().zip(&done) {
+        if !finished {
+            out.push(CheckResult::fail_now(
+                &format!("hang:{label}"),
+                &format!(
+                    "the check did not finish within {}s (blocked file system or Docker?)",
+                    ctx.deadline.as_secs()
+                ),
+            ));
+        }
+    }
     out
 }
 

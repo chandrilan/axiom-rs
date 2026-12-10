@@ -13,7 +13,7 @@ mod settings;
 mod state;
 
 pub use list::{HttpEntry, MonitorList};
-pub use run::{AioState, DryRun, Outcome, dry_run, quiet_reason, run};
+pub use run::{AioState, DryRun, Outcome, Prepared, dry_run, prepare, quiet_reason, run};
 pub use settings::{OutOfRange, Settings};
 pub use state::{Entry, Evaluation, Reporter, Store, hold, record_alive, release, status};
 

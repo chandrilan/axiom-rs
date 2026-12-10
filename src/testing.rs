@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub struct Bench {
     pub dir: tempfile::TempDir,
     pub paths: Paths,
-    pub runner: RoutedRunner,
+    pub runner: std::sync::Arc<RoutedRunner>,
     pub notify: RecordingNotify,
     pub logger: Logger,
     #[allow(dead_code)]
@@ -38,7 +38,7 @@ impl Bench {
         Self {
             dir,
             paths,
-            runner: RoutedRunner::new(),
+            runner: std::sync::Arc::new(RoutedRunner::new()),
             notify: RecordingNotify::new(Channel::Matrix),
             logger,
             log,

@@ -7,3 +7,5 @@
 - feat: Health (Phase C, Schritt 1): SMART, RAID, Kernel-Log, Zustandsdatei, `axiom health [status]`
 - feat: History-Anzeige (Phase C, Schritt 1): `axiom history show`, Laufzeitgrenze, Speicherprognose; `Clock` im CLI
 - feat: Monitor (Phase C, Schritt 1): alle Prüfungen (Docker, Stacks, systemd, Speicher, RAID, Ressourcen, Backups, Borg-Check, Tool-Review, Taktgeber, Offsite-Pull, Timeshift, HTTP, TLS, Laufmarker), Zustandsautomat mit Schwelle, Erinnerung und Entwarnung, Ruhezeiten, Lauf mit Sperre, `axiom monitor status|hold|release|run --dry-run`
+- feat: `axiom monitor run`, `axiom health run` und `axiom health accept` in der CLI; Monitor-Prüfungen laufen in eigenen Threads mit 120-s-Frist (`hang:<Prüfung>`)
+- fix(health): RAID-Hinweis „recovering“ statt „recoverying“ (V-007)

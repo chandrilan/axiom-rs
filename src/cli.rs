@@ -8,6 +8,8 @@ use crate::redact::Redactor;
 use jiff::tz::TimeZone;
 use std::io::Write;
 
+mod ops;
+
 /// The time as the commands see it: the current second and the zone for
 /// dates in the output (local time in production, fixed in tests).
 #[derive(Clone, Debug)]
@@ -34,11 +36,13 @@ Usage: axiom [--debug] COMMAND
 Commands:
   config validate   Check the configuration files (syntax, rights, values)
   health [status]   Show the open health findings
+  health run        Run the health checks (SMART, RAID, kernel log)
+  health accept     Accept today's SMART counters as the new baseline
   history show      Show the archive (--month, --kind, --grep, --days)
   monitor status    Show the state of the monitor
   monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
   monitor release   Remove the hold
-  monitor run --dry-run   Run all checks and list the results
+  monitor run [--dry-run]  Run all checks (dry run: only list the results)
   version           Show the installed version
   help              Show this help
 ";
@@ -56,7 +60,8 @@ pub fn run(
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
     // `--debug` must come first; it only affects diagnostics, which the
     // commands available so far do not produce.
-    if words.first() == Some(&"--debug") {
+    let debug = words.first() == Some(&"--debug");
+    if debug {
         words.remove(0);
     }
     match words.as_slice() {
@@ -69,11 +74,22 @@ pub fn run(
             0
         }
         ["config", "validate"] => config_validate(paths, owner, out, err),
+        ["health", sub @ ("run" | "accept")] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::health_run(&services, paths, clock, *sub == "accept", out)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
         ["health"] | ["health", "status"] => match crate::health::show(paths, &clock.zone, out) {
             Ok(()) => 0,
             Err(error) => fail(err, &crate::error::Error::failure(error.to_string())),
         },
-        ["monitor", rest @ ..] => monitor_command(rest, paths, owner, clock, out, err),
+        ["monitor", rest @ ..] => monitor_command(rest, paths, owner, clock, debug, out, err),
         ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
         ["history"] | ["history", "status" | "pack"] => {
             let _ = writeln!(
@@ -142,6 +158,7 @@ fn monitor_command(
     paths: &Paths,
     owner: OwnerCheck,
     clock: &Clock,
+    debug: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
@@ -170,17 +187,10 @@ fn monitor_command(
                 require_root(owner)?;
                 let _ = writeln!(out, "{}", crate::monitor::release(paths)?);
             }
-            ["run", "--dry-run"] => {
+            ["run"] | ["run", "--dry-run"] => {
                 require_root(owner)?;
-                let config = Config::load(paths, owner, &Redactor::new())?;
-                let runner = crate::exec::SystemRunner::with_path(crate::exec::PRODUCTION_PATH);
-                let dry = crate::monitor::dry_run(paths, &config, &runner, &clock.zone, clock.now);
-                for warning in &dry.warnings {
-                    let _ = writeln!(err, "axiom: WARN: {warning}");
-                }
-                for line in &dry.lines {
-                    let _ = writeln!(out, "{line}");
-                }
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::monitor_run(&services, paths, clock, args.len() == 2, out)?;
             }
             _ => return Err(usage()),
         }

@@ -9,6 +9,7 @@ use crate::lock::{Locks, Mode};
 use crate::log::Logger;
 use crate::notify::Notify;
 use std::fs;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Seconds after boot without any check.
@@ -39,8 +40,8 @@ pub enum Outcome {
     Checked(Evaluation),
 }
 
-fn touch_maintenance(ctx: &Ctx<'_>, logger: &Logger) {
-    let path = state_file(ctx.paths, "monitor-maintenance-seen");
+fn touch_maintenance(ctx: &Ctx, logger: &Logger) {
+    let path = state_file(&ctx.paths, "monitor-maintenance-seen");
     if fs::File::create(&path).is_err() {
         logger.warn("Cannot record the maintenance time.");
     }
@@ -48,13 +49,13 @@ fn touch_maintenance(ctx: &Ctx<'_>, logger: &Logger) {
 
 /// `Some(reason)` if the monitor must not check now.
 #[must_use]
-pub fn quiet_reason(ctx: &Ctx<'_>, aio: AioState, logger: &Logger) -> Option<String> {
-    let hold = state_file(ctx.paths, "monitor-hold");
+pub fn quiet_reason(ctx: &Ctx, aio: AioState, logger: &Logger) -> Option<String> {
+    let hold = state_file(&ctx.paths, "monitor-hold");
     if let Some(until) = read_epoch(&hold, "until") {
         if until > ctx.now {
             return Some(format!(
                 "on hold until {}",
-                crate::timefmt::format_epoch(until, ctx.zone, "%F %T")
+                crate::timefmt::format_epoch(until, &ctx.zone, "%F %T")
             ));
         }
         let _ = fs::remove_file(&hold);
@@ -75,7 +76,7 @@ pub fn quiet_reason(ctx: &Ctx<'_>, aio: AioState, logger: &Logger) -> Option<Str
         touch_maintenance(ctx, logger);
         return Some(format!("a maintenance run is active ({})", marker.detail));
     }
-    let aio_file = state_file(ctx.paths, "monitor-aio-quiet-since");
+    let aio_file = state_file(&ctx.paths, "monitor-aio-quiet-since");
     match aio {
         AioState::Busy | AioState::Restore => {
             let name = if aio == AioState::Busy {
@@ -111,7 +112,7 @@ pub fn quiet_reason(ctx: &Ctx<'_>, aio: AioState, logger: &Logger) -> Option<Str
             let _ = fs::remove_file(&aio_file);
         }
     }
-    let seen = state_file(ctx.paths, "monitor-maintenance-seen");
+    let seen = state_file(&ctx.paths, "monitor-maintenance-seen");
     let grace = i64::try_from(ctx.settings.maint_grace_minutes * 60).unwrap_or(0);
     let modified = checks::file_epoch(&seen).unwrap_or(0);
     (seen.is_file() && ctx.now - modified < grace)
@@ -123,7 +124,7 @@ pub fn quiet_reason(ctx: &Ctx<'_>, aio: AioState, logger: &Logger) -> Option<Str
 /// # Errors
 /// Failure if the lock directory or the state file cannot be written.
 pub fn run(
-    ctx: &Ctx<'_>,
+    ctx: &Arc<Ctx>,
     locks: &Locks,
     notify: &dyn Notify,
     logger: &Logger,
@@ -146,28 +147,28 @@ pub fn run(
     if let Some(reason) = quiet_reason(ctx, aio, logger) {
         logger.info(&format!("The monitor stays quiet: {reason}."));
         // A deliberate pause is not a failure.
-        record_alive(ctx.paths, logger, ctx.now);
+        record_alive(&ctx.paths, logger, ctx.now);
         return Ok(Outcome::Quiet(reason));
     }
     let results = checks::collect(ctx);
-    let store_path = state_file(ctx.paths, "monitor-state.tsv");
+    let store_path = state_file(&ctx.paths, "monitor-state.tsv");
     let (mut store, malformed) = Store::load(&store_path);
     for _ in 0..malformed {
         logger.warn("The monitor state contains a malformed line; it is ignored.");
     }
     let redactor = logger.redactor();
-    let evaluation = store.evaluate(&results, ctx.settings, ctx.now, &|t| redactor.apply(t));
+    let evaluation = store.evaluate(&results, &ctx.settings, ctx.now, &|t| redactor.apply(t));
     Reporter {
-        paths: ctx.paths,
+        paths: &ctx.paths,
         notify,
         logger,
         hostname: &ctx.options.hostname,
-        zone: ctx.zone,
+        zone: &ctx.zone,
         now: ctx.now,
     }
     .report(&mut store, &evaluation);
     store.save(&store_path)?;
-    record_alive(ctx.paths, logger, ctx.now);
+    record_alive(&ctx.paths, logger, ctx.now);
     logger.debug(&format!(
         "Monitor run finished: {} new, {} repeated, {} recovered.",
         evaluation.new.len(),
@@ -177,22 +178,23 @@ pub fn run(
     Ok(Outcome::Checked(evaluation))
 }
 
-/// The result of a dry run: the listing and the warnings about settings.
-#[derive(Debug)]
-pub struct DryRun {
-    pub lines: Vec<String>,
+/// Everything the settings and files contribute to a run.
+pub struct Prepared {
+    pub ctx: Arc<Ctx>,
+    /// Warnings about out-of-range settings.
     pub warnings: Vec<String>,
 }
 
-/// Runs every check and lists the results; changes nothing.
+/// Reads settings, list and archive and builds the check context.
 #[must_use]
-pub fn dry_run(
+pub fn prepare(
     paths: &crate::paths::Paths,
     config: &crate::config::Config,
-    runner: &dyn crate::exec::Runner,
+    runner: Arc<dyn crate::exec::Runner>,
     zone: &jiff::tz::TimeZone,
     now: i64,
-) -> DryRun {
+    started_by_tick: bool,
+) -> Prepared {
     let (settings, bad) = super::Settings::from_config(config);
     let warnings = bad.iter().map(super::Settings::warning).collect();
     let list = super::MonitorList::load(&paths.config_dir().join("monitor.list"));
@@ -209,18 +211,34 @@ pub fn dry_run(
             options.long_run_limit,
         );
     }
-    let ctx = Ctx {
-        paths,
-        runner,
-        settings: &settings,
-        list: &list,
-        options: &options,
-        zone,
-        now,
-        started_by_tick: false,
-    };
-    DryRun {
-        lines: checks::dry_run_lines(&checks::collect(&ctx)),
+    Prepared {
+        ctx: Arc::new(Ctx {
+            paths: paths.clone(),
+            runner,
+            settings,
+            list,
+            options,
+            zone: zone.clone(),
+            now,
+            started_by_tick,
+            deadline: checks::JOB_DEADLINE,
+        }),
         warnings,
+    }
+}
+
+/// The result of a dry run: the listing and the warnings about settings.
+#[derive(Debug)]
+pub struct DryRun {
+    pub lines: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Runs every check and lists the results; changes nothing.
+#[must_use]
+pub fn dry_run(prepared: &Prepared) -> DryRun {
+    DryRun {
+        lines: checks::dry_run_lines(&checks::collect(&prepared.ctx)),
+        warnings: prepared.warnings.clone(),
     }
 }
