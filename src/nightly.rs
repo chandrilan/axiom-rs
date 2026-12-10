@@ -384,7 +384,7 @@ impl Nightly<'_> {
         let started = self.now();
         // Only one nightly run at a time. The probe of `Locks::is_held`
         // holds the lock shared for a moment, hence the short wait.
-        let Some(_lock) = self.locks.acquire("nightly", Mode::Exclusive, PROBE_WAIT)? else {
+        let Some(lock) = self.locks.acquire("nightly", Mode::Exclusive, PROBE_WAIT)? else {
             return Err(Error::failure(
                 "Another nightly run is active; this run was not started.",
             ));
@@ -392,7 +392,7 @@ impl Nightly<'_> {
         // A duplicate of the lock descriptor stays open in every step: the
         // night stays locked as long as any step lives, even if this process
         // is killed.
-        let _inherited = _lock.inheritable().ok();
+        let _inherited = lock.inheritable().ok();
         let mut results = Vec::new();
         // One message per night: the steps record facts and collect their
         // routine messages here.
