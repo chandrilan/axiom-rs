@@ -1,0 +1,7 @@
+AXIOM nightly run · 1 failed step(s)
+
+Watchtower · no report (an earlier step failed; Watchtower may not have run)
+apt: 3 packages (zsh, bar, libfoo)
+
+S2
+debian-server · 2026-12-10 03:04 · took 1s

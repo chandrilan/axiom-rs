@@ -355,19 +355,31 @@ impl Facts {
         self.file.is_some()
     }
 
+    /// Everything collected so far (empty if no nightly run collects).
+    #[must_use]
+    pub fn read(&self) -> String {
+        self.file
+            .as_ref()
+            .and_then(|file| fs::read_to_string(file).ok())
+            .unwrap_or_default()
+    }
+
     /// One line `KEY<TAB>VALUE` (redacted, single line); without a nightly
     /// run, or for an invalid key, this does nothing. Never fails.
     pub fn add(&self, logger: &Logger, key: &str, value: &str) {
+        self.add_redacted(logger.redactor(), key, value);
+    }
+
+    /// [`Self::add`] with a redactor instead of a logger (for the sink of the
+    /// notifier, which outlives borrows).
+    pub fn add_redacted(&self, redactor: &crate::redact::Redactor, key: &str, value: &str) {
         let Some(file) = &self.file else {
             return;
         };
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
             return;
         }
-        let value = logger
-            .redactor()
-            .apply(&value.replace('\n', " "))
-            .replace('\t', " ");
+        let value = redactor.apply(&value.replace('\n', " ")).replace('\t', " ");
         if let Ok(mut handle) = OpenOptions::new().append(true).open(file) {
             let _ = writeln!(handle, "{key}\t{value}");
         }

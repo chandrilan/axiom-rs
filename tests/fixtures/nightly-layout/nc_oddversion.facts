@@ -1,0 +1,4 @@
+nextcloud_version	unknown|35.0.1
+aio_backup	confirmed
+aio_update	nextcloud-aio-borgbackup|1
+aio_update	nextcloud-aio-watchtower|2

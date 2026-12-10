@@ -1,0 +1,15 @@
+watchtower_counts	12|3|0|3
+watchtower_update	searxng|searxng/searxng:latest|692ae226a3d3
+watchtower_update	searxng-valkey|valkey/valkey:alpine|ccaebbf234ae
+watchtower_update	wp-valkey|valkey/valkey:alpine|ccaebbf234ae
+nextcloud_version	35.0.2|35.0.3
+aio_update	nextcloud-aio-nextcloud|5f1e2d3c4b5a
+aio_update	nextcloud-aio-apache|9a8b7c6d5e4f
+aio_backup	confirmed
+apt_package	needrestart|3.11-1.1~deb13u1|3.11-1.1~deb13u2
+app_update	calendar|5.0.1
+app_update	deck|1.16.0
+backup_archive	debian-server-2026-11-19_23-29
+backup_size	24.00 GB|233.32 MB
+backup_duration	100
+message	AXIOM boot recovery completed: example

@@ -1,0 +1,7 @@
+watchtower_counts	12|1|0|0
+watchtower_update	searxng|searxng/searxng:latest|692
+watchtower_database	db-postgres|postgres:17|abc
+wordpress_version	wp|6.8.2|6.9.0
+wordpress_version	bad name|1|2
+app_update	deck|1.16.0
+app_update	bad app!|1

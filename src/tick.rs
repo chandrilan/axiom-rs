@@ -1,0 +1,542 @@
+//! The tick (`docs/verhalten/tick-zeitplan.md`): cron runs `axiom tick`
+//! every minute. It decides which scheduled job is due and starts it
+//! detached. It never works itself, never waits for a job and never sends a
+//! message; problems go to the log and to the status file in `/run`.
+
+pub mod command;
+pub mod conf;
+pub mod state;
+
+use crate::defer;
+use crate::error::{Error, Result};
+use crate::fsutil;
+use crate::lock::Locks;
+use crate::log::Logger;
+use crate::paths::Paths;
+use crate::schedule::{self, Decision, Entry, Facts, Slot};
+use conf::{Config, Job};
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+use state::{JobState, State};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// A tick that takes longer than this is an overrun.
+pub const MAX_SECONDS: u64 = 20;
+/// A monitor heartbeat older than this makes the tick start the monitor.
+pub const HEAL_SECONDS: i64 = 1800;
+/// A deferred job is started again every minute for at most this long.
+pub const RETRY_SECONDS: i64 = 1800;
+/// How long an overrun keeps the state word `overrun`.
+const OVERRUN_MEMORY: i64 = 3600;
+/// `PATH` of the tick and of what it starts, never the caller's.
+pub const FIXED_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// Whether the tick works or only reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Run,
+    DryRun,
+}
+
+impl Mode {
+    /// The word in the status file.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::DryRun => "dry-run",
+        }
+    }
+}
+
+/// Starts a program detached from the caller.
+pub trait Spawner {
+    /// Runs `program args` in its own session with stdin from `/dev/null`
+    /// and the output appended to the cron log. `env` is added to the
+    /// environment, `inherit` stays open in the child (a held lock).
+    /// `true` means the process was forked.
+    fn spawn(
+        &self,
+        program: &Path,
+        env: &[(&str, &str)],
+        args: &[&str],
+        inherit: Option<OwnedFd>,
+    ) -> bool;
+}
+
+/// Starts programs through `setsid -f`.
+#[derive(Debug)]
+pub struct SystemSpawner {
+    log: Option<PathBuf>,
+}
+
+impl SystemSpawner {
+    /// `log` is the file for the output (`cron.log`), if its directory exists.
+    #[must_use]
+    pub fn new(paths: &Paths) -> Self {
+        let dir = paths.log_dir();
+        Self {
+            log: dir.is_dir().then(|| dir.join("cron.log")),
+        }
+    }
+}
+
+impl Spawner for SystemSpawner {
+    fn spawn(
+        &self,
+        program: &Path,
+        env: &[(&str, &str)],
+        args: &[&str],
+        inherit: Option<OwnedFd>,
+    ) -> bool {
+        let sink = |log: &Option<PathBuf>| -> Stdio {
+            log.as_ref()
+                .and_then(|f| OpenOptions::new().create(true).append(true).open(f).ok())
+                .map_or_else(Stdio::null, Stdio::from)
+        };
+        let mut command = Command::new("setsid");
+        command.arg("-f").arg("env");
+        for (key, value) in env {
+            command.arg(format!("{key}={value}"));
+        }
+        command
+            .arg(program)
+            .args(args)
+            .env("PATH", FIXED_PATH)
+            .stdin(Stdio::null())
+            .stdout(sink(&self.log))
+            .stderr(sink(&self.log));
+        let started = command.status().is_ok_and(|s| s.success());
+        drop(inherit);
+        started
+    }
+}
+
+/// What the tick would do with a job now, for `axiom schedule check`.
+#[derive(Clone, Debug)]
+pub struct Verdict {
+    pub decision: Decision,
+    /// The current slot; `None` if the job is off.
+    pub slot: Option<Slot>,
+    /// Seconds since the slot.
+    pub late: i64,
+}
+
+/// What the tick reads to judge a job.
+#[derive(Debug)]
+pub struct Judge<'a> {
+    pub locks: &'a Locks,
+    pub zone: &'a TimeZone,
+    pub now: i64,
+}
+
+impl Judge<'_> {
+    /// Applies [`schedule::decide`] to one job.
+    #[must_use]
+    pub fn verdict(&self, job: &Job, state: &JobState) -> Verdict {
+        let slot = Timestamp::from_second(self.now).ok().and_then(|now| {
+            schedule::current_slot(&job.expr, self.zone, now)
+                .ok()
+                .flatten()
+        });
+        let entry = state.slot.as_ref().map(|text| Entry {
+            last_slot: text.clone(),
+            last_slot_epoch: self.slot_epoch(text),
+            last_start: state.start.unwrap_or(0),
+            pause_until: state.paused.unwrap_or(0),
+        });
+        let busy = slot.is_some() && self.locks.is_held(&format!("job-{}", job.spec.name));
+        let decision = schedule::decide(&Facts {
+            entry: entry.as_ref(),
+            slot: slot.as_ref(),
+            every: job.expr.is_every(),
+            catchup: job.catchup,
+            now: self.now,
+            busy,
+        });
+        let late = slot.as_ref().map_or(0, |s| self.now - s.epoch);
+        Verdict {
+            decision,
+            slot,
+            late,
+        }
+    }
+
+    fn slot_epoch(&self, text: &str) -> i64 {
+        text.parse::<DateTime>()
+            .ok()
+            .and_then(|local| Slot::from_local(self.zone, local).ok())
+            .map_or(0, |s| s.epoch)
+    }
+}
+
+/// One tick.
+pub struct Tick<'a> {
+    pub paths: &'a Paths,
+    pub logger: &'a Logger,
+    pub locks: &'a Locks,
+    pub spawner: &'a dyn Spawner,
+    /// The `axiom` program jobs are started with.
+    pub exe: Option<PathBuf>,
+    pub zone: TimeZone,
+    pub now: i64,
+}
+
+/// What changes while a tick looks at the jobs.
+struct Cycle {
+    changed: bool,
+    word: &'static str,
+}
+
+fn read_line(file: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(file).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    fs::read_to_string(file)
+        .ok()
+        .map(|t| t.lines().next().unwrap_or("").to_owned())
+}
+
+fn epoch_of(text: &str) -> Option<i64> {
+    (!text.is_empty() && text.len() <= 12 && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+impl Tick<'_> {
+    fn run_file(&self, name: &str) -> PathBuf {
+        self.paths.run_dir().join(name)
+    }
+
+    /// Runs one tick. `elapsed_ms` tells how long the tick has taken.
+    ///
+    /// # Errors
+    /// An unexpected failure; the status file then says `failed` and the log
+    /// has the reason.
+    pub fn run(&self, mode: Mode, elapsed_ms: &dyn Fn() -> u64) -> Result<()> {
+        let Some(_lock) = self
+            .locks
+            .acquire("tick", Mode_::Exclusive, Duration::ZERO)?
+        else {
+            // A tick still runs: leave a note for the next one.
+            if let Ok(mut file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.run_file("tick-busy"))
+            {
+                let _ = writeln!(file, "{}", self.now);
+            }
+            return Ok(());
+        };
+        let result = self.cycle(mode, elapsed_ms);
+        if let Err(error) = &result {
+            let text = format!(
+                "format=1\nlast_tick={}\nstate=failed\nmode={}\n",
+                self.now,
+                mode.as_str()
+            );
+            let _ = fsutil::write_atomic(&self.run_file("tick-status"), text.as_bytes(), 0o600);
+            self.logger
+                .error(&format!("The tick failed: {}.", error.message()));
+        }
+        result
+    }
+
+    fn cycle(&self, mode: Mode, elapsed_ms: &dyn Fn() -> u64) -> Result<()> {
+        let (mut previous, mut last_overrun) = (String::new(), String::new());
+        if let Ok(text) = fs::read_to_string(self.run_file("tick-status")) {
+            for line in text.lines() {
+                if let Some(v) = line.strip_prefix("state=") {
+                    v.clone_into(&mut previous);
+                } else if let Some(v) = line.strip_prefix("last_overrun=") {
+                    v.clone_into(&mut last_overrun);
+                }
+            }
+        }
+        let mut cycle = Cycle {
+            changed: false,
+            word: "ok",
+        };
+        let config = Config::load(self.paths);
+        if let Some(error) = &config.error {
+            cycle.word = "config-invalid";
+            if previous != "config-invalid" {
+                self.logger.error(&format!(
+                    "schedule.conf is invalid ({error}); the default schedules are used."
+                ));
+            }
+        }
+        let file = match mode {
+            Mode::Run => State::file(self.paths),
+            Mode::DryRun => State::dry_run_file(self.paths),
+        };
+        let mut state = State::read(&file);
+        for job in &config.jobs {
+            self.evaluate(mode, job, &mut state, &mut cycle);
+        }
+        self.heal(mode);
+        if cycle.changed && state.write(&file).is_err() {
+            cycle.word = "failed";
+            self.logger
+                .error(&format!("Cannot write {}.", file.display()));
+        }
+        let busy = fs::read_to_string(self.run_file("tick-busy")).map_or(0, |t| t.lines().count());
+        let elapsed = elapsed_ms();
+        if elapsed > MAX_SECONDS * 1000 {
+            last_overrun = self.now.to_string();
+            self.logger.warn(&format!("The tick took {elapsed} ms."));
+        }
+        if cycle.word == "ok"
+            && epoch_of(&last_overrun).is_some_and(|t| self.now - t < OVERRUN_MEMORY)
+        {
+            cycle.word = "overrun";
+        }
+        if previous != cycle.word && cycle.word != "config-invalid" {
+            let was = if previous.is_empty() {
+                "none"
+            } else {
+                &previous
+            };
+            self.logger
+                .info(&format!("Tick state: {} (was {was}).", cycle.word));
+        }
+        let status = format!(
+            "format=1\nlast_tick={}\nstate={}\nmode={}\nbusy_ticks={busy}\nduration_ms={elapsed}\nlast_overrun={last_overrun}\n",
+            self.now,
+            cycle.word,
+            mode.as_str()
+        );
+        fsutil::write_atomic(&self.run_file("tick-status"), status.as_bytes(), 0o600)
+    }
+
+    /// The program to start, if it exists and can be executed.
+    fn executable(&self) -> Option<&Path> {
+        let exe = self.exe.as_deref()?;
+        fs::metadata(exe)
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .then_some(exe)
+    }
+
+    /// Starts a job under its job lock, which the child inherits.
+    fn start(&self, job: &Job, new_slot: bool) -> bool {
+        let Some(exe) = self.executable() else {
+            return false;
+        };
+        let Ok(Some(lock)) = self.locks.acquire(
+            &format!("job-{}", job.spec.name),
+            Mode_::Exclusive,
+            Duration::ZERO,
+        ) else {
+            return false;
+        };
+        let Ok(held) = lock.inheritable() else {
+            return false;
+        };
+        let mut env = vec![("AXIOM_TICK_JOB", job.spec.name)];
+        if new_slot {
+            env.push(("AXIOM_TICK_NEW_SLOT", "1"));
+        }
+        self.spawner.spawn(exe, &env, job.spec.command, Some(held))
+    }
+
+    fn evaluate(&self, mode: Mode, job: &Job, state: &mut State, cycle: &mut Cycle) {
+        let name = job.spec.name;
+        let mut entry = state.job(name);
+        let judge = Judge {
+            locks: self.locks,
+            zone: &self.zone,
+            now: self.now,
+        };
+        let verdict = judge.verdict(job, &entry);
+        let slot_text = verdict.slot.as_ref().map(|s| s.text.clone());
+        match &verdict.decision {
+            Decision::None => {
+                if slot_text.is_some() {
+                    self.retry(mode, job, &mut entry, cycle);
+                    state.set(name, entry);
+                }
+                return;
+            }
+            Decision::First => {
+                entry.slot = slot_text;
+                "new".clone_into(&mut entry.result);
+                cycle.changed = true;
+                state.set(name, entry);
+                return;
+            }
+            Decision::ClockReset => {
+                self.logger.warn(&format!(
+                    "Scheduled job {name}: its record (slot {}) lies more than a day in the future; the clock was wrong, counting starts anew.",
+                    entry.slot.as_deref().unwrap_or("")
+                ));
+                entry.slot = slot_text;
+                "clock-reset".clone_into(&mut entry.result);
+                entry.start = None;
+                cycle.changed = true;
+                state.set(name, entry);
+                return;
+            }
+            Decision::ClockBackwards => {
+                if cycle.word == "ok" {
+                    cycle.word = "clock-backwards";
+                }
+                return;
+            }
+            _ => {}
+        }
+        let slot = slot_text.unwrap_or_default();
+        entry.slot = Some(slot.clone());
+        cycle.changed = true;
+        let late = verdict.late;
+        match &verdict.decision {
+            Decision::Paused => "paused".clone_into(&mut entry.result),
+            Decision::Missed { late, window } => {
+                "missed".clone_into(&mut entry.result);
+                self.logger.warn(&format!(
+                    "Scheduled job {name} missed its slot {slot} ({late}s late, catch-up window {window}s)."
+                ));
+            }
+            Decision::Busy => {
+                "skipped-running".clone_into(&mut entry.result);
+                self.logger.info(&format!(
+                    "Scheduled job {name} is still running; slot {slot} skipped."
+                ));
+            }
+            Decision::Due => {
+                if mode == Mode::DryRun {
+                    "would-start".clone_into(&mut entry.result);
+                    entry.start = Some(self.now);
+                    self.logger.info(&format!(
+                        "Dry run: would start {name} (slot {slot}, {late}s late)."
+                    ));
+                } else if self.start(job, true) {
+                    "started".clone_into(&mut entry.result);
+                    entry.start = Some(self.now);
+                    if !job.expr.is_every() {
+                        self.logger
+                            .info(&format!("Started {name} (slot {slot}, {late}s late)."));
+                    }
+                } else {
+                    "start-failed".clone_into(&mut entry.result);
+                    self.logger.error(&format!(
+                        "Could not start {name} (slot {slot}): job lock or fork failed."
+                    ));
+                }
+            }
+            _ => {}
+        }
+        state.set(name, entry);
+    }
+
+    /// Starts a deferred job again, as long as the deferral is recent.
+    fn retry(&self, mode: Mode, job: &Job, entry: &mut JobState, cycle: &mut Cycle) {
+        let name = job.spec.name;
+        let Some(stamp) = defer::pending(self.paths, name) else {
+            return;
+        };
+        if mode != Mode::Run {
+            return;
+        }
+        if stamp > self.now || self.now - stamp > RETRY_SECONDS {
+            defer::clear(self.paths, name);
+            return;
+        }
+        if entry.paused.unwrap_or(0) > self.now {
+            return;
+        }
+        if self.locks.is_held(&format!("job-{name}")) {
+            return;
+        }
+        cycle.changed = true;
+        if self.start(job, false) {
+            "retried".clone_into(&mut entry.result);
+            entry.start = Some(self.now);
+        } else {
+            "start-failed".clone_into(&mut entry.result);
+            self.logger.error(&format!(
+                "Could not start {name} again after its deferral: job lock or fork failed."
+            ));
+        }
+    }
+
+    /// Starts the monitor once if it has not run for a long time (it has its
+    /// own cron line).
+    fn heal(&self, mode: Mode) {
+        let heartbeat = read_line(&self.run_file("monitor-heartbeat"))
+            .and_then(|l| epoch_of(l.strip_prefix("started=").unwrap_or(&l)));
+        if let Some(started) = heartbeat {
+            if self.now - started <= HEAL_SECONDS {
+                return;
+            }
+        } else {
+            let uptime = read_line(&self.paths.proc_dir().join("uptime"))
+                .and_then(|l| {
+                    l.split([' ', '.'])
+                        .next()
+                        .and_then(|first| first.parse::<i64>().ok())
+                })
+                .unwrap_or(999_999);
+            if uptime <= HEAL_SECONDS {
+                return;
+            }
+        }
+        let healed = read_line(&self.run_file("tick-heal"))
+            .and_then(|l| epoch_of(&l))
+            .unwrap_or(0);
+        if self.now - healed <= HEAL_SECONDS {
+            return;
+        }
+        let _ = fs::write(self.run_file("tick-heal"), format!("{}\n", self.now));
+        if mode == Mode::DryRun {
+            self.logger.info(&format!(
+                "Dry run: would start the monitor (no heartbeat for {HEAL_SECONDS}s)."
+            ));
+            return;
+        }
+        let Some(exe) = self.executable() else {
+            self.logger
+                .error("The monitor executable is missing or not executable.");
+            return;
+        };
+        if self.spawner.spawn(
+            exe,
+            &[("AXIOM_MONITOR_STARTED_BY", "tick")],
+            &["monitor", "run"],
+            None,
+        ) {
+            self.logger.warn(&format!(
+                "The monitor did not run for {HEAL_SECONDS}s; the tick started it."
+            ));
+        } else {
+            self.logger.error(&format!(
+                "The monitor did not run for {HEAL_SECONDS}s and could not be started."
+            ));
+        }
+    }
+
+    /// Starts a job by hand the way the tick does (`axiom schedule run`).
+    #[must_use]
+    pub fn start_by_hand(&self, job: &Job) -> bool {
+        self.start(job, false)
+    }
+}
+
+/// Alias so the lock mode and the tick mode can both be named `Mode`.
+use crate::lock::Mode as Mode_;
+
+#[cfg(test)]
+mod tests;
+
+/// Error for a tick that is not run as root (checked by the command).
+#[must_use]
+pub fn not_root() -> Error {
+    Error::usage("tick must run as root.")
+}

@@ -1,0 +1,574 @@
+//! The nightly run (`axiom nightly`, `docs/verhalten/nightly.md`): backup,
+//! Timeshift snapshot, updates, app updates and the reboot decision as
+//! steps, each in a child process, then one summary message, the result in
+//! `last-nightly` and the history.
+
+pub mod layout;
+pub mod measure;
+pub mod state;
+
+use crate::error::{Error, Result};
+use crate::history::History;
+use crate::lock::{Locks, Mode, PROBE_WAIT};
+use crate::log::Logger;
+use crate::notify::{Level, Notify};
+use crate::paths::Paths;
+use crate::{fsutil, reboot, timefmt};
+use jiff::tz::TimeZone;
+use layout::{Input, Outcome, format_duration};
+use serde_json::json;
+use state::Status;
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// How long a signalled step may take to stop and put the services back.
+pub const STEP_STOP_GRACE: Duration = Duration::from_mins(30);
+
+/// A step that only warns: a missing snapshot must not stop the updates or
+/// mark the night as failed (operator 2026-11-19).
+const WARN_ONLY: [&str; 1] = ["timeshift"];
+
+/// The outcome of one step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepResult {
+    pub name: String,
+    pub status: i32,
+    pub seconds: u64,
+}
+
+/// The summary of the steps so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    pub text: String,
+    pub failed: u32,
+    pub warned: u32,
+}
+
+/// `name: ok|WARNING (exit status N)|FAILED (exit status N), <duration>`
+/// per step, separated by `; `, from confirmed exit statuses only.
+#[must_use]
+pub fn summarize(results: &[StepResult]) -> Summary {
+    let mut summary = Summary {
+        text: String::new(),
+        failed: 0,
+        warned: 0,
+    };
+    for result in results {
+        let word = if result.status == 0 {
+            "ok".to_owned()
+        } else if WARN_ONLY.contains(&result.name.as_str()) {
+            summary.warned += 1;
+            format!("WARNING (exit status {})", result.status)
+        } else {
+            summary.failed += 1;
+            format!("FAILED (exit status {})", result.status)
+        };
+        if !summary.text.is_empty() {
+            summary.text.push_str("; ");
+        }
+        let _ = write!(
+            summary.text,
+            "{}: {word}, {}",
+            result.name,
+            format_duration(result.seconds)
+        );
+    }
+    summary
+}
+
+/// Runs one AXIOM sub-command as a child process, so that a failure inside
+/// a step ends only that step, and every step takes and releases the
+/// maintenance lock itself. Tests replace it with a double.
+pub trait Steps: Send + Sync {
+    /// Runs `axiom <args>` with the extra environment; the exit status.
+    fn run(&self, args: &[&str], env: &[(String, String)]) -> i32;
+}
+
+/// The real thing: the running binary again, with `AXIOM_NIGHTLY_STEP=1`
+/// (the step belongs to this run and must not wait for it) and the output
+/// going where the nightly run's output goes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemSteps {
+    pub debug: bool,
+}
+
+impl Steps for SystemSteps {
+    fn run(&self, args: &[&str], env: &[(String, String)]) -> i32 {
+        let Ok(program) = std::env::current_exe() else {
+            return 127;
+        };
+        let mut command = std::process::Command::new(program);
+        if self.debug {
+            command.arg("--debug");
+        }
+        command
+            .args(args)
+            .env("AXIOM_NIGHTLY_STEP", "1")
+            .envs(env.iter().map(|(k, v)| (k, v)));
+        match command.status() {
+            Ok(status) => status
+                .code()
+                .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
+            Err(_) => 127,
+        }
+    }
+}
+
+/// What the nightly run needs from the outside.
+pub struct Nightly<'a> {
+    pub paths: &'a Paths,
+    pub logger: &'a Logger,
+    pub notify: &'a dyn Notify,
+    pub history: Option<&'a History>,
+    pub steps: &'a dyn Steps,
+    pub locks: &'a Locks,
+    pub hostname: &'a str,
+    /// Whether the Timeshift step runs.
+    pub timeshift: bool,
+    pub zone: TimeZone,
+    /// Seconds since the epoch, read again each time.
+    pub clock: &'a dyn Fn() -> i64,
+    /// After the result is recorded: measurements, storage forecast, health
+    /// checks (best effort, never delays a step).
+    pub after: &'a dyn Fn(),
+}
+
+/// The private file in which the steps collect facts; removed at the end.
+struct FactsFile {
+    path: PathBuf,
+}
+
+impl FactsFile {
+    /// `<run dir>/.axiom.<alphanumerics>`, mode 0600, as `Facts` expects it.
+    fn create(paths: &Paths) -> std::io::Result<Self> {
+        let run = paths.run_dir();
+        if fs::symlink_metadata(&run).is_err() {
+            fsutil::create_private_dir(&run).map_err(|e| std::io::Error::other(e.to_string()))?;
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let path = run.join(format!(".axiom.{:x}{nanos:08x}", std::process::id()));
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        Ok(Self { path })
+    }
+
+    fn text(&self) -> String {
+        fs::read_to_string(&self.path).unwrap_or_default()
+    }
+}
+
+impl Drop for FactsFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// The value of the last line `key<TAB>value` in a facts text.
+fn last_fact<'t>(facts: &'t str, key: &str) -> Option<&'t str> {
+    facts
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(k, _)| *k == key)
+        .map(|(_, v)| v.trim_matches('\t'))
+        .next_back()
+}
+
+impl Nightly<'_> {
+    fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    fn since(&self, started: i64) -> u64 {
+        u64::try_from(self.now() - started).unwrap_or(0)
+    }
+
+    fn event(&self, kind: &str, fields: &[(&str, serde_json::Value)]) {
+        if let Some(history) = self.history {
+            history.record(self.logger, self.now(), kind, None, fields);
+        }
+    }
+
+    fn marker_exists(&self) -> bool {
+        fs::symlink_metadata(self.paths.run_marker()).is_ok()
+    }
+
+    /// One step: its exit status and duration are recorded; a failed step
+    /// never ends the night.
+    fn step(
+        &self,
+        results: &mut Vec<StepResult>,
+        name: &str,
+        args: &[&str],
+        env: &[(String, String)],
+    ) {
+        let started = self.now();
+        self.logger.info(&format!("Nightly step '{name}' started."));
+        let status = self.steps.run(args, env);
+        let seconds = self.since(started);
+        results.push(StepResult {
+            name: name.to_owned(),
+            status,
+            seconds,
+        });
+        self.event(
+            "step",
+            &[
+                ("run", json!(self.logger.run_id().as_str())),
+                ("s", json!(name)),
+                ("st", json!(status)),
+                ("d", json!(seconds)),
+            ],
+        );
+        if status == 0 {
+            self.logger
+                .info(&format!("Nightly step '{name}' finished successfully."));
+        } else {
+            self.logger.warn(&format!(
+                "Nightly step '{name}' failed with exit status {status}."
+            ));
+        }
+    }
+
+    /// A failed Timeshift step is a warning for the night, but it is alerted
+    /// at once: the updates run next without a fresh way back. The nightly
+    /// run alerts, not the step, so every way to fail is covered.
+    fn timeshift_alert(&self, last: &StepResult, facts: &str) {
+        if last.name != "timeshift" || last.status == 0 {
+            return;
+        }
+        let reason = last_fact(facts, "timeshift_warning")
+            .filter(|r| !r.is_empty())
+            .map_or_else(
+                || {
+                    format!(
+                        "exit status {}, see {}",
+                        last.status,
+                        self.paths.log_file().display()
+                    )
+                },
+                str::to_owned,
+            );
+        if let Some(snapshot) = last_fact(facts, "timeshift_snapshot").filter(|s| !s.is_empty()) {
+            self.notify.notify(
+                Level::Alert,
+                "AXIOM Timeshift cleanup failed",
+                &format!(
+                    "{reason}. The snapshot {snapshot} of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status')."
+                ),
+                None,
+            );
+        } else {
+            self.notify.notify(
+                Level::Alert,
+                "AXIOM Timeshift snapshot failed",
+                &format!(
+                    "{reason}. The updates run now without a fresh way back; 'axiom timeshift status' shows the snapshots."
+                ),
+                None,
+            );
+        }
+    }
+
+    /// True only for a planned-reboot marker that the reboot step of this
+    /// run wrote: same boot, created at or after `start`. An older marker
+    /// must not turn this run into "reboot pending": that state sends no
+    /// message, so the failed steps of every following night would stay
+    /// silent (B-044).
+    fn reboot_requested(&self, start: i64) -> bool {
+        let file = self.paths.planned_reboot_file();
+        if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+            return false;
+        }
+        let (Some(boot), Ok(text)) = (reboot::boot_id(self.paths), fs::read_to_string(&file))
+        else {
+            return false;
+        };
+        let value = |key: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+        };
+        value("boot_id") == Some(boot.as_str())
+            && value("created_at")
+                .filter(|v| !v.is_empty() && v.len() <= 12 && v.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|v| v.parse::<i64>().ok())
+                .is_some_and(|created| created >= start)
+    }
+
+    /// The nightly message; the layout is cosmetic: if it fails or yields
+    /// nothing, the plain summary is sent, so a layout error never costs the
+    /// night's report.
+    fn message(
+        &self,
+        facts: &str,
+        outcome: Outcome,
+        summary: &str,
+        duration_text: &str,
+        failed_steps: u32,
+        note: Option<&str>,
+    ) -> (String, Option<String>) {
+        let stamp = timefmt::format_epoch(self.now(), &self.zone, "%Y-%m-%d %H:%M");
+        let built = layout::compose(&Input {
+            facts,
+            outcome,
+            summary,
+            duration_text,
+            failed_steps,
+            note,
+            hostname: self.hostname,
+            stamp: &stamp,
+        });
+        match built {
+            Ok(message) if !message.text.is_empty() => (message.text, Some(message.html)),
+            _ => {
+                self.logger.warn(
+                    "Could not build the formatted nightly message; sending the plain summary.",
+                );
+                (summary.to_owned(), None)
+            }
+        }
+    }
+
+    /// The whole night. `Ok(Status::Failed)` is a failed night whose
+    /// messages were sent; the process then exits with status 1.
+    ///
+    /// # Errors
+    /// Another nightly run is active, or the lock cannot be taken.
+    #[allow(clippy::too_many_lines)]
+    pub fn run(&self) -> Result<Status> {
+        let started = self.now();
+        // Only one nightly run at a time. The probe of `Locks::is_held`
+        // holds the lock shared for a moment, hence the short wait.
+        let Some(_lock) = self.locks.acquire("nightly", Mode::Exclusive, PROBE_WAIT)? else {
+            return Err(Error::failure(
+                "Another nightly run is active; this run was not started.",
+            ));
+        };
+        let mut results = Vec::new();
+        // One message per night: the steps record facts and collect their
+        // routine messages here.
+        let facts_file = if let Ok(file) = FactsFile::create(self.paths) {
+            Some(file)
+        } else {
+            self.logger
+                .warn("No file for the nightly facts; the steps send their own messages.");
+            None
+        };
+        let mut base_env = vec![(
+            "AXIOM_NIGHTLY_RUN_ID".to_owned(),
+            self.logger.run_id().as_str().to_owned(),
+        )];
+        if let Some(file) = &facts_file {
+            base_env.insert(
+                0,
+                (
+                    "AXIOM_NIGHTLY_FACTS".to_owned(),
+                    file.path.display().to_string(),
+                ),
+            );
+        }
+        let facts_text = || facts_file.as_ref().map(FactsFile::text).unwrap_or_default();
+
+        self.logger.info("Nightly run started.");
+        // A run marker left over by an earlier unconfirmed run would stop
+        // the backup and every later step. Recovery inspects the real state
+        // and restarts what the run left stopped, so the night continues
+        // without manual work.
+        if self.marker_exists() {
+            self.logger
+                .warn("An unfinished run marker exists; recovery runs before the nightly steps.");
+            self.step(&mut results, "recovery", &["boot", "recover"], &base_env);
+        }
+        // Backup failures do not skip the updates: the update policy itself
+        // requires a confirmed backup wherever one is needed.
+        self.step(&mut results, "backup", &["backup", "run"], &base_env);
+        // The system snapshot after the backup and right before the
+        // updates, so every update has a way back.
+        if self.timeshift {
+            self.step(
+                &mut results,
+                "timeshift",
+                &["timeshift", "snapshot"],
+                &base_env,
+            );
+            if let Some(last) = results.last() {
+                self.timeshift_alert(last, &facts_text());
+            }
+        }
+        self.step(&mut results, "updates", &["updates", "run"], &base_env);
+        // Weekly Nextcloud app updates; a no-op except on the configured day.
+        self.step(&mut results, "apps", &["apps", "update"], &base_env);
+
+        // The summary travels with the reboot marker and is sent after the
+        // verified restart.
+        let mut reboot_env = base_env.clone();
+        reboot_env.push((
+            "AXIOM_NIGHTLY_SUMMARY".to_owned(),
+            format!("Nightly run: {}", summarize(&results).text),
+        ));
+        let reboot_from = self.now();
+        self.step(&mut results, "reboot", &["reboot", "run"], &reboot_env);
+
+        let summary = summarize(&results);
+        let duration = self.since(started);
+        let duration_text = format!("took {}", format_duration(duration));
+        let mut text = format!(
+            "Nightly run took {}. {}",
+            format_duration(duration),
+            summary.text
+        );
+        let status;
+        if self.reboot_requested(reboot_from) {
+            // Boot recovery reports the summary after the restart.
+            status = Status::RebootPending;
+            self.logger.info(&format!(
+                "Nightly run finished; a reboot is pending. {text}"
+            ));
+        } else if summary.failed > 0 {
+            status = Status::Failed;
+            let title = format!(
+                "AXIOM nightly run finished with {} failed step(s)",
+                summary.failed
+            );
+            // A marker left over by an unconfirmed run blocks every later
+            // run until recovery has looked at it: say so, with the command.
+            if self.marker_exists() {
+                text.push_str(" An unfinished run marker is left over; as root, run 'axiom boot recover' ('axiom status' shows it) before the next nightly run.");
+            }
+            let (body, html) = self.message(
+                &facts_text(),
+                Outcome::Failed,
+                &text,
+                &duration_text,
+                summary.failed,
+                None,
+            );
+            self.notify
+                .notify(Level::Alert, &title, &body, html.as_deref());
+        } else if summary.warned > 0 {
+            // A warning is not a failed night; the alert went out when the
+            // step failed, so the night's message stays in the info room.
+            status = Status::Ok;
+            let (body, html) = self.message(
+                &facts_text(),
+                Outcome::Warning,
+                &text,
+                &duration_text,
+                0,
+                None,
+            );
+            self.notify.notify(
+                Level::Info,
+                "AXIOM nightly run completed with a warning",
+                &body,
+                html.as_deref(),
+            );
+        } else {
+            status = Status::Ok;
+            let (body, html) =
+                self.message(&facts_text(), Outcome::Ok, &text, &duration_text, 0, None);
+            self.notify.notify(
+                Level::Info,
+                "AXIOM nightly run completed",
+                &body,
+                html.as_deref(),
+            );
+        }
+        if state::write(self.paths, self.now(), status.as_str(), duration, &text).is_err() {
+            self.logger.warn("Could not record the nightly result.");
+        }
+        self.event(
+            "run",
+            &[
+                ("run", json!(self.logger.run_id().as_str())),
+                ("st", json!(status.as_str())),
+                ("d", json!(duration)),
+                ("n", json!(results.len())),
+            ],
+        );
+        // Last, so that the archive never delays a step.
+        (self.after)();
+        self.logger
+            .info(&format!("Nightly run finished: {}.", status.as_str()));
+        Ok(status)
+    }
+}
+
+/// Facts for the sample message (`axiom notify nightly-sample`).
+const SAMPLE_FACTS: &str = "\
+watchtower_counts\t12|3|0|3
+watchtower_update\tsearxng|searxng/searxng:latest|692ae226a3d3
+watchtower_update\tsearxng-valkey|valkey/valkey:alpine|ccaebbf234ae
+watchtower_update\twp-valkey|valkey/valkey:alpine|ccaebbf234ae
+nextcloud_version\t35.0.2|35.0.3
+aio_update\tnextcloud-aio-nextcloud|5f1e2d3c4b5a
+aio_update\tnextcloud-aio-apache|9a8b7c6d5e4f
+aio_backup\tconfirmed
+apt_package\tneedrestart|3.11-1.1~deb13u1|3.11-1.1~deb13u2
+app_update\tcalendar|5.0.1
+app_update\tdeck|1.16.0
+backup_archive\tdebian-server-2026-11-19_23-29
+backup_size\t24.00 GB|233.32 MB
+backup_duration\t100
+message\tAXIOM boot recovery completed: example
+";
+
+/// The sample message: made-up facts, shown to the operator to judge the
+/// layout.
+///
+/// # Errors
+/// Never in practice (the facts are fixed); the layout error otherwise.
+pub fn sample(
+    hostname: &str,
+    stamp: &str,
+) -> std::result::Result<layout::Message, layout::LayoutError> {
+    layout::compose(&Input {
+        facts: SAMPLE_FACTS,
+        outcome: Outcome::Ok,
+        summary: "Nightly run took 12m 35s. backup: ok, 1m 40s; updates: ok, 10m 43s; reboot: ok, 3s (sample)",
+        duration_text: "took 12m 35s (sample)",
+        failed_steps: 0,
+        note: None,
+        hostname,
+        stamp,
+    })
+}
+
+/// The announcement before the restart of the night: the layout with the
+/// facts collected so far, or the plain text. Sent at once, not collected.
+#[must_use]
+pub fn restart_announcement(
+    facts: &str,
+    summary: Option<&str>,
+    note: &str,
+    hostname: &str,
+    stamp: &str,
+) -> (String, Option<String>) {
+    let summary = summary
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Nightly run before the restart.");
+    match layout::compose(&Input {
+        facts,
+        outcome: Outcome::Reboot,
+        summary,
+        duration_text: "restart pending",
+        failed_steps: 0,
+        note: Some(note),
+        hostname,
+        stamp,
+    }) {
+        Ok(message) if !message.text.is_empty() => (message.text, Some(message.html)),
+        _ => (summary.to_owned(), None),
+    }
+}
+
+#[cfg(test)]
+mod tests;

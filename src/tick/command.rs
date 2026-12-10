@@ -1,0 +1,719 @@
+//! `axiom schedule`: show and change the schedules of the tick. Every change
+//! is checked before it is written, logged with its old and new value and
+//! made under `tick.lock`, so the tick never reads a half-written file.
+
+use super::conf::{self, Config, JOB_LIST, Job, SPECS};
+use super::state::{JobState, State};
+use super::{Judge, Spawner, Tick};
+use crate::error::{Error, Result};
+use crate::fsutil::{self, OwnerCheck};
+use crate::lock::{Locks, Mode};
+use crate::log::Logger;
+use crate::paths::Paths;
+use crate::schedule::{self, Catchup, Decision, EXAMPLES, Expr};
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// How long a change waits for the tick.
+pub const LOCK_WAIT: Duration = Duration::from_secs(10);
+/// A pause lasts at most this long.
+const PAUSE_MAX: i64 = 7 * 86_400;
+/// Longer pauses (and `off`) of guarded jobs need `--force`.
+const GUARD_MAX: i64 = 86_400;
+
+/// What the jobs that protect the server would lose.
+fn guarded(job: &str) -> Option<&'static str> {
+    match job {
+        "nightly" => Some("no backup, no Timeshift snapshot, no updates and no reboot"),
+        "recovery-check" => {
+            Some("no check every 10 minutes that restarts what an interrupted run left stopped")
+        }
+        _ => None,
+    }
+}
+
+/// Everything the command needs.
+pub struct Schedule<'a> {
+    pub paths: &'a Paths,
+    pub logger: &'a Logger,
+    pub locks: &'a Locks,
+    pub spawner: &'a dyn Spawner,
+    pub exe: Option<PathBuf>,
+    pub zone: TimeZone,
+    pub now: i64,
+    pub owner: OwnerCheck,
+    /// How long a change waits for the tick (ten seconds in production).
+    pub lock_wait: Duration,
+}
+
+fn text(out: &mut dyn Write, line: &str) {
+    let _ = writeln!(out, "{line}");
+}
+
+impl Schedule<'_> {
+    fn local(&self) -> DateTime {
+        self.zone
+            .to_datetime(Timestamp::from_second(self.now).unwrap_or(Timestamp::UNIX_EPOCH))
+    }
+
+    fn stamp(&self, epoch: i64) -> String {
+        self.zone
+            .to_datetime(Timestamp::from_second(epoch).unwrap_or(Timestamp::UNIX_EPOCH))
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string()
+    }
+
+    /// `in 3 h 12 min`, `tomorrow 03:00` or `2026-12-01 (Tue) 07:00`.
+    fn when(&self, target: DateTime) -> String {
+        let now = self.local();
+        let days = i64::from((target.date() - now.date()).get_days());
+        let minutes = |t: DateTime| i64::from(t.hour()) * 60 + i64::from(t.minute());
+        let diff = days * 1440 + minutes(target) - minutes(now);
+        match days {
+            0 if diff >= 60 => format!("in {} h {} min", diff / 60, diff % 60),
+            0 => format!("in {diff} min"),
+            1 => format!("tomorrow {:02}:{:02}", target.hour(), target.minute()),
+            _ => format!(
+                "{:04}-{:02}-{:02} ({}) {:02}:{:02}",
+                target.year(),
+                target.month(),
+                target.day(),
+                ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                    [usize::from(target.weekday().to_monday_zero_offset().cast_unsigned())],
+                target.hour(),
+                target.minute()
+            ),
+        }
+    }
+
+    fn next_text(&self, job: &Job) -> String {
+        schedule::next_slot(&job.expr, self.local())
+            .map_or_else(|| "never (off)".to_owned(), |t| self.when(t))
+    }
+
+    fn last_text(&self, state: &JobState) -> String {
+        let mut out = state.slot.clone().unwrap_or_else(|| "none".to_owned());
+        if !state.result.is_empty() {
+            out.push(' ');
+            out.push_str(&state.result);
+        }
+        if let Some(start) = state.start {
+            let _ = write!(out, ", started {}", self.stamp(start));
+        }
+        out
+    }
+
+    fn pause_text(&self, state: &JobState) -> Option<String> {
+        state
+            .paused
+            .filter(|p| *p > self.now)
+            .map(|p| format!("paused until {}", self.stamp(p)))
+    }
+
+    fn require_root(&self) -> Result<()> {
+        if self.owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
+            return Err(Error::usage("This operation must be run as root."));
+        }
+        Ok(())
+    }
+
+    fn config_for_show(&self) -> Config {
+        let config = Config::load(self.paths);
+        if let Some(error) = &config.error {
+            self.logger.warn(&format!(
+                "{} is invalid ({error}); the tick uses the default schedules.",
+                Config::file(self.paths).display()
+            ));
+        }
+        config
+    }
+
+    /// The tick lock, waiting up to ten seconds.
+    fn lock(&self) -> Result<crate::lock::Lock> {
+        self.locks
+            .acquire("tick", Mode::Exclusive, self.lock_wait)?
+            .ok_or_else(|| Error::failure("The tick is busy; try again in a minute."))
+    }
+
+    /// The configuration for a change; a broken file is never overwritten
+    /// with defaults behind the operator's back.
+    fn config_for_change(&self) -> Result<Config> {
+        let config = Config::load(self.paths);
+        match &config.error {
+            Some(error) => Err(Error::config(format!(
+                "{} is invalid ({error}). Fix it by hand ('axiom schedule check' shows the problem) or remove it to return to the defaults.",
+                Config::file(self.paths).display()
+            ))),
+            None => Ok(config),
+        }
+    }
+
+    fn write_config(&self, config: &Config) -> Result<()> {
+        let file = Config::file(self.paths);
+        let dir = self.paths.config_dir();
+        if fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(Error::config(format!(
+                "{} must not be a symlink.",
+                dir.display()
+            )));
+        }
+        if !dir.is_dir() {
+            fs::create_dir_all(&dir)
+                .and_then(|()| fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)))
+                .map_err(|e| Error::failure(format!("Cannot create {}: {e}", dir.display())))?;
+        }
+        fsutil::write_atomic(&file, config.render().as_bytes(), 0o600)
+            .map_err(|_| Error::failure(format!("Cannot write {}.", file.display())))
+    }
+
+    fn write_state(&self, state: &State) -> Result<()> {
+        let file = State::file(self.paths);
+        fsutil::create_private_dir(&self.paths.state_dir())?;
+        state
+            .write(&file)
+            .map_err(|_| Error::failure(format!("Cannot write {}.", file.display())))
+    }
+
+    /// The job, or the usage error with the job list.
+    fn job_named<'c>(config: &'c Config, name: &str) -> Result<&'c Job> {
+        conf::spec(name).map_or_else(
+            || {
+                Err(Error::usage(format!(
+                    "Unknown job '{name}'. Jobs: {JOB_LIST}. Example: axiom schedule nightly 02:30"
+                )))
+            },
+            |spec| Ok(config.job(spec.name)),
+        )
+    }
+
+    /// Dispatches the words after `axiom schedule`. `--force` is taken out
+    /// before.
+    ///
+    /// # Errors
+    /// Usage, configuration or failure errors with the messages of the
+    /// Bash version.
+    pub fn command(&self, words: &[&str], out: &mut dyn Write) -> Result<()> {
+        let force = words.contains(&"--force");
+        let words: Vec<&str> = words.iter().copied().filter(|w| *w != "--force").collect();
+        self.require_root()?;
+        match words.as_slice() {
+            [] => self.overview(out),
+            ["help" | "--help"] | ["help" | "--help", ..] => {
+                let _ = write!(out, "{}", help());
+                Ok(())
+            }
+            ["check", ..] => self.check(out),
+            ["pause", rest @ ..] => self.pause(rest, force),
+            ["resume", rest @ ..] => self.resume(rest),
+            ["run", rest @ ..] => self.run_now(rest.first().copied().unwrap_or("")),
+            ["reset", rest @ ..] => self.reset(rest),
+            [job] => self.show(job, out),
+            [job, catchup, value] if catchup.eq_ignore_ascii_case("catchup") => {
+                self.set_catchup(job, value)
+            }
+            [job, catchup] if catchup.eq_ignore_ascii_case("catchup") => self.set_catchup(job, ""),
+            [job, expression @ ..] => self.set(job, &expression.join(" "), force, out),
+        }
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn overview(&self, out: &mut dyn Write) -> Result<()> {
+        let config = self.config_for_show();
+        let state = State::read(&State::file(self.paths));
+        text(
+            out,
+            &format!(
+                "{:<15} {:<30} {:<26} {}",
+                "JOB", "SCHEDULE", "NEXT", "LAST SLOT"
+            ),
+        );
+        for spec in &SPECS {
+            let job = config.job(spec.name);
+            let entry = state.job(spec.name);
+            let next = self
+                .pause_text(&entry)
+                .unwrap_or_else(|| self.next_text(job));
+            text(
+                out,
+                &format!(
+                    "{:<15} {:<30} {:<26} {}",
+                    spec.name,
+                    job.expr_text,
+                    next,
+                    self.last_text(&entry)
+                ),
+            );
+        }
+        let status = fs::read_to_string(self.paths.run_dir().join("tick-status"));
+        match status {
+            Ok(status) => {
+                for line in status.lines() {
+                    let value = line.split_once('=').map_or("", |(_, v)| v);
+                    if line.starts_with("last_tick=") {
+                        let last: i64 = value.parse().unwrap_or(0);
+                        let _ = write!(out, "tick: last run {}s ago", self.now - last);
+                    } else if line.starts_with("state=") {
+                        let _ = write!(out, ", state {value}");
+                    } else if line.starts_with("mode=") {
+                        let _ = writeln!(out, ", mode {value}");
+                    }
+                }
+            }
+            Err(_) => text(
+                out,
+                "tick: no run recorded since the boot (is the cron line \"* * * * * ... axiom tick\" in place?)",
+            ),
+        }
+        Ok(())
+    }
+
+    fn show(&self, name: &str, out: &mut dyn Write) -> Result<()> {
+        let config = Config::load(self.paths);
+        let job = Self::job_named(&config, name)?;
+        let config = self.config_for_show();
+        let job = config.job(job.spec.name);
+        let entry = State::read(&State::file(self.paths)).job(name);
+        text(
+            out,
+            &format!(
+                "job:        {} (runs \"axiom {}\")\nschedule:   {}\ncatchup:    {}\ndefault:    {} (catchup {})",
+                name,
+                job.spec.command.join(" "),
+                job.expr_text,
+                job.catchup_text,
+                job.spec.default_expr,
+                job.spec.default_catchup
+            ),
+        );
+        text(out, &format!("last slot:  {}", self.last_text(&entry)));
+        if let Some(pause) = self.pause_text(&entry) {
+            text(out, &format!("pause:      {pause}"));
+        }
+        let mut at = self.local();
+        for i in 1..=5 {
+            let Some(next) = schedule::next_slot(&job.expr, at) else {
+                text(out, "next runs:  none (off)");
+                break;
+            };
+            at = next;
+            let when = self.when(next);
+            if i == 1 {
+                text(out, &format!("next runs:  {when}"));
+            } else {
+                text(out, &format!("            {when}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn set(&self, name: &str, expression: &str, force: bool, out: &mut dyn Write) -> Result<()> {
+        let config = Config::load(self.paths);
+        let job = Self::job_named(&config, name)?;
+        let spec = job.spec;
+        let expression = if expression.eq_ignore_ascii_case("default") {
+            spec.default_expr.to_owned()
+        } else {
+            expression.to_lowercase()
+        };
+        let parsed = schedule::parse(&expression).map_err(|e| {
+            let e = e
+                .split_once(". Allowed: ")
+                .map_or(e.clone(), |(what, _)| format!("{what}. Forms: {EXAMPLES}"));
+            Error::usage(e)
+        })?;
+        if parsed == Expr::Off
+            && !force
+            && let Some(loss) = guarded(name)
+        {
+            return Err(Error::usage(format!(
+                "Taking {name} off the schedule means {loss}. Add --force if that is really wanted."
+            )));
+        }
+        let _lock = self.lock()?;
+        let mut config = self.config_for_change()?;
+        let job = config
+            .jobs
+            .iter_mut()
+            .find(|j| j.spec.name == name)
+            .expect("known job");
+        let old = std::mem::replace(&mut job.expr_text, expression.clone());
+        job.expr = parsed;
+        let job = job.clone();
+        self.write_config(&config)?;
+        let mut state = State::read(&State::file(self.paths));
+        if let Some(slot) = schedule::previous_slot(&job.expr, self.local())
+            && let Ok(slot) = schedule::Slot::from_local(&self.zone, slot)
+        {
+            let mut entry = state.job(name);
+            entry.slot = Some(slot.text);
+            "rescheduled".clone_into(&mut entry.result);
+            state.set(name, entry);
+            self.write_state(&state)?;
+        }
+        self.logger.info(&format!(
+            "Schedule of {name} changed from '{old}' to '{expression}'."
+        ));
+        if job.expr == Expr::Off
+            && let Some(loss) = guarded(name)
+        {
+            self.logger.warn(&format!("{name} is off: {loss}."));
+        }
+        text(
+            out,
+            &format!("{name}: {expression}; next run {}", self.next_text(&job)),
+        );
+        Ok(())
+    }
+
+    fn set_catchup(&self, name: &str, value: &str) -> Result<()> {
+        let config = Config::load(self.paths);
+        let job = Self::job_named(&config, name)?;
+        let spec = job.spec;
+        let value = value.to_lowercase();
+        let value = if value == "default" {
+            spec.default_catchup.to_owned()
+        } else {
+            value
+        };
+        let window = Catchup::parse(&value).map_err(|_| {
+            Error::usage(format!(
+                "Usage: axiom schedule {name} catchup 0|<N>h|<N>d|any|default (for example 2h)."
+            ))
+        })?;
+        let _lock = self.lock()?;
+        let mut config = self.config_for_change()?;
+        let job = config
+            .jobs
+            .iter_mut()
+            .find(|j| j.spec.name == name)
+            .expect("known job");
+        let old = std::mem::replace(&mut job.catchup_text, value.clone());
+        job.catchup = window;
+        self.write_config(&config)?;
+        self.logger.info(&format!(
+            "Catch-up window of {name} changed from '{old}' to '{value}'."
+        ));
+        Ok(())
+    }
+
+    /// The jobs a `pause`, `resume` or `reset` names.
+    fn targets(target: &str) -> Result<Vec<&'static str>> {
+        if target == "all" {
+            return Ok(SPECS.iter().map(|s| s.name).collect());
+        }
+        conf::spec(target).map(|s| vec![s.name]).ok_or_else(|| {
+            Error::usage(format!(
+                "Unknown job '{target}'. Jobs: {JOB_LIST}. Example: axiom schedule nightly 02:30"
+            ))
+        })
+    }
+
+    fn pause(&self, args: &[&str], force: bool) -> Result<()> {
+        let target = args.first().copied().unwrap_or("");
+        let duration = args.get(1).copied().unwrap_or("1h");
+        let jobs = Self::targets(target)?;
+        let seconds = parse_duration(duration).ok_or_else(|| {
+            Error::usage("Usage: axiom schedule pause <job|all> [DURATION], DURATION like 30m, 2h, 3d (default 1h, at most 7d).")
+        })?;
+        if seconds > PAUSE_MAX {
+            return Err(Error::usage("A pause lasts at most 7 days (7d)."));
+        }
+        for job in &jobs {
+            if let Some(loss) = guarded(job)
+                && seconds > GUARD_MAX
+                && !force
+            {
+                return Err(Error::usage(format!(
+                    "Pausing {job} for more than 24 h means {loss}. Add --force if that is really wanted."
+                )));
+            }
+        }
+        let _lock = self.lock()?;
+        let mut state = State::read(&State::file(self.paths));
+        for job in &jobs {
+            let mut entry = state.job(job);
+            entry.paused = Some(self.now + seconds);
+            state.set(job, entry);
+        }
+        self.write_state(&state)?;
+        self.logger.info(&format!(
+            "Paused {target} for {duration} (until {}).",
+            self.stamp(self.now + seconds)
+        ));
+        Ok(())
+    }
+
+    fn resume(&self, args: &[&str]) -> Result<()> {
+        let target = args.first().copied().unwrap_or("");
+        let jobs = Self::targets(target)?;
+        let _lock = self.lock()?;
+        let mut state = State::read(&State::file(self.paths));
+        for job in &jobs {
+            let mut entry = state.job(job);
+            entry.paused = None;
+            state.set(job, entry);
+        }
+        self.write_state(&state)?;
+        self.logger.info(&format!("Pause of {target} ended."));
+        Ok(())
+    }
+
+    fn reset(&self, args: &[&str]) -> Result<()> {
+        let target = args.first().copied().unwrap_or("");
+        let jobs = Self::targets(target)?;
+        let _lock = self.lock()?;
+        let mut state = State::read(&State::file(self.paths));
+        for job in &jobs {
+            state.set(job, JobState::default());
+        }
+        self.write_state(&state)?;
+        self.logger.info(&format!(
+            "Schedule record of {target} reset; the next tick starts counting from its next slot (pauses ended too)."
+        ));
+        Ok(())
+    }
+
+    fn run_now(&self, name: &str) -> Result<()> {
+        let probe = Config::load(self.paths);
+        let spec = Self::job_named(&probe, name)?.spec;
+        let _lock = self.lock()?;
+        if self.locks.is_held(&format!("job-{name}")) {
+            return Err(Error::failure(format!(
+                "{name} is running already; see 'axiom status' and {}.",
+                self.paths.log_file().display()
+            )));
+        }
+        let config = Config::load(self.paths);
+        if let Some(error) = &config.error {
+            self.logger.warn(&format!(
+                "{} is invalid ({error}); the default schedules are used.",
+                Config::file(self.paths).display()
+            ));
+        }
+        let tick = Tick {
+            paths: self.paths,
+            logger: self.logger,
+            locks: self.locks,
+            spawner: self.spawner,
+            exe: self.exe.clone(),
+            zone: self.zone.clone(),
+            now: self.now,
+        };
+        let job = config.job(spec.name);
+        if !tick.start_by_hand(job) {
+            return Err(Error::failure(format!("Could not start {name}.")));
+        }
+        let mut state = State::read(&State::file(self.paths));
+        let mut entry = state.job(name);
+        entry.start = Some(self.now);
+        "started-by-hand".clone_into(&mut entry.result);
+        // A job without a record keeps a slot: otherwise the tick would
+        // treat it as unknown.
+        if entry.slot.is_none()
+            && let Some(slot) = schedule::previous_slot(&job.expr, self.local())
+        {
+            entry.slot = schedule::Slot::from_local(&self.zone, slot)
+                .ok()
+                .map(|s| s.text);
+        }
+        state.set(name, entry);
+        if self.write_state(&state).is_err() {
+            self.logger.warn(&format!(
+                "Cannot record the start in {}.",
+                State::file(self.paths).display()
+            ));
+        }
+        self.logger.info(&format!(
+            "Started {name} by hand; its output goes to {}.",
+            self.paths.log_file().display()
+        ));
+        Ok(())
+    }
+
+    /// Checks the file and shows what the tick would do now. Changes
+    /// nothing.
+    fn check(&self, out: &mut dyn Write) -> Result<()> {
+        let file = Config::file(self.paths);
+        if fs::symlink_metadata(&file).is_ok() {
+            fsutil::check_private(&file, self.owner)?;
+        }
+        let config = Config::load(self.paths);
+        if let Some(error) = &config.error {
+            self.logger.error(&format!("{}: {error}", file.display()));
+        }
+        let state = State::read(&State::file(self.paths));
+        let judge = Judge {
+            locks: self.locks,
+            zone: &self.zone,
+            now: self.now,
+        };
+        for spec in &SPECS {
+            let entry = state.job(spec.name);
+            let verdict = judge.verdict(config.job(spec.name), &entry);
+            let slot = verdict.slot.as_ref().map_or("", |s| s.text.as_str());
+            let reply = match &verdict.decision {
+                Decision::None if verdict.slot.is_none() => "off".to_owned(),
+                Decision::None => format!(
+                    "nothing due (last slot {})",
+                    entry.slot.as_deref().unwrap_or(slot)
+                ),
+                Decision::First => {
+                    format!("first sight: counts from slot {slot}, starts nothing now")
+                }
+                Decision::ClockReset => format!(
+                    "its record (slot {}) lies more than a day ahead: the tick starts counting anew",
+                    entry.slot.as_deref().unwrap_or("")
+                ),
+                Decision::ClockBackwards => format!(
+                    "the clock is behind its last start: nothing starts until it has caught up ('axiom schedule reset {}' starts anew)",
+                    spec.name
+                ),
+                Decision::Paused => format!("slot {slot} is paused"),
+                Decision::Missed { late, .. } => {
+                    format!("slot {slot} would be recorded as missed ({late}s late)")
+                }
+                Decision::Busy => {
+                    format!("slot {slot} would be skipped: the job is still running")
+                }
+                Decision::Due => format!("would start now (slot {slot})"),
+            };
+            text(out, &format!("{:<15} {reply}", spec.name));
+        }
+        if config.error.is_some() {
+            return Err(Error::config(
+                "The schedule file is invalid; the tick uses the default schedules until it is fixed.",
+            ));
+        }
+        self.logger.info("The schedule file is valid.");
+        Ok(())
+    }
+
+    /// The tick's lines in `axiom status`; nothing before the tick was ever
+    /// switched on.
+    ///
+    /// # Errors
+    /// Never; the signature matches the other status parts.
+    pub fn status(&self, out: &mut dyn Write) -> Result<()> {
+        let status_file = self.paths.run_dir().join("tick-status");
+        let state_file = State::file(self.paths);
+        if fs::symlink_metadata(&status_file).is_err() && fs::symlink_metadata(&state_file).is_err()
+        {
+            return Ok(());
+        }
+        let (mut last, mut word) = (String::new(), String::new());
+        let regular = fs::symlink_metadata(&status_file).is_ok_and(|m| m.file_type().is_file());
+        if regular && let Ok(body) = fs::read_to_string(&status_file) {
+            for line in body.lines() {
+                if let Some(v) = line.strip_prefix("last_tick=") {
+                    v.clone_into(&mut last);
+                } else if let Some(v) = line.strip_prefix("state=") {
+                    v.clone_into(&mut word);
+                }
+            }
+        }
+        let valid =
+            !last.is_empty() && last.len() <= 12 && last.bytes().all(|b| b.is_ascii_digit());
+        if valid {
+            let ago = self.now - last.parse::<i64>().unwrap_or(0);
+            let word = if word.is_empty() { "unknown" } else { &word };
+            text(out, &format!("tick: {word}, last tick {ago}s ago"));
+        } else {
+            text(out, "tick: no tick recorded since the boot");
+        }
+        let state = State::read(&state_file);
+        for spec in &SPECS {
+            let entry = state.job(spec.name);
+            if matches!(
+                entry.result.as_str(),
+                "missed" | "start-failed" | "clock-reset"
+            ) {
+                text(out, &format!("  {}: last slot {}", spec.name, entry.result));
+            }
+            if let Some(paused) = entry.paused {
+                let when = self
+                    .pause_text(&entry)
+                    .unwrap_or_else(|| format!("paused until {}", self.stamp(paused)));
+                let _ = paused;
+                text(out, &format!("  {}: {when}", spec.name));
+            }
+        }
+        Ok(())
+    }
+
+    /// `axiom check` fails on an invalid schedule file.
+    ///
+    /// # Errors
+    /// A configuration error for an unsafe or invalid file.
+    pub fn check_settings(&self) -> Result<()> {
+        let file = Config::file(self.paths);
+        if fs::symlink_metadata(&file).is_err() {
+            return Ok(());
+        }
+        fsutil::check_private(&file, self.owner)?;
+        match Config::load(self.paths).error {
+            Some(error) => Err(Error::config(format!(
+                "{} is invalid: {error}; the tick uses the default schedules until it is fixed ('axiom schedule check').",
+                file.display()
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `30m`, `2h`, `3d` as seconds.
+fn parse_duration(text: &str) -> Option<i64> {
+    let text = text.to_lowercase();
+    let (digits, unit) = text.split_at(text.len().checked_sub(1)?);
+    if digits.is_empty()
+        || digits.len() > 5
+        || digits.starts_with('0')
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let unit = match unit {
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return None,
+    };
+    Some(digits.parse::<i64>().ok()? * unit)
+}
+
+/// The text of `axiom schedule help`.
+#[must_use]
+pub fn help() -> String {
+    format!(
+        "\
+axiom schedule                         all jobs: schedule, next run, last slot and result; tick state
+axiom schedule JOB                     one job with its next five runs and its default
+axiom schedule JOB EXPRESSION          change the schedule, e.g. axiom schedule nightly 02:30
+axiom schedule JOB default             back to the default
+axiom schedule JOB off [--force]       no runs by schedule (nightly and recovery-check need --force)
+axiom schedule JOB catchup DURATION    catch-up window: 0, 2h, 1d, any or default
+axiom schedule pause JOB|all [DURATION]  pause, default 1h, at most 7d (30m, 2h, 3d)
+axiom schedule resume JOB|all          end a pause
+axiom schedule run JOB                 start now, the same way as the tick
+axiom schedule reset JOB|all           forget the record (after a wrong clock): count anew from the next slot
+axiom schedule check                   check the file and show what the tick would do now
+
+Expressions (upper or lower case; several times separated by ';', e.g. 06:00; 18:00):
+  03:00                    every day
+  sun 06:00                on these weekdays: mon tue wed thu fri sat sun, weekdays, weekends (mon,thu 22:15)
+  day 1,15 07:00 jan,jul   on these days of the month (1 to 28), optionally only in these months
+  every 10m at :05         every N minutes (1m to 720m) or hours (every 6h at :30), counted from midnight
+  off                      no runs by schedule
+Jobs: {JOB_LIST}.
+"
+    )
+}
+
+#[cfg(test)]
+mod tests;

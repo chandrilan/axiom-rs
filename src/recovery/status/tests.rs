@@ -1,0 +1,143 @@
+use super::*;
+use crate::aio::tests::idle_routes;
+use crate::fsutil::OwnerCheck;
+use crate::lock::Locks;
+use crate::testing::Bench;
+use crate::tick::Spawner;
+use std::os::fd::OwnedFd;
+
+const NOW: i64 = 1_796_868_000;
+const BOOT: &str = "0b9c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4";
+
+struct NoSpawn;
+impl Spawner for NoSpawn {
+    fn spawn(&self, _: &Path, _: &[(&str, &str)], _: &[&str], _: Option<OwnedFd>) -> bool {
+        false
+    }
+}
+
+fn report(bench: &Bench, docker: bool) -> String {
+    let locks = Locks::open(bench.paths.lock_dir()).unwrap();
+    let schedule = Schedule {
+        paths: &bench.paths,
+        logger: &bench.logger,
+        locks: &locks,
+        spawner: &NoSpawn,
+        exe: None,
+        zone: TimeZone::UTC,
+        now: NOW,
+        owner: OwnerCheck::Ignore,
+        lock_wait: Duration::from_millis(10),
+    };
+    let status = Status {
+        paths: &bench.paths,
+        runner: bench.runner.as_ref(),
+        logger: &bench.logger,
+        now: NOW,
+        zone: TimeZone::UTC,
+        has_docker: docker,
+        dyndns: None,
+    };
+    let mut out = Vec::new();
+    status.report(&schedule, &mut out);
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn a_bare_system_reports_what_is_missing() {
+    let bench = Bench::new();
+    let out = report(&bench, false);
+    let head: Vec<&str> = out.lines().take(10).collect();
+    assert_eq!(head[0], "AXIOM status");
+    assert!(
+        head[1].starts_with("boot-id: unknown (cannot read "),
+        "{}",
+        head[1]
+    );
+    assert_eq!(
+        &head[2..],
+        [
+            "last-recorded-boot: none",
+            "last-nightly: none",
+            "active-run: none",
+            "last-successful-backup: none",
+            "last-successful-aio-backup: none",
+            "incidents: none",
+            "aio-state: unknown (docker is not installed)",
+            "managed-compose: list is missing (",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, want)| if i == 7 { head[9] } else { *want })
+        .collect::<Vec<_>>()
+        .as_slice()
+    );
+    assert!(head[9].starts_with("managed-compose: list is missing ("));
+}
+
+#[test]
+fn a_busy_system_shows_boot_runs_ages_incidents_and_services() {
+    let bench = Bench::new();
+    bench.write("proc/sys/kernel/random/boot_id", &format!("{BOOT}\n"));
+    bench.write(
+        "var/lib/axiom/boot-state",
+        &format!("format=1\nboot_id={BOOT}\nupdated_at=1\n"),
+    );
+    bench.write("var/lib/axiom/planned-reboot", "format=1\n");
+    bench.write(
+        "var/lib/axiom/last-nightly",
+        &format!(
+            "format=1\nfinished_at={}\nstatus=ok\nduration_seconds=5\nsummary=x\n",
+            NOW - 90
+        ),
+    );
+    bench.write("var/lib/axiom/last-interrupted-run", "format = 1\nrun_id = \"r9\"\nboot_id = \"b\"\npid = 4\nstarted_at = 77\nphase = \"boot-verify\"\nstatus = \"interrupted\"\n");
+    bench.write(
+        "var/lib/axiom/last-successful-backup",
+        &format!("format=1\ntimestamp={}\n", NOW - 3600),
+    );
+    bench.write(
+        "var/lib/axiom/last-successful-aio-backup",
+        &format!("timestamp={}\n", NOW - 7200),
+    );
+    for n in 1..=7 {
+        bench.write(
+            &format!("var/lib/axiom/incident-2026120{n}T030000-boot.txt"),
+            "x",
+        );
+    }
+    idle_routes(&bench.runner);
+    bench.write(
+        "etc/axiom/managed-compose.list",
+        "# comment\n\n/srv/a/compose.yml\n/srv/b/compose.yml\n",
+    );
+    bench.route(
+        "docker compose -f /srv/a/compose.yml ps --services --status running",
+        "web\ndb\n",
+    );
+    bench.route(
+        "docker compose -f /srv/b/compose.yml ps --services --status running",
+        "",
+    );
+    let out = report(&bench, true);
+    let expected = format!(
+        "AXIOM status\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nplanned-reboot: marker exists\nlast-nightly: ok, finished 90s ago\nlast-interrupted-run: archived\n  run_id=r9\n  started_at=77\n  phase=boot-verify\n  status=interrupted\nlast-successful-backup: 3600s ago\nlast-successful-aio-backup: 7200s ago\nrecent incidents:\n  incident-20261203T030000-boot.txt\n  incident-20261204T030000-boot.txt\n  incident-20261205T030000-boot.txt\n  incident-20261206T030000-boot.txt\n  incident-20261207T030000-boot.txt\naio-state: idle ("
+    );
+    assert!(out.starts_with(&expected), "{out}");
+    assert!(out.contains("\nservices running in /srv/a/compose.yml: web, db\nservices running in /srv/b/compose.yml: none\n"), "{out}");
+}
+
+#[test]
+fn an_active_run_is_shown_before_the_archive() {
+    let bench = Bench::new();
+    bench.write("var/lib/axiom/active-run", "format = 1\nrun_id = \"r1\"\nboot_id = \"b\"\npid = 4\nstarted_at = 5\nphase = \"backup\"\nstatus = \"running\"\n");
+    bench.write("var/lib/axiom/last-interrupted-run", "format = 1\nrun_id = \"old\"\nboot_id = \"b\"\npid = 4\nstarted_at = 5\nphase = \"x\"\nstatus = \"failed\"\n");
+    let out = report(&bench, false);
+    assert!(
+        out.contains(
+            "active-run: present\n  run_id=r1\n  started_at=5\n  phase=backup\n  status=running\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("last-interrupted-run"));
+}

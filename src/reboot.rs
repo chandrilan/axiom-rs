@@ -157,7 +157,8 @@ fn sanitize(env: &Env<'_>, text: &str) -> String {
         .collect()
 }
 
-fn valid_boot_id(text: &str) -> bool {
+#[must_use]
+pub fn valid_boot_id(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
     parts.len() == 5
         && parts
@@ -169,8 +170,14 @@ fn valid_boot_id(text: &str) -> bool {
 /// The current boot id, `None` if it cannot be read.
 #[must_use]
 pub fn read_boot_id(env: &Env<'_>) -> Option<String> {
-    let text =
-        std::fs::read_to_string(env.paths.proc_dir().join("sys/kernel/random/boot_id")).ok()?;
+    boot_id(env.paths)
+}
+
+/// The current boot id of the system below `paths`, `None` if it cannot be
+/// read or is not in UUID form.
+#[must_use]
+pub fn boot_id(paths: &crate::paths::Paths) -> Option<String> {
+    let text = std::fs::read_to_string(paths.proc_dir().join("sys/kernel/random/boot_id")).ok()?;
     let id = text.lines().next()?.to_owned();
     valid_boot_id(&id).then_some(id)
 }
@@ -189,6 +196,8 @@ pub struct Reboot<'a> {
     repository: Option<Lock>,
     /// The nightly summary, if the run is a step of the nightly run.
     summary: Option<String>,
+    /// The host name for the layout of the announcement inside a nightly run.
+    hostname: Option<String>,
 }
 
 impl<'a> Reboot<'a> {
@@ -215,7 +224,16 @@ impl<'a> Reboot<'a> {
             aio_stopped: false,
             repository: None,
             summary,
+            hostname: None,
         }
+    }
+
+    /// Sets the host name; inside a nightly run the announcement then carries
+    /// the night's report in the layout of the nightly message.
+    #[must_use]
+    pub fn with_hostname(mut self, hostname: &str) -> Self {
+        self.hostname = Some(hostname.to_owned());
+        self
     }
 
     fn run_id(&self) -> &str {
@@ -328,14 +346,31 @@ impl<'a> Reboot<'a> {
     /// The message before the restart: the Matrix server runs on this host,
     /// so a message after the stop could only go out by e-mail.
     fn announce(&self) {
-        let mut text = "Restarting now; AIO and the services start again after boot.".to_owned();
+        const NOTE: &str = "Restarting now; AIO and the services start again after boot.";
+        let subject = "AXIOM is restarting the server";
+        if self.env.facts.active() {
+            // The facts file lies below /run and is gone after the restart, so
+            // the announcement goes out at once and carries the night's report.
+            let stamp =
+                crate::timefmt::format_epoch((self.clock)(), &self.env.zone, "%Y-%m-%d %H:%M");
+            let (text, html) = crate::nightly::restart_announcement(
+                &self.env.facts.read(),
+                self.summary.as_deref(),
+                NOTE,
+                self.hostname.as_deref().unwrap_or(""),
+                &stamp,
+            );
+            self.env
+                .notify
+                .notify_direct(Level::Info, subject, &text, html.as_deref());
+            return;
+        }
+        let mut text = NOTE.to_owned();
         if let Some(summary) = self.summary.as_deref().filter(|s| !s.is_empty()) {
             text.push_str("\n\n");
             text.push_str(summary);
         }
-        self.env
-            .notify
-            .notify(Level::Info, "AXIOM is restarting the server", &text, None);
+        self.env.notify.notify(Level::Info, subject, &text, None);
     }
 
     /// `axiom reboot run [--test]`.

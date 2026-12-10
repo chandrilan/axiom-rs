@@ -1,0 +1,3 @@
+watchtower_counts	12|1|0|1
+watchtower_update	x|img|a
+watchtower_database	db1|postgres:17|a

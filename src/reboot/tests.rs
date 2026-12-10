@@ -468,3 +468,24 @@ fn the_marker_values_are_one_redacted_line_of_at_most_500_characters() {
     assert!(valid_boot_id(BOOT));
     assert!(!valid_boot_id("not-a-boot-id"));
 }
+
+#[test]
+fn inside_a_nightly_run_the_announcement_carries_the_night_report_in_the_layout() {
+    let (mut rig, base) = Rig::new(KERNEL);
+    let file = rig.bench.dir.path().join("facts");
+    std::fs::write(&file, "nextcloud_version\t35.0.2|35.0.3\n").unwrap();
+    rig.facts = Facts::at(file);
+    let sim = Sim::new(base);
+    let (result, _) = rig.run(&sim, false, true, Some("Night summary"));
+    result.unwrap();
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent[0].1, "AXIOM is restarting the server");
+    assert!(sent[0].2.contains("Nextcloud 35.0.2"), "{}", sent[0].2);
+    assert!(
+        sent[0]
+            .2
+            .contains("Restarting now; AIO and the services start again after boot."),
+        "{}",
+        sent[0].2
+    );
+}

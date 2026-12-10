@@ -1,0 +1,950 @@
+//! Boot recovery (`docs/verhalten/recovery.md`): after a reboot, or after a
+//! run that left services stopped, verify Docker, the data mounts, AIO and
+//! the managed services, start what is missing and record the boot.
+//!
+//! The only mutating steps are starting services; nothing is mounted
+//! automatically and AIO is only started from a confirmed stopped state.
+
+pub mod boot;
+pub mod status;
+
+use crate::aio::control::{Control, Held};
+use crate::aio::{self, State as AioState};
+use crate::error::{Error, Result};
+use crate::exec::{Attempt, Command, LogOptions, Output, retry, run_logged};
+use crate::job::Env;
+use crate::lock::{Locks, MaintenanceLock, Mode};
+use crate::notify::Level;
+use crate::record::Evidence;
+use crate::services::Managed;
+use crate::state::RunState;
+use boot::{Boot, Kind};
+use serde_json::json;
+use std::cell::Cell;
+use std::fmt::Write as _;
+use std::fs;
+use std::time::Duration;
+
+const DOCKER_ATTEMPTS: u32 = 30;
+const DOCKER_DELAY: Duration = Duration::from_secs(10);
+const VERIFY_ATTEMPTS: u32 = 12;
+const VERIFY_DELAY: Duration = Duration::from_mins(1);
+
+/// The services to start: Compose file and, if recorded, the service names.
+type Plan = Vec<(String, Option<Vec<String>>)>;
+const MAX_ATTEMPTS: u32 = 3;
+const AIO_SETTLE_ATTEMPTS: u32 = 10;
+const AIO_SETTLE_DELAY: Duration = Duration::from_secs(30);
+const STORAGE_PROBE: Duration = Duration::from_secs(30);
+/// A wait is mentioned after this long, then every five minutes.
+const NOTE_AFTER: i64 = 30;
+const NOTE_EVERY: i64 = 300;
+
+/// Where the services to verify come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Recorded,
+    Fallback,
+}
+
+/// Everything boot recovery needs.
+pub struct Recovery<'a> {
+    pub env: &'a Env<'a>,
+    pub state: &'a RunState,
+    pub locks: &'a Locks,
+    /// Managed Compose files in startup order.
+    pub compose: &'a [String],
+    /// Seconds since the epoch, read again each time.
+    pub clock: &'a dyn Fn() -> i64,
+    pub sleep: &'a dyn Fn(Duration),
+    pub has_tool: &'a dyn Fn(&str) -> bool,
+    /// Run as a step of the nightly run (`AXIOM_NIGHTLY_STEP=1`).
+    pub nightly_step: bool,
+}
+
+/// Progress notes of a long wait.
+struct Waiting {
+    start: i64,
+    last: Cell<Option<i64>>,
+}
+
+impl Recovery<'_> {
+    fn run_id(&self) -> &str {
+        self.env.logger.run_id().as_str()
+    }
+
+    fn run_file(&self, name: &str) -> std::path::PathBuf {
+        self.env.paths.run_dir().join(name)
+    }
+
+    fn command(&self, limit: Duration, args: &[&str]) -> Output {
+        let command = Command::new("docker", args, limit);
+        run_logged(
+            self.env.runner,
+            self.env.logger,
+            &command,
+            LogOptions::default(),
+        )
+        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
+    }
+
+    fn waiting(&self) -> Waiting {
+        Waiting {
+            start: (self.clock)(),
+            last: Cell::new(None),
+        }
+    }
+
+    fn wait_note(&self, wait: &Waiting, text: &str) {
+        let now = (self.clock)();
+        let elapsed = now - wait.start;
+        if elapsed < NOTE_AFTER || wait.last.get().is_some_and(|l| now - l < NOTE_EVERY) {
+            return;
+        }
+        wait.last.set(Some(now));
+        self.env
+            .logger
+            .info(&format!("{text} (waiting for {elapsed}s)"));
+    }
+
+    fn phase(&self, phase: &str) {
+        if let Err(error) = self.state.set_phase(self.run_id(), phase) {
+            self.env.logger.warn(&format!(
+                "Cannot record the phase {phase}: {}",
+                error.message()
+            ));
+        }
+    }
+
+    fn finish_marker(&self) {
+        if let Err(error) = self.state.finish(self.run_id()) {
+            self.env.logger.warn(&format!(
+                "Cannot remove the run marker: {}",
+                error.message()
+            ));
+        }
+    }
+
+    // ---- once-per-boot alerts, attempt budget ------------------------
+
+    /// Sends an alert at most once per key until the budget is reset.
+    fn alert_once(&self, key: &str, level: Level, subject: &str, text: &str) {
+        let flag = self.run_file(&format!("alerted-{key}"));
+        if flag.exists() {
+            return;
+        }
+        if fs::write(&flag, "").is_err() {
+            return;
+        }
+        self.env.notify.notify(level, subject, text, None);
+    }
+
+    /// Counts one more attempt; `false` when the budget of this boot is used.
+    fn attempt_allowed(&self) -> bool {
+        let file = self.run_file("recovery-attempts-boot-recovery");
+        let count: u32 = fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.lines().next().map(str::to_owned))
+            .filter(|l| !l.is_empty() && l.len() <= 4 && l.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|l| l.parse().ok())
+            .unwrap_or(0)
+            + 1;
+        if fs::write(&file, format!("{count}\n")).is_err() {
+            return false;
+        }
+        count <= MAX_ATTEMPTS
+    }
+
+    /// A verified recovery closes the incident: budget and once-per-incident
+    /// alerts start again (alerts about the boot itself stay once per boot).
+    fn reset_budget(&self) -> bool {
+        let mut ok = true;
+        for name in [
+            "recovery-attempts-boot-recovery",
+            "alerted-attempts",
+            "alerted-recovery-incomplete",
+            "alerted-docker",
+            "alerted-mounts",
+        ] {
+            let file = self.run_file(name);
+            if file.exists() || fs::symlink_metadata(&file).is_ok() {
+                ok &= fs::remove_file(&file).is_ok();
+            }
+        }
+        ok
+    }
+
+    // ---- evidence ----------------------------------------------------
+
+    /// Keeps an evidence file (never fails the caller). Called after the
+    /// alert, so a slow command cannot delay the message.
+    fn keep_evidence(&self, boot: &Boot, reason: &str, details: Option<&str>) {
+        let mut evidence = Evidence::begin(reason, self.run_id());
+        if let Some(details) = details.filter(|d| !d.is_empty()) {
+            evidence.add_text("details", details);
+        }
+        evidence.add_text(
+            "boot",
+            &format!(
+                "kind={} boot_id={} previous_boot_id={}",
+                boot.kind.as_str(),
+                boot.id,
+                boot.previous_id
+            ),
+        );
+        let phase = self.state.read().ok().flatten().map(|m| m.phase);
+        let runner = self.env.runner;
+        evidence.add_system_state(runner, phase.as_deref(), &[]);
+        let short = Duration::from_secs(15);
+        evidence.add_command(
+            runner,
+            "systemd state",
+            short,
+            &["systemctl", "is-system-running"],
+        );
+        evidence.add_command(
+            runner,
+            "failed units",
+            short,
+            &["systemctl", "--failed", "--no-legend", "--plain"],
+        );
+        evidence.add_command(
+            runner,
+            "Docker service",
+            short,
+            &["systemctl", "status", "docker", "--no-pager", "--lines=30"],
+        );
+        evidence.add_command(
+            runner,
+            "block devices",
+            short,
+            &["lsblk", "-o", "NAME,SIZE,FSTYPE,MOUNTPOINT"],
+        );
+        if let Ok(mdstat) = fs::read_to_string(self.env.paths.mdstat()) {
+            evidence.add_text("/proc/mdstat", &crate::exec::tail_lines(&mdstat, 50));
+        }
+        let long = Duration::from_secs(20);
+        evidence.add_command(
+            runner,
+            "journal of this boot (errors, last 100)",
+            long,
+            &[
+                "journalctl",
+                "-b",
+                "0",
+                "-p",
+                "err",
+                "-n",
+                "100",
+                "--no-pager",
+            ],
+        );
+        if boot.kind == Kind::UnplannedReboot {
+            evidence.add_command(
+                runner,
+                "journal of the previous boot (warnings, last 150)",
+                long,
+                &[
+                    "journalctl",
+                    "-b",
+                    "-1",
+                    "-p",
+                    "warning",
+                    "-n",
+                    "150",
+                    "--no-pager",
+                ],
+            );
+        }
+        let _ = self.env.recorder().keep_evidence("boot", evidence);
+    }
+
+    /// Read-only diagnostics for missing mounts (never fails).
+    fn mount_diagnostics(&self) -> String {
+        let mut details = String::new();
+        if (self.has_tool)("lsblk") {
+            let command = Command::new(
+                "lsblk",
+                &["-o", "NAME,SIZE,FSTYPE,MOUNTPOINT"],
+                STORAGE_PROBE,
+            );
+            let mut output = match self.env.runner.run(&command) {
+                Ok(out) if out.success() => out.combined(),
+                Ok(out) => format!(
+                    "{}\n(the block-device list failed or did not answer within {}s)",
+                    out.combined(),
+                    STORAGE_PROBE.as_secs()
+                ),
+                Err(error) => format!(
+                    "{}\n(the block-device list failed or did not answer within {}s)",
+                    error.message(),
+                    STORAGE_PROBE.as_secs()
+                ),
+            };
+            output = output.trim_end_matches('\n').to_owned();
+            let _ = write!(details, "--- lsblk\n{output}\n");
+        }
+        if let Ok(mdstat) = fs::read_to_string(self.env.paths.mdstat()) {
+            let _ = write!(
+                details,
+                "--- /proc/mdstat\n{}\n",
+                mdstat.trim_end_matches('\n')
+            );
+        }
+        details
+    }
+
+    // ---- boot --------------------------------------------------------
+
+    /// A planned-reboot marker of this boot that is older than the grace
+    /// period means the reboot did not happen.
+    fn discard_stale_planned_reboot(&self, boot: &Boot) -> Result<()> {
+        let paths = self.env.paths;
+        let file = paths.planned_reboot_file();
+        if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+            return Ok(());
+        }
+        if boot::state_value(&file, "boot_id").as_deref() != Some(boot.id.as_str()) {
+            return Ok(());
+        }
+        let Some(created) = boot::state_value(&file, "created_at")
+            .filter(|c| !c.is_empty() && c.len() <= 12 && c.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|c| c.parse::<i64>().ok())
+        else {
+            return Ok(());
+        };
+        if self.env.now - created < boot::REBOOT_GRACE {
+            return Ok(());
+        }
+        let summary = boot::state_value(&file, "summary").unwrap_or_default();
+        let details = format!(
+            "Summary of the run before the reboot: {}",
+            if summary.is_empty() {
+                "none recorded"
+            } else {
+                &summary
+            }
+        );
+        self.env.recorder().note_incident(
+            "reboot",
+            "A planned reboot was prepared but the server did not restart.",
+            Some(&details),
+        );
+        self.alert_once(
+            "reboot-not-happened",
+            Level::Alert,
+            "AXIOM planned reboot did not happen",
+            "A reboot was prepared, but the server is still in the same boot. Services stopped for it are restored by boot recovery.",
+        );
+        self.keep_evidence(
+            boot,
+            "A planned reboot was prepared but the server did not restart.",
+            Some(&details),
+        );
+        fs::remove_file(&file).map_err(|e| Error::failure(e.to_string()))
+    }
+
+    /// Whether this run has to recover anything; `false` after logging why
+    /// not (and after the first boot record was written).
+    fn decide(&self, boot: &mut Boot) -> Result<bool> {
+        let paths = self.env.paths;
+        let logger = self.env.logger;
+        let evidence = paths.run_marker().exists() || paths.backup_services_file().exists();
+        match boot.kind {
+            Kind::FirstRecord => {
+                if evidence {
+                    boot.kind = Kind::RecoveryPending;
+                    logger.info("No previous boot record, but unfinished maintenance evidence exists; recovery continues.");
+                } else {
+                    boot::record(paths, &boot.id, self.env.now)
+                        .map_err(|_| Error::failure("Cannot persist the boot state file."))?;
+                    logger
+                        .info("First boot record created; there is no previous state to recover.");
+                    return Ok(false);
+                }
+            }
+            Kind::SameBoot => {
+                if evidence {
+                    boot.kind = Kind::RecoveryPending;
+                    logger.info("The same boot still has unfinished maintenance evidence; recovery continues.");
+                } else {
+                    logger.info(
+                        "No reboot and no unfinished maintenance evidence; nothing to recover.",
+                    );
+                    return Ok(false);
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    /// Keeps the old run marker as evidence, starts a new one and reports an
+    /// unplanned reboot.
+    fn begin_run(&self, proof: &MaintenanceLock, boot: &Boot) -> Result<()> {
+        let paths = self.env.paths;
+        let marker = paths.run_marker();
+        let fail = |text: &str| {
+            self.env.logger.error(text);
+            Error::failure("Could not preserve the unfinished run marker for recovery.")
+        };
+        if let Ok(meta) = fs::symlink_metadata(&marker) {
+            if !meta.file_type().is_file() {
+                return Err(fail("The active-run marker is not a regular file."));
+            }
+            let archive = boot::interrupted_archive(paths);
+            fs::rename(&marker, &archive)
+                .and_then(|()| {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&archive, fs::Permissions::from_mode(0o600))
+                })
+                .map_err(|_| fail("Cannot archive the unfinished run marker."))?;
+            self.env.logger.warn(&format!(
+                "The unfinished run marker was archived to {} for recovery.",
+                archive.display()
+            ));
+        }
+        if let Some(text) = self.state.begin(
+            proof,
+            self.run_id(),
+            &boot.id,
+            std::process::id(),
+            self.env.now,
+        )? {
+            self.env.logger.warn(&text);
+        }
+        self.phase("boot-inspect");
+        if boot.kind == Kind::UnplannedReboot {
+            let reason = format!(
+                "Unplanned reboot detected (previous boot id: {}).",
+                boot.previous_id
+            );
+            self.env.recorder().note_incident("boot", &reason, None);
+            self.alert_once(
+                "unplanned-reboot",
+                Level::Alert,
+                "AXIOM detected an unplanned reboot",
+                "The server restarted without a planned reboot marker. Boot recovery verifies Docker, the data mounts, AIO and the managed services.",
+            );
+            self.keep_evidence(boot, &reason, None);
+        }
+        Ok(())
+    }
+
+    fn require_docker(&self, boot: &Boot) -> Result<()> {
+        self.phase("boot-wait-docker");
+        let wait = self.waiting();
+        let working = retry(
+            DOCKER_ATTEMPTS,
+            DOCKER_DELAY,
+            |pause| (self.sleep)(pause),
+            |n| {
+                let out = self.command(Duration::from_secs(30), &["info"]);
+                if out.success() {
+                    Attempt::Done(true)
+                } else {
+                    self.wait_note(
+                        &wait,
+                        &format!(
+                            "Still retrying run_command (attempt {n} of {DOCKER_ATTEMPTS} failed, status {})",
+                            out.status_number()
+                        ),
+                    );
+                    Attempt::Retry(false)
+                }
+            },
+        );
+        if working {
+            return Ok(());
+        }
+        let reason = "Docker did not become functional after the boot.";
+        self.env.recorder().note_incident("boot", reason, None);
+        self.alert_once(
+            "docker",
+            Level::Alert,
+            "AXIOM boot recovery failed: Docker is not functional",
+            "Docker did not respond in time after the boot. No data-dependent services were started. Inspect the incident files and Docker on the server.",
+        );
+        self.keep_evidence(boot, reason, None);
+        self.finish_marker();
+        Err(Error::failure(
+            "Boot recovery stopped: Docker is not functional.",
+        ))
+    }
+
+    /// Both data filesystems must be mounted. Never mounts anything.
+    fn check_mounts(&self) -> bool {
+        let mut missing = false;
+        for mount in [self.env.paths.raid_mount(), self.env.paths.backup_mount()] {
+            let shown = mount.display().to_string();
+            let command = Command::new("mountpoint", &["-q", "--", &shown], STORAGE_PROBE);
+            let mounted = self.env.runner.run(&command).is_ok_and(|out| out.success());
+            if !mounted {
+                self.env.logger.error(&format!(
+                    "A required filesystem is not mounted or does not respond: {shown}."
+                ));
+                missing = true;
+            }
+        }
+        !missing
+    }
+
+    fn require_mounts(&self, boot: &Boot) -> Result<()> {
+        self.phase("boot-check-mounts");
+        if self.check_mounts() {
+            return Ok(());
+        }
+        let details = self.mount_diagnostics();
+        let reason =
+            "A required filesystem is not mounted; no data-dependent services were started.";
+        self.env
+            .recorder()
+            .note_incident("boot", reason, Some(&details));
+        self.alert_once(
+            "mounts",
+            Level::Alert,
+            "AXIOM boot recovery failed: required mount is missing",
+            "A required filesystem is not mounted. No data-dependent services were started. See the incident files on the server.",
+        );
+        self.keep_evidence(boot, reason, Some(&details));
+        self.finish_marker();
+        Err(Error::failure(
+            "Boot recovery stopped: a required filesystem is not mounted.",
+        ))
+    }
+
+    // ---- services ----------------------------------------------------
+
+    fn start_all_managed(&self) -> bool {
+        let mut ok = true;
+        for file in self.compose {
+            self.phase("boot-start-services");
+            if !self
+                .command(Duration::from_mins(5), &["compose", "-f", file, "up", "-d"])
+                .success()
+            {
+                self.env
+                    .logger
+                    .error(&format!("Starting all services of {file} failed."));
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    fn start_aio(&self, proof: &MaintenanceLock) -> bool {
+        let logger = self.env.logger;
+        let Ok(Some(lock)) = self.locks.repository("aio-borg", Mode::Exclusive) else {
+            logger.warn("The AIO Borg repository is busy; the AIO start was deferred.");
+            return false;
+        };
+        let Ok(held) = Held::new(proof, &lock) else {
+            return false;
+        };
+        let control = Control::new(self.env, "", self.sleep, self.clock);
+        match control.start(held) {
+            Ok(_) => true,
+            Err(reason) => {
+                logger.warn(&format!(
+                    "AIO start was not confirmed during boot recovery: {reason}"
+                ));
+                false
+            }
+        }
+    }
+
+    fn mastercontainer_running(&self) -> bool {
+        let out = self.command(
+            Duration::from_secs(15),
+            &[
+                "inspect",
+                "--format",
+                "{{.State.Running}}",
+                "nextcloud-aio-mastercontainer",
+            ],
+        );
+        out.success() && out.stdout.trim_end_matches('\n') == "true"
+    }
+
+    /// Brings AIO into a verified running state, never issuing a control
+    /// request from an unverified state.
+    fn ensure_aio_running(&self, proof: &MaintenanceLock) -> bool {
+        let logger = self.env.logger;
+        let wait = self.waiting();
+        let inspect = || aio::inspect(self.env.runner, logger);
+        let mut found = inspect();
+        if found.state == AioState::Unavailable {
+            logger.warn("Waiting for the AIO mastercontainer to start.");
+            let up = retry(
+                30,
+                Duration::from_secs(10),
+                |pause| (self.sleep)(pause),
+                |n| {
+                    if self.mastercontainer_running() {
+                        Attempt::Done(true)
+                    } else {
+                        self.wait_note(
+                            &wait,
+                            &format!(
+                                "Still retrying recovery_mastercontainer_running (attempt {n} of 30 failed, status 1)"
+                            ),
+                        );
+                        Attempt::Retry(false)
+                    }
+                },
+            );
+            if !up {
+                logger.warn("The AIO mastercontainer did not become available.");
+                return false;
+            }
+            found = inspect();
+        }
+        for attempt in 1..=AIO_SETTLE_ATTEMPTS {
+            if !matches!(found.state, AioState::Busy | AioState::Unknown) {
+                break;
+            }
+            self.wait_note(
+                &wait,
+                &format!(
+                    "AIO is still {} after the boot ({}); check {attempt} of {AIO_SETTLE_ATTEMPTS}",
+                    found.state, found.reason
+                ),
+            );
+            (self.sleep)(AIO_SETTLE_DELAY);
+            found = inspect();
+        }
+        match found.state {
+            AioState::Idle => true,
+            AioState::Degraded => {
+                logger.warn(&format!(
+                    "AIO is running in a degraded state: {}",
+                    found.reason
+                ));
+                true
+            }
+            AioState::Stopped => self.start_aio(proof),
+            AioState::Busy | AioState::Unknown => {
+                logger.warn(&format!(
+                    "AIO did not reach a settled state during boot recovery (state: {}; {}).",
+                    found.state, found.reason
+                ));
+                false
+            }
+            AioState::Unavailable => {
+                logger.warn("The AIO mastercontainer stopped again during boot recovery.");
+                false
+            }
+            other => {
+                logger.warn(&format!(
+                    "AIO is {other}; boot recovery will not start it ({}).",
+                    found.reason
+                ));
+                false
+            }
+        }
+    }
+
+    fn verify_services(
+        &self,
+        managed: &Managed<'_>,
+        plan: &[(String, Option<Vec<String>>)],
+    ) -> bool {
+        let logger = self.env.logger;
+        for (file, wanted) in plan {
+            if wanted.as_ref().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            let Ok(running) = managed.running_services(file) else {
+                logger.warn(&format!("Could not verify running services for {file}."));
+                return false;
+            };
+            let names: Vec<String> = if let Some(names) = wanted {
+                names.clone()
+            } else {
+                let out = self.command(
+                    Duration::from_secs(30),
+                    &["compose", "-f", file, "config", "--services"],
+                );
+                if !out.success() {
+                    logger.warn(&format!("Could not list the defined services of {file}."));
+                    return false;
+                }
+                let names: Vec<String> = out
+                    .stdout
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if names.is_empty() {
+                    logger.warn(&format!(
+                        "{file} defines no services; the fallback start cannot be verified."
+                    ));
+                    return false;
+                }
+                names
+            };
+            for service in names {
+                if !running.contains(&service) {
+                    logger.warn(&format!(
+                        "Service {service} in {file} is not running after recovery."
+                    ));
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Mounts, AIO health and the started services.
+    fn verify_post_boot(
+        &self,
+        managed: &Managed<'_>,
+        plan: &[(String, Option<Vec<String>>)],
+    ) -> bool {
+        if !self.check_mounts() {
+            return false;
+        }
+        let found = aio::inspect(self.env.runner, self.env.logger);
+        match found.state {
+            AioState::Idle => {}
+            AioState::Degraded => self.env.logger.warn(&format!(
+                "AIO state after boot recovery: degraded ({}).",
+                found.reason
+            )),
+            other => {
+                self.env.logger.warn(&format!(
+                    "AIO state after boot recovery: {other} ({}).",
+                    found.reason
+                ));
+                return false;
+            }
+        }
+        self.verify_services(managed, plan)
+    }
+
+    // ---- ending ------------------------------------------------------
+
+    /// After a verified restart from the nightly run, the night is complete.
+    fn settle_nightly(&self) -> bool {
+        crate::nightly::state::settle_reboot_pending(self.env.paths, self.env.now).is_ok()
+    }
+
+    fn confirm_planned_reboot(&self) -> bool {
+        let file = self.env.paths.planned_reboot_file();
+        let why = boot::state_value(&file, "reason");
+        let reason = why
+            .as_ref()
+            .map_or(String::new(), |r| format!(" (reason: {r})"));
+        let summary = boot::state_value(&file, "summary").map_or(String::new(), |s| {
+            format!(" Summary of the run before the reboot: {s}")
+        });
+        let from_nightly = !summary.is_empty();
+        if fs::remove_file(&file).is_err() {
+            self.env
+                .logger
+                .error("Could not remove the planned-reboot marker.");
+            return false;
+        }
+        if let Some(history) = self.env.history {
+            history.record(
+                self.env.logger,
+                self.env.now,
+                "rbt",
+                Some(self.run_id()),
+                &[
+                    ("why", json!(why.as_deref().unwrap_or("unknown"))),
+                    ("st", json!("ok")),
+                ],
+            );
+        }
+        let text = format!(
+            "The server restarted as planned{reason}. Docker, mounts, AIO and managed services were verified.{summary}"
+        );
+        if from_nightly {
+            if !self.settle_nightly() {
+                self.env
+                    .logger
+                    .warn("Could not update the nightly result after the verified restart.");
+            }
+            // One message per night: the restart announcement carried the
+            // report; a verified restart is only logged.
+            self.env.logger.info(&text);
+            return true;
+        }
+        self.env
+            .notify
+            .notify(Level::Info, "AXIOM planned reboot completed", &text, None);
+        true
+    }
+
+    /// After a verified recovery: drop the recorded plan, record the boot,
+    /// confirm a planned reboot.
+    fn commit(&self, boot: &Boot, source: Source) -> bool {
+        let mut ok = true;
+        if source == Source::Recorded
+            && fs::remove_file(self.env.paths.backup_services_file()).is_err()
+        {
+            self.env
+                .logger
+                .error("Could not remove the verified service-state file.");
+            ok = false;
+        }
+        if boot::record(self.env.paths, &boot.id, self.env.now).is_err() {
+            ok = false;
+        }
+        if boot.kind == Kind::PlannedReboot && ok && !self.confirm_planned_reboot() {
+            ok = false;
+        }
+        ok
+    }
+
+    fn fail_incomplete(&self, boot: &Boot) -> Error {
+        let reason = "Boot recovery finished with an unverified system state.";
+        self.env.recorder().note_incident("boot", reason, None);
+        self.alert_once(
+            "recovery-incomplete",
+            Level::Alert,
+            "AXIOM boot recovery is incomplete",
+            "Boot recovery could not verify every service, mount or AIO state. The evidence is preserved in the state and incident files; check the server.",
+        );
+        self.keep_evidence(boot, reason, None);
+        Error::failure(reason)
+    }
+
+    /// `axiom boot recover`.
+    ///
+    /// # Errors
+    /// Exit 1 when the recovery stopped or could not be verified (the alert
+    /// was sent), exit 3 without a readable boot id.
+    #[allow(clippy::too_many_lines)]
+    pub fn run(&self) -> Result<()> {
+        let logger = self.env.logger;
+        // The check every 10 minutes leaves a running nightly alone; the
+        // nightly runs its own recovery step when it needs one.
+        if !self.nightly_step && self.locks.is_held("nightly") {
+            logger.info("A nightly run is active; the recovery check is left to it.");
+            return Ok(());
+        }
+        let Some(proof) = self.locks.maintenance()? else {
+            return Err(Error::failure(
+                "Another AXIOM maintenance run is active; boot recovery was not started.",
+            ));
+        };
+        let mut boot = boot::classify(self.env)
+            .map_err(|_| Error::config("Boot recovery could not determine the current boot id."))?;
+        if boot.kind == Kind::SameBoot {
+            self.discard_stale_planned_reboot(&boot)
+                .map_err(|_| Error::failure("Cannot clear the stale planned-reboot marker."))?;
+        }
+        if !self.decide(&mut boot)? {
+            return Ok(());
+        }
+        if !self.attempt_allowed() {
+            self.alert_once(
+                "attempts",
+                Level::Alert,
+                "AXIOM boot recovery attempts exhausted",
+                &format!("Boot recovery was attempted {MAX_ATTEMPTS} times during this boot without verified success. No further automatic attempts are made; manual inspection is required."),
+            );
+            return Err(Error::failure(
+                "Boot recovery attempts are exhausted for this boot; manual inspection is required.",
+            ));
+        }
+        self.begin_run(&proof, &boot)?;
+        self.require_docker(&boot)?;
+        self.require_mounts(&boot)?;
+
+        self.phase("boot-recovery");
+        let mut managed = Managed::new(self.env, self.state, self.compose, self.sleep);
+        let (source, plan): (Source, Plan) = if managed.load_recorded() {
+            logger.info(
+                "Recorded service state found; only previously running services will be started.",
+            );
+            let plan = managed
+                .recorded()
+                .iter()
+                .map(|(f, s)| (f.clone(), Some(s.clone())))
+                .collect();
+            (Source::Recorded, plan)
+        } else {
+            if self.env.paths.backup_services_file().exists() {
+                logger.warn("The recorded service state is unreadable; falling back to starting all managed services.");
+            }
+            logger.info("No recorded service state found; all managed services will be started.");
+            (
+                Source::Fallback,
+                self.compose.iter().map(|f| (f.clone(), None)).collect(),
+            )
+        };
+
+        let mut healthy = match source {
+            // The plan file stays until the verification succeeded.
+            Source::Recorded => managed.restore(true),
+            Source::Fallback => self.start_all_managed(),
+        };
+        healthy &= self.ensure_aio_running(&proof);
+
+        self.phase("boot-verify");
+        let wait = self.waiting();
+        let verified = retry(
+            VERIFY_ATTEMPTS,
+            VERIFY_DELAY,
+            |pause| (self.sleep)(pause),
+            |n| {
+                if self.verify_post_boot(&managed, &plan) {
+                    Attempt::Done(true)
+                } else {
+                    self.wait_note(
+                        &wait,
+                        &format!(
+                            "Still retrying recovery_verify_post_boot (attempt {n} of {VERIFY_ATTEMPTS} failed, status 1)"
+                        ),
+                    );
+                    Attempt::Retry(false)
+                }
+            },
+        );
+
+        if healthy && verified {
+            let committed = self.commit(&boot, source);
+            self.finish_marker();
+            if committed {
+                // After a planned reboot the confirmation is the report.
+                if boot.kind != Kind::PlannedReboot {
+                    self.env.notify.notify(
+                        Level::Info,
+                        "AXIOM boot recovery completed",
+                        "Docker, the data mounts, AIO and the managed services are verified after the boot.",
+                        None,
+                    );
+                }
+                if !self.reset_budget() {
+                    logger.warn("Could not reset the recovery attempt budget.");
+                }
+                logger.info("Boot recovery completed and verified.");
+                return Ok(());
+            }
+        } else {
+            self.finish_marker();
+        }
+        Err(self.fail_incomplete(&boot))
+    }
+}
+
+impl Kind {
+    /// The word in evidence files.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FirstRecord => "first-record",
+            Self::SameBoot => "same-boot",
+            Self::RecoveryPending => "recovery-pending",
+            Self::PlannedReboot => "planned-reboot",
+            Self::UnplannedReboot => "unplanned-reboot",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

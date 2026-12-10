@@ -26,7 +26,7 @@ pub enum Mode {
 /// A held lock; released on drop.
 #[derive(Debug)]
 pub struct Lock {
-    _file: File,
+    file: File,
     name: String,
     /// For repository locks: the bookkeeping entry removed on drop.
     repository: Option<(Arc<Mutex<BTreeSet<String>>>, String)>,
@@ -43,6 +43,17 @@ impl Drop for Lock {
 }
 
 impl Lock {
+    /// A duplicate of the locked descriptor that a child process inherits
+    /// over `exec`. The lock belongs to the open file, so it stays held
+    /// until the parent's guard and every copy are gone.
+    ///
+    /// # Errors
+    /// Fails if the descriptor cannot be duplicated.
+    pub fn inheritable(&self) -> Result<std::os::fd::OwnedFd> {
+        rustix::io::dup(&self.file)
+            .map_err(|err| Error::failure(format!("cannot duplicate lock {}: {err}", self.name)))
+    }
+
     /// The name the lock was taken under.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -110,7 +121,7 @@ impl Locks {
             match attempt {
                 Ok(()) => {
                     return Ok(Some(Lock {
-                        _file: file,
+                        file,
                         name: name.to_owned(),
                         repository: None,
                     }));
@@ -252,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn lock_files_stay_after_release_with_private_mode() {
+    fn lockfiles_stay_after_release_with_private_mode() {
         let (dir, locks) = locks();
         drop(
             locks

@@ -58,6 +58,21 @@ pub enum Channel {
     None,
 }
 
+impl Channel {
+    /// The word used in messages (`matrix`, `mail`, `both`, `nightly`,
+    /// `none`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Matrix => "matrix",
+            Self::Mail => "mail",
+            Self::Both => "both",
+            Self::Nightly => "nightly",
+            Self::None => "none",
+        }
+    }
+}
+
 /// HTTP access, replaceable in tests.
 pub trait Http: Send + Sync {
     /// `PUT`s `body` as JSON with a bearer token and returns the HTTP
@@ -164,6 +179,19 @@ pub trait Notify: Send + Sync {
     fn notify_both(&self, subject: &str, text: &str) -> Channel {
         self.notify(Level::Info, subject, text, None)
     }
+
+    /// Sends a message at once, also an info message during the nightly
+    /// run (which `notify` would collect for the nightly report). Used for
+    /// the announcement before the restart of the night.
+    fn notify_direct(
+        &self,
+        level: Level,
+        subject: &str,
+        text: &str,
+        html: Option<&str>,
+    ) -> Channel {
+        self.notify(level, subject, text, html)
+    }
 }
 
 impl Notify for Notifier<'_> {
@@ -177,6 +205,16 @@ impl Notify for Notifier<'_> {
 
     fn notify_both(&self, subject: &str, text: &str) -> Channel {
         Notifier::notify_both(self, subject, text)
+    }
+
+    fn notify_direct(
+        &self,
+        level: Level,
+        subject: &str,
+        text: &str,
+        html: Option<&str>,
+    ) -> Channel {
+        self.deliver(level, subject, text, html, false)
     }
 }
 
@@ -293,10 +331,24 @@ impl<'a> Notifier<'a> {
 
     /// Sends a message: Matrix, else e-mail, else a file. Never fails.
     pub fn notify(&self, level: Level, subject: &str, text: &str, html: Option<&str>) -> Channel {
+        self.deliver(level, subject, text, html, true)
+    }
+
+    /// `notify`; `collect` says whether an info message may go to the
+    /// nightly report instead of being sent.
+    fn deliver(
+        &self,
+        level: Level,
+        subject: &str,
+        text: &str,
+        html: Option<&str>,
+        collect: bool,
+    ) -> Channel {
         let subject = self.clean_subject(subject);
         let text = self.logger.redactor().apply(text);
         let html = html.map(|h| self.logger.redactor().apply(h));
-        if level == Level::Info
+        if collect
+            && level == Level::Info
             && let Some(sink) = &self.nightly_sink
         {
             sink(&subject, &text);

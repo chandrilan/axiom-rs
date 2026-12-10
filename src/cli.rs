@@ -59,12 +59,19 @@ Commands:
   timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
   timeshift status  Show device, snapshots, newest snapshot and deviations
   timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
+  nightly           Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary
+  notify nightly-sample  Send the nightly message once with example data (layout preview)
+  boot recover      Recover Docker, mounts, AIO and services after a boot or an interrupted run
+  status            Show boot, runs, backups, incidents, AIO, services and schedules (read-only)
+  tick [--dry-run]  Cron entry point (every minute): start the jobs that are due
+  schedule [HELP]   Show or change when the jobs run (axiom schedule help)
   version           Show the installed version
   help              Show this help
 ";
 
 /// Runs the command line `args` (without the program name) and returns the
 /// process exit code: 0 success, 1 failure, 2 wrong usage, 3 configuration.
+#[allow(clippy::too_many_lines)]
 pub fn run(
     args: &[String],
     paths: &Paths,
@@ -115,6 +122,77 @@ pub fn run(
                 require_root(owner)?;
                 let services = ops::services(paths, owner, debug, clock)?;
                 ops::backup_run(&services, paths, clock)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["nightly"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::nightly_run(&services, paths, clock, debug)
+            })();
+            match result {
+                Ok(true) => 0,
+                // A failed night has sent its messages already.
+                Ok(false) => 1,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["notify", "nightly-sample"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::nightly_sample(&services, paths, clock)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["boot", "recover"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::boot_recover(&services, paths, clock)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["status"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::status(&services, paths, owner, clock, out)
+            })();
+            match result {
+                Ok(code) => code,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["tick", rest @ ..] => {
+            if !matches!(rest, [] | ["--dry-run"]) {
+                let _ = writeln!(
+                    err,
+                    "axiom: tick is for cron and takes only --dry-run; try \"axiom schedule check\"."
+                );
+                return 2;
+            }
+            if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
+                let _ = writeln!(err, "axiom: {}", crate::tick::not_root().message());
+                return 2;
+            }
+            // Silent by design: cron would mail every word.
+            u8::from(ops::tick(paths, clock, !rest.is_empty()).is_err())
+        }
+        ["schedule", rest @ ..] => {
+            let result = (|| {
+                require_root(owner)?;
+                ops::schedule(paths, owner, debug, clock, rest, out)
             })();
             match result {
                 Ok(()) => 0,

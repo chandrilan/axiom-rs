@@ -1,0 +1,3 @@
+apt_package	libfoo|1|2
+apt_package	zsh|1|2
+apt_package	bar|1|2

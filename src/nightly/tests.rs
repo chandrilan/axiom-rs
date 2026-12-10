@@ -1,0 +1,476 @@
+//! Tests of the nightly run with a double for the steps.
+
+use super::*;
+use crate::lock::Locks;
+use crate::notify::Level;
+use crate::testing::Bench;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+const BOOT: &str = "0b9c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4";
+const START: i64 = 1_796_868_000;
+
+type Script = Box<dyn Fn(&[&str], &[(String, String)]) -> i32 + Send + Sync>;
+
+type Call = (Vec<String>, Vec<(String, String)>);
+
+/// Records every step and answers with what the script says; each step
+/// takes one second of the test clock.
+struct FakeSteps {
+    calls: Mutex<Vec<Call>>,
+    script: Script,
+    clock: std::sync::Arc<AtomicI64>,
+}
+
+impl Steps for FakeSteps {
+    fn run(&self, args: &[&str], env: &[(String, String)]) -> i32 {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((args.iter().map(|a| (*a).to_owned()).collect(), env.to_vec()));
+        self.clock.fetch_add(1, Ordering::Relaxed);
+        (self.script)(args, env)
+    }
+}
+
+struct Rig {
+    bench: Bench,
+    locks: Locks,
+    steps: FakeSteps,
+    clock: std::sync::Arc<AtomicI64>,
+    clock_fn: Box<dyn Fn() -> i64>,
+    after_fn: Box<dyn Fn()>,
+}
+
+fn rig(script: impl Fn(&[&str], &[(String, String)]) -> i32 + Send + Sync + 'static) -> Rig {
+    let bench = Bench::new();
+    bench.write("proc/sys/kernel/random/boot_id", &format!("{BOOT}\n"));
+    fsutil::create_private_dir(&bench.paths.state_dir()).unwrap();
+    let locks = Locks::open(bench.paths.lock_dir()).unwrap();
+    let clock = std::sync::Arc::new(AtomicI64::new(START));
+    let steps = FakeSteps {
+        calls: Mutex::default(),
+        script: Box::new(script),
+        clock: clock.clone(),
+    };
+    let reader = clock.clone();
+    Rig {
+        bench,
+        locks,
+        steps,
+        clock,
+        clock_fn: Box::new(move || reader.load(Ordering::Relaxed)),
+        after_fn: Box::new(|| {}),
+    }
+}
+
+impl Rig {
+    fn nightly(&self, timeshift: bool) -> Nightly<'_> {
+        Nightly {
+            paths: &self.bench.paths,
+            logger: &self.bench.logger,
+            notify: &self.bench.notify,
+            history: Some(&self.bench.history),
+            steps: &self.steps,
+            locks: &self.locks,
+            hostname: "debian-server",
+            timeshift,
+            zone: TimeZone::UTC,
+            clock: &*self.clock_fn,
+            after: &*self.after_fn,
+        }
+    }
+
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.steps
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(args, _)| args.clone())
+            .collect()
+    }
+}
+
+fn env_value(env: &[(String, String)], key: &str) -> Option<String> {
+    env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+}
+
+fn append_fact(env: &[(String, String)], key: &str, value: &str) {
+    use std::io::Write;
+    let file = env_value(env, "AXIOM_NIGHTLY_FACTS").expect("facts file");
+    let mut handle = OpenOptions::new().append(true).open(file).unwrap();
+    writeln!(handle, "{key}\t{value}").unwrap();
+}
+
+fn history_kinds(rig: &Rig) -> Vec<(String, String)> {
+    rig.bench
+        .history
+        .events(&crate::history::Query::default())
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.kind, serde_json::Value::Object(e.data).to_string()))
+        .collect()
+}
+
+#[test]
+fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
+    let rig = rig(|_, _| 0);
+    let status = rig.nightly(true).run().unwrap();
+    assert_eq!(status, Status::Ok);
+    let names: Vec<String> = rig.calls().iter().map(|c| c.join(" ")).collect();
+    assert_eq!(
+        names,
+        [
+            "backup run",
+            "timeshift snapshot",
+            "updates run",
+            "apps update",
+            "reboot run"
+        ]
+    );
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (sent[0].0, sent[0].1.as_str()),
+        (Level::Info, "AXIOM nightly run completed")
+    );
+    assert!(sent[0].2.starts_with("AXIOM nightly run · all up to date"));
+    assert!(
+        sent[0]
+            .2
+            .contains("Nightly run took 5s. backup: ok, 1s; timeshift: ok, 1s; updates: ok, 1s; apps: ok, 1s; reboot: ok, 1s")
+    );
+    let last = state::read(&rig.bench.paths).unwrap();
+    assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 5));
+    assert_eq!(last.finished_at, Some(START + 5));
+    let history = history_kinds(&rig);
+    assert_eq!(history.iter().filter(|(k, _)| k == "step").count(), 5);
+    let run = history.iter().find(|(k, _)| k == "run").unwrap();
+    assert!(
+        run.1.contains("\"st\":\"ok\"") && run.1.contains("\"n\":5"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn steps_get_the_facts_file_and_the_run_id_and_the_file_is_gone_afterwards() {
+    let rig = rig(|_, env| {
+        let file = env_value(env, "AXIOM_NIGHTLY_FACTS").unwrap();
+        let name = file.rsplit('/').next().unwrap();
+        assert!(name.starts_with(".axiom.") && name.len() >= 13, "{name}");
+        assert!(env_value(env, "AXIOM_NIGHTLY_RUN_ID").is_some());
+        0
+    });
+    rig.nightly(false).run().unwrap();
+    let calls = rig.steps.calls.lock().unwrap();
+    let file = env_value(&calls[0].1, "AXIOM_NIGHTLY_FACTS").unwrap();
+    assert!(!std::path::Path::new(&file).exists());
+    assert_eq!(
+        env_value(&calls[0].1, "AXIOM_NIGHTLY_RUN_ID").as_deref(),
+        Some("r1")
+    );
+}
+
+#[test]
+fn only_the_reboot_step_gets_the_summary_so_far() {
+    let rig = rig(|_, _| 0);
+    rig.nightly(false).run().unwrap();
+    let calls = rig.steps.calls.lock().unwrap();
+    for (args, env) in calls.iter() {
+        let summary = env_value(env, "AXIOM_NIGHTLY_SUMMARY");
+        if args == &["reboot", "run"] {
+            assert_eq!(
+                summary.as_deref(),
+                Some("Nightly run: backup: ok, 1s; updates: ok, 1s; apps: ok, 1s")
+            );
+        } else {
+            assert_eq!(summary, None, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn the_facts_of_the_steps_end_up_in_the_message() {
+    let rig = rig(|args, env| {
+        match args {
+            ["updates", "run"] => append_fact(env, "apt_package", "curl|1|2"),
+            ["backup", "run"] => append_fact(env, "backup_size", "24.00 GB|233.32 MB"),
+            _ => {}
+        }
+        0
+    });
+    rig.nightly(false).run().unwrap();
+    let text = &rig.bench.notify.sent()[0].2;
+    assert!(
+        text.starts_with("AXIOM nightly run · updates installed"),
+        "{text}"
+    );
+    assert!(text.contains("apt: 1 package (curl)"), "{text}");
+    assert!(
+        text.contains("Borg backup: 24.00 GB (233.32 MB new)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_failed_step_does_not_stop_the_night_and_the_alert_names_the_count() {
+    let rig = rig(|args, _| i32::from(args == ["updates", "run"]) * 3);
+    let status = rig.nightly(false).run().unwrap();
+    assert_eq!(status, Status::Failed);
+    assert_eq!(rig.calls().len(), 4, "apps and reboot still run");
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        (sent[0].0, sent[0].1.as_str()),
+        (
+            Level::Alert,
+            "AXIOM nightly run finished with 1 failed step(s)"
+        )
+    );
+    assert!(
+        sent[0]
+            .2
+            .starts_with("AXIOM nightly run · 1 failed step(s)")
+    );
+    assert!(sent[0].2.contains("updates: FAILED (exit status 3), 1s"));
+    assert_eq!(state::read(&rig.bench.paths).unwrap().status, "failed");
+    let warned = rig.bench.log.text();
+    assert!(
+        warned.contains("Nightly step 'updates' failed with exit status 3."),
+        "{warned}"
+    );
+}
+
+#[test]
+fn a_failed_night_with_a_leftover_marker_tells_how_to_continue() {
+    let rig = rig(|args, _| i32::from(args == ["backup", "run"]));
+    rig.bench.write("var/lib/axiom/active-run", "format = 1\n");
+    rig.nightly(false).run().unwrap();
+    let names: Vec<String> = rig.calls().iter().map(|c| c.join(" ")).collect();
+    assert_eq!(names[0], "boot recover", "recovery runs first: {names:?}");
+    let sent = rig.bench.notify.sent();
+    assert!(
+        sent[0].2.contains(
+            "An unfinished run marker is left over; as root, run 'axiom boot recover' ('axiom status' shows it) before the next nightly run."
+        ),
+        "{}",
+        sent[0].2
+    );
+}
+
+#[test]
+fn a_failed_timeshift_step_alerts_at_once_but_the_night_stays_ok() {
+    let rig = rig(|args, env| {
+        if args == ["timeshift", "snapshot"] {
+            append_fact(env, "timeshift_warning", "No space left");
+            return 1;
+        }
+        0
+    });
+    let status = rig.nightly(true).run().unwrap();
+    assert_eq!(status, Status::Ok);
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(
+        (sent[0].0, sent[0].1.as_str()),
+        (Level::Alert, "AXIOM Timeshift snapshot failed")
+    );
+    assert_eq!(
+        sent[0].2,
+        "No space left. The updates run now without a fresh way back; 'axiom timeshift status' shows the snapshots."
+    );
+    assert_eq!(
+        (sent[1].0, sent[1].1.as_str()),
+        (Level::Info, "AXIOM nightly run completed with a warning")
+    );
+    assert!(sent[1].2.contains("timeshift: WARNING (exit status 1), 1s"));
+    assert!(sent[1].2.contains(
+        "Timeshift snapshot failed: No space left. The updates ran without a fresh way back."
+    ));
+    assert_eq!(state::read(&rig.bench.paths).unwrap().status, "ok");
+}
+
+#[test]
+fn a_failed_cleanup_with_a_snapshot_says_so_and_without_reason_names_the_log() {
+    let rig = rig(|args, env| {
+        if args == ["timeshift", "snapshot"] {
+            append_fact(env, "timeshift_snapshot", "2026-12-10_03-00-01");
+            return 2;
+        }
+        0
+    });
+    rig.nightly(true).run().unwrap();
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent[0].1, "AXIOM Timeshift cleanup failed");
+    let log = rig.bench.paths.log_file().display().to_string();
+    assert_eq!(
+        sent[0].2,
+        format!(
+            "exit status 2, see {log}. The snapshot 2026-12-10_03-00-01 of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status')."
+        )
+    );
+}
+
+fn write_marker(rig: &Rig, boot: &str, created_at: i64) {
+    rig.bench.write(
+        "var/lib/axiom/planned-reboot",
+        &format!("format=1\nreason=kernel\ncreated_at={created_at}\nboot_id={boot}\nrun_id=r1\n"),
+    );
+}
+
+#[test]
+fn a_marker_of_this_runs_reboot_step_makes_the_night_reboot_pending_without_a_message() {
+    let rig = rig(|_, _| 0);
+    // The reboot step writes the marker while it runs.
+    let paths = rig.bench.paths.clone();
+    let clock = rig.clock.clone();
+    let writer = FakeSteps {
+        calls: Mutex::default(),
+        clock: rig.clock.clone(),
+        script: Box::new(move |args, _| {
+            if args == ["reboot", "run"] {
+                std::fs::write(
+                    paths.planned_reboot_file(),
+                    format!(
+                        "format=1\nreason=kernel\ncreated_at={}\nboot_id={BOOT}\nrun_id=r1\n",
+                        clock.load(Ordering::Relaxed)
+                    ),
+                )
+                .unwrap();
+            }
+            0
+        }),
+    };
+    let nightly = Nightly {
+        steps: &writer,
+        ..rig.nightly(false)
+    };
+    assert_eq!(nightly.run().unwrap(), Status::RebootPending);
+    assert!(rig.bench.notify.sent().is_empty(), "boot recovery reports");
+    assert_eq!(
+        state::read(&rig.bench.paths).unwrap().status,
+        "reboot-pending"
+    );
+}
+
+#[test]
+fn an_old_marker_or_one_of_another_boot_does_not_make_the_night_pending() {
+    for (boot, created) in [
+        (BOOT, START - 10),
+        ("1b9c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4", START + 100),
+    ] {
+        let rig = rig(|_, _| 0);
+        write_marker(&rig, boot, created);
+        assert_eq!(
+            rig.nightly(false).run().unwrap(),
+            Status::Ok,
+            "{boot} {created}"
+        );
+        assert_eq!(rig.bench.notify.sent().len(), 1);
+    }
+}
+
+#[test]
+fn a_second_nightly_run_is_refused_while_one_holds_the_lock() {
+    let rig = rig(|_, _| 0);
+    let _held = rig
+        .locks
+        .acquire("nightly", Mode::Exclusive, Duration::ZERO)
+        .unwrap()
+        .unwrap();
+    let error = rig.nightly(false).run().unwrap_err();
+    assert_eq!(
+        error.message(),
+        "Another nightly run is active; this run was not started."
+    );
+    assert!(rig.calls().is_empty());
+}
+
+#[test]
+fn the_after_hook_runs_once_after_the_result_is_recorded() {
+    let rig = rig(|_, _| 0);
+    let order = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let seen = order.clone();
+    let paths = rig.bench.paths.clone();
+    let after = move || {
+        seen.lock()
+            .unwrap()
+            .push(state::read(&paths).map(|l| l.status));
+    };
+    let nightly = Nightly {
+        after: &after,
+        ..rig.nightly(false)
+    };
+    nightly.run().unwrap();
+    assert_eq!(*order.lock().unwrap(), vec![Some("ok".to_owned())]);
+}
+
+#[test]
+fn the_summary_marks_warnings_and_failures() {
+    let results = [
+        StepResult {
+            name: "backup".into(),
+            status: 0,
+            seconds: 100,
+        },
+        StepResult {
+            name: "timeshift".into(),
+            status: 4,
+            seconds: 5,
+        },
+        StepResult {
+            name: "updates".into(),
+            status: 1,
+            seconds: 3725,
+        },
+    ];
+    let summary = summarize(&results);
+    assert_eq!(
+        summary.text,
+        "backup: ok, 1m 40s; timeshift: WARNING (exit status 4), 5s; updates: FAILED (exit status 1), 1h 02m 05s"
+    );
+    assert_eq!((summary.failed, summary.warned), (1, 1));
+    assert_eq!(summarize(&[]).text, "");
+}
+
+#[test]
+fn the_restart_announcement_uses_the_layout_and_falls_back_to_the_summary() {
+    let (text, html) = restart_announcement(
+        "apt_package\tcurl|1|2\n",
+        Some("Nightly run: backup: ok, 1s"),
+        "Restarting now; AIO and the services start again after boot.",
+        "debian-server",
+        "2026-12-10 03:04",
+    );
+    assert!(
+        text.starts_with("AXIOM nightly run · restarting the server\nRestarting now;"),
+        "{text}"
+    );
+    assert!(text.contains("apt: 1 package (curl)"));
+    assert!(html.unwrap().contains("restarting the server"));
+    let (text, html) = restart_announcement(
+        "watchtower_counts\tx|1|0|0\n",
+        None,
+        "n",
+        "h",
+        "2026-12-10 03:04",
+    );
+    assert_eq!(text, "Nightly run before the restart.");
+    assert!(html.is_none());
+}
+
+#[test]
+fn the_sample_message_is_the_documented_one() {
+    let message = sample("debian-server", "2026-12-10 03:04").unwrap();
+    assert!(
+        message
+            .text
+            .starts_with("AXIOM nightly run · 3 container update(s)")
+    );
+    assert!(
+        message
+            .text
+            .ends_with("debian-server · 2026-12-10 03:04 · took 12m 35s (sample)")
+    );
+}

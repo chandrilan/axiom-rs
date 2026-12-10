@@ -1,0 +1,577 @@
+//! The look of the nightly message (`docs/verhalten/nightly.md`): text and
+//! Matrix HTML built from the facts the steps recorded and the step results.
+//! Pure: no state, no commands, no network.
+
+use std::fmt::Write as _;
+
+const GREEN: &str = "#3fb950";
+const RED: &str = "#f85149";
+const BLUE: &str = "#58a6ff";
+const GREY: &str = "#8b949e";
+const YELLOW: &str = "#d29922";
+
+/// AIO's own helper containers say nothing to a reader; the fact stays
+/// recorded, the message omits it.
+const AIO_HELPERS: [&str; 2] = ["nextcloud-aio-borgbackup", "nextcloud-aio-watchtower"];
+
+/// Message titles that have a section of their own; all other titles are
+/// listed under "Also:".
+const KNOWN_TITLES: [&str; 6] = [
+    "AXIOM backup completed",
+    "AXIOM Watchtower update report",
+    "AXIOM apt updates completed",
+    "AXIOM update checks completed",
+    "AXIOM Docker updates completed",
+    "AXIOM Nextcloud apps updated",
+];
+
+/// How the night went, for the headline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Ok,
+    Warning,
+    Failed,
+    /// The announcement before the restart of the night.
+    Reboot,
+}
+
+/// What the layout needs besides the facts.
+#[derive(Clone, Debug)]
+pub struct Input<'a> {
+    /// The facts file content: lines `KEY<TAB>VALUE`.
+    pub facts: &'a str,
+    pub outcome: Outcome,
+    /// The summary line shown below the sections.
+    pub summary: &'a str,
+    /// For example `took 12m 35s`.
+    pub duration_text: &'a str,
+    pub failed_steps: u32,
+    /// The note before a restart (`Outcome::Reboot` only).
+    pub note: Option<&'a str>,
+    pub hostname: &'a str,
+    /// `YYYY-MM-DD HH:MM` in local time.
+    pub stamp: &'a str,
+}
+
+/// The built message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub text: String,
+    pub html: String,
+}
+
+/// The layout cannot be built (a malformed count): the caller sends the
+/// plain summary instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutError(pub String);
+
+/// `1h 02m 05s`, `3m 07s` or `42s`.
+#[must_use]
+pub fn format_duration(total: u64) -> String {
+    if total >= 3600 {
+        format!(
+            "{}h {:02}m {:02}s",
+            total / 3600,
+            total % 3600 / 60,
+            total % 60
+        )
+    } else if total >= 60 {
+        format!("{}m {:02}s", total / 60, total % 60)
+    } else {
+        format!("{total}s")
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\n' => out.push_str("<br/>"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn font(color: &str, inner: &str) -> String {
+    format!("<font data-mx-color=\"{color}\">{inner}</font>")
+}
+
+/// `^[0-9][0-9A-Za-z.+~-]{0,40}$`: only a real version counts.
+fn is_version(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_digit())
+        && text.len() <= 41
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '~' | '-'))
+}
+
+/// `^[A-Za-z0-9][A-Za-z0-9_.-]*$` (container names).
+fn is_container_name(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// `^[A-Za-z0-9_.-]+$` (app names).
+fn is_app_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// Watchtower counts: scanned, updated, failed, removed.
+#[derive(Clone, Copy, Debug)]
+struct Counts {
+    scanned: u64,
+    updated: u64,
+    failed: u64,
+    removed: u64,
+}
+
+#[derive(Default)]
+struct Collected {
+    nextcloud_old: String,
+    nextcloud_new: String,
+    aio_html: String,
+    aio_text: String,
+    aio_backup_seen: bool,
+    wp_html: String,
+    wp_text: String,
+    app_names: Vec<String>,
+    counts: Option<Counts>,
+    db_count: u64,
+    wt_html: String,
+    wt_text: String,
+    apt_names: Vec<String>,
+    apt_libs: Vec<String>,
+    backup_archive: String,
+    backup_size: String,
+    backup_seconds: String,
+    snapshot: String,
+    snapshot_warning: String,
+    other: String,
+    updated_any: bool,
+}
+
+/// The part of `text` before the first `|` and the rest.
+fn split_bar(text: &str) -> (&str, &str) {
+    text.split_once('|').unwrap_or((text, ""))
+}
+
+#[allow(clippy::too_many_lines)]
+fn collect(facts: &str) -> Result<Collected, LayoutError> {
+    let mut c = Collected::default();
+    for line in facts.lines() {
+        let (key, value) = match line.split_once('\t') {
+            Some((key, value)) => (key, value.trim_start_matches('\t').trim_end_matches('\t')),
+            None => (line, ""),
+        };
+        match key {
+            "nextcloud_version" => {
+                let (old, new) = split_bar(value);
+                old.clone_into(&mut c.nextcloud_old);
+                new.clone_into(&mut c.nextcloud_new);
+            }
+            "aio_update" => {
+                let name = split_bar(value).0;
+                if AIO_HELPERS.contains(&name) {
+                    continue;
+                }
+                c.updated_any = true;
+                let _ = write!(
+                    c.aio_html,
+                    "{} <b>{}</b> {}<br/>",
+                    font(GREY, "▸"),
+                    font(GREEN, &escape(name)),
+                    font(GREY, "updated")
+                );
+                let _ = write!(c.aio_text, "\n■ {name} updated");
+            }
+            "aio_backup" => c.aio_backup_seen = true,
+            "wordpress_version" => {
+                let mut parts = value.splitn(3, '|');
+                let (name, old, new) = (
+                    parts.next().unwrap_or(""),
+                    parts.next().unwrap_or(""),
+                    parts.next().unwrap_or(""),
+                );
+                if !is_container_name(name) || !is_version(old) || !is_version(new) {
+                    continue;
+                }
+                let _ = write!(c.wp_text, "\nWordPress {old} → {new} ({name})");
+                let _ = write!(
+                    c.wp_html,
+                    "{} <b>{}</b> {} → <b>{}</b> {}<br/>",
+                    font(GREEN, "▲"),
+                    font(BLUE, "WordPress"),
+                    escape(old),
+                    escape(new),
+                    font(GREY, &format!("({})", escape(name)))
+                );
+            }
+            "app_update" => {
+                let name = split_bar(value).0;
+                if !is_app_name(name) {
+                    continue;
+                }
+                c.updated_any = true;
+                c.app_names.push(name.to_owned());
+            }
+            "watchtower_counts" => {
+                let parts: Vec<&str> = value.split('|').collect();
+                if parts.len() == 4 {
+                    let number = |text: &str| {
+                        text.trim().parse::<u64>().map_err(|_| {
+                            LayoutError(format!("the Watchtower count '{text}' is not a number"))
+                        })
+                    };
+                    c.counts = Some(Counts {
+                        scanned: number(parts[0])?,
+                        updated: number(parts[1])?,
+                        failed: number(parts[2])?,
+                        removed: number(parts[3])?,
+                    });
+                } else {
+                    c.counts = None;
+                }
+            }
+            "watchtower_update" | "watchtower_database" => {
+                let mut parts = value.splitn(3, '|');
+                let name = parts.next().unwrap_or("");
+                let image = parts.next().unwrap_or("");
+                let database = key == "watchtower_database";
+                c.updated_any = true;
+                if database {
+                    c.db_count += 1;
+                }
+                let mut line = name.to_owned();
+                if !image.is_empty() {
+                    let _ = write!(line, " · {image}");
+                }
+                if database {
+                    line.push_str(" (database)");
+                }
+                let _ = write!(c.wt_text, "\n■ {line}");
+                let _ = write!(
+                    c.wt_html,
+                    "{} <b>{}</b> ",
+                    font(GREY, "▸"),
+                    font(GREEN, &escape(name))
+                );
+                if !image.is_empty() {
+                    c.wt_html.push_str(&font(GREY, &escape(image)));
+                }
+                if database {
+                    let _ = write!(c.wt_html, " {}", font(GREY, "(database)"));
+                }
+                c.wt_html.push_str("<br/>");
+            }
+            "apt_package" => {
+                let name = split_bar(value).0;
+                c.updated_any = true;
+                if name.starts_with("lib") {
+                    c.apt_libs.push(name.to_owned());
+                } else {
+                    c.apt_names.push(name.to_owned());
+                }
+            }
+            "backup_archive" => value.clone_into(&mut c.backup_archive),
+            "backup_size" => value.clone_into(&mut c.backup_size),
+            "backup_duration" => value.clone_into(&mut c.backup_seconds),
+            "timeshift_snapshot" => value.clone_into(&mut c.snapshot),
+            "timeshift_warning" => value.clone_into(&mut c.snapshot_warning),
+            "message" => {
+                let title = value.split_once(": ").map_or(value, |(title, _)| title);
+                if !KNOWN_TITLES.contains(&title) {
+                    if !c.other.is_empty() {
+                        c.other.push_str(", ");
+                    }
+                    c.other.push_str(title);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(c)
+}
+
+/// Builds the message.
+///
+/// # Errors
+/// A malformed Watchtower count; the caller then sends the plain summary.
+#[allow(clippy::too_many_lines)]
+pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
+    let mut c = collect(input.facts)?;
+    if !is_version(&c.nextcloud_old) {
+        c.nextcloud_old.clear();
+    }
+    if !is_version(&c.nextcloud_new) {
+        c.nextcloud_new.clear();
+    }
+    if !c.nextcloud_old.is_empty() && c.nextcloud_old != c.nextcloud_new {
+        c.updated_any = true;
+    }
+
+    let (accent, word) = match input.outcome {
+        Outcome::Failed => (RED, format!("{} failed step(s)", input.failed_steps)),
+        Outcome::Warning => (YELLOW, "completed with a warning".to_owned()),
+        Outcome::Reboot => (BLUE, "restarting the server".to_owned()),
+        Outcome::Ok if c.updated_any => {
+            let word = match c.counts {
+                Some(counts) if counts.updated + c.db_count > 0 => {
+                    format!("{} container update(s)", counts.updated + c.db_count)
+                }
+                _ => "updates installed".to_owned(),
+            };
+            (GREEN, word)
+        }
+        Outcome::Ok => match c.counts {
+            // Watchtower failed to update containers: not "all up to date".
+            Some(counts) if counts.failed > 0 => {
+                (RED, format!("{} Watchtower failure(s)", counts.failed))
+            }
+            _ => (BLUE, "all up to date".to_owned()),
+        },
+    };
+
+    let mut meta = input.hostname.to_owned();
+    if !meta.is_empty() {
+        meta.push_str(" · ");
+    }
+    let _ = write!(meta, "{} · {}", input.stamp, input.duration_text);
+
+    let mut html = format!("<h3>{} AXIOM nightly run · {word}</h3>", font(accent, "●"));
+    let mut text = format!("AXIOM nightly run · {word}");
+    if input.outcome == Outcome::Reboot
+        && let Some(note) = input.note.filter(|n| !n.is_empty())
+    {
+        let _ = write!(
+            html,
+            "{}<br/><br/>",
+            font(GREY, &format!("<i>{}</i>", escape(note)))
+        );
+        let _ = write!(text, "\n{note}");
+    }
+
+    // Watchtower first, then Nextcloud, WordPress, Timeshift, apt, apps.
+    if let Some(counts) = c.counts {
+        let removed = format!(
+            "{} old image{} removed",
+            counts.removed,
+            if counts.removed == 1 { "" } else { "s" }
+        );
+        let mut line = if counts.updated > 0 {
+            format!("{} of {} updated", counts.updated, counts.scanned)
+        } else if counts.failed == 0 {
+            format!("all {} up to date", counts.scanned)
+        } else {
+            format!("{} scanned, none updated", counts.scanned)
+        };
+        if c.db_count > 0 {
+            let noun = if c.db_count == 1 {
+                "database"
+            } else {
+                "databases"
+            };
+            if counts.updated > 0 {
+                let _ = write!(line, " + {} {noun}", c.db_count);
+            } else {
+                line = format!("{} {noun} updated, {line}", c.db_count);
+            }
+        }
+        if c.wt_html.is_empty() {
+            let _ = write!(
+                html,
+                "<b>{}</b> <b>{}</b> {}<br/>",
+                font(BLUE, "Watchtower"),
+                escape(&line),
+                font(GREY, &format!("· {} failed · {removed}", counts.failed))
+            );
+        } else {
+            let _ = write!(
+                html,
+                "{} <b>{}</b> <b>{}</b><br/>{}",
+                font(GREEN, "▲"),
+                font(BLUE, "Watchtower"),
+                escape(&line),
+                c.wt_html
+            );
+            let _ = write!(
+                html,
+                "{}<br/>",
+                font(GREY, &format!("{} failed · {removed}", counts.failed))
+            );
+        }
+        let _ = write!(
+            text,
+            "\n\nWatchtower · {line}{}\n{} failed · {removed}",
+            c.wt_text, counts.failed
+        );
+    } else {
+        // A failed run usually stopped before Watchtower ran; say so.
+        let note = if input.outcome == Outcome::Failed {
+            "no report (an earlier step failed; Watchtower may not have run)"
+        } else {
+            "no report"
+        };
+        let _ = write!(
+            html,
+            "<b>{}</b> {}<br/>",
+            font(BLUE, "Watchtower"),
+            font(GREY, note)
+        );
+        let _ = write!(text, "\n\nWatchtower · {note}");
+    }
+
+    let mut backup_html = String::new();
+    if !c.nextcloud_new.is_empty() || !c.aio_html.is_empty() || c.aio_backup_seen {
+        if !c.nextcloud_old.is_empty()
+            && !c.nextcloud_new.is_empty()
+            && c.nextcloud_old != c.nextcloud_new
+        {
+            let _ = write!(
+                html,
+                "{} <b>{}</b> {} → <b>{}</b><br/>",
+                font(GREEN, "▲"),
+                font(BLUE, "Nextcloud"),
+                escape(&c.nextcloud_old),
+                escape(&c.nextcloud_new)
+            );
+            let _ = write!(
+                text,
+                "\nNextcloud {} → {} · AIO backup confirmed",
+                c.nextcloud_old, c.nextcloud_new
+            );
+        } else if !c.nextcloud_new.is_empty() {
+            let _ = write!(
+                text,
+                "\nNextcloud {} · unchanged · AIO backup confirmed",
+                c.nextcloud_new
+            );
+        } else {
+            text.push_str("\nNextcloud · AIO backup confirmed");
+        }
+        // Backups are grey and share one line.
+        "AIO backup confirmed".clone_into(&mut backup_html);
+        html.push_str(&c.aio_html);
+        text.push_str(&c.aio_text);
+    }
+
+    html.push_str(&c.wp_html);
+    text.push_str(&c.wp_text);
+
+    if !c.snapshot_warning.is_empty() {
+        // With a snapshot of the night only the cleanup failed.
+        let line = if c.snapshot.is_empty() {
+            format!(
+                "Timeshift snapshot failed: {}. The updates ran without a fresh way back.",
+                c.snapshot_warning
+            )
+        } else {
+            format!(
+                "Timeshift cleanup failed: {}. The snapshot of this night exists.",
+                c.snapshot_warning
+            )
+        };
+        let _ = write!(html, "{} <b>{}</b><br/>", font(YELLOW, "■"), escape(&line));
+        let _ = write!(text, "\n\n{line}");
+    }
+
+    let mut apt_shown = c.apt_names.clone();
+    apt_shown.extend(c.apt_libs.iter().cloned());
+    if !apt_shown.is_empty() {
+        let plural = if apt_shown.len() == 1 { "" } else { "s" };
+        let list = apt_shown.join(", ");
+        let _ = write!(text, "\napt: {} package{plural} ({list})", apt_shown.len());
+        let _ = write!(
+            html,
+            "{} <b>{}</b> <b>{} package{plural}</b> {}<br/>",
+            font(GREEN, "▲"),
+            font(BLUE, "apt"),
+            apt_shown.len(),
+            font(GREY, &format!("({})", escape(&list)))
+        );
+    }
+
+    if !c.app_names.is_empty() {
+        let plural = if c.app_names.len() == 1 { "" } else { "s" };
+        let line = format!("{} app{plural}", c.app_names.len());
+        let list = c.app_names.join(", ");
+        let _ = write!(text, "\nNextcloud apps: {line} ({list})");
+        let _ = write!(
+            html,
+            "{} <b>{}</b> <b>{line}</b> {}<br/>",
+            font(GREEN, "▲"),
+            font(BLUE, "Nextcloud apps"),
+            font(GREY, &format!("({})", escape(&list)))
+        );
+    }
+
+    // The archive name is left out; size and time say enough.
+    if !c.backup_archive.is_empty() || !c.backup_size.is_empty() {
+        let mut line = String::new();
+        let (mut big, mut small) = (String::new(), String::new());
+        if !c.backup_size.is_empty() {
+            let total = split_bar(&c.backup_size).0;
+            let new = c
+                .backup_size
+                .split_once('|')
+                .map_or(c.backup_size.as_str(), |(_, rest)| rest);
+            let _ = write!(line, "{total} ({new} new)");
+            total.clone_into(&mut big);
+            small = format!("({new} new)");
+        }
+        if !c.backup_seconds.is_empty() && c.backup_seconds.bytes().all(|b| b.is_ascii_digit()) {
+            let seconds: u64 = c.backup_seconds.parse().unwrap_or(0);
+            let duration = format_duration(seconds);
+            if !line.is_empty() {
+                line.push_str(" · ");
+            }
+            line.push_str(&duration);
+            if !small.is_empty() {
+                small.push_str(" · ");
+            }
+            small.push_str(&duration);
+        }
+        let shown = format!("{big}{}{small}", if big.is_empty() { "" } else { " " });
+        if !backup_html.is_empty() {
+            backup_html.push_str(" · ");
+        }
+        let _ = write!(backup_html, "Borg backup {}", escape(&shown));
+        let _ = write!(text, "\nBorg backup: {line}");
+    }
+
+    if !c.snapshot.is_empty() {
+        if !backup_html.is_empty() {
+            backup_html.push_str(" · ");
+        }
+        let _ = write!(backup_html, "Timeshift snapshot {}", escape(&c.snapshot));
+        let _ = write!(text, "\nTimeshift snapshot: {}", c.snapshot);
+    }
+
+    let _ = write!(html, "<hr/><font data-mx-color=\"{GREY}\">");
+    if !backup_html.is_empty() {
+        let _ = write!(html, "✓ {backup_html}<br/>");
+    }
+    // A blank line separates the sections from the summary.
+    text.push('\n');
+    let _ = write!(html, "{}<br/>", escape(input.summary));
+    let _ = write!(text, "\n{}", input.summary);
+    if !c.other.is_empty() {
+        let also = format!("Also: {}", c.other);
+        let _ = write!(html, "{}<br/>", escape(&also));
+        let _ = write!(text, "\n{also}");
+    }
+    let _ = write!(html, "{}</font>", escape(&meta));
+    let _ = write!(text, "\n{meta}");
+    Ok(Message { text, html })
+}
+
+#[cfg(test)]
+mod tests;

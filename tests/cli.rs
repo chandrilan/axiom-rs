@@ -35,3 +35,29 @@ fn an_unknown_command_prints_usage_on_stderr_and_exits_with_2() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("Unknown command."), "{err}");
 }
+
+#[test]
+fn the_tick_takes_only_a_dry_run_flag() {
+    let out = axiom(&["tick", "--bogus"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "axiom: tick is for cron and takes only --dry-run; try \"axiom schedule check\".\n"
+    );
+}
+
+#[test]
+fn the_help_lists_the_night_the_tick_and_the_recovery() {
+    let out = axiom(&["help"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    for command in [
+        "  nightly ",
+        "  tick ",
+        "  schedule ",
+        "  boot recover ",
+        "  status ",
+    ] {
+        assert!(text.contains(command), "{command}: {text}");
+    }
+}

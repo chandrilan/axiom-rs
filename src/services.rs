@@ -59,6 +59,58 @@ impl<'a> Managed<'a> {
         }
     }
 
+    /// Loads the plan file an earlier run left behind (boot recovery) and
+    /// takes it as stopped. `false` if the file is missing, unreadable or
+    /// does not match the managed Compose files exactly (every managed file
+    /// once, no other, valid names).
+    pub fn load_recorded(&mut self) -> bool {
+        let file = self.env.paths.backup_services_file();
+        if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+            return false;
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            return false;
+        };
+        let mut found: Vec<(String, Vec<String>)> = Vec::new();
+        for line in text.lines() {
+            let Some((name, services)) = line.split_once('\t') else {
+                return false;
+            };
+            if name.is_empty()
+                || services.contains('\t')
+                || !self.files.iter().any(|f| f == name)
+                || found.iter().any(|(f, _)| f == name)
+            {
+                return false;
+            }
+            let names: Vec<String> = services
+                .split(' ')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if !names.iter().all(|s| valid_service(s)) {
+                return false;
+            }
+            found.push((name.to_owned(), names));
+        }
+        if found.len() != self.files.len() {
+            return false;
+        }
+        self.plan.entries = self
+            .files
+            .iter()
+            .filter_map(|f| found.iter().find(|(n, _)| n == f).cloned())
+            .collect();
+        self.plan.stopped = true;
+        true
+    }
+
+    /// The recorded plan: per Compose file the services that ran.
+    #[must_use]
+    pub fn recorded(&self) -> &[(String, Vec<String>)] {
+        &self.plan.entries
+    }
+
     /// Whether services were stopped and not yet restored.
     #[must_use]
     pub fn stopped(&self) -> bool {
@@ -101,7 +153,7 @@ impl<'a> Managed<'a> {
 
     /// The services Compose reports as running (stdout only: warnings go to
     /// stderr), or the exit status of the failed call.
-    fn running_services(&self, file: &str) -> std::result::Result<Vec<String>, i32> {
+    pub(crate) fn running_services(&self, file: &str) -> std::result::Result<Vec<String>, i32> {
         let out = self.compose(
             PS_LIMIT,
             &[

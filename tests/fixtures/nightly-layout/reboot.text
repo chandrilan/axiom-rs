@@ -1,0 +1,12 @@
+AXIOM nightly run · restarting the server
+Restarting now; AIO and the services start again after boot.
+
+Watchtower · 1 of 12 updated + 1 database
+■ searxng · searxng/searxng:latest
+■ db-postgres · postgres:17 (database)
+0 failed · 0 old images removed
+WordPress 6.8.2 → 6.9.0 (wp)
+Nextcloud apps: 1 app (deck)
+
+Nightly summary & <b>
+debian-server · 2026-12-10 03:04 · restart pending

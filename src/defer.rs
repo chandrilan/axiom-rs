@@ -43,6 +43,20 @@ pub fn mark(paths: &Paths, job: &str, tick_job: Option<&str>, new_slot: bool, no
     fsutil::write_atomic(&file, format!("{now}\n").as_bytes(), 0o600).is_ok()
 }
 
+/// The time of the first deferral, if one is pending.
+#[must_use]
+pub fn pending(paths: &Paths, job: &str) -> Option<i64> {
+    let file = note(paths, job);
+    if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+        return None;
+    }
+    let text = fs::read_to_string(&file).ok()?;
+    let line = text.lines().next()?;
+    (!line.is_empty() && line.len() <= 12 && line.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| line.parse().ok())
+        .flatten()
+}
+
 /// The job really runs now; whatever is pending is settled.
 pub fn clear(paths: &Paths, job: &str) {
     let file = note(paths, job);
