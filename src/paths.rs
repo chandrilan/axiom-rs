@@ -118,6 +118,24 @@ impl Paths {
         self.state_dir().join("image-rollback.tsv")
     }
 
+    /// `/srv`, the parent of the offsite export directory.
+    #[must_use]
+    pub fn srv_dir(&self) -> PathBuf {
+        self.join("srv")
+    }
+
+    /// The read-only export for the Pi (`/srv/axiom-offsite-export`).
+    #[must_use]
+    pub fn offsite_export_dir(&self) -> PathBuf {
+        self.srv_dir().join("axiom-offsite-export")
+    }
+
+    /// When the Pi last pulled (`last-offsite-pull`).
+    #[must_use]
+    pub fn offsite_pull_file(&self) -> PathBuf {
+        self.state_dir().join("last-offsite-pull")
+    }
+
     /// The marker of a planned reboot (`planned-reboot`).
     #[must_use]
     pub fn planned_reboot_file(&self) -> PathBuf {

@@ -22,6 +22,7 @@ pub mod log;
 pub mod monitor;
 pub mod nightly;
 pub mod notify;
+pub mod offsite;
 pub mod paths;
 pub mod previews;
 pub mod reboot;

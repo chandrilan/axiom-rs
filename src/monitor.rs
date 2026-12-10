@@ -10,7 +10,7 @@ pub mod checks;
 mod list;
 mod run;
 mod settings;
-mod state;
+pub(crate) mod state;
 
 pub use list::{HttpEntry, MonitorList};
 pub use run::{AioState, DryRun, Outcome, Prepared, dry_run, prepare, quiet_reason, run};

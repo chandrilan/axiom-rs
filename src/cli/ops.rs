@@ -909,3 +909,50 @@ pub(super) fn borg_check(
         crate::borgcheck::BorgCheck::new(env, &settings, &locks, &sleep, &now).run_all(depth)
     })?
 }
+
+/// `axiom offsite serve` (the forced command of `backup-puller`) and
+/// `axiom offsite check`.
+pub(super) fn offsite(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    owner: OwnerCheck,
+    serve: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let mut tools = vec!["mountpoint", "timeout"];
+    if serve {
+        tools.extend(["mount", "umount", "rrsync"]);
+    }
+    crate::exec::require_tools(PRODUCTION_PATH, &tools)?;
+    check_private_dirs(paths)?;
+    let settings = crate::offsite::Settings::from_config(&services.config)?;
+    let hostname = services
+        .config
+        .text("HOSTNAME")
+        .unwrap_or_default()
+        .to_owned();
+    let locks = Locks::open(paths.lock_dir())?;
+    with_env(services, paths, clock, |env| {
+        let now = || Timestamp::now().as_second();
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        let offsite = crate::offsite::Offsite {
+            env,
+            locks: &locks,
+            settings,
+            hostname: &hostname,
+            owner,
+            sleep: &sleep,
+            clock: &now,
+        };
+        if serve {
+            offsite.serve(
+                std::env::var("SUDO_USER").ok().as_deref(),
+                std::env::var("SSH_ORIGINAL_COMMAND").ok().as_deref(),
+                &crate::offsite::monitor_last_run(paths),
+            )
+        } else {
+            offsite.check(has_tool("rrsync"), out)
+        }
+    })?
+}

@@ -1,0 +1,886 @@
+//! Offsite delivery on the server: `axiom offsite serve` (the forced SSH
+//! command of `backup-puller`) and `axiom offsite check`. Behaviour
+//! reference: `docs/verhalten/offsite-server.md`.
+//!
+//! A session exports both Borg repositories read-only (bind mounts) under
+//! shared repository locks and lets `rrsync` serve exactly one pull. The
+//! gate refuses when anything could make the copy inconsistent.
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::exec::{Command, LogOptions, run_logged};
+use crate::fsutil::{OwnerCheck, write_atomic};
+use crate::job::Env;
+use crate::lock::{Lock, Locks, Mode};
+use crate::notify::Level;
+use crate::record::Evidence;
+use crate::state::{RunState, RunStatus};
+use serde_json::json;
+use std::fmt::Write as _;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The user whose forced command starts a session.
+pub const PULL_USER: &str = "backup-puller";
+const MANIFEST: &str = "OFFSITE-MANIFEST.txt";
+const POLL: Duration = Duration::from_secs(30);
+const NOTE_EVERY: u64 = 300;
+const UMOUNT_ATTEMPTS: u32 = 5;
+const REQUEST_SHOWN: usize = 200;
+/// `(id, folder)`: source `<backup mount>/<folder>`, target `<export>/<folder>`.
+pub const REPOSITORIES: [(&str, &str); 2] = [
+    ("aio-borg", "nextcloud-aio"),
+    ("manual-borg", "manual-borg"),
+];
+
+/// The three limits, in seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub wait: u64,
+    pub max_age: u64,
+    pub max_session: u64,
+}
+
+impl Settings {
+    /// # Errors
+    /// A value is outside its range (exit 3).
+    pub fn from_config(config: &Config) -> Result<Self> {
+        let value = |key: &str, default: u64, low: u64, high: u64| -> Result<u64> {
+            let Some(found) = config.integer(key) else {
+                return Ok(default);
+            };
+            if low == 0 && found > high {
+                return Err(Error::config(format!("{key} must not exceed {high}.")));
+            }
+            if found < low || found > high {
+                return Err(Error::config(format!(
+                    "{key} must be between {low} and {high}."
+                )));
+            }
+            Ok(found)
+        };
+        Ok(Self {
+            wait: value("OFFSITE_WAIT_SECONDS", 5400, 0, 43_200)?,
+            max_age: value("OFFSITE_MAX_AGE_SECONDS", 129_600, 3600, 604_800)?,
+            max_session: value("OFFSITE_MAX_SESSION_SECONDS", 28_800, 600, 172_800)?,
+        })
+    }
+}
+
+/// A success marker that passed every check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmed {
+    pub timestamp: i64,
+    pub run_id: String,
+}
+
+/// Why the gate says no.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub reason: String,
+    /// A later attempt may succeed (something is busy).
+    pub retry: bool,
+}
+
+fn blocked(reason: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: reason.into(),
+        retry: false,
+    }
+}
+
+fn busy(reason: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: reason.into(),
+        retry: true,
+    }
+}
+
+/// What a granted gate holds until the session ends.
+pub struct Granted {
+    pub locks: Vec<Lock>,
+    pub aio: Confirmed,
+    pub manual: Confirmed,
+    pub stale: bool,
+    pub age: i64,
+    pub notes: Vec<String>,
+}
+
+/// Reads and judges one success marker.
+///
+/// # Errors
+/// The reason the marker is not acceptable.
+pub fn read_marker(
+    file: &Path,
+    id: &str,
+    hostname: &str,
+    now: i64,
+    owner: OwnerCheck,
+) -> std::result::Result<Confirmed, Refusal> {
+    let meta = std::fs::symlink_metadata(file).ok();
+    let Some(meta) = meta.filter(|m| m.file_type().is_file()) else {
+        return Err(blocked(format!(
+            "No confirmed successful {id} backup is recorded."
+        )));
+    };
+    if owner == OwnerCheck::Root && meta.uid() != 0 {
+        return Err(blocked(format!(
+            "The {id} success marker is not root-owned."
+        )));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(blocked(format!(
+            "The {id} success marker permissions are too broad."
+        )));
+    }
+    let text = std::fs::read_to_string(file)
+        .map_err(|_| blocked(format!("The {id} success marker is malformed.")))?;
+    let mut fields: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(blocked(format!("The {id} success marker is malformed.")));
+        };
+        if !["format", "timestamp", "hostname", "run_id"].contains(&key)
+            || fields.insert(key, value).is_some()
+        {
+            return Err(blocked(format!(
+                "The {id} success marker has an unknown or duplicate field."
+            )));
+        }
+    }
+    let (Some(format), Some(timestamp), Some(host), Some(run_id)) = (
+        fields.get("format"),
+        fields.get("timestamp"),
+        fields.get("hostname"),
+        fields.get("run_id"),
+    ) else {
+        return Err(blocked(format!(
+            "The {id} success marker has invalid or missing fields."
+        )));
+    };
+    let host_ok = host
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric())
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    let run_ok = !run_id.is_empty()
+        && run_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "T._-".contains(c));
+    let stamp = timestamp
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| timestamp.parse::<i64>().ok())
+        .flatten();
+    let (true, true, true, Some(stamp)) = (*format == "1", host_ok, run_ok, stamp) else {
+        return Err(blocked(format!(
+            "The {id} success marker has invalid or missing fields."
+        )));
+    };
+    if *host != hostname {
+        return Err(blocked(format!(
+            "The {id} success marker belongs to a different hostname."
+        )));
+    }
+    if stamp > now {
+        return Err(blocked(format!(
+            "The {id} success marker is dated in the future."
+        )));
+    }
+    Ok(Confirmed {
+        timestamp: stamp,
+        run_id: (*run_id).to_owned(),
+    })
+}
+
+/// The pieces both commands share.
+pub struct Offsite<'a> {
+    pub env: &'a Env<'a>,
+    pub locks: &'a Locks,
+    pub settings: Settings,
+    pub hostname: &'a str,
+    pub owner: OwnerCheck,
+    pub sleep: &'a dyn Fn(Duration),
+    pub clock: &'a dyn Fn() -> i64,
+}
+
+impl Offsite<'_> {
+    fn export(&self) -> PathBuf {
+        self.env.paths.offsite_export_dir()
+    }
+
+    fn source(&self, folder: &str) -> PathBuf {
+        self.env.paths.backup_mount().join(folder)
+    }
+
+    fn mountpoint(&self, path: &Path) -> bool {
+        let shown = path.display().to_string();
+        self.env
+            .runner
+            .run(&Command::new(
+                "mountpoint",
+                &["-q", "--", &shown],
+                Duration::from_secs(15),
+            ))
+            .is_ok_and(|out| out.success())
+    }
+
+    fn checked(&self, command: &Command) -> bool {
+        run_logged(
+            self.env.runner,
+            self.env.logger,
+            command,
+            LogOptions::default(),
+        )
+        .is_ok_and(|out| out.success())
+    }
+
+    /// Both repositories on the backup volume, real directories.
+    fn check_mounts(&self) -> std::result::Result<(), Refusal> {
+        let mount = self.env.paths.backup_mount();
+        if !self.mountpoint(&mount) {
+            return Err(blocked(format!(
+                "The backup volume is not mounted: {}.",
+                mount.display()
+            )));
+        }
+        for (_, folder) in REPOSITORIES {
+            let path = self.source(folder);
+            if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+                return Err(blocked(format!(
+                    "The repository directory is missing or is a symlink: {}.",
+                    path.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Timeshift must not copy the exported repositories.
+    ///
+    /// # Errors
+    /// The reason it would.
+    fn timeshift_excludes_export(&self) -> std::result::Result<(), Refusal> {
+        let conf = self.env.paths.timeshift_conf();
+        let Ok(text) = std::fs::read_to_string(&conf) else {
+            return Ok(());
+        };
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        if value["btrfs_mode"] == "true" {
+            return Ok(());
+        }
+        let export = self.export().display().to_string();
+        let wanted = [format!("- {export}/**"), format!("{export}/**")];
+        let excluded = value["exclude"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|e| wanted.iter().any(|w| e == w.as_str())));
+        if excluded {
+            Ok(())
+        } else {
+            Err(blocked(format!(
+                "Timeshift does not exclude {export} (see {}): its hourly run would copy the exported repositories and keep the mounts busy.",
+                conf.display()
+            )))
+        }
+    }
+
+    fn run_marker_allows(&self) -> std::result::Result<(), Refusal> {
+        let state = RunState::new(self.env.paths.run_marker());
+        let path = state.path().to_path_buf();
+        if let Ok(meta) = std::fs::symlink_metadata(&path)
+            && !meta.file_type().is_file()
+        {
+            return Err(blocked("The active-run marker is not a regular file."));
+        }
+        match state.read() {
+            Ok(None) => Ok(()),
+            Ok(Some(marker)) if marker.status == RunStatus::FailedRecovered => {
+                self.env.logger.warn(
+                    "The last maintenance run failed, but its system state was verified as safe; the offsite transfer may continue.",
+                );
+                Ok(())
+            }
+            Ok(Some(marker)) => Err(busy(format!(
+                "An unfinished AXIOM run is recorded (status {}); recovery must inspect it first.",
+                marker.status.as_str()
+            ))),
+            Err(_) => Err(blocked("The active-run marker is not a regular file.")),
+        }
+    }
+
+    /// One attempt to get read access to both repositories.
+    ///
+    /// # Errors
+    /// The reason, and whether waiting may help.
+    pub fn try_acquire(&self) -> std::result::Result<Granted, Refusal> {
+        self.check_mounts()?;
+        self.timeshift_excludes_export()?;
+        if self.locks.is_held("maintenance") {
+            return Err(busy("A maintenance run is active."));
+        }
+        if self.locks.is_held("nightly") {
+            return Err(busy("A nightly run is active."));
+        }
+        self.run_marker_allows()?;
+        let mut held = Vec::new();
+        for (id, _) in REPOSITORIES {
+            if let Ok(Some(lock)) = self.locks.repository(id, Mode::Shared) {
+                held.push(lock);
+            } else {
+                drop(held);
+                return Err(busy(format!(
+                    "Repository {id} is being written or checked."
+                )));
+            }
+        }
+        // Between the first look and the locks something may have changed.
+        let again = self.check_mounts().and_then(|()| self.run_marker_allows());
+        if let Err(refusal) = again {
+            drop(held);
+            return Err(refusal);
+        }
+        let now = (self.clock)();
+        let aio = read_marker(
+            &self.env.paths.aio_success_file(),
+            "aio-borg",
+            self.hostname,
+            now,
+            self.owner,
+        );
+        let manual = read_marker(
+            &self.env.paths.backup_success_file(),
+            "manual-borg",
+            self.hostname,
+            now,
+            self.owner,
+        );
+        let (aio, manual) = match (aio, manual) {
+            (Ok(a), Ok(m)) => (a, m),
+            (Err(refusal), _) | (_, Err(refusal)) => {
+                drop(held);
+                return Err(refusal);
+            }
+        };
+        let age = now - aio.timestamp.min(manual.timestamp);
+        let limit = i64::try_from(self.settings.max_age).unwrap_or(i64::MAX);
+        let stale = age > limit;
+        let mut notes = Vec::new();
+        if stale {
+            notes.push(format!(
+                "The backups are older than the limit of {limit}s (oldest {age}s)."
+            ));
+        }
+        Ok(Granted {
+            locks: held,
+            aio,
+            manual,
+            stale,
+            age,
+            notes,
+        })
+    }
+
+    /// Waits for access while the reason is one that passes.
+    ///
+    /// # Errors
+    /// The last reason, with the time waited when it ran out.
+    pub fn acquire(&self) -> std::result::Result<Granted, Refusal> {
+        let polls = self.settings.wait.div_ceil(POLL.as_secs()).max(1);
+        let mut last_note = 0u64;
+        let mut waited = 0u64;
+        for poll in 1..=polls {
+            match self.try_acquire() {
+                Ok(granted) => return Ok(granted),
+                Err(refusal) if !refusal.retry => return Err(refusal),
+                Err(refusal) => {
+                    if poll == polls {
+                        return Err(blocked(format!(
+                            "Timed out after {}s: {}",
+                            self.settings.wait, refusal.reason
+                        )));
+                    }
+                    self.env.logger.debug(&format!(
+                        "Offsite session waits (poll {poll} of {polls}): {}",
+                        refusal.reason
+                    ));
+                    if waited == 0 || waited - last_note >= NOTE_EVERY {
+                        last_note = waited;
+                        self.env.logger.info(&format!(
+                            "Offsite session waits (up to {}s): {}",
+                            self.settings.wait, refusal.reason
+                        ));
+                    }
+                }
+            }
+            (self.sleep)(POLL);
+            waited += POLL.as_secs();
+        }
+        Err(blocked("Timed out."))
+    }
+
+    fn export_paths_ok(&self) -> std::result::Result<(), String> {
+        let srv = self.env.paths.srv_dir();
+        let export = self.export();
+        let mut dirs = vec![srv.clone(), export.clone()];
+        dirs.extend(REPOSITORIES.iter().map(|(_, f)| export.join(f)));
+        for dir in &dirs {
+            let meta = std::fs::symlink_metadata(dir)
+                .map_err(|_| format!("{} is missing.", dir.display()))?;
+            if !meta.is_dir() {
+                return Err(format!("{} is not a real directory.", dir.display()));
+            }
+            if self.owner == OwnerCheck::Root && meta.uid() != 0 {
+                return Err(format!("{} must be owned by root.", dir.display()));
+            }
+            let loose = if *dir == srv { 0o022 } else { 0o077 };
+            if meta.mode() & loose != 0 {
+                return Err(format!("{} has too broad permissions.", dir.display()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The pieces of a running session that cleanup needs.
+struct Session {
+    mounted: Vec<PathBuf>,
+    manifest: Option<PathBuf>,
+}
+
+impl Offsite<'_> {
+    fn mount_exports(&self, session: &mut Session) -> std::result::Result<(), String> {
+        self.export_paths_ok()?;
+        let limit = Duration::from_mins(1);
+        for (_, folder) in REPOSITORIES {
+            let target = self.export().join(folder);
+            let source = self.source(folder);
+            if self.mountpoint(&target) {
+                return Err(format!(
+                    "{} is already mounted (left over from an earlier session?). Unmount it manually.",
+                    target.display()
+                ));
+            }
+            let (src, dst) = (source.display().to_string(), target.display().to_string());
+            if !self.checked(&Command::new("mount", &["--bind", &src, &dst], limit)) {
+                return Err(format!("Cannot bind-mount {src}."));
+            }
+            session.mounted.push(target.clone());
+            if !self.checked(&Command::new(
+                "mount",
+                &["-o", "remount,bind,ro", &dst],
+                limit,
+            )) {
+                return Err(format!("Cannot remount {dst} read-only."));
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_manifest(
+        &self,
+        session: &mut Session,
+        granted: &Granted,
+        monitor_last_run: &str,
+    ) -> std::result::Result<(), String> {
+        let text = format!(
+            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nmax_age_seconds={}\naio_backup_timestamp={}\naio_backup_run_id={}\nmanual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
+            self.env.logger.run_id().as_str(),
+            (self.clock)(),
+            self.hostname,
+            if granted.stale { "yes" } else { "no" },
+            self.settings.max_age,
+            granted.aio.timestamp,
+            granted.aio.run_id,
+            granted.manual.timestamp,
+            granted.manual.run_id,
+        );
+        let path = self.export().join(MANIFEST);
+        write_atomic(&path, text.as_bytes(), 0o644).map_err(|e| e.message().to_owned())?;
+        session.manifest = Some(path);
+        Ok(())
+    }
+
+    /// Removes the manifest and the bind mounts, in reverse order.
+    fn cleanup(&self, session: &Session) {
+        let env = self.env;
+        if let Some(manifest) = &session.manifest {
+            let _ = std::fs::remove_file(manifest);
+        }
+        for target in session.mounted.iter().rev() {
+            let shown = target.display().to_string();
+            let mut done = false;
+            for attempt in 1..=UMOUNT_ATTEMPTS {
+                if self.checked(&Command::new("umount", &[&shown], Duration::from_mins(1))) {
+                    done = true;
+                    break;
+                }
+                if attempt < UMOUNT_ATTEMPTS {
+                    (self.sleep)(Duration::from_secs(2));
+                }
+            }
+            if done {
+                continue;
+            }
+            let holders = env
+                .runner
+                .run(&Command::new(
+                    "fuser",
+                    &["-vm", &shown],
+                    Duration::from_secs(15),
+                ))
+                .map(|o| crate::exec::tail_lines(&o.combined(), 15))
+                .unwrap_or_default();
+            env.logger.warn(&format!(
+                "The export mount {shown} is busy after the session. Holders:\n{holders}"
+            ));
+            if self.checked(&Command::new(
+                "umount",
+                &["-l", &shown],
+                Duration::from_mins(1),
+            )) {
+                let mut evidence = Evidence::begin(
+                    "An export mount was busy and had to be detached lazily.",
+                    env.logger.run_id().as_str(),
+                );
+                evidence.add_text("holders", &holders);
+                let _ = env.recorder().keep_evidence("offsite", evidence);
+                env.notify.notify(
+                    Level::Alert,
+                    "AXIOM offsite export mount was busy",
+                    "A process still used an export mount after the session; it was detached with umount -l. The transfer itself is not affected. Check which process kept it busy.",
+                    None,
+                );
+            } else {
+                env.logger.error(&format!(
+                    "Could not unmount {shown} after the offsite session."
+                ));
+                env.notify.notify(
+                    Level::Alert,
+                    "AXIOM offsite cleanup incomplete",
+                    &format!(
+                        "A bind mount or the manifest of an offsite session could not be removed. Check {}.",
+                        self.export().display()
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+
+    fn history(&self, fields: &[(&str, serde_json::Value)], kind: &str) {
+        if let Some(history) = self.env.history {
+            history.record(self.env.logger, (self.clock)(), kind, None, fields);
+        }
+    }
+
+    fn refuse(&self, reason: &str, request: &str) -> Error {
+        let env = self.env;
+        env.logger
+            .warn(&format!("Offsite transfer refused: {reason}"));
+        self.history(&[("st", json!("refused"))], "offg");
+        eprint_line(&format!("axiom: offsite transfer refused: {reason}"));
+        env.recorder().note_incident(
+            "offsite-refused",
+            "The offsite pull was refused.",
+            Some(reason),
+        );
+        env.notify.notify(
+            Level::Alert,
+            "AXIOM offsite transfer refused",
+            &format!("{reason} The Pi pull was not served; no new offsite snapshot will be created for it."),
+            None,
+        );
+        let mut evidence = Evidence::begin(reason, env.logger.run_id().as_str());
+        evidence.add_text(
+            "request",
+            &request.chars().take(REQUEST_SHOWN).collect::<String>(),
+        );
+        let export = self.export().display().to_string();
+        evidence.add_command(
+            env.runner,
+            "export directory",
+            Duration::from_secs(15),
+            &["ls", "-la", &export],
+        );
+        let _ = env.recorder().keep_evidence("offsite", evidence);
+        Error::failure(format!("Offsite transfer refused: {reason}"))
+    }
+
+    /// The forced command of the Pi. `request` is `SSH_ORIGINAL_COMMAND`.
+    ///
+    /// # Errors
+    /// Refused or failed transfers (exit 1) and misuse (exit 2).
+    #[allow(clippy::too_many_lines)]
+    pub fn serve(
+        &self,
+        sudo_user: Option<&str>,
+        request: Option<&str>,
+        monitor_last_run: &str,
+    ) -> Result<()> {
+        let env = self.env;
+        if sudo_user != Some(PULL_USER) {
+            return Err(Error::usage(
+                "offsite serve is only available to the forced command of backup-puller.",
+            ));
+        }
+        let request = request.unwrap_or_default();
+        if !valid_request(request) {
+            return Err(Error::usage(
+                "Only a read-only rsync pull (rsync --server --sender) is served.",
+            ));
+        }
+        env.logger.info(&format!(
+            "Offsite session requested: {}",
+            request.chars().take(REQUEST_SHOWN).collect::<String>()
+        ));
+        let Some(_session_lock) =
+            self.locks
+                .acquire("offsite-session", Mode::Exclusive, Duration::ZERO)?
+        else {
+            env.logger.warn("Another offsite session is active.");
+            eprint_line(
+                "axiom: offsite transfer refused: another offsite session is already active.",
+            );
+            return Err(Error::failure("Another offsite session is active."));
+        };
+        let granted = match self.acquire() {
+            Ok(granted) => granted,
+            Err(refusal) => return Err(self.refuse(&refusal.reason, request)),
+        };
+        for note in &granted.notes {
+            env.logger
+                .warn(&format!("{note} The transfer is served and marked stale."));
+        }
+        let mut session = Session {
+            mounted: Vec::new(),
+            manifest: None,
+        };
+        let prepared = self
+            .mount_exports(&mut session)
+            .and_then(|()| self.write_manifest(&mut session, &granted, monitor_last_run));
+        if let Err(reason) = prepared {
+            self.cleanup(&session);
+            drop(granted);
+            return Err(self.refuse(&reason, request));
+        }
+        self.history(
+            &[
+                ("st", json!(if granted.stale { "stale" } else { "ok" })),
+                ("age", json!(granted.age)),
+            ],
+            "offg",
+        );
+        env.logger.info(
+            "Offsite session started: both repositories are exported read-only and protected by shared locks.",
+        );
+        let export = self.export().display().to_string();
+        let command = Command::new(
+            "rrsync",
+            &["-ro", &export],
+            Duration::from_secs(self.settings.max_session),
+        )
+        .env("SSH_ORIGINAL_COMMAND", request);
+        let result = run_logged(env.runner, env.logger, &command, LogOptions::default());
+        let outcome = self.conclude(&result, request);
+        self.cleanup(&session);
+        drop(granted);
+        outcome
+    }
+
+    fn conclude(&self, result: &Result<crate::exec::Output>, request: &str) -> Result<()> {
+        let env = self.env;
+        let max = self.settings.max_session;
+        let out = match result {
+            Ok(out) => out,
+            Err(error) => return Err(Error::failure(error.message().to_owned())),
+        };
+        if out.success() {
+            env.logger.info("Offsite session finished.");
+            let body = format!("format=1\nserved_at={}\n", (self.clock)());
+            if write_atomic(&env.paths.offsite_pull_file(), body.as_bytes(), 0o600).is_err() {
+                env.logger.warn(&format!(
+                    "Cannot record the time of the offsite pull in {}.",
+                    env.paths.offsite_pull_file().display()
+                ));
+            }
+            self.history(&[("st", json!("ok"))], "pip");
+            return Ok(());
+        }
+        let (message, summary, details, subject, text) = if crate::exec::stopped_reason(
+            Duration::from_secs(max),
+            out,
+        )
+        .is_some()
+        {
+            (
+                format!("The offsite session exceeded {max}s and was stopped."),
+                "The offsite session timed out.",
+                format!("Stopped after {max}s."),
+                "AXIOM offsite session timed out",
+                format!(
+                    "The transfer ran longer than {max}s and was stopped. The Pi must not accept it as a complete snapshot."
+                ),
+            )
+        } else {
+            let status = out.status_number();
+            (
+                format!("rrsync ended with status {status}."),
+                "The offsite session ended abnormally.",
+                format!("rrsync ended with status {status}."),
+                "AXIOM offsite session failed",
+                format!(
+                    "rrsync ended with status {status}. The Pi reports its own result; check the transfer there."
+                ),
+            )
+        };
+        env.logger.error(&message);
+        env.recorder()
+            .note_incident("offsite-failed", summary, Some(&details));
+        env.notify.notify(Level::Alert, subject, &text, None);
+        let mut evidence = Evidence::begin(summary, env.logger.run_id().as_str());
+        evidence.add_text(
+            "request",
+            &request.chars().take(REQUEST_SHOWN).collect::<String>(),
+        );
+        evidence.add_text(
+            "rrsync output",
+            &crate::exec::tail_lines(&out.combined(), 100),
+        );
+        let _ = env.recorder().keep_evidence("offsite", evidence);
+        Err(Error::failure(message))
+    }
+}
+
+/// The time the monitor last ran (epoch seconds) or `none`.
+#[must_use]
+pub fn monitor_last_run(paths: &crate::paths::Paths) -> String {
+    crate::monitor::state::read_epoch(&paths.state_dir().join("monitor-last-run"), "last_run")
+        .map_or_else(|| "none".to_owned(), |t| t.to_string())
+}
+
+/// `^rsync --server --sender [A-Za-z0-9 ._/=,@%+:~-]{0,900}$`
+#[must_use]
+pub fn valid_request(request: &str) -> bool {
+    let Some(rest) = request.strip_prefix("rsync --server --sender ") else {
+        return false;
+    };
+    rest.chars().count() <= 900
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " ._/=,@%+:~-".contains(c))
+}
+
+fn eprint_line(text: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+/// One line of `offsite check`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub level: &'static str,
+    pub text: String,
+}
+
+impl Offsite<'_> {
+    /// The read-only rehearsal of the gate; never touches a lock.
+    ///
+    /// # Errors
+    /// The number of problems, when there are any.
+    pub fn check(&self, has_rrsync: bool, out: &mut dyn std::io::Write) -> Result<()> {
+        let mut lines: Vec<Line> = Vec::new();
+        let mut add = |level: &'static str, text: String| lines.push(Line { level, text });
+        match self.check_mounts() {
+            Ok(()) => add(
+                "ok",
+                "the backup volume and both repository folders are there".to_owned(),
+            ),
+            Err(r) => add("FAIL", r.reason),
+        }
+        match self.run_marker_allows() {
+            Ok(()) => add("ok", "no unfinished run is recorded".to_owned()),
+            Err(r) => add("FAIL", r.reason),
+        }
+        let now = (self.clock)();
+        for (id, file) in [
+            ("aio-borg", self.env.paths.aio_success_file()),
+            ("manual-borg", self.env.paths.backup_success_file()),
+        ] {
+            match read_marker(&file, id, self.hostname, now, self.owner) {
+                Ok(marker) => {
+                    let age = now - marker.timestamp;
+                    if age > i64::try_from(self.settings.max_age).unwrap_or(i64::MAX) {
+                        add(
+                            "WARN",
+                            format!(
+                                "{id} backup stale: {age}s old, run {}. The transfer would be served and marked stale.",
+                                marker.run_id
+                            ),
+                        );
+                    } else {
+                        add(
+                            "ok",
+                            format!("{id} backup confirmed, run {}", marker.run_id),
+                        );
+                    }
+                }
+                Err(r) => add("FAIL", r.reason),
+            }
+        }
+        match self.export_paths_ok() {
+            Ok(()) => add(
+                "ok",
+                "the export paths are root-owned and private".to_owned(),
+            ),
+            Err(reason) => add("FAIL", reason),
+        }
+        for (_, folder) in REPOSITORIES {
+            let target = self.export().join(folder);
+            if !std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) {
+                add(
+                    "FAIL",
+                    format!("the export mount point is missing: {}", target.display()),
+                );
+            } else if self.mountpoint(&target) {
+                add("FAIL", format!("{} is already mounted", target.display()));
+            } else {
+                add(
+                    "ok",
+                    format!("the export mount point is ready: {}", target.display()),
+                );
+            }
+        }
+        match self.timeshift_excludes_export() {
+            Ok(()) => add("ok", "Timeshift does not copy the export".to_owned()),
+            Err(r) => add("FAIL", r.reason),
+        }
+        if has_rrsync {
+            add("ok", "rrsync is installed".to_owned());
+        } else {
+            add("FAIL", "rrsync is not installed".to_owned());
+        }
+        let problems = lines.iter().filter(|l| l.level == "FAIL").count();
+        let mut text = String::new();
+        for line in &lines {
+            let _ = writeln!(text, "{}: {}", line.level, line.text);
+        }
+        text.push_str("Locks were not probed: a read-only check never touches them.\n");
+        let _ = out.write_all(text.as_bytes());
+        if problems > 0 {
+            return Err(Error::failure(format!(
+                "The offsite gate would refuse a transfer ({problems} problem(s))."
+            )));
+        }
+        self.env
+            .logger
+            .info("The offsite gate would currently allow a transfer.");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

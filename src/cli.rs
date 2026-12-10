@@ -61,6 +61,8 @@ Commands:
   timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
   apps update [--now]  Update the Nextcloud apps on the configured weekday (--now: today)
   borg check [--full|--quick]  Check both Borg repositories (default: by date)
+  offsite check     Rehearse the offsite gate (read-only)
+  offsite serve     Forced command of backup-puller: serve one pull (not for manual use)
   tools check       Record the versions of the core tools, report changes, check smartd
   tools status      Show the recorded tool versions
   nightly           Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary
@@ -178,6 +180,18 @@ pub fn run(
         ["borg", "check", other, ..] => {
             let _ = writeln!(err, "axiom: ERROR: Unknown option for borg check: {other}.");
             2
+        }
+        ["offsite", sub @ ("serve" | "check")] => {
+            let serve = *sub == "serve";
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::offsite(&services, paths, clock, owner, serve, out)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
         }
         ["tools", "check"] => {
             let result = (|| {
