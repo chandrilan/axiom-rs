@@ -63,6 +63,27 @@ impl Status<'_> {
             .map(|t| self.now - t)
     }
 
+    /// One line per Borg repository: the last check and how long ago it ended.
+    fn borg_check(&self, out: &mut dyn Write) {
+        for id in ["aio-borg", "manual-borg"] {
+            let file = self.paths.state_dir().join(format!("borg-check-{id}"));
+            let Some(status) = boot::state_value(&file, "status") else {
+                let _ = writeln!(out, "borg-check {id}: no result yet");
+                continue;
+            };
+            let mode = boot::state_value(&file, "mode").unwrap_or_else(|| "unknown".to_owned());
+            let finished = boot::state_value(&file, "finished_at")
+                .as_deref()
+                .and_then(epoch)
+                .unwrap_or(0);
+            let _ = writeln!(
+                out,
+                "borg-check {id}: {status} ({mode}), {} h ago",
+                (self.now - finished) / 3600
+            );
+        }
+    }
+
     /// Writes the whole report.
     #[allow(clippy::too_many_lines)]
     pub fn report(&self, schedule: &Schedule<'_>, out: &mut dyn Write) {
@@ -207,7 +228,7 @@ impl Status<'_> {
             }
         }
         let _ = write!(out, "{}", monitor::status(paths, &self.zone, self.now));
-        // The Borg check has no Rust version yet; its block follows here.
+        self.borg_check(out);
         dyndns::status(paths, self.now, self.dyndns, out);
         crate::previews::status(paths, self.now, out);
         let _ = schedule.status(out);

@@ -141,3 +141,91 @@ fn an_active_run_is_shown_before_the_archive() {
     );
     assert!(!out.contains("last-interrupted-run"));
 }
+
+#[test]
+fn the_borg_check_lines_follow_the_bash_report() {
+    let bench = Bench::new();
+    bench.write(
+        "var/lib/axiom/borg-check-aio-borg",
+        &format!(
+            "format=1\nstatus=ok\nmode=quick\nfinished_at={}\n",
+            NOW - 108 * 3600 - 5
+        ),
+    );
+    bench.write(
+        "var/lib/axiom/borg-check-manual-borg",
+        "status=failed\nfinished_at=oops\n",
+    );
+    let out = report(&bench, false);
+    assert!(
+        out.contains(&format!(
+            "borg-check aio-borg: ok (quick), 108 h ago\nborg-check manual-borg: failed (unknown), {} h ago\n",
+            NOW / 3600
+        )),
+        "{out}"
+    );
+    let bare = report(&Bench::new(), false);
+    assert!(
+        bare.contains(
+            "borg-check aio-borg: no result yet\nborg-check manual-borg: no result yet\n"
+        ),
+        "{bare}"
+    );
+}
+
+/// A report shaped like the one the Bash version printed on the server
+/// (2026-12-10): the lines that do not depend on Docker, in order.
+#[test]
+fn the_report_has_the_shape_of_the_bash_report_on_the_server() {
+    let bench = Bench::new();
+    bench.write("proc/sys/kernel/random/boot_id", &format!("{BOOT}\n"));
+    bench.write(
+        "var/lib/axiom/boot-state",
+        &format!("format=1\nboot_id={BOOT}\nupdated_at=1\n"),
+    );
+    bench.write(
+        "var/lib/axiom/last-nightly",
+        &format!(
+            "format=1\nfinished_at={}\nstatus=ok\nduration_seconds=5\nsummary=x\n",
+            NOW - 62054
+        ),
+    );
+    bench.write(
+        "var/lib/axiom/last-interrupted-run",
+        "format = 1\nrun_id = \"20261125T030434-4118133\"\nboot_id = \"b\"\npid = 4\nstarted_at = 1795572275\nphase = \"restore-managed-compose\"\nstatus = \"failed\"\n",
+    );
+    bench.write(
+        "var/lib/axiom/last-successful-backup",
+        &format!("timestamp={}\n", NOW - 62782),
+    );
+    bench.write(
+        "var/lib/axiom/last-successful-aio-backup",
+        &format!("timestamp={}\n", NOW - 62173),
+    );
+    bench.write(
+        "var/lib/axiom/borg-check-aio-borg",
+        &format!("status=ok\nmode=quick\nfinished_at={}\n", NOW - 108 * 3600),
+    );
+    bench.write(
+        "var/lib/axiom/borg-check-manual-borg",
+        &format!("status=ok\nmode=quick\nfinished_at={}\n", NOW - 108 * 3600),
+    );
+    bench.write(
+        "run/axiom/tick-status",
+        &format!("format=1\nlast_tick={}\nstate=ok\n", NOW - 27),
+    );
+    let out = report(&bench, false);
+    assert!(out.ends_with("tick: ok, last tick 27s ago\n"), "{out}");
+    let wanted = format!(
+        "AXIOM status\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nlast-nightly: ok, finished 62054s ago\nlast-interrupted-run: archived\n  run_id=20261125T030434-4118133\n  started_at=1795572275\n  phase=restore-managed-compose\n  status=failed\nlast-successful-backup: 62782s ago\nlast-successful-aio-backup: 62173s ago\nincidents: none\n"
+    );
+    assert!(out.starts_with(&wanted), "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    let at = |needle: &str| {
+        lines
+            .iter()
+            .position(|l| l.starts_with(needle))
+            .unwrap_or_else(|| panic!("{needle}: {out}"))
+    };
+    assert!(at("borg-check aio-borg: ok (quick), 108 h ago") < at("tick:"));
+}
