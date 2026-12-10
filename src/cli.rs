@@ -34,6 +34,7 @@ Usage: axiom [--debug] COMMAND
 Commands:
   config validate   Check the configuration files (syntax, rights, values)
   health [status]   Show the open health findings
+  history show      Show the archive (--month, --kind, --grep, --days)
   version           Show the installed version
   help              Show this help
 ";
@@ -66,16 +67,68 @@ pub fn run(
         ["config", "validate"] => config_validate(paths, owner, out, err),
         ["health"] | ["health", "status"] => match crate::health::show(paths, &clock.zone, out) {
             Ok(()) => 0,
-            Err(error) => {
-                let _ = writeln!(err, "axiom: ERROR: {error}");
-                1
-            }
+            Err(error) => fail(err, &crate::error::Error::failure(error.to_string())),
         },
+        ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
+        ["history"] | ["history", "status" | "pack"] => {
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: 'history status' and 'history pack' wait for the decision on V-008 (docs/vorschlaege.md)."
+            );
+            1
+        }
+        ["history", ..] => {
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: Usage: axiom history [status|pack|show [--month YYYY-MM] [--kind KIND] [--grep TEXT] [--days N]]"
+            );
+            2
+        }
         _ => {
             let _ = write!(err, "{USAGE}");
             let _ = writeln!(err, "axiom: ERROR: Unknown command.");
             2
         }
+    }
+}
+
+/// Exit code and message of a failed command.
+fn fail(err: &mut dyn Write, error: &crate::error::Error) -> u8 {
+    let _ = writeln!(err, "axiom: ERROR: {error}");
+    error.exit_code()
+}
+
+fn require_root(owner: OwnerCheck) -> crate::error::Result<()> {
+    if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
+        return Err(crate::error::Error::usage(
+            "This operation must be run as root.",
+        ));
+    }
+    Ok(())
+}
+
+fn history_show(
+    args: &[&str],
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let result = (|| {
+        let options = crate::history::ShowOptions::parse(args)?;
+        require_root(owner)?;
+        let database = paths.history_db();
+        if !std::fs::symlink_metadata(&database).is_ok_and(|m| m.is_file()) {
+            let _ = writeln!(out, "The archive is empty (nothing written yet).");
+            return Ok(());
+        }
+        let history = crate::history::History::open(&database)?;
+        crate::history::show(&history, &options, clock.now, &clock.zone, out)
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => fail(err, &error),
     }
 }
 
@@ -204,6 +257,69 @@ mod tests {
             out,
             "critical  raid:md127 (since 2026-12-10, seen 2 times)\n          degraded\n"
         );
+    }
+
+    #[test]
+    fn history_show_reads_the_archive_and_reports_bad_options() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(root.path());
+        let clock = Clock {
+            now: 1_796_868_241,
+            zone: TimeZone::UTC,
+        };
+        let go = |words: &[&str]| {
+            let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(
+                &args,
+                &paths,
+                OwnerCheck::Ignore,
+                &clock,
+                &mut out,
+                &mut err,
+            );
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let (code, out, _) = go(&["history", "show"]);
+        assert_eq!(
+            (code, out.as_str()),
+            (0, "The archive is empty (nothing written yet).\n")
+        );
+
+        let history = crate::history::History::open(&paths.history_db()).unwrap();
+        history
+            .try_record(
+                1_796_868_000,
+                "bkp",
+                None,
+                &[
+                    ("st", serde_json::json!("ok")),
+                    ("d", serde_json::json!(233)),
+                ],
+            )
+            .unwrap();
+        drop(history);
+        let (code, out, err) = go(&["history", "show", "--days", "1"]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert_eq!(out, "2026-12-10 02:00  backup    ok after 233s\n");
+
+        let (code, out, err) = go(&["history", "show", "--days", "x"]);
+        assert_eq!((code, out.as_str()), (2, ""));
+        assert_eq!(err, "axiom: ERROR: history show: --days needs a number.\n");
+
+        let (code, _, err) = go(&["history", "frobnicate"]);
+        assert_eq!(code, 2);
+        assert!(
+            err.contains("Usage: axiom history [status|pack|show"),
+            "{err}"
+        );
+        let (code, _, err) = go(&["history", "status"]);
+        assert_eq!(code, 1);
+        assert!(err.contains("V-008"));
     }
 
     #[test]

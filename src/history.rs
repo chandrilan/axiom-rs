@@ -4,6 +4,12 @@
 //! of a run, so [`History::record`] reports a problem once as a warning and
 //! otherwise stays silent. Reading returns errors normally.
 
+mod analysis;
+mod show;
+
+pub use analysis::{runtime_limit, storage_days, storage_forecast};
+pub use show::{ShowOptions, show};
+
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::log::Logger;

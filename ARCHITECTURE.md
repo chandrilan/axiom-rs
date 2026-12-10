@@ -20,6 +20,7 @@ Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), ke
 | `schedule` | Zeitplan-Ausdrücke, Slots (Sommerzeit-fest), Nachholfenster, `decide` (reine Funktion je Job) |
 | `cli` | Argumente, Hilfe, Version, `config validate`, `health status`; `Clock` (Zeit und Zone als Parameter) |
 | `health` | Gesundheitsprüfung: SMART, RAID, Kernel-Log in einem Zustandsmodell (`health-state.tsv`), Alarm nur bei neu oder verschärft; Anzeige |
+| `history` (Auswertung) | `history show` (Anzeige wie Bash, Felder in Schreibreihenfolge), Laufzeitgrenze für den Monitor, Speicherprognose mit Meldung |
 | `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
 
 Schnittstellen zur Außenwelt (`Runner`, `Http`, `Notify`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein (`RoutedRunner` antwortet je Kommandozeile, `RecordingNotify` merkt sich Meldungen).
