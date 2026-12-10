@@ -1,11 +1,13 @@
 //! What a job that changes the system needs from the outside world.
 
+use crate::error::Error;
 use crate::exec::Runner;
 use crate::history::History;
 use crate::log::Logger;
 use crate::notify::Notify;
 use crate::paths::Paths;
 use crate::record::{Facts, Recorder};
+use crate::state::Ending;
 use jiff::tz::TimeZone;
 
 /// The context of one job (Timeshift snapshot, backup, updates, …). The
@@ -48,5 +50,24 @@ impl Env<'_> {
         self.nightly_run_id
             .clone()
             .unwrap_or_else(|| self.logger.run_id().as_str().to_owned())
+    }
+}
+
+/// Why a run ended without success. `safe` says that nothing was changed or
+/// everything was put back, so the run marker needs no recovery.
+#[derive(Debug)]
+pub struct RunFailure {
+    pub error: Error,
+    pub safe: bool,
+}
+
+impl RunFailure {
+    /// The marker ending that matches this failure.
+    #[must_use]
+    pub fn ending(&self) -> Ending {
+        Ending::Failure {
+            safe: self.safe,
+            exit_status: i32::from(self.error.exit_code()),
+        }
     }
 }

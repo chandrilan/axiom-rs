@@ -106,6 +106,24 @@ impl Paths {
         self.state_dir().join("last-successful-backup")
     }
 
+    /// The freshness marker of the AIO backup (`last-successful-aio-backup`).
+    #[must_use]
+    pub fn aio_success_file(&self) -> PathBuf {
+        self.state_dir().join("last-successful-aio-backup")
+    }
+
+    /// Old images kept by the last updates (`image-rollback.tsv`).
+    #[must_use]
+    pub fn image_rollback_file(&self) -> PathBuf {
+        self.state_dir().join("image-rollback.tsv")
+    }
+
+    /// `WordPress` versions of the last run (`wordpress-versions`).
+    #[must_use]
+    pub fn wordpress_versions_file(&self) -> PathBuf {
+        self.state_dir().join("wordpress-versions")
+    }
+
     /// The run marker of an unfinished run.
     #[must_use]
     pub fn run_marker(&self) -> PathBuf {

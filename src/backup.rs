@@ -1,7 +1,7 @@
 //! The local Borg backup (`axiom backup run`): the managed Compose services
 //! stand still while Borg reads the data, and every way out puts them back.
 
-mod services;
+mod images;
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +13,7 @@ use crate::job::Env;
 use crate::lock::{Locks, MaintenanceLock, Mode};
 use crate::notify::Level;
 use crate::record::Evidence;
+use crate::services::Managed;
 use crate::state::{Ending, RunState};
 use crate::storage;
 use serde_json::json;
@@ -22,7 +23,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// A backup disk this full (percent) gets no new archive.
-const DISK_MAX_PERCENT: u32 = 97;
+pub(crate) const DISK_MAX_PERCENT: u32 = 97;
 const KEEP_DAILY: u32 = 30;
 const KEEP_MONTHLY: u32 = 6;
 /// Retention on a disk that is still full after the normal prune.
@@ -83,13 +84,7 @@ pub struct Lists {
     pub database: Vec<String>,
 }
 
-/// Why a run ended without success. `safe` says that nothing was changed or
-/// everything was put back, so the run marker needs no recovery.
-#[derive(Debug)]
-pub struct RunFailure {
-    pub error: Error,
-    pub safe: bool,
-}
+pub use crate::job::RunFailure;
 
 /// Everything one backup run owns.
 pub struct Backup<'a> {
@@ -99,10 +94,9 @@ pub struct Backup<'a> {
     state: &'a RunState,
     /// Seconds since the epoch, read again each time (duration of the run).
     clock: &'a dyn Fn() -> i64,
-    sleep: &'a dyn Fn(Duration),
     /// The nightly run also pulls the database images.
     nightly: bool,
-    services: services::Plan,
+    services: Managed<'a>,
     safe: Cell<bool>,
     /// What each Borg call said, for the evidence file.
     borg_log: String,
@@ -131,9 +125,8 @@ impl<'a> Backup<'a> {
             lists,
             state,
             clock,
-            sleep,
             nightly,
-            services: services::Plan::default(),
+            services: Managed::new(env, state, &lists.compose, sleep),
             safe: Cell::new(true),
             borg_log: String::new(),
         }
@@ -209,37 +202,9 @@ impl<'a> Backup<'a> {
         }
     }
 
-    /// `df -P` use of the backup disk in percent; `None` if unreadable.
-    fn disk_use(&self) -> Option<u32> {
-        let mount = self.mount();
-        let command = Command::new(
-            "df",
-            &["-P", "--", &mount.display().to_string()],
-            Duration::from_secs(30),
-        );
-        let out = self.env.runner.run(&command).ok()?;
-        if !out.success() {
-            return None;
-        }
-        let field = out.stdout.lines().nth(1)?.split_whitespace().nth(4)?;
-        let digits = field.trim_end_matches('%');
-        if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        digits.parse().ok()
-    }
-
     /// Whether the disk is too full (or unreadable) and why.
     fn disk_full(&self) -> Option<(Option<u32>, String)> {
-        let mount = self.mount().display().to_string();
-        match self.disk_use() {
-            None => Some((None, format!("the use of {mount} cannot be read"))),
-            Some(used) if used >= DISK_MAX_PERCENT => Some((
-                Some(used),
-                format!("{mount} is {used}% full (limit {DISK_MAX_PERCENT}%)"),
-            )),
-            Some(_) => None,
-        }
+        storage::disk_full(self.env.runner, &self.mount(), DISK_MAX_PERCENT)
     }
 
     fn prune(&mut self, daily: u32, monthly: u32) -> bool {
@@ -351,6 +316,40 @@ impl<'a> Backup<'a> {
             ));
         }
         storage::require_available_space(self.env.runner, &mount, 1, 1).map_err(Error::failure)
+    }
+
+    /// Stops the services; on failure restores them and aborts.
+    fn stop_or_abort(&mut self) -> std::result::Result<(), RunFailure> {
+        let stopped = self.services.stop();
+        if self.services.stopped() {
+            self.safe.set(false);
+        }
+        match stopped {
+            Err(error) => return Err(RunFailure { error, safe: true }),
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+        }
+        self.phase("restoring-services");
+        if !self.restore_services(false) {
+            let reason = "A service stop failed and restoration was incomplete.";
+            self.incident(reason);
+            return Err(self.fail(Error::failure(reason)));
+        }
+        self.safe.set(true);
+        self.incident("A managed service could not be stopped safely; Borg was not started.");
+        self.env.notify.notify(
+            Level::Alert,
+            "AXIOM backup aborted",
+            "A managed service could not be stopped safely. Borg was not started.",
+            None,
+        );
+        Err(self.fail(Error::failure(
+            "Backup aborted because a managed service could not be stopped.",
+        )))
+    }
+
+    fn restore_services(&mut self, keep_plan: bool) -> bool {
+        self.services.restore(keep_plan)
     }
 
     fn create(&mut self) -> std::result::Result<i32, RunFailure> {
@@ -643,9 +642,6 @@ impl<'a> Backup<'a> {
     /// The marker ending that matches a failure.
     #[must_use]
     pub fn ending(failure: &RunFailure) -> Ending {
-        Ending::Failure {
-            safe: failure.safe,
-            exit_status: i32::from(failure.error.exit_code()),
-        }
+        failure.ending()
     }
 }

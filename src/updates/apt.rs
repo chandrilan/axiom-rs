@@ -1,0 +1,478 @@
+//! apt: the parser of the simulation, the policy and the reading of
+//! `needrestart`. Pure functions; the calls of `apt-get` are in the parent.
+
+use regex::Regex;
+use std::sync::OnceLock;
+
+/// One `Inst` record of the simulation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub name: String,
+    /// `None` for a newly installed package.
+    pub old: Option<String>,
+    pub new: String,
+}
+
+impl Change {
+    /// `name|old|new` (empty `old` for a new package), as the reports use it.
+    #[must_use]
+    pub fn entry(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            self.name,
+            self.old.as_deref().unwrap_or_default(),
+            self.new
+        )
+    }
+}
+
+/// What apt plans to do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Records with a readable version (upgrade or new package).
+    pub changes: Vec<Change>,
+    /// Packages that would be removed (`Remv`, `Purg`).
+    pub removals: Vec<String>,
+    /// Docker and containerd packages among all records.
+    pub docker: Vec<String>,
+    /// Whether the simulation holds any record.
+    pub any: bool,
+}
+
+/// The package families that need a stopped Docker.
+fn is_docker_package(name: &str) -> bool {
+    matches!(
+        name,
+        "docker"
+            | "docker-engine"
+            | "docker.io"
+            | "docker-ce"
+            | "docker-buildx-plugin"
+            | "docker-compose"
+            | "docker-compose-v2"
+            | "docker-compose-plugin"
+            | "docker-doc"
+            | "docker-scan-plugin"
+            | "containerd"
+            | "containerd.io"
+            | "runc"
+    ) || name.starts_with("docker-ce-")
+        || name.starts_with("moby-")
+}
+
+fn valid_package(name: &str) -> bool {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN
+        .get_or_init(|| {
+            Regex::new(r"^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?$").expect("static pattern")
+        })
+        .is_match(name)
+}
+
+fn summary(line: &str) -> Option<(usize, usize)> {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        Regex::new(
+            r"^([0-9]+) upgraded, ([0-9]+) newly installed, (?:([0-9]+) reinstalled, )?(?:([0-9]+) downgraded, )?([0-9]+) to remove",
+        )
+        .expect("static pattern")
+    });
+    let caps = pattern.captures(line)?;
+    let number = |i: usize| {
+        caps.get(i)
+            .map_or(0, |m| m.as_str().parse::<usize>().unwrap_or(usize::MAX / 8))
+    };
+    Some((number(1) + number(2) + number(3) + number(4), number(5)))
+}
+
+/// `[OLD] (NEW …` or `(NEW …` after the package name of an `Inst` record.
+fn versions(rest: &str) -> Option<(Option<String>, String)> {
+    static UPGRADE: OnceLock<Regex> = OnceLock::new();
+    static FRESH: OnceLock<Regex> = OnceLock::new();
+    let upgrade = UPGRADE
+        .get_or_init(|| Regex::new(r"^\[([^\]]+)\][ \t]+\(([^ \t)]+)").expect("static pattern"));
+    let fresh = FRESH.get_or_init(|| Regex::new(r"^\(([^ \t)]+)").expect("static pattern"));
+    if let Some(c) = upgrade.captures(rest) {
+        return Some((Some(c[1].to_owned()), c[2].to_owned()));
+    }
+    fresh.captures(rest).map(|c| (None, c[1].to_owned()))
+}
+
+/// Parses `apt-get -s dist-upgrade`. The caller has rejected a failed
+/// simulation before. The summary line and the records must agree, so a
+/// changed record format is never taken for an empty plan.
+///
+/// # Errors
+/// The reason the simulation cannot be used.
+pub fn parse_simulation(text: &str) -> Result<Plan, String> {
+    let mut plan = Plan::default();
+    let (mut installs, mut removes) = (0_usize, 0_usize);
+    let mut announced: Option<(usize, usize)> = None;
+    for line in text.lines() {
+        if let Some(found) = summary(line) {
+            announced = Some(found);
+            continue;
+        }
+        let mut words = line.splitn(3, [' ', '\t']);
+        let (action, package) = (
+            words.next().unwrap_or_default(),
+            words.next().unwrap_or_default(),
+        );
+        let rest = words
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches([' ', '\t']);
+        let removal = matches!(action, "Remv" | "Purg");
+        if action != "Inst" && !removal {
+            continue;
+        }
+        if removal {
+            removes += 1;
+        } else {
+            installs += 1;
+        }
+        if !valid_package(package) || rest.is_empty() {
+            return Err("An apt simulation change record has an invalid package name.".to_owned());
+        }
+        let name = package.split(':').next().unwrap_or(package).to_owned();
+        plan.any = true;
+        if removal {
+            plan.removals.push(name.clone());
+        } else if let Some((old, new)) = versions(rest) {
+            plan.changes.push(Change {
+                name: name.clone(),
+                old,
+                new,
+            });
+        }
+        if is_docker_package(&name) {
+            plan.docker.push(name);
+        }
+    }
+    if let Some((announced_installs, announced_removes)) = announced
+        && (installs != announced_installs || removes != announced_removes)
+    {
+        return Err(format!(
+            "The apt simulation announces {announced_installs} installs/upgrades and {announced_removes} removals, but {installs} and {removes} change records were recognized (format changed?)."
+        ));
+    }
+    Ok(plan)
+}
+
+impl Plan {
+    /// The reason text of a valid simulation.
+    #[must_use]
+    pub fn reason(&self) -> &'static str {
+        if self.any {
+            "The apt simulation was parsed successfully."
+        } else {
+            "The apt simulation contains no package changes."
+        }
+    }
+}
+
+/// What the run may do with the plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// No package changes.
+    None,
+    /// Install the whole plan (no removals).
+    Apply,
+    /// Nothing is installed.
+    Deferred,
+}
+
+/// The decision and the reason for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Policy {
+    pub mode: Mode,
+    pub reason: String,
+    /// The plan has Docker or containerd packages (only with `Apply`).
+    pub docker: bool,
+}
+
+/// All or nothing: the whole plan of this run is installed or nothing is.
+#[must_use]
+pub fn evaluate(refresh_valid: bool, plan: Option<&Plan>) -> Policy {
+    let decide = |mode, reason: &str, docker| Policy {
+        mode,
+        reason: reason.to_owned(),
+        docker,
+    };
+    if !refresh_valid {
+        return decide(
+            Mode::Deferred,
+            "apt package indexes were not successfully refreshed during this run; no updates are authorized.",
+            false,
+        );
+    }
+    let Some(plan) = plan else {
+        return decide(
+            Mode::Deferred,
+            "The full apt simulation is invalid; no updates are authorized.",
+            false,
+        );
+    };
+    if !plan.any {
+        decide(
+            Mode::None,
+            "The apt simulation contains no package changes.",
+            false,
+        )
+    } else if !plan.removals.is_empty() {
+        decide(
+            Mode::Deferred,
+            "The plan would remove packages; AXIOM never removes packages, so all updates wait for the operator.",
+            false,
+        )
+    } else {
+        decide(
+            Mode::Apply,
+            "The whole plan has no removals.",
+            !plan.docker.is_empty(),
+        )
+    }
+}
+
+/// What `needrestart -b` says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restart {
+    pub kernel: bool,
+    pub microcode: bool,
+    pub services: Vec<String>,
+}
+
+impl Restart {
+    /// A reboot is needed.
+    #[must_use]
+    pub fn required(&self) -> bool {
+        self.kernel || self.microcode || !self.services.is_empty()
+    }
+
+    /// The reasons as the reboot evaluation lists them.
+    #[must_use]
+    pub fn reasons(&self) -> Vec<String> {
+        let mut reasons = Vec::new();
+        if self.kernel {
+            reasons.push("kernel".to_owned());
+        }
+        if self.microcode {
+            reasons.push("microcode".to_owned());
+        }
+        if !self.services.is_empty() {
+            reasons.push("services".to_owned());
+        }
+        reasons
+    }
+
+    /// `Reboot required: kernel microcode services.` or the "no reason" text.
+    #[must_use]
+    pub fn sentence(&self) -> String {
+        if self.required() {
+            format!("Reboot required: {}.", self.reasons().join(" "))
+        } else {
+            "No reboot reason reported by needrestart.".to_owned()
+        }
+    }
+}
+
+/// Parses `needrestart -b`.
+///
+/// # Errors
+/// The reason the output cannot be used (the kernel and microcode lines
+/// are mandatory and numeric).
+pub fn parse_needrestart(text: &str) -> Result<Restart, String> {
+    let mut restart = Restart {
+        kernel: false,
+        microcode: false,
+        services: Vec::new(),
+    };
+    let (mut kernel_seen, mut microcode_seen) = (false, false);
+    let number = |value: &str| -> Option<u64> {
+        let digits: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| digits.parse().unwrap_or(u64::MAX))
+    };
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("NEEDRESTART-KSTA:") {
+            let n = number(value)
+                .ok_or_else(|| "needrestart returned an invalid kernel status.".to_owned())?;
+            kernel_seen = true;
+            restart.kernel |= n >= 2;
+        } else if let Some(value) = line.strip_prefix("NEEDRESTART-UCSTA:") {
+            let n = number(value)
+                .ok_or_else(|| "needrestart returned an invalid microcode status.".to_owned())?;
+            microcode_seen = true;
+            restart.microcode |= n == 2;
+        } else if let Some(value) = line.strip_prefix("NEEDRESTART-SVC:") {
+            let value = value.strip_prefix(' ').unwrap_or(value);
+            if !value.is_empty() {
+                restart.services.push(value.to_owned());
+            }
+        }
+    }
+    if !kernel_seen || !microcode_seen {
+        return Err(
+            "needrestart output is incomplete (kernel or microcode status is missing).".to_owned(),
+        );
+    }
+    Ok(restart)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EMPTY: &str = "Reading package lists...\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
+
+    #[test]
+    fn an_empty_plan_is_valid_and_has_no_changes() {
+        let plan = parse_simulation(EMPTY).unwrap();
+        assert!(!plan.any);
+        assert_eq!(
+            plan.reason(),
+            "The apt simulation contains no package changes."
+        );
+        assert_eq!(evaluate(true, Some(&plan)).mode, Mode::None);
+    }
+
+    #[test]
+    fn upgrades_and_new_packages_carry_their_versions() {
+        let text = "Inst libc6 [2.36-9] (2.36-10 Debian:12.1/stable [amd64])\nInst htop (3.3.0-1 Debian:12.1/stable [amd64])\nInst libfoo:amd64 [1.0] (1.1 Debian [amd64])\nConf libc6 (2.36-10 Debian [amd64])\n2 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.\n";
+        let plan = parse_simulation(text).unwrap();
+        let entries: Vec<String> = plan.changes.iter().map(Change::entry).collect();
+        assert_eq!(
+            entries,
+            ["libc6|2.36-9|2.36-10", "htop||3.3.0-1", "libfoo|1.0|1.1"]
+        );
+        assert!(plan.removals.is_empty());
+        assert!(plan.docker.is_empty());
+        let policy = evaluate(true, Some(&plan));
+        assert_eq!(policy.mode, Mode::Apply);
+        assert_eq!(policy.reason, "The whole plan has no removals.");
+        assert!(!policy.docker);
+    }
+
+    #[test]
+    fn reinstalled_downgraded_and_purged_records_count_like_apt_says() {
+        let text = "Inst a [1] (2 x)\nInst b [3] (2 x)\nInst c [1] (1 x)\nPurg d [1]\n1 upgraded, 0 newly installed, 1 reinstalled, 1 downgraded, 1 to remove and 0 not upgraded.\n";
+        let plan = parse_simulation(text).unwrap();
+        assert_eq!(plan.removals, ["d"]);
+        let policy = evaluate(true, Some(&plan));
+        assert_eq!(policy.mode, Mode::Deferred);
+        assert_eq!(
+            policy.reason,
+            "The plan would remove packages; AXIOM never removes packages, so all updates wait for the operator."
+        );
+    }
+
+    #[test]
+    fn a_summary_that_disagrees_with_the_records_is_rejected() {
+        let text =
+            "Inst a [1] (2 x)\n2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
+        assert_eq!(
+            parse_simulation(text).unwrap_err(),
+            "The apt simulation announces 2 installs/upgrades and 0 removals, but 1 and 0 change records were recognized (format changed?)."
+        );
+        let text = "Remv a [1]\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
+        assert!(
+            parse_simulation(text)
+                .unwrap_err()
+                .contains("(format changed?)")
+        );
+    }
+
+    #[test]
+    fn invalid_package_names_and_empty_records_are_rejected() {
+        for line in [
+            "Inst Evil [1] (2 x)",
+            "Inst a_b [1] (2 x)",
+            "Inst a",
+            "Remv -x [1]",
+        ] {
+            assert_eq!(
+                parse_simulation(&format!("{line}\n")).unwrap_err(),
+                "An apt simulation change record has an invalid package name.",
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn docker_packages_are_found_among_all_records() {
+        let text = "Inst docker-ce [1] (2 x)\nInst docker-ce-cli [1] (2 x)\nInst moby-engine [1] (2 x)\nInst containerd.io [1] (2 x)\nInst docker-foo [1] (2 x)\nInst runc [1] (2 x)\n6 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
+        let plan = parse_simulation(text).unwrap();
+        assert_eq!(
+            plan.docker,
+            [
+                "docker-ce",
+                "docker-ce-cli",
+                "moby-engine",
+                "containerd.io",
+                "runc"
+            ]
+        );
+        assert!(evaluate(true, Some(&plan)).docker);
+    }
+
+    #[test]
+    fn without_records_or_summary_the_text_is_taken_as_empty_only_if_it_says_so() {
+        // No summary line at all: nothing to compare with, no records, valid.
+        assert!(!parse_simulation("").unwrap().any);
+    }
+
+    #[test]
+    fn a_failed_refresh_or_simulation_defers_everything() {
+        let none = evaluate(false, Some(&Plan::default()));
+        assert_eq!(none.mode, Mode::Deferred);
+        assert!(
+            none.reason
+                .starts_with("apt package indexes were not successfully refreshed")
+        );
+        let invalid = evaluate(true, None);
+        assert_eq!(
+            invalid.reason,
+            "The full apt simulation is invalid; no updates are authorized."
+        );
+    }
+
+    #[test]
+    fn needrestart_needs_kernel_and_microcode_and_numbers() {
+        let ok =
+            parse_needrestart("NEEDRESTART-VER: 3.11\nNEEDRESTART-KSTA: 1\nNEEDRESTART-UCSTA: 1\n")
+                .unwrap();
+        assert!(!ok.required());
+        assert_eq!(ok.sentence(), "No reboot reason reported by needrestart.");
+        let all = parse_needrestart(
+            "NEEDRESTART-KSTA: 3\nNEEDRESTART-UCSTA: 2\nNEEDRESTART-SVC: ssh.service\nNEEDRESTART-SVC: \n",
+        )
+        .unwrap();
+        assert_eq!(all.services, ["ssh.service"]);
+        assert_eq!(
+            all.sentence(),
+            "Reboot required: kernel microcode services."
+        );
+        let services =
+            parse_needrestart("NEEDRESTART-KSTA: 1\nNEEDRESTART-UCSTA: 0\nNEEDRESTART-SVC: a\n")
+                .unwrap();
+        assert_eq!(services.reasons(), ["services"]);
+        assert_eq!(
+            parse_needrestart("NEEDRESTART-KSTA: x\nNEEDRESTART-UCSTA: 1\n").unwrap_err(),
+            "needrestart returned an invalid kernel status."
+        );
+        assert_eq!(
+            parse_needrestart("NEEDRESTART-KSTA: 1\nNEEDRESTART-UCSTA:\n").unwrap_err(),
+            "needrestart returned an invalid microcode status."
+        );
+        assert_eq!(
+            parse_needrestart("NEEDRESTART-KSTA: 1\n").unwrap_err(),
+            "needrestart output is incomplete (kernel or microcode status is missing)."
+        );
+    }
+
+    #[test]
+    fn the_recorded_needrestart_output_needs_no_reboot() {
+        let text = crate::testing::fixture("needrestart-batch");
+        assert!(!parse_needrestart(&text).unwrap().required());
+    }
+}

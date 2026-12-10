@@ -21,10 +21,12 @@ pub mod paths;
 pub mod record;
 pub mod redact;
 pub mod schedule;
+pub mod services;
 pub mod state;
 pub mod storage;
 pub mod timefmt;
 pub mod timeshift;
+pub mod updates;
 
 #[cfg(test)]
 mod testing;

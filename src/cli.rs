@@ -35,6 +35,7 @@ Usage: axiom [--debug] COMMAND
 
 Commands:
   aio status        Show the Nextcloud AIO state (exit 1 unless ready)
+  aio backup        Run and verify the AIO daily backup (with AIO's own updates)
   config validate   Check the configuration files (syntax, rights, values)
   health [status]   Show the open health findings
   health run        Run the health checks (SMART, RAID, kernel log)
@@ -46,6 +47,9 @@ Commands:
   monitor release   Remove the hold
   monitor run [--dry-run]  Run all checks (dry run: only list the results)
   backup run        Run the local Borg backup (services stand still meanwhile)
+  updates simulate  Simulate and classify the apt changes; installs nothing
+  updates run       Apply the policy-authorized updates (apt, Docker, containers)
+  updates rollback  Show the old images kept after container updates
   timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
   timeshift status  Show device, snapshots, newest snapshot and deviations
   timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
@@ -91,17 +95,8 @@ pub fn run(
                 Err(error) => fail(err, &error),
             }
         }
-        ["aio", "status"] => {
-            let result = (|| {
-                require_root(owner)?;
-                let services = ops::services(paths, owner, debug, clock)?;
-                ops::aio_status(&services, out)
-            })();
-            match result {
-                Ok(true) => 0,
-                Ok(false) => 1,
-                Err(error) => fail(err, &error),
-            }
+        ["aio", "status" | "backup"] | ["updates", "run" | "simulate" | "rollback"] => {
+            root_command(&words, paths, owner, debug, clock, out, err)
         }
         ["backup", "run"] => {
             let result = (|| {
@@ -158,6 +153,38 @@ pub fn run(
             let _ = writeln!(err, "axiom: ERROR: Unknown command.");
             2
         }
+    }
+}
+
+/// `aio status|backup` and `updates run|simulate|rollback`: the commands
+/// that need root and the production services.
+fn root_command(
+    words: &[&str],
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let result = (|| {
+        require_root(owner)?;
+        let services = ops::services(paths, owner, debug, clock)?;
+        match words {
+            ["aio", "status"] => ops::aio_status(&services, out),
+            ["aio", "backup"] => ops::aio_backup(&services, paths, clock).map(|()| true),
+            ["updates", "run"] => ops::updates_run(&services, paths, clock).map(|()| true),
+            ["updates", sub] => {
+                ops::updates_read_only(&services, paths, clock, *sub == "rollback", out)
+                    .map(|()| true)
+            }
+            _ => Ok(true),
+        }
+    })();
+    match result {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(error) => fail(err, &error),
     }
 }
 
@@ -511,6 +538,22 @@ mod tests {
         assert_eq!((code, out.as_str()), (3, ""));
         assert!(err.contains("axiom setup"), "{err}");
         let (code, _, err) = run_args(&["aio", "frobnicate"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("Unknown command."));
+    }
+
+    #[test]
+    fn updates_and_aio_backup_without_an_installation_exit_with_3() {
+        for args in [
+            &["updates", "run"][..],
+            &["updates", "simulate"],
+            &["updates", "rollback"],
+            &["aio", "backup"],
+        ] {
+            let (code, out, err) = run_args(args);
+            assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");
+        }
+        let (code, _, err) = run_args(&["updates", "frobnicate"]);
         assert_eq!(code, 2);
         assert!(err.contains("Unknown command."));
     }

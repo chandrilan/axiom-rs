@@ -1,4 +1,4 @@
-use super::services::previous_tag_for_tests as previous_tag;
+use super::images::previous_tag_for_tests as previous_tag;
 use super::*;
 use crate::exec::{RoutedRunner, Runner};
 use crate::notify::RecordingNotify;

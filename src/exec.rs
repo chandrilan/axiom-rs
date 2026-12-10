@@ -111,6 +111,30 @@ impl Output {
         }
     }
 
+    /// The status as the Bash version saw it: the exit code, 124 for a
+    /// stopped program, 128 plus the signal for a killed one.
+    #[must_use]
+    pub fn status_number(&self) -> i32 {
+        match self.status {
+            Status::Exited(code) => code,
+            Status::TimedOut => 124,
+            Status::Signaled(signal) => 128 + signal,
+        }
+    }
+
+    /// stdout and stderr in one text, as the Bash `run_command` captured it.
+    #[must_use]
+    pub fn combined(&self) -> String {
+        let mut text = self.stdout.clone();
+        if !self.stderr.is_empty() {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&self.stderr);
+        }
+        text
+    }
+
     /// An output for tests: exited with `code`.
     #[must_use]
     pub fn exited(code: i32, stdout: &str, stderr: &str) -> Self {

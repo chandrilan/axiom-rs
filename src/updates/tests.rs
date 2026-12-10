@@ -1,0 +1,442 @@
+//! Tests of the updates run, with the outside world replayed.
+
+use super::*;
+use crate::aio::tests::{answer, idle_routes};
+use crate::exec::{RoutedRunner, Runner};
+use crate::job::RunFailure;
+use crate::lock::{Locks, MaintenanceLock, Mode};
+use crate::notify::Level;
+use crate::record::Facts;
+use crate::state::RunState;
+use crate::testing::Bench;
+use jiff::tz::TimeZone;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+const NOW: i64 = 1_796_000_000;
+const NONE: &str =
+    "Reading package lists...\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
+const ONE: &str = "Inst curl [7.1] (7.2 Debian:12/stable [amd64])\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
+const DOCKER: &str = "Inst docker-ce [5:1] (5:2 Docker [amd64])\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
+const REMOVAL: &str =
+    "Remv old [1]\n0 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n";
+const DIST: &str = "apt-get -y --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade";
+
+fn healthy_system(r: &RoutedRunner) {
+    idle_routes(r);
+    answer(r, "systemctl is-system-running", 0, "running\n");
+    answer(r, "systemctl --failed --no-legend --plain", 0, "");
+    answer(r, "dpkg --audit", 0, "");
+    answer(r, "apt-get check", 0, "");
+    answer(
+        r,
+        "apt-get update",
+        0,
+        "Hit:1 http://deb.debian.org stable InRelease\n",
+    );
+    answer(r, "docker image prune -f", 0, "Total reclaimed space: 0B\n");
+    answer(r, "docker ps --format {{.Names}} {{.Image}}", 0, "");
+    answer(
+        r,
+        "docker ps --format {{.Names}}",
+        0,
+        "nextcloud-aio-mastercontainer\n",
+    );
+}
+
+fn disk(b: &Bench, percent: u32) {
+    let mount = b.paths.backup_mount();
+    answer(
+        &b.runner,
+        &format!("df -P -- {}", mount.display()),
+        0,
+        &format!(
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 50 50 {percent}% /m\n"
+        ),
+    );
+}
+
+fn simulate(r: &RoutedRunner, text: &str) {
+    answer(r, "apt-get -s dist-upgrade", 0, text);
+}
+
+struct Rig {
+    bench: Bench,
+    state: RunState,
+    locks: Locks,
+    maintenance: MaintenanceLock,
+    facts: Facts,
+    clock: AtomicI64,
+    lists: Lists,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let bench = Bench::new();
+        let locks = Locks::open(bench.paths.lock_dir()).unwrap();
+        let maintenance = locks.maintenance().unwrap().unwrap();
+        let state = RunState::new(bench.paths.run_marker());
+        healthy_system(&bench.runner);
+        Self {
+            bench,
+            state,
+            locks,
+            maintenance,
+            facts: Facts::none(),
+            clock: AtomicI64::new(NOW),
+            lists: Lists {
+                compose: vec!["/srv/a/compose.yml".to_owned()],
+                healthchecks: Vec::new(),
+            },
+        }
+    }
+
+    fn env<'a>(&'a self, runner: &'a dyn Runner) -> Env<'a> {
+        Env {
+            paths: &self.bench.paths,
+            runner,
+            logger: &self.bench.logger,
+            notify: &self.bench.notify,
+            history: Some(&self.bench.history),
+            facts: &self.facts,
+            now: NOW,
+            zone: TimeZone::get("Europe/Berlin").unwrap(),
+            nightly_run_id: None,
+        }
+    }
+
+    fn run(&self) -> Result<(), RunFailure> {
+        let env = self.env(self.bench.runner.as_ref());
+        let clock = || self.clock.fetch_add(10, Ordering::SeqCst);
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        let mut updates = Updates::new(
+            &env,
+            &self.state,
+            &self.locks,
+            &self.lists,
+            &clock,
+            &sleep,
+            &has_tool,
+            "host",
+        );
+        updates.run(&self.maintenance)
+    }
+
+    /// Another process holds the AIO repository.
+    fn busy_aio(&self) -> (Locks, crate::lock::Lock) {
+        let other = Locks::open(self.bench.paths.lock_dir()).unwrap();
+        let lock = other
+            .repository("aio-borg", Mode::Exclusive)
+            .unwrap()
+            .unwrap();
+        (other, lock)
+    }
+
+    fn sent(&self) -> Vec<(Level, String, String)> {
+        self.bench.notify.sent()
+    }
+
+    fn titles(&self) -> Vec<String> {
+        self.sent().into_iter().map(|(_, title, _)| title).collect()
+    }
+
+    fn marker_exists(&self) -> bool {
+        self.bench.paths.run_marker().exists()
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.bench
+            .runner
+            .calls()
+            .iter()
+            .map(crate::exec::Command::display)
+            .collect()
+    }
+}
+
+#[test]
+fn an_unhealthy_system_stops_the_run_before_anything_is_written() {
+    let rig = Rig::new();
+    answer(
+        &rig.bench.runner,
+        "systemctl is-system-running",
+        1,
+        "degraded\n",
+    );
+    let failure = rig.run().unwrap_err();
+    assert!(failure.safe);
+    assert_eq!(
+        failure.error.message(),
+        "Update preflight is unsafe: Critical maintenance errors: systemd is not fully running."
+    );
+    assert!(!rig.marker_exists());
+}
+
+#[test]
+fn a_busy_aio_repository_only_skips_the_backup_and_the_run_goes_on() {
+    let rig = Rig::new();
+    simulate(&rig.bench.runner, NONE);
+    let _busy = rig.busy_aio();
+    rig.run().unwrap();
+    let titles = rig.titles();
+    assert!(
+        titles.contains(&"AXIOM AIO backup skipped".to_owned()),
+        "{titles:?}"
+    );
+    assert!(
+        titles.contains(&"AXIOM Watchtower updates deferred".to_owned()),
+        "{titles:?}"
+    );
+    assert_eq!(titles.last().unwrap(), "AXIOM update checks completed");
+    assert!(!rig.marker_exists());
+}
+
+#[test]
+fn a_failed_refresh_installs_nothing_and_removes_the_marker() {
+    let rig = Rig::new();
+    answer(&rig.bench.runner, "apt-get update", 100, "E: boom\n");
+    let _busy = rig.busy_aio();
+    let failure = rig.run().unwrap_err();
+    assert!(failure.safe);
+    assert_eq!(
+        failure.error.message(),
+        "apt refresh or simulation failed; no packages were installed."
+    );
+    assert!(
+        rig.titles()
+            .contains(&"AXIOM apt refresh failed".to_owned())
+    );
+    assert!(!rig.marker_exists());
+    assert!(!rig.calls().iter().any(|c| c == DIST));
+}
+
+#[test]
+fn a_plan_with_removals_waits_for_the_operator() {
+    let rig = Rig::new();
+    simulate(&rig.bench.runner, REMOVAL);
+    let _busy = rig.busy_aio();
+    rig.run().unwrap();
+    let sent = rig.sent();
+    let (level, title, text) = sent.last().unwrap();
+    assert_eq!(
+        (*level, title.as_str()),
+        (Level::Alert, "AXIOM updates deferred")
+    );
+    assert!(
+        text.starts_with("The plan would remove packages;"),
+        "{text}"
+    );
+    assert!(!rig.calls().iter().any(|c| c == DIST));
+    assert!(!rig.marker_exists());
+}
+
+#[test]
+fn docker_packages_wait_without_a_confirmed_aio_backup() {
+    let rig = Rig::new();
+    simulate(&rig.bench.runner, DOCKER);
+    let _busy = rig.busy_aio();
+    rig.run().unwrap();
+    let sent = rig.sent();
+    let (_, title, text) = sent.last().unwrap();
+    assert_eq!(title, "AXIOM updates deferred");
+    assert!(
+        text.contains(
+            "(AIO backup: blocked, backup of today: no); all updates wait for the next run."
+        ),
+        "{text}"
+    );
+    assert!(!rig.calls().iter().any(|c| c == DIST));
+}
+
+#[test]
+fn an_apt_plan_without_docker_is_installed_and_reported() {
+    let rig = Rig::new();
+    simulate(&rig.bench.runner, ONE);
+    answer(&rig.bench.runner, DIST, 0, "done\n");
+    answer(&rig.bench.runner, "apt-get -y autoremove", 0, "");
+    answer(&rig.bench.runner, "apt-get clean", 0, "");
+    let _busy = rig.busy_aio();
+    rig.run().unwrap();
+    let sent = rig.sent();
+    let (level, title, text) = sent.last().unwrap();
+    assert_eq!(
+        (*level, title.as_str()),
+        (Level::Info, "AXIOM apt updates completed")
+    );
+    assert!(text.contains("AIO backup: blocked ("), "{text}");
+    assert!(
+        text.contains(
+            "The apt dist-upgrade (--no-remove) completed. The whole plan has no removals."
+        ),
+        "{text}"
+    );
+    assert!(!rig.marker_exists());
+    let events = rig
+        .bench
+        .history
+        .events(&crate::history::Query::default())
+        .unwrap();
+    assert!(events.iter().any(|e| e.kind == "pkg"), "{events:?}");
+    assert!(events.iter().any(|e| e.kind == "upd"), "{events:?}");
+}
+
+#[test]
+fn a_failed_installation_keeps_the_marker_for_the_recovery() {
+    let rig = Rig::new();
+    simulate(&rig.bench.runner, ONE);
+    answer(&rig.bench.runner, DIST, 100, "E: broken\n");
+    let _busy = rig.busy_aio();
+    let failure = rig.run().unwrap_err();
+    assert!(!failure.safe);
+    assert_eq!(
+        failure.error.message(),
+        "apt transaction failed: The apt dist-upgrade (--no-remove) failed with exit status 100."
+    );
+    let sent = rig.sent();
+    let (level, title, text) = sent.last().unwrap();
+    assert_eq!(
+        (*level, title.as_str()),
+        (Level::Alert, "AXIOM apt transaction failed")
+    );
+    assert_eq!(
+        text,
+        "The apt dist-upgrade (--no-remove) failed with exit status 100.. The run marker is retained for recovery."
+    );
+    assert!(rig.marker_exists());
+}
+
+#[test]
+fn an_aio_that_is_not_safe_blocks_the_apt_work() {
+    let rig = Rig::new();
+    simulate(&rig.bench.runner, ONE);
+    // the mastercontainer does not run: AIO is unavailable and no backup is possible
+    disk(&rig.bench, 40);
+    answer(
+        &rig.bench.runner,
+        "docker inspect --format {{.State.Running}} nextcloud-aio-mastercontainer",
+        0,
+        "false\n",
+    );
+    let failure = rig.run().unwrap_err();
+    assert!(!failure.safe);
+    assert_eq!(
+        failure.error.message(),
+        "AIO is not in a verified safe state; apt updates were not started."
+    );
+    assert!(
+        rig.titles()
+            .contains(&"AXIOM updates blocked by AIO state".to_owned())
+    );
+    assert!(!rig.calls().iter().any(|c| c == DIST));
+}
+
+#[test]
+fn a_docker_transaction_that_cannot_stop_aio_changes_nothing() {
+    let rig = Rig::new();
+    answer(
+        &rig.bench.runner,
+        "docker inspect --format {{.State.Running}} nextcloud-aio-mastercontainer",
+        0,
+        "false\n",
+    );
+    let env = rig.env(rig.bench.runner.as_ref());
+    let clock = || NOW;
+    let sleep = |_: Duration| {};
+    let has_tool = |_: &str| false;
+    let mut updates = Updates::new(
+        &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+    );
+    let result = updates.docker_transaction(&rig.maintenance);
+    assert!(matches!(result, Err(aio::Transaction::Failed)));
+    assert!(
+        updates
+            .apply_reason
+            .starts_with("Could not safely stop AIO before Docker/containerd updates: "),
+        "{}",
+        updates.apply_reason
+    );
+    assert!(updates.aio_stopped, "the run still has to look at AIO");
+    assert!(
+        !rig.calls()
+            .iter()
+            .any(|c| c == DIST || c.contains("compose"))
+    );
+}
+
+#[test]
+fn a_docker_transaction_needs_the_aio_repository() {
+    let rig = Rig::new();
+    let _busy = rig.busy_aio();
+    let env = rig.env(rig.bench.runner.as_ref());
+    let clock = || NOW;
+    let sleep = |_: Duration| {};
+    let has_tool = |_: &str| false;
+    let mut updates = Updates::new(
+        &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+    );
+    match updates.docker_transaction(&rig.maintenance) {
+        Err(aio::Transaction::Busy(reason)) => assert_eq!(
+            reason,
+            "The AIO Borg repository became busy before Docker maintenance."
+        ),
+        _ => panic!("expected a busy repository"),
+    }
+    assert!(!updates.aio_stopped);
+}
+
+#[test]
+fn the_freshness_of_the_backup_marker() {
+    let zone = TimeZone::get("Europe/Berlin").unwrap();
+    let stamp = |s: i64| Some(format!("format=1\ntimestamp={s}\nhostname=h\nrun_id=r\n"));
+    assert!(freshness(stamp(NOW - 60).as_deref(), NOW, &zone).today);
+    assert!(!freshness(stamp(NOW - 2 * 86_400).as_deref(), NOW, &zone).today);
+    let future = freshness(stamp(NOW + 60).as_deref(), NOW, &zone);
+    assert_eq!(
+        (future.today, future.reason.as_str()),
+        (
+            false,
+            "The backup success marker timestamp is in the future."
+        )
+    );
+    assert_eq!(
+        freshness(None, NOW, &zone).reason,
+        "No confirmed successful backup is recorded."
+    );
+    assert_eq!(
+        freshness(Some("format=1\n"), NOW, &zone).reason,
+        "The backup success marker has no readable time."
+    );
+}
+
+#[test]
+fn aio_backup_run_reports_an_unconfirmed_backup() {
+    let rig = Rig::new();
+    disk(&rig.bench, 40);
+    answer(
+        &rig.bench.runner,
+        "docker inspect --format {{.State.Running}} nextcloud-aio-mastercontainer",
+        0,
+        "false\n",
+    );
+    let env = rig.env(rig.bench.runner.as_ref());
+    let clock = || NOW;
+    let sleep = |_: Duration| {};
+    let has_tool = |_: &str| false;
+    let mut updates = Updates::new(
+        &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+    );
+    let failure = updates.aio_backup_run(&rig.maintenance).unwrap_err();
+    assert!(!failure.safe);
+    assert!(
+        failure
+            .error
+            .message()
+            .starts_with("Nextcloud AIO backup could not be confirmed: AIO did not reach idle before the daily backup."),
+        "{}",
+        failure.error.message()
+    );
+    assert!(
+        rig.titles()
+            .contains(&"Nextcloud AIO backup not confirmed".to_owned())
+    );
+}

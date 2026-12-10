@@ -11,12 +11,12 @@ const APACHE: &str = "docker inspect --format {{if .State.Health}}{{.State.Healt
 const OCC: &str = "docker exec -u www-data nextcloud-aio-nextcloud php occ status";
 const MARKER: &str = "docker exec nextcloud-aio-mastercontainer test -f /mnt/docker-aio-config/data/daily_backup_running";
 
-fn answer(r: &RoutedRunner, command: &str, code: i32, stdout: &str) {
+pub(crate) fn answer(r: &RoutedRunner, command: &str, code: i32, stdout: &str) {
     r.route(command, Output::exited(code, stdout, ""));
 }
 
 /// A healthy, idle AIO: every probe answers like the real system.
-fn idle_routes(r: &RoutedRunner) {
+pub(crate) fn idle_routes(r: &RoutedRunner) {
     answer(r, "docker info", 0, "Server: ...\n");
     answer(
         r,

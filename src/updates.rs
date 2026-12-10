@@ -1,0 +1,358 @@
+//! The updates (`axiom updates run|simulate|rollback`): apt, Docker and
+//! containerd, Nextcloud AIO, Watchtower. The whole plan of a run is
+//! installed or nothing is; packages are never removed.
+
+mod aio;
+pub mod apt;
+mod gate;
+mod rollback;
+mod run;
+mod stages;
+#[cfg(test)]
+mod tests;
+mod watchtower;
+
+use crate::exec::{Command, LogOptions, Output, run_logged, tail_lines};
+use crate::job::Env;
+use crate::lock::Locks;
+use crate::notify::Level;
+use crate::record::Evidence;
+use crate::services::Managed;
+use crate::state::RunState;
+use apt::Change;
+use jiff::Timestamp;
+use serde_json::Value;
+use std::io::Write;
+use std::time::Duration;
+
+pub use rollback::show as show_rollback;
+
+/// What the updates need besides the environment.
+#[derive(Clone, Debug, Default)]
+pub struct Lists {
+    /// Managed Compose files in startup order.
+    pub compose: Vec<String>,
+    /// URLs that must answer after the updates.
+    pub healthchecks: Vec<String>,
+}
+
+/// How far the AIO backup of this run got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AioBackup {
+    NotRun,
+    /// The AIO Borg repository was busy.
+    Blocked,
+    Confirmed,
+    /// The backup is not confirmed, but AIO is healthy.
+    Unconfirmed,
+    /// The backup is not confirmed and AIO is not ready.
+    Critical,
+}
+
+impl AioBackup {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotRun => "not-run",
+            Self::Blocked => "blocked",
+            Self::Confirmed => "confirmed",
+            Self::Unconfirmed => "unconfirmed",
+            Self::Critical => "critical",
+        }
+    }
+}
+
+/// Today's local backup, as the marker says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Freshness {
+    pub today: bool,
+    pub reason: String,
+}
+
+/// Reads the text of `last-successful-backup`. A time in the future never
+/// counts; "today" is what Docker and containerd updates require.
+#[must_use]
+pub fn freshness(marker: Option<&str>, now: i64, zone: &jiff::tz::TimeZone) -> Freshness {
+    let none = |reason: &str| Freshness {
+        today: false,
+        reason: reason.to_owned(),
+    };
+    let Some(text) = marker else {
+        return none("No confirmed successful backup is recorded.");
+    };
+    let stamp = text
+        .lines()
+        .find_map(|l| l.strip_prefix("timestamp="))
+        .filter(|v| (1..=12).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|v| v.parse::<i64>().ok());
+    let Some(stamp) = stamp else {
+        return none("The backup success marker has no readable time.");
+    };
+    if stamp > now {
+        return none("The backup success marker timestamp is in the future.");
+    }
+    let day = |seconds: i64| {
+        Timestamp::from_second(seconds)
+            .ok()
+            .map(|t| t.to_zoned_datetime(zone.clone()).date())
+    };
+    Freshness {
+        today: day(stamp).is_some() && day(stamp) == day(now),
+        reason: "A confirmed successful backup is recorded.".to_owned(),
+    }
+}
+
+/// Everything one run of the updates owns.
+pub struct Updates<'a> {
+    env: &'a Env<'a>,
+    state: &'a RunState,
+    locks: &'a Locks,
+    lists: &'a Lists,
+    /// Seconds since the epoch, read again each time.
+    clock: &'a dyn Fn() -> i64,
+    sleep: &'a dyn Fn(Duration),
+    /// Whether a program is installed (`command -v`).
+    has_tool: &'a dyn Fn(&str) -> bool,
+    managed: Managed<'a>,
+    rollback: rollback::Rollback<'a>,
+    /// Problems of cleanups; they turn the final info into an alert.
+    warnings: Vec<String>,
+    aio_status: AioBackup,
+    aio_reason: String,
+    /// The last AIO state seen, for evidence files.
+    aio_seen: String,
+    changes: Vec<Change>,
+    watchtower_updated: u32,
+    crowdsec_reason: String,
+    /// This run holds the marker on disk.
+    marker: bool,
+    hostname: String,
+    /// AIO was stopped by this run and not yet confirmed started again.
+    aio_stopped: bool,
+    /// The outcome of the package transaction, as the reports tell it.
+    apply_reason: String,
+    /// The AIO repository lock during a Docker transaction; it is held
+    /// until the recovery is done.
+    docker_lock: Option<crate::lock::Lock>,
+}
+
+impl<'a> Updates<'a> {
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        env: &'a Env<'a>,
+        state: &'a RunState,
+        locks: &'a Locks,
+        lists: &'a Lists,
+        clock: &'a dyn Fn() -> i64,
+        sleep: &'a dyn Fn(Duration),
+        has_tool: &'a dyn Fn(&str) -> bool,
+        hostname: &str,
+    ) -> Self {
+        Self {
+            env,
+            state,
+            locks,
+            lists,
+            clock,
+            sleep,
+            has_tool,
+            managed: Managed::new(env, state, &lists.compose, sleep),
+            rollback: rollback::Rollback::new(env),
+            warnings: Vec::new(),
+            aio_status: AioBackup::NotRun,
+            aio_reason: "AIO backup has not been attempted.".to_owned(),
+            aio_seen: "unknown".to_owned(),
+            changes: Vec::new(),
+            watchtower_updated: 0,
+            crowdsec_reason: "CrowdSec hub maintenance has not been attempted.".to_owned(),
+            marker: false,
+            hostname: hostname.to_owned(),
+            aio_stopped: false,
+            apply_reason: "The update was not authorized by the policy.".to_owned(),
+            docker_lock: None,
+        }
+    }
+
+    fn run_id(&self) -> &str {
+        self.env.logger.run_id().as_str()
+    }
+
+    fn phase(&self, phase: &str) {
+        if let Err(error) = self.state.set_phase(self.run_id(), phase) {
+            self.env.logger.warn(&format!(
+                "Cannot record the phase {phase}: {}",
+                error.message()
+            ));
+        }
+    }
+
+    fn history(&self, kind: &str, fields: &[(&str, Value)]) {
+        if let Some(history) = self.env.history {
+            history.record(self.env.logger, self.env.now, kind, None, fields);
+        }
+    }
+
+    fn command(&self, limit: Duration, program: &str, args: &[&str]) -> Output {
+        let command = Command::new(program, args, limit);
+        run_logged(
+            self.env.runner,
+            self.env.logger,
+            &command,
+            LogOptions::default(),
+        )
+        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
+    }
+
+    fn gate_context(&self) -> gate::Context<'_> {
+        gate::Context {
+            state: self.state,
+            run_active: self.marker,
+            services_stopped: self.managed.stopped(),
+        }
+    }
+
+    fn check_health(&self) -> gate::Health {
+        gate::check(self.env, &self.gate_context())
+    }
+
+    fn settled(&self) -> gate::Health {
+        gate::settled(self.env, &self.gate_context(), self.sleep)
+    }
+
+    fn marker_text(&self) -> Option<String> {
+        let file = self.env.paths.backup_success_file();
+        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
+        if regular {
+            std::fs::read_to_string(&file).ok()
+        } else {
+            None
+        }
+    }
+
+    fn freshness(&self) -> Freshness {
+        freshness(
+            self.marker_text().as_deref(),
+            (self.clock)(),
+            &self.env.zone,
+        )
+    }
+
+    fn backup_today(&self) -> bool {
+        self.freshness().today
+    }
+
+    fn aio_confirmed(&self) -> bool {
+        self.aio_status == AioBackup::Confirmed
+    }
+
+    fn add_warning(&mut self, text: &str) {
+        self.env.logger.warn(text);
+        self.warnings.push(text.to_owned());
+    }
+
+    /// An update incident with an evidence file: the state of the package
+    /// system and the end of the apt log are what is needed afterwards.
+    fn incident(&self, reason: &str) {
+        let env = self.env;
+        let recorder = env.recorder();
+        let mut evidence = Evidence::begin(reason, self.run_id());
+        let phase = self.state.read().ok().flatten().map(|m| m.phase);
+        evidence.add_system_state(env.runner, phase.as_deref(), &[]);
+        evidence.add_text("AIO state", &self.aio_seen);
+        evidence.add_command(
+            env.runner,
+            "dpkg --audit",
+            Duration::from_secs(30),
+            &["dpkg", "--audit"],
+        );
+        let log = env.paths.root().join("var/log/apt/term.log");
+        let regular = std::fs::symlink_metadata(&log).is_ok_and(|m| m.file_type().is_file());
+        match std::fs::read_to_string(&log) {
+            Ok(text) if regular => {
+                evidence.add_text("apt terminal log (last 100 lines)", &tail_lines(&text, 100));
+            }
+            _ => evidence.add_text("apt terminal log", "(not readable)"),
+        }
+        let file = recorder.keep_evidence("updates", evidence);
+        let details = file.map(|f| format!("evidence: {}", f.display()));
+        recorder.note_incident("updates", reason, details.as_deref());
+    }
+
+    /// Reports a failed stage: incident and alert; the run marker stays for
+    /// the recovery.
+    fn abort(&self, title: &str, detail: &str, message: &str) -> crate::job::RunFailure {
+        self.incident(&format!("{title}: {detail}"));
+        self.env.notify.notify(
+            Level::Alert,
+            title,
+            &format!("{detail} The run marker is retained for recovery."),
+            None,
+        );
+        crate::job::RunFailure {
+            error: crate::error::Error::failure(message),
+            safe: false,
+        }
+    }
+}
+
+/// `axiom updates simulate`: what apt would do, without installing and
+/// without a decision.
+///
+/// # Errors
+/// The simulation failed or could not be parsed.
+pub fn simulate(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> {
+    let command = Command::new("apt-get", &["-s", "dist-upgrade"], Duration::from_mins(10));
+    let output = run_logged(env.runner, env.logger, &command, LogOptions::default())
+        .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+    let status = output.code().unwrap_or(99);
+    if status != 0 {
+        return Err(crate::error::Error::failure(format!(
+            "apt update simulation failed: apt-get simulation failed with exit status {status}."
+        )));
+    }
+    let plan = apt::parse_simulation(&output.combined()).map_err(|reason| {
+        crate::error::Error::failure(format!("apt update simulation failed: {reason}"))
+    })?;
+    let marker = {
+        let file = env.paths.backup_success_file();
+        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
+        if regular {
+            std::fs::read_to_string(&file).ok()
+        } else {
+            None
+        }
+    };
+    let fresh = freshness(marker.as_deref(), env.now, &env.zone);
+    let yes = |value: bool| if value { "yes" } else { "no" };
+    let list = |items: &[String]| {
+        if items.is_empty() {
+            "none".to_owned()
+        } else {
+            items.join(" ")
+        }
+    };
+    let _ = writeln!(out, "APT simulation: {}", plan.reason());
+    let _ = writeln!(
+        out,
+        "APT index refresh: apt package indexes have not been refreshed during this run."
+    );
+    let _ = writeln!(out, "Package changes: {}", yes(plan.any));
+    let _ = writeln!(
+        out,
+        "Confirmed backup today (needed only for Docker/containerd): {}",
+        yes(fresh.today)
+    );
+    let _ = writeln!(out, "Backup freshness: {}", fresh.reason);
+    let _ = writeln!(
+        out,
+        "Policy decision: not evaluated (verified critical-error and Docker/AIO quiescence states are not supplied by this diagnostic command)."
+    );
+    let _ = writeln!(out, "Docker/containerd: {}", list(&plan.docker));
+    let _ = writeln!(out, "Removals: {}", list(&plan.removals));
+    let _ = writeln!(
+        out,
+        "Note: This classifies the current apt cache; it does not authorize installation."
+    );
+    Ok(())
+}

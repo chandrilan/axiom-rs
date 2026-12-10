@@ -10,6 +10,41 @@ use std::time::Duration;
 /// Time limit of every probe (`STORAGE_PROBE_SECONDS`).
 pub const PROBE_LIMIT: Duration = Duration::from_secs(30);
 
+/// `df -P` use of a disk in percent; `None` if it cannot be read.
+#[must_use]
+pub fn disk_use(runner: &dyn Runner, mount: &Path) -> Option<u32> {
+    let command = Command::new(
+        "df",
+        &["-P", "--", &mount.display().to_string()],
+        Duration::from_secs(30),
+    );
+    let out = runner.run(&command).ok()?;
+    if !out.success() {
+        return None;
+    }
+    let field = out.stdout.lines().nth(1)?.split_whitespace().nth(4)?;
+    let digits = field.trim_end_matches('%');
+    if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Whether the disk is too full (or unreadable) for a new archive, and why.
+/// The use is `None` when it could not be read (fail closed).
+#[must_use]
+pub fn disk_full(runner: &dyn Runner, mount: &Path, limit: u32) -> Option<(Option<u32>, String)> {
+    let shown = mount.display();
+    match disk_use(runner, mount) {
+        None => Some((None, format!("the use of {shown} cannot be read"))),
+        Some(used) if used >= limit => Some((
+            Some(used),
+            format!("{shown} is {used}% full (limit {limit}%)"),
+        )),
+        Some(_) => None,
+    }
+}
+
 /// `path` must be a mount point that answers in time.
 ///
 /// # Errors

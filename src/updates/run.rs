@@ -1,0 +1,344 @@
+//! The run itself: AIO backup, apt refresh and plan, policy, installation,
+//! image updates, final stages. Every way out puts the services back.
+
+use super::aio::Transaction;
+use super::apt::Mode;
+use super::{AioBackup, Updates, apt};
+use crate::error::{Error, Result};
+use crate::job::RunFailure;
+use crate::lock::MaintenanceLock;
+use crate::notify::Level;
+use serde_json::Value;
+
+impl Updates<'_> {
+    /// `axiom updates run`.
+    ///
+    /// The caller holds the maintenance lock. If the services were stopped,
+    /// they are restored before this returns; the caller concludes the run
+    /// marker with [`RunFailure::ending`].
+    ///
+    /// # Errors
+    /// The reason the run stopped, after incident and message were written.
+    pub fn run(&mut self, proof: &MaintenanceLock) -> std::result::Result<(), RunFailure> {
+        let outcome = self.run_inner(proof);
+        // Every way out puts the services back.
+        if self.managed.stopped() || self.aio_stopped {
+            self.env.logger.warn(
+                "Attempting to restore managed services and AIO before leaving the updates run.",
+            );
+            self.restore_services(Some(proof));
+        }
+        self.docker_lock = None;
+        outcome
+    }
+
+    pub(super) fn begin_marker(&mut self, proof: &MaintenanceLock) -> Result<()> {
+        let boot_id =
+            std::fs::read_to_string(self.env.paths.proc_dir().join("sys/kernel/random/boot_id"))
+                .map_or_else(|_| "unknown".to_owned(), |t| t.trim().to_owned());
+        let warning = self.state.begin(
+            proof,
+            self.run_id(),
+            &boot_id,
+            std::process::id(),
+            self.env.now,
+        )?;
+        if let Some(text) = warning {
+            self.env.logger.warn(&text);
+        }
+        self.marker = true;
+        Ok(())
+    }
+
+    pub(super) fn finish_marker(&mut self) {
+        if let Err(error) = self.state.finish(self.run_id()) {
+            self.env.logger.warn(&format!(
+                "Cannot remove the run marker: {}",
+                error.message()
+            ));
+        }
+        self.marker = false;
+    }
+
+    /// A failed stage after the marker was written: incident and alert, the
+    /// marker stays for the recovery.
+    fn fail(&self, incident: &str, title: &str, detail: &str, message: &str) -> RunFailure {
+        self.incident(incident);
+        self.env.notify.notify(
+            Level::Alert,
+            title,
+            &format!("{detail} The run marker is retained for recovery."),
+            None,
+        );
+        RunFailure {
+            error: Error::failure(message),
+            safe: false,
+        }
+    }
+
+    /// For the nightly message: the installed packages with old and new
+    /// version.
+    pub(super) fn record_apt_facts(&self) {
+        let env = self.env;
+        let run = env.comment_run_id();
+        for change in &self.changes {
+            env.facts.add(env.logger, "apt_package", &change.entry());
+            if let Some(history) = env.history {
+                let old = change.old.clone().unwrap_or_else(|| "new".to_owned());
+                history.record(
+                    env.logger,
+                    env.now,
+                    "pkg",
+                    None,
+                    &[
+                        ("run", Value::from(run.clone())),
+                        ("n", Value::from(change.name.clone())),
+                        ("o", Value::from(old)),
+                        ("v", Value::from(change.new.clone())),
+                    ],
+                );
+            }
+        }
+    }
+
+    /// Warnings (cleanup problems) turn an informational completion into an
+    /// alert, because nobody reads a quiet info room for problems.
+    fn report_completion(&self, title: &str, body: &str) {
+        let state = if self.warnings.is_empty() {
+            "ok"
+        } else {
+            "warn"
+        };
+        self.history(
+            "upd",
+            &[
+                ("st", Value::from(state)),
+                ("apt", Value::from(self.changes.len())),
+                ("ctr", Value::from(self.watchtower_updated)),
+            ],
+        );
+        if self.warnings.is_empty() {
+            self.env.notify.notify(Level::Info, title, body, None);
+        } else {
+            self.env.notify.notify(
+                Level::Alert,
+                &format!("{title} with warnings"),
+                &format!("{body} Warnings: {}", self.warnings.join(" ")),
+                None,
+            );
+        }
+    }
+
+    /// Nothing is installed in this run: report it, but still run the
+    /// shared final stages (health checks).
+    fn defer(&mut self, reason: &str) -> std::result::Result<(), RunFailure> {
+        self.final_stages()?;
+        self.finish_marker();
+        self.env.notify.notify(
+            Level::Alert,
+            "AXIOM updates deferred",
+            &format!("{reason} {}", self.crowdsec_reason),
+            None,
+        );
+        self.env.logger.info(&format!("Updates deferred: {reason}"));
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn run_inner(&mut self, proof: &MaintenanceLock) -> std::result::Result<(), RunFailure> {
+        let logger = self.env.logger;
+        let early = |message: String| RunFailure {
+            error: Error::failure(message),
+            safe: true,
+        };
+        let health = self.check_health();
+        if !health.healthy {
+            return Err(early(format!(
+                "Update preflight is unsafe: {}",
+                health.reason
+            )));
+        }
+        self.begin_marker(proof)
+            .map_err(|error| RunFailure { error, safe: true })?;
+
+        let aio_status = self.attempt_aio_backup(proof);
+        if aio_status == 2 && self.aio_status == AioBackup::Blocked {
+            // A busy AIO repository (for example the quarterly data
+            // verification) only defers what needs a backup: Docker and
+            // containerd updates and the image stages. Other apt updates do
+            // not depend on the backup, so the run goes on without it.
+            logger.warn("The AIO Borg repository is locked; the AIO backup is skipped and Docker/containerd updates are deferred.");
+            self.env.notify.notify(
+                Level::Info,
+                "AXIOM AIO backup skipped",
+                &format!(
+                    "{} Docker/containerd and image updates wait for the next run; other apt updates continue.",
+                    self.aio_reason
+                ),
+                None,
+            );
+        } else if aio_status == 2 {
+            self.incident(&format!(
+                "AIO is not in a verified safe state: {}",
+                self.aio_reason
+            ));
+            self.env.notify.notify(
+                Level::Alert,
+                "AXIOM updates blocked by AIO state",
+                &self.aio_reason,
+                None,
+            );
+            return Err(RunFailure {
+                error: Error::failure(
+                    "AIO is not in a verified safe state; apt updates were not started.",
+                ),
+                safe: false,
+            });
+        }
+        let health = self.check_health();
+        if !health.healthy {
+            return Err(RunFailure {
+                error: Error::failure(format!(
+                    "System health changed during AIO backup: {}",
+                    health.reason
+                )),
+                safe: false,
+            });
+        }
+
+        self.phase("apt-refresh");
+        let planned = self.refresh_and_plan();
+        if !planned.refresh_valid || planned.plan.is_err() {
+            let reason = planned.refresh_reason;
+            self.finish_marker();
+            self.incident(&format!("apt refresh or simulation failed: {reason}"));
+            self.env.notify.notify(
+                Level::Alert,
+                "AXIOM apt refresh failed",
+                &format!("{reason} No package installation was attempted."),
+                None,
+            );
+            return Err(early(
+                "apt refresh or simulation failed; no packages were installed.".to_owned(),
+            ));
+        }
+        let plan = planned.plan.ok();
+        let policy = apt::evaluate(planned.refresh_valid, plan.as_ref());
+        if let Some(plan) = &plan {
+            self.changes.clone_from(&plan.changes);
+        }
+
+        match policy.mode {
+            Mode::None => {
+                self.image_stages()?;
+                self.final_stages()?;
+                self.finish_marker();
+                self.report_completion(
+                    "AXIOM update checks completed",
+                    &format!(
+                        "No apt package updates were available. {}",
+                        self.crowdsec_reason
+                    ),
+                );
+                logger.info("No apt package updates are available.");
+                return Ok(());
+            }
+            Mode::Apply => {}
+            Mode::Deferred => return self.defer(&policy.reason),
+        }
+
+        let mut title = "AXIOM apt updates completed";
+        if policy.docker {
+            // All or nothing: Docker/containerd packages need today's
+            // backups, a free AIO repository and stopped services. Without
+            // them the whole plan waits for the next night.
+            title = "AXIOM Docker updates completed";
+            let today = self.backup_today();
+            if !self.aio_confirmed() || !today {
+                let yes = |value: bool| if value { "yes" } else { "no" };
+                return self.defer(&format!(
+                    "The plan contains Docker/containerd packages, which need a confirmed AIO backup and a confirmed backup from today (AIO backup: {}, backup of today: {}); all updates wait for the next run.",
+                    self.aio_status.as_str(),
+                    yes(today)
+                ));
+            }
+            self.phase("docker-maintenance-preflight");
+            match self.docker_transaction(proof) {
+                Ok(()) => {}
+                Err(Transaction::Busy(reason)) => {
+                    return self.defer(&format!(
+                        "{reason} The plan contains Docker/containerd packages; all updates wait for the next run."
+                    ));
+                }
+                Err(Transaction::Failed) => {
+                    let reason = self.apply_reason.clone();
+                    return Err(self.fail(
+                        &format!("Docker/containerd update transaction failed: {reason}"),
+                        "AXIOM Docker update transaction failed",
+                        &format!("{reason}."),
+                        &format!("Docker/containerd update transaction failed: {reason}"),
+                    ));
+                }
+            }
+        } else {
+            self.phase("apt-install");
+            match self.apply_dist_upgrade() {
+                Ok(()) => "The apt dist-upgrade (--no-remove) completed."
+                    .clone_into(&mut self.apply_reason),
+                Err(reason) => {
+                    self.apply_reason.clone_from(&reason);
+                    return Err(self.fail(
+                        &format!("apt transaction failed: {reason}"),
+                        "AXIOM apt transaction failed",
+                        &format!("{reason}."),
+                        &format!("apt transaction failed: {reason}"),
+                    ));
+                }
+            }
+            // The packages are installed from here on: they belong in the
+            // nightly message even if a later stage fails.
+            self.record_apt_facts();
+            let health = self.check_health();
+            if !health.healthy {
+                let reason = health.reason;
+                return Err(self.fail(
+                    &format!("System health degraded after apt: {reason}"),
+                    "AXIOM system health degraded after apt",
+                    &format!("{reason}."),
+                    &format!("Post-update system health check failed: {reason}"),
+                ));
+            }
+        }
+
+        self.phase("apt-cleanup");
+        self.cleanup_packages();
+        self.image_stages()?;
+        self.final_stages()?;
+        let ready = self.wait_aio_ready();
+        if !ready.state.ready() {
+            return Err(self.fail(
+                &format!(
+                    "AIO did not return to a confirmed healthy idle state after the updates: {} ({})",
+                    ready.state, ready.reason
+                ),
+                "Nextcloud AIO health degraded after the updates",
+                &format!("{}: {}.", ready.state, ready.reason),
+                "AIO did not return to a confirmed healthy idle state after the updates.",
+            ));
+        }
+        self.finish_marker();
+        self.report_completion(
+            title,
+            &format!(
+                "AIO backup: {} ({}). {} {} {}",
+                self.aio_status.as_str(),
+                self.aio_reason,
+                self.apply_reason,
+                policy.reason,
+                self.crowdsec_reason
+            ),
+        );
+        logger.info("Authorized apt updates completed; systemd and AIO health were verified.");
+        Ok(())
+    }
+}

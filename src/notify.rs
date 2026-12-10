@@ -158,6 +158,12 @@ pub trait Notify: Send + Sync {
     /// Tells the notifier that Matrix may be down (a service restoration
     /// failed): messages then go by e-mail only.
     fn set_matrix_stopped(&self, _stopped: bool) {}
+
+    /// Announces on both channels at once, even during the nightly run.
+    /// Tests record it as an info message.
+    fn notify_both(&self, subject: &str, text: &str) -> Channel {
+        self.notify(Level::Info, subject, text, None)
+    }
 }
 
 impl Notify for Notifier<'_> {
@@ -167,6 +173,10 @@ impl Notify for Notifier<'_> {
 
     fn set_matrix_stopped(&self, stopped: bool) {
         Notifier::set_matrix_stopped(self, stopped);
+    }
+
+    fn notify_both(&self, subject: &str, text: &str) -> Channel {
+        Notifier::notify_both(self, subject, text)
     }
 }
 

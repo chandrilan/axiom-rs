@@ -345,3 +345,139 @@ pub(super) fn backup_run(services: &Services, paths: &Paths, clock: &Clock) -> R
         }
     }
 }
+
+/// Runs a job that holds the maintenance lock and may leave a run marker:
+/// concludes the marker if the job failed.
+fn locked_run<T>(
+    services: &Services,
+    paths: &Paths,
+    deferred: &str,
+    job: impl FnOnce(
+        &crate::lock::MaintenanceLock,
+        &Locks,
+        &crate::state::RunState,
+    ) -> std::result::Result<T, crate::job::RunFailure>,
+) -> Result<T> {
+    use crate::state::RunState;
+    let locks = Locks::open(paths.lock_dir())?;
+    let proof = locks
+        .maintenance()?
+        .ok_or_else(|| Error::failure(deferred))?;
+    check_private_dirs(paths)?;
+    let state = RunState::new(paths.run_marker());
+    match job(&proof, &locks, &state) {
+        Ok(value) => Ok(value),
+        Err(failure) => {
+            let run_id = services.logger.run_id().as_str().to_owned();
+            if let Err(error) = state.conclude(&run_id, failure.ending()) {
+                services.logger.warn(&format!(
+                    "Cannot conclude the run marker: {}",
+                    error.message()
+                ));
+            }
+            Err(failure.error)
+        }
+    }
+}
+
+fn has_tool(name: &str) -> bool {
+    crate::exec::require_tools(PRODUCTION_PATH, &[name]).is_ok()
+}
+
+/// The managed Compose files and the endpoint URLs of the updates.
+fn update_lists(services: &Services, paths: &Paths) -> Result<crate::updates::Lists> {
+    use crate::lists::{self, List};
+    let healthchecks = lists::entries(paths, &services.logger, List::HealthcheckUrls, false)?;
+    // Only the Docker updates need the Compose list; without it they find
+    // nothing stopped and wait.
+    let compose = lists::entries(paths, &services.logger, List::ManagedCompose, true)
+        .unwrap_or_else(|error| {
+            services.logger.warn(&format!(
+                "The managed Compose list is not usable ({}); Docker/containerd updates will wait.",
+                error.message()
+            ));
+            Vec::new()
+        });
+    Ok(crate::updates::Lists {
+        compose,
+        healthchecks,
+    })
+}
+
+/// `axiom updates run`.
+pub(super) fn updates_run(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    use crate::updates::Updates;
+    crate::exec::require_tools(PRODUCTION_PATH, &["apt-get", "systemctl", "docker", "curl"])?;
+    let hostname = services
+        .config
+        .text("HOSTNAME")
+        .unwrap_or_default()
+        .to_owned();
+    locked_run(
+        services,
+        paths,
+        "Another AXIOM maintenance run is active; updates were deferred.",
+        |proof, locks, state| {
+            let lists = update_lists(services, paths)
+                .map_err(|error| crate::job::RunFailure { error, safe: true })?;
+            with_env(services, paths, clock, |env| {
+                let now = || Timestamp::now().as_second();
+                let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+                let mut updates = Updates::new(
+                    env, state, locks, &lists, &now, &sleep, &has_tool, &hostname,
+                );
+                updates.run(proof)
+            })
+            .map_err(|error| crate::job::RunFailure { error, safe: true })?
+        },
+    )
+}
+
+/// `axiom aio backup`.
+pub(super) fn aio_backup(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    use crate::updates::Updates;
+    crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+    let hostname = services
+        .config
+        .text("HOSTNAME")
+        .unwrap_or_default()
+        .to_owned();
+    locked_run(
+        services,
+        paths,
+        "Another AXIOM maintenance run is active; AIO backup was deferred.",
+        |proof, locks, state| {
+            let lists = crate::updates::Lists::default();
+            with_env(services, paths, clock, |env| {
+                let now = || Timestamp::now().as_second();
+                let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+                let mut updates = Updates::new(
+                    env, state, locks, &lists, &now, &sleep, &has_tool, &hostname,
+                );
+                updates.aio_backup_run(proof)
+            })
+            .map_err(|error| crate::job::RunFailure { error, safe: true })?
+        },
+    )
+}
+
+/// `axiom updates simulate` and `axiom updates rollback`.
+pub(super) fn updates_read_only(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    rollback: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    if rollback {
+        crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+        with_env(services, paths, clock, |env| {
+            crate::updates::show_rollback(env, out)
+        })?
+    } else {
+        crate::exec::require_tools(PRODUCTION_PATH, &["apt-get"])?;
+        with_env(services, paths, clock, |env| {
+            crate::updates::simulate(env, out)
+        })?
+    }
+}

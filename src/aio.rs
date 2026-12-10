@@ -12,8 +12,9 @@ use regex::Regex;
 use std::fmt;
 use std::time::Duration;
 
+pub mod control;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 const MASTER: &str = "nextcloud-aio-mastercontainer";
 const CONFIG_JSON: &str = "/mnt/docker-aio-config/data/configuration.json";
@@ -207,7 +208,7 @@ pub(crate) fn classify(f: &Facts) -> Inspection {
 /// A service container other than the AIO core (mastercontainer, Nextcloud,
 /// Apache). It may be unhealthy or restarting without affecting the
 /// service, so it only degrades AIO and never blocks maintenance.
-fn is_noncore_service(name: &str) -> bool {
+pub(crate) fn is_noncore_service(name: &str) -> bool {
     name.starts_with("nextcloud-aio-")
         && !matches!(
             name,

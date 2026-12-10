@@ -13,3 +13,6 @@
 - feat(aio): Nextcloud-AIO-Zustandsabfrage (`axiom aio status`, nur lesend), Warten auf Leerlauf; `monitor run` fragt AIO erst, wenn nichts früher schweigt (Phase C, Schritt 2)
 - feat(timeshift): `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]`; Snapshot mit Plattenprüfung, Prüfung auf der Platte und eigener Aufbewahrung; Vorfall-, Beweis- und Faktendateien (`record`), `job::Env`, `storage` (Phase C, Schritt 2)
 - feat(backup): `axiom backup run` (Plattenprüfung mit Notaufbewahrung, Dienstplan, Stopp und Wiederherstellung, `borg create`/`prune`/`compact`, Datenbank-Images im Nachtlauf, Frischemarker, Vorfälle und Meldungen); `lists` (Listenprüfung); `Notify::set_matrix_stopped`; Test `quiet_reasons_in_order` unabhängig von der Uhr
+
+- feat(updates): `axiom updates run|simulate|rollback` und `axiom aio backup` (Phase C, Schritt 2): apt-Plan mit Richtlinie (alles oder nichts, nie Entfernen), Docker-/containerd-Transaktion mit gestopptem AIO und gestoppten Compose-Diensten, Watchtower mit Rollback-Tags, CrowdSec, Endpunktprüfung, WordPress-Version; AIO-Stopp, -Start und Tagesbackup mit Ergebnisprüfung (`aio::control`); `services` gemeinsam mit `backup`; Vorschläge V-009 bis V-011 offen
+

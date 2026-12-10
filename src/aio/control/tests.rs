@@ -1,0 +1,576 @@
+#![allow(clippy::redundant_closure_for_method_calls)]
+use super::*;
+use crate::aio::tests::{answer, idle_routes};
+use crate::exec::{Output, RoutedRunner, Runner};
+use crate::lock::Locks;
+use crate::record::Facts;
+use crate::testing::Bench;
+use jiff::tz::TimeZone;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+
+const NOW: i64 = 1_796_000_000;
+const ID1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const ID2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const BACKUP: &str = "docker exec --env DAILY_BACKUP=1 --env AUTOMATIC_UPDATES=1 --env SEND_SUCCESS_NOTIFICATIONS=0 nextcloud-aio-mastercontainer /daily-backup.sh";
+const STOP: &str =
+    "docker exec --env STOP_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh";
+const START: &str =
+    "docker exec --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh";
+const BORG: &str = "docker inspect --format {{.State.Running}} {{.State.ExitCode}} {{.State.FinishedAt}} nextcloud-aio-borgbackup";
+const MASTER_ID: &str = "docker inspect --format {{.Id}} nextcloud-aio-mastercontainer";
+const PS: &str = "docker ps --format {{.Names}}";
+const PS_ALL: &str = "docker ps -a --format {{.Names}} {{.State}}";
+const SCHEDULE: &str = r#"docker exec nextcloud-aio-mastercontainer sh -c if [ -f "$1" ]; then echo present; else echo absent; fi aio-file-test /mnt/docker-aio-config/data/daily_backup_time"#;
+const RUNNING: &str = r#"docker exec nextcloud-aio-mastercontainer sh -c if [ -f "$1" ]; then echo present; else echo absent; fi aio-file-test /mnt/docker-aio-config/data/daily_backup_running"#;
+
+/// Answers from `before` until the command `trigger` ran, then from `after`.
+struct Phased {
+    before: Arc<RoutedRunner>,
+    after: Arc<RoutedRunner>,
+    trigger: &'static str,
+    switched: AtomicBool,
+}
+
+impl Runner for Phased {
+    fn run(&self, command: &crate::exec::Command) -> crate::error::Result<Output> {
+        let switched = self.switched.load(Ordering::SeqCst);
+        let out = if switched {
+            self.after.run(command)
+        } else {
+            self.before.run(command)
+        };
+        if command.display() == self.trigger {
+            self.switched.store(true, Ordering::SeqCst);
+        }
+        out
+    }
+}
+
+fn borg_time(seconds: i64) -> String {
+    jiff::Timestamp::from_second(seconds).unwrap().to_string()
+}
+
+/// A healthy AIO whose last backup finished 200 s after `NOW`.
+fn healthy(r: &RoutedRunner) {
+    idle_routes(r);
+    answer(r, MASTER_ID, 0, &format!("{ID1}\n"));
+    answer(r, BORG, 0, &format!("false 0 {}\n", borg_time(NOW + 200)));
+    answer(
+        r,
+        &format!("docker logs --since {NOW} --tail 100 nextcloud-aio-borgbackup"),
+        0,
+        "Backup finished successfully on Thu Dec 10\n",
+    );
+}
+
+fn disk(b: &Bench, percent: u32) {
+    let mount = b.paths.backup_mount();
+    answer(
+        &b.runner,
+        &format!("df -P -- {}", mount.display()),
+        0,
+        &format!(
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 50 50 {percent}% /m\n"
+        ),
+    );
+}
+
+struct Rig {
+    bench: Bench,
+    facts: Facts,
+    clock: AtomicI64,
+    maintenance: crate::lock::MaintenanceLock,
+    repository: Lock,
+    _locks: Locks,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let bench = Bench::new();
+        let locks = Locks::open(bench.paths.lock_dir()).unwrap();
+        let maintenance = locks.maintenance().unwrap().unwrap();
+        let repository = locks
+            .repository("aio-borg", crate::lock::Mode::Exclusive)
+            .unwrap()
+            .unwrap();
+        Self {
+            bench,
+            facts: Facts::none(),
+            clock: AtomicI64::new(NOW),
+            maintenance,
+            repository,
+            _locks: locks,
+        }
+    }
+
+    fn with<R>(&self, runner: &dyn Runner, job: impl FnOnce(&Control<'_>, Held<'_>) -> R) -> R {
+        let env = Env {
+            paths: &self.bench.paths,
+            runner,
+            logger: &self.bench.logger,
+            notify: &self.bench.notify,
+            history: Some(&self.bench.history),
+            facts: &self.facts,
+            now: NOW,
+            zone: TimeZone::get("Europe/Berlin").unwrap(),
+            nightly_run_id: None,
+        };
+        let clock = || self.clock.fetch_add(10, Ordering::SeqCst);
+        let sleep = |_: Duration| {};
+        let control = Control::new(&env, "host", &sleep, &clock);
+        let held = Held::new(&self.maintenance, &self.repository).unwrap();
+        job(&control, held)
+    }
+}
+
+#[test]
+fn the_output_patterns_find_what_aio_calls_an_error() {
+    for bad in [
+        "Something seems to be wrong: x",
+        "could not start",
+        "Unable to reach",
+        "not successful",
+        "line\nerror: boom\n",
+        "a failed run",
+        "Exception\n",
+        "FATAL",
+    ] {
+        assert!(output_has_error(bad), "{bad}");
+    }
+    for good in ["Daily backup script has finished", "terror", "no problem"] {
+        assert!(!output_has_error(good), "{good}");
+    }
+}
+
+#[test]
+fn a_verified_backup_writes_the_marker() {
+    let rig = Rig::new();
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 40);
+    answer(
+        &rig.bench.runner,
+        BACKUP,
+        0,
+        "x\nDaily backup script has finished\n",
+    );
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    assert_eq!(
+        got.as_deref(),
+        Ok(
+            "The AIO script completed, Borg exited successfully during this run, and AIO returned to idle with healthy Apache."
+        )
+    );
+    let marker = std::fs::read_to_string(rig.bench.paths.aio_success_file()).unwrap();
+    assert!(marker.starts_with("format=1\ntimestamp="), "{marker}");
+    assert!(marker.contains("hostname=host\nrun_id=r1\n"), "{marker}");
+    let calls: Vec<String> = rig
+        .bench
+        .runner
+        .calls()
+        .iter()
+        .map(crate::exec::Command::display)
+        .collect();
+    assert_eq!(calls.iter().filter(|c| *c == BACKUP).count(), 1);
+}
+
+#[test]
+fn a_full_disk_stops_the_backup_before_it_starts() {
+    let rig = Rig::new();
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 98);
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    let mount = rig.bench.paths.backup_mount();
+    assert_eq!(
+        got,
+        Err(format!(
+            "The AIO backup was not started: {} is 98% full (limit 97%).",
+            mount.display()
+        ))
+    );
+    assert!(
+        !rig.bench
+            .runner
+            .calls()
+            .iter()
+            .any(|c| c.display() == BACKUP)
+    );
+}
+
+#[test]
+fn an_error_in_the_script_output_is_not_a_backup_and_the_evidence_is_kept() {
+    let rig = Rig::new();
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 40);
+    answer(
+        &rig.bench.runner,
+        BACKUP,
+        0,
+        "error: boom\nDaily backup script has finished\n",
+    );
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    assert_eq!(
+        got,
+        Err(
+            "The AIO script output contains an error indication. (daily-backup command status: 0)."
+                .to_owned()
+        )
+    );
+    assert!(!rig.bench.paths.aio_success_file().exists());
+    let evidence = rig.bench.paths.root().join("var/lib/axiom/evidence");
+    let kept = std::fs::read_dir(evidence).map_or(0, Iterator::count);
+    assert_eq!(kept, 1);
+}
+
+#[test]
+fn a_missing_completion_message_is_not_a_backup() {
+    let rig = Rig::new();
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 40);
+    answer(&rig.bench.runner, BACKUP, 0, "nothing\n");
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    assert_eq!(
+        got,
+        Err(
+            "The AIO script completion message is missing. (daily-backup command status: 0)."
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_borg_container_that_finished_before_the_run_is_not_this_backup() {
+    let rig = Rig::new();
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 40);
+    answer(
+        &rig.bench.runner,
+        BORG,
+        0,
+        &format!("false 0 {}\n", borg_time(NOW - 3600)),
+    );
+    answer(
+        &rig.bench.runner,
+        BACKUP,
+        0,
+        "Daily backup script has finished\n",
+    );
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    assert_eq!(
+        got,
+        Err("The AIO Borg container did not finish during this backup run. (daily-backup command status: 0).".to_owned())
+    );
+}
+
+#[test]
+fn borg_errors_and_a_missing_success_line_are_not_a_backup() {
+    for (log, reason) in [
+        (
+            "Backup finished successfully on x\nBackup failed y\n",
+            "The Borg backup log contains an error indication.",
+        ),
+        (
+            "nothing\n",
+            "The Borg backup script success message is missing.",
+        ),
+    ] {
+        let rig = Rig::new();
+        healthy(&rig.bench.runner);
+        disk(&rig.bench, 40);
+        answer(
+            &rig.bench.runner,
+            &format!("docker logs --since {NOW} --tail 100 nextcloud-aio-borgbackup"),
+            0,
+            log,
+        );
+        answer(
+            &rig.bench.runner,
+            BACKUP,
+            0,
+            "Daily backup script has finished\n",
+        );
+        let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+        assert_eq!(
+            got,
+            Err(format!("{reason} (daily-backup command status: 0)."))
+        );
+    }
+}
+
+#[test]
+fn the_watchtower_hint_is_ignored_only_when_watchtower_ended_cleanly() {
+    let out = format!("{WATCHTOWER_LINE}\nDaily backup script has finished\n");
+    for (watchtower, ok) in [
+        (format!("false 0 {}\n", borg_time(NOW + 100)), true),
+        (format!("false 1 {}\n", borg_time(NOW + 100)), false),
+        (format!("false 0 {}\n", borg_time(NOW - 100)), false),
+    ] {
+        let rig = Rig::new();
+        healthy(&rig.bench.runner);
+        answer(
+            &rig.bench.runner,
+            "docker inspect --format {{.State.Running}} {{.State.ExitCode}} {{.State.FinishedAt}} nextcloud-aio-watchtower",
+            0,
+            &watchtower,
+        );
+        let got = rig.with(rig.bench.runner.as_ref(), |c, _| {
+            c.verify_backup_result(&out, NOW)
+        });
+        assert_eq!(got.is_ok(), ok, "{watchtower}");
+    }
+}
+
+#[test]
+fn a_killed_call_is_never_retried() {
+    let rig = Rig::new();
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 40);
+    answer(&rig.bench.runner, BACKUP, 137, "partial\n");
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    let reason = got.unwrap_err();
+    assert!(
+        reason.starts_with("The AIO daily-backup call was killed by a signal after "),
+        "{reason}"
+    );
+    assert!(reason.ends_with("will not be retried."), "{reason}");
+    let runs = rig
+        .bench
+        .runner
+        .calls()
+        .iter()
+        .filter(|c| c.display() == BACKUP)
+        .count();
+    assert_eq!(runs, 1);
+}
+
+#[test]
+fn a_mastercontainer_self_update_with_aios_own_schedule_is_waited_for() {
+    let rig = Rig::new();
+    let before = Arc::new(RoutedRunner::new());
+    healthy(&before);
+    answer(&before, BACKUP, 137, "Starting mastercontainer update...\n");
+    let after = Arc::new(RoutedRunner::new());
+    healthy(&after);
+    answer(&after, MASTER_ID, 0, &format!("{ID2}\n"));
+    answer(
+        &after,
+        "docker inspect --format {{.State.Running}} {{.Id}} nextcloud-aio-mastercontainer",
+        0,
+        &format!("true {ID2}\n"),
+    );
+    answer(
+        &after,
+        "docker exec nextcloud-aio-mastercontainer true",
+        0,
+        "",
+    );
+    answer(&after, SCHEDULE, 0, "present\n");
+    answer(&after, RUNNING, 0, "absent\n");
+    disk(&rig.bench, 40);
+    // the disk answer lives on the bench runner; copy it to both phases
+    let mount = rig.bench.paths.backup_mount();
+    let df = format!("df -P -- {}", mount.display());
+    let reply =
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 50 50 40% /m\n";
+    answer(&before, &df, 0, reply);
+    answer(&after, &df, 0, reply);
+    let runner = Phased {
+        before,
+        after,
+        trigger: BACKUP,
+        switched: AtomicBool::new(false),
+    };
+    let got = rig.with(&runner, |c, held| c.daily_backup(held));
+    assert!(
+        got.unwrap()
+            .starts_with("AIO resumed the daily backup itself")
+    );
+    assert!(rig.bench.paths.aio_success_file().exists());
+}
+
+#[test]
+fn with_no_own_schedule_after_a_self_update_the_script_runs_again() {
+    let rig = Rig::new();
+    let before = Arc::new(RoutedRunner::new());
+    healthy(&before);
+    answer(&before, BACKUP, 137, "Starting mastercontainer update...\n");
+    let after = Arc::new(RoutedRunner::new());
+    healthy(&after);
+    answer(&after, MASTER_ID, 0, &format!("{ID2}\n"));
+    answer(
+        &after,
+        "docker inspect --format {{.State.Running}} {{.Id}} nextcloud-aio-mastercontainer",
+        0,
+        &format!("true {ID2}\n"),
+    );
+    answer(
+        &after,
+        "docker exec nextcloud-aio-mastercontainer true",
+        0,
+        "",
+    );
+    answer(&after, SCHEDULE, 0, "absent\n");
+    answer(&after, PS, 0, "nextcloud-aio-mastercontainer\n");
+    // the second call (same command line) succeeds
+    answer(&after, BACKUP, 0, "Daily backup script has finished\n");
+    let mount = rig.bench.paths.backup_mount();
+    let df = format!("df -P -- {}", mount.display());
+    let reply =
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 50 50 40% /m\n";
+    answer(&before, &df, 0, reply);
+    answer(&after, &df, 0, reply);
+    // the first attempt starts at NOW and the second later: the Borg log is asked with the later time
+    let runner = Phased {
+        before,
+        after: after.clone(),
+        trigger: BACKUP,
+        switched: AtomicBool::new(false),
+    };
+    let got = rig.with(&runner, |c, held| c.daily_backup(held));
+    // the log route of the second attempt carries a later start time, so the run ends unconfirmed here
+    assert!(got.is_err());
+    let runs = after
+        .calls()
+        .iter()
+        .filter(|c| c.display() == BACKUP)
+        .count();
+    assert_eq!(runs, 1, "the script was started a second time");
+}
+
+#[test]
+fn stop_needs_an_idle_aio_and_confirms_every_service_stopped() {
+    let rig = Rig::new();
+    let before = Arc::new(RoutedRunner::new());
+    idle_routes(&before);
+    answer(&before, STOP, 0, "done\n");
+    let after = Arc::new(RoutedRunner::new());
+    idle_routes(&after);
+    answer(
+        &after,
+        PS_ALL,
+        0,
+        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+    );
+    answer(
+        &after,
+        PS,
+        0,
+        "nextcloud-aio-mastercontainer\nmatrix-livekit\n",
+    );
+    let runner = Phased {
+        before,
+        after,
+        trigger: STOP,
+        switched: AtomicBool::new(false),
+    };
+    let got = rig.with(&runner, |c, held| c.stop(held));
+    assert_eq!(
+        got.as_deref(),
+        Ok("All AIO service containers are stopped; only the mastercontainer remains running.")
+    );
+}
+
+#[test]
+fn stop_fails_when_a_service_container_still_runs() {
+    let rig = Rig::new();
+    let before = Arc::new(RoutedRunner::new());
+    idle_routes(&before);
+    answer(&before, STOP, 0, "done\n");
+    let after = Arc::new(RoutedRunner::new());
+    idle_routes(&after);
+    answer(
+        &after,
+        PS_ALL,
+        0,
+        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+    );
+    answer(
+        &after,
+        PS,
+        0,
+        "nextcloud-aio-mastercontainer\nnextcloud-aio-database\n",
+    );
+    let runner = Phased {
+        before,
+        after,
+        trigger: STOP,
+        switched: AtomicBool::new(false),
+    };
+    let got = rig.with(&runner, |c, held| c.stop(held));
+    assert_eq!(
+        got,
+        Err(
+            "At least one AIO service container is still running or could not be inspected."
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn stop_rejects_an_error_in_the_script_output() {
+    let rig = Rig::new();
+    idle_routes(&rig.bench.runner);
+    answer(&rig.bench.runner, STOP, 0, "Something seems to be wrong\n");
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.stop(held));
+    assert_eq!(
+        got,
+        Err("The AIO stop script output contains an error indication.".to_owned())
+    );
+}
+
+#[test]
+fn start_runs_only_from_a_confirmed_stopped_state() {
+    let rig = Rig::new();
+    idle_routes(&rig.bench.runner);
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.start(held));
+    assert_eq!(
+        got,
+        Err(
+            "AIO is not in a confirmed stopped state (state: idle); start was not requested."
+                .to_owned()
+        )
+    );
+    assert!(
+        !rig.bench
+            .runner
+            .calls()
+            .iter()
+            .any(|c| c.display() == START)
+    );
+
+    let before = Arc::new(RoutedRunner::new());
+    idle_routes(&before);
+    answer(
+        &before,
+        PS_ALL,
+        0,
+        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+    );
+    answer(&before, PS, 0, "nextcloud-aio-mastercontainer\n");
+    answer(&before, START, 0, "started\n");
+    let after = Arc::new(RoutedRunner::new());
+    idle_routes(&after);
+    let runner = Phased {
+        before,
+        after,
+        trigger: START,
+        switched: AtomicBool::new(false),
+    };
+    let got = rig.with(&runner, |c, held| c.start(held));
+    assert_eq!(
+        got.as_deref(),
+        Ok("AIO Nextcloud is running, Apache is healthy, and maintenance has ended.")
+    );
+}
+
+#[test]
+fn held_needs_the_aio_borg_lock() {
+    let rig = Rig::new();
+    let other_dir = rig.bench.paths.lock_dir();
+    let locks = Locks::open(other_dir).unwrap();
+    let other = locks
+        .repository("manual-borg", crate::lock::Mode::Exclusive)
+        .unwrap()
+        .unwrap();
+    assert!(Held::new(&rig.maintenance, &other).is_err());
+}

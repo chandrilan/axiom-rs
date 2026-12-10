@@ -1,10 +1,12 @@
-//! The managed Compose services around the backup: record what runs, stop
-//! it, put it back and check that it is back.
+//! The managed Compose services: record what runs, stop it, put it back and
+//! check that it is back. The backup and the Docker updates share this.
 
-use super::{Backup, RunFailure};
-use crate::error::Error;
+use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, Output, run_logged};
+use crate::fsutil;
+use crate::job::Env;
 use crate::notify::Level;
+use crate::state::RunState;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs;
@@ -17,17 +19,10 @@ const RESTORE_WAIT_DELAY: Duration = Duration::from_secs(10);
 
 /// The services that ran before the stop, per Compose file.
 #[derive(Debug, Default)]
-pub struct Plan {
+struct Plan {
     entries: Vec<(String, Vec<String>)>,
     stopped: bool,
     alerted: bool,
-}
-
-impl Plan {
-    /// Whether services were stopped and not yet restored.
-    pub fn stopped(&self) -> bool {
-        self.stopped
-    }
 }
 
 fn valid_service(name: &str) -> bool {
@@ -37,7 +32,49 @@ fn valid_service(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-impl Backup<'_> {
+/// The managed Compose services of one run.
+pub struct Managed<'a> {
+    env: &'a Env<'a>,
+    state: &'a RunState,
+    /// Managed Compose files in startup order.
+    files: &'a [String],
+    sleep: &'a dyn Fn(Duration),
+    plan: Plan,
+}
+
+impl<'a> Managed<'a> {
+    #[must_use]
+    pub fn new(
+        env: &'a Env<'a>,
+        state: &'a RunState,
+        files: &'a [String],
+        sleep: &'a dyn Fn(Duration),
+    ) -> Self {
+        Self {
+            env,
+            state,
+            files,
+            sleep,
+            plan: Plan::default(),
+        }
+    }
+
+    /// Whether services were stopped and not yet restored.
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        self.plan.stopped
+    }
+
+    fn phase(&self, phase: &str) {
+        let run_id = self.env.logger.run_id().as_str();
+        if let Err(error) = self.state.set_phase(run_id, phase) {
+            self.env.logger.warn(&format!(
+                "Cannot record the phase {phase}: {}",
+                error.message()
+            ));
+        }
+    }
+
     fn compose(&self, limit: Duration, args: &[&str]) -> Output {
         let command = Command::new("docker", args, limit);
         run_logged(
@@ -73,16 +110,16 @@ impl Backup<'_> {
                 .map(str::to_owned)
                 .collect())
         } else {
-            Err(super::status_of(&out))
+            Err(out.code().unwrap_or(99))
         }
     }
 
-    fn record_plan(&self) -> crate::error::Result<()> {
+    fn record_plan(&self) -> Result<()> {
         let mut text = String::new();
-        for (file, services) in &self.services.entries {
+        for (file, services) in &self.plan.entries {
             let _ = writeln!(text, "{file}\t{}", services.join(" "));
         }
-        crate::fsutil::write_atomic(
+        fsutil::write_atomic(
             &self.env.paths.backup_services_file(),
             text.as_bytes(),
             0o600,
@@ -97,7 +134,7 @@ impl Backup<'_> {
 
     /// Records what runs now. An existing plan belongs to a run whose
     /// services were never restored; it is not overwritten.
-    fn capture_services(&mut self) -> crate::error::Result<()> {
+    fn capture(&mut self) -> Result<()> {
         let plan_file = self.env.paths.backup_services_file();
         if fs::symlink_metadata(&plan_file).is_ok() {
             return Err(Error::failure(format!(
@@ -105,8 +142,8 @@ impl Backup<'_> {
                 plan_file.display()
             )));
         }
-        self.services.entries.clear();
-        for file in &self.lists.compose {
+        self.plan.entries.clear();
+        for file in self.files {
             let services = self.running_services(file).map_err(|status| {
                 Error::failure(format!(
                     "Cannot determine running services for {file} (exit status {status})."
@@ -117,19 +154,24 @@ impl Backup<'_> {
                     "Compose returned an invalid service name for {file}."
                 )));
             }
-            self.services.entries.push((file.clone(), services));
+            self.plan.entries.push((file.clone(), services));
         }
         self.record_plan()
     }
 
     /// Stops the whole project of every file that has running services, in
-    /// reverse order; containers and networks go, volumes stay.
-    fn stop_services(&mut self) -> crate::error::Result<bool> {
-        self.capture_services()?;
-        self.services.stopped = true;
-        self.safe.set(false);
+    /// reverse order; containers and networks go, volumes stay. `Ok(false)`
+    /// means that a stop failed (the caller restores); once this returns
+    /// anything but an error, [`Self::stopped`] is true.
+    ///
+    /// # Errors
+    /// The plan could not be recorded or an old plan exists; nothing was
+    /// stopped then.
+    pub fn stop(&mut self) -> Result<bool> {
+        self.capture()?;
+        self.plan.stopped = true;
         let files: Vec<String> = self
-            .services
+            .plan
             .entries
             .iter()
             .rev()
@@ -151,42 +193,16 @@ impl Backup<'_> {
         Ok(true)
     }
 
-    /// Stops the services; on failure restores them and aborts.
-    pub(super) fn stop_or_abort(&mut self) -> std::result::Result<(), RunFailure> {
-        match self.stop_services() {
-            Err(error) => return Err(RunFailure { error, safe: true }),
-            Ok(true) => return Ok(()),
-            Ok(false) => {}
-        }
-        self.phase("restoring-services");
-        if !self.restore_services(false) {
-            let reason = "A service stop failed and restoration was incomplete.";
-            self.incident(reason);
-            return Err(self.fail(Error::failure(reason)));
-        }
-        self.safe.set(true);
-        self.incident("A managed service could not be stopped safely; Borg was not started.");
-        self.env.notify.notify(
-            Level::Alert,
-            "AXIOM backup aborted",
-            "A managed service could not be stopped safely. Borg was not started.",
-            None,
-        );
-        Err(self.fail(Error::failure(
-            "Backup aborted because a managed service could not be stopped.",
-        )))
-    }
-
     /// Starts what ran before, checks it and retries what is missing. The
     /// plan file stays after a failure (and with `keep_plan`, which boot
     /// recovery uses until its whole verification is done).
-    pub(super) fn restore_services(&mut self, keep_plan: bool) -> bool {
-        if !self.services.stopped {
+    pub fn restore(&mut self, keep_plan: bool) -> bool {
+        if !self.plan.stopped {
             return true;
         }
         let logger = self.env.logger;
         let mut failed = false;
-        let entries = self.services.entries.clone();
+        let entries = self.plan.entries.clone();
         for (file, names) in entries.iter().filter(|(_, s)| !s.is_empty()) {
             let mut up = vec!["compose", "-f", file.as_str(), "up", "-d"];
             up.extend(names.iter().map(String::as_str));
@@ -245,8 +261,8 @@ impl Backup<'_> {
         }
         if failed {
             self.env.notify.set_matrix_stopped(true);
-            if !self.services.alerted {
-                self.services.alerted = true;
+            if !self.plan.alerted {
+                self.plan.alerted = true;
                 self.env.notify.notify(
                     Level::Alert,
                     "AXIOM could not restore managed services",
@@ -260,133 +276,39 @@ impl Backup<'_> {
             logger.error("Could not remove the completed backup service-state file.");
             return false;
         }
-        self.services.stopped = false;
+        self.plan.stopped = false;
         logger.info("All previously running managed services were restored and verified.");
         true
     }
 
-    /// Pulls the database images while the services stand still: restoring
-    /// then recreates exactly the containers whose image changed. A failure
-    /// is a warning; the old image stays.
-    pub(super) fn pull_database_images(&mut self) {
-        self.phase("database-pull");
-        let logger = self.env.logger;
-        let files = self.lists.database.clone();
-        for file in files {
-            let real = self.env.paths.root().join(file.trim_start_matches('/'));
-            let regular = fs::symlink_metadata(&real).is_ok_and(|m| m.file_type().is_file());
-            if !regular {
-                continue;
-            }
-            let project = file.rsplit('/').nth(1).unwrap_or_default().to_owned();
-            let out = self.compose(
-                Duration::from_mins(1),
-                &["compose", "-f", &file, "config", "--images"],
+    /// Read-only: no managed service runs (the Docker updates need this
+    /// before they install). Every doubt counts as "still running".
+    #[must_use]
+    pub fn all_stopped(&self) -> bool {
+        if self.files.is_empty() {
+            self.env.logger.warn(
+                "No managed Compose projects are available for Docker quiescence verification.",
             );
-            if !out.success() {
-                logger.warn(&format!(
-                    "The images of the {project} project could not be resolved; they are not pulled."
-                ));
-                continue;
-            }
-            for image in out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                self.pull_one(&project, image);
+            return false;
+        }
+        for file in self.files {
+            match self.running_services(file) {
+                Err(_) => {
+                    self.env
+                        .logger
+                        .warn(&format!("Could not verify running services for {file}."));
+                    return false;
+                }
+                Ok(running) => {
+                    if let Some(service) = running.first() {
+                        self.env.logger.warn(&format!(
+                            "Managed service {service} in {file} is still running."
+                        ));
+                        return false;
+                    }
+                }
             }
         }
+        true
     }
-
-    fn pull_one(&self, project: &str, image: &str) {
-        let logger = self.env.logger;
-        let before = self.image_id_via_docker(image);
-        let pulled = {
-            let command = Command::new("docker", &["pull", "-q", image], Duration::from_mins(10));
-            run_logged(self.env.runner, logger, &command, LogOptions::default())
-                .is_ok_and(|o| o.success())
-        };
-        if !pulled {
-            logger.warn(&format!(
-                "The {project} image {image} could not be pulled; the current image stays in use."
-            ));
-            return;
-        }
-        let Some(after) = self.image_id_via_docker(image) else {
-            logger.warn(&format!(
-                "The ID of the pulled image {image} could not be read."
-            ));
-            return;
-        };
-        if before.as_deref() == Some(after.as_str()) {
-            return;
-        }
-        if let Some(before) = &before {
-            let tag = previous_tag(image);
-            let command = Command::new("docker", &["tag", before, &tag], PS_LIMIT);
-            let tagged = run_logged(self.env.runner, logger, &command, LogOptions::default())
-                .is_ok_and(|o| o.success());
-            if !tagged {
-                logger.warn(&format!(
-                    "The previous {project} image {image} could not be tagged as {tag}."
-                ));
-            }
-            logger.info(&format!(
-                "Database image {project}: {image} changed from {} to {}; the previous image is tagged {tag}.",
-                short(before, 19),
-                short(&after, 19)
-            ));
-        }
-        self.env.facts.add(
-            logger,
-            "watchtower_database",
-            &format!("{project}|{image}|{}", short(&after, 12)),
-        );
-    }
-
-    fn image_id_via_docker(&self, image: &str) -> Option<String> {
-        let command = Command::new(
-            "docker",
-            &["image", "inspect", "--format", "{{.Id}}", image],
-            PS_LIMIT,
-        );
-        let out = run_logged(
-            self.env.runner,
-            self.env.logger,
-            &command,
-            LogOptions::default(),
-        )
-        .ok()?;
-        let id = out.stdout.trim().to_owned();
-        (out.success() && id.starts_with("sha256:")).then_some(id)
-    }
-}
-
-fn short(text: &str, len: usize) -> &str {
-    text.get(..len).unwrap_or(text)
-}
-
-/// `axiom-previous/<repository>:previous`: without digest and tag, other
-/// characters than `a-z0-9._-` become `-`.
-fn previous_tag(image: &str) -> String {
-    let mut name = image.split('@').next().unwrap_or(image).to_owned();
-    let last = name.rsplit('/').next().unwrap_or_default().to_owned();
-    if last.contains(':')
-        && let Some(cut) = name.rfind(':')
-    {
-        name.truncate(cut);
-    }
-    let clean: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    format!("axiom-previous/{clean}:previous")
-}
-
-#[cfg(test)]
-pub(super) fn previous_tag_for_tests(image: &str) -> String {
-    previous_tag(image)
 }
