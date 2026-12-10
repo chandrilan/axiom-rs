@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Pre-push: runs the single quality gate.
+# Enable once per clone: make hooks      Override: git push --no-verify
+set -euo pipefail
+exec make -C "$(git rev-parse --show-toplevel)" check

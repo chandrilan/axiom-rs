@@ -1,0 +1,30 @@
+[package]
+name = "axiom"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+description = "AXIOM 2: server maintenance automation (Rust rewrite)"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "axiom"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
