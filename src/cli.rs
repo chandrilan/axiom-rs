@@ -50,6 +50,8 @@ Commands:
   updates simulate  Simulate and classify the apt changes; installs nothing
   updates run       Apply the policy-authorized updates (apt, Docker, containers)
   updates rollback  Show the old images kept after container updates
+  dyndns update [--force]  Check the addresses; on a change update both INWX hosts (Caddy and LiveKit follow)
+  dyndns status     Show the last DynDNS run and open problems
   reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
   reboot run [--test]  Reboot the server if needed and safe (--test: also if not needed)
   timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
@@ -100,7 +102,11 @@ pub fn run(
         ["aio", "status" | "backup"]
         | ["updates", "run" | "simulate" | "rollback"]
         | ["reboot", "evaluate" | "run"]
-        | ["reboot", "run", "--test"] => root_command(&words, paths, owner, debug, clock, out, err),
+        | ["reboot", "run", "--test"]
+        | ["dyndns", "update" | "status"]
+        | ["dyndns", "update", "--force"] => {
+            root_command(&words, paths, owner, debug, clock, out, err)
+        }
         ["backup", "run"] => {
             let result = (|| {
                 require_root(owner)?;
@@ -177,6 +183,12 @@ fn root_command(
             ["aio", "status"] => ops::aio_status(&services, out),
             ["aio", "backup"] => ops::aio_backup(&services, paths, clock).map(|()| true),
             ["updates", "run"] => ops::updates_run(&services, paths, clock).map(|()| true),
+            ["dyndns", "update"] => ops::dyndns_update(&services, paths, clock, false),
+            ["dyndns", "update", "--force"] => ops::dyndns_update(&services, paths, clock, true),
+            ["dyndns", "status"] => {
+                ops::dyndns_status(&services, paths, clock, out);
+                Ok(true)
+            }
             ["reboot", "evaluate"] => {
                 ops::reboot_evaluate(&services, paths, clock, out).map(|()| true)
             }
@@ -569,6 +581,9 @@ mod tests {
             &["reboot", "evaluate"][..],
             &["reboot", "run"],
             &["reboot", "run", "--test"],
+            &["dyndns", "update"],
+            &["dyndns", "update", "--force"],
+            &["dyndns", "status"],
         ] {
             let (code, out, err) = run_args(args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");

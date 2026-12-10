@@ -6,6 +6,7 @@ pub mod aio;
 pub mod backup;
 pub mod cli;
 pub mod config;
+pub mod dyndns;
 pub mod error;
 pub mod exec;
 pub mod fsutil;

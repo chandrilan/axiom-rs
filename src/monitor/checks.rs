@@ -15,7 +15,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 pub(crate) use files::file_epoch;
-pub use files::{RunKind, RunMarkerInfo, inspect_run_marker};
+pub use files::{RunKind, RunMarkerInfo, inspect_run_marker, inspect_run_marker_at};
 
 /// Containers that must always run (Nextcloud AIO core).
 pub(crate) const AIO_CORE_CONTAINERS: [&str; 4] = [

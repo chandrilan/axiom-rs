@@ -38,12 +38,18 @@ fn exists_or_link(path: &Path) -> bool {
 /// Classifies the run marker (`active-run`).
 #[must_use]
 pub fn inspect_run_marker(ctx: &Ctx) -> RunMarkerInfo {
+    inspect_run_marker_at(&ctx.paths)
+}
+
+/// Classifies the run marker (`active-run`) below `paths`.
+#[must_use]
+pub fn inspect_run_marker_at(paths: &crate::paths::Paths) -> RunMarkerInfo {
     let none = |kind, detail: &str| RunMarkerInfo {
         kind,
         detail: detail.to_owned(),
         started: 0,
     };
-    let state = RunState::new(ctx.paths.run_marker());
+    let state = RunState::new(paths.run_marker());
     let marker = match state.read() {
         Ok(None) => return none(RunKind::None, ""),
         Ok(Some(m)) => m,
@@ -58,9 +64,9 @@ pub fn inspect_run_marker(ctx: &Ctx) -> RunMarkerInfo {
             started,
         };
     }
-    let alive = ctx.paths.proc_dir().join(marker.pid.to_string()).exists();
+    let alive = paths.proc_dir().join(marker.pid.to_string()).exists();
     if marker.status == RunStatus::Running && alive {
-        let current = fs::read_to_string(ctx.paths.proc_dir().join("sys/kernel/random/boot_id"))
+        let current = fs::read_to_string(paths.proc_dir().join("sys/kernel/random/boot_id"))
             .ok()
             .map(|t| t.trim().to_owned());
         let same_boot = current.is_none_or(|c| {
