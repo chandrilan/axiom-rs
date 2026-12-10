@@ -1,0 +1,14 @@
+$ sh -c sudo grep "^http|" /etc/axiom/monitor.list | cut -d"|" -f3 | grep "^https://" | sed -E "s#https://([^/:]+).*#\1#" | sort -u | while read -r h; do echo "== $h"; timeout 15 openssl s_client -servername "$h" -connect "$h:443" </dev/null 2>/dev/null | timeout 10 openssl x509 -noout -enddate; echo "[exit $?]"; done
+== cloud.example.org
+notAfter=Jan 18 06:04:16 2027 GMT
+[exit 0]
+== matrix-auth.example.org
+notAfter=Feb 15 19:44:28 2027 GMT
+[exit 0]
+== matrix.example.org
+notAfter=Feb 28 02:33:21 2027 GMT
+[exit 0]
+== matrix-rtc.example.org
+notAfter=Feb  2 20:17:16 2027 GMT
+[exit 0]
+[exit 0]

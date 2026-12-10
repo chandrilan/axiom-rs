@@ -1,0 +1,8 @@
+$ sh -c for p in / /mnt/data-raid /mnt/data-backup; do echo "== $p"; findmnt -rno OPTIONS --target $p; done
+== /
+rw,relatime,errors=remount-ro
+== /mnt/data-raid
+rw,noatime,stripe=128
+== /mnt/data-backup
+rw,noatime
+[exit 0]

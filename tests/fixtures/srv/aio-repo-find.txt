@@ -1,0 +1,14 @@
+$ sudo sh -c find /mnt/data-backup/nextcloud-aio/borg -maxdepth 2 -type f -mmin -2160 -not -name "*lock*" -print -quit; echo "--"; ls -la /mnt/data-backup/nextcloud-aio/borg | head
+/mnt/data-backup/nextcloud-aio/borg/nonce
+--
+insgesamt 62268
+drwxr-xr-x  3 root root     4096 10. Dez 11:38 .
+drwxr-xr-x  3 root root     4096  1. Sep 19:47 ..
+-rw-------  1 root root      965  6. Dez 07:39 config
+drwxr-xr-x 14 root root     4096 22. Nov 03:12 data
+-rw-------  1 root root 12211151 10. Dez 03:11 hints.11252
+-rw-------  1 root root 51516698 10. Dez 03:11 index.11252
+-rw-------  1 root root      190 10. Dez 03:11 integrity.11252
+-rw-------  1 root root       16 10. Dez 03:07 nonce
+-rwxr-xr-x  1 root root       73 27. Aug 2025  README
+[exit 0]

@@ -1,0 +1,27 @@
+$ sudo sh -c journalctl -k -p info --since "-3 days" --no-pager -o short-iso | grep -Ei "SATA link down|veth|docker0|ACPI|DMAR|SGX|nf_conntrack|audit:|segfault at|thermal_sys|watchdog:" | tail -25
+2026-12-10T03:15:51+01:00 srv kernel: veth57c9a96: entered allmulticast mode
+2026-12-10T03:15:51+01:00 srv kernel: veth57c9a96: entered promiscuous mode
+2026-12-10T03:15:51+01:00 srv kernel: eth0: renamed from veth16af70d
+2026-12-10T03:15:51+01:00 srv kernel: br-5bfbb5ecfc39: port 2(veth57c9a96) entered blocking state
+2026-12-10T03:15:51+01:00 srv kernel: br-5bfbb5ecfc39: port 2(veth57c9a96) entered forwarding state
+2026-12-10T03:15:51+01:00 srv kernel: br-a4918454e13f: port 2(vethada52ba) entered blocking state
+2026-12-10T03:15:51+01:00 srv kernel: br-a4918454e13f: port 2(vethada52ba) entered disabled state
+2026-12-10T03:15:51+01:00 srv kernel: vethada52ba: entered allmulticast mode
+2026-12-10T03:15:51+01:00 srv kernel: vethada52ba: entered promiscuous mode
+2026-12-10T03:15:51+01:00 srv kernel: eth0: renamed from veth944304d
+2026-12-10T03:15:51+01:00 srv kernel: br-a4918454e13f: port 2(vethada52ba) entered blocking state
+2026-12-10T03:15:51+01:00 srv kernel: br-a4918454e13f: port 2(vethada52ba) entered forwarding state
+2026-12-10T03:15:52+01:00 srv kernel: br-5bfbb5ecfc39: port 3(vethc65787d) entered blocking state
+2026-12-10T03:15:52+01:00 srv kernel: br-5bfbb5ecfc39: port 3(vethc65787d) entered disabled state
+2026-12-10T03:15:52+01:00 srv kernel: vethc65787d: entered allmulticast mode
+2026-12-10T03:15:52+01:00 srv kernel: vethc65787d: entered promiscuous mode
+2026-12-10T03:15:52+01:00 srv kernel: eth0: renamed from veth3994357
+2026-12-10T03:15:52+01:00 srv kernel: br-5bfbb5ecfc39: port 3(vethc65787d) entered blocking state
+2026-12-10T03:15:52+01:00 srv kernel: br-5bfbb5ecfc39: port 3(vethc65787d) entered forwarding state
+2026-12-10T03:15:55+01:00 srv kernel: docker0: port 1(vetha850012) entered disabled state
+2026-12-10T03:15:55+01:00 srv kernel: veth67f8513: renamed from eth0
+2026-12-10T03:15:55+01:00 srv kernel: docker0: port 1(vetha850012) entered disabled state
+2026-12-10T03:15:55+01:00 srv kernel: vetha850012 (unregistering): left allmulticast mode
+2026-12-10T03:15:55+01:00 srv kernel: vetha850012 (unregistering): left promiscuous mode
+2026-12-10T03:15:55+01:00 srv kernel: docker0: port 1(vetha850012) entered disabled state
+[exit 0]

@@ -1,0 +1,9 @@
+$ sh -c df -P / /mnt/data-raid /mnt/data-backup; nproc; cat /proc/loadavg; grep -E "^MemAvailable" /proc/meminfo
+Dateisystem    1024-Blöcke    Benutzt  Verfügbar Kapazität Eingehängt auf
+/dev/sda2        121969296   53205732   62521724       46% /
+/dev/md127      1921594568 1179685460  644223656       65% /mnt/data-raid
+/dev/sdc1       3844549616 1008358372 2640824028       28% /mnt/data-backup
+4
+1.15 0.73 0.63 1/1399 3708751
+MemAvailable:    3927628 kB
+[exit 0]

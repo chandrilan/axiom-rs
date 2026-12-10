@@ -1,0 +1,5 @@
+$ sudo find /mnt/data-backup/timeshift/snapshots -mindepth 1 -maxdepth 1 -type d -printf %f\n
+2026-12-10_03-04-23
+2026-12-08_03-04-39
+2026-12-09_03-06-12
+[exit 0]

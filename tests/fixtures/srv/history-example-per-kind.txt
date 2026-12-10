@@ -1,0 +1,24 @@
+$ sudo sh -c cd /var/lib/axiom/history; cat *.jsonl | jq -sc "group_by(.k)[] | .[0]"
+{"fmt":1}
+{"t":1796523246,"k":"aio","st":"ok"}
+{"t":1796522637,"k":"alarm","lvl":"info"}
+{"t":1796473239,"k":"bchk","r":"aio-borg","st":"ok","mode":"quick","d":5996,"sm":"ok"}
+{"t":1796349837,"k":"bkp","st":"ok","d":233}
+{"t":1796466849,"k":"cmd","c":"borg-check","u":"user1"}
+{"t":1796517003,"k":"ip","st":"changed","h":"srv"}
+{"t":1796466849,"k":"kern","r":"unknown","n":20}
+{"t":1796523282,"k":"mnt","p":"root","u":54709227520,"f":63795687424}
+{"t":1796523249,"k":"nc","v":"35.0.3","o":"35.0.3"}
+{"t":1796527803,"k":"offg","st":"ok","age":5182}
+{"t":1796355569,"k":"pip","st":"ok"}
+{"t":1796436830,"k":"pkg","run":"20261205T030001-2773562","n":"openssl-provider-legacy","o":"3.5.9-1_deb13u1","v":"3.5.10-1_deb13u1"}
+{"t":1796696536,"k":"rbt","why":"kernel","st":"ok"}
+{"t":1796523282,"k":"repo","n":"aio-borg","b":987139381987}
+{"t":1796350497,"k":"run","run":"20261204T030001-817556","st":"ok","d":896,"n":5}
+{"t":1796467140,"k":"smart","dev":"SAMSUNG_MZNTY128HDHP-00000","tc":37,"rs":0,"pc":0,"h":14130}
+{"t":1796349837,"k":"step","run":"20261204T030001-817556","s":"backup","st":0,"d":236}
+{"t":1796523278,"k":"upd","st":"ok","apt":0,"ctr":0}
+{"t":1796522402,"k":"ver","c":"445aa83","v":"v1.8.0"}
+{"t":1796523266,"k":"wt","scanned":23,"upd":0,"fail":0,"removed":0}
+{"t":1796609774,"k":"wtc","run":"20261207T030001-3908954","n":"searxng","img":"searxng/searxng:latest","v":"30bf0e630e84"}
+[exit 0]

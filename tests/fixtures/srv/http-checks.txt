@@ -1,0 +1,14 @@
+$ sh -c sudo grep "^http|" /etc/axiom/monitor.list | while IFS="|" read -r _ name url codes pattern; do echo "== $name (codes: $codes)"; b=/tmp/axiom-body.$$; code=$(curl --silent --max-time 10 --connect-timeout 5 --retry 1 --retry-delay 3 --user-agent axiom-monitor --output $b --write-out "%{http_code}" "$url" 2>/dev/null); echo "curl-exit=$? http=$code bytes=$(wc -c < $b)"; head -c 300 $b; echo; done; rm -f /tmp/axiom-body.$$
+== Matrix (codes: 200)
+curl-exit=0 http=200 bytes=1610
+{"versions":["r0.0.1","r0.1.0","r0.2.0","r0.3.0","r0.4.0","r0.5.0","r0.6.0","r0.6.1","v1.1","v1.2","v1.3","v1.4","v1.5","v1.6","v1.7","v1.8","v1.9","v1.10","v1.11","v1.12","v1.13","v1.14","v1.15","v1.16","v1.17"],"unstable_features":{"org.matrix.label_based_filtering":true,"org.matrix.e2e_cross_sign
+== Matrix-Auth (codes: 200)
+curl-exit=0 http=200 bytes=2876
+{"issuer":"https://matrix-auth.example.org/","authorization_endpoint":"https://matrix-auth.example.org/authorize","token_endpoint":"https://matrix-auth.example.org/oauth2/token","jwks_uri":"https://matrix-auth.example.org/oauth2/keys.json","registration_endpoint":"https://matrix-auth.example.org/oauth2/r
+== Matrix-RTC (codes: 200)
+curl-exit=0 http=200 bytes=0
+
+== Nextcloud (codes: 200)
+curl-exit=0 http=200 bytes=170
+{"installed":true,"maintenance":false,"needsDbUpgrade":false,"version":"35.0.3.2","versionstring":"35.0.3","edition":"","productname":"Nextcloud","extendedSupport":false}
+[exit 0]

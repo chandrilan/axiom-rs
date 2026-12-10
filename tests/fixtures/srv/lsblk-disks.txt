@@ -1,0 +1,6 @@
+$ lsblk -dn -o NAME,TYPE,ROTA
+sda disk 0
+sdb disk 1
+sdc disk 1
+sdd disk 1
+[exit 0]

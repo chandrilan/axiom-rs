@@ -1,0 +1,35 @@
+$ sudo sh -c cd /var/lib/axiom/history; ls -la; for f in *.jsonl; do echo "== $f"; head -2 "$f"; jq -r ".k" "$f" | sort | uniq -c | sort -rn; done; for f in *.jsonl.xz; do echo "== $f"; xz -dc "$f" | head -3; xz -dc "$f" | jq -r ".k" | sort | uniq -c | sort -rn; done
+insgesamt 32
+drwx------ 2 root root  4096  4. Dez 03:03 .
+drwx------ 5 root root  4096 10. Dez 12:12 ..
+-rw------- 1 root root 16896 10. Dez 05:04 2026-12.jsonl
+-rw------- 1 root root     0  4. Dez 03:03 .lock
+== 2026-12.jsonl
+{"fmt":1}
+{"t":1796349837,"k":"bkp","st":"ok","d":233}
+     35 step
+     24 smart
+     24 alarm
+     23 pkg
+     16 wtc
+     13 mnt
+     12 ip
+      8 repo
+      7 run
+      7 bkp
+      6 pip
+      5 wt
+      5 ver
+      5 upd
+      5 offg
+      5 nc
+      5 aio
+      4 kern
+      4 bchk
+      2 rbt
+      2 cmd
+      1 null
+== *.jsonl.xz
+xz: *.jsonl.xz: Datei oder Verzeichnis nicht gefunden
+xz: *.jsonl.xz: Datei oder Verzeichnis nicht gefunden
+[exit 0]
