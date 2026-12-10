@@ -18,6 +18,10 @@ allow = [
     "Zlib",
 ]
 
+[licenses.private]
+# The crate itself is unpublished and has no open-source licence.
+ignore = true
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
