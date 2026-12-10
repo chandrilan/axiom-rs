@@ -778,6 +778,13 @@ pub(super) fn nightly_run(
                 paths,
                 at,
             );
+            crate::nightly::measure::record_repositories(
+                services.runner.as_ref(),
+                history,
+                &services.logger,
+                &crate::borgcheck::configured_repositories(&services.config, paths),
+                at,
+            );
             let monday = Timestamp::from_second(at)
                 .is_ok_and(|t| clock.zone.to_datetime(t).weekday() == jiff::civil::Weekday::Monday);
             crate::history::storage_forecast(history, &notifier, at, monday);

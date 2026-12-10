@@ -30,6 +30,7 @@ pub mod recovery;
 pub mod redact;
 pub mod schedule;
 pub mod services;
+pub mod signals;
 pub mod state;
 pub mod storage;
 pub mod tick;

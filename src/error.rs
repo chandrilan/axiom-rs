@@ -18,6 +18,8 @@ pub enum ExitStatus {
 pub struct Error {
     status: ExitStatus,
     message: String,
+    /// The signal that stopped the program, if it did.
+    signal: Option<i32>,
 }
 
 /// Result alias used throughout the crate.
@@ -30,7 +32,27 @@ impl Error {
         Self {
             status,
             message: message.into(),
+            signal: None,
         }
+    }
+
+    /// The program was asked to stop by a signal (exit `128 + signal`).
+    #[must_use]
+    pub fn interrupted(signal: i32) -> Self {
+        Self {
+            status: ExitStatus::Failure,
+            message: format!(
+                "Received {}; stopped after the running tool ended.",
+                crate::signals::name(signal)
+            ),
+            signal: Some(signal),
+        }
+    }
+
+    /// The signal that stopped the program.
+    #[must_use]
+    pub fn signal(&self) -> Option<i32> {
+        self.signal
     }
 
     /// The operation failed (exit 1).
@@ -60,7 +82,10 @@ impl Error {
     /// The process exit code.
     #[must_use]
     pub fn exit_code(&self) -> u8 {
-        self.status as u8
+        match self.signal.and_then(|s| u8::try_from(128 + s).ok()) {
+            Some(code) => code,
+            None => self.status as u8,
+        }
     }
 
     /// The message without any prefix.
@@ -75,6 +100,7 @@ impl Error {
         Self {
             status: self.status,
             message: format!("{context}: {}", self.message),
+            signal: self.signal,
         }
     }
 }

@@ -138,6 +138,25 @@ impl Settings {
     }
 }
 
+/// The configured repositories as `(id, path)`; a repository without its
+/// setting is left out (nothing to measure or check there).
+#[must_use]
+pub fn configured_repositories(
+    config: &Config,
+    paths: &crate::paths::Paths,
+) -> Vec<(&'static str, String)> {
+    let set = |key: &str| config.text(key).filter(|v| !v.is_empty());
+    let aio = set("AIO_BORG_REPO").map_or_else(
+        || format!("{}/nextcloud-aio/borg", paths.backup_mount().display()),
+        str::to_owned,
+    );
+    let mut found = vec![("aio-borg", aio.trim_end_matches('/').to_owned())];
+    if let Some(manual) = set("BORG_REPO") {
+        found.push(("manual-borg", manual.trim_end_matches('/').to_owned()));
+    }
+    found
+}
+
 /// How one repository ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {

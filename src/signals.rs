@@ -1,0 +1,52 @@
+//! Termination signals: HUP, INT and TERM are noted, never acted on inside
+//! the handler. Running programs are stopped by the process runner, which
+//! asks [`pending`] while it waits (B-051: a signal must reach the tool
+//! first, and only then does the cleanup start).
+
+use std::sync::atomic::{AtomicI32, Ordering};
+
+static PENDING: AtomicI32 = AtomicI32::new(0);
+
+/// Starts listening to HUP, INT and TERM. Calling it again has no effect.
+///
+/// # Errors
+/// The signal handlers could not be installed.
+pub fn install() -> std::io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    let mut result = Ok(());
+    STARTED.call_once(|| {
+        result =
+            signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGTERM]).map(|mut signals| {
+                std::thread::spawn(move || {
+                    for signal in signals.forever() {
+                        // The first signal counts; later ones do not hurry the shutdown.
+                        let _ =
+                            PENDING.compare_exchange(0, signal, Ordering::SeqCst, Ordering::SeqCst);
+                    }
+                });
+            });
+    });
+    result
+}
+
+/// The signal that asked the process to stop, if any.
+#[must_use]
+pub fn pending() -> Option<i32> {
+    match PENDING.load(Ordering::SeqCst) {
+        0 => None,
+        signal => Some(signal),
+    }
+}
+
+/// The name of a handled signal (`SIGTERM`).
+#[must_use]
+pub fn name(signal: i32) -> String {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    match signal {
+        SIGHUP => "SIGHUP".to_owned(),
+        SIGINT => "SIGINT".to_owned(),
+        SIGTERM => "SIGTERM".to_owned(),
+        other => format!("signal {other}"),
+    }
+}

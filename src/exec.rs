@@ -182,20 +182,38 @@ pub const PRODUCTION_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr
 #[derive(Clone, Debug, Default)]
 pub struct SystemRunner {
     path: Option<String>,
+    /// Where a request to stop comes from; the process signals by default.
+    interrupt: Option<fn() -> Option<i32>>,
 }
 
 impl SystemRunner {
+    /// Replaces the source of stop requests (tests).
+    #[must_use]
+    pub fn with_interrupt(mut self, source: fn() -> Option<i32>) -> Self {
+        self.interrupt = Some(source);
+        self
+    }
+
+    fn interrupted(&self) -> Option<i32> {
+        self.interrupt
+            .map_or_else(crate::signals::pending, |source| source())
+    }
+
     /// A runner that gives children a fixed `PATH` instead of the caller's.
     #[must_use]
     pub fn with_path(path: &str) -> Self {
         Self {
             path: Some(path.to_owned()),
+            interrupt: None,
         }
     }
 }
 
 impl Runner for SystemRunner {
     fn run(&self, command: &Command) -> Result<Output> {
+        if let Some(signal) = self.interrupted() {
+            return Err(Error::interrupted(signal));
+        }
         let started = Instant::now();
         let mut process = Process::new(&command.program);
         process
@@ -235,7 +253,14 @@ impl Runner for SystemRunner {
 
         let deadline = started + command.timeout;
         let mut timed_out = false;
+        let mut stopped_by = None;
         let status = loop {
+            if let Some(signal) = self.interrupted() {
+                // The tool is stopped first (its time to finish is the grace
+                // period of the command), the cleanup follows.
+                stopped_by = Some(signal);
+                break stop_group(&mut child, command.kill_after);
+            }
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
                 Ok(None) if Instant::now() >= deadline => {
@@ -256,6 +281,9 @@ impl Runner for SystemRunner {
         }
         let stdout = out_reader.map(join_text).unwrap_or_default();
         let stderr = err_reader.map(join_text).unwrap_or_default();
+        if let Some(signal) = stopped_by {
+            return Err(Error::interrupted(signal));
+        }
         let status = if timed_out {
             Status::TimedOut
         } else {
@@ -600,6 +628,54 @@ mod tests {
 
     fn sh(script: &str, secs: u64) -> Command {
         Command::new("sh", &["-c", script], Duration::from_secs(secs))
+    }
+
+    static EARLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static LATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn early() -> Option<i32> {
+        EARLY
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then_some(15)
+    }
+
+    fn late() -> Option<i32> {
+        LATE.load(std::sync::atomic::Ordering::SeqCst).then_some(15)
+    }
+
+    #[test]
+    fn a_signal_before_the_start_prevents_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("started");
+        EARLY.store(true, std::sync::atomic::Ordering::SeqCst);
+        let err = SystemRunner::default()
+            .with_interrupt(early)
+            .run(&sh(&format!("touch {}", marker.display()), 5))
+            .unwrap_err();
+        assert_eq!(err.exit_code(), 143);
+        assert_eq!(err.signal(), Some(15));
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_signal_during_a_run_stops_the_tool_and_ends_the_call() {
+        let started = Instant::now();
+        let trigger = thread::spawn(|| {
+            thread::sleep(Duration::from_millis(300));
+            LATE.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let err = SystemRunner::default()
+            .with_interrupt(late)
+            .run(&sh("sleep 30", 60))
+            .unwrap_err();
+        trigger.join().unwrap();
+        assert_eq!(err.exit_code(), 143);
+        assert!(
+            err.message().starts_with("Received SIGTERM"),
+            "{}",
+            err.message()
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

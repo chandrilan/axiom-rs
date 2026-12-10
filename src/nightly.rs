@@ -109,14 +109,44 @@ impl Steps for SystemSteps {
             .args(args)
             .env("AXIOM_NIGHTLY_STEP", "1")
             .envs(env.iter().map(|(k, v)| (k, v)));
-        match command.status() {
-            Ok(status) => status
-                .code()
-                .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
-            Err(_) => 127,
-        }
+        let Ok(mut child) = command.spawn() else {
+            return 127;
+        };
+        let mut asked = false;
+        let mut deadline = None;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {}
+                Err(_) => return 127,
+            }
+            if let Some(signal) = crate::signals::pending() {
+                if !asked {
+                    asked = true;
+                    // The step gets time to finish what it does (B-051).
+                    deadline = Some(std::time::Instant::now() + STEP_GRACE);
+                    if let Some(pid) = i32::try_from(child.id())
+                        .ok()
+                        .and_then(rustix::process::Pid::from_raw)
+                    {
+                        let signal = rustix::process::Signal::from_named_raw(signal)
+                            .unwrap_or(rustix::process::Signal::TERM);
+                        let _ = rustix::process::kill_process(pid, signal);
+                    }
+                } else if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    let _ = child.kill();
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
     }
 }
+
+/// How long a step may take to end after a signal.
+const STEP_GRACE: std::time::Duration = std::time::Duration::from_mins(30);
 
 /// What the nightly run needs from the outside.
 pub struct Nightly<'a> {
@@ -210,6 +240,13 @@ impl Nightly<'_> {
         args: &[&str],
         env: &[(String, String)],
     ) {
+        if let Some(signal) = crate::signals::pending() {
+            self.logger.warn(&format!(
+                "Nightly step '{name}' skipped: received {}.",
+                crate::signals::name(signal)
+            ));
+            return;
+        }
         let started = self.now();
         self.logger.info(&format!("Nightly step '{name}' started."));
         let status = self.steps.run(args, env);
@@ -352,6 +389,10 @@ impl Nightly<'_> {
                 "Another nightly run is active; this run was not started.",
             ));
         };
+        // A duplicate of the lock descriptor stays open in every step: the
+        // night stays locked as long as any step lives, even if this process
+        // is killed.
+        let _inherited = _lock.inheritable().ok();
         let mut results = Vec::new();
         // One message per night: the steps record facts and collect their
         // routine messages here.

@@ -64,6 +64,45 @@ pub fn record(runner: &dyn Runner, history: &History, logger: &Logger, paths: &P
     }
 }
 
+/// Records one `repo` event per Borg repository: its size in bytes
+/// (`du -sb`, five minutes at most). A repository that is missing, is a
+/// symlink or cannot be measured is left out.
+pub fn record_repositories(
+    runner: &dyn Runner,
+    history: &History,
+    logger: &Logger,
+    repositories: &[(&str, String)],
+    now: i64,
+) {
+    for (id, path) in repositories {
+        let is_dir = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+        if !is_dir {
+            continue;
+        }
+        let command = Command::new("du", &["-sb", "--", path], Duration::from_mins(5));
+        let Ok(out) = runner.run(&command) else {
+            continue;
+        };
+        if !out.success() {
+            continue;
+        }
+        let bytes = out.stdout.split_whitespace().next().unwrap_or("");
+        if !(1..=15).contains(&bytes.len()) || !bytes.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(bytes) = bytes.parse::<u64>() else {
+            continue;
+        };
+        history.record(
+            logger,
+            now,
+            "repo",
+            None,
+            &[("n", json!(id)), ("b", json!(bytes))],
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +153,35 @@ mod tests {
                 r#"{"p":"backup","u":10,"f":20}"#
             ]
         );
+    }
+
+    #[test]
+    fn repositories_are_measured_by_du_and_missing_ones_are_left_out() {
+        let bench = Bench::new();
+        let present = bench.dir.path().join("repo");
+        std::fs::create_dir_all(&present).unwrap();
+        let shown = present.display().to_string();
+        bench.route(&format!("du -sb -- {shown}"), &format!("913000\t{shown}\n"));
+        let repositories = vec![
+            ("aio-borg", shown),
+            ("manual-borg", "/nonexistent/borg".to_owned()),
+        ];
+        record_repositories(
+            bench.runner.as_ref(),
+            &bench.history,
+            &bench.logger,
+            &repositories,
+            1_796_868_000,
+        );
+        let events = bench
+            .history
+            .events(&Query {
+                kind: Some("repo".to_owned()),
+                ..Query::default()
+            })
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data["n"], "aio-borg");
+        assert_eq!(events[0].data["b"], 913_000);
     }
 }
