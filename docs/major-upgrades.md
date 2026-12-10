@@ -50,26 +50,17 @@ Nach dem Wechsel: `axiom tools check` lesen, dann den betroffenen Bereich einmal
 
 ## Docker-Images der Stacks (schwebende `:latest`-Tags)
 
-Die Tags bleiben bewusst schwebend (Betreiber); gerade deshalb kommt ein Major-Sprung ohne Ankündigung. Punkte, die dabei erfahrungsgemäß brechen:
+AXIOM berührt die Dienste (Datenbanken, Authelia, Synapse, MAS, Caddy, Vaultwarden, WordPress) nur über Docker (`compose`, `ps`, `inspect`, Image-Pull) und die Endpunkt-Prüfungen. Interne Änderungen der Dienste betreffen AXIOM daher nicht, und ein Image-Sprung, der einen Dienst zerbricht, fällt über die Endpunkt-Prüfungen im Update-Lauf und den Monitor auf. AXIOM erkennt diese Sprünge nicht eigens; die Tags bleiben bewusst schwebend (Betreiber).
 
-| Dienst | Worauf achten |
-|--------|---------------|
-| Datenbanken (Postgres, MariaDB) | Ein Major-Wechsel liest das alte Datenverzeichnis nicht mehr (Postgres) bzw. verlangt ein Upgrade der Daten; sicherer Weg: Dump, neues Volume, Restore. Der Dienst startet sonst gar nicht oder bricht ab. Vorher Backup bestätigt |
-| Authelia | Konfigurationsschlüssel werden zwischen Versionen umbenannt oder entfernt; Release-Notes („Breaking changes“) lesen, Konfiguration prüfen, OIDC-Anmeldung der Apps nach dem Start probieren |
-| Synapse und MAS (Matrix) | Konfigurationsmigrationen und Datenbank-Schema; Föderation und ein Anmeldetest nach dem Start; Element und Cinny gegenprüfen |
-| Caddy | Caddyfile-Syntax und Plugins; `caddy validate` vor dem Neustart, Zertifikate bleiben im Volume |
-| Vaultwarden | Datenbank im Backup, Tresorexport als zusätzliche Sicherheit vor Majors; Web-Tresor im Browser öffnen |
-| WordPress | PHP-Version des Images, Plugins und Themes (die Nachtmeldung nennt Major.Minor-Wechsel) |
-| Watchtower | Läuft selten und mit Docker-Socket-Zugriff; nach einem Lauf die Nachtmeldung lesen, ob ein Image-Major dabei war |
+Nur als Admin-Gedächtnis, falls ein Dienst nach einem Image-Update nicht mehr startet: Postgres und MariaDB lesen nach einem Major-Wechsel das alte Datenverzeichnis nicht mehr (Dump, neues Volume, Restore), und Authelia, Synapse/MAS und Caddy benennen gelegentlich Konfigurationsschlüssel um (Release-Notes „Breaking changes“).
 
-Nach dem Sprung: Container läuft und ist gesund, Anmeldung über Authelia funktioniert, die Endpunkt-Prüfungen im Update-Lauf sind grün.
+Wirklich AXIOM-relevant ist nur Docker selbst (siehe Werkzeug-Major) und die Matrix-API für die Meldungen (V-005): nach einem Synapse-Major eine Testmeldung auslösen.
 
 ## Externe Dienste und Zugänge
 
 - **FRITZ!Box**: Ein FRITZ!OS-Update kann die SOAP-Antworten ändern (DynDNS liest die WAN-Adresse darüber); danach `axiom dyndns status`.
 - **INWX-API, IP-Dienste**: Schnittstellenänderungen oder Abschaltungen zeigen sich als DynDNS-Fehler; Anbieterhinweise (Mail) lesen.
 - **Mail-Anbieter** (geplanter Wechsel von GMX): SMTP-Ziel, Anmeldeverfahren und Ersatzkette der Meldungen (Matrix → Mail → Datei) mit einer Testmeldung prüfen.
-- **Matrix-Zustellung**: Nach Synapse-Major eine Testmeldung auslösen, weil die wichtigste Meldung darüber läuft.
 - **GitHub**: Deploy-Keys und Release-Download des Selbstupdates; Zugriff nach Änderungen der Anmeldeverfahren probieren.
 
 ## Raspberry Pi
