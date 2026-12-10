@@ -65,6 +65,19 @@ impl<'a> Managed<'a> {
         self.plan.stopped
     }
 
+    /// The services stay stopped on purpose (a reboot follows): the exit
+    /// hook must not start them, the recorded plan carries them to the
+    /// next boot.
+    pub fn leave_stopped(&mut self) {
+        self.plan.stopped = false;
+    }
+
+    /// Takes the services up again as stopped (the reboot request failed),
+    /// so the exit hook restores them from the recorded plan.
+    pub fn mark_stopped(&mut self) {
+        self.plan.stopped = true;
+    }
+
     fn phase(&self, phase: &str) {
         let run_id = self.env.logger.run_id().as_str();
         if let Err(error) = self.state.set_phase(run_id, phase) {

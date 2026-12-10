@@ -118,6 +118,12 @@ impl Paths {
         self.state_dir().join("image-rollback.tsv")
     }
 
+    /// The marker of a planned reboot (`planned-reboot`).
+    #[must_use]
+    pub fn planned_reboot_file(&self) -> PathBuf {
+        self.state_dir().join("planned-reboot")
+    }
+
     /// `WordPress` versions of the last run (`wordpress-versions`).
     #[must_use]
     pub fn wordpress_versions_file(&self) -> PathBuf {

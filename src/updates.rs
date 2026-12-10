@@ -4,7 +4,7 @@
 
 mod aio;
 pub mod apt;
-mod gate;
+pub(crate) mod gate;
 mod rollback;
 mod run;
 mod stages;
@@ -25,6 +25,7 @@ use serde_json::Value;
 use std::io::Write;
 use std::time::Duration;
 
+pub use gate::wait_for_docker;
 pub use rollback::show as show_rollback;
 
 /// What the updates need besides the environment.

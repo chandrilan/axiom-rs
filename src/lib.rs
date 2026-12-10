@@ -18,6 +18,7 @@ pub mod log;
 pub mod monitor;
 pub mod notify;
 pub mod paths;
+pub mod reboot;
 pub mod record;
 pub mod redact;
 pub mod schedule;

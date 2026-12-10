@@ -50,6 +50,8 @@ Commands:
   updates simulate  Simulate and classify the apt changes; installs nothing
   updates run       Apply the policy-authorized updates (apt, Docker, containers)
   updates rollback  Show the old images kept after container updates
+  reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
+  reboot run [--test]  Reboot the server if needed and safe (--test: also if not needed)
   timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
   timeshift status  Show device, snapshots, newest snapshot and deviations
   timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
@@ -95,9 +97,10 @@ pub fn run(
                 Err(error) => fail(err, &error),
             }
         }
-        ["aio", "status" | "backup"] | ["updates", "run" | "simulate" | "rollback"] => {
-            root_command(&words, paths, owner, debug, clock, out, err)
-        }
+        ["aio", "status" | "backup"]
+        | ["updates", "run" | "simulate" | "rollback"]
+        | ["reboot", "evaluate" | "run"]
+        | ["reboot", "run", "--test"] => root_command(&words, paths, owner, debug, clock, out, err),
         ["backup", "run"] => {
             let result = (|| {
                 require_root(owner)?;
@@ -174,6 +177,15 @@ fn root_command(
             ["aio", "status"] => ops::aio_status(&services, out),
             ["aio", "backup"] => ops::aio_backup(&services, paths, clock).map(|()| true),
             ["updates", "run"] => ops::updates_run(&services, paths, clock).map(|()| true),
+            ["reboot", "evaluate"] => {
+                ops::reboot_evaluate(&services, paths, clock, out).map(|()| true)
+            }
+            ["reboot", "run"] => {
+                ops::reboot_run(&services, paths, clock, false, out).map(|()| true)
+            }
+            ["reboot", "run", "--test"] => {
+                ops::reboot_run(&services, paths, clock, true, out).map(|()| true)
+            }
             ["updates", sub] => {
                 ops::updates_read_only(&services, paths, clock, *sub == "rollback", out)
                     .map(|()| true)
@@ -553,6 +565,16 @@ mod tests {
             let (code, out, err) = run_args(args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");
         }
+        for args in [
+            &["reboot", "evaluate"][..],
+            &["reboot", "run"],
+            &["reboot", "run", "--test"],
+        ] {
+            let (code, out, err) = run_args(args);
+            assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");
+        }
+        let (code, _, err) = run_args(&["reboot", "frobnicate"]);
+        assert_eq!(code, 2, "{err}");
         let (code, _, err) = run_args(&["updates", "frobnicate"]);
         assert_eq!(code, 2);
         assert!(err.contains("Unknown command."));

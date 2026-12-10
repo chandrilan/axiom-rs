@@ -2,8 +2,8 @@
 //! the update, the Nextcloud version and the containers with a new image.
 
 use super::{AioBackup, Updates};
-use crate::aio::control::{Control, Held};
-use crate::aio::{Inspection, State};
+use crate::aio::Inspection;
+use crate::aio::control::{BUSY_WAIT_ATTEMPTS, Control, Held, WAIT_DELAY};
 use crate::exec::{Command, LogOptions, Output, run_logged};
 use crate::lock::{MaintenanceLock, Mode};
 use crate::notify::Level;
@@ -11,12 +11,6 @@ use regex::Regex;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-/// 12 x 10 s: two minutes for the mastercontainer after a Docker restart.
-const MASTER_WAIT_ATTEMPTS: u32 = 12;
-/// 30 x 10 s: five minutes for AIO to leave "busy" while its containers
-/// start after a Docker restart.
-const BUSY_WAIT_ATTEMPTS: u32 = 30;
-const WAIT_DELAY: Duration = Duration::from_secs(10);
 /// 60 x 10 s: about ten minutes for AIO to settle after an AIO update.
 const SETTLE_ATTEMPTS: u32 = 60;
 /// The Nextcloud container may not run yet for a minute.
@@ -303,117 +297,22 @@ impl<'a> Updates<'a> {
     /// transaction. Runs on the normal path and from the cleanup after an
     /// interrupted update. Returns whether everything is restored.
     pub(super) fn restore_services(&mut self, proof: Option<&MaintenanceLock>) -> bool {
-        let mut failed = false;
-        if (self.managed.stopped() || self.aio_stopped)
-            && !super::gate::wait_for_docker(self.env, self.sleep)
-        {
-            self.env.notify.notify(
-                Level::Alert,
-                "AXIOM Docker recovery deferred",
-                "The Docker daemon did not become responsive; managed services and AIO were not started blindly.",
-                None,
-            );
-            return false;
-        }
-        if self.managed.stopped() && !self.managed.restore(false) {
-            failed = true;
-        }
-        if self.aio_stopped {
-            failed |= !self.restore_aio(proof);
-        }
-        !failed
-    }
-
-    fn restore_aio(&mut self, proof: Option<&MaintenanceLock>) -> bool {
         let control = self.control();
-        let mut state = control.inspect();
-        // Right after a Docker restart the mastercontainer may not be up
-        // yet ("unavailable"); AIO also reports "busy" or "unknown" for a
-        // while after its containers start. Each wait has its own bound.
-        let (mut master_wait, mut busy_wait) = (0, 0);
-        loop {
-            if state.state == State::Unavailable && master_wait < MASTER_WAIT_ATTEMPTS {
-                master_wait += 1;
-            } else if matches!(state.state, State::Busy | State::Unknown)
-                && busy_wait < BUSY_WAIT_ATTEMPTS
-            {
-                busy_wait += 1;
-            } else {
-                break;
-            }
-            (self.sleep)(WAIT_DELAY);
-            state = control.inspect();
-        }
-        self.aio_seen = format!("{} {}", state.state, state.reason);
-        match state.state {
-            State::Idle | State::Degraded => {
-                self.aio_stopped = false;
-                true
-            }
-            State::Stopped => {
-                let started = match (&self.docker_lock, proof) {
-                    (Some(lock), Some(proof)) => match Held::new(proof, lock) {
-                        Ok(held) => control.start(held),
-                        Err(error) => Err(error.message().to_owned()),
-                    },
-                    _ => Err("AIO start requires the AXIOM maintenance lock and exclusive aio-borg repository lock.".to_owned()),
-                };
-                match started {
-                    Ok(_) => {
-                        self.aio_stopped = false;
-                        true
-                    }
-                    Err(reason) => {
-                        self.env.notify.notify(
-                            Level::Alert,
-                            "Nextcloud AIO restart not confirmed",
-                            &reason,
-                            None,
-                        );
-                        false
-                    }
-                }
-            }
-            other => {
-                self.env.notify.notify(
-                    Level::Alert,
-                    "Nextcloud AIO restart deferred",
-                    &format!(
-                        "AIO is in state {other} ({}); AXIOM will not issue a start request from an unverified state.",
-                        state.reason
-                    ),
-                    None,
-                );
-                false
-            }
-        }
+        let held = match (&self.docker_lock, proof) {
+            (Some(lock), Some(proof)) => Held::new(proof, lock).ok(),
+            _ => None,
+        };
+        let restored = control.restore_all(&mut self.managed, &mut self.aio_stopped, held);
+        "restored".clone_into(&mut self.aio_seen);
+        restored
     }
 
     /// Docker and containerd packages need everything stopped: AIO and
     /// every managed Compose project.
     fn verify_quiescence(&mut self) -> Result<(), String> {
-        let control = self.control();
-        let state = control.inspect();
+        let (state, verdict) = self.control().verify_quiescence(&self.managed);
         self.aio_seen = format!("{} {}", state.state, state.reason);
-        if state.state != State::Stopped {
-            return Err(format!(
-                "AIO service state is {}, not confirmed stopped.",
-                state.state
-            ));
-        }
-        if !control.services_stopped() {
-            return Err(
-                "At least one AIO service container is still running or could not be inspected."
-                    .to_owned(),
-            );
-        }
-        if !self.managed.all_stopped() {
-            return Err(
-                "At least one managed Compose service is still running or could not be inspected."
-                    .to_owned(),
-            );
-        }
-        Ok(())
+        verdict
     }
 
     /// Installs the plan with Docker/containerd packages: only with AIO and

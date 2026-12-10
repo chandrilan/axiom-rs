@@ -13,6 +13,7 @@ use crate::exec::{Command, LogOptions, Output, run_logged, tail_lines};
 use crate::job::Env;
 use crate::lock::{Lock, MaintenanceLock};
 use crate::record::Evidence;
+use crate::services::Managed;
 use crate::storage;
 use regex::Regex;
 use std::sync::OnceLock;
@@ -31,6 +32,13 @@ const SHORT: Duration = Duration::from_secs(15);
 pub const BACKUP_LIMIT: Duration = Duration::from_hours(6);
 const CONTROL_LIMIT: Duration = Duration::from_mins(15);
 const ATTEMPTS: u32 = 3;
+/// 12 x 10 s: two minutes for the mastercontainer after a Docker restart.
+const MASTER_WAIT_ATTEMPTS: u32 = 12;
+/// 30 x 10 s: five minutes for AIO to leave "busy" while its containers
+/// start after a Docker restart.
+pub const BUSY_WAIT_ATTEMPTS: u32 = 30;
+/// The pause between two inspections after a restart.
+pub const WAIT_DELAY: Duration = Duration::from_secs(10);
 const WAIT_NOTE_AFTER: i64 = 30;
 const WAIT_NOTE_EVERY: i64 = 300;
 
@@ -300,6 +308,131 @@ impl<'a> Control<'a> {
             ));
         }
         Ok("AIO Nextcloud is running, Apache is healthy, and maintenance has ended.".to_owned())
+    }
+
+    /// Docker and containerd packages and a reboot need everything stopped:
+    /// AIO and every managed Compose project. Returns the last AIO
+    /// inspection with the verdict.
+    pub fn verify_quiescence(
+        &self,
+        managed: &Managed<'_>,
+    ) -> (Inspection, std::result::Result<(), String>) {
+        let state = self.inspect();
+        if state.state != State::Stopped {
+            let reason = format!(
+                "AIO service state is {}, not confirmed stopped.",
+                state.state
+            );
+            return (state, Err(reason));
+        }
+        if !self.services_stopped() {
+            return (
+                state,
+                Err("At least one AIO service container is still running or could not be inspected."
+                    .to_owned()),
+            );
+        }
+        if !managed.all_stopped() {
+            return (
+                state,
+                Err("At least one managed Compose service is still running or could not be inspected."
+                    .to_owned()),
+            );
+        }
+        (state, Ok(()))
+    }
+
+    /// Starts AIO again after it was stopped, from a verified state only.
+    /// Right after a Docker restart the mastercontainer may not be up yet
+    /// ("unavailable"); AIO also reports "busy" or "unknown" for a while
+    /// after its containers start; each wait has its own bound. Returns
+    /// whether AIO runs, with the last inspection.
+    #[must_use]
+    pub fn restore_aio(&self, held: Option<Held<'_>>) -> (bool, Inspection) {
+        let mut state = self.inspect();
+        let (mut master_wait, mut busy_wait) = (0, 0);
+        loop {
+            if state.state == State::Unavailable && master_wait < MASTER_WAIT_ATTEMPTS {
+                master_wait += 1;
+            } else if matches!(state.state, State::Busy | State::Unknown)
+                && busy_wait < BUSY_WAIT_ATTEMPTS
+            {
+                busy_wait += 1;
+            } else {
+                break;
+            }
+            (self.sleep)(WAIT_DELAY);
+            state = self.inspect();
+        }
+        let ok = match state.state {
+            State::Idle | State::Degraded => true,
+            State::Stopped => {
+                let started = match held {
+                    Some(held) => self.start(held),
+                    None => Err("AIO start requires the AXIOM maintenance lock and exclusive aio-borg repository lock.".to_owned()),
+                };
+                match started {
+                    Ok(_) => true,
+                    Err(reason) => {
+                        self.env.notify.notify(
+                            crate::notify::Level::Alert,
+                            "Nextcloud AIO restart not confirmed",
+                            &reason,
+                            None,
+                        );
+                        false
+                    }
+                }
+            }
+            other => {
+                self.env.notify.notify(
+                    crate::notify::Level::Alert,
+                    "Nextcloud AIO restart deferred",
+                    &format!(
+                        "AIO is in state {other} ({}); AXIOM will not issue a start request from an unverified state.",
+                        state.reason
+                    ),
+                    None,
+                );
+                false
+            }
+        };
+        (ok, state)
+    }
+
+    /// Puts the managed Compose services and AIO back after a stop. Runs on
+    /// the normal path and from the cleanup after an interrupted run;
+    /// `aio_stopped` is cleared once AIO runs again. Returns whether
+    /// everything is restored.
+    pub fn restore_all(
+        &self,
+        managed: &mut Managed<'_>,
+        aio_stopped: &mut bool,
+        held: Option<Held<'_>>,
+    ) -> bool {
+        if (managed.stopped() || *aio_stopped)
+            && !crate::updates::wait_for_docker(self.env, self.sleep)
+        {
+            self.env.notify.notify(
+                crate::notify::Level::Alert,
+                "AXIOM Docker recovery deferred",
+                "The Docker daemon did not become responsive; managed services and AIO were not started blindly.",
+                None,
+            );
+            return false;
+        }
+        let mut failed = false;
+        if managed.stopped() && !managed.restore(false) {
+            failed = true;
+        }
+        if *aio_stopped {
+            if self.restore_aio(held).0 {
+                *aio_stopped = false;
+            } else {
+                failed = true;
+            }
+        }
+        !failed
     }
 
     fn master_id(&self) -> Option<String> {
