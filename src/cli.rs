@@ -45,6 +45,9 @@ Commands:
   monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
   monitor release   Remove the hold
   monitor run [--dry-run]  Run all checks (dry run: only list the results)
+  timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
+  timeshift status  Show device, snapshots, newest snapshot and deviations
+  timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
   version           Show the installed version
   help              Show this help
 ";
@@ -96,6 +99,31 @@ pub fn run(
             match result {
                 Ok(true) => 0,
                 Ok(false) => 1,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["timeshift", rest @ ..]
+            if !matches!(
+                rest,
+                ["snapshot" | "status" | "setup"]
+                    | ["setup", "--dry-run"]
+                    | ["setup", "--restore", _]
+            ) =>
+        {
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: Usage: axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]"
+            );
+            2
+        }
+        ["timeshift", rest @ ..] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::timeshift_command(&services, paths, clock, rest, out)
+            })();
+            match result {
+                Ok(()) => 0,
                 Err(error) => fail(err, &error),
             }
         }
@@ -473,6 +501,27 @@ mod tests {
         let (code, _, err) = run_args(&["aio", "frobnicate"]);
         assert_eq!(code, 2);
         assert!(err.contains("Unknown command."));
+    }
+
+    #[test]
+    fn timeshift_checks_its_words_before_anything_else() {
+        for words in [
+            &["timeshift"][..],
+            &["timeshift", "frobnicate"],
+            &["timeshift", "setup", "--restore"],
+            &["timeshift", "setup", "--dry-run", "x"],
+        ] {
+            let (code, out, err) = run_args(words);
+            assert_eq!((code, out.as_str()), (2, ""), "{words:?}");
+            assert!(
+                err.contains(
+                    "Usage: axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]"
+                ),
+                "{err}"
+            );
+        }
+        let (code, _, err) = run_args(&["timeshift", "status"]);
+        assert_eq!(code, 3, "{err}");
     }
 
     #[test]

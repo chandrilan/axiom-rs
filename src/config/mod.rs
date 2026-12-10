@@ -115,6 +115,16 @@ impl Config {
         }
     }
 
+    /// A configuration with exactly these values and no validation (tests
+    /// of code that only reads a few settings).
+    #[cfg(test)]
+    pub(crate) fn with_values(pairs: Vec<(&str, Value)>) -> Self {
+        Self {
+            values: pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+            unknown: Vec::new(),
+        }
+    }
+
     /// A text setting, if set.
     #[must_use]
     pub fn text(&self, key: &str) -> Option<&str> {

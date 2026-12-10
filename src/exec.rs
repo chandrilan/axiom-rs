@@ -299,6 +299,100 @@ pub fn require_tools(path: &str, tools: &[&str]) -> Result<()> {
     }
 }
 
+/// Why a tool that was stopped counts as stopped (statuses 124 and 137 of
+/// the Bash version): `None` if it ended normally.
+///
+/// A limit hit is reported as "did not finish within Ns and was stopped";
+/// a kill before the limit as "was killed by a signal after Ns (status S),
+/// before its time limit of Ls".
+#[must_use]
+pub fn stopped_reason(limit: Duration, output: &Output) -> Option<String> {
+    let limit_secs = limit.as_secs();
+    let elapsed = output.elapsed.as_secs();
+    let status = match output.status {
+        Status::TimedOut => 124,
+        Status::Signaled(signal) => 128 + signal,
+        Status::Exited(code @ (124 | 137)) => code,
+        Status::Exited(_) => return None,
+    };
+    Some(if status == 124 || elapsed >= limit_secs {
+        format!("did not finish within {limit_secs}s and was stopped")
+    } else {
+        format!(
+            "was killed by a signal after {elapsed}s (status {status}), before its time limit of {limit_secs}s"
+        )
+    })
+}
+
+/// How [`run_logged`] logs one call.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LogOptions<'a> {
+    /// Exit codes that are a normal answer of a probe (debug level only).
+    pub expected: &'a [i32],
+    /// Successful output goes to debug level (frequent probes).
+    pub quiet_ok: bool,
+}
+
+/// Seconds after which a successful call is mentioned at info level.
+const NOTE_AFTER: Duration = Duration::from_secs(30);
+
+/// Runs `command` and logs it like the Bash `run_command`: the output
+/// (redacted, the last [`LOG_TAIL_LINES`] lines) at `OUT`, then one line
+/// about the outcome. The caller reads the result from the returned output.
+///
+/// # Errors
+/// Fails only if the program cannot be started.
+pub fn run_logged(
+    runner: &dyn Runner,
+    logger: &crate::log::Logger,
+    command: &Command,
+    options: LogOptions<'_>,
+) -> Result<Output> {
+    use crate::log::Level;
+    logger.debug(&format!(
+        "Running (time limit {}s): {}",
+        command.timeout.as_secs(),
+        command.display()
+    ));
+    let output = runner.run(command)?;
+    let level = if options.quiet_ok && output.success() {
+        Level::Debug
+    } else {
+        Level::Out
+    };
+    let mut text = output.stdout.clone();
+    if !output.stderr.is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&output.stderr);
+    }
+    for line in tail_lines(&text, LOG_TAIL_LINES).lines() {
+        logger.log(level, line);
+    }
+    let name = &command.program;
+    let secs = output.elapsed.as_secs();
+    if let Some(reason) = stopped_reason(command.timeout, &output) {
+        logger.warn(&format!("{name} {reason}."));
+    } else if let Some(code) = output.code() {
+        if code == 0 {
+            let message = format!("{name} succeeded after {secs}s.");
+            if output.elapsed >= NOTE_AFTER {
+                logger.info(&message);
+            } else {
+                logger.debug(&message);
+            }
+        } else if options.expected.contains(&code) {
+            logger.debug(&format!(
+                "{name} exited with the expected status {code} after {secs}s."
+            ));
+        } else {
+            logger.info(&format!("{name} exited with status {code} after {secs}s."));
+        }
+    }
+    Ok(output)
+}
+
 /// The last `max` lines of `text`, preceded by a note if lines were cut.
 #[must_use]
 pub fn tail_lines(text: &str, max: usize) -> String {

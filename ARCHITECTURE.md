@@ -23,6 +23,10 @@ Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), ke
 | `monitor` | Überwachung: `checks` (alle Prüfungen, Ergebnisse je Schlüssel `<Bereich>:<Ding>`, parallel, nur lesend), `state` (Zähler, Schwelle, Erinnerung, Entwarnung, Zustellung, `status`/`hold`/`release`), `run` (Ruhezeiten, Sperre, Lauf, Trockenlauf), `list` (`monitor.list`), `settings`. Die Liste `managed-compose.list` liegt vorläufig in `/etc/axiom`; die AIO-Abfrage kommt als `AioState` von außen (ein Aufruf, der erst bei Bedarf läuft) |
 | `history` (Auswertung) | `history show` (Anzeige wie Bash, Felder in Schreibreihenfolge), Laufzeitgrenze für den Monitor, Speicherprognose mit Meldung |
 | `aio` | Nextcloud AIO: Zustandsabfrage nur lesend (`inspect`, jede unklare Antwort heißt „nicht sicher“), Einordnung (`classify`, reine Funktion), Warten auf Leerlauf (`Wait::until_idle`, Schlaf und Uhr austauschbar); die Abfrage läuft über `Runner`. Der Monitor fragt sie träge (erst wenn Halt, Bootfrist und Laufmarker nicht schon schweigen) |
+| `record` | Vorfall- und Beweisdateien (`incident-*.txt`, `evidence/`, Schwärzung vor dem Kürzen, die zehn neuesten je Art) und die Fakten des Nachtlaufs (`Facts`, geprüfte Datei `AXIOM_NIGHTLY_FACTS`) |
+| `job` | `Env`: alles, was ein ändernder Auftrag von außen braucht (Pfade, `Runner`, Logger, `Notify`, Historie, Fakten, Uhr) |
+| `storage` | Prüfung von Einhängepunkt, freiem Platz und Inodes (`mountpoint`, `df`) mit den Texten von Bash |
+| `timeshift` | Nächtlicher Snapshot (Plattenprüfung, `timeshift --create`, Prüfung auf der Platte, eigene Aufbewahrung der `axiom nightly`-Snapshots), `status`, `setup` (Konfiguration ableiten, Kopie, `--dry-run`, `--restore`) |
 | `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
 
 Schnittstellen zur Außenwelt (`Runner`, `Http`, `Notify`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein (`RoutedRunner` antwortet je Kommandozeile, `RecordingNotify` merkt sich Meldungen).

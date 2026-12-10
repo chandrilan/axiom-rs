@@ -1,0 +1,52 @@
+//! What a job that changes the system needs from the outside world.
+
+use crate::exec::Runner;
+use crate::history::History;
+use crate::log::Logger;
+use crate::notify::Notify;
+use crate::paths::Paths;
+use crate::record::{Facts, Recorder};
+use jiff::tz::TimeZone;
+
+/// The context of one job (Timeshift snapshot, backup, updates, …). The
+/// outside world is behind [`Runner`] and [`Notify`], so tests replay
+/// recorded outputs and read the messages afterwards.
+pub struct Env<'a> {
+    pub paths: &'a Paths,
+    pub runner: &'a dyn Runner,
+    pub logger: &'a Logger,
+    pub notify: &'a dyn Notify,
+    /// The archive; `None` if it could not be opened (best effort).
+    pub history: Option<&'a History>,
+    /// Facts of the nightly run; none outside it.
+    pub facts: &'a Facts,
+    /// Seconds since the epoch.
+    pub now: i64,
+    /// Zone for stamps and weekdays (local time in production).
+    pub zone: TimeZone,
+    /// The id of the nightly run (`AXIOM_NIGHTLY_RUN_ID`), if one runs.
+    pub nightly_run_id: Option<String>,
+}
+
+impl Env<'_> {
+    /// The writer of incident and evidence files.
+    #[must_use]
+    pub fn recorder(&self) -> Recorder<'_> {
+        Recorder {
+            paths: self.paths,
+            logger: self.logger,
+            history: self.history,
+            now: self.now,
+            zone: self.zone.clone(),
+        }
+    }
+
+    /// The id that names this job in comments: the nightly run's, else the
+    /// own run's.
+    #[must_use]
+    pub fn comment_run_id(&self) -> String {
+        self.nightly_run_id
+            .clone()
+            .unwrap_or_else(|| self.logger.run_id().as_str().to_owned())
+    }
+}

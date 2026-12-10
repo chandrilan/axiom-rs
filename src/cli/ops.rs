@@ -170,3 +170,82 @@ pub(super) fn health_run(
         Ok(())
     }
 }
+
+/// `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]`.
+pub(super) fn timeshift_command(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    words: &[&str],
+    out: &mut dyn Write,
+) -> Result<()> {
+    use crate::timeshift::{self, SetupMode};
+    enum Action {
+        Snapshot,
+        Status,
+        Setup(SetupMode),
+    }
+    let usage =
+        || Error::usage("Usage: axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]");
+    let action = match words {
+        ["snapshot"] => Action::Snapshot,
+        ["status"] => Action::Status,
+        ["setup"] => Action::Setup(SetupMode::Apply),
+        ["setup", "--dry-run"] => Action::Setup(SetupMode::DryRun),
+        ["setup", "--restore", file] => Action::Setup(SetupMode::Restore(file.into())),
+        _ => return Err(usage()),
+    };
+    let tools: &[&str] = match action {
+        Action::Snapshot => &["timeshift", "jq", "timeout", "find"],
+        Action::Setup(_) => &["jq", "diff", "timeshift"],
+        Action::Status => &[],
+    };
+    crate::exec::require_tools(PRODUCTION_PATH, tools)?;
+    let http = UreqHttp::new();
+    let notifier = Notifier::new(
+        NotifySettings::from_config(&services.config)?,
+        &http,
+        &services.runner,
+        &services.logger,
+        paths.undelivered_dir(),
+    );
+    let history = History::open(&paths.history_db()).ok();
+    let facts = crate::record::Facts::from_env(paths);
+    let env = crate::job::Env {
+        paths,
+        runner: services.runner.as_ref(),
+        logger: &services.logger,
+        notify: &notifier,
+        history: history.as_ref(),
+        facts: &facts,
+        now: clock.now,
+        zone: clock.zone.clone(),
+        nightly_run_id: std::env::var("AXIOM_NIGHTLY_RUN_ID").ok(),
+    };
+    let settings = timeshift::Settings::from_config(&services.config, paths);
+    let locks = Locks::open(paths.lock_dir())?;
+    let lock = |what: &str| -> Result<crate::lock::MaintenanceLock> {
+        locks.maintenance()?.ok_or_else(|| {
+            Error::failure(format!(
+                "Another AXIOM maintenance run is active; {what} was not started."
+            ))
+        })
+    };
+    match action {
+        Action::Snapshot => {
+            let held = lock("the Timeshift snapshot")?;
+            timeshift::snapshot(&env, &settings, &held)
+        }
+        Action::Status => {
+            let installed = crate::exec::require_tools(PRODUCTION_PATH, &["timeshift"]).is_ok();
+            timeshift::status(&env, &settings, installed, out)
+        }
+        Action::Setup(SetupMode::DryRun) => {
+            timeshift::setup(&env, &settings, &SetupMode::DryRun, None, out)
+        }
+        Action::Setup(mode) => {
+            let held = lock("Timeshift setup")?;
+            timeshift::setup(&env, &settings, &mode, Some(&held), out)
+        }
+    }
+}

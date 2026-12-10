@@ -1,0 +1,350 @@
+//! Timeshift: one system snapshot per night, after the backup and before the
+//! updates, as the way back after a broken update (`docs/verhalten/timeshift.md`).
+//!
+//! AXIOM owns the Timeshift configuration (`config`): Timeshift schedules
+//! nothing itself. Timeshift never removes a snapshot that has a comment and
+//! `--delete` always exits 0, so AXIOM removes its own snapshots itself and
+//! checks every deletion on disk.
+
+mod config;
+mod status;
+
+#[cfg(test)]
+mod tests;
+
+pub use config::{SetupMode, deviations, restore, setup};
+pub use status::status;
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::exec::{Command, LogOptions, Output, Status, run_logged, stopped_reason};
+use crate::job::Env;
+use crate::lock::MaintenanceLock;
+use crate::notify::Level;
+use crate::paths::Paths;
+use crate::record::Evidence;
+use crate::storage;
+use jiff::civil::Weekday;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Comment prefix of AXIOM's snapshots.
+pub const COMMENT_PREFIX: &str = "axiom nightly";
+const CREATE_LIMIT: Duration = Duration::from_hours(1);
+const DELETE_LIMIT: Duration = Duration::from_mins(30);
+const LIST_LIMIT: Duration = Duration::from_mins(5);
+
+const KEEP_DAILY_DEFAULT: u32 = 3;
+const KEEP_WEEKLY_DEFAULT: u32 = 0;
+const MIN_FREE_GIB_DEFAULT: u64 = 20;
+
+/// The settings of the Timeshift job.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// `TIMESHIFT_ENABLED`; `None` = on if Timeshift is installed and set up.
+    pub enabled: Option<bool>,
+    /// Daily snapshots kept (at least 1).
+    pub keep_daily: u32,
+    /// Weekly snapshots kept (0 = none; Sundays are like other days).
+    pub keep_weekly: u32,
+    pub snapshot_dir: PathBuf,
+    pub min_free_gib: u64,
+}
+
+impl Settings {
+    /// Reads the settings; an invalid value counts as unset, one above 999
+    /// as 999.
+    #[must_use]
+    pub fn from_config(config: &Config, paths: &Paths) -> Self {
+        let capped = |value: u64| u32::try_from(value.min(999)).unwrap_or(999);
+        Self {
+            enabled: config.flag("TIMESHIFT_ENABLED"),
+            keep_daily: config
+                .integer("TIMESHIFT_KEEP_DAILY")
+                .filter(|v| *v >= 1)
+                .map_or(KEEP_DAILY_DEFAULT, capped),
+            keep_weekly: config
+                .integer("TIMESHIFT_KEEP_WEEKLY")
+                .map_or(KEEP_WEEKLY_DEFAULT, capped),
+            snapshot_dir: config.text("TIMESHIFT_SNAPSHOT_DIR").map_or_else(
+                || paths.backup_mount().join("timeshift/snapshots"),
+                PathBuf::from,
+            ),
+            min_free_gib: config
+                .integer("TIMESHIFT_MIN_FREE_GIB")
+                .filter(|v| *v <= 999_999)
+                .unwrap_or(MIN_FREE_GIB_DEFAULT),
+        }
+    }
+
+    /// The defaults (tests, and the shape of the configuration schema).
+    #[must_use]
+    pub fn defaults(paths: &Paths) -> Self {
+        Self {
+            enabled: None,
+            keep_daily: KEEP_DAILY_DEFAULT,
+            keep_weekly: KEEP_WEEKLY_DEFAULT,
+            snapshot_dir: paths.backup_mount().join("timeshift/snapshots"),
+            min_free_gib: MIN_FREE_GIB_DEFAULT,
+        }
+    }
+
+    /// Whether the nightly step runs: `TIMESHIFT_ENABLED`, else Timeshift is
+    /// installed (`installed`) **and** set up (its configuration exists).
+    #[must_use]
+    pub fn enabled(&self, paths: &Paths, installed: bool) -> bool {
+        self.enabled
+            .unwrap_or_else(|| installed && paths.timeshift_conf().is_file())
+    }
+}
+
+/// One snapshot as found on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// `YYYY-MM-DD_HH-MM-SS`, local time.
+    pub name: String,
+    pub comment: String,
+    pub tags: String,
+}
+
+impl Snapshot {
+    /// Whether AXIOM took this snapshot.
+    #[must_use]
+    pub fn is_axiom(&self) -> bool {
+        self.comment.starts_with(&format!("{COMMENT_PREFIX} "))
+    }
+}
+
+/// A name of the form `YYYY-MM-DD_HH-MM-SS`.
+fn is_snapshot_name(name: &str) -> bool {
+    let shape = b"dddd-dd-dd_dd-dd-dd";
+    name.len() == shape.len()
+        && name.bytes().zip(shape).all(|(c, s)| match s {
+            b'd' => c.is_ascii_digit(),
+            other => c == *other,
+        })
+}
+
+/// Text of a JSON value as `jq -r` prints it after `// ""`.
+pub(crate) fn json_text(value: Option<&serde_json::Value>) -> String {
+    match value {
+        None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => String::new(),
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// The snapshots in `dir` with comment and tags from their `info.json`,
+/// oldest first.
+///
+/// # Errors
+/// Fails if the directory cannot be read.
+pub fn read_snapshots(dir: &Path) -> std::io::Result<Vec<Snapshot>> {
+    let mut names: Vec<String> = fs::read_dir(dir)?
+        .filter_map(std::result::Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| is_snapshot_name(n))
+        .collect();
+    names.sort();
+    Ok(names
+        .into_iter()
+        .map(|name| {
+            let info: Option<serde_json::Value> =
+                fs::read_to_string(dir.join(&name).join("info.json"))
+                    .ok()
+                    .and_then(|text| serde_json::from_str(&text).ok());
+            let field = |key: &str| {
+                info.as_ref()
+                    .map(|v| json_text(v.get(key)))
+                    .unwrap_or_default()
+            };
+            Snapshot {
+                comment: field("comments"),
+                tags: field("tags"),
+                name,
+            }
+        })
+        .collect())
+}
+
+/// Exit code as the Bash version sees it.
+fn status_number(output: &Output) -> i32 {
+    match output.status {
+        Status::Exited(code) => code,
+        Status::TimedOut => 124,
+        Status::Signaled(signal) => 128 + signal,
+    }
+}
+
+/// How a failed step is reported.
+struct Failure<'a> {
+    env: &'a Env<'a>,
+    /// The snapshot that was created before the failure, if any.
+    created: Option<String>,
+}
+
+impl Failure<'_> {
+    /// Evidence, incident, then a fact (nightly) or an alert; the error is
+    /// what the caller returns.
+    fn fail(&self, reason: &str) -> Error {
+        let env = self.env;
+        let mut reason = reason.to_owned();
+        let mut consequence = "The system has no fresh way back for the next update.";
+        if let Some(name) = &self.created {
+            reason = format!("the snapshot {name} was created, but the cleanup failed: {reason}");
+            consequence = "The new snapshot is a way back; older AXIOM snapshots were not removed and take space.";
+        }
+        let title = format!("Timeshift snapshot failed: {reason}");
+        let mut evidence = Evidence::begin(&title, env.logger.run_id().as_str());
+        evidence.add_system_state(env.runner, None, &[env.paths.backup_mount().as_path()]);
+        let recorder = env.recorder();
+        let file = recorder.keep_evidence("timeshift-snapshot", evidence);
+        let details = file.map(|f| format!("evidence: {}", f.display()));
+        recorder.note_incident("timeshift-snapshot", &title, details.as_deref());
+        if env.facts.active() {
+            env.facts.add(env.logger, "timeshift_warning", &reason);
+        } else {
+            env.notify.notify(
+                Level::Alert,
+                "AXIOM: Timeshift snapshot failed",
+                &format!("{reason}. {consequence}"),
+                None,
+            );
+        }
+        Error::failure(title)
+    }
+}
+
+/// `axiom timeshift snapshot` (the nightly step; also by hand).
+///
+/// The caller holds the maintenance lock (`_lock`); without it, no job may
+/// change the system.
+///
+/// # Errors
+/// The failure after evidence, incident and message were written.
+pub fn snapshot(env: &Env<'_>, settings: &Settings, _lock: &MaintenanceLock) -> Result<()> {
+    let comment = format!("{COMMENT_PREFIX} {}", env.comment_run_id());
+    let sunday = jiff::Timestamp::from_second(env.now)
+        .is_ok_and(|t| t.to_zoned_datetime(env.zone.clone()).weekday() == Weekday::Sunday);
+    // Sunday: one snapshot carries the daily and the weekly tag, unless no
+    // weekly ones are kept.
+    let tags = if sunday && settings.keep_weekly != 0 {
+        "D,W"
+    } else {
+        "D"
+    };
+    let mount = env.paths.backup_mount();
+    let failure = |created: Option<String>| Failure { env, created };
+    if let Err(message) = storage::require_mountpoint(env.runner, &mount) {
+        env.logger.error(&message);
+        return Err(failure(None).fail(&format!(
+            "the backup disk {} is not mounted",
+            mount.display()
+        )));
+    }
+    let minimum_kib = settings.min_free_gib.saturating_mul(1_048_576);
+    if let Err(message) = storage::require_available_space(env.runner, &mount, minimum_kib, 10_000)
+    {
+        env.logger.error(&message);
+        return Err(failure(None).fail(&format!(
+            "less than {} GiB free on {} (TIMESHIFT_MIN_FREE_GIB)",
+            settings.min_free_gib,
+            mount.display()
+        )));
+    }
+    env.logger
+        .info(&format!("Creating a Timeshift snapshot (tags {tags})."));
+    let create = Command::new(
+        "timeshift",
+        &[
+            "--create",
+            "--scripted",
+            "--tags",
+            tags,
+            "--comments",
+            &comment,
+        ],
+        CREATE_LIMIT,
+    );
+    let output = run_logged(env.runner, env.logger, &create, LogOptions::default())
+        .map_err(|e| failure(None).fail(&format!("timeshift --create could not start: {e}")))?;
+    if let Some(reason) = stopped_reason(CREATE_LIMIT, &output) {
+        return Err(failure(None).fail(&format!("timeshift --create {reason}")));
+    }
+    let code = status_number(&output);
+    if code != 0 {
+        return Err(failure(None).fail(&format!("timeshift --create ended with status {code}")));
+    }
+    // Status 0 is checked on disk: the snapshot with this run's comment must exist.
+    let Ok(snapshots) = read_snapshots(&settings.snapshot_dir) else {
+        return Err(failure(None).fail("the snapshot directory cannot be read after the snapshot"));
+    };
+    let Some(created) = snapshots.iter().rfind(|s| s.comment == comment) else {
+        return Err(failure(None).fail(&format!(
+            "timeshift --create reported success, but no snapshot with the comment '{comment}' exists"
+        )));
+    };
+    let name = created.name.clone();
+    env.facts.add(env.logger, "timeshift_snapshot", &name);
+    env.logger.info(&format!(
+        "Timeshift snapshot {name} created in {}s.",
+        output.elapsed.as_secs()
+    ));
+    prune(env, settings, &snapshots, &name)
+}
+
+/// Keeps the newest `keep_daily` daily and `keep_weekly` weekly AXIOM
+/// snapshots and `new`; deletes the other AXIOM snapshots. Snapshots
+/// without the AXIOM comment are never touched.
+fn prune(env: &Env<'_>, settings: &Settings, snapshots: &[Snapshot], new: &str) -> Result<()> {
+    let failure = Failure {
+        env,
+        created: Some(new.to_owned()),
+    };
+    let (mut daily, mut weekly) = (0, 0);
+    let mut remove = Vec::new();
+    for snapshot in snapshots.iter().rev().filter(|s| s.is_axiom()) {
+        let mut keep = snapshot.name == new;
+        let has_tag = |tag: &str| snapshot.tags.split(' ').any(|t| t == tag);
+        if has_tag("daily") && daily < settings.keep_daily {
+            keep = true;
+            daily += 1;
+        }
+        if has_tag("weekly") && weekly < settings.keep_weekly {
+            keep = true;
+            weekly += 1;
+        }
+        if !keep {
+            remove.push(snapshot.name.as_str());
+        }
+    }
+    for name in remove {
+        env.logger
+            .info(&format!("Removing the old Timeshift snapshot {name}."));
+        let delete = Command::new(
+            "timeshift",
+            &["--delete", "--snapshot", name, "--scripted"],
+            DELETE_LIMIT,
+        );
+        let output =
+            run_logged(env.runner, env.logger, &delete, LogOptions::default()).map_err(|e| {
+                failure.fail(&format!("timeshift --delete {name} could not start: {e}"))
+            })?;
+        let code = status_number(&output);
+        if code != 0 {
+            return Err(failure.fail(&format!(
+                "timeshift --delete {name} ended with status {code}"
+            )));
+        }
+        if settings.snapshot_dir.join(name).exists() {
+            return Err(failure.fail(&format!(
+                "timeshift --delete {name} reported success, but the snapshot is still there"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) const LIST_COMMAND_LIMIT: Duration = LIST_LIMIT;
