@@ -51,6 +51,8 @@ Commands:
   updates run       Apply the policy-authorized updates (apt, Docker, containers)
   updates rollback  Show the old images kept after container updates
   dyndns update [--force]  Check the addresses; on a change update both INWX hosts (Caddy and LiveKit follow)
+  previews run      Generate Nextcloud previews now (waits for a maintenance run; the tick retries)
+  previews status   Show the last preview run
   dyndns status     Show the last DynDNS run and open problems
   reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
   reboot run [--test]  Reboot the server if needed and safe (--test: also if not needed)
@@ -104,7 +106,8 @@ pub fn run(
         | ["reboot", "evaluate" | "run"]
         | ["reboot", "run", "--test"]
         | ["dyndns", "update" | "status"]
-        | ["dyndns", "update", "--force"] => {
+        | ["dyndns", "update", "--force"]
+        | ["previews", "run" | "status"] => {
             root_command(&words, paths, owner, debug, clock, out, err)
         }
         ["backup", "run"] => {
@@ -183,6 +186,11 @@ fn root_command(
             ["aio", "status"] => ops::aio_status(&services, out),
             ["aio", "backup"] => ops::aio_backup(&services, paths, clock).map(|()| true),
             ["updates", "run"] => ops::updates_run(&services, paths, clock).map(|()| true),
+            ["previews", "run"] => ops::previews_run(&services, paths, clock),
+            ["previews", "status"] => {
+                crate::previews::status(paths, clock.now, out);
+                Ok(true)
+            }
             ["dyndns", "update"] => ops::dyndns_update(&services, paths, clock, false),
             ["dyndns", "update", "--force"] => ops::dyndns_update(&services, paths, clock, true),
             ["dyndns", "status"] => {
@@ -584,6 +592,8 @@ mod tests {
             &["dyndns", "update"],
             &["dyndns", "update", "--force"],
             &["dyndns", "status"],
+            &["previews", "run"],
+            &["previews", "status"],
         ] {
             let (code, out, err) = run_args(args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");

@@ -143,6 +143,20 @@ impl Locks {
             .map(MaintenanceLock))
     }
 
+    /// Whether another process holds the named lock right now (a shared
+    /// probe on a read-only descriptor, released at once). A lock file that
+    /// does not exist or cannot be opened counts as "not held".
+    #[must_use]
+    pub fn is_held(&self, name: &str) -> bool {
+        if check_name(name).is_err() {
+            return false;
+        }
+        let Ok(file) = File::open(self.dir.join(format!("{name}.lock"))) else {
+            return false;
+        };
+        matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
+    }
+
     /// Takes a Borg repository lock without waiting (`repository-<id>`).
     ///
     /// A process must take several repository locks in lexical order of

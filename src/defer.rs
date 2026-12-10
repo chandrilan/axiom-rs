@@ -1,0 +1,85 @@
+//! Deferral for the tick: a job that had to stay out of the way of a
+//! maintenance run asks the tick to start it again. It writes the time of
+//! its first deferral into `<run dir>/defer-<job>`; the tick retries every
+//! minute until the job runs. Only a job started by the tick asks; a run by
+//! hand never leaves a note behind.
+
+use crate::fsutil;
+use crate::paths::Paths;
+use std::fs;
+use std::path::PathBuf;
+
+fn note(paths: &Paths, job: &str) -> PathBuf {
+    paths.run_dir().join(format!("defer-{job}"))
+}
+
+/// The job asks to be started again. `true`: the note was written now (the
+/// caller says so once); `false`: it was already pending or the run was not
+/// started by the tick for this job.
+#[must_use]
+pub fn mark(paths: &Paths, job: &str, tick_job: Option<&str>, new_slot: bool, now: i64) -> bool {
+    if tick_job != Some(job) {
+        return false;
+    }
+    let file = note(paths, job);
+    if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+        let stamp = fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.lines().next().map(str::to_owned))
+            .unwrap_or_default();
+        let valid =
+            !stamp.is_empty() && stamp.len() <= 12 && stamp.bytes().all(|b| b.is_ascii_digit());
+        // A regular slot starts a fresh deferral window; retries keep the
+        // first timestamp.
+        if !new_slot && valid {
+            return false;
+        }
+    }
+    if fs::symlink_metadata(paths.run_dir()).is_err()
+        && fsutil::create_private_dir(&paths.run_dir()).is_err()
+    {
+        return false;
+    }
+    fsutil::write_atomic(&file, format!("{now}\n").as_bytes(), 0o600).is_ok()
+}
+
+/// The job really runs now; whatever is pending is settled.
+pub fn clear(paths: &Paths, job: &str) {
+    let file = note(paths, job);
+    let pending = fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file() && m.len() > 0);
+    if pending {
+        let _ = fs::write(&file, "");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    #[test]
+    fn only_the_tick_job_itself_asks_and_only_once_per_window() {
+        let bench = Bench::new();
+        let paths = &bench.paths;
+        assert!(!mark(paths, "previews", None, false, 100));
+        assert!(!mark(paths, "previews", Some("signups"), false, 100));
+        assert!(mark(paths, "previews", Some("previews"), false, 100));
+        // a retry keeps the first time
+        assert!(!mark(paths, "previews", Some("previews"), false, 160));
+        assert_eq!(
+            fs::read_to_string(note(paths, "previews")).unwrap(),
+            "100\n"
+        );
+        // a new regular slot starts a new window
+        assert!(mark(paths, "previews", Some("previews"), true, 400));
+        assert_eq!(
+            fs::read_to_string(note(paths, "previews")).unwrap(),
+            "400\n"
+        );
+        clear(paths, "previews");
+        assert_eq!(fs::read_to_string(note(paths, "previews")).unwrap(), "");
+        // an emptied or unreadable note is replaced even by a retry
+        assert!(mark(paths, "previews", Some("previews"), false, 500));
+        clear(paths, "none");
+    }
+}
