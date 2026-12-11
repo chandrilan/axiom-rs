@@ -1,4 +1,6 @@
-//! `monitor.list`: extra HTTP checks, containers and services to watch.
+//! The monitor lists (V-026): extra HTTP checks, containers and services to
+//! watch, from the `[monitor]` tables of `config.toml`. The old `monitor.list`
+//! line format is only read by `config migrate` ([`MonitorList::load`]).
 
 use regex::Regex;
 use std::fs;
@@ -57,6 +59,136 @@ impl MonitorList {
         };
         list.parse(&text);
         list
+    }
+
+    /// Reads the `[monitor]` tables of `config.toml`: `containers`,
+    /// `services`, `ignore_container` and `[[monitor.http]]` (`name`, `url`,
+    /// optional `codes` (integers) and `pattern`). A missing `[monitor]`
+    /// table is an empty list; a missing file is a `problem`.
+    #[must_use]
+    pub fn from_config(path: &Path) -> Self {
+        let mut list = Self::default();
+        let regular = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
+        let Some(text) = regular.then(|| fs::read_to_string(path).ok()).flatten() else {
+            list.problem = Some(format!(
+                "{} is missing or is not a regular file",
+                path.display()
+            ));
+            return list;
+        };
+        match text.parse::<toml::Table>() {
+            Ok(table) => list.read_table(&table),
+            Err(error) => list.problem = Some(format!("not valid TOML: {}", error.message())),
+        }
+        list
+    }
+
+    fn read_table(&mut self, table: &toml::Table) {
+        let Some(monitor) = table.get("monitor") else {
+            return;
+        };
+        let Some(monitor) = monitor.as_table() else {
+            self.problem = Some("monitor must be a table".to_owned());
+            return;
+        };
+        let mut problem = |text: String| self.problem = Some(text);
+        let names: Vec<(&str, bool, &str, usize, &'static str)> = vec![
+            ("containers", true, "_.-", 255, "invalid container entry"),
+            ("services", false, "_.@:-", 255, "invalid service entry"),
+        ];
+        let mut found: Vec<(usize, Vec<String>)> = Vec::new();
+        for (index, (key, first_alnum, extra, max, message)) in names.iter().enumerate() {
+            let mut values = Vec::new();
+            match monitor.get(*key) {
+                None => {}
+                Some(toml::Value::Array(items)) => {
+                    for (n, item) in items.iter().enumerate() {
+                        match item
+                            .as_str()
+                            .filter(|v| name_ok(v, *first_alnum, extra, *max))
+                        {
+                            Some(v) => values.push(v.to_owned()),
+                            None => problem(format!("monitor.{key}[{}]: {message}", n + 1)),
+                        }
+                    }
+                }
+                Some(_) => problem(format!("monitor.{key} must be an array of strings")),
+            }
+            found.push((index, values));
+        }
+        for (index, values) in found {
+            if index == 0 {
+                self.containers = values;
+            } else {
+                self.services = values;
+            }
+        }
+        match monitor.get("ignore_container") {
+            None => {}
+            Some(toml::Value::String(pattern)) if !pattern.is_empty() => {
+                match Regex::new(pattern) {
+                    Ok(re) => self.ignore_containers = Some(re),
+                    Err(_) => {
+                        self.problem =
+                            Some("monitor.ignore_container: invalid regular expression".to_owned());
+                    }
+                }
+            }
+            Some(_) => {
+                self.problem =
+                    Some("monitor.ignore_container: invalid ignore-container entry".to_owned());
+            }
+        }
+        match monitor.get("http") {
+            None => {}
+            Some(toml::Value::Array(items)) => {
+                for (n, item) in items.iter().enumerate() {
+                    if let Some(message) = self.add_http_table(item) {
+                        self.problem = Some(format!("monitor.http[{}]: {message}", n + 1));
+                    }
+                }
+            }
+            Some(_) => {
+                self.problem =
+                    Some("monitor.http must be a list of [[monitor.http]] tables".to_owned());
+            }
+        }
+        if let Some(key) = monitor.keys().find(|k| {
+            !matches!(
+                k.as_str(),
+                "containers" | "services" | "ignore_container" | "http"
+            )
+        }) {
+            self.problem = Some(format!("monitor.{key}: unknown key"));
+        }
+    }
+
+    fn add_http_table(&mut self, item: &toml::Value) -> Option<&'static str> {
+        let Some(table) = item.as_table() else {
+            return Some("invalid http entry");
+        };
+        let text = |key: &str| table.get(key).and_then(toml::Value::as_str).unwrap_or("");
+        let codes = match table.get("codes") {
+            None => String::new(),
+            Some(toml::Value::Array(codes)) => {
+                let mut parts = Vec::new();
+                for code in codes {
+                    let Some(number) = code.as_integer() else {
+                        return Some("invalid http entry");
+                    };
+                    parts.push(number.to_string());
+                }
+                parts.join(" ")
+            }
+            Some(_) => return Some("invalid http entry"),
+        };
+        if table
+            .keys()
+            .any(|k| !matches!(k.as_str(), "name" | "url" | "codes" | "pattern"))
+        {
+            return Some("invalid http entry");
+        }
+        self.add_http(text("name"), text("url"), &codes, text("pattern"))
     }
 
     fn parse(&mut self, text: &str) {

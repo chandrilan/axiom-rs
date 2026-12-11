@@ -1,5 +1,8 @@
 //! The versioned lists: backup targets, managed Compose files, database
-//! Compose files and health-check URLs (`/etc/axiom/*.list`, provisional).
+//! Compose files and health-check URLs. They live in `config.toml` (V-026):
+//! `backup.targets`, `healthcheck.urls` and `[[compose]]` tables with
+//! `file` and an optional `database = true`. The old `*.list` format is only
+//! read by `config migrate`.
 
 use crate::error::{Error, Result};
 use crate::log::Logger;
@@ -58,7 +61,7 @@ impl List {
         }
     }
 
-    fn kind(self) -> Kind {
+    pub(crate) fn kind(self) -> Kind {
         match self {
             Self::BackupTargets => Kind::Backup,
             Self::ManagedCompose | Self::DatabaseCompose => Kind::Compose,
@@ -90,8 +93,49 @@ fn normalized(line: &str) -> bool {
         && !format!("{line}/").contains("/../")
 }
 
-/// Reads and checks one list. With `check_paths`, every path entry must
-/// exist below `root` (Compose entries as regular files).
+/// Checks one entry; `place` names it in the message (`file:line` or
+/// `file: backup.targets[3]`).
+fn check_entry(kind: Kind, line: &str, place: &str, root: &Path, check_paths: bool) -> Result<()> {
+    let bad = |text: &str| Error::config(format!("{place}: {text}"));
+    if kind == Kind::Url {
+        if !is_url(line) {
+            return Err(bad(
+                "expected an http(s) URL without whitespace or credentials.",
+            ));
+        }
+        return Ok(());
+    }
+    if !line.starts_with('/') || line.contains(char::is_whitespace) {
+        return Err(bad("expected an absolute path without whitespace."));
+    }
+    if !normalized(line) {
+        return Err(bad("path is not normalized."));
+    }
+    let real = root.join(line.trim_start_matches('/'));
+    match kind {
+        Kind::Url => {}
+        Kind::Compose => {
+            #[allow(clippy::case_sensitive_file_extension_comparisons)]
+            let compose_name = line.ends_with(".yml") || line.ends_with(".yaml");
+            if !compose_name {
+                return Err(bad("Compose entries must end in .yml or .yaml."));
+            }
+            if check_paths && !real.is_file() {
+                return Err(bad("Compose file does not exist or is not a regular file."));
+            }
+        }
+        Kind::Backup => {
+            if check_paths && fs::symlink_metadata(&real).is_err() && !real.exists() {
+                return Err(bad("referenced path does not exist."));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads and checks one list in the old line format (`*.list`; kept for
+/// `config migrate`). With `check_paths`, every path entry must exist below
+/// `root` (Compose entries as regular files).
 ///
 /// # Errors
 /// Configuration error (exit 3) with the Bash wording of the first problem.
@@ -111,56 +155,199 @@ pub fn load(root: &Path, file: &Path, kind: Kind, check_paths: bool) -> Result<V
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if kind == Kind::Url {
-            if !is_url(line) {
-                return Err(bad(format!(
-                    "{shown}:{number}: expected an http(s) URL without whitespace or credentials."
-                )));
-            }
-        } else {
-            if !line.starts_with('/') || line.contains(char::is_whitespace) {
-                return Err(bad(format!(
-                    "{shown}:{number}: expected an absolute path without whitespace."
-                )));
-            }
-            if !normalized(line) {
-                return Err(bad(format!("{shown}:{number}: path is not normalized.")));
-            }
-        }
+        check_entry(kind, line, &format!("{shown}:{number}"), root, check_paths)?;
         if !seen.insert(line.to_owned()) {
             return Err(bad(format!("{shown}:{number}: duplicate entry.")));
         }
         entries.push(line.to_owned());
-        let real = root.join(line.trim_start_matches('/'));
-        match kind {
-            Kind::Url => {}
-            Kind::Compose => {
-                #[allow(clippy::case_sensitive_file_extension_comparisons)]
-                let compose_name = line.ends_with(".yml") || line.ends_with(".yaml");
-                if !compose_name {
-                    return Err(bad(format!(
-                        "{shown}:{number}: Compose entries must end in .yml or .yaml."
-                    )));
-                }
-                if check_paths && !real.is_file() {
-                    return Err(bad(format!(
-                        "{shown}:{number}: Compose file does not exist or is not a regular file."
-                    )));
-                }
-            }
-            Kind::Backup => {
-                if check_paths && fs::symlink_metadata(&real).is_err() && !real.exists() {
-                    return Err(bad(format!(
-                        "{shown}:{number}: referenced path does not exist."
-                    )));
-                }
-            }
-        }
     }
     if entries.is_empty() {
         return Err(bad(format!("{shown} contains no entries.")));
     }
     Ok(entries)
+}
+
+/// The file that holds the lists (V-026).
+#[must_use]
+pub fn config_file(paths: &Paths) -> std::path::PathBuf {
+    paths.config_dir().join("config.toml")
+}
+
+/// Reads `config.toml` as a TOML table (a regular file, no symbolic link).
+///
+/// # Errors
+/// Configuration error (exit 3) if the file is missing, not a regular file
+/// or not valid TOML.
+pub fn read_config(paths: &Paths) -> Result<toml::Table> {
+    let file = config_file(paths);
+    let regular = fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
+    let text = if regular {
+        fs::read_to_string(&file).ok()
+    } else {
+        None
+    };
+    let text = text.ok_or_else(|| {
+        Error::config(format!(
+            "{} is missing or is not a regular file.",
+            file.display()
+        ))
+    })?;
+    text.parse::<toml::Table>()
+        .map_err(|e| Error::config(format!("{}: {}", file.display(), e.message())))
+}
+
+fn strings(table: &toml::Table, section: &str, key: &str, shown: &str) -> Result<Vec<String>> {
+    let Some(value) = table
+        .get(section)
+        .and_then(|v| v.as_table())
+        .and_then(|t| t.get(key))
+    else {
+        return Ok(Vec::new());
+    };
+    let array = value.as_array().ok_or_else(|| {
+        Error::config(format!(
+            "{shown}: {section}.{key} must be an array of strings."
+        ))
+    })?;
+    array
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            v.as_str().map(str::to_owned).ok_or_else(|| {
+                Error::config(format!(
+                    "{shown}: {section}.{key}[{}] must be a string.",
+                    i + 1
+                ))
+            })
+        })
+        .collect()
+}
+
+/// One `[[compose]]` entry.
+fn compose_entries(table: &toml::Table, shown: &str) -> Result<Vec<(String, bool)>> {
+    let Some(value) = table.get("compose") else {
+        return Ok(Vec::new());
+    };
+    let array = value.as_array().ok_or_else(|| {
+        Error::config(format!(
+            "{shown}: compose must be a list of [[compose]] tables."
+        ))
+    })?;
+    let mut out = Vec::new();
+    for (i, item) in array.iter().enumerate() {
+        let place = format!("{shown}: compose[{}]", i + 1);
+        let item = item
+            .as_table()
+            .ok_or_else(|| Error::config(format!("{place}: must be a table.")))?;
+        if let Some(key) = item
+            .keys()
+            .find(|k| !matches!(k.as_str(), "file" | "database"))
+        {
+            return Err(Error::config(format!("{place}: unknown key {key}.")));
+        }
+        let file = item
+            .get("file")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| Error::config(format!("{place}: file must be a string.")))?;
+        let database = match item.get("database") {
+            None => false,
+            Some(v) => v.as_bool().ok_or_else(|| {
+                Error::config(format!("{place}: database must be true or false."))
+            })?,
+        };
+        out.push((file.to_owned(), database));
+    }
+    Ok(out)
+}
+
+/// The entries of one list from the parsed `config.toml` (`shown` names the
+/// file in messages).
+///
+/// # Errors
+/// Configuration error (exit 3) naming the first problem.
+pub fn from_table(
+    table: &toml::Table,
+    shown: &str,
+    root: &Path,
+    list: List,
+    check_paths: bool,
+) -> Result<Vec<String>> {
+    let kind = list.kind();
+    let (name, found): (&str, Vec<String>) = match list {
+        List::BackupTargets => (
+            "backup.targets",
+            strings(table, "backup", "targets", shown)?,
+        ),
+        List::HealthcheckUrls => (
+            "healthcheck.urls",
+            strings(table, "healthcheck", "urls", shown)?,
+        ),
+        List::ManagedCompose | List::DatabaseCompose => {
+            let all = compose_entries(table, shown)?;
+            let mut checked = Vec::new();
+            for (i, (file, _)) in all.iter().enumerate() {
+                check_entry(
+                    kind,
+                    file,
+                    &format!("{shown}: compose[{}]", i + 1),
+                    root,
+                    check_paths && list == List::ManagedCompose,
+                )?;
+                checked.push(file.clone());
+            }
+            let mut seen = HashSet::new();
+            for (i, file) in checked.iter().enumerate() {
+                if !seen.insert(file.as_str()) {
+                    return Err(Error::config(format!(
+                        "{shown}: compose[{}]: duplicate entry.",
+                        i + 1
+                    )));
+                }
+            }
+            let wanted: Vec<String> = all
+                .into_iter()
+                .filter(|(_, database)| list == List::ManagedCompose || *database)
+                .map(|(file, _)| file)
+                .collect();
+            if check_paths && list == List::DatabaseCompose {
+                for file in &wanted {
+                    check_entry(kind, file, &format!("{shown}: compose"), root, true)?;
+                }
+            }
+            (
+                if list == List::ManagedCompose {
+                    "compose"
+                } else {
+                    "compose with database = true"
+                },
+                wanted,
+            )
+        }
+    };
+    if list != List::ManagedCompose && list != List::DatabaseCompose {
+        let mut seen = HashSet::new();
+        for (i, entry) in found.iter().enumerate() {
+            check_entry(
+                kind,
+                entry,
+                &format!("{shown}: {name}[{}]", i + 1),
+                root,
+                check_paths,
+            )?;
+            if !seen.insert(entry.as_str()) {
+                return Err(Error::config(format!(
+                    "{shown}: {name}[{}]: duplicate entry.",
+                    i + 1
+                )));
+            }
+        }
+    }
+    if found.is_empty() {
+        return Err(Error::config(format!(
+            "{shown}: {name} contains no entries."
+        )));
+    }
+    Ok(found)
 }
 
 /// The entries of one list, with the success message of Bash.
@@ -173,8 +360,7 @@ pub fn entries(
     list: List,
     check_paths: bool,
 ) -> Result<Vec<String>> {
-    let file = paths.config_dir().join(list.file_name());
-    let found = load(paths.root(), &file, list.kind(), check_paths)?;
+    let found = entries_quiet(paths, list, check_paths)?;
     let count = found.len();
     let word = list.kind().word();
     logger.info(&if list.kind() == Kind::Url {
@@ -192,8 +378,14 @@ pub fn entries(
 /// # Errors
 /// See [`load`].
 pub fn entries_quiet(paths: &Paths, list: List, check_paths: bool) -> Result<Vec<String>> {
-    let file = paths.config_dir().join(list.file_name());
-    load(paths.root(), &file, list.kind(), check_paths)
+    let table = read_config(paths)?;
+    from_table(
+        &table,
+        &config_file(paths).display().to_string(),
+        paths.root(),
+        list,
+        check_paths,
+    )
 }
 
 /// `axiom lists validate`: all four lists. `check_targets` controls the
@@ -343,13 +535,12 @@ mod tests {
         assert!(load(b.paths.root(), &file, Kind::Backup, false).is_err());
     }
 
+    const TOML_LISTS: &str = "[backup]\ntargets = [\"/srv\"]\n\n[healthcheck]\nurls = [\"https://h/x\"]\n\n[[compose]]\nfile = \"/opt/a/compose.yml\"\ndatabase = true\n\n[[compose]]\nfile = \"/opt/b/compose.yml\"\n";
+
     #[test]
     fn validate_reports_each_list_the_way_bash_does() {
         let b = Bench::new();
-        write_list(&b, "backup-targets.list", "/srv\n");
-        write_list(&b, "managed-compose.list", "/opt/a/compose.yml\n");
-        write_list(&b, "database-compose.list", "/opt/a/compose.yml\n");
-        write_list(&b, "healthcheck-urls.list", "https://h/x\n");
+        b.write("etc/axiom/config.toml", TOML_LISTS);
         let (logger, buffer) = chatty_logger();
         validate(&b.paths, &logger, false, false).unwrap();
         let log = buffer.text();
@@ -358,12 +549,114 @@ mod tests {
             "{log}"
         );
         assert!(
+            log.contains("compose list is syntactically valid (2 entries; existence not checked).")
+        );
+        assert!(
             log.contains("compose list is syntactically valid (1 entries; existence not checked).")
         );
         assert!(log.contains("url list is syntactically valid (1 entries)."));
         // existence of backup targets is separate from the rest
         b.write("opt/a/compose.yml", "");
+        b.write("opt/b/compose.yml", "");
         assert!(validate(&b.paths, &b.logger, true, false).is_ok());
         assert!(validate(&b.paths, &b.logger, true, true).is_err());
+    }
+
+    #[test]
+    fn the_database_flag_selects_the_database_projects_in_file_order() {
+        let b = Bench::new();
+        b.write("etc/axiom/config.toml", TOML_LISTS);
+        assert_eq!(
+            entries_quiet(&b.paths, List::ManagedCompose, false).unwrap(),
+            ["/opt/a/compose.yml", "/opt/b/compose.yml"]
+        );
+        assert_eq!(
+            entries_quiet(&b.paths, List::DatabaseCompose, false).unwrap(),
+            ["/opt/a/compose.yml"]
+        );
+    }
+
+    #[test]
+    fn every_toml_problem_names_the_file_and_the_entry() {
+        let b = Bench::new();
+        let file = config_file(&b.paths);
+        for (text, list, message) in [
+            (
+                "",
+                List::BackupTargets,
+                "backup.targets contains no entries.",
+            ),
+            (
+                "[backup]\ntargets = [\"rel\"]",
+                List::BackupTargets,
+                "backup.targets[1]: expected an absolute path without whitespace.",
+            ),
+            (
+                "[backup]\ntargets = [\"/a\", \"/a\"]",
+                List::BackupTargets,
+                "backup.targets[2]: duplicate entry.",
+            ),
+            (
+                "[backup]\ntargets = [1]",
+                List::BackupTargets,
+                "backup.targets[1] must be a string.",
+            ),
+            (
+                "[backup]\ntargets = \"x\"",
+                List::BackupTargets,
+                "backup.targets must be an array of strings.",
+            ),
+            (
+                "[healthcheck]\nurls = [\"ftp://x\"]",
+                List::HealthcheckUrls,
+                "healthcheck.urls[1]: expected an http(s) URL without whitespace or credentials.",
+            ),
+            (
+                "[[compose]]\nfile = \"/a/b.txt\"",
+                List::ManagedCompose,
+                "compose[1]: Compose entries must end in .yml or .yaml.",
+            ),
+            (
+                "[[compose]]\nfile = \"/a/b.yml\"\nx = 1",
+                List::ManagedCompose,
+                "compose[1]: unknown key x.",
+            ),
+            (
+                "[[compose]]\nfile = \"/a/b.yml\"\ndatabase = \"yes\"",
+                List::ManagedCompose,
+                "compose[1]: database must be true or false.",
+            ),
+            (
+                "[[compose]]\nfile = \"/a/b.yml\"\n[[compose]]\nfile = \"/a/b.yml\"",
+                List::ManagedCompose,
+                "compose[2]: duplicate entry.",
+            ),
+            (
+                "[[compose]]\nfile = \"/a/b.yml\"",
+                List::DatabaseCompose,
+                "compose with database = true contains no entries.",
+            ),
+        ] {
+            b.write("etc/axiom/config.toml", text);
+            let error = entries_quiet(&b.paths, list, false).unwrap_err();
+            assert_eq!(
+                error.message(),
+                format!("{}: {message}", file.display()),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_or_broken_config_file_is_refused() {
+        let b = Bench::new();
+        assert!(
+            entries_quiet(&b.paths, List::BackupTargets, false)
+                .unwrap_err()
+                .message()
+                .contains("is missing or is not a regular file.")
+        );
+        b.write("etc/axiom/config.toml", "= broken");
+        assert!(entries_quiet(&b.paths, List::BackupTargets, false).is_err());
     }
 }

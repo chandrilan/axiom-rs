@@ -9,6 +9,8 @@ fn main() -> ExitCode {
     // Without handlers a signal would kill the program in the middle of a
     // run; with them the running tool is stopped first and the cleanup runs.
     let _ = axiom::signals::install();
+    // Everything AXIOM creates is private by default.
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let code = axiom::cli::run(
         &args,
         &Paths::system(),

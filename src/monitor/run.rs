@@ -199,7 +199,7 @@ pub fn prepare(
 ) -> Prepared {
     let (settings, bad) = super::Settings::from_config(config);
     let warnings = bad.iter().map(super::Settings::warning).collect();
-    let list = super::MonitorList::load(&paths.config_dir().join("monitor.list"));
+    let list = super::MonitorList::from_config(&crate::lists::config_file(paths));
     let mut options = super::checks::Options::from_config(config);
     let database = paths.history_db();
     if std::fs::symlink_metadata(&database).is_ok_and(|m| m.is_file())

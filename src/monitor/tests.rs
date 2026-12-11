@@ -298,7 +298,6 @@ fn server() -> Bench {
     let b = Bench::new();
     let root = b.dir.path().display().to_string();
     // files
-    b.write("etc/axiom/monitor.list", &fixture("monitor-list"));
     let state_files = fixture("state-files");
     for name in [
         "last-nightly",
@@ -340,7 +339,16 @@ fn server() -> Bench {
             "db\n",
         );
     }
-    b.write("etc/axiom/managed-compose.list", &list);
+    let managed: Vec<String> = list.lines().map(str::to_owned).collect();
+    let legacy_dir = tempfile::tempdir().unwrap();
+    let legacy = legacy_dir.path().join("monitor.list");
+    std::fs::write(&legacy, fixture("monitor-list")).unwrap();
+    let config = format!(
+        "{}\n{}",
+        crate::migrate::render_lists(&[], &managed, &[], &[]),
+        crate::migrate::render_monitor(&MonitorList::load(&legacy))
+    );
+    b.write("etc/axiom/config.toml", &config);
     // programs
     b.route("docker info", "ok\n");
     let ps = fixture("docker-ps");
@@ -433,7 +441,7 @@ fn context(b: &Bench, now: i64, started_by_tick: bool) -> std::sync::Arc<Ctx> {
         paths: b.paths.clone(),
         runner: b.runner.clone(),
         settings: Settings::default(),
-        list: MonitorList::load(&b.paths.config_dir().join("monitor.list")),
+        list: MonitorList::from_config(&crate::lists::config_file(&b.paths)),
         options: Options {
             timeshift_enabled: Some(true),
             hostname: "srv".to_owned(),
@@ -862,13 +870,13 @@ fn tick_started_monitor_reports_the_missing_cron_line() {
 #[test]
 fn invalid_monitor_list_is_reported_with_threshold_one() {
     let b = server();
-    b.write("etc/axiom/monitor.list", "bogus|x\n");
+    b.write("etc/axiom/config.toml", "[monitor]\nbogus = 1\n");
     let results = run_checks(&b, false);
     let r = find(&results, "monitor:list");
     assert_eq!(r.threshold, Some(1));
     assert!(
         r.detail
-            .ends_with("monitor.list: line 1: unknown entry type")
+            .ends_with("config.toml: monitor.bogus: unknown key")
     );
 }
 
@@ -1088,5 +1096,61 @@ fn a_blocked_check_is_reported_as_hang_after_the_deadline() {
     assert!(
         find(&results, "raid:mdstat").ok,
         "the other checks still report"
+    );
+}
+
+#[test]
+fn toml_monitor_tables_are_read_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[monitor]\ncontainers = [\"db\"]\nservices = [\"crowdsec\"]\nignore_container = \"^tmp-\"\n\n[[monitor.http]]\nname = \"Web\"\nurl = \"https://a.example/x\"\ncodes = [200, 301]\npattern = \"ok.*\"\n",
+    )
+    .unwrap();
+    let list = MonitorList::from_config(&path);
+    assert_eq!(list.problem, None);
+    assert_eq!(list.http[0].codes, ["200", "301"]);
+    assert_eq!(list.containers, ["db"]);
+    assert_eq!(list.services, ["crowdsec"]);
+    assert!(list.ignore_containers.unwrap().is_match("tmp-1"));
+    for (text, problem) in [
+        (
+            "[monitor]\ncontainers = [\"-x\"]",
+            "monitor.containers[1]: invalid container entry",
+        ),
+        (
+            "[monitor]\nservices = [\"a b\"]",
+            "monitor.services[1]: invalid service entry",
+        ),
+        (
+            "[monitor]\nignore_container = \"(\"",
+            "monitor.ignore_container: invalid regular expression",
+        ),
+        (
+            "[monitor]\n[[monitor.http]]\nname = \"n\"\nurl = \"https://a\"\ncodes = [20]",
+            "monitor.http[1]: invalid http entry",
+        ),
+        (
+            "[monitor]\n[[monitor.http]]\nname = \"n\"\nurl = \"https://a\"\npattern = \"(\"",
+            "monitor.http[1]: invalid regular expression",
+        ),
+        ("[monitor]\nother = 1", "monitor.other: unknown key"),
+        (
+            "[monitor]\ncontainers = \"db\"",
+            "monitor.containers must be an array of strings",
+        ),
+        ("= broken", "not valid TOML: "),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let found = MonitorList::from_config(&path).problem.unwrap_or_default();
+        assert!(found.starts_with(problem), "{text}: {found}");
+    }
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(MonitorList::from_config(&path).problem, None);
+    assert!(
+        MonitorList::from_config(&dir.path().join("none.toml"))
+            .problem
+            .is_some()
     );
 }

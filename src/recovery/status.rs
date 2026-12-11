@@ -187,13 +187,10 @@ impl Status<'_> {
         } else {
             let _ = writeln!(out, "aio-state: unknown (docker is not installed)");
         }
-        let list = paths.config_dir().join(List::ManagedCompose.file_name());
-        match fs::read_to_string(&list) {
-            Ok(text) => {
-                for file in text
-                    .lines()
-                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                {
+        let list = crate::lists::config_file(paths);
+        match crate::lists::entries_quiet(paths, List::ManagedCompose, false) {
+            Ok(files) => {
+                for file in files.iter().map(String::as_str) {
                     let command = Command::new(
                         "docker",
                         &[

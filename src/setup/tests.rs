@@ -1,0 +1,205 @@
+use super::*;
+use crate::testing::{Bench, chatty_logger};
+
+fn read(b: &Bench, name: &str) -> String {
+    fs::read_to_string(b.paths.config_dir().join(name)).unwrap()
+}
+
+#[test]
+fn a_new_file_gets_every_setting_of_its_kind() {
+    let (text, added) = synced(Kind::Local, None).unwrap();
+    assert!(text.starts_with("# AXIOM configuration."));
+    assert!(text.contains("CONFIG_VERSION = 1\n"));
+    assert!(text.contains("HOSTNAME = \"\"\n"));
+    assert!(text.contains("# [[compose]]"));
+    assert!(!text.contains("BORG_PASSPHRASE"));
+    assert!(added.contains(&"HOSTNAME".to_owned()));
+    assert!(text.parse::<toml::Table>().is_ok());
+    let (secrets, _) = synced(Kind::Secret, None).unwrap();
+    assert!(secrets.contains("BORG_PASSPHRASE = \"\"\n") && !secrets.contains("HOSTNAME"));
+}
+
+#[test]
+fn existing_content_is_kept_and_new_keys_stay_above_the_first_table() {
+    let old = "# mine\nHOSTNAME = \"srv.example.org\"   # keep\nUNKNOWN_KEY = 1\n\n[backup]\ntargets = [\"/a\"]\n";
+    let (text, added) = synced(Kind::Local, Some(old)).unwrap();
+    assert!(text.starts_with("# mine\nHOSTNAME = \"srv.example.org\"   # keep\nUNKNOWN_KEY = 1\n"));
+    assert!(text.ends_with("[backup]\ntargets = [\"/a\"]\n"));
+    assert!(!added.contains(&"HOSTNAME".to_owned()));
+    let table: toml::Table = text.parse().unwrap();
+    assert!(table.contains_key("EMAIL_ADDRESS"));
+    assert_eq!(table["backup"]["targets"].as_array().unwrap().len(), 1);
+    assert!(
+        !table["backup"]
+            .as_table()
+            .unwrap()
+            .contains_key("EMAIL_ADDRESS")
+    );
+}
+
+#[test]
+fn a_complete_file_is_returned_unchanged() {
+    let (full, _) = synced(Kind::Secret, None).unwrap();
+    let (again, added) = synced(Kind::Secret, Some(&full)).unwrap();
+    assert_eq!((again, added.len()), (full, 0));
+}
+
+#[test]
+fn a_file_without_a_final_newline_gets_new_keys_on_their_own_line() {
+    let (text, _) = synced(Kind::Secret, Some("MATRIX_TOKEN = \"abcdefgh\"")).unwrap();
+    assert!(text.starts_with("MATRIX_TOKEN = \"abcdefgh\"\n\n# added"));
+    assert!(text.parse::<toml::Table>().is_ok());
+}
+
+#[test]
+fn invalid_toml_is_a_configuration_error() {
+    let error = synced(Kind::Local, Some("= nope")).unwrap_err();
+    assert!(error.message().starts_with("config.toml: "));
+}
+
+#[test]
+fn sync_creates_both_files_private_and_reports_open_settings() {
+    let b = Bench::new();
+    let (logger, log) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    config_sync(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    for name in ["config.toml", "secrets.toml"] {
+        let mode = fs::metadata(b.paths.config_dir().join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+    let text = log.text();
+    assert!(text.contains("config.toml: created."));
+    assert!(text.contains("Configuration files synchronized. Existing content was preserved."));
+    assert!(
+        text.contains("Required settings that still need a value: HOSTNAME, EMAIL_ADDRESS"),
+        "{text}"
+    );
+    // second run changes nothing
+    let before = read(&b, "config.toml");
+    config_sync(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    assert_eq!(read(&b, "config.toml"), before);
+}
+
+#[test]
+fn sync_adds_only_what_is_missing_and_says_so() {
+    let b = Bench::new();
+    b.write(
+        "etc/axiom/config.toml",
+        "CONFIG_VERSION = 1\nHOSTNAME = \"srv.example.org\"\n",
+    );
+    fs::set_permissions(
+        b.paths.config_dir().join("config.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let (logger, log) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    config_sync(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    let text = log.text();
+    assert!(
+        text.contains("config.toml: added settings: EMAIL_ADDRESS,"),
+        "{text}"
+    );
+    assert!(
+        read(&b, "config.toml").starts_with("CONFIG_VERSION = 1\nHOSTNAME = \"srv.example.org\"\n")
+    );
+}
+
+#[test]
+fn sync_gives_up_while_a_maintenance_run_is_active() {
+    let b = Bench::new();
+    let (logger, _) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    let _held = locks.maintenance().unwrap().unwrap();
+    let other = Locks::open(b.paths.lock_dir()).unwrap();
+    let error = config_sync(&b.paths, &logger, &other, OwnerCheck::Ignore).unwrap_err();
+    assert!(error.message().contains("Another maintenance run"));
+}
+
+#[test]
+fn setup_makes_the_private_directories_and_then_syncs() {
+    let b = Bench::new();
+    let (logger, log) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    assert!(b.paths.config_dir().join("secrets.toml").is_file());
+    assert!(
+        log.text()
+            .ends_with("Setup finished. Fill in the required settings, then run 'axiom check'.\n")
+            || log
+                .text()
+                .contains("Setup finished. Fill in the required settings, then run 'axiom check'.")
+    );
+}
+
+fn valid_config(b: &Bench) -> Config {
+    b.write(
+        "etc/axiom/config.toml",
+        "[backup]\ntargets = [\"/srv\"]\n[healthcheck]\nurls = [\"https://h/x\"]\n[[compose]]\nfile = \"/srv/c.yml\"\ndatabase = true\n",
+    );
+    b.write("srv/c.yml", "");
+    Config::default()
+}
+
+#[test]
+fn check_reports_missing_directories_tools_and_lists() {
+    let b = Bench::new();
+    let report = check(&b.paths, &Config::default(), &|_| true);
+    let joined = report.errors.join("\n");
+    assert!(
+        joined.contains("is missing; run 'axiom setup'."),
+        "{joined}"
+    );
+    assert!(joined.contains("borg is not installed."));
+    assert!(joined.contains("config.toml is missing"));
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w == "smartctl is not installed.")
+    );
+    assert!(!report.warnings.iter().any(|w| w.starts_with("timeshift")));
+}
+
+#[test]
+fn a_prepared_installation_passes_the_check() {
+    let b = Bench::new();
+    for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let config = valid_config(&b);
+    let report = check(&b.paths, &config, &|_| false);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn check_warns_about_timeshift_only_when_it_is_enabled() {
+    let b = Bench::new();
+    let config = Config::with_values(vec![(
+        "TIMESHIFT_ENABLED",
+        crate::config::Value::Bool(true),
+    )]);
+    let report = check(&b.paths, &config, &|t| t == "timeshift");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w == "timeshift is not installed.")
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("Timeshift is enabled but"))
+    );
+}

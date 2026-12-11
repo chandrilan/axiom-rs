@@ -108,8 +108,8 @@ fn a_busy_system_shows_boot_runs_ages_incidents_and_services() {
     }
     idle_routes(&bench.runner);
     bench.write(
-        "etc/axiom/managed-compose.list",
-        "# comment\n\n/srv/a/compose.yml\n/srv/b/compose.yml\n",
+        "etc/axiom/config.toml",
+        "[[compose]]\nfile = \"/srv/a/compose.yml\"\n\n[[compose]]\nfile = \"/srv/b/compose.yml\"\n",
     );
     bench.route(
         "docker compose -f /srv/a/compose.yml ps --services --status running",

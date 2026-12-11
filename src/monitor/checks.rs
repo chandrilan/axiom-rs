@@ -85,12 +85,6 @@ pub struct Ctx {
 /// Time for all checks together.
 pub const JOB_DEADLINE: Duration = Duration::from_mins(2);
 
-impl Ctx {
-    pub(crate) fn compose_list(&self) -> PathBuf {
-        self.paths.config_dir().join("managed-compose.list")
-    }
-}
-
 type Job = Box<dyn FnOnce(&Ctx) -> Vec<CheckResult> + Send>;
 
 fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
@@ -136,7 +130,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
 pub fn collect(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
     let mut out = Vec::new();
     if let Some(problem) = &ctx.list.problem {
-        let path = ctx.paths.config_dir().join("monitor.list");
+        let path = crate::lists::config_file(&ctx.paths);
         out.push(CheckResult::fail_now(
             "monitor:list",
             &format!("{}: {problem}", path.display()),

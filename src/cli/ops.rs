@@ -1307,3 +1307,68 @@ pub(super) fn lists_validate(
     }
     crate::lists::validate(paths, &services.logger, !syntax_only, !syntax_only)
 }
+
+/// Logger and lock directory for the commands that run before the
+/// configuration exists (`setup`, `config sync`, `config migrate`).
+fn bootstrap(paths: &Paths, debug: bool, clock: &Clock) -> Result<(Logger, Locks)> {
+    let logger = logger(paths, Redactor::new(), debug, clock);
+    Ok((logger, Locks::open(paths.lock_dir())?))
+}
+
+/// `axiom setup`.
+pub(super) fn setup(paths: &Paths, owner: OwnerCheck, debug: bool, clock: &Clock) -> Result<()> {
+    super::require_root(owner)?;
+    let (logger, locks) = bootstrap(paths, debug, clock)?;
+    crate::setup::setup(paths, &logger, &locks, owner)
+}
+
+/// `axiom config sync`.
+pub(super) fn config_sync(
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+) -> Result<()> {
+    super::require_root(owner)?;
+    let (logger, locks) = bootstrap(paths, debug, clock)?;
+    crate::setup::config_sync(paths, &logger, &locks, owner)
+}
+
+/// `axiom config migrate`.
+pub(super) fn config_migrate(
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+) -> Result<()> {
+    super::require_root(owner)?;
+    let (logger, locks) = bootstrap(paths, debug, clock)?;
+    let Some(_maintenance) = locks.maintenance()? else {
+        return Err(Error::failure(
+            "Another maintenance run is active; try again later.",
+        ));
+    };
+    crate::migrate::run(paths, &logger)
+}
+
+/// `axiom check`: prints every problem; failure if there is an error.
+pub(super) fn check(services: &Services, paths: &Paths, out: &mut dyn Write) -> Result<()> {
+    let missing = |tool: &str| crate::exec::require_tools(PRODUCTION_PATH, &[tool]).is_err();
+    let report = crate::setup::check(paths, &services.config, &missing);
+    for warning in &report.warnings {
+        services.logger.warn(warning);
+    }
+    for error in &report.errors {
+        services.logger.error(error);
+    }
+    if report.errors.is_empty() {
+        writeln!(out, "All checks passed.")
+            .map_err(|e| Error::failure(format!("Cannot write the output: {e}.")))?;
+        Ok(())
+    } else {
+        Err(Error::config(format!(
+            "{} check(s) failed.",
+            report.errors.len()
+        )))
+    }
+}

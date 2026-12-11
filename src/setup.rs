@@ -1,0 +1,317 @@
+//! `axiom setup`, `axiom config sync` and `axiom check`
+//! (`docs/behaviour/cli.md`, `docs/behaviour/configuration.md`).
+
+use crate::config::{CONFIG_VERSION, Config, Kind, SCHEMA};
+use crate::error::{Error, Result};
+use crate::fsutil::{self, OwnerCheck};
+use crate::lists::{self, List};
+use crate::lock::Locks;
+use crate::log::Logger;
+use crate::paths::Paths;
+use std::fmt::Write as _;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+/// What the first lines of a new `config.toml` show about the lists.
+const LISTS_TEMPLATE: &str = r#"
+# The lists (see the README). Uncomment and fill in.
+#
+# [backup]
+# targets = ["/opt/docker", "/home"]
+#
+# [healthcheck]
+# urls = ["https://matrix.example.org/_matrix/client/versions"]
+#
+# [[compose]]                # managed Compose projects, in start order
+# file = "/opt/docker/mariadb/compose.yml"
+# database = true           # a database project (dumped for the backup)
+#
+# [monitor]
+# containers = ["extra-container"]
+# services = ["crowdsec"]
+# ignore_container = "^nextcloud-aio-memories$"
+#
+# [[monitor.http]]
+# name = "Matrix"
+# url = "https://matrix.example.org/_matrix/client/versions"
+# codes = [200]
+# pattern = ""
+"#;
+
+fn header(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Local => "# AXIOM configuration. Empty value = not set.\n",
+        Kind::Secret => "# AXIOM secrets. Keep this file private (root, mode 0600).\n",
+    }
+}
+
+fn file_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Local => "config.toml",
+        Kind::Secret => "secrets.toml",
+    }
+}
+
+fn default_line(key: &str) -> String {
+    if key == "CONFIG_VERSION" {
+        format!("{key} = {CONFIG_VERSION}")
+    } else {
+        format!("{key} = \"\"")
+    }
+}
+
+/// The text of `kind` with the missing settings added. Existing text stays
+/// byte for byte; the new lines go before the first table so that they stay
+/// top-level keys. Returns the new text and the added keys.
+///
+/// # Errors
+/// Configuration error if the existing text is not valid TOML.
+pub fn synced(kind: Kind, existing: Option<&str>) -> Result<(String, Vec<String>)> {
+    let table = match existing {
+        Some(text) => text
+            .parse::<toml::Table>()
+            .map_err(|e| Error::config(format!("{}: {}", file_name(kind), e.message())))?,
+        None => toml::Table::new(),
+    };
+    let missing: Vec<&str> = SCHEMA
+        .iter()
+        .filter(|s| s.kind == kind && !table.contains_key(s.key))
+        .map(|s| s.key)
+        .collect();
+    let mut block = String::new();
+    for key in &missing {
+        let _ = writeln!(block, "{}", default_line(key));
+    }
+    let added: Vec<String> = missing.iter().map(|k| (*k).to_owned()).collect();
+    let Some(text) = existing else {
+        let mut text = String::from(header(kind));
+        text.push_str(&block);
+        if kind == Kind::Local {
+            text.push_str(LISTS_TEMPLATE);
+        }
+        return Ok((text, added));
+    };
+    if missing.is_empty() {
+        return Ok((text.to_owned(), added));
+    }
+    let mut out = String::new();
+    let mut offset = 0;
+    let mut inserted = false;
+    for line in text.split_inclusive('\n') {
+        if !inserted && line.trim_start().starts_with('[') {
+            out.push_str(&text[..offset]);
+            ensure_blank_line(&mut out);
+            out.push_str("# added by 'axiom config sync'\n");
+            out.push_str(&block);
+            out.push('\n');
+            out.push_str(&text[offset..]);
+            inserted = true;
+            break;
+        }
+        offset += line.len();
+    }
+    if !inserted {
+        out.push_str(text);
+        if !out.is_empty() {
+            ensure_blank_line(&mut out);
+        }
+        out.push_str("# added by 'axiom config sync'\n");
+        out.push_str(&block);
+    }
+    let check = out
+        .parse::<toml::Table>()
+        .map_err(|e| Error::failure(format!("{}: {}", file_name(kind), e.message())))?;
+    if missing.iter().any(|k| !check.contains_key(*k)) {
+        return Err(Error::failure(format!(
+            "{}: the new settings did not end up at the top level.",
+            file_name(kind)
+        )));
+    }
+    Ok((out, added))
+}
+
+fn ensure_blank_line(text: &mut String) {
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    if !text.ends_with("\n\n") {
+        text.push('\n');
+    }
+}
+
+/// Settings that are required and still empty or missing.
+fn required_open(kind: Kind, text: &str) -> Vec<&'static str> {
+    let table = text.parse::<toml::Table>().unwrap_or_default();
+    SCHEMA
+        .iter()
+        .filter(|s| s.kind == kind && s.required)
+        .filter(|s| match table.get(s.key) {
+            None => true,
+            Some(toml::Value::String(v)) => v.is_empty(),
+            Some(_) => false,
+        })
+        .map(|s| s.key)
+        .collect()
+}
+
+/// `axiom config sync`.
+///
+/// # Errors
+/// Failure if another maintenance run is active, a file is not valid TOML
+/// or cannot be written; configuration error for unsafe files.
+pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -> Result<()> {
+    let Some(_maintenance) = locks.maintenance()? else {
+        return Err(Error::failure(
+            "Another maintenance run is active; try again later.",
+        ));
+    };
+    let dir = paths.config_dir();
+    fs::create_dir_all(&dir)?;
+    let meta = fs::symlink_metadata(&dir)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(Error::config(format!(
+            "{} must be a real directory.",
+            dir.display()
+        )));
+    }
+    // A new directory is 0755; an existing one only loses write access
+    // for group and others.
+    let mode = meta.permissions().mode() & 0o7777;
+    let wanted = if mode == 0 { 0o755 } else { mode & !0o022 };
+    if mode != wanted {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(wanted))?;
+    }
+    fsutil::check_not_writable_by_others(&dir, owner)?;
+    let mut open = Vec::new();
+    for kind in [Kind::Local, Kind::Secret] {
+        let file = dir.join(file_name(kind));
+        let existing = match fs::symlink_metadata(&file) {
+            Err(_) => None,
+            Ok(m) if m.file_type().is_file() => {
+                fsutil::check_private(&file, owner)?;
+                Some(fs::read_to_string(&file)?)
+            }
+            Ok(_) => {
+                return Err(Error::config(format!(
+                    "{} must be a regular file.",
+                    file.display()
+                )));
+            }
+        };
+        let (text, added) = synced(kind, existing.as_deref())?;
+        if existing.as_deref() != Some(text.as_str()) {
+            fsutil::write_atomic(&file, text.as_bytes(), 0o600)?;
+            if existing.is_none() {
+                logger.info(&format!("{}: created.", file.display()));
+            }
+        }
+        if !added.is_empty() && existing.is_some() {
+            logger.info(&format!(
+                "{}: added settings: {}",
+                file.display(),
+                added.join(", ")
+            ));
+        }
+        open.extend(required_open(kind, &text));
+    }
+    logger.info("Configuration files synchronized. Existing content was preserved.");
+    if !open.is_empty() {
+        logger.warn(&format!(
+            "Required settings that still need a value: {}",
+            open.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// `axiom setup`: private directories, then `config sync`.
+///
+/// # Errors
+/// See [`config_sync`]; also a failure to create a directory.
+pub fn setup(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -> Result<()> {
+    for dir in [
+        paths.state_dir(),
+        paths.log_dir(),
+        paths.run_dir(),
+        paths.lock_dir(),
+    ] {
+        fsutil::create_private_dir(&dir)?;
+        fsutil::check_private(&dir, owner)?;
+    }
+    config_sync(paths, logger, locks, owner)?;
+    logger.info("Setup finished. Fill in the required settings, then run 'axiom check'.");
+    Ok(())
+}
+
+/// The result of `axiom check`.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Tools every installation needs, and tools that are only warned about.
+const NEEDED_TOOLS: [&str; 3] = ["borg", "docker", "mail"];
+const USEFUL_TOOLS: [&str; 3] = ["smartctl", "needrestart", "timeshift"];
+
+/// `axiom check`: everything that must be in place before the first run;
+/// changes nothing. `tool_missing` answers whether a program is absent.
+#[must_use]
+pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool) -> Report {
+    let mut report = Report::default();
+    for dir in [paths.state_dir(), paths.log_dir(), paths.run_dir()] {
+        if !dir.is_dir() {
+            report
+                .errors
+                .push(format!("{} is missing; run 'axiom setup'.", dir.display()));
+        }
+    }
+    for tool in NEEDED_TOOLS {
+        if tool_missing(tool) {
+            report.errors.push(format!("{tool} is not installed."));
+        }
+    }
+    let timeshift_wanted = config
+        .flag("TIMESHIFT_ENABLED")
+        .unwrap_or_else(|| paths.timeshift_conf().is_file());
+    for tool in USEFUL_TOOLS {
+        if tool_missing(tool) && (tool != "timeshift" || timeshift_wanted) {
+            report.warnings.push(format!("{tool} is not installed."));
+        }
+    }
+    for list in List::ALL {
+        if let Err(error) = lists::entries_quiet(paths, list, true) {
+            report.errors.push(error.message().to_owned());
+        }
+    }
+    let (_, bad) = crate::monitor::Settings::from_config(config);
+    for item in &bad {
+        report
+            .warnings
+            .push(crate::monitor::Settings::warning(item));
+    }
+    if let Some(day) = config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY")
+        && day > 7
+    {
+        report.warnings.push(format!(
+            "NEXTCLOUD_APP_UPDATE_WEEKDAY must be 0 to 7 (got {day}); 6 is used."
+        ));
+    }
+    if timeshift_wanted && !paths.timeshift_conf().is_file() {
+        report.warnings.push(format!(
+            "Timeshift is enabled but {} does not exist; run 'axiom timeshift setup'.",
+            paths.timeshift_conf().display()
+        ));
+    }
+    let schedule = crate::tick::conf::Config::load(paths);
+    if let Some(error) = schedule.error {
+        report.errors.push(format!(
+            "{}: {error}",
+            crate::tick::conf::Config::file(paths).display()
+        ));
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests;

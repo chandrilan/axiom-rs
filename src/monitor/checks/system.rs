@@ -147,9 +147,9 @@ fn container_states(ctx: &Ctx, details: &str, expected: usize) -> Vec<CheckResul
 }
 
 pub(super) fn stacks(ctx: &Ctx) -> Vec<CheckResult> {
-    let list = ctx.compose_list();
-    let readable = fs::symlink_metadata(&list).is_ok_and(|m| m.file_type().is_file());
-    let Some(text) = readable.then(|| fs::read_to_string(&list).ok()).flatten() else {
+    let Ok(files) =
+        crate::lists::entries_quiet(&ctx.paths, crate::lists::List::ManagedCompose, false)
+    else {
         return vec![CheckResult::fail_now(
             "stack:list",
             "the managed Compose list is missing, unsafe or unreadable",
@@ -157,10 +157,7 @@ pub(super) fn stacks(ctx: &Ctx) -> Vec<CheckResult> {
     };
     let mut out = Vec::new();
     let mut entries = 0;
-    for file in text
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
+    for file in files.iter().map(String::as_str) {
         entries += 1;
         let name = std::path::Path::new(file)
             .parent()

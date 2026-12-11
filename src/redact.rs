@@ -3,7 +3,7 @@
 use std::sync::{Arc, RwLock};
 
 /// Secrets shorter than this are not registered (too many false hits).
-const MIN_SECRET_LEN: usize = 6;
+pub const MIN_SECRET_LEN: usize = 6;
 
 /// Replacement text for a removed secret.
 pub const REDACTED: &str = "[REDACTED]";

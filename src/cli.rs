@@ -57,6 +57,10 @@ Commands:
   signups rebuild   Rebuild the sign-up stack from scratch (weekly tick job, off by default)
   notify test [info|alert] [TEXT]  Send a test message
   lists validate [--syntax-only]  Check the lists of targets, projects and URLs
+  setup             Create the directories and the configuration files (repeatable)
+  check             Check that everything is in place (changes nothing)
+  config sync       Add the settings that are missing to the configuration files
+  config migrate    Convert the old config.conf, secrets.conf and lists to TOML (once)
   diagnose [--print]  Write a redacted diagnostic export that may be passed on
   dyndns status     Show the last DynDNS run and open problems
   reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
@@ -102,6 +106,20 @@ pub fn run(
     let debug = words.first() == Some(&"--debug");
     if debug {
         words.remove(0);
+    }
+    if !matches!(
+        words.as_slice(),
+        [] | [
+            "help" | "--help" | "-h" | "version" | "--version" | "-V" | "tick",
+            ..
+        ]
+    ) {
+        let _ = crate::logrotate::rotate(
+            paths,
+            std::time::UNIX_EPOCH
+                + std::time::Duration::from_secs(u64::try_from(clock.now).unwrap_or(0)),
+        );
+        record_command(&words, paths, owner, clock);
     }
     match words.as_slice() {
         [] | ["help" | "--help" | "-h"] => {
@@ -178,6 +196,29 @@ pub fn run(
         ["diagnose", ..] => {
             let _ = writeln!(err, "axiom: ERROR: Usage: axiom diagnose [--print]");
             2
+        }
+        ["setup"] => match ops::setup(paths, owner, debug, clock) {
+            Ok(()) => 0,
+            Err(error) => fail(err, &error),
+        },
+        ["config", "sync"] => match ops::config_sync(paths, owner, debug, clock) {
+            Ok(()) => 0,
+            Err(error) => fail(err, &error),
+        },
+        ["config", "migrate"] => match ops::config_migrate(paths, owner, debug, clock) {
+            Ok(()) => 0,
+            Err(error) => fail(err, &error),
+        },
+        ["check"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::check(&services, paths, out)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
         }
         ["config", "validate"] => config_validate(paths, owner, out, err),
         ["health", sub @ ("run" | "accept")] => {
@@ -563,6 +604,59 @@ fn root_command(
 fn fail(err: &mut dyn Write, error: &crate::error::Error) -> u8 {
     let _ = writeln!(err, "axiom: ERROR: {error}");
     error.exit_code()
+}
+
+/// The words of a command that the archive records as `cmd` (manual
+/// runs only), joined as `<word1>-<word2>`; `nightly` and `setup` count
+/// with their first word.
+fn recorded_command(words: &[&str]) -> Option<String> {
+    let name = match words {
+        ["nightly", ..] => "nightly".to_owned(),
+        ["setup", ..] => "setup".to_owned(),
+        ["backup", "run"] => "backup-run".to_owned(),
+        ["updates", "run"] => "updates-run".to_owned(),
+        ["reboot", "run", ..] if !words.contains(&"--test") => "reboot-run".to_owned(),
+        ["aio", "backup"] => "aio-backup".to_owned(),
+        ["apps", "update", ..] => "apps-update".to_owned(),
+        ["boot", "recover"] => "boot-recover".to_owned(),
+        ["timeshift", sub @ ("snapshot" | "setup"), ..] => format!("timeshift-{sub}"),
+        ["config", "sync"] => "config-sync".to_owned(),
+        ["borg", "check", ..] => "borg-check".to_owned(),
+        ["schedule", sub @ ("pause" | "resume" | "run" | "reset"), ..] => {
+            format!("schedule-{sub}")
+        }
+        _ => return None,
+    };
+    Some(name)
+}
+
+/// Records a manual command in the history archive: as root, from a
+/// terminal or `sudo`, never inside the nightly run.
+fn record_command(words: &[&str], paths: &Paths, owner: OwnerCheck, clock: &Clock) {
+    use std::io::IsTerminal;
+    let Some(command) = recorded_command(words) else {
+        return;
+    };
+    let manual = std::env::var_os("SUDO_USER").is_some() || std::io::stdin().is_terminal();
+    let root = owner == OwnerCheck::Ignore || rustix::process::geteuid().is_root();
+    if !root || !manual || std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_some() {
+        return;
+    }
+    let user = std::env::var("SUDO_USER").unwrap_or_else(|_| "root".to_owned());
+    if !paths.history_db().is_file() {
+        return;
+    }
+    if let Ok(history) = crate::history::History::open(&paths.history_db()) {
+        let _ = history.try_record(
+            clock.now,
+            "cmd",
+            None,
+            &[
+                ("c", serde_json::Value::from(command)),
+                ("u", serde_json::Value::from(user)),
+            ],
+        );
+    }
 }
 
 fn require_root(owner: OwnerCheck) -> crate::error::Result<()> {
@@ -1059,5 +1153,26 @@ mod tests {
         let (code, _, err) = run_args(&["config", "validate"]);
         assert_eq!(code, 3);
         assert!(err.contains("axiom setup"));
+    }
+
+    #[test]
+    fn only_manual_changing_commands_are_recorded_by_their_joined_words() {
+        for (words, expected) in [
+            (&["backup", "run"][..], Some("backup-run")),
+            (&["nightly", "--x"], Some("nightly")),
+            (&["setup"], Some("setup")),
+            (
+                &["timeshift", "setup", "--dry-run"],
+                Some("timeshift-setup"),
+            ),
+            (&["timeshift", "status"], None),
+            (&["schedule", "pause", "x"], Some("schedule-pause")),
+            (&["schedule"], None),
+            (&["reboot", "run", "--test"], None),
+            (&["reboot", "run"], Some("reboot-run")),
+            (&["status"], None),
+        ] {
+            assert_eq!(recorded_command(words).as_deref(), expected, "{words:?}");
+        }
     }
 }

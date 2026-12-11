@@ -99,6 +99,18 @@ impl Config {
                 Err(reason) => problems.push(format!("{}: {reason}", setting.key)),
             }
         }
+        for setting in SCHEMA.iter().filter(|s| s.kind == Kind::Secret) {
+            // A secret under six characters is never hidden in logs (V-041).
+            if let Some(Value::Text(text)) = config.values.get(setting.key)
+                && text.chars().count() < crate::redact::MIN_SECRET_LEN
+            {
+                problems.push(format!(
+                    "{}: a secret needs at least {} characters (shorter ones cannot be hidden in logs)",
+                    setting.key,
+                    crate::redact::MIN_SECRET_LEN
+                ));
+            }
+        }
         if let Some(Value::Integer(version)) = config.values.get("CONFIG_VERSION")
             && i64::try_from(*version).ok() != Some(CONFIG_VERSION)
         {

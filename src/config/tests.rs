@@ -157,3 +157,18 @@ fn toml_syntax_errors_name_the_file() {
     assert_eq!(err.exit_code(), 3);
     assert!(err.to_string().contains("config.toml"));
 }
+
+#[test]
+fn a_secret_under_six_characters_is_refused_because_it_cannot_be_hidden() {
+    let short = SECRET.replace("syt_abcdef123456", "abc12");
+    let err = Config::from_tables(&table(LOCAL), &table(&short)).unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("MATRIX_TOKEN: a secret needs at least 6 characters"),
+        "{text}"
+    );
+    assert!(!text.contains("abc12"), "{text}");
+    // an empty optional secret is simply unset
+    let unset = format!("{SECRET}AIO_BORG_PASSPHRASE = \"\"\n");
+    assert!(Config::from_tables(&table(LOCAL), &table(&unset)).is_ok());
+}
