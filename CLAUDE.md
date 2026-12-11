@@ -1,6 +1,6 @@
 # CLAUDE.md (AXIOM, Rust)
 
-Rust rewrite of AXIOM (server and Raspberry Pi maintenance). Plan: `docs/plan.md`. The behaviour reference is the Bash version in the repo `chandrilan/axiom` (read-only, never change it from here).
+Rust rewrite of AXIOM (server and Raspberry Pi maintenance). Plan: `docs/plan.md`. The behaviour reference is the Bash version in the repo `chandrilan/axiom-bash` (read-only, never change it from here).
 
 1. Run `make check` before every commit. It must pass.
 2. Deviations from current behaviour and anything new go into `docs/proposals.md` first; implement only after the operator approved (status `approved`). Proposals of any kind are welcome (features, removal, order, behaviour, result, way of implementation). **Permanent and mandatory:** whenever an AI has an idea or notices anything conceivably better, from a tiny tweak to a full rewrite or removal, it MUST propose it; never keep something just because it is so. The operator always decides.
