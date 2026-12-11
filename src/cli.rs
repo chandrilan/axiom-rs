@@ -745,7 +745,7 @@ fn monitor_command(
     let result = (|| -> crate::error::Result<()> {
         let usage = || {
             crate::error::Error::usage(
-                "Usage: axiom monitor [status|hold [MINUTES]|release|run --dry-run]",
+                "Usage: axiom monitor [status|hold [MINUTES]|release|run --dry-run|log-sample [SINCE]]",
             )
         };
         match args {
@@ -771,6 +771,21 @@ fn monitor_command(
                 require_root(owner)?;
                 let services = ops::services(paths, owner, debug, clock)?;
                 ops::monitor_run(&services, paths, clock, args.len() == 2, out)?;
+            }
+            ["log-sample"] | ["log-sample", _] => {
+                require_root(owner)?;
+                let since = args.get(1).copied().unwrap_or("7d");
+                if !(since.len() <= 6
+                    && since.len() >= 2
+                    && since[..since.len() - 1].bytes().all(|b| b.is_ascii_digit())
+                    && since.ends_with(['s', 'm', 'h', 'd']))
+                {
+                    return Err(crate::error::Error::usage(
+                        "Usage: axiom monitor log-sample [SINCE]  (SINCE like 24h or 7d)",
+                    ));
+                }
+                crate::exec::require_tools(crate::exec::PRODUCTION_PATH, &["docker"])?;
+                let _ = write!(out, "{}", ops::log_sample(paths, since));
             }
             _ => return Err(usage()),
         }

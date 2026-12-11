@@ -3,6 +3,7 @@
 //! below the injected [`Paths`] root, so tests can use real server output.
 
 mod files;
+pub mod logs;
 mod system;
 
 use super::{CheckResult, MonitorList, Settings};
@@ -102,6 +103,9 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("offsite-pull".into(), Box::new(files::offsite_pull)),
         ("timeshift".into(), Box::new(files::timeshift)),
     ];
+    if !ctx.list.log_containers.is_empty() {
+        jobs.push(("logs".into(), Box::new(logs::logs)));
+    }
     let mut hosts: Vec<String> = Vec::new();
     for entry in &ctx.list.http {
         if let Some(rest) = entry.url.strip_prefix("https://") {
