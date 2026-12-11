@@ -10,6 +10,7 @@ mod run;
 mod stages;
 #[cfg(test)]
 mod tests;
+mod versions;
 mod watchtower;
 
 use crate::exec::{Command, LogOptions, Output, run_logged, tail_lines};

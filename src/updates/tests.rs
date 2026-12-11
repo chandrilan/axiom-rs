@@ -552,3 +552,68 @@ mod check_command {
         assert!(text.contains("[fail] watchtower: not checked (Docker is not reachable)\n"));
     }
 }
+
+mod version_hints {
+    use super::*;
+
+    fn inspect(rig: &Rig, container: &str, version: &str) {
+        answer(
+            &rig.bench.runner,
+            &format!(
+                "docker inspect -f {{{{index .Config.Labels \"org.opencontainers.image.version\"}}}} {container}"
+            ),
+            0,
+            &format!("{version}\n"),
+        );
+    }
+
+    fn hints(rig: &mut Rig) -> String {
+        let file = rig.bench.dir.path().join("facts");
+        std::fs::create_dir_all(rig.bench.paths.state_dir()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        rig.facts = Facts::at(file);
+        let env = rig.env(rig.bench.runner.as_ref());
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        let updates = Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        );
+        updates.version_hints();
+        rig.facts.read()
+    }
+
+    #[test]
+    fn the_first_run_only_records_and_a_minor_jump_is_told_once() {
+        let mut rig = Rig::new();
+        rig.bench.write("etc/os-release", "VERSION_ID=\"13\"\n");
+        inspect(&rig, "authelia", "4.39.1");
+        assert_eq!(hints(&mut rig), "");
+        assert_eq!(rig.bench.read("var/lib/axiom/versions").lines().count(), 2);
+
+        // A patch update is silent; a minor jump gives one hint.
+        let mut rig2 = rig;
+        rig2.bench.runner = Bench::new().runner;
+        inspect(&rig2, "authelia", "4.40.0");
+        let text = hints(&mut rig2);
+        assert!(
+            text.contains("version_hint\tAuthelia 4.39.1 → 4.40.0 (minor jump; 'axiom upgrade-notes authelia')"),
+            "{text}"
+        );
+        // The jump is recorded: the next run is silent again.
+        assert_eq!(hints(&mut rig2), "");
+    }
+
+    #[test]
+    fn a_debian_release_jump_is_a_major_hint() {
+        let mut rig = Rig::new();
+        rig.bench.write("etc/os-release", "VERSION_ID=\"12\"\n");
+        let _ = hints(&mut rig);
+        rig.bench.write("etc/os-release", "VERSION_ID=\"13\"\n");
+        let text = hints(&mut rig);
+        assert!(
+            text.contains("Debian 12 → 13 (major jump; 'axiom upgrade-notes debian')"),
+            "{text}"
+        );
+    }
+}

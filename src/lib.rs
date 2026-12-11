@@ -49,6 +49,7 @@ pub mod timefmt;
 pub mod timeshift;
 pub mod tools;
 pub mod updates;
+pub mod upgrade_notes;
 
 #[cfg(test)]
 mod testing;

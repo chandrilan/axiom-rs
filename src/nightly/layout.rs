@@ -143,6 +143,7 @@ struct Collected {
     aio_backup_seen: bool,
     wp_html: String,
     wp_text: String,
+    hints: Vec<String>,
     app_names: Vec<String>,
     counts: Option<Counts>,
     db_count: u64,
@@ -215,6 +216,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                     font(GREY, &format!("({})", escape(name)))
                 );
             }
+            "version_hint" if !value.is_empty() => c.hints.push(value.to_owned()),
             "app_update" => {
                 let name = split_bar(value).0;
                 if !is_app_name(name) {
@@ -316,6 +318,13 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     }
     if !c.nextcloud_old.is_empty() && c.nextcloud_old != c.nextcloud_new {
         c.updated_any = true;
+        let major = |v: &str| v.split('.').next().map(str::to_owned);
+        if major(&c.nextcloud_old) != major(&c.nextcloud_new) {
+            c.hints.push(format!(
+                "Nextcloud {} → {} (major jump; 'axiom upgrade-notes nextcloud')",
+                c.nextcloud_old, c.nextcloud_new
+            ));
+        }
     }
 
     let (accent, word) = match input.outcome {
@@ -465,6 +474,10 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
 
     html.push_str(&c.wp_html);
     text.push_str(&c.wp_text);
+    for hint in &c.hints {
+        let _ = write!(html, "{} {}<br/>", font(BLUE, "ⓘ"), escape(hint));
+        let _ = write!(text, "\nⓘ {hint}");
+    }
 
     if !c.snapshot_warning.is_empty() {
         // With a snapshot of the night only the cleanup failed.

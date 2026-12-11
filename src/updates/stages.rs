@@ -272,6 +272,7 @@ impl Updates<'_> {
             ));
         }
         self.wordpress_check();
+        self.version_hints();
         Ok(())
     }
 

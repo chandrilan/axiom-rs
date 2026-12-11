@@ -1,6 +1,6 @@
 # Major-Upgrades: was man als Admin kurz gegenprüft
 
-Bewusst kurz: nur die Stellen, an denen ein Major-Wechsel erfahrungsgemäß etwas ändert und AXIOM oder der Betrieb betroffen sein kann. Kein Pflichtprogramm, keine Automatik. Der Befehl `axiom upgrade-notes` (Vorschlag V-009) soll diese Listen ausgeben. AXIOM-Parser scheitern bei unbekannter Ausgabe laut (Grundsatz Phase D), ein stilles Weiterlaufen mit falschen Werten ist nicht vorgesehen.
+Bewusst kurz: nur die Stellen, an denen ein Major-Wechsel erfahrungsgemäß etwas ändert und AXIOM oder der Betrieb betroffen sein kann. Kein Pflichtprogramm, keine Automatik. Der Befehl `axiom upgrade-notes [Bereich]` gibt diese Listen aus (in die Binärdatei eingebettet). AXIOM-Parser scheitern bei unbekannter Ausgabe laut (Grundsatz Phase D), ein stilles Weiterlaufen mit falschen Werten ist nicht vorgesehen.
 
 ## Nextcloud AIO (Nextcloud-Major oder AIO-Major)
 
@@ -55,6 +55,27 @@ AXIOM berührt die Dienste (Datenbanken, Authelia, Synapse, MAS, Caddy, Vaultwar
 Nur als Admin-Gedächtnis, falls ein Dienst nach einem Image-Update nicht mehr startet: Postgres und MariaDB lesen nach einem Major-Wechsel das alte Datenverzeichnis nicht mehr (Dump, neues Volume, Restore), und Authelia, Synapse/MAS und Caddy benennen gelegentlich Konfigurationsschlüssel um (Release-Notes „Breaking changes“).
 
 Wirklich AXIOM-relevant ist nur Docker selbst (siehe Werkzeug-Major) und die Matrix-API für die Meldungen (V-005): nach einem Synapse-Major eine Testmeldung auslösen.
+
+## Authelia (Minor-Sprung, z. B. 4.39 → 4.40)
+
+Authelia hält sich an SemVer, nimmt aber Beta-Funktionen (OpenID Connect) aus; Breaking Changes können deshalb in Minor-Versionen kommen, und `latest` zieht sie automatisch. AXIOM meldet den Sprung einmal in der Nachtmeldung (V-035).
+
+- Release Notes der neuen Minor-Version lesen, Abschnitt „Breaking changes“.
+- `authelia config validate` im Container (`docker exec authelia authelia config validate`).
+- Je ein Anmeldetest über Authelia: Beszel, Nextcloud, Matrix, WordPress.
+- Rückweg bei Problemen: `axiom updates rollback` zeigt die alten Images.
+
+## MAS (Matrix Authentication Service, Minor-Sprung)
+
+- Release Notes lesen; MAS benennt gelegentlich Konfigurationsschlüssel um.
+- Anmeldung an Matrix (Cinny) und eine Testmeldung auslösen: `axiom notify test`.
+- Rückweg: `axiom updates rollback`.
+
+## lk-jwt (LiveKit-JWT-Dienst, Minor-Sprung)
+
+- Release Notes lesen.
+- Einen Anruf in Element Call/Cinny starten und prüfen, dass er zustande kommt.
+- Rückweg: `axiom updates rollback`.
 
 ## Externe Dienste und Zugänge
 

@@ -80,6 +80,7 @@ Commands:
   schedule show --json  The schedule as JSON
   tools check       Record the versions of the core tools, report changes, check smartd
   tools status      Show the recorded tool versions
+  upgrade-notes [AREA]  Short checklists for major upgrades (text only)
   nightly [--dry-run]  Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary (--dry-run: plan only)
   notify nightly-sample  Send the nightly message once with example data (layout preview)
   boot recover [--dry-run]  Recover Docker, mounts, AIO and services after a boot or an interrupted run
@@ -135,6 +136,18 @@ pub fn run(
         [] | ["help" | "--help" | "-h"] => {
             let _ = write!(out, "{USAGE}");
             0
+        }
+        ["upgrade-notes", rest @ ..] if rest.len() <= 1 => {
+            match crate::upgrade_notes::text(rest.first().copied()) {
+                Ok(text) => {
+                    let _ = write!(out, "{text}");
+                    0
+                }
+                Err(message) => {
+                    let _ = writeln!(err, "axiom: ERROR: {message}");
+                    2
+                }
+            }
         }
         ["version" | "--version" | "-V"] => {
             let _ = writeln!(out, "axiom {}", crate::version());
