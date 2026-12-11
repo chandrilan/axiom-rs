@@ -35,6 +35,7 @@ pub mod schedule;
 pub mod selfupdate;
 pub mod services;
 pub mod signals;
+pub mod signups;
 pub mod state;
 pub mod stateview;
 pub mod storage;

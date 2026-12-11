@@ -5,9 +5,38 @@
 //! hand never leaves a note behind.
 
 use crate::fsutil;
+use crate::lock::Locks;
+use crate::monitor::checks::{RunKind, inspect_run_marker_at};
 use crate::paths::Paths;
 use std::fs;
 use std::path::PathBuf;
+
+/// `Some(reason)` if a maintenance run is going on or unfinished and a job
+/// that must not disturb it has to wait: an active or left-over run marker,
+/// a nightly run (between two steps there is no marker for a moment), or
+/// the maintenance lock held by a run without a marker (`axiom apps update`).
+#[must_use]
+pub fn maintenance_wait_reason(paths: &Paths, locks: &Locks) -> Option<String> {
+    let marker = inspect_run_marker_at(paths);
+    match marker.kind {
+        RunKind::Active => {
+            return Some(format!("a maintenance run is active ({})", marker.detail));
+        }
+        RunKind::Stale => {
+            return Some(
+                "an unfinished run is left over and recovery has not resolved it".to_owned(),
+            );
+        }
+        RunKind::None => {}
+    }
+    if locks.is_held("nightly") {
+        return Some("a nightly run is active".to_owned());
+    }
+    if let Ok(None) = locks.maintenance() {
+        return Some("a maintenance run is active".to_owned());
+    }
+    None
+}
 
 fn note(paths: &Paths, job: &str) -> PathBuf {
     paths.run_dir().join(format!("defer-{job}"))

@@ -53,6 +53,8 @@ Commands:
   dyndns update [--force]  Check the addresses; on a change update both INWX hosts (Caddy and LiveKit follow)
   previews run      Generate Nextcloud previews now (waits for a maintenance run; the tick retries)
   previews status   Show the last preview run
+  signups notify    Report the notices of the sign-up page (a tick job, off by default)
+  signups rebuild   Rebuild the sign-up stack from scratch (weekly tick job, off by default)
   dyndns status     Show the last DynDNS run and open problems
   reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
   reboot run [--test] [--dry-run]  Reboot the server if needed and safe (--test: also if not needed)
@@ -142,6 +144,22 @@ pub fn run(
                 Ok(()) => 0,
                 Err(error) => fail(err, &error),
             }
+        }
+        ["signups", sub @ ("notify" | "rebuild")] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::signups(&services, paths, clock, *sub == "rebuild")
+            })();
+            match result {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["signups", ..] => {
+            let _ = writeln!(err, "axiom: ERROR: Usage: axiom signups notify|rebuild");
+            2
         }
         ["config", "validate"] => config_validate(paths, owner, out, err),
         ["health", sub @ ("run" | "accept")] => {
@@ -900,6 +918,23 @@ mod tests {
         let (code, _, err) = run_args(&["self-update", "--rollback"]);
         assert_eq!(code, 1, "{err}");
         assert!(err.contains("nothing to go back to"), "{err}");
+    }
+
+    #[test]
+    fn signups_takes_exactly_notify_or_rebuild_and_needs_an_installation() {
+        for words in [
+            &["signups"][..],
+            &["signups", "other"],
+            &["signups", "notify", "now"],
+        ] {
+            let (code, _, err) = run_args(words);
+            assert_eq!(code, 2, "{words:?}");
+            assert!(err.contains("Usage: axiom signups notify|rebuild"), "{err}");
+        }
+        for sub in ["notify", "rebuild"] {
+            let (code, out, err) = run_args(&["signups", sub]);
+            assert_eq!((code, out.as_str()), (3, ""), "{sub}: {err}");
+        }
     }
 
     #[test]

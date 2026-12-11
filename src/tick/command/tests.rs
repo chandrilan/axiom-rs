@@ -125,10 +125,18 @@ fn the_overview_lists_all_jobs_with_their_next_run() {
         lines[6],
         "tools-check     day 1 07:00 jan,apr,jul,oct    2027-01-01 (Fri) 07:00     none"
     );
+    assert_eq!(
+        lines[7],
+        "signups         off                            never (off)                none"
+    );
+    assert_eq!(
+        lines[8],
+        "signups-rebuild off                            never (off)                none"
+    );
     assert!(
-        lines[7].starts_with("tick: no run recorded since the boot"),
+        lines[9].starts_with("tick: no run recorded since the boot"),
         "{}",
-        lines[7]
+        lines[9]
     );
 }
 
@@ -432,7 +440,9 @@ fn check_shows_what_the_tick_would_do() {
          dyndns          nothing due (last slot 2026-12-10T10:30)\n\
          previews        first sight: counts from slot 2026-12-10T10:30, starts nothing now\n\
          borg-check      nothing due (last slot 2026-12-06T06:00)\n\
-         tools-check     first sight: counts from slot 2026-10-01T07:00, starts nothing now\n"
+         tools-check     first sight: counts from slot 2026-10-01T07:00, starts nothing now\n\
+         signups         off\n\
+         signups-rebuild off\n"
     );
     assert!(
         rig.log
@@ -524,7 +534,7 @@ fn the_help_is_the_documented_text() {
     assert!(out.starts_with("axiom schedule                         all jobs: schedule, next run"));
     assert!(
         out.ends_with(
-            "Jobs: nightly, recovery-check, dyndns, previews, borg-check, tools-check.\n"
+            "Jobs: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild.\n"
         )
     );
     assert_eq!(out.lines().count(), 19);

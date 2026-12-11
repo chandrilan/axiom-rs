@@ -25,4 +25,5 @@
 - docs: Vorschläge V-034 (Fehler und Warnungen von Authelia, MAS und lk-jwt per Matrix, Ausnahmen zuerst erfassen), V-035 (Versionssprung-Wächter für Authelia, MAS, Synapse) und V-036 (weitere Meldequellen)
 - feat(cli): `--dry-run` für `backup run`, `updates run`, `reboot run [--test]`, `boot recover`, `apps update [--now]` und `aio backup` (V-015): Voraussetzungen und Sperren prüfen, Plan zeigen, nichts ändern; Exit 1, wenn der echte Lauf nicht starten würde
 - feat(selfupdate): `axiom self-update [--check|--build|--rollback]` (V-018, V-030): Release-Binary von GitHub mit SHA-256-Prüfung, Selbsttest, Tausch ohne Lücke und `axiom.prev`; Erstinstallation aus einer anderen Datei; Bau als unprivilegierter Benutzer; Vorschläge V-038 und V-039 offen
+- feat(signups): `axiom signups notify` (Meldungen der Anmeldeseite: nur JSON, bereinigt und gekürzt, höchstens 20 Dateien je Lauf, Matrix und Mail bei neuen Konten) und `axiom signups rebuild` (wöchentlicher Neubau, nie neben einer Wartung, Zurückstellung für den Takt); Takt-Jobs `signups` und `signups-rebuild`, Standard `off`; gemeinsame Wartebedingung `defer::maintenance_wait_reason` mit `previews`
 

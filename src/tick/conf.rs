@@ -25,7 +25,7 @@ pub struct Spec {
 }
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 6] = [
+pub const SPECS: [Spec; 8] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -62,10 +62,23 @@ pub const SPECS: [Spec; 6] = [
         default_catchup: "any",
         command: &["tools", "check"],
     },
+    Spec {
+        name: "signups",
+        default_expr: "off",
+        default_catchup: "0",
+        command: &["signups", "notify"],
+    },
+    Spec {
+        name: "signups-rebuild",
+        default_expr: "off",
+        default_catchup: "0",
+        command: &["signups", "rebuild"],
+    },
 ];
 
 /// The job names for messages.
-pub const JOB_LIST: &str = "nightly, recovery-check, dyndns, previews, borg-check, tools-check";
+pub const JOB_LIST: &str =
+    "nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild";
 
 /// Finds a job by name.
 #[must_use]

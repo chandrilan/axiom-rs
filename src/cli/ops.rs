@@ -1134,3 +1134,35 @@ pub(super) fn self_update(
     }
     .run(mode, out)
 }
+
+/// `axiom signups notify` and `axiom signups rebuild`. Both are jobs of the
+/// tick, off until the operator sets a schedule.
+pub(super) fn signups(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    rebuild: bool,
+) -> Result<bool> {
+    let locks = Locks::open(paths.lock_dir())?;
+    let setting = |key: &str| services.config.text(key).map(str::to_owned);
+    if rebuild {
+        crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+        let tick = crate::signups::Tick {
+            job: std::env::var("AXIOM_TICK_JOB")
+                .ok()
+                .filter(|j| !j.is_empty()),
+            new_slot: std::env::var("AXIOM_TICK_NEW_SLOT").is_ok_and(|v| v == "1"),
+        };
+        let compose = setting("SIGNUPS_COMPOSE_FILE");
+        with_env(services, paths, clock, |env| {
+            let now = || Timestamp::now().as_second();
+            crate::signups::rebuild(env, &locks, compose.as_deref(), &tick, &now)
+        })?
+    } else {
+        let directory = setting("SIGNUPS_NOTIFY_DIR");
+        with_env(services, paths, clock, |env| {
+            crate::signups::notify(env, &locks, directory.as_deref())
+        })??;
+        Ok(true)
+    }
+}

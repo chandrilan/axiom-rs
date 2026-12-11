@@ -11,7 +11,6 @@ use crate::exec::{Command, LogOptions, Output, run_logged};
 use crate::fsutil;
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
-use crate::monitor::checks::{RunKind, inspect_run_marker_at};
 use crate::notify::Level;
 use crate::record::Evidence;
 use std::fmt::Write as _;
@@ -100,27 +99,8 @@ impl<'a> Previews<'a> {
     /// `Some(reason)` if the job must stay out of the way, `None` if the
     /// system is quiet.
     fn must_wait(&self) -> Option<String> {
-        let marker = inspect_run_marker_at(self.env.paths);
-        match marker.kind {
-            RunKind::Active => {
-                return Some(format!("a maintenance run is active ({})", marker.detail));
-            }
-            RunKind::Stale => {
-                return Some(
-                    "an unfinished run is left over and recovery has not resolved it".to_owned(),
-                );
-            }
-            RunKind::None => {}
-        }
-        // Between two nightly steps there is no run marker for a moment.
-        if self.locks.is_held("nightly") {
-            return Some("a nightly run is active".to_owned());
-        }
-        // A maintenance run without a run marker (`axiom apps update`) holds
-        // only the maintenance lock; a preview run next to `occ app:update`
-        // would work on apps that are being replaced.
-        if let Ok(None) = self.locks.maintenance() {
-            return Some("a maintenance run is active".to_owned());
+        if let Some(reason) = defer::maintenance_wait_reason(self.env.paths, self.locks) {
+            return Some(reason);
         }
         if !self.has_docker {
             return Some("docker is not available".to_owned());
