@@ -1156,6 +1156,7 @@ pub(super) fn self_update(
             .map_err(|e| Error::failure(format!("Cannot find the running file: {e}.")))?,
         arch: std::env::consts::ARCH.to_owned(),
         build_user: text("SELF_UPDATE_BUILD_USER"),
+        source_repo: text("SELF_UPDATE_REPO").map(std::path::PathBuf::from),
         unique: format!("{}-{nanos}", std::process::id()),
     }
     .run(mode, out)

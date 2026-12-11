@@ -106,6 +106,7 @@ pub const SCHEMA: &[Setting] = &[
     local("SIGNUPS_COMPOSE_FILE", false, Type::Path),
     local("SIGNUPS_NOTIFY_DIR", false, Type::Path),
     local("SELF_UPDATE_BUILD_USER", false, Type::Username),
+    local("SELF_UPDATE_REPO", false, Type::Path),
     secret("GITHUB_TOKEN", false),
 ];
 

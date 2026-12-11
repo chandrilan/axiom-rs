@@ -225,6 +225,9 @@ pub struct SelfUpdate<'a> {
     pub arch: String,
     /// The unprivileged user that builds (`--build`).
     pub build_user: Option<String>,
+    /// A local clone to build from (`SELF_UPDATE_REPO`, V-040): `--build`
+    /// pulls it fast-forward only instead of cloning from GitHub.
+    pub source_repo: Option<PathBuf>,
     /// Makes the names of the temporary files unique (process and time).
     pub unique: String,
 }
@@ -499,7 +502,8 @@ impl SelfUpdate<'_> {
         })?;
         let base = self.paths.root().join(BUILD_DIR);
         let base_text = base.display().to_string();
-        let source = format!("{base_text}/src");
+        let local = self.source_repo.as_ref().map(|p| p.display().to_string());
+        let source = local.clone().unwrap_or_else(|| format!("{base_text}/src"));
         let target_dir = format!("{base_text}/target");
         let as_user = |program: &str, args: &[&str]| {
             let mut all = vec!["-u", user, "--", program];
@@ -524,11 +528,18 @@ impl SelfUpdate<'_> {
             ),
             "Preparing the build directory",
         )?;
-        step(&as_user("rm", &["-rf", &source]), "Clearing the old source")?;
-        step(
-            &as_user("git", &["clone", "--depth", "1", CLONE_URL, &source]),
-            "Fetching the source",
-        )?;
+        if local.is_some() {
+            step(
+                &as_user("git", &["-C", &source, "pull", "--ff-only"]),
+                "Updating the local source (git pull --ff-only)",
+            )?;
+        } else {
+            step(&as_user("rm", &["-rf", &source]), "Clearing the old source")?;
+            step(
+                &as_user("git", &["clone", "--depth", "1", CLONE_URL, &source]),
+                "Fetching the source",
+            )?;
+        }
         // A fixed script; the user, the directories and the paths are
         // positional arguments, never part of the script text.
         let script = "home=$(getent passwd \"$1\" | cut -d: -f6) || exit 1; \
@@ -621,6 +632,7 @@ mod tests {
                 exe: self.bench.dir.path().join(exe),
                 arch: "x86_64".to_owned(),
                 build_user: None,
+                source_repo: None,
                 unique: "t".to_owned(),
             }
         }
@@ -921,6 +933,65 @@ mod tests {
                 .message()
                 .contains("Preparing the build directory failed")
         );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+
+    #[test]
+    fn a_local_repository_is_pulled_and_built_without_a_clone() {
+        let setup = Setup::new();
+        let base = setup.bench.dir.path().join("var/cache/axiom-build");
+        let base_text = base.display().to_string();
+        let target = format!("{base_text}/target");
+        let ok = |line: &str| setup.bench.runner.route(line, Output::exited(0, "", ""));
+        ok(&format!("install -d -o builder -m 0700 {base_text}"));
+        ok("runuser -u builder -- git -C /home/builder/axiom-rs pull --ff-only");
+        let script = "home=$(getent passwd \"$1\" | cut -d: -f6) || exit 1; \
+                      export HOME=\"$home\" PATH=\"$home/.cargo/bin:/usr/local/bin:/usr/bin:/bin\" CARGO_TARGET_DIR=\"$3\"; \
+                      cd \"$2\" && exec cargo build --release --locked";
+        ok(&format!(
+            "runuser -u builder -- sh -c {script} sh builder /home/builder/axiom-rs {target}"
+        ));
+        setup
+            .bench
+            .write("var/cache/axiom-build/target/release/axiom", "built binary");
+        setup.selftest_ok("0.3.0");
+        let mut update = setup.update("usr/local/bin/axiom");
+        update.build_user = Some("builder".to_owned());
+        update.source_repo = Some(PathBuf::from("/home/builder/axiom-rs"));
+        update.run(Mode::Build, &mut Vec::new()).unwrap();
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "built binary");
+        let calls: Vec<String> = setup
+            .bench
+            .runner
+            .calls()
+            .iter()
+            .map(|c| c.display())
+            .collect();
+        assert!(
+            calls
+                .iter()
+                .all(|c| !c.contains("git clone") && !c.contains("rm -rf"))
+        );
+    }
+
+    #[test]
+    fn a_pull_that_is_not_a_fast_forward_installs_nothing() {
+        let setup = Setup::new();
+        let base = setup.bench.dir.path().join("var/cache/axiom-build");
+        let base_text = base.display().to_string();
+        setup.bench.runner.route(
+            &format!("install -d -o builder -m 0700 {base_text}"),
+            Output::exited(0, "", ""),
+        );
+        setup.bench.runner.route(
+            "runuser -u builder -- git -C /home/builder/axiom-rs pull --ff-only",
+            Output::exited(128, "", "Not possible to fast-forward"),
+        );
+        let mut update = setup.update("usr/local/bin/axiom");
+        update.build_user = Some("builder".to_owned());
+        update.source_repo = Some(PathBuf::from("/home/builder/axiom-rs"));
+        let error = update.run(Mode::Build, &mut Vec::new()).unwrap_err();
+        assert!(error.message().contains("Updating the local source"));
         assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
     }
 }
