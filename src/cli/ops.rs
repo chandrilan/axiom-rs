@@ -1166,3 +1166,144 @@ pub(super) fn signups(
         Ok(true)
     }
 }
+
+/// `axiom diagnose [--print]`: the redacted export (see `crate::diagnose`).
+pub(super) fn diagnose(
+    services: &Services,
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    print: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    use crate::diagnose::{self as dg, Section};
+    let runner = services.runner.as_ref();
+    let text_of = |run: &mut dyn FnMut(&mut Vec<u8>)| {
+        let mut buffer = Vec::new();
+        run(&mut buffer);
+        String::from_utf8_lossy(&buffer).into_owned()
+    };
+    let status = text_of(&mut |buffer| {
+        let _ = status(services, paths, owner, clock, buffer);
+        buffer.extend_from_slice(crate::tools::status(&paths.state_dir(), clock.now).as_bytes());
+    });
+    let schedule_text = text_of(&mut |buffer| {
+        let _ = schedule(paths, owner, false, clock, &[], buffer);
+    });
+    let timeshift_text = text_of(&mut |buffer| {
+        let _ = timeshift_command(services, paths, clock, &["status"], buffer);
+    });
+    let has_docker = has_tool("docker");
+    let sections = vec![
+        Section {
+            title: "Overview",
+            limit: 2000,
+            text: dg::overview_section(runner, paths, clock.now, env!("CARGO_PKG_VERSION")),
+        },
+        Section {
+            title: "Configuration keys",
+            limit: 3500,
+            text: dg::config_section(&services.config),
+        },
+        Section {
+            title: "Status",
+            limit: 9000,
+            text: status,
+        },
+        Section {
+            title: "Schedule and Timeshift",
+            limit: 3000,
+            text: format!("{schedule_text}\n{timeshift_text}"),
+        },
+        Section {
+            title: "Incidents",
+            limit: 5000,
+            text: dg::incidents_section(paths),
+        },
+        Section {
+            title: "System",
+            limit: 5500,
+            text: dg::system_section(runner, paths),
+        },
+        Section {
+            title: "Docker",
+            limit: 3500,
+            text: dg::docker_section(runner, has_docker),
+        },
+        Section {
+            title: "Log excerpt",
+            limit: 9000,
+            text: dg::log_section(paths),
+        },
+    ];
+    let own_names: Vec<String> = [&["hostname"][..], &["hostname", "-f"]]
+        .into_iter()
+        .filter_map(|args| {
+            let output = runner
+                .run(&crate::exec::Command::new(
+                    "hostname",
+                    &args[1..],
+                    std::time::Duration::from_secs(5),
+                ))
+                .ok()?;
+            output
+                .success()
+                .then(|| output.combined().trim().to_owned())
+        })
+        .collect();
+    let known = dg::known_values(&services.config, &own_names);
+    let body = dg::assemble(&sections, services.logger.redactor(), &known);
+    if print {
+        writeln!(out, "{body}")
+            .map_err(|e| Error::failure(format!("Cannot write the output: {e}.")))?;
+        return Ok(());
+    }
+    let (file, size) = dg::store(paths, &services.logger, clock.now, &body)?;
+    writeln!(
+        out,
+        "Diagnostic export written: {} ({size} bytes)",
+        file.display()
+    )
+    .map_err(|e| Error::failure(format!("Cannot write the output: {e}.")))?;
+    Ok(())
+}
+
+/// `axiom notify test [info|alert] [TEXT]`: a test message through the
+/// real channels. Only Matrix counts as success.
+pub(super) fn notify_test(
+    services: &Services,
+    paths: &Paths,
+    level: crate::notify::Level,
+    text: &str,
+) -> Result<()> {
+    use crate::notify::Channel;
+    crate::exec::require_tools(PRODUCTION_PATH, &["curl", "jq", "mail", "timeout"])?;
+    let http = UreqHttp::new();
+    let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
+    let channel = notifier.notify(level, "AXIOM test message", text, None);
+    match channel {
+        Channel::Matrix | Channel::Both => {
+            services.logger.info("Test message delivered via Matrix.");
+            Ok(())
+        }
+        Channel::Mail => Err(Error::failure(
+            "Matrix delivery failed; the test message was sent by e-mail instead.",
+        )),
+        Channel::Nightly | Channel::None => {
+            Err(Error::failure("The test message could not be delivered."))
+        }
+    }
+}
+
+/// `axiom lists validate [--syntax-only]`.
+pub(super) fn lists_validate(
+    services: &Services,
+    paths: &Paths,
+    owner: OwnerCheck,
+    syntax_only: bool,
+) -> Result<()> {
+    if !syntax_only {
+        super::require_root(owner)?;
+    }
+    crate::lists::validate(paths, &services.logger, !syntax_only, !syntax_only)
+}

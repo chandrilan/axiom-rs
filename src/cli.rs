@@ -55,6 +55,9 @@ Commands:
   previews status   Show the last preview run
   signups notify    Report the notices of the sign-up page (a tick job, off by default)
   signups rebuild   Rebuild the sign-up stack from scratch (weekly tick job, off by default)
+  notify test [info|alert] [TEXT]  Send a test message
+  lists validate [--syntax-only]  Check the lists of targets, projects and URLs
+  diagnose [--print]  Write a redacted diagnostic export that may be passed on
   dyndns status     Show the last DynDNS run and open problems
   reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
   reboot run [--test] [--dry-run]  Reboot the server if needed and safe (--test: also if not needed)
@@ -159,6 +162,21 @@ pub fn run(
         }
         ["signups", ..] => {
             let _ = writeln!(err, "axiom: ERROR: Usage: axiom signups notify|rebuild");
+            2
+        }
+        ["diagnose", rest @ ..] if rest.is_empty() || rest == ["--print"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::diagnose(&services, paths, owner, clock, !rest.is_empty(), out)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["diagnose", ..] => {
+            let _ = writeln!(err, "axiom: ERROR: Usage: axiom diagnose [--print]");
             2
         }
         ["config", "validate"] => config_validate(paths, owner, out, err),
@@ -286,6 +304,49 @@ pub fn run(
                 Ok(false) => 1,
                 Err(error) => fail(err, &error),
             }
+        }
+        ["notify", "test", rest @ ..] => {
+            let (level, text) = match rest {
+                [] => (Some(crate::notify::Level::Info), None),
+                ["info", text @ ..] => (Some(crate::notify::Level::Info), text.first()),
+                ["alert", text @ ..] => (Some(crate::notify::Level::Alert), text.first()),
+                [text] => (Some(crate::notify::Level::Info), Some(text)),
+                _ => (None, None),
+            };
+            let too_many = matches!(rest, ["info" | "alert", _, _, ..]);
+            let Some(level) = level.filter(|_| !too_many) else {
+                let _ = writeln!(
+                    err,
+                    "axiom: ERROR: Usage: axiom notify test [info|alert] [TEXT]"
+                );
+                return 2;
+            };
+            let text = text.map_or("This is a test message. No action is required.", |t| *t);
+            let result = (|| {
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::notify_test(&services, paths, level, text)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["lists", "validate", rest @ ..] if rest.is_empty() || rest == ["--syntax-only"] => {
+            let result = (|| {
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::lists_validate(&services, paths, owner, !rest.is_empty())
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["lists", ..] => {
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: Usage: axiom lists validate [--syntax-only]"
+            );
+            2
         }
         ["notify", "nightly-sample"] => {
             let result = (|| {
@@ -934,6 +995,41 @@ mod tests {
         for sub in ["notify", "rebuild"] {
             let (code, out, err) = run_args(&["signups", sub]);
             assert_eq!((code, out.as_str()), (3, ""), "{sub}: {err}");
+        }
+    }
+
+    #[test]
+    fn diagnose_takes_only_print_and_needs_an_installation() {
+        for words in [&["diagnose", "now"][..], &["diagnose", "--print", "x"]] {
+            let (code, _, err) = run_args(words);
+            assert_eq!(code, 2, "{words:?}");
+            assert!(err.contains("Usage: axiom diagnose [--print]"), "{err}");
+        }
+        for words in [&["diagnose"][..], &["diagnose", "--print"]] {
+            let (code, out, err) = run_args(words);
+            assert_eq!((code, out.as_str()), (3, ""), "{words:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn notify_test_and_lists_validate_check_their_words_and_need_an_installation() {
+        for words in [
+            &["notify", "test", "info", "a", "b"][..],
+            &["notify", "test", "x", "y"],
+            &["lists"],
+            &["lists", "validate", "--all"],
+        ] {
+            let (code, _, _) = run_args(words);
+            assert_eq!(code, 2, "{words:?}");
+        }
+        for words in [
+            &["notify", "test"][..],
+            &["notify", "test", "alert", "hello"],
+            &["lists", "validate"],
+            &["lists", "validate", "--syntax-only"],
+        ] {
+            let (code, out, err) = run_args(words);
+            assert_eq!((code, out.as_str()), (3, ""), "{words:?}: {err}");
         }
     }
 

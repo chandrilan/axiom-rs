@@ -9,6 +9,7 @@ pub mod borgcheck;
 pub mod cli;
 pub mod config;
 pub mod defer;
+pub mod diagnose;
 pub mod dryrun;
 pub mod dyndns;
 pub mod error;

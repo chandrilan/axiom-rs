@@ -21,3 +21,7 @@ Kurzeinträge: Datum, Entscheidung, Grund.
 - 2026-12-11: Neue Abhängigkeit `sha2` (RustCrypto, MIT/Apache-2.0). Zweck: SHA-256 der Release-Datei im Prozess prüfen (`self-update`), statt `sha256sum` mit dem zufälligen Namen der Temporärdatei aufzurufen; der Hash wird vor dem Schreiben auf die Platte berechnet. Keine weiteren Abhängigkeiten; HTTP über das vorhandene `ureq` (gemeinsamer Agent `notify::agent`).
 - 2026-12-11: `self-update` tauscht ohne Lücke: das alte Binary wird per Hardlink zu `axiom.prev`, die neue Datei ersetzt das Ziel per `rename`; die Temporärdateien entstehen exklusiv (`create_new`, 0755) neben dem Ziel mit Prozess- und Zeitstempel im Namen. Selbsttest vor dem Tausch: `--version` muss die Version des Releases nennen, `config validate` muss mit der vorhandenen Konfiguration bestehen (entfällt ohne `config.toml`, also bei der Erstinstallation). Neue Einstellungen `GITHUB_TOKEN` (Geheimnis) und `SELF_UPDATE_BUILD_USER` siehe V-038 und V-039 (vorläufig).
 
+## 2026-12-11 diagnose: erst schwärzen, dann kürzen
+
+Jeder Abschnitt des Diagnoseexports wird vollständig geschwärzt und erst danach auf sein Limit gekürzt, damit ein Schnitt nie die Hälfte eines Geheimnisses stehen lässt. Reihenfolge der Schwärzung: registrierte Geheimnisse (`Redactor`), bekannte Konfigurationswerte wörtlich (Hostnamen, Adressen, Räume, UUIDs, URLs samt Host, Benutzernamen, `USER_*`, Rechnername; mindestens 3 bzw. 5 Zeichen), dann Muster (wie die sed-Regeln der Bash-Version). Konfigurationswerte erscheinen nie, nur Schlüssel und Typ (Zahlen ausgenommen).
+
