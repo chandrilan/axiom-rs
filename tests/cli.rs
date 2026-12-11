@@ -43,7 +43,7 @@ fn the_tick_takes_only_a_dry_run_flag() {
     assert!(out.stdout.is_empty());
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "axiom: tick is for cron and takes only --dry-run; try \"axiom schedule check\".\n"
+        "axiom: tick is for the systemd timer and takes only --dry-run; try \"axiom schedule check\".\n"
     );
 }
 
