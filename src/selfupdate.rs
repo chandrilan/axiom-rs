@@ -965,7 +965,7 @@ mod tests {
             .runner
             .calls()
             .iter()
-            .map(|c| c.display())
+            .map(crate::exec::Command::display)
             .collect();
         assert!(
             calls

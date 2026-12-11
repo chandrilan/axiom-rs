@@ -41,6 +41,7 @@ pub mod setup;
 pub mod signals;
 pub mod signups;
 pub mod state;
+pub mod stateformat;
 pub mod stateview;
 pub mod storage;
 pub mod tick;

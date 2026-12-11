@@ -115,6 +115,15 @@ pub fn run(
             ..
         ]
     ) {
+        // A state from a newer AXIOM is never touched (V-030). Only the
+        // commands that bring the right program back stay available.
+        if !matches!(
+            words.as_slice(),
+            ["self-update" | "diagnose", ..] | ["check"]
+        ) && let Err(error) = crate::stateformat::ensure(paths)
+        {
+            return fail(err, &error);
+        }
         let _ = crate::logrotate::rotate(
             paths,
             std::time::UNIX_EPOCH
