@@ -1,0 +1,926 @@
+//! `axiom self-update` (V-018, V-030): replaces the installed binary
+//! `/usr/local/bin/axiom` by the newest release (or by a build from the
+//! source), keeping the old one as `axiom.prev`.
+//!
+//! Nothing is replaced before the new file passed three gates: the SHA-256
+//! of the release, a self-test (`--version`, `config validate`) and a clean
+//! swap by hard link and rename, so the target never vanishes. The command
+//! runs by hand only: the caller holds the maintenance lock and refuses
+//! while a nightly run is active.
+
+use crate::error::{Error, Result};
+use crate::exec::{Command, LogOptions, Runner, run_logged};
+use crate::log::Logger;
+use crate::paths::Paths;
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The system installation, below the root of the paths.
+const TARGET: &str = "usr/local/bin/axiom";
+const PREVIOUS: &str = "usr/local/bin/axiom.prev";
+/// GitHub repository of the releases (`owner/name`).
+pub const REPOSITORY: &str = "chandrilan/axiom-rs";
+/// Clone address of the source for `--build` (the deploy key of the host).
+pub const CLONE_URL: &str = "git@github.com:chandrilan/axiom-rs.git";
+/// Where the build as the unprivileged user happens (root-owned parent).
+const BUILD_DIR: &str = "var/cache/axiom-build";
+/// Larger downloads are refused.
+const MAX_BINARY: u64 = 64 * 1024 * 1024;
+const MAX_TEXT: u64 = 1024 * 1024;
+const TOOL_LIMIT: Duration = Duration::from_mins(1);
+const BUILD_LIMIT: Duration = Duration::from_mins(30);
+
+/// A version `MAJOR.MINOR.PATCH` (a leading `v` is accepted).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version(pub u64, pub u64, pub u64);
+
+impl Version {
+    /// Parses `1.2.3` or `v1.2.3`; anything else (pre-release, build
+    /// metadata, a missing part) is not a release version.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let text = text.strip_prefix('v').unwrap_or(text);
+        let mut parts = text.split('.');
+        let mut next = || {
+            let part = parts.next()?;
+            (!part.is_empty() && part.len() <= 9 && part.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| part.parse::<u64>().ok())
+                .flatten()
+        };
+        let version = Self(next()?, next()?, next()?);
+        parts.next().is_none().then_some(version)
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+/// One downloadable file of a release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asset {
+    pub name: String,
+    pub url: String,
+}
+
+/// The newest release for this machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub version: Version,
+    pub binary: Asset,
+    pub checksum: Asset,
+}
+
+/// The file name of the binary of a release for `arch` (`x86_64`, `aarch64`).
+#[must_use]
+pub fn asset_name(arch: &str) -> String {
+    format!("axiom-{arch}-linux-musl")
+}
+
+/// Reads the answer of `releases/latest` of the GitHub API.
+///
+/// # Errors
+/// If the answer is no release, has no valid version or lacks the binary or
+/// the checksum for `arch`.
+pub fn parse_release(json: &str, arch: &str) -> Result<Release> {
+    let bad = |what: &str| Error::failure(format!("The release information is unusable: {what}."));
+    let value: serde_json::Value = serde_json::from_str(json).map_err(|_| bad("it is not JSON"))?;
+    let tag = value
+        .get("tag_name")
+        .and_then(|t| t.as_str())
+        .ok_or_else(|| bad("no tag"))?;
+    let version = Version::parse(tag).ok_or_else(|| bad("the tag is not a version"))?;
+    let name = asset_name(arch);
+    let wanted = [name.clone(), format!("{name}.sha256")];
+    let assets = value
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .ok_or_else(|| bad("no assets"))?;
+    let find = |wanted: &str| {
+        assets.iter().find_map(|asset| {
+            let found = asset.get("name")?.as_str()?;
+            let url = asset.get("url")?.as_str()?;
+            (found == wanted && url.starts_with("https://")).then(|| Asset {
+                name: found.to_owned(),
+                url: url.to_owned(),
+            })
+        })
+    };
+    Ok(Release {
+        version,
+        binary: find(&wanted[0]).ok_or_else(|| {
+            Error::failure(format!(
+                "Release {version} has no file {} for this machine.",
+                wanted[0]
+            ))
+        })?,
+        checksum: find(&wanted[1]).ok_or_else(|| {
+            Error::failure(format!(
+                "Release {version} has no checksum file {}.",
+                wanted[1]
+            ))
+        })?,
+    })
+}
+
+/// The first token of a `sha256sum` line, if it is a SHA-256.
+fn expected_hash(text: &str) -> Option<String> {
+    let token = text.split_whitespace().next()?.to_ascii_lowercase();
+    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then_some(token)
+}
+
+/// The SHA-256 of `data` in lower-case hex.
+#[must_use]
+pub fn sha256_hex(data: &[u8]) -> String {
+    let mut text = String::with_capacity(64);
+    for byte in Sha256::digest(data) {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// Downloads from GitHub.
+pub trait Fetch {
+    /// The body of `url` (at most `max_bytes`).
+    ///
+    /// # Errors
+    /// A readable reason (status, network, size).
+    fn get(&self, url: &str, accept: &str, max_bytes: u64) -> std::result::Result<Vec<u8>, String>;
+}
+
+/// The real client; `token` is an optional read-only GitHub token (a
+/// private repository needs one).
+pub struct GithubFetch {
+    agent: ureq::Agent,
+    token: Option<String>,
+}
+
+impl GithubFetch {
+    #[must_use]
+    pub fn new(token: Option<String>) -> Self {
+        Self {
+            agent: crate::notify::agent(Duration::from_mins(5)),
+            token,
+        }
+    }
+}
+
+impl Fetch for GithubFetch {
+    fn get(&self, url: &str, accept: &str, max_bytes: u64) -> std::result::Result<Vec<u8>, String> {
+        let mut request = self
+            .agent
+            .get(url)
+            .header("Accept", accept)
+            .header("User-Agent", "axiom-self-update")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(token) = &self.token {
+            request = request.header("Authorization", &format!("Bearer {token}"));
+        }
+        let mut response = request.call().map_err(|e| e.to_string())?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(format!("HTTP status {status}"));
+        }
+        response
+            .body_mut()
+            .with_config()
+            .limit(max_bytes)
+            .read_to_vec()
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// What the user asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Install the newest release if there is one.
+    Update,
+    /// Only say whether a newer release exists.
+    Check,
+    /// Build from the source and install the result.
+    Build,
+    /// Put `axiom.prev` back.
+    Rollback,
+}
+
+/// One run of the command.
+pub struct SelfUpdate<'a> {
+    pub paths: &'a Paths,
+    pub runner: &'a dyn Runner,
+    pub logger: &'a Logger,
+    pub fetch: &'a dyn Fetch,
+    /// The running version.
+    pub current: Version,
+    /// The file that is running.
+    pub exe: PathBuf,
+    /// `x86_64` or `aarch64`.
+    pub arch: String,
+    /// The unprivileged user that builds (`--build`).
+    pub build_user: Option<String>,
+    /// Makes the names of the temporary files unique (process and time).
+    pub unique: String,
+}
+
+impl SelfUpdate<'_> {
+    fn target(&self) -> PathBuf {
+        self.paths.root().join(TARGET)
+    }
+
+    fn previous(&self) -> PathBuf {
+        self.paths.root().join(PREVIOUS)
+    }
+
+    fn temporary(&self, kind: &str) -> PathBuf {
+        self.paths
+            .root()
+            .join(format!("usr/local/bin/.axiom-{kind}-{}", self.unique))
+    }
+
+    /// Executes `mode`.
+    ///
+    /// # Errors
+    /// Anything that stops the replacement; the installed binary is then
+    /// untouched.
+    pub fn run(&self, mode: Mode, out: &mut dyn Write) -> Result<()> {
+        match mode {
+            Mode::Rollback => self.rollback(out),
+            Mode::Check => self.check(out),
+            Mode::Build => {
+                let candidate = self.build()?;
+                self.install_candidate(&candidate, None, out)
+            }
+            Mode::Update => {
+                if !self.is_installed_binary() {
+                    return self.install_self(out);
+                }
+                match self.newer()? {
+                    None => {
+                        let _ = writeln!(out, "axiom {} is up to date.", self.current);
+                        Ok(())
+                    }
+                    Some(release) => {
+                        let candidate = self.download(&release)?;
+                        self.install_candidate(&candidate, Some(release.version), out)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The running file is the system installation.
+    fn is_installed_binary(&self) -> bool {
+        match (fs::canonicalize(&self.exe), fs::canonicalize(self.target())) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    fn latest(&self) -> Result<Release> {
+        let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
+        let body = self
+            .fetch
+            .get(&url, "application/vnd.github+json", MAX_TEXT)
+            .map_err(|e| Error::failure(format!("Cannot read the release information: {e}.")))?;
+        parse_release(&String::from_utf8_lossy(&body), &self.arch)
+    }
+
+    fn newer(&self) -> Result<Option<Release>> {
+        let release = self.latest()?;
+        Ok((release.version > self.current).then_some(release))
+    }
+
+    fn check(&self, out: &mut dyn Write) -> Result<()> {
+        match self.newer()? {
+            None => {
+                let _ = writeln!(out, "axiom {} is up to date.", self.current);
+            }
+            Some(release) => {
+                let _ = writeln!(
+                    out,
+                    "axiom {} is installed; {} is available (run 'axiom self-update').",
+                    self.current, release.version
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes `data` to a new file next to the target (exclusive, 0755).
+    fn write_candidate(&self, kind: &str, data: &[u8]) -> Result<PathBuf> {
+        let path = self.temporary(kind);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)
+                .map_err(|e| Error::failure(format!("Cannot create {}: {e}.", dir.display())))?;
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&path)
+            .map_err(|e| Error::failure(format!("Cannot create {}: {e}.", path.display())))?;
+        let written = file.write_all(data).and_then(|()| file.sync_all());
+        if let Err(e) = written {
+            let _ = fs::remove_file(&path);
+            return Err(Error::failure(format!(
+                "Cannot write {}: {e}.",
+                path.display()
+            )));
+        }
+        Ok(path)
+    }
+
+    fn download(&self, release: &Release) -> Result<PathBuf> {
+        let get = |asset: &Asset, accept, max| {
+            self.fetch
+                .get(&asset.url, accept, max)
+                .map_err(|e| Error::failure(format!("Cannot download {}: {e}.", asset.name)))
+        };
+        let sum = get(&release.checksum, "application/octet-stream", MAX_TEXT)?;
+        let expected = expected_hash(&String::from_utf8_lossy(&sum)).ok_or_else(|| {
+            Error::failure(format!(
+                "{} does not contain a SHA-256.",
+                release.checksum.name
+            ))
+        })?;
+        let binary = get(&release.binary, "application/octet-stream", MAX_BINARY)?;
+        let actual = sha256_hex(&binary);
+        if actual != expected {
+            return Err(Error::failure(format!(
+                "The SHA-256 of {} does not match the release ({actual} instead of {expected}); nothing was installed.",
+                release.binary.name
+            )));
+        }
+        self.logger.info(&format!(
+            "Downloaded axiom {} (SHA-256 verified).",
+            release.version
+        ));
+        self.write_candidate("new", &binary)
+    }
+
+    /// Runs the new file: it must report the expected version and accept
+    /// the configuration that exists on this machine.
+    fn selftest(&self, file: &Path, expected: Option<Version>) -> Result<Version> {
+        let shown = file.display().to_string();
+        let run = |args: &[&str]| {
+            run_logged(
+                self.runner,
+                self.logger,
+                &Command::new(&shown, args, TOOL_LIMIT),
+                LogOptions::default(),
+            )
+        };
+        let answer = run(&["--version"])?;
+        let found = answer
+            .stdout
+            .trim()
+            .strip_prefix("axiom ")
+            .and_then(Version::parse)
+            .filter(|_| answer.success())
+            .ok_or_else(|| {
+                Error::failure(
+                    "The new file does not answer '--version' like AXIOM; nothing was installed.",
+                )
+            })?;
+        if let Some(expected) = expected
+            && found != expected
+        {
+            return Err(Error::failure(format!(
+                "The new file reports version {found}, the release is {expected}; nothing was installed."
+            )));
+        }
+        if self.paths.config_dir().join("config.toml").exists()
+            && !run(&["config", "validate"])?.success()
+        {
+            return Err(Error::failure(
+                "The new file rejects the configuration of this machine ('config validate' failed); nothing was installed.",
+            ));
+        }
+        Ok(found)
+    }
+
+    /// The old target becomes `axiom.prev` (hard link, then rename), the
+    /// new file takes the place of the target by rename. The target exists
+    /// at every moment.
+    fn swap_in(&self, new_file: &Path) -> Result<()> {
+        let target = self.target();
+        let fail = |what: &str, e: std::io::Error| Error::failure(format!("{what}: {e}."));
+        if fs::symlink_metadata(&target).is_ok() {
+            let spare = self.temporary("prev");
+            fs::hard_link(&target, &spare).map_err(|e| fail("Cannot keep the old binary", e))?;
+            if let Err(e) = fs::rename(&spare, self.previous()) {
+                let _ = fs::remove_file(&spare);
+                return Err(fail("Cannot keep the old binary as axiom.prev", e));
+            }
+        }
+        fs::rename(new_file, &target).map_err(|e| fail("Cannot put the new binary in place", e))
+    }
+
+    fn install_candidate(
+        &self,
+        candidate: &Path,
+        expected: Option<Version>,
+        out: &mut dyn Write,
+    ) -> Result<()> {
+        let result = self.selftest(candidate, expected).and_then(|version| {
+            self.swap_in(candidate)?;
+            Ok(version)
+        });
+        match result {
+            Ok(version) => {
+                let _ = writeln!(
+                    out,
+                    "Installed axiom {version} as {} (before: {}, kept as {}).",
+                    self.target().display(),
+                    self.current,
+                    self.previous().display()
+                );
+                Ok(())
+            }
+            Err(error) => {
+                let _ = fs::remove_file(candidate);
+                Err(error)
+            }
+        }
+    }
+
+    /// First call from another file: the running file installs itself.
+    fn install_self(&self, out: &mut dyn Write) -> Result<()> {
+        let data = fs::read(&self.exe)
+            .map_err(|e| Error::failure(format!("Cannot read {}: {e}.", self.exe.display())))?;
+        let candidate = self.write_candidate("new", &data)?;
+        self.install_candidate(&candidate, Some(self.current), out)
+    }
+
+    fn rollback(&self, out: &mut dyn Write) -> Result<()> {
+        let previous = self.previous();
+        if fs::symlink_metadata(&previous).is_err() {
+            return Err(Error::failure(format!(
+                "There is no {}; nothing to go back to.",
+                previous.display()
+            )));
+        }
+        let version = self.selftest(&previous, None)?;
+        // The current binary becomes the new `prev`, so the step can be undone.
+        let spare = self.temporary("back");
+        let target = self.target();
+        let fail = |what: &str, e: std::io::Error| Error::failure(format!("{what}: {e}."));
+        if fs::symlink_metadata(&target).is_ok() {
+            fs::hard_link(&target, &spare)
+                .map_err(|e| fail("Cannot keep the current binary", e))?;
+        }
+        fs::rename(&previous, &target).map_err(|e| fail("Cannot put the old binary back", e))?;
+        if fs::symlink_metadata(&spare).is_ok() {
+            fs::rename(&spare, &previous)
+                .map_err(|e| fail("Cannot keep the replaced binary", e))?;
+        }
+        let _ = writeln!(
+            out,
+            "Went back to axiom {version} (the replaced binary is kept as {}).",
+            previous.display()
+        );
+        Ok(())
+    }
+
+    /// Builds the source as the unprivileged build user and returns a copy
+    /// of the result next to the target.
+    fn build(&self) -> Result<PathBuf> {
+        let user = self.build_user.as_deref().ok_or_else(|| {
+            Error::config(
+                "SELF_UPDATE_BUILD_USER is not set: the build runs as that unprivileged user (the Rust toolchain must be installed for it with rustup).",
+            )
+        })?;
+        let base = self.paths.root().join(BUILD_DIR);
+        let base_text = base.display().to_string();
+        let source = format!("{base_text}/src");
+        let target_dir = format!("{base_text}/target");
+        let as_user = |program: &str, args: &[&str]| {
+            let mut all = vec!["-u", user, "--", program];
+            all.extend_from_slice(args);
+            Command::new("runuser", &all, BUILD_LIMIT)
+        };
+        let step = |command: &Command, what: &str| -> Result<()> {
+            let output = run_logged(self.runner, self.logger, command, LogOptions::default())?;
+            if output.success() {
+                Ok(())
+            } else {
+                Err(Error::failure(format!(
+                    "{what} failed; nothing was installed."
+                )))
+            }
+        };
+        step(
+            &Command::new(
+                "install",
+                &["-d", "-o", user, "-m", "0700", &base_text],
+                TOOL_LIMIT,
+            ),
+            "Preparing the build directory",
+        )?;
+        step(&as_user("rm", &["-rf", &source]), "Clearing the old source")?;
+        step(
+            &as_user("git", &["clone", "--depth", "1", CLONE_URL, &source]),
+            "Fetching the source",
+        )?;
+        // A fixed script; the user, the directories and the paths are
+        // positional arguments, never part of the script text.
+        let script = "home=$(getent passwd \"$1\" | cut -d: -f6) || exit 1; \
+                      export HOME=\"$home\" PATH=\"$home/.cargo/bin:/usr/local/bin:/usr/bin:/bin\" CARGO_TARGET_DIR=\"$3\"; \
+                      cd \"$2\" && exec cargo build --release --locked";
+        step(
+            &as_user("sh", &["-c", script, "sh", user, &source, &target_dir]),
+            "'cargo build --release --locked'",
+        )?;
+        let built = Path::new(&target_dir).join("release/axiom");
+        let data = fs::read(&built).map_err(|e| {
+            Error::failure(format!(
+                "Cannot read the built file {}: {e}.",
+                built.display()
+            ))
+        })?;
+        self.write_candidate("new", &data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::Output;
+    use crate::testing::Bench;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct Canned(RefCell<HashMap<String, Vec<u8>>>);
+
+    impl Canned {
+        fn put(&self, url: &str, body: &[u8]) {
+            self.0.borrow_mut().insert(url.to_owned(), body.to_vec());
+        }
+    }
+
+    impl Fetch for Canned {
+        fn get(&self, url: &str, _: &str, _: u64) -> std::result::Result<Vec<u8>, String> {
+            self.0
+                .borrow()
+                .get(url)
+                .cloned()
+                .ok_or_else(|| "HTTP status 404".to_owned())
+        }
+    }
+
+    const API: &str = "https://api.github.com/repos/chandrilan/axiom-rs/releases/latest";
+
+    fn release_json(tag: &str) -> String {
+        format!(
+            r#"{{"tag_name":"{tag}","assets":[
+              {{"name":"axiom-x86_64-linux-musl","url":"https://api.github.com/a/1"}},
+              {{"name":"axiom-x86_64-linux-musl.sha256","url":"https://api.github.com/a/2"}},
+              {{"name":"axiom-aarch64-linux-musl","url":"https://api.github.com/a/3"}}]}}"#
+        )
+    }
+
+    struct Setup {
+        bench: Bench,
+        fetch: Canned,
+    }
+
+    impl Setup {
+        fn new() -> Self {
+            let bench = Bench::new();
+            bench.write("usr/local/bin/axiom", "old binary");
+            Self {
+                bench,
+                fetch: Canned::default(),
+            }
+        }
+
+        fn publish(&self, tag: &str, binary: &[u8], hash: &str) {
+            self.fetch.put(API, release_json(tag).as_bytes());
+            self.fetch.put("https://api.github.com/a/1", binary);
+            self.fetch.put(
+                "https://api.github.com/a/2",
+                format!("{hash}  axiom-x86_64-linux-musl\n").as_bytes(),
+            );
+        }
+
+        fn update(&self, exe: &str) -> SelfUpdate<'_> {
+            SelfUpdate {
+                paths: &self.bench.paths,
+                runner: self.bench.runner.as_ref(),
+                logger: &self.bench.logger,
+                fetch: &self.fetch,
+                current: Version(0, 1, 0),
+                exe: self.bench.dir.path().join(exe),
+                arch: "x86_64".to_owned(),
+                build_user: None,
+                unique: "t".to_owned(),
+            }
+        }
+
+        fn candidate(&self) -> String {
+            self.bench
+                .dir
+                .path()
+                .join("usr/local/bin/.axiom-new-t")
+                .display()
+                .to_string()
+        }
+
+        fn selftest_ok(&self, version: &str) {
+            self.bench.route(
+                &format!("{} --version", self.candidate()),
+                &format!("axiom {version}\n"),
+            );
+        }
+    }
+
+    #[test]
+    fn versions_parse_and_compare_as_semver() {
+        assert_eq!(Version::parse("v1.2.3"), Some(Version(1, 2, 3)));
+        assert_eq!(Version::parse("0.10.0"), Some(Version(0, 10, 0)));
+        assert!(Version(0, 10, 0) > Version(0, 9, 9));
+        for bad in ["", "1.2", "1.2.3.4", "1.2.3-rc1", "v", "1.x.3", "1.2.3+b"] {
+            assert_eq!(Version::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_release_is_read_for_the_machines_architecture() {
+        let release = parse_release(&release_json("v0.2.0"), "x86_64").unwrap();
+        assert_eq!(release.version, Version(0, 2, 0));
+        assert_eq!(release.binary.url, "https://api.github.com/a/1");
+        assert_eq!(release.checksum.name, "axiom-x86_64-linux-musl.sha256");
+        // aarch64 has a binary but no checksum: refused
+        let error = parse_release(&release_json("v0.2.0"), "aarch64").unwrap_err();
+        assert!(
+            error.message().contains("no checksum file"),
+            "{}",
+            error.message()
+        );
+        for bad in [
+            "nope",
+            r#"{"tag_name":"latest","assets":[]}"#,
+            r#"{"assets":[]}"#,
+        ] {
+            assert!(parse_release(bad, "x86_64").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_newer_release_replaces_the_binary_and_keeps_the_old_one() {
+        let setup = Setup::new();
+        let binary = b"new binary";
+        setup.publish("v0.2.0", binary, &sha256_hex(binary));
+        setup.selftest_ok("0.2.0");
+        let mut out = Vec::new();
+        setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Update, &mut out)
+            .unwrap();
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "new binary");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "old binary");
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("Installed axiom 0.2.0 as "), "{text}");
+        // no temporary file is left behind
+        let left: Vec<_> = fs::read_dir(setup.bench.dir.path().join("usr/local/bin"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+    }
+
+    #[test]
+    fn a_wrong_checksum_installs_nothing() {
+        let setup = Setup::new();
+        setup.publish("v0.2.0", b"new binary", &"0".repeat(64));
+        let mut out = Vec::new();
+        let error = setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Update, &mut out)
+            .unwrap_err();
+        assert!(
+            error.message().contains("does not match the release"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "");
+    }
+
+    #[test]
+    fn a_new_file_that_fails_the_selftest_installs_nothing() {
+        let setup = Setup::new();
+        let binary = b"new binary";
+        setup.publish("v0.2.0", binary, &sha256_hex(binary));
+        // reports another version than the release
+        setup.selftest_ok("0.9.9");
+        let error = setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Update, &mut Vec::new())
+            .unwrap_err();
+        assert!(
+            error.message().contains("reports version 0.9.9"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+        assert!(
+            !setup
+                .bench
+                .dir
+                .path()
+                .join("usr/local/bin/.axiom-new-t")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn a_rejected_configuration_stops_the_installation() {
+        let setup = Setup::new();
+        setup
+            .bench
+            .write("etc/axiom/config.toml", "CONFIG_VERSION = 1\n");
+        let binary = b"new binary";
+        setup.publish("v0.2.0", binary, &sha256_hex(binary));
+        setup.selftest_ok("0.2.0");
+        setup
+            .bench
+            .route_exit(&format!("{} config validate", setup.candidate()), 3, "");
+        let error = setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Update, &mut Vec::new())
+            .unwrap_err();
+        assert!(
+            error.message().contains("rejects the configuration"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+
+    #[test]
+    fn check_and_an_equal_version_change_nothing() {
+        let setup = Setup::new();
+        setup.publish("v0.2.0", b"x", &sha256_hex(b"x"));
+        let mut out = Vec::new();
+        setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Check, &mut out)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "axiom 0.1.0 is installed; 0.2.0 is available (run 'axiom self-update').\n"
+        );
+        setup.publish("v0.1.0", b"x", &sha256_hex(b"x"));
+        let mut out = Vec::new();
+        setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Update, &mut out)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "axiom 0.1.0 is up to date.\n"
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+
+    #[test]
+    fn a_file_outside_the_installation_installs_itself() {
+        let setup = Setup::new();
+        setup.bench.write("home/build/axiom", "fresh build");
+        setup.selftest_ok("0.1.0");
+        let mut out = Vec::new();
+        setup
+            .update("home/build/axiom")
+            .run(Mode::Update, &mut out)
+            .unwrap();
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "fresh build");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "old binary");
+        assert_eq!(setup.fetch.0.borrow().len(), 0, "nothing was downloaded");
+    }
+
+    #[test]
+    fn the_first_installation_has_no_previous_binary() {
+        let setup = Setup::new();
+        fs::remove_file(setup.bench.dir.path().join("usr/local/bin/axiom")).unwrap();
+        setup.bench.write("home/build/axiom", "fresh build");
+        setup.selftest_ok("0.1.0");
+        setup
+            .update("home/build/axiom")
+            .run(Mode::Update, &mut Vec::new())
+            .unwrap();
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "fresh build");
+        assert!(
+            !setup
+                .bench
+                .dir
+                .path()
+                .join("usr/local/bin/axiom.prev")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn rollback_swaps_the_two_binaries_after_a_selftest() {
+        let setup = Setup::new();
+        setup
+            .bench
+            .write("usr/local/bin/axiom.prev", "older binary");
+        setup.bench.route(
+            &format!(
+                "{} --version",
+                setup
+                    .bench
+                    .dir
+                    .path()
+                    .join("usr/local/bin/axiom.prev")
+                    .display()
+            ),
+            "axiom 0.0.9\n",
+        );
+        let mut out = Vec::new();
+        setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Rollback, &mut out)
+            .unwrap();
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "older binary");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "old binary");
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("Went back to axiom 0.0.9")
+        );
+        // without a previous binary there is nothing to do
+        fs::remove_file(setup.bench.dir.path().join("usr/local/bin/axiom.prev")).unwrap();
+        let error = setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Rollback, &mut Vec::new())
+            .unwrap_err();
+        assert!(error.message().contains("nothing to go back to"));
+    }
+
+    #[test]
+    fn the_build_needs_an_unprivileged_user_and_builds_as_that_user() {
+        let setup = Setup::new();
+        let error = setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Build, &mut Vec::new())
+            .unwrap_err();
+        assert!(error.message().contains("SELF_UPDATE_BUILD_USER"));
+
+        let base = setup.bench.dir.path().join("var/cache/axiom-build");
+        let base_text = base.display().to_string();
+        let source = format!("{base_text}/src");
+        let target = format!("{base_text}/target");
+        let ok = |line: &str| setup.bench.runner.route(line, Output::exited(0, "", ""));
+        ok(&format!("install -d -o builder -m 0700 {base_text}"));
+        ok(&format!("runuser -u builder -- rm -rf {source}"));
+        ok(&format!(
+            "runuser -u builder -- git clone --depth 1 {CLONE_URL} {source}"
+        ));
+        let script = "home=$(getent passwd \"$1\" | cut -d: -f6) || exit 1; \
+                      export HOME=\"$home\" PATH=\"$home/.cargo/bin:/usr/local/bin:/usr/bin:/bin\" CARGO_TARGET_DIR=\"$3\"; \
+                      cd \"$2\" && exec cargo build --release --locked";
+        ok(&format!(
+            "runuser -u builder -- sh -c {script} sh builder {source} {target}"
+        ));
+        setup
+            .bench
+            .write("var/cache/axiom-build/target/release/axiom", "built binary");
+        setup.selftest_ok("0.3.0");
+        let mut update = setup.update("usr/local/bin/axiom");
+        update.build_user = Some("builder".to_owned());
+        let mut out = Vec::new();
+        update.run(Mode::Build, &mut out).unwrap();
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "built binary");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "old binary");
+    }
+
+    #[test]
+    fn a_failed_build_step_installs_nothing() {
+        let setup = Setup::new();
+        let base = setup.bench.dir.path().join("var/cache/axiom-build");
+        let base_text = base.display().to_string();
+        setup.bench.runner.route(
+            &format!("install -d -o builder -m 0700 {base_text}"),
+            Output::exited(1, "", "no such user"),
+        );
+        let mut update = setup.update("usr/local/bin/axiom");
+        update.build_user = Some("builder".to_owned());
+        let error = update.run(Mode::Build, &mut Vec::new()).unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("Preparing the build directory failed")
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+}

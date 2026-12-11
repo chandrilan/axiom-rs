@@ -187,6 +187,15 @@ pub fn entries(
     Ok(found)
 }
 
+/// Like [`entries`], without the success message (dry runs).
+///
+/// # Errors
+/// See [`load`].
+pub fn entries_quiet(paths: &Paths, list: List, check_paths: bool) -> Result<Vec<String>> {
+    let file = paths.config_dir().join(list.file_name());
+    load(paths.root(), &file, list.kind(), check_paths)
+}
+
 /// `axiom lists validate`: all four lists. `check_targets` controls the
 /// existence check of the backup targets alone (boot recovery passes
 /// `false`).

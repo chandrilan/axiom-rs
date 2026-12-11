@@ -35,7 +35,7 @@ Usage: axiom [--debug] COMMAND
 
 Commands:
   aio status        Show the Nextcloud AIO state (exit 1 unless ready)
-  aio backup        Run and verify the AIO daily backup (with AIO's own updates)
+  aio backup [--dry-run]  Run and verify the AIO daily backup (with AIO's own updates)
   config validate   Check the configuration files (syntax, rights, values)
   health [status]   Show the open health findings
   health run        Run the health checks (SMART, RAID, kernel log)
@@ -46,32 +46,33 @@ Commands:
   monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
   monitor release   Remove the hold
   monitor run [--dry-run]  Run all checks (dry run: only list the results)
-  backup run        Run the local Borg backup (services stand still meanwhile)
+  backup run [--dry-run]  Run the local Borg backup (services stand still meanwhile)
   updates simulate  Simulate and classify the apt changes; installs nothing
-  updates run       Apply the policy-authorized updates (apt, Docker, containers)
+  updates run [--dry-run]  Apply the policy-authorized updates (apt, Docker, containers)
   updates rollback  Show the old images kept after container updates
   dyndns update [--force]  Check the addresses; on a change update both INWX hosts (Caddy and LiveKit follow)
   previews run      Generate Nextcloud previews now (waits for a maintenance run; the tick retries)
   previews status   Show the last preview run
   dyndns status     Show the last DynDNS run and open problems
   reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
-  reboot run [--test]  Reboot the server if needed and safe (--test: also if not needed)
+  reboot run [--test] [--dry-run]  Reboot the server if needed and safe (--test: also if not needed)
   timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
   timeshift status  Show device, snapshots, newest snapshot and deviations
   timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
-  apps update [--now]  Update the Nextcloud apps on the configured weekday (--now: today)
+  apps update [--now] [--dry-run]  Update the Nextcloud apps on the configured weekday (--now: today)
   borg check [--full|--quick]  Check both Borg repositories (default: by date)
   offsite check     Rehearse the offsite gate (read-only)
   offsite serve     Forced command of backup-puller: serve one pull (not for manual use)
   offsite-pi pull|scrub [--dry-run]|disk-check [--boot]  Raspberry Pi jobs
   state show [--json]  Show all state files (readable, in order)
+  self-update [--check|--build|--rollback]  Install the newest release (--check: only look; --build: build the source; --rollback: back to axiom.prev)
   status --json     The status report as JSON
   schedule show --json  The schedule as JSON
   tools check       Record the versions of the core tools, report changes, check smartd
   tools status      Show the recorded tool versions
   nightly           Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary
   notify nightly-sample  Send the nightly message once with example data (layout preview)
-  boot recover      Recover Docker, mounts, AIO and services after a boot or an interrupted run
+  boot recover [--dry-run]  Recover Docker, mounts, AIO and services after a boot or an interrupted run
   status            Show boot, runs, backups, incidents, AIO, services and schedules (read-only)
   tick [--dry-run]  Cron entry point (every minute): start the jobs that are due
   schedule [HELP]   Show or change when the jobs run (axiom schedule help)
@@ -105,6 +106,42 @@ pub fn run(
         ["version" | "--version" | "-V"] => {
             let _ = writeln!(out, "axiom {}", crate::version());
             0
+        }
+        [rest @ .., "--dry-run"] if dry_run_command(rest).is_some() => {
+            let command = dry_run_command(rest).unwrap_or(crate::dryrun::Command::AioBackup);
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::dry_run(&services, paths, clock, command, out)
+            })();
+            match result {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["self-update", rest @ ..] if rest.len() <= 1 => {
+            use crate::selfupdate::Mode;
+            let mode = match rest {
+                [] => Some(Mode::Update),
+                ["--check"] => Some(Mode::Check),
+                ["--build"] => Some(Mode::Build),
+                ["--rollback"] => Some(Mode::Rollback),
+                _ => None,
+            };
+            let Some(mode) = mode else {
+                let _ = writeln!(
+                    err,
+                    "axiom: ERROR: Usage: axiom self-update [--check|--build|--rollback]"
+                );
+                return 2;
+            };
+            let result = require_root(owner)
+                .and_then(|()| ops::self_update(paths, owner, debug, clock, mode, out));
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
         }
         ["config", "validate"] => config_validate(paths, owner, out, err),
         ["health", sub @ ("run" | "accept")] => {
@@ -372,6 +409,22 @@ pub fn run(
             let _ = writeln!(err, "axiom: ERROR: Unknown command.");
             2
         }
+    }
+}
+
+/// The changing command a `--dry-run` belongs to (V-015).
+fn dry_run_command(words: &[&str]) -> Option<crate::dryrun::Command> {
+    use crate::dryrun::Command;
+    match words {
+        ["backup", "run"] => Some(Command::Backup),
+        ["updates", "run"] => Some(Command::UpdatesRun),
+        ["reboot", "run"] => Some(Command::RebootRun { test: false }),
+        ["reboot", "run", "--test"] => Some(Command::RebootRun { test: true }),
+        ["boot", "recover"] => Some(Command::BootRecover),
+        ["apps", "update"] => Some(Command::AppsUpdate { now: false }),
+        ["apps", "update", "--now"] => Some(Command::AppsUpdate { now: true }),
+        ["aio", "backup"] => Some(Command::AioBackup),
+        _ => None,
     }
 }
 
@@ -818,6 +871,35 @@ mod tests {
         assert_eq!((code, out.as_str()), (3, ""), "{err}");
         let (code, _, _) = run_args(&["backup"]);
         assert_eq!(code, 2);
+    }
+
+    #[test]
+    fn dry_run_without_an_installation_exits_with_3_and_unknown_forms_with_2() {
+        for words in [
+            &["backup", "run", "--dry-run"][..],
+            &["updates", "run", "--dry-run"],
+            &["reboot", "run", "--test", "--dry-run"],
+            &["boot", "recover", "--dry-run"],
+            &["apps", "update", "--now", "--dry-run"],
+            &["aio", "backup", "--dry-run"],
+        ] {
+            let (code, out, err) = run_args(words);
+            assert_eq!((code, out.as_str()), (3, ""), "{words:?}: {err}");
+        }
+        for words in [&["status", "--dry-run"][..], &["backup", "--dry-run"]] {
+            let (code, _, _) = run_args(words);
+            assert_eq!(code, 2, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn self_update_checks_its_arguments_and_rolls_back_only_with_a_previous_binary() {
+        let (code, _, err) = run_args(&["self-update", "--now"]);
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("Usage: axiom self-update"), "{err}");
+        let (code, _, err) = run_args(&["self-update", "--rollback"]);
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("nothing to go back to"), "{err}");
     }
 
     #[test]

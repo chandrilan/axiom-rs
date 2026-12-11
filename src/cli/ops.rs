@@ -1015,3 +1015,122 @@ pub(super) fn offsite_pi(
 fn eprintln_line(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
+
+/// `--dry-run` of the changing commands (V-015): reads the machine, changes
+/// nothing. `Ok(true)`: the real run would start.
+pub(super) fn dry_run(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    command: crate::dryrun::Command,
+    out: &mut dyn Write,
+) -> Result<bool> {
+    use crate::dryrun::{Command, Facts};
+    use crate::lists::{self, List};
+    use crate::monitor::checks::inspect_run_marker_at;
+    let load = |list, check_paths| {
+        Some(lists::entries_quiet(paths, list, check_paths).map_err(|e| e.message().to_owned()))
+    };
+    let locks = Locks::open(paths.lock_dir())?;
+    let mut facts = Facts::quiet();
+    facts.missing_tools = command
+        .tools()
+        .iter()
+        .filter(|tool| !has_tool(tool))
+        .map(|tool| (*tool).to_owned())
+        .collect();
+    facts.private_dirs = check_private_dirs(paths).map_err(|e| e.message().to_owned());
+    // Lock probes: taken and released at once.
+    facts.maintenance_free = locks.maintenance()?.is_some();
+    facts.aio_borg_free = Some(
+        locks
+            .repository("aio-borg", crate::lock::Mode::Exclusive)?
+            .is_some(),
+    );
+    facts.nightly_active = locks.is_held("nightly");
+    let marker = inspect_run_marker_at(paths);
+    facts.marker = (marker.kind, marker.detail);
+    match command {
+        Command::Backup => {
+            facts.targets = load(List::BackupTargets, true);
+            facts.compose = load(List::ManagedCompose, true);
+            facts.database = load(List::DatabaseCompose, false);
+            facts.settings = crate::backup::Settings::from_config(&services.config)
+                .map(|_| ())
+                .map_err(|e| e.message().to_owned());
+        }
+        Command::UpdatesRun => {
+            facts.compose = load(List::ManagedCompose, true);
+            facts.healthchecks = load(List::HealthcheckUrls, false);
+        }
+        Command::RebootRun { .. } => facts.compose = load(List::ManagedCompose, true),
+        Command::BootRecover => facts.compose = load(List::ManagedCompose, false),
+        Command::AppsUpdate { .. } => {
+            let (set, _) =
+                crate::apps::weekday(services.config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY"));
+            let today = clock
+                .zone
+                .to_datetime(jiff::Timestamp::from_second(clock.now).unwrap_or_default())
+                .weekday()
+                .to_monday_one_offset();
+            facts.weekday = Some((set, u8::try_from(today).unwrap_or(0)));
+        }
+        Command::AioBackup => {}
+    }
+    Ok(crate::dryrun::build(command, &facts).print(out))
+}
+
+/// `axiom self-update [--check|--build|--rollback]` (V-018, V-030). The
+/// configuration is optional: a fresh machine installs the binary first.
+pub(super) fn self_update(
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+    mode: crate::selfupdate::Mode,
+    out: &mut dyn Write,
+) -> Result<()> {
+    use crate::selfupdate::{GithubFetch, Mode, SelfUpdate, Version};
+    let redactor = Redactor::new();
+    let config = Config::load(paths, owner, &redactor).ok();
+    let logger = logger(paths, redactor, debug, clock);
+    let locks = Locks::open(paths.lock_dir())?;
+    let _held = if mode == Mode::Check {
+        None
+    } else {
+        if locks.is_held("nightly") {
+            return Err(Error::failure(
+                "A nightly run is active; the binary is not replaced during the night.",
+            ));
+        }
+        Some(locks.maintenance()?.ok_or_else(|| {
+            Error::failure("Another AXIOM maintenance run is active; the binary was not replaced.")
+        })?)
+    };
+    let text = |key: &str| {
+        config
+            .as_ref()
+            .and_then(|c| c.text(key))
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let fetch = GithubFetch::new(text("GITHUB_TOKEN"));
+    let runner = SystemRunner::with_path(PRODUCTION_PATH);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    SelfUpdate {
+        paths,
+        runner: &runner,
+        logger: &logger,
+        fetch: &fetch,
+        current: Version::parse(crate::version())
+            .ok_or_else(|| Error::failure("The own version is not a release version."))?,
+        exe: std::env::current_exe()
+            .map_err(|e| Error::failure(format!("Cannot find the running file: {e}.")))?,
+        arch: std::env::consts::ARCH.to_owned(),
+        build_user: text("SELF_UPDATE_BUILD_USER"),
+        unique: format!("{}-{nanos}", std::process::id()),
+    }
+    .run(mode, out)
+}

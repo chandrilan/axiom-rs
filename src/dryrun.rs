@@ -1,0 +1,479 @@
+//! `--dry-run` of the commands that change the system (V-015).
+//!
+//! A dry run checks what the real run needs (tools, private directories,
+//! locks, run marker, lists, settings), prints the plan the real run would
+//! follow and changes nothing. The caller gathers the facts from the
+//! machine ([`Facts`]); this module only judges them and words the plan, so
+//! tests can feed it any situation.
+
+use crate::monitor::checks::RunKind;
+use std::fmt::Write as _;
+use std::io::Write;
+
+/// The changing commands that understand `--dry-run`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// `axiom backup run`.
+    Backup,
+    /// `axiom updates run`.
+    UpdatesRun,
+    /// `axiom reboot run [--test]`.
+    RebootRun { test: bool },
+    /// `axiom boot recover`.
+    BootRecover,
+    /// `axiom apps update [--now]`.
+    AppsUpdate { now: bool },
+    /// `axiom aio backup`.
+    AioBackup,
+}
+
+impl Command {
+    /// The tools the real run requires, in the order the real run checks.
+    #[must_use]
+    pub fn tools(self) -> &'static [&'static str] {
+        match self {
+            Self::Backup => &["borg", "docker", "mountpoint", "df", "hostname", "sync"],
+            Self::UpdatesRun => &["apt-get", "systemctl", "docker", "curl"],
+            Self::RebootRun { .. } => &["docker", "needrestart", "systemctl"],
+            Self::BootRecover => &["docker", "mountpoint", "timeout"],
+            Self::AppsUpdate { .. } => &["docker", "timeout"],
+            Self::AioBackup => &["docker"],
+        }
+    }
+
+    /// The command line, for the heading.
+    #[must_use]
+    pub fn display(self) -> String {
+        match self {
+            Self::Backup => "backup run".to_owned(),
+            Self::UpdatesRun => "updates run".to_owned(),
+            Self::RebootRun { test: false } => "reboot run".to_owned(),
+            Self::RebootRun { test: true } => "reboot run --test".to_owned(),
+            Self::BootRecover => "boot recover".to_owned(),
+            Self::AppsUpdate { now: false } => "apps update".to_owned(),
+            Self::AppsUpdate { now: true } => "apps update --now".to_owned(),
+            Self::AioBackup => "aio backup".to_owned(),
+        }
+    }
+
+    /// Whether an existing run marker stops the real run (a boot recovery
+    /// exists for exactly that case; the app update does not use the marker).
+    fn marker_blocks(self) -> bool {
+        matches!(
+            self,
+            Self::Backup | Self::UpdatesRun | Self::RebootRun { .. } | Self::AioBackup
+        )
+    }
+
+    /// Whether the real run takes the exclusive AIO Borg repository lock.
+    fn needs_aio_borg(self) -> bool {
+        matches!(
+            self,
+            Self::UpdatesRun | Self::RebootRun { .. } | Self::AppsUpdate { .. } | Self::AioBackup
+        )
+    }
+}
+
+/// A list as the caller could load it: the entries or the reason it failed.
+pub type ListFact = std::result::Result<Vec<String>, String>;
+
+/// What the caller read from the machine. Nothing here was changed to get
+/// it; locks are only tried and released at once.
+#[derive(Debug)]
+pub struct Facts {
+    /// Required tools that are not installed.
+    pub missing_tools: Vec<String>,
+    /// `Err(reason)` if the state or log directory is missing or not private.
+    pub private_dirs: std::result::Result<(), String>,
+    /// The maintenance lock was free.
+    pub maintenance_free: bool,
+    /// The exclusive lock `aio-borg` was free (`None`: not probed).
+    pub aio_borg_free: Option<bool>,
+    /// State of the run marker and its detail.
+    pub marker: (RunKind, String),
+    /// A nightly run holds its lock.
+    pub nightly_active: bool,
+    /// Backup targets (existence checked for `backup run`).
+    pub targets: Option<ListFact>,
+    /// Managed Compose files in startup order.
+    pub compose: Option<ListFact>,
+    /// Compose files with a database.
+    pub database: Option<ListFact>,
+    /// Endpoint URLs checked after the updates.
+    pub healthchecks: Option<ListFact>,
+    /// `Err(reason)` if the settings the run needs are unusable.
+    pub settings: std::result::Result<(), String>,
+    /// For `apps update`: the configured ISO weekday (0 = off) and today's.
+    pub weekday: Option<(u8, u8)>,
+}
+
+impl Facts {
+    /// Facts of a quiet, complete machine (the starting point for tests).
+    #[must_use]
+    pub fn quiet() -> Self {
+        Self {
+            missing_tools: Vec::new(),
+            private_dirs: Ok(()),
+            maintenance_free: true,
+            aio_borg_free: Some(true),
+            marker: (RunKind::None, String::new()),
+            nightly_active: false,
+            targets: None,
+            compose: None,
+            database: None,
+            healthchecks: None,
+            settings: Ok(()),
+            weekday: None,
+        }
+    }
+}
+
+/// One checked precondition: `Ok(detail)` or `Err(reason)`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Check {
+    pub name: String,
+    pub result: std::result::Result<String, String>,
+}
+
+/// The result of a dry run.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Report {
+    pub command: String,
+    pub checks: Vec<Check>,
+    pub steps: Vec<String>,
+}
+
+impl Report {
+    /// Whether the real run would start (no check failed).
+    #[must_use]
+    pub fn passed(&self) -> bool {
+        self.checks.iter().all(|c| c.result.is_ok())
+    }
+
+    /// The text of the report.
+    #[must_use]
+    pub fn render(&self) -> String {
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "Dry run of 'axiom {}': nothing is changed.\n\nChecks:",
+            self.command
+        );
+        for check in &self.checks {
+            let _ = match &check.result {
+                Ok(detail) if detail.is_empty() => writeln!(text, "  [ok]   {}", check.name),
+                Ok(detail) => writeln!(text, "  [ok]   {}: {detail}", check.name),
+                Err(reason) => writeln!(text, "  [fail] {}: {reason}", check.name),
+            };
+        }
+        let _ = writeln!(text, "\nPlan:");
+        for (index, step) in self.steps.iter().enumerate() {
+            let _ = writeln!(text, "  {}. {step}", index + 1);
+        }
+        let failed = self.checks.iter().filter(|c| c.result.is_err()).count();
+        if failed == 0 {
+            let _ = writeln!(text, "\nThe real run would start.");
+        } else {
+            let _ = writeln!(
+                text,
+                "\nThe real run would NOT start: {failed} check(s) failed."
+            );
+        }
+        text
+    }
+
+    /// Writes the report; `true` if the real run would start.
+    pub fn print(&self, out: &mut dyn Write) -> bool {
+        let _ = out.write_all(self.render().as_bytes());
+        let _ = out.flush();
+        self.passed()
+    }
+}
+
+fn check(name: &str, result: std::result::Result<String, String>) -> Check {
+    Check {
+        name: name.to_owned(),
+        result,
+    }
+}
+
+fn list_check(name: &str, fact: Option<&ListFact>) -> Option<Check> {
+    fact.map(|list| match list {
+        Ok(entries) => check(name, Ok(format!("{} entries", entries.len()))),
+        Err(reason) => check(name, Err(reason.clone())),
+    })
+}
+
+fn entries(fact: Option<&ListFact>) -> &[String] {
+    match fact {
+        Some(Ok(list)) => list,
+        _ => &[],
+    }
+}
+
+fn names(list: &[String]) -> String {
+    if list.is_empty() {
+        "(none)".to_owned()
+    } else {
+        list.join(", ")
+    }
+}
+
+fn reversed(list: &[String]) -> Vec<String> {
+    list.iter().rev().cloned().collect()
+}
+
+fn checks(command: Command, facts: &Facts) -> Vec<Check> {
+    let mut found = Vec::new();
+    found.push(check(
+        "required tools",
+        if facts.missing_tools.is_empty() {
+            Ok(command.tools().join(", "))
+        } else {
+            Err(format!("not installed: {}", facts.missing_tools.join(", ")))
+        },
+    ));
+    found.push(check(
+        "private state and log directories",
+        facts.private_dirs.clone().map(|()| String::new()),
+    ));
+    found.push(check(
+        "maintenance lock",
+        if facts.maintenance_free {
+            Ok("free".to_owned())
+        } else {
+            Err("another maintenance run is active".to_owned())
+        },
+    ));
+    if command.needs_aio_borg()
+        && let Some(free) = facts.aio_borg_free
+    {
+        found.push(check(
+            "AIO Borg repository lock",
+            if free {
+                Ok("free".to_owned())
+            } else {
+                Err("busy; the real run would be deferred".to_owned())
+            },
+        ));
+    }
+    let (kind, detail) = &facts.marker;
+    if command.marker_blocks() {
+        found.push(check(
+            "run marker",
+            match kind {
+                RunKind::None => Ok("none".to_owned()),
+                RunKind::Active => Err(format!("a run is active ({detail})")),
+                RunKind::Stale => Err(format!(
+                    "an unfinished run is left over ({detail}); 'axiom boot recover' resolves it"
+                )),
+            },
+        ));
+    }
+    for (name, fact) in [
+        ("backup targets", facts.targets.as_ref()),
+        ("managed Compose list", facts.compose.as_ref()),
+        ("database Compose list", facts.database.as_ref()),
+        ("endpoint list", facts.healthchecks.as_ref()),
+    ] {
+        found.extend(list_check(name, fact));
+    }
+    found.push(check(
+        "settings",
+        facts.settings.clone().map(|()| String::new()),
+    ));
+    if facts.nightly_active && command == Command::BootRecover {
+        found.push(check(
+            "nightly run",
+            Ok("active; the recovery check is left to it unless this is its own step".to_owned()),
+        ));
+    }
+    found
+}
+
+fn steps(command: Command, facts: &Facts) -> Vec<String> {
+    let compose = entries(facts.compose.as_ref());
+    match command {
+        Command::Backup => vec![
+            "take the maintenance lock and the exclusive repository lock 'manual-borg'".to_owned(),
+            "check both mounts, the repository path and the free space of the backup disk (prune first at 97 % use)".to_owned(),
+            format!("record the running services of the managed Compose files ({})", names(compose)),
+            format!("stop them in reverse order ({})", names(&reversed(compose))),
+            format!("borg create for the targets ({})", names(entries(facts.targets.as_ref()))),
+            format!(
+                "in the nightly run: pull the database images first ({})",
+                names(entries(facts.database.as_ref()))
+            ),
+            "restore the services in list order and wait until they run".to_owned(),
+            "borg prune (30 daily, 6 monthly), compact, sync; write the freshness marker".to_owned(),
+        ],
+        Command::UpdatesRun => vec![
+            "take the maintenance lock; the safety gate must be green".to_owned(),
+            "try the AIO daily backup (exclusive lock 'aio-borg'; a busy repository skips Docker updates)".to_owned(),
+            "apt-get update and a simulated dist-upgrade; the policy allows only changes without removals".to_owned(),
+            "Docker and containerd updates only with a confirmed AIO backup and a local backup today".to_owned(),
+            "apt dist-upgrade, autoremove, clean".to_owned(),
+            "keep the old images as rollback tags, run Watchtower once, finish the rollback records".to_owned(),
+            format!(
+                "final stages: CrowdSec hub, image care, {} endpoint(s), WordPress",
+                entries(facts.healthchecks.as_ref()).len()
+            ),
+            "wait until Nextcloud AIO is idle; record the 'upd' event".to_owned(),
+        ],
+        Command::RebootRun { test } => vec![
+                "read the reboot reasons (needrestart) and the critical errors that block a reboot".to_owned(),
+                if test {
+                    "--test: a reboot without a reason is forced; blockers still apply".to_owned()
+                } else {
+                    "without a reason: 'No reboot is required.' and nothing else happens".to_owned()
+                },
+                "take the exclusive lock 'aio-borg' (busy: alert and retry next run)".to_owned(),
+                "announce the restart before anything stops".to_owned(),
+                "stop AIO, then the managed services".to_owned(),
+                format!("managed services stopped in reverse order ({})", names(&reversed(compose))),
+                "write the 'planned-reboot' marker and run 'systemctl reboot'; boot recovery starts everything again".to_owned(),
+            ],
+        Command::BootRecover => vec![
+            "at most 3 attempts per boot; then one alert and stop".to_owned(),
+            "archive the old run marker, classify the boot (first start, planned or unplanned reboot)".to_owned(),
+            "wait for Docker (30 times 10 s)".to_owned(),
+            "check /mnt/data-raid and /mnt/data-backup; nothing is ever mounted automatically".to_owned(),
+            format!(
+                "start the recorded service plan, or all managed services ({})",
+                names(compose)
+            ),
+            "make sure AIO runs; never act on an unverified state".to_owned(),
+            "verify mounts, AIO and services (12 times 60 s); record the boot".to_owned(),
+        ],
+        Command::AppsUpdate { now } => {
+            let mut plan = Vec::new();
+            match (now, facts.weekday) {
+                (false, Some((0, _))) => plan.push(
+                    "NEXTCLOUD_APP_UPDATE_WEEKDAY=0: the app update is switched off, nothing happens".to_owned(),
+                ),
+                (false, Some((set, today))) if set != today => plan.push(format!(
+                    "today is ISO weekday {today}, the update runs on {set}: nothing happens"
+                )),
+                _ => {}
+            }
+            plan.extend([
+                "take the maintenance lock and the exclusive lock 'aio-borg'".to_owned(),
+                "the AIO backup of today must exist (marker 'last-successful-aio-backup'), else an alert and stop".to_owned(),
+                "wait until AIO is idle (20 times 30 s)".to_owned(),
+                "occ app:update --all --showonly; only apps with a new version count".to_owned(),
+                "occ app:update --all, then occ status; end maintenance mode and upgrade if needed".to_owned(),
+                "report the apps that are no longer listed as updated".to_owned(),
+            ]);
+            plan
+        }
+        Command::AioBackup => vec![
+            "take the maintenance lock and the exclusive lock 'aio-borg'".to_owned(),
+            "run /daily-backup.sh in the AIO master container (AIO may update itself; up to 3 attempts)".to_owned(),
+            "verify the script output, the Borg container and the Borg log, and the return to idle".to_owned(),
+            "write the marker 'last-successful-aio-backup'; record the 'aio' event".to_owned(),
+        ],
+    }
+}
+
+/// Judges the facts and words the plan of `command`.
+#[must_use]
+pub fn build(command: Command, facts: &Facts) -> Report {
+    Report {
+        command: command.display(),
+        checks: checks(command, facts),
+        steps: steps(command, facts),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn listed(items: &[&str]) -> ListFact {
+        Ok(items.iter().map(|s| (*s).to_owned()).collect())
+    }
+
+    #[test]
+    fn a_quiet_machine_lets_the_backup_start_and_the_plan_names_the_lists() {
+        let mut facts = Facts::quiet();
+        facts.targets = Some(listed(&["/etc", "/opt/docker"]));
+        facts.compose = Some(listed(&[
+            "/opt/docker/a/compose.yml",
+            "/opt/docker/b/compose.yml",
+        ]));
+        facts.database = Some(listed(&["/opt/docker/b/compose.yml"]));
+        let report = build(Command::Backup, &facts);
+        assert!(report.passed());
+        let text = report.render();
+        assert!(text.contains(
+            "stop them in reverse order (/opt/docker/b/compose.yml, /opt/docker/a/compose.yml)"
+        ));
+        assert!(text.ends_with("The real run would start.\n"));
+    }
+
+    #[test]
+    fn every_failed_precondition_is_listed_and_stops_the_real_run() {
+        let mut facts = Facts::quiet();
+        facts.missing_tools = vec!["borg".to_owned()];
+        facts.maintenance_free = false;
+        facts.marker = (RunKind::Stale, "status=failed".to_owned());
+        facts.targets = Some(Err("/mnt/x does not exist".to_owned()));
+        let report = build(Command::Backup, &facts);
+        assert!(!report.passed());
+        let text = report.render();
+        assert!(text.contains("[fail] required tools: not installed: borg"));
+        assert!(text.contains("[fail] maintenance lock: another maintenance run is active"));
+        assert!(text.contains("[fail] run marker: an unfinished run is left over"));
+        assert!(text.contains("[fail] backup targets: /mnt/x does not exist"));
+        assert!(text.ends_with("The real run would NOT start: 4 check(s) failed.\n"));
+    }
+
+    #[test]
+    fn boot_recovery_accepts_a_leftover_run_marker_and_apps_update_ignores_it() {
+        let mut facts = Facts::quiet();
+        facts.marker = (RunKind::Stale, "status=interrupted".to_owned());
+        facts.compose = Some(listed(&["/opt/docker/a/compose.yml"]));
+        assert!(build(Command::BootRecover, &facts).passed());
+        assert!(build(Command::AppsUpdate { now: true }, &facts).passed());
+        assert!(!build(Command::UpdatesRun, &facts).passed());
+    }
+
+    #[test]
+    fn a_busy_aio_repository_stops_only_the_commands_that_take_it() {
+        let mut facts = Facts::quiet();
+        facts.aio_borg_free = Some(false);
+        facts.compose = Some(listed(&["/opt/docker/a/compose.yml"]));
+        assert!(build(Command::Backup, &facts).passed());
+        assert!(!build(Command::AioBackup, &facts).passed());
+        assert!(!build(Command::RebootRun { test: false }, &facts).passed());
+    }
+
+    #[test]
+    fn the_app_update_says_when_the_weekday_does_not_fit() {
+        let mut facts = Facts::quiet();
+        facts.weekday = Some((6, 2));
+        let text = build(Command::AppsUpdate { now: false }, &facts).render();
+        assert!(text.contains("today is ISO weekday 2, the update runs on 6: nothing happens"));
+        let forced = build(Command::AppsUpdate { now: true }, &facts).render();
+        assert!(!forced.contains("nothing happens"));
+        facts.weekday = Some((0, 2));
+        let off = build(Command::AppsUpdate { now: false }, &facts).render();
+        assert!(off.contains("switched off"));
+    }
+
+    #[test]
+    fn the_reboot_test_flag_changes_the_plan() {
+        let facts = Facts::quiet();
+        assert!(
+            build(Command::RebootRun { test: false }, &facts)
+                .render()
+                .contains("'No reboot is required.'")
+        );
+        assert!(
+            build(Command::RebootRun { test: true }, &facts)
+                .render()
+                .contains("--test: a reboot without a reason is forced")
+        );
+    }
+}

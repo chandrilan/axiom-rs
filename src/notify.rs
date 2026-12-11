@@ -88,27 +88,34 @@ pub struct UreqHttp {
     agent: ureq::Agent,
 }
 
+/// An HTTP agent with rustls (`ring` provider), a 5 s connect time and
+/// `total` as the limit for a whole request.
+#[must_use]
+pub(crate) fn agent(total: Duration) -> ureq::Agent {
+    // `ring::default_provider()` is deprecated only because it lacks
+    // post-quantum key exchange, which ring cannot offer anyway; the
+    // servers we talk to (our own Matrix server, GitHub) accept classical TLS.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(provider)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_global(Some(total))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
 impl UreqHttp {
     /// A client with a 5 s connect and 20 s total timeout.
     #[must_use]
     pub fn new() -> Self {
-        // `ring::default_provider()` is deprecated only because it lacks
-        // post-quantum key exchange, which ring cannot offer anyway; the
-        // Matrix server is our own and uses classical TLS.
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .unversioned_rustls_crypto_provider(provider)
-            .build();
-        let config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            .build();
         Self {
-            agent: config.into(),
+            agent: agent(Duration::from_secs(20)),
         }
     }
 }
