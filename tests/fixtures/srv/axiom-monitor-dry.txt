@@ -50,8 +50,8 @@ OK   http:Nextcloud
 OK   inodes:/                                 
 OK   inodes:/mnt/data-backup                  
 OK   inodes:/mnt/data-raid                    
-OK   monitor:cron                             
 OK   monitor:list                             
+OK   monitor:timer                             
 OK   mount:/mnt/data-backup                   
 OK   mount:/mnt/data-raid                     
 OK   offsite:pull                             

@@ -80,12 +80,13 @@ Commands:
   schedule show --json  The schedule as JSON
   tools check       Record the versions of the core tools, report changes, check smartd
   tools status      Show the recorded tool versions
+  setup [--enable-timers]  Create directories, configuration and the systemd units (--enable-timers: start the timers)
   upgrade-notes [AREA]  Short checklists for major upgrades (text only)
   nightly [--dry-run]  Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary (--dry-run: plan only)
   notify nightly-sample  Send the nightly message once with example data (layout preview)
   boot recover [--dry-run]  Recover Docker, mounts, AIO and services after a boot or an interrupted run
   status            Show boot, runs, backups, incidents, AIO, services and schedules (read-only)
-  tick [--dry-run]  Cron entry point (every minute): start the jobs that are due
+  tick [--dry-run]  Timer entry point (every minute): start the jobs that are due
   schedule [HELP]   Show or change when the jobs run (axiom schedule help)
   version           Show the installed version
   help              Show this help
@@ -220,10 +221,12 @@ pub fn run(
             let _ = writeln!(err, "axiom: ERROR: Usage: axiom diagnose [--print]");
             2
         }
-        ["setup"] => match ops::setup(paths, owner, debug, clock) {
-            Ok(()) => 0,
-            Err(error) => fail(err, &error),
-        },
+        ["setup"] | ["setup", "--enable-timers"] => {
+            match ops::setup(paths, owner, debug, clock, words.len() == 2) {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
         ["config", "sync"] => match ops::config_sync(paths, owner, debug, clock) {
             Ok(()) => 0,
             Err(error) => fail(err, &error),
@@ -477,7 +480,7 @@ pub fn run(
             if !matches!(rest, [] | ["--dry-run"]) {
                 let _ = writeln!(
                     err,
-                    "axiom: tick is for cron and takes only --dry-run; try \"axiom schedule check\"."
+                    "axiom: tick is for the systemd timer and takes only --dry-run; try \"axiom schedule check\"."
                 );
                 return 2;
             }
@@ -485,7 +488,7 @@ pub fn run(
                 let _ = writeln!(err, "axiom: {}", crate::tick::not_root().message());
                 return 2;
             }
-            // Silent by design: cron would mail every word.
+            // Silent by design: the timer would fill the journal with every word.
             u8::from(ops::tick(paths, clock, !rest.is_empty()).is_err())
         }
         ["schedule", rest @ ..] => {

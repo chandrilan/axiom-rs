@@ -77,7 +77,7 @@ pub struct Ctx {
     pub options: Options,
     pub zone: TimeZone,
     pub now: i64,
-    /// `axiom monitor run` was started by the tick, not by cron.
+    /// `axiom monitor run` was started by the tick, not by its timer.
     pub started_by_tick: bool,
     /// All checks together must be done by then.
     pub deadline: Duration,
@@ -145,11 +145,11 @@ pub fn collect(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
     out.extend(files::run_marker(ctx));
     out.push(if ctx.started_by_tick {
         CheckResult::fail_now(
-            "monitor:cron",
-            "no monitor run for 30 minutes; the tick started this one (is the cron line 'axiom monitor run' in place?)",
+            "monitor:timer",
+            "no monitor run for 30 minutes; the tick started this one (is axiom-monitor.timer enabled? 'systemctl status axiom-monitor.timer')",
         )
     } else {
-        CheckResult::ok("monitor:cron")
+        CheckResult::ok("monitor:timer")
     });
     let (sender, receiver) = mpsc::channel();
     let mut pending: Vec<String> = Vec::new();

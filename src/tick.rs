@@ -1,4 +1,4 @@
-//! The tick (`docs/behaviour/tick-schedule.md`): cron runs `axiom tick`
+//! The tick (`docs/behaviour/tick-schedule.md`): a systemd timer runs `axiom tick`
 //! every minute. It decides which scheduled job is due and starts it
 //! detached. It never works itself, never waits for a job and never sends a
 //! message; problems go to the log and to the status file in `/run`.
@@ -279,6 +279,7 @@ impl Tick<'_> {
             Mode::DryRun => State::dry_run_file(self.paths),
         };
         let mut state = State::read(&file);
+        self.boot_recovery(mode);
         for job in &config.jobs {
             self.evaluate(mode, job, &mut state, &mut cycle);
         }
@@ -436,6 +437,43 @@ impl Tick<'_> {
         state.set(name, entry);
     }
 
+    /// The first tick after a boot starts the boot recovery at once (V-020,
+    /// the former `@reboot` line). The run directory lives in memory, so a
+    /// missing `tick-boot` file means a new boot.
+    fn boot_recovery(&self, mode: Mode) {
+        let marker = self.run_file("tick-boot");
+        if fs::symlink_metadata(&marker).is_ok() {
+            return;
+        }
+        if mode == Mode::DryRun {
+            self.logger
+                .info("Dry run: would start the boot recovery (first tick after the boot).");
+            return;
+        }
+        // Remember the boot first: a recovery that cannot be started must
+        // not be retried every minute (the recovery-check job follows).
+        if fs::write(&marker, format!("{}\n", self.now)).is_err() {
+            return;
+        }
+        let Some(exe) = self.executable() else {
+            self.logger
+                .error("The boot recovery could not be started: the executable is missing.");
+            return;
+        };
+        let started = self.spawner.spawn(
+            exe,
+            &[("AXIOM_TICK_JOB", "boot-recovery")],
+            &["boot", "recover"],
+            None,
+        );
+        if started {
+            self.logger
+                .info("Started the boot recovery (first tick after the boot).");
+        } else {
+            self.logger.error("The boot recovery could not be started.");
+        }
+    }
+
     /// Starts a deferred job again, as long as the deferral is recent.
     fn retry(&self, mode: Mode, job: &Job, entry: &mut JobState, cycle: &mut Cycle) {
         let name = job.spec.name;
@@ -468,7 +506,7 @@ impl Tick<'_> {
     }
 
     /// Starts the monitor once if it has not run for a long time (it has its
-    /// own cron line).
+    /// own timer).
     fn heal(&self, mode: Mode) {
         let heartbeat = read_line(&self.run_file("monitor-heartbeat"))
             .and_then(|l| epoch_of(l.strip_prefix("started=").unwrap_or(&l)));

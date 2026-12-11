@@ -239,6 +239,7 @@ pub fn setup(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -
         fsutil::check_private(&dir, owner)?;
     }
     config_sync(paths, logger, locks, owner)?;
+    crate::units::write(paths, logger)?;
     logger.info("Setup finished. Fill in the required settings, then run 'axiom check'.");
     Ok(())
 }
@@ -265,6 +266,13 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
                 .errors
                 .push(format!("{} is missing; run 'axiom setup'.", dir.display()));
         }
+    }
+    let units = crate::units::missing(paths);
+    if !units.is_empty() {
+        report.warnings.push(format!(
+            "systemd units not in place: {}; run 'axiom setup'.",
+            units.join(", ")
+        ));
     }
     for tool in NEEDED_TOOLS {
         if tool_missing(tool) {

@@ -1343,10 +1343,22 @@ fn bootstrap(paths: &Paths, debug: bool, clock: &Clock) -> Result<(Logger, Locks
 }
 
 /// `axiom setup`.
-pub(super) fn setup(paths: &Paths, owner: OwnerCheck, debug: bool, clock: &Clock) -> Result<()> {
+pub(super) fn setup(
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+    enable_timers: bool,
+) -> Result<()> {
     super::require_root(owner)?;
     let (logger, locks) = bootstrap(paths, debug, clock)?;
-    crate::setup::setup(paths, &logger, &locks, owner)
+    crate::setup::setup(paths, &logger, &locks, owner)?;
+    if enable_timers {
+        crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
+        let runner = SystemRunner::with_path(PRODUCTION_PATH);
+        crate::units::enable(&runner, &logger)?;
+    }
+    Ok(())
 }
 
 /// `axiom config sync`.

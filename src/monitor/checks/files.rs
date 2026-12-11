@@ -565,7 +565,7 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
     if !fs::symlink_metadata(&status).is_ok_and(|m| m.file_type().is_file()) {
         return vec![CheckResult::fail_now(
             "tick:heartbeat",
-            "the tick has not run since the boot (is the cron line 'axiom tick' in place and cron running?)",
+            "the tick has not run since the boot (is axiom-tick.timer enabled and running?)",
         )];
     }
     let mut out = Vec::new();
@@ -575,7 +575,7 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
         Some(t) if ctx.now - t > TICK_MAX_AGE => CheckResult::fail_now(
             "tick:heartbeat",
             &format!(
-                "the tick last ran {} min ago (cron stopped or the tick line removed?)",
+                "the tick last ran {} min ago (axiom-tick.timer stopped or disabled?)",
                 (ctx.now - t) / 60
             ),
         ),

@@ -796,7 +796,7 @@ fn tick_problems_and_missing_status() {
     let results = run_checks(&b, false);
     assert_eq!(
         detail(&results, "tick:heartbeat"),
-        "the tick last ran 18 min ago (cron stopped or the tick line removed?)"
+        "the tick last ran 18 min ago (axiom-tick.timer stopped or disabled?)"
     );
     assert_eq!(
         detail(&results, "tick:state"),
@@ -864,7 +864,7 @@ fn run_marker_stale_and_active() {
 fn tick_started_monitor_reports_the_missing_cron_line() {
     let b = server();
     let results = run_checks(&b, true);
-    assert!(detail(&results, "monitor:cron").starts_with("no monitor run for 30 minutes"));
+    assert!(detail(&results, "monitor:timer").starts_with("no monitor run for 30 minutes"));
 }
 
 #[test]

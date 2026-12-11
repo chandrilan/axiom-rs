@@ -176,10 +176,26 @@ fn a_prepared_installation_passes_the_check() {
     for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
         fs::create_dir_all(dir).unwrap();
     }
+    crate::units::write(&b.paths, &b.logger).unwrap();
     let config = valid_config(&b);
     let report = check(&b.paths, &config, &|_| false);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn missing_systemd_units_are_a_warning() {
+    let b = Bench::new();
+    for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let report = check(&b.paths, &valid_config(&b), &|_| false);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("systemd units not in place: axiom-tick.service"))
+    );
 }
 
 #[test]

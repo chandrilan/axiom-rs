@@ -1,0 +1,200 @@
+//! The systemd units of AXIOM (V-017, V-020, V-021): the tick and the
+//! monitor, each a `oneshot` service started by a timer. `axiom setup`
+//! writes the files; `axiom setup --enable-timers` also loads and starts
+//! them. Cron and the timers must not run side by side.
+
+use crate::error::Result;
+use crate::exec::{Command, LogOptions, Runner, run_logged};
+use crate::fsutil;
+use crate::log::Logger;
+use crate::paths::Paths;
+use std::fmt::Write as _;
+use std::fs;
+use std::time::Duration;
+
+/// The program the units start; `self-update` installs it there.
+pub const EXE: &str = "/usr/local/bin/axiom";
+
+/// The timers, in the order they are enabled.
+pub const TIMERS: [&str; 2] = ["axiom-tick.timer", "axiom-monitor.timer"];
+
+fn service(description: &str, command: &str, timeout: u32, quiet: bool) -> String {
+    let mut text = format!(
+        "[Unit]\nDescription={description}\n\n[Service]\nType=oneshot\nExecStart={EXE} {command}\nTimeoutStartSec={timeout}\n"
+    );
+    if quiet {
+        // The tick starts jobs with 'setsid -f'; they must survive the end
+        // of the tick, and the journal should not say "Starting/Finished"
+        // every minute.
+        text.push_str("KillMode=process\nLogLevelMax=notice\n");
+    }
+    text
+}
+
+fn timer(description: &str, boot: bool, calendar: &str) -> String {
+    let mut text = format!("[Unit]\nDescription={description}\n\n[Timer]\n");
+    if boot {
+        // One run soon after the boot: the tick sees the new boot and
+        // starts the boot recovery at once (V-020).
+        text.push_str("OnBootSec=10s\n");
+    }
+    let _ = write!(
+        text,
+        "OnCalendar={calendar}\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n"
+    );
+    text
+}
+
+/// The unit files: name and text.
+#[must_use]
+pub fn files() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "axiom-tick.service",
+            service(
+                "AXIOM tick (starts the scheduled jobs that are due)",
+                "tick",
+                120,
+                true,
+            ),
+        ),
+        (
+            "axiom-tick.timer",
+            timer("AXIOM tick every minute", true, "minutely"),
+        ),
+        (
+            "axiom-monitor.service",
+            service(
+                "AXIOM monitor (read-only checks)",
+                "monitor run",
+                300,
+                false,
+            ),
+        ),
+        (
+            "axiom-monitor.timer",
+            timer("AXIOM monitor every 10 minutes", false, "*:0/10"),
+        ),
+    ]
+}
+
+fn directory(paths: &Paths) -> std::path::PathBuf {
+    paths.root().join("etc/systemd/system")
+}
+
+/// Writes the unit files that are missing or differ; returns whether
+/// anything changed.
+///
+/// # Errors
+/// A file cannot be written.
+pub fn write(paths: &Paths, logger: &Logger) -> Result<bool> {
+    let dir = directory(paths);
+    fs::create_dir_all(&dir)?;
+    let mut changed = false;
+    for (name, text) in files() {
+        let file = dir.join(name);
+        if fs::read_to_string(&file).is_ok_and(|current| current == text) {
+            continue;
+        }
+        fsutil::write_atomic(&file, text.as_bytes(), 0o644)?;
+        logger.info(&format!("{}: written.", file.display()));
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// The unit files that are not in place (for `axiom check`).
+#[must_use]
+pub fn missing(paths: &Paths) -> Vec<&'static str> {
+    let dir = directory(paths);
+    files()
+        .into_iter()
+        .filter(|(name, text)| !fs::read_to_string(dir.join(name)).is_ok_and(|c| c == *text))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// `daemon-reload`, then `enable --now` for both timers.
+///
+/// # Errors
+/// A `systemctl` call fails.
+pub fn enable(runner: &dyn Runner, logger: &Logger) -> Result<()> {
+    let step = |args: &[&str]| -> Result<()> {
+        let command = Command::new("systemctl", args, Duration::from_mins(1));
+        let out = run_logged(runner, logger, &command, LogOptions::default())?;
+        if out.success() {
+            Ok(())
+        } else {
+            Err(crate::error::Error::failure(format!(
+                "'systemctl {}' failed.",
+                args.join(" ")
+            )))
+        }
+    };
+    step(&["daemon-reload"])?;
+    for timer in TIMERS {
+        step(&["enable", "--now", timer])?;
+    }
+    logger.info("The timers axiom-tick.timer and axiom-monitor.timer are enabled and started. Remove the AXIOM lines from the root crontab now.");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::Output;
+    use crate::testing::Bench;
+
+    #[test]
+    fn the_tick_unit_keeps_started_jobs_alive_and_the_journal_quiet() {
+        let all = files();
+        let tick = &all[0].1;
+        assert!(tick.contains("ExecStart=/usr/local/bin/axiom tick\n"));
+        assert!(tick.contains("KillMode=process\nLogLevelMax=notice\n"));
+        assert!(tick.contains("TimeoutStartSec=120\n"));
+        assert!(
+            all[1]
+                .1
+                .contains("OnBootSec=10s\nOnCalendar=minutely\nAccuracySec=1s\n")
+        );
+        assert!(all[3].1.contains("OnCalendar=*:0/10\n"));
+        assert!(!all[3].1.contains("OnBootSec"));
+    }
+
+    #[test]
+    fn the_files_are_written_once_and_found_in_place() {
+        let b = Bench::new();
+        assert_eq!(missing(&b.paths).len(), 4);
+        assert!(write(&b.paths, &b.logger).unwrap());
+        assert!(missing(&b.paths).is_empty());
+        assert!(!write(&b.paths, &b.logger).unwrap());
+        assert!(
+            b.read("etc/systemd/system/axiom-monitor.service")
+                .contains("monitor run")
+        );
+    }
+
+    #[test]
+    fn enabling_reloads_first_and_starts_both_timers() {
+        let b = Bench::new();
+        for line in [
+            "systemctl daemon-reload",
+            "systemctl enable --now axiom-tick.timer",
+            "systemctl enable --now axiom-monitor.timer",
+        ] {
+            b.runner.route(line, Output::exited(0, "", ""));
+        }
+        enable(b.runner.as_ref(), &b.logger).unwrap();
+        let calls: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
+        assert_eq!(calls[0], "systemctl daemon-reload");
+        assert_eq!(calls.len(), 3);
+    }
+
+    #[test]
+    fn a_failed_systemctl_call_is_an_error() {
+        let b = Bench::new();
+        b.runner
+            .route("systemctl daemon-reload", Output::exited(1, "", "no"));
+        assert!(enable(b.runner.as_ref(), &b.logger).is_err());
+    }
+}

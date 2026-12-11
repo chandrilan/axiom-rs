@@ -55,6 +55,8 @@ fn rig() -> Rig {
     let locks = Locks::open(bench.paths.lock_dir()).unwrap();
     // A young machine: no heartbeat is expected yet.
     bench.write("proc/uptime", "100.00 100.00\n");
+    // The boot is known already; the boot-recovery tests remove the marker.
+    bench.write("run/axiom/tick-boot", "1\n");
     let log = Buffer::default();
     let logger = Logger::new(
         RunId::from_string("tick-1".to_owned()),
@@ -689,4 +691,27 @@ fn an_unwritable_state_file_makes_the_tick_failed_but_still_reports() {
             .contains("state=failed")
     );
     assert!(rig.log().contains("Cannot write "));
+}
+
+#[test]
+fn the_first_tick_after_a_boot_starts_the_boot_recovery_once() {
+    let rig = rig();
+    fs::remove_file(rig.bench.dir.path().join("run/axiom/tick-boot")).unwrap();
+    rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
+    let calls = rig.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(format!("{:?}", calls[0]).contains("recover"));
+    assert!(rig.log().contains("Started the boot recovery"));
+    // The next tick of the same boot starts nothing more.
+    rig.run("2026-12-10T03:01:30Z", Mode::Run).unwrap();
+    assert_eq!(rig.calls().len(), 1);
+}
+
+#[test]
+fn a_dry_run_only_says_it_would_start_the_boot_recovery() {
+    let rig = rig();
+    fs::remove_file(rig.bench.dir.path().join("run/axiom/tick-boot")).unwrap();
+    rig.run("2026-12-10T03:00:30Z", Mode::DryRun).unwrap();
+    assert!(rig.calls().is_empty());
+    assert!(rig.log().contains("Dry run: would start the boot recovery"));
 }

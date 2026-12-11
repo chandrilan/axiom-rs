@@ -48,6 +48,7 @@ pub mod tick;
 pub mod timefmt;
 pub mod timeshift;
 pub mod tools;
+pub mod units;
 pub mod updates;
 pub mod upgrade_notes;
 

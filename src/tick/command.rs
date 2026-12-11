@@ -268,7 +268,7 @@ impl Schedule<'_> {
             }
             Err(_) => text(
                 out,
-                "tick: no run recorded since the boot (is the cron line \"* * * * * ... axiom tick\" in place?)",
+                "tick: no run recorded since the boot (is axiom-tick.timer enabled? 'systemctl status axiom-tick.timer')",
             ),
         }
         Ok(())
