@@ -28,3 +28,8 @@
 - feat(signups): `axiom signups notify` (Meldungen der Anmeldeseite: nur JSON, bereinigt und gekürzt, höchstens 20 Dateien je Lauf, Matrix und Mail bei neuen Konten) und `axiom signups rebuild` (wöchentlicher Neubau, nie neben einer Wartung, Zurückstellung für den Takt); Takt-Jobs `signups` und `signups-rebuild`, Standard `off`; gemeinsame Wartebedingung `defer::maintenance_wait_reason` mit `previews`
 - feat(diagnose): `axiom diagnose [--print]` (Phase C, Schritt 4): geschwärzter Export in acht Abschnitten (Überblick, Konfigurationsschlüssel ohne Werte, Status, Zeitplan und Timeshift, Vorfälle, System, Docker, Log-Auszug); jeder Abschnitt wird erst geschwärzt, dann gekürzt (Gesamtgrenze 40 KB), Datei 0600 unter `<state>/diagnostics/`, die neuesten 5 bleiben
 - feat(cli): `axiom notify test [info|alert] [TEXT]` und `axiom lists validate [--syntax-only]`
+- fix(exec): Ausgabe je Strom auf 16 MiB begrenzt; ein Enkelprozess mit offener Pipe hält den Lauf nicht mehr fest (Review F-001, F-002)
+- fix: Schwärzung auch bei vergifteter Sperre (F-009); temporäre Dateien exklusiv angelegt (F-005)
+- fix(updates): Watchtower-Compose darf `WATCHTOWER_CLEANUP=false` haben (V-031)
+- docs: umgesetzte Vorschläge gelöscht; V-040 bis V-042 neu; Review-Datei entfernt
+

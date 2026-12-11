@@ -25,3 +25,11 @@ Kurzeinträge: Datum, Entscheidung, Grund.
 
 Jeder Abschnitt des Diagnoseexports wird vollständig geschwärzt und erst danach auf sein Limit gekürzt, damit ein Schnitt nie die Hälfte eines Geheimnisses stehen lässt. Reihenfolge der Schwärzung: registrierte Geheimnisse (`Redactor`), bekannte Konfigurationswerte wörtlich (Hostnamen, Adressen, Räume, UUIDs, URLs samt Host, Benutzernamen, `USER_*`, Rechnername; mindestens 3 bzw. 5 Zeichen), dann Muster (wie die sed-Regeln der Bash-Version). Konfigurationswerte erscheinen nie, nur Schlüssel und Typ (Zahlen ausgenommen).
 
+## 2026-12-12 Review vom 2026-12-11 geprüft und abgeräumt
+
+Alle 17 Hypothesen am Code geprüft; die Review-Datei ist gelöscht.
+- **Bestätigt und behoben:** F-001 (Ausgabe eines Fremdprogramms jetzt auf 16 MiB je Strom begrenzt, Rest wird gelesen und verworfen, mit Hinweis), F-002 (ein Enkelprozess, der die Pipe offenhält, hielt den Lauf über die Frist hinaus fest; die Leser warten nach Programmende höchstens 5 s), F-005 (temporäre Datei wird exklusiv neu angelegt, nie über einen Symlink oder eine Altdatei), F-009 (vergiftete Sperre schwärzte nicht mehr, jetzt wird die Liste trotzdem genutzt).
+- **Teilweise:** F-008 (Geheimnisse unter sechs Zeichen werden nicht geschwärzt; Vorschlag V-041). F-011 (Rotation von `axiom.log` fehlt noch, wird mit dem Rest der CLI umgesetzt).
+- **Nicht zutreffend:** F-003 (geerbte Umgebung ist gewollt, `BORG_*` wird entfernt, der Aufruf läuft als root aus Takt/Cron), F-004 (jede Logzeile läuft durch die Schwärzung, Geheimnisse gehen über stdin), F-006 und F-007 (Verzeichnisse sind 0700 und root-eigen, `check_private` verweigert fremde Rechte; ein Angreifer mit Schreibrecht dort ist außerhalb des Modells), F-010 (Logfehler dürfen den Lauf nicht ändern, die Zeile geht trotzdem nach stderr), F-012 (Zähler liegen in `/run`, also je Boot neu), F-013 und F-017 (der Marker ist die Quelle der Wahrheit, SQLite schreibt atomar), F-014 (Rust öffnet mit `O_CLOEXEC`; vererbt wird nur gezielt über `inheritable`), F-015 (nicht lesbare Sperrdatei zählt als frei; als root nicht erreichbar), F-016 (ein Eintritt `Config::from_tables`).
+- V-031 behoben: `WATCHTOWER_CLEANUP` darf `true` oder `false` sein (wie in der Bash-Version); der `docker image prune` danach räumt auf.
+

@@ -27,9 +27,11 @@ impl Redactor {
         if secret.chars().count() < MIN_SECRET_LEN || secret.contains('\n') {
             return;
         }
-        let Ok(mut secrets) = self.secrets.write() else {
-            return;
-        };
+        // A poisoned lock still holds a valid list: keep using it.
+        let mut secrets = self
+            .secrets
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !secrets.iter().any(|known| known == secret) {
             secrets.push(secret.to_owned());
             // Longest first, so a secret that contains another one is
@@ -41,9 +43,11 @@ impl Redactor {
     /// Returns `text` with every registered secret replaced.
     #[must_use]
     pub fn apply(&self, text: &str) -> String {
-        let Ok(secrets) = self.secrets.read() else {
-            return text.to_owned();
-        };
+        // Fail closed: a poisoned lock must never return the text as it is.
+        let secrets = self
+            .secrets
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = text.to_owned();
         for secret in secrets.iter() {
             if out.contains(secret.as_str()) {
@@ -66,6 +70,21 @@ mod tests {
             redactor.apply("pw=hunter2hunter2 and again hunter2hunter2"),
             "pw=[REDACTED] and again [REDACTED]"
         );
+    }
+
+    #[test]
+    fn a_poisoned_lock_does_not_let_secrets_through() {
+        let redactor = Redactor::new();
+        redactor.register("hunter2hunter2");
+        let clone = redactor.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = clone.secrets.write().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+        assert_eq!(redactor.apply("pw hunter2hunter2"), "pw [REDACTED]");
+        redactor.register("another-secret");
+        assert_eq!(redactor.apply("another-secret"), "[REDACTED]");
     }
 
     #[test]

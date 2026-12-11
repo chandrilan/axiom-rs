@@ -152,7 +152,9 @@ pub fn compose_matches(json: &str) -> bool {
         && keys == expected
         && value("WATCHTOWER_RUN_ONCE") == Some("true")
         && value("WATCHTOWER_NO_STARTUP_MESSAGE") == Some("true")
-        && value("WATCHTOWER_CLEANUP") == Some("true")
+        // "false": Watchtower leaves the old image, so the rollback tag
+        // survives (V-031); loose images are pruned afterwards.
+        && matches!(value("WATCHTOWER_CLEANUP"), Some("true" | "false"))
         && value("WATCHTOWER_INCLUDE_STOPPED") == Some("true")
         && value("WATCHTOWER_DISABLE_CONTAINERS") == Some("watchtower")
 }
@@ -437,6 +439,10 @@ mod tests {
             ),
             ("\"WATCHTOWER_CLEANUP\":\"true\",", ""),
             (
+                "\"WATCHTOWER_CLEANUP\":\"true\"",
+                "\"WATCHTOWER_CLEANUP\":\"maybe\"",
+            ),
+            (
                 "\"container_name\":\"watchtower\"",
                 "\"container_name\":\"wt\"",
             ),
@@ -453,6 +459,14 @@ mod tests {
         }
         assert!(!compose_matches("not json"));
         assert!(!compose_matches(r#"{"services":{}}"#));
+    }
+
+    #[test]
+    fn cleanup_may_be_switched_off_so_the_rollback_tag_survives() {
+        assert!(compose_matches(&GOOD.replace(
+            "\"WATCHTOWER_CLEANUP\":\"true\"",
+            "\"WATCHTOWER_CLEANUP\":\"false\""
+        )));
     }
 
     #[test]

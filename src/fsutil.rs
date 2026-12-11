@@ -21,10 +21,12 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> Result<()> {
         .to_string_lossy();
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
     let result = (|| -> std::io::Result<()> {
+        // A leftover of an earlier run is removed; the new file must be
+        // created by this call (never an existing file or a symbolic link).
+        let _ = fs::remove_file(&tmp);
         let mut file = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .mode(mode)
             .open(&tmp)?;
         file.set_permissions(fs::Permissions::from_mode(mode))?;

@@ -10,7 +10,8 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command as Process, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -279,8 +280,8 @@ impl Runner for SystemRunner {
         if let Some(handle) = writer {
             let _ = handle.join();
         }
-        let stdout = out_reader.map(join_text).unwrap_or_default();
-        let stderr = err_reader.map(join_text).unwrap_or_default();
+        let stdout = out_reader.map(|c| join_text(&c)).unwrap_or_default();
+        let stderr = err_reader.map(|c| join_text(&c)).unwrap_or_default();
         if let Some(signal) = stopped_by {
             return Err(Error::interrupted(signal));
         }
@@ -305,16 +306,62 @@ impl Runner for SystemRunner {
     }
 }
 
-fn read_all<R: Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = reader.read_to_end(&mut buffer);
-        buffer
-    })
+/// The most output of one stream that is kept (the rest is read and dropped,
+/// so that the tool never blocks on a full pipe).
+const MAX_OUTPUT: usize = 16 * 1024 * 1024;
+/// How long the readers may take to finish once the tool has ended. A
+/// descendant that keeps the pipe open (a daemon) must not hold the run.
+const READ_GRACE: Duration = Duration::from_secs(5);
+
+/// One stream that is read by its own thread into a shared, bounded buffer.
+struct Capture {
+    buffer: Arc<Mutex<Vec<u8>>>,
+    cut: Arc<AtomicBool>,
+    handle: thread::JoinHandle<()>,
 }
 
-fn join_text(handle: thread::JoinHandle<Vec<u8>>) -> String {
-    String::from_utf8_lossy(&handle.join().unwrap_or_default()).into_owned()
+fn read_all<R: Read + Send + 'static>(mut reader: R) -> Capture {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let cut = Arc::new(AtomicBool::new(false));
+    let (shared, flag) = (Arc::clone(&buffer), Arc::clone(&cut));
+    let handle = thread::spawn(move || {
+        let mut chunk = [0_u8; 8192];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let Ok(mut kept) = shared.lock() else { break };
+                    let room = MAX_OUTPUT.saturating_sub(kept.len());
+                    kept.extend_from_slice(&chunk[..n.min(room)]);
+                    if n > room {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+    });
+    Capture {
+        buffer,
+        cut,
+        handle,
+    }
+}
+
+fn join_text(capture: &Capture) -> String {
+    let deadline = Instant::now() + READ_GRACE;
+    while !capture.handle.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let bytes = capture
+        .buffer
+        .lock()
+        .map(|mut kept| std::mem::take(&mut *kept))
+        .unwrap_or_default();
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if capture.cut.load(Ordering::Relaxed) {
+        text.push_str("\n[output cut: limit of 16 MiB]\n");
+    }
+    text
 }
 
 /// SIGTERM to the whole process group, SIGKILL after `grace`.
@@ -813,5 +860,32 @@ mod tests {
         assert_eq!(fake.run(&cmd).unwrap().stdout, "ok");
         assert_eq!(fake.calls()[0].display(), "borg --version");
         assert!(fake.run(&cmd).is_err(), "script exhausted");
+    }
+
+    #[test]
+    fn a_daemon_that_keeps_the_pipe_open_does_not_hold_the_run() {
+        let started = Instant::now();
+        let out = SystemRunner::default()
+            .run(&sh("echo done; sleep 30 & exit 0", 20))
+            .unwrap();
+        assert_eq!(out.stdout, "done\n");
+        assert!(started.elapsed() < Duration::from_secs(12));
+        // clean up the stray sleep
+        let _ = std::process::Command::new("pkill")
+            .args(["-f", "sleep 30"])
+            .status();
+    }
+
+    #[test]
+    fn output_beyond_the_limit_is_dropped_with_a_note() {
+        let out = SystemRunner::default()
+            .run(&sh("head -c 17000000 /dev/zero | tr '\\0' x", 60))
+            .unwrap();
+        assert!(out.stdout.ends_with("[output cut: limit of 16 MiB]\n"));
+        assert_eq!(
+            out.stdout.len(),
+            MAX_OUTPUT + "\n[output cut: limit of 16 MiB]\n".len()
+        );
+        assert!(out.success());
     }
 }
