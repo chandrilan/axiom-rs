@@ -1,4 +1,4 @@
-# Single quality gate: `make check`. Runs locally before every push (git hook).
+# Single quality gate: `make check`. Runs locally before every push (git hook), except for documentation-only pushes.
 .PHONY: check fmt clippy test deny hooks mutants
 
 check: fmt clippy test deny

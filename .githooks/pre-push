@@ -1,5 +1,21 @@
 #!/usr/bin/env bash
-# Pre-push: runs the single quality gate.
+# Pre-push: runs the single quality gate, except for documentation-only pushes (only docs/ and top-level *.md).
 # Enable once per clone: make hooks      Override: git push --no-verify
 set -euo pipefail
-exec make -C "$(git rev-parse --show-toplevel)" check
+root=$(git rev-parse --show-toplevel)
+zero=0000000000000000000000000000000000000000
+docs_only=1
+seen=0
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue          # branch deletion
+  seen=1
+  if [ "$remote_sha" = "$zero" ]; then docs_only=0; continue; fi   # new branch: check everything
+  files=$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null) || { docs_only=0; continue; }
+  [ -n "$files" ] || continue
+  if grep -qvE '^(docs/.*|[^/]+\.md)$' <<<"$files"; then docs_only=0; fi
+done
+if [ "$seen" = 1 ] && [ "$docs_only" = 1 ]; then
+  echo "pre-push: documentation only, make check skipped."
+  exit 0
+fi
+exec make -C "$root" check

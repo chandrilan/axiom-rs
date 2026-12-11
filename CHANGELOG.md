@@ -21,4 +21,5 @@
 - feat(nightly): `axiom nightly` und `axiom notify nightly-sample` (Phase C, Schritt 3): Nachtlauf mit Schritten als Kindprozesse, Fakten-Datei, Nachtmeldung im Layout (Text und HTML, byte-gleich zu Bash geprüft), `last-nightly`, Messungen (`mnt`), Speicherprognose und Health-Lauf; die Ankündigung des Neustarts trägt die Nachtmeldung
 - feat(tick): `axiom tick [--dry-run]` und `axiom schedule …` (Phase C, Schritt 3): Zeitplan-Konfiguration, Zustand je Job, Aufholen, Zurückstellung, Jobstart per `setsid` mit vererbter Jobsperre, Heilung des Monitors; Vorschläge V-013 und V-014 offen
 - feat(recovery): `axiom boot recover` und `axiom status` (Phase C, Schritt 3): Boot-Klassifizierung, Versuchsbudget, Docker, Mounts, Dienstplan, AIO, Prüfung, Bestätigung des geplanten Neustarts; Statusbericht (lesend)
-
+- chore: `make check` ist nur noch bei Änderungen über die Dokumentation hinaus Pflicht; der Pre-Push-Hook überspringt reine Doku-Pushes (Betreiber 2026-12-11)
+- docs: Vorschläge V-034 (Fehler und Warnungen von Authelia, MAS und lk-jwt per Matrix, Ausnahmen zuerst erfassen), V-035 (Versionssprung-Wächter für Authelia, MAS, Synapse) und V-036 (weitere Meldequellen)
