@@ -484,10 +484,15 @@ pub(super) fn updates_read_only(
     services: &Services,
     paths: &Paths,
     clock: &Clock,
-    rollback: bool,
+    sub: &str,
     out: &mut dyn Write,
 ) -> Result<()> {
-    if rollback {
+    if sub == "check" {
+        crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+        with_env(services, paths, clock, |env| {
+            crate::updates::check(env, out)
+        })?
+    } else if sub == "rollback" {
         crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
         with_env(services, paths, clock, |env| {
             crate::updates::show_rollback(env, out)
@@ -1076,6 +1081,27 @@ pub(super) fn dry_run(
             facts.weekday = Some((set, u8::try_from(today).unwrap_or(0)));
         }
         Command::AioBackup => {}
+        Command::Nightly => {
+            facts.targets = load(List::BackupTargets, true);
+            facts.compose = load(List::ManagedCompose, true);
+            facts.database = load(List::DatabaseCompose, false);
+            facts.healthchecks = load(List::HealthcheckUrls, false);
+            facts.settings = crate::backup::Settings::from_config(&services.config)
+                .map(|_| ())
+                .map_err(|e| e.message().to_owned());
+            facts.timeshift = Some(
+                crate::timeshift::Settings::from_config(&services.config, paths)
+                    .enabled(paths, has_tool("timeshift")),
+            );
+            let (set, _) =
+                crate::apps::weekday(services.config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY"));
+            let today = clock
+                .zone
+                .to_datetime(jiff::Timestamp::from_second(clock.now).unwrap_or_default())
+                .weekday()
+                .to_monday_one_offset();
+            facts.weekday = Some((set, u8::try_from(today).unwrap_or(0)));
+        }
     }
     Ok(crate::dryrun::build(command, &facts).print(out))
 }

@@ -188,6 +188,35 @@ fn short(id: &str) -> String {
     id.chars().take(12).collect()
 }
 
+/// The reviewed Watchtower Compose file as Docker resolves it; the reason
+/// if it is missing, unsafe or deviates from the policy.
+///
+/// # Errors
+/// The reason, as the alert text of an update run.
+pub fn check_compose(env: &crate::job::Env<'_>) -> Result<(), String> {
+    let path = env.paths.root().join(COMPOSE_FILE.trim_start_matches('/'));
+    let regular = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file());
+    if !regular {
+        return Err(
+            "The Watchtower Compose file is missing, unsafe or not a regular file.".to_owned(),
+        );
+    }
+    let command = Command::new(
+        "docker",
+        &["compose", "-f", COMPOSE_FILE, "config", "--format", "json"],
+        Duration::from_mins(1),
+    );
+    let out = run_logged(env.runner, env.logger, &command, LogOptions::default())
+        .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+    if !out.success() {
+        return Err("Docker Compose could not resolve the Watchtower configuration.".to_owned());
+    }
+    if !compose_matches(&out.stdout) {
+        return Err("The resolved Watchtower Compose file does not match the reviewed run-once, cleanup, stopped-container and self-exclusion policy.".to_owned());
+    }
+    Ok(())
+}
+
 impl Updates<'_> {
     fn docker(&self, limit: Duration, args: &[&str]) -> Output {
         let command = Command::new("docker", args, limit);
@@ -201,30 +230,7 @@ impl Updates<'_> {
     }
 
     fn validate_watchtower(&self) -> Result<(), String> {
-        let path = self
-            .env
-            .paths
-            .root()
-            .join(COMPOSE_FILE.trim_start_matches('/'));
-        let regular = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file());
-        if !regular {
-            return Err(
-                "The Watchtower Compose file is missing, unsafe or not a regular file.".to_owned(),
-            );
-        }
-        let out = self.docker(
-            Duration::from_mins(1),
-            &["compose", "-f", COMPOSE_FILE, "config", "--format", "json"],
-        );
-        if !out.success() {
-            return Err(
-                "Docker Compose could not resolve the Watchtower configuration.".to_owned(),
-            );
-        }
-        if !compose_matches(&out.stdout) {
-            return Err("The resolved Watchtower Compose file does not match the reviewed run-once, cleanup, stopped-container and self-exclusion policy.".to_owned());
-        }
-        Ok(())
+        check_compose(self.env)
     }
 
     /// Parses, reports and records the Watchtower log; `false` if the

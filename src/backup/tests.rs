@@ -312,7 +312,7 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
     assert_eq!(borg[0], "borg info");
     assert_eq!(
         borg[1],
-        "borg create --stats --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude /opt/docker/caddy/log --exclude /opt/docker/caddy/not-cs-log ::srv-{now:%Y-%m-%d_%H-%M} /etc /home"
+        "borg create --stats --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log ::srv-{now:%Y-%m-%d_%H-%M} /etc /home"
     );
     assert_eq!(
         borg[2],

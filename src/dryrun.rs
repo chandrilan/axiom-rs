@@ -25,6 +25,8 @@ pub enum Command {
     AppsUpdate { now: bool },
     /// `axiom aio backup`.
     AioBackup,
+    /// `axiom nightly` (V-042): the order of the steps and which are skipped.
+    Nightly,
 }
 
 impl Command {
@@ -38,6 +40,19 @@ impl Command {
             Self::BootRecover => &["docker", "mountpoint", "timeout"],
             Self::AppsUpdate { .. } => &["docker", "timeout"],
             Self::AioBackup => &["docker"],
+            Self::Nightly => &[
+                "borg",
+                "docker",
+                "mountpoint",
+                "df",
+                "hostname",
+                "sync",
+                "apt-get",
+                "systemctl",
+                "curl",
+                "needrestart",
+                "timeout",
+            ],
         }
     }
 
@@ -53,6 +68,7 @@ impl Command {
             Self::AppsUpdate { now: false } => "apps update".to_owned(),
             Self::AppsUpdate { now: true } => "apps update --now".to_owned(),
             Self::AioBackup => "aio backup".to_owned(),
+            Self::Nightly => "nightly".to_owned(),
         }
     }
 
@@ -69,7 +85,11 @@ impl Command {
     fn needs_aio_borg(self) -> bool {
         matches!(
             self,
-            Self::UpdatesRun | Self::RebootRun { .. } | Self::AppsUpdate { .. } | Self::AioBackup
+            Self::UpdatesRun
+                | Self::RebootRun { .. }
+                | Self::AppsUpdate { .. }
+                | Self::AioBackup
+                | Self::Nightly
         )
     }
 }
@@ -105,6 +125,8 @@ pub struct Facts {
     pub settings: std::result::Result<(), String>,
     /// For `apps update`: the configured ISO weekday (0 = off) and today's.
     pub weekday: Option<(u8, u8)>,
+    /// For `nightly`: whether the Timeshift step is part of the night.
+    pub timeshift: Option<bool>,
 }
 
 impl Facts {
@@ -124,6 +146,7 @@ impl Facts {
             healthchecks: None,
             settings: Ok(()),
             weekday: None,
+            timeshift: None,
         }
     }
 }
@@ -282,6 +305,16 @@ fn checks(command: Command, facts: &Facts) -> Vec<Check> {
         "settings",
         facts.settings.clone().map(|()| String::new()),
     ));
+    if command == Command::Nightly {
+        found.push(check(
+            "nightly lock",
+            if facts.nightly_active {
+                Err("another nightly run is active".to_owned())
+            } else {
+                Ok("free".to_owned())
+            },
+        ));
+    }
     if facts.nightly_active && command == Command::BootRecover {
         found.push(check(
             "nightly run",
@@ -366,6 +399,7 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
             ]);
             plan
         }
+        Command::Nightly => nightly_steps(facts),
         Command::AioBackup => vec![
             "take the maintenance lock and the exclusive lock 'aio-borg'".to_owned(),
             "run /daily-backup.sh in the AIO master container (AIO may update itself; up to 3 attempts)".to_owned(),
@@ -373,6 +407,39 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
             "write the marker 'last-successful-aio-backup'; record the 'aio' event".to_owned(),
         ],
     }
+}
+
+/// The steps of a night in the order the run takes them, with the skipped
+/// ones named (the run starts each as its own `axiom` command).
+fn nightly_steps(facts: &Facts) -> Vec<String> {
+    let mut plan = vec!["take the lock 'nightly'; a second night never starts".to_owned()];
+    plan.push(if facts.marker.0 == RunKind::None {
+        "recovery: skipped (no run marker is left over)".to_owned()
+    } else {
+        format!(
+            "recovery ('boot recover'): runs first because a run marker exists ({})",
+            facts.marker.1
+        )
+    });
+    plan.push("backup ('backup run'): a failure does not skip the later steps".to_owned());
+    plan.push(match facts.timeshift {
+        Some(true) => "timeshift ('timeshift snapshot'): runs; a failure only warns".to_owned(),
+        _ => "timeshift: skipped (disabled or not installed)".to_owned(),
+    });
+    plan.push("updates ('updates run')".to_owned());
+    plan.push(match facts.weekday {
+        Some((0, _)) => "apps ('apps update'): skipped, NEXTCLOUD_APP_UPDATE_WEEKDAY=0".to_owned(),
+        Some((set, today)) if set != today => format!(
+            "apps ('apps update'): nothing happens today (ISO weekday {today}, update day {set})"
+        ),
+        _ => "apps ('apps update'): runs".to_owned(),
+    });
+    plan.push(
+        "reboot ('reboot run'): only with a reason; the summary is sent after the verified restart"
+            .to_owned(),
+    );
+    plan.push("send the summary of the night; record the 'nightly' event".to_owned());
+    plan
 }
 
 /// Judges the facts and words the plan of `command`.
@@ -392,6 +459,32 @@ mod tests {
     #[allow(clippy::unnecessary_wraps)]
     fn listed(items: &[&str]) -> ListFact {
         Ok(items.iter().map(|s| (*s).to_owned()).collect())
+    }
+
+    #[test]
+    fn the_nightly_plan_names_skipped_steps_and_a_running_night_blocks() {
+        let mut facts = Facts::quiet();
+        facts.timeshift = Some(false);
+        facts.weekday = Some((3, 5));
+        facts.marker = (RunKind::Stale, "status=failed".to_owned());
+        let report = build(Command::Nightly, &facts);
+        let text = report.render();
+        assert!(report.passed());
+        assert!(text.contains("recovery ('boot recover'): runs first because a run marker exists"));
+        assert!(text.contains("timeshift: skipped (disabled or not installed)"));
+        assert!(
+            text.contains(
+                "apps ('apps update'): nothing happens today (ISO weekday 5, update day 3)"
+            )
+        );
+        facts.nightly_active = true;
+        let report = build(Command::Nightly, &facts);
+        assert!(!report.passed());
+        assert!(
+            report
+                .render()
+                .contains("[fail] nightly lock: another nightly run is active")
+        );
     }
 
     #[test]

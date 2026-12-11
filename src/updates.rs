@@ -297,6 +297,86 @@ impl<'a> Updates<'a> {
     }
 }
 
+/// `axiom updates check` (V-033): the preconditions of an update run, one
+/// line each, without any effect. Fails (exit 1) if one of them fails; the
+/// backup of today is only a note because the nightly run takes it before
+/// the updates.
+///
+/// # Errors
+/// A failure if a precondition fails or the output cannot be written.
+pub fn check(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> {
+    let mut failed = 0;
+    let mut line = |status: &str, name: &str, detail: &str| {
+        let _ = writeln!(out, "[{status}] {name}: {detail}");
+        if status == "fail" {
+            failed += 1;
+        }
+    };
+    let docker = Command::new("docker", &["info"], Duration::from_mins(1));
+    let reachable = run_logged(env.runner, env.logger, &docker, LogOptions::default())
+        .is_ok_and(|o| o.success());
+    if reachable {
+        line("ok", "docker", "the daemon answers");
+    } else {
+        line("fail", "docker", "the daemon does not answer");
+    }
+    if reachable {
+        match watchtower::check_compose(env) {
+            Ok(()) => line(
+                "ok",
+                "watchtower",
+                "the Compose file matches the reviewed policy",
+            ),
+            Err(reason) => line("fail", "watchtower", &reason),
+        }
+        let gone = rollback::missing_old_images(env);
+        if gone.is_empty() {
+            line("ok", "rollback", "every recorded old image is kept");
+        } else {
+            line(
+                "fail",
+                "rollback",
+                &format!("the old image is gone for: {}", gone.join(", ")),
+            );
+        }
+    } else {
+        line(
+            "fail",
+            "watchtower",
+            "not checked (Docker is not reachable)",
+        );
+    }
+    let marker = {
+        let file = env.paths.backup_success_file();
+        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
+        if regular {
+            std::fs::read_to_string(&file).ok()
+        } else {
+            None
+        }
+    };
+    let fresh = freshness(marker.as_deref(), env.now, &env.zone);
+    if fresh.today {
+        line("ok", "backup", "a successful backup from today is recorded");
+    } else {
+        line(
+            "note",
+            "backup",
+            &format!(
+                "{} (the nightly run takes it before the updates)",
+                fresh.reason
+            ),
+        );
+    }
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(crate::error::Error::failure(format!(
+            "{failed} precondition(s) of the updates are not met."
+        )))
+    }
+}
+
 /// `axiom updates simulate`: what apt would do, without installing and
 /// without a decision.
 ///

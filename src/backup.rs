@@ -34,7 +34,8 @@ const EXCLUDES: [&str; 5] = [
     "*/.cache/tealdeer",
     "*/.local/share/tldr",
     "/home/backup-puller/backup",
-    "/opt/docker/caddy/log",
+    // Logs of all stacks (V-037); `sh:` keeps `*` inside one directory level.
+    "sh:/opt/docker/*/log",
     "/opt/docker/caddy/not-cs-log",
 ];
 

@@ -230,6 +230,36 @@ impl<'a> Rollback<'a> {
     }
 }
 
+/// The containers whose old image is recorded but gone (`docker image
+/// inspect` of the `previous` tag fails). Empty if nothing is recorded.
+#[must_use]
+pub fn missing_old_images(env: &Env<'_>) -> Vec<String> {
+    let file = env.paths.image_rollback_file();
+    let text = fs::symlink_metadata(&file)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .and_then(|_| fs::read_to_string(&file).ok())
+        .unwrap_or_default();
+    text.lines()
+        .filter_map(|line| line.split('\t').next())
+        .filter(|name| valid_container(name))
+        .filter(|name| {
+            !env.runner
+                .run(&Command::new(
+                    "docker",
+                    &[
+                        "image",
+                        "inspect",
+                        &format!("{}:previous", repository(name)),
+                    ],
+                    Duration::from_secs(30),
+                ))
+                .is_ok_and(|o| o.success())
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 /// `axiom updates rollback`: the containers with a kept old image and the
 /// commands that put it back. Changes nothing.
 ///

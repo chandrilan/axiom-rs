@@ -49,6 +49,7 @@ Commands:
   backup run [--dry-run]  Run the local Borg backup (services stand still meanwhile)
   updates simulate  Simulate and classify the apt changes; installs nothing
   updates run [--dry-run]  Apply the policy-authorized updates (apt, Docker, containers)
+  updates check     Check the preconditions of the updates (Docker, Watchtower, rollback tags, backup); changes nothing
   updates rollback  Show the old images kept after container updates
   dyndns update [--force]  Check the addresses; on a change update both INWX hosts (Caddy and LiveKit follow)
   previews run      Generate Nextcloud previews now (waits for a maintenance run; the tick retries)
@@ -79,7 +80,7 @@ Commands:
   schedule show --json  The schedule as JSON
   tools check       Record the versions of the core tools, report changes, check smartd
   tools status      Show the recorded tool versions
-  nightly           Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary
+  nightly [--dry-run]  Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary (--dry-run: plan only)
   notify nightly-sample  Send the nightly message once with example data (layout preview)
   boot recover [--dry-run]  Recover Docker, mounts, AIO and services after a boot or an interrupted run
   status            Show boot, runs, backups, incidents, AIO, services and schedules (read-only)
@@ -233,7 +234,7 @@ pub fn run(
             }
         }
         ["aio", "status" | "backup"]
-        | ["updates", "run" | "simulate" | "rollback"]
+        | ["updates", "run" | "simulate" | "rollback" | "check"]
         | ["reboot", "evaluate" | "run"]
         | ["reboot", "run", "--test"]
         | ["dyndns", "update" | "status"]
@@ -544,6 +545,7 @@ fn dry_run_command(words: &[&str]) -> Option<crate::dryrun::Command> {
         ["apps", "update"] => Some(Command::AppsUpdate { now: false }),
         ["apps", "update", "--now"] => Some(Command::AppsUpdate { now: true }),
         ["aio", "backup"] => Some(Command::AioBackup),
+        ["nightly"] => Some(Command::Nightly),
         _ => None,
     }
 }
@@ -587,8 +589,7 @@ fn root_command(
                 ops::reboot_run(&services, paths, clock, true, out).map(|()| true)
             }
             ["updates", sub] => {
-                ops::updates_read_only(&services, paths, clock, *sub == "rollback", out)
-                    .map(|()| true)
+                ops::updates_read_only(&services, paths, clock, sub, out).map(|()| true)
             }
             _ => Ok(true),
         }
@@ -1013,6 +1014,7 @@ mod tests {
             &["updates", "run"][..],
             &["updates", "simulate"],
             &["updates", "rollback"],
+            &["updates", "check"],
             &["aio", "backup"],
         ] {
             let (code, out, err) = run_args(args);
