@@ -30,6 +30,7 @@ flate2 = { version = "1.1.11", default-features = false, features = ["rust_backe
 
 [dev-dependencies]
 insta = "1"
+proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3"
 
 [lints.rust]
