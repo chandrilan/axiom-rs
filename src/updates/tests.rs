@@ -658,3 +658,33 @@ pattern = 'tool (\S+)'
         assert!(text.contains("Tool 1.4.0 → 1.5.0 (minor jump)"), "{text}");
     }
 }
+
+#[test]
+fn the_candidate_tag_stays_when_the_state_after_the_update_is_unknown() {
+    let rig = Rig::new();
+    let r = &rig.bench.runner;
+    let old = format!("sha256:{}", "a".repeat(64));
+    let format = "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}";
+    answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+    answer(
+        r,
+        &format!("docker inspect --format {format} web"),
+        0,
+        &format!("/web|img:1|{old}|||\n"),
+    );
+    answer(
+        r,
+        &format!("docker tag {old} axiom-rollback/web:candidate"),
+        0,
+        "",
+    );
+    answer(r, "docker rmi axiom-rollback/web:candidate", 0, "");
+    let env = rig.env(rig.bench.runner.as_ref());
+    let mut rollback = rollback::Rollback::new(&env);
+    rollback.snapshot();
+    // After the update Docker cannot be asked: nothing may be deleted.
+    answer(r, "docker ps --format {{.Names}}", 1, "");
+    rollback.finish(NOW);
+    assert!(rig.calls().iter().any(|c| c.contains("candidate")));
+    assert!(!rig.calls().iter().any(|c| c.contains("rmi")));
+}

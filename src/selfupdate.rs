@@ -85,6 +85,9 @@ pub fn asset_name(arch: &str) -> String {
     format!("axiom-{arch}")
 }
 
+/// Release assets are only fetched from here (the bearer token is sent along).
+const API_PREFIX: &str = "https://api.github.com/";
+
 /// Reads the answer of `releases/latest` of the GitHub API.
 ///
 /// # Errors
@@ -108,7 +111,8 @@ pub fn parse_release(json: &str, arch: &str) -> Result<Release> {
         assets.iter().find_map(|asset| {
             let found = asset.get("name")?.as_str()?;
             let url = asset.get("url")?.as_str()?;
-            (found == wanted && url.starts_with("https://")).then(|| Asset {
+            // The token goes along with this URL: only GitHub's API host.
+            (found == wanted && url.starts_with(API_PREFIX)).then(|| Asset {
                 name: found.to_owned(),
                 url: url.to_owned(),
             })
@@ -462,9 +466,12 @@ impl SelfUpdate<'_> {
         if let Some(spare) = spare
             && let Err(e) = fs::rename(&spare, self.previous())
         {
-            let _ = fs::remove_file(&spare);
+            // The spare is the only copy of the old binary: it stays.
             return Err(fail(
-                "The new binary is in place, but the old one could not be kept as axiom.prev",
+                &format!(
+                    "The new binary is in place, but the old one could not be kept as axiom.prev (it remains as {})",
+                    spare.display()
+                ),
                 e,
             ));
         }
@@ -788,6 +795,13 @@ mod tests {
         for bad in ["", "1.2", "1.2.3.4", "1.2.3-rc1", "v", "1.x.3", "1.2.3+b"] {
             assert_eq!(Version::parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn assets_outside_the_github_api_are_refused() {
+        let json = release_json("v0.2.0")
+            .replace("https://api.github.com/a/1", "https://evil.example/a/1");
+        assert!(parse_release(&json, "x86_64").is_err());
     }
 
     #[test]

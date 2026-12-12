@@ -80,3 +80,10 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 ## 2026-12-12 V-004 umgesetzt
 
 - Der erste echte Release ist veröffentlicht (0.1.0, danach 0.1.1 mit kurzen Dateinamen, 0.1.2, 0.1.3): statisch gelinkte Dateien `axiom-x86_64` und `axiom-aarch64` mit `.sha256` über ein GitHub-Release, gebaut mit `scripts/release.sh` auf dem Laptop des Betreibers. Server und Pi laufen seit dem 2026-12-12 darauf. Der Vorschlag ist aus der Liste gelöscht.
+
+## 2026-12-12 Code-Review
+
+- **Nicht umgesetzt, bewusst:** R-010 (`shoutrrr send --url` als Prozessargument: die Befehlszeile des Programms lässt keinen anderen Weg), R-023 (Sign-up-Dateien werden nach dem Sendeversuch gelöscht; der Benachrichtiger sichert Unzustellbares selbst), R-018 zweiter Teil (Wartungssperre über die ganze Laufzeit statt Probe; die Läufe schließen sich über den Lauf-Marker aus).
+- **Als Vorschläge geführt:** Zeitzonen-Fold bei Every-Jobs (V-074), Stack-Prüfung auf alle Services (V-075), PID-Wiederverwendung beim Marker (V-076), `SHOUTRRR_URL` im Prozessargument (V-077).
+- **Umgebung der Kindprozesse:** entfernt werden nur `DOCKER_*`, `COMPOSE_*` und `BORG_*` des Aufrufers; Proxy-Variablen bleiben, weil der Betreiber sie (z. B. für `curl`) setzen könnte. Was ein Befehl braucht, setzt er selbst über `Command::env`.
+- **Compose-Prüfung von Watchtower:** eine Sperrliste statt einer Positivliste, weil `docker compose config` weitere Felder ergänzt (`network_mode: bridge`, `security_opt: [no-new-privileges:true]` stehen in der echten Aufnahme); beide Werte verengen nur und sind erlaubt.

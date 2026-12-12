@@ -153,7 +153,7 @@ fn the_limits_have_defaults_and_ranges() {
     let too_long = Settings::from_config(&config("OFFSITE_WAIT_SECONDS = 50000")).unwrap_err();
     assert_eq!(
         too_long.message(),
-        "OFFSITE_WAIT_SECONDS must not exceed 43200."
+        "OFFSITE_WAIT_SECONDS must not exceed 7000."
     );
     let too_short = Settings::from_config(&config("OFFSITE_MAX_AGE_SECONDS = 10")).unwrap_err();
     assert_eq!(

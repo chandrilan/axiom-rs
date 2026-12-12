@@ -32,10 +32,12 @@ pub fn maintenance_wait_reason(paths: &Paths, locks: &Locks) -> Option<String> {
     if locks.is_held("nightly") {
         return Some("a nightly run is active".to_owned());
     }
-    if let Ok(None) = locks.maintenance() {
-        return Some("a maintenance run is active".to_owned());
+    match locks.maintenance() {
+        Ok(None) => Some("a maintenance run is active".to_owned()),
+        // The lock cannot be probed: not knowing is not "quiet".
+        Err(_) => Some("the maintenance lock cannot be checked".to_owned()),
+        Ok(Some(_)) => None,
     }
-    None
 }
 
 fn note(paths: &Paths, job: &str) -> PathBuf {

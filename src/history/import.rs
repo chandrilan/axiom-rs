@@ -150,21 +150,49 @@ fn monthly_files(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(files.into_iter().map(|(_, _, path)| path).collect())
 }
 
+/// The most one packed month may unpack to.
+const MAX_UNPACKED: u64 = 256 << 20;
+
 fn read_month(path: &Path) -> Result<String> {
     let packed = path.extension().is_some_and(|e| e == "xz");
     if packed {
-        let out = Command::new("xz")
+        use std::io::Read as _;
+        use std::process::Stdio;
+        let mut child = Command::new("xz")
             .arg("-dc")
             .arg(path)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
             .map_err(|e| Error::failure(format!("cannot run xz for {}: {e}", path.display())))?;
-        if !out.status.success() {
+        // A month of history is a few MiB: more is a wrong or hostile file.
+        let mut bytes = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            stdout
+                .take(MAX_UNPACKED + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| Error::failure(format!("cannot read xz output: {e}")))?;
+        }
+        if bytes.len() as u64 > MAX_UNPACKED {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::failure(format!(
+                "{} unpacks to more than {} MiB; not imported.",
+                path.display(),
+                MAX_UNPACKED >> 20
+            )));
+        }
+        let status = child
+            .wait()
+            .map_err(|e| Error::failure(format!("cannot wait for xz: {e}")))?;
+        if !status.success() {
             return Err(Error::failure(format!(
                 "xz could not unpack {}",
                 path.display()
             )));
         }
-        String::from_utf8(out.stdout)
+        String::from_utf8(bytes)
             .map_err(|_| Error::failure(format!("{} is not text", path.display())))
     } else {
         std::fs::read_to_string(path)

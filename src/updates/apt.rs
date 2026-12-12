@@ -149,9 +149,12 @@ pub fn parse_simulation(text: &str) -> Result<Plan, String> {
             plan.docker.push(name);
         }
     }
-    if let Some((announced_installs, announced_removes)) = announced
-        && (installs != announced_installs || removes != announced_removes)
-    {
+    // Every successful simulation ends with the summary line; without it
+    // the output is not understood and must not pass as "no updates".
+    let Some((announced_installs, announced_removes)) = announced else {
+        return Err("The apt simulation has no summary line (format changed?).".to_owned());
+    };
+    if installs != announced_installs || removes != announced_removes {
         return Err(format!(
             "The apt simulation announces {announced_installs} installs/upgrades and {announced_removes} removals, but {installs} and {removes} change records were recognized (format changed?)."
         ));
@@ -416,9 +419,15 @@ mod tests {
     }
 
     #[test]
-    fn without_records_or_summary_the_text_is_taken_as_empty_only_if_it_says_so() {
-        // No summary line at all: nothing to compare with, no records, valid.
-        assert!(!parse_simulation("").unwrap().any);
+    fn a_simulation_without_summary_line_is_never_taken_for_an_empty_plan() {
+        // apt always prints the summary; without it the format is not understood.
+        assert!(parse_simulation("").is_err());
+        assert!(parse_simulation("Reading package lists...\n").is_err());
+        assert!(
+            !parse_simulation("0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
+                .unwrap()
+                .any
+        );
     }
 
     #[test]

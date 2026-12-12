@@ -20,7 +20,12 @@ fn main() -> ExitCode {
     }
     // Without handlers a signal would kill the program in the middle of a
     // run; with them the running tool is stopped first and the cleanup runs.
-    let _ = axiom::signals::install();
+    // Without them the run could be cut off in the middle of a change, so
+    // a failed installation stops before anything starts.
+    if let Err(err) = axiom::signals::install() {
+        eprintln!("axiom: cannot install the signal handlers: {err}");
+        return ExitCode::FAILURE;
+    }
     // Everything AXIOM creates is private by default.
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let code = axiom::cli::run(

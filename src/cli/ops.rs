@@ -158,6 +158,13 @@ pub(super) fn check_private_dirs(paths: &Paths) -> Result<()> {
         if meta.file_type().is_symlink() {
             return Err(Error::config(format!("{shown} must not be a symlink.")));
         }
+        // Owned by whoever runs AXIOM (root in production): a directory of
+        // another user could hold symlinks that root would then follow.
+        if meta.uid() != rustix::process::geteuid().as_raw() {
+            return Err(Error::config(format!(
+                "{shown} must belong to the user running AXIOM."
+            )));
+        }
         if meta.mode() & 0o077 != 0 {
             return Err(Error::config(format!(
                 "{shown} must not be accessible by group or others."

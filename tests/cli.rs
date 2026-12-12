@@ -49,14 +49,14 @@ fn the_tick_takes_only_a_dry_run_flag() {
 
 #[test]
 fn the_help_lists_the_night_the_tick_and_the_recovery() {
-    let out = axiom(&["help"]);
+    let out = axiom(&["help", "--all"]);
     let text = String::from_utf8_lossy(&out.stdout);
     for command in [
         "  nightly ",
         "  tick ",
         "  schedule ",
         "  boot recover ",
-        "  status ",
+        "  status,",
     ] {
         assert!(text.contains(command), "{command}: {text}");
     }
@@ -64,14 +64,17 @@ fn the_help_lists_the_night_the_tick_and_the_recovery() {
 
 #[test]
 fn the_new_commands_are_listed_in_the_help() {
-    let out = axiom(&["help"]);
-    let text = String::from_utf8_lossy(&out.stdout);
-    for line in [
-        "state show [--json]",
-        "status --json",
-        "offsite-pi pull|scrub",
+    for (command, line) in [
+        ("state", "state show [--json]"),
+        ("status", "status [--json]"),
+        ("offsite-pi", "offsite-pi pull|scrub"),
     ] {
-        assert!(text.contains(line), "{line} missing in the help");
+        let out = axiom(&["help", command]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains(line),
+            "{line} missing in the help of {command}"
+        );
     }
 }
 

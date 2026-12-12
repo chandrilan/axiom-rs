@@ -75,15 +75,24 @@ impl Store {
     /// Loads the table; malformed lines are skipped (returned as a count).
     #[must_use]
     pub fn load(path: &Path) -> (Self, usize) {
+        Self::try_load(path).unwrap_or_default()
+    }
+
+    /// Like [`Store::load`], but an existing file that cannot be read is an
+    /// error: a run must not replace the alarm history it could not read.
+    ///
+    /// # Errors
+    /// The file exists but cannot be read.
+    pub fn try_load(path: &Path) -> std::io::Result<(Self, usize)> {
         let mut store = Self::default();
         let mut malformed = 0;
         let Ok(meta) = fs::symlink_metadata(path) else {
-            return (store, 0);
+            return Ok((store, 0));
         };
         if !meta.file_type().is_file() {
-            return (store, 0);
+            return Ok((store, 0));
         }
-        let text = fs::read_to_string(path).unwrap_or_default();
+        let text = fs::read_to_string(path)?;
         for line in text.lines().filter(|l| !l.is_empty()) {
             let fields: Vec<&str> = line.splitn(7, '\t').collect();
             let numbers: Option<Vec<i64>> = fields
@@ -113,7 +122,7 @@ impl Store {
                 _ => malformed += 1,
             }
         }
-        (store, malformed)
+        Ok((store, malformed))
     }
 
     /// Writes the table atomically.

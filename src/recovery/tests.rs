@@ -388,6 +388,12 @@ fn an_unreadable_plan_falls_back_to_starting_everything() {
     assert!(rig.bench.log.text().contains(
         "The recorded service state is unreadable; falling back to starting all managed services."
     ));
+    // Verified: the unusable plan must not stay behind (it would block the
+    // next maintenance run and repeat the fallback).
+    assert!(
+        !rig.bench.paths.backup_services_file().exists(),
+        "the unusable plan is removed after the verified fallback"
+    );
 }
 
 #[test]

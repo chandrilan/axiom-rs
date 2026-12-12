@@ -58,7 +58,7 @@ fn healthy(r: &RoutedRunner) {
     answer(r, BORG, 0, &format!("false 0 {}\n", borg_time(NOW + 200)));
     answer(
         r,
-        &format!("docker logs --since {NOW} --tail 100 nextcloud-aio-borgbackup"),
+        &format!("docker logs --since {NOW} --tail all nextcloud-aio-borgbackup"),
         0,
         "Backup finished successfully on Thu Dec 10\n",
     );
@@ -279,7 +279,7 @@ fn borg_errors_and_a_missing_success_line_are_not_a_backup() {
         disk(&rig.bench, 40);
         answer(
             &rig.bench.runner,
-            &format!("docker logs --since {NOW} --tail 100 nextcloud-aio-borgbackup"),
+            &format!("docker logs --since {NOW} --tail all nextcloud-aio-borgbackup"),
             0,
             log,
         );

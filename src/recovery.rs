@@ -782,13 +782,21 @@ impl Recovery<'_> {
     /// confirm a planned reboot.
     fn commit(&self, boot: &Boot, source: Source) -> bool {
         let mut ok = true;
-        if source == Source::Recorded
-            && fs::remove_file(self.env.paths.backup_services_file()).is_err()
-        {
+        let plan_file = self.env.paths.backup_services_file();
+        // An unusable plan (fallback source) is as obsolete as a used one
+        // once every managed service is verified; left behind it would start
+        // the fallback again and block the next maintenance run.
+        let obsolete = source == Source::Recorded
+            || (source == Source::Fallback && fs::symlink_metadata(&plan_file).is_ok());
+        if obsolete && fs::remove_file(&plan_file).is_err() {
             self.env
                 .logger
                 .error("Could not remove the verified service-state file.");
             ok = false;
+        } else if obsolete && source == Source::Fallback {
+            self.env
+                .logger
+                .warn("The unusable service-state file was removed after the verified fallback.");
         }
         if boot::record(self.env.paths, &boot.id, self.env.now).is_err() {
             ok = false;

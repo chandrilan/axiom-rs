@@ -166,8 +166,15 @@ impl Dyndns<'_> {
         }
         if !run(&["reload"]) {
             let note = self.restore_caddy(&backup, file);
-            let _ = run(&["reload"]);
-            self.fail("caddy", &format!("the Caddy reload failed; {note}"));
+            let again = if run(&["reload"]) {
+                "the reload with the old file worked"
+            } else {
+                "the reload with the old file failed too: the running Caddy configuration is unknown"
+            };
+            self.fail(
+                "caddy",
+                &format!("the Caddy reload failed; {note}; {again}"),
+            );
             return;
         }
         self.env
@@ -290,6 +297,15 @@ impl Dyndns<'_> {
             self.fail(
                 "livekit",
                 "the LiveKit environment or Compose file is not usable",
+            );
+            return;
+        }
+        // An unreadable file is never rewritten from nothing: all the other
+        // LiveKit settings in it would be lost.
+        if fs::symlink_metadata(file).is_ok() && fs::read_to_string(file).is_err() {
+            self.fail(
+                "livekit",
+                "the LiveKit environment file cannot be read; it is left as it is",
             );
             return;
         }

@@ -224,6 +224,21 @@ impl SystemRunner {
     }
 }
 
+/// Variables of the caller that would redirect Docker, Compose or Borg
+/// (another daemon, a password command, a repository) are not handed on;
+/// what a command needs it sets itself in `command.env`.
+fn scrub_inherited_env(process: &mut Process) {
+    for (key, _) in std::env::vars_os() {
+        let key_text = key.to_string_lossy();
+        if ["DOCKER_", "COMPOSE_", "BORG_"]
+            .iter()
+            .any(|prefix| key_text.starts_with(prefix))
+        {
+            process.env_remove(&key);
+        }
+    }
+}
+
 /// A captured output stream, or the caller's own one.
 fn stream(inherit: bool) -> Stdio {
     if inherit {
@@ -240,11 +255,8 @@ impl Runner for SystemRunner {
         }
         let started = Instant::now();
         let mut process = Process::new(&command.program);
-        process
-            .args(&command.args)
-            .env("LC_ALL", "C")
-            .env_remove("BORG_REPO")
-            .env_remove("BORG_PASSPHRASE");
+        process.args(&command.args).env("LC_ALL", "C");
+        scrub_inherited_env(&mut process);
         if let Some(path) = &self.path {
             process.env("PATH", path);
         }
@@ -295,6 +307,8 @@ impl Runner for SystemRunner {
                 }
                 Ok(None) => thread::sleep(Duration::from_millis(10)),
                 Err(err) => {
+                    // The tool and its group must not run on unobserved.
+                    let _ = stop_group(&mut child, command.kill_after);
                     return Err(Error::failure(format!(
                         "cannot wait for {}: {err}",
                         command.program
@@ -397,27 +411,37 @@ fn join_text(capture: &Capture) -> String {
     text
 }
 
-/// SIGTERM to the whole process group, SIGKILL after `grace`.
+/// SIGTERM to the whole process group, SIGKILL after `grace` for whatever is
+/// still in the group, also when the tool itself ended earlier (a
+/// descendant that ignores SIGTERM does not outlive the grace period).
 fn stop_group(
     child: &mut std::process::Child,
     grace: Duration,
 ) -> Option<std::process::ExitStatus> {
-    use rustix::process::{Pid, Signal, kill_process_group};
+    use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
     let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
     if let Some(pid) = pid {
         let _ = kill_process_group(pid, Signal::TERM);
     }
     let deadline = Instant::now() + grace;
+    let mut status = None;
     while Instant::now() < deadline {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some(status);
+        if status.is_none() {
+            status = child.try_wait().ok().flatten();
+        }
+        if status.is_some() {
+            // The tool is gone: wait on for the rest of its group.
+            let empty = pid.is_none_or(|pid| test_kill_process_group(pid).is_err());
+            if empty {
+                return status;
+            }
         }
         thread::sleep(Duration::from_millis(10));
     }
     if let Some(pid) = pid {
         let _ = kill_process_group(pid, Signal::KILL);
     }
-    child.wait().ok()
+    status.or_else(|| child.wait().ok())
 }
 
 /// Fails with a configuration error naming every program of `tools` that
@@ -850,6 +874,21 @@ mod tests {
         let path = marker.path().display().to_string();
         let mut cmd = sh(&format!("(sleep 3; echo late > {path}) & wait"), 1);
         cmd.kill_after = Duration::from_secs(2);
+        let _ = SystemRunner::default().run(&cmd).unwrap();
+        thread::sleep(Duration::from_secs(4));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    }
+
+    #[test]
+    fn a_descendant_that_ignores_term_is_killed_after_the_grace_period() {
+        let marker = tempfile::NamedTempFile::new().unwrap();
+        let path = marker.path().display().to_string();
+        // The tool itself ends on TERM; its child ignores TERM.
+        let mut cmd = sh(
+            &format!("(trap '' TERM; sleep 3; echo late > {path}) & sleep 30"),
+            1,
+        );
+        cmd.kill_after = Duration::from_secs(1);
         let _ = SystemRunner::default().run(&cmd).unwrap();
         thread::sleep(Duration::from_secs(4));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "");

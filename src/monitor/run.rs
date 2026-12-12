@@ -154,7 +154,12 @@ pub fn run(
     }
     let results = checks::collect(ctx);
     let store_path = state_file(&ctx.paths, "monitor-state.tsv");
-    let (mut store, malformed) = Store::load(&store_path);
+    let (mut store, malformed) = Store::try_load(&store_path).map_err(|e| {
+        crate::error::Error::failure(format!(
+            "The monitor state file {} cannot be read ({e}); it is left as it is.",
+            store_path.display()
+        ))
+    })?;
     for _ in 0..malformed {
         logger.warn("The monitor state contains a malformed line; it is ignored.");
     }

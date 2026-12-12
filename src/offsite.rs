@@ -60,9 +60,12 @@ impl Settings {
             Ok(found)
         };
         Ok(Self {
-            wait: value("OFFSITE_WAIT_SECONDS", 5400, 0, 43_200)?,
+            // The limits stay inside what the Pi accepts (idle timeout 7200 s,
+            // transfer limit 72000 s): a larger value could only end in a
+            // timeout on the Pi.
+            wait: value("OFFSITE_WAIT_SECONDS", 5400, 0, 7_000)?,
             max_age: value("OFFSITE_MAX_AGE_SECONDS", 129_600, 3600, 604_800)?,
-            max_session: value("OFFSITE_MAX_SESSION_SECONDS", 28_800, 600, 172_800)?,
+            max_session: value("OFFSITE_MAX_SESSION_SECONDS", 28_800, 600, 72_000)?,
         })
     }
 }
@@ -264,8 +267,16 @@ impl Offsite<'_> {
     /// The reason it would.
     fn timeshift_excludes_export(&self) -> std::result::Result<(), Refusal> {
         let conf = self.env.paths.timeshift_conf();
-        let Ok(text) = std::fs::read_to_string(&conf) else {
-            return Ok(());
+        let text = match std::fs::read_to_string(&conf) {
+            Ok(text) => text,
+            // No Timeshift configuration: nothing to exclude.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => {
+                return Err(blocked(format!(
+                    "The Timeshift configuration {} cannot be read ({err}); whether it excludes the exported repositories is unknown.",
+                    conf.display()
+                )));
+            }
         };
         let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         if value["btrfs_mode"] == "true" {

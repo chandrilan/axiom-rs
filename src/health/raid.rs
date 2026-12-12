@@ -15,10 +15,22 @@ static SYNC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(resync|recovery) *= *([0-9.]+)%").expect("valid pattern"));
 
 pub(super) fn run(run: &mut Run) {
-    // Unreadable or empty: nothing is judged and nothing is closed.
-    let Ok(mdstat) = std::fs::read_to_string(run.env.paths.mdstat()) else {
-        return;
+    // A missing file means no RAID support: nothing to judge. Any other
+    // failure to read it is a finding of its own, never silence.
+    let mdstat = match std::fs::read_to_string(run.env.paths.mdstat()) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            run.domain_ran("raid");
+            run.report(
+                "raid:mdstat",
+                Severity::Warning,
+                &format!("/proc/mdstat cannot be read ({error}); the RAID state is unknown."),
+            );
+            return;
+        }
     };
+    // Empty: nothing is judged and nothing is closed.
     if mdstat.trim_end_matches('\n').is_empty() {
         return;
     }

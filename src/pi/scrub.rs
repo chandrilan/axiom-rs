@@ -51,6 +51,19 @@ impl Status {
         status
     }
 
+    /// All counters the verdict rests on are present: a missing one would
+    /// count as 0 and make a changed format look like a clean scrub.
+    fn complete(&self) -> bool {
+        COUNTERS
+            .iter()
+            .chain(&[
+                "corrected_errors",
+                "data_bytes_scrubbed",
+                "tree_bytes_scrubbed",
+            ])
+            .all(|key| self.values.contains_key(*key))
+    }
+
     fn get(&self, key: &str) -> u64 {
         self.values.get(key).copied().unwrap_or(0)
     }
@@ -278,6 +291,12 @@ impl Pi<'_> {
                 &output,
             );
         };
+        if !status.complete() {
+            return self.scrub_failed(
+                "btrfs scrub status lacks error counters (format changed?); the scrub result is unknown.",
+                &output,
+            );
+        }
         let hard = status.hard_errors();
         if status_code == 3 && hard == 0 {
             return self.scrub_failed(

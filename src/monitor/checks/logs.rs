@@ -113,8 +113,12 @@ pub(super) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
             let key = format!("log:{name}");
             let Some(log) = log_of(ctx.runner.as_ref(), name, WINDOW, Duration::from_mins(1))
             else {
-                // A missing or stopped container is the container check's business.
-                return CheckResult::ok(&key);
+                // Not readable is not "no errors": a missing container, a
+                // timeout or a Docker problem shows up as a finding.
+                return CheckResult::fail(
+                    &key,
+                    "the container log cannot be read (container missing, Docker problem or timeout)",
+                );
             };
             let found = findings(&log, &ctx.list.log_ignore);
             let total: usize = found.iter().map(|(_, count, _)| count).sum();

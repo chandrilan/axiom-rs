@@ -588,28 +588,38 @@ impl<'a> Control<'a> {
         started: i64,
         limit: Duration,
     ) -> std::result::Result<(), String> {
-        let begin = (self.clock)();
+        let mut last = (self.clock)();
+        // Time that has passed, summed from steps: a wall clock that jumps
+        // back counts as one poll interval, never as negative time.
+        let mut elapsed: i64 = 0;
+        let poll = i64::try_from(self.poll.as_secs()).unwrap_or(i64::MAX);
         let mut unknown_since: Option<i64> = None;
         let mut seen_running = false;
         let mut note = self.note();
         loop {
             let now = (self.clock)();
+            if now >= last {
+                elapsed += now - last;
+            } else if elapsed > 0 {
+                elapsed += poll;
+            }
+            last = now;
             if let Some(running) = self.master_file(BACKUP_RUNNING) {
                 unknown_since = None;
                 seen_running |= running;
-                if !running && (seen_running || now - begin >= RESUME_GRACE) {
+                if !running && (seen_running || elapsed >= RESUME_GRACE) {
                     break;
                 }
             } else {
-                let since = *unknown_since.get_or_insert(now);
-                if u64::try_from(now - since).unwrap_or(0) >= self.unknown_limit.as_secs() {
+                let since = *unknown_since.get_or_insert(elapsed);
+                if u64::try_from(elapsed - since).unwrap_or(0) >= self.unknown_limit.as_secs() {
                     return Err(format!(
                         "The AIO lock file could not be inspected for {}s while AIO resumed the daily backup.",
                         self.unknown_limit.as_secs()
                     ));
                 }
             }
-            if u64::try_from(now - begin).unwrap_or(0) >= limit.as_secs() {
+            if u64::try_from(elapsed).unwrap_or(0) >= limit.as_secs() {
                 return Err(format!(
                     "AIO's own continuation of the daily backup did not finish within {}s.",
                     limit.as_secs()
@@ -624,12 +634,13 @@ impl<'a> Control<'a> {
         self.verify_borg_result(started)
     }
 
-    /// The Borg log since `started`; not logged, it may hold backup paths.
+    /// The whole Borg log since `started` (an error far from the end must not
+    /// be cut off); not logged, it may hold backup paths.
     fn borg_log(&self, started: i64) -> Option<String> {
         let since = started.to_string();
         let command = Command::new(
             "docker",
-            &["logs", "--since", &since, "--tail", "100", BORG],
+            &["logs", "--since", &since, "--tail", "all", BORG],
             Duration::from_secs(30),
         );
         let out = self.env.runner.run(&command).ok()?;

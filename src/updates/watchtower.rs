@@ -95,6 +95,33 @@ fn environment(value: Option<&Value>) -> Vec<(String, String)> {
     }
 }
 
+/// Service fields that must not appear in the resolved configuration: they
+/// change privileges, namespaces, devices, mounts, networks or the command.
+const SECURITY_RELEVANT_KEYS: &[&str] = &[
+    "privileged",
+    "cap_add",
+    "pid",
+    "ipc",
+    "uts",
+    "userns_mode",
+    "devices",
+    "device_cgroup_rules",
+    "command",
+    "entrypoint",
+    "ports",
+    "expose",
+    "volumes_from",
+    "tmpfs",
+    "extra_hosts",
+    "env_file",
+    "user",
+    "group_add",
+    "sysctls",
+    "cgroup_parent",
+    "working_dir",
+    "build",
+];
+
 /// Whether the resolved Compose configuration is the reviewed run-once
 /// scope: exactly one service `watchtower`, cleanup, stopped containers
 /// included, itself excluded, no labels, only the Docker socket.
@@ -144,7 +171,22 @@ pub fn compose_matches(json: &str) -> bool {
         Some(Value::Array(items)) => items.is_empty(),
         Some(_) => false,
     };
-    text("image") == Some("nickfedor/watchtower:latest")
+    // Fields that widen what the container may do; the reviewed file sets none.
+    // The two values the reviewed file really sets (`docker compose config`
+    // writes them out) only narrow things: the default bridge network and
+    // `no-new-privileges`.
+    let narrowing =
+        |key: &str, allowed: &Value| service.get(key).is_none_or(|v| v.is_null() || v == allowed);
+    let widens = SECURITY_RELEVANT_KEYS
+        .iter()
+        .any(|key| service.get(*key).is_some_and(|v| !v.is_null()))
+        || !narrowing("network_mode", &Value::from("bridge"))
+        || !narrowing(
+            "security_opt",
+            &serde_json::json!(["no-new-privileges:true"]),
+        );
+    !widens
+        && text("image") == Some("nickfedor/watchtower:latest")
         && text("container_name") == Some("watchtower")
         && text("restart") == Some("no")
         && socket
@@ -229,6 +271,22 @@ impl Updates<'_> {
         .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
+    /// Stops a Watchtower container whose end is unknown and reads its state
+    /// again; the sentence says what is certain.
+    fn stop_watchtower(&self) -> String {
+        let _ = self.docker(Duration::from_mins(2), &["stop", "watchtower"]);
+        let again = self.docker(
+            Duration::from_secs(30),
+            &["inspect", "--format", "{{.State.Status}}", "watchtower"],
+        );
+        if again.success() && again.stdout.trim() == "exited" {
+            "The container was stopped.".to_owned()
+        } else {
+            "The container could NOT be confirmed as stopped; check `docker ps` for watchtower."
+                .to_owned()
+        }
+    }
+
     fn validate_watchtower(&self) -> Result<(), String> {
         check_compose(self.env)
     }
@@ -295,6 +353,7 @@ impl Updates<'_> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
     fn run_watchtower_locked(&mut self) -> Result<(), String> {
         self.validate_watchtower()?;
         self.phase("watchtower-pull");
@@ -340,21 +399,30 @@ impl Updates<'_> {
             ],
         );
         if !inspected.success() {
-            return Err("Could not inspect the Watchtower container after its wait.".to_owned());
+            // Unknown state: it must not run on while the locks are released.
+            let stopped = self.stop_watchtower();
+            return Err(format!(
+                "Could not inspect the Watchtower container after its wait. {stopped}"
+            ));
         }
         let mut words = inspected.stdout.split_whitespace();
         let (state, exit) = (words.next(), words.next());
         if state != Some("exited") || exit != Some("0") {
             let shown = |v: Option<&str>| v.unwrap_or("unknown").to_owned();
+            let stopped = if state == Some("exited") {
+                String::new()
+            } else {
+                format!(" {}", self.stop_watchtower())
+            };
             return Err(if waited.success() {
                 format!(
-                    "Watchtower exited unsuccessfully (state: {}, exit: {}).",
+                    "Watchtower exited unsuccessfully (state: {}, exit: {}).{stopped}",
                     shown(state),
                     shown(exit)
                 )
             } else {
                 format!(
-                    "Watchtower did not complete successfully before its wait timeout (state: {}, exit: {}).",
+                    "Watchtower did not complete successfully before its wait timeout (state: {}, exit: {}).{stopped}",
                     shown(state),
                     shown(exit)
                 )
@@ -470,6 +538,14 @@ mod tests {
                 "\"environment\"",
                 "\"labels\":{\"a\":\"b\"},\"environment\"",
             ),
+            ("\"environment\"", "\"privileged\":true,\"environment\""),
+            ("\"environment\"", "\"cap_add\":[\"ALL\"],\"environment\""),
+            ("\"environment\"", "\"pid\":\"host\",\"environment\""),
+            (
+                "\"environment\"",
+                "\"network_mode\":\"host\",\"environment\"",
+            ),
+            ("\"environment\"", "\"command\":[\"sh\"],\"environment\""),
         ] {
             assert!(!compose_matches(&GOOD.replace(from, to)), "{from} -> {to}");
         }

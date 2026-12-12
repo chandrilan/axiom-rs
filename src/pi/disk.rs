@@ -336,10 +336,13 @@ impl Pi<'_> {
 
     fn btrfs_check(&self) -> bool {
         let mount = self.mount().display().to_string();
-        let Some(text) = self.text("btrfs", &super::scrub::device_stats_args(&mount), 60) else {
-            return true;
-        };
-        let sum = match super::scrub::device_errors(&text) {
+        // A failed command is as unchecked as an unreadable format: it is
+        // reported (once), not taken for "no errors".
+        let checked = self
+            .text("btrfs", &super::scrub::device_stats_args(&mount), 60)
+            .ok_or_else(|| "the command failed or printed nothing".to_owned())
+            .and_then(|text| super::scrub::device_errors(&text));
+        let sum = match checked {
             Ok(sum) => {
                 self.clear_state("btrfs-format");
                 sum

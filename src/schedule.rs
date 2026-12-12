@@ -96,7 +96,7 @@ impl Expr {
         notes
     }
 
-    /// True if any clause is an "every N" clause (such jobs start at every
+    /// True if all clauses are "every N" clauses (such jobs start at every
     /// slot change; others only at slots later than the last one).
     #[must_use]
     pub fn is_every(&self) -> bool {
@@ -237,7 +237,7 @@ fn parse_every(words: &[&str]) -> Result<Clause, String> {
         [interval, "at", at] => (*interval, Some(*at)),
         _ => return Err(bad("'every' needs N[m|h] and optionally 'at :MM'")),
     };
-    let (digits, unit) = interval.split_at(interval.len().saturating_sub(1));
+    let (digits, unit) = crate::plain::split_last(interval);
     let count: u32 = digits
         .parse()
         .map_err(|_| bad(&format!("'{interval}' is not an interval (e.g. 10m or 6h)")))?;
@@ -290,7 +290,7 @@ impl Catchup {
             "any" => return Ok(Self::Any),
             _ => {}
         }
-        let (digits, unit) = text.split_at(text.len().saturating_sub(1));
+        let (digits, unit) = crate::plain::split_last(&text);
         // `[1-9][0-9]{0,2}` as in the Bash version: no sign, no leading zero.
         let n = crate::plain::positive(digits, 3)
             .and_then(|n| u32::try_from(n).ok())

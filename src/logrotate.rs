@@ -7,7 +7,7 @@
 use crate::paths::Paths;
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -34,12 +34,18 @@ fn generation(base: &Path, n: u32) -> PathBuf {
 }
 
 fn compress(from: &Path, to: &Path) -> io::Result<()> {
-    let mut source = File::open(from)?;
+    // Never through a symlink: the log directory is private, but a link
+    // planted there must not make root write somewhere else.
+    let mut source = OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open(from)?;
     let target = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
         .open(to)?;
     let mut encoder = GzEncoder::new(target, Compression::default());
     io::copy(&mut source, &mut encoder)?;
@@ -62,7 +68,11 @@ fn shift(base: &Path) {
 fn rotate_one(path: &Path) -> io::Result<()> {
     shift(path);
     compress(path, &generation(path, 1))?;
-    OpenOptions::new().write(true).truncate(true).open(path)?;
+    OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open(path)?;
     Ok(())
 }
 

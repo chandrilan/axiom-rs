@@ -1,6 +1,7 @@
 use super::*;
 use crate::testing::Bench;
 use flate2::read::GzDecoder;
+use std::fs::File;
 use std::io::Read;
 
 fn gunzip(path: &Path) -> String {

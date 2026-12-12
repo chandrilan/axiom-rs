@@ -437,8 +437,9 @@ fn is_rotational(value: Option<&Value>) -> bool {
     }
 }
 
-/// The physical disks (name, rotational) from `lsblk -J`; nothing printed is
-/// "no disk", output of another shape is an error.
+/// The physical disks (name, rotational) from `lsblk -J`. A failed or
+/// partial run, empty output or output of another shape is an error, never
+/// "no disk".
 fn list_disks(run: &Run) -> Result<Vec<(String, bool)>, String> {
     let out = run
         .env
@@ -448,11 +449,13 @@ fn list_disks(run: &Run) -> Result<Vec<(String, bool)>, String> {
             &["-J", "-d", "-o", "NAME,TYPE,ROTA"],
             LSBLK_TIMEOUT,
         ))
-        .ok()
-        .filter(|out| out.status == Status::Exited(0) || !out.stdout.is_empty());
-    let Some(out) = out.filter(|out| !out.stdout.trim().is_empty()) else {
-        return Ok(Vec::new());
-    };
+        .map_err(|error| format!("lsblk could not be run: {error}"))?;
+    if out.status != Status::Exited(0) {
+        return Err("lsblk did not end successfully".to_owned());
+    }
+    if out.stdout.trim().is_empty() {
+        return Err("lsblk printed nothing".to_owned());
+    }
     let root: Value =
         serde_json::from_str(&out.stdout).map_err(|error| format!("not JSON: {error}"))?;
     let devices = root
@@ -495,7 +498,7 @@ pub(super) fn run(run: &mut Run) {
             run.report(
                 "smart:all:unchecked",
                 Severity::Warning,
-                &format!("The lsblk output has an unknown format ({reason}): no disk is checked."),
+                &format!("The lsblk output is unusable or has an unknown format ({reason}): no disk is checked."),
             );
             run.domain_ran("smart:all");
             return;

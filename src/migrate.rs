@@ -285,15 +285,22 @@ pub fn run(paths: &Paths, logger: &Logger) -> Result<()> {
     fsutil::write_atomic(&dir.join("secrets.toml"), secret_text.as_bytes(), 0o600)?;
     let backup_dir = dir.join(BACKUP_DIR);
     fsutil::create_private_dir(&backup_dir)?;
-    for name in &migrated {
+    for (index, name) in migrated.iter().enumerate() {
         let from = dir.join(name);
-        fs::rename(&from, backup_dir.join(name)).map_err(|e| {
-            Error::failure(format!(
-                "cannot move {} to {}: {e}",
+        if let Err(e) = fs::rename(&from, backup_dir.join(name)) {
+            // Back to the state before: a half-migrated directory would
+            // make every later run refuse because the new files exist.
+            for moved in &migrated[..index] {
+                let _ = fs::rename(backup_dir.join(moved), dir.join(moved));
+            }
+            let _ = fs::remove_file(dir.join("config.toml"));
+            let _ = fs::remove_file(dir.join("secrets.toml"));
+            return Err(Error::failure(format!(
+                "cannot move {} to {}: {e}; nothing was changed.",
                 from.display(),
                 BACKUP_DIR
-            ))
-        })?;
+            )));
+        }
     }
     logger.info(&format!(
         "Configuration migrated to config.toml and secrets.toml; the old files are in {}.",

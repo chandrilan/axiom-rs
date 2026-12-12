@@ -257,6 +257,14 @@ fn df_percent(text: &str) -> Option<u64> {
     field.trim_end_matches('%').parse().ok()
 }
 
+/// A file system without inode counts (Btrfs) shows `-`: nothing to check.
+fn df_has_no_inodes(text: &str) -> bool {
+    text.lines()
+        .nth(1)
+        .and_then(|l| l.split_whitespace().nth(4))
+        == Some("-")
+}
+
 pub(super) fn storage(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let backup = ctx.paths.backup_mount();
@@ -308,21 +316,35 @@ pub(super) fn storage(ctx: &Ctx) -> Vec<CheckResult> {
         } else {
             out.push(CheckResult::ok(&format!("disk:{shown}")));
         }
-        let inodes = succeeded(ctx, "df", &["-Pi", &arg], 15).and_then(|o| df_percent(&o.stdout));
-        match inodes {
-            Some(i) if i >= INODE_LIMIT => out.push(CheckResult::fail_now(
-                &format!("inodes:{shown}"),
-                &format!("{i}% of the inodes are used"),
-            )),
-            _ => out.push(CheckResult::ok(&format!("inodes:{shown}"))),
+        let inode_output = succeeded(ctx, "df", &["-Pi", &arg], 15).map(|o| o.stdout);
+        let key = format!("inodes:{shown}");
+        match inode_output {
+            Some(text) if df_has_no_inodes(&text) => out.push(CheckResult::ok(&key)),
+            Some(text) => match df_percent(&text) {
+                Some(i) if i >= INODE_LIMIT => out.push(CheckResult::fail_now(
+                    &key,
+                    &format!("{i}% of the inodes are used"),
+                )),
+                Some(_) => out.push(CheckResult::ok(&key)),
+                None => out.push(CheckResult::fail(&key, "the inode usage cannot be read")),
+            },
+            None => out.push(CheckResult::fail(&key, "df -i returned nothing")),
         }
     }
     out
 }
 
 pub(super) fn raid(ctx: &Ctx) -> Vec<CheckResult> {
-    let Ok(text) = fs::read_to_string(ctx.paths.mdstat()) else {
-        return Vec::new();
+    let text = match fs::read_to_string(ctx.paths.mdstat()) {
+        Ok(text) => text,
+        // No RAID support in the kernel: the mount checks cover the rest.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(_) => {
+            return vec![CheckResult::fail(
+                "raid:mdstat",
+                "/proc/mdstat cannot be read; the RAID state is unknown",
+            )];
+        }
     };
     let mut bad = String::new();
     let mut device = "";

@@ -183,11 +183,16 @@ impl<'a> Rollback<'a> {
             .to_string();
         for (name, seen) in &self.before {
             let repo = repository(name);
+            // The candidate tag is the only reference to the old image until
+            // `previous` is set: it goes only when the image is known to be
+            // unchanged or `previous` holds it (else a prune would delete it).
+            let mut candidate_done = after.get(name).is_some_and(|id| *id == seen.id);
             if let Some(new_id) = after.get(name)
                 && *new_id != seen.id
             {
                 let tag = format!("{repo}:previous");
                 if self.run(TAG_LIMIT, &["tag", &seen.id, &tag]).is_some() {
+                    candidate_done = true;
                     let short = |id: &str| id.get(7..19).unwrap_or(id).to_owned();
                     lines.insert(
                         name.clone(),
@@ -209,7 +214,13 @@ impl<'a> Rollback<'a> {
                     ));
                 }
             }
-            let _ = self.run(TAG_LIMIT, &["rmi", &format!("{repo}:candidate")]);
+            if candidate_done {
+                let _ = self.run(TAG_LIMIT, &["rmi", &format!("{repo}:candidate")]);
+            } else {
+                self.env.logger.warn(&format!(
+                    "Update rollback: the tag {repo}:candidate stays (the state of {name} after the update is unknown)."
+                ));
+            }
         }
         let data: String =
             lines

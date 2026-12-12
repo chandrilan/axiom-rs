@@ -359,7 +359,17 @@ impl Pi<'_> {
     fn complete(&self) -> Result<(), Failure> {
         for repository in REPOSITORIES {
             let base = self.backup_dir().join(repository);
-            if !base.join("config").is_file() || !base.join("data").is_dir() {
+            // Real entries only: a symlink could point anywhere.
+            let real = |name: &str, dir: bool| {
+                std::fs::symlink_metadata(base.join(name)).is_ok_and(|m| {
+                    if dir {
+                        m.file_type().is_dir()
+                    } else {
+                        m.file_type().is_file()
+                    }
+                })
+            };
+            if !real("config", false) || !real("data", true) {
                 return Err(fail(format!(
                     "the repository {repository} is incomplete (config or data is missing). No snapshot was created."
                 )));
@@ -391,7 +401,14 @@ impl Pi<'_> {
             )));
         }
         let mount = self.mount().display().to_string();
-        let _ = self.btrfs(&["filesystem", "sync", &mount]);
+        if !self
+            .btrfs(&["filesystem", "sync", &mount])
+            .is_some_and(|o| o.success())
+        {
+            return Err(fail(format!(
+                "btrfs filesystem sync failed after creating the snapshot {name}."
+            )));
+        }
         Ok(new)
     }
 
@@ -422,14 +439,12 @@ impl Pi<'_> {
         (found, foreign)
     }
 
-    fn mark_stale(&self) {
+    fn mark_stale(&self) -> std::io::Result<()> {
         use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new()
+        let mut file = std::fs::OpenOptions::new()
             .append(true)
-            .open(self.backup_dir().join(MANIFEST))
-        {
-            let _ = writeln!(file, "stale=yes");
-        }
+            .open(self.backup_dir().join(MANIFEST))?;
+        writeln!(file, "stale=yes")
     }
 
     /// Retention; the error is the hint for the message.
@@ -548,8 +563,10 @@ impl Pi<'_> {
         if let Err(failure) = self.complete() {
             return failed(&failure);
         }
-        if manifest.stale {
-            self.mark_stale();
+        if manifest.stale && self.mark_stale().is_err() {
+            return failed(&fail(
+                "the stale marker could not be written to the manifest. No snapshot was created.",
+            ));
         }
         if let Err(failure) = self.snapshot(&name) {
             return failed(&failure);

@@ -344,7 +344,7 @@ impl Schedule<'_> {
             .find(|j| j.spec.name == name)
             .expect("known job");
         let old = std::mem::replace(&mut job.expr_text, expression.clone());
-        job.expr = parsed;
+        let old_expr = std::mem::replace(&mut job.expr, parsed);
         let job = job.clone();
         self.write_config(&config)?;
         let mut state = State::read(&State::file(self.paths));
@@ -355,7 +355,16 @@ impl Schedule<'_> {
             entry.slot = Some(slot.text);
             "rescheduled".clone_into(&mut entry.result);
             state.set(name, entry);
-            self.write_state(&state)?;
+            if let Err(error) = self.write_state(&state) {
+                // The new schedule must not be active with the old state
+                // (it could start an unexpected run at once): put it back.
+                if let Some(job) = config.jobs.iter_mut().find(|j| j.spec.name == name) {
+                    job.expr_text.clone_from(&old);
+                    job.expr = old_expr;
+                }
+                let _ = self.write_config(&config);
+                return Err(error);
+            }
         }
         self.logger.info(&format!(
             "Schedule of {name} changed from '{old}' to '{expression}'."
@@ -674,7 +683,10 @@ impl Schedule<'_> {
 /// `30m`, `2h`, `3d` as seconds.
 fn parse_duration(text: &str) -> Option<i64> {
     let text = text.to_lowercase();
-    let (digits, unit) = text.split_at(text.len().checked_sub(1)?);
+    if text.is_empty() {
+        return None;
+    }
+    let (digits, unit) = crate::plain::split_last(&text);
     if digits.is_empty()
         || digits.len() > 5
         || digits.starts_with('0')

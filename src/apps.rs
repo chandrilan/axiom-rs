@@ -92,9 +92,12 @@ pub fn names(items: &[Pending]) -> String {
     out
 }
 
-fn status_has(text: &str, key: &str) -> bool {
-    let pattern = format!(r"{key}:\s*true");
-    Regex::new(&pattern).is_ok_and(|re| re.is_match(text))
+/// The value of `key` in `occ status`; `None` if the field is missing
+/// (a changed format must not read as "false").
+fn status_has(text: &str, key: &str) -> Option<bool> {
+    let pattern = format!(r"{key}:\s*(true|false)\b");
+    let re = Regex::new(&pattern).ok()?;
+    re.captures(text).map(|c| &c[1] == "true")
 }
 
 impl Apps<'_> {
@@ -114,7 +117,16 @@ impl Apps<'_> {
     fn list_pending(&self) -> std::result::Result<Vec<Pending>, String> {
         let out = self.occ(LIST_SECONDS, &["app:update", "--all", "--showonly"]);
         if out.success() {
-            Ok(parse_pending(&out.stdout))
+            let pending = parse_pending(&out.stdout);
+            // Text without a single known line is a changed format (or an
+            // error message), never "no updates".
+            if pending.is_empty() && out.stdout.lines().any(|l| !l.trim().is_empty()) {
+                return Err(
+                    "The list of pending Nextcloud app updates has an unknown format (occ app:update --showonly)."
+                        .to_owned(),
+                );
+            }
+            Ok(pending)
         } else {
             Err("occ could not list the pending Nextcloud app updates.".to_owned())
         }
@@ -163,7 +175,7 @@ impl Apps<'_> {
         if !out.success() {
             return Err(());
         }
-        Ok(status_has(&out.combined(), key))
+        status_has(&out.combined(), key).ok_or(())
     }
 
     /// The steps of AIO's entrypoint after `occ app:update --all`.
