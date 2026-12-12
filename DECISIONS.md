@@ -84,7 +84,7 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 ## 2026-12-12 Code-Review
 
 - **Nicht umgesetzt, bewusst:** R-010 (`shoutrrr send --url` als Prozessargument, V-077 abgelehnt: der Pi hat nur einen Benutzer), R-023 (Sign-up-Dateien werden nach dem Sendeversuch gelöscht; der Benachrichtiger sichert Unzustellbares selbst), R-018 zweiter Teil (Wartungssperre über die ganze Laufzeit statt Probe; die Läufe schließen sich über den Lauf-Marker aus).
-- **Als Vorschläge geführt:** Stack-Prüfung auf alle Services (V-075, offen), PID-Wiederverwendung beim Marker (V-076, abgelehnt), `SHOUTRRR_URL` im Prozessargument (V-077, abgelehnt).
+- **Als Vorschläge geführt:** Stack-Prüfung auf alle Services (V-075, abgelehnt), PID-Wiederverwendung beim Marker (V-076, abgelehnt), `SHOUTRRR_URL` im Prozessargument (V-077, abgelehnt).
 - **Umgebung der Kindprozesse:** entfernt werden nur `DOCKER_*`, `COMPOSE_*` und `BORG_*` des Aufrufers; Proxy-Variablen bleiben, weil der Betreiber sie (z. B. für `curl`) setzen könnte. Was ein Befehl braucht, setzt er selbst über `Command::env`.
 - **Compose-Prüfung von Watchtower:** eine Sperrliste statt einer Positivliste, weil `docker compose config` weitere Felder ergänzt (`network_mode: bridge`, `security_opt: [no-new-privileges:true]` stehen in der echten Aufnahme); beide Werte verengen nur und sind erlaubt.
 
