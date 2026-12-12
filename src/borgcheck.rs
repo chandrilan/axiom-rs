@@ -32,14 +32,22 @@ pub const FULL_WARN_AFTER: Duration = Duration::from_hours(24);
 const DETAIL_LINES: usize = 40;
 const SAMPLE_TIMEOUT: Duration = Duration::from_mins(15);
 const SAMPLE_MAX_BYTES: u64 = 1_048_576;
-const SAMPLE_CANDIDATES: u32 = 200;
+/// At most this many suitable files are looked at; the sample is drawn from
+/// all of them (not from the first few), so over the days every part of the
+/// archive can be read (V-063).
+const SAMPLE_SCAN_LIMIT: u32 = 2_000_000;
 const NOTE_EVERY: i64 = 300;
 /// Regular file (a mode of ten characters starting with `-`), exactly three
 /// tab-separated fields, size 1 to `max`, no control character in the path.
-const SAMPLE_AWK: &str = r#"length($1) == 10 && $1 ~ /^-[-rwxsStT]+$/ && NF == 3 && $2 + 0 >= 1 && $2 + 0 <= max && $3 !~ /[[:cntrl:]]/ { print $2 "\t" $3; if (++n >= limit) exit 3 }"#;
+/// One of them is drawn evenly (reservoir sampling, seeded with the day, so
+/// the same day gives the same file; a small generator of its own, because
+/// the `srand` of `mawk` is not reproducible); after `limit` suitable files awk stops.
+const SAMPLE_AWK: &str = r#"BEGIN { state = seed % 2147483646 + 1 }
+length($1) == 10 && $1 ~ /^-[-rwxsStT]+$/ && NF == 3 && $2 + 0 >= 1 && $2 + 0 <= max && $3 !~ /[[:cntrl:]]/ { n++; state = state * 48271 % 2147483647; if (state / 2147483647 * n < 1) { size = $2; path = $3 } if (n >= limit) exit 3 }
+END { if (n > 0) print size "\t" path }"#;
 /// Lists the files of an archive; awk stops after enough candidates and Borg
 /// may then die of the closed pipe, which is fine.
-const SAMPLE_LIST: &str = r#"borg list --format "{mode}{TAB}{size}{TAB}{path}{NUL}" "$1" 2>/dev/null | tr "\0\n" "\n\001" | awk -F"\t" -v max="$2" -v limit="$3" "$4"
+const SAMPLE_LIST: &str = r#"borg list --format "{mode}{TAB}{size}{TAB}{path}{NUL}" "$1" 2>/dev/null | tr "\0\n" "\n\001" | awk -F"\t" -v max="$2" -v limit="$3" -v seed="$4" "$5"
 s=("${PIPESTATUS[@]}"); b=${s[0]}; a=${s[2]}
 [ "$a" -eq 3 ] && exit 0
 [ "$a" -eq 0 ] || exit "$a"
@@ -405,8 +413,9 @@ impl<'a> BorgCheck<'a> {
         }
         let reference = format!("::{archive}");
         let max = SAMPLE_MAX_BYTES.to_string();
-        let limit = SAMPLE_CANDIDATES.to_string();
-        let files = files_command(self, id, &reference, &max, &limit);
+        let limit = SAMPLE_SCAN_LIMIT.to_string();
+        let seed = ((self.clock)() / 86_400).to_string();
+        let files = files_command(self, id, &reference, &[&max, &limit, &seed]);
         let listing = self.run(&files);
         if !listing.success() {
             return (
@@ -786,16 +795,20 @@ fn newest_archive(text: &str) -> std::result::Result<String, String> {
 }
 
 /// The command that lists the candidate files of an archive.
-fn files_command(
-    check: &BorgCheck<'_>,
-    id: &str,
-    reference: &str,
-    max: &str,
-    limit: &str,
-) -> Command {
+fn files_command(check: &BorgCheck<'_>, id: &str, reference: &str, numbers: &[&str; 3]) -> Command {
+    let [max, limit, seed] = numbers;
     Command::new(
         "bash",
-        &["-c", SAMPLE_LIST, "_", reference, max, limit, SAMPLE_AWK],
+        &[
+            "-c",
+            SAMPLE_LIST,
+            "_",
+            reference,
+            max,
+            limit,
+            seed,
+            SAMPLE_AWK,
+        ],
         SAMPLE_TIMEOUT,
     )
     .env("BORG_REPO", check.settings.repository_for(id).unwrap_or(""))

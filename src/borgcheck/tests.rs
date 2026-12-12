@@ -316,8 +316,63 @@ fn files_command_for_tests(rig: &Rig, reference: &str) -> String {
         &check,
         "manual-borg",
         reference,
-        &SAMPLE_MAX_BYTES.to_string(),
-        &SAMPLE_CANDIDATES.to_string(),
+        &[
+            &SAMPLE_MAX_BYTES.to_string(),
+            &SAMPLE_SCAN_LIMIT.to_string(),
+            &(NOW / 86_400).to_string(),
+        ],
     )
     .display()
+}
+
+/// Runs the real awk program over a listing; returns its answer.
+fn draw(listing: &str, seed: u32) -> String {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("awk")
+        .args(["-F", "\t", "-v", "max=1048576", "-v", "limit=1000", "-v"])
+        .arg(format!("seed={seed}"))
+        .arg(SAMPLE_AWK)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(listing.as_bytes())
+        .unwrap();
+    String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+}
+
+#[test]
+fn the_sample_is_drawn_from_the_whole_listing_and_is_the_same_all_day() {
+    use std::fmt::Write as _;
+    let mut listing = String::new();
+    for n in 0..300 {
+        let _ = writeln!(listing, "-rw-r--r--\t{}\tdata/file{n}", n + 1);
+    }
+    listing.push_str("drwxr-xr-x\t0\tdata\nlrwxrwxrwx\t3\tdata/link\n-rw-r--r--\t9999999\tdata/big\n-rw-r--r--\t0\tdata/empty\n");
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 1..41 {
+        let first = draw(&listing, seed);
+        assert_eq!(first, draw(&listing, seed), "seed {seed} is stable");
+        let (size, path) = first.trim_end().split_once('\t').unwrap();
+        assert!(path.starts_with("data/file"), "{first}");
+        assert_eq!(
+            size.parse::<usize>().unwrap(),
+            path[9..].parse::<usize>().unwrap() + 1
+        );
+        seen.insert(path.to_owned());
+    }
+    assert!(
+        seen.len() > 20,
+        "different days draw different files: {}",
+        seen.len()
+    );
+    assert!(
+        seen.iter().any(|p| p[9..].parse::<usize>().unwrap() >= 200),
+        "files beyond the first 200 are drawn too"
+    );
+    assert_eq!(draw("drwxr-xr-x\t0\tdata\n", 1), "");
 }

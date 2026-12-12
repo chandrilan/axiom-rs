@@ -63,3 +63,10 @@ Alle 17 Hypothesen am Code geprüft; die Review-Datei ist gelöscht.
 - **Borg-Stichprobe:** die Dateiliste (`list --format {mode}{TAB}{size}{TAB}{path}{NUL}` mit `awk`) und die Prüfsumme (`--format {sha256}{NL}`) bleiben, weil das ein selbst festgelegtes, versioniertes Format ist und die Liste eines großen Archivs nicht vollständig gelesen werden darf (`awk` bricht nach 200 Kandidaten ab; `--json-lines` müsste bis zum Ende gelesen werden).
 - **Offen:** die Lock-Zeitüberschreitung von Borg ist nicht aufgenommen (`borg with-lock` hielt die Sperre nicht), der Pfad bleibt Exit-Code und Text.
 - **USB-Platte:** `smartctl -j` meldet bei `/dev/sdd` „Unknown USB bridge“ ohne Tabelle; der zweite Aufruf mit `-d sat` liefert sie. Exit 32 (ein Wert war einmal über der Schwelle) ist kein Fehler.
+
+## 2026-12-12 V-062, V-063
+
+- **V-062 abgelehnt (Betreiber):** Notfall-Prune bleibt vor dem Anlegen des Archivs (erst normal, dann mit Notfall-Aufbewahrung, danach kein Archiv, wenn die Platte voll bleibt).
+- **V-063 umgesetzt:** Die Borg-Prüfung wartet auf AIO, bevor sie die Repository-Sperre nimmt (danach noch einmal kurz nachsehen), damit Backup und Offsite nicht grundlos blockiert sind. Die Restore-Stichprobe wird gleichmäßig aus bis zu 2 000 000 geeigneten Dateien des ganzen Archivs gezogen (Reservoir-Ziehung in `awk`, mit eigenem Zufallsgenerator, weil `srand` von `mawk` nicht reproduzierbar ist; Startwert ist der Tag, derselbe Tag ergibt dieselbe Datei). Die Zahl 200 aus Bash entfällt.
+- **`systemctl --failed`:** seit der echten Aufnahme (Test-Unit mit `/bin/false`) als `--output=json` gelesen (`failedunits`).
+
