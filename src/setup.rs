@@ -1,5 +1,5 @@
 //! `axiom setup`, `axiom config sync` and `axiom check`
-//! (`docs/behaviour/cli.md`, `docs/behaviour/configuration.md`).
+//!.
 
 use crate::config::{CONFIG_VERSION, Config, Kind, SCHEMA};
 use crate::error::{Error, Result};

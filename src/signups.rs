@@ -1,4 +1,4 @@
-//! The sign-up page (`docs/behaviour/signups.md`): `axiom signups notify`
+//! The sign-up page: `axiom signups notify`
 //! reports the notices the sign-up stack drops into a queue directory, and
 //! `axiom signups rebuild` rebuilds that stack once a week.
 //!

@@ -1,5 +1,5 @@
 //! `axiom history show`: the archive as readable text, oldest first
-//! (`docs/behaviour/history.md`).
+//!.
 
 use super::{Event, History, Query};
 use crate::error::{Error, Result};

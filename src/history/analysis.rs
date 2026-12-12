@@ -1,5 +1,5 @@
 //! Evaluations of the archive that other areas use: the run time limit of
-//! the monitor and the storage forecast (`docs/behaviour/history.md`).
+//! the monitor and the storage forecast.
 //!
 //! Like the Bash version they only look at the previous and the current
 //! UTC month; a missing or unreadable archive means "no data".

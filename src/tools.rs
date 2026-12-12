@@ -1,8 +1,7 @@
 //! `axiom tools check` and `axiom tools status`: the quarterly review of the
 //! external core tools and the check of the SMART daemon.
 //!
-//! AXIOM only records and reports; it never upgrades anything. Behaviour
-//! reference: `docs/behaviour/tools.md`.
+//! AXIOM only records and reports; it never upgrades anything.
 
 use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, run_logged};

@@ -1,5 +1,5 @@
 //! The boot: which boot this is, whether a reboot was planned, and the files
-//! that remember it (`docs/behaviour/recovery.md`).
+//! that remember it.
 
 use crate::error::{Error, Result};
 use crate::fsutil;

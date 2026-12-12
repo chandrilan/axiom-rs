@@ -1,5 +1,5 @@
 //! Timeshift: one system snapshot per night, after the backup and before the
-//! updates, as the way back after a broken update (`docs/behaviour/timeshift.md`).
+//! updates, as the way back after a broken update.
 //!
 //! AXIOM owns the Timeshift configuration (`config`): Timeshift schedules
 //! nothing itself. Timeshift never removes a snapshot that has a comment and

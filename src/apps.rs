@@ -6,7 +6,6 @@
 //! confirmed AIO backup of the same day, `occ app:update --all` in the AIO
 //! Nextcloud container, then what AIO's entrypoint does afterwards
 //! (maintenance mode off, `occ upgrade`, `nextcloud-aio` enabled again).
-//! Behaviour reference: `docs/behaviour/apps.md`.
 
 use crate::aio::control::Control;
 use crate::error::{Error, Result};

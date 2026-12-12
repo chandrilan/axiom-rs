@@ -62,8 +62,7 @@ const fn secret(key: &'static str, required: bool) -> Setting {
 /// The only supported value of `CONFIG_VERSION`.
 pub const CONFIG_VERSION: i64 = 1;
 
-/// All known settings (state of `config-schema.tsv` plus the two signup
-/// settings from `docs/behaviour/signups.md`).
+/// All known settings (the Bash schema plus the two signup settings).
 pub const SCHEMA: &[Setting] = &[
     local("CONFIG_VERSION", true, Type::Integer),
     local("HOSTNAME", true, Type::Hostname),

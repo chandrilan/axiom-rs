@@ -1,4 +1,4 @@
-//! The tick (`docs/behaviour/tick-schedule.md`): a systemd timer runs `axiom tick`
+//! The tick: a systemd timer runs `axiom tick`
 //! every minute. It decides which scheduled job is due and starts it
 //! detached. It never works itself, never waits for a job and never sends a
 //! message; problems go to the log and to the status file in `/run`.

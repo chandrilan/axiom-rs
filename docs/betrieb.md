@@ -1,6 +1,6 @@
 # Betriebshandbuch
 
-Für den Alltag mit AXIOM: was nachts passiert, wo man nachsieht und was bei Störungen zu tun ist. Genaues Verhalten je Bereich steht in [behaviour/](behaviour/README.md).
+Für den Alltag mit AXIOM: was nachts passiert, wo man nachsieht und was bei Störungen zu tun ist.
 
 ## Wie die Teile zusammenhängen
 

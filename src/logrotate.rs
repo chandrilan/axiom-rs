@@ -1,4 +1,4 @@
-//! Log rotation (`docs/behaviour/core.md`, "Protokoll"): `axiom.log` and
+//! Log rotation: `axiom.log` and
 //! `cron.log` from 2 MiB on, at most 30 gzip generations, generations older
 //! than 30 days are removed (also without growth). Runs at the start of
 //! every command except `tick`; a second process that finds the rotation

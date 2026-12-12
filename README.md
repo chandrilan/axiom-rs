@@ -73,7 +73,6 @@ Alles, was etwas verändert, kennt `--dry-run`. Mehr im [Betriebshandbuch](docs/
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Aufbau des Codes |
 | [DECISIONS.md](DECISIONS.md) | Entscheidungen mit Grund |
 | [CHANGELOG.md](CHANGELOG.md) | Änderungen je Version |
-| [docs/behaviour/](docs/behaviour/README.md) | genaue Verhaltensbeschreibung je Bereich |
 | [docs/major-upgrades.md](docs/major-upgrades.md) | Checklisten für große Versionssprünge |
 | [docs/proposals.md](docs/proposals.md) | Vorschlagsliste |
 | [docs/plan.md](docs/plan.md) | Plan und Fortschritt |

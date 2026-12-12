@@ -1,5 +1,5 @@
 //! Notifications: Matrix first, then e-mail, then a file as last resort
-//! (`docs/behaviour/notifications.md`).
+//!.
 //!
 //! Sending never fails: the result is the [`Channel`] that carried the
 //! message. The Matrix API is called directly over HTTP

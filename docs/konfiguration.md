@@ -33,18 +33,18 @@ axiom config migrate   # einmalig: alte .conf/.list-Dateien der Bash-Version nac
 
 ## Optionale Einstellungen
 
-Die Standardwerte und erlaubten Bereiche stehen in [behaviour/configuration.md](behaviour/configuration.md). Hier nur die Gruppen:
+Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom config validate`.
 
-| Gruppe | Schlüssel |
-|--------|-----------|
-| Offsite | `OFFSITE_WAIT_SECONDS`, `OFFSITE_MAX_AGE_SECONDS`, `OFFSITE_PULL_OVERDUE_SECONDS`, `OFFSITE_MAX_SESSION_SECONDS` |
-| Nachtlauf | `NIGHTLY_RUNTIME_WARN_FACTOR`, `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES`, `MISSED_RUN_HOURS`, `NEXTCLOUD_APP_UPDATE_WEEKDAY` |
-| Monitor | `MONITOR_THRESHOLD`, `MONITOR_REMIND_HOURS`, `MONITOR_MAINT_GRACE_MINUTES` |
-| Borg und AIO | `AIO_BORG_REPO`, `AIO_BORG_PASSPHRASE` (Geheimnis), `BORG_RESTORE_SAMPLE` |
-| Timeshift | `TIMESHIFT_ENABLED`, `TIMESHIFT_SNAPSHOT_DIR`, `TIMESHIFT_MIN_FREE_GIB`, `TIMESHIFT_KEEP_DAILY`, `TIMESHIFT_KEEP_WEEKLY` |
-| DynDNS und Dienste | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, die Zugänge `USER_*`, `HOSTNAME_*`, `PASSWORD_*` |
+| Gruppe | Schlüssel (Standard; Bereich) |
+|--------|-------------------------------|
+| Offsite | `OFFSITE_WAIT_SECONDS` (5400; bis 43200), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–172800) |
+| Nachtlauf | `NIGHTLY_RUNTIME_WARN_FACTOR` (2; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (60; 10–720), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Montag … 7, 0 = aus) |
+| Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = aus), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120) |
+| Borg und AIO | `AIO_BORG_REPO` (`/mnt/data-backup/nextcloud-aio/borg`), `AIO_BORG_PASSPHRASE` (Geheimnis; leer: die Borg-Passphrase), `BORG_RESTORE_SAMPLE` (ja) |
+| Timeshift | `TIMESHIFT_ENABLED` (leer: ja, wenn `/etc/timeshift/timeshift.json` existiert), `TIMESHIFT_SNAPSHOT_DIR` (`/mnt/data-backup/timeshift/snapshots`), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_KEEP_DAILY` (3, mindestens 1), `TIMESHIFT_KEEP_WEEKLY` (0) |
+| DynDNS und Dienste | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, die Zugänge `USER_*`, `HOSTNAME_*`, `PASSWORD_*` (Geheimnis) |
 | Selbstupdate | `GITHUB_TOKEN` (Geheimnis), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
-| Takt | `TICK_SYSTEMD_SCOPE` (Standard: an; Jobs laufen in einem eigenen `systemd-run --scope`) |
+| Takt | `TICK_SYSTEMD_SCOPE` (an; Jobs laufen in einem eigenen `systemd-run --scope`) |
 | Anmeldeseite | `SIGNUPS_COMPOSE_FILE`, `SIGNUPS_NOTIFY_DIR` (standardmäßig aus) |
 
 ## Listen in `config.toml`

@@ -1,6 +1,6 @@
 # Architektur
 
-Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), kein Workspace. Das Verhalten steht in `docs/behaviour/`, die Entscheidungen in `DECISIONS.md`.
+Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), kein Workspace. Das Verhalten legen die Tests fest, die Entscheidungen stehen in `DECISIONS.md`.
 
 ## Überblick
 

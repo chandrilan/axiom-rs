@@ -1,6 +1,5 @@
 //! The scripts of the offsite Raspberry Pi as subcommands (V-003):
-//! `axiom offsite-pi pull|scrub|disk-check|update`. Behaviour reference:
-//! `docs/behaviour/offsite-pi.md`. The Pi has no AXIOM configuration; its
+//! `axiom offsite-pi pull|scrub|disk-check|update`. The Pi has no AXIOM configuration; its
 //! only setting is `/etc/offsite-backup.env` with the message URL.
 
 #![allow(clippy::must_use_candidate)]

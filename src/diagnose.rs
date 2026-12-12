@@ -1,4 +1,4 @@
-//! `axiom diagnose [--print]` (`docs/behaviour/diagnose.md`): a redacted
+//! `axiom diagnose [--print]`: a redacted
 //! report that may be passed on. It only reads. Every section is redacted
 //! **before** it is shortened, so that a cut can never leave half a secret
 //! behind. Raw state, logs and incident files stay on the host.

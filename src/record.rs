@@ -1,5 +1,5 @@
 //! What a failed or unconfirmed run leaves behind: incident files, evidence
-//! files and the facts of the nightly run (`docs/behaviour/core.md`).
+//! files and the facts of the nightly run.
 //!
 //! None of it may change the outcome of the operation it reports on, so
 //! every function here reports its own problems as warnings only.

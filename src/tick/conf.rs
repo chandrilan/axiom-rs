@@ -1,4 +1,4 @@
-//! The job table and `schedule.conf` (`docs/behaviour/tick-schedule.md`).
+//! The job table and `schedule.conf`.
 //!
 //! The file holds one line per changed job, `<job> = <expression> [catchup
 //! <duration>]`. A missing job uses its default. A file that cannot be read

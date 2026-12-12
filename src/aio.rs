@@ -1,9 +1,8 @@
 //! Nextcloud AIO: read-only state inspection and waiting for an idle state.
 //!
 //! AXIOM never starts or stops AIO containers itself; the executing parts
-//! only use the documented `/daily-backup.sh` of the mastercontainer (see
-//! `docs/behaviour/aio.md`). Every unclear answer counts as "not safe"
-//! (fail closed).
+//! only use the documented `/daily-backup.sh` of the mastercontainer.
+//! Every unclear answer counts as "not safe" (fail closed).
 
 use crate::error::{Error, Result};
 use crate::exec::{Command, Runner};

@@ -1,4 +1,4 @@
-//! Boot recovery (`docs/behaviour/recovery.md`): after a reboot, or after a
+//! Boot recovery: after a reboot, or after a
 //! run that left services stopped, verify Docker, the data mounts, AIO and
 //! the managed services, start what is missing and record the boot.
 //!
