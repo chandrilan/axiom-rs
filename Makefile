@@ -1,5 +1,5 @@
 # Single quality gate: `make check`. Runs locally before every push (git hook), except for documentation-only pushes.
-.PHONY: check fmt clippy test deny hooks mutants
+.PHONY: check fmt clippy test deny hooks mutants release
 
 check: fmt clippy test deny
 
@@ -22,3 +22,7 @@ hooks:
 # By hand, on the laptop, before releases.
 mutants:
 	cargo mutants
+
+# By hand, on the laptop: `make release VERSION=0.4.0` builds dist/ (add PUBLISH=1 for the GitHub release).
+release:
+	scripts/release.sh $(VERSION) $(if $(PUBLISH),--publish)
