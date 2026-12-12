@@ -82,7 +82,7 @@ pub struct Release {
 /// The file name of the binary of a release for `arch` (`x86_64`, `aarch64`).
 #[must_use]
 pub fn asset_name(arch: &str) -> String {
-    format!("axiom-{arch}-linux-musl")
+    format!("axiom-{arch}")
 }
 
 /// Reads the answer of `releases/latest` of the GitHub API.
@@ -615,9 +615,9 @@ mod tests {
     fn release_json(tag: &str) -> String {
         format!(
             r#"{{"tag_name":"{tag}","assets":[
-              {{"name":"axiom-x86_64-linux-musl","url":"https://api.github.com/a/1"}},
-              {{"name":"axiom-x86_64-linux-musl.sha256","url":"https://api.github.com/a/2"}},
-              {{"name":"axiom-aarch64-linux-musl","url":"https://api.github.com/a/3"}}]}}"#
+              {{"name":"axiom-x86_64","url":"https://api.github.com/a/1"}},
+              {{"name":"axiom-x86_64.sha256","url":"https://api.github.com/a/2"}},
+              {{"name":"axiom-aarch64","url":"https://api.github.com/a/3"}}]}}"#
         )
     }
 
@@ -641,7 +641,7 @@ mod tests {
             self.fetch.put("https://api.github.com/a/1", binary);
             self.fetch.put(
                 "https://api.github.com/a/2",
-                format!("{hash}  axiom-x86_64-linux-musl\n").as_bytes(),
+                format!("{hash}  axiom-x86_64\n").as_bytes(),
             );
         }
 
@@ -734,7 +734,7 @@ mod tests {
         let release = parse_release(&release_json("v0.2.0"), "x86_64").unwrap();
         assert_eq!(release.version, Version(0, 2, 0));
         assert_eq!(release.binary.url, "https://api.github.com/a/1");
-        assert_eq!(release.checksum.name, "axiom-x86_64-linux-musl.sha256");
+        assert_eq!(release.checksum.name, "axiom-x86_64.sha256");
         // aarch64 has a binary but no checksum: refused
         let error = parse_release(&release_json("v0.2.0"), "aarch64").unwrap_err();
         assert!(

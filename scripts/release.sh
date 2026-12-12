@@ -6,7 +6,7 @@
 #   scripts/release.sh 0.4.0 --publish    # ... and create the GitHub release
 #
 # The files are named like `axiom --self-update` expects them:
-#   axiom-<arch>-linux-musl and axiom-<arch>-linux-musl.sha256
+#   axiom-<arch> and axiom-<arch>.sha256
 # Needs: the musl targets (rustup, or on Fedora the rust-std-static-<target> packages), a linker for aarch64 (for example
 # gcc-aarch64-linux-gnu, or cargo-zigbuild with CARGO=...), and gh for --publish.
 set -euo pipefail
@@ -28,6 +28,12 @@ if [[ -n "$(git status --porcelain)" ]]; then
     echo "The working tree is not clean." >&2
     exit 1
 fi
+awk -v v="$version" '/^## /{p=($2==v)} p' CHANGELOG.md >dist-notes.md
+if [[ $(wc -l <dist-notes.md) -le 2 ]]; then
+    rm -f dist-notes.md
+    echo "CHANGELOG.md has no section for $version." >&2
+    exit 1
+fi
 make check
 
 targets=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
@@ -43,17 +49,18 @@ for target in "${targets[@]}"; do
     fi
     export "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER=${LINKER_PREFIX:-}$([[ "$arch" == aarch64 ]] && echo aarch64-linux-gnu-gcc || echo gcc)"
     cargo build --release --locked --target "$target"
-    name="axiom-${arch}-linux-musl"
+    name="axiom-${arch}"
     cp "target/$target/release/axiom" "dist/$name"
     (cd dist && sha256sum "$name" >"$name.sha256")
 done
 
 # The x86_64 file must run here: the same selftest the update runs.
-dist/axiom-x86_64-linux-musl version
+dist/axiom-x86_64 version
 ls -l dist
 
 if [[ -n "$publish" ]]; then
-    gh release create "v$version" dist/* --title "AXIOM $version" --generate-notes
+    gh release create "v$version" dist/* --title "AXIOM $version" --notes-file dist-notes.md
+    rm -f dist-notes.md
     echo "Release v$version created."
 else
     echo "Built. Publish with: scripts/release.sh $version --publish"

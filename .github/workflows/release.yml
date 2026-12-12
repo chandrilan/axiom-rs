@@ -23,6 +23,10 @@ jobs:
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           [ "$v" = "${{ inputs.version }}" ] || { echo "Cargo.toml says $v" >&2; exit 1; }
+      - name: Release notes
+        run: |
+          awk -v v="${{ inputs.version }}" '/^## /{p=($2==v)} p' CHANGELOG.md > notes.md
+          [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for ${{ inputs.version }}" >&2; exit 1; }
       - name: Tools
         run: |
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
@@ -37,13 +41,13 @@ jobs:
           for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
             arch="${target%%-*}"
             cargo zigbuild --release --locked --target "$target"
-            name="axiom-${arch}-linux-musl"
+            name="axiom-${arch}"
             cp "target/$target/release/axiom" "dist/$name"
             (cd dist && sha256sum "$name" > "$name.sha256")
           done
-          dist/axiom-x86_64-linux-musl version
+          dist/axiom-x86_64 version
           ls -l dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ inputs.version }}" dist/* --title "AXIOM ${{ inputs.version }}" --generate-notes
+        run: gh release create "v${{ inputs.version }}" dist/* --title "AXIOM ${{ inputs.version }}" --notes-file notes.md

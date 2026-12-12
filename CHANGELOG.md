@@ -4,7 +4,7 @@
 
 ## 0.1.0 (2026-12-12)
 
-Erster Release (V-004): statisch gelinkte Dateien für x86_64 und aarch64 über GitHub-Release; enthält alles Folgende.
+Erster Release (V-004): statisch gelinkte Dateien `axiom-x86_64` und `axiom-aarch64` (je mit `.sha256`) über GitHub-Release; enthält alles Folgende.
 
 - feat: `history show` überspringt beschädigte Zeilen und zählt sie (V-050); übrig gebliebene Prozesse eines Befehls bekommen nach dessen Ende ein SIGTERM (V-053); gemeinsame Prüfung `plain::positive` für einfache Zahlen (V-054); der History-Schnappschuss entsteht gleich mit Modus 0600 (V-055)
 - feat(borgcheck): die Prüfung wartet auf AIO vor der Sperre; die Restore-Stichprobe kommt aus dem ganzen Archiv (V-063); `systemctl --failed` als JSON
