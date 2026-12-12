@@ -369,6 +369,10 @@ impl Schedule<'_> {
             out,
             &format!("{name}: {expression}; next run {}", self.next_text(&job)),
         );
+        for note in job.expr.warnings() {
+            self.logger.warn(&format!("{name}: {note}"));
+            text(out, &format!("Note: {note}"));
+        }
         Ok(())
     }
 

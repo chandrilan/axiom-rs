@@ -116,7 +116,7 @@ impl SystemSpawner {
     }
 }
 
-/// Reads `TICK_SYSTEMD_SCOPE` from `config.toml` without validating the
+/// Reads `TICK_SYSTEMD_SCOPE` (default: on, V-046) from `config.toml` without validating the
 /// rest: the tick stays silent and must not fail on a bad file.
 fn scope_enabled(paths: &Paths) -> bool {
     std::fs::read_to_string(crate::lists::config_file(paths))
@@ -127,7 +127,7 @@ fn scope_enabled(paths: &Paths) -> bool {
                 .get("TICK_SYSTEMD_SCOPE")
                 .and_then(toml::Value::as_bool)
         })
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 impl Spawner for SystemSpawner {

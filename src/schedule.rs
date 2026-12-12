@@ -11,7 +11,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, civil::Weekday};
 
 /// Accepted forms, shown in error messages.
-pub const EXAMPLES: &str = "03:00 | sun 06:00 | mon,thu 22:15 | weekdays 07:30 | day 1,15 07:00 jan,jul | every 10m at :05 | every 6h at :30 | off (several times: 06:00; 18:00)";
+pub const EXAMPLES: &str = "03:00 | sun 06:00 | mon,thu 22:15 | weekdays 07:30 | day 1,15 07:00 jan,jul | day last 03:00 | every 10m at :05 | every 6h at :30 | off (several times: 06:00; 18:00)";
 
 /// How far back or forward slots are searched (covers "day 29-31 free"
 /// monthly schedules and yearly gaps with margin).
@@ -33,7 +33,7 @@ enum Clause {
         days: u8,
         at: Clock,
     },
-    /// `days`: bit n = day n (1–28); `months`: bit 0 = January.
+    /// `days`: bit n = day n (1–28), bit 0 = the last day of the month; `months`: bit 0 = January.
     Monthly {
         days: u32,
         months: u16,
@@ -60,6 +60,42 @@ pub enum Expr {
 pub struct ClauseSet(Clause);
 
 impl Expr {
+    /// Notes on a valid expression that does not behave as one might
+    /// expect: an interval that does not divide the day restarts at
+    /// midnight, so one gap each day is shorter than the others.
+    #[must_use]
+    pub fn warnings(&self) -> Vec<String> {
+        let Self::Clauses(clauses) = self else {
+            return Vec::new();
+        };
+        let mut notes = Vec::new();
+        for clause in clauses {
+            if let Clause::Every { step, offset } = clause.0
+                && (24 * 60) % step != 0
+            {
+                let last = (offset..24 * 60)
+                    .step_by(step as usize)
+                    .last()
+                    .unwrap_or(offset);
+                let gap = 24 * 60 - last + offset;
+                notes.push(format!(
+                    "Every {} does not divide the day: the count restarts at midnight, so the gap before midnight is {} instead.",
+                    if step % 60 == 0 {
+                        format!("{} h", step / 60)
+                    } else {
+                        format!("{step} min")
+                    },
+                    if gap % 60 == 0 {
+                        format!("{} h", gap / 60)
+                    } else {
+                        format!("{gap} min")
+                    }
+                ));
+            }
+        }
+        notes
+    }
+
     /// True if any clause is an "every N" clause (such jobs start at every
     /// slot change; others only at slots later than the last one).
     #[must_use]
@@ -162,11 +198,19 @@ fn parse_weekdays(text: &str) -> Result<u8, String> {
 fn parse_month_days(text: &str) -> Result<u32, String> {
     let mut mask = 0u32;
     for word in text.split(',') {
+        if word == "last" {
+            mask |= 1;
+            continue;
+        }
         let day: u32 = word
             .parse()
             .ok()
             .filter(|d| (1..=28).contains(d))
-            .ok_or_else(|| bad(&format!("'{word}' is not a day of the month (1-28)")))?;
+            .ok_or_else(|| {
+                bad(&format!(
+                    "'{word}' is not a day of the month (1-28 or last)"
+                ))
+            })?;
         mask |= 1 << day;
     }
     Ok(mask)
@@ -291,7 +335,9 @@ fn clause_slots(clause: &Clause, date: Date) -> Vec<DateTime> {
             months,
             at: clock,
         } => {
-            let day_ok = days & (1 << u32::try_from(date.day()).unwrap_or(0)) != 0;
+            let last = date.day() == date.days_in_month();
+            let day_ok = days & (1 << u32::try_from(date.day()).unwrap_or(0)) != 0
+                || (last && days & 1 != 0);
             let month_ok = months & (1 << (date.month() - 1)) != 0;
             if day_ok && month_ok {
                 vec![at(clock.hour, clock.minute)]

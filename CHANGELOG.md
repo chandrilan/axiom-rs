@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+- feat(tick): Jobs starten standardmäßig in einem eigenen systemd-Scope (V-046, Betreiber 2026-12-12); `TICK_SYSTEMD_SCOPE = false` schaltet es ab
+- feat(schedule): `day last` (letzter Tag des Monats); `schedule set` weist darauf hin, wenn ein Intervall den Tag nicht teilt (V-051)
+
 - fix: Schreibfehler der Rollback-Liste, des WordPress- und des Versionsstands werden als Warnung geloggt (V-049); der Takt meldet, wenn `cron.log` fehlt (V-052)
 
 - fix(pi): Beweisdateien werden nach dem Zeitstempel aufgeräumt (nicht nach dem Namen), die gerade geschriebene bleibt, gleiche Sekunde überschreibt nichts

@@ -404,3 +404,38 @@ fn a_daily_job_needs_a_later_slot_so_the_repeated_hour_runs_once() {
         "'every' jobs start at every slot change"
     );
 }
+
+#[test]
+fn the_last_day_of_the_month_is_a_valid_day() {
+    let e = expr("day last 03:00");
+    assert_eq!(
+        texts(&[next_slot(&e, local(2027, 2, 10, 0, 0)).unwrap()]),
+        texts(&[local(2027, 2, 28, 3, 0)])
+    );
+    assert_eq!(
+        texts(&[next_slot(&e, local(2028, 2, 10, 0, 0)).unwrap()]),
+        texts(&[local(2028, 2, 29, 3, 0)])
+    );
+    assert_eq!(
+        texts(&[next_slot(&e, local(2027, 4, 30, 4, 0)).unwrap()]),
+        texts(&[local(2027, 5, 31, 3, 0)])
+    );
+}
+
+#[test]
+fn an_interval_that_does_not_divide_the_day_is_noted_not_refused() {
+    assert!(expr("every 6h at :30").warnings().is_empty());
+    assert!(expr("03:00").warnings().is_empty());
+    assert_eq!(
+        expr("every 5h").warnings(),
+        [
+            "Every 5 h does not divide the day: the count restarts at midnight, so the gap before midnight is 4 h instead."
+        ]
+    );
+    assert_eq!(
+        expr("every 7h; 03:00").warnings(),
+        [
+            "Every 7 h does not divide the day: the count restarts at midnight, so the gap before midnight is 3 h instead."
+        ]
+    );
+}
