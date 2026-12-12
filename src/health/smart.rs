@@ -4,9 +4,9 @@
 use super::{Run, Severity};
 use crate::exec::{Command, Output, Status};
 use crate::fsutil;
+use crate::smartctl::{self, Attributes};
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -20,70 +20,25 @@ const WEAR_CRIT: i64 = 10;
 /// Counters that must not grow, with the finding they raise.
 const COUNTERS: [u32; 7] = [5, 196, 187, 184, 199, 197, 198];
 
-static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^ *[0-9]+ [A-Za-z0-9_-]+ +0x[0-9a-fA-F]+ ").expect("valid pattern")
-});
 static DISK_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+)$").expect("valid pattern")
 });
 static MODEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._-]+$").expect("valid pattern"));
 
-/// The attributes of one `smartctl -A` table.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Attributes {
-    /// id → raw value (the leading digits of the raw column)
-    pub raw: HashMap<u32, i64>,
-    /// id → normalized value
-    pub normalized: HashMap<u32, i64>,
-}
-
-impl Attributes {
-    fn is_empty(&self) -> bool {
-        self.raw.is_empty()
-    }
-}
-
-fn leading_number(text: &str) -> i64 {
-    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().unwrap_or(0)
-}
-
-/// Reads the attribute table of a `smartctl -H -A` output.
-pub(super) fn parse_attributes(output: &str) -> Attributes {
-    let mut attributes = Attributes::default();
-    for line in output.lines().filter(|line| ATTRIBUTE.is_match(line)) {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let (Some(id), Some(normalized), Some(raw)) = (
-            fields.first().and_then(|f| f.parse::<u32>().ok()),
-            fields.get(3),
-            fields.get(9),
-        ) else {
-            continue;
-        };
-        attributes.normalized.insert(id, leading_number(normalized));
-        attributes.raw.insert(id, leading_number(raw));
-    }
-    attributes
-}
-
-/// Exit status and combined output of a `smartctl` call, like the shell:
-/// a time limit is 124, a missing program 127, a signal 128 + number.
+/// Exit status and standard output of a `smartctl` call, like the shell:
+/// a time limit is 124, a missing program 127, a signal 128 + number. The
+/// standard error is not part of the JSON and is left out.
 fn smartctl(run: &Run, args: &[&str]) -> (i32, String) {
     let command = Command::new("smartctl", args, SMARTCTL_TIMEOUT);
     match run.env.runner.run(&command) {
-        Ok(Output {
-            status,
-            stdout,
-            stderr,
-            ..
-        }) => {
+        Ok(Output { status, stdout, .. }) => {
             let code = match status {
                 Status::Exited(code) => code,
                 Status::TimedOut => 124,
                 Status::Signaled(signal) => 128 + signal,
             };
-            (code, format!("{stdout}{stderr}"))
+            (code, stdout)
         }
         Err(_) => (127, String::new()),
     }
@@ -281,30 +236,75 @@ fn check_wear(run: &mut Run, disk: &Disk) {
     );
 }
 
+/// What the disk said, after the plain call and, if that gave no table, the
+/// SAT pass-through (USB bridges).
+enum Reading {
+    Table(smartctl::Report, i32),
+    /// No table: the exit status and what the program said about it.
+    Unreadable(i32, Option<String>),
+    /// The output is not smartctl JSON of format version 1.
+    UnknownFormat(i32, String),
+}
+
+fn read_disk(run: &Run, device: &str) -> Reading {
+    let mut last = Reading::Unreadable(127, None);
+    let mut unknown: Option<(i32, String)> = None;
+    for extra in [&[][..], &["-d", "sat"][..]] {
+        let mut args = vec!["-j", "-H", "-A"];
+        args.extend_from_slice(extra);
+        args.push(device);
+        let (status, stdout) = smartctl(run, &args);
+        last = if stdout.trim().is_empty() {
+            Reading::Unreadable(status, None)
+        } else {
+            match smartctl::parse(&stdout) {
+                Ok(report) if !report.attributes.is_empty() => {
+                    return Reading::Table(report, status);
+                }
+                Ok(report) => Reading::Unreadable(status, report.message),
+                Err(reason) => {
+                    unknown.get_or_insert((status, reason.clone()));
+                    Reading::UnknownFormat(status, reason)
+                }
+            }
+        };
+    }
+    // A format error is the more important finding than "no answer".
+    unknown.map_or(last, |(status, reason)| {
+        Reading::UnknownFormat(status, reason)
+    })
+}
+
 fn check_disk(run: &mut Run, name: &str, rotational: bool) {
     let model = model_from_by_id(&run.env.paths.disk_by_id_dir(), name)
         .filter(|model| MODEL.is_match(model))
         .unwrap_or_else(|| name.to_owned());
     let device = format!("/dev/{name}");
-    let (mut status, output) = smartctl(run, &["-H", "-A", &device]);
-    let mut attributes = parse_attributes(&output);
-    if attributes.is_empty() {
-        // Behind a USB bridge the plain request often does not get through;
-        // the SAT pass-through does.
-        let (sat_status, sat_output) = smartctl(run, &["-H", "-A", "-d", "sat", &device]);
-        status = sat_status;
-        attributes = parse_attributes(&sat_output);
-    }
-    if attributes.is_empty() {
-        run.report(
-            &format!("smart:{model}:unchecked"),
-            Severity::Notice,
-            &format!(
-                "SMART of {device} could not be read (smartctl status {status}); the disk is NOT confirmed healthy."
-            ),
-        );
-        return;
-    }
+    let (report, status) = match read_disk(run, &device) {
+        Reading::Table(report, status) => (report, status),
+        Reading::Unreadable(status, detail) => {
+            let detail = detail.map_or_else(String::new, |text| format!(": {text}"));
+            run.report(
+                &format!("smart:{model}:unchecked"),
+                Severity::Notice,
+                &format!(
+                    "SMART of {device} could not be read (smartctl status {status}{detail}); the disk is NOT confirmed healthy."
+                ),
+            );
+            return;
+        }
+        Reading::UnknownFormat(status, reason) => {
+            run.report(
+                &format!("smart:{model}:format"),
+                Severity::Warning,
+                &format!(
+                    "The smartctl output for {device} has an unknown format ({reason}; status {status}): update AXIOM or smartmontools; the disk is NOT confirmed healthy."
+                ),
+            );
+            return;
+        }
+    };
+    let attributes = report.attributes;
     run.domain_ran(&format!("smart:{model}"));
     let disk = Disk {
         model: &model,
@@ -330,6 +330,53 @@ fn check_disk(run: &mut Run, name: &str, rotational: bool) {
     );
 }
 
+/// `lsblk` writes `rota` as a boolean, a number or a string by version.
+fn is_rotational(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::String(text)) => text == "1",
+        Some(Value::Number(number)) => number.as_u64() == Some(1),
+        _ => false,
+    }
+}
+
+/// The physical disks (name, rotational) from `lsblk -J`; nothing printed is
+/// "no disk", output of another shape is an error.
+fn list_disks(run: &Run) -> Result<Vec<(String, bool)>, String> {
+    let out = run
+        .env
+        .runner
+        .run(&Command::new(
+            "lsblk",
+            &["-J", "-d", "-o", "NAME,TYPE,ROTA"],
+            LSBLK_TIMEOUT,
+        ))
+        .ok()
+        .filter(|out| out.status == Status::Exited(0) || !out.stdout.is_empty());
+    let Some(out) = out.filter(|out| !out.stdout.trim().is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let root: Value =
+        serde_json::from_str(&out.stdout).map_err(|error| format!("not JSON: {error}"))?;
+    let devices = root
+        .get("blockdevices")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "no blockdevices list".to_owned())?;
+    let mut disks = Vec::new();
+    for device in devices {
+        let (Some(name), Some(kind)) = (
+            device.get("name").and_then(Value::as_str),
+            device.get("type").and_then(Value::as_str),
+        ) else {
+            return Err("a device lacks name or type".to_owned());
+        };
+        if kind == "disk" && DISK_NAME.is_match(name) {
+            disks.push((name.to_owned(), is_rotational(device.get("rota"))));
+        }
+    }
+    Ok(disks)
+}
+
 /// Every physical disk; a missing `smartctl` or `lsblk` is "not
 /// checkable", not "healthy".
 pub(super) fn run(run: &mut Run) {
@@ -345,29 +392,21 @@ pub(super) fn run(run: &mut Run) {
         run.domain_ran("smart:all");
         return;
     }
-    let listing = run
-        .env
-        .runner
-        .run(&Command::new(
-            "lsblk",
-            &["-dn", "-o", "NAME,TYPE,ROTA"],
-            LSBLK_TIMEOUT,
-        ))
-        .ok()
-        .filter(|out| out.status == Status::Exited(0) || !out.stdout.is_empty())
-        .map(|out| out.stdout)
-        .unwrap_or_default();
-    let mut found = false;
-    for line in listing.lines() {
-        let mut fields = line.split_whitespace();
-        let (Some(name), Some(kind)) = (fields.next(), fields.next()) else {
-            continue;
-        };
-        if kind != "disk" || !DISK_NAME.is_match(name) {
-            continue;
+    let disks = match list_disks(run) {
+        Ok(disks) => disks,
+        Err(reason) => {
+            run.report(
+                "smart:all:unchecked",
+                Severity::Warning,
+                &format!("The lsblk output has an unknown format ({reason}): no disk is checked."),
+            );
+            run.domain_ran("smart:all");
+            return;
         }
-        found = true;
-        check_disk(run, name, fields.next() == Some("1"));
+    };
+    let found = !disks.is_empty();
+    for (name, rotational) in disks {
+        check_disk(run, &name, rotational);
     }
     if !found {
         run.report(

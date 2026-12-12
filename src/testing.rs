@@ -90,6 +90,16 @@ pub fn fixture(name: &str) -> String {
     body
 }
 
+/// A recorded machine-readable output, verbatim, from
+/// `tests/fixtures/<area>/json/<file>` (`area` is `srv` or `pi`).
+pub fn json_fixture(area: &str, file: &str) -> String {
+    let path = format!(
+        "{}/tests/fixtures/{area}/json/{file}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
 /// The part of a fixture that follows the line `== <title>` up to the next
 /// `== ` line.
 pub fn section(text: &str, title: &str) -> String {

@@ -29,10 +29,10 @@ fn rig() -> Rig {
         Output::exited(0, FINISHED, ""),
     );
     base.route(
-        &format!("btrfs device stats {m}"),
+        &format!("btrfs --format json device stats {m}"),
         Output::exited(
             0,
-            "[/dev/sda1].write_io_errs 0\n[/dev/sda1].read_io_errs 0\n",
+            &crate::testing::json_fixture("pi", "btrfs-format-json-device-stats.txt"),
             "",
         ),
     );
@@ -93,9 +93,23 @@ fn counters_are_judged_after_the_repairs() {
         "Status: finished\nread_errors: 2\ncsum_errors: 3\ncorrected_errors: 1\nuncorrectable_errors: 1\n",
     );
     assert_eq!(bad.hard_errors(), 5);
-    assert_eq!(
-        device_errors("[/dev/a].x 0\n[/dev/a].y 4\n[/dev/a].z 1\n"),
-        5
+    let real = crate::testing::json_fixture("pi", "btrfs-format-json-device-stats.txt");
+    assert_eq!(device_errors(&real), Ok(0));
+    let worse = real
+        .replace("\"corruption_errs\": 0", "\"corruption_errs\": 4")
+        .replace("\"read_io_errs\": 0", "\"read_io_errs\": 1");
+    assert_eq!(device_errors(&worse), Ok(5));
+    assert!(
+        device_errors("[/dev/a].x 0\n")
+            .unwrap_err()
+            .starts_with("not JSON")
+    );
+    assert!(device_errors("{}").unwrap_err().contains("version"));
+    let no_counter = real.replace("\"flush_io_errs\"", "\"flush\"");
+    assert!(
+        device_errors(&no_counter)
+            .unwrap_err()
+            .contains("flush_io_errs")
     );
 }
 

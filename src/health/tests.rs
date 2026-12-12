@@ -1,10 +1,9 @@
 use super::kernel::{Kind, classify};
-use super::smart::parse_attributes;
 use super::*;
 use crate::history::Query;
 use crate::notify::Level;
-use crate::testing::{Bench, fixture, section};
-use serde_json::json;
+use crate::testing::{Bench, fixture, json_fixture};
+use serde_json::{Value, json};
 
 const NOW: i64 = 1_796_868_241; // 2026-12-10 03:04:01 Europe/Berlin
 const SINCE_DEFAULT: i64 = NOW - 26 * 3600;
@@ -25,64 +24,44 @@ fn env(bench: &Bench, now: i64) -> Env<'_> {
     }
 }
 
-/// One disk of `smartctl-each`: output and exit status of the plain call and
-/// of the `-d sat` call.
-struct Each {
-    plain: (i32, String),
-    sat: (i32, String),
-}
-
-fn each(disk: &str) -> Each {
-    let text = fixture("smartctl-each");
-    let body = section(&text, &format!("/dev/{disk}"));
-    let (plain, sat) = body.split_once("-- sat\n").unwrap();
-    let split = |part: &str| {
-        let mut lines: Vec<&str> = part.lines().collect();
-        let status = lines.pop().unwrap();
-        let code = status
-            .trim_end_matches(']')
-            .rsplit(' ')
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
-        (code, format!("{}\n", lines.join("\n")))
-    };
-    Each {
-        plain: split(plain),
-        sat: split(sat),
+/// A `smartctl -j` output with one attribute changed: the raw value (also its
+/// string) and/or the normalized value.
+fn with_attribute(json: &str, id: u64, normalized: Option<i64>, raw: Option<i64>) -> String {
+    let mut root: Value = serde_json::from_str(json).unwrap();
+    let table = root["ata_smart_attributes"]["table"]
+        .as_array_mut()
+        .unwrap();
+    let entry = table.iter_mut().find(|e| e["id"] == id).unwrap();
+    if let Some(value) = normalized {
+        entry["value"] = json!(value);
     }
+    if let Some(value) = raw {
+        entry["raw"]["value"] = json!(value);
+        entry["raw"]["string"] = json!(value.to_string());
+    }
+    root.to_string()
 }
 
 /// The four disks of the server: SSD sda, HDDs sdb to sdd (sdd answers only
-/// through the SAT pass-through). Returns the plain output per disk.
+/// through the SAT pass-through). Returns the JSON that was read per disk.
 fn server(bench: &Bench) -> std::collections::HashMap<&'static str, String> {
     bench.route("smartctl --version", "smartctl 7.4\n");
     bench.route(
-        "lsblk -dn -o NAME,TYPE,ROTA",
-        "sda disk 0\nsdb disk 1\nsdc disk 1\nsdd disk 1\nsr0 rom 1\nloop0 loop 0\n",
+        "lsblk -J -d -o NAME,TYPE,ROTA",
+        &json_fixture("srv", "lsblk-j-d-o-name-type-rota.txt"),
     );
-    let mut plain = std::collections::HashMap::new();
+    let mut read = std::collections::HashMap::new();
     for disk in ["sda", "sdb", "sdc", "sdd"] {
-        let each = each(disk);
-        bench.route_exit(
-            &format!("smartctl -H -A /dev/{disk}"),
-            each.plain.0,
-            &each.plain.1,
-        );
-        bench.route_exit(
-            &format!("smartctl -H -A -d sat /dev/{disk}"),
-            each.sat.0,
-            &each.sat.1,
-        );
-        plain.insert(
-            disk,
-            if parse_attributes(&each.plain.1).raw.is_empty() {
-                each.sat.1
-            } else {
-                each.plain.1
-            },
-        );
+        let plain = json_fixture("srv", &format!("smartctl-j-h-a-dev-{disk}.txt"));
+        let code = i32::from(disk == "sdd");
+        bench.route_exit(&format!("smartctl -j -H -A /dev/{disk}"), code, &plain);
+        if disk == "sdd" {
+            let sat = json_fixture("srv", "smartctl-j-h-a-d-sat-dev-sdd.txt");
+            bench.route_exit("smartctl -j -H -A -d sat /dev/sdd", 32, &sat);
+            read.insert(disk, sat);
+        } else {
+            read.insert(disk, plain);
+        }
     }
     let by_id = bench.dir.path().join("dev/disk/by-id");
     std::fs::create_dir_all(&by_id).unwrap();
@@ -99,7 +78,7 @@ fn server(bench: &Bench) -> std::collections::HashMap<&'static str, String> {
     ] {
         std::os::unix::fs::symlink(target, by_id.join(name)).unwrap();
     }
-    plain
+    read
 }
 
 fn journal(bench: &Bench, since: i64, warning: &str, info: &str) {
@@ -127,16 +106,39 @@ fn archive(bench: &Bench, kind: &str) -> Vec<serde_json::Map<String, serde_json:
 }
 
 #[test]
-fn the_attribute_table_gives_raw_and_normalized_values() {
-    let sdb = parse_attributes(&each("sdb").plain.1);
-    assert_eq!(sdb.raw[&194], 23, "only the first number of the raw value");
-    assert_eq!(sdb.raw[&5], 1);
-    assert_eq!(sdb.raw[&9], 12492);
-    assert_eq!(sdb.normalized[&199], 200);
-    let sda = parse_attributes(&each("sda").plain.1);
-    assert_eq!(sda.normalized[&233], 51);
-    assert_eq!(sda.raw[&233], 8_493_465);
-    assert!(parse_attributes("no table here").raw.is_empty());
+fn lsblk_lists_only_disks_and_reads_rota_in_every_spelling() {
+    let bench = Bench::new();
+    server(&bench);
+    bench.route(
+        "lsblk -J -d -o NAME,TYPE,ROTA",
+        r#"{"blockdevices":[{"name":"sda","type":"disk","rota":"0"},{"name":"sr0","type":"rom","rota":true},{"name":"loop0","type":"loop","rota":false},{"name":"sdb","type":"disk","rota":1}]}"#,
+    );
+    journal(&bench, SINCE_DEFAULT, "", "");
+    let _ = run(&env(&bench, NOW));
+    let events = archive(&bench, "smart");
+    assert_eq!(events.len(), 2, "sr0 and loop0 are no disks");
+    assert_eq!(events[0]["dev"], "SAMSUNG_MZNTY128HDHP-00000");
+}
+
+#[test]
+fn an_lsblk_output_of_an_unknown_shape_fails_loudly() {
+    for broken in [
+        "sda disk 0\n",
+        r#"{"devices":[]}"#,
+        r#"{"blockdevices":[{"name":"sda"}]}"#,
+    ] {
+        let bench = Bench::new();
+        server(&bench);
+        bench.route("lsblk -J -d -o NAME,TYPE,ROTA", broken);
+        journal(&bench, SINCE_DEFAULT, "", "");
+        assert_eq!(run(&env(&bench, NOW)), 1, "{broken}");
+        let state = bench.read("var/lib/axiom/health-state.tsv");
+        assert!(
+            state.contains("smart:all:unchecked\twarning\t"),
+            "{broken}: {state}"
+        );
+        assert!(state.contains("unknown format"), "{state}");
+    }
 }
 
 #[test]
@@ -153,7 +155,7 @@ fn a_healthy_server_is_quiet_and_leaves_one_smart_event_per_disk() {
     assert_eq!(events.len(), 4);
     assert_eq!(
         events[0],
-        json!({"dev": "SAMSUNG_MZNTY128HDHP-00000", "tc": 36, "rs": 0, "pc": 0, "h": 14250})
+        json!({"dev": "SAMSUNG_MZNTY128HDHP-00000", "tc": 36, "rs": 0, "pc": 0, "h": 14288})
             .as_object()
             .unwrap()
             .clone()
@@ -180,11 +182,8 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     assert_eq!(run(&env(&bench, NOW)), 0);
 
     // Pending sectors appear on the Toshiba disk.
-    let sdb = all["sdb"].clone().replace(
-        "197 Current_Pending_Sector  0x0032   100   100   000    Old_age   Always       -       0",
-        "197 Current_Pending_Sector  0x0032   100   100   000    Old_age   Always       -       8",
-    );
-    bench.route("smartctl -H -A /dev/sdb", &sdb);
+    let sdb = with_attribute(&all["sdb"], 197, None, Some(8));
+    bench.route("smartctl -j -H -A /dev/sdb", &sdb);
     let next = NOW + 86_400;
     journal(&bench, NOW, "", "");
     assert_eq!(run(&env(&bench, next)), 1);
@@ -245,11 +244,8 @@ fn a_reallocated_sector_on_the_first_sight_is_not_an_alarm_but_growth_is() {
         0,
         "the Toshiba disk has 1 from the start"
     );
-    let grown = all["sdb"].clone().replace(
-        "  5 Reallocated_Sector_Ct   0x0033   100   100   050    Pre-fail  Always       -       1",
-        "  5 Reallocated_Sector_Ct   0x0033   100   100   050    Pre-fail  Always       -       4",
-    );
-    bench.route("smartctl -H -A /dev/sdb", &grown);
+    let grown = with_attribute(&all["sdb"], 5, None, Some(4));
+    bench.route("smartctl -j -H -A /dev/sdb", &grown);
     journal(&bench, NOW, "", "");
     assert_eq!(run(&env(&bench, NOW + 86_400)), 1);
     assert_eq!(
@@ -268,7 +264,7 @@ fn smartctl_exit_bits_map_to_findings() {
     ] {
         let bench = Bench::new();
         let all = server(&bench);
-        bench.route_exit("smartctl -H -A /dev/sdc", code, &all["sdc"].clone());
+        bench.route_exit("smartctl -j -H -A /dev/sdc", code, &all["sdc"].clone());
         journal(&bench, SINCE_DEFAULT, "", "");
         assert_eq!(run(&env(&bench, NOW)), alerts, "exit {code}");
         let state = bench.read("var/lib/axiom/health-state.tsv");
@@ -283,25 +279,15 @@ fn smartctl_exit_bits_map_to_findings() {
 fn temperature_limits_differ_for_hdd_and_ssd() {
     let bench = Bench::new();
     let all = server(&bench);
-    let hot_hdd = all["sdc"].clone();
-    // sdc: raw temperature line is rewritten to 56 (warning) / sda to 71 (warning for an SSD).
-    let sdc = hot_hdd
-        .lines()
-        .map(|line| {
-            if line.trim_start().starts_with("194 ") {
-                "194 Temperature_Celsius     0x0022   100   100   000    Old_age   Always       -       56".to_owned()
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    bench.route("smartctl -H -A /dev/sdc", &sdc);
-    let sda = all["sda"].clone().replace(
-        "194 Temperature_Celsius     0x0032   063   027   000    Old_age   Always       -       37",
-        "194 Temperature_Celsius     0x0032   063   027   000    Old_age   Always       -       69",
+    // sdc: raw temperature is rewritten to 56 (warning) / sda to 69 (fine for an SSD).
+    bench.route(
+        "smartctl -j -H -A /dev/sdc",
+        &with_attribute(&all["sdc"], 194, None, Some(56)),
     );
-    bench.route("smartctl -H -A /dev/sda", &sda);
+    bench.route(
+        "smartctl -j -H -A /dev/sda",
+        &with_attribute(&all["sda"], 194, None, Some(69)),
+    );
     journal(&bench, SINCE_DEFAULT, "", "");
     assert_eq!(
         run(&env(&bench, NOW)),
@@ -323,11 +309,8 @@ fn temperature_limits_differ_for_hdd_and_ssd() {
 fn ssd_wear_below_the_limits_alerts() {
     let bench = Bench::new();
     let all = server(&bench);
-    let worn = all["sda"].clone().replace(
-        "233 Media_Wearout_Indicator 0x0013   051   051   000",
-        "233 Media_Wearout_Indicator 0x0013   009   009   000",
-    );
-    bench.route("smartctl -H -A /dev/sda", &worn);
+    let worn = with_attribute(&all["sda"], 233, Some(9), None);
+    bench.route("smartctl -j -H -A /dev/sda", &worn);
     journal(&bench, SINCE_DEFAULT, "", "");
     assert_eq!(run(&env(&bench, NOW)), 1);
     let sent = bench.notify.sent();
@@ -346,11 +329,11 @@ fn a_usb_disk_is_read_again_through_the_sat_pass_through() {
     let bench = Bench::new();
     let all = server(&bench);
     bench.route_exit(
-        "smartctl -H -A /dev/sdb",
-        2,
-        "Smartctl open device: /dev/sdb failed\n",
+        "smartctl -j -H -A /dev/sdb",
+        1,
+        &json_fixture("srv", "smartctl-j-h-a-dev-sdd.txt"),
     );
-    bench.route("smartctl -H -A -d sat /dev/sdb", &all["sdb"].clone());
+    bench.route("smartctl -j -H -A -d sat /dev/sdb", &all["sdb"].clone());
     journal(&bench, SINCE_DEFAULT, "", "");
     assert_eq!(run(&env(&bench, NOW)), 0);
     assert_eq!(archive(&bench, "smart").len(), 4);
@@ -360,8 +343,8 @@ fn a_usb_disk_is_read_again_through_the_sat_pass_through() {
 fn an_unreadable_disk_is_unchecked_not_healthy_and_keeps_its_other_findings() {
     let bench = Bench::new();
     let all = server(&bench);
-    bench.route_exit("smartctl -H -A /dev/sdb", 2, "failed\n");
-    bench.route_exit("smartctl -H -A -d sat /dev/sdb", 2, "failed\n");
+    bench.route_exit("smartctl -j -H -A /dev/sdb", 2, "");
+    bench.route_exit("smartctl -j -H -A -d sat /dev/sdb", 2, "");
     journal(&bench, SINCE_DEFAULT, "", "");
     assert_eq!(run(&env(&bench, NOW)), 0, "a notice is not an alert");
     let state = bench.read("var/lib/axiom/health-state.tsv");
@@ -373,10 +356,45 @@ fn an_unreadable_disk_is_unchecked_not_healthy_and_keeps_its_other_findings() {
     assert_eq!(archive(&bench, "smart").len(), 3);
 
     // The disk answers again: the notice is closed.
-    bench.route("smartctl -H -A /dev/sdb", &all["sdb"].clone());
+    bench.route("smartctl -j -H -A /dev/sdb", &all["sdb"].clone());
     journal(&bench, NOW, "", "");
     let _ = run(&env(&bench, NOW + 86_400));
     assert_eq!(bench.read("var/lib/axiom/health-state.tsv"), "");
+}
+
+#[test]
+fn the_message_of_the_program_explains_an_unreadable_disk() {
+    let bench = Bench::new();
+    server(&bench);
+    let bridge = json_fixture("srv", "smartctl-j-h-a-dev-sdd.txt");
+    bench.route_exit("smartctl -j -H -A /dev/sdb", 1, &bridge);
+    bench.route_exit("smartctl -j -H -A -d sat /dev/sdb", 1, &bridge);
+    journal(&bench, SINCE_DEFAULT, "", "");
+    assert_eq!(run(&env(&bench, NOW)), 0);
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(
+        state.contains("(smartctl status 1: /dev/sdd: Unknown USB bridge"),
+        "{state}"
+    );
+}
+
+#[test]
+fn smartctl_output_in_an_unknown_format_is_a_warning_not_a_quiet_pass() {
+    let bench = Bench::new();
+    server(&bench);
+    bench.route_exit(
+        "smartctl -j -H -A /dev/sdb",
+        0,
+        "SMART overall-health: PASSED\n",
+    );
+    journal(&bench, SINCE_DEFAULT, "", "");
+    assert_eq!(run(&env(&bench, NOW)), 1);
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(
+        state.contains("smart:TOSHIBA_MQ04UBD200:format\twarning\t"),
+        "{state}"
+    );
+    assert!(state.contains("unknown format (not JSON"), "{state}");
 }
 
 #[test]
@@ -395,7 +413,10 @@ fn without_smartctl_or_disks_nothing_is_confirmed() {
 
     let bench = Bench::new();
     bench.route("smartctl --version", "x\n");
-    bench.route("lsblk -dn -o NAME,TYPE,ROTA", "sr0 rom 1\n");
+    bench.route(
+        "lsblk -J -d -o NAME,TYPE,ROTA",
+        r#"{"blockdevices":[{"name":"sr0","type":"rom","rota":true}]}"#,
+    );
     journal(&bench, SINCE_DEFAULT, "", "");
     let _ = run(&env(&bench, NOW));
     assert!(

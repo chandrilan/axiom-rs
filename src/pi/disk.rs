@@ -22,24 +22,27 @@ const COUNTERS: [(&str, &str); 5] = [
     ("199", "UDMA CRC errors (cable or adapter)"),
 ];
 
-/// Pulls the SMART health word and the five counters out of `smartctl`.
-#[must_use]
-pub fn parse_smart(text: &str) -> (Option<String>, Vec<(String, u64)>) {
-    let health = text.lines().find_map(|l| {
-        l.contains("overall-health self-assessment test result:")
-            .then(|| l.rsplit(':').next().unwrap_or("").trim().to_owned())
-    });
-    let mut counters = Vec::new();
-    for line in text.lines() {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let Some(id) = fields.first() else { continue };
-        if COUNTERS.iter().any(|(wanted, _)| wanted == id)
-            && let Some(raw) = fields.get(9).and_then(|v| v.parse::<u64>().ok())
-        {
-            counters.push(((*id).to_owned(), raw));
-        }
-    }
-    (health, counters)
+/// The SMART health word and the five counters of one reading.
+pub type SmartFacts = (Option<String>, Vec<(String, u64)>);
+
+/// Pulls the SMART health word and the five counters out of `smartctl -j`.
+///
+/// # Errors
+///
+/// A text with the reason, if the output is not smartctl JSON.
+pub fn parse_smart(text: &str) -> Result<SmartFacts, String> {
+    let report = crate::smartctl::parse(text)?;
+    let health = report
+        .passed
+        .map(|passed| if passed { "PASSED" } else { "FAILED" }.to_owned());
+    let counters = COUNTERS
+        .iter()
+        .filter_map(|(id, _)| {
+            let raw = report.attributes.raw.get(&id.parse().ok()?)?;
+            Some(((*id).to_owned(), u64::try_from(*raw).unwrap_or(0)))
+        })
+        .collect();
+    Ok((health, counters))
 }
 
 impl Pi<'_> {
@@ -212,6 +215,70 @@ impl Pi<'_> {
         }
     }
 
+    /// Reports a changed health word and rising counters of a readable report.
+    fn smart_report(&self, health: Option<&str>, counters: &[(String, u64)]) -> bool {
+        let mut ok = true;
+        self.clear_state("smart-unreadable");
+        self.clear_state("smart-format");
+        if let Some(word) = health {
+            let changed = self
+                .state("smart-health")
+                .is_none_or(|old| old.trim() != word);
+            if word != "PASSED" && word != "OK" && changed {
+                let message = format!(
+                    "⚠️ SMART health of the offsite disk is \"{word}\" (not PASSED). Plan a replacement; the data on the disk is the only offsite copy."
+                );
+                if (self.send)(&message) {
+                    self.set_state("smart-health", &format!("{word}\n"));
+                } else {
+                    ok = false;
+                }
+            } else if word == "PASSED" || word == "OK" {
+                self.set_state("smart-health", &format!("{word}\n"));
+            }
+        }
+        let old = self.state("smart-counters").unwrap_or_default();
+        let known = |id: &str| {
+            old.lines().find_map(|l| {
+                let (k, v) = l.split_once('=')?;
+                (k == id).then(|| v.parse::<u64>().ok()).flatten()
+            })
+        };
+        let rises: Vec<String> = counters
+            .iter()
+            .filter_map(|(id, now_value)| {
+                let before = known(id)?;
+                (*now_value > before).then(|| {
+                    let name = COUNTERS
+                        .iter()
+                        .find(|(c, _)| c == id)
+                        .map_or("", |(_, n)| *n);
+                    format!("{name} {before} -> {now_value}")
+                })
+            })
+            .collect();
+        let saved = || {
+            counters.iter().fold(String::new(), |mut acc, (id, v)| {
+                let _ = std::fmt::Write::write_fmt(&mut acc, format_args!("{id}={v}\n"));
+                acc
+            })
+        };
+        if rises.is_empty() {
+            self.set_state("smart-counters", &saved());
+        } else {
+            let message = format!(
+                "⚠️ SMART counter of the offsite disk rose: {}, check the disk and its cable.",
+                rises.join(", ")
+            );
+            if (self.send)(&message) {
+                self.set_state("smart-counters", &saved());
+            } else {
+                ok = false;
+            }
+        }
+        ok
+    }
+
     fn smart_check(&self, now: i64) -> bool {
         if let Some(last) = self
             .state("smart-last")
@@ -231,11 +298,25 @@ impl Pi<'_> {
             });
         let report = device
             .as_deref()
-            .and_then(|d| self.run("smartctl", &["-H", "-A", "-d", "sat", d], 60))
-            .map(|o| o.stdout);
-        let (health, counters) = report.as_deref().map(parse_smart).unwrap_or_default();
+            .and_then(|d| self.run("smartctl", &["-j", "-H", "-A", "-d", "sat", d], 60))
+            .map(|o| o.stdout)
+            .filter(|text| !text.trim().is_empty());
+        let parsed = report.as_deref().map(parse_smart);
+        let unknown = parsed.as_ref().and_then(|p| p.as_ref().err()).cloned();
+        let (health, counters) = parsed.and_then(Result::ok).unwrap_or_default();
         let mut ok = true;
-        if health.is_none() && counters.is_empty() {
+        if let Some(reason) = unknown {
+            if self.state("smart-format").is_none() {
+                let message = format!(
+                    "⚠️ The smartctl output for the offsite disk has an unknown format ({reason}). The disk is NOT confirmed healthy; update AXIOM or smartmontools. Reported only once."
+                );
+                if (self.send)(&message) {
+                    self.set_state("smart-format", "1\n");
+                } else {
+                    ok = false;
+                }
+            }
+        } else if health.is_none() && counters.is_empty() {
             if self.state("smart-unreadable").is_none() {
                 let message = "ℹ️ SMART of the offsite disk cannot be read (the USB adapter may not pass SMART commands). It is checked again daily and reported only once.";
                 if (self.send)(message) {
@@ -245,63 +326,7 @@ impl Pi<'_> {
                 }
             }
         } else {
-            self.clear_state("smart-unreadable");
-            if let Some(word) = &health {
-                let changed = self
-                    .state("smart-health")
-                    .is_none_or(|old| old.trim() != word);
-                if word != "PASSED" && word != "OK" && changed {
-                    let message = format!(
-                        "⚠️ SMART health of the offsite disk is \"{word}\" (not PASSED). Plan a replacement; the data on the disk is the only offsite copy."
-                    );
-                    if (self.send)(&message) {
-                        self.set_state("smart-health", &format!("{word}\n"));
-                    } else {
-                        ok = false;
-                    }
-                } else if word == "PASSED" || word == "OK" {
-                    self.set_state("smart-health", &format!("{word}\n"));
-                }
-            }
-            let old = self.state("smart-counters").unwrap_or_default();
-            let known = |id: &str| {
-                old.lines().find_map(|l| {
-                    let (k, v) = l.split_once('=')?;
-                    (k == id).then(|| v.parse::<u64>().ok()).flatten()
-                })
-            };
-            let rises: Vec<String> = counters
-                .iter()
-                .filter_map(|(id, now_value)| {
-                    let before = known(id)?;
-                    (*now_value > before).then(|| {
-                        let name = COUNTERS
-                            .iter()
-                            .find(|(c, _)| c == id)
-                            .map_or("", |(_, n)| *n);
-                        format!("{name} {before} -> {now_value}")
-                    })
-                })
-                .collect();
-            let saved = || {
-                counters.iter().fold(String::new(), |mut acc, (id, v)| {
-                    let _ = std::fmt::Write::write_fmt(&mut acc, format_args!("{id}={v}\n"));
-                    acc
-                })
-            };
-            if rises.is_empty() {
-                self.set_state("smart-counters", &saved());
-            } else {
-                let message = format!(
-                    "⚠️ SMART counter of the offsite disk rose: {}, check the disk and its cable.",
-                    rises.join(", ")
-                );
-                if (self.send)(&message) {
-                    self.set_state("smart-counters", &saved());
-                } else {
-                    ok = false;
-                }
-            }
+            ok = self.smart_report(health.as_deref(), &counters);
         }
         if ok {
             self.set_state("smart-last", &format!("{now}\n"));
@@ -311,10 +336,27 @@ impl Pi<'_> {
 
     fn btrfs_check(&self) -> bool {
         let mount = self.mount().display().to_string();
-        let Some(text) = self.text("btrfs", &["device", "stats", &mount], 60) else {
+        let Some(text) = self.text("btrfs", &super::scrub::device_stats_args(&mount), 60) else {
             return true;
         };
-        let sum = super::scrub::device_errors(&text);
+        let sum = match super::scrub::device_errors(&text) {
+            Ok(sum) => {
+                self.clear_state("btrfs-format");
+                sum
+            }
+            Err(reason) => {
+                if self.state("btrfs-format").is_none() {
+                    let message = format!(
+                        "⚠️ The output of btrfs device stats has an unknown format ({reason}). The error counters of the offsite disk are NOT checked; update AXIOM or btrfs-progs. Reported only once."
+                    );
+                    if !(self.send)(&message) {
+                        return false;
+                    }
+                    self.set_state("btrfs-format", "1\n");
+                }
+                return true;
+            }
+        };
         let before = self
             .state("btrfs-errors")
             .and_then(|v| v.trim().parse::<u64>().ok());
