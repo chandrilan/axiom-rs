@@ -221,6 +221,12 @@ pub const ITEMS: &[Item] = &[
     ),
     item("incident-*", State, "record", "one file per incident"),
     item(
+        "history",
+        State,
+        "history",
+        "the Bash archive (directory), read once by 'history import' and then kept",
+    ),
+    item(
         "borg-check-*",
         State,
         "borgcheck",

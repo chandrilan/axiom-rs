@@ -2,6 +2,10 @@
 
 ## Unveröffentlicht
 
+## 0.1.2 (2026-12-12)
+
+- feat(history): `axiom history import [DIR]` übernimmt das Bash-Archiv (`history/YYYY-MM.jsonl` und `.jsonl.xz`) einmalig in die SQLite-Datei; wiederholbar, schon vorhandene Ereignisse werden übersprungen
+
 - feat(pi): `offsite-pi scrub --dry-run` zeigt wie Bash das Volume, den Status des letzten Scrubs (Start, Dauer, Zähler) und die Summe der Gerätezähler; die Schlusszeile steht jetzt vorn
 
 - fix(config): die Listen-Tabellen von `config.toml` (`backup`, `healthcheck`, `compose`, `monitor`) gelten nicht mehr als „unbekannte Einstellung“ (Warnung bei jedem Befehl nach `config migrate`)

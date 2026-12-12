@@ -42,6 +42,7 @@ Commands:
   health accept     Accept today's SMART counters as the new baseline
   history status    Show size, event count and time span of the archive
   history show      Show the archive (--month, --kind, --grep, --days)
+  history import [DIR]  Import the Bash archive once (default: <state>/history; repeatable)
   monitor status    Show the state of the monitor
   monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
   monitor release   Remove the hold
@@ -545,11 +546,13 @@ pub fn run(
         },
         ["monitor", rest @ ..] => monitor_command(rest, paths, owner, clock, debug, out, err),
         ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
+        ["history", "import"] => history_import(None, paths, owner, out, err),
+        ["history", "import", dir] => history_import(Some(dir), paths, owner, out, err),
         ["history"] | ["history", "status"] => history_status(paths, owner, clock, out, err),
         ["history", ..] => {
             let _ = writeln!(
                 err,
-                "axiom: ERROR: Usage: axiom history [status|show [--month YYYY-MM] [--kind KIND] [--grep TEXT] [--days N]]"
+                "axiom: ERROR: Usage: axiom history [status|import [DIR]|show [--month YYYY-MM] [--kind KIND] [--grep TEXT] [--days N]]"
             );
             2
         }
@@ -710,6 +713,38 @@ fn history_status(
     let result = (|| {
         require_root(owner)?;
         crate::history::status(&paths.history_db(), &clock.zone, out)
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => fail(err, &error),
+    }
+}
+
+fn history_import(
+    dir: Option<&str>,
+    paths: &Paths,
+    owner: OwnerCheck,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let result = (|| {
+        require_root(owner)?;
+        let dir = dir.map_or_else(
+            || paths.state_dir().join("history"),
+            std::path::PathBuf::from,
+        );
+        let history = crate::history::History::open(&paths.history_db())?;
+        let done = crate::history::import_dir(&history, &dir)?;
+        let _ = writeln!(
+            out,
+            "Imported {} event(s) from {} file(s) of {} ({} already there, {} unreadable line(s) skipped).",
+            done.added,
+            done.files,
+            dir.display(),
+            done.present,
+            done.bad
+        );
+        Ok(())
     })();
     match result {
         Ok(()) => 0,
@@ -987,7 +1022,7 @@ mod tests {
 
         let (code, _, err) = go(&["history", "frobnicate"]);
         assert_eq!(code, 2);
-        assert!(err.contains("Usage: axiom history [status|show"), "{err}");
+        assert!(err.contains("Usage: axiom history [status|import [DIR]|show"), "{err}");
         let (code, out, err) = go(&["history", "status"]);
         assert_eq!((code, err.as_str()), (0, ""));
         assert!(out.contains("  Events:  1\n"), "{out}");

@@ -5,10 +5,12 @@
 //! otherwise stays silent. Reading returns errors normally.
 
 mod analysis;
+mod import;
 mod show;
 mod status;
 
 pub use analysis::{runtime_limit, storage_days, storage_forecast};
+pub use import::{Imported, import_dir};
 pub use show::{ShowOptions, show};
 pub use status::{Stats, status};
 
