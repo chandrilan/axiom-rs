@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- `axiom setup` legt `timeshift-excludes.list` mit den Standardwerten an, wenn sie fehlt, und überschreibt nie eine vorhandene Datei (Betreiber 2026-12-12).
 - `axiom schedule show --json` gab „Unknown job 'show'“ aus; die Übersicht kommt jetzt auch mit dem Wort `show`.
 - `axiom timeshift status` meldete bei fehlender `timeshift-excludes.list` „not valid JSON“; jetzt steht dort, dass die Datei fehlt.
 

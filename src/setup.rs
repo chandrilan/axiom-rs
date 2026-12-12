@@ -243,8 +243,37 @@ pub fn setup(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -
         fsutil::check_private(&dir, owner)?;
     }
     config_sync(paths, logger, locks, owner)?;
+    write_default_excludes(paths, logger)?;
     crate::units::write(paths, logger)?;
     logger.info("Setup finished. Fill in the required settings, then run 'axiom check'.");
+    Ok(())
+}
+
+/// Paths that never go into the nightly Timeshift snapshot: what has a
+/// life of its own stays out, and a restore leaves them untouched.
+pub(crate) const DEFAULT_EXCLUDES: &str = "\
+# Paths that never go into the nightly Timeshift snapshot. Read by
+# 'axiom timeshift setup' (rsync filter patterns, one per line). Setup
+# creates this file once and never overwrites it.
+/var/log/**
+/opt/docker/**
+/opt/axiom/**
+/var/lib/axiom/**
+/srv/axiom-offsite-export/**
+/var/lib/containerd/**
+/var/lib/crowdsec/data/**
+/var/lib/smartmontools/**
+/var/lib/apt/lists/**
+";
+
+/// Creates `timeshift-excludes.list` with the defaults when it is absent.
+fn write_default_excludes(paths: &Paths, logger: &Logger) -> Result<()> {
+    let file = paths.config_dir().join("timeshift-excludes.list");
+    if fs::symlink_metadata(&file).is_ok() {
+        return Ok(());
+    }
+    fsutil::write_atomic(&file, DEFAULT_EXCLUDES.as_bytes(), 0o640)?;
+    logger.info(&format!("{}: created.", file.display()));
     Ok(())
 }
 

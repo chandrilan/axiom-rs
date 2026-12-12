@@ -7,7 +7,7 @@ Alles liegt in `/etc/axiom/` (root, Rechte 0700 bzw. 0600, keine Symlinks):
 | `config.toml` | Einstellungen und die Listen (Backup-Ziele, Compose-Projekte, URLs, Monitor) |
 | `secrets.toml` | Geheimnisse; wird nie in Logs oder Meldungen gezeigt |
 | `schedule.conf` | geänderte Zeitpläne (nur Abweichungen vom Standard) |
-| `timeshift-excludes.list` | Ausschlussmuster für Timeshift |
+| `timeshift-excludes.list` | Ausschlussmuster für Timeshift; `axiom setup` legt sie mit Standardwerten an, falls sie fehlt, und überschreibt sie nie |
 
 Die Schlüsselnamen sind dieselben wie in der Bash-Version (`HOSTNAME`, `MATRIX_TOKEN` …). Zahlen sind TOML-Ganzzahlen, Ja/Nein-Werte sind TOML-Booleans, ein leerer Text zählt wie „nicht gesetzt“.
 

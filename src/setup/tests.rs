@@ -153,6 +153,23 @@ fn setup_makes_the_private_directories_and_then_syncs() {
     );
 }
 
+#[test]
+fn setup_creates_the_timeshift_excludes_once_and_keeps_an_edited_list() {
+    let b = Bench::new();
+    let (logger, _) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    let file = b.paths.config_dir().join("timeshift-excludes.list");
+    assert_eq!(fs::read_to_string(&file).unwrap(), DEFAULT_EXCLUDES);
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    fs::write(&file, "/mine/**\n").unwrap();
+    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "/mine/**\n");
+}
+
 fn valid_config(b: &Bench) -> Config {
     b.write(
         "etc/axiom/config.toml",
