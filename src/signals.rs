@@ -3,10 +3,14 @@
 //! asks [`pending`] while it waits (B-051: a signal must reach the tool
 //! first, and only then does the cleanup start).
 
-use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 static PENDING: AtomicI32 = AtomicI32::new(0);
-static CLEANUP: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Open cleanup sections of this thread (programs run on the caller's thread).
+    static CLEANUP: Cell<usize> = const { Cell::new(0) };
+}
 
 /// While a guard lives, the process runner starts and finishes its programs
 /// even after a signal: restoring services, unmounting and sending the
@@ -18,21 +22,21 @@ impl CleanupGuard {
     /// Starts a cleanup section; it ends when the guard is dropped.
     #[must_use]
     pub fn begin() -> Self {
-        CLEANUP.fetch_add(1, Ordering::SeqCst);
+        CLEANUP.with(|depth| depth.set(depth.get() + 1));
         Self(())
     }
 }
 
 impl Drop for CleanupGuard {
     fn drop(&mut self) {
-        CLEANUP.fetch_sub(1, Ordering::SeqCst);
+        CLEANUP.with(|depth| depth.set(depth.get().saturating_sub(1)));
     }
 }
 
-/// Whether a cleanup section is open.
+/// Whether a cleanup section is open on this thread.
 #[must_use]
 pub fn cleaning_up() -> bool {
-    CLEANUP.load(Ordering::SeqCst) > 0
+    CLEANUP.with(Cell::get) > 0
 }
 
 /// Starts listening to HUP, INT and TERM. Calling it again has no effect.
