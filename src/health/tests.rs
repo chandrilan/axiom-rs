@@ -149,7 +149,7 @@ fn lsblk_lists_only_disks_and_reads_rota_in_every_spelling() {
     let _ = run(&env(&bench, NOW));
     let events = archive(&bench, "smart");
     assert_eq!(events.len(), 2, "sr0 and loop0 are no disks");
-    assert_eq!(events[0]["dev"], "SAMSUNG_MZNTY128HDHP-00000");
+    assert_eq!(events[0]["dev"], "SAMSUNG_MZNTY128HDHP-00000-0001");
 }
 
 #[test]
@@ -187,23 +187,23 @@ fn a_healthy_server_is_quiet_and_leaves_one_smart_event_per_disk() {
     assert_eq!(events.len(), 4);
     assert_eq!(
         events[0],
-        json!({"dev": "SAMSUNG_MZNTY128HDHP-00000", "tc": 36, "rs": 0, "pc": 0, "h": 14288})
+        json!({"dev": "SAMSUNG_MZNTY128HDHP-00000-0001", "tc": 36, "rs": 0, "pc": 0, "h": 14288})
             .as_object()
             .unwrap()
             .clone()
     );
-    assert_eq!(events[1]["dev"], "TOSHIBA_MQ04UBD200");
+    assert_eq!(events[1]["dev"], "TOSHIBA_MQ04UBD200-0004");
     assert_eq!(events[1]["rs"], 1);
     assert_eq!(events[1]["tc"], 23);
     // The model of a disk with ata and usb links comes from the ata link.
-    assert_eq!(events[2]["dev"], "ST4000DM004-2U9104");
+    assert_eq!(events[2]["dev"], "ST4000DM004-2U9104-0003");
     // The first sight is the baseline, pending and uncorrectable start at 0.
     let baseline = bench.read("var/lib/axiom/smart-baseline.tsv");
     assert!(
-        baseline.contains("TOSHIBA_MQ04UBD200\t5\t1\n"),
+        baseline.contains("TOSHIBA_MQ04UBD200-0004\t5\t1\n"),
         "{baseline}"
     );
-    assert!(baseline.contains("TOSHIBA_MQ04UBD200\t197\t0\n"));
+    assert!(baseline.contains("TOSHIBA_MQ04UBD200-0004\t197\t0\n"));
 }
 
 #[test]
@@ -224,11 +224,11 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     assert_eq!(sent[0].0, Level::Alert);
     assert_eq!(
         sent[0].1,
-        "AXIOM health: critical: smart:TOSHIBA_MQ04UBD200:pending"
+        "AXIOM health: critical: smart:TOSHIBA_MQ04UBD200-0004:pending"
     );
     assert_eq!(
         sent[0].2,
-        "Attribute 197 of TOSHIBA_MQ04UBD200 (/dev/sdb) rose from 0 to 8."
+        "Attribute 197 of TOSHIBA_MQ04UBD200-0004 (/dev/sdb) rose from 0 to 8."
     );
     let hlth = archive(&bench, "hlth");
     assert_eq!(hlth.len(), 1);
@@ -240,7 +240,7 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     assert_eq!(bench.notify.sent().len(), 1);
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
-        state.starts_with("smart:TOSHIBA_MQ04UBD200:pending\tcritical\t"),
+        state.starts_with("smart:TOSHIBA_MQ04UBD200-0004:pending\tcritical\t"),
         "{state}"
     );
     assert!(state.contains("\t2\tAttribute 197"), "seen twice: {state}");
@@ -262,7 +262,7 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     assert!(
         bench
             .read("var/lib/axiom/smart-baseline.tsv")
-            .contains("TOSHIBA_MQ04UBD200\t197\t8\n")
+            .contains("TOSHIBA_MQ04UBD200-0004\t197\t8\n")
     );
 }
 
@@ -282,7 +282,7 @@ fn a_reallocated_sector_on_the_first_sight_is_not_an_alarm_but_growth_is() {
     assert_eq!(run(&env(&bench, NOW + 86_400)), 1);
     assert_eq!(
         bench.notify.sent()[0].1,
-        "AXIOM health: warning: smart:TOSHIBA_MQ04UBD200:reallocated"
+        "AXIOM health: warning: smart:TOSHIBA_MQ04UBD200-0004:reallocated"
     );
 }
 
@@ -301,7 +301,9 @@ fn smartctl_exit_bits_map_to_findings() {
         assert_eq!(run(&env(&bench, NOW)), alerts, "exit {code}");
         let state = bench.read("var/lib/axiom/health-state.tsv");
         assert!(
-            state.starts_with(&format!("smart:ST4000DM004-2U9104:{key}\t{severity}\t")),
+            state.starts_with(&format!(
+                "smart:ST4000DM004-2U9104-0003:{key}\t{severity}\t"
+            )),
             "exit {code}: {state}"
         );
     }
@@ -329,11 +331,11 @@ fn temperature_limits_differ_for_hdd_and_ssd() {
     assert!(
         bench.notify.sent()[0]
             .1
-            .ends_with("ST4000DM004-2U9104:temperature")
+            .ends_with("ST4000DM004-2U9104-0003:temperature")
     );
     assert_eq!(
         bench.notify.sent()[0].2,
-        "ST4000DM004-2U9104 (/dev/sdc) is at 56 °C."
+        "ST4000DM004-2U9104-0003 (/dev/sdc) is at 56 °C."
     );
 }
 
@@ -348,11 +350,11 @@ fn ssd_wear_below_the_limits_alerts() {
     let sent = bench.notify.sent();
     assert_eq!(
         sent[0].1,
-        "AXIOM health: critical: smart:SAMSUNG_MZNTY128HDHP-00000:wear"
+        "AXIOM health: critical: smart:SAMSUNG_MZNTY128HDHP-00000-0001:wear"
     );
     assert_eq!(
         sent[0].2,
-        "SAMSUNG_MZNTY128HDHP-00000 has 9 % of its life left."
+        "SAMSUNG_MZNTY128HDHP-00000-0001 has 9 % of its life left."
     );
 }
 
@@ -381,7 +383,7 @@ fn an_unreadable_disk_is_unchecked_not_healthy_and_keeps_its_other_findings() {
     assert_eq!(run(&env(&bench, NOW)), 0, "a notice is not an alert");
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
-        state.contains("smart:TOSHIBA_MQ04UBD200:unchecked\tnotice\t"),
+        state.contains("smart:TOSHIBA_MQ04UBD200-0004:unchecked\tnotice\t"),
         "{state}"
     );
     assert!(state.contains("(smartctl status 2); the disk is NOT confirmed healthy."));
@@ -423,7 +425,7 @@ fn smartctl_output_in_an_unknown_format_is_a_warning_not_a_quiet_pass() {
     assert_eq!(run(&env(&bench, NOW)), 1);
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
-        state.contains("smart:TOSHIBA_MQ04UBD200:format\twarning\t"),
+        state.contains("smart:TOSHIBA_MQ04UBD200-0004:format\twarning\t"),
         "{state}"
     );
     assert!(state.contains("unknown format (not JSON"), "{state}");
