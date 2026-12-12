@@ -15,6 +15,7 @@ pub mod dryrun;
 pub mod dyndns;
 pub mod error;
 pub mod exec;
+pub mod failedunits;
 pub mod fsutil;
 pub mod health;
 pub mod history;

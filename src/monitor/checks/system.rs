@@ -218,16 +218,19 @@ pub(super) fn systemd(ctx: &Ctx) -> Vec<CheckResult> {
     }
     let run = ctx.runner.run(&Command::new(
         "systemctl",
-        &["--failed", "--no-legend", "--plain"],
+        &crate::failedunits::ARGS,
         secs(10),
     ));
     match run {
+        Ok(o) if o.success() && crate::failedunits::parse(&o.stdout).is_err() => {
+            let reason = crate::failedunits::parse(&o.stdout).unwrap_err();
+            out.push(CheckResult::fail(
+                "systemd:failed",
+                &format!("the list of failed units has an unknown format ({reason})"),
+            ));
+        }
         Ok(o) if o.success() => {
-            let failed: Vec<&str> = o
-                .stdout
-                .lines()
-                .filter_map(|l| l.split_whitespace().next())
-                .collect();
+            let failed = crate::failedunits::parse(&o.stdout).unwrap_or_default();
             if failed.is_empty() {
                 out.push(CheckResult::ok("systemd:failed"));
             } else {

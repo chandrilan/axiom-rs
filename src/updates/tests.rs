@@ -24,7 +24,7 @@ const DIST: &str = "apt-get -y --no-remove -o Dpkg::Options::=--force-confdef -o
 fn healthy_system(r: &RoutedRunner) {
     idle_routes(r);
     answer(r, "systemctl is-system-running", 0, "running\n");
-    answer(r, "systemctl --failed --no-legend --plain", 0, "");
+    answer(r, "systemctl --failed --output=json", 0, "[]");
     answer(r, "dpkg --audit", 0, "");
     answer(r, "apt-get check", 0, "");
     answer(

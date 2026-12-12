@@ -87,17 +87,15 @@ fn critical_errors(env: &Env<'_>, context: &Context<'_>) -> Vec<String> {
     if !running {
         errors.push("systemd is not fully running".to_owned());
     }
-    match call(
-        env,
-        60,
-        "systemctl",
-        &["--failed", "--no-legend", "--plain"],
-    ) {
+    match call(env, 60, "systemctl", &crate::failedunits::ARGS) {
         None => errors.push("failed systemd units could not be inspected".to_owned()),
-        Some(o) if !o.combined().is_empty() => {
-            errors.push("one or more systemd units are failed".to_owned());
-        }
-        Some(_) => {}
+        Some(o) => match crate::failedunits::parse(&o.stdout) {
+            Err(_) => errors.push("failed systemd units could not be inspected".to_owned()),
+            Ok(units) if !units.is_empty() => {
+                errors.push("one or more systemd units are failed".to_owned());
+            }
+            Ok(_) => {}
+        },
     }
     // dpkg --audit can succeed while it reports unpacked or unconfigured
     // packages, so its status and its output both count.

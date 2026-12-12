@@ -544,20 +544,29 @@ impl<'a> BorgCheck<'a> {
             outcome.exit_status = 2;
             held = None;
         } else {
-            if let Ok(Some(lock)) = self.acquire(id) {
-                held = Some(lock);
+            // AIO is waited for before the lock is taken, so that its backup
+            // and the offsite pull are not blocked for nothing (V-063); the
+            // state is looked at again under the lock.
+            let early = if id == "aio-borg" {
+                self.wait_for_aio()
             } else {
-                {
+                Ok(())
+            };
+            if early.is_ok() {
+                if let Ok(Some(lock)) = self.acquire(id) {
+                    held = Some(lock);
+                } else {
                     "the repository stayed locked by another AXIOM task for the whole waiting time"
                         .clone_into(&mut outcome.reason);
                     self.finish(id, depth, started, &outcome);
                     return outcome;
                 }
-            }
-            let aio = if id == "aio-borg" {
-                self.wait_for_aio()
             } else {
-                Ok(())
+                held = None;
+            }
+            let aio = match early {
+                Ok(()) if id == "aio-borg" => self.wait_for_aio(),
+                other => other,
             };
             if let Err(reason) = aio {
                 outcome.reason = reason;

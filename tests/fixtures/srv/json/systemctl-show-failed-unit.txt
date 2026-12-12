@@ -1,0 +1,3 @@
+Result=exit-code
+ActiveState=failed
+SubState=failed

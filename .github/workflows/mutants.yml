@@ -1,0 +1,42 @@
+# Mutation test on the operator's laptop runner (started by hand). The result
+# is committed to reports/mutants.txt so the AI can read it after a pull.
+name: mutants
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Only mutate code changed since this commit (default: V-027 start)"
+        default: "87d5ac4~1"
+
+permissions:
+  contents: write
+
+jobs:
+  mutants:
+    runs-on: self-hosted
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install cargo-mutants
+        run: command -v cargo-mutants >/dev/null || cargo install cargo-mutants --locked
+      - name: Run
+        run: |
+          git diff "${{ inputs.base }}" HEAD -- src > "$RUNNER_TEMP/mutants.diff"
+          cargo mutants --in-diff "$RUNNER_TEMP/mutants.diff" --jobs 2 --timeout 120 -- --locked || true
+          mkdir -p reports
+          {
+            echo "# cargo mutants since ${{ inputs.base }} at $(git rev-parse --short HEAD)"
+            echo "## missed"; cat mutants.out/missed.txt
+            echo "## timeout"; cat mutants.out/timeout.txt
+            echo "## summary"; tail -n 5 mutants.out/outcomes.json 2>/dev/null | head -0; ls mutants.out
+          } > reports/mutants.txt
+      - name: Commit the report
+        run: |
+          git config user.name "axiom-mutants"
+          git config user.email "noreply@github.com"
+          git add reports/mutants.txt
+          git commit -m "docs: mutation report" || exit 0
+          git push origin HEAD:main

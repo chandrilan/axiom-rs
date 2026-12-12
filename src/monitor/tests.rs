@@ -376,7 +376,7 @@ fn server() -> Bench {
     for unit in ["docker", "cron", "ssh", "smartmontools"] {
         b.route(&format!("systemctl is-active --quiet {unit}"), "");
     }
-    b.route("systemctl --failed --no-legend --plain", "");
+    b.route("systemctl --failed --output=json", "[]");
     let findmnt = fixture("findmnt-options");
     let df = fixture("df-p");
     let dfi = fixture("dfi");

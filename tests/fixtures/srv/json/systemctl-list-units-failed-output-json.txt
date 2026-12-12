@@ -1,0 +1,1 @@
+[{"unit":"axiom-fixture-fail.service","load":"loaded","active":"failed","sub":"failed","description":"[systemd-run] /bin/false"}]

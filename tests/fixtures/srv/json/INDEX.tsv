@@ -54,3 +54,8 @@ borg-check-repository-only.txt	exit 0	borg check --repository-only
 borg-check-verify-data.txt	exit 0	borg check --verify-data
 borg-check-log-json.txt	exit 0	borg check --log-json --repository-only
 borg-info-json-unencrypted.txt	exit 0	borg info --json
+systemctl-list-units-failed-output-json.txt	exit 0	systemctl list-units --failed --output=json
+systemctl-failed-output-json.txt	exit 0	systemctl --failed --output=json
+systemctl-failed-no-legend-plain.txt	exit 0	systemctl --failed --no-legend --plain
+systemctl-show-failed-unit.txt	exit 0	systemctl show axiom-fixture-fail -p ActiveState -p SubState -p Result
+systemctl-failed-output-json-empty.txt	exit 0	systemctl --failed --output=json (no failed unit)
