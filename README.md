@@ -18,8 +18,6 @@
 
 AXIOM läuft jede Nacht um 03:00 und hält einen Debian-Homeserver (Docker, Nextcloud AIO, Matrix u. a.) in Schuss. Du bekommst **eine** Nachricht am Morgen statt zwanzig Warnungen in der Nacht. Auf dem Raspberry Pi bei der Zweitkopie zieht AXIOM die verschlüsselten Borg-Sicherungen, prüft die Platte und scrubbt das Dateisystem.
 
-> ℹ️ AXIOM 2 löst die Bash-Version (`axiom-bash`) ab und läuft seit dem 2026-12-12 produktiv. Den Stand zeigt [docs/plan.md](docs/plan.md).
-
 ## ✨ Was AXIOM tut
 
 | | Bereich | Kurz gesagt |
