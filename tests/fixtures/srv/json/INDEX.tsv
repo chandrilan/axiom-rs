@@ -18,3 +18,12 @@ smartctl-j-h-dev-sdd.txt	exit 1	smartctl -j -H /dev/sdd
 btrfs-device-stats.txt	exit 1	btrfs device stats /
 btrfs-filesystem-show.txt	exit 0	btrfs filesystem show
 mdadm-detail-scan.txt	exit 0	mdadm --detail --scan
+borg-info-json.txt	exit 0	borg info --json
+borg-list-json-last-3.txt	exit 0	borg list --json --last 3
+borg-info-json-archive.txt	exit 0	borg info --json ::ARCHIVE
+borg-list-json-lines-first-20.txt	exit 0	borg list --json-lines ::ARCHIVE (first 20 lines)
+borg-list-json-lines-special.txt	exit 0	borg list --json-lines ::ARCHIVE (symlinks and hardlinks; two of each)
+borg-info-json-wrong-passphrase.stderr.txt	exit 2	BORG_PASSPHRASE=wrong borg info --json (stdout empty)
+borg-info-json-archive-missing.stderr.txt	exit 2	borg info --json ::does-not-exist (stdout empty)
+borg-info-json-repository-missing.stderr.txt	exit 2	BORG_REPO=/tmp/no-such-repo borg info --json (stdout empty)
+borg-version.txt	exit 0	borg --version

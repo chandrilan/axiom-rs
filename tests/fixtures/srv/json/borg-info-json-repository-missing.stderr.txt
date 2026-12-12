@@ -1,0 +1,1 @@
+Repository /tmp/no-such-repo does not exist.

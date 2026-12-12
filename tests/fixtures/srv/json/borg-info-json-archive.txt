@@ -1,0 +1,87 @@
+{
+    "archives": [
+        {
+            "chunker_params": [
+                "buzhash",
+                19,
+                23,
+                21,
+                4095
+            ],
+            "command_line": [
+                "/usr/bin/borg",
+                "create",
+                "--stats",
+                "--compression",
+                "zstd,3",
+                "--exclude",
+                "*/.cache/tealdeer",
+                "--exclude",
+                "*/.local/share/tldr",
+                "--exclude",
+                "/home/backup-puller/backup",
+                "--exclude",
+                "/opt/docker/caddy/log",
+                "--exclude",
+                "/opt/docker/caddy/not-cs-log",
+                "::debian-server-{now:%Y-%m-%d_%H-%M}",
+                "/var/lib/docker/volumes/wordpress-alpha-html",
+                "/var/lib/docker/volumes/wordpress-beta-html",
+                "/var/lib/docker/volumes/mariadb-data",
+                "/var/lib/docker/volumes/postgres-data",
+                "/var/lib/docker/volumes/caddy-data",
+                "/var/lib/docker/volumes/beszel-data",
+                "/var/lib/docker/volumes/beszel-agent",
+                "/var/lib/docker/volumes/vaultwarden-data",
+                "/opt/docker",
+                "/home",
+                "/root",
+                "/etc",
+                "/var/spool/cron/crontabs",
+                "/mnt/data-raid/mail-archive",
+                "/mnt/data-raid/matrix",
+                "/mnt/data-raid/joplin-media",
+                "/mnt/data-raid/website-example/inbox",
+                "/mnt/data-backup/timeshift",
+                "/opt/axiom",
+                "/var/lib/axiom"
+            ],
+            "comment": "",
+            "duration": 190.315112,
+            "end": "2026-12-11T03:03:33.000000",
+            "hostname": "debian-server",
+            "id": "REDACTED",
+            "limits": {
+                "max_archive_size": 0.000794269207240939
+            },
+            "name": "debian-server-2026-12-11_03-00",
+            "start": "2026-12-11T03:00:23.000000",
+            "stats": {
+                "compressed_size": 11384321304,
+                "deduplicated_size": 197434557,
+                "nfiles": 105243,
+                "original_size": 19900180657
+            },
+            "username": "root"
+        }
+    ],
+    "cache": {
+        "path": "/root/.cache/borg/REDACTED",
+        "stats": {
+            "total_chunks": 3916343,
+            "total_csize": 469361909487,
+            "total_size": 812043493225,
+            "total_unique_chunks": 230571,
+            "unique_csize": 41121009658,
+            "unique_size": 81816888062
+        }
+    },
+    "encryption": {
+        "mode": "repokey"
+    },
+    "repository": {
+        "id": "REDACTED",
+        "last_modified": "2026-12-11T03:04:00.000000",
+        "location": "/mnt/data-backup/manual-borg"
+    }
+}

@@ -1,0 +1,36 @@
+{
+    "archives": [
+        {
+            "archive": "debian-server-2026-12-09_03-00",
+            "barchive": "debian-server-2026-12-09_03-00",
+            "id": "REDACTED",
+            "name": "debian-server-2026-12-09_03-00",
+            "start": "2026-12-09T03:00:23.000000",
+            "time": "2026-12-09T03:00:23.000000"
+        },
+        {
+            "archive": "debian-server-2026-12-10_03-00",
+            "barchive": "debian-server-2026-12-10_03-00",
+            "id": "REDACTED",
+            "name": "debian-server-2026-12-10_03-00",
+            "start": "2026-12-10T03:00:28.000000",
+            "time": "2026-12-10T03:00:28.000000"
+        },
+        {
+            "archive": "debian-server-2026-12-11_03-00",
+            "barchive": "debian-server-2026-12-11_03-00",
+            "id": "REDACTED",
+            "name": "debian-server-2026-12-11_03-00",
+            "start": "2026-12-11T03:00:23.000000",
+            "time": "2026-12-11T03:00:23.000000"
+        }
+    ],
+    "encryption": {
+        "mode": "repokey"
+    },
+    "repository": {
+        "id": "REDACTED",
+        "last_modified": "2026-12-11T03:04:00.000000",
+        "location": "/mnt/data-backup/manual-borg"
+    }
+}

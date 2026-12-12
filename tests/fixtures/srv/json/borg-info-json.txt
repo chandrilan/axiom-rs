@@ -1,0 +1,22 @@
+{
+    "cache": {
+        "path": "/root/.cache/borg/REDACTED",
+        "stats": {
+            "total_chunks": 3916343,
+            "total_csize": 469361909487,
+            "total_size": 812043493225,
+            "total_unique_chunks": 230571,
+            "unique_csize": 41121009658,
+            "unique_size": 81816888062
+        }
+    },
+    "encryption": {
+        "mode": "repokey"
+    },
+    "repository": {
+        "id": "REDACTED",
+        "last_modified": "2026-12-11T03:04:00.000000",
+        "location": "/mnt/data-backup/manual-borg"
+    },
+    "security_dir": "/root/.config/borg/security/REDACTED"
+}
