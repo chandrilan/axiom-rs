@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.1.4 (2026-12-12)
 
 - fix(tick): in der wiederholten Stunde der Sommerzeit-Rückstellung laufen Every-Jobs (`dyndns`, `previews`, `recovery-check`) weiter; vorher galten sie dort als „missed“. Der zweite Durchgang trägt im Slot-Text `#2` (V-074)
 
