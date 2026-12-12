@@ -79,7 +79,7 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 
 ## 2026-12-12 V-004 umgesetzt
 
-- Der erste echte Release ist veröffentlicht (0.1.0, danach 0.1.1 mit kurzen Dateinamen, 0.1.2, 0.1.3, 0.1.4, 0.1.5): statisch gelinkte Dateien `axiom-x86_64` und `axiom-aarch64` mit `.sha256` über ein GitHub-Release, gebaut mit `scripts/release.sh` auf dem Laptop des Betreibers. Server und Pi laufen seit dem 2026-12-12 darauf. Der Vorschlag ist aus der Liste gelöscht.
+- Der erste echte Release ist veröffentlicht (0.1.0, danach 0.1.1 mit kurzen Dateinamen, 0.1.2, 0.1.3, 0.1.4, 0.1.5, 0.1.6): statisch gelinkte Dateien `axiom-x86_64` und `axiom-aarch64` mit `.sha256` über ein GitHub-Release, gebaut mit `scripts/release.sh` auf dem Laptop des Betreibers. Server und Pi laufen seit dem 2026-12-12 darauf. Der Vorschlag ist aus der Liste gelöscht.
 
 ## 2026-12-12 Code-Review
 

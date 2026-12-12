@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.1.6 (2026-12-12)
 
 - `axiom setup` legt `timeshift-excludes.list` mit den Standardwerten an, wenn sie fehlt, und überschreibt nie eine vorhandene Datei (Betreiber 2026-12-12).
 - `axiom schedule show --json` gab „Unknown job 'show'“ aus; die Übersicht kommt jetzt auch mit dem Wort `show`.
