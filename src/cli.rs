@@ -5,9 +5,11 @@ use crate::config::Config;
 use crate::fsutil::OwnerCheck;
 use crate::paths::Paths;
 use crate::redact::Redactor;
+use help::USAGE;
 use jiff::tz::TimeZone;
 use std::io::Write;
 
+mod help;
 mod ops;
 
 /// The time as the commands see it: the current second and the zone for
@@ -29,69 +31,6 @@ impl Clock {
         }
     }
 }
-
-const USAGE: &str = "\
-Usage: axiom [--debug] COMMAND
-
-Commands:
-  aio status        Show the Nextcloud AIO state (exit 1 unless ready)
-  aio backup [--dry-run]  Run and verify the AIO daily backup (with AIO's own updates)
-  config validate   Check the configuration files (syntax, rights, values)
-  health [status]   Show the open health findings
-  health run        Run the health checks (SMART, RAID, kernel log)
-  health accept     Accept today's SMART counters as the new baseline
-  history status    Show size, event count and time span of the archive
-  history show      Show the archive (--month, --kind, --grep, --days)
-  history import [DIR]  Import the Bash archive once (default: <state>/history; repeatable)
-  monitor status    Show the state of the monitor
-  monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
-  monitor release   Remove the hold
-  monitor run [--dry-run]  Run all checks (dry run: only list the results)
-  backup run [--dry-run]  Run the local Borg backup (services stand still meanwhile)
-  updates simulate  Simulate and classify the apt changes; installs nothing
-  updates run [--dry-run]  Apply the policy-authorized updates (apt, Docker, containers)
-  updates check     Check the preconditions of the updates (Docker, Watchtower, rollback tags, backup); changes nothing
-  updates rollback  Show the old images kept after container updates
-  dyndns update [--force]  Check the addresses; on a change update both INWX hosts (Caddy and LiveKit follow)
-  previews run      Generate Nextcloud previews now (waits for a maintenance run; the tick retries)
-  previews status   Show the last preview run
-  signups notify    Report the notices of the sign-up page (a tick job, off by default)
-  signups rebuild   Rebuild the sign-up stack from scratch (weekly tick job, off by default)
-  notify test [info|alert] [TEXT]  Send a test message
-  lists validate [--syntax-only]  Check the lists of targets, projects and URLs
-  setup             Create the directories and the configuration files (repeatable)
-  check             Check that everything is in place (changes nothing)
-  config sync       Add the settings that are missing to the configuration files
-  config migrate    Convert the old config.conf, secrets.conf and lists to TOML (once)
-  diagnose [--print]  Write a redacted diagnostic export that may be passed on
-  dyndns status     Show the last DynDNS run and open problems
-  reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
-  reboot run [--test] [--dry-run]  Reboot the server if needed and safe (--test: also if not needed)
-  timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
-  timeshift status  Show device, snapshots, newest snapshot and deviations
-  timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
-  apps update [--now] [--dry-run]  Update the Nextcloud apps on the configured weekday (--now: today)
-  borg check [--full|--quick]  Check both Borg repositories (default: by date)
-  offsite check     Rehearse the offsite gate (read-only)
-  offsite serve     Forced command of backup-puller: serve one pull (not for manual use)
-  offsite-pi pull|scrub [--dry-run]|disk-check [--boot]  Raspberry Pi jobs
-  state show [--json]  Show all state files (readable, in order)
-  self-update [--check|--build|--rollback]  Install the newest release (--check: only look; --build: build the source; --rollback: back to axiom.prev)
-  status --json     The status report as JSON
-  schedule show --json  The schedule as JSON
-  tools check       Record the versions of the core tools, report changes, check smartd
-  tools status      Show the recorded tool versions
-  setup [--enable-timers]  Create directories, configuration and the systemd units (--enable-timers: start the timers)
-  upgrade-notes [AREA]  Short checklists for major upgrades (text only)
-  nightly [--dry-run]  Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary (--dry-run: plan only)
-  notify nightly-sample  Send the nightly message once with example data (layout preview)
-  boot recover [--dry-run]  Recover Docker, mounts, AIO and services after a boot or an interrupted run
-  status            Show boot, runs, backups, incidents, AIO, services and schedules (read-only)
-  tick [--dry-run]  Timer entry point (every minute): start the jobs that are due
-  schedule [HELP]   Show or change when the jobs run (axiom schedule help)
-  version           Show the installed version
-  help              Show this help
-";
 
 /// Runs the command line `args` (without the program name) and returns the
 /// process exit code: 0 success, 1 failure, 2 wrong usage, 3 configuration.
@@ -141,6 +80,22 @@ pub fn run(
         [] | ["help" | "--help" | "-h"] => {
             let _ = write!(out, "{USAGE}");
             0
+        }
+        ["help", "--all"] => {
+            let _ = write!(out, "{}", help::all());
+            0
+        }
+        ["help", name] => {
+            if let Some(text) = help::command(name) {
+                let _ = write!(out, "{text}");
+                0
+            } else {
+                let _ = writeln!(
+                    err,
+                    "axiom: ERROR: Unknown command '{name}'. See 'axiom help'."
+                );
+                2
+            }
         }
         ["upgrade-notes", rest @ ..] if rest.len() <= 1 => {
             match crate::upgrade_notes::text(rest.first().copied()) {
@@ -903,6 +858,31 @@ mod tests {
             let (code, out, err) = run_args(args);
             assert_eq!((code, err.as_str()), (0, ""), "{args:?}");
             assert!(out.starts_with("Usage: axiom"), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn the_overview_fits_on_one_screen_and_the_details_come_per_command() {
+        let (_, out, _) = run_args(&["help"]);
+        assert!(out.lines().count() <= 30, "{out}");
+        assert!(out.lines().all(|l| l.len() <= 80), "{out}");
+        assert!(!out.contains("tick"), "internal commands stay hidden");
+        let (_, all, _) = run_args(&["help", "--all"]);
+        assert!(all.contains("tick") && all.contains("offsite serve"));
+        let (code, text, _) = run_args(&["help", "monitor"]);
+        assert_eq!(code, 0);
+        assert!(text.contains("monitor hold [MINUTES]") && !text.contains("backup run"));
+        let (code, _, err) = run_args(&["help", "nope"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("Unknown command 'nope'"));
+    }
+
+    #[test]
+    fn every_command_of_the_reference_is_in_the_overview_or_internal() {
+        let (_, all, _) = run_args(&["help", "--all"]);
+        for line in help::reference_lines() {
+            let first = line.split_whitespace().next().unwrap();
+            assert!(all.contains(first), "{first} is not listed");
         }
     }
 
