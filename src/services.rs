@@ -151,8 +151,10 @@ impl<'a> Managed<'a> {
         .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
-    /// The services Compose reports as running (stdout only: warnings go to
-    /// stderr), or the exit status of the failed call.
+    /// The services Compose reports as running, restarting or paused (stdout
+    /// only: warnings go to stderr), or the exit status of the failed call.
+    /// A service in a restart loop or paused is part of the plan too: `down`
+    /// removes it and it must come back (V-061); a stopped one stays out.
     pub(crate) fn running_services(&self, file: &str) -> std::result::Result<Vec<String>, i32> {
         let out = self.compose(
             PS_LIMIT,
@@ -164,6 +166,10 @@ impl<'a> Managed<'a> {
                 "--services",
                 "--status",
                 "running",
+                "--status",
+                "restarting",
+                "--status",
+                "paused",
             ],
         );
         if out.success() {

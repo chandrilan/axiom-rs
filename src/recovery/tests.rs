@@ -48,7 +48,7 @@ fn compose_ok(rig: &Rig, running: &str) {
     rig.bench
         .route(&format!("docker compose -f {FILE} up -d"), "");
     rig.bench.route(
-        &format!("docker compose -f {FILE} ps --services --status running"),
+        &format!("docker compose -f {FILE} ps --services --status running --status restarting --status paused"),
         running,
     );
     rig.bench.route(
@@ -344,7 +344,7 @@ fn a_recorded_plan_starts_exactly_the_recorded_services_and_is_removed_after_ver
     rig.bench
         .route(&format!("docker compose -f {FILE} up -d web"), "");
     rig.bench.route(
-        &format!("docker compose -f {FILE} ps --services --status running"),
+        &format!("docker compose -f {FILE} ps --services --status running --status restarting --status paused"),
         "web\n",
     );
     rig.run(false).unwrap();
@@ -404,7 +404,7 @@ fn a_service_that_does_not_come_back_fails_the_recovery_and_keeps_the_plan() {
     rig.bench
         .route(&format!("docker compose -f {FILE} up -d db"), "");
     rig.bench.route(
-        &format!("docker compose -f {FILE} ps --services --status running"),
+        &format!("docker compose -f {FILE} ps --services --status running --status restarting --status paused"),
         "web\n",
     );
     let error = rig.run(false).unwrap_err();

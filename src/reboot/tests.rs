@@ -82,7 +82,11 @@ impl Runner for Sim {
                 self.compose_down.store(false, Ordering::SeqCst);
                 ok("")
             }
-            l if l == format!("docker compose -f {COMPOSE} ps --services --status running") => {
+            l if l
+                == format!(
+                    "docker compose -f {COMPOSE} ps --services --status running --status restarting --status paused"
+                ) =>
+            {
                 ok(if self.compose_down.load(Ordering::SeqCst) {
                     ""
                 } else {
