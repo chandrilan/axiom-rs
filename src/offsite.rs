@@ -506,6 +506,7 @@ impl Offsite<'_> {
 
     /// Removes the manifest and the bind mounts, in reverse order.
     fn cleanup(&self, session: &Session) {
+        let _cleanup = crate::signals::CleanupGuard::begin();
         let env = self.env;
         if let Some(manifest) = &session.manifest {
             let _ = std::fs::remove_file(manifest);
@@ -696,7 +697,26 @@ impl Offsite<'_> {
         let max = self.settings.max_session;
         let out = match result {
             Ok(out) => out,
-            Err(error) => return Err(Error::failure(error.message().to_owned())),
+            Err(error) => {
+                if let Some(signal) = error.signal() {
+                    return Err(Error::interrupted(signal));
+                }
+                // rrsync could not even be started: the Pi must hear of it.
+                let message = format!("rrsync could not be started: {}", error.message());
+                env.logger.error(&message);
+                env.recorder().note_incident(
+                    "offsite-failed",
+                    "The offsite session could not be started.",
+                    Some(&message),
+                );
+                env.notify.notify(
+                    Level::Alert,
+                    "AXIOM offsite session failed",
+                    &format!("{message} The Pi cannot receive a snapshot."),
+                    None,
+                );
+                return Err(Error::failure(message));
+            }
         };
         if out.success() {
             env.logger.info("Offsite session finished.");

@@ -302,6 +302,12 @@ impl Nightly<'_> {
                 "Nightly step '{name}' skipped: received {}.",
                 crate::signals::name(signal)
             ));
+            // A skipped step is a failed step: the night is never "completed".
+            results.push(StepResult {
+                name: name.to_owned(),
+                status: 128 + signal,
+                seconds: 0,
+            });
             return;
         }
         let started = self.now();

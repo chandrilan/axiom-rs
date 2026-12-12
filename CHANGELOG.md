@@ -3,6 +3,10 @@
 ## Unveröffentlicht
 
 - feat: `history show` überspringt beschädigte Zeilen und zählt sie (V-050); übrig gebliebene Prozesse eines Befehls bekommen nach dessen Ende ein SIGTERM (V-053); gemeinsame Prüfung `plain::positive` für einfache Zahlen (V-054); der History-Schnappschuss entsteht gleich mit Modus 0600 (V-055)
+- fix(signals): nach einem Signal laufen Aufräumbefehle weiter (Dienste und AIO wiederherstellen, Offsite aushängen, Meldungen, Beweise); übersprungene Nachtschritte zählen als fehlgeschlagen (Review 2026-12-12)
+- fix(offsite): ein nicht startbares `rrsync` meldet Vorfall und Alarm
+- fix(health): ein fehlgeschlagener oder zu langer `journalctl`-Lauf ist „nicht lesbar“, nicht „keine Meldungen“; eine `MESSAGE` mit `null` blockiert die Prüfung nicht
+- fix(signups): fremde Dateien in der Warteschlange belegen die 20 Plätze nicht mehr
 - fix(config): `config sync` ergänzt auch Dateien mit einer Zeile `[…` in einem mehrzeiligen Wert
 - test: echte JSON-Ausgaben von Server und Pi als Fixtures (`tests/fixtures/{srv,pi}/json/`)
 - feat: maschinenlesbare Ausgabe statt Textparser (V-027): `smartctl -j` (Server und Pi), `lsblk -J`, `borg create --json`, `borg list --json`, `docker ps --format json`, `ip -j`, `journalctl -o json`, `btrfs --format json device stats`; ein unbekanntes Format wird laut gemeldet (Health: Warnung, Backup: Vorfall, Pi: einmalige Meldung)

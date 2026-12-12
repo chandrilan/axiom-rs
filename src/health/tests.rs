@@ -767,6 +767,53 @@ fn a_journal_in_an_unknown_format_is_a_notice_and_the_cursor_stays() {
 }
 
 #[test]
+fn a_failed_journal_run_is_unreadable_not_empty() {
+    for failing in ["warning", "info"] {
+        let bench = Bench::new();
+        bench
+            .runner
+            .route_error("smartctl --version", "no smartctl");
+        journal(&bench, SINCE_DEFAULT, "", "");
+        bench.route_exit(
+            &format!("journalctl -k -p {failing} --since @{SINCE_DEFAULT} --no-pager -o json"),
+            1,
+            "",
+        );
+        assert_eq!(run(&env(&bench, NOW)), 0);
+        assert!(
+            bench
+                .read("var/lib/axiom/health-state.tsv")
+                .contains("kernel:unchecked\tnotice\t"),
+            "{failing}"
+        );
+        assert_eq!(bench.read("var/lib/axiom/health-kernel-cursor"), "");
+    }
+}
+
+#[test]
+fn a_journal_message_that_is_null_does_not_block_the_check() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    bench.route(
+        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
+        "{\"MESSAGE\":null,\"_HOSTNAME\":\"srv\",\"SYSLOG_IDENTIFIER\":\"kernel\",\"__REALTIME_TIMESTAMP\":\"1797036057851091\"}\n",
+    );
+    bench.route(
+        &format!("journalctl -k -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
+        "",
+    );
+    assert_eq!(run(&env(&bench, NOW)), 0);
+    assert!(
+        !bench
+            .read("var/lib/axiom/health-state.tsv")
+            .contains("kernel:unchecked"),
+    );
+    assert_ne!(bench.read("var/lib/axiom/health-kernel-cursor"), "");
+}
+
+#[test]
 fn an_unreadable_kernel_log_is_a_notice_and_the_cursor_stays() {
     let bench = Bench::new();
     bench

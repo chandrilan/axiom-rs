@@ -3,9 +3,37 @@
 //! asks [`pending`] while it waits (B-051: a signal must reach the tool
 //! first, and only then does the cleanup start).
 
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 
 static PENDING: AtomicI32 = AtomicI32::new(0);
+static CLEANUP: AtomicUsize = AtomicUsize::new(0);
+
+/// While a guard lives, the process runner starts and finishes its programs
+/// even after a signal: restoring services, unmounting and sending the
+/// message about the interruption must not be refused (B-051).
+#[derive(Debug)]
+pub struct CleanupGuard(());
+
+impl CleanupGuard {
+    /// Starts a cleanup section; it ends when the guard is dropped.
+    #[must_use]
+    pub fn begin() -> Self {
+        CLEANUP.fetch_add(1, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+impl Drop for CleanupGuard {
+    fn drop(&mut self) {
+        CLEANUP.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether a cleanup section is open.
+#[must_use]
+pub fn cleaning_up() -> bool {
+    CLEANUP.load(Ordering::SeqCst) > 0
+}
 
 /// Starts listening to HUP, INT and TERM. Calling it again has no effect.
 ///

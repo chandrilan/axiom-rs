@@ -264,6 +264,7 @@ impl Evidence {
         let Some((first, rest)) = argv.split_first() else {
             return;
         };
+        let _cleanup = crate::signals::CleanupGuard::begin();
         let command = Command::new(first, rest, limit);
         match runner.run(&command) {
             Ok(out) => {

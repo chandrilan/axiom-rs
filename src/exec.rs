@@ -196,6 +196,9 @@ impl SystemRunner {
     }
 
     fn interrupted(&self) -> Option<i32> {
+        if crate::signals::cleaning_up() {
+            return None;
+        }
         self.interrupt
             .map_or_else(crate::signals::pending, |source| source())
     }
@@ -710,6 +713,19 @@ mod tests {
         assert_eq!(err.exit_code(), 143);
         assert_eq!(err.signal(), Some(15));
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_cleanup_section_runs_programs_after_a_signal() {
+        fn always() -> Option<i32> {
+            Some(15)
+        }
+        let runner = SystemRunner::default().with_interrupt(always);
+        assert!(runner.run(&sh("true", 5)).is_err());
+        let _guard = crate::signals::CleanupGuard::begin();
+        let out = runner.run(&sh("echo cleaned", 5)).unwrap();
+        assert!(out.success(), "{out:?}");
+        assert_eq!(out.stdout.trim(), "cleaned");
     }
 
     #[test]

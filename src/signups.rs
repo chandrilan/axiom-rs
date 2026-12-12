@@ -173,7 +173,8 @@ fn report(env: &Env<'_>, notice: &Notice) {
 }
 
 /// The queue files to look at: regular files named `*.json` directly in the
-/// directory (no links, no folders), sorted, at most [`MAX_FILES`].
+/// directory (no links, no folders) with a valid name, sorted, at most
+/// [`MAX_FILES`]; foreign files never use up the slots.
 fn candidates(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -182,7 +183,7 @@ fn candidates(dir: &Path) -> Vec<String> {
         .filter_map(std::result::Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.as_bytes().ends_with(b".json"))
+        .filter(|n| valid_name(n))
         .collect();
     names.sort();
     names.truncate(MAX_FILES);

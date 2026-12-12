@@ -338,6 +338,8 @@ impl<'a> Notifier<'a> {
 
     /// Sends a message: Matrix, else e-mail, else a file. Never fails.
     pub fn notify(&self, level: Level, subject: &str, text: &str, html: Option<&str>) -> Channel {
+        // A message about an interruption must still go out.
+        let _cleanup = crate::signals::CleanupGuard::begin();
         self.deliver(level, subject, text, html, true)
     }
 

@@ -265,6 +265,7 @@ impl<'a> Managed<'a> {
         if !self.plan.stopped {
             return true;
         }
+        let _cleanup = crate::signals::CleanupGuard::begin();
         let logger = self.env.logger;
         let mut failed = false;
         let entries = self.plan.entries.clone();

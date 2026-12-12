@@ -232,6 +232,18 @@ fn at_most_twenty_files_are_taken_in_name_order_and_the_rest_wait() {
 }
 
 #[test]
+fn foreign_files_never_use_up_the_twenty_slots() {
+    let rig = Rig::new();
+    for n in 0..25 {
+        rig.drop_file(&format!("foreign-{n:02}.json"), "{}");
+    }
+    rig.drop_file(&name(1), r#"{"kind":"hinweis","reason":"n"}"#);
+    rig.notify();
+    assert_eq!(rig.bench.notify.sent().len(), 1);
+    assert_eq!(rig.left().len(), 25, "the foreign files stay");
+}
+
+#[test]
 fn links_and_folders_in_the_queue_are_never_followed() {
     let rig = Rig::new();
     let queue = rig.queue();

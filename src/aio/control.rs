@@ -349,6 +349,7 @@ impl<'a> Control<'a> {
     /// whether AIO runs, with the last inspection.
     #[must_use]
     pub fn restore_aio(&self, held: Option<Held<'_>>) -> (bool, Inspection) {
+        let _cleanup = crate::signals::CleanupGuard::begin();
         let mut state = self.inspect();
         let (mut master_wait, mut busy_wait) = (0, 0);
         loop {
@@ -410,6 +411,7 @@ impl<'a> Control<'a> {
         aio_stopped: &mut bool,
         held: Option<Held<'_>>,
     ) -> bool {
+        let _cleanup = crate::signals::CleanupGuard::begin();
         if (managed.stopped() || *aio_stopped)
             && !crate::updates::wait_for_docker(self.env, self.sleep)
         {

@@ -119,10 +119,12 @@ pub(super) fn classify(line: &str) -> Kind {
     }
 }
 
-fn text_of(output: &Output) -> &str {
+/// The output of a journal run, or why it cannot be trusted: a timeout or a
+/// failed run is "unreadable", never "no messages".
+fn text_of(output: &Output) -> Option<&str> {
     match output.status {
-        Status::TimedOut => "",
-        _ => &output.stdout,
+        Status::Exited(0) => Some(&output.stdout),
+        _ => None,
     }
 }
 
@@ -139,6 +141,8 @@ fn entry_lines(text: &str, zone: &jiff::tz::TimeZone) -> Result<Vec<String>, Str
             serde_json::from_str(raw).map_err(|error| format!("line {number}: {error}"))?;
         let message = match entry.get("MESSAGE") {
             Some(Value::String(text)) => text.clone(),
+            // A field over the size limit is `null` without `--all`.
+            Some(Value::Null) => "(message too long for the journal output)".to_owned(),
             // The journal gives a message with non-text bytes as a number list.
             Some(Value::Array(bytes)) => {
                 let bytes: Option<Vec<u8>> = bytes
@@ -203,15 +207,20 @@ fn journal(run: &Run, since: i64) -> Result<Vec<String>, String> {
         .runner
         .run(&base("warning"))
         .map_err(|_| unreadable())?;
-    let mut lines = entry_lines(text_of(&warnings), &run.env.zone).map_err(unknown)?;
-    if let Ok(info) = run.env.runner.run(&base("info")) {
-        lines.extend(
-            entry_lines(text_of(&info), &run.env.zone)
-                .map_err(unknown)?
-                .into_iter()
-                .filter(|line| DISK_INFO.is_match(line)),
-        );
-    }
+    let text = text_of(&warnings).ok_or_else(unreadable)?;
+    let mut lines = entry_lines(text, &run.env.zone).map_err(unknown)?;
+    let info = run
+        .env
+        .runner
+        .run(&base("info"))
+        .map_err(|_| unreadable())?;
+    let text = text_of(&info).ok_or_else(unreadable)?;
+    lines.extend(
+        entry_lines(text, &run.env.zone)
+            .map_err(unknown)?
+            .into_iter()
+            .filter(|line| DISK_INFO.is_match(line)),
+    );
     lines.retain(|line| !line.contains("[UFW BLOCK]"));
     lines.sort_unstable();
     lines.dedup();
