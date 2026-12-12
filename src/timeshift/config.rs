@@ -162,6 +162,7 @@ pub fn deviations(paths: &Paths, settings: &Settings) -> Vec<String> {
                 .collect::<Vec<_>>()
                 .join(" ")
         }
+        (Some(_), Err(_)) => format!("({} is missing)", excludes_list(paths).display()),
         _ => "(the file is not valid JSON)".to_owned(),
     };
     if !missing.is_empty() {

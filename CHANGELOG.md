@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht
+
+- `axiom schedule show --json` gab „Unknown job 'show'“ aus; die Übersicht kommt jetzt auch mit dem Wort `show`.
+- `axiom timeshift status` meldete bei fehlender `timeshift-excludes.list` „not valid JSON“; jetzt steht dort, dass die Datei fehlt.
+
 ## 0.1.5 (2026-12-12)
 
 - fix(self-update): die neue Programmdatei bekommt jetzt wirklich den Modus 0755. Zuvor schnitt die Umask 077 des Programms ihn auf 0700: nach `self-update` konnte nur root `axiom` starten (Timer und Takt liefen als root und waren nicht betroffen)

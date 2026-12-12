@@ -825,6 +825,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_schedule_can_be_shown_as_json() {
+        let (code, out, err) = run_args(&["schedule", "show", "--json"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            out.trim_start().starts_with('{') || out.trim_start().starts_with('['),
+            "{out}"
+        );
+        assert!(out.contains("nightly"), "{out}");
+    }
+
+    #[test]
     fn the_state_and_log_directories_must_be_real_private_directories() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let root = tempfile::tempdir().unwrap();

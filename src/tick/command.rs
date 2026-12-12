@@ -204,7 +204,8 @@ impl Schedule<'_> {
         let words: Vec<&str> = words.iter().copied().filter(|w| *w != "--force").collect();
         self.require_root()?;
         match words.as_slice() {
-            [] => self.overview(out),
+            // `show` is what `schedule show --json` hands on (the CLI adds the JSON).
+            [] | ["show"] => self.overview(out),
             ["help" | "--help"] | ["help" | "--help", ..] => {
                 let _ = write!(out, "{}", help());
                 Ok(())

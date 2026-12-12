@@ -172,6 +172,12 @@ fn the_overview_shows_the_last_slot_pauses_and_the_tick_status() {
 }
 
 #[test]
+fn show_is_the_overview_for_the_json_form() {
+    let rig = rig();
+    assert_eq!(rig.ok(&["show"]), rig.ok(&[]));
+}
+
+#[test]
 fn one_job_shows_its_five_next_runs() {
     let rig = rig();
     let out = rig.ok(&["borg-check"]);
