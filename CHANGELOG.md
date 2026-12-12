@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- feat(pi): `offsite-pi scrub --dry-run` zeigt wie Bash das Volume, den Status des letzten Scrubs (Start, Dauer, Zähler) und die Summe der Gerätezähler; die Schlusszeile steht jetzt vorn
+
 - fix(config): die Listen-Tabellen von `config.toml` (`backup`, `healthcheck`, `compose`, `monitor`) gelten nicht mehr als „unbekannte Einstellung“ (Warnung bei jedem Befehl nach `config migrate`)
 - fix(registry): `borg-check-*`, `timeshift.json.*`, `timeshift-hourly.*` und `timeshift-boot.*` gehören zu den bekannten Zustandsdateien (`check` meldete sie als unbekannt)
 

@@ -25,12 +25,17 @@ const COUNTERS: [&str; 7] = [
 pub struct Status {
     pub state: String,
     pub values: BTreeMap<String, u64>,
+    /// The output as `btrfs` printed it (shown by `--dry-run`).
+    pub raw: String,
 }
 
 impl Status {
     #[must_use]
     pub fn parse(text: &str) -> Self {
-        let mut status = Self::default();
+        let mut status = Self {
+            raw: text.trim_end().to_owned(),
+            ..Self::default()
+        };
         for line in text.lines() {
             let line = line.trim();
             let Some((key, value)) = line.split_once(':') else {
@@ -232,13 +237,14 @@ impl Pi<'_> {
             .text("btrfs", &device_stats_args(&mount), BTRFS)
             .and_then(|t| device_errors(&t).ok());
         if dry {
-            let state = before.map_or_else(|| "unknown".to_owned(), |s| s.state);
-            (self.say)(&format!("Last scrub: {state}"));
+            (self.say)("offsite-scrub: dry run, no scrub is started and no message is sent.");
+            (self.say)(&format!("Backup volume: {mount} (btrfs)"));
+            (self.say)("Last scrub status:");
+            (self.say)(&before.map_or_else(|| "unreadable".to_owned(), |s| s.raw));
             (self.say)(&format!(
-                "Device error counters: {}",
+                "Device error counters (sum): {}",
                 devices.map_or_else(|| "unreadable".to_owned(), |n| n.to_string())
             ));
-            (self.say)("offsite-scrub: dry run, no scrub is started and no message is sent.");
             return 0;
         }
         let started = (self.clock)();

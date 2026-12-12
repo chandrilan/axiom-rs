@@ -213,14 +213,16 @@ fn a_dry_run_sends_nothing_and_starts_nothing() {
     assert_eq!(rig.run(&["--dry-run"]), 0);
     assert!(rig.sent.lock().unwrap().is_empty());
     assert!(rig.base.calls().iter().all(|c| c.program != "ionice"));
-    assert!(
-        rig.said
-            .lock()
-            .unwrap()
-            .last()
-            .unwrap()
-            .contains("dry run, no scrub is started and no message is sent.")
+    let said = rig.said.lock().unwrap().clone();
+    assert_eq!(
+        said[0],
+        "offsite-scrub: dry run, no scrub is started and no message is sent."
     );
+    let text = said.join("\n");
+    assert!(text.contains("Backup volume: "));
+    assert!(text.contains(" (btrfs)\nLast scrub status:\n"));
+    assert!(text.contains("Status:"));
+    assert!(text.contains("Device error counters (sum): "));
 }
 
 #[test]
