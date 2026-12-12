@@ -376,7 +376,7 @@ fn a_mastercontainer_self_update_with_aios_own_schedule_is_waited_for() {
     answer(&after, &df, 0, reply);
     let runner = Phased {
         before,
-        after,
+        after: after.clone(),
         trigger: BACKUP,
         switched: AtomicBool::new(false),
     };
@@ -385,6 +385,14 @@ fn a_mastercontainer_self_update_with_aios_own_schedule_is_waited_for() {
         got.unwrap()
             .starts_with("AIO resumed the daily backup itself")
     );
+    // "not running" before it was ever seen running is not "finished": the
+    // lock file is looked at for the whole grace period (V-068)
+    let looks = after
+        .calls()
+        .iter()
+        .filter(|c| c.display() == RUNNING)
+        .count();
+    assert!(looks >= 10, "only {looks} looks at the lock file");
     assert!(rig.bench.paths.aio_success_file().exists());
 }
 
@@ -470,6 +478,66 @@ fn stop_needs_an_idle_aio_and_confirms_every_service_stopped() {
         got.as_deref(),
         Ok("All AIO service containers are stopped; only the mastercontainer remains running.")
     );
+}
+
+/// Like [`Phased`], but the first calls of `PS_ALL` after the trigger still
+/// come from `busy`: AIO needs a moment to report the stopped state.
+struct Slow {
+    before: Arc<RoutedRunner>,
+    busy: Arc<RoutedRunner>,
+    after: Arc<RoutedRunner>,
+    trigger: &'static str,
+    switched: AtomicBool,
+    inspected: AtomicI64,
+}
+
+impl Runner for Slow {
+    fn run(&self, command: &crate::exec::Command) -> crate::error::Result<Output> {
+        if !self.switched.load(Ordering::SeqCst) {
+            if command.display() == self.trigger {
+                self.switched.store(true, Ordering::SeqCst);
+            }
+            return self.before.run(command);
+        }
+        if command.display() == PS_ALL && self.inspected.fetch_add(1, Ordering::SeqCst) < 2 {
+            return self.busy.run(command);
+        }
+        if self.inspected.load(Ordering::SeqCst) < 3 {
+            return self.busy.run(command);
+        }
+        self.after.run(command)
+    }
+}
+
+#[test]
+fn stop_waits_until_aio_reports_the_stopped_state() {
+    let rig = Rig::new();
+    let before = Arc::new(RoutedRunner::new());
+    idle_routes(&before);
+    answer(&before, STOP, 0, "done\n");
+    let busy = Arc::new(RoutedRunner::new());
+    idle_routes(&busy);
+    let after = Arc::new(RoutedRunner::new());
+    idle_routes(&after);
+    answer(
+        &after,
+        PS_ALL,
+        0,
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
+    );
+    answer(&after, PS, 0, "nextcloud-aio-mastercontainer\n");
+    let runner = Slow {
+        before,
+        busy,
+        after,
+        trigger: STOP,
+        switched: AtomicBool::new(false),
+        inspected: AtomicI64::new(0),
+    };
+    let got = rig.with(&runner, |c, held| c.stop(held));
+    assert!(got.is_ok(), "{got:?}");
 }
 
 #[test]

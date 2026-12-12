@@ -32,6 +32,12 @@ const SHORT: Duration = Duration::from_secs(15);
 pub const BACKUP_LIMIT: Duration = Duration::from_hours(6);
 const CONTROL_LIMIT: Duration = Duration::from_mins(15);
 const ATTEMPTS: u32 = 3;
+/// How long AIO may need to start the backup it resumes after the
+/// mastercontainer update: a lock file that is "not running" before it was
+/// ever seen running does not yet mean "finished" (V-068).
+const RESUME_GRACE: i64 = 300;
+/// How often the stopped state is looked at after the stop script.
+const STOP_WAIT_ATTEMPTS: u32 = 60;
 /// 12 x 10 s: two minutes for the mastercontainer after a Docker restart.
 const MASTER_WAIT_ATTEMPTS: u32 = 12;
 /// 30 x 10 s: five minutes for AIO to leave "busy" while its containers
@@ -259,7 +265,15 @@ impl<'a> Control<'a> {
         if output_has_error(&out.combined()) {
             return Err("The AIO stop script output contains an error indication.".to_owned());
         }
-        let after = self.inspect();
+        // The script may return before AIO reports the stopped state.
+        let mut after = self.inspect();
+        for _ in 0..STOP_WAIT_ATTEMPTS {
+            if after.state == State::Stopped {
+                break;
+            }
+            (self.sleep)(self.poll);
+            after = self.inspect();
+        }
         if after.state != State::Stopped {
             return Err(format!(
                 "AIO did not reach the stopped state (state: {}; command status: {}).",
@@ -576,12 +590,14 @@ impl<'a> Control<'a> {
     ) -> std::result::Result<(), String> {
         let begin = (self.clock)();
         let mut unknown_since: Option<i64> = None;
+        let mut seen_running = false;
         let mut note = self.note();
         loop {
             let now = (self.clock)();
             if let Some(running) = self.master_file(BACKUP_RUNNING) {
                 unknown_since = None;
-                if !running {
+                seen_running |= running;
+                if !running && (seen_running || now - begin >= RESUME_GRACE) {
                     break;
                 }
             } else {
