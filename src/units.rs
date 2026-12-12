@@ -114,6 +114,48 @@ pub fn missing(paths: &Paths) -> Vec<&'static str> {
         .collect()
 }
 
+/// Warnings about the switch from cron to the timers (V-047): a timer that
+/// is not enabled, or an AXIOM line that is still in a crontab (both would
+/// mean no run at all, or two runs at once).
+#[must_use]
+pub fn switch_warnings(paths: &Paths, runner: &dyn Runner) -> Vec<String> {
+    let mut found = Vec::new();
+    for timer in TIMERS {
+        let command = Command::new("systemctl", &["is-enabled", timer], Duration::from_secs(20));
+        let enabled = runner
+            .run(&command)
+            .is_ok_and(|o| o.success() && o.stdout.trim() == "enabled");
+        if !enabled {
+            found.push(format!(
+                "{timer} is not enabled; run 'axiom setup --enable-timers'."
+            ));
+        }
+    }
+    let mut crontabs = vec![paths.root().join("var/spool/cron/crontabs/root")];
+    if let Ok(entries) = fs::read_dir(paths.cron_dir()) {
+        crontabs.extend(entries.flatten().map(|e| e.path()));
+    }
+    for file in crontabs {
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let live = text.lines().any(|line| {
+            let line = line.trim();
+            !line.starts_with('#')
+                && [" tick", " monitor run", " boot recover"]
+                    .iter()
+                    .any(|word| line.contains(&format!("axiom{word}")))
+        });
+        if live {
+            found.push(format!(
+                "{} still runs AXIOM; remove those lines when the timers are enabled (no double operation).",
+                file.display()
+            ));
+        }
+    }
+    found
+}
+
 /// `daemon-reload`, then `enable --now` for both timers.
 ///
 /// # Errors
@@ -188,6 +230,29 @@ mod tests {
         let calls: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
         assert_eq!(calls[0], "systemctl daemon-reload");
         assert_eq!(calls.len(), 3);
+    }
+
+    #[test]
+    fn the_switch_is_checked_for_missing_timers_and_old_cron_lines() {
+        let b = Bench::new();
+        b.runner.route(
+            "systemctl is-enabled axiom-tick.timer",
+            Output::exited(0, "enabled\n", ""),
+        );
+        b.runner.route(
+            "systemctl is-enabled axiom-monitor.timer",
+            Output::exited(1, "disabled\n", ""),
+        );
+        b.write(
+            "var/spool/cron/crontabs/root",
+            "# axiom tick\n* * * * * /opt/axiom/axiom tick\n",
+        );
+        let found = switch_warnings(&b.paths, b.runner.as_ref());
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].starts_with("axiom-monitor.timer is not enabled"));
+        assert!(found[1].contains("still runs AXIOM"));
+        b.write("var/spool/cron/crontabs/root", "# axiom tick\n");
+        assert_eq!(switch_warnings(&b.paths, b.runner.as_ref()).len(), 1);
     }
 
     #[test]

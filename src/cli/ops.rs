@@ -1397,6 +1397,12 @@ pub(super) fn check(services: &Services, paths: &Paths, out: &mut dyn Write) -> 
     for warning in &report.warnings {
         services.logger.warn(warning);
     }
+    if crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"]).is_ok() {
+        let runner = SystemRunner::with_path(PRODUCTION_PATH);
+        for warning in crate::units::switch_warnings(paths, &runner) {
+            services.logger.warn(&warning);
+        }
+    }
     for error in &report.errors {
         services.logger.error(error);
     }
