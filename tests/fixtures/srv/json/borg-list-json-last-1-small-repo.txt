@@ -1,0 +1,20 @@
+{
+    "archives": [
+        {
+            "archive": "t3",
+            "barchive": "t3",
+            "id": "REDACTED",
+            "name": "t3",
+            "start": "2026-12-12T01:56:19.000000",
+            "time": "2026-12-12T01:56:19.000000"
+        }
+    ],
+    "encryption": {
+        "mode": "none"
+    },
+    "repository": {
+        "id": "REDACTED",
+        "last_modified": "2026-12-12T01:56:19.000000",
+        "location": "/tmp/tmp.XXXXXXXXXX/repo"
+    }
+}

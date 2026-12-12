@@ -1,0 +1,22 @@
+{
+    "cache": {
+        "path": "/root/.cache/borg/REDACTED",
+        "stats": {
+            "total_chunks": 3,
+            "total_csize": 8,
+            "total_size": 5,
+            "total_unique_chunks": 3,
+            "unique_csize": 735,
+            "unique_size": 1027
+        }
+    },
+    "encryption": {
+        "mode": "none"
+    },
+    "repository": {
+        "id": "REDACTED",
+        "last_modified": "2026-12-12T01:56:21.000000",
+        "location": "/tmp/tmp.XXXXXXXXXX/repo"
+    },
+    "security_dir": "/root/.config/borg/security/REDACTED"
+}

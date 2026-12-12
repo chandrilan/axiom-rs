@@ -1,0 +1,44 @@
+{
+    "archive": {
+        "command_line": [
+            "/usr/bin/borg",
+            "create",
+            "--json",
+            "::t1",
+            "/tmp/tmp.XXXXXXXXXX/src"
+        ],
+        "duration": 0.005003,
+        "end": "2026-12-12T01:56:18.000000",
+        "id": "REDACTED",
+        "limits": {
+            "max_archive_size": 2.2602125486714598e-05
+        },
+        "name": "t1",
+        "start": "2026-12-12T01:56:18.000000",
+        "stats": {
+            "compressed_size": 482,
+            "deduplicated_size": 482,
+            "nfiles": 1,
+            "original_size": 508
+        }
+    },
+    "cache": {
+        "path": "/root/.cache/borg/REDACTED",
+        "stats": {
+            "total_chunks": 3,
+            "total_csize": 8,
+            "total_size": 5,
+            "total_unique_chunks": 3,
+            "unique_csize": 726,
+            "unique_size": 1016
+        }
+    },
+    "encryption": {
+        "mode": "none"
+    },
+    "repository": {
+        "id": "REDACTED",
+        "last_modified": "2026-12-12T01:56:18.000000",
+        "location": "/tmp/tmp.XXXXXXXXXX/repo"
+    }
+}

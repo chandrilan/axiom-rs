@@ -1,0 +1,6 @@
+smartctl-j-h-a-d-sat-dev-sda.txt	exit 0	smartctl -j -H -A -d sat /dev/sda
+smartctl-j-scan.txt	exit 0	smartctl -j --scan
+btrfs-format-json-device-stats.txt	exit 0	btrfs --format json device stats /mnt/backup
+btrfs-format-json-scrub-status-r.stderr.txt	exit 1	btrfs --format json scrub status -R /mnt/backup
+btrfs-format-json-subvolume-show.stderr.txt	exit 1	btrfs --format json subvolume show /mnt/backup
+btrfs-format-json-filesystem-show.stderr.txt	exit 1	btrfs --format json filesystem show /mnt/backup

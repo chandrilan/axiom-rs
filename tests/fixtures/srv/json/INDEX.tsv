@@ -27,3 +27,30 @@ borg-info-json-wrong-passphrase.stderr.txt	exit 2	BORG_PASSPHRASE=wrong borg inf
 borg-info-json-archive-missing.stderr.txt	exit 2	borg info --json ::does-not-exist (stdout empty)
 borg-info-json-repository-missing.stderr.txt	exit 2	BORG_REPO=/tmp/no-such-repo borg info --json (stdout empty)
 borg-version.txt	exit 0	borg --version
+smartctl-j-h-a-dev-sda.txt	exit 0	smartctl -j -H -A /dev/sda
+smartctl-j-h-a-dev-sdb.txt	exit 0	smartctl -j -H -A /dev/sdb
+smartctl-j-h-a-dev-sdc.txt	exit 0	smartctl -j -H -A /dev/sdc
+smartctl-j-h-a-dev-sdd.txt	exit 1	smartctl -j -H -A /dev/sdd
+smartctl-j-h-a-d-sat-dev-sdd.txt	exit 32	smartctl -j -H -A -d sat /dev/sdd
+smartctl-j-scan.txt	exit 0	smartctl -j --scan
+lsblk-j-d-o-name-type-rota.txt	exit 0	lsblk -J -d -o NAME,TYPE,ROTA
+systemctl-show-apt-daily-timer.txt	exit 0	systemctl show apt-daily.timer -p LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime
+systemctl-show-does-not-exist-timer.txt	exit 0	systemctl show does-not-exist.timer -p LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime
+systemctl-show-p-systemstate.txt	exit 0	systemctl show -p SystemState
+systemctl-is-system-running.txt	exit 0	systemctl is-system-running
+ip-j-6-addr-show-scope-global.txt	exit 0	ip -j -6 addr show scope global
+journalctl-k-p-warning-o-json.txt	exit 0	journalctl -k -p warning --since -3 days --no-pager -o json -n 20
+journalctl-b-0-p-err-o-json.txt	exit 0	journalctl -b 0 -p err -n 20 --no-pager -o json
+docker-compose-config-format-json-watchtower.txt	exit 0	docker compose -f /opt/docker/watchtower/compose.yml config --format json (environment redacted)
+borg-create-json.txt	exit 0	borg create --json ::t1 /tmp/tmp.XXXXXXXXXX/src
+borg-create-stats.stderr.txt	exit 0	borg create --stats --compression zstd,3 ::t2 /tmp/tmp.XXXXXXXXXX/src
+borg-create-json-log-json.txt	exit 0	borg create --json --log-json ::t3 /tmp/tmp.XXXXXXXXXX/src
+borg-list-json-last-1-small-repo.txt	exit 0	borg list --json --last 1
+borg-list-json-lines-small-repo.txt	exit 0	borg list --json-lines ::t3
+borg-prune-list.stderr.txt	exit 0	borg prune --list --glob-archives t* --keep-last=2
+borg-prune-list-log-json.stderr.txt	exit 0	borg prune --list --log-json --glob-archives t* --keep-last=1
+borg-compact.txt	exit 0	borg compact
+borg-check-repository-only.txt	exit 0	borg check --repository-only
+borg-check-verify-data.txt	exit 0	borg check --verify-data
+borg-check-log-json.txt	exit 0	borg check --log-json --repository-only
+borg-info-json-unencrypted.txt	exit 0	borg info --json

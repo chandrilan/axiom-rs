@@ -1,0 +1,3 @@
+Keeping archive (rule: secondly #1):         t3                                   Sat, 2026-12-12 01:56:19 [REDACTED]
+Pruning archive (1/1):                       t2                                   Sat, 2026-12-12 01:56:19 [REDACTED]
+Keeping archive (rule: secondly #2):         t1                                   Sat, 2026-12-12 01:56:18 [REDACTED]

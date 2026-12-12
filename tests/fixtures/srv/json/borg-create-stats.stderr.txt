@@ -1,0 +1,17 @@
+------------------------------------------------------------------------------
+Repository: /tmp/tmp.XXXXXXXXXX/repo
+Archive name: t2
+Archive fingerprint: REDACTED
+Time (start): Sat, 2026-12-12 01:56:19
+Time (end):   Sat, 2026-12-12 01:56:19
+Duration: 0.01 seconds
+Number of files: 1
+Utilization of max. archive size: 0%
+------------------------------------------------------------------------------
+                       Original size      Compressed size    Deduplicated size
+This archive:                  530 B                504 B                496 B
+All archives:                   10 B                 16 B              1.22 kB
+
+                       Unique chunks         Total chunks
+Chunk index:                       4                    6
+------------------------------------------------------------------------------

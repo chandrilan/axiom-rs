@@ -1,0 +1,2 @@
+{"type": "log_message", "time": 1797036981.5863874, "message": "Keeping archive (rule: secondly #1):         t3                                   Sat, 2026-12-12 01:56:19 [REDACTED]", "levelname": "INFO", "name": "borg.output.list"}
+{"type": "log_message", "time": 1797036981.5883062, "message": "Pruning archive (1/1):                       t1                                   Sat, 2026-12-12 01:56:18 [REDACTED]", "levelname": "INFO", "name": "borg.output.list"}

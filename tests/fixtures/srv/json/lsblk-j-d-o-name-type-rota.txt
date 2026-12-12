@@ -1,0 +1,21 @@
+{
+   "blockdevices": [
+      {
+         "name": "sda",
+         "type": "disk",
+         "rota": false
+      },{
+         "name": "sdb",
+         "type": "disk",
+         "rota": true
+      },{
+         "name": "sdc",
+         "type": "disk",
+         "rota": true
+      },{
+         "name": "sdd",
+         "type": "disk",
+         "rota": true
+      }
+   ]
+}

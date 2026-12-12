@@ -1,0 +1,1 @@
+ERROR: output format json is unsupported for this command
