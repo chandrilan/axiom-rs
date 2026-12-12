@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 (2026-12-12)
+
+- fix(self-update): die neue Programmdatei bekommt jetzt wirklich den Modus 0755. Zuvor schnitt die Umask 077 des Programms ihn auf 0700: nach `self-update` konnte nur root `axiom` starten (Timer und Takt liefen als root und waren nicht betroffen)
+
 ## 0.1.4 (2026-12-12)
 
 - test: Testlücken geschlossen, die der Mutationslauf über den Code der Review-Fixes fand (u. a. `check_private_dirs`, Umgebungsbereinigung, `Status::complete`, Aufholen im AIO-Lauf, Watchtower-Stopp, Rollback-Abschluss); `make mutants` prüft nur noch geänderten Code (`BASE=<Commit>`), `make mutants-all` ist der optionale Gesamtlauf

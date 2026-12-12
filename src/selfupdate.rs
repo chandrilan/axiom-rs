@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -363,7 +363,12 @@ impl SelfUpdate<'_> {
             .mode(0o755)
             .open(&path)
             .map_err(|e| Error::failure(format!("Cannot create {}: {e}.", path.display())))?;
-        let written = file.write_all(data).and_then(|()| file.sync_all());
+        // The mode given at creation is cut by the umask (077 in this
+        // program): set it on the open file, or only root could run it.
+        let written = file
+            .set_permissions(fs::Permissions::from_mode(0o755))
+            .and_then(|()| file.write_all(data))
+            .and_then(|()| file.sync_all());
         if let Err(e) = written {
             let _ = fs::remove_file(&path);
             return Err(Error::failure(format!(
@@ -1133,5 +1138,30 @@ mod tests {
         let error = update.run(Mode::Build, &mut Vec::new()).unwrap_err();
         assert!(error.message().contains("Updating the local source"));
         assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+
+    /// The umask is process-wide, so the test starts itself and the child
+    /// does the checking with the umask of the program (077).
+    #[test]
+    fn the_new_binary_stays_executable_for_everyone_under_the_programs_umask() {
+        use std::os::unix::fs::PermissionsExt as _;
+        const NAME: &str = "selfupdate::tests::the_new_binary_stays_executable_for_everyone_under_the_programs_umask";
+        if std::env::var_os("AXIOM_UMASK_CHILD").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--test-threads=1"])
+                .env("AXIOM_UMASK_CHILD", "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "the child run failed");
+            return;
+        }
+        rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+        let setup = Setup::new();
+        let path = setup
+            .update("usr/local/bin/axiom")
+            .write_candidate("new", b"x")
+            .unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
     }
 }
