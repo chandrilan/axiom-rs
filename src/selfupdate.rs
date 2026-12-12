@@ -409,21 +409,36 @@ impl SelfUpdate<'_> {
         Ok(found)
     }
 
-    /// The old target becomes `axiom.prev` (hard link, then rename), the
-    /// new file takes the place of the target by rename. The target exists
-    /// at every moment.
+    /// The new file takes the place of the target by rename; only then the
+    /// old target becomes `axiom.prev` (hard link made beforehand, then
+    /// rename). So a failing step never costs the older `axiom.prev`
+    /// (V-067), and the target exists at every moment.
     fn swap_in(&self, new_file: &Path) -> Result<()> {
         let target = self.target();
         let fail = |what: &str, e: std::io::Error| Error::failure(format!("{what}: {e}."));
-        if fs::symlink_metadata(&target).is_ok() {
+        let spare = if fs::symlink_metadata(&target).is_ok() {
             let spare = self.temporary("prev");
             fs::hard_link(&target, &spare).map_err(|e| fail("Cannot keep the old binary", e))?;
-            if let Err(e) = fs::rename(&spare, self.previous()) {
-                let _ = fs::remove_file(&spare);
-                return Err(fail("Cannot keep the old binary as axiom.prev", e));
+            Some(spare)
+        } else {
+            None
+        };
+        if let Err(e) = fs::rename(new_file, &target) {
+            if let Some(spare) = &spare {
+                let _ = fs::remove_file(spare);
             }
+            return Err(fail("Cannot put the new binary in place", e));
         }
-        fs::rename(new_file, &target).map_err(|e| fail("Cannot put the new binary in place", e))
+        if let Some(spare) = spare
+            && let Err(e) = fs::rename(&spare, self.previous())
+        {
+            let _ = fs::remove_file(&spare);
+            return Err(fail(
+                "The new binary is in place, but the old one could not be kept as axiom.prev",
+                e,
+            ));
+        }
+        Ok(())
     }
 
     fn install_candidate(
@@ -433,6 +448,14 @@ impl SelfUpdate<'_> {
         out: &mut dyn Write,
     ) -> Result<()> {
         let result = self.selftest(candidate, expected).and_then(|version| {
+            // A build has no expected version: it must not go back silently.
+            if expected.is_none() && version < self.current {
+                let _ = writeln!(
+                    out,
+                    "Warning: the built version {version} is OLDER than the running {}.",
+                    self.current
+                );
+            }
             self.swap_in(candidate)?;
             Ok(version)
         });
@@ -652,6 +675,48 @@ mod tests {
                 &format!("axiom {version}\n"),
             );
         }
+    }
+
+    #[test]
+    fn a_failed_replacement_keeps_the_older_previous_binary() {
+        let setup = Setup::new();
+        setup
+            .bench
+            .write("usr/local/bin/axiom.prev", "older binary");
+        let update = setup.update("x");
+        let missing = setup.bench.dir.path().join("usr/local/bin/.axiom-new-t");
+        assert!(update.swap_in(&missing).is_err());
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "older binary");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+        assert!(
+            !setup
+                .bench
+                .dir
+                .path()
+                .join("usr/local/bin/.axiom-prev-t")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn a_build_that_goes_back_in_version_says_so() {
+        let setup = Setup::new();
+        setup
+            .bench
+            .write("usr/local/bin/.axiom-new-t", "built binary");
+        setup.selftest_ok("0.0.5");
+        let mut out = Vec::new();
+        setup
+            .update("x")
+            .install_candidate(Path::new(&setup.candidate()), None, &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("Warning: the built version 0.0.5 is OLDER than the running 0.1.0"),
+            "{text}"
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "built binary");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "old binary");
     }
 
     #[test]
