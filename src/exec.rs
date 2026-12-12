@@ -717,6 +717,7 @@ mod tests {
 
     #[test]
     fn a_cleanup_section_runs_programs_after_a_signal() {
+        #[allow(clippy::unnecessary_wraps)]
         fn always() -> Option<i32> {
             Some(15)
         }
