@@ -221,6 +221,30 @@ pub const ITEMS: &[Item] = &[
     ),
     item("incident-*", State, "record", "one file per incident"),
     item(
+        "borg-check-*",
+        State,
+        "borgcheck",
+        "result of the last check of one Borg repository",
+    ),
+    item(
+        "timeshift.json.*",
+        State,
+        "timeshift",
+        "copy of timeshift.json made by 'timeshift setup'",
+    ),
+    item(
+        "timeshift-hourly.*",
+        State,
+        "timeshift",
+        "copy of a Timeshift cron file made by 'timeshift setup'",
+    ),
+    item(
+        "timeshift-boot.*",
+        State,
+        "timeshift",
+        "copy of a Timeshift cron file made by 'timeshift setup'",
+    ),
+    item(
         "diagnostics",
         State,
         "diagnose",

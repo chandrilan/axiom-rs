@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+- fix(config): die Listen-Tabellen von `config.toml` (`backup`, `healthcheck`, `compose`, `monitor`) gelten nicht mehr als „unbekannte Einstellung“ (Warnung bei jedem Befehl nach `config migrate`)
+- fix(registry): `borg-check-*`, `timeshift.json.*`, `timeshift-hourly.*` und `timeshift-boot.*` gehören zu den bekannten Zustandsdateien (`check` meldete sie als unbekannt)
+
 ## 0.1.1 (2026-12-12)
 
 Die Release-Dateien heißen jetzt kurz `axiom-x86_64` und `axiom-aarch64` (je mit `.sha256`); der Release-Text kommt aus diesem Changelog. Inhalt sonst wie 0.1.0, das nie installiert wurde.

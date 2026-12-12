@@ -87,6 +87,15 @@ fn unknown_keys_are_collected_not_fatal() {
 }
 
 #[test]
+fn the_list_tables_are_not_unknown_settings() {
+    let local = format!(
+        "{LOCAL}\n[backup]\ntargets = [\"/home\"]\n[healthcheck]\nurls = []\n[[compose]]\nfile = \"/a.yml\"\n[monitor]\ncontainers = []\n"
+    );
+    let config = Config::from_tables(&table(&local), &table(SECRET)).unwrap();
+    assert!(config.unknown_keys().is_empty());
+}
+
+#[test]
 fn only_config_version_one_is_accepted() {
     let local = LOCAL.replace("CONFIG_VERSION = 1", "CONFIG_VERSION = 2");
     let err = Config::from_tables(&table(&local), &table(SECRET)).unwrap_err();

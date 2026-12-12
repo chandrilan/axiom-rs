@@ -75,6 +75,8 @@ impl Config {
         for (kind, table) in [(Kind::Local, local), (Kind::Secret, secret)] {
             for key in table.keys() {
                 match find(key) {
+                    // The list tables of `config.toml` are not settings.
+                    None if kind == Kind::Local && LIST_TABLES.contains(&key.as_str()) => {}
                     None => config.unknown.push((kind, key.clone())),
                     Some(setting) if setting.kind != kind => problems.push(format!(
                         "{key}: belongs in {}, not in {}",
@@ -170,6 +172,9 @@ impl Config {
         &self.unknown
     }
 }
+
+/// The tables of `config.toml` that hold the lists (`lists`, `monitor`).
+const LIST_TABLES: [&str; 4] = ["backup", "healthcheck", "compose", "monitor"];
 
 fn file_name(kind: Kind) -> &'static str {
     match kind {
