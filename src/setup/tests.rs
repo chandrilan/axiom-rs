@@ -171,6 +171,28 @@ fn check_reports_missing_directories_tools_and_lists() {
 }
 
 #[test]
+fn a_missing_systemd_run_is_an_error_unless_the_scope_is_switched_off() {
+    let b = Bench::new();
+    let only_scope = |tool: &str| tool == "systemd-run";
+    let report = check(&b.paths, &Config::default(), &only_scope);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.starts_with("systemd-run is not installed")),
+        "{:?}",
+        report.errors
+    );
+    b.write("etc/axiom/config.toml", "TICK_SYSTEMD_SCOPE = false\n");
+    let report = check(&b.paths, &Config::default(), &only_scope);
+    assert!(
+        !report.errors.iter().any(|e| e.contains("systemd-run")),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
 fn a_prepared_installation_passes_the_check() {
     let b = Bench::new();
     for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {

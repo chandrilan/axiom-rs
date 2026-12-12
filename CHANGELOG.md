@@ -6,7 +6,7 @@
 - test: echte JSON-Ausgaben von Server und Pi als Fixtures (`tests/fixtures/{srv,pi}/json/`)
 - feat: maschinenlesbare Ausgabe statt Textparser (V-027): `smartctl -j` (Server und Pi), `lsblk -J`, `borg create --json`, `borg list --json`, `docker ps --format json`, `ip -j`, `journalctl -o json`, `btrfs --format json device stats`; ein unbekanntes Format wird laut gemeldet (Health: Warnung, Backup: Vorfall, Pi: einmalige Meldung)
 
-- feat(tick): Jobs starten standardmäßig in einem eigenen systemd-Scope (V-046, Betreiber 2026-12-12); `TICK_SYSTEMD_SCOPE = false` schaltet es ab
+- feat(tick): Jobs starten standardmäßig in einem eigenen systemd-Scope (V-046, Betreiber 2026-12-12); `TICK_SYSTEMD_SCOPE = false` schaltet es ab; `check` meldet ein fehlendes `systemd-run` als Fehler, solange der Scope an ist
 - feat(schedule): `day last` (letzter Tag des Monats); `schedule set` weist darauf hin, wenn ein Intervall den Tag nicht teilt (V-051)
 
 - fix: Schreibfehler der Rollback-Liste, des WordPress- und des Versionsstands werden als Warnung geloggt (V-049); der Takt meldet, wenn `cron.log` fehlt (V-052)

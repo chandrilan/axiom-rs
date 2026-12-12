@@ -287,6 +287,12 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
             report.errors.push(format!("{tool} is not installed."));
         }
     }
+    if crate::tick::scope_enabled(paths) && tool_missing("systemd-run") {
+        report.errors.push(
+            "systemd-run is not installed, but the tick starts every job in a systemd scope; no job would start. Install systemd or set TICK_SYSTEMD_SCOPE = false."
+                .to_owned(),
+        );
+    }
     let timeshift_wanted = config
         .flag("TIMESHIFT_ENABLED")
         .unwrap_or_else(|| paths.timeshift_conf().is_file());
