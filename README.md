@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  <b>Automatisierte Wartung und Überwachung für Homeserver und Offsite-Raspberry-Pi.</b><br>
+  <b>Automated eXecution of Infrastructure Operations &amp; Maintenance</b><br>
+  Automatisierte Wartung und Überwachung für Homeserver und Offsite-Raspberry-Pi.<br>
   Backup · Updates · Neustart · Monitoring · Benachrichtigungen – kompakt implementiert in einer statischen Rust-Binärdatei.
 </p>
 
