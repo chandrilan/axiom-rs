@@ -132,9 +132,11 @@ impl Updates<'_> {
             if let Some(old) = known.get(key)
                 && jumped(old, &version, reach)
             {
-                let kind = match reach {
-                    Reach::Major => "major",
-                    Reach::Minor => "minor",
+                // A minor watch also reports a major jump, and says so.
+                let kind = if jumped(old, &version, Reach::Major) {
+                    "major"
+                } else {
+                    "minor"
                 };
                 self.env.facts.add(
                     self.env.logger,
