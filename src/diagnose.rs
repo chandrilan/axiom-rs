@@ -51,8 +51,19 @@ fn rule(pattern: &str, with: &'static str) -> (Regex, &'static str) {
 static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     vec![
         rule(r"://[^/@\s]+:[^@\s]*@", "://[REDACTED]@"),
+        // JSON field: "password": "a b", also numbers and other bare values
         rule(
-            r"(?i)([A-Za-z0-9_]*(?:PASSWORD|PASSPHRASE|TOKEN|SECRET|CREDENTIAL|APIKEY|API_KEY)[A-Za-z0-9_]*)\s*[=:]\s*[^\s]+",
+            r#"(?i)("[A-Za-z0-9_]*(?:PASSWORD|PASSPHRASE|TOKEN|SECRET|CREDENTIAL|APIKEY|API_KEY)[A-Za-z0-9_]*"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|[^\s,}\]]+)"#,
+            r#"${1}"[REDACTED]""#,
+        ),
+        // KEY="a b c" and KEY='a b c'
+        rule(
+            r#"(?i)([A-Za-z0-9_]*(?:PASSWORD|PASSPHRASE|TOKEN|SECRET|CREDENTIAL|APIKEY|API_KEY)[A-Za-z0-9_]*)\s*[=:]\s*(?:"[^"]*"|'[^']*')"#,
+            "${1}=[REDACTED]",
+        ),
+        // KEY=value with several words: the rest of the line is the value
+        rule(
+            r"(?i)([A-Za-z0-9_]*(?:PASSWORD|PASSPHRASE|TOKEN|SECRET|CREDENTIAL|APIKEY|API_KEY)[A-Za-z0-9_]*)\s*[=:]\s*(?:\[REDACTED\]|[^\n]+)",
             "${1}=[REDACTED]",
         ),
         rule(r"![A-Za-z0-9._=-]+:[A-Za-z0-9.-]+", "[MATRIX-ROOM]"),
@@ -234,17 +245,20 @@ fn incident_files(paths: &Paths) -> Vec<PathBuf> {
     files
 }
 
-/// The number of incident files and the start of the newest three.
+/// The number of incident files and the start of the newest three, redacted
+/// by `redact` before they are shortened.
 #[must_use]
-pub fn incidents_section(paths: &Paths) -> String {
+pub fn incidents_section(paths: &Paths, redact: &dyn Fn(&str) -> String) -> String {
     let files = incident_files(paths);
     let mut text = format!("{} incident file(s) in total\n", files.len());
     for file in files.iter().rev().take(INCIDENT_FILES) {
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
         let _ = writeln!(text, "--- {}", name.unwrap_or_default());
         let bytes = fs::read(file).unwrap_or_default();
-        let head = &bytes[..bytes.len().min(INCIDENT_BYTES)];
-        text.push_str(&String::from_utf8_lossy(head));
+        // Redact the whole file first, then cut: a secret that straddles the
+        // cut would otherwise stay half visible (V-066).
+        let redacted = redact(&String::from_utf8_lossy(&bytes));
+        text.extend(redacted.chars().take(INCIDENT_BYTES));
         text.push('\n');
     }
     text

@@ -209,7 +209,24 @@ pub(in crate::cli) fn diagnose(
     let timeshift_text = text_of(&mut |buffer| {
         let _ = timeshift_command(services, paths, clock, &["status"], buffer);
     });
+    let own_names: Vec<String> = [&["hostname"][..], &["hostname", "-f"]]
+        .into_iter()
+        .filter_map(|args| {
+            let output = runner
+                .run(&crate::exec::Command::new(
+                    "hostname",
+                    &args[1..],
+                    std::time::Duration::from_secs(5),
+                ))
+                .ok()?;
+            output
+                .success()
+                .then(|| output.combined().trim().to_owned())
+        })
+        .collect();
+    let known = dg::known_values(&services.config, &own_names);
     let has_docker = has_tool("docker");
+    let redactor = services.logger.redactor();
     let sections = vec![
         Section {
             title: "Overview",
@@ -234,7 +251,7 @@ pub(in crate::cli) fn diagnose(
         Section {
             title: "Incidents",
             limit: 5000,
-            text: dg::incidents_section(paths),
+            text: dg::incidents_section(paths, &|text| dg::redact(text, redactor, &known)),
         },
         Section {
             title: "System",
@@ -252,22 +269,6 @@ pub(in crate::cli) fn diagnose(
             text: dg::log_section(paths),
         },
     ];
-    let own_names: Vec<String> = [&["hostname"][..], &["hostname", "-f"]]
-        .into_iter()
-        .filter_map(|args| {
-            let output = runner
-                .run(&crate::exec::Command::new(
-                    "hostname",
-                    &args[1..],
-                    std::time::Duration::from_secs(5),
-                ))
-                .ok()?;
-            output
-                .success()
-                .then(|| output.combined().trim().to_owned())
-        })
-        .collect();
-    let known = dg::known_values(&services.config, &own_names);
     let body = dg::assemble(&sections, services.logger.redactor(), &known);
     if print {
         writeln!(out, "{body}")

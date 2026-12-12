@@ -5,6 +5,7 @@
 - feat: `history show` überspringt beschädigte Zeilen und zählt sie (V-050); übrig gebliebene Prozesse eines Befehls bekommen nach dessen Ende ein SIGTERM (V-053); gemeinsame Prüfung `plain::positive` für einfache Zahlen (V-054); der History-Schnappschuss entsteht gleich mit Modus 0600 (V-055)
 - feat(borgcheck): die Prüfung wartet auf AIO vor der Sperre; die Restore-Stichprobe kommt aus dem ganzen Archiv (V-063); `systemctl --failed` als JSON
 - fix(backup): Dienste im Zustand restarting oder paused kommen in den Wiederanlauf-Plan (V-061)
+- fix(diagnose): Incident-Dateien werden erst geschwärzt und dann gekürzt; JSON-Felder (`"password": "…"`), Werte in Anführungszeichen und Werte aus mehreren Wörtern werden vollständig geschwärzt (V-066)
 - feat(signups): der Nachbau hält die Wartungssperre während des gesamten Builds, ein Nachtlauf startet nicht daneben (V-065)
 - feat(health): das Kernel-Log wird über alle Boots gelesen (`-b all`), nicht nur über den aktuellen (V-058)
 - feat(health): NVMe-Platten werden über ihr Gesundheits-Log beurteilt (Warnbits, Reserve, Verschleiß, Medienfehler), die Temperatur kommt auch aus `temperature.current`, und Exit-Bit 8 zählt auch ohne ATA-Tabelle (V-057)

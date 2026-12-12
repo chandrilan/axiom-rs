@@ -172,7 +172,7 @@ fn incidents_show_the_count_and_the_newest_three_newest_first() {
         );
     }
     bench.write("var/lib/axiom/incident-big.txt", &"x".repeat(2000));
-    let text = incidents_section(&bench.paths);
+    let text = incidents_section(&bench.paths, &|t| t.to_owned());
     assert!(
         text.starts_with("6 incident file(s) in total\n--- incident-big.txt\n"),
         "{text}"
@@ -183,7 +183,7 @@ fn incidents_show_the_count_and_the_newest_three_newest_first() {
     )));
     assert!(!text.contains("incident 2\n"));
     assert_eq!(
-        incidents_section(&Bench::new().paths),
+        incidents_section(&Bench::new().paths, &|t| t.to_owned()),
         "0 incident file(s) in total\n"
     );
 }
@@ -337,4 +337,39 @@ fn docker_is_optional() {
         docker_section(bench.runner.as_ref(), true),
         "server version: 27.3.1\n--- containers (name, state, status)\ncaddy running Up 2 days\n"
     );
+}
+
+#[test]
+fn json_fields_and_values_with_several_words_are_removed() {
+    let secrets = Redactor::new();
+    for (input, expected) in [
+        (
+            r#"{"user":"x","password": "correct horse \"b\"","n":1}"#,
+            r#"{"user":"x","password": "[REDACTED]","n":1}"#,
+        ),
+        (r#"{"api_key":12345678}"#, r#"{"api_key":"[REDACTED]"}"#),
+        (
+            r#"PASSWORD="two words" next=1"#,
+            "PASSWORD=[REDACTED] next=1",
+        ),
+        (
+            "db_password: correct horse battery",
+            "db_password=[REDACTED]",
+        ),
+    ] {
+        assert_eq!(redact(input, &secrets, &[]), expected, "{input}");
+    }
+}
+
+#[test]
+fn a_secret_at_the_cut_of_an_incident_file_is_gone_before_the_cut() {
+    let bench = Bench::new();
+    let secret = "s3cr3t-value-that-straddles";
+    let text = format!("{}{secret}\n", "x".repeat(1490));
+    bench.write("var/lib/axiom/incident-1.txt", &text);
+    let secrets = Redactor::new();
+    secrets.register(secret);
+    let section = incidents_section(&bench.paths, &|t| redact(t, &secrets, &[]));
+    assert!(!section.contains("s3cr3t"), "{section}");
+    assert!(section.contains("[REDACTED]"), "{section}");
 }
