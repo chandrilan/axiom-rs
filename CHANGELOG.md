@@ -2,6 +2,11 @@
 
 ## Unveröffentlicht
 
+- refactor: Nachtschritte als eine Liste `nightly::STEPS` (V-045), Verzeichnis `registry` der Zustandsdateien und Sperren mit Wächtertest (V-044), `cli/ops.rs` in ein Modul je Befehlsgruppe geteilt (V-043)
+- feat(check): `axiom check` meldet nicht eingeschaltete Timer und alte Cron-Zeilen (V-047)
+- feat(versions): Versionsquellen per `[[monitor.version]]` frei konfigurierbar (Container-Label, Log-Muster oder Befehl; V-048)
+- feat(tick): Schalter `TICK_SYSTEMD_SCOPE` startet Jobs in einem eigenen systemd-Scope (V-046, Standard aus)
+
 - chore: Skelett (Cargo-Projekt, `make check`, Pre-Push-Hook, CLAUDE.md)
 - feat: Grundgerüst (Phase B): Konfiguration (TOML), Fehler und Exit-Codes, Pfade, Schwärzung, Log, Prozessaufruf mit Zeitlimit, Sperren, Laufmarker, Historie (SQLite), Meldungen (Matrix, Mail, Datei), Zeitplan (Ausdrücke, Slots, Entscheidung), CLI (`version`, `help`, `config validate`)
 - feat: Health (Phase C, Schritt 1): SMART, RAID, Kernel-Log, Zustandsdatei, `axiom health [status]`

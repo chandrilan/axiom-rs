@@ -50,3 +50,10 @@ Alle 17 Hypothesen am Code geprüft; die Review-Datei ist gelöscht.
 - **Review 2026-12-12 (frischer Subagent):** behoben: Rotation von `axiom.log` per Kopieren und Kürzen (offene Schreiber verlieren keine Zeilen), `setup` blockiert `config migrate` nicht mehr, `/dist` ignoriert, Trockenläufe werden nicht als Befehl vermerkt, Formatprüfung nur als root, Nicht-ASCII bei `log-sample`, Log-Stufe nur bei `level=` ohne Groß-/Kleinschreibung. Offen (selten): `config sync` kann eine Datei mit einer Zeile `[…` mitten in einem mehrzeiligen Wert nicht ergänzen (Fehler, nichts wird beschädigt).
 - **V-027 nicht umgesetzt:** JSON-Parser nur mit Fixtures aus echten Ausgaben (V-006).
 
+## 2026-12-12 V-043 bis V-048
+
+- **V-046 als `systemd-run --scope`:** ein Scope führt das Programm selbst aus (kein Dienst, der von systemd gestartet wird), darum bleibt die vererbte Jobsperre offen. Ein transienter Dienst bekäme den Dateideskriptor nicht. Schalter `TICK_SYSTEMD_SCOPE` in `config.toml`, gelesen ohne die übrige Konfiguration zu prüfen (der Takt bleibt still). Standard aus, bis der Server es erprobt hat.
+- **V-048:** eingebaute Quellen (Debian, Authelia, MAS, lk-jwt) bleiben; ein Eintrag mit gleichem Namen ersetzt sie. Zustandsschlüssel ist der kleingeschriebene Name. Programme in `command` brauchen einen absoluten Pfad; ein Log-Muster braucht eine Gruppe für die Version; es gilt die neueste Startzeile.
+- **V-043:** reine Verschiebung; Untermodule in `cli/ops/`, Hilfen bleiben in `cli/ops.rs`. `cli.rs` bleibt ungeteilt (Befehlsverteilung und ihre Tests).
+- **V-044:** `registry::ITEMS` ist die einzige Beschreibung; ein Test sucht im Quelltext nach Dateinamen-Literalen und schlägt fehl, wenn eines fehlt.
+

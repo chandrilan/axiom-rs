@@ -75,6 +75,8 @@ pub trait Spawner {
 #[derive(Debug)]
 pub struct SystemSpawner {
     log: Option<PathBuf>,
+    /// `TICK_SYSTEMD_SCOPE`: every job runs in its own systemd scope (V-046).
+    scope: bool,
 }
 
 impl SystemSpawner {
@@ -84,8 +86,48 @@ impl SystemSpawner {
         let dir = paths.log_dir();
         Self {
             log: dir.is_dir().then(|| dir.join("cron.log")),
+            scope: scope_enabled(paths),
         }
     }
+
+    /// The same with the switch set by hand (tests).
+    #[must_use]
+    pub fn with_scope(mut self, scope: bool) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    /// The words in front of `env`: `setsid -f`, and with the switch
+    /// `systemd-run --scope` for the job's own cgroup, unit and journal
+    /// entry. A scope runs the program itself, so the inherited job lock
+    /// stays open.
+    fn launcher(&self, env: &[(&str, &str)]) -> Vec<String> {
+        let mut words = vec!["setsid".to_owned(), "-f".to_owned()];
+        if self.scope {
+            let job = env
+                .iter()
+                .find(|(key, _)| *key == "AXIOM_TICK_JOB")
+                .map_or("job", |(_, value)| *value);
+            words.extend(["systemd-run", "--scope", "--quiet", "--collect"].map(str::to_owned));
+            words.push(format!("--unit=axiom-job-{job}"));
+        }
+        words.push("env".to_owned());
+        words
+    }
+}
+
+/// Reads `TICK_SYSTEMD_SCOPE` from `config.toml` without validating the
+/// rest: the tick stays silent and must not fail on a bad file.
+fn scope_enabled(paths: &Paths) -> bool {
+    std::fs::read_to_string(crate::lists::config_file(paths))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|table| {
+            table
+                .get("TICK_SYSTEMD_SCOPE")
+                .and_then(toml::Value::as_bool)
+        })
+        .unwrap_or(false)
 }
 
 impl Spawner for SystemSpawner {
@@ -101,8 +143,9 @@ impl Spawner for SystemSpawner {
                 .and_then(|f| OpenOptions::new().create(true).append(true).open(f).ok())
                 .map_or_else(Stdio::null, Stdio::from)
         };
-        let mut command = Command::new("setsid");
-        command.arg("-f").arg("env");
+        let words = self.launcher(env);
+        let mut command = Command::new(&words[0]);
+        command.args(&words[1..]);
         for (key, value) in env {
             command.arg(format!("{key}={value}"));
         }

@@ -715,3 +715,37 @@ fn a_dry_run_only_says_it_would_start_the_boot_recovery() {
     assert!(rig.calls().is_empty());
     assert!(rig.log().contains("Dry run: would start the boot recovery"));
 }
+
+#[test]
+fn the_launcher_uses_a_systemd_scope_only_when_the_switch_is_on() {
+    let bench = Bench::new();
+    let spawner = SystemSpawner::new(&bench.paths);
+    assert_eq!(
+        spawner.launcher(&[("AXIOM_TICK_JOB", "backup")]),
+        ["setsid", "-f", "env"]
+    );
+    let scoped = spawner.with_scope(true);
+    assert_eq!(
+        scoped.launcher(&[("AXIOM_TICK_JOB", "backup")]),
+        [
+            "setsid",
+            "-f",
+            "systemd-run",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "--unit=axiom-job-backup",
+            "env"
+        ]
+    );
+}
+
+#[test]
+fn the_switch_is_read_from_the_config_file() {
+    let bench = Bench::new();
+    assert!(!SystemSpawner::new(&bench.paths).scope);
+    bench.write("etc/axiom/config.toml", "TICK_SYSTEMD_SCOPE = true\n");
+    assert!(SystemSpawner::new(&bench.paths).scope);
+    bench.write("etc/axiom/config.toml", "this is not toml [[");
+    assert!(!SystemSpawner::new(&bench.paths).scope);
+}
