@@ -2,7 +2,19 @@
 
 Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), kein Workspace. Das Verhalten steht in `docs/behaviour/`, die Entscheidungen in `DECISIONS.md`.
 
-## Module (Stand Phase B)
+## Überblick
+
+```
+ main.rs ──► cli ──► Befehl (ops/<Gruppe>) ──► Fachmodul (backup, updates, monitor, …)
+                                                   │
+             ┌────────────────┬──────────────┬─────┴──────┬───────────┐
+           Runner          Notify/Http      history       lock/state   paths/config
+     (Fremdprogramme)   (Matrix, Mail)     (SQLite)   (flock, Marker)  (Wurzel, TOML)
+```
+
+Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwurzel) von außen. Tests tauschen sie gegen Attrappen und aufgezeichnete Ausgaben aus; produktiv sind es `SystemRunner`, `UreqHttp` und `Paths::system()`.
+
+## Module
 
 | Modul | Aufgabe |
 |-------|---------|
@@ -48,13 +60,21 @@ Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), ke
 | `stateformat` | Formatnummer des Zustandsverzeichnisses; ein neuerer Stand wird verweigert (V-030) |
 | `upgrade_notes` | `upgrade-notes [Bereich]`: die Listen aus `docs/major-upgrades.md`, eingebettet |
 | `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
+| `apps` | `apps update [--now]`: wöchentliche Nextcloud-App-Updates am festgelegten Wochentag |
+| `borgcheck` | `borg check [--full\|--quick]`: Prüfung beider Borg-Repositories, danach Restore-Stichprobe |
+| `offsite` | Server-Seite der Zweitkopie: `offsite serve` (erzwungener SSH-Befehl des Pull-Benutzers, gibt `rrsync` die echte Ein- und Ausgabe) und `offsite check` |
+| `pi` | Die Pi-Jobs als Unterbefehle (`offsite-pi pull`, `scrub`, `disk-check`, `update`); der Pi hat keine AXIOM-Konfiguration |
+| `selfupdate` | `self-update`: Release holen, SHA-256 und Selbsttest prüfen, Datei per Hardlink und `rename` tauschen, `axiom.prev` als Rückfall |
+| `signals` | HUP, INT, TERM werden nur vermerkt; der Prozess-Läufer stoppt das laufende Programm und liefert Exit 128 + Signal |
+| `signups` | Anmeldeseite: Meldungen aus der Warteschlange, wöchentlicher Neubau (standardmäßig aus) |
+| `tools` | `tools check`/`status`: Versionen der Kernwerkzeuge, SMART-Daemon |
+| `dryrun` | Pläne für `--dry-run`: sammelt Tatsachen, bewertet sie, ändert nichts |
+| `stateview` | `state show [--json]`: alle Zustandsdateien lesbar anzeigen |
+| `smartctl`, `dockerps`, `failedunits` | Parser für `smartctl -j`, `docker ps --format json`, `systemctl --failed`; unbekanntes Format ist ein Fehler, nie stilles „gesund“ |
+| `plain`, `banner` | einfache Zahlenprüfung; die Krabbe bei `--version` auf einem Terminal |
 
 Schnittstellen zur Außenwelt (`Runner`, `Http`, `Notify`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein (`RoutedRunner` antwortet je Kommandozeile, `RecordingNotify` merkt sich Meldungen).
 
-## Fluss eines verändernden Laufs (Ziel für Phase C)
+## Fluss eines verändernden Laufs
 
 1. `Locks::maintenance()` (belegt: Lauf überspringen), 2. `RunState::begin` (alter Marker: Abbruch), 3. Phasen mit `set_phase`, Werkzeuge über `Runner`, Ereignisse in `History`, Meldungen über `Notifier`, 4. `finish` nach geprüften Nachbedingungen, sonst `conclude` beim Beenden.
-
-## Noch nicht im Grundgerüst
-
-Logrotation, Signalbehandlung (HUP/INT/TERM mit Nachlaufzeit der Kindprozesse) und Aufräum-Hooks, Vererbung der Nachtsperre an die Schritte, `umask 077`, `config sync`/`migrate`, Borg-Prüfung, `apps update`, Signups, Offsite und Diagnose. Diese gehören zu Phase C (Schritt 3 und 4).

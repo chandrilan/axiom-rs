@@ -76,3 +76,7 @@ Alle 17 Hypothesen am Code geprüft; die Review-Datei ist gelöscht.
 Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichnet werden. Der Test nutzt deshalb den von smartctl dokumentierten Aufbau (`nvme_smart_health_information_log`), eingebettet im Test. Fehlt ein Feld des Logs, ist das ein unbekanntes Format und keine gesunde Platte. Sobald eine NVMe-Platte vorhanden ist, wird die echte Ausgabe als Fixture aufgenommen.
 
 - 2026-12-12: Logo liegt in `assets/logo/` (SVG ohne Schriftart). Die Krabbe bei `axiom --version` erscheint nur auf einem Terminal, weil `self-update` und Skripte die eine Zeile `axiom X.Y.Z` lesen.
+
+## 2026-12-12 V-004 umgesetzt
+
+- Der erste echte Release ist veröffentlicht (0.1.0, danach 0.1.1 mit kurzen Dateinamen, 0.1.2, 0.1.3): statisch gelinkte Dateien `axiom-x86_64` und `axiom-aarch64` mit `.sha256` über ein GitHub-Release, gebaut mit `scripts/release.sh` auf dem Laptop des Betreibers. Server und Pi laufen seit dem 2026-12-12 darauf. Der Vorschlag ist aus der Liste gelöscht.

@@ -1,0 +1,115 @@
+# Betriebshandbuch
+
+Für den Alltag mit AXIOM: was nachts passiert, wo man nachsieht und was bei Störungen zu tun ist. Genaues Verhalten je Bereich steht in [behaviour/](behaviour/README.md).
+
+## Wie die Teile zusammenhängen
+
+```
+systemd-Timer  axiom-tick.timer   (jede Minute)   ──►  axiom tick  ──►  startet fällige Jobs
+               axiom-monitor.timer (alle 10 Min.) ──►  axiom monitor run (nur lesend)
+
+Jobs des Takts: nightly · recovery-check · dyndns · previews · borg-check · tools-check
+```
+
+Der Takt entscheidet je Minute, welche Jobs laut Zeitplan fällig sind, und startet sie in einem eigenen `systemd-run --scope`. Jeder Job hält Sperren: nie zwei verändernde Läufe gleichzeitig. Ist die Wartungssperre belegt, wird ein Lauf übersprungen oder zurückgestellt und vom Takt später wiederholt.
+
+## Der Nachtlauf (`nightly`, 03:00)
+
+Dauert im Regelfall 13 bis 16 Minuten. Reihenfolge:
+
+0. Vorab: liegt ein alter Laufmarker, stellt die Recovery zuerst Dienste und AIO wieder her
+1. `backup`: lokales Borg-Backup und Nextcloud-AIO-Tagesbackup
+2. `timeshift`: Snapshot (nur wenn aktiv)
+3. `updates`: apt, Docker-Container (Watchtower), Rückfall-Images; die Richtlinie verlangt ein bestätigtes Backup
+4. `apps`: Nextcloud-Apps (nur am festgelegten Wochentag)
+5. `reboot`: Entscheidung; wenn nötig und sicher, Neustart mit anschließender Recovery
+6. **Eine** Matrix-Nachricht mit allem Wichtigen: Container-Updates zuerst, der Rest kurz
+
+Ein fehlgeschlagener Schritt bricht die Nacht nicht ab; die Zusammenfassung nennt je Schritt `ok`, `WARNING` oder `FAILED` mit Dauer.
+
+```sh
+axiom nightly --dry-run    # Reihenfolge und übersprungene Schritte, ändert nichts
+axiom notify nightly-sample   # die Nachtmeldung einmal mit Beispieldaten ansehen
+axiom status                  # enthält das Ergebnis der letzten Nacht
+```
+
+Wird der Lauf unterbrochen (Signal, Absturz, Stromausfall), bleibt der Laufmarker `active-run` stehen. Der nächste Boot oder der `recovery-check` stellt Dienste und AIO wieder her; höchstens drei Versuche je Boot, dann gibt es einen Alarm.
+
+## Wo man nachsieht
+
+| Frage | Befehl |
+|-------|--------|
+| Wie geht es allem? | `axiom status` (`--json` für Maschinen) |
+| Was ist passiert? | `axiom history show --days 1` (Filter: `--month`, `--kind`, `--grep`) |
+| Wie groß ist das Archiv? | `axiom history status` |
+| Welche Zustandsdateien gibt es? | `axiom state show` |
+| Was meldet die Gesundheitsprüfung? | `axiom health` |
+| Wann laufen die Jobs? | `axiom schedule` |
+| Läuft der Monitor? | `axiom monitor status` |
+| Welche Updates stehen an? | `axiom updates simulate`, `axiom updates check` |
+| Welche alten Images liegen als Rückfall bereit? | `axiom updates rollback` |
+| Logs | `/var/log/axiom/axiom.log`, `cron.log` (rotiert ab 2 MiB, 30 Stände, 30 Tage) |
+| Etwas Merkwürdiges, das man weitergeben will | `axiom diagnose` (geschwärzter Export) |
+
+Fehlgeschlagene verändernde Läufe legen **Vorfälle** (`incident-*.txt` im Zustandsverzeichnis) und Beweisdateien (`evidence/`, geschwärzt, höchstens 256 KiB, die zehn neuesten je Art) ab. Sie bleiben, bis man sie löscht.
+
+## Meldungen
+
+Matrix (direkt per HTTP) → E-Mail → Datei in `undelivered/`. Zwei Räume: Info und Alarm. Der Monitor meldet erst ab einer Schwelle in Folge (`MONITOR_THRESHOLD`), erinnert nach `MONITOR_REMIND_HOURS` und sendet eine Entwarnung.
+
+```sh
+axiom notify test info "Hallo"     # Zustellung prüfen
+axiom notify test alert "Hallo"
+axiom monitor hold 120             # Alarme 2 Stunden still (Standard 60, höchstens 1440)
+axiom monitor release              # Stille aufheben
+```
+
+## Vor einer Wartung
+
+```sh
+axiom schedule pause all 2h        # keine Jobs starten
+axiom monitor hold 120             # Monitor still
+# ... Wartung ...
+axiom schedule resume all
+axiom monitor release
+```
+
+Verändernde Befehle (`backup run`, `updates run`, `reboot run`, `aio backup`, `timeshift snapshot`, …) halten die Wartungssperre. Läuft gerade etwas, antworten sie mit „Lauf übersprungen“, statt sich einzumischen.
+
+## Backups prüfen
+
+```sh
+axiom borg check               # beide Repositories, nach Datum (Standard)
+axiom borg check --quick       # schneller
+axiom borg check --full        # volle Prüfung
+```
+
+Der wöchentliche Lauf (`borg-check`, sonntags 06:00) enthält eine Restore-Stichprobe aus dem ganzen Archiv (`BORG_RESTORE_SAMPLE`). Eine **vollständige Wiederherstellung** von Hand zu üben, bleibt Aufgabe des Betreibers (halbjährlich). Die Borg-Passphrase des Offsite-Repositorys liegt nirgends dauerhaft; Restore-Tests geben sie interaktiv ein.
+
+## Der Raspberry Pi
+
+Der Pi (Zweitkopie bei Dritten) ist nur über Tor erreichbar und startet nie von selbst neu. Seine Jobs:
+
+| Befehl | Zweck |
+|--------|-------|
+| `axiom offsite-pi pull` | zieht die Sicherung vom Server (mit Snapshot) |
+| `axiom offsite-pi scrub [--dry-run]` | Btrfs-Scrub, Auswertung der Gerätezähler |
+| `axiom offsite-pi disk-check [--boot]` | Platten-Wächter, SMART- und Zählerwarnung |
+
+Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite serve` ist der erzwungene Befehl des Pull-Benutzers und nicht für den Handgebrauch. Bleibt der Pull aus, meldet der Server nach `OFFSITE_PULL_OVERDUE_SECONDS`. Nach einem Neustart des Pi muss eine Person vor Ort die Backup-Platte einschalten.
+
+## Typische Störungen
+
+| Symptom | Nachsehen / tun |
+|---------|-----------------|
+| Dienste nach der Nacht nicht oben | `axiom status`, dann `axiom boot recover`; Vorfall und Beweise im Zustandsverzeichnis |
+| „Wartungssperre belegt“ | `axiom status` zeigt den Lauf; nicht von Hand in `/run/axiom/locks` eingreifen |
+| Monitor still, obwohl etwas kaputt ist | `axiom monitor status`: steht ein `hold`? `axiom monitor release` |
+| Takt läuft nicht | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
+| Fehler in `schedule.conf` | der Takt nimmt dann alle Standards; `axiom schedule check` zeigt die Zeile |
+| Neue Version verursacht Probleme | `sudo axiom self-update --rollback` |
+| Zustandsformat „zu neu“ | die Datei wurde von einer neueren Version geschrieben; nur `self-update`, `diagnose` und `check` laufen noch |
+
+## Große Versionssprünge
+
+`axiom upgrade-notes` zeigt Checklisten für Debian, Nextcloud und andere Dienste (Quelle: [major-upgrades.md](major-upgrades.md)). Die Nachtmeldung weist auf Major-Sprünge hin (Debian, Nextcloud) und auf Minor-Sprünge bei Authelia, MAS und lk-jwt; das ist ein Hinweis, kein Alarm.
