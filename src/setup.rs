@@ -94,40 +94,44 @@ pub fn synced(kind: Kind, existing: Option<&str>) -> Result<(String, Vec<String>
     if missing.is_empty() {
         return Ok((text.to_owned(), added));
     }
-    let mut out = String::new();
+    // Candidates: before each line that starts with `[`, then the end. A `[`
+    // line inside a multi-line value gives a different table or none at all,
+    // so the first candidate that keeps every old value and puts every new
+    // key at the top level wins.
+    let mut candidates = Vec::new();
     let mut offset = 0;
-    let mut inserted = false;
     for line in text.split_inclusive('\n') {
-        if !inserted && line.trim_start().starts_with('[') {
-            out.push_str(&text[..offset]);
-            ensure_blank_line(&mut out);
-            out.push_str("# added by 'axiom config sync'\n");
-            out.push_str(&block);
-            out.push('\n');
-            out.push_str(&text[offset..]);
-            inserted = true;
-            break;
+        if line.trim_start().starts_with('[') {
+            candidates.push(offset);
         }
         offset += line.len();
     }
-    if !inserted {
-        out.push_str(text);
+    candidates.push(text.len());
+    for at in candidates {
+        let mut out = String::from(&text[..at]);
         if !out.is_empty() {
             ensure_blank_line(&mut out);
         }
         out.push_str("# added by 'axiom config sync'\n");
         out.push_str(&block);
+        if at < text.len() {
+            out.push('\n');
+            out.push_str(&text[at..]);
+        }
+        let Ok(check) = out.parse::<toml::Table>() else {
+            continue;
+        };
+        let kept = table
+            .iter()
+            .all(|(key, value)| check.get(key) == Some(value));
+        if kept && missing.iter().all(|k| check.contains_key(*k)) {
+            return Ok((out, added));
+        }
     }
-    let check = out
-        .parse::<toml::Table>()
-        .map_err(|e| Error::failure(format!("{}: {}", file_name(kind), e.message())))?;
-    if missing.iter().any(|k| !check.contains_key(*k)) {
-        return Err(Error::failure(format!(
-            "{}: the new settings did not end up at the top level.",
-            file_name(kind)
-        )));
-    }
-    Ok((out, added))
+    Err(Error::failure(format!(
+        "{}: the new settings could not be placed at the top level.",
+        file_name(kind)
+    )))
 }
 
 fn ensure_blank_line(text: &mut String) {

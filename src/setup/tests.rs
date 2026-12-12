@@ -109,6 +109,18 @@ fn sync_adds_only_what_is_missing_and_says_so() {
 }
 
 #[test]
+fn sync_skips_a_bracket_line_inside_a_multi_line_value() {
+    let existing = "CONFIG_VERSION = 1\nNOTE = \"\"\"\nfirst\n[not a table]\nlast\"\"\"\nLIST = [\n[1],\n[2],\n]\n[monitor]\nX = 1\n";
+    let (text, added) = synced(Kind::Local, Some(existing)).unwrap();
+    assert!(!added.is_empty());
+    let table: toml::Table = text.parse().unwrap();
+    assert_eq!(table["NOTE"].as_str(), Some("first\n[not a table]\nlast"));
+    assert!(table.contains_key(added[0].as_str()));
+    assert_eq!(table["monitor"]["X"].as_integer(), Some(1));
+    assert!(text.starts_with(existing.split("[monitor]").next().unwrap()));
+}
+
+#[test]
 fn sync_gives_up_while_a_maintenance_run_is_active() {
     let b = Bench::new();
     let (logger, _) = chatty_logger();
