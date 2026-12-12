@@ -27,7 +27,7 @@ Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), ke
 | `job` | `Env`: alles, was ein ändernder Auftrag von außen braucht (Pfade, `Runner`, Logger, `Notify`, Historie, Fakten, Uhr) |
 | `storage` | Prüfung von Einhängepunkt, freiem Platz und Inodes (`mountpoint`, `df`) mit den Texten von Bash |
 | `timeshift` | Nächtlicher Snapshot (Plattenprüfung, `timeshift --create`, Prüfung auf der Platte, eigene Aufbewahrung der `axiom nightly`-Snapshots), `status`, `setup` (Konfiguration ableiten, Kopie, `--dry-run`, `--restore`) |
-| `lists` | Die vier versionierten Listen (`backup-targets`, `managed-compose`, `database-compose`, `healthcheck-urls`; vorläufig in `/etc/axiom`): Syntaxprüfung, Existenzprüfung, Meldungen wie Bash, `lists::validate` |
+| `lists` | Die vier Listen als Tabellen in `config.toml` (`[backup] targets`, `[healthcheck] urls`, `[[compose]]` mit `database = true`): Syntaxprüfung, Existenzprüfung, Meldungen wie Bash, `lists::validate`; das alte Zeilenformat liest nur `config migrate` |
 | `backup` | Lokales Borg-Backup: Plattenprüfung mit Freiräumen (97 %), Dienstplan (`backup-services`), Stopp, `borg create`, Wiederherstellung mit Prüfung und Wartezeit, Datenbank-Images in der Lücke, Frischemarker, Pflege; `Backup::run` stellt auf jedem Weg die Dienste wieder her und meldet, ob der Laufmarker „sicher" ist |
 | `aio::control` | AIO steuern: Stopp und Start (`STOP_CONTAINERS`/`START_CONTAINERS` über `/daily-backup.sh` im Mastercontainer), Tagesbackup mit höchstens drei Versuchen, Selbst-Update des Mastercontainers (warten oder zweiter Aufruf), Prüfung des Ergebnisses (Skriptausgabe, Borg-Container, Borg-Log, Wiederkehr in den Leerlauf), Frischemarker `last-successful-aio-backup`; verlangt `Held` (Wartungssperre plus exklusives `aio-borg`) |
 | `services` | Verwaltete Compose-Dienste: Plan erfassen, in umgekehrter Reihenfolge stoppen, wiederherstellen (Wiederholung, Wartezeit, Alarm), Ruhezustand prüfen; gemeinsam für `backup` und `updates` |
@@ -39,6 +39,13 @@ Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), ke
 | `nightly` | `nightly`, `notify nightly-sample`: Nachtlauf (Sperre `nightly`, Fakten-Datei, Schritte als Kindprozesse `axiom <Befehl>` mit `AXIOM_NIGHTLY_STEP=1`, Zusammenfassung, Meldung, `last-nightly`); `nightly::layout` (Nachtmeldung aus Fakten, Text und HTML), `nightly::state` (`last-nightly`, `settle_reboot_pending`), `nightly::measure` (Ereignisse `mnt`); Schritte hinter dem Trait `Steps` austauschbar |
 | `tick` | `tick [--dry-run]`, `schedule …`: Zeitplan (`tick::conf`: Jobs, Ausdrücke, Aufholfrist), Zustand je Job (`tick::state`, Datei `schedule-state`), Entscheidung (`schedule::decide`, rein), Jobstart über `Spawner` (`setsid -f env … axiom …`, Jobsperre per `dup` an das Kind vererbt), Zurückstellung (`defer`), Heilung des Monitors; `tick::command` für die Bedienung (`check`, `pause`, `resume`, `run`, `reset`, `show`, `set`, `catchup`) |
 | `recovery` | `boot recover`: Boot-Klassifizierung (`recovery::boot`: erster Start, gleicher Boot, geplanter oder ungeplanter Neustart, Marker-Prüfung), Versuchsbudget (3 je Boot, ein Alarm), Docker und Mounts abwarten, Dienstplan wiederherstellen, AIO sicherstellen, Prüfung (12×60 s), Boot festhalten, geplanten Neustart bestätigen (`last-nightly` setzen); `recovery::status` für `axiom status` (nur lesend) |
+| `setup` | `setup`, `config sync`, `check`: private Verzeichnisse, fehlende Schlüssel nach dem Schema ergänzen (vorhandenes bleibt), systemd-Units, Vorabprüfung |
+| `migrate` | `config migrate`: alte `.conf`- und `.list`-Dateien einmalig in `config.toml` und `secrets.toml`, alles oder nichts, alte Dateien nach `pre-toml/` |
+| `units` | Die vier systemd-Units (Takt und Monitor, je Service und Timer); `setup` schreibt sie, `setup --enable-timers` startet die Timer |
+| `logrotate` | Rotation von `axiom.log` und `cron.log` (2 MiB, 30 gzip-Stände, 30 Tage), vor jedem Befehl |
+| `diagnose` | `diagnose [--print]`: geschwärzter Export (erst schwärzen, dann kürzen) |
+| `stateformat` | Formatnummer des Zustandsverzeichnisses; ein neuerer Stand wird verweigert (V-030) |
+| `upgrade_notes` | `upgrade-notes [Bereich]`: die Listen aus `docs/major-upgrades.md`, eingebettet |
 | `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
 
 Schnittstellen zur Außenwelt (`Runner`, `Http`, `Notify`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein (`RoutedRunner` antwortet je Kommandozeile, `RecordingNotify` merkt sich Meldungen).

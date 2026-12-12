@@ -32,4 +32,12 @@
 - fix: Schwärzung auch bei vergifteter Sperre (F-009); temporäre Dateien exklusiv angelegt (F-005)
 - fix(updates): Watchtower-Compose darf `WATCHTOWER_CLEANUP=false` haben (V-031)
 - docs: umgesetzte Vorschläge gelöscht; V-040 bis V-042 neu; Review-Datei entfernt
+- feat: `--dry-run` für verändernde Befehle (V-015), `self-update` mit Prüfsumme, Selbsttest und `--rollback` (V-018, V-030), `signups`, `diagnose`, `notify test`, `lists validate`
+- fix: Review vom 2026-12-11 (F-001, F-002, F-005, F-009), `WATCHTOWER_CLEANUP=false` ist erlaubt (V-031)
+- feat: Rotation der Logdateien, `setup`, `check`, `config sync`, `config migrate`, Listen in `config.toml` (V-026), kurze Geheimnisse werden verweigert (V-041), Befehlsverlauf
+- feat: `updates check` (V-033), `nightly --dry-run` (V-042), Logordner in den Borg-Ausschlüssen (V-037)
+- feat: `SELF_UPDATE_REPO` (V-040), Formatnummer des Zustands (V-030), Versionssprung-Hinweise und `upgrade-notes` (V-009, V-035)
+- feat(monitor): Log-Prüfung auf Fehler und Warnungen, aus bis konfiguriert, `monitor log-sample` (V-034)
+- feat: systemd-Units für Takt und Monitor, Boot-Recovery durch den Takt, `setup --enable-timers` (V-017, V-020, V-021); `monitor:cron` heißt `monitor:timer`
+- test: Eigenschaftstests mit `proptest` (V-029); build: `scripts/release.sh`, `make release` (V-004)
 
