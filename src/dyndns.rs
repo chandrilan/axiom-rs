@@ -265,27 +265,22 @@ impl<'a> Dyndns<'a> {
     fn quick_ipv6(&self) -> String {
         let command = Command::new(
             "ip",
-            &["-6", "-o", "addr", "show", "scope", "global"],
+            &["-j", "-6", "addr", "show", "scope", "global"],
             Duration::from_secs(15),
         );
         let output = self.probe(&command, &[]);
         if !output.success() {
             return String::new();
         }
-        let mut found: Vec<String> = output
-            .stdout
-            .lines()
-            .filter(|l| {
-                !["temporary", "deprecated", "tentative"]
-                    .iter()
-                    .any(|w| l.contains(w))
-            })
-            .filter_map(|l| l.split_whitespace().nth(3))
-            .map(|a| a.split('/').next().unwrap_or_default().to_owned())
-            .filter(|a| valid_ipv6(a))
-            .collect();
-        found.sort();
-        found.join(",")
+        match parse_global_ipv6(&output.stdout) {
+            Ok(found) => found.join(","),
+            Err(reason) => {
+                self.env.logger.warn(&format!(
+                    "The output of ip -j has an unknown format ({reason}); the IPv6 addresses are unknown. Update AXIOM or iproute2."
+                ));
+                String::new()
+            }
+        }
     }
 
     /// The public IPv4 address as the FRITZ!Box reports it by `UPnP`; empty if
@@ -805,6 +800,46 @@ pub fn status(
             "dyndns: LiveKit node IP not managed (LIVEKIT_ENV_FILE and LIVEKIT_COMPOSE_FILE are empty)"
         );
     }
+}
+
+/// The global IPv6 addresses of `ip -j -6 addr show scope global` (no
+/// temporary, deprecated or tentative ones), sorted.
+///
+/// # Errors
+///
+/// A text with the reason if the output is not the expected JSON array.
+fn parse_global_ipv6(text: &str) -> std::result::Result<Vec<String>, String> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    let interfaces = root.as_array().ok_or("not a list")?;
+    let mut found = Vec::new();
+    for interface in interfaces {
+        let infos = interface
+            .get("addr_info")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("an interface has no addr_info")?;
+        for info in infos {
+            // The kernel output ends every list with an empty object.
+            let Some(local) = info.get("local").and_then(serde_json::Value::as_str) else {
+                if info.as_object().is_some_and(serde_json::Map::is_empty) {
+                    continue;
+                }
+                return Err("an address has no local field".to_owned());
+            };
+            let flag = |key: &str| info.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+            if flag("temporary") || flag("deprecated") || flag("tentative") {
+                continue;
+            }
+            if valid_ipv6(local) {
+                found.push(local.to_owned());
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 #[cfg(test)]

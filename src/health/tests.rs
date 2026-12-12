@@ -81,15 +81,47 @@ fn server(bench: &Bench) -> std::collections::HashMap<&'static str, String> {
     read
 }
 
+/// Routes the kernel journal; the texts are `short-iso` lines that become
+/// `-o json` entries.
 fn journal(bench: &Bench, since: i64, warning: &str, info: &str) {
     bench.route(
-        &format!("journalctl -k -p warning --since @{since} --no-pager -o short-iso"),
-        warning,
+        &format!("journalctl -k -p warning --since @{since} --no-pager -o json"),
+        &journal_json(warning),
     );
     bench.route(
-        &format!("journalctl -k -p info --since @{since} --no-pager -o short-iso"),
-        info,
+        &format!("journalctl -k -p info --since @{since} --no-pager -o json"),
+        &journal_json(info),
     );
+}
+
+/// `<time> <host> kernel: <message>` lines as `journalctl -o json` entries.
+fn journal_json(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let mut parts = line.splitn(4, ' ');
+        let (time, host, _identifier, message) = (
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+            parts.next().unwrap_or(""),
+        );
+        let stamp = jiff::fmt::strtime::parse("%Y-%m-%dT%H:%M:%S%z", time)
+            .unwrap()
+            .to_timestamp()
+            .unwrap();
+        out.push_str(
+            &serde_json::json!({
+                "SYSLOG_IDENTIFIER": "kernel",
+                "_HOSTNAME": host,
+                "MESSAGE": message,
+                "PRIORITY": "4",
+                "__REALTIME_TIMESTAMP": (stamp.as_microsecond()).to_string(),
+            })
+            .to_string(),
+        );
+        out.push('\n');
+    }
+    out
 }
 
 fn archive(bench: &Bench, kind: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
@@ -693,12 +725,45 @@ fn the_real_firewall_noise_of_the_server_is_filtered() {
     bench
         .runner
         .route_error("smartctl --version", "no smartctl");
-    journal(&bench, SINCE_DEFAULT, &fixture("journal-kernel"), "");
+    let real = crate::testing::json_fixture("srv", "journalctl-k-p-warning-o-json.txt");
+    bench.route(
+        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &real,
+    );
+    bench.route(
+        &format!("journalctl -k -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
+        "",
+    );
     assert_eq!(run(&env(&bench, NOW)), 0);
     assert!(
         archive(&bench, "kern").is_empty(),
         "UFW lines are dropped before counting"
     );
+}
+
+#[test]
+fn a_journal_in_an_unknown_format_is_a_notice_and_the_cursor_stays() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    bench.route(
+        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
+        "2026-12-10T02:00:01+0100 srv kernel: ata2: hard resetting link\n",
+    );
+    bench.route(
+        &format!("journalctl -k -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
+        "",
+    );
+    assert_eq!(run(&env(&bench, NOW)), 0);
+    assert!(
+        bench
+            .read("var/lib/axiom/health-state.tsv")
+            .contains("kernel:unchecked\tnotice\t"),
+        "{}",
+        bench.read("var/lib/axiom/health-state.tsv")
+    );
+    assert_eq!(bench.read("var/lib/axiom/health-kernel-cursor"), "");
 }
 
 #[test]
@@ -708,7 +773,7 @@ fn an_unreadable_kernel_log_is_a_notice_and_the_cursor_stays() {
         .runner
         .route_error("smartctl --version", "no smartctl");
     bench.runner.route_error(
-        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o short-iso"),
+        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
         "cannot start journalctl",
     );
     assert_eq!(run(&env(&bench, NOW)), 0);

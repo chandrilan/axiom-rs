@@ -34,7 +34,11 @@ impl Net {
         };
         idle_routes(&net.base);
         net.on(FRITZ, 0, SOAP);
-        net.on("ip -6 -o addr", 0, "2: eth0    inet6 2001:db8::5/64 scope global dynamic\n2: eth0    inet6 2001:db8::99/64 scope global temporary dynamic\n");
+        net.on(
+            "ip -j -6 addr",
+            0,
+            &ip_json(&[("2001:db8::5", ""), ("2001:db8::99", "temporary")]),
+        );
         net.on("ipv4.icanhazip.com", 0, &format!("{V4}\n"));
         net.on("ipv6.icanhazip.com", 0, &format!("{V6}\n"));
         net.on("--config -", 0, "good 93.184.216.34\n");
@@ -226,7 +230,7 @@ fn a_missing_ipv6_is_no_problem_and_ipv4_is_sent_alone() {
     net.on("ipv6.icanhazip", 6, "");
     net.on("api6.ipify", 6, "");
     net.on("v6.ident.me", 6, "");
-    net.on("ip -6 -o addr", 0, "");
+    net.on("ip -j -6 addr", 0, "");
     assert!(rig.run(&net, NOW, true, true).unwrap());
     let sent = net.stdin.lock().unwrap().clone();
     assert!(sent[0].contains(&format!("&myip={V4}\"")), "{}", sent[0]);
@@ -369,13 +373,44 @@ fn a_reading_that_disagrees_with_the_answer_keeps_the_next_try_open() {
     let rig = Rig::new();
     let net = Net::new();
     // the router already reports the new prefix, the service still the old
-    net.on(
-        "ip -6 -o addr",
-        0,
-        "2: eth0 inet6 2001:db8:1::5/64 scope global\n",
-    );
+    net.on("ip -j -6 addr", 0, &ip_json(&[("2001:db8:1::5", "")]));
     assert!(rig.run(&net, NOW, true, true).unwrap());
     assert!(rig.state("dyndns-quick").contains("ok=0\n"));
+}
+
+/// `ip -j -6 addr` for one interface; the second field names a flag.
+fn ip_json(addresses: &[(&str, &str)]) -> String {
+    let mut infos: Vec<serde_json::Value> = addresses
+        .iter()
+        .map(|(local, flag)| {
+            let mut info =
+                serde_json::json!({"family": "inet6", "local": local, "scope": "global"});
+            if !flag.is_empty() {
+                info[*flag] = serde_json::json!(true);
+            }
+            info
+        })
+        .collect();
+    infos.push(serde_json::json!({}));
+    serde_json::json!([{"ifname": "eth0", "addr_info": infos}]).to_string()
+}
+
+#[test]
+fn the_real_ip_output_gives_the_global_addresses() {
+    let real = crate::testing::json_fixture("srv", "ip-j-6-addr-show-scope-global.txt");
+    let found = parse_global_ipv6(&real).unwrap();
+    assert!(
+        found.contains(&"2001:db8:0:2:0200:00ff:fe00:0001".to_owned()),
+        "{found:?}"
+    );
+    assert!(parse_global_ipv6("").unwrap().is_empty());
+    assert!(
+        parse_global_ipv6("2: eth0 inet6 ::1/64\n")
+            .unwrap_err()
+            .starts_with("not JSON")
+    );
+    assert_eq!(parse_global_ipv6("{}"), Err("not a list".to_owned()));
+    assert!(parse_global_ipv6(r#"[{"ifname":"x"}]"#).is_err());
 }
 
 fn caddy_rig(content: Option<&str>) -> (Rig, std::path::PathBuf) {

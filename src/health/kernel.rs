@@ -126,10 +126,54 @@ fn text_of(output: &Output) -> &str {
     }
 }
 
+/// One report line per journal entry of `journalctl -o json`, in the form
+/// `<time> <host> <identifier>: <message>`.
+fn entry_lines(text: &str, zone: &jiff::tz::TimeZone) -> Result<Vec<String>, String> {
+    let mut lines = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let number = index + 1;
+        let entry: Value =
+            serde_json::from_str(raw).map_err(|error| format!("line {number}: {error}"))?;
+        let message = match entry.get("MESSAGE") {
+            Some(Value::String(text)) => text.clone(),
+            // The journal gives a message with non-text bytes as a number list.
+            Some(Value::Array(bytes)) => {
+                let bytes: Option<Vec<u8>> = bytes
+                    .iter()
+                    .map(|b| b.as_u64().and_then(|n| u8::try_from(n).ok()))
+                    .collect();
+                String::from_utf8_lossy(
+                    &bytes.ok_or_else(|| format!("line {number}: bad MESSAGE"))?,
+                )
+                .into_owned()
+            }
+            _ => return Err(format!("line {number} lacks MESSAGE")),
+        };
+        let micros: i64 = entry
+            .get("__REALTIME_TIMESTAMP")
+            .and_then(Value::as_str)
+            .and_then(|t| t.parse().ok())
+            .ok_or_else(|| format!("line {number} lacks __REALTIME_TIMESTAMP"))?;
+        let field = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("-");
+        lines.push(format!(
+            "{} {} {}: {}",
+            format_epoch(micros / 1_000_000, zone, "%Y-%m-%dT%H:%M:%S%z"),
+            field("_HOSTNAME"),
+            field("SYSLOG_IDENTIFIER"),
+            message.replace('\n', " ")
+        ));
+    }
+    Ok(lines)
+}
+
 /// The kernel messages since `since`: warning and worse, plus the disk
 /// related info lines, without firewall noise; sorted, unique, the last
-/// [`MAX_LINES`]. `None` if the journal cannot be run at all.
-fn journal(run: &Run, since: i64) -> Option<Vec<String>> {
+/// [`MAX_LINES`]. An `Err` carries the sentence for the finding if the
+/// journal cannot be run or read.
+fn journal(run: &Run, since: i64) -> Result<Vec<String>, String> {
     let since = format!("@{since}");
     let base = |priority: &str| {
         Command::new(
@@ -142,26 +186,37 @@ fn journal(run: &Run, since: i64) -> Option<Vec<String>> {
                 &since,
                 "--no-pager",
                 "-o",
-                "short-iso",
+                "json",
             ],
             JOURNAL_TIMEOUT,
         )
     };
-    let warnings = run.env.runner.run(&base("warning")).ok()?;
-    let mut lines: Vec<String> = text_of(&warnings).lines().map(str::to_owned).collect();
+    let unreadable =
+        || "The kernel log could not be read: it is NOT confirmed free of disk errors.".to_owned();
+    let unknown = |reason: String| {
+        format!(
+            "The kernel log has an unknown format ({reason}): it is NOT confirmed free of disk errors; update AXIOM or systemd."
+        )
+    };
+    let warnings = run
+        .env
+        .runner
+        .run(&base("warning"))
+        .map_err(|_| unreadable())?;
+    let mut lines = entry_lines(text_of(&warnings), &run.env.zone).map_err(unknown)?;
     if let Ok(info) = run.env.runner.run(&base("info")) {
         lines.extend(
-            text_of(&info)
-                .lines()
-                .filter(|line| DISK_INFO.is_match(line))
-                .map(str::to_owned),
+            entry_lines(text_of(&info), &run.env.zone)
+                .map_err(unknown)?
+                .into_iter()
+                .filter(|line| DISK_INFO.is_match(line)),
         );
     }
     lines.retain(|line| !line.contains("[UFW BLOCK]"));
     lines.sort_unstable();
     lines.dedup();
     let start = lines.len().saturating_sub(MAX_LINES);
-    Some(lines.split_off(start))
+    Ok(lines.split_off(start))
 }
 
 fn read_cursor(run: &Run) -> i64 {
@@ -181,15 +236,14 @@ fn read_cursor(run: &Run) -> i64 {
 pub(super) fn run(run: &mut Run) {
     let now = run.env.now;
     let since = read_cursor(run);
-    let Some(lines) = journal(run, since) else {
-        // Not readable: the cursor stays, the finding stays open until a
-        // night where the log could be read.
-        run.report(
-            "kernel:unchecked",
-            Severity::Notice,
-            "The kernel log could not be read: it is NOT confirmed free of disk errors.",
-        );
-        return;
+    let lines = match journal(run, since) {
+        Ok(lines) => lines,
+        Err(sentence) => {
+            // Not readable: the cursor stays, the finding stays open until a
+            // night where the log could be read.
+            run.report("kernel:unchecked", Severity::Notice, &sentence);
+            return;
+        }
     };
     let mut counts: BTreeMap<&'static str, (u64, Severity, String)> = BTreeMap::new();
     for line in lines.iter().filter(|line| !line.is_empty()) {

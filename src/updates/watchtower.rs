@@ -434,6 +434,16 @@ mod tests {
     const GOOD: &str = r#"{"services":{"watchtower":{"image":"nickfedor/watchtower:latest","container_name":"watchtower","restart":"no","volumes":[{"type":"bind","source":"/var/run/docker.sock","target":"/var/run/docker.sock"}],"environment":{"WATCHTOWER_CLEANUP":"true","WATCHTOWER_DISABLE_CONTAINERS":"watchtower","WATCHTOWER_INCLUDE_STOPPED":"true","WATCHTOWER_NO_STARTUP_MESSAGE":"true","WATCHTOWER_RUN_ONCE":"true"}}}}"#;
 
     #[test]
+    fn the_real_resolved_compose_file_of_the_server_passes() {
+        let real =
+            crate::testing::json_fixture("srv", "docker-compose-config-format-json-watchtower.txt");
+        assert!(compose_matches(&real));
+        assert!(!compose_matches(
+            &real.replace("nickfedor/watchtower", "other/watchtower")
+        ));
+    }
+
+    #[test]
     fn the_reviewed_compose_file_passes_and_every_deviation_fails() {
         assert!(compose_matches(GOOD));
         for (from, to) in [

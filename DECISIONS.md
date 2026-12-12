@@ -48,7 +48,6 @@ Alle 17 Hypothesen am Code geprüft; die Review-Datei ist gelöscht.
 - **V-040:** `SELF_UPDATE_REPO` (absoluter Pfad): `--build` zieht dort fast-forward-only und baut aus diesem Klon, ohne Token.
 - **V-004:** `scripts/release.sh` und `make release`; der erste echte Release braucht den Laptop des Betreibers.
 - **Review 2026-12-12 (frischer Subagent):** behoben: Rotation von `axiom.log` per Kopieren und Kürzen (offene Schreiber verlieren keine Zeilen), `setup` blockiert `config migrate` nicht mehr, `/dist` ignoriert, Trockenläufe werden nicht als Befehl vermerkt, Formatprüfung nur als root, Nicht-ASCII bei `log-sample`, Log-Stufe nur bei `level=` ohne Groß-/Kleinschreibung. Offen (selten): `config sync` kann eine Datei mit einer Zeile `[…` mitten in einem mehrzeiligen Wert nicht ergänzen (Fehler, nichts wird beschädigt).
-- **V-027 nicht umgesetzt:** JSON-Parser nur mit Fixtures aus echten Ausgaben (V-006).
 
 ## 2026-12-12 V-043 bis V-048
 
@@ -57,3 +56,10 @@ Alle 17 Hypothesen am Code geprüft; die Review-Datei ist gelöscht.
 - **V-043:** reine Verschiebung; Untermodule in `cli/ops/`, Hilfen bleiben in `cli/ops.rs`. `cli.rs` bleibt ungeteilt (Befehlsverteilung und ihre Tests).
 - **V-044:** `registry::ITEMS` ist die einzige Beschreibung; ein Test sucht im Quelltext nach Dateinamen-Literalen und schlägt fehl, wenn eines fehlt.
 
+## 2026-12-12 V-027 (maschinenlesbare Ausgabe)
+
+- **Auf JSON umgestellt** (jeweils mit der echten Aufnahme als Fixture in `tests/fixtures/{srv,pi}/json/`, unbekanntes Format → laute Meldung statt stiller Annahme): `smartctl -j` (gemeinsamer Parser `smartctl`, Server und Pi; Rohwert aus `raw.string`, weil `raw.value` bei Temperatur und Stunden gepackt ist), `lsblk -J`, `borg create --json`, `borg list --json`, `docker ps --format json` (Modul `dockerps`), `ip -j`, `journalctl -o json` (die Berichtszeile wird aus Zeitstempel, Host, Kennung und Meldung neu gebaut, damit die Regeln unverändert greifen), auf dem Pi `btrfs --format json device stats`.
+- **Bleibt Text, bewusst:** `findmnt` (alle Aufrufe sind `-no` für einen Einzelwert), `systemctl is-active/is-enabled/is-system-running` (ein Wort und der Exit-Code), `systemctl --failed` (keine Aufnahme mit einer ausgefallenen Unit; nur die erste Spalte wird gelesen), `docker inspect --format` (ein vollständiges `inspect`-JSON enthält die Umgebung der Container, also Geheimnisse, und `run_logged` würde es protokollieren), `docker compose … --services/--images/-q` (Zeilenlisten sind die Schnittstelle), `docker ps` für Beweisdateien (nur zur Anzeige), `df -P`, `needrestart -b`, `dpkg-query -f`, `apt-get -s`, `timeshift --list`, `mdadm`, `dmesg`, `btrfs scrub status -R`, `subvolume show`, `filesystem show` (die Pi-Version 6.14 meldet für diese drei „output format json is unsupported“).
+- **Borg-Stichprobe:** die Dateiliste (`list --format {mode}{TAB}{size}{TAB}{path}{NUL}` mit `awk`) und die Prüfsumme (`--format {sha256}{NL}`) bleiben, weil das ein selbst festgelegtes, versioniertes Format ist und die Liste eines großen Archivs nicht vollständig gelesen werden darf (`awk` bricht nach 200 Kandidaten ab; `--json-lines` müsste bis zum Ende gelesen werden).
+- **Offen:** die Lock-Zeitüberschreitung von Borg ist nicht aufgenommen (`borg with-lock` hielt die Sperre nicht), der Pfad bleibt Exit-Code und Text.
+- **USB-Platte:** `smartctl -j` meldet bei `/dev/sdd` „Unknown USB bridge“ ohne Tabelle; der zweite Aufruf mit `-d sat` liefert sie. Exit 32 (ein Wert war einmal über der Schwelle) ist kein Fehler.

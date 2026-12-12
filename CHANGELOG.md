@@ -3,7 +3,8 @@
 ## Unveröffentlicht
 
 - feat: `history show` überspringt beschädigte Zeilen und zählt sie (V-050); übrig gebliebene Prozesse eines Befehls bekommen nach dessen Ende ein SIGTERM (V-053); gemeinsame Prüfung `plain::positive` für einfache Zahlen (V-054); der History-Schnappschuss entsteht gleich mit Modus 0600 (V-055)
-- test: echte JSON-Ausgaben vom Server als Fixtures (`tests/fixtures/srv/json/`, V-027 vorbereitet)
+- test: echte JSON-Ausgaben von Server und Pi als Fixtures (`tests/fixtures/{srv,pi}/json/`)
+- feat: maschinenlesbare Ausgabe statt Textparser (V-027): `smartctl -j` (Server und Pi), `lsblk -J`, `borg create --json`, `borg list --json`, `docker ps --format json`, `ip -j`, `journalctl -o json`, `btrfs --format json device stats`; ein unbekanntes Format wird laut gemeldet (Health: Warnung, Backup: Vorfall, Pi: einmalige Meldung)
 
 - feat(tick): Jobs starten standardmäßig in einem eigenen systemd-Scope (V-046, Betreiber 2026-12-12); `TICK_SYSTEMD_SCOPE = false` schaltet es ab
 - feat(schedule): `day last` (letzter Tag des Monats); `schedule set` weist darauf hin, wenn ein Intervall den Tag nicht teilt (V-051)
