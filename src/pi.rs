@@ -118,7 +118,14 @@ impl Pi<'_> {
             let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700));
         }
         let stamp = crate::timefmt::format_epoch((self.clock)(), &self.zone, "%Y%m%dT%H%M%S");
-        let file = folder.join(format!("{label}-{stamp}.txt"));
+        // Two files of one label in one second get a counter after the stamp
+        // (it still sorts by time).
+        let mut file = folder.join(format!("{label}-{stamp}.txt"));
+        let mut n = 1;
+        while file.exists() && n < 1000 {
+            n += 1;
+            file = folder.join(format!("{label}-{stamp}{n}.txt"));
+        }
         let mut body = Redactor::new().apply(text);
         if body.len() > 65_536 {
             let mut cut = 65_536;
@@ -133,9 +140,23 @@ impl Pi<'_> {
             .filter_map(Result::ok)
             .map(|e| e.path())
             .collect();
-        files.sort();
-        while files.len() > 10 {
-            let _ = std::fs::remove_file(files.remove(0));
+        // Oldest first by the stamp in the name, not by the label; the file
+        // just written is never pruned.
+        files.sort_by_key(|f| {
+            let name = f.file_name().map(|n| n.to_string_lossy().into_owned());
+            let name = name.unwrap_or_default();
+            let stem = name.strip_suffix(".txt").unwrap_or(&name).to_owned();
+            (stem.rsplit('-').next().unwrap_or("").to_owned(), name)
+        });
+        let mut excess = files.len().saturating_sub(10);
+        for old in &files {
+            if excess == 0 {
+                break;
+            }
+            if *old != file {
+                let _ = std::fs::remove_file(old);
+                excess -= 1;
+            }
         }
         Some(file)
     }

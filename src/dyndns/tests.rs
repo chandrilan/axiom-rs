@@ -593,3 +593,20 @@ fn the_status_shows_the_last_run_and_the_open_problems() {
         "dyndns: last run 0 min ago\ndyndns: no open problems\ndyndns: LiveKit node IP not managed (LIVEKIT_ENV_FILE and LIVEKIT_COMPOSE_FILE are empty)\n"
     );
 }
+
+#[test]
+fn a_host_name_with_odd_characters_never_reaches_the_request() {
+    let mut rig = Rig::new();
+    rig.settings.hosts[0].hostname = "home.example.org\"\nurl = \"x".to_owned();
+    let net = Net::new();
+    assert!(!rig.run(&net, NOW, true, true).unwrap());
+    assert!(
+        net.stdin
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|s| !s.contains("url = \"x")),
+        "the odd host name must not be sent"
+    );
+    assert!(rig.state("dyndns-state").contains("fail.inwx-"));
+}

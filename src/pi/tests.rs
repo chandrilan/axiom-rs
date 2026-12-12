@@ -41,3 +41,42 @@ fn the_environment_file_must_be_private() {
     assert_eq!(env["OTHER"], "1");
     assert!(read_env(&dir.path().join("none"), "scrub", false).is_err());
 }
+
+#[test]
+fn evidence_prunes_the_oldest_by_time_and_never_the_new_file() {
+    use std::cell::Cell;
+    let dir = tempfile::tempdir().unwrap();
+    let runner = crate::exec::FakeRunner::new();
+    let now = Cell::new(1_800_000_000_i64);
+    let clock = || now.get();
+    let sleep = |_: Duration| {};
+    let send = |_: &str| true;
+    let say = |_: &str| {};
+    let pi = Pi {
+        root: dir.path().to_path_buf(),
+        runner: &runner,
+        zone: jiff::tz::TimeZone::UTC,
+        clock: &clock,
+        sleep: &sleep,
+        send: &send,
+        say: &say,
+    };
+    // Ten "retention" files, then a "pull" file one minute later: the label
+    // "pull" sorts before "retention", but the oldest file is a retention one.
+    for _ in 0..10 {
+        now.set(now.get() + 1);
+        pi.keep_evidence("/var/lib/axiom", "retention", "r")
+            .unwrap();
+    }
+    now.set(now.get() + 60);
+    let fresh = pi.keep_evidence("/var/lib/axiom", "pull", "p").unwrap();
+    assert!(fresh.exists(), "the file just written must survive");
+    let folder = pi.at("/var/lib/axiom").join("evidence");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 10);
+    // Two files of one label in the same second do not overwrite each other.
+    let a = pi.keep_evidence("/var/lib/axiom", "pull", "one").unwrap();
+    let b = pi.keep_evidence("/var/lib/axiom", "pull", "two").unwrap();
+    assert_ne!(a, b);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "one");
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "two");
+}

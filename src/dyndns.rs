@@ -342,6 +342,15 @@ impl<'a> Dyndns<'a> {
         if credentials.contains('\n') || credentials.contains('\r') {
             return Inwx::Failed(format!("the INWX credentials of {id} contain a line break"));
         }
+        if !host
+            .hostname
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        {
+            return Inwx::Failed(format!(
+                "the INWX hostname of {id} has characters that a host name does not have"
+            ));
+        }
         let mut url = format!("{UPDATE_URL}?hostname={}", host.hostname);
         if !self.ipv4.is_empty() {
             url.push_str("&myip=");

@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+- fix(pi): Beweisdateien werden nach dem Zeitstempel aufgeräumt (nicht nach dem Namen), die gerade geschriebene bleibt, gleiche Sekunde überschreibt nichts
+- fix(dyndns): der INWX-Hostname darf nur Buchstaben, Ziffern, Punkt und Bindestrich enthalten
+
 - refactor: Nachtschritte als eine Liste `nightly::STEPS` (V-045), Verzeichnis `registry` der Zustandsdateien und Sperren mit Wächtertest (V-044), `cli/ops.rs` in ein Modul je Befehlsgruppe geteilt (V-043)
 - feat(check): `axiom check` meldet nicht eingeschaltete Timer und alte Cron-Zeilen (V-047)
 - feat(versions): Versionsquellen per `[[monitor.version]]` frei konfigurierbar (Container-Label, Log-Muster oder Befehl; V-048)
