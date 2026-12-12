@@ -671,6 +671,20 @@ impl<'a> Dyndns<'a> {
         }
     }
 
+    /// Records the time of a check that found nothing to do, so that `status`
+    /// can tell "checked a minute ago" from "last full run".
+    fn note_check(&self, saved: &Quick, now: i64) {
+        let text = format!(
+            "format=1\nip4={}\nip6={}\nok={}\nfull_at={}\nchecked_at={now}\n",
+            saved.ip4,
+            saved.ip6,
+            u8::from(saved.ok),
+            saved.full_at
+        );
+        // A failed write only makes the status show an older check time.
+        let _ = fsutil::write_atomic(&self.quick_file(), text.as_bytes(), 0o600);
+    }
+
     /// The job entry point (every minute or every five minutes, the tick
     /// decides). `Ok(false)`: the run finished with problems.
     ///
@@ -703,6 +717,7 @@ impl<'a> Dyndns<'a> {
             if ip4 == saved.ip4 && ip6 == saved.ip6 {
                 if saved.ok && ip4 != "-" {
                     logger.debug("DynDNS: no address change seen.");
+                    self.note_check(&saved, now);
                     return Ok(true);
                 }
                 if !saved.ok && saved.full_at <= now && now - saved.full_at < RETRY_AFTER {
@@ -710,6 +725,7 @@ impl<'a> Dyndns<'a> {
                         "DynDNS: the last run failed; the next try follows in {} s.",
                         RETRY_AFTER - (now - saved.full_at)
                     ));
+                    self.note_check(&saved, now);
                     return Ok(true);
                 }
             }
@@ -729,7 +745,7 @@ impl<'a> Dyndns<'a> {
         if self.ran {
             let ok = finished && !self.deferred && !mismatch6 && !mismatch4;
             let text = format!(
-                "format=1\nip4={ip4}\nip6={ip6}\nok={}\nfull_at={now}\n",
+                "format=1\nip4={ip4}\nip6={ip6}\nok={}\nfull_at={now}\nchecked_at={now}\n",
                 u8::from(ok)
             );
             if fsutil::write_atomic(&self.quick_file(), text.as_bytes(), 0o600).is_err() {
@@ -757,7 +773,22 @@ pub fn status(
         .and_then(epoch)
     {
         Some(last) => {
-            let _ = writeln!(out, "dyndns: last run {} min ago", (now - last) / 60);
+            let full = (now - last) / 60;
+            let checked = regular_text(&paths.state_dir().join("dyndns-quick"))
+                .as_deref()
+                .and_then(|t| read_value(t, "checked_at"))
+                .as_deref()
+                .and_then(epoch)
+                .filter(|at| *at <= now);
+            if let Some(at) = checked {
+                let _ = writeln!(
+                    out,
+                    "dyndns: last check {} min ago, last full run {full} min ago",
+                    (now - at) / 60
+                );
+            } else {
+                let _ = writeln!(out, "dyndns: last run {full} min ago");
+            }
             let mut problems = 0;
             for line in text.as_deref().unwrap_or_default().lines() {
                 let Some((key, value)) = line.split_once('=') else {

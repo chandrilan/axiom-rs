@@ -160,6 +160,32 @@ fn an_unchanged_reading_does_nothing() {
     assert!(rig.run(&net, NOW, true, false).unwrap());
     assert_eq!(net.count("icanhazip"), 0);
     assert_eq!(net.count("--config -"), 0);
+    assert_eq!(
+        rig.state("dyndns-quick"),
+        format!("format=1\nip4={V4}\nip6={V6}\nok=1\nfull_at=5\nchecked_at={NOW}\n")
+    );
+}
+
+#[test]
+fn the_status_tells_the_last_check_from_the_last_full_run() {
+    let rig = Rig::new();
+    rig.bench.write(
+        "var/lib/axiom/dyndns-state",
+        &format!("format=1\nlast_run={}\n", NOW - 3600),
+    );
+    rig.bench.write(
+        "var/lib/axiom/dyndns-quick",
+        &format!(
+            "format=1\nip4={V4}\nip6={V6}\nok=1\nfull_at=5\nchecked_at={}\n",
+            NOW - 60
+        ),
+    );
+    let mut out = Vec::new();
+    status(&rig.bench.paths, NOW, None, &mut out);
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "dyndns: last check 1 min ago, last full run 60 min ago\ndyndns: no open problems\n"
+    );
 }
 
 #[test]
@@ -193,7 +219,7 @@ fn a_changed_address_updates_both_hosts_and_remembers_the_result() {
     );
     assert_eq!(
         rig.state("dyndns-quick"),
-        format!("format=1\nip4={V4}\nip6={V6}\nok=1\nfull_at={NOW}\n")
+        format!("format=1\nip4={V4}\nip6={V6}\nok=1\nfull_at={NOW}\nchecked_at={NOW}\n")
     );
     assert!(
         rig.state("dyndns-state")

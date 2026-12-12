@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- feat(dyndns): `status` zeigt „last check N min ago, last full run M min ago“; die Minutenprüfung ohne Änderung vermerkt ihre Zeit in `dyndns-quick` (`checked_at`), damit ein ruhiger Tag nicht wie ein Ausfall aussieht
+
 - feat(cli): `axiom help` ist nach Gruppen gegliedert und passt auf einen Bildschirm; `axiom help BEFEHL` zeigt alle Formen und Schalter eines Befehls, `axiom help --all` auch die internen Befehle (V-073)
 
 - feat(self-update): ohne `GITHUB_TOKEN` in der Konfiguration nimmt `self-update` den Token von `gh auth token` (unter `sudo` als der aufrufende Benutzer); ein Befehl genügt (V-072)
