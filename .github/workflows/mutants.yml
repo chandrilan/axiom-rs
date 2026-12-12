@@ -32,7 +32,7 @@ jobs:
             echo "# cargo mutants on ${{ inputs.files }} at $(git rev-parse --short HEAD)"
             echo "## missed"; cat mutants.out/missed.txt
             echo "## timeout"; cat mutants.out/timeout.txt
-            echo "## summary"; tail -n 5 mutants.out/outcomes.json 2>/dev/null | head -0; ls mutants.out
+            echo "## summary"; for f in caught missed timeout unviable; do echo "$f: $(wc -l < mutants.out/$f.txt)"; done
           } > reports/mutants.txt
       - name: Commit the report
         run: |
