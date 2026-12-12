@@ -160,7 +160,8 @@ impl Updates<'_> {
                 let text = format!("{}\n{}", out.stdout, out.stderr);
                 out.success()
                     .then(|| {
-                        // The newest start line wins.
+                        // The newest start line wins (stdout, then stderr: a container that
+                        // logs versions to both streams is read as stderr last).
                         pattern
                             .captures_iter(&text)
                             .last()

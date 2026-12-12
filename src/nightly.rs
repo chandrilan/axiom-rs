@@ -28,8 +28,6 @@ use std::time::Duration;
 /// How long a signalled step may take to stop and put the services back.
 pub const STEP_STOP_GRACE: Duration = Duration::from_mins(30);
 
-/// A step that only warns: a missing snapshot must not stop the updates or
-/// mark the night as failed (operator 2026-11-19).
 /// When a night step runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Condition {
@@ -87,6 +85,8 @@ pub const STEPS: [StepDef; 6] = [
     },
 ];
 
+/// Steps that only warn: a missing snapshot must not stop the updates or
+/// mark the night as failed (operator 2026-11-19).
 const WARN_ONLY: [&str; 1] = ["timeshift"];
 
 /// The outcome of one step.
