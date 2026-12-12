@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+- feat(cli): `axiom --version` (auch `version`, `-V`) zeigt auf einem Terminal eine kleine rostige Krabbe als Easter Egg; in Pipes und Skripten bleibt es die eine Zeile `axiom X.Y.Z` (`self-update` liest sie); `NO_COLOR` und `TERM=dumb` schalten die Farben ab
+- chore(assets): Logo in `assets/logo/` (Symbol, Wortmarke, Lockup je hell und dunkel, App-Icon, Favicon, Social-Preview); Kopf der `README.md` mit Lockup
+
 ## 0.1.2 (2026-12-12)
 
 - feat(history): `axiom history import [DIR]` übernimmt das Bash-Archiv (`history/YYYY-MM.jsonl` und `.jsonl.xz`) einmalig in die SQLite-Datei; wiederholbar, schon vorhandene Ereignisse werden übersprungen

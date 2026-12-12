@@ -1022,7 +1022,10 @@ mod tests {
 
         let (code, _, err) = go(&["history", "frobnicate"]);
         assert_eq!(code, 2);
-        assert!(err.contains("Usage: axiom history [status|import [DIR]|show"), "{err}");
+        assert!(
+            err.contains("Usage: axiom history [status|import [DIR]|show"),
+            "{err}"
+        );
         let (code, out, err) = go(&["history", "status"]);
         assert_eq!((code, err.as_str()), (0, ""));
         assert!(out.contains("  Events:  1\n"), "{out}");

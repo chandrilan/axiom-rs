@@ -5,6 +5,7 @@
 pub mod aio;
 pub mod apps;
 pub mod backup;
+pub mod banner;
 pub mod borgcheck;
 pub mod cli;
 pub mod config;

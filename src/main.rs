@@ -2,10 +2,22 @@
 
 use axiom::fsutil::OwnerCheck;
 use axiom::paths::Paths;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // On a terminal `--version` shows a small rusty crab; anywhere else (pipes,
+    // scripts, the self-test of `self-update`) it stays one plain line.
+    let mut stdout = std::io::stdout();
+    if axiom::banner::requested(&args) && stdout.is_terminal() {
+        let color = axiom::banner::use_color(
+            std::env::var_os("NO_COLOR").is_some(),
+            std::env::var("TERM").ok().as_deref(),
+        );
+        let _ = stdout.write_all(axiom::banner::render(axiom::version(), color).as_bytes());
+        return ExitCode::SUCCESS;
+    }
     // Without handlers a signal would kill the program in the middle of a
     // run; with them the running tool is stopped first and the cleanup runs.
     let _ = axiom::signals::install();
@@ -16,7 +28,7 @@ fn main() -> ExitCode {
         &Paths::system(),
         OwnerCheck::Root,
         &axiom::cli::Clock::system(),
-        &mut std::io::stdout(),
+        &mut stdout,
         &mut std::io::stderr(),
     );
     // A run that ended after a signal never reports success.
