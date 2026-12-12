@@ -5,6 +5,7 @@
 
 use super::Updates;
 use crate::fsutil;
+use crate::monitor::{MonitorList, VersionSource, VersionWatch};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -17,33 +18,82 @@ pub enum Reach {
     Minor,
 }
 
-/// What is watched: the key in the state file, the name in the message, the
-/// container whose image label is read (`None`: the Debian release), the
-/// reach and the section of `axiom upgrade-notes`.
-pub const WATCHED: [(&str, &str, Option<&str>, Reach, &str); 4] = [
-    ("debian", "Debian", None, Reach::Major, "debian"),
-    (
-        "authelia",
-        "Authelia",
-        Some("authelia"),
-        Reach::Minor,
-        "authelia",
-    ),
-    (
-        "mas",
-        "MAS",
-        Some("matrix-auth-service"),
-        Reach::Minor,
-        "mas",
-    ),
-    (
-        "lk-jwt",
-        "lk-jwt",
-        Some("matrix-lk-jwt-service"),
-        Reach::Minor,
-        "lk-jwt",
-    ),
-];
+/// One watched version: the key in the state file, the name in the message,
+/// the reach, the source and the section of `axiom upgrade-notes`.
+pub struct Watch {
+    pub key: String,
+    pub name: String,
+    pub reach: Reach,
+    pub source: Source,
+    pub section: Option<&'static str>,
+}
+
+/// Where the version comes from.
+pub enum Source {
+    OsRelease,
+    Config(VersionSource),
+}
+
+const LABEL: &str = "org.opencontainers.image.version";
+
+fn label(container: &str) -> Source {
+    Source::Config(VersionSource::Label {
+        container: container.to_owned(),
+        label: LABEL.to_owned(),
+    })
+}
+
+/// The built-in watches (V-009, V-035) plus the configured ones; a
+/// configured entry with the same name replaces the built-in one.
+#[must_use]
+pub fn watches(configured: &[VersionWatch]) -> Vec<Watch> {
+    let mut all = vec![
+        ("Debian", Reach::Major, Source::OsRelease, Some("debian")),
+        (
+            "Authelia",
+            Reach::Minor,
+            label("authelia"),
+            Some("authelia"),
+        ),
+        (
+            "MAS",
+            Reach::Minor,
+            label("matrix-auth-service"),
+            Some("mas"),
+        ),
+        (
+            "lk-jwt",
+            Reach::Minor,
+            label("matrix-lk-jwt-service"),
+            Some("lk-jwt"),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, reach, source, section)| Watch {
+        key: name.to_lowercase(),
+        name: name.to_owned(),
+        reach,
+        source,
+        section,
+    })
+    .collect::<Vec<_>>();
+    for entry in configured {
+        let key = entry.name.to_lowercase();
+        all.retain(|w| w.key != key);
+        all.push(Watch {
+            key,
+            name: entry.name.clone(),
+            reach: if entry.major_only {
+                Reach::Major
+            } else {
+                Reach::Minor
+            },
+            source: Source::Config(entry.source.clone()),
+            section: None,
+        });
+    }
+    all
+}
 
 /// The leading numbers of a version (`v4.39.1` gives `[4, 39, 1]`).
 fn numbers(version: &str) -> Vec<u64> {
@@ -87,23 +137,55 @@ pub fn os_release_version(text: &str) -> Option<String> {
 }
 
 impl Updates<'_> {
-    fn current_version(&self, container: Option<&str>) -> Option<String> {
-        let found = match container {
-            None => fs::read_to_string(self.env.paths.root().join("etc/os-release"))
+    fn current_version(&self, source: &Source) -> Option<String> {
+        let found = match source {
+            Source::OsRelease => fs::read_to_string(self.env.paths.root().join("etc/os-release"))
                 .ok()
                 .and_then(|text| os_release_version(&text)),
-            Some(name) => {
+            Source::Config(VersionSource::Label { container, label }) => {
+                let format = format!("{{{{index .Config.Labels \"{label}\"}}}}");
                 let out = self.command(
                     Duration::from_secs(20),
                     "docker",
-                    &[
-                        "inspect",
-                        "-f",
-                        "{{index .Config.Labels \"org.opencontainers.image.version\"}}",
-                        name,
-                    ],
+                    &["inspect", "-f", &format, container],
                 );
                 out.success().then(|| out.stdout.trim().to_owned())
+            }
+            Source::Config(VersionSource::Log { container, pattern }) => {
+                let out = self.command(
+                    Duration::from_secs(30),
+                    "docker",
+                    &["logs", "--tail", "500", container],
+                );
+                let text = format!("{}\n{}", out.stdout, out.stderr);
+                out.success()
+                    .then(|| {
+                        // The newest start line wins.
+                        pattern
+                            .captures_iter(&text)
+                            .last()
+                            .and_then(|c| c.get(1))
+                            .map(|m| m.as_str().to_owned())
+                    })
+                    .flatten()
+            }
+            Source::Config(VersionSource::Command {
+                program,
+                args,
+                pattern,
+            }) => {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let out = self.command(Duration::from_secs(20), program, &args);
+                let text = format!("{}\n{}", out.stdout, out.stderr);
+                out.success()
+                    .then(|| match pattern {
+                        Some(re) => re
+                            .captures(&text)
+                            .and_then(|c| c.get(1))
+                            .map(|m| m.as_str().to_owned()),
+                        None => text.lines().next().map(|l| l.trim().to_owned()),
+                    })
+                    .flatten()
             }
         };
         found.filter(|v| plain(v))
@@ -124,13 +206,14 @@ impl Updates<'_> {
                 }
             }
         }
+        let list = MonitorList::from_config(&crate::lists::config_file(self.env.paths));
         let mut next = known.clone();
-        for (key, name, container, reach, section) in WATCHED {
-            let Some(version) = self.current_version(container) else {
+        for watch in watches(&list.versions) {
+            let Some(version) = self.current_version(&watch.source) else {
                 continue;
             };
-            if let Some(old) = known.get(key)
-                && jumped(old, &version, reach)
+            if let Some(old) = known.get(&watch.key)
+                && jumped(old, &version, watch.reach)
             {
                 // A minor watch also reports a major jump, and says so.
                 let kind = if jumped(old, &version, Reach::Major) {
@@ -138,15 +221,17 @@ impl Updates<'_> {
                 } else {
                     "minor"
                 };
+                let notes = watch
+                    .section
+                    .map(|s| format!("; 'axiom upgrade-notes {s}'"))
+                    .unwrap_or_default();
                 self.env.facts.add(
                     self.env.logger,
                     "version_hint",
-                    &format!(
-                        "{name} {old} → {version} ({kind} jump; 'axiom upgrade-notes {section}')"
-                    ),
+                    &format!("{} {old} → {version} ({kind} jump{notes})", watch.name),
                 );
             }
-            next.insert(key.to_owned(), version);
+            next.insert(watch.key.clone(), version);
         }
         if next != known {
             let mut text = String::new();

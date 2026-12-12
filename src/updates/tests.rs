@@ -616,4 +616,45 @@ mod version_hints {
             "{text}"
         );
     }
+
+    #[test]
+    fn configured_sources_are_read_from_the_log_and_from_a_command() {
+        let mut rig = Rig::new();
+        rig.bench.write(
+            "etc/axiom/config.toml",
+            r#"[[monitor.version]]
+name = "Caddy"
+reach = "major"
+container = "caddy"
+log_pattern = 'Caddy v(\d+\.\d+\.\d+)'
+
+[[monitor.version]]
+name = "Tool"
+reach = "minor"
+command = ["/usr/bin/tool", "--version"]
+pattern = 'tool (\S+)'
+"#,
+        );
+        let run = |rig: &mut Rig, caddy: &str, tool: &str| {
+            answer(
+                &rig.bench.runner,
+                "docker logs --tail 500 caddy",
+                0,
+                &format!("old Caddy v1.0.0 line\nstarting Caddy v{caddy}\n"),
+            );
+            answer(
+                &rig.bench.runner,
+                "/usr/bin/tool --version",
+                0,
+                &format!("tool {tool}\n"),
+            );
+            hints(rig)
+        };
+        assert_eq!(run(&mut rig, "2.9.0", "1.4.0"), "");
+        let mut rig = rig;
+        rig.bench.runner = Bench::new().runner;
+        let text = run(&mut rig, "3.0.1", "1.5.0");
+        assert!(text.contains("Caddy 2.9.0 → 3.0.1 (major jump)"), "{text}");
+        assert!(text.contains("Tool 1.4.0 → 1.5.0 (minor jump)"), "{text}");
+    }
 }

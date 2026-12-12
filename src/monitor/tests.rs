@@ -1154,3 +1154,31 @@ fn toml_monitor_tables_are_read_and_checked() {
             .is_some()
     );
 }
+
+#[test]
+fn version_sources_are_validated() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    let problem = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        MonitorList::from_config(&file).problem
+    };
+    assert_eq!(
+        problem("[[monitor.version]]\nname=\"A\"\nreach=\"minor\"\ncontainer=\"a\"\nlabel=\"x\"\n"),
+        None
+    );
+    assert_eq!(
+        problem("[[monitor.version]]\nname=\"A\"\nreach=\"huge\"\ncontainer=\"a\"\nlabel=\"x\"\n")
+            .as_deref(),
+        Some("monitor.version[1]: reach must be \"major\" or \"minor\"")
+    );
+    assert_eq!(
+        problem("[[monitor.version]]\nname=\"A\"\nreach=\"minor\"\ncommand=[\"tool\"]\n")
+            .as_deref(),
+        Some("monitor.version[1]: the program of command must be an absolute path")
+    );
+    assert_eq!(
+        problem("[[monitor.version]]\nname=\"A\"\nreach=\"minor\"\ncontainer=\"a\"\nlog_pattern=\"no group\"\n").as_deref(),
+        Some("monitor.version[1]: log_pattern needs a group for the version")
+    );
+}

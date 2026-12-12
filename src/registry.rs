@@ -343,6 +343,11 @@ mod tests {
     #[test]
     fn every_state_and_run_name_in_the_code_is_listed() {
         let mut missing = Vec::new();
+        let state = regex::Regex::new(
+            r#"(?:state_dir\(\)\s*\.join|state_file\([^,()]+,)\s*\(?"([a-z][a-z0-9._-]*)""#,
+        )
+        .unwrap();
+        let run = regex::Regex::new(r#"run_file\("([a-z][a-z0-9._-]*)"\)"#).unwrap();
         let mut files = vec![std::path::PathBuf::from("src")];
         while let Some(path) = files.pop() {
             let Ok(meta) = fs::metadata(&path) else {
@@ -353,16 +358,14 @@ mod tests {
                 continue;
             }
             let name = path.to_string_lossy().into_owned();
-            if !name.ends_with(".rs") || name.contains("tests") || name.ends_with("registry.rs") {
+            if path.extension().is_none_or(|e| e != "rs")
+                || name.contains("tests")
+                || name.ends_with("registry.rs")
+            {
                 continue;
             }
             let text = fs::read_to_string(&path).unwrap();
             let text = text.split("#[cfg(test)]").next().unwrap_or("");
-            let state = regex::Regex::new(
-                r#"(?:state_dir\(\)\s*\.join|state_file\([^,()]+,)\s*\(?"([a-z][a-z0-9._-]*)""#,
-            )
-            .unwrap();
-            let run = regex::Regex::new(r#"run_file\("([a-z][a-z0-9._-]*)"\)"#).unwrap();
             for caps in state.captures_iter(text) {
                 if !known(State, &caps[1]) {
                     missing.push(format!("{name}: state {}", &caps[1]));

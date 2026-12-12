@@ -499,6 +499,17 @@ mod tests {
     }
 
     #[test]
+    fn the_nightly_plan_names_every_step_of_the_list() {
+        let mut facts = Facts::quiet();
+        facts.timeshift = Some(true);
+        facts.weekday = Some((3, 3));
+        let text = build(Command::Nightly, &facts).render();
+        for step in crate::nightly::STEPS {
+            assert!(text.contains(step.name), "{} missing in:\n{text}", step.name);
+        }
+    }
+
+    #[test]
     fn a_quiet_machine_lets_the_backup_start_and_the_plan_names_the_lists() {
         let mut facts = Facts::quiet();
         facts.targets = Some(listed(&["/etc", "/opt/docker"]));
