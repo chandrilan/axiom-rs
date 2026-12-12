@@ -25,16 +25,15 @@ fn a_small_log_stays() {
 }
 
 #[test]
-fn axiom_log_is_renamed_and_compressed() {
+fn axiom_log_is_compressed_and_cut_so_open_writers_keep_their_file() {
     let bench = Bench::new();
     let text = big("line\n");
     bench.write("var/log/axiom/axiom.log", &text);
     let outcome = rotate(&bench.paths, SystemTime::now());
     assert_eq!(outcome.rotated, ["axiom.log"]);
     let log = bench.paths.log_dir().join("axiom.log");
-    assert!(!log.exists());
+    assert_eq!(std::fs::metadata(&log).unwrap().len(), 0);
     assert_eq!(gunzip(&generation(&log, 1)), text);
-    assert!(!bench.paths.log_dir().join("axiom.log.rotating").exists());
 }
 
 #[test]

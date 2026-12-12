@@ -184,7 +184,13 @@ fn read_legacy(path: &Path) -> Result<String> {
 /// write is an ordinary failure.
 pub fn run(paths: &Paths, logger: &Logger) -> Result<()> {
     let dir = paths.config_dir();
-    if dir.join("config.toml").exists() || dir.join("secrets.toml").exists() {
+    // Files that `setup` created from the empty template do not count.
+    let fresh = |name: &str, kind: Kind| {
+        std::fs::read_to_string(dir.join(name))
+            .is_ok_and(|text| crate::setup::synced(kind, None).is_ok_and(|(t, _)| t == text))
+    };
+    let taken = |name: &str, kind: Kind| dir.join(name).exists() && !fresh(name, kind);
+    if taken("config.toml", Kind::Local) || taken("secrets.toml", Kind::Secret) {
         return Err(Error::config(format!(
             "{} already has config.toml or secrets.toml; nothing to migrate.",
             dir.display()

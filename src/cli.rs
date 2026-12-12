@@ -119,10 +119,13 @@ pub fn run(
     ) {
         // A state from a newer AXIOM is never touched (V-030). Only the
         // commands that bring the right program back stay available.
-        if !matches!(
-            words.as_slice(),
-            ["self-update" | "diagnose", ..] | ["check"]
-        ) && let Err(error) = crate::stateformat::ensure(paths)
+        let privileged = owner != OwnerCheck::Root || rustix::process::geteuid().is_root();
+        if privileged
+            && !matches!(
+                words.as_slice(),
+                ["self-update" | "diagnose", ..] | ["check"]
+            )
+            && let Err(error) = crate::stateformat::ensure(paths)
         {
             return fail(err, &error);
         }
@@ -636,6 +639,9 @@ fn fail(err: &mut dyn Write, error: &crate::error::Error) -> u8 {
 /// runs only), joined as `<word1>-<word2>`; `nightly` and `setup` count
 /// with their first word.
 fn recorded_command(words: &[&str]) -> Option<String> {
+    if words.contains(&"--dry-run") {
+        return None;
+    }
     let name = match words {
         ["nightly", ..] => "nightly".to_owned(),
         ["setup", ..] => "setup".to_owned(),
@@ -778,7 +784,8 @@ fn monitor_command(
             ["log-sample"] | ["log-sample", _] => {
                 require_root(owner)?;
                 let since = args.get(1).copied().unwrap_or("7d");
-                if !(since.len() <= 6
+                if !(since.is_ascii()
+                    && since.len() <= 6
                     && since.len() >= 2
                     && since[..since.len() - 1].bytes().all(|b| b.is_ascii_digit())
                     && since.ends_with(['s', 'm', 'h', 'd']))
@@ -1203,10 +1210,8 @@ mod tests {
             (&["backup", "run"][..], Some("backup-run")),
             (&["nightly", "--x"], Some("nightly")),
             (&["setup"], Some("setup")),
-            (
-                &["timeshift", "setup", "--dry-run"],
-                Some("timeshift-setup"),
-            ),
+            (&["timeshift", "setup", "--dry-run"], None),
+            (&["nightly", "--dry-run"], None),
             (&["timeshift", "status"], None),
             (&["schedule", "pause", "x"], Some("schedule-pause")),
             (&["schedule"], None),

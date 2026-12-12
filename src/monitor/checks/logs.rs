@@ -25,7 +25,7 @@ const MAX_LINES: &str = "5000";
 fn level() -> &'static Regex {
     static LEVEL: OnceLock<Regex> = OnceLock::new();
     LEVEL.get_or_init(|| {
-        Regex::new(r#"(?i)\blevel=(error|warn|warning|fatal)\b|"level"\s*:\s*"(error|warn|warning|fatal)"|\b(ERROR|WARN|WARNING|FATAL)\b"#)
+        Regex::new(r#"(?i:\blevel=(error|warn|warning|fatal)\b|"level"\s*:\s*"(error|warn|warning|fatal)")|\b(ERROR|WARN|WARNING|FATAL)\b"#)
             .expect("static pattern")
     })
 }
@@ -177,6 +177,9 @@ mod tests {
         assert!(is_problem("2026-12-12T03:00:00Z  WARN mas::x: something"));
         assert!(is_problem("{\"level\":\"warning\",\"msg\":\"x\"}"));
         assert!(!is_problem("time=\"x\" level=info msg=\"no errors here\""));
+        assert!(!is_problem(
+            "level=info msg=\"Warning: cache cold\" error=none"
+        ));
     }
 
     #[test]

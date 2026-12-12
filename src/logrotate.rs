@@ -57,23 +57,12 @@ fn shift(base: &Path) {
     }
 }
 
-/// `axiom.log` is renamed, `cron.log` is copied and cut (cron keeps the
-/// file open).
-fn rotate_one(path: &Path, copy_and_cut: bool) -> io::Result<()> {
+/// Both logs are copied and cut: processes that keep the file open (a
+/// running nightly, cron) go on writing into the same file.
+fn rotate_one(path: &Path) -> io::Result<()> {
     shift(path);
-    let first = generation(path, 1);
-    if copy_and_cut {
-        compress(path, &first)?;
-        OpenOptions::new().write(true).truncate(true).open(path)?;
-    } else {
-        let mut staged = path.as_os_str().to_owned();
-        staged.push(".rotating");
-        let staged = PathBuf::from(staged);
-        fs::rename(path, &staged)?;
-        let result = compress(&staged, &first);
-        let _ = fs::remove_file(&staged);
-        result?;
-    }
+    compress(path, &generation(path, 1))?;
+    OpenOptions::new().write(true).truncate(true).open(path)?;
     Ok(())
 }
 
@@ -96,11 +85,11 @@ pub fn rotate(paths: &Paths, now: SystemTime) -> Outcome {
         Ok(()) => {}
         Err(TryLockError::WouldBlock | TryLockError::Error(_)) => return outcome,
     }
-    for (name, copy_and_cut) in [("axiom.log", false), ("cron.log", true)] {
+    for name in ["axiom.log", "cron.log"] {
         let path = dir.join(name);
         let big = fs::symlink_metadata(&path)
             .is_ok_and(|m| m.file_type().is_file() && m.len() >= MAX_BYTES);
-        if big && rotate_one(&path, copy_and_cut).is_ok() {
+        if big && rotate_one(&path).is_ok() {
             outcome.rotated.push(name.to_owned());
         }
         for n in 1..=GENERATIONS {

@@ -157,3 +157,28 @@ fn a_database_project_must_also_be_managed() {
             .contains("managed-compose.list does not")
     );
 }
+
+#[test]
+fn files_that_setup_created_from_the_template_do_not_block_the_migration() {
+    let b = Bench::new();
+    b.write("etc/axiom/config.conf", "HOSTNAME=host.example.org\n");
+    b.write("etc/axiom/secrets.conf", "");
+    for kind in [crate::config::Kind::Local, crate::config::Kind::Secret] {
+        let (text, _) = crate::setup::synced(kind, None).unwrap();
+        let name = if kind == crate::config::Kind::Local {
+            "config.toml"
+        } else {
+            "secrets.toml"
+        };
+        b.write(&format!("etc/axiom/{name}"), &text);
+    }
+    let error = run(&b.paths, &b.logger)
+        .err()
+        .map(|e| e.message().to_owned());
+    assert!(
+        !error
+            .as_deref()
+            .is_some_and(|m| m.contains("nothing to migrate")),
+        "{error:?}"
+    );
+}
