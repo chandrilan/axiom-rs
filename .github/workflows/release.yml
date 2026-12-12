@@ -1,0 +1,49 @@
+# Builds the release files (V-004) on a GitHub runner with zig as the C
+# compiler and linker, so the laptop needs no cross toolchain. Started by
+# hand: workflow_dispatch with the version.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version X.Y.Z (must match Cargo.toml)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          [ "$v" = "${{ inputs.version }}" ] || { echo "Cargo.toml says $v" >&2; exit 1; }
+      - name: Tools
+        run: |
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          pip install ziglang cargo-zigbuild
+      - name: Lint and test
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Build
+        run: |
+          mkdir dist
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            arch="${target%%-*}"
+            cargo zigbuild --release --locked --target "$target"
+            name="axiom-${arch}-linux-musl"
+            cp "target/$target/release/axiom" "dist/$name"
+            (cd dist && sha256sum "$name" > "$name.sha256")
+          done
+          dist/axiom-x86_64-linux-musl version
+          ls -l dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ inputs.version }}" dist/* --title "AXIOM ${{ inputs.version }}" --generate-notes
