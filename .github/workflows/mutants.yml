@@ -5,9 +5,9 @@ name: mutants
 on:
   workflow_dispatch:
     inputs:
-      base:
-        description: "Only mutate code changed since this commit (default: V-027 start)"
-        default: "87d5ac4~1"
+      files:
+        description: "Files to mutate (space separated)"
+        default: "src/smartctl.rs src/dockerps.rs src/failedunits.rs src/health/smart.rs src/health/kernel.rs src/diagnose.rs src/signals.rs"
 
 permissions:
   contents: write
@@ -24,11 +24,12 @@ jobs:
         run: command -v cargo-mutants >/dev/null || cargo install cargo-mutants --locked
       - name: Run
         run: |
-          git diff "${{ inputs.base }}" HEAD -- src > "$RUNNER_TEMP/mutants.diff"
-          cargo mutants --in-diff "$RUNNER_TEMP/mutants.diff" --jobs 2 --timeout 120 -- --locked || true
+          args=""
+          for f in ${{ inputs.files }}; do args="$args --file $f"; done
+          cargo mutants $args --jobs 2 --timeout 120 -- --locked || true
           mkdir -p reports
           {
-            echo "# cargo mutants since ${{ inputs.base }} at $(git rev-parse --short HEAD)"
+            echo "# cargo mutants on ${{ inputs.files }} at $(git rev-parse --short HEAD)"
             echo "## missed"; cat mutants.out/missed.txt
             echo "## timeout"; cat mutants.out/timeout.txt
             echo "## summary"; tail -n 5 mutants.out/outcomes.json 2>/dev/null | head -0; ls mutants.out
