@@ -222,8 +222,8 @@ fn a_failed_restore_sample_fails_a_passed_check() {
     let mut rig = rig();
     rig.settings.restore_sample = true;
     rig.bench.route(
-        "borg list --last 1 --format {archive}{NL}",
-        "nightly-2026-12-12\n",
+        "borg list --json --last 1",
+        r#"{"archives":[{"name":"nightly-2026-12-12"}]}"#,
     );
     // The fake borg restores nothing, so the sample file is missing.
     let reference = "::nightly-2026-12-12";
@@ -246,11 +246,21 @@ fn a_failed_restore_sample_fails_a_passed_check() {
 }
 
 #[test]
+fn the_newest_archive_is_read_from_the_json_list() {
+    let real = crate::testing::json_fixture("srv", "borg-list-json-last-1-small-repo.txt");
+    assert_eq!(newest_archive(&real), Ok("t3".to_owned()));
+    assert_eq!(newest_archive(r#"{"archives":[]}"#), Ok(String::new()));
+    assert!(newest_archive("t3\n").unwrap_err().starts_with("not JSON"));
+    assert_eq!(newest_archive("{}"), Err("no archives list".to_owned()));
+    assert!(newest_archive(r#"{"archives":[{}]}"#).is_err());
+}
+
+#[test]
 fn an_archive_free_repository_skips_the_sample_without_failing() {
     let mut rig = rig();
     rig.settings.restore_sample = true;
     rig.bench
-        .route("borg list --last 1 --format {archive}{NL}", "");
+        .route("borg list --json --last 1", r#"{"archives":[]}"#);
     rig.run(Some(Depth::Quick)).unwrap();
     let record = rig.record("aio-borg");
     assert!(record.contains("status=ok"), "{record}");

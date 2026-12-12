@@ -20,7 +20,7 @@ const START: &str =
 const BORG: &str = "docker inspect --format {{.State.Running}} {{.State.ExitCode}} {{.State.FinishedAt}} nextcloud-aio-borgbackup";
 const MASTER_ID: &str = "docker inspect --format {{.Id}} nextcloud-aio-mastercontainer";
 const PS: &str = "docker ps --format {{.Names}}";
-const PS_ALL: &str = "docker ps -a --format {{.Names}} {{.State}}";
+const PS_ALL: &str = "docker ps -a --format json";
 const SCHEDULE: &str = r#"docker exec nextcloud-aio-mastercontainer sh -c if [ -f "$1" ]; then echo present; else echo absent; fi aio-file-test /mnt/docker-aio-config/data/daily_backup_time"#;
 const RUNNING: &str = r#"docker exec nextcloud-aio-mastercontainer sh -c if [ -f "$1" ]; then echo present; else echo absent; fi aio-file-test /mnt/docker-aio-config/data/daily_backup_running"#;
 
@@ -449,7 +449,9 @@ fn stop_needs_an_idle_aio_and_confirms_every_service_stopped() {
         &after,
         PS_ALL,
         0,
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
     );
     answer(
         &after,
@@ -482,7 +484,9 @@ fn stop_fails_when_a_service_container_still_runs() {
         &after,
         PS_ALL,
         0,
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
     );
     answer(
         &after,
@@ -544,7 +548,9 @@ fn start_runs_only_from_a_confirmed_stopped_state() {
         &before,
         PS_ALL,
         0,
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
     );
     answer(&before, PS, 0, "nextcloud-aio-mastercontainer\n");
     answer(&before, START, 0, "started\n");

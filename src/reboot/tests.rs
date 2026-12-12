@@ -68,9 +68,9 @@ impl Runner for Sim {
                 self.aio_stopped.store(false, Ordering::SeqCst);
                 ok("started\n")
             }
-            "docker ps -a --format {{.Names}} {{.State}}" if stopped => {
-                ok("nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n")
-            }
+            "docker ps -a --format json" if stopped => ok(&crate::testing::ps_json(
+                "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+            )),
             "docker ps --format {{.Names}}" if stopped => ok("nextcloud-aio-mastercontainer\n"),
             "systemctl reboot" => Ok(Output::exited(self.reboot_status, "", "")),
             "systemctl is-system-running" => ok(&self.system.lock().unwrap().clone()),
@@ -192,9 +192,11 @@ fn the_evaluation_lists_reasons_and_blockers_like_bash() {
     rig.bench.write("var/lib/axiom/backup-services", "x\n");
     answer(
         &base,
-        "docker ps -a --format {{.Names}} {{.State}}",
+        "docker ps -a --format json",
         0,
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
     );
     let env = rig.env(&base);
     let found = evaluate(&env, &rig.state, true).unwrap();

@@ -135,3 +135,18 @@ pub fn chatty_logger() -> (Logger, Buffer) {
     );
     (logger, log)
 }
+
+/// `docker ps --format json` lines from "name state" text lines.
+#[must_use]
+pub fn ps_json(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let (name, state) = line.split_once(' ').unwrap_or((line, ""));
+        out.push_str(
+            &serde_json::json!({"Names": name, "State": state, "Image": "x/y:latest", "Status": state})
+                .to_string(),
+        );
+        out.push('\n');
+    }
+    out
+}

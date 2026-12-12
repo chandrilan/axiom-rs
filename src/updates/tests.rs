@@ -34,7 +34,7 @@ fn healthy_system(r: &RoutedRunner) {
         "Hit:1 http://deb.debian.org stable InRelease\n",
     );
     answer(r, "docker image prune -f", 0, "Total reclaimed space: 0B\n");
-    answer(r, "docker ps --format {{.Names}} {{.Image}}", 0, "");
+    answer(r, "docker ps --format json", 0, "");
     answer(
         r,
         "docker ps --format {{.Names}}",

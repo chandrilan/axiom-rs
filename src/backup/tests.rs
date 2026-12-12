@@ -11,7 +11,7 @@ use std::sync::Mutex;
 const NOW: i64 = 1_796_868_241;
 const COMPOSE_A: &str = "/opt/docker/mariadb/compose.yml";
 const COMPOSE_B: &str = "/opt/docker/matrix/compose.yml";
-const STATS: &str = "Archive name: srv-2026-12-10_03-10\nArchive fingerprint: abc\n\n                       Original size      Compressed size    Deduplicated size\nThis archive:               24.31 GB             11.20 GB            512.00 MB\nAll archives:                1.9 TB              1.1 TB             410.2 GB\n";
+const STATS: &str = r#"{"archive":{"name":"srv-2026-12-10_03-10","stats":{"original_size":24310000000,"compressed_size":11200000000,"deduplicated_size":512000000,"nfiles":9}}}"#;
 
 /// Plays Compose, Borg, `df` and `sync` with memory.
 struct Fake {
@@ -151,12 +151,12 @@ impl Runner for Fake {
             "borg" => {
                 let sub = args[0].clone();
                 let code = self.borg.lock().unwrap().get(&sub).copied().unwrap_or(0);
-                let err = if sub == "create" && code < 2 {
+                let out = if sub == "create" && code < 2 {
                     STATS
                 } else {
                     ""
                 };
-                return Ok(Output::exited(code, "", err));
+                return Ok(Output::exited(code, out, ""));
             }
             "df" if args.first().map(String::as_str) == Some("-P") => {
                 let mut queue = self.use_of_disk.lock().unwrap();
@@ -312,7 +312,7 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
     assert_eq!(borg[0], "borg info");
     assert_eq!(
         borg[1],
-        "borg create --stats --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log ::srv-{now:%Y-%m-%d_%H-%M} /etc /home"
+        "borg create --json --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log ::srv-{now:%Y-%m-%d_%H-%M} /etc /home"
     );
     assert_eq!(
         borg[2],
@@ -383,6 +383,27 @@ fn archive_name_and_sizes_become_nightly_facts() {
         "{facts}"
     );
     assert!(facts.contains("backup_duration\t"), "{facts}");
+}
+
+#[test]
+fn the_real_borg_create_json_gives_name_and_sizes() {
+    let real = crate::testing::json_fixture("srv", "borg-create-json.txt");
+    assert_eq!(
+        parse_create(&real),
+        Ok(("t1".to_owned(), "508 B|482 B".to_owned()))
+    );
+    assert_eq!(borg_size(24_310_000_000), "24.31 GB");
+    assert_eq!(borg_size(999_999), "1000.00 kB");
+    assert!(
+        parse_create("Archive name: x")
+            .unwrap_err()
+            .starts_with("not JSON")
+    );
+    assert_eq!(parse_create("{}"), Err("no archive object".to_owned()));
+    assert_eq!(
+        parse_create(r#"{"archive":{"name":"a","stats":{}}}"#),
+        Err("no original_size".to_owned())
+    );
 }
 
 #[test]

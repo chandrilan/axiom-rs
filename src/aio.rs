@@ -292,22 +292,22 @@ fn collect_containers(runner: &dyn Runner, logger: &Logger, f: &mut Facts) {
     let all = probe(
         runner,
         PROBE_LIMIT,
-        &["ps", "-a", "--format", "{{.Names}} {{.State}}"],
+        &["ps", "-a", "--format", "json"],
         false,
     );
     let Probe::Ok(listing) = all else {
         f.complete = false;
         return;
     };
-    for line in listing.lines() {
-        let line = line.trim();
-        let (name, state) = line.split_once(' ').unwrap_or((line, ""));
-        if name.is_empty() {
-            continue;
-        }
-        let running = state.trim() == "running";
-        f.borg_running |= name == "nextcloud-aio-borgbackup" && running;
-        f.nextcloud_running |= name == "nextcloud-aio-nextcloud" && running;
+    let Ok(containers) = crate::dockerps::parse(&listing) else {
+        // An unknown format is never read as "nothing is running".
+        f.complete = false;
+        return;
+    };
+    for container in containers {
+        let running = container.state == "running";
+        f.borg_running |= container.name == "nextcloud-aio-borgbackup" && running;
+        f.nextcloud_running |= container.name == "nextcloud-aio-nextcloud" && running;
     }
     // A non-core container that keeps restarting passes through "starting"
     // again and again; that is not AIO startup activity.

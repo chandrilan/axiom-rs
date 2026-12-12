@@ -298,7 +298,7 @@ impl Updates<'_> {
         let listing = self.command(
             Duration::from_secs(15),
             "docker",
-            &["ps", "--format", "{{.Names}} {{.Image}}"],
+            &["ps", "--format", "json"],
         );
         if !listing.success() {
             return found;
@@ -307,8 +307,14 @@ impl Updates<'_> {
             Regex::new(r"^(docker\.io/)?(library/)?wordpress(:|@|$)").expect("static pattern");
         let valid = Regex::new(WORDPRESS_FILE_PATTERN).expect("static pattern");
         let assignment = Regex::new(r"(?m)^\$wp_version\s*=\s*'([^']*)'").expect("static pattern");
-        for line in listing.combined().lines() {
-            let (name, image_name) = line.split_once(' ').unwrap_or((line, ""));
+        let Ok(containers) = crate::dockerps::parse(&listing.stdout) else {
+            self.env.logger.warn(
+                "The output of docker ps has an unknown format; no WordPress version was read.",
+            );
+            return found;
+        };
+        for container in containers {
+            let (name, image_name) = (container.name.as_str(), container.image.as_str());
             let name_ok = name.starts_with(|c: char| c.is_ascii_alphanumeric())
                 && name
                     .chars()

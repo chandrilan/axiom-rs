@@ -108,6 +108,47 @@ fn status_of(output: &Output) -> i32 {
     output.code().unwrap_or(99)
 }
 
+/// Name and "original|deduplicated" sizes of `borg create --json`.
+fn parse_create(text: &str) -> std::result::Result<(String, String), String> {
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    let archive = root.get("archive").ok_or("no archive object")?;
+    let name = archive
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .filter(|n| !n.is_empty())
+        .ok_or("no archive name")?;
+    let size = |field: &str| {
+        archive
+            .pointer(&format!("/stats/{field}"))
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| format!("no {field}"))
+    };
+    let sizes = format!(
+        "{}|{}",
+        borg_size(size("original_size")?),
+        borg_size(size("deduplicated_size")?)
+    );
+    Ok((name.to_owned(), sizes))
+}
+
+/// Decimal units with two decimals, like the text output of Borg.
+#[allow(clippy::cast_precision_loss)]
+fn borg_size(bytes: u64) -> String {
+    const UNITS: [&str; 6] = ["B", "kB", "MB", "GB", "TB", "PB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.2} {}", UNITS[unit])
+    }
+}
+
 impl<'a> Backup<'a> {
     #[must_use]
     #[allow(clippy::too_many_arguments)]
@@ -355,7 +396,7 @@ impl<'a> Backup<'a> {
 
     fn create(&mut self) -> std::result::Result<i32, RunFailure> {
         self.phase("borg-create");
-        let mut args: Vec<String> = ["create", "--stats", "--compression", "zstd,3"]
+        let mut args: Vec<String> = ["create", "--json", "--compression", "zstd,3"]
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
@@ -397,25 +438,17 @@ impl<'a> Backup<'a> {
         ))))
     }
 
-    /// For the nightly message: archive name and sizes of `--stats`.
+    /// For the nightly message: archive name and sizes of `create --json`.
     fn record_archive_facts(&self, output: &Output) {
-        let text = format!("{}{}", output.stdout, output.stderr);
-        let name = text
-            .lines()
-            .find_map(|l| l.strip_prefix("Archive name:"))
-            .map(str::trim)
-            .filter(|n| !n.is_empty());
-        let sizes = text.lines().find_map(|l| {
-            let f: Vec<&str> = l.split_whitespace().collect();
-            (f.len() >= 8 && f[0] == "This" && f[1] == "archive:")
-                .then(|| format!("{} {}|{} {}", f[2], f[3], f[6], f[7]))
-        });
         let facts = self.env.facts;
-        if let Some(name) = name {
-            facts.add(self.env.logger, "backup_archive", name);
-        }
-        if let Some(sizes) = sizes {
-            facts.add(self.env.logger, "backup_size", &sizes);
+        match parse_create(&output.stdout) {
+            Ok((name, sizes)) => {
+                facts.add(self.env.logger, "backup_archive", &name);
+                facts.add(self.env.logger, "backup_size", &sizes);
+            }
+            Err(reason) => self.incident(&format!(
+                "The output of borg create has an unknown format ({reason}); the archive name and sizes are missing from the report. Update AXIOM or Borg."
+            )),
         }
     }
 

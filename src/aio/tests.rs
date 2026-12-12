@@ -34,9 +34,11 @@ pub(crate) fn idle_routes(r: &RoutedRunner) {
     answer(r, MARKER, 1, "");
     answer(
         r,
-        "docker ps -a --format {{.Names}} {{.State}}",
+        "docker ps -a --format json",
         0,
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-apache running\nnextcloud-aio-nextcloud running\nnextcloud-aio-database running\nnextcloud-aio-borgbackup exited\nmatrix-livekit running\n",
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-apache running\nnextcloud-aio-nextcloud running\nnextcloud-aio-database running\nnextcloud-aio-borgbackup exited\nmatrix-livekit running\n",
+        ),
     );
     answer(
         r,
@@ -100,7 +102,7 @@ fn a_stopped_mastercontainer_is_unavailable() {
 fn a_failing_probe_makes_the_state_unknown() {
     for broken in [
         "docker info",
-        "docker ps -a --format {{.Names}} {{.State}}",
+        "docker ps -a --format json",
         "docker ps --filter status=restarting --format {{.Names}}",
         "docker ps --filter health=starting --format {{.Names}}",
         "docker ps --filter health=unhealthy --format {{.Names}}",
@@ -169,8 +171,8 @@ fn backup_marker_borg_or_maintenance_make_it_busy() {
     idle(&b);
     b.route_exit(RESTORE, 1, "");
     b.route(
-        "docker ps -a --format {{.Names}} {{.State}}",
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud running\nnextcloud-aio-borgbackup running\n",
+        "docker ps -a --format json",
+        &crate::testing::ps_json("nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud running\nnextcloud-aio-borgbackup running\n"),
     );
     assert_eq!(state(&b).state, State::Busy);
 
@@ -193,8 +195,10 @@ fn a_restore_wins_over_everything_but_a_missing_master() {
     idle(&b);
     b.route(MARKER, "");
     b.route(
-        "docker ps -a --format {{.Names}} {{.State}}",
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-borgbackup running\n",
+        "docker ps -a --format json",
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-borgbackup running\n",
+        ),
     );
     b.route(RESTORE, "");
     let got = state(&b);
@@ -251,8 +255,10 @@ fn a_stopped_nextcloud_container_is_stopped() {
     let b = Bench::new();
     idle(&b);
     b.route(
-        "docker ps -a --format {{.Names}} {{.State}}",
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        "docker ps -a --format json",
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
     );
     let got = state(&b);
     assert_eq!(got.state, State::Stopped);
@@ -456,17 +462,15 @@ fn waiting_refuses_at_once_for_unhealthy_and_the_like() {
 fn stopped_is_tolerated_only_as_often_as_allowed() {
     let stopped = Output::exited(
         0,
-        "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
         "",
     );
     // (stopped inspections tolerated, ready in the end, sleeps)
     for (allowed, ready, sleeps_expected) in [(0, false, 0), (2, true, 2), (1, false, 1)] {
         let b = Bench::new();
-        let runner = flip(
-            "docker ps -a --format {{.Names}} {{.State}}",
-            stopped.clone(),
-            2,
-        );
+        let runner = flip("docker ps -a --format json", stopped.clone(), 2);
         let (got, sleeps) = wait(&b.logger, &runner, 10, 5, allowed);
         assert_eq!(got.ready, ready, "allowed {allowed}");
         assert_eq!(sleeps.len(), sleeps_expected, "allowed {allowed}");

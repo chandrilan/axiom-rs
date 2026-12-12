@@ -379,18 +379,24 @@ impl<'a> BorgCheck<'a> {
                 }
             }
         }
-        let listed = self.run(&self.borg(
-            id,
-            SAMPLE_TIMEOUT,
-            &["list", "--last", "1", "--format", "{archive}{NL}"],
-        ));
+        let listed = self.run(&self.borg(id, SAMPLE_TIMEOUT, &["list", "--json", "--last", "1"]));
         if !listed.success() {
             return (
                 Sample::Failed,
                 format!("the newest archive of {id} could not be listed"),
             );
         }
-        let archive = listed.stdout.lines().next().unwrap_or("").to_owned();
+        let archive = match newest_archive(&listed.stdout) {
+            Ok(name) => name,
+            Err(reason) => {
+                return (
+                    Sample::Failed,
+                    format!(
+                        "the archive list of {id} has an unknown format ({reason}); update AXIOM or Borg"
+                    ),
+                );
+            }
+        };
         if archive.is_empty() {
             return (
                 Sample::Skipped,
@@ -748,6 +754,25 @@ impl SampleDir {
 impl Drop for SampleDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The name of the newest archive in `borg list --json --last 1`; empty if
+/// the repository holds none.
+fn newest_archive(text: &str) -> std::result::Result<String, String> {
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    let archives = root
+        .get("archives")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("no archives list")?;
+    match archives.first() {
+        None => Ok(String::new()),
+        Some(archive) => archive
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| "an archive has no name".to_owned()),
     }
 }
 
