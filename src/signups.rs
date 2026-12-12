@@ -286,7 +286,17 @@ pub fn rebuild(
         logger.debug("A sign-up job is running; the rebuild will not start.");
         return Ok(true);
     };
-    if let Some(reason) = defer::maintenance_wait_reason(env.paths, locks) {
+    // The maintenance lock is held for the whole build (V-065): a nightly run
+    // that starts meanwhile skips instead of running a second compose job.
+    let mut maintenance = None;
+    let mut wait = defer::maintenance_wait_reason(env.paths, locks);
+    if wait.is_none() {
+        maintenance = locks.maintenance()?;
+        if maintenance.is_none() {
+            wait = Some("a maintenance run is active".to_owned());
+        }
+    }
+    if let Some(reason) = wait {
         if defer::mark(env.paths, JOB, tick.job.as_deref(), tick.new_slot, clock()) {
             logger.info(&format!(
                 "The sign-up rebuild is deferred: {reason}. The tick tries again every minute."
@@ -296,6 +306,7 @@ pub fn rebuild(
         }
         return Ok(true);
     }
+    let _maintenance = maintenance;
     defer::clear(env.paths, JOB);
     logger.info("Rebuilding the sign-up stack.");
     let mut status = 0;

@@ -412,3 +412,50 @@ fn a_run_by_hand_never_leaves_a_deferral_note() {
     assert!(rig.rebuild(Some(&compose), &Tick::default()));
     assert_eq!(defer::pending(&rig.bench.paths, "signups-rebuild"), None);
 }
+
+/// Answers every program with success and records whether the maintenance
+/// lock was taken at that moment.
+struct LockProbe {
+    other: Locks,
+    held: std::sync::Mutex<Vec<bool>>,
+}
+
+impl crate::exec::Runner for LockProbe {
+    fn run(&self, _command: &crate::exec::Command) -> crate::error::Result<Output> {
+        let taken = self.other.maintenance().unwrap().is_none();
+        self.held.lock().unwrap().push(taken);
+        Ok(Output::exited(0, "", ""))
+    }
+}
+
+#[test]
+fn the_maintenance_lock_is_held_during_the_whole_build() {
+    let rig = Rig::new();
+    let compose = compose_file(&rig);
+    let probe = LockProbe {
+        other: Locks::open(rig.bench.paths.lock_dir()).unwrap(),
+        held: std::sync::Mutex::new(Vec::new()),
+    };
+    let facts = Facts::none();
+    let env = Env {
+        paths: &rig.bench.paths,
+        runner: &probe,
+        logger: &rig.bench.logger,
+        notify: &rig.bench.notify,
+        history: Some(&rig.bench.history),
+        facts: &facts,
+        now: NOW,
+        zone: TimeZone::get("Europe/Berlin").unwrap(),
+        nightly_run_id: None,
+    };
+    assert!(rebuild(&env, &rig.locks, Some(&compose), &Tick::default(), &|| NOW).unwrap());
+    assert_eq!(
+        *probe.held.lock().unwrap(),
+        vec![true, true],
+        "build and up"
+    );
+    assert!(
+        probe.other.maintenance().unwrap().is_some(),
+        "released afterwards"
+    );
+}
