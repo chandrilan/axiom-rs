@@ -367,6 +367,15 @@ fn a_recorded_plan_starts_exactly_the_recorded_services_and_is_removed_after_ver
         !rig.bench.paths.backup_services_file().exists(),
         "plan removed after the verification"
     );
+    // Only an unusable plan gets the fallback warning, a recorded one not.
+    assert!(
+        !rig.bench
+            .log
+            .text()
+            .contains("was removed after the verified fallback"),
+        "{}",
+        rig.bench.log.text()
+    );
 }
 
 #[test]
