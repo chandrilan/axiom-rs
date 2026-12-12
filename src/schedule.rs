@@ -75,7 +75,7 @@ impl Expr {
             {
                 let last = (offset..24 * 60)
                     .step_by(step as usize)
-                    .last()
+                    .next_back()
                     .unwrap_or(offset);
                 let gap = 24 * 60 - last + offset;
                 notes.push(format!(
