@@ -684,7 +684,8 @@ impl Offsite<'_> {
             &["-ro", &export],
             Duration::from_secs(self.settings.max_session),
         )
-        .env("SSH_ORIGINAL_COMMAND", request);
+        .env("SSH_ORIGINAL_COMMAND", request)
+        .inherit_stdio();
         let result = run_logged(env.runner, env.logger, &command, LogOptions::default());
         let outcome = self.conclude(&result, request);
         self.cleanup(&session);

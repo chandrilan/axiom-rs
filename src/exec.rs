@@ -38,6 +38,9 @@ pub struct Command {
     pub stdin: Option<Vec<u8>>,
     /// Working directory; `None` keeps the caller's.
     pub cwd: Option<std::path::PathBuf>,
+    /// The program talks over AXIOM's own stdin, stdout and stderr (the
+    /// forced SSH command serving rsync); nothing is captured then.
+    pub inherit_stdio: bool,
 }
 
 impl Command {
@@ -52,7 +55,15 @@ impl Command {
             env: Vec::new(),
             stdin: None,
             cwd: None,
+            inherit_stdio: false,
         }
+    }
+
+    /// Lets the program use AXIOM's stdin, stdout and stderr directly.
+    #[must_use]
+    pub fn inherit_stdio(mut self) -> Self {
+        self.inherit_stdio = true;
+        self
     }
 
     /// Sets the working directory of the program.
@@ -213,6 +224,15 @@ impl SystemRunner {
     }
 }
 
+/// A captured output stream, or the caller's own one.
+fn stream(inherit: bool) -> Stdio {
+    if inherit {
+        Stdio::inherit()
+    } else {
+        Stdio::piped()
+    }
+}
+
 impl Runner for SystemRunner {
     fn run(&self, command: &Command) -> Result<Output> {
         if let Some(signal) = self.interrupted() {
@@ -233,13 +253,15 @@ impl Runner for SystemRunner {
         }
         process
             .envs(command.env.iter().map(|(k, v)| (k, v)))
-            .stdin(if command.stdin.is_some() {
+            .stdin(if command.inherit_stdio {
+                Stdio::inherit()
+            } else if command.stdin.is_some() {
                 Stdio::piped()
             } else {
                 Stdio::null()
             })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(stream(command.inherit_stdio))
+            .stderr(stream(command.inherit_stdio))
             .process_group(0);
         let mut child = process
             .spawn()
@@ -699,6 +721,15 @@ mod tests {
 
     fn late() -> Option<i32> {
         LATE.load(std::sync::atomic::Ordering::SeqCst).then_some(15)
+    }
+
+    #[test]
+    fn a_program_with_inherited_stdio_captures_nothing_and_reports_its_status() {
+        let out = SystemRunner::default()
+            .run(&sh("echo shown; exit 3", 5).inherit_stdio())
+            .unwrap();
+        assert_eq!(out.status, Status::Exited(3));
+        assert!(out.stdout.is_empty() && out.stderr.is_empty());
     }
 
     #[test]

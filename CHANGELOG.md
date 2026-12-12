@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+## 0.1.3 (2026-12-12)
+
+- fix(offsite): `offsite serve` gives `rrsync` the real stdin and stdout of the SSH connection; before, the output was captured and every pull failed with rsync status 12.
 - feat(cli): `axiom --version` zeigt auf einem Terminal eine kleine Krabbe (Easter Egg); in Pipes und Skripten bleibt es eine Zeile
 
 ## 0.1.2 (2026-12-12)
