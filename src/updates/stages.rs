@@ -385,8 +385,13 @@ impl Updates<'_> {
         let mut lines: Vec<String> = known.iter().map(|(n, v)| format!("{n}\t{v}\n")).collect();
         lines.sort();
         let data: String = lines.concat();
-        if !data.is_empty() {
-            let _ = fsutil::write_atomic(&file, data.as_bytes(), 0o600);
+        if !data.is_empty()
+            && let Err(e) = fsutil::write_atomic(&file, data.as_bytes(), 0o600)
+        {
+            self.env.logger.warn(&format!(
+                "The WordPress version record {} could not be written: {e}.",
+                file.display()
+            ));
         }
     }
 }

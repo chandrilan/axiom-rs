@@ -220,12 +220,14 @@ impl<'a> Rollback<'a> {
                     acc.push('\n');
                     acc
                 });
-        if !data.is_empty() {
-            let _ = fsutil::write_atomic(
-                &self.env.paths.image_rollback_file(),
-                data.as_bytes(),
-                0o600,
-            );
+        let file = self.env.paths.image_rollback_file();
+        if !data.is_empty()
+            && let Err(e) = fsutil::write_atomic(&file, data.as_bytes(), 0o600)
+        {
+            self.env.logger.warn(&format!(
+                "The rollback record {} could not be written ({e}); the old images stay, but the way back is not recorded.",
+                file.display()
+            ));
         }
     }
 }

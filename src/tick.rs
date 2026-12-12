@@ -143,6 +143,10 @@ impl Spawner for SystemSpawner {
                 .and_then(|f| OpenOptions::new().create(true).append(true).open(f).ok())
                 .map_or_else(Stdio::null, Stdio::from)
         };
+        if self.log.is_none() {
+            // Output of the job goes to /dev/null; the tick status says so.
+            eprintln!("axiom tick: cron.log is not available; the output of the job is lost.");
+        }
         let words = self.launcher(env);
         let mut command = Command::new(&words[0]);
         command.args(&words[1..]);

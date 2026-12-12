@@ -239,7 +239,12 @@ impl Updates<'_> {
             for (key, version) in &next {
                 let _ = writeln!(text, "{key}\t{version}");
             }
-            let _ = fsutil::write_atomic(&file, text.as_bytes(), 0o600);
+            if let Err(e) = fsutil::write_atomic(&file, text.as_bytes(), 0o600) {
+                self.env.logger.warn(&format!(
+                    "The version record {} could not be written: {e}.",
+                    file.display()
+                ));
+            }
         }
     }
 }

@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- fix: Schreibfehler der Rollback-Liste, des WordPress- und des Versionsstands werden als Warnung geloggt (V-049); der Takt meldet, wenn `cron.log` fehlt (V-052)
+
 - fix(pi): Beweisdateien werden nach dem Zeitstempel aufgeräumt (nicht nach dem Namen), die gerade geschriebene bleibt, gleiche Sekunde überschreibt nichts
 - fix(dyndns): der INWX-Hostname darf nur Buchstaben, Ziffern, Punkt und Bindestrich enthalten
 
