@@ -70,3 +70,7 @@ Alle 17 Hypothesen am Code geprüft; die Review-Datei ist gelöscht.
 - **V-063 umgesetzt:** Die Borg-Prüfung wartet auf AIO, bevor sie die Repository-Sperre nimmt (danach noch einmal kurz nachsehen), damit Backup und Offsite nicht grundlos blockiert sind. Die Restore-Stichprobe wird gleichmäßig aus bis zu 2 000 000 geeigneten Dateien des ganzen Archivs gezogen (Reservoir-Ziehung in `awk`, mit eigenem Zufallsgenerator, weil `srand` von `mawk` nicht reproduzierbar ist; Startwert ist der Tag, derselbe Tag ergibt dieselbe Datei). Die Zahl 200 aus Bash entfällt.
 - **`systemctl --failed`:** seit der echten Aufnahme (Test-Unit mit `/bin/false`) als `--output=json` gelesen (`failedunits`).
 
+
+## NVMe ohne echte Fixture (V-057)
+
+Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichnet werden. Der Test nutzt deshalb den von smartctl dokumentierten Aufbau (`nvme_smart_health_information_log`), eingebettet im Test. Fehlt ein Feld des Logs, ist das ein unbekanntes Format und keine gesunde Platte. Sobald eine NVMe-Platte vorhanden ist, wird die echte Ausgabe als Fixture aufgenommen.

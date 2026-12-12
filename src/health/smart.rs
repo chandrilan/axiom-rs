@@ -20,6 +20,9 @@ const WEAR_CRIT: i64 = 10;
 /// How many characters of the serial number belong to the identity of a disk.
 const SERIAL_TAIL: usize = 4;
 
+/// Baseline id of the `NVMe` media error counter (no ATA attribute has it).
+const NVME_MEDIA_ERRORS: u32 = 1000;
+
 /// Counters that must not grow, with the finding they raise.
 const COUNTERS: [u32; 7] = [5, 196, 187, 184, 199, 197, 198];
 
@@ -135,6 +138,8 @@ struct Disk<'a> {
     device: &'a str,
     rotational: bool,
     attributes: &'a Attributes,
+    /// `temperature.current`; used when the disk has no attribute 194
+    temperature: Option<i64>,
 }
 
 fn report_exit_bits(run: &mut Run, disk: &Disk, status: i32) {
@@ -205,9 +210,68 @@ fn check_counters(run: &mut Run, disk: &Disk) {
     }
 }
 
-/// Temperature: attribute 194 (the first number of the raw value).
+/// The health log of an `NVMe` disk: the warnings of the disk itself, the spare
+/// area and the life used up; media errors are a counter like the others
+/// (baseline = first sight, `axiom health accept` takes today's value).
+fn check_nvme(run: &mut Run, disk: &Disk, log: &smartctl::Nvme) {
+    let (model, device) = (disk.model, disk.device);
+    if log.critical_warning != 0 {
+        run.report(
+            &format!("smart:{model}:status"),
+            Severity::Critical,
+            &format!(
+                "{model} ({device}) reports a critical warning (0x{:02x}).",
+                log.critical_warning
+            ),
+        );
+    }
+    if log.available_spare < log.available_spare_threshold {
+        run.report(
+            &format!("smart:{model}:spare"),
+            Severity::Critical,
+            &format!(
+                "{model} ({device}) has only {} % spare area left.",
+                log.available_spare
+            ),
+        );
+    }
+    let left = 100 - log.percentage_used;
+    let severity = if left < WEAR_CRIT {
+        Some(Severity::Critical)
+    } else if left < WEAR_WARN {
+        Some(Severity::Warning)
+    } else {
+        None
+    };
+    if let Some(severity) = severity {
+        run.report(
+            &format!("smart:{model}:wear"),
+            severity,
+            &format!("{model} has {left} % of its life left."),
+        );
+    }
+    let baseline_path = run.env.paths.smart_baseline();
+    let baseline = Baseline(&baseline_path);
+    let base = baseline.get(model, NVME_MEDIA_ERRORS).unwrap_or_else(|| {
+        baseline.set(model, NVME_MEDIA_ERRORS, log.media_errors);
+        log.media_errors
+    });
+    if log.media_errors > base {
+        run.report(
+            &format!("smart:{model}:media-errors"),
+            Severity::Warning,
+            &format!(
+                "{model} ({device}) counts {} media errors (was {base}).",
+                log.media_errors
+            ),
+        );
+    }
+}
+
+/// Temperature: attribute 194 (the first number of the raw value), else
+/// `temperature.current` (`NVMe`, `SCSI`).
 fn check_temperature(run: &mut Run, disk: &Disk) {
-    let Some(&temp) = disk.attributes.raw.get(&194) else {
+    let Some(temp) = disk.attributes.raw.get(&194).copied().or(disk.temperature) else {
         return;
     };
     let (warn, crit) = if disk.rotational { TEMP_HDD } else { TEMP_SSD };
@@ -272,7 +336,7 @@ fn read_disk(run: &Run, device: &str) -> Reading {
             Reading::Unreadable(status, None)
         } else {
             match smartctl::parse(&stdout) {
-                Ok(report) if !report.attributes.is_empty() => {
+                Ok(report) if !report.attributes.is_empty() || report.nvme.is_some() => {
                     return Reading::Table(report, status);
                 }
                 Ok(report) => Reading::Unreadable(status, report.message),
@@ -298,6 +362,16 @@ fn check_disk(run: &mut Run, name: &str, rotational: bool) {
         Reading::Table(report, status) => (report, status),
         Reading::Unreadable(status, detail) => {
             let detail = detail.map_or_else(String::new, |text| format!(": {text}"));
+            // The exit bits of the program count even without a table.
+            let empty = Attributes::default();
+            let disk = Disk {
+                model: &model,
+                device: &device,
+                rotational,
+                attributes: &empty,
+                temperature: None,
+            };
+            report_exit_bits(run, &disk, status);
             run.report(
                 &format!("smart:{model}:unchecked"),
                 Severity::Notice,
@@ -319,6 +393,7 @@ fn check_disk(run: &mut Run, name: &str, rotational: bool) {
         }
     };
     let attributes = report.attributes;
+    let (current, log) = (report.temperature, report.nvme);
     run.domain_ran(&format!("smart:{model}"));
     // Findings under the old key (the model alone) end with the switch.
     if legacy != model {
@@ -329,8 +404,12 @@ fn check_disk(run: &mut Run, name: &str, rotational: bool) {
         device: &device,
         rotational,
         attributes: &attributes,
+        temperature: current,
     };
     report_exit_bits(run, &disk, status);
+    if let Some(log) = &log {
+        check_nvme(run, &disk, log);
+    }
     check_counters(run, &disk);
     check_temperature(run, &disk);
     check_wear(run, &disk);

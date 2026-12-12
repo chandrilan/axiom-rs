@@ -875,3 +875,71 @@ fn the_state_file_ignores_invalid_keys_and_is_written_sorted() {
     );
     assert!(!state.contains("bad key"));
 }
+
+/// The `NVMe` layout that smartctl documents; no `NVMe` disk is available to
+/// record (DECISIONS.md, V-057).
+fn nvme_json(warning: i64, spare: i64, used: i64, media: i64, temp: i64) -> String {
+    json!({
+        "json_format_version": [1, 0],
+        "smart_status": {"passed": true},
+        "temperature": {"current": temp},
+        "nvme_smart_health_information_log": {
+            "critical_warning": warning,
+            "available_spare": spare,
+            "available_spare_threshold": 10,
+            "percentage_used": used,
+            "media_errors": media,
+        }
+    })
+    .to_string()
+}
+
+#[test]
+fn an_nvme_disk_is_judged_by_its_health_log_and_its_temperature() {
+    let bench = Bench::new();
+    server(&bench);
+    bench.route_exit(
+        "smartctl -j -H -A /dev/sdb",
+        0,
+        &nvme_json(0, 100, 3, 0, 85),
+    );
+    journal(&bench, SINCE_DEFAULT, "", "");
+    let _ = run(&env(&bench, NOW));
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(
+        state.contains("smart:TOSHIBA_MQ04UBD200-0004:temperature\tcritical\t"),
+        "{state}"
+    );
+    assert!(!state.contains("unchecked"), "{state}");
+
+    // Warnings of the disk, a used-up life and growing media errors.
+    bench.route_exit("smartctl -j -H -A /dev/sdb", 0, &nvme_json(4, 5, 95, 3, 30));
+    let _ = run(&env(&bench, NOW + 86_400));
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    for key in ["status", "spare", "wear", "media-errors"] {
+        assert!(
+            state.contains(&format!("smart:TOSHIBA_MQ04UBD200-0004:{key}\t")),
+            "{key}: {state}"
+        );
+    }
+}
+
+#[test]
+fn the_failing_exit_bit_counts_even_without_a_table() {
+    let bench = Bench::new();
+    server(&bench);
+    let bridge = json_fixture("srv", "smartctl-j-h-a-dev-sdd.txt");
+    bench.route_exit("smartctl -j -H -A /dev/sdb", 8, &bridge);
+    bench.route_exit("smartctl -j -H -A -d sat /dev/sdb", 8, &bridge);
+    journal(&bench, SINCE_DEFAULT, "", "");
+    let _ = run(&env(&bench, NOW));
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(
+        state.contains("smart:TOSHIBA_MQ04UBD200-0004:status\tcritical\t"),
+        "{state}"
+    );
+    assert!(
+        state.contains("smart:TOSHIBA_MQ04UBD200-0004:unchecked\t"),
+        "{state}"
+    );
+}

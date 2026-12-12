@@ -21,12 +21,28 @@ impl Attributes {
     }
 }
 
+/// The health log of an `NVMe` disk (`nvme_smart_health_information_log`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Nvme {
+    /// A bit field; every set bit is a warning of the disk itself.
+    pub critical_warning: i64,
+    pub available_spare: i64,
+    pub available_spare_threshold: i64,
+    /// Used life in percent (may exceed 100).
+    pub percentage_used: i64,
+    pub media_errors: i64,
+}
+
 /// What one `smartctl -j -H -A` call said.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
     /// `smart_status.passed`, if the program answered the health question
     pub passed: Option<bool>,
     pub attributes: Attributes,
+    /// `temperature.current` (degrees Celsius), as every disk type gives it
+    pub temperature: Option<i64>,
+    /// The health log of an `NVMe` disk
+    pub nvme: Option<Nvme>,
     /// The most serious message of the program ("Unknown USB bridge …")
     pub message: Option<String>,
 }
@@ -45,6 +61,26 @@ fn message(root: &Value) -> Option<String> {
         .filter(|m| m.get("severity").and_then(Value::as_str) == Some("error"))
         .find_map(|m| text(&m))
         .or_else(|| messages.iter().find_map(|m| text(&m)))
+}
+
+/// The `NVMe` health log, if the output has one. A log that lacks a field is an
+/// unknown format, not a healthy disk.
+fn nvme(root: &Value) -> Result<Option<Nvme>, String> {
+    let Some(log) = root.get("nvme_smart_health_information_log") else {
+        return Ok(None);
+    };
+    let field = |name: &str| {
+        log.get(name)
+            .and_then(Value::as_i64)
+            .ok_or_else(|| format!("nvme_smart_health_information_log lacks {name}"))
+    };
+    Ok(Some(Nvme {
+        critical_warning: field("critical_warning")?,
+        available_spare: field("available_spare")?,
+        available_spare_threshold: field("available_spare_threshold")?,
+        percentage_used: field("percentage_used")?,
+        media_errors: field("media_errors")?,
+    }))
 }
 
 /// Reads the output of `smartctl -j -H -A`. JSON without a table (the disk
@@ -68,6 +104,8 @@ pub fn parse(output: &str) -> Result<Report, String> {
             .pointer("/smart_status/passed")
             .and_then(Value::as_bool),
         message: message(&root),
+        temperature: root.pointer("/temperature/current").and_then(Value::as_i64),
+        nvme: nvme(&root)?,
         ..Report::default()
     };
     let Some(section) = root.get("ata_smart_attributes") else {
@@ -144,6 +182,34 @@ mod tests {
         assert_eq!(pi.passed, Some(true));
         assert_eq!(pi.attributes.raw[&197], 0);
         assert_eq!(pi.attributes.raw[&199], 0);
+    }
+
+    // No NVMe disk is available to record: this is the layout that smartctl
+    // documents for `-j -H -A` (see DECISIONS.md, V-057).
+    const NVME: &str = r#"{"json_format_version":[1,0],"smart_status":{"passed":true},
+        "temperature":{"current":41},
+        "nvme_smart_health_information_log":{"critical_warning":0,"temperature":41,
+        "available_spare":100,"available_spare_threshold":10,"percentage_used":3,
+        "media_errors":2,"num_err_log_entries":0}}"#;
+
+    #[test]
+    fn an_nvme_log_and_the_temperature_are_read() {
+        let report = parse(NVME).unwrap();
+        assert!(report.attributes.is_empty());
+        assert_eq!(report.temperature, Some(41));
+        assert_eq!(
+            report.nvme,
+            Some(Nvme {
+                critical_warning: 0,
+                available_spare: 100,
+                available_spare_threshold: 10,
+                percentage_used: 3,
+                media_errors: 2,
+            })
+        );
+        assert_eq!(sample("smartctl-j-h-a-dev-sdb.txt").nvme, None);
+        let broken = NVME.replace("\"media_errors\":2,", "");
+        assert!(parse(&broken).unwrap_err().contains("media_errors"));
     }
 
     #[test]
