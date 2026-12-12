@@ -820,6 +820,30 @@ fn setup_fails_when_timeshift_no_longer_lists_its_device() {
 }
 
 #[test]
+fn an_unreadable_snapshot_directory_is_not_an_empty_one() {
+    let w = World::new();
+    configured(&w);
+    w.bench.route_exit("timeshift --list --scripted", 1, "");
+    let _ = fs::remove_dir_all(&w.settings.snapshot_dir);
+    let env = w.env(&*w.bench.runner, NOW, berlin());
+    let err = setup(
+        &env,
+        &w.settings,
+        &SetupMode::Apply,
+        Some(&w.lock()),
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    assert!(
+        err.message()
+            .contains("the snapshot directory cannot be read"),
+        "{}",
+        err.message()
+    );
+    assert!(err.message().contains("--restore"), "{}", err.message());
+}
+
+#[test]
 fn setup_needs_its_files_and_valid_json() {
     let w = World::new();
     let env = w.env(&*w.bench.runner, NOW, berlin());

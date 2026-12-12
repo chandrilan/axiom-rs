@@ -344,7 +344,11 @@ fn apply(
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => {
-                return Err(Error::failure(format!("Cannot remove {}.", file.display())));
+                return Err(Error::failure(format!(
+                    "Cannot remove {}; the new configuration is already in place, undo with: axiom timeshift setup --restore {}",
+                    file.display(),
+                    backup.display()
+                )));
             }
         }
     }
@@ -356,18 +360,33 @@ fn apply(
     // Timeshift must still find its device and snapshots. `--list` ends
     // with 1 when there is no snapshot.
     let list = Command::new("timeshift", &["--list", "--scripted"], LIST_COMMAND_LIMIT);
-    let output = run_logged(env.runner, env.logger, &list, LogOptions::default())?;
-    let snapshots = read_snapshots(&settings.snapshot_dir).unwrap_or_default();
+    let output =
+        run_logged(env.runner, env.logger, &list, LogOptions::default()).map_err(|error| {
+            Error::failure(format!(
+                "{}; the new configuration is already in place, undo with: axiom timeshift setup --restore {}",
+                error.message(),
+                backup.display()
+            ))
+        })?;
+    // An unreadable snapshot directory is not "no snapshots" (V-069): status
+    // 1 only excuses a directory that was read and is empty.
+    let snapshots = read_snapshots(&settings.snapshot_dir);
     let code = super::status_number(&output);
-    if code != 0 && !(code == 1 && snapshots.is_empty()) {
+    let empty = matches!(&snapshots, Ok(found) if found.is_empty());
+    if code != 0 && !(code == 1 && empty) {
+        let unreadable = if snapshots.is_err() {
+            " (the snapshot directory cannot be read)"
+        } else {
+            ""
+        };
         return Err(Error::failure(format!(
-            "timeshift --list ended with status {code} after the change; undo with: axiom timeshift setup --restore {}",
+            "timeshift --list ended with status {code} after the change{unreadable}; undo with: axiom timeshift setup --restore {}",
             backup.display()
         )));
     }
     env.logger.info(&format!(
         "Timeshift finds its device; {} snapshot(s).",
-        snapshots.len()
+        snapshots.map_or(0, |found| found.len())
     ));
     Ok(())
 }

@@ -5,6 +5,7 @@
 - feat: `history show` überspringt beschädigte Zeilen und zählt sie (V-050); übrig gebliebene Prozesse eines Befehls bekommen nach dessen Ende ein SIGTERM (V-053); gemeinsame Prüfung `plain::positive` für einfache Zahlen (V-054); der History-Schnappschuss entsteht gleich mit Modus 0600 (V-055)
 - feat(borgcheck): die Prüfung wartet auf AIO vor der Sperre; die Restore-Stichprobe kommt aus dem ganzen Archiv (V-063); `systemctl --failed` als JSON
 - fix(backup): Dienste im Zustand restarting oder paused kommen in den Wiederanlauf-Plan (V-061)
+- fix(timeshift): `setup` behandelt ein unlesbares Snapshot-Verzeichnis nicht mehr als „keine Snapshots“, und jeder Fehler nach dem Austausch der Konfiguration nennt den Rückweg mit `--restore` (V-069)
 - fix(aio): `stop` wartet bis AIO den gestoppten Zustand meldet; nach dem Austausch des Mastercontainers gilt „läuft nicht“ erst nach einer Karenzzeit von 5 Minuten als fertig, solange die Sperrdatei nie als laufend gesehen wurde (V-068)
 - fix(selfupdate): `axiom.prev` wird erst ersetzt, nachdem die neue Binärdatei an ihrem Platz ist; scheitert ein Schritt, bleibt die ältere Version erhalten; ein Build mit älterer Version warnt sichtbar (V-067)
 - fix(diagnose): Incident-Dateien werden erst geschwärzt und dann gekürzt; JSON-Felder (`"password": "…"`), Werte in Anführungszeichen und Werte aus mehreren Wörtern werden vollständig geschwärzt (V-066)
