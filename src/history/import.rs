@@ -154,6 +154,10 @@ fn monthly_files(dir: &Path) -> Result<Vec<PathBuf>> {
 const MAX_UNPACKED: u64 = 256 << 20;
 
 fn read_month(path: &Path) -> Result<String> {
+    read_month_limited(path, MAX_UNPACKED)
+}
+
+fn read_month_limited(path: &Path, max_unpacked: u64) -> Result<String> {
     let packed = path.extension().is_some_and(|e| e == "xz");
     if packed {
         use std::io::Read as _;
@@ -170,17 +174,17 @@ fn read_month(path: &Path) -> Result<String> {
         let mut bytes = Vec::new();
         if let Some(stdout) = child.stdout.take() {
             stdout
-                .take(MAX_UNPACKED + 1)
+                .take(max_unpacked + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|e| Error::failure(format!("cannot read xz output: {e}")))?;
         }
-        if bytes.len() as u64 > MAX_UNPACKED {
+        if bytes.len() as u64 > max_unpacked {
             let _ = child.kill();
             let _ = child.wait();
             return Err(Error::failure(format!(
                 "{} unpacks to more than {} MiB; not imported.",
                 path.display(),
-                MAX_UNPACKED >> 20
+                max_unpacked >> 20
             )));
         }
         let status = child
@@ -264,6 +268,43 @@ mod tests {
         std::fs::write(months.join("notes.txt"), "x").unwrap();
         let total = import_dir(&history, &months).unwrap();
         assert_eq!((total.files, total.added), (2, 2));
+    }
+
+    fn packed(dir: &Path, text: &str) -> std::path::PathBuf {
+        let plain = dir.join("2026-12.jsonl");
+        std::fs::write(&plain, text).unwrap();
+        assert!(
+            Command::new("xz")
+                .arg("-k")
+                .arg(&plain)
+                .status()
+                .unwrap()
+                .success()
+        );
+        dir.join("2026-12.jsonl.xz")
+    }
+
+    #[test]
+    fn a_packed_month_is_unpacked_within_the_limit_and_refused_above_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = packed(dir.path(), "abcde");
+        assert_eq!(read_month(&file).unwrap(), "abcde");
+        // Exactly at the limit is fine, one byte more is not.
+        assert_eq!(read_month_limited(&file, 5).unwrap(), "abcde");
+        let error = read_month_limited(&file, 4).unwrap_err();
+        assert!(
+            error.message().contains("unpacks to more than"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_broken_packed_month_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("2026-12.jsonl.xz");
+        std::fs::write(&file, "broken").unwrap();
+        let error = read_month(&file).unwrap_err();
+        assert!(error.message().contains("could not unpack"), "{error:?}");
     }
 
     #[test]

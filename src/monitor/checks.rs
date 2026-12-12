@@ -4,7 +4,7 @@
 
 mod files;
 pub mod logs;
-mod system;
+pub(crate) mod system;
 
 use super::{CheckResult, MonitorList, Settings};
 use crate::config::Config;

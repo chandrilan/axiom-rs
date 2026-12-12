@@ -207,6 +207,15 @@ fn without_updates_nothing_is_sent() {
 }
 
 #[test]
+fn a_list_of_only_blank_lines_means_no_updates() {
+    let rig = rig();
+    rig.seq.base.route(LIST, Output::exited(0, "\n  \n", ""));
+    rig.run(None, false).unwrap();
+    assert!(rig.sent().is_empty());
+    assert!(!rig.calls().iter().any(|c| c == UPDATE));
+}
+
+#[test]
 fn updated_apps_are_reported_and_become_nightly_facts() {
     let mut rig = rig();
     let file = rig.bench.dir.path().join("facts");

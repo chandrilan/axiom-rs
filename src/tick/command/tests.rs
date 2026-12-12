@@ -296,6 +296,24 @@ fn the_catch_up_window_is_changed_and_validated() {
 }
 
 #[test]
+fn a_change_whose_state_cannot_be_written_puts_the_old_schedule_back() {
+    let rig = rig();
+    rig.ok(&["nightly", "02:00"]);
+    let before = rig.bench.read("etc/axiom/schedule.conf");
+    // A directory in the place of the state file: the atomic write fails.
+    let state = State::file(&rig.bench.paths);
+    fs::remove_file(&state).unwrap();
+    fs::create_dir(&state).unwrap();
+    let error = rig.err(&["nightly", "04:15"]);
+    assert!(
+        error.message().starts_with("Cannot write"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(rig.bench.read("etc/axiom/schedule.conf"), before);
+}
+
+#[test]
 fn a_broken_file_is_never_overwritten_by_a_change() {
     let rig = rig();
     rig.bench

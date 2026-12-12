@@ -397,6 +397,21 @@ fn an_unreadable_plan_falls_back_to_starting_everything() {
 }
 
 #[test]
+fn without_any_plan_the_fallback_has_nothing_to_remove_and_does_not_fail() {
+    let rig = rig();
+    rig.record_boot(OLD_BOOT);
+    assert!(!rig.bench.paths.backup_services_file().exists());
+    healthy(&rig);
+    rig.run(false).unwrap();
+    let log = rig.bench.log.text();
+    assert!(!log.contains("Could not remove"), "{log}");
+    assert!(
+        !log.contains("was removed after the verified fallback"),
+        "{log}"
+    );
+}
+
+#[test]
 fn a_service_that_does_not_come_back_fails_the_recovery_and_keeps_the_plan() {
     let rig = rig();
     rig.record_boot(OLD_BOOT);

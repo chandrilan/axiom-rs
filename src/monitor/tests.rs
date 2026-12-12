@@ -1182,3 +1182,88 @@ fn version_sources_are_validated() {
         Some("monitor.version[1]: log_pattern needs a group for the version")
     );
 }
+
+// --- gaps found by the mutation run (2026-12-12) ---------------------------
+
+#[test]
+fn inode_usage_over_the_limit_fails_and_a_file_system_without_inodes_is_fine() {
+    let b = server();
+    let raid = format!("{}/mnt/data-raid", b.dir.path().display());
+    let backup = format!("{}/mnt/data-backup", b.dir.path().display());
+    b.runner.route(
+        &format!("df -Pi {raid}"),
+        crate::exec::Output::exited(
+            0,
+            "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/md0 100 90 10 90% /x\n",
+            "",
+        ),
+    );
+    b.runner.route(
+        &format!("df -Pi {backup}"),
+        crate::exec::Output::exited(
+            0,
+            "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/sdb1 0 0 0 - /y\n",
+            "",
+        ),
+    );
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "inodes:/mnt/data-raid"),
+        "90% of the inodes are used"
+    );
+    assert!(find(&results, "inodes:/mnt/data-backup").ok);
+}
+
+#[test]
+fn the_inode_format_helpers_read_the_fifth_field_of_the_second_line() {
+    use super::checks::system::{df_has_no_inodes, df_percent};
+    let btrfs = "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/sdb1 0 0 0 - /y\n";
+    let ext4 = "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/md0 100 12 88 12% /x\n";
+    assert!(df_has_no_inodes(btrfs));
+    assert!(!df_has_no_inodes(ext4));
+    assert!(!df_has_no_inodes(""));
+    assert_eq!(df_percent(ext4), Some(12));
+    assert_eq!(df_percent(btrfs), None);
+}
+
+#[test]
+fn an_unreadable_mdstat_is_a_finding_but_a_missing_one_is_not() {
+    let b = server();
+    std::fs::remove_file(b.dir.path().join("proc/mdstat")).unwrap();
+    let results = run_checks(&b, false);
+    assert!(results.iter().all(|r| r.key != "raid:mdstat"));
+    std::fs::create_dir(b.dir.path().join("proc/mdstat")).unwrap();
+    let results = run_checks(&b, false);
+    assert_eq!(
+        detail(&results, "raid:mdstat"),
+        "/proc/mdstat cannot be read; the RAID state is unknown"
+    );
+}
+
+#[test]
+fn container_logs_with_errors_or_unreadable_are_findings() {
+    let b = server();
+    b.runner.route(
+        "docker logs --since 24h --tail 5000 noisy",
+        crate::exec::Output::exited(0, "time=\"x\" level=error msg=\"boom\"\n", ""),
+    );
+    b.runner.route(
+        "docker logs --since 24h --tail 5000 quiet",
+        crate::exec::Output::exited(0, "level=info msg=\"fine\"\n", ""),
+    );
+    b.runner.route(
+        "docker logs --since 24h --tail 5000 gone",
+        crate::exec::Output::exited(1, "", "No such container"),
+    );
+    let mut ctx = context(&b, NOW, false);
+    let list = &mut std::sync::Arc::get_mut(&mut ctx).unwrap().list;
+    list.log_containers = vec!["noisy".to_owned(), "quiet".to_owned(), "gone".to_owned()];
+    let results = checks::logs::logs(&ctx);
+    assert_eq!(results.len(), 3);
+    assert!(
+        detail(&results, "log:noisy")
+            .starts_with("1 error/warning line(s) in 1 kind(s) within 24h")
+    );
+    assert!(find(&results, "log:quiet").ok);
+    assert!(detail(&results, "log:gone").contains("cannot be read"));
+}

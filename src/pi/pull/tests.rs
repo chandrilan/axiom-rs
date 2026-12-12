@@ -174,6 +174,8 @@ struct Plan0 {
     rsync_exit: i32,
     manifest: Option<String>,
     complete: bool,
+    /// Leaves out `config` or `data` of the first repository.
+    without: Option<&'static str>,
 }
 
 struct Sim {
@@ -199,6 +201,16 @@ impl Runner for Sim {
                     for repo in REPOSITORIES {
                         std::fs::create_dir_all(backup.join(repo).join("data")).unwrap();
                         std::fs::write(backup.join(repo).join("config"), "x").unwrap();
+                    }
+                    match plan.without {
+                        Some("config") => {
+                            std::fs::remove_file(backup.join(REPOSITORIES[0]).join("config"))
+                                .unwrap();
+                        }
+                        Some(_) => {
+                            std::fs::remove_dir(backup.join(REPOSITORIES[0]).join("data")).unwrap();
+                        }
+                        None => {}
                     }
                 }
                 if let Some(text) = plan.manifest {
@@ -266,6 +278,7 @@ fn rig() -> Rig {
             &format!("monitor_last_run={}\n", NOW - 300),
         )),
         complete: true,
+        without: None,
     };
     Rig {
         sim: Arc::new(Sim {
@@ -405,6 +418,20 @@ fn an_incomplete_or_locked_repository_is_not_snapshotted() {
     assert_eq!(locked.pull(), 1);
     assert!(locked.sent.lock().unwrap()[0].contains("contains a Borg exclusive lock"));
     assert!(locked.snapshots().is_empty());
+}
+
+#[test]
+fn a_repository_missing_only_config_or_only_data_is_not_snapshotted() {
+    for missing in ["config", "data"] {
+        let rig = rig();
+        rig.sim.plan.lock().unwrap().without = Some(missing);
+        assert_eq!(rig.pull(), 1, "{missing}");
+        assert!(
+            rig.sent.lock().unwrap()[0].contains("is incomplete"),
+            "{missing}"
+        );
+        assert!(rig.snapshots().is_empty(), "{missing}");
+    }
 }
 
 #[test]

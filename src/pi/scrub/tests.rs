@@ -234,3 +234,18 @@ fn an_unknown_option_is_a_usage_error() {
         "offsite-scrub: unknown option --now (only --dry-run)."
     );
 }
+
+#[test]
+fn a_status_is_complete_only_with_all_counters() {
+    let full = "Status: finished\nread_errors: 0\ncsum_errors: 0\nverify_errors: 0\nsuper_errors: 0\nmalloc_errors: 0\nuncorrectable_errors: 0\nunverified_errors: 0\ncorrected_errors: 0\ndata_bytes_scrubbed: 5\ntree_bytes_scrubbed: 6\n";
+    assert!(Status::parse(full).complete());
+    for missing in ["read_errors", "corrected_errors", "tree_bytes_scrubbed"] {
+        let cut = full
+            .lines()
+            .filter(|l| !l.starts_with(missing))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!Status::parse(&cut).complete(), "{missing}");
+    }
+    assert!(!Status::parse("Status: finished\n").complete());
+}

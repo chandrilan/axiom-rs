@@ -774,3 +774,23 @@ fn every_jobs_keep_running_in_the_repeated_hour_of_the_autumn_change() {
     assert_eq!(dyndns.result, "started");
     assert!(!rig.log().contains("job dyndns missed"), "{}", rig.log());
 }
+
+#[test]
+fn the_epoch_of_a_recorded_slot_is_read_back_in_the_zone_of_the_tick() {
+    let rig = rig();
+    let berlin = TimeZone::get("Europe/Berlin").unwrap();
+    let judge = Judge {
+        locks: &rig.locks,
+        zone: &berlin,
+        now: 0,
+    };
+    assert_eq!(
+        judge.slot_epoch("2026-12-10T03:00"),
+        at("2026-12-10T02:00:00Z")
+    );
+    assert_eq!(
+        judge.slot_epoch("2026-07-01T03:00"),
+        at("2026-07-01T01:00:00Z")
+    );
+    assert_eq!(judge.slot_epoch("not a slot"), 0);
+}

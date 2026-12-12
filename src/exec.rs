@@ -895,6 +895,46 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_gets_its_grace_period_to_clean_up_after_term() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("cleaned");
+        let script = format!(
+            "trap 'sleep 0.3; echo done > {}; exit 0' TERM; sleep 30 & wait",
+            marker.display()
+        );
+        let mut cmd = sh(&script, 1);
+        cmd.kill_after = Duration::from_secs(5);
+        let _ = SystemRunner::default().run(&cmd).unwrap();
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "done\n");
+    }
+
+    /// The variables cannot be set in this process (no `unsafe`): the test
+    /// starts itself with them and the child does the checking.
+    #[test]
+    fn docker_compose_and_borg_variables_of_the_caller_are_not_handed_on() {
+        const NAME: &str =
+            "exec::tests::docker_compose_and_borg_variables_of_the_caller_are_not_handed_on";
+        if std::env::var_os("AXIOM_SCRUB_CHILD").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--test-threads=1"])
+                .env("AXIOM_SCRUB_CHILD", "1")
+                .env("DOCKER_HOST", "tcp://elsewhere")
+                .env("COMPOSE_FILE", "other.yml")
+                .env("BORG_PASSPHRASE", "secret")
+                .env("KEEP_ME", "yes")
+                .status()
+                .unwrap();
+            assert!(status.success(), "the child run failed");
+            return;
+        }
+        let out = SystemRunner::default().run(&sh("env", 5)).unwrap();
+        for hidden in ["DOCKER_HOST", "COMPOSE_FILE", "BORG_PASSPHRASE"] {
+            assert!(!out.stdout.contains(hidden), "{hidden} was handed on");
+        }
+        assert!(out.stdout.contains("KEEP_ME=yes"));
+    }
+
+    #[test]
     fn a_signal_from_elsewhere_is_reported_as_signaled() {
         let out = SystemRunner::default().run(&sh("kill -9 $$", 5)).unwrap();
         assert_eq!(out.status, Status::Signaled(9));

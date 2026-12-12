@@ -2,6 +2,8 @@
 
 ## 0.1.4 (2026-12-12)
 
+- test: Testlücken geschlossen, die der Mutationslauf über den Code der Review-Fixes fand (u. a. `check_private_dirs`, Umgebungsbereinigung, `Status::complete`, Aufholen im AIO-Lauf, Watchtower-Stopp, Rollback-Abschluss); `make mutants` prüft nur noch geänderten Code (`BASE=<Commit>`), `make mutants-all` ist der optionale Gesamtlauf
+
 - fix(tick): in der wiederholten Stunde der Sommerzeit-Rückstellung laufen Every-Jobs (`dyndns`, `previews`, `recovery-check`) weiter; vorher galten sie dort als „missed“. Der zweite Durchgang trägt im Slot-Text `#2` (V-074)
 
 - fix(review): Befunde des Code-Reviews vom 2026-12-12 behoben:

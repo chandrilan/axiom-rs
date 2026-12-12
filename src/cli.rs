@@ -824,6 +824,25 @@ fn config_validate(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_state_and_log_directories_must_be_real_private_directories() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(root.path());
+        let check = || ops::check_private_dirs(&paths).map_err(|e| e.message().to_owned());
+        assert!(check().unwrap_err().contains("is missing"));
+        for dir in [paths.state_dir(), paths.log_dir()] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(check(), Ok(()));
+        std::fs::set_permissions(paths.log_dir(), std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(check().unwrap_err().contains("must not be accessible"));
+        std::fs::remove_dir(paths.log_dir()).unwrap();
+        symlink(paths.state_dir(), paths.log_dir()).unwrap();
+        assert!(check().unwrap_err().contains("must not be a symlink"));
+    }
+
     fn run_args(args: &[&str]) -> (u8, String, String) {
         let root = tempfile::tempdir().unwrap();
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();

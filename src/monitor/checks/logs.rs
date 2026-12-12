@@ -105,7 +105,7 @@ fn log_of(runner: &dyn Runner, name: &str, since: &str, limit: Duration) -> Opti
 }
 
 /// One result per configured container.
-pub(super) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
+pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
     ctx.list
         .log_containers
         .iter()

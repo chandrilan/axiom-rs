@@ -688,3 +688,208 @@ fn the_candidate_tag_stays_when_the_state_after_the_update_is_unknown() {
     assert!(rig.calls().iter().any(|c| c.contains("candidate")));
     assert!(!rig.calls().iter().any(|c| c.contains("rmi")));
 }
+
+/// A rollback snapshot of the container `web` (image `old`), ready for `finish`.
+fn rollback_rig(rig: &Rig, old: &str) -> String {
+    let r = &rig.bench.runner;
+    let format = "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}";
+    answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+    answer(
+        r,
+        &format!("docker inspect --format {format} web"),
+        0,
+        &format!("/web|img:1|{old}|||\n"),
+    );
+    answer(
+        r,
+        &format!("docker tag {old} axiom-rollback/web:candidate"),
+        0,
+        "",
+    );
+    answer(r, "docker rmi axiom-rollback/web:candidate", 0, "");
+    format.to_owned()
+}
+
+#[test]
+fn the_candidate_tag_goes_when_the_image_did_not_change() {
+    let rig = Rig::new();
+    let old = format!("sha256:{}", "a".repeat(64));
+    let format = rollback_rig(&rig, &old);
+    let env = rig.env(rig.bench.runner.as_ref());
+    let mut rollback = rollback::Rollback::new(&env);
+    rollback.snapshot();
+    answer(
+        &rig.bench.runner,
+        &format!("docker inspect --format {format} web"),
+        0,
+        &format!("/web|img:1|{old}|||\n"),
+    );
+    rollback.finish(NOW);
+    assert!(rig.calls().iter().any(|c| c.contains("rmi")));
+    assert!(!rig.calls().iter().any(|c| c.contains(":previous")));
+    // A second call does nothing more.
+    let before = rig.calls().len();
+    rollback.finish(NOW);
+    assert_eq!(rig.calls().len(), before);
+}
+
+#[test]
+fn a_changed_image_keeps_the_old_one_as_previous_and_is_recorded() {
+    let rig = Rig::new();
+    let old = format!("sha256:{}", "a".repeat(64));
+    let new = format!("sha256:{}", "b".repeat(64));
+    let format = rollback_rig(&rig, &old);
+    let r = &rig.bench.runner;
+    let env = rig.env(r.as_ref());
+    let mut rollback = rollback::Rollback::new(&env);
+    rollback.snapshot();
+    answer(
+        r,
+        &format!("docker inspect --format {format} web"),
+        0,
+        &format!("/web|img:1|{new}|||\n"),
+    );
+    answer(
+        r,
+        &format!("docker tag {old} axiom-rollback/web:previous"),
+        0,
+        "",
+    );
+    rollback.finish(NOW);
+    assert!(
+        rig.calls()
+            .iter()
+            .any(|c| c.contains(&format!("tag {old} axiom-rollback/web:previous")))
+    );
+    assert!(rig.calls().iter().any(|c| c.contains("rmi")));
+    let record = rig.bench.read("var/lib/axiom/image-rollback.tsv");
+    assert!(record.starts_with("web\timg:1\t"), "{record}");
+    assert!(record.contains(&"a".repeat(12)) && record.contains(&"b".repeat(12)));
+}
+
+#[test]
+fn when_the_old_image_cannot_be_kept_the_candidate_tag_stays() {
+    let rig = Rig::new();
+    let old = format!("sha256:{}", "a".repeat(64));
+    let new = format!("sha256:{}", "b".repeat(64));
+    let format = rollback_rig(&rig, &old);
+    let r = &rig.bench.runner;
+    let env = rig.env(r.as_ref());
+    let mut rollback = rollback::Rollback::new(&env);
+    rollback.snapshot();
+    answer(
+        r,
+        &format!("docker inspect --format {format} web"),
+        0,
+        &format!("/web|img:1|{new}|||\n"),
+    );
+    answer(
+        r,
+        &format!("docker tag {old} axiom-rollback/web:previous"),
+        1,
+        "",
+    );
+    rollback.finish(NOW);
+    assert!(!rig.calls().iter().any(|c| c.contains("rmi")));
+}
+
+mod watchtower_end {
+    use super::*;
+
+    const GOOD_COMPOSE: &str = r#"{"services":{"watchtower":{"image":"nickfedor/watchtower:latest","container_name":"watchtower","restart":"no","volumes":[{"type":"bind","source":"/var/run/docker.sock","target":"/var/run/docker.sock"}],"environment":{"WATCHTOWER_CLEANUP":"false","WATCHTOWER_DISABLE_CONTAINERS":"watchtower","WATCHTOWER_INCLUDE_STOPPED":"true","WATCHTOWER_NO_STARTUP_MESSAGE":"true","WATCHTOWER_RUN_ONCE":"true"}}}}"#;
+    const WAIT_INSPECT: &str =
+        "docker inspect --format {{.State.Status}} {{.State.ExitCode}} watchtower";
+    const AGAIN_INSPECT: &str = "docker inspect --format {{.State.Status}} watchtower";
+
+    /// A rig up to the wait of the one-shot container; `wait` and the
+    /// inspection after it are given.
+    fn rig_after(wait: i32, inspected: (i32, &str)) -> Rig {
+        let rig = Rig::new();
+        rig.bench
+            .write("opt/docker/watchtower/compose.yml", "services: {}\n");
+        let r = &rig.bench.runner;
+        answer(
+            r,
+            "docker compose -f /opt/docker/watchtower/compose.yml config --format json",
+            0,
+            GOOD_COMPOSE,
+        );
+        for line in [
+            "docker compose -f /opt/docker/watchtower/compose.yml pull -q watchtower",
+            "docker compose -f /opt/docker/watchtower/compose.yml up -d --force-recreate --no-deps watchtower",
+            "docker stop watchtower",
+        ] {
+            answer(r, line, 0, "");
+        }
+        answer(r, "docker wait watchtower", wait, "");
+        answer(r, WAIT_INSPECT, inspected.0, inspected.1);
+        rig
+    }
+
+    fn outcome(rig: &Rig) -> Result<(), String> {
+        let env = rig.env(rig.bench.runner.as_ref());
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        let mut updates = Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        );
+        updates.run_watchtower_locked()
+    }
+
+    fn stopped(rig: &Rig) -> bool {
+        rig.calls().iter().any(|c| c == "docker stop watchtower")
+    }
+
+    #[test]
+    fn an_exited_container_is_not_stopped_again_and_a_failed_exit_is_reported() {
+        let rig = rig_after(0, (0, "exited 1\n"));
+        let error = outcome(&rig).unwrap_err();
+        assert_eq!(
+            error,
+            "Watchtower exited unsuccessfully (state: exited, exit: 1)."
+        );
+        assert!(!stopped(&rig));
+    }
+
+    #[test]
+    fn a_container_that_still_runs_is_stopped_and_the_result_says_so() {
+        let rig = rig_after(1, (0, "running 0\n"));
+        answer(&rig.bench.runner, AGAIN_INSPECT, 0, "exited\n");
+        let error = outcome(&rig).unwrap_err();
+        assert!(
+            error.contains("did not complete successfully before its wait timeout")
+                && error.ends_with("The container was stopped."),
+            "{error}"
+        );
+        assert!(stopped(&rig));
+    }
+
+    #[test]
+    fn an_unknown_state_stops_the_container_and_the_stop_is_checked() {
+        for (again, certain) in [
+            ((0, "exited\n"), true),
+            ((0, "running\n"), false),
+            ((1, "exited\n"), false),
+        ] {
+            let rig = rig_after(0, (1, ""));
+            answer(&rig.bench.runner, AGAIN_INSPECT, again.0, again.1);
+            let error = outcome(&rig).unwrap_err();
+            assert!(
+                error.starts_with("Could not inspect the Watchtower container after its wait."),
+                "{error}"
+            );
+            assert_eq!(
+                error.contains("The container was stopped."),
+                certain,
+                "{error}"
+            );
+            assert_eq!(
+                error.contains("could NOT be confirmed as stopped"),
+                !certain,
+                "{error}"
+            );
+            assert!(stopped(&rig));
+        }
+    }
+}

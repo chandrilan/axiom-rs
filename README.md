@@ -82,7 +82,8 @@ Alle zustandsverändernden Befehle unterstützen --dry-run. Weitere Informatione
 ~~~sh
 make hooks     # einmalig: Pre-Push-Hook installieren
 make check     # fmt, clippy, nextest und cargo deny ausführen
-make mutants   # Mutationstests lokal vor Releases ausführen
+make mutants BASE=<Commit>   # optional: Mutationstests nur für den seit BASE geänderten Code (kein Release-Schritt)
+make mutants-all   # optional, einmal über Nacht: alle Mutanten (Stunden)
 make release VERSION=0.1.4   # Release-Artefakte in dist/ erstellen (PUBLISH=1 veröffentlicht das GitHub-Release)
 ~~~
 

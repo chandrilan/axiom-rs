@@ -273,7 +273,7 @@ impl Updates<'_> {
 
     /// Stops a Watchtower container whose end is unknown and reads its state
     /// again; the sentence says what is certain.
-    fn stop_watchtower(&self) -> String {
+    pub(super) fn stop_watchtower(&self) -> String {
         let _ = self.docker(Duration::from_mins(2), &["stop", "watchtower"]);
         let again = self.docker(
             Duration::from_secs(30),
@@ -354,7 +354,7 @@ impl Updates<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn run_watchtower_locked(&mut self) -> Result<(), String> {
+    pub(super) fn run_watchtower_locked(&mut self) -> Result<(), String> {
         self.validate_watchtower()?;
         self.phase("watchtower-pull");
         if !self

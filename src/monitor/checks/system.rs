@@ -252,13 +252,13 @@ pub(super) fn systemd(ctx: &Ctx) -> Vec<CheckResult> {
 }
 
 /// Percentage in the fifth column of the second line of `df -P` output.
-fn df_percent(text: &str) -> Option<u64> {
+pub(crate) fn df_percent(text: &str) -> Option<u64> {
     let field = text.lines().nth(1)?.split_whitespace().nth(4)?;
     field.trim_end_matches('%').parse().ok()
 }
 
 /// A file system without inode counts (Btrfs) shows `-`: nothing to check.
-fn df_has_no_inodes(text: &str) -> bool {
+pub(crate) fn df_has_no_inodes(text: &str) -> bool {
     text.lines()
         .nth(1)
         .and_then(|l| l.split_whitespace().nth(4))

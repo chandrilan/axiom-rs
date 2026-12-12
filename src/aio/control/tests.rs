@@ -648,3 +648,111 @@ fn held_needs_the_aio_borg_lock() {
         .unwrap();
     assert!(Held::new(&rig.maintenance, &other).is_err());
 }
+
+// --- waiting for AIO's own continuation (gaps found by the mutation run) ---
+
+/// Answers each look at the lock file in turn (the last one for ever):
+/// `Some(true)` present, `Some(false)` absent, `None` uninspectable.
+struct Looks {
+    answers: Vec<Option<bool>>,
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+impl Runner for Looks {
+    fn run(&self, command: &crate::exec::Command) -> crate::error::Result<Output> {
+        if command.display() != RUNNING {
+            return Ok(Output::exited(1, "", ""));
+        }
+        let i = self.seen.fetch_add(1, Ordering::SeqCst);
+        let answer = self.answers[i.min(self.answers.len() - 1)];
+        Ok(match answer {
+            Some(true) => Output::exited(0, "present\n", ""),
+            Some(false) => Output::exited(0, "absent\n", ""),
+            None => Output::exited(1, "", ""),
+        })
+    }
+}
+
+/// Waits with the given answers and clock; returns the result and the number
+/// of looks at the lock file.
+fn wait_with(
+    answers: &[Option<bool>],
+    clock: impl Fn(i64) -> i64,
+    limit: u64,
+    unknown_limit: u64,
+) -> (std::result::Result<(), String>, usize) {
+    let rig = Rig::new();
+    let runner = Looks {
+        answers: answers.to_vec(),
+        seen: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let env = Env {
+        paths: &rig.bench.paths,
+        runner: &runner,
+        logger: &rig.bench.logger,
+        notify: &rig.bench.notify,
+        history: Some(&rig.bench.history),
+        facts: &rig.facts,
+        now: NOW,
+        zone: TimeZone::get("Europe/Berlin").unwrap(),
+        nightly_run_id: None,
+    };
+    let reads = AtomicI64::new(0);
+    let clock = || clock(reads.fetch_add(1, Ordering::SeqCst));
+    let sleep = |_: Duration| {};
+    let mut control = Control::new(&env, "host", &sleep, &clock);
+    control.poll = Duration::from_secs(30);
+    control.unknown_limit = Duration::from_secs(unknown_limit);
+    let result = control.wait_for_continuation(NOW, Duration::from_secs(limit));
+    (result, runner.seen.load(Ordering::SeqCst))
+}
+
+#[test]
+fn the_wait_ends_by_the_summed_time_and_not_by_the_number_of_looks() {
+    // Every read of the clock is ten seconds later: the limit of 100 s is
+    // reached after a handful of looks, not after a hundred.
+    let (result, looks) = wait_with(&[Some(true)], |n| NOW + 10 * n, 100, 600);
+    assert_eq!(
+        result.unwrap_err(),
+        "AIO's own continuation of the daily backup did not finish within 100s."
+    );
+    assert_eq!(looks, 5);
+}
+
+#[test]
+fn a_clock_that_jumps_back_counts_as_one_poll_interval() {
+    // Forward for five reads, then back by one second with every read: each
+    // backward step counts as the poll interval (30 s), so 100 s are reached.
+    let clock = |n: i64| {
+        if n < 6 {
+            NOW + 10 * n
+        } else {
+            NOW + 50 - (n - 5)
+        }
+    };
+    let (result, looks) = wait_with(&[Some(true)], clock, 100, 600);
+    assert!(result.unwrap_err().ends_with("within 100s."));
+    assert_eq!(looks, 5);
+}
+
+#[test]
+fn a_backup_seen_running_and_then_gone_is_finished_at_once() {
+    let (result, looks) = wait_with(&[Some(true), Some(false)], |n| NOW + 10 * n, 7200, 600);
+    // Not the timeout, not the unknown state: the Borg result is verified.
+    let reason = result.unwrap_err();
+    assert!(!reason.contains("did not finish within"), "{reason}");
+    assert!(!reason.contains("could not be inspected"), "{reason}");
+    assert_eq!(looks, 2);
+}
+
+#[test]
+fn a_lock_file_that_stays_uninspectable_ends_the_wait_after_the_unknown_limit() {
+    // Two good looks, then nothing readable: the unknown time counts from
+    // the first unreadable look, not from the start.
+    let (result, looks) = wait_with(&[Some(true), Some(true), None], |n| NOW + 10 * n, 7200, 60);
+    assert_eq!(
+        result.unwrap_err(),
+        "The AIO lock file could not be inspected for 60s while AIO resumed the daily backup."
+    );
+    assert_eq!(looks, 6);
+}

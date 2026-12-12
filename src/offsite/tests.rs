@@ -445,6 +445,20 @@ fn timeshift_must_exclude_the_export() {
 }
 
 #[test]
+fn an_unreadable_timeshift_configuration_blocks_but_a_missing_one_does_not() {
+    let rig = rig();
+    assert!(rig.with(|o| o.try_acquire()).is_ok());
+    // A directory in place of the file: reading fails with another error.
+    std::fs::create_dir_all(rig.bench.dir.path().join("etc/timeshift/timeshift.json")).unwrap();
+    let refusal = rig.with(|o| o.try_acquire().err().unwrap());
+    assert!(
+        refusal.reason.starts_with("The Timeshift configuration"),
+        "{refusal:?}"
+    );
+    assert!(refusal.reason.contains("is unknown"), "{refusal:?}");
+}
+
+#[test]
 fn the_check_reports_each_item_and_counts_problems() {
     let rig = rig();
     let mut out = Vec::new();

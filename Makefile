@@ -19,9 +19,15 @@ deny:
 hooks:
 	git config core.hooksPath .githooks
 
-# By hand, on the laptop, before releases.
+# By hand, on the laptop, optional: only the code changed since BASE (default
+# HEAD~1, e.g. `make mutants BASE=v0.1.3`).
 mutants:
-	cargo mutants
+	git diff $(or $(BASE),HEAD~1) -- src > /tmp/axiom-mutants.diff
+	cargo mutants --in-diff /tmp/axiom-mutants.diff
+
+# Once, overnight: every mutant (~5600, many hours); results in mutants.out/.
+mutants-all:
+	cargo mutants -j2
 
 # By hand, on the laptop: `make release VERSION=0.4.0` builds dist/ (add PUBLISH=1 for the GitHub release).
 release:

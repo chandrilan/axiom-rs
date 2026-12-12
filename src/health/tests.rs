@@ -495,6 +495,26 @@ fn details_are_single_line_and_at_most_300_characters() {
 }
 
 #[test]
+fn an_unreadable_mdstat_is_a_finding_and_a_missing_one_is_silent() {
+    let bench = Bench::new();
+    journal(&bench, SINCE_DEFAULT, "", "");
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    let _ = std::fs::remove_file(bench.dir.path().join("proc/mdstat"));
+    let _ = run(&env(&bench, NOW));
+    let quiet = std::fs::read_to_string(bench.dir.path().join("var/lib/axiom/health-state.tsv"))
+        .unwrap_or_default();
+    assert!(!quiet.contains("raid:mdstat"), "{quiet}");
+    std::fs::create_dir_all(bench.dir.path().join("proc/mdstat")).unwrap();
+    journal(&bench, NOW, "", "");
+    let _ = run(&env(&bench, NOW + 86_400));
+    let state = std::fs::read_to_string(bench.dir.path().join("var/lib/axiom/health-state.tsv"))
+        .unwrap_or_default();
+    assert!(state.contains("raid:mdstat"), "{state}");
+}
+
+#[test]
 fn the_raid_status_is_judged_and_closed_only_when_readable() {
     let bench = Bench::new();
     journal(&bench, SINCE_DEFAULT, "", "");
