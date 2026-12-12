@@ -75,6 +75,4 @@ Alle 17 Hypothesen am Code geprüft; die Review-Datei ist gelöscht.
 
 Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichnet werden. Der Test nutzt deshalb den von smartctl dokumentierten Aufbau (`nvme_smart_health_information_log`), eingebettet im Test. Fehlt ein Feld des Logs, ist das ein unbekanntes Format und keine gesunde Platte. Sobald eine NVMe-Platte vorhanden ist, wird die echte Ausgabe als Fixture aufgenommen.
 
-## 2026-12-12 Logo und Easter Egg
-
-Ein Logo in mehreren Formen statt mehrerer Logos: Symbol (drei gestapelte Rost-Schichten als A, wie Snapshots eines Backups), Wortmarke `axiom` (das o ist ein Zahnrad, die Rust-Anspielung) und Lockup aus beiden, je hell und dunkel. Das Zahnrad steht nur einmal im Logo (im Symbol nicht), damit sich nichts doppelt. Die SVGs sind von Hand gezeichnet, die Buchstaben sind Pfade (keine Schriftart nötig); die PNGs und `favicon.ico` entstehen daraus mit `rsvg-convert` und ImageMagick. Farben: Schiefer `#1B1F27`, Kupfer `#E8743B`, Creme `#F4F1EA`; hell: Rostbraun `#BF4A1E`/`#8A3416`, dunkel: `#F6B26B`/`#D45A25`. Der Name im Logo ist `axiom` ohne `-rs`. `axiom --version` zeigt auf einem Terminal eine kleine rostige Krabbe (Betreiber 2026-12-12); nur dann, damit die Ausgabe für Skripte und den Selbsttest von `self-update` unverändert eine Zeile bleibt.
+- 2026-12-12: Logo liegt in `assets/logo/` (SVG ohne Schriftart). Die Krabbe bei `axiom --version` erscheint nur auf einem Terminal, weil `self-update` und Skripte die eine Zeile `axiom X.Y.Z` lesen.

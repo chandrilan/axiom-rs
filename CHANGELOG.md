@@ -2,8 +2,7 @@
 
 ## Unveröffentlicht
 
-- feat(cli): `axiom --version` (auch `version`, `-V`) zeigt auf einem Terminal eine kleine rostige Krabbe als Easter Egg; in Pipes und Skripten bleibt es die eine Zeile `axiom X.Y.Z` (`self-update` liest sie); `NO_COLOR` und `TERM=dumb` schalten die Farben ab
-- chore(assets): Logo in `assets/logo/` (Symbol, Wortmarke, Lockup je hell und dunkel, App-Icon, Favicon, Social-Preview); Kopf der `README.md` mit Lockup
+- feat(cli): `axiom --version` zeigt auf einem Terminal eine kleine Krabbe (Easter Egg); in Pipes und Skripten bleibt es eine Zeile
 
 ## 0.1.2 (2026-12-12)
 
