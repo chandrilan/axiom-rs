@@ -298,7 +298,7 @@ impl<'a> Reboot<'a> {
         if std::fs::symlink_metadata(&file).is_err() {
             return Ok(());
         }
-        let same_boot = std::fs::read_to_string(&file).ok().is_some_and(|text| {
+        let same_boot = std::fs::read_to_string(&file).is_ok_and(|text| {
             text.lines()
                 .find_map(|l| l.strip_prefix("boot_id="))
                 .is_some_and(|id| id == boot_id)

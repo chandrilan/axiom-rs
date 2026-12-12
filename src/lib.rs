@@ -2,6 +2,10 @@
 //!
 //! Phase B (foundation, see `docs/plan.md`); nothing in here is productive yet.
 
+// Newer clippy versions want `assert_eq!` for an emptiness check in tests; the
+// plain form reads better and the lint does not exist in the pinned toolchain.
+#![cfg_attr(test, allow(unknown_lints, clippy::assert_is_empty))]
+
 pub mod aio;
 pub mod apps;
 pub mod backup;

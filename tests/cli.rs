@@ -1,5 +1,6 @@
 //! The real binary: usage, version and exit codes.
 
+#![allow(unknown_lints, clippy::assert_is_empty)]
 use std::process::Command;
 
 fn axiom(args: &[&str]) -> std::process::Output {
