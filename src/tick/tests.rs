@@ -749,3 +749,28 @@ fn the_switch_is_read_from_the_config_file() {
     bench.write("etc/axiom/config.toml", "this is not toml [[");
     assert!(SystemSpawner::new(&bench.paths).scope);
 }
+
+#[test]
+fn every_jobs_keep_running_in_the_repeated_hour_of_the_autumn_change() {
+    let rig = rig();
+    let berlin = TimeZone::get("Europe/Berlin").unwrap();
+    // 2026-10-25: 02:55 CEST (00:55Z) was the last slot of the first pass.
+    rig.bench.write(
+        STATE_DIR,
+        &state_with(&["dyndns|2026-10-25T02:55|1792889705|started|"]),
+    );
+    for now in [
+        "2026-10-25T01:00:10Z", // 02:00 CET
+        "2026-10-25T01:05:10Z", // 02:05 CET
+    ] {
+        let mut tick = rig.tick(now);
+        tick.zone = berlin.clone();
+        tick.run(Mode::Run, &|| 3).unwrap();
+    }
+    let started = rig.calls().iter().filter(|c| c.1[0].1 == "dyndns").count();
+    assert_eq!(started, 2, "{}", rig.log());
+    let dyndns = rig.state().job("dyndns");
+    assert_eq!(dyndns.slot.as_deref(), Some("2026-10-25T02:05#2"));
+    assert_eq!(dyndns.result, "started");
+    assert!(!rig.log().contains("job dyndns missed"), "{}", rig.log());
+}

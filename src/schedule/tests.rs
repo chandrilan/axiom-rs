@@ -229,7 +229,7 @@ fn the_current_slot_after_the_gap_is_the_skipped_one() {
 }
 
 #[test]
-fn the_repeated_autumn_hour_yields_the_same_slot_text_twice() {
+fn the_second_pass_of_the_repeated_autumn_hour_gets_its_own_slot_text() {
     let first = "2027-10-31T00:45:00Z".parse::<Timestamp>().unwrap(); // 02:45 CEST
     let second = "2027-10-31T01:45:00Z".parse::<Timestamp>().unwrap(); // 02:45 CET
     let a = current_slot(&expr("02:30"), &berlin(), first)
@@ -238,7 +238,98 @@ fn the_repeated_autumn_hour_yields_the_same_slot_text_twice() {
     let b = current_slot(&expr("02:30"), &berlin(), second)
         .unwrap()
         .unwrap();
-    assert_eq!(a.text, b.text);
+    assert_eq!(a.text, "2027-10-31T02:30");
+    assert_eq!(b.text, "2027-10-31T02:30#2");
+    assert_eq!(b.epoch - a.epoch, 3600, "the second pass is an hour later");
+    assert_eq!(base_text(&b.text), a.text);
+    // Just before the second pass the slot is still the first one.
+    let between = "2027-10-31T00:59:00Z".parse::<Timestamp>().unwrap(); // 02:59 CEST
+    let c = current_slot(&expr("02:30"), &berlin(), between)
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.text, a.text);
+}
+
+/// Plays the night of the autumn change minute by minute: what the tick
+/// would start. `last` is the state after each decision, as the tick keeps it.
+fn autumn_night(text: &str, catchup: Catchup) -> Vec<String> {
+    let tz = berlin();
+    let e = expr(text);
+    // 2026-10-25, 02:00 CEST is 00:00 UTC; begin 10 minutes before.
+    let start = "2026-10-25T00:00:00Z"
+        .parse::<Timestamp>()
+        .unwrap()
+        .as_second()
+        - 600;
+    let mut entry: Option<Entry> = None;
+    let mut log = Vec::new();
+    for minute in 0..200 {
+        let now = start + minute * 60;
+        let ts = Timestamp::from_second(now).unwrap();
+        let current = current_slot(&e, &tz, ts).unwrap();
+        let decision = decide(&Facts {
+            entry: entry.as_ref(),
+            slot: current.as_ref(),
+            every: e.is_every(),
+            catchup,
+            now,
+            busy: false,
+        });
+        let Some(slot) = current else { continue };
+        let keep = |entry: &mut Option<Entry>, started: bool| {
+            let last_start = if started {
+                now
+            } else {
+                entry.as_ref().map_or(0, |x| x.last_start)
+            };
+            *entry = Some(Entry {
+                last_slot: slot.text.clone(),
+                last_slot_epoch: slot.epoch,
+                last_start,
+                pause_until: 0,
+            });
+        };
+        match decision {
+            Decision::First => keep(&mut entry, false),
+            Decision::Due => {
+                log.push(format!("{} {}", tz.to_datetime(ts), slot.text));
+                keep(&mut entry, true);
+            }
+            Decision::Missed { .. } => {
+                log.push(format!("MISSED {}", slot.text));
+                keep(&mut entry, false);
+            }
+            _ => {}
+        }
+    }
+    log
+}
+
+#[test]
+fn every_jobs_run_through_the_whole_repeated_autumn_hour() {
+    let log = autumn_night("every 5m", Catchup::Zero);
+    assert!(!log.iter().any(|l| l.starts_with("MISSED")), "{log:?}");
+    // 02:00-02:55 CEST, 02:00-02:55 CET: 24 starts, none lost, none doubled.
+    let in_hours = log.iter().filter(|l| l.contains("T02:")).count();
+    assert_eq!(in_hours, 24, "{log:?}");
+    assert_eq!(log.iter().filter(|l| l.ends_with("#2")).count(), 12);
+}
+
+#[test]
+fn an_hourly_every_job_runs_in_both_passes() {
+    let log = autumn_night("every 1h", Catchup::Zero);
+    let at_two: Vec<_> = log.iter().filter(|l| l.contains("T02:00")).collect();
+    assert_eq!(at_two.len(), 2, "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("MISSED")), "{log:?}");
+}
+
+#[test]
+fn a_daily_job_in_the_repeated_hour_runs_once() {
+    // The first sight remembers yesterday's slot; today's 02:30 CEST starts
+    // the job, the second 02:30 (CET, `#2`) does not.
+    let log = autumn_night("02:30", Catchup::Hours(2));
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(log[0].ends_with("T02:30"), "{log:?}");
 }
 
 // ---- decisions ---------------------------------------------------------

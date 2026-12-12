@@ -218,7 +218,8 @@ impl Judge<'_> {
     }
 
     fn slot_epoch(&self, text: &str) -> i64 {
-        text.parse::<DateTime>()
+        crate::schedule::base_text(text)
+            .parse::<DateTime>()
             .ok()
             .and_then(|local| Slot::from_local(self.zone, local).ok())
             .map_or(0, |s| s.epoch)

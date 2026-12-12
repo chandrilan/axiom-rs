@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- fix(tick): in der wiederholten Stunde der Sommerzeit-Rückstellung laufen Every-Jobs (`dyndns`, `previews`, `recovery-check`) weiter; vorher galten sie dort als „missed“. Der zweite Durchgang trägt im Slot-Text `#2` (V-074)
+
 - fix(review): Befunde des Code-Reviews vom 2026-12-12 behoben:
   - **Sicherheit:** Release-Workflow übergibt die Version als Umgebungsvariable und prüft ihre Form (Shell-Injection); `check_private_dirs` verlangt den Besitzer des Prozesses, die Log-Rotation öffnet ohne Symlink-Folgen; Kindprozesse erben keine `DOCKER_*`-, `COMPOSE_*`- und `BORG_*`-Variablen des Aufrufers; `self-update` holt Release-Dateien nur von `https://api.github.com/`.
   - **Sicherung und Rückfall:** der Pi-Pull bricht ab, wenn die Stale-Markierung oder `btrfs filesystem sync` scheitert, und erkennt Symlinks als `config`/`data` nicht mehr als vollständig; `:candidate`-Tags bleiben, bis `:previous` sicher gesetzt ist; ein unklarer Watchtower-Container wird gestoppt, bevor der Lauf die Sperren freigibt; die Watchtower-Compose-Prüfung verbietet zusätzlich privilegierende Felder; die Boot-Recovery entfernt einen unbrauchbaren Dienstplan nach verifiziertem Fallback; AIOs Borg-Log wird ganz gelesen, nicht nur die letzten 100 Zeilen; die Wartezeit auf AIO nutzt aufsummierte Schritte statt der Differenz der Systemzeit.

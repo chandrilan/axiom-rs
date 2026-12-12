@@ -36,6 +36,8 @@ impl JobState {
 pub struct State(BTreeMap<String, JobState>);
 
 fn is_slot_text(text: &str) -> bool {
+    // `...#2` marks the second pass of a repeated hour.
+    let text = crate::schedule::base_text(text);
     let b = text.as_bytes();
     b.len() == 16
         && b.iter().enumerate().all(|(i, c)| match i {

@@ -83,7 +83,12 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 
 ## 2026-12-12 Code-Review
 
-- **Nicht umgesetzt, bewusst:** R-010 (`shoutrrr send --url` als Prozessargument: die Befehlszeile des Programms lässt keinen anderen Weg), R-023 (Sign-up-Dateien werden nach dem Sendeversuch gelöscht; der Benachrichtiger sichert Unzustellbares selbst), R-018 zweiter Teil (Wartungssperre über die ganze Laufzeit statt Probe; die Läufe schließen sich über den Lauf-Marker aus).
-- **Als Vorschläge geführt:** Zeitzonen-Fold bei Every-Jobs (V-074), Stack-Prüfung auf alle Services (V-075), PID-Wiederverwendung beim Marker (V-076), `SHOUTRRR_URL` im Prozessargument (V-077).
+- **Nicht umgesetzt, bewusst:** R-010 (`shoutrrr send --url` als Prozessargument, V-077 abgelehnt: der Pi hat nur einen Benutzer), R-023 (Sign-up-Dateien werden nach dem Sendeversuch gelöscht; der Benachrichtiger sichert Unzustellbares selbst), R-018 zweiter Teil (Wartungssperre über die ganze Laufzeit statt Probe; die Läufe schließen sich über den Lauf-Marker aus).
+- **Als Vorschläge geführt:** Stack-Prüfung auf alle Services (V-075, offen), PID-Wiederverwendung beim Marker (V-076, abgelehnt), `SHOUTRRR_URL` im Prozessargument (V-077, abgelehnt).
 - **Umgebung der Kindprozesse:** entfernt werden nur `DOCKER_*`, `COMPOSE_*` und `BORG_*` des Aufrufers; Proxy-Variablen bleiben, weil der Betreiber sie (z. B. für `curl`) setzen könnte. Was ein Befehl braucht, setzt er selbst über `Command::env`.
 - **Compose-Prüfung von Watchtower:** eine Sperrliste statt einer Positivliste, weil `docker compose config` weitere Felder ergänzt (`network_mode: bridge`, `security_opt: [no-new-privileges:true]` stehen in der echten Aufnahme); beide Werte verengen nur und sind erlaubt.
+
+## 2026-12-12 Sommerzeit-Rückstellung im Takt (V-074)
+
+- Der Takt wählt bei einer doppelten lokalen Uhrzeit den Durchgang, in dem `jetzt` liegt (`Slot::from_local_at`); wie Bash (`tick_epoch` geht vom Versatz der aktuellen Zeit aus). Vorher galt in der zweiten Stunde jeder Every-Job als „missed“ (Slot eine Stunde zurück, Aufholfrist 0): 12 Läufe von `every 5m`, darunter der Recovery-Check, fielen aus.
+- Über Bash hinaus: der zweite Durchgang trägt im Slot-Text das Suffix `#2` (`2026-10-25T02:00#2`). Damit läuft auch ein `every 1h` in beiden Durchgängen (Bash verliert dort einen Lauf, weil der Text gleich ist). Tages- und Wochenjobs vergleichen nur die lokale Zeit (`base_text`) und laufen weiter einmal. Alte Zustandsdateien bleiben lesbar; nur ein älteres AXIOM würde eine Zeile mit `#2` überspringen (der Job zählt dann neu ab dem nächsten Slot).

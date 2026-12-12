@@ -403,15 +403,40 @@ pub struct Slot {
     pub epoch: i64,
 }
 
+/// Suffix of the slot text in the second pass of a repeated local hour
+/// (autumn): `2026-10-25T02:00#2`. Without it the same text would name two
+/// different instants.
+const SECOND_PASS: &str = "#2";
+
+/// The slot text without the second-pass suffix: the local time alone.
+#[must_use]
+pub fn base_text(text: &str) -> &str {
+    text.strip_suffix(SECOND_PASS).unwrap_or(text)
+}
+
 impl Slot {
-    /// Builds a slot from a local time. A time that does not exist (DST
-    /// gap) counts from the first local minute after the gap; a repeated
-    /// time counts at its first occurrence.
+    /// Builds a slot from a local time, with the first occurrence of a
+    /// repeated time. A time that does not exist (DST gap) counts from the
+    /// first local minute after the gap.
     ///
     /// # Errors
     /// Fails if the time zone cannot convert the time at all.
     pub fn from_local(tz: &TimeZone, local: DateTime) -> Result<Self, String> {
-        let text = format!(
+        Self::build(tz, local, None)
+    }
+
+    /// Like [`Slot::from_local`], but a repeated local time counts at the
+    /// pass that `now` is in: once the second pass has begun, the slot is
+    /// the second one (text with the suffix `#2`, instant an hour later).
+    ///
+    /// # Errors
+    /// Fails if the time zone cannot convert the time at all.
+    pub fn from_local_at(tz: &TimeZone, local: DateTime, now: Timestamp) -> Result<Self, String> {
+        Self::build(tz, local, Some(now))
+    }
+
+    fn build(tz: &TimeZone, local: DateTime, now: Option<Timestamp>) -> Result<Self, String> {
+        let mut text = format!(
             "{:04}-{:02}-{:02}T{:02}:{:02}",
             local.year(),
             local.month(),
@@ -429,7 +454,18 @@ impl Slot {
                     .next()
                     .map_or(shifted, |t| t.timestamp())
             }
-            _ => ambiguous.earlier().map_err(|e| e.to_string())?,
+            jiff::tz::AmbiguousOffset::Fold { .. } => {
+                let later = ambiguous.later().map_err(|e| e.to_string())?;
+                if now.is_some_and(|now| later <= now) {
+                    text.push_str(SECOND_PASS);
+                    later
+                } else {
+                    ambiguous.earlier().map_err(|e| e.to_string())?
+                }
+            }
+            jiff::tz::AmbiguousOffset::Unambiguous { .. } => {
+                ambiguous.earlier().map_err(|e| e.to_string())?
+            }
         };
         Ok(Self {
             text,
@@ -445,7 +481,7 @@ impl Slot {
 pub fn current_slot(expr: &Expr, tz: &TimeZone, now: Timestamp) -> Result<Option<Slot>, String> {
     let local = tz.to_datetime(now);
     previous_slot(expr, local)
-        .map(|slot| Slot::from_local(tz, slot))
+        .map(|slot| Slot::from_local_at(tz, slot, now))
         .transpose()
 }
 
@@ -518,9 +554,10 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
     if entry.last_start > facts.now {
         return Decision::ClockBackwards;
     }
-    // Daily and weekly jobs need a *later* slot, so a repeated hour in
-    // autumn runs only once; "every" jobs start at every change.
-    if !facts.every && slot.text.as_str() <= entry.last_slot.as_str() {
+    // Daily and weekly jobs need a *later* local time, so a repeated hour in
+    // autumn runs them only once; "every" jobs start at every change, the
+    // second pass of the repeated hour included (its text ends in `#2`).
+    if !facts.every && base_text(&slot.text) <= base_text(&entry.last_slot) {
         return Decision::None;
     }
     if entry.pause_until > facts.now {
