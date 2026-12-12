@@ -1,0 +1,123 @@
+//! Update runs: images, apps, tool versions.
+
+use super::{
+    Clock, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, Write, check_private_dirs,
+    fsutil, has_tool, locked_run, with_env,
+};
+
+/// The managed Compose files and the endpoint URLs of the updates.
+pub(in crate::cli) fn update_lists(
+    services: &Services,
+    paths: &Paths,
+) -> Result<crate::updates::Lists> {
+    use crate::lists::{self, List};
+    let healthchecks = lists::entries(paths, &services.logger, List::HealthcheckUrls, false)?;
+    // Only the Docker updates need the Compose list; without it they find
+    // nothing stopped and wait.
+    let compose = lists::entries(paths, &services.logger, List::ManagedCompose, true)
+        .unwrap_or_else(|error| {
+            services.logger.warn(&format!(
+                "The managed Compose list is not usable ({}); Docker/containerd updates will wait.",
+                error.message()
+            ));
+            Vec::new()
+        });
+    Ok(crate::updates::Lists {
+        compose,
+        healthchecks,
+    })
+}
+
+/// `axiom updates run`.
+pub(in crate::cli) fn updates_run(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    use crate::updates::Updates;
+    crate::exec::require_tools(PRODUCTION_PATH, &["apt-get", "systemctl", "docker", "curl"])?;
+    let hostname = services
+        .config
+        .text("HOSTNAME")
+        .unwrap_or_default()
+        .to_owned();
+    locked_run(
+        services,
+        paths,
+        "Another AXIOM maintenance run is active; updates were deferred.",
+        |proof, locks, state| {
+            let lists = update_lists(services, paths)
+                .map_err(|error| crate::job::RunFailure { error, safe: true })?;
+            with_env(services, paths, clock, |env| {
+                let now = || Timestamp::now().as_second();
+                let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+                let mut updates = Updates::new(
+                    env, state, locks, &lists, &now, &sleep, &has_tool, &hostname,
+                );
+                updates.run(proof)
+            })
+            .map_err(|error| crate::job::RunFailure { error, safe: true })?
+        },
+    )
+}
+
+/// `axiom updates simulate` and `axiom updates rollback`.
+pub(in crate::cli) fn updates_read_only(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    sub: &str,
+    out: &mut dyn Write,
+) -> Result<()> {
+    if sub == "check" {
+        crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+        with_env(services, paths, clock, |env| {
+            crate::updates::check(env, out)
+        })?
+    } else if sub == "rollback" {
+        crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+        with_env(services, paths, clock, |env| {
+            crate::updates::show_rollback(env, out)
+        })?
+    } else {
+        crate::exec::require_tools(PRODUCTION_PATH, &["apt-get"])?;
+        with_env(services, paths, clock, |env| {
+            crate::updates::simulate(env, out)
+        })?
+    }
+}
+
+/// `axiom apps update [--now]`.
+pub(in crate::cli) fn apps_update(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    now_flag: bool,
+) -> Result<()> {
+    let locks = Locks::open(paths.lock_dir())?;
+    let preflight = || {
+        check_private_dirs(paths)?;
+        crate::exec::require_tools(PRODUCTION_PATH, &["docker", "timeout"])
+    };
+    with_env(services, paths, clock, |env| {
+        let now = || Timestamp::now().as_second();
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        crate::apps::Apps {
+            env,
+            locks: &locks,
+            sleep: &sleep,
+            clock: &now,
+            weekday_setting: services.config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY"),
+            preflight: &preflight,
+        }
+        .run(now_flag)
+    })?
+}
+
+/// `axiom tools check`.
+pub(in crate::cli) fn tools_check(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    fsutil::create_private_dir(&paths.state_dir())?;
+    with_env(services, paths, clock, |env| {
+        crate::tools::Tools {
+            env,
+            has_tool: &has_tool,
+        }
+        .check()
+    })?
+}

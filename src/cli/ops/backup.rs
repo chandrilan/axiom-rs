@@ -1,0 +1,98 @@
+//! Backup runs: nightly backup, AIO backup, borg check.
+
+use super::{
+    Clock, Error, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, check_private_dirs,
+    fsutil, has_tool, locked_run, with_env,
+};
+
+/// `axiom backup run`.
+pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    use crate::backup::{Backup, Lists, Settings};
+    use crate::lists::{self, List};
+    use crate::state::RunState;
+    crate::exec::require_tools(
+        PRODUCTION_PATH,
+        &["borg", "docker", "mountpoint", "df", "hostname", "sync"],
+    )?;
+    let locks = Locks::open(paths.lock_dir())?;
+    let proof = locks.maintenance()?.ok_or_else(|| {
+        Error::failure("Another AXIOM maintenance run is active; backup was not started.")
+    })?;
+    check_private_dirs(paths)?;
+    lists::validate(paths, &services.logger, true, true)?;
+    let settings = Settings::from_config(&services.config)?;
+    let load = |list| lists::entries(paths, &services.logger, list, false);
+    let lists = Lists {
+        targets: load(List::BackupTargets)?,
+        compose: load(List::ManagedCompose)?,
+        database: load(List::DatabaseCompose)?,
+    };
+    let state = RunState::new(paths.run_marker());
+    let nightly = std::env::var("AXIOM_NIGHTLY_STEP").is_ok_and(|v| v == "1");
+    let outcome = with_env(services, paths, clock, |env| {
+        let now = || Timestamp::now().as_second();
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        let mut backup = Backup::new(env, &settings, &lists, &state, &now, &sleep, nightly);
+        backup.run(&proof, &locks)
+    })?;
+    match outcome {
+        Ok(()) => Ok(()),
+        Err(failure) => {
+            let run_id = services.logger.run_id().as_str().to_owned();
+            if let Err(error) = state.conclude(&run_id, Backup::ending(&failure)) {
+                services.logger.warn(&format!(
+                    "Cannot conclude the run marker: {}",
+                    error.message()
+                ));
+            }
+            Err(failure.error)
+        }
+    }
+}
+
+/// `axiom aio backup`.
+pub(in crate::cli) fn aio_backup(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    use crate::updates::Updates;
+    crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+    let hostname = services
+        .config
+        .text("HOSTNAME")
+        .unwrap_or_default()
+        .to_owned();
+    locked_run(
+        services,
+        paths,
+        "Another AXIOM maintenance run is active; AIO backup was deferred.",
+        |proof, locks, state| {
+            let lists = crate::updates::Lists::default();
+            with_env(services, paths, clock, |env| {
+                let now = || Timestamp::now().as_second();
+                let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+                let mut updates = Updates::new(
+                    env, state, locks, &lists, &now, &sleep, &has_tool, &hostname,
+                );
+                updates.aio_backup_run(proof)
+            })
+            .map_err(|error| crate::job::RunFailure { error, safe: true })?
+        },
+    )
+}
+
+/// `axiom borg check [--full|--quick]`.
+pub(in crate::cli) fn borg_check(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    depth: Option<crate::borgcheck::Depth>,
+) -> Result<()> {
+    check_private_dirs(paths)?;
+    crate::exec::require_tools(PRODUCTION_PATH, &["borg", "mountpoint", "timeout"])?;
+    let settings = crate::borgcheck::Settings::from_config(&services.config, paths)?;
+    fsutil::create_private_dir(&paths.run_dir())?;
+    let locks = Locks::open(paths.lock_dir())?;
+    with_env(services, paths, clock, |env| {
+        let now = || Timestamp::now().as_second();
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        crate::borgcheck::BorgCheck::new(env, &settings, &locks, &sleep, &now).run_all(depth)
+    })?
+}

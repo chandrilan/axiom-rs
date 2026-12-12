@@ -505,7 +505,11 @@ mod tests {
         facts.weekday = Some((3, 3));
         let text = build(Command::Nightly, &facts).render();
         for step in crate::nightly::STEPS {
-            assert!(text.contains(step.name), "{} missing in:\n{text}", step.name);
+            assert!(
+                text.contains(step.name),
+                "{} missing in:\n{text}",
+                step.name
+            );
         }
     }
 

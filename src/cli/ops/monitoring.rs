@@ -1,0 +1,175 @@
+//! Monitor, health check and `timeshift` runs.
+
+use super::{
+    Arc, Clock, Error, History, Locks, Notifier, Notify, NotifySettings, PRODUCTION_PATH, Paths,
+    Result, Services, UreqHttp, Write, health, monitor, notifier,
+};
+
+/// `axiom monitor run [--dry-run]`.
+pub(in crate::cli) fn monitor_run(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    dry: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let started_by_tick = std::env::var("AXIOM_MONITOR_STARTED_BY").is_ok_and(|v| v == "tick");
+    let prepared = monitor::prepare(
+        paths,
+        &services.config,
+        Arc::clone(&services.runner),
+        &clock.zone,
+        clock.now,
+        started_by_tick && !dry,
+    );
+    for warning in &prepared.warnings {
+        services.logger.warn(warning);
+    }
+    if dry {
+        for line in monitor::dry_run(&prepared).lines {
+            let _ = writeln!(out, "{line}");
+        }
+        return Ok(());
+    }
+    let http = UreqHttp::new();
+    let notifier = Notifier::new(
+        NotifySettings::from_config(&services.config)?,
+        &http,
+        &services.runner,
+        &services.logger,
+        paths.undelivered_dir(),
+    );
+    let locks = Locks::open(paths.lock_dir())?;
+    // Without Docker there is nothing to inspect, and nothing changes.
+    let aio = || {
+        if crate::exec::require_tools(PRODUCTION_PATH, &["docker"]).is_err() {
+            return monitor::AioState::Unknown;
+        }
+        crate::aio::inspect(services.runner.as_ref(), &services.logger)
+            .state
+            .for_monitor()
+    };
+    monitor::run(&prepared.ctx, &locks, &notifier, &services.logger, &aio).map(|_| ())
+}
+
+/// `axiom aio status`: prints the state and the reason; the answer says
+/// whether AIO is ready for maintenance.
+pub(in crate::cli) fn aio_status(services: &Services, out: &mut dyn Write) -> Result<bool> {
+    crate::exec::require_tools(PRODUCTION_PATH, &crate::aio::INSPECT_TOOLS)?;
+    let found = crate::aio::inspect(services.runner.as_ref(), &services.logger);
+    let _ = writeln!(out, "AIO state: {}", found.state);
+    let _ = writeln!(out, "{}", found.reason);
+    Ok(found.state.ready())
+}
+
+/// `axiom health run` and `axiom health accept`.
+pub(in crate::cli) fn health_run(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    accept: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let http = UreqHttp::new();
+    let notifier = Notifier::new(
+        NotifySettings::from_config(&services.config)?,
+        &http,
+        &services.runner,
+        &services.logger,
+        paths.undelivered_dir(),
+    );
+    let notify: &dyn Notify = &notifier;
+    let database = paths.history_db();
+    let history = History::open(&database).ok();
+    let env = health::Env {
+        paths,
+        runner: &services.runner,
+        notify,
+        logger: &services.logger,
+        history: history.as_ref(),
+        now: clock.now,
+        zone: clock.zone.clone(),
+    };
+    if accept {
+        health::accept(&env, out).map_err(|e| Error::failure(e.to_string()))
+    } else {
+        let alerts = health::run(&env);
+        services
+            .logger
+            .info(&format!("Health run finished: {alerts} alert(s)."));
+        Ok(())
+    }
+}
+
+/// `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]`.
+pub(in crate::cli) fn timeshift_command(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    words: &[&str],
+    out: &mut dyn Write,
+) -> Result<()> {
+    use crate::timeshift::{self, SetupMode};
+    enum Action {
+        Snapshot,
+        Status,
+        Setup(SetupMode),
+    }
+    let usage =
+        || Error::usage("Usage: axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]");
+    let action = match words {
+        ["snapshot"] => Action::Snapshot,
+        ["status"] => Action::Status,
+        ["setup"] => Action::Setup(SetupMode::Apply),
+        ["setup", "--dry-run"] => Action::Setup(SetupMode::DryRun),
+        ["setup", "--restore", file] => Action::Setup(SetupMode::Restore(file.into())),
+        _ => return Err(usage()),
+    };
+    let tools: &[&str] = match action {
+        Action::Snapshot => &["timeshift", "jq", "timeout", "find"],
+        Action::Setup(_) => &["jq", "diff", "timeshift"],
+        Action::Status => &[],
+    };
+    crate::exec::require_tools(PRODUCTION_PATH, tools)?;
+    let http = UreqHttp::new();
+    let facts = crate::record::Facts::from_env(paths);
+    let notifier = notifier(services, paths, &http, &facts)?;
+    let history = History::open(&paths.history_db()).ok();
+    let env = crate::job::Env {
+        paths,
+        runner: services.runner.as_ref(),
+        logger: &services.logger,
+        notify: &notifier,
+        history: history.as_ref(),
+        facts: &facts,
+        now: clock.now,
+        zone: clock.zone.clone(),
+        nightly_run_id: std::env::var("AXIOM_NIGHTLY_RUN_ID").ok(),
+    };
+    let settings = timeshift::Settings::from_config(&services.config, paths);
+    let locks = Locks::open(paths.lock_dir())?;
+    let lock = |what: &str| -> Result<crate::lock::MaintenanceLock> {
+        locks.maintenance()?.ok_or_else(|| {
+            Error::failure(format!(
+                "Another AXIOM maintenance run is active; {what} was not started."
+            ))
+        })
+    };
+    match action {
+        Action::Snapshot => {
+            let held = lock("the Timeshift snapshot")?;
+            timeshift::snapshot(&env, &settings, &held)
+        }
+        Action::Status => {
+            let installed = crate::exec::require_tools(PRODUCTION_PATH, &["timeshift"]).is_ok();
+            timeshift::status(&env, &settings, installed, out)
+        }
+        Action::Setup(SetupMode::DryRun) => {
+            timeshift::setup(&env, &settings, &SetupMode::DryRun, None, out)
+        }
+        Action::Setup(mode) => {
+            let held = lock("Timeshift setup")?;
+            timeshift::setup(&env, &settings, &mode, Some(&held), out)
+        }
+    }
+}

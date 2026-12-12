@@ -1,0 +1,325 @@
+//! Dry runs, self-update, signups, diagnose, notify test, list validation.
+
+use super::{
+    Clock, Config, Error, Locks, OwnerCheck, PRODUCTION_PATH, Paths, Redactor, Result, Services,
+    SystemRunner, Timestamp, UreqHttp, Write, check_private_dirs, has_tool, logger, notifier,
+    schedule, status, timeshift_command, with_env,
+};
+
+pub(in crate::cli) fn eprintln_line(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// `--dry-run` of the changing commands (V-015): reads the machine, changes
+/// nothing. `Ok(true)`: the real run would start.
+pub(in crate::cli) fn dry_run(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    command: crate::dryrun::Command,
+    out: &mut dyn Write,
+) -> Result<bool> {
+    use crate::dryrun::{Command, Facts};
+    use crate::lists::{self, List};
+    use crate::monitor::checks::inspect_run_marker_at;
+    let load = |list, check_paths| {
+        Some(lists::entries_quiet(paths, list, check_paths).map_err(|e| e.message().to_owned()))
+    };
+    let locks = Locks::open(paths.lock_dir())?;
+    let mut facts = Facts::quiet();
+    facts.missing_tools = command
+        .tools()
+        .iter()
+        .filter(|tool| !has_tool(tool))
+        .map(|tool| (*tool).to_owned())
+        .collect();
+    facts.private_dirs = check_private_dirs(paths).map_err(|e| e.message().to_owned());
+    // Lock probes: taken and released at once.
+    facts.maintenance_free = locks.maintenance()?.is_some();
+    facts.aio_borg_free = Some(
+        locks
+            .repository("aio-borg", crate::lock::Mode::Exclusive)?
+            .is_some(),
+    );
+    facts.nightly_active = locks.is_held("nightly");
+    let marker = inspect_run_marker_at(paths);
+    facts.marker = (marker.kind, marker.detail);
+    match command {
+        Command::Backup => {
+            facts.targets = load(List::BackupTargets, true);
+            facts.compose = load(List::ManagedCompose, true);
+            facts.database = load(List::DatabaseCompose, false);
+            facts.settings = crate::backup::Settings::from_config(&services.config)
+                .map(|_| ())
+                .map_err(|e| e.message().to_owned());
+        }
+        Command::UpdatesRun => {
+            facts.compose = load(List::ManagedCompose, true);
+            facts.healthchecks = load(List::HealthcheckUrls, false);
+        }
+        Command::RebootRun { .. } => facts.compose = load(List::ManagedCompose, true),
+        Command::BootRecover => facts.compose = load(List::ManagedCompose, false),
+        Command::AppsUpdate { .. } => {
+            let (set, _) =
+                crate::apps::weekday(services.config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY"));
+            let today = clock
+                .zone
+                .to_datetime(jiff::Timestamp::from_second(clock.now).unwrap_or_default())
+                .weekday()
+                .to_monday_one_offset();
+            facts.weekday = Some((set, u8::try_from(today).unwrap_or(0)));
+        }
+        Command::AioBackup => {}
+        Command::Nightly => {
+            facts.targets = load(List::BackupTargets, true);
+            facts.compose = load(List::ManagedCompose, true);
+            facts.database = load(List::DatabaseCompose, false);
+            facts.healthchecks = load(List::HealthcheckUrls, false);
+            facts.settings = crate::backup::Settings::from_config(&services.config)
+                .map(|_| ())
+                .map_err(|e| e.message().to_owned());
+            facts.timeshift = Some(
+                crate::timeshift::Settings::from_config(&services.config, paths)
+                    .enabled(paths, has_tool("timeshift")),
+            );
+            let (set, _) =
+                crate::apps::weekday(services.config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY"));
+            let today = clock
+                .zone
+                .to_datetime(jiff::Timestamp::from_second(clock.now).unwrap_or_default())
+                .weekday()
+                .to_monday_one_offset();
+            facts.weekday = Some((set, u8::try_from(today).unwrap_or(0)));
+        }
+    }
+    Ok(crate::dryrun::build(command, &facts).print(out))
+}
+
+/// `axiom self-update [--check|--build|--rollback]` (V-018, V-030). The
+/// configuration is optional: a fresh machine installs the binary first.
+pub(in crate::cli) fn self_update(
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+    mode: crate::selfupdate::Mode,
+    out: &mut dyn Write,
+) -> Result<()> {
+    use crate::selfupdate::{GithubFetch, Mode, SelfUpdate, Version};
+    let redactor = Redactor::new();
+    let config = Config::load(paths, owner, &redactor).ok();
+    let logger = logger(paths, redactor, debug, clock);
+    let locks = Locks::open(paths.lock_dir())?;
+    let _held = if mode == Mode::Check {
+        None
+    } else {
+        if locks.is_held("nightly") {
+            return Err(Error::failure(
+                "A nightly run is active; the binary is not replaced during the night.",
+            ));
+        }
+        Some(locks.maintenance()?.ok_or_else(|| {
+            Error::failure("Another AXIOM maintenance run is active; the binary was not replaced.")
+        })?)
+    };
+    let text = |key: &str| {
+        config
+            .as_ref()
+            .and_then(|c| c.text(key))
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let fetch = GithubFetch::new(text("GITHUB_TOKEN"));
+    let runner = SystemRunner::with_path(PRODUCTION_PATH);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    SelfUpdate {
+        paths,
+        runner: &runner,
+        logger: &logger,
+        fetch: &fetch,
+        current: Version::parse(crate::version())
+            .ok_or_else(|| Error::failure("The own version is not a release version."))?,
+        exe: std::env::current_exe()
+            .map_err(|e| Error::failure(format!("Cannot find the running file: {e}.")))?,
+        arch: std::env::consts::ARCH.to_owned(),
+        build_user: text("SELF_UPDATE_BUILD_USER"),
+        source_repo: text("SELF_UPDATE_REPO").map(std::path::PathBuf::from),
+        unique: format!("{}-{nanos}", std::process::id()),
+    }
+    .run(mode, out)
+}
+
+/// `axiom signups notify` and `axiom signups rebuild`. Both are jobs of the
+/// tick, off until the operator sets a schedule.
+pub(in crate::cli) fn signups(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    rebuild: bool,
+) -> Result<bool> {
+    let locks = Locks::open(paths.lock_dir())?;
+    let setting = |key: &str| services.config.text(key).map(str::to_owned);
+    if rebuild {
+        crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+        let tick = crate::signups::Tick {
+            job: std::env::var("AXIOM_TICK_JOB")
+                .ok()
+                .filter(|j| !j.is_empty()),
+            new_slot: std::env::var("AXIOM_TICK_NEW_SLOT").is_ok_and(|v| v == "1"),
+        };
+        let compose = setting("SIGNUPS_COMPOSE_FILE");
+        with_env(services, paths, clock, |env| {
+            let now = || Timestamp::now().as_second();
+            crate::signups::rebuild(env, &locks, compose.as_deref(), &tick, &now)
+        })?
+    } else {
+        let directory = setting("SIGNUPS_NOTIFY_DIR");
+        with_env(services, paths, clock, |env| {
+            crate::signups::notify(env, &locks, directory.as_deref())
+        })??;
+        Ok(true)
+    }
+}
+
+/// `axiom diagnose [--print]`: the redacted export (see `crate::diagnose`).
+pub(in crate::cli) fn diagnose(
+    services: &Services,
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    print: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    use crate::diagnose::{self as dg, Section};
+    let runner = services.runner.as_ref();
+    let text_of = |run: &mut dyn FnMut(&mut Vec<u8>)| {
+        let mut buffer = Vec::new();
+        run(&mut buffer);
+        String::from_utf8_lossy(&buffer).into_owned()
+    };
+    let status = text_of(&mut |buffer| {
+        let _ = status(services, paths, owner, clock, buffer);
+        buffer.extend_from_slice(crate::tools::status(&paths.state_dir(), clock.now).as_bytes());
+    });
+    let schedule_text = text_of(&mut |buffer| {
+        let _ = schedule(paths, owner, false, clock, &[], buffer);
+    });
+    let timeshift_text = text_of(&mut |buffer| {
+        let _ = timeshift_command(services, paths, clock, &["status"], buffer);
+    });
+    let has_docker = has_tool("docker");
+    let sections = vec![
+        Section {
+            title: "Overview",
+            limit: 2000,
+            text: dg::overview_section(runner, paths, clock.now, env!("CARGO_PKG_VERSION")),
+        },
+        Section {
+            title: "Configuration keys",
+            limit: 3500,
+            text: dg::config_section(&services.config),
+        },
+        Section {
+            title: "Status",
+            limit: 9000,
+            text: status,
+        },
+        Section {
+            title: "Schedule and Timeshift",
+            limit: 3000,
+            text: format!("{schedule_text}\n{timeshift_text}"),
+        },
+        Section {
+            title: "Incidents",
+            limit: 5000,
+            text: dg::incidents_section(paths),
+        },
+        Section {
+            title: "System",
+            limit: 5500,
+            text: dg::system_section(runner, paths),
+        },
+        Section {
+            title: "Docker",
+            limit: 3500,
+            text: dg::docker_section(runner, has_docker),
+        },
+        Section {
+            title: "Log excerpt",
+            limit: 9000,
+            text: dg::log_section(paths),
+        },
+    ];
+    let own_names: Vec<String> = [&["hostname"][..], &["hostname", "-f"]]
+        .into_iter()
+        .filter_map(|args| {
+            let output = runner
+                .run(&crate::exec::Command::new(
+                    "hostname",
+                    &args[1..],
+                    std::time::Duration::from_secs(5),
+                ))
+                .ok()?;
+            output
+                .success()
+                .then(|| output.combined().trim().to_owned())
+        })
+        .collect();
+    let known = dg::known_values(&services.config, &own_names);
+    let body = dg::assemble(&sections, services.logger.redactor(), &known);
+    if print {
+        writeln!(out, "{body}")
+            .map_err(|e| Error::failure(format!("Cannot write the output: {e}.")))?;
+        return Ok(());
+    }
+    let (file, size) = dg::store(paths, &services.logger, clock.now, &body)?;
+    writeln!(
+        out,
+        "Diagnostic export written: {} ({size} bytes)",
+        file.display()
+    )
+    .map_err(|e| Error::failure(format!("Cannot write the output: {e}.")))?;
+    Ok(())
+}
+
+/// `axiom notify test [info|alert] [TEXT]`: a test message through the
+/// real channels. Only Matrix counts as success.
+pub(in crate::cli) fn notify_test(
+    services: &Services,
+    paths: &Paths,
+    level: crate::notify::Level,
+    text: &str,
+) -> Result<()> {
+    use crate::notify::Channel;
+    crate::exec::require_tools(PRODUCTION_PATH, &["curl", "jq", "mail", "timeout"])?;
+    let http = UreqHttp::new();
+    let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
+    let channel = notifier.notify(level, "AXIOM test message", text, None);
+    match channel {
+        Channel::Matrix | Channel::Both => {
+            services.logger.info("Test message delivered via Matrix.");
+            Ok(())
+        }
+        Channel::Mail => Err(Error::failure(
+            "Matrix delivery failed; the test message was sent by e-mail instead.",
+        )),
+        Channel::Nightly | Channel::None => {
+            Err(Error::failure("The test message could not be delivered."))
+        }
+    }
+}
+
+/// `axiom lists validate [--syntax-only]`.
+pub(in crate::cli) fn lists_validate(
+    services: &Services,
+    paths: &Paths,
+    owner: OwnerCheck,
+    syntax_only: bool,
+) -> Result<()> {
+    if !syntax_only {
+        crate::cli::require_root(owner)?;
+    }
+    crate::lists::validate(paths, &services.logger, !syntax_only, !syntax_only)
+}

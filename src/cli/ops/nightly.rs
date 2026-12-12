@@ -1,0 +1,241 @@
+//! Tick, schedule, status, boot recovery and the nightly run.
+
+use super::{
+    Clock, Error, History, Locks, OwnerCheck, PRODUCTION_PATH, Paths, Redactor, Result, Services,
+    Timestamp, UreqHttp, Write, check_private_dirs, has_tool, health, logger, notifier,
+    silent_logger, with_env,
+};
+
+/// `axiom tick [--dry-run]`: called by cron every minute. Exit 1 without a
+/// word on failure; the status file and the log say why.
+pub(in crate::cli) fn tick(paths: &Paths, clock: &Clock, dry: bool) -> Result<()> {
+    use crate::tick::{Mode, SystemSpawner, Tick};
+    let logger = silent_logger(paths, clock, "tick");
+    let locks = Locks::open(paths.lock_dir())?;
+    let spawner = SystemSpawner::new(paths);
+    let started = std::time::Instant::now();
+    let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Tick {
+        paths,
+        logger: &logger,
+        locks: &locks,
+        spawner: &spawner,
+        exe: std::env::current_exe().ok(),
+        zone: clock.zone.clone(),
+        now: clock.now,
+    }
+    .run(if dry { Mode::DryRun } else { Mode::Run }, &elapsed)
+}
+
+/// `axiom schedule ...`.
+pub(in crate::cli) fn schedule(
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+    words: &[&str],
+    out: &mut dyn Write,
+) -> Result<()> {
+    use crate::tick::{SystemSpawner, command::LOCK_WAIT, command::Schedule};
+    let logger = logger(paths, Redactor::new(), debug, clock);
+    let locks = Locks::open(paths.lock_dir())?;
+    let spawner = SystemSpawner::new(paths);
+    Schedule {
+        paths,
+        logger: &logger,
+        locks: &locks,
+        spawner: &spawner,
+        exe: std::env::current_exe().ok(),
+        zone: clock.zone.clone(),
+        now: clock.now,
+        owner,
+        lock_wait: LOCK_WAIT,
+    }
+    .command(words, out)
+}
+
+/// `axiom status`: the whole report is built first, so that a reader that
+/// closes the pipe cannot cut it in the middle (exit 141, quietly).
+pub(in crate::cli) fn status(
+    services: &Services,
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    out: &mut dyn Write,
+) -> Result<u8> {
+    use crate::recovery::status::Status;
+    use crate::tick::{SystemSpawner, command::LOCK_WAIT, command::Schedule};
+    let locks = Locks::open(paths.lock_dir())?;
+    let spawner = SystemSpawner::new(paths);
+    let schedule = Schedule {
+        paths,
+        logger: &services.logger,
+        locks: &locks,
+        spawner: &spawner,
+        exe: None,
+        zone: clock.zone.clone(),
+        now: clock.now,
+        owner,
+        lock_wait: LOCK_WAIT,
+    };
+    let settings = crate::dyndns::Settings::from_config(&services.config);
+    let report = Status {
+        paths,
+        runner: services.runner.as_ref(),
+        logger: &services.logger,
+        now: clock.now,
+        zone: clock.zone.clone(),
+        has_docker: has_tool("docker"),
+        dyndns: Some(&settings),
+    };
+    let mut buffer = Vec::new();
+    report.report(&schedule, &mut buffer);
+    if out.write_all(&buffer).and_then(|()| out.flush()).is_err() {
+        return Ok(141);
+    }
+    Ok(0)
+}
+
+/// `axiom boot recover`.
+pub(in crate::cli) fn boot_recover(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+) -> Result<()> {
+    use crate::lists::{self, List};
+    use crate::recovery::Recovery;
+    use crate::state::RunState;
+    crate::exec::require_tools(PRODUCTION_PATH, &["docker", "mountpoint", "timeout"])?;
+    let locks = Locks::open(paths.lock_dir())?;
+    check_private_dirs(paths)?;
+    let compose = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;
+    let state = RunState::new(paths.run_marker());
+    let nightly_step = std::env::var("AXIOM_NIGHTLY_STEP").is_ok_and(|v| v == "1");
+    with_env(services, paths, clock, |env| {
+        let now = || Timestamp::now().as_second();
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        Recovery {
+            env,
+            state: &state,
+            locks: &locks,
+            compose: &compose,
+            clock: &now,
+            sleep: &sleep,
+            has_tool: &has_tool,
+            nightly_step,
+        }
+        .run()
+    })?
+}
+
+/// `axiom nightly`: the whole night; `Ok(false)` is a failed night whose
+/// messages are sent (exit 1 without another word).
+pub(in crate::cli) fn nightly_run(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    debug: bool,
+) -> Result<bool> {
+    use crate::nightly::{Nightly, SystemSteps, state::Status};
+    check_private_dirs(paths)?;
+    let http = UreqHttp::new();
+    // The night itself sends its messages; only the steps collect.
+    let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
+    let history = History::open(&paths.history_db()).ok();
+    let locks = Locks::open(paths.lock_dir())?;
+    let hostname = services
+        .config
+        .text("HOSTNAME")
+        .unwrap_or_default()
+        .to_owned();
+    let timeshift = crate::timeshift::Settings::from_config(&services.config, paths)
+        .enabled(paths, has_tool("timeshift"));
+    let steps = SystemSteps { debug };
+    let now = || Timestamp::now().as_second();
+    let after = || {
+        let at = now();
+        if let Some(history) = &history {
+            crate::nightly::measure::record(
+                services.runner.as_ref(),
+                history,
+                &services.logger,
+                paths,
+                at,
+            );
+            crate::nightly::measure::record_repositories(
+                services.runner.as_ref(),
+                history,
+                &services.logger,
+                &crate::borgcheck::configured_repositories(&services.config, paths),
+                at,
+            );
+            let monday = Timestamp::from_second(at)
+                .is_ok_and(|t| clock.zone.to_datetime(t).weekday() == jiff::civil::Weekday::Monday);
+            crate::history::storage_forecast(history, &notifier, at, monday);
+        }
+        let env = health::Env {
+            paths,
+            runner: &services.runner,
+            notify: &notifier,
+            logger: &services.logger,
+            history: history.as_ref(),
+            now: at,
+            zone: clock.zone.clone(),
+        };
+        let alerts = health::run(&env);
+        services
+            .logger
+            .info(&format!("Health run finished: {alerts} alert(s)."));
+    };
+    let status = Nightly {
+        paths,
+        logger: &services.logger,
+        notify: &notifier,
+        history: history.as_ref(),
+        steps: &steps,
+        locks: &locks,
+        hostname: &hostname,
+        timeshift,
+        zone: clock.zone.clone(),
+        clock: &now,
+        after: &after,
+    }
+    .run()?;
+    Ok(status != Status::Failed)
+}
+
+/// `axiom notify nightly-sample`.
+pub(in crate::cli) fn nightly_sample(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+) -> Result<()> {
+    use crate::notify::{Channel, Level};
+    let hostname = services
+        .config
+        .text("HOSTNAME")
+        .unwrap_or_default()
+        .to_owned();
+    let stamp = crate::timefmt::format_epoch(clock.now, &clock.zone, "%Y-%m-%d %H:%M");
+    let message =
+        crate::nightly::sample(&hostname, &stamp).map_err(|error| Error::failure(error.0))?;
+    let http = UreqHttp::new();
+    let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
+    let channel = notifier.notify(
+        Level::Info,
+        "AXIOM nightly message (sample)",
+        &message.text,
+        Some(&message.html),
+    );
+    if channel == Channel::Matrix {
+        services
+            .logger
+            .info("Sample nightly message delivered via Matrix.");
+        Ok(())
+    } else {
+        Err(Error::failure(format!(
+            "The sample nightly message was not delivered via Matrix (channel: {}).",
+            channel.as_str()
+        )))
+    }
+}
