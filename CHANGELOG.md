@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- feat(self-update): ohne `GITHUB_TOKEN` in der Konfiguration nimmt `self-update` den Token von `gh auth token` (unter `sudo` als der aufrufende Benutzer); ein Befehl genügt (V-072)
+
 ## 0.1.3 (2026-12-12)
 
 - fix(offsite): `offsite serve` gives `rrsync` the real stdin and stdout of the SSH connection; before, the output was captured and every pull failed with rsync status 12.

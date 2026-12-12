@@ -129,8 +129,11 @@ pub(in crate::cli) fn self_update(
             .filter(|v| !v.is_empty())
             .map(str::to_owned)
     };
-    let fetch = GithubFetch::new(text("GITHUB_TOKEN"));
     let runner = SystemRunner::with_path(PRODUCTION_PATH);
+    let token = text("GITHUB_TOKEN").or_else(|| {
+        crate::selfupdate::gh_token(&runner, std::env::var("SUDO_USER").ok().as_deref())
+    });
+    let fetch = GithubFetch::new(token);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());

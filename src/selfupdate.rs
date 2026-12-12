@@ -156,6 +156,36 @@ pub trait Fetch {
     fn get(&self, url: &str, accept: &str, max_bytes: u64) -> std::result::Result<Vec<u8>, String>;
 }
 
+/// The token of a logged-in `gh` (V-072), for a private repository without a
+/// configured token. Under `sudo` the call runs as the user behind it, since
+/// root is not logged in. The token is never logged.
+#[must_use]
+pub fn gh_token(runner: &dyn Runner, sudo_user: Option<&str>) -> Option<String> {
+    let timeout = Duration::from_secs(15);
+    let command = match sudo_user.filter(|u| !u.is_empty() && *u != "root") {
+        Some(user) => {
+            let safe = user
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+            if !safe {
+                return None;
+            }
+            Command::new(
+                "sudo",
+                &["-n", "-u", user, "-H", "gh", "auth", "token"],
+                timeout,
+            )
+        }
+        None => Command::new("gh", &["auth", "token"], timeout),
+    };
+    let out = runner
+        .run(&command)
+        .ok()
+        .filter(crate::exec::Output::success)?;
+    let token = out.stdout.trim();
+    (!token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic())).then(|| token.to_owned())
+}
+
 /// The real client; `token` is an optional read-only GitHub token (a
 /// private repository needs one).
 pub struct GithubFetch {
@@ -675,6 +705,37 @@ mod tests {
                 &format!("axiom {version}\n"),
             );
         }
+    }
+
+    fn reply(code: i32, text: &str) -> crate::exec::Output {
+        crate::exec::Output {
+            status: crate::exec::Status::Exited(code),
+            stdout: text.to_owned(),
+            stderr: String::new(),
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn the_gh_token_is_asked_as_the_user_behind_sudo() {
+        let runner = crate::exec::FakeRunner::new();
+        runner.push(reply(0, "gho_abc123\n"));
+        assert_eq!(
+            gh_token(&runner, Some("operator")).as_deref(),
+            Some("gho_abc123")
+        );
+        let call = &runner.calls()[0];
+        assert_eq!(call.display(), "sudo -n -u operator -H gh auth token");
+    }
+
+    #[test]
+    fn without_sudo_gh_runs_directly_and_failures_give_no_token() {
+        let runner = crate::exec::FakeRunner::new();
+        runner.push(reply(1, ""));
+        assert_eq!(gh_token(&runner, None), None);
+        assert_eq!(runner.calls()[0].display(), "gh auth token");
+        assert_eq!(gh_token(&runner, Some("a b")), None);
+        assert_eq!(runner.calls().len(), 1);
     }
 
     #[test]
