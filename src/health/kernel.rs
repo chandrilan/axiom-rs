@@ -184,6 +184,10 @@ fn journal(run: &Run, since: i64) -> Result<Vec<String>, String> {
             "journalctl",
             &[
                 "-k",
+                // All boots (V-058): the boot before a crash or the nightly
+                // reboot is where disk errors show up.
+                "-b",
+                "all",
                 "-p",
                 priority,
                 "--since",

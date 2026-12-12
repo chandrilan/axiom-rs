@@ -85,11 +85,11 @@ fn server(bench: &Bench) -> std::collections::HashMap<&'static str, String> {
 /// `-o json` entries.
 fn journal(bench: &Bench, since: i64, warning: &str, info: &str) {
     bench.route(
-        &format!("journalctl -k -p warning --since @{since} --no-pager -o json"),
+        &format!("journalctl -k -b all -p warning --since @{since} --no-pager -o json"),
         &journal_json(warning),
     );
     bench.route(
-        &format!("journalctl -k -p info --since @{since} --no-pager -o json"),
+        &format!("journalctl -k -b all -p info --since @{since} --no-pager -o json"),
         &journal_json(info),
     );
 }
@@ -729,11 +729,11 @@ fn the_real_firewall_noise_of_the_server_is_filtered() {
         .route_error("smartctl --version", "no smartctl");
     let real = crate::testing::json_fixture("srv", "journalctl-k-p-warning-o-json.txt");
     bench.route(
-        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &format!("journalctl -k -b all -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
         &real,
     );
     bench.route(
-        &format!("journalctl -k -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &format!("journalctl -k -b all -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
         "",
     );
     assert_eq!(run(&env(&bench, NOW)), 0);
@@ -750,11 +750,11 @@ fn a_journal_in_an_unknown_format_is_a_notice_and_the_cursor_stays() {
         .runner
         .route_error("smartctl --version", "no smartctl");
     bench.route(
-        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &format!("journalctl -k -b all -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
         "2026-12-10T02:00:01+0100 srv kernel: ata2: hard resetting link\n",
     );
     bench.route(
-        &format!("journalctl -k -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &format!("journalctl -k -b all -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
         "",
     );
     assert_eq!(run(&env(&bench, NOW)), 0);
@@ -777,7 +777,9 @@ fn a_failed_journal_run_is_unreadable_not_empty() {
             .route_error("smartctl --version", "no smartctl");
         journal(&bench, SINCE_DEFAULT, "", "");
         bench.route_exit(
-            &format!("journalctl -k -p {failing} --since @{SINCE_DEFAULT} --no-pager -o json"),
+            &format!(
+                "journalctl -k -b all -p {failing} --since @{SINCE_DEFAULT} --no-pager -o json"
+            ),
             1,
             "",
         );
@@ -799,11 +801,11 @@ fn a_journal_message_that_is_null_does_not_block_the_check() {
         .runner
         .route_error("smartctl --version", "no smartctl");
     bench.route(
-        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &format!("journalctl -k -b all -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
         "{\"MESSAGE\":null,\"_HOSTNAME\":\"srv\",\"SYSLOG_IDENTIFIER\":\"kernel\",\"__REALTIME_TIMESTAMP\":\"1797036057851091\"}\n",
     );
     bench.route(
-        &format!("journalctl -k -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &format!("journalctl -k -b all -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
         "",
     );
     assert_eq!(run(&env(&bench, NOW)), 0);
@@ -822,7 +824,7 @@ fn an_unreadable_kernel_log_is_a_notice_and_the_cursor_stays() {
         .runner
         .route_error("smartctl --version", "no smartctl");
     bench.runner.route_error(
-        &format!("journalctl -k -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &format!("journalctl -k -b all -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
         "cannot start journalctl",
     );
     assert_eq!(run(&env(&bench, NOW)), 0);
