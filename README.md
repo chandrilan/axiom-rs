@@ -6,84 +6,84 @@
 </p>
 
 <p align="center">
-  <b>Der Hausmeister für Homeserver und Offsite-Raspberry-Pi.</b><br>
-  Backup · Updates · Neustart · Überwachung · Meldungen, in einer statischen Rust-Datei.
+  <b>Automatisierte Wartung und Überwachung für Homeserver und Offsite-Raspberry-Pi.</b><br>
+  Backup · Updates · Neustart · Monitoring · Benachrichtigungen – kompakt implementiert in einer statischen Rust-Binärdatei.
 </p>
 
 <p align="center">
-  🦀 Rust · 📦 eine Datei für x86_64 und aarch64 · 🔒 kein <code>unsafe</code> · 🧪 Tests gegen echte Ausgaben
+  🦀 Rust · 📦 eine Binärdatei für x86_64 und aarch64 · 🔒 kein <code>unsafe</code> · 🧪 Tests mit realen Ausgaben
 </p>
 
 ---
 
-AXIOM läuft jede Nacht um 03:00 und hält einen Debian-Homeserver (Docker, Nextcloud AIO, Matrix u. a.) in Schuss. Du bekommst **eine** Nachricht am Morgen statt zwanzig Warnungen in der Nacht. Auf dem Raspberry Pi bei der Zweitkopie zieht AXIOM die verschlüsselten Borg-Sicherungen, prüft die Platte und scrubbt das Dateisystem.
+AXIOM wird täglich um 03:00 Uhr ausgeführt und übernimmt die Wartung eines Debian-basierten Homeservers (Docker, Nextcloud AIO, Matrix u. a.). Statt einzelner Warnmeldungen während der Nacht erhältst du eine konsolidierte Statusmeldung am Morgen. Auf dem Raspberry Pi am Offsite-Standort ruft AXIOM die verschlüsselten Borg-Backups ab, überprüft die Datenträger und führt Dateisystem-Scrubs aus.
 
-## ✨ Was AXIOM tut
+## ✨ Funktionsumfang
 
-| | Bereich | Kurz gesagt |
+| | Bereich | Beschreibung |
 |---|---------|-------------|
-| 🌙 | **Nachtlauf** | Backup, Timeshift, Updates, Nextcloud-Apps, Neustart-Entscheidung, eine Zusammenfassung |
-| 💾 | **Backup** | Borg-Sicherung der Dienste (Dienste stehen währenddessen, danach geordnet wieder auf), Nextcloud-AIO-Tagesbackup, Prüfung beider Repositories mit Restore-Stichprobe |
-| 🔄 | **Updates** | apt nach Richtlinie, Docker-Container über Watchtower, Rückfall-Images, Neustart nur wenn nötig und sicher |
-| 🩺 | **Überwachung** | Monitor alle 10 Minuten (u. a. Dienste, Container, Endpunkte, systemd-Fehler), Gesundheitsprüfung (SMART, RAID, Kernel-Log), Alarm nur bei Neuem oder Verschärftem |
-| 🧯 | **Recovery** | Nach jedem Boot oder abgebrochenen Lauf: Docker, Mounts, AIO und Dienste wiederherstellen |
-| 🌍 | **DynDNS** | IPv4 und IPv6 unabhängig, minütliche Schnellprüfung |
-| 📬 | **Meldungen** | Matrix direkt per HTTP, dann E-Mail, dann Datei; Geheimnisse werden aus jedem Text entfernt |
-| 🍓 | **Offsite-Pi** | Pull der Sicherung, Scrub, Platten-Wächter; der Pi ist nur über Tor erreichbar |
-| 🗄️ | **Archiv** | Ereignisse und Messwerte in SQLite, Prognose für den Speicherbedarf |
-| ⏱️ | **Eigener Takt** | Zeitplan mit Nachholfenster, Pause und Zurückstellung; ein systemd-Timer pro Minute startet ihn |
+| 🌙 | **Nachtlauf** | Backup, Timeshift, Updates, Nextcloud-Apps, Neustartentscheidung und konsolidierter Statusbericht |
+| 💾 | **Backup** | Borg-Backups der Dienste (Dienste werden währenddessen angehalten und anschließend geordnet gestartet), Nextcloud-AIO-Tagesbackup sowie Integritätsprüfung beider Repositories mit stichprobenartigem Restore-Test |
+| 🔄 | **Updates** | apt-Updates gemäß Richtlinie, Aktualisierung der Docker-Container über Watchtower, Fallback-Images sowie Neustarts nur bei Bedarf und erfüllten Sicherheitsbedingungen |
+| 🩺 | **Monitoring** | Überwachung im 10-Minuten-Intervall (u. a. Dienste, Container, Endpunkte und systemd-Fehler), Systemdiagnose (SMART, RAID, Kernel-Logs) sowie Alarmierung nur bei neuen oder eskalierten Vorfällen |
+| 🧯 | **Recovery** | Wiederherstellung von Docker, Mounts, AIO und Diensten nach jedem Systemstart oder einem abgebrochenen Ausführungslauf |
+| 🌍 | **DynDNS** | Unabhängige Aktualisierung von IPv4 und IPv6 mit minütlicher Schnellprüfung |
+| 📬 | **Benachrichtigungen** | Versand über Matrix (direkt per HTTP), anschließend E-Mail und zuletzt Datei; sensible Informationen werden aus allen Nachrichten entfernt |
+| 🍓 | **Offsite-Pi** | Abruf der Backups, Dateisystem-Scrub und Datenträgerüberwachung; der Pi ist ausschließlich über Tor erreichbar |
+| 🗄️ | **Archivierung** | Speicherung von Ereignissen und Messwerten in SQLite sowie Prognose des Speicherbedarfs |
+| ⏱️ | **Zeitsteuerung** | Job-Scheduler mit Nachholfenster, Pausierung und Zurückstellung; ein systemd-Timer wird minütlich ausgeführt und aktiviert den Scheduler |
 
 ## 🚀 Schnellstart
 
-Auf dem Server, als root:
+Auf dem Server als root:
 
-```sh
-# Erstinstallation: Release-Datei auf den Server legen (siehe docs/installation.md)
+~~~sh
+# Erstinstallation: Release-Binärdatei auf den Server übertragen (siehe docs/installation.md)
 install -m 0755 axiom-x86_64 /usr/local/bin/axiom
 
-axiom setup                 # Verzeichnisse, Konfiguration, systemd-Units
+axiom setup                 # Verzeichnisse, Konfiguration und systemd-Units einrichten
 $EDITOR /etc/axiom/config.toml /etc/axiom/secrets.toml
-axiom check                 # ist alles an seinem Platz?
-axiom setup --enable-timers # Takt und Monitor starten
-axiom status                # Überblick
-```
+axiom check                 # Installations- und Konfigurationsprüfung
+axiom setup --enable-timers # Scheduler und Monitoring aktivieren
+axiom status                # Systemstatus anzeigen
+~~~
 
-Ausführlich: [docs/installation.md](docs/installation.md).
+Ausführliche Anleitung: [docs/installation.md](docs/installation.md).
 
-## 🧭 Der tägliche Umgang
+## 🧭 Regelmäßiger Betrieb
 
-```sh
-axiom status                # Boot, Läufe, Backups, Vorfälle, AIO, Dienste, Zeitpläne
-axiom history show --days 1 # was ist in den letzten 24 Stunden passiert?
-axiom nightly --dry-run     # was würde der Nachtlauf tun?
-axiom schedule              # wann laufen die Jobs?
-axiom help                  # alle Befehle, nach Gruppen
-axiom help backup           # ein Befehl im Detail
-```
+~~~sh
+axiom status                # Boot-Status, Ausführungsläufe, Backups, Vorfälle, AIO, Dienste und Zeitpläne
+axiom history show --days 1 # Ereignisse der letzten 24 Stunden anzeigen
+axiom nightly --dry-run     # geplante Aktionen des Nachtlaufs anzeigen
+axiom schedule              # Job-Zeitpläne anzeigen
+axiom help                  # Befehlsübersicht nach Kategorien
+axiom help backup           # Detailhilfe zu einem Befehl
+~~~
 
-Alles, was etwas verändert, kennt `--dry-run`. Mehr im [Betriebshandbuch](docs/betrieb.md).
+Alle zustandsverändernden Befehle unterstützen --dry-run. Weitere Informationen enthält das [Betriebshandbuch](docs/betrieb.md).
 
 ## 📚 Dokumentation
 
 | Dokument | Inhalt |
 |----------|--------|
-| [docs/installation.md](docs/installation.md) | Erstinstallation, Updates, Rückweg |
-| [docs/konfiguration.md](docs/konfiguration.md) | `config.toml`, `secrets.toml`, Listen, Zeitplan |
-| [docs/betrieb.md](docs/betrieb.md) | Zeitplan, Nachtlauf, Meldungen, Störungen, Pi |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Aufbau des Codes |
-| [DECISIONS.md](DECISIONS.md) | Entscheidungen mit Grund |
-| [CHANGELOG.md](CHANGELOG.md) | Änderungen je Version |
-| [docs/major-upgrades.md](docs/major-upgrades.md) | Checklisten für große Versionssprünge |
-| [docs/proposals.md](docs/proposals.md) | Vorschlagsliste |
-| [docs/plan.md](docs/plan.md) | Plan und Fortschritt |
+| [docs/installation.md](docs/installation.md) | Erstinstallation, Updates und Rollback |
+| [docs/konfiguration.md](docs/konfiguration.md) | config.toml, secrets.toml, Listen und Zeitplanung |
+| [docs/betrieb.md](docs/betrieb.md) | Zeitplanung, Nachtlauf, Benachrichtigungen, Fehlerbehebung und Offsite-Pi |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Softwarearchitektur und Code-Struktur |
+| [DECISIONS.md](DECISIONS.md) | Architektur- und Implementierungsentscheidungen mit Begründung |
+| [CHANGELOG.md](CHANGELOG.md) | Änderungen nach Version |
+| [docs/major-upgrades.md](docs/major-upgrades.md) | Checklisten für größere Versions-Upgrades |
+| [docs/proposals.md](docs/proposals.md) | Liste geplanter Erweiterungen und Vorschläge |
+| [docs/plan.md](docs/plan.md) | Entwicklungsplan und Fortschrittsübersicht |
 
 ## 🛠️ Entwicklung
 
-```sh
-make hooks     # einmalig: Pre-Push-Hook aktivieren
-make check     # fmt, clippy, nextest, cargo deny
-make mutants   # von Hand auf dem Laptop, vor Releases
-make release VERSION=0.1.4   # baut dist/ (PUBLISH=1 erstellt das GitHub-Release)
-```
+~~~sh
+make hooks     # einmalig: Pre-Push-Hook installieren
+make check     # fmt, clippy, nextest und cargo deny ausführen
+make mutants   # Mutationstests lokal vor Releases ausführen
+make release VERSION=0.1.4   # Release-Artefakte in dist/ erstellen (PUBLISH=1 veröffentlicht das GitHub-Release)
+~~~
 
-Benötigt `rustup` (die Version steht in `rust-toolchain.toml`), `cargo-nextest` und `cargo-deny` (`cargo install --locked cargo-nextest cargo-deny`). Die Regeln für die Arbeit am Repo stehen in [CLAUDE.md](CLAUDE.md).
+Erforderlich sind rustup (Toolchain-Version siehe rust-toolchain.toml), cargo-nextest und cargo-deny (Installation über cargo install --locked cargo-nextest cargo-deny). Die Entwicklungsrichtlinien für das Repository sind in [CLAUDE.md](CLAUDE.md) dokumentiert.
