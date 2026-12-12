@@ -7,7 +7,7 @@
 #
 # The files are named like `axiom --self-update` expects them:
 #   axiom-<arch>-linux-musl and axiom-<arch>-linux-musl.sha256
-# Needs: the rustup targets, a linker for aarch64 (for example
+# Needs: the musl targets (rustup, or on Fedora the rust-std-static-<target> packages), a linker for aarch64 (for example
 # gcc-aarch64-linux-gnu, or cargo-zigbuild with CARGO=...), and gh for --publish.
 set -euo pipefail
 
@@ -35,7 +35,12 @@ rm -rf dist
 mkdir dist
 for target in "${targets[@]}"; do
     arch="${target%%-*}"
-    rustup target add "$target" >/dev/null
+    if command -v rustup >/dev/null; then
+        rustup target add "$target" >/dev/null
+    elif ! ls "$(rustc --print target-libdir --target "$target")"/libstd-*.rlib >/dev/null 2>&1; then
+        echo "The standard library for $target is missing (Fedora: sudo dnf install rust-std-static-$target)." >&2
+        exit 1
+    fi
     export "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER=${LINKER_PREFIX:-}$([[ "$arch" == aarch64 ]] && echo aarch64-linux-gnu-gcc || echo gcc)"
     cargo build --release --locked --target "$target"
     name="axiom-${arch}-linux-musl"
