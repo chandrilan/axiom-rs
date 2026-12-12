@@ -277,6 +277,14 @@ impl Runner for SystemRunner {
                 }
             }
         };
+        if !timed_out && stopped_by.is_none() {
+            // Members of the group that outlive the tool get a SIGTERM (V-053);
+            // a daemon that wants to stay starts its own session.
+            use rustix::process::{Pid, Signal, kill_process_group};
+            if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+                let _ = kill_process_group(pid, Signal::TERM);
+            }
+        }
         if let Some(handle) = writer {
             let _ = handle.join();
         }
@@ -863,17 +871,21 @@ mod tests {
     }
 
     #[test]
-    fn a_daemon_that_keeps_the_pipe_open_does_not_hold_the_run() {
+    fn a_leftover_of_the_tool_is_stopped_and_does_not_hold_the_run() {
         let started = Instant::now();
         let out = SystemRunner::default()
-            .run(&sh("echo done; sleep 30 & exit 0", 20))
+            .run(&sh("sleep 31 & echo $!; exit 0", 20))
             .unwrap();
-        assert_eq!(out.stdout, "done\n");
         assert!(started.elapsed() < Duration::from_secs(12));
-        // clean up the stray sleep
-        let _ = std::process::Command::new("pkill")
-            .args(["-f", "sleep 30"])
-            .status();
+        let pid: i32 = out.stdout.trim().parse().unwrap();
+        // The SIGTERM arrives asynchronously; the process is gone soon.
+        let gone = (0..50).any(|_| {
+            thread::sleep(Duration::from_millis(100));
+            !std::path::Path::new(&format!("/proc/{pid}/cmdline")).exists()
+                || std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .is_ok_and(|s| s.contains(") Z "))
+        });
+        assert!(gone, "the leftover sleep ({pid}) is still running");
     }
 
     #[test]

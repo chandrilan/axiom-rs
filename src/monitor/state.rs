@@ -422,15 +422,7 @@ pub fn hold(paths: &Paths, zone: &TimeZone, now: i64, minutes: Option<&str>) -> 
     };
     let minutes: u64 = match minutes {
         None => 60,
-        Some(text) => {
-            let valid = (1..=5).contains(&text.len())
-                && text.bytes().all(|b| b.is_ascii_digit())
-                && !text.starts_with('0');
-            valid
-                .then(|| text.parse().ok())
-                .flatten()
-                .ok_or_else(usage)?
-        }
+        Some(text) => crate::plain::positive(text, 5).ok_or_else(usage)?,
     };
     if !(1..=HOLD_MAX_MINUTES).contains(&minutes) {
         return Err(usage());

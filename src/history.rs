@@ -169,8 +169,17 @@ impl History {
     /// Returns the events matching `query`, oldest first.
     ///
     /// # Errors
-    /// Fails on a database error or an unreadable row.
+    /// Fails on a database error; a corrupt row is skipped.
     pub fn events(&self, query: &Query) -> Result<Vec<Event>> {
+        self.events_counted(query).map(|(events, _)| events)
+    }
+
+    /// Like [`History::events`], and the number of rows that were skipped
+    /// because their data is not a JSON object (V-050).
+    ///
+    /// # Errors
+    /// Fails on a database error.
+    pub fn events_counted(&self, query: &Query) -> Result<(Vec<Event>, usize)> {
         let connection = self
             .connection
             .lock()
@@ -195,12 +204,12 @@ impl History {
             })
             .map_err(db_error)?;
         let mut events = Vec::new();
+        let mut skipped = 0;
         for row in rows {
             let (time, kind, run, data) = row.map_err(db_error)?;
-            let Value::Object(data) = serde_json::from_str(&data)
-                .map_err(|err| Error::failure(format!("corrupt history entry: {err}")))?
-            else {
-                return Err(Error::failure("corrupt history entry: not an object"));
+            let Ok(Value::Object(data)) = serde_json::from_str(&data) else {
+                skipped += 1;
+                continue;
             };
             events.push(Event {
                 time,
@@ -209,7 +218,7 @@ impl History {
                 data,
             });
         }
-        Ok(events)
+        Ok((events, skipped))
     }
 
     /// Number of events and the times of the oldest and newest one.
@@ -247,6 +256,19 @@ impl History {
                 "{} already exists",
                 target.display()
             )));
+        }
+        // An empty file with mode 0600 first: VACUUM INTO accepts an empty
+        // target and keeps its mode, so the copy is never readable by others.
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(target)
+                .map_err(|err| {
+                    Error::failure(format!("cannot create {}: {err}", target.display()))
+                })?;
         }
         let connection = self
             .connection
@@ -328,6 +350,26 @@ mod tests {
         assert_eq!(events[0].run.as_deref(), Some("run-1"));
         assert_eq!(events[0].data["s"], json!("backup"));
         assert_eq!(events[0].data["d"], json!(312));
+    }
+
+    #[test]
+    fn a_corrupt_row_is_skipped_and_counted() {
+        let (_dir, history) = open();
+        history.try_record(10, "step", None, &[]).unwrap();
+        for bad in ["not json", "[1,2]"] {
+            history
+                .connection
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO events (time, kind, run, data) VALUES (20, 'step', NULL, ?1)",
+                    params![bad],
+                )
+                .unwrap();
+        }
+        let (events, skipped) = history.events_counted(&Query::default()).unwrap();
+        assert_eq!((events.len(), skipped), (1, 2));
+        assert_eq!(history.events(&Query::default()).unwrap().len(), 1);
     }
 
     #[test]

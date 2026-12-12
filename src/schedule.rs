@@ -292,11 +292,8 @@ impl Catchup {
         }
         let (digits, unit) = text.split_at(text.len().saturating_sub(1));
         // `[1-9][0-9]{0,2}` as in the Bash version: no sign, no leading zero.
-        let plain = !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit());
-        let n: u32 = digits
-            .parse()
-            .ok()
-            .filter(|n| plain && (1..=999).contains(n))
+        let n = crate::plain::positive(digits, 3)
+            .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(err)?;
         match unit {
             "h" => Ok(Self::Hours(n)),

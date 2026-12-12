@@ -1,0 +1,20 @@
+lsblk-j-b-o-name-size-type-mountpoint-fstype-model-serial-ro-rota.txt	exit 0	lsblk -J -b -o NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,MODEL,SERIAL,RO,ROTA
+findmnt-j-real-o-target-source-fstype-options.txt	exit 0	findmnt -J --real -o TARGET,SOURCE,FSTYPE,OPTIONS
+systemctl-show-docker-service-p-activestate-substate-nrestarts-result-.txt	exit 0	systemctl show docker.service -p ActiveState,SubState,NRestarts,Result,ExecMainStatus
+systemctl-show-axiom-tick-timer-p-activestate-unitfilestate-nextelapse.txt	exit 0	systemctl show axiom-tick.timer -p ActiveState,UnitFileState,NextElapseUSecRealtime
+systemctl-is-enabled-axiom-tick-timer-axiom-monitor-timer.txt	exit 4	systemctl is-enabled axiom-tick.timer axiom-monitor.timer
+docker-version-format-json.txt	exit 0	docker version --format json
+docker-ps-a-format-json.txt	exit 0	docker ps -a --format json
+docker-inspect-format-json-619c8db43952-dc89160591b9-16d4b96b6daf.txt	exit 0	docker inspect --format json 619c8db43952 dc89160591b9 16d4b96b6daf
+docker-image-ls-format-json.txt	exit 0	docker image ls --format json
+smartctl-j-a-dev-sda.txt	exit 0	smartctl -j -a /dev/sda
+smartctl-j-h-dev-sda.txt	exit 0	smartctl -j -H /dev/sda
+smartctl-j-a-dev-sdb.txt	exit 0	smartctl -j -a /dev/sdb
+smartctl-j-h-dev-sdb.txt	exit 0	smartctl -j -H /dev/sdb
+smartctl-j-a-dev-sdc.txt	exit 0	smartctl -j -a /dev/sdc
+smartctl-j-h-dev-sdc.txt	exit 0	smartctl -j -H /dev/sdc
+smartctl-j-a-dev-sdd.txt	exit 1	smartctl -j -a /dev/sdd
+smartctl-j-h-dev-sdd.txt	exit 1	smartctl -j -H /dev/sdd
+btrfs-device-stats.txt	exit 1	btrfs device stats /
+btrfs-filesystem-show.txt	exit 0	btrfs filesystem show
+mdadm-detail-scan.txt	exit 0	mdadm --detail --scan

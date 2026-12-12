@@ -1,0 +1,28 @@
+{
+   "filesystems": [
+      {
+         "target": "/",
+         "source": "/dev/sda2",
+         "fstype": "ext4",
+         "options": "rw,relatime,errors=remount-ro",
+         "children": [
+            {
+               "target": "/boot/efi",
+               "source": "/dev/sda1",
+               "fstype": "vfat",
+               "options": "rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro"
+            },{
+               "target": "/mnt/data-backup",
+               "source": "/dev/sdc1",
+               "fstype": "ext4",
+               "options": "rw,noatime"
+            },{
+               "target": "/mnt/data-raid",
+               "source": "/dev/md127",
+               "fstype": "ext4",
+               "options": "rw,noatime,stripe=128"
+            }
+         ]
+      }
+   ]
+}

@@ -1,0 +1,133 @@
+{
+   "blockdevices": [
+      {
+         "name": "sda",
+         "size": 128035676160,
+         "type": "disk",
+         "mountpoint": null,
+         "fstype": null,
+         "model": "SAMSUNG MZNTY128HDHP-00000",
+         "serial": "REDACTED",
+         "ro": false,
+         "rota": false,
+         "children": [
+            {
+               "name": "sda1",
+               "size": 536870912,
+               "type": "part",
+               "mountpoint": "/boot/efi",
+               "fstype": "vfat",
+               "model": null,
+               "serial": null,
+               "ro": false,
+               "rota": false
+            },{
+               "name": "sda2",
+               "size": 127497404416,
+               "type": "part",
+               "mountpoint": "/",
+               "fstype": "ext4",
+               "model": null,
+               "serial": null,
+               "ro": false,
+               "rota": false
+            }
+         ]
+      },{
+         "name": "sdb",
+         "size": 2000398931968,
+         "type": "disk",
+         "mountpoint": null,
+         "fstype": null,
+         "model": "TOSHIBA MQ04UBD200",
+         "serial": "REDACTED",
+         "ro": false,
+         "rota": true,
+         "children": [
+            {
+               "name": "sdb1",
+               "size": 2000397795328,
+               "type": "part",
+               "mountpoint": null,
+               "fstype": "linux_raid_member",
+               "model": null,
+               "serial": null,
+               "ro": false,
+               "rota": true,
+               "children": [
+                  {
+                     "name": "md127",
+                     "size": 2000262529024,
+                     "type": "raid1",
+                     "mountpoint": "/mnt/data-raid",
+                     "fstype": "ext4",
+                     "model": null,
+                     "serial": null,
+                     "ro": false,
+                     "rota": true
+                  }
+               ]
+            }
+         ]
+      },{
+         "name": "sdc",
+         "size": 4000787030016,
+         "type": "disk",
+         "mountpoint": null,
+         "fstype": null,
+         "model": "ST4000DM004-2U9104",
+         "serial": "REDACTED",
+         "ro": false,
+         "rota": true,
+         "children": [
+            {
+               "name": "sdc1",
+               "size": 4000785104896,
+               "type": "part",
+               "mountpoint": "/mnt/data-backup",
+               "fstype": "ext4",
+               "model": null,
+               "serial": null,
+               "ro": false,
+               "rota": true
+            }
+         ]
+      },{
+         "name": "sdd",
+         "size": 2000398934016,
+         "type": "disk",
+         "mountpoint": null,
+         "fstype": null,
+         "model": "ST2000DM008-2UB102",
+         "serial": "REDACTED",
+         "ro": false,
+         "rota": true,
+         "children": [
+            {
+               "name": "sdd1",
+               "size": 2000397795328,
+               "type": "part",
+               "mountpoint": null,
+               "fstype": "linux_raid_member",
+               "model": null,
+               "serial": null,
+               "ro": false,
+               "rota": true,
+               "children": [
+                  {
+                     "name": "md127",
+                     "size": 2000262529024,
+                     "type": "raid1",
+                     "mountpoint": "/mnt/data-raid",
+                     "fstype": "ext4",
+                     "model": null,
+                     "serial": null,
+                     "ro": false,
+                     "rota": true
+                  }
+               ]
+            }
+         ]
+      }
+   ]
+}

@@ -240,7 +240,7 @@ pub fn show(
         since = Some(since.map_or(start, |s| s.max(start)));
         until = Some(end);
     }
-    let events = history.events(&Query {
+    let (events, skipped) = history.events_counted(&Query {
         kind: options.kind.clone(),
         since,
         until,
@@ -264,6 +264,10 @@ pub fn show(
     }
     if shown == 0 {
         writeln!(out, "No matching events.")
+            .map_err(|e| Error::failure(format!("cannot write output: {e}")))?;
+    }
+    if skipped > 0 {
+        writeln!(out, "Note: {skipped} corrupt entries were skipped.")
             .map_err(|e| Error::failure(format!("cannot write output: {e}")))?;
     }
     Ok(())

@@ -29,6 +29,7 @@ pub mod notify;
 pub mod offsite;
 pub mod paths;
 pub mod pi;
+pub mod plain;
 pub mod previews;
 pub mod reboot;
 pub mod record;

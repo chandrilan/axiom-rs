@@ -785,10 +785,9 @@ fn monitor_command(
                 require_root(owner)?;
                 let since = args.get(1).copied().unwrap_or("7d");
                 if !(since.is_ascii()
-                    && since.len() <= 6
+                    && since.ends_with(['s', 'm', 'h', 'd'])
                     && since.len() >= 2
-                    && since[..since.len() - 1].bytes().all(|b| b.is_ascii_digit())
-                    && since.ends_with(['s', 'm', 'h', 'd']))
+                    && crate::plain::positive(&since[..since.len() - 1], 5).is_some())
                 {
                     return Err(crate::error::Error::usage(
                         "Usage: axiom monitor log-sample [SINCE]  (SINCE like 24h or 7d)",

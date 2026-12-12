@@ -1,0 +1,33 @@
+{
+  "json_format_version": [
+    1,
+    0
+  ],
+  "smartctl": {
+    "version": [
+      7,
+      4
+    ],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.12.121+deb13-amd64",
+    "build_info": "(local build)",
+    "argv": [
+      "smartctl",
+      "-j",
+      "-a",
+      "/dev/sdd"
+    ],
+    "messages": [
+      {
+        "string": "/dev/sdd: Unknown USB bridge [0x0bda:0x9201 (0xf200)]",
+        "severity": "error"
+      }
+    ],
+    "exit_status": 1
+  },
+  "local_time": {
+    "time_t": 1797035995,
+    "asctime": "Sat Dec 12 01:39:55 2026 CET"
+  }
+}

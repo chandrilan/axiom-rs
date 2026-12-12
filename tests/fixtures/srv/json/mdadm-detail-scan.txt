@@ -1,0 +1,1 @@
+ARRAY /dev/md/data-raid metadata=1.2 UUID=4d828984:d8302be6:51c1ca1f:a907abd8
