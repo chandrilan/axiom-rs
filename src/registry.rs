@@ -1,0 +1,393 @@
+//! The one list of what AXIOM keeps on disk and which locks it takes (V-044):
+//! file, directory, who writes it, what it holds and how long it lives.
+//! `axiom check` warns about files in the state directory that are not
+//! listed here, and a test makes sure no module uses a name that is missing.
+//! `ARCHITECTURE.md` refers to this table instead of repeating it.
+
+use crate::paths::Paths;
+use std::path::PathBuf;
+
+/// Where an entry lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// `/var/lib/axiom`: survives a reboot.
+    State,
+    /// `/run/axiom`: gone after a reboot.
+    Run,
+    /// `/var/log/axiom`.
+    Log,
+}
+
+/// One kept file or directory. `name` ends with `*` for a family of files.
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub name: &'static str,
+    pub place: Place,
+    /// The module that writes it.
+    pub owner: &'static str,
+    pub what: &'static str,
+}
+
+const fn item(name: &'static str, place: Place, owner: &'static str, what: &'static str) -> Item {
+    Item {
+        name,
+        place,
+        owner,
+        what,
+    }
+}
+
+use Place::{Log, Run, State};
+
+/// Everything AXIOM keeps. Formats: files with `format=N` in the first line
+/// carry their own number; the directory as a whole has `format` (V-030).
+pub const ITEMS: &[Item] = &[
+    item(
+        "monitor-hold",
+        State,
+        "monitor",
+        "monitor paused until a time (`monitor hold`)",
+    ),
+    item(
+        "monitor-maintenance-seen",
+        State,
+        "monitor",
+        "AIO maintenance seen by the last run",
+    ),
+    item(
+        "monitor-aio-quiet-since",
+        State,
+        "monitor",
+        "since when AIO is quiet",
+    ),
+    item(
+        "monitor-delivery-failed",
+        State,
+        "monitor",
+        "a monitor message could not be delivered",
+    ),
+    item(
+        "format",
+        State,
+        "stateformat",
+        "format number of the state directory",
+    ),
+    item(
+        "active-run",
+        State,
+        "state",
+        "run marker of an unfinished run (TOML)",
+    ),
+    item(
+        "last-interrupted-run",
+        State,
+        "recovery",
+        "archived marker of the last interrupted run",
+    ),
+    item(
+        "boot-state",
+        State,
+        "recovery",
+        "boot recovery: last classified boot",
+    ),
+    item(
+        "backup-services",
+        State,
+        "backup",
+        "services stopped for the backup (restore plan)",
+    ),
+    item(
+        "last-successful-backup",
+        State,
+        "backup",
+        "freshness marker of the local backup",
+    ),
+    item(
+        "last-successful-aio-backup",
+        State,
+        "aio",
+        "freshness marker of the AIO backup",
+    ),
+    item(
+        "image-rollback.tsv",
+        State,
+        "updates",
+        "old images kept by the last updates",
+    ),
+    item(
+        "wordpress-versions",
+        State,
+        "updates",
+        "WordPress versions of the last run",
+    ),
+    item(
+        "versions",
+        State,
+        "updates",
+        "watched versions for the jump hints",
+    ),
+    item(
+        "planned-reboot",
+        State,
+        "reboot",
+        "marker of a planned reboot",
+    ),
+    item(
+        "last-nightly",
+        State,
+        "nightly",
+        "result of the last night (format=1)",
+    ),
+    item(
+        "history.db*",
+        State,
+        "history",
+        "SQLite archive of events (PRAGMA user_version)",
+    ),
+    item(
+        "health-state.tsv",
+        State,
+        "health",
+        "open findings of the health checks",
+    ),
+    item(
+        "smart-baseline.tsv",
+        State,
+        "health",
+        "accepted SMART counters",
+    ),
+    item(
+        "health-kernel-cursor",
+        State,
+        "health",
+        "epoch up to which the kernel log is triaged",
+    ),
+    item(
+        "monitor-state.tsv",
+        State,
+        "monitor",
+        "failure counters of the monitor",
+    ),
+    item(
+        "monitor-last-run",
+        State,
+        "monitor",
+        "time of the last monitor run",
+    ),
+    item(
+        "schedule-state",
+        State,
+        "tick",
+        "per job: last slot, start, result",
+    ),
+    item(
+        "schedule-state.dry-run",
+        State,
+        "tick",
+        "the same for `tick --dry-run`",
+    ),
+    item("dyndns-state", State, "dyndns", "last addresses sent"),
+    item("dyndns-quick", State, "dyndns", "quick-check cache"),
+    item("previews-state", State, "previews", "preview run counters"),
+    item(
+        "tool-versions",
+        State,
+        "tools",
+        "tool versions of the last check",
+    ),
+    item(
+        "tool-changes.log",
+        State,
+        "tools",
+        "changes between two tool checks",
+    ),
+    item(
+        "last-offsite-pull",
+        State,
+        "offsite",
+        "when the Pi last pulled",
+    ),
+    item(
+        "undelivered",
+        State,
+        "notify",
+        "messages that could not be delivered",
+    ),
+    item(
+        "evidence",
+        State,
+        "record",
+        "evidence files of incidents (directory)",
+    ),
+    item("incident-*", State, "record", "one file per incident"),
+    item(
+        "diagnostics",
+        State,
+        "diagnose",
+        "stored diagnostic exports (newest 5)",
+    ),
+    item("tick-status", Run, "tick", "state of the last tick"),
+    item(
+        "tick-busy",
+        Run,
+        "tick",
+        "ticks that found the tick lock taken",
+    ),
+    item(
+        "tick-heal",
+        Run,
+        "tick",
+        "last time the tick started the monitor",
+    ),
+    item(
+        "tick-boot",
+        Run,
+        "tick",
+        "this boot is known; the boot recovery was started",
+    ),
+    item(
+        "monitor-heartbeat",
+        Run,
+        "monitor",
+        "start of the last monitor run",
+    ),
+    item("defer-*", Run, "defer", "a deferred job waits for a retry"),
+    item(
+        "recovery-attempts-*",
+        Run,
+        "recovery",
+        "boot recovery attempts of this boot",
+    ),
+    item("locks", Run, "lock", "lock files (directory)"),
+    item(
+        ".axiom.*",
+        Run,
+        "nightly",
+        "facts file of the running night",
+    ),
+    item(
+        "axiom.log*",
+        Log,
+        "log",
+        "main log and its gzip generations",
+    ),
+    item(
+        "cron.log*",
+        Log,
+        "tick",
+        "output of started jobs and its generations",
+    ),
+    item(".rotate.lock", Log, "logrotate", "lock of the log rotation"),
+];
+
+/// The locks, in the order of their rank: who takes which, and why.
+pub const LOCKS: &[(&str, &str)] = &[
+    (
+        "maintenance",
+        "one changing run at a time (backup, updates, reboot, setup, migrate)",
+    ),
+    ("nightly", "one night at a time; children inherit it"),
+    ("tick", "one tick at a time"),
+    (
+        "job-<name>",
+        "a scheduled job is running; inherited by the job",
+    ),
+    (
+        "aio-borg",
+        "exclusive: the AIO Borg repository (updates, reboot, AIO backup, apps)",
+    ),
+    (
+        "manual-borg",
+        "exclusive: the local Borg repository (backup, borg check)",
+    ),
+    ("monitor", "one monitor run at a time"),
+    ("signups", "one signups job at a time"),
+];
+
+fn matches(pattern: &str, name: &str) -> bool {
+    pattern
+        .strip_suffix('*')
+        .map_or(pattern == name, |prefix| name.starts_with(prefix))
+}
+
+/// Whether `name` is a known entry of `place`.
+#[must_use]
+pub fn known(place: Place, name: &str) -> bool {
+    ITEMS
+        .iter()
+        .any(|item| item.place == place && matches(item.name, name))
+}
+
+/// Names in the state directory that no entry describes.
+#[must_use]
+pub fn unknown_in_state_dir(paths: &Paths) -> Vec<String> {
+    let dir: PathBuf = paths.state_dir();
+    let mut found: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !known(State, name) && !name.starts_with(".axiom."))
+        .collect();
+    found.sort();
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// Every literal name given to the helpers that build a state or run
+    /// path appears in the table: a new file must be described here.
+    #[test]
+    fn every_state_and_run_name_in_the_code_is_listed() {
+        let mut missing = Vec::new();
+        let mut files = vec![std::path::PathBuf::from("src")];
+        while let Some(path) = files.pop() {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                files.extend(fs::read_dir(&path).unwrap().flatten().map(|e| e.path()));
+                continue;
+            }
+            let name = path.to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || name.contains("tests") || name.ends_with("registry.rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            let text = text.split("#[cfg(test)]").next().unwrap_or("");
+            let state = regex::Regex::new(
+                r#"(?:state_dir\(\)\s*\.join|state_file\([^,()]+,)\s*\(?"([a-z][a-z0-9._-]*)""#,
+            )
+            .unwrap();
+            let run = regex::Regex::new(r#"run_file\("([a-z][a-z0-9._-]*)"\)"#).unwrap();
+            for caps in state.captures_iter(text) {
+                if !known(State, &caps[1]) {
+                    missing.push(format!("{name}: state {}", &caps[1]));
+                }
+            }
+            for caps in run.captures_iter(text) {
+                if !known(Run, &caps[1]) {
+                    missing.push(format!("{name}: run {}", &caps[1]));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "not in registry::ITEMS: {missing:?}");
+    }
+
+    #[test]
+    fn families_and_unknown_files_are_told_apart() {
+        assert!(known(State, "incident-20261210T020401-x.txt"));
+        assert!(known(Run, "defer-previews"));
+        assert!(!known(Run, "history.db"));
+        assert!(known(State, "history.db-wal"));
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        fs::create_dir_all(paths.state_dir()).unwrap();
+        fs::write(paths.state_dir().join("history.db"), "").unwrap();
+        fs::write(paths.state_dir().join("mystery"), "").unwrap();
+        assert_eq!(unknown_in_state_dir(&paths), ["mystery"]);
+    }
+}

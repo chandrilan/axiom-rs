@@ -267,6 +267,14 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
                 .push(format!("{} is missing; run 'axiom setup'.", dir.display()));
         }
     }
+    let strange = crate::registry::unknown_in_state_dir(paths);
+    if !strange.is_empty() {
+        report.warnings.push(format!(
+            "unknown files in {}: {} (not in the registry of kept files).",
+            paths.state_dir().display(),
+            strange.join(", ")
+        ));
+    }
     let units = crate::units::missing(paths);
     if !units.is_empty() {
         report.warnings.push(format!(

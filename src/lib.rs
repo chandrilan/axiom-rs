@@ -34,6 +34,7 @@ pub mod reboot;
 pub mod record;
 pub mod recovery;
 pub mod redact;
+pub mod registry;
 pub mod schedule;
 pub mod selfupdate;
 pub mod services;

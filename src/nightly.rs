@@ -30,6 +30,63 @@ pub const STEP_STOP_GRACE: Duration = Duration::from_mins(30);
 
 /// A step that only warns: a missing snapshot must not stop the updates or
 /// mark the night as failed (operator 2026-11-19).
+/// When a night step runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition {
+    Always,
+    /// A run marker of an unfinished run exists.
+    RunMarkerPresent,
+    /// Timeshift is enabled and installed.
+    TimeshiftEnabled,
+}
+
+/// One step of the night.
+#[derive(Clone, Copy, Debug)]
+pub struct StepDef {
+    pub name: &'static str,
+    /// The `axiom` arguments the step is started with.
+    pub args: &'static [&'static str],
+    pub condition: Condition,
+}
+
+/// The steps of the night in order. The run and `nightly --dry-run` read
+/// this one list. A failed step never skips a later one: the update policy
+/// itself requires a confirmed backup where one is needed; recovery comes
+/// first because a leftover marker would stop the backup and everything
+/// after it; Timeshift sits right before the updates so each has a way back.
+pub const STEPS: [StepDef; 6] = [
+    StepDef {
+        name: "recovery",
+        args: &["boot", "recover"],
+        condition: Condition::RunMarkerPresent,
+    },
+    StepDef {
+        name: "backup",
+        args: &["backup", "run"],
+        condition: Condition::Always,
+    },
+    StepDef {
+        name: "timeshift",
+        args: &["timeshift", "snapshot"],
+        condition: Condition::TimeshiftEnabled,
+    },
+    StepDef {
+        name: "updates",
+        args: &["updates", "run"],
+        condition: Condition::Always,
+    },
+    StepDef {
+        name: "apps",
+        args: &["apps", "update"],
+        condition: Condition::Always,
+    },
+    StepDef {
+        name: "reboot",
+        args: &["reboot", "run"],
+        condition: Condition::Always,
+    },
+];
+
 const WARN_ONLY: [&str; 1] = ["timeshift"];
 
 /// The outcome of one step.
@@ -421,44 +478,40 @@ impl Nightly<'_> {
         self.logger.info("Nightly run started.");
         // V-013: the version of the binary, once per night.
         self.event("ver", &[("v", json!(crate::version()))]);
-        // A run marker left over by an earlier unconfirmed run would stop
-        // the backup and every later step. Recovery inspects the real state
-        // and restarts what the run left stopped, so the night continues
-        // without manual work.
-        if self.marker_exists() {
-            self.logger
-                .warn("An unfinished run marker exists; recovery runs before the nightly steps.");
-            self.step(&mut results, "recovery", &["boot", "recover"], &base_env);
-        }
-        // Backup failures do not skip the updates: the update policy itself
-        // requires a confirmed backup wherever one is needed.
-        self.step(&mut results, "backup", &["backup", "run"], &base_env);
-        // The system snapshot after the backup and right before the
-        // updates, so every update has a way back.
-        if self.timeshift {
-            self.step(
-                &mut results,
-                "timeshift",
-                &["timeshift", "snapshot"],
-                &base_env,
-            );
-            if let Some(last) = results.last() {
+        let mut reboot_from = self.now();
+        for def in STEPS {
+            let wanted = match def.condition {
+                Condition::Always => true,
+                Condition::RunMarkerPresent => self.marker_exists(),
+                Condition::TimeshiftEnabled => self.timeshift,
+            };
+            if !wanted {
+                continue;
+            }
+            if def.name == "recovery" {
+                self.logger.warn(
+                    "An unfinished run marker exists; recovery runs before the nightly steps.",
+                );
+            }
+            if def.name == "reboot" {
+                // The summary travels with the reboot marker and is sent
+                // after the verified restart.
+                let mut reboot_env = base_env.clone();
+                reboot_env.push((
+                    "AXIOM_NIGHTLY_SUMMARY".to_owned(),
+                    format!("Nightly run: {}", summarize(&results).text),
+                ));
+                reboot_from = self.now();
+                self.step(&mut results, def.name, def.args, &reboot_env);
+                continue;
+            }
+            self.step(&mut results, def.name, def.args, &base_env);
+            if def.name == "timeshift"
+                && let Some(last) = results.last()
+            {
                 self.timeshift_alert(last, &facts_text());
             }
         }
-        self.step(&mut results, "updates", &["updates", "run"], &base_env);
-        // Weekly Nextcloud app updates; a no-op except on the configured day.
-        self.step(&mut results, "apps", &["apps", "update"], &base_env);
-
-        // The summary travels with the reboot marker and is sent after the
-        // verified restart.
-        let mut reboot_env = base_env.clone();
-        reboot_env.push((
-            "AXIOM_NIGHTLY_SUMMARY".to_owned(),
-            format!("Nightly run: {}", summarize(&results).text),
-        ));
-        let reboot_from = self.now();
-        self.step(&mut results, "reboot", &["reboot", "run"], &reboot_env);
 
         let summary = summarize(&results);
         let duration = self.since(started);

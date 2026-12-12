@@ -412,32 +412,43 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
 /// The steps of a night in the order the run takes them, with the skipped
 /// ones named (the run starts each as its own `axiom` command).
 fn nightly_steps(facts: &Facts) -> Vec<String> {
+    use crate::nightly::{Condition, STEPS};
     let mut plan = vec!["take the lock 'nightly'; a second night never starts".to_owned()];
-    plan.push(if facts.marker.0 == RunKind::None {
-        "recovery: skipped (no run marker is left over)".to_owned()
-    } else {
-        format!(
-            "recovery ('boot recover'): runs first because a run marker exists ({})",
-            facts.marker.1
-        )
-    });
-    plan.push("backup ('backup run'): a failure does not skip the later steps".to_owned());
-    plan.push(match facts.timeshift {
-        Some(true) => "timeshift ('timeshift snapshot'): runs; a failure only warns".to_owned(),
-        _ => "timeshift: skipped (disabled or not installed)".to_owned(),
-    });
-    plan.push("updates ('updates run')".to_owned());
-    plan.push(match facts.weekday {
-        Some((0, _)) => "apps ('apps update'): skipped, NEXTCLOUD_APP_UPDATE_WEEKDAY=0".to_owned(),
-        Some((set, today)) if set != today => format!(
-            "apps ('apps update'): nothing happens today (ISO weekday {today}, update day {set})"
-        ),
-        _ => "apps ('apps update'): runs".to_owned(),
-    });
-    plan.push(
-        "reboot ('reboot run'): only with a reason; the summary is sent after the verified restart"
-            .to_owned(),
-    );
+    for def in STEPS {
+        let command = format!("{} ('{}')", def.name, def.args.join(" "));
+        let skipped = match def.condition {
+            Condition::RunMarkerPresent if facts.marker.0 == RunKind::None => {
+                Some("no run marker is left over".to_owned())
+            }
+            Condition::TimeshiftEnabled if facts.timeshift != Some(true) => {
+                Some("disabled or not installed".to_owned())
+            }
+            _ => None,
+        };
+        if let Some(reason) = skipped {
+            plan.push(format!("{}: skipped ({reason})", def.name));
+            continue;
+        }
+        plan.push(match def.name {
+            "recovery" => format!(
+                "{command}: runs first because a run marker exists ({})",
+                facts.marker.1
+            ),
+            "backup" => format!("{command}: a failure does not skip the later steps"),
+            "timeshift" => format!("{command}: runs; a failure only warns"),
+            "apps" => match facts.weekday {
+                Some((0, _)) => "apps: skipped, NEXTCLOUD_APP_UPDATE_WEEKDAY=0".to_owned(),
+                Some((set, today)) if set != today => format!(
+                    "{command}: nothing happens today (ISO weekday {today}, update day {set})"
+                ),
+                _ => format!("{command}: runs"),
+            },
+            "reboot" => format!(
+                "{command}: only with a reason; the summary is sent after the verified restart"
+            ),
+            _ => command,
+        });
+    }
     plan.push("send the summary of the night; record the 'nightly' event".to_owned());
     plan
 }
