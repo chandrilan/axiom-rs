@@ -19,8 +19,9 @@ impl Backup<'_> {
         .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
-    /// Pulls the database images while the services stand still: restoring
-    /// then recreates exactly the containers whose image changed. A failure
+    /// Pulls the database images before the services are stopped (V-060, no
+    /// downtime for the pull): restoring then recreates exactly the
+    /// containers whose image changed. A failure
     /// is a warning; the old image stays.
     pub(super) fn pull_database_images(&mut self) {
         self.phase("database-pull");

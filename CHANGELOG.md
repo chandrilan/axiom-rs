@@ -5,6 +5,7 @@
 - feat: `history show` überspringt beschädigte Zeilen und zählt sie (V-050); übrig gebliebene Prozesse eines Befehls bekommen nach dessen Ende ein SIGTERM (V-053); gemeinsame Prüfung `plain::positive` für einfache Zahlen (V-054); der History-Schnappschuss entsteht gleich mit Modus 0600 (V-055)
 - feat(borgcheck): die Prüfung wartet auf AIO vor der Sperre; die Restore-Stichprobe kommt aus dem ganzen Archiv (V-063); `systemctl --failed` als JSON
 - fix(backup): Dienste im Zustand restarting oder paused kommen in den Wiederanlauf-Plan (V-061)
+- feat(backup): die Datenbank-Images werden vor dem Stoppen der Dienste gezogen, die Ausfallzeit enthält die Pull-Zeit nicht mehr (V-060)
 - fix(signals): nach einem Signal laufen Aufräumbefehle weiter (Dienste und AIO wiederherstellen, Offsite aushängen, Meldungen, Beweise); übersprungene Nachtschritte zählen als fehlgeschlagen (Review 2026-12-12)
 - fix(offsite): ein nicht startbares `rrsync` meldet Vorfall und Alarm
 - fix(health): ein fehlgeschlagener oder zu langer `journalctl`-Lauf ist „nicht lesbar“, nicht „keine Meldungen“; eine `MESSAGE` mit `null` blockiert die Prüfung nicht

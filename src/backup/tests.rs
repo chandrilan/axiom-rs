@@ -779,7 +779,7 @@ fn the_nightly_run_pulls_database_images_and_keeps_the_old_one() {
         .iter()
         .position(|c| c.contains(&format!("-f {COMPOSE_A} up -d db")))
         .unwrap();
-    assert!(down < pull && pull < up, "pulled in the gap");
+    assert!(pull < down && down < up, "pulled before the services stop");
     assert!(
         calls.contains(
             &"docker tag sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaa axiom-previous/mariadb:previous"

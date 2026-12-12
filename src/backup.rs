@@ -482,9 +482,6 @@ impl<'a> Backup<'a> {
     /// Everything after a successful create that needs the services down or
     /// just restored; returns the sync and marker statuses.
     fn after_create(&mut self) -> std::result::Result<(i32, i32), RunFailure> {
-        if self.nightly {
-            self.pull_database_images();
-        }
         self.phase("restoring-services");
         if !self.restore_services(false) {
             let reason = "Borg create finished, but service restoration was incomplete.";
@@ -635,6 +632,11 @@ impl<'a> Backup<'a> {
             Ok(_) => {}
         }
 
+        // The pull runs while the services still run (V-060): it takes no
+        // downtime, and restoring recreates exactly the changed containers.
+        if self.nightly {
+            self.pull_database_images();
+        }
         self.stop_or_abort()?;
         let create = self.create()?;
         let (sync, marker) = self.after_create()?;
