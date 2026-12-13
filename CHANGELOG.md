@@ -2,6 +2,9 @@
 
 ## 0.2.1 (2026-12-13)
 
+- feat(ui): Nachtlauf-Schritte haben eine Kopfzeile (`Step 3/7: backup`) und ein Abschlussergebnis; der Schritt zeichnet als eigener Prozess einen gestapelten Live-Bereich (Schritt oben, das laufende Werkzeug darunter, Werkzeuge erst nach 0,4 s). Eltern- und Kindprozess zeichnen nicht mehr gegeneinander (das Flackern); die Laufuhr läuft über die Schritte durch (`AXIOM_UI_EPOCH`); zu lange Zeilen werden der Terminalbreite angepasst
+- feat(ui): statische Ausgabe (`status`, `check`, Probeläufe) auf einem Terminal mit farbigen Marken statt `[ok]`/`[fail]`, fetten Überschriften und abgesetzten Schlüsseln; Pipes, Logs, Matrix, Mail und JSON bleiben unverändert
+- fix(help): `storage pull | storage scrub [--dry-run]` (nur `scrub` kennt `--dry-run`)
 - fix(notify): `notify test` verlangt `jq`, `mail`, `curl` und `timeout` nicht mehr; Matrix geht über den eingebauten HTTP-Client, `mail` nur dort, wo `EMAIL_ADDRESS` gesetzt ist (auf dem Pi schlug der Test sonst fehl)
 
 ## 0.2.0 (2026-12-13)

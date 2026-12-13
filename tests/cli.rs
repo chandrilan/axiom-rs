@@ -68,7 +68,7 @@ fn the_new_commands_are_listed_in_the_help() {
     for (command, line) in [
         ("state", "state show [--json]"),
         ("status", "status [--json]"),
-        ("storage", "storage pull|scrub"),
+        ("storage", "storage pull | storage scrub"),
         ("disk-check", "disk-check [--boot]"),
     ] {
         let out = axiom(&["help", command]);

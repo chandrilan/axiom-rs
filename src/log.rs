@@ -7,7 +7,7 @@
 use crate::redact::Redactor;
 use crate::ui::{self, Style};
 use jiff::ZonedDateTime;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -77,12 +77,31 @@ pub struct Verbosity {
 type Sink = Box<dyn Write + Send>;
 type Clock = Box<dyn Fn() -> ZonedDateTime + Send + Sync>;
 
-/// The live line of a running step on an interactive terminal.
+/// One running step shown in the live region of an interactive terminal.
 struct Live {
+    id: u64,
     title: String,
     since: Instant,
-    frame: usize,
+    /// 0 for a step, 1 and more for what runs inside it.
+    depth: usize,
+    /// Shown only after it ran this long, so quick calls never flash by.
+    delay: Duration,
 }
+
+/// The live region: the running steps, one line each, parent above child.
+#[derive(Default)]
+struct LiveState {
+    stack: Vec<Live>,
+    /// Lines of the region on the screen right now.
+    drawn: usize,
+    frame: usize,
+    next_id: u64,
+}
+
+/// Deepest nesting shown (a step, a tool inside it, one more).
+const MAX_LIVE_DEPTH: usize = 3;
+/// A tool shows its line only after this long.
+const TOOL_DELAY: Duration = Duration::from_millis(400);
 
 /// How often the live line is redrawn.
 const LIVE_TICK: Duration = Duration::from_millis(120);
@@ -98,9 +117,12 @@ pub struct Logger {
     /// How stderr looks (V-079); plain unless the caller says otherwise.
     style: Style,
     started: Instant,
-    /// The step whose live line is shown, if any. Lock order: `stderr`,
-    /// then `live`.
-    live: Arc<Mutex<Option<Live>>>,
+    /// The steps whose live lines are shown. Lock order: `stderr`, then
+    /// `live`.
+    live: Arc<Mutex<LiveState>>,
+    /// How long the run already lasted when this process started (a nightly
+    /// step continues the clock of the night).
+    offset: Duration,
 }
 
 impl Logger {
@@ -124,8 +146,24 @@ impl Logger {
             clock,
             style: Style::PLAIN,
             started: Instant::now(),
-            live: Arc::new(Mutex::new(None)),
+            live: Arc::new(Mutex::new(LiveState::default())),
+            offset: inherited_offset(),
         }
+    }
+
+    /// How long the whole run lasts so far (the run clock in the margin).
+    fn run_elapsed(&self) -> Duration {
+        self.started.elapsed() + self.offset
+    }
+
+    /// The start of the run as Unix milliseconds, for a child process that
+    /// shows the same run clock (`AXIOM_UI_EPOCH`).
+    #[must_use]
+    pub fn ui_epoch_ms(&self) -> u128 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        now.saturating_sub(self.run_elapsed()).as_millis()
     }
 
     /// Sets how stderr looks. Only the stream changes: the log file always
@@ -198,21 +236,24 @@ impl Logger {
         let Ok(mut err) = self.stderr.lock() else {
             return;
         };
-        let live = self.live.lock();
-        // The live line is erased, the message written above it, the live
-        // line drawn again below.
-        let active = self.style.pretty && live.as_ref().is_ok_and(|l| l.is_some());
+        let Ok(mut state) = self.live.lock() else {
+            return;
+        };
+        // The live region is erased, the message written above it, the
+        // region drawn again below.
+        let active = self.style.pretty && state.drawn > 0;
         if active {
-            let _ = write!(err, "{}", ui::CLEAR_LINE);
+            let _ = write!(err, "{}", erase(&mut state));
         }
         for line in text.lines() {
             let _ = writeln!(err, "{}", self.render(level, line));
         }
-        if active
-            && let Ok(live) = &live
-            && let Some(live) = live.as_ref()
-        {
-            let _ = write!(err, "{}", draw(self.style, live));
+        if self.style.pretty {
+            let _ = write!(
+                err,
+                "{}",
+                repaint(self.style, &mut state, self.run_elapsed())
+            );
         }
     }
 
@@ -225,7 +266,7 @@ impl Logger {
                 other => format!("axiom: {}: {line}", other.label()),
             };
         }
-        let clock = style.dim(&ui::clock(self.started.elapsed()));
+        let clock = style.dim(&ui::clock(self.run_elapsed()));
         match level {
             Level::Info => format!("{clock} {} {line}", style.info_mark()),
             Level::Warn => format!("{clock} {} {}", style.warn_mark(), style.yellow(line)),
@@ -240,68 +281,104 @@ impl Logger {
     /// it ends. Nothing is written when it starts, so a step adds no lines
     /// to a plain run and the log file only gets the result.
     pub fn step(&self, title: &str) -> Step<'_> {
-        self.step_with(title, true)
+        self.step_with(title, true, true, Duration::ZERO)
     }
 
     /// Like [`Logger::step`], for a step the caller already logs itself: it
     /// only shows the live line and the result on an interactive terminal
     /// and writes nothing in a plain run or to the log file.
     pub fn live(&self, title: &str) -> Step<'_> {
-        self.step_with(title, false)
+        self.step_with(title, false, true, Duration::ZERO)
     }
 
-    /// A live line for an external tool (see `exec::run_logged`): shown while
-    /// it runs; the result line only stays if it took two seconds or more or
-    /// failed, so quick calls leave no trace.
+    /// A live line for an external tool (see `exec::run_logged`): shown under
+    /// the step it belongs to once it runs a little while; the result line
+    /// only stays if it took two seconds or more or failed, so quick calls
+    /// leave no trace.
     pub fn tool(&self, title: &str) -> Step<'_> {
-        let mut step = self.step_with(title, false);
+        let mut step = self.step_with(title, false, true, TOOL_DELAY);
         step.quiet_under = Duration::from_secs(2);
         step
     }
 
-    fn step_with(&self, title: &str, record: bool) -> Step<'_> {
+    /// A section of a run whose work is done by another process (a nightly
+    /// step): a rule with the title when it starts and a result line when it
+    /// ends. It draws no live line of its own, because the process that does
+    /// the work does.
+    pub fn section(&self, title: &str) -> Step<'_> {
+        let title = self.redactor.apply(title);
+        if self.style.pretty
+            && self.shown_on_stderr(Level::Info)
+            && let Ok(mut err) = self.stderr.lock()
+            && let Ok(mut state) = self.live.lock()
+        {
+            let style = self.style;
+            let mut out = erase(&mut state);
+            let clock = style.dim(&ui::clock(self.run_elapsed()));
+            let _ = writeln!(out, "\n{clock} {}", ui::rule(style, &title));
+            out.push_str(&repaint(style, &mut state, self.run_elapsed()));
+            let _ = write!(err, "{out}");
+            let _ = err.flush();
+        }
+        self.step_with(&title, false, false, Duration::ZERO)
+    }
+
+    fn step_with(&self, title: &str, record: bool, live_line: bool, delay: Duration) -> Step<'_> {
         let title = self.redactor.apply(title);
         let since = Instant::now();
         let mut ticker = None;
+        let mut id = None;
+        let mut depth = 0;
         let stop = Arc::new(AtomicBool::new(false));
         if self.style.pretty
+            && live_line
             && self.shown_on_stderr(Level::Info)
-            && let Ok(mut live) = self.live.lock()
-            && live.is_none()
+            && let Ok(mut err) = self.stderr.lock()
+            && let Ok(mut state) = self.live.lock()
+            && state.stack.len() < MAX_LIVE_DEPTH
         {
-            *live = Some(Live {
+            depth = state.stack.len();
+            let first = state.stack.is_empty();
+            state.next_id += 1;
+            let new_id = state.next_id;
+            state.stack.push(Live {
+                id: new_id,
                 title: title.clone(),
                 since,
-                frame: 0,
+                depth,
+                delay,
             });
-            drop(live);
-            let (err, live, stop, style) = (
-                Arc::clone(&self.stderr),
-                Arc::clone(&self.live),
-                Arc::clone(&stop),
-                self.style,
-            );
-            ticker = Some(std::thread::spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    std::thread::park_timeout(LIVE_TICK);
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Ok(mut err) = err.lock() else { return };
-                    let Ok(mut live) = live.lock() else { return };
-                    if let Some(live) = live.as_mut() {
-                        live.frame += 1;
-                        let _ = write!(err, "{}", draw(style, live));
+            id = Some(new_id);
+            let out = erase(&mut state) + &repaint(self.style, &mut state, self.run_elapsed());
+            let _ = write!(err, "{out}");
+            let _ = err.flush();
+            drop(state);
+            drop(err);
+            if first {
+                let (err, live, stop, style) = (
+                    Arc::clone(&self.stderr),
+                    Arc::clone(&self.live),
+                    Arc::clone(&stop),
+                    self.style,
+                );
+                let (started, offset) = (self.started, self.offset);
+                ticker = Some(std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::thread::park_timeout(LIVE_TICK);
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let Ok(mut err) = err.lock() else { return };
+                        let Ok(mut state) = live.lock() else { return };
+                        if state.stack.is_empty() {
+                            continue;
+                        }
+                        state.frame += 1;
+                        let out = repaint(style, &mut state, started.elapsed() + offset);
+                        let _ = write!(err, "{out}");
                         let _ = err.flush();
                     }
-                }
-            }));
-            if let Ok(mut err) = self.stderr.lock()
-                && let Ok(live) = self.live.lock()
-                && let Some(live) = live.as_ref()
-            {
-                let _ = write!(err, "{}", draw(self.style, live));
-                let _ = err.flush();
+                }));
             }
         }
         Step {
@@ -310,6 +387,8 @@ impl Logger {
             since,
             stop,
             ticker,
+            id,
+            depth,
             finished: false,
             record,
             quiet_under: Duration::ZERO,
@@ -337,15 +416,86 @@ impl Logger {
     }
 }
 
-/// The live line: spinner, title, elapsed time.
-fn draw(style: Style, live: &Live) -> String {
-    let frame = ui::SPINNER[live.frame % ui::SPINNER.len()];
+/// How long the run lasted before this process started, from the clock the
+/// parent process passed on (`AXIOM_UI_EPOCH`, Unix milliseconds).
+fn inherited_offset() -> Duration {
+    if cfg!(test) {
+        return Duration::ZERO;
+    }
+    std::env::var("AXIOM_UI_EPOCH")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .and_then(|ms| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            now.checked_sub(Duration::from_millis(ms))
+        })
+        .filter(|offset| *offset < Duration::from_hours(24))
+        .unwrap_or_default()
+}
+
+/// The entries that are old enough to be shown.
+fn visible(state: &LiveState) -> impl Iterator<Item = &Live> {
+    state
+        .stack
+        .iter()
+        .filter(|live| live.since.elapsed() >= live.delay)
+}
+
+/// Moves to the first line of the live region and clears it and everything
+/// below. Returns the escape codes; the region is empty afterwards.
+fn erase(state: &mut LiveState) -> String {
+    let lines = std::mem::take(&mut state.drawn);
+    match lines {
+        0 => String::new(),
+        1 => "\r\x1b[J".to_owned(),
+        n => format!("\r\x1b[{}A\x1b[J", n - 1),
+    }
+}
+
+/// Draws the live region in place (over what it showed before, or fresh
+/// after [`erase`]): one line per running step, the step above what runs
+/// inside it.
+fn repaint(style: Style, state: &mut LiveState, run: Duration) -> String {
+    let width = ui::columns();
+    let mut out = String::new();
+    if state.drawn > 1 {
+        let _ = write!(out, "\r\x1b[{}A", state.drawn - 1);
+    }
+    let frame = state.frame;
+    let lines: Vec<String> = visible(state)
+        .map(|live| live_line(style, live, frame, run, width))
+        .collect();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(ui::CLEAR_LINE);
+        out.push_str(line);
+    }
+    state.drawn = lines.len();
+    out
+}
+
+/// One line of the region: run clock, spinner, title, elapsed time.
+fn live_line(style: Style, live: &Live, frame: usize, run: Duration, width: usize) -> String {
+    let spinner = ui::SPINNER[frame % ui::SPINNER.len()];
+    let clock = ui::clock(run);
+    let took = ui::elapsed(live.since.elapsed());
+    let indent = "  ".repeat(live.depth);
+    let fixed = clock.chars().count() + 1 + indent.len() + 2 + 2 + took.chars().count() + 1;
+    let title = ui::fit(&live.title, width.saturating_sub(fixed));
+    let title = if live.depth == 0 {
+        style.bold(&title)
+    } else {
+        style.dim(&title)
+    };
     format!(
-        "{}{} {}  {}",
-        ui::CLEAR_LINE,
-        style.info_mark_with(frame),
-        live.title,
-        style.dim(&ui::elapsed(live.since.elapsed()))
+        "{} {indent}{} {title}  {}",
+        style.dim(&clock),
+        style.info_mark_with(spinner),
+        style.dim(&took)
     )
 }
 
@@ -358,6 +508,10 @@ pub struct Step<'a> {
     since: Instant,
     stop: Arc<AtomicBool>,
     ticker: Option<std::thread::JoinHandle<()>>,
+    /// The entry in the live region, if it has one.
+    id: Option<u64>,
+    /// How deep it is nested (0 for a step, 1 for a tool inside it).
+    depth: usize,
     finished: bool,
     /// False for [`Logger::live`]: no log lines of its own.
     record: bool,
@@ -403,42 +557,44 @@ impl Step<'_> {
             logger.write_file(level, &text);
         }
         if logger.style.pretty {
-            // The result line replaces the live line.
-            if let Ok(mut err) = logger.stderr.lock() {
-                if let Ok(mut live) = logger.live.lock() {
-                    *live = None;
-                }
+            // The result line replaces the live line; what still runs stays.
+            if let Ok(mut err) = logger.stderr.lock()
+                && let Ok(mut state) = logger.live.lock()
+            {
                 let style = logger.style;
-                if ok && self.since.elapsed() < self.quiet_under {
-                    let _ = write!(err, "{}", ui::CLEAR_LINE);
-                    return;
+                let mut out = erase(&mut state);
+                if let Some(id) = self.id {
+                    state.stack.retain(|live| live.id != id);
                 }
-                let clock = style.dim(&ui::clock(logger.started.elapsed()));
-                let line = if ok {
-                    format!(
-                        "{}{clock} {} {}  {}",
-                        ui::CLEAR_LINE,
-                        style.ok_mark(),
-                        self.title,
-                        style.dim(&took)
-                    )
-                } else {
-                    format!(
-                        "{}{clock} {} {}  {}",
-                        ui::CLEAR_LINE,
-                        style.fail_mark(),
-                        style.red(&format!("{} failed", self.title)),
-                        style.dim(&format!(
-                            "{took}{}",
-                            if reason.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" · {reason}")
-                            }
-                        ))
-                    )
-                };
-                let _ = writeln!(err, "{line}");
+                if !(ok && self.since.elapsed() < self.quiet_under) {
+                    let clock = style.dim(&ui::clock(logger.run_elapsed()));
+                    let indent = "  ".repeat(self.depth);
+                    let line = if ok {
+                        format!(
+                            "{clock} {indent}{} {}  {}",
+                            style.ok_mark(),
+                            self.title,
+                            style.dim(&took)
+                        )
+                    } else {
+                        let tail = if reason.is_empty() {
+                            took.clone()
+                        } else {
+                            format!("{took} · {reason}")
+                        };
+                        format!(
+                            "{clock} {indent}{} {}  {}",
+                            style.fail_mark(),
+                            style.red(&format!("{} failed", self.title)),
+                            style.dim(&tail)
+                        )
+                    };
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+                out.push_str(&repaint(style, &mut state, logger.run_elapsed()));
+                let _ = write!(err, "{out}");
+                let _ = err.flush();
             }
         } else if self.record {
             logger.to_stderr(level, &text);
@@ -703,6 +859,55 @@ mod tests {
         let (logger, file, err) = styled(PRETTY, true);
         logger.tool("docker ps").done();
         assert!(!err.text().contains("✔"), "{:?}", err.text());
+        assert_eq!(file.text(), "");
+    }
+
+    #[test]
+    fn a_tool_runs_under_its_step_and_ending_it_keeps_the_step_visible() {
+        let (logger, _, err) = styled(PRETTY, true);
+        let step = logger.live("Pulling images");
+        let tool = logger.tool("docker compose pull");
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        tool.done();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        step.done();
+        let text = err.text();
+        // Both lines were on the screen together (the cursor went up one line).
+        assert!(text.contains("docker compose pull"), "{text:?}");
+        assert!(text.contains("\x1b[1A"), "{text:?}");
+        // After the tool ended the step drew its own line again.
+        let after = text.rsplit("docker compose pull").next().unwrap();
+        assert!(after.contains("Pulling images"), "{after:?}");
+        let last = text.lines().last().unwrap();
+        assert!(
+            last.contains("✔") && last.contains("Pulling images"),
+            "{last:?}"
+        );
+    }
+
+    #[test]
+    fn a_quick_tool_under_a_step_never_shows() {
+        let (logger, _, err) = styled(PRETTY, true);
+        let step = logger.live("Backup");
+        logger.tool("docker ps").done();
+        step.done();
+        assert!(!err.text().contains("docker ps"), "{:?}", err.text());
+    }
+
+    #[test]
+    fn a_section_shows_a_rule_and_a_result_line_but_no_live_line() {
+        let (logger, file, err) = styled(PRETTY, true);
+        let section = logger.section("Step 3/7: backup");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        section.done();
+        let text = err.text();
+        assert!(
+            text.contains("━━") && text.contains("Step 3/7: backup"),
+            "{text:?}"
+        );
+        assert!(!text.contains("⠋"), "{text:?}");
+        let last = text.lines().last().unwrap();
+        assert!(last.contains("✔"), "{last:?}");
         assert_eq!(file.text(), "");
     }
 }

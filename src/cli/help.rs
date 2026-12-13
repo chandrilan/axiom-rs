@@ -82,7 +82,7 @@ const REFERENCE: &str = "\
   borg check [--full|--quick]  Check both Borg repositories (default: by date)
   offsite check     Rehearse the offsite gate (read-only)
   offsite serve     Forced command of backup-puller: serve one pull (not for manual use)
-  storage pull|scrub [--dry-run]  Jobs of a storage-node (pull the second copy; Btrfs scrub)
+  storage pull | storage scrub [--dry-run]  Jobs of a storage-node (pull the second copy; Btrfs scrub)
   disk-check [--boot]  Watch the data disk (SMART, Btrfs counters); any role
   state show [--json]  Show all state files (readable, in order)
   self-update [--check|--build|--rollback]  Install the newest release (--check: only look; --build: build the source; --rollback: back to axiom.prev)

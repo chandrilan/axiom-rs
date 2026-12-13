@@ -41,7 +41,7 @@ fn main() -> ExitCode {
         &Paths::system(),
         OwnerCheck::Root,
         &axiom::cli::Clock::system(),
-        &mut stdout,
+        &mut axiom::ui::Decorate::new(stdout, axiom::ui::Style::stdout()),
         &mut std::io::stderr(),
     );
     // A run that ended after a signal never reports success.

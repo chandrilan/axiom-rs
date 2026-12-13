@@ -299,6 +299,7 @@ impl Nightly<'_> {
         &self,
         results: &mut Vec<StepResult>,
         name: &str,
+        place: (usize, usize),
         args: &[&str],
         env: &[(String, String)],
     ) {
@@ -317,8 +318,19 @@ impl Nightly<'_> {
         }
         let started = self.now();
         self.logger.info(&format!("Nightly step '{name}' started."));
-        let live = self.logger.live(&format!("Nightly step {name}"));
-        let status = self.steps.run(args, env);
+        // The step is its own process and draws its own live lines; this
+        // process only frames it, and the step continues the run clock.
+        let live = self
+            .logger
+            .section(&format!("Step {}/{}: {name}", place.0, place.1));
+        let mut env = env.to_vec();
+        if self.logger.style().pretty {
+            env.push((
+                "AXIOM_UI_EPOCH".to_owned(),
+                self.logger.ui_epoch_ms().to_string(),
+            ));
+        }
+        let status = self.steps.run(args, &env);
         let seconds = self.since(started);
         if status == 0 {
             live.done();
@@ -496,6 +508,15 @@ impl Nightly<'_> {
         // V-013: the version of the binary, once per night.
         self.event("ver", &[("v", json!(crate::version()))]);
         let mut reboot_from = self.now();
+        let wanted_steps = STEPS
+            .iter()
+            .filter(|def| match def.condition {
+                Condition::Always => true,
+                Condition::RunMarkerPresent => self.marker_exists(),
+                Condition::TimeshiftEnabled => self.timeshift,
+            })
+            .count();
+        let mut position = 0;
         for def in STEPS {
             let wanted = match def.condition {
                 Condition::Always => true,
@@ -505,6 +526,8 @@ impl Nightly<'_> {
             if !wanted {
                 continue;
             }
+            position += 1;
+            let place = || (position, wanted_steps);
             if def.name == "recovery" {
                 self.logger.warn(
                     "An unfinished run marker exists; recovery runs before the nightly steps.",
@@ -519,10 +542,10 @@ impl Nightly<'_> {
                     format!("Nightly run: {}", summarize(&results).text),
                 ));
                 reboot_from = self.now();
-                self.step(&mut results, def.name, def.args, &reboot_env);
+                self.step(&mut results, def.name, place(), def.args, &reboot_env);
                 continue;
             }
-            self.step(&mut results, def.name, def.args, &base_env);
+            self.step(&mut results, def.name, place(), def.args, &base_env);
             if def.name == "timeshift"
                 && let Some(last) = results.last()
             {
