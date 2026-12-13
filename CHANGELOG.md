@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.2.0 (2026-12-13)
 
 - feat(ui): einheitliche Terminal-Ausgabe (V-079): auf einem Terminal Marken (✔ ✖ ▲ •), Laufuhr und eine Live-Zeile für laufende Werkzeuge und Schritte; ohne Terminal, mit `NO_COLOR` oder `TERM=dumb` bleibt die Ausgabe zeilenorientiert (`axiom: LEVEL: Text`); die Logdatei ist unverändert und ohne Escape-Codes. Keine neue Abhängigkeit (`src/ui.rs`). Dazu ein paar stille Easter Eggs, die nur auf einem farbfähigen Terminal erscheinen (`--version`, unbekannter Befehl, versteckte Befehle, Festtage in `status`), nie in Logs, Meldungen, JSON oder Timer-Läufen.
 - feat(roles): Rollen `service-node` und `storage-node` (V-078). `ROLES` in `config.toml` ist Pflicht ohne Standard; die Pflichtschlüssel `EMAIL_ADDRESS`, `BORG_REPO` und `BORG_PASSPHRASE` gelten nur für den service-node. Der Takt kennt neue Jobs `storage-pull`, `storage-scrub` und `disk-check`, ein Job einer fremden Rolle ist standardmäßig `off`. `setup`, `check`, `status`, `schedule` und die systemd-Units (Pi: nur Takt-Timer) richten sich nach den Rollen; `config migrate` trägt `service-node` ein.
