@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.2.2 (2026-12-13)
 
 - fix(cli): jedes Wort der Hilfeübersicht ist ein bekannter Befehl. `axiom apps`, `backup`, `borg`, `updates`, `aio`, `reboot`, `previews`, `dyndns`, `tools`, `config`, `storage` ohne Unterbefehl meldeten „Unknown command“; jetzt zeigen sie ihre Unterbefehle und enden mit „Missing subcommand“ (Exit 2), ohne etwas zu starten. Die lesenden Wörter laufen wie die Hilfe sagt: `axiom state` = `state show`, `axiom offsite` = `offsite check`, `axiom monitor` = `monitor status`. Ein Test prüft alle Wörter der Übersicht
 - fix(cli): `offsite check` und `offsite serve` laufen nur mit der Rolle `service-node`; auf dem Pi (storage-node) kommt ein klarer Hinweis statt sechs irreführender Fehler
