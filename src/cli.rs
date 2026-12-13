@@ -547,6 +547,15 @@ pub fn run(
             let _ = writeln!(err, "axiom: ERROR: Missing subcommand for '{name}'.");
             2
         }
+        // The job names of `axiom schedule` are no commands; say what is meant.
+        [job @ ("storage-pull" | "storage-scrub")] => {
+            let command = job.replacen('-', " ", 1);
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: '{job}' is a job name of 'axiom schedule', not a command. Did you mean 'axiom {command}'?"
+            );
+            2
+        }
         _ => {
             let _ = write!(err, "{USAGE}");
             let _ = writeln!(err, "axiom: ERROR: Unknown command.");
@@ -996,6 +1005,21 @@ mod tests {
         for word in words {
             let (_, _, err) = run_args(&[word]);
             assert!(!err.contains("Unknown command"), "{word}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_job_name_of_the_schedule_points_to_its_command() {
+        for (job, command) in [
+            ("storage-pull", "storage pull"),
+            ("storage-scrub", "storage scrub"),
+        ] {
+            let (code, out, err) = run_args(&[job]);
+            assert_eq!((code, out.as_str()), (2, ""), "{job}");
+            assert!(
+                err.contains(&format!("Did you mean 'axiom {command}'?")),
+                "{err}"
+            );
         }
     }
 
