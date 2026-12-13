@@ -609,6 +609,17 @@ fn a_missing_heartbeat_matters_only_after_the_first_half_hour_of_uptime() {
 }
 
 #[test]
+fn a_storage_node_never_gets_a_monitor() {
+    let rig = rig();
+    rig.bench
+        .write("etc/axiom/config.toml", "ROLES = [\"storage-node\"]\n");
+    rig.bench.write("proc/uptime", "90000.12 1000.00\n");
+    rig.run("2026-12-10T03:01:30Z", Mode::Run).unwrap();
+    assert!(rig.calls().iter().all(|c| c.2 != ["monitor", "run"]));
+    assert_eq!(rig.bench.read("run/axiom/tick-heal"), "");
+}
+
+#[test]
 fn a_fresh_heartbeat_needs_no_help() {
     let rig = rig();
     rig.bench.write(
