@@ -327,6 +327,7 @@ fn percent_encoding_keeps_only_unreserved_characters() {
 fn settings_come_from_the_configuration() {
     let local: toml::Table = r#"
 CONFIG_VERSION = 1
+ROLES = ["service-node"]
 HOSTNAME = "server.example.org"
 EMAIL_ADDRESS = "admin@example.org"
 MATRIX_URL = "https://matrix.example.org"

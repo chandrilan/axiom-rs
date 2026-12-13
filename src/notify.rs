@@ -163,7 +163,8 @@ impl Settings {
         };
         Ok(Self {
             hostname: get("HOSTNAME")?,
-            email: get("EMAIL_ADDRESS")?,
+            // Only a service-node needs it; without it there is no mail channel.
+            email: config.text("EMAIL_ADDRESS").unwrap_or_default().to_owned(),
             matrix_url: get("MATRIX_URL")?,
             room_info: get("MATRIX_ROOM_INFO")?,
             room_alert: get("MATRIX_ROOM_ALERT")?,
@@ -469,6 +470,9 @@ impl<'a> Notifier<'a> {
     }
 
     fn send_mail(&self, level: Level, subject: &str, body: &str) -> bool {
+        if self.settings.email.is_empty() {
+            return false;
+        }
         let full_subject = format!(
             "[axiom {}] {}: {subject}",
             self.settings.hostname,

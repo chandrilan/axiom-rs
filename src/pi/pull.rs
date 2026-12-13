@@ -2,7 +2,7 @@
 //! into the `@backup` subvolume of the Btrfs disk, checks the manifest and
 //! the repositories, snapshots read-only and applies the retention rules.
 
-use super::{EXIT_BUSY, EXIT_UNDELIVERED, MOUNT, Pi, iec, span};
+use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec, span};
 use crate::exec::{Command, Output, stopped_reason, tail_lines};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -282,15 +282,16 @@ impl Pi<'_> {
     }
 
     fn checks(&self, name: &str) -> Result<(), Failure> {
+        let mount = self.mount_text();
         if !self.ensure_mounted() {
             let lsblk = self.text("lsblk", &[], 30).unwrap_or_default();
             return Err(fail(format!(
-                "the backup disk is not mounted at {MOUNT}. {}",
+                "the backup disk is not mounted at {mount}. {}",
                 lsblk.trim()
             )));
         }
         if !self.is_btrfs() {
-            return Err(fail(format!("{MOUNT} is not a Btrfs file system.")));
+            return Err(fail(format!("{mount} is not a Btrfs file system.")));
         }
         if !self.is_subvolume(&self.backup_dir()) {
             return Err(fail("@backup is not a Btrfs subvolume."));

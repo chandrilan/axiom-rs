@@ -30,6 +30,9 @@ pub struct Status<'a> {
     pub has_docker: bool,
     /// The `DynDNS` settings, if the configuration was loaded.
     pub dyndns: Option<&'a dyndns::Settings>,
+    /// The roles of this machine; a pure storage-node has no services,
+    /// backup of its own or monitor to report.
+    pub roles: crate::roles::Roles,
 }
 
 fn epoch(text: &str) -> Option<i64> {
@@ -90,6 +93,7 @@ impl Status<'_> {
         let paths = self.paths;
         let state_dir = paths.state_dir();
         let _ = writeln!(out, "AXIOM status");
+        let _ = writeln!(out, "roles: {}", self.roles);
         match crate::reboot::boot_id(paths) {
             Some(id) => {
                 let _ = writeln!(out, "boot-id: {id}");
@@ -112,6 +116,10 @@ impl Status<'_> {
         }
         if paths.planned_reboot_file().exists() {
             let _ = writeln!(out, "planned-reboot: marker exists");
+        }
+        if !self.roles.has(crate::roles::Role::Service) {
+            let _ = schedule.status(out);
+            return;
         }
         let nightly = state_dir.join("last-nightly");
         match boot::state_value(&nightly, "status") {

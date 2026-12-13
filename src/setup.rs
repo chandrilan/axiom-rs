@@ -8,6 +8,7 @@ use crate::lists::{self, List};
 use crate::lock::Locks;
 use crate::log::Logger;
 use crate::paths::Paths;
+use crate::roles::{Role, Roles};
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -55,6 +56,9 @@ fn file_name(kind: Kind) -> &'static str {
 fn default_line(key: &str) -> String {
     if key == "CONFIG_VERSION" {
         format!("{key} = {CONFIG_VERSION}")
+    } else if key == "ROLES" {
+        // No default: the operator must say what this machine is.
+        format!("{key} = []   # [\"service-node\"], [\"storage-node\"] or both")
     } else {
         format!("{key} = \"\"")
     }
@@ -143,19 +147,40 @@ fn ensure_blank_line(text: &mut String) {
     }
 }
 
-/// Settings that are required and still empty or missing.
-fn required_open(kind: Kind, text: &str) -> Vec<&'static str> {
+/// Settings that are required (for `roles`) and still empty or missing.
+fn required_open(kind: Kind, text: &str, roles: Roles) -> Vec<&'static str> {
     let table = text.parse::<toml::Table>().unwrap_or_default();
     SCHEMA
         .iter()
-        .filter(|s| s.kind == kind && s.required)
+        .filter(|s| s.kind == kind && s.needed_for(roles))
         .filter(|s| match table.get(s.key) {
             None => true,
             Some(toml::Value::String(v)) => v.is_empty(),
+            Some(toml::Value::Array(v)) => v.is_empty(),
             Some(_) => false,
         })
         .map(|s| s.key)
         .collect()
+}
+
+/// The roles named in the text of `config.toml`; all of them while none is
+/// named yet (every required setting is then listed as open).
+fn roles_in(text: &str) -> Roles {
+    let table = text.parse::<toml::Table>().unwrap_or_default();
+    let named: Vec<Role> = table
+        .get("ROLES")
+        .and_then(toml::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str().and_then(Role::parse))
+                .collect()
+        })
+        .unwrap_or_default();
+    if named.is_empty() {
+        Roles::ALL
+    } else {
+        Roles::of(&named)
+    }
 }
 
 /// `axiom config sync`.
@@ -187,6 +212,7 @@ pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCh
     }
     fsutil::check_not_writable_by_others(&dir, owner)?;
     let mut open = Vec::new();
+    let mut roles = Roles::ALL;
     for kind in [Kind::Local, Kind::Secret] {
         let file = dir.join(file_name(kind));
         let existing = match fs::symlink_metadata(&file) {
@@ -216,7 +242,10 @@ pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCh
                 added.join(", ")
             ));
         }
-        open.extend(required_open(kind, &text));
+        if kind == Kind::Local {
+            roles = roles_in(&text);
+        }
+        open.extend(required_open(kind, &text, roles));
     }
     logger.info("Configuration files synchronized. Existing content was preserved.");
     if !open.is_empty() {
@@ -244,7 +273,7 @@ pub fn setup(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -
     }
     config_sync(paths, logger, locks, owner)?;
     write_default_excludes(paths, logger)?;
-    crate::units::write(paths, logger)?;
+    crate::units::write(paths, logger, Roles::read(paths))?;
     logger.info("Setup finished. Fill in the required settings, then run 'axiom check'.");
     Ok(())
 }
@@ -284,9 +313,11 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
-/// Tools every installation needs, and tools that are only warned about.
-const NEEDED_TOOLS: [&str; 3] = ["borg", "docker", "mail"];
-const USEFUL_TOOLS: [&str; 3] = ["smartctl", "needrestart", "timeshift"];
+/// Tools a role needs, and tools that are only warned about (V-078: a
+/// missing tool of another role is no news).
+const SERVICE_TOOLS: [&str; 3] = ["borg", "docker", "mail"];
+const STORAGE_TOOLS: [&str; 5] = ["btrfs", "rsync", "mountpoint", "findmnt", "smartctl"];
+const SERVICE_USEFUL: [&str; 3] = ["smartctl", "needrestart", "timeshift"];
 
 /// `axiom check`: everything that must be in place before the first run;
 /// changes nothing. `tool_missing` answers whether a program is absent.
@@ -308,14 +339,23 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
             strange.join(", ")
         ));
     }
-    let units = crate::units::missing(paths);
+    let units = crate::units::missing(paths, config.roles());
     if !units.is_empty() {
         report.warnings.push(format!(
             "systemd units not in place: {}; run 'axiom setup'.",
             units.join(", ")
         ));
     }
-    for tool in NEEDED_TOOLS {
+    let roles = config.roles();
+    let mut needed: Vec<&str> = Vec::new();
+    if roles.has(Role::Service) {
+        needed.extend(SERVICE_TOOLS);
+    }
+    if roles.has(Role::Storage) {
+        needed.extend(STORAGE_TOOLS);
+    }
+    needed.dedup();
+    for tool in needed {
         if tool_missing(tool) {
             report.errors.push(format!("{tool} is not installed."));
         }
@@ -329,34 +369,40 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
     let timeshift_wanted = config
         .flag("TIMESHIFT_ENABLED")
         .unwrap_or_else(|| paths.timeshift_conf().is_file());
-    for tool in USEFUL_TOOLS {
+    for tool in SERVICE_USEFUL
+        .into_iter()
+        .filter(|_| roles.has(Role::Service))
+        .filter(|tool| !(roles.has(Role::Storage) && STORAGE_TOOLS.contains(tool)))
+    {
         if tool_missing(tool) && (tool != "timeshift" || timeshift_wanted) {
             report.warnings.push(format!("{tool} is not installed."));
         }
     }
-    for list in List::ALL {
-        if let Err(error) = lists::entries_quiet(paths, list, true) {
-            report.errors.push(error.message().to_owned());
+    if roles.has(Role::Service) {
+        for list in List::ALL {
+            if let Err(error) = lists::entries_quiet(paths, list, true) {
+                report.errors.push(error.message().to_owned());
+            }
         }
-    }
-    let (_, bad) = crate::monitor::Settings::from_config(config);
-    for item in &bad {
-        report
-            .warnings
-            .push(crate::monitor::Settings::warning(item));
-    }
-    if let Some(day) = config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY")
-        && day > 7
-    {
-        report.warnings.push(format!(
-            "NEXTCLOUD_APP_UPDATE_WEEKDAY must be 0 to 7 (got {day}); 6 is used."
-        ));
-    }
-    if timeshift_wanted && !paths.timeshift_conf().is_file() {
-        report.warnings.push(format!(
-            "Timeshift is enabled but {} does not exist; run 'axiom timeshift setup'.",
-            paths.timeshift_conf().display()
-        ));
+        let (_, bad) = crate::monitor::Settings::from_config(config);
+        for item in &bad {
+            report
+                .warnings
+                .push(crate::monitor::Settings::warning(item));
+        }
+        if let Some(day) = config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY")
+            && day > 7
+        {
+            report.warnings.push(format!(
+                "NEXTCLOUD_APP_UPDATE_WEEKDAY must be 0 to 7 (got {day}); 6 is used."
+            ));
+        }
+        if timeshift_wanted && !paths.timeshift_conf().is_file() {
+            report.warnings.push(format!(
+                "Timeshift is enabled but {} does not exist; run 'axiom timeshift setup'.",
+                paths.timeshift_conf().display()
+            ));
+        }
     }
     let schedule = crate::tick::conf::Config::load(paths);
     if let Some(error) = schedule.error {

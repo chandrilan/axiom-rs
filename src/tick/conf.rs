@@ -6,6 +6,7 @@
 //! stop the backups.
 
 use crate::paths::Paths;
+use crate::roles::{Role, Roles};
 use crate::schedule::{self, Catchup, EXAMPLES, Expr};
 use regex::Regex;
 use std::collections::BTreeSet;
@@ -22,63 +23,97 @@ pub struct Spec {
     pub default_catchup: &'static str,
     /// The `axiom` arguments that run the job.
     pub command: &'static [&'static str],
+    /// The roles for which the job runs by default. On a machine without
+    /// any of them the job is off until `axiom schedule` sets a time.
+    pub roles: &'static [Role],
 }
 
+const SERVICE: &[Role] = &[Role::Service];
+const STORAGE: &[Role] = &[Role::Storage];
+
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 8] = [
+pub const SPECS: [Spec; 11] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
         default_catchup: "2h",
         command: &["nightly"],
+        roles: SERVICE,
     },
     Spec {
         name: "recovery-check",
         default_expr: "every 10m at :03",
         default_catchup: "0",
         command: &["boot", "recover"],
+        roles: SERVICE,
     },
     Spec {
         name: "dyndns",
         default_expr: "every 5m",
         default_catchup: "0",
         command: &["dyndns", "update"],
+        roles: SERVICE,
     },
     Spec {
         name: "previews",
         default_expr: "every 5m",
         default_catchup: "0",
         command: &["previews", "run"],
+        roles: SERVICE,
     },
     Spec {
         name: "borg-check",
         default_expr: "sun 06:00",
         default_catchup: "24h",
         command: &["borg", "check"],
+        roles: SERVICE,
     },
     Spec {
         name: "tools-check",
         default_expr: "day 1 07:00 jan,apr,jul,oct",
         default_catchup: "any",
         command: &["tools", "check"],
+        roles: SERVICE,
     },
     Spec {
         name: "signups",
         default_expr: "off",
         default_catchup: "0",
         command: &["signups", "notify"],
+        roles: SERVICE,
     },
     Spec {
         name: "signups-rebuild",
         default_expr: "off",
         default_catchup: "0",
         command: &["signups", "rebuild"],
+        roles: SERVICE,
+    },
+    Spec {
+        name: "storage-pull",
+        default_expr: "04:30",
+        default_catchup: "6h",
+        command: &["storage", "pull"],
+        roles: STORAGE,
+    },
+    Spec {
+        name: "storage-scrub",
+        default_expr: "day 1 06:00",
+        default_catchup: "24h",
+        command: &["storage", "scrub"],
+        roles: STORAGE,
+    },
+    Spec {
+        name: "disk-check",
+        default_expr: "every 1h at :07",
+        default_catchup: "0",
+        command: &["disk-check"],
+        roles: STORAGE,
     },
 ];
 
 /// The job names for messages.
-pub const JOB_LIST: &str =
-    "nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild";
+pub const JOB_LIST: &str = "nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, disk-check";
 
 /// Finds a job by name.
 #[must_use]
@@ -90,6 +125,11 @@ pub fn spec(name: &str) -> Option<&'static Spec> {
 #[derive(Clone, Debug)]
 pub struct Job {
     pub spec: &'static Spec,
+    /// The expression the job has without a line in `schedule.conf`: the
+    /// default of the spec, or `off` if no role of this machine runs it.
+    pub default_expr: &'static str,
+    /// True if a role of this machine runs the job by default.
+    pub relevant: bool,
     /// The expression as written (lower case).
     pub expr_text: String,
     pub expr: Expr,
@@ -98,11 +138,15 @@ pub struct Job {
 }
 
 impl Job {
-    fn default_for(spec: &'static Spec) -> Self {
+    fn default_for(spec: &'static Spec, roles: Roles) -> Self {
+        let relevant = roles.any_of(spec.roles);
+        let default_expr = if relevant { spec.default_expr } else { "off" };
         Self {
             spec,
-            expr_text: spec.default_expr.to_owned(),
-            expr: schedule::parse(spec.default_expr).expect("default schedule parses"),
+            default_expr,
+            relevant,
+            expr_text: default_expr.to_owned(),
+            expr: schedule::parse(default_expr).expect("default schedule parses"),
             catchup_text: spec.default_catchup.to_owned(),
             catchup: Catchup::parse(spec.default_catchup).expect("default catch-up parses"),
         }
@@ -122,11 +166,17 @@ static CATCHUP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(.*\S)\s+catchup\s+(\S+)$").expect("valid regex"));
 
 impl Config {
-    /// All defaults.
+    /// All defaults of a machine with every role (what tests use).
     #[must_use]
     pub fn defaults() -> Self {
+        Self::defaults_for(Roles::ALL)
+    }
+
+    /// All defaults of a machine with `roles`.
+    #[must_use]
+    pub fn defaults_for(roles: Roles) -> Self {
         Self {
-            jobs: SPECS.iter().map(Job::default_for).collect(),
+            jobs: SPECS.iter().map(|s| Job::default_for(s, roles)).collect(),
             error: None,
         }
     }
@@ -140,9 +190,10 @@ impl Config {
     /// Reads `schedule.conf`; any error gives all defaults and `error`.
     #[must_use]
     pub fn load(paths: &Paths) -> Self {
+        let roles = Roles::read(paths);
         let file = Self::file(paths);
         let Ok(meta) = fs::symlink_metadata(&file) else {
-            return Self::defaults();
+            return Self::defaults_for(roles);
         };
         let text = if meta.file_type().is_file() {
             fs::read_to_string(&file).ok()
@@ -152,14 +203,14 @@ impl Config {
         let Some(text) = text else {
             return Self {
                 error: Some(format!("{} is not a readable regular file", file.display())),
-                ..Self::defaults()
+                ..Self::defaults_for(roles)
             };
         };
-        match Self::parse(&text) {
+        match Self::parse_for(&text, roles) {
             Ok(config) => config,
             Err(error) => Self {
                 error: Some(error),
-                ..Self::defaults()
+                ..Self::defaults_for(roles)
             },
         }
     }
@@ -170,7 +221,16 @@ impl Config {
     /// Names the first bad line.
     #[allow(clippy::missing_panics_doc)]
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut config = Self::defaults();
+        Self::parse_for(text, Roles::ALL)
+    }
+
+    /// Parses the text of the file on a machine with `roles`.
+    ///
+    /// # Errors
+    /// Names the first bad line.
+    #[allow(clippy::missing_panics_doc)]
+    pub fn parse_for(text: &str, roles: Roles) -> Result<Self, String> {
+        let mut config = Self::defaults_for(roles);
         let mut seen = BTreeSet::new();
         for (index, raw) in text.lines().enumerate() {
             let number = index + 1;
@@ -236,7 +296,7 @@ impl Config {
             "# AXIOM schedule, written by 'axiom schedule'. Jobs not listed use their defaults.\n",
         );
         for job in &self.jobs {
-            let same_expr = job.expr_text == job.spec.default_expr;
+            let same_expr = job.expr_text == job.default_expr;
             let same_catchup = job.catchup_text == job.spec.default_catchup;
             if same_expr && same_catchup {
                 continue;

@@ -7,6 +7,7 @@ fn table(text: &str) -> toml::Table {
 
 const LOCAL: &str = r#"
 CONFIG_VERSION = 1
+ROLES = ["service-node"]
 HOSTNAME = "server.example.org"
 EMAIL_ADDRESS = "admin@example.org"
 MATRIX_URL = "https://matrix.example.org"
@@ -46,7 +47,7 @@ MONITOR_THRESHOLD = "three"
     assert_eq!(err.exit_code(), 3);
     let text = err.to_string();
     assert!(
-        text.contains("Configuration is invalid (9 problem(s))"),
+        text.contains("Configuration is invalid (10 problem(s))"),
         "{text}"
     );
     assert!(text.contains("HOSTNAME: has an invalid format"));
@@ -180,4 +181,53 @@ fn a_secret_under_six_characters_is_refused_because_it_cannot_be_hidden() {
     // an empty optional secret is simply unset
     let unset = format!("{SECRET}AIO_BORG_PASSPHRASE = \"\"\n");
     assert!(Config::from_tables(&table(LOCAL), &table(&unset)).is_ok());
+}
+
+#[test]
+fn the_roles_are_required_and_checked() {
+    let without = LOCAL.replace("ROLES = [\"service-node\"]\n", "");
+    let err = Config::from_tables(&table(&without), &table(SECRET)).unwrap_err();
+    assert!(err.to_string().contains("ROLES: must be a list of roles"));
+    for (roles, reason) in [
+        ("[]", "ROLES: is required but empty"),
+        (
+            "[\"pi\"]",
+            "ROLES: unknown role; allowed: service-node, storage-node",
+        ),
+        (
+            "[\"service-node\", \"service-node\"]",
+            "ROLES: service-node is listed twice",
+        ),
+        ("\"service-node\"", "ROLES: must be a list of roles"),
+    ] {
+        let local = LOCAL.replace("[\"service-node\"]", roles);
+        let err = Config::from_tables(&table(&local), &table(SECRET)).unwrap_err();
+        assert!(err.to_string().contains(reason), "{roles}: {err}");
+    }
+}
+
+#[test]
+fn a_storage_node_needs_no_borg_and_no_mail() {
+    let local = r#"
+CONFIG_VERSION = 1
+ROLES = ["storage-node"]
+HOSTNAME = "pi.example.org"
+MATRIX_URL = "https://matrix.example.org"
+MATRIX_ROOM_INFO = "!info:example.org"
+MATRIX_ROOM_ALERT = "!alert:example.org"
+"#;
+    let secret = "MATRIX_TOKEN = \"syt_abcdef123456\"\n";
+    let config = Config::from_tables(&table(local), &table(secret)).unwrap();
+    assert!(config.roles().has(crate::roles::Role::Storage));
+    assert!(!config.roles().has(crate::roles::Role::Service));
+    // The same machine as a service-node would lack three settings.
+    let both = local.replace("[\"storage-node\"]", "[\"service-node\", \"storage-node\"]");
+    let err = Config::from_tables(&table(&both), &table(secret)).unwrap_err();
+    let text = err.to_string();
+    for key in ["EMAIL_ADDRESS", "BORG_REPO", "BORG_PASSPHRASE"] {
+        assert!(
+            text.contains(&format!("{key}: is required but empty")),
+            "{text}"
+        );
+    }
 }

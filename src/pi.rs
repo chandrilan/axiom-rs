@@ -1,6 +1,6 @@
-//! The scripts of the offsite Raspberry Pi as subcommands (V-003):
-//! `axiom offsite-pi pull|scrub|disk-check|update`. The Pi has no AXIOM configuration; its
-//! only setting is `/etc/offsite-backup.env` with the message URL.
+//! The jobs of a storage-node (the offsite Raspberry Pi) as subcommands
+//! (V-003, V-078): `axiom storage pull|scrub` and `axiom disk-check`. They
+//! read the same `config.toml` and `secrets.toml` as every other command.
 
 #![allow(clippy::must_use_candidate)]
 
@@ -27,6 +27,8 @@ pub const EXIT_UNDELIVERED: i32 = 4;
 pub struct Pi<'a> {
     /// `/` in production, a temporary directory in tests.
     pub root: PathBuf,
+    /// The mount point of the data disk (`STORAGE_MOUNT`, default [`MOUNT`]).
+    pub mount: &'a str,
     pub runner: &'a dyn Runner,
     pub zone: jiff::tz::TimeZone,
     pub clock: &'a dyn Fn() -> i64,
@@ -37,7 +39,7 @@ pub struct Pi<'a> {
     pub say: &'a dyn Fn(&str),
 }
 
-impl Pi<'_> {
+impl<'a> Pi<'a> {
     /// A path below the installation root.
     #[must_use]
     pub fn at(&self, absolute: &str) -> PathBuf {
@@ -46,7 +48,13 @@ impl Pi<'_> {
 
     #[must_use]
     pub fn mount(&self) -> PathBuf {
-        self.at(MOUNT)
+        self.at(self.mount)
+    }
+
+    /// The mount point as written in messages.
+    #[must_use]
+    pub fn mount_text(&self) -> &'a str {
+        self.mount
     }
 
     /// Runs a probe or tool; `None` if it could not even be started.

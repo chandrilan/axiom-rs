@@ -144,6 +144,7 @@ const fn type_word(ty: Type) -> &'static str {
         Type::YesNo => "yesno",
         Type::String => "string",
         Type::Secret => "secret",
+        Type::Roles => "roles",
     }
 }
 
@@ -155,6 +156,7 @@ pub fn config_section(config: &Config) -> String {
         let set = match setting.ty {
             Type::Integer => config.integer(setting.key).is_some(),
             Type::YesNo => config.flag(setting.key).is_some(),
+            Type::Roles => !config.roles().is_empty(),
             _ => config.text(setting.key).is_some_and(|v| !v.is_empty()),
         };
         let kind = if setting.kind == Kind::Secret {
@@ -162,7 +164,9 @@ pub fn config_section(config: &Config) -> String {
         } else {
             "local"
         };
-        let required = if setting.required {
+        let required = if setting.service_only {
+            "required for service-node"
+        } else if setting.required {
             "required"
         } else {
             "optional"
@@ -175,6 +179,7 @@ pub fn config_section(config: &Config) -> String {
                 setting.key,
                 config.integer(setting.key).unwrap_or(0)
             ),
+            (true, Type::Roles) => writeln!(text, "set    {} = {}", setting.key, config.roles()),
             (true, ty) => writeln!(text, "set    {} ({})", setting.key, type_word(ty)),
         };
     }

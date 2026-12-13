@@ -30,6 +30,8 @@ pub enum Type {
     String,
     /// A single-line string that is never logged.
     Secret,
+    /// A TOML array of role names (`service-node`, `storage-node`).
+    Roles,
 }
 
 /// One entry of the schema.
@@ -38,7 +40,18 @@ pub struct Setting {
     pub key: &'static str,
     pub kind: Kind,
     pub required: bool,
+    /// Required only on a machine with the `service-node` role (V-078); a
+    /// pure `storage-node` may leave it out.
+    pub service_only: bool,
     pub ty: Type,
+}
+
+impl Setting {
+    /// True if the setting must have a value on a machine with `roles`.
+    #[must_use]
+    pub fn needed_for(&self, roles: crate::roles::Roles) -> bool {
+        self.required && (!self.service_only || roles.has(crate::roles::Role::Service))
+    }
 }
 
 const fn local(key: &'static str, required: bool, ty: Type) -> Setting {
@@ -46,6 +59,18 @@ const fn local(key: &'static str, required: bool, ty: Type) -> Setting {
         key,
         kind: Kind::Local,
         required,
+        service_only: false,
+        ty,
+    }
+}
+
+/// A setting only the service-node role needs.
+const fn service(key: &'static str, ty: Type) -> Setting {
+    Setting {
+        key,
+        kind: Kind::Local,
+        required: true,
+        service_only: true,
         ty,
     }
 }
@@ -55,6 +80,18 @@ const fn secret(key: &'static str, required: bool) -> Setting {
         key,
         kind: Kind::Secret,
         required,
+        service_only: false,
+        ty: Type::Secret,
+    }
+}
+
+/// A secret only the service-node role needs.
+const fn service_secret(key: &'static str) -> Setting {
+    Setting {
+        key,
+        kind: Kind::Secret,
+        required: true,
+        service_only: true,
         ty: Type::Secret,
     }
 }
@@ -65,8 +102,9 @@ pub const CONFIG_VERSION: i64 = 1;
 /// All known settings (the Bash schema plus the two signup settings).
 pub const SCHEMA: &[Setting] = &[
     local("CONFIG_VERSION", true, Type::Integer),
+    local("ROLES", true, Type::Roles),
     local("HOSTNAME", true, Type::Hostname),
-    local("EMAIL_ADDRESS", true, Type::Email),
+    service("EMAIL_ADDRESS", Type::Email),
     local("ADMIN_USER", false, Type::Username),
     local("CADDY_EXTRA_CONF", false, Type::Path),
     local("USER_HOME", false, Type::String),
@@ -82,8 +120,8 @@ pub const SCHEMA: &[Setting] = &[
     local("NIGHTLY_RUNTIME_WARN_FACTOR", false, Type::Integer),
     local("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", false, Type::Integer),
     local("OFFSITE_MAX_SESSION_SECONDS", false, Type::Integer),
-    local("BORG_REPO", true, Type::Path),
-    secret("BORG_PASSPHRASE", true),
+    service("BORG_REPO", Type::Path),
+    service_secret("BORG_PASSPHRASE"),
     secret("MATRIX_TOKEN", true),
     secret("PASSWORD_HOME", false),
     secret("PASSWORD_BETA", false),
@@ -107,6 +145,7 @@ pub const SCHEMA: &[Setting] = &[
     local("SELF_UPDATE_BUILD_USER", false, Type::Username),
     local("SELF_UPDATE_REPO", false, Type::Path),
     local("TICK_SYSTEMD_SCOPE", false, Type::YesNo),
+    local("STORAGE_MOUNT", false, Type::Path),
     secret("GITHUB_TOKEN", false),
 ];
 
@@ -151,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn the_nine_required_settings_match_the_behaviour_description() {
+    fn the_required_settings_are_the_common_ones_plus_the_service_ones() {
         let required: Vec<_> = SCHEMA
             .iter()
             .filter(|s| s.required)
@@ -161,6 +200,7 @@ mod tests {
             required,
             [
                 "CONFIG_VERSION",
+                "ROLES",
                 "HOSTNAME",
                 "EMAIL_ADDRESS",
                 "MATRIX_URL",
@@ -170,6 +210,15 @@ mod tests {
                 "BORG_PASSPHRASE",
                 "MATRIX_TOKEN",
             ]
+        );
+        let service_only: Vec<_> = SCHEMA
+            .iter()
+            .filter(|s| s.service_only)
+            .map(|s| s.key)
+            .collect();
+        assert_eq!(
+            service_only,
+            ["EMAIL_ADDRESS", "BORG_REPO", "BORG_PASSPHRASE"]
         );
     }
 }

@@ -52,48 +52,67 @@ pub(in crate::cli) fn offsite(
     })?
 }
 
-/// `axiom offsite-pi pull|scrub|disk-check` on the Raspberry Pi; returns the
-/// exit status of the script.
-pub(in crate::cli) fn offsite_pi(
+/// `axiom storage pull|scrub` and `axiom disk-check` (V-078): the jobs of a
+/// storage-node. They read the common configuration; the messages go out
+/// through the notifier like every other message of AXIOM. Returns the exit
+/// status of the job.
+pub(in crate::cli) fn storage(
     paths: &Paths,
     clock: &Clock,
     owner: OwnerCheck,
+    debug: bool,
     command: &str,
     rest: &[&str],
     err: &mut dyn Write,
 ) -> i32 {
-    let who = match command {
-        "pull" => "pull",
-        "scrub" => "scrub",
-        _ => "disk-check",
-    };
-    let env = match crate::pi::read_env(
-        &paths.root().join("etc/offsite-backup.env"),
-        who,
-        owner == OwnerCheck::Root,
-    ) {
-        Ok(env) => env,
-        Err(hint) => {
-            let _ = writeln!(err, "{hint}");
-            return 2;
+    let services = match super::services(paths, owner, debug, clock) {
+        Ok(services) => services,
+        Err(error) => {
+            let _ = writeln!(err, "axiom: {}", error.message());
+            return i32::from(error.exit_code());
         }
     };
-    let url = env.get("SHOUTRRR_URL").cloned().unwrap_or_default();
-    if url.is_empty() {
+    let roles = services.config.roles();
+    if command != "disk-check" && !roles.has(crate::roles::Role::Storage) {
         let _ = writeln!(
             err,
-            "offsite-{who}: SHOUTRRR_URL is not set in /etc/offsite-backup.env."
+            "axiom: storage {command} needs the role storage-node; this machine has: {roles}."
         );
         return 2;
     }
-    let runner = crate::exec::SystemRunner::default();
-    let send = crate::pi::shoutrrr_sender(&runner, &url);
+    let http = crate::notify::UreqHttp::new();
+    let facts = crate::record::Facts::from_env(paths);
+    let notifier = match super::notifier(&services, paths, &http, &facts) {
+        Ok(notifier) => notifier,
+        Err(error) => {
+            let _ = writeln!(err, "axiom: {}", error.message());
+            return i32::from(error.exit_code());
+        }
+    };
+    let send = |message: &str| {
+        // The headline is the first line; good news goes to the info room,
+        // everything else to the alert room.
+        let (subject, text) = message.split_once('\n').unwrap_or((message, ""));
+        let level = if message.starts_with("✅") || message.starts_with("ℹ") {
+            crate::notify::Level::Info
+        } else {
+            crate::notify::Level::Alert
+        };
+        crate::notify::Notify::notify_direct(&notifier, level, subject, text, None)
+            != crate::notify::Channel::None
+    };
     let say = |line: &str| eprintln_line(line);
     let now = || Timestamp::now().as_second();
     let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+    let mount = services
+        .config
+        .text("STORAGE_MOUNT")
+        .unwrap_or(crate::pi::MOUNT)
+        .to_owned();
     let pi = crate::pi::Pi {
         root: paths.root().to_path_buf(),
-        runner: &runner,
+        mount: &mount,
+        runner: services.runner.as_ref(),
         zone: clock.zone.clone(),
         clock: &now,
         sleep: &sleep,

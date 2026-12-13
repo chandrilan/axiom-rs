@@ -237,6 +237,11 @@ impl Schedule<'_> {
         );
         for spec in &SPECS {
             let job = config.job(spec.name);
+            // A job no role of this machine runs, still at its default
+            // (off), only adds noise.
+            if !job.relevant && job.expr_text == job.default_expr {
+                continue;
+            }
             let entry = state.job(spec.name);
             let next = self
                 .pause_text(&entry)
@@ -289,7 +294,7 @@ impl Schedule<'_> {
                 job.spec.command.join(" "),
                 job.expr_text,
                 job.catchup_text,
-                job.spec.default_expr,
+                job.default_expr,
                 job.spec.default_catchup
             ),
         );
@@ -317,9 +322,8 @@ impl Schedule<'_> {
     fn set(&self, name: &str, expression: &str, force: bool, out: &mut dyn Write) -> Result<()> {
         let config = Config::load(self.paths);
         let job = Self::job_named(&config, name)?;
-        let spec = job.spec;
         let expression = if expression.eq_ignore_ascii_case("default") {
-            spec.default_expr.to_owned()
+            job.default_expr.to_owned()
         } else {
             expression.to_lowercase()
         };
@@ -569,8 +573,12 @@ impl Schedule<'_> {
             now: self.now,
         };
         for spec in &SPECS {
+            let job = config.job(spec.name);
+            if !job.relevant && job.expr_text == job.default_expr {
+                continue;
+            }
             let entry = state.job(spec.name);
-            let verdict = judge.verdict(config.job(spec.name), &entry);
+            let verdict = judge.verdict(job, &entry);
             let slot = verdict.slot.as_ref().map_or("", |s| s.text.as_str());
             let reply = match &verdict.decision {
                 Decision::None if verdict.slot.is_none() => "off".to_owned(),

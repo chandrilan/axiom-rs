@@ -307,6 +307,7 @@ impl Rig {
         let sleep = |_: Duration| {};
         // The manifest is checked against the clock at the end of the transfer.
         let pi = Pi {
+            mount: crate::pi::MOUNT,
             root: self.dir.path().to_path_buf(),
             runner: self.sim.as_ref(),
             zone: TimeZone::UTC,
@@ -528,7 +529,8 @@ fn a_missing_disk_is_reported_with_the_block_devices() {
         .route("lsblk", Output::exited(0, "sda 931G\n", ""));
     assert_eq!(rig.pull(), 1);
     assert!(rig.sent.lock().unwrap()[0].starts_with(&format!(
-        "⚠️ Offsite backup FAILED: the backup disk is not mounted at {MOUNT}. sda 931G"
+        "⚠️ Offsite backup FAILED: the backup disk is not mounted at {}. sda 931G",
+        crate::pi::MOUNT
     )));
 }
 

@@ -23,9 +23,9 @@ Setup and maintenance
   lists, diagnose    Check the lists; redacted diagnostic export
   self-update        Install the newest release
   upgrade-notes      Checklists for major upgrades
-Raspberry Pi and offsite
+Storage and offsite
   offsite            Rehearse the offsite gate on the server
-  offsite-pi         Jobs on the Pi: pull, scrub, disk-check
+  storage, disk-check  Storage-node jobs (pull, scrub); the disk watch
 
 One command in detail: axiom help COMMAND      Internal ones: axiom help --all
 ";
@@ -81,7 +81,8 @@ const REFERENCE: &str = "\
   borg check [--full|--quick]  Check both Borg repositories (default: by date)
   offsite check     Rehearse the offsite gate (read-only)
   offsite serve     Forced command of backup-puller: serve one pull (not for manual use)
-  offsite-pi pull|scrub [--dry-run]|disk-check [--boot]  Raspberry Pi jobs
+  storage pull|scrub [--dry-run]  Jobs of a storage-node (pull the second copy; Btrfs scrub)
+  disk-check [--boot]  Watch the data disk (SMART, Btrfs counters); any role
   state show [--json]  Show all state files (readable, in order)
   self-update [--check|--build|--rollback]  Install the newest release (--check: only look; --build: build the source; --rollback: back to axiom.prev)
   schedule show --json  The schedule as JSON

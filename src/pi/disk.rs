@@ -1,7 +1,7 @@
 //! `axiom offsite-pi disk-check [--boot]`: hourly watch over the backup disk
 //! (present, SMART, Btrfs counters) and the message after a restart.
 
-use super::{EXIT_BUSY, EXIT_UNDELIVERED, MOUNT, Pi, span};
+use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, span};
 use crate::exec::tail_lines;
 use std::time::Duration;
 
@@ -140,14 +140,15 @@ impl Pi<'_> {
     }
 
     fn disk_present(&self) -> Result<(), String> {
+        let mount = self.mount_text();
         if !self.ensure_mounted() {
             return Err(format!(
-                "{MOUNT} is not mounted and mounting it failed (the disk is switched off, unplugged or has no power)."
+                "{mount} is not mounted and mounting it failed (the disk is switched off, unplugged or has no power)."
             ));
         }
         if !self.is_btrfs() {
             return Err(format!(
-                "{MOUNT} is mounted but is not a Btrfs file system."
+                "{mount} is mounted but is not a Btrfs file system."
             ));
         }
         Ok(())
@@ -195,6 +196,7 @@ impl Pi<'_> {
     }
 
     fn disk_back(&self, now: i64) -> bool {
+        let mount = self.mount_text();
         let Some(state) = self.state("disk-state") else {
             return true;
         };
@@ -204,7 +206,7 @@ impl Pi<'_> {
             .and_then(|v| v.parse().ok())
             .unwrap_or(now);
         let message = format!(
-            "✅ Offsite disk is back: {MOUNT} is mounted again (missing for {}).",
+            "✅ Offsite disk is back: {mount} is mounted again (missing for {}).",
             span(now - first)
         );
         if (self.send)(&message) {
@@ -383,6 +385,7 @@ impl Pi<'_> {
     }
 
     fn reboot_notice(&self, now: i64) -> bool {
+        let mount = self.mount_text();
         if !self.at("run/reboot-required").exists() {
             self.clear_state("reboot-first-seen");
             self.clear_state("reboot-notice");
@@ -406,7 +409,7 @@ impl Pi<'_> {
             return true;
         }
         let message = format!(
-            "ℹ️ The Pi has waited {} for a reboot (new kernel or firmware installed). Reboot by hand during the day with a person at the disk, then check that {MOUNT} is mounted again.",
+            "ℹ️ The Pi has waited {} for a reboot (new kernel or firmware installed). Reboot by hand during the day with a person at the disk, then check that {mount} is mounted again.",
             span(now - first)
         );
         if (self.send)(&message) {

@@ -90,6 +90,7 @@ impl Rig {
         let clock = move || now.load(Ordering::SeqCst);
         let sleep = |_: Duration| {};
         Pi {
+            mount: crate::pi::MOUNT,
             root: self.dir.path().to_path_buf(),
             runner: self.base.as_ref(),
             zone: TimeZone::UTC,

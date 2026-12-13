@@ -1,7 +1,7 @@
 //! `axiom offsite-pi scrub [--dry-run]`: the monthly Btrfs scrub of the
 //! backup disk and its report.
 
-use super::{EXIT_BUSY, EXIT_UNDELIVERED, MOUNT, Pi, iec, span};
+use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec, span};
 use crate::exec::{Command, stopped_reason, tail_lines};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -210,6 +210,7 @@ impl Pi<'_> {
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn scrub(&self, args: &[&str]) -> i32 {
+        let mount = self.mount_text();
         let dry = match args {
             [] => false,
             ["--dry-run"] => true,
@@ -226,19 +227,19 @@ impl Pi<'_> {
         };
         if !self.ensure_mounted() {
             if dry {
-                (self.say)(&format!("offsite-scrub: {MOUNT} is not mounted."));
+                (self.say)(&format!("offsite-scrub: {mount} is not mounted."));
                 return 2;
             }
-            return self.scrub_failed(&format!("the backup disk is not mounted at {MOUNT}."), "");
+            return self.scrub_failed(&format!("the backup disk is not mounted at {mount}."), "");
         }
         if !self.is_btrfs() {
             if dry {
                 (self.say)(&format!(
-                    "offsite-scrub: {MOUNT} is not a Btrfs file system."
+                    "offsite-scrub: {mount} is not a Btrfs file system."
                 ));
                 return 2;
             }
-            return self.scrub_failed(&format!("{MOUNT} is not a Btrfs file system."), "");
+            return self.scrub_failed(&format!("{mount} is not a Btrfs file system."), "");
         }
         let mount = self.mount().display().to_string();
         let before = self.scrub_status();

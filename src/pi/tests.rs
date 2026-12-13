@@ -53,6 +53,7 @@ fn evidence_prunes_the_oldest_by_time_and_never_the_new_file() {
     let send = |_: &str| true;
     let say = |_: &str| {};
     let pi = Pi {
+        mount: crate::pi::MOUNT,
         root: dir.path().to_path_buf(),
         runner: &runner,
         zone: jiff::tz::TimeZone::UTC,

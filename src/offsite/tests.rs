@@ -137,7 +137,7 @@ fn only_a_read_only_rsync_pull_is_a_valid_request() {
 #[test]
 fn the_limits_have_defaults_and_ranges() {
     let config = |text: &str| {
-        let base = "CONFIG_VERSION = 1\nHOSTNAME = \"srv\"\nEMAIL_ADDRESS = \"a@b.c\"\nMATRIX_URL = \"https://m.example\"\nMATRIX_ROOM_INFO = \"!i:e\"\nMATRIX_ROOM_ALERT = \"!a:e\"\nBORG_REPO = \"/b\"\n";
+        let base = "CONFIG_VERSION = 1\nROLES = [\"service-node\"]\nHOSTNAME = \"srv\"\nEMAIL_ADDRESS = \"a@b.c\"\nMATRIX_URL = \"https://m.example\"\nMATRIX_ROOM_INFO = \"!i:e\"\nMATRIX_ROOM_ALERT = \"!a:e\"\nBORG_REPO = \"/b\"\n";
         let local: toml::Table = format!("{base}{text}").parse().unwrap();
         let secret: toml::Table =
             "BORG_PASSPHRASE = \"passphrase1\"\nMATRIX_TOKEN = \"token-abcdef\"\n"

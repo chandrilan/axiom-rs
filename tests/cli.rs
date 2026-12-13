@@ -68,7 +68,8 @@ fn the_new_commands_are_listed_in_the_help() {
     for (command, line) in [
         ("state", "state show [--json]"),
         ("status", "status [--json]"),
-        ("offsite-pi", "offsite-pi pull|scrub"),
+        ("storage", "storage pull|scrub"),
+        ("disk-check", "disk-check [--boot]"),
     ] {
         let out = axiom(&["help", command]);
         let text = String::from_utf8_lossy(&out.stdout);
@@ -80,9 +81,9 @@ fn the_new_commands_are_listed_in_the_help() {
 }
 
 #[test]
-fn offsite_pi_without_its_environment_file_gives_a_hint_and_exit_2() {
-    // Not root in the test, so the root check answers first: still exit 2.
-    let out = axiom(&["offsite-pi", "pull"]);
-    assert_eq!(out.status.code(), Some(2));
+fn storage_without_root_or_configuration_gives_a_hint_and_fails() {
+    // Not root: exit 2. Root without a configuration: exit 3.
+    let out = axiom(&["storage", "pull"]);
+    assert!(matches!(out.status.code(), Some(2 | 3)), "{:?}", out.status);
     assert!(!out.stderr.is_empty());
 }

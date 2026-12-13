@@ -39,6 +39,7 @@ struct Rig {
 
 fn rig() -> Rig {
     let bench = Bench::new();
+    bench.write("etc/axiom/config.toml", "ROLES = [\"service-node\"]\n");
     let exe = bench.write("bin/axiom", "#!/bin/sh\n");
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
     let log = Buffer::default();
@@ -558,7 +559,7 @@ fn the_help_is_the_documented_text() {
     assert!(out.starts_with("axiom schedule                         all jobs: schedule, next run"));
     assert!(
         out.ends_with(
-            "Jobs: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild.\n"
+            "Jobs: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, disk-check.\n"
         )
     );
     assert_eq!(out.lines().count(), 19);

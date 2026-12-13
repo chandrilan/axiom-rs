@@ -24,6 +24,8 @@ pub enum Value {
     Text(String),
     Integer(u64),
     Bool(bool),
+    /// The role names of `ROLES`.
+    List(Vec<String>),
 }
 
 /// The loaded and validated configuration.
@@ -87,13 +89,15 @@ impl Config {
                 }
             }
         }
+        // The roles come first: they decide which settings are required.
+        let roles = roles_of(local.get("ROLES"));
         for setting in SCHEMA {
             let table = if setting.kind == Kind::Local {
                 local
             } else {
                 secret
             };
-            match check_setting(setting, table.get(setting.key)) {
+            match check_setting(setting, table.get(setting.key), roles.as_ref().ok()) {
                 Ok(Some(value)) => {
                     config.values.insert(setting.key.to_owned(), value);
                 }
@@ -166,6 +170,21 @@ impl Config {
         }
     }
 
+    /// The roles of this machine (empty if `ROLES` is missing, which only a
+    /// test configuration can be: a real one is rejected by `load`).
+    #[must_use]
+    pub fn roles(&self) -> crate::roles::Roles {
+        match self.values.get("ROLES") {
+            Some(Value::List(names)) => crate::roles::Roles::of(
+                &names
+                    .iter()
+                    .filter_map(|name| crate::roles::Role::parse(name))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => crate::roles::Roles::default(),
+        }
+    }
+
     /// Keys that are not in the schema (ignored, but worth a warning).
     #[must_use]
     pub fn unknown_keys(&self) -> &[(Kind, String)] {
@@ -183,17 +202,61 @@ fn file_name(kind: Kind) -> &'static str {
     }
 }
 
+/// The roles written in `ROLES`, or the reason they are unusable.
+fn roles_of(raw: Option<&toml::Value>) -> std::result::Result<crate::roles::Roles, String> {
+    let Some(toml::Value::Array(items)) = raw else {
+        return Err("must be a list of roles, for example [\"service-node\"]".to_owned());
+    };
+    let mut found = Vec::new();
+    for item in items {
+        let role = item
+            .as_str()
+            .and_then(crate::roles::Role::parse)
+            .ok_or_else(|| {
+                let known: Vec<_> = crate::roles::Role::ALL.map(crate::roles::Role::name).into();
+                format!("unknown role; allowed: {}", known.join(", "))
+            })?;
+        if found.contains(&role) {
+            return Err(format!("{} is listed twice", role.name()));
+        }
+        found.push(role);
+    }
+    if found.is_empty() {
+        return Err(
+            "is required but empty: name at least one role (service-node, storage-node)".to_owned(),
+        );
+    }
+    Ok(crate::roles::Roles::of(&found))
+}
+
 fn check_setting(
     setting: &Setting,
     raw: Option<&toml::Value>,
+    roles: Option<&crate::roles::Roles>,
 ) -> std::result::Result<Option<Value>, String> {
+    if setting.ty == Type::Roles {
+        return roles_of(raw).map(|_| {
+            let names = raw
+                .and_then(toml::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(Value::List(names))
+        });
+    }
     let empty = match raw {
         None => true,
         Some(toml::Value::String(text)) => text.is_empty(),
         Some(_) => false,
     };
     if empty {
-        return if setting.required {
+        // Without usable roles every required setting counts as required:
+        // the roles problem is reported anyway.
+        let needed = roles.map_or(setting.required, |roles| setting.needed_for(*roles));
+        return if needed {
             Err("is required but empty".to_owned())
         } else {
             Ok(None)

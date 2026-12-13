@@ -416,15 +416,22 @@ pub fn run(
                 Err(error) => fail(err, &error),
             }
         }
-        ["offsite-pi", "pull" | "scrub" | "disk-check"]
-        | ["offsite-pi", "scrub", "--dry-run"]
-        | ["offsite-pi", "disk-check", "--boot"] => {
+        ["storage", "pull" | "scrub"]
+        | ["storage", "scrub", "--dry-run"]
+        | ["disk-check"]
+        | ["disk-check", "--boot"] => {
             if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
                 let _ = writeln!(err, "axiom: ERROR: This operation must be run as root.");
                 return 2;
             }
-            let rest: Vec<&str> = args[2..].iter().map(String::as_str).collect();
-            let code = ops::offsite_pi(paths, clock, owner, &args[1], &rest, err);
+            // `storage <job> [flags]` or `disk-check [flags]`.
+            let (command, rest) = if args[0] == "storage" {
+                (args[1].as_str(), &args[2..])
+            } else {
+                ("disk-check", &args[1..])
+            };
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            let code = ops::storage(paths, clock, owner, debug, command, &rest, err);
             u8::try_from(code).unwrap_or(1)
         }
         ["state", "show"] | ["state", "show", "--json"] => match require_root(owner) {

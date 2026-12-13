@@ -78,6 +78,10 @@ fn quoted(text: &str) -> String {
 /// One setting as a TOML line according to its type; `None` if the old
 /// value does not fit the type.
 fn setting_line(key: &str, ty: Type, raw: &str) -> Option<String> {
+    if ty == Type::Roles {
+        // The Bash version only knew the server; a Pi is set up by hand.
+        return Some(format!("{key} = [\"service-node\"]"));
+    }
     if raw.is_empty() {
         return Some(format!("{key} = \"\""));
     }

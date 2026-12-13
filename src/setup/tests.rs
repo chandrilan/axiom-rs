@@ -1,6 +1,13 @@
 use super::*;
 use crate::testing::{Bench, chatty_logger};
 
+fn service_config() -> Config {
+    Config::with_values(vec![(
+        "ROLES",
+        crate::config::Value::List(vec!["service-node".to_owned()]),
+    )])
+}
+
 fn read(b: &Bench, name: &str) -> String {
     fs::read_to_string(b.paths.config_dir().join(name)).unwrap()
 }
@@ -74,7 +81,7 @@ fn sync_creates_both_files_private_and_reports_open_settings() {
     assert!(text.contains("config.toml: created."));
     assert!(text.contains("Configuration files synchronized. Existing content was preserved."));
     assert!(
-        text.contains("Required settings that still need a value: HOSTNAME, EMAIL_ADDRESS"),
+        text.contains("Required settings that still need a value: ROLES, HOSTNAME, EMAIL_ADDRESS"),
         "{text}"
     );
     // second run changes nothing
@@ -100,7 +107,7 @@ fn sync_adds_only_what_is_missing_and_says_so() {
     config_sync(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
     let text = log.text();
     assert!(
-        text.contains("config.toml: added settings: EMAIL_ADDRESS,"),
+        text.contains("config.toml: added settings: ROLES, EMAIL_ADDRESS,"),
         "{text}"
     );
     assert!(
@@ -182,7 +189,7 @@ fn valid_config(b: &Bench) -> Config {
 #[test]
 fn check_reports_missing_directories_tools_and_lists() {
     let b = Bench::new();
-    let report = check(&b.paths, &Config::default(), &|_| true);
+    let report = check(&b.paths, &service_config(), &|_| true);
     let joined = report.errors.join("\n");
     assert!(
         joined.contains("is missing; run 'axiom setup'."),
@@ -203,7 +210,7 @@ fn check_reports_missing_directories_tools_and_lists() {
 fn a_missing_systemd_run_is_an_error_unless_the_scope_is_switched_off() {
     let b = Bench::new();
     let only_scope = |tool: &str| tool == "systemd-run";
-    let report = check(&b.paths, &Config::default(), &only_scope);
+    let report = check(&b.paths, &service_config(), &only_scope);
     assert!(
         report
             .errors
@@ -213,7 +220,7 @@ fn a_missing_systemd_run_is_an_error_unless_the_scope_is_switched_off() {
         report.errors
     );
     b.write("etc/axiom/config.toml", "TICK_SYSTEMD_SCOPE = false\n");
-    let report = check(&b.paths, &Config::default(), &only_scope);
+    let report = check(&b.paths, &service_config(), &only_scope);
     assert!(
         !report.errors.iter().any(|e| e.contains("systemd-run")),
         "{:?}",
@@ -227,7 +234,7 @@ fn a_prepared_installation_passes_the_check() {
     for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
         fs::create_dir_all(dir).unwrap();
     }
-    crate::units::write(&b.paths, &b.logger).unwrap();
+    crate::units::write(&b.paths, &b.logger, crate::roles::Roles::ALL).unwrap();
     let config = valid_config(&b);
     let report = check(&b.paths, &config, &|_| false);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
@@ -252,10 +259,13 @@ fn missing_systemd_units_are_a_warning() {
 #[test]
 fn check_warns_about_timeshift_only_when_it_is_enabled() {
     let b = Bench::new();
-    let config = Config::with_values(vec![(
-        "TIMESHIFT_ENABLED",
-        crate::config::Value::Bool(true),
-    )]);
+    let config = Config::with_values(vec![
+        ("TIMESHIFT_ENABLED", crate::config::Value::Bool(true)),
+        (
+            "ROLES",
+            crate::config::Value::List(vec!["service-node".to_owned()]),
+        ),
+    ]);
     let report = check(&b.paths, &config, &|t| t == "timeshift");
     assert!(
         report

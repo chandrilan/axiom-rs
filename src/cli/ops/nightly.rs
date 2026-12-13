@@ -87,6 +87,7 @@ pub(in crate::cli) fn status(
         zone: clock.zone.clone(),
         has_docker: has_tool("docker"),
         dyndns: Some(&settings),
+        roles: services.config.roles(),
     };
     let mut buffer = Vec::new();
     report.report(&schedule, &mut buffer);

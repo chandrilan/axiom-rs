@@ -109,7 +109,7 @@ fn the_configuration_section_names_keys_but_never_values() {
     assert!(text.contains("set    CONFIG_VERSION = 1\n"));
     assert!(text.contains("set    HOSTNAME (hostname)\n"));
     assert!(text.contains("set    TIMESHIFT_ENABLED (yesno)\n"));
-    assert!(text.contains("unset  EMAIL_ADDRESS (local, required)\n"));
+    assert!(text.contains("unset  EMAIL_ADDRESS (local, required for service-node)\n"));
     assert!(text.contains("unset  MATRIX_TOKEN (secret, required)\n"));
     assert!(text.contains("unset  SIGNUPS_NOTIFY_DIR (local, optional)\n"));
     assert!(!text.contains("home"));
