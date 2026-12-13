@@ -5,10 +5,13 @@
 //! foundation (it belongs to the core functions, phase C).
 
 use crate::redact::Redactor;
+use crate::ui::{self, Style};
 use jiff::ZonedDateTime;
 use std::fmt;
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Log levels (`OUT` is the output of an external tool).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,14 +77,30 @@ pub struct Verbosity {
 type Sink = Box<dyn Write + Send>;
 type Clock = Box<dyn Fn() -> ZonedDateTime + Send + Sync>;
 
+/// The live line of a running step on an interactive terminal.
+struct Live {
+    title: String,
+    since: Instant,
+    frame: usize,
+}
+
+/// How often the live line is redrawn.
+const LIVE_TICK: Duration = Duration::from_millis(120);
+
 /// Writes log lines to a file sink and, per the rules, to stderr.
 pub struct Logger {
     run_id: RunId,
     redactor: Redactor,
     verbosity: Verbosity,
     file: Mutex<Option<Sink>>,
-    stderr: Mutex<Sink>,
+    stderr: Arc<Mutex<Sink>>,
     clock: Clock,
+    /// How stderr looks (V-079); plain unless the caller says otherwise.
+    style: Style,
+    started: Instant,
+    /// The step whose live line is shown, if any. Lock order: `stderr`,
+    /// then `live`.
+    live: Arc<Mutex<Option<Live>>>,
 }
 
 impl Logger {
@@ -101,9 +120,26 @@ impl Logger {
             redactor,
             verbosity,
             file: Mutex::new(file),
-            stderr: Mutex::new(stderr),
+            stderr: Arc::new(Mutex::new(stderr)),
             clock,
+            style: Style::PLAIN,
+            started: Instant::now(),
+            live: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Sets how stderr looks. Only the stream changes: the log file always
+    /// keeps the documented line format.
+    #[must_use]
+    pub fn with_style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// The style of stderr.
+    #[must_use]
+    pub fn style(&self) -> Style {
+        self.style
     }
 
     /// The id of the current run.
@@ -125,6 +161,12 @@ impl Logger {
             return;
         }
         let text = self.redactor.apply(text);
+        self.write_file(level, &text);
+        self.to_stderr(level, &text);
+    }
+
+    /// The file part of `log`; `text` is already redacted.
+    fn write_file(&self, level: Level, text: &str) {
         let stamp = (self.clock)().strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
         if let Ok(mut guard) = self.file.lock()
             && let Some(file) = guard.as_mut()
@@ -139,26 +181,138 @@ impl Logger {
             }
             let _ = file.flush();
         }
-        self.to_stderr(level, &text);
     }
 
-    fn to_stderr(&self, level: Level, text: &str) {
-        let show = match level {
+    fn shown_on_stderr(&self, level: Level) -> bool {
+        match level {
             Level::Warn | Level::Error => true,
             Level::Info => self.verbosity.info_on_stderr || self.verbosity.debug,
             Level::Debug | Level::Out => self.verbosity.debug,
-        };
-        if !show {
+        }
+    }
+
+    fn to_stderr(&self, level: Level, text: &str) {
+        if !self.shown_on_stderr(level) {
             return;
         }
         let Ok(mut err) = self.stderr.lock() else {
             return;
         };
+        let live = self.live.lock();
+        // The live line is erased, the message written above it, the live
+        // line drawn again below.
+        let active = self.style.pretty && live.as_ref().is_ok_and(|l| l.is_some());
+        if active {
+            let _ = write!(err, "{}", ui::CLEAR_LINE);
+        }
         for line in text.lines() {
-            let _ = match level {
-                Level::Out => writeln!(err, "  | {line}"),
-                other => writeln!(err, "axiom: {}: {line}", other.label()),
+            let _ = writeln!(err, "{}", self.render(level, line));
+        }
+        if active
+            && let Ok(live) = &live
+            && let Some(live) = live.as_ref()
+        {
+            let _ = write!(err, "{}", draw(self.style, live));
+        }
+    }
+
+    /// One line as stderr shows it.
+    fn render(&self, level: Level, line: &str) -> String {
+        let style = self.style;
+        if !style.pretty {
+            return match level {
+                Level::Out => format!("  | {line}"),
+                other => format!("axiom: {}: {line}", other.label()),
             };
+        }
+        let clock = style.dim(&ui::clock(self.started.elapsed()));
+        match level {
+            Level::Info => format!("{clock} {} {line}", style.info_mark()),
+            Level::Warn => format!("{clock} {} {}", style.warn_mark(), style.yellow(line)),
+            Level::Error => format!("{clock} {} {}", style.fail_mark(), style.red(line)),
+            Level::Debug => format!("{clock} {} {}", style.debug_mark(), style.dim(line)),
+            Level::Out => format!("{clock}   {}", style.dim(&format!("│ {line}"))),
+        }
+    }
+
+    /// Starts a step: on an interactive terminal a live line with a spinner
+    /// and the elapsed time, everywhere a result line with the duration when
+    /// it ends. Nothing is written when it starts, so a step adds no lines
+    /// to a plain run and the log file only gets the result.
+    pub fn step(&self, title: &str) -> Step<'_> {
+        self.step_with(title, true)
+    }
+
+    /// Like [`Logger::step`], for a step the caller already logs itself: it
+    /// only shows the live line and the result on an interactive terminal
+    /// and writes nothing in a plain run or to the log file.
+    pub fn live(&self, title: &str) -> Step<'_> {
+        self.step_with(title, false)
+    }
+
+    /// A live line for an external tool (see `exec::run_logged`): shown while
+    /// it runs; the result line only stays if it took two seconds or more or
+    /// failed, so quick calls leave no trace.
+    pub fn tool(&self, title: &str) -> Step<'_> {
+        let mut step = self.step_with(title, false);
+        step.quiet_under = Duration::from_secs(2);
+        step
+    }
+
+    fn step_with(&self, title: &str, record: bool) -> Step<'_> {
+        let title = self.redactor.apply(title);
+        let since = Instant::now();
+        let mut ticker = None;
+        let stop = Arc::new(AtomicBool::new(false));
+        if self.style.pretty
+            && self.shown_on_stderr(Level::Info)
+            && let Ok(mut live) = self.live.lock()
+            && live.is_none()
+        {
+            *live = Some(Live {
+                title: title.clone(),
+                since,
+                frame: 0,
+            });
+            drop(live);
+            let (err, live, stop, style) = (
+                Arc::clone(&self.stderr),
+                Arc::clone(&self.live),
+                Arc::clone(&stop),
+                self.style,
+            );
+            ticker = Some(std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::park_timeout(LIVE_TICK);
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let Ok(mut err) = err.lock() else { return };
+                    let Ok(mut live) = live.lock() else { return };
+                    if let Some(live) = live.as_mut() {
+                        live.frame += 1;
+                        let _ = write!(err, "{}", draw(style, live));
+                        let _ = err.flush();
+                    }
+                }
+            }));
+            if let Ok(mut err) = self.stderr.lock()
+                && let Ok(live) = self.live.lock()
+                && let Some(live) = live.as_ref()
+            {
+                let _ = write!(err, "{}", draw(self.style, live));
+                let _ = err.flush();
+            }
+        }
+        Step {
+            logger: self,
+            title,
+            since,
+            stop,
+            ticker,
+            finished: false,
+            record,
+            quiet_under: Duration::ZERO,
         }
     }
 
@@ -180,6 +334,121 @@ impl Logger {
     /// Logs at ERROR.
     pub fn error(&self, text: &str) {
         self.log(Level::Error, text);
+    }
+}
+
+/// The live line: spinner, title, elapsed time.
+fn draw(style: Style, live: &Live) -> String {
+    let frame = ui::SPINNER[live.frame % ui::SPINNER.len()];
+    format!(
+        "{}{} {}  {}",
+        ui::CLEAR_LINE,
+        style.info_mark_with(frame),
+        live.title,
+        style.dim(&ui::elapsed(live.since.elapsed()))
+    )
+}
+
+/// A running step (see [`Logger::step`]). Ending it is explicit; a step
+/// that is dropped without an ending counts as failed (an error return or
+/// a panic left it).
+pub struct Step<'a> {
+    logger: &'a Logger,
+    title: String,
+    since: Instant,
+    stop: Arc<AtomicBool>,
+    ticker: Option<std::thread::JoinHandle<()>>,
+    finished: bool,
+    /// False for [`Logger::live`]: no log lines of its own.
+    record: bool,
+    /// A successful step shorter than this leaves no result line.
+    quiet_under: Duration,
+}
+
+impl Step<'_> {
+    /// The step ended well.
+    pub fn done(mut self) {
+        self.end(true, "");
+    }
+
+    /// The step ended badly; `reason` is short and optional.
+    pub fn failed(mut self, reason: &str) {
+        self.end(false, reason);
+    }
+
+    fn end(&mut self, ok: bool, reason: &str) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(ticker) = self.ticker.take() {
+            ticker.thread().unpark();
+            let _ = ticker.join();
+        }
+        let logger = self.logger;
+        let took = ui::elapsed(self.since.elapsed());
+        let (level, text) = if ok {
+            (Level::Info, format!("{}: done in {took}", self.title))
+        } else if reason.is_empty() {
+            (Level::Warn, format!("{}: failed after {took}", self.title))
+        } else {
+            (
+                Level::Warn,
+                format!("{}: failed after {took}: {reason}", self.title),
+            )
+        };
+        let text = logger.redactor.apply(&text);
+        if self.record {
+            logger.write_file(level, &text);
+        }
+        if logger.style.pretty {
+            // The result line replaces the live line.
+            if let Ok(mut err) = logger.stderr.lock() {
+                if let Ok(mut live) = logger.live.lock() {
+                    *live = None;
+                }
+                let style = logger.style;
+                if ok && self.since.elapsed() < self.quiet_under {
+                    let _ = write!(err, "{}", ui::CLEAR_LINE);
+                    return;
+                }
+                let clock = style.dim(&ui::clock(logger.started.elapsed()));
+                let line = if ok {
+                    format!(
+                        "{}{clock} {} {}  {}",
+                        ui::CLEAR_LINE,
+                        style.ok_mark(),
+                        self.title,
+                        style.dim(&took)
+                    )
+                } else {
+                    format!(
+                        "{}{clock} {} {}  {}",
+                        ui::CLEAR_LINE,
+                        style.fail_mark(),
+                        style.red(&format!("{} failed", self.title)),
+                        style.dim(&format!(
+                            "{took}{}",
+                            if reason.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {reason}")
+                            }
+                        ))
+                    )
+                };
+                let _ = writeln!(err, "{line}");
+            }
+        } else if self.record {
+            logger.to_stderr(level, &text);
+        }
+    }
+}
+
+impl Drop for Step<'_> {
+    fn drop(&mut self) {
+        self.end(false, "interrupted");
     }
 }
 
@@ -322,5 +591,118 @@ mod tests {
         logger.info("i");
         logger.log(Level::Out, "o");
         assert_eq!(err.text(), "axiom: INFO: i\n");
+    }
+
+    fn styled(style: Style, info: bool) -> (Logger, Buffer, Buffer) {
+        let file = Buffer::default();
+        let err = Buffer::default();
+        let logger = Logger::new(
+            RunId::from_string("20261210T030405-42".to_owned()),
+            Redactor::new(),
+            Verbosity {
+                debug: false,
+                info_on_stderr: info,
+            },
+            Some(Box::new(file.clone())),
+            Box::new(err.clone()),
+            fixed_clock(),
+        )
+        .with_style(style);
+        (logger, file, err)
+    }
+
+    const PRETTY: Style = Style {
+        pretty: true,
+        color: true,
+    };
+
+    #[test]
+    fn a_terminal_gets_marks_and_colour_but_the_file_keeps_its_format() {
+        let (logger, file, err) = styled(PRETTY, true);
+        logger.info("hello");
+        logger.warn("careful");
+        logger.error("broken");
+        let shown = err.text();
+        assert!(shown.contains("\x1b[36m•\x1b[0m hello"), "{shown:?}");
+        assert!(shown.contains("▲") && shown.contains("✖"), "{shown:?}");
+        assert!(!shown.contains("axiom: INFO"), "{shown:?}");
+        assert!(file.text().contains("INFO  [20261210T030405-42] hello\n"));
+        assert!(file.text().contains("WARN  [20261210T030405-42] careful\n"));
+        assert!(!file.text().contains('\x1b'));
+    }
+
+    #[test]
+    fn no_color_keeps_the_layout_without_escape_codes() {
+        let style = Style::detect(true, true, Some("xterm"));
+        let (logger, _, err) = styled(style, true);
+        logger.info("hello");
+        logger.warn("careful");
+        assert!(!err.text().contains('\x1b'), "{:?}", err.text());
+        assert!(err.text().contains("• hello") && err.text().contains("▲ careful"));
+    }
+
+    #[test]
+    fn a_plain_run_has_neither_marks_nor_live_lines() {
+        let (logger, file, err) = styled(Style::PLAIN, true);
+        logger.info("hello");
+        let step = logger.step("Backup");
+        step.done();
+        let live = logger.live("Quiet one");
+        live.failed("nothing to see");
+        assert_eq!(
+            err.text(),
+            "axiom: INFO: hello\naxiom: INFO: Backup: done in 0.0s\n"
+        );
+        assert!(!err.text().contains('\x1b') && !err.text().contains('\r'));
+        assert!(
+            file.text()
+                .contains("INFO  [20261210T030405-42] Backup: done in")
+        );
+        assert!(!file.text().contains("Quiet one"));
+    }
+
+    #[test]
+    fn a_failed_step_is_a_warning_with_its_reason_and_a_dropped_one_counts_as_failed() {
+        let (logger, file, err) = styled(Style::PLAIN, false);
+        logger.step("Pull").failed("no route");
+        drop(logger.step("Prune"));
+        let text = err.text();
+        assert!(
+            text.contains("axiom: WARN: Pull: failed after 0.0s: no route"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Prune: failed after 0.0s: interrupted"),
+            "{text}"
+        );
+        assert!(
+            file.text()
+                .contains("WARN  [20261210T030405-42] Pull: failed")
+        );
+    }
+
+    #[test]
+    fn a_step_on_a_terminal_shows_a_live_line_and_replaces_it_by_the_result() {
+        let (logger, file, err) = styled(PRETTY, true);
+        let step = logger.step("Backup");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        logger.warn("a message in the middle");
+        step.done();
+        let text = err.text();
+        assert!(text.contains("Backup"), "{text:?}");
+        assert!(text.contains(ui::CLEAR_LINE), "{text:?}");
+        assert!(text.contains("a message in the middle"), "{text:?}");
+        let last = text.lines().last().unwrap();
+        assert!(last.contains("✔") && last.contains("Backup"), "{last:?}");
+        assert!(file.text().contains("Backup: done in"));
+        assert!(!file.text().contains('\x1b') && !file.text().contains('\r'));
+    }
+
+    #[test]
+    fn a_quick_tool_leaves_no_trace_on_a_terminal() {
+        let (logger, file, err) = styled(PRETTY, true);
+        logger.tool("docker ps").done();
+        assert!(!err.text().contains("✔"), "{:?}", err.text());
+        assert_eq!(file.text(), "");
     }
 }

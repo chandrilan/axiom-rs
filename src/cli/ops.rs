@@ -69,6 +69,7 @@ pub(super) fn logger(paths: &Paths, redactor: Redactor, debug: bool, clock: &Clo
         Box::new(std::io::stderr()),
         Box::new(move || Timestamp::now().to_zoned_datetime(zone.clone())),
     )
+    .with_style(crate::ui::Style::stderr())
 }
 
 pub(super) fn services(

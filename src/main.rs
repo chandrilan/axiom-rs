@@ -15,7 +15,15 @@ fn main() -> ExitCode {
             std::env::var_os("NO_COLOR").is_some(),
             std::env::var("TERM").ok().as_deref(),
         );
-        let _ = stdout.write_all(axiom::banner::render(axiom::version(), color).as_bytes());
+        let style = axiom::ui::Style::detect(
+            true,
+            std::env::var_os("NO_COLOR").is_some(),
+            std::env::var("TERM").ok().as_deref(),
+        );
+        let days = jiff::Timestamp::now().as_second().div_euclid(86_400);
+        let taglines = axiom::egg::tagline(style, days);
+        let _ =
+            stdout.write_all(axiom::banner::render(axiom::version(), color, taglines).as_bytes());
         return ExitCode::SUCCESS;
     }
     // Without handlers a signal would kill the program in the middle of a

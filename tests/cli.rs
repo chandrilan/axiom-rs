@@ -87,3 +87,29 @@ fn storage_without_root_or_configuration_gives_a_hint_and_fails() {
     assert!(matches!(out.status.code(), Some(2 | 3)), "{:?}", out.status);
     assert!(!out.stderr.is_empty());
 }
+
+#[test]
+fn the_jokes_never_appear_when_the_output_is_not_a_terminal() {
+    // Here stdout and stderr are pipes: the hidden commands are unknown
+    // commands and the version is the single plain line.
+    for word in ["crab", "hausmeister", "nap"] {
+        let out = axiom(&[word]);
+        assert_eq!(out.status.code(), Some(2), "{word}");
+        assert!(out.stdout.is_empty(), "{word}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("Unknown command."), "{err}");
+        assert!(
+            !err.contains("crab") && !err.contains("server keeps"),
+            "{err}"
+        );
+    }
+    let out = axiom(&["frobnicate"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        err.lines().last(),
+        Some("axiom: ERROR: Unknown command."),
+        "{err}"
+    );
+    let out = axiom(&["--version"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1);
+}
