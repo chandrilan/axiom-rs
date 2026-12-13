@@ -696,6 +696,8 @@ fn an_unwritable_state_file_makes_the_tick_failed_but_still_reports() {
 #[test]
 fn the_first_tick_after_a_boot_starts_the_boot_recovery_once() {
     let rig = rig();
+    rig.bench
+        .write("etc/axiom/config.toml", "ROLES = [\"service-node\"]\n");
     fs::remove_file(rig.bench.dir.path().join("run/axiom/tick-boot")).unwrap();
     rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
     let calls = rig.calls();
@@ -814,4 +816,17 @@ fn the_defaults_follow_the_roles_of_the_machine() {
     assert_eq!(both.job("disk-check").expr_text, "every 2h at :10");
     assert!(both.render().contains("disk-check = every 2h at :10"));
     assert!(!service.render().contains("disk-check"));
+}
+
+#[test]
+fn a_storage_node_starts_the_boot_disk_report_and_no_recovery() {
+    let rig = rig();
+    rig.bench
+        .write("etc/axiom/config.toml", "ROLES = [\"storage-node\"]\n");
+    fs::remove_file(rig.bench.dir.path().join("run/axiom/tick-boot")).unwrap();
+    rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
+    let calls = rig.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(format!("{:?}", calls[0]).contains("disk-check"));
+    assert!(!rig.log().contains("boot recovery"));
 }

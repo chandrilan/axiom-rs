@@ -509,17 +509,37 @@ impl Tick<'_> {
                 .error("The boot recovery could not be started: the executable is missing.");
             return;
         };
-        let started = self.spawner.spawn(
-            exe,
-            &[("AXIOM_TICK_JOB", "boot-recovery")],
-            &["boot", "recover"],
-            None,
-        );
-        if started {
-            self.logger
-                .info("Started the boot recovery (first tick after the boot).");
-        } else {
-            self.logger.error("The boot recovery could not be started.");
+        let roles = crate::roles::Roles::read(self.paths);
+        if roles.has(crate::roles::Role::Service) {
+            let started = self.spawner.spawn(
+                exe,
+                &[("AXIOM_TICK_JOB", "boot-recovery")],
+                &["boot", "recover"],
+                None,
+            );
+            if started {
+                self.logger
+                    .info("Started the boot recovery (first tick after the boot).");
+            } else {
+                self.logger.error("The boot recovery could not be started.");
+            }
+        }
+        if roles.has(crate::roles::Role::Storage) {
+            // The former `@reboot` line of the Pi: report the start and the
+            // dump from before the restart.
+            let started = self.spawner.spawn(
+                exe,
+                &[("AXIOM_TICK_JOB", "boot-disk-check")],
+                &["disk-check", "--boot"],
+                None,
+            );
+            if started {
+                self.logger
+                    .info("Started the boot disk report (first tick after the boot).");
+            } else {
+                self.logger
+                    .error("The boot disk report could not be started.");
+            }
         }
     }
 
