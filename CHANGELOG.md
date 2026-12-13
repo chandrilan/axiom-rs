@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+
+- fix(cli): jedes Wort der Hilfeübersicht ist ein bekannter Befehl. `axiom apps`, `backup`, `borg`, `updates`, `aio`, `reboot`, `previews`, `dyndns`, `tools`, `config`, `storage` ohne Unterbefehl meldeten „Unknown command“; jetzt zeigen sie ihre Unterbefehle und enden mit „Missing subcommand“ (Exit 2), ohne etwas zu starten. Die lesenden Wörter laufen wie die Hilfe sagt: `axiom state` = `state show`, `axiom offsite` = `offsite check`, `axiom monitor` = `monitor status`. Ein Test prüft alle Wörter der Übersicht
+
 ## 0.2.1 (2026-12-13)
 
 - feat(ui): Nachtlauf-Schritte haben eine Kopfzeile (`Step 3/7: backup`) und ein Abschlussergebnis; der Schritt zeichnet als eigener Prozess einen gestapelten Live-Bereich (Schritt oben, das laufende Werkzeug darunter, Werkzeuge erst nach 0,4 s). Eltern- und Kindprozess zeichnen nicht mehr gegeneinander (das Flackern); die Laufuhr läuft über die Schritte durch (`AXIOM_UI_EPOCH`); zu lange Zeilen werden der Terminalbreite angepasst

@@ -299,8 +299,9 @@ pub fn run(
             let _ = writeln!(err, "axiom: ERROR: Unknown option for borg check: {other}.");
             2
         }
-        ["offsite", sub @ ("serve" | "check")] => {
-            let serve = *sub == "serve";
+        ["offsite"] | ["offsite", "serve" | "check"] => {
+            // Bare `offsite` is the read-only rehearsal, as the help says.
+            let serve = args.get(1).map(String::as_str) == Some("serve");
             let result = (|| {
                 require_root(owner)?;
                 let services = ops::services(paths, owner, debug, clock)?;
@@ -451,9 +452,12 @@ pub fn run(
             let code = ops::storage(paths, clock, owner, debug, command, &rest, err);
             u8::try_from(code).unwrap_or(1)
         }
-        ["state", "show"] | ["state", "show", "--json"] => match require_root(owner) {
+        ["state"] | ["state", "show"] | ["state", "show", "--json"] => match require_root(owner) {
             Ok(()) => {
-                let text = crate::stateview::show(paths, args.len() == 3);
+                let text = crate::stateview::show(
+                    paths,
+                    args.last().map(String::as_str) == Some("--json"),
+                );
                 let _ = out.write_all(text.as_bytes());
                 0
             }
@@ -533,6 +537,14 @@ pub fn run(
                 err,
                 "axiom: ERROR: Usage: axiom history [status|import [DIR]|show [--month YYYY-MM] [--kind KIND] [--grep TEXT] [--days N]]"
             );
+            2
+        }
+        // A bare word of the overview (`axiom apps`, `axiom dyndns` ...) is no
+        // unknown command: show what it knows, never guess an action.
+        [name] if help::command(name).is_some() => {
+            let text = help::command(name).unwrap_or_default();
+            let _ = write!(err, "{text}");
+            let _ = writeln!(err, "axiom: ERROR: Missing subcommand for '{name}'.");
             2
         }
         _ => {
@@ -799,7 +811,7 @@ fn monitor_command(
             )
         };
         match args {
-            ["status"] => {
+            [] | ["status"] => {
                 require_root(owner)?;
                 let _ = write!(
                     out,
@@ -968,6 +980,26 @@ mod tests {
     }
 
     #[test]
+    fn every_word_of_the_overview_is_a_known_command() {
+        // Whatever the overview names must never answer "Unknown command".
+        let (_, overview, _) = run_args(&["help"]);
+        let words: Vec<&str> = overview
+            .lines()
+            .filter(|line| line.starts_with("  "))
+            .flat_map(|line| {
+                let head = line.trim_start();
+                let end = head.find("  ").unwrap_or(head.len());
+                head[..end].split(", ")
+            })
+            .collect();
+        assert!(words.len() >= 25, "{words:?}");
+        for word in words {
+            let (_, _, err) = run_args(&[word]);
+            assert!(!err.contains("Unknown command"), "{word}: {err}");
+        }
+    }
+
+    #[test]
     fn version_prints_name_and_version() {
         for args in [&["version"][..], &["--version"], &["-V"]] {
             let (code, out, _) = run_args(args);
@@ -978,7 +1010,11 @@ mod tests {
 
     #[test]
     fn unknown_commands_and_extra_arguments_exit_with_2() {
-        for args in [&["frobnicate"][..], &["version", "extra"], &["config"]] {
+        for args in [
+            &["frobnicate"][..],
+            &["version", "extra"],
+            &["config", "nope"],
+        ] {
             let (code, out, err) = run_args(args);
             assert_eq!(code, 2, "{args:?}");
             assert_eq!(out, "");
