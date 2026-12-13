@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (2026-12-13)
+
+- fix(notify): `notify test` verlangt `jq`, `mail`, `curl` und `timeout` nicht mehr; Matrix geht über den eingebauten HTTP-Client, `mail` nur dort, wo `EMAIL_ADDRESS` gesetzt ist (auf dem Pi schlug der Test sonst fehl)
+
 ## 0.2.0 (2026-12-13)
 
 - feat(ui): einheitliche Terminal-Ausgabe (V-079): auf einem Terminal Marken (✔ ✖ ▲ •), Laufuhr und eine Live-Zeile für laufende Werkzeuge und Schritte; ohne Terminal, mit `NO_COLOR` oder `TERM=dumb` bleibt die Ausgabe zeilenorientiert (`axiom: LEVEL: Text`); die Logdatei ist unverändert und ohne Escape-Codes. Keine neue Abhängigkeit (`src/ui.rs`). Dazu ein paar stille Easter Eggs, die nur auf einem farbfähigen Terminal erscheinen (`--version`, unbekannter Befehl, versteckte Befehle, Festtage in `status`), nie in Logs, Meldungen, JSON oder Timer-Läufen.

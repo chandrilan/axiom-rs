@@ -297,7 +297,15 @@ pub(in crate::cli) fn notify_test(
     text: &str,
 ) -> Result<()> {
     use crate::notify::Channel;
-    crate::exec::require_tools(PRODUCTION_PATH, &["curl", "jq", "mail", "timeout"])?;
+    // Matrix goes out through the built-in HTTP client; `mail` is needed only
+    // where an address is configured (a storage-node has none).
+    if services
+        .config
+        .text("EMAIL_ADDRESS")
+        .is_some_and(|address| !address.is_empty())
+    {
+        crate::exec::require_tools(PRODUCTION_PATH, &["mail"])?;
+    }
     let http = UreqHttp::new();
     let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
     let channel = notifier.notify(level, "AXIOM test message", text, None);
