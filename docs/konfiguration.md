@@ -24,12 +24,14 @@ axiom config migrate   # einmalig: alte .conf/.list-Dateien der Bash-Version nac
 | Schlüssel | Bedeutung |
 |-----------|-----------|
 | `CONFIG_VERSION` | Formatversion, derzeit `1` |
-| `HOSTNAME` | Name des Servers |
-| `EMAIL_ADDRESS` | Absender und Empfänger der Mail-Rückfallebene |
-| `MATRIX_URL`, `MATRIX_ROOM_INFO`, `MATRIX_ROOM_ALERT` | Matrix-Server und die zwei Räume (Info, Alarm) |
-| `BORG_REPO` | Pfad des lokalen Borg-Repositorys |
-| `BORG_PASSPHRASE` (Geheimnis) | Passphrase dieses Repositorys |
+| `ROLES` | Rollen der Maschine (V-078), Liste: `["service-node"]`, `["storage-node"]` oder beide. Pflicht ohne Standard; `config sync` legt `ROLES = []` an, bis du die Rolle einträgst |
+| `HOSTNAME` | Name der Maschine |
+| `MATRIX_URL`, `MATRIX_ROOM_INFO`, `MATRIX_ROOM_ALERT` | Matrix-Server und die zwei Räume (Info, Alarm); auf dem Pi dürfen beide derselbe Raum sein |
 | `MATRIX_TOKEN` (Geheimnis) | Zugangstoken des Meldekontos |
+| `EMAIL_ADDRESS` | nur `service-node`: Absender und Empfänger der Mail-Rückfallebene (ohne sie gibt es keine Mail) |
+| `BORG_REPO`, `BORG_PASSPHRASE` (Geheimnis) | nur `service-node`: lokales Borg-Repository und seine Passphrase |
+
+**Rollen:** `service-node` führt Dienste, Wartung, Monitor und Sicherung der Maschine aus (Nachtlauf, DynDNS, Borg-Prüfung …). `storage-node` hält die Zweitkopie und prüft die Platten (`storage-pull`, `storage-scrub`, `disk-check`). Die Rolle bestimmt, welche Pflichtschlüssel gelten, welche Jobs standardmäßig laufen, welche Timer es gibt und was `axiom check` und `axiom status` zeigen; sie ändert nie, wie ein Job arbeitet.
 
 ## Optionale Einstellungen
 
@@ -37,6 +39,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom config validate`.
 
 | Gruppe | Schlüssel (Standard; Bereich) |
 |--------|-------------------------------|
+| Speicher | `STORAGE_MOUNT` (`/mnt/backup`): Einhängepunkt der Datenplatte für `storage pull`, `storage scrub` und `disk-check` |
 | Offsite | `OFFSITE_WAIT_SECONDS` (5400; bis 7000), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–72000) |
 | Nachtlauf | `NIGHTLY_RUNTIME_WARN_FACTOR` (2; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (60; 10–720), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Montag … 7, 0 = aus) |
 | Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = aus), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120) |

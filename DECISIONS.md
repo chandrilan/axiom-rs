@@ -2,6 +2,8 @@
 
 Kurzeinträge: Datum, Entscheidung, Grund.
 
+- 2026-12-13: Rollen (V-078) als Pflichtliste `ROLES` in `config.toml` (kein Standard; `config sync` legt `ROLES = []` an). Pflichtschlüssel hängen von der Rolle ab (`service_only` im Schema); der Zeitplan liest die Rollen tolerant (`Roles::read`, bei kaputter Datei gelten alle Rollen, damit nie weniger läuft als nötig). Jobs der Tabelle gehören zu Rollen (`Spec::roles`); fremde Rollen bekommen `off` als Standard, einschaltbar per `schedule`. Der Pi bekommt keine eigene Konfigurationsart: gleiche TOML-Dateien, Meldungen über `Notifier` (Matrix direkt, Mail nur mit `EMAIL_ADDRESS`), `shoutrrr` entfällt. Befehle neutral: `storage pull|scrub`, `disk-check` (rollenübergreifend, Platte über `STORAGE_MOUNT`); `offsite-pi` entfällt ohne Alias (Betreiber: „so sinnvoll wie nur möglich“).
+
 - 2026-12-10: Neubau in eigenem Repo `axiom-rs` statt Unterordner `v2/` im Bash-Repo. Grund: saubere Wurzel, eigene Hooks, Regeln und Releases, kein Verschieben bei der Umschaltung. Die Bash-Historie bleibt im Repo `axiom`.
 - 2026-12-10: Binary und Crate heißen `axiom`. Umbenennung der Repos (`axiom` zu `axiom-bash`, `axiom-rs` zu `axiom`) frühestens bei der Umschaltung; Remotes auf Server und Pi dann gezielt umstellen.
 - 2026-12-10: Toolchain fest auf Rust 1.97.0, Edition 2024, `unsafe` verboten. Grund: reproduzierbare Builds.

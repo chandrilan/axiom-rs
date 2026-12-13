@@ -92,9 +92,11 @@ Der Pi (Zweitkopie bei Dritten) ist nur über Tor erreichbar und startet nie von
 
 | Befehl | Zweck |
 |--------|-------|
-| `axiom offsite-pi pull` | zieht die Sicherung vom Server (mit Snapshot) |
-| `axiom offsite-pi scrub [--dry-run]` | Btrfs-Scrub, Auswertung der Gerätezähler |
-| `axiom offsite-pi disk-check [--boot]` | Platten-Wächter, SMART- und Zählerwarnung |
+| `axiom storage pull` (Job `storage-pull`) | zieht die Sicherung vom Server (mit Snapshot) |
+| `axiom storage scrub [--dry-run]` (Job `storage-scrub`) | Btrfs-Scrub, Auswertung der Gerätezähler |
+| `axiom disk-check [--boot]` (Job `disk-check`) | Platten-Wächter, SMART- und Zählerwarnung; auf jeder Rolle verfügbar |
+
+Alle drei laufen im Takt (`axiom schedule`), nicht mehr per Cron. Welche Jobs standardmäßig laufen, hängt von der Rolle ab: ein Job einer fremden Rolle steht auf `off` und lässt sich mit `axiom schedule <job> <zeit>` einschalten (z. B. `disk-check` auf dem Server, mit `STORAGE_MOUNT`).
 
 Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite serve` ist der erzwungene Befehl des Pull-Benutzers und nicht für den Handgebrauch. Bleibt der Pull aus, meldet der Server nach `OFFSITE_PULL_OVERDUE_SECONDS`. Nach einem Neustart des Pi muss eine Person vor Ort die Backup-Platte einschalten.
 

@@ -49,7 +49,7 @@ Takt und Monitor sind zwei systemd-Timer (jede Minute bzw. alle 10 Minuten). All
 
 ## Raspberry Pi
 
-Gleiche Datei, Architektur `aarch64`. Die Cron-Zeilen des Pi rufen `axiom offsite-pi pull`, `scrub` und `disk-check` auf. Der Pi ist nur über Tor erreichbar (SSH-Alias `tor-pi`), startet nie von selbst neu und braucht keine offenen Ports.
+Gleiche Datei, Architektur `aarch64`, gleiche Bedienung wie auf dem Server (V-078): `axiom setup`, `config.toml` mit `ROLES = ["storage-node"]`, `secrets.toml` mit dem Matrix-Token (Meldeweg wie am Server, die alte `/etc/offsite-backup.env` entfällt), `axiom setup --enable-timers`. Der Takt startet `storage-pull` (04:30), `storage-scrub` (am 1. um 06:00) und `disk-check` (stündlich um :07); den Start nach dem Neustart übernimmt `disk-check --boot` im Takt. Der Pi hat nur den Takt-Timer (kein Monitor, kein Nachtlauf). Er ist nur über Tor erreichbar (SSH-Alias `tor-pi`), startet nie von selbst neu und braucht keine offenen Ports.
 
 ## Aktualisieren
 

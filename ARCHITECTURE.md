@@ -63,7 +63,8 @@ Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwur
 | `apps` | `apps update [--now]`: wöchentliche Nextcloud-App-Updates am festgelegten Wochentag |
 | `borgcheck` | `borg check [--full\|--quick]`: Prüfung beider Borg-Repositories, danach Restore-Stichprobe |
 | `offsite` | Server-Seite der Zweitkopie: `offsite serve` (erzwungener SSH-Befehl des Pull-Benutzers, gibt `rrsync` die echte Ein- und Ausgabe) und `offsite check` |
-| `pi` | Die Pi-Jobs als Unterbefehle (`offsite-pi pull`, `scrub`, `disk-check`, `update`); der Pi hat keine AXIOM-Konfiguration |
+| `roles` | Rollen `service-node` und `storage-node` (V-078): Pflichtschlüssel, Standard-Jobs, Timer, `check`, `status` |
+| `pi` | Die Jobs des storage-node als Unterbefehle (`storage pull`, `storage scrub`, `disk-check`); gleiche Konfiguration und gleicher Meldeweg wie überall |
 | `selfupdate` | `self-update`: Release holen, SHA-256 und Selbsttest prüfen, Datei per Hardlink und `rename` tauschen, `axiom.prev` als Rückfall |
 | `signals` | HUP, INT, TERM werden nur vermerkt; der Prozess-Läufer stoppt das laufende Programm und liefert Exit 128 + Signal |
 | `signups` | Anmeldeseite: Meldungen aus der Warteschlange, wöchentlicher Neubau (standardmäßig aus) |
