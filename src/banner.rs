@@ -39,12 +39,12 @@ pub fn use_color(no_color_set: bool, term: Option<&str>) -> bool {
 
 /// The banner text, ending with a newline.
 #[must_use]
-pub fn render(version: &str, color: bool) -> String {
+pub fn render(version: &str, color: bool, taglines: (&str, &str)) -> String {
     let side = [
         None,
         Some((format!("axiom {version}"), BOLD)),
-        Some(("Rust never sleeps.".to_string(), DIM)),
-        Some(("Neither do your backups.".to_string(), DIM)),
+        Some((taglines.0.to_string(), DIM)),
+        Some((taglines.1.to_string(), DIM)),
         None,
         None,
     ];
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn plain_banner_has_no_escape_codes_and_names_the_version() {
-        let text = render("1.2.3", false);
+        let text = render("1.2.3", false, crate::egg::PLAIN_TAGLINE);
         assert!(!text.contains('\x1b'));
         assert_eq!(text.lines().count(), CRAB.len());
         assert!(text.lines().nth(1).unwrap().ends_with("axiom 1.2.3"));
@@ -134,7 +134,7 @@ mod tests {
 
     #[test]
     fn coloured_banner_resets_every_line() {
-        let text = render("1.2.3", true);
+        let text = render("1.2.3", true, crate::egg::PLAIN_TAGLINE);
         assert!(text.lines().all(|line| line.ends_with(RESET)));
         assert!(text.contains(RUST));
     }

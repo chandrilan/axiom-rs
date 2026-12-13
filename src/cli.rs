@@ -50,6 +50,17 @@ pub fn run(
     if debug {
         words.remove(0);
     }
+    // Hidden commands answer only a person at an interactive terminal.
+    if let [word] = words.as_slice()
+        && let Some(text) = crate::egg::hidden(
+            word,
+            crate::ui::Style::stdout(),
+            clock.now.div_euclid(86_400),
+        )
+    {
+        let _ = write!(out, "{text}");
+        return 0;
+    }
     if !matches!(
         words.as_slice(),
         [] | [
@@ -410,6 +421,8 @@ pub fn run(
                     if json {
                         let text = String::from_utf8_lossy(&buffer).into_owned();
                         let _ = out.write_all(crate::stateview::report_json(&text).as_bytes());
+                    } else if code == 0 {
+                        status_remark(clock, out);
                     }
                     code
                 }
@@ -521,8 +534,30 @@ pub fn run(
         _ => {
             let _ = write!(err, "{USAGE}");
             let _ = writeln!(err, "axiom: ERROR: Unknown command.");
+            // A dry remark, only for a person at an interactive terminal.
+            if let Some(remark) = crate::egg::unknown_command(
+                crate::ui::Style::stderr(),
+                clock.now.div_euclid(86_400),
+            ) {
+                let _ = writeln!(err, "{remark}");
+            }
             2
         }
+    }
+}
+
+/// A line after `axiom status` on a special day, only on an interactive
+/// terminal (see `egg`).
+fn status_remark(clock: &Clock, out: &mut dyn Write) {
+    let style = crate::ui::Style::stdout();
+    let Ok(at) = jiff::Timestamp::from_second(clock.now) else {
+        return;
+    };
+    let now = at.to_zoned_datetime(clock.zone.clone());
+    let weekday = now.weekday().to_monday_one_offset();
+    if let Some(line) = crate::egg::status_line(style, now.month(), now.day(), weekday, now.hour())
+    {
+        let _ = writeln!(out, "\n{}", style.dim(line));
     }
 }
 

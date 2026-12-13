@@ -523,7 +523,18 @@ pub fn run_logged(
         command.timeout.as_secs(),
         command.display()
     ));
-    let output = runner.run(command)?;
+    let mut title = command.display();
+    if title.chars().count() > 72 {
+        title = title.chars().take(71).collect::<String>() + "…";
+    }
+    let live = logger.tool(&title);
+    let output = runner.run(command);
+    match &output {
+        Ok(o) if o.success() || options.expected.contains(&o.code().unwrap_or(-1)) => live.done(),
+        Ok(_) => live.failed("see the output"),
+        Err(_) => live.failed("could not run"),
+    }
+    let output = output?;
     let level = if options.quiet_ok && output.success() {
         Level::Debug
     } else {

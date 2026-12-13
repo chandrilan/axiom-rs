@@ -312,8 +312,14 @@ impl Nightly<'_> {
         }
         let started = self.now();
         self.logger.info(&format!("Nightly step '{name}' started."));
+        let live = self.logger.live(&format!("Nightly step {name}"));
         let status = self.steps.run(args, env);
         let seconds = self.since(started);
+        if status == 0 {
+            live.done();
+        } else {
+            live.failed(&format!("exit status {status}"));
+        }
         results.push(StepResult {
             name: name.to_owned(),
             status,
