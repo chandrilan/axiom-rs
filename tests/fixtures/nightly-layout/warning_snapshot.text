@@ -1,7 +1,7 @@
 AXIOM nightly run · completed with a warning
 
-Watchtower · 3 scanned, none updated
-1 failed · 0 old images removed
+Containers · 3 scanned, none updated
+1 failed · 0 old images kept
 
 Timeshift cleanup failed: cleanup went wrong. The snapshot of this night exists.
 Timeshift snapshot: 2026-12-10_03-00-01

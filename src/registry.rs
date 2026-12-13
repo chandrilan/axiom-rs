@@ -109,6 +109,12 @@ pub const ITEMS: &[Item] = &[
         "freshness marker of the AIO backup",
     ),
     item(
+        "image-pending.tsv",
+        State,
+        "updates",
+        "images recorded by the pull of the container updates, read by the restart",
+    ),
+    item(
         "image-rollback.tsv",
         State,
         "updates",

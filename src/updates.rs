@@ -1,9 +1,11 @@
-//! The updates (`axiom updates run|simulate|rollback`): apt, Docker and
-//! containerd, Nextcloud AIO, Watchtower. The whole plan of a run is
+//! The updates (`axiom updates pull|run|simulate|rollback`): apt, Docker and
+//! containerd, Nextcloud AIO and the containers (pulled before the backup,
+//! restarted after it, see `containers`). The whole plan of a run is
 //! installed or nothing is; packages are never removed.
 
 mod aio;
 pub mod apt;
+pub mod containers;
 pub(crate) mod gate;
 mod rollback;
 mod run;
@@ -11,7 +13,6 @@ mod stages;
 #[cfg(test)]
 mod tests;
 mod versions;
-mod watchtower;
 
 use crate::exec::{Command, LogOptions, Output, run_logged, tail_lines};
 use crate::job::Env;
@@ -34,8 +35,67 @@ pub use rollback::show as show_rollback;
 pub struct Lists {
     /// Managed Compose files in startup order.
     pub compose: Vec<String>,
+    /// Managed Compose files the container updates leave alone
+    /// (`updates.exclude`).
+    pub excluded: Vec<String>,
     /// URLs that must answer after the updates.
     pub healthchecks: Vec<String>,
+}
+
+/// The kinds of update a run can do (`updates run --only|--skip`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kinds {
+    /// apt and Docker/containerd packages, AIO, `CrowdSec`.
+    pub system: bool,
+    /// The restart of the containers with the pulled images.
+    pub containers: bool,
+}
+
+impl Kinds {
+    pub const ALL: Self = Self {
+        system: true,
+        containers: true,
+    };
+
+    /// Reads `--only a,b` or `--skip a`; the kinds are `system` and
+    /// `containers`.
+    ///
+    /// # Errors
+    /// The usage message.
+    pub fn parse(args: &[&str]) -> Result<Self, String> {
+        let usage = || "expected --only <kinds> or --skip <kinds>".to_owned();
+        let [flag, list] = match args {
+            [] => return Ok(Self::ALL),
+            [flag, list] => [*flag, *list],
+            _ => return Err(usage()),
+        };
+        let mut named = Self {
+            system: false,
+            containers: false,
+        };
+        for word in list.split(',') {
+            match word {
+                "system" => named.system = true,
+                "containers" => named.containers = true,
+                other => {
+                    return Err(format!(
+                        "unknown update kind '{other}' (system, containers)"
+                    ));
+                }
+            }
+        }
+        match flag {
+            "--only" => Ok(named),
+            "--skip" if named.system && named.containers => {
+                Err("nothing would be left to update".to_owned())
+            }
+            "--skip" => Ok(Self {
+                system: !named.system,
+                containers: !named.containers,
+            }),
+            _ => Err(usage()),
+        }
+    }
 }
 
 /// How far the AIO backup of this run got.
@@ -124,7 +184,8 @@ pub struct Updates<'a> {
     /// The last AIO state seen, for evidence files.
     aio_seen: String,
     changes: Vec<Change>,
-    watchtower_updated: u32,
+    containers_updated: u32,
+    kinds: Kinds,
     crowdsec_reason: String,
     /// This run holds the marker on disk.
     marker: bool,
@@ -166,7 +227,8 @@ impl<'a> Updates<'a> {
             aio_reason: "AIO backup has not been attempted.".to_owned(),
             aio_seen: "unknown".to_owned(),
             changes: Vec::new(),
-            watchtower_updated: 0,
+            containers_updated: 0,
+            kinds: Kinds::ALL,
             crowdsec_reason: "CrowdSec hub maintenance has not been attempted.".to_owned(),
             marker: false,
             hostname: hostname.to_owned(),
@@ -174,6 +236,13 @@ impl<'a> Updates<'a> {
             apply_reason: "The update was not authorized by the policy.".to_owned(),
             docker_lock: None,
         }
+    }
+
+    /// Limits the run to some kinds of update.
+    #[must_use]
+    pub fn with_kinds(mut self, kinds: Kinds) -> Self {
+        self.kinds = kinds;
+        self
     }
 
     fn run_id(&self) -> &str {
@@ -322,13 +391,13 @@ pub fn check(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> {
         line("fail", "docker", "the daemon does not answer");
     }
     if reachable {
-        match watchtower::check_compose(env) {
-            Ok(()) => line(
-                "ok",
-                "watchtower",
-                "the Compose file matches the reviewed policy",
-            ),
-            Err(reason) => line("fail", "watchtower", &reason),
+        let compose = Command::new("docker", &["compose", "version"], Duration::from_secs(30));
+        if run_logged(env.runner, env.logger, &compose, LogOptions::default())
+            .is_ok_and(|o| o.success())
+        {
+            line("ok", "compose", "docker compose is available");
+        } else {
+            line("fail", "compose", "docker compose does not answer");
         }
         let gone = rollback::missing_old_images(env);
         if gone.is_empty() {
@@ -341,11 +410,7 @@ pub fn check(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> {
             );
         }
     } else {
-        line(
-            "fail",
-            "watchtower",
-            "not checked (Docker is not reachable)",
-        );
+        line("fail", "compose", "not checked (Docker is not reachable)");
     }
     let marker = {
         let file = env.paths.backup_success_file();

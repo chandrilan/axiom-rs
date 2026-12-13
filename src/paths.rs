@@ -118,6 +118,13 @@ impl Paths {
         self.state_dir().join("image-rollback.tsv")
     }
 
+    /// The images recorded before the pull of the container updates
+    /// (`image-pending.tsv`); the restart after the backup reads it.
+    #[must_use]
+    pub fn image_pending_file(&self) -> PathBuf {
+        self.state_dir().join("image-pending.tsv")
+    }
+
     /// `/srv`, the parent of the offsite export directory.
     #[must_use]
     pub fn srv_dir(&self) -> PathBuf {

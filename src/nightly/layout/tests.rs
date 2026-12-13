@@ -66,9 +66,9 @@ fn durations_are_written_like_bash() {
 }
 
 #[test]
-fn a_malformed_watchtower_count_is_a_layout_error_not_a_panic() {
+fn a_malformed_container_count_is_a_layout_error_not_a_panic() {
     let error = compose(&Input {
-        facts: "watchtower_counts\t12|x|0|0\n",
+        facts: "container_counts\t12|x|0|0\n",
         outcome: Outcome::Ok,
         summary: "S",
         duration_text: "took 1s",
@@ -84,7 +84,7 @@ fn a_malformed_watchtower_count_is_a_layout_error_not_a_panic() {
 #[test]
 fn a_count_line_with_the_wrong_number_of_fields_counts_as_no_report() {
     let built = compose(&Input {
-        facts: "watchtower_counts\t12|1|0\n",
+        facts: "container_counts\t12|1|0\n",
         outcome: Outcome::Ok,
         summary: "S",
         duration_text: "took 1s",
@@ -95,7 +95,7 @@ fn a_count_line_with_the_wrong_number_of_fields_counts_as_no_report() {
     })
     .unwrap();
     assert!(
-        built.text.contains("Watchtower · no report"),
+        built.text.contains("Containers · no report"),
         "{}",
         built.text
     );

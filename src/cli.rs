@@ -218,7 +218,11 @@ pub fn run(
             }
         }
         ["aio", "status" | "backup"]
-        | ["updates", "run" | "simulate" | "rollback" | "check"]
+        | [
+            "updates",
+            "run" | "pull" | "simulate" | "rollback" | "check",
+        ]
+        | ["updates", "run", "--only" | "--skip", _]
         | ["reboot", "evaluate" | "run"]
         | ["reboot", "run", "--test"]
         | ["dyndns", "update" | "status"]
@@ -531,7 +535,7 @@ fn dry_run_command(words: &[&str]) -> Option<crate::dryrun::Command> {
     use crate::dryrun::Command;
     match words {
         ["backup", "run"] => Some(Command::Backup),
-        ["updates", "run"] => Some(Command::UpdatesRun),
+        ["updates", "run", ..] => Some(Command::UpdatesRun),
         ["reboot", "run"] => Some(Command::RebootRun { test: false }),
         ["reboot", "run", "--test"] => Some(Command::RebootRun { test: true }),
         ["boot", "recover"] => Some(Command::BootRecover),
@@ -560,7 +564,12 @@ fn root_command(
         match words {
             ["aio", "status"] => ops::aio_status(&services, out),
             ["aio", "backup"] => ops::aio_backup(&services, paths, clock).map(|()| true),
-            ["updates", "run"] => ops::updates_run(&services, paths, clock).map(|()| true),
+            ["updates", "run", rest @ ..] => {
+                let kinds =
+                    crate::updates::Kinds::parse(rest).map_err(crate::error::Error::usage)?;
+                ops::updates_run(&services, paths, clock, kinds).map(|()| true)
+            }
+            ["updates", "pull"] => ops::updates_pull(&services, paths, clock).map(|()| true),
             ["previews", "run"] => ops::previews_run(&services, paths, clock),
             ["previews", "status"] => {
                 crate::previews::status(paths, clock.now, out);

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+
+- feat(updates): Container-Updates in zwei Stufen ohne Watchtower (V-080): `axiom updates pull` (neuer Nachtschritt `pull` vor dem Backup) sichert die laufenden Images als `axiom-rollback/<name>:candidate` und lädt die Images aller verwalteten Compose-Projekte; ein Fehler beendet die Stufe, die Container behalten ihre Images. `axiom updates run` startet nach dem Backup alle Projekte mit `docker compose up -d`, prüft Container und Endpunkte und setzt bei Fehlern die alten Images zurück (Daten nie automatisch). Ausschlussliste `[updates] exclude` in `config.toml`; `updates run --only|--skip system,containers` wählt die Update-Arten. Watchtower samt Compose-Prüfung entfällt; die Fakten heißen jetzt `container_*`.
+
 ## 0.1.6 (2026-12-12)
 
 - `axiom setup` legt `timeshift-excludes.list` mit den Standardwerten an, wenn sie fehlt, und überschreibt nie eine vorhandene Datei (Betreiber 2026-12-12).

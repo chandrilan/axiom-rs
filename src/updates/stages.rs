@@ -1,5 +1,5 @@
-//! The stages of a run besides the packages themselves: apt calls, the image
-//! stages, `CrowdSec`, the image cleanup, the endpoint checks and the
+//! The stages of a run besides the packages themselves: apt calls, the
+//! container restart, `CrowdSec`, the image cleanup, the endpoint checks and the
 //! `WordPress` version.
 
 use super::Updates;
@@ -217,7 +217,7 @@ impl Updates<'_> {
 
     /// Containers that were just recreated need time to answer: the
     /// endpoints that fail are checked again in rounds.
-    fn healthchecks(&self) -> Result<(), String> {
+    pub(super) fn healthchecks(&self) -> Result<(), String> {
         let mut pending: Vec<&String> = self.lists.healthchecks.iter().collect();
         for round in 1..=HEALTHCHECK_ROUNDS {
             pending.retain(|url| {
@@ -253,7 +253,7 @@ impl Updates<'_> {
     /// stages of every run that ends well.
     pub(super) fn final_stages(&mut self) -> Result<(), RunFailure> {
         self.phase("crowdsec");
-        if self.crowdsec().is_err() {
+        if self.kinds.system && self.crowdsec().is_err() {
             let reason = self.crowdsec_reason.clone();
             return Err(self.abort(
                 "AXIOM CrowdSec maintenance failed",
@@ -276,18 +276,12 @@ impl Updates<'_> {
         Ok(())
     }
 
-    /// Watchtower, framed by the rollback tags.
+    /// The restart of the containers (phase 2 of V-080); skipped when the
+    /// run was limited to the system.
     pub(super) fn image_stages(&mut self) -> Result<(), RunFailure> {
-        self.rollback.snapshot();
-        if let Err(reason) = self.run_watchtower() {
-            self.rollback.finish((self.clock)());
-            return Err(self.abort(
-                "AXIOM Watchtower update failed",
-                &crate::error::sentence(&reason),
-                &format!("Watchtower update transaction failed: {reason}"),
-            ));
+        if self.kinds.containers {
+            self.container_stage()?;
         }
-        self.rollback.finish((self.clock)());
         Ok(())
     }
 

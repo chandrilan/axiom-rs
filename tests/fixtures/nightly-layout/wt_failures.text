@@ -1,7 +1,7 @@
-AXIOM nightly run · 2 Watchtower failure(s)
+AXIOM nightly run · 2 container failure(s)
 
-Watchtower · 5 scanned, none updated
-2 failed · 0 old images removed
+Containers · 5 scanned, none updated
+2 failed · 0 old images kept
 
 S
 debian-server · 2026-12-10 03:04 · took 5s

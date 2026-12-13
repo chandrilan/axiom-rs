@@ -91,7 +91,7 @@ impl Backup<'_> {
         }
         self.env.facts.add(
             logger,
-            "watchtower_database",
+            "container_database",
             &format!("{project}|{image}|{}", short(&after, 12)),
         );
     }

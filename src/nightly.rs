@@ -52,11 +52,16 @@ pub struct StepDef {
 /// itself requires a confirmed backup where one is needed; recovery comes
 /// first because a leftover marker would stop the backup and everything
 /// after it; Timeshift sits right before the updates so each has a way back.
-pub const STEPS: [StepDef; 6] = [
+pub const STEPS: [StepDef; 7] = [
     StepDef {
         name: "recovery",
         args: &["boot", "recover"],
         condition: Condition::RunMarkerPresent,
+    },
+    StepDef {
+        name: "pull",
+        args: &["updates", "pull"],
+        condition: Condition::Always,
     },
     StepDef {
         name: "backup",
@@ -606,10 +611,10 @@ impl Nightly<'_> {
 
 /// Facts for the sample message (`axiom notify nightly-sample`).
 const SAMPLE_FACTS: &str = "\
-watchtower_counts\t12|3|0|3
-watchtower_update\tsearxng|searxng/searxng:latest|692ae226a3d3
-watchtower_update\tsearxng-valkey|valkey/valkey:alpine|ccaebbf234ae
-watchtower_update\twp-valkey|valkey/valkey:alpine|ccaebbf234ae
+container_counts\t12|3|0|3
+container_update\tsearxng|searxng/searxng:latest|692ae226a3d3
+container_update\tsearxng-valkey|valkey/valkey:alpine|ccaebbf234ae
+container_update\twp-valkey|valkey/valkey:alpine|ccaebbf234ae
 nextcloud_version\t35.0.2|35.0.3
 aio_update\tnextcloud-aio-nextcloud|5f1e2d3c4b5a
 aio_update\tnextcloud-aio-apache|9a8b7c6d5e4f

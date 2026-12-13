@@ -86,7 +86,16 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 - **Nicht umgesetzt, bewusst:** R-010 (`shoutrrr send --url` als Prozessargument, V-077 abgelehnt: der Pi hat nur einen Benutzer), R-023 (Sign-up-Dateien werden nach dem Sendeversuch gelöscht; der Benachrichtiger sichert Unzustellbares selbst), R-018 zweiter Teil (Wartungssperre über die ganze Laufzeit statt Probe; die Läufe schließen sich über den Lauf-Marker aus).
 - **Als Vorschläge geführt:** Stack-Prüfung auf alle Services (V-075, abgelehnt), PID-Wiederverwendung beim Marker (V-076, abgelehnt), `SHOUTRRR_URL` im Prozessargument (V-077, abgelehnt).
 - **Umgebung der Kindprozesse:** entfernt werden nur `DOCKER_*`, `COMPOSE_*` und `BORG_*` des Aufrufers; Proxy-Variablen bleiben, weil der Betreiber sie (z. B. für `curl`) setzen könnte. Was ein Befehl braucht, setzt er selbst über `Command::env`.
-- **Compose-Prüfung von Watchtower:** eine Sperrliste statt einer Positivliste, weil `docker compose config` weitere Felder ergänzt (`network_mode: bridge`, `security_opt: [no-new-privileges:true]` stehen in der echten Aufnahme); beide Werte verengen nur und sind erlaubt.
+- **Compose-Prüfung von Watchtower (durch V-080 entfallen):** eine Sperrliste statt einer Positivliste, weil `docker compose config` weitere Felder ergänzt (`network_mode: bridge`, `security_opt: [no-new-privileges:true]` stehen in der echten Aufnahme); beide Werte verengen nur und sind erlaubt.
+
+## 2026-12-13 Container-Updates in zwei Stufen (V-080)
+
+- Der Pull läuft als eigener Nachtschritt `pull` vor dem Backup, der Neustart gehört zu `updates run` nach dem Backup. Der Neustart der Dienste durch das Backup (`up -d` nach `down`) nutzt die geladenen Images bereits; `updates run` startet danach alle nicht ausgeschlossenen Projekte noch einmal und prüft.
+- Die Brücke zwischen den Stufen ist `image-pending.tsv` (Zustandsdatei, Kopfzeile mit Zeitstempel; älter als 30 Stunden gilt als Rest einer früheren Nacht). Ohne Datei (Pull fehlgeschlagen oder nicht gelaufen) startet nichts neu.
+- Ein Pull-Fehler beendet nur die Stufe: kein Container-Update in dieser Nacht, die `candidate`-Tags bleiben, das Backup läuft. Der Schritt zählt in der Nachtzusammenfassung als fehlgeschlagen.
+- Rückfall bei Fehlern (Container `restarting`/`dead`/ungesund oder Endpunkt ohne Antwort nach 12 Runden à 15 s): Das `candidate`-Tag wird wieder zur Referenz, der Dienst mit `up -d --no-deps --force-recreate --pull never` neu erzeugt. Daten werden nie automatisch zurückgespielt.
+- Die Ausschlussliste ist `[updates] exclude` (Pfade aus der verwalteten Liste); sie wirkt auf Pull und Neustart, nicht auf Backup und Stopp/Start.
+- Die Nachtmeldung heißt „Containers“; die Fakten `watchtower_*` heißen `container_*` (kein neuer Fakt, nur umbenannt); die vierte Zahl zählt jetzt die als Rückfall behaltenen Images.
 
 ## 2026-12-12 Sommerzeit-Rückstellung im Takt (V-074)
 

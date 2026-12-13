@@ -114,7 +114,7 @@ impl Updates<'_> {
             &[
                 ("st", Value::from(state)),
                 ("apt", Value::from(self.changes.len())),
-                ("ctr", Value::from(self.watchtower_updated)),
+                ("ctr", Value::from(self.containers_updated)),
             ],
         );
         if self.warnings.is_empty() {
@@ -160,6 +160,17 @@ impl Updates<'_> {
         }
         self.begin_marker(proof)
             .map_err(|error| RunFailure { error, safe: true })?;
+        if !self.kinds.system {
+            // Only the containers: no AIO backup, no apt.
+            self.container_stage()?;
+            self.final_stages()?;
+            self.finish_marker();
+            self.report_completion(
+                "AXIOM container updates completed",
+                "Only the container update was requested.",
+            );
+            return Ok(());
+        }
 
         let aio_status = self.attempt_aio_backup(proof);
         if aio_status == 2 && self.aio_status == AioBackup::Blocked {

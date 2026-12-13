@@ -1,9 +1,11 @@
-//! The update rollback: before the image stages every container's image is
-//! recorded and held under a tag; afterwards the old image of each changed
-//! container stays tagged `axiom-rollback/<container>:previous`, and
-//! `axiom updates rollback` shows the commands that put it back. This is a
-//! safety net and never fails an update. The image can go back, the data
-//! cannot.
+//! The update rollback: before the pull of the container updates every
+//! container's image is recorded and held under a tag; after the restart the
+//! old image of each changed container stays tagged
+//! `axiom-rollback/<container>:previous`, and `axiom updates rollback` shows
+//! the commands that put it back. The record travels between the two phases
+//! in `image-pending.tsv`. When the checks after the restart fail,
+//! [`Rollback::revert`] puts the old images back by itself. The image can go
+//! back, the data cannot.
 
 use crate::error::Result;
 use crate::exec::{Command, LogOptions, run_logged};
@@ -19,6 +21,7 @@ const REPOSITORY: &str = "axiom-rollback";
 const PS_LIMIT: Duration = Duration::from_secs(15);
 const INSPECT_LIMIT: Duration = Duration::from_secs(30);
 const TAG_LIMIT: Duration = Duration::from_secs(15);
+const REVERT_LIMIT: Duration = Duration::from_mins(10);
 
 /// A container as recorded before the image stages.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +52,25 @@ fn repository(name: &str) -> String {
     format!("{REPOSITORY}/{}", name.to_lowercase())
 }
 
-/// Records the images before the image stages and keeps what changed after.
+/// What [`Rollback::finish`] found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Finished {
+    /// Containers that were recorded before the pull.
+    pub scanned: usize,
+    /// Containers whose image changed: name, reference, new short id.
+    pub changed: Vec<(String, String, String)>,
+    /// Containers with a kept old image (this night's and earlier ones).
+    pub kept: usize,
+}
+
+/// What [`Rollback::revert`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reverted {
+    pub done: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// Records the images before the pull and keeps what changed after.
 pub struct Rollback<'a> {
     env: &'a Env<'a>,
     before: BTreeMap<String, Seen>,
@@ -79,14 +100,14 @@ impl<'a> Rollback<'a> {
     }
 
     /// One entry per running container that AXIOM does not leave to someone
-    /// else (AIO manages its own containers; Watchtower itself is skipped).
+    /// else (AIO manages its own containers).
     fn inspect(&self) -> Option<Vec<(String, Seen)>> {
         let names = self.run(PS_LIMIT, &["ps", "--format", "{{.Names}}"])?;
         let names = names.combined();
         let names: Vec<&str> = names
             .lines()
             .filter(|n| valid_container(n))
-            .filter(|n| !n.starts_with("nextcloud-aio-") && *n != "watchtower")
+            .filter(|n| !n.starts_with("nextcloud-aio-"))
             .collect();
         if names.is_empty() {
             return None;
@@ -117,8 +138,8 @@ impl<'a> Rollback<'a> {
         )
     }
 
-    /// Before the image stages: remembers every container's image and holds
-    /// it under the tag `candidate`. Never fails.
+    /// Before the pull: remembers every container's image and holds it under
+    /// the tag `candidate`. Never fails.
     pub fn snapshot(&mut self) {
         self.before.clear();
         self.active = false;
@@ -158,13 +179,107 @@ impl<'a> Rollback<'a> {
         lines
     }
 
-    /// After the image stages: every container whose image changed keeps its
-    /// old image under `previous` and gets a line in the state file; the
-    /// `candidate` tags go. Never fails.
-    pub fn finish(&mut self, now: i64) {
-        if !self.active {
-            return;
+    /// Writes the record of the pull (after it succeeded) for the restart
+    /// that follows the backup. A failed write is a warning: the restart then
+    /// finds no pending update and changes nothing.
+    pub fn save_pending(&self, now: i64) -> bool {
+        let mut text = format!("# pulled {now}\n");
+        for (name, seen) in &self.before {
+            text.push_str(
+                &[
+                    name.as_str(),
+                    &seen.reference,
+                    &seen.id,
+                    &seen.files,
+                    &seen.service,
+                    &seen.project,
+                ]
+                .join("\t"),
+            );
+            text.push('\n');
         }
+        let file = self.env.paths.image_pending_file();
+        match fsutil::write_atomic(&file, text.as_bytes(), 0o600) {
+            Ok(()) => true,
+            Err(error) => {
+                self.env.logger.warn(&format!(
+                    "The record of the pulled images {} could not be written ({error}); the containers keep their images tonight.",
+                    file.display()
+                ));
+                false
+            }
+        }
+    }
+
+    /// Removes the pending record (a failed pull, or the update is done).
+    pub fn clear_pending(&self) {
+        let file = self.env.paths.image_pending_file();
+        if fs::symlink_metadata(&file).is_ok() {
+            let _ = fs::remove_file(&file);
+        }
+    }
+
+    /// Reads the record of the pull. `Err` carries the reason that there is
+    /// nothing to restart for (none, too old, unreadable); the old record is
+    /// removed when it is too old.
+    ///
+    /// # Errors
+    /// The reason text.
+    pub fn load_pending(&mut self, now: i64, max_age: i64) -> std::result::Result<(), String> {
+        self.before.clear();
+        self.active = false;
+        let file = self.env.paths.image_pending_file();
+        let regular = fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
+        if !regular {
+            return Err("no pulled container update is pending".to_owned());
+        }
+        let text = fs::read_to_string(&file)
+            .map_err(|e| format!("the record of the pulled images is unreadable ({e})"))?;
+        let mut lines = text.lines();
+        let pulled = lines
+            .next()
+            .and_then(|l| l.strip_prefix("# pulled "))
+            .and_then(|n| n.trim().parse::<i64>().ok())
+            .ok_or_else(|| "the record of the pulled images is malformed".to_owned())?;
+        if now - pulled > max_age {
+            self.clear_pending();
+            return Err(
+                "the pulled images are too old (the pull of an earlier night); nothing is restarted"
+                    .to_owned(),
+            );
+        }
+        for line in lines {
+            let mut f = line.splitn(6, '\t');
+            let (Some(name), Some(reference), Some(id)) = (f.next(), f.next(), f.next()) else {
+                continue;
+            };
+            if !valid_container(name) || !valid_image_id(id) {
+                continue;
+            }
+            self.before.insert(
+                name.to_owned(),
+                Seen {
+                    reference: reference.to_owned(),
+                    id: id.to_owned(),
+                    files: f.next().unwrap_or_default().to_owned(),
+                    service: f.next().unwrap_or_default().to_owned(),
+                    project: f.next().unwrap_or_default().to_owned(),
+                },
+            );
+        }
+        self.active = true;
+        Ok(())
+    }
+
+    /// After the restart: every container whose image changed keeps its old
+    /// image under `previous` and gets a line in the state file; the
+    /// `candidate` tags go. Never fails.
+    pub fn finish(&mut self, now: i64) -> Finished {
+        let mut found = Finished::default();
+        if !self.active {
+            return found;
+        }
+        found.scanned = self.before.len();
         self.active = false;
         let after: BTreeMap<String, String> = if let Some(found) = self.inspect() {
             found.into_iter().map(|(n, s)| (n, s.id)).collect()
@@ -194,6 +309,9 @@ impl<'a> Rollback<'a> {
                 if self.run(TAG_LIMIT, &["tag", &seen.id, &tag]).is_some() {
                     candidate_done = true;
                     let short = |id: &str| id.get(7..19).unwrap_or(id).to_owned();
+                    found
+                        .changed
+                        .push((name.clone(), seen.reference.clone(), short(new_id)));
                     lines.insert(
                         name.clone(),
                         [
@@ -240,7 +358,80 @@ impl<'a> Rollback<'a> {
                 file.display()
             ));
         }
+        found.kept = lines.len();
+        self.clear_pending();
+        found
     }
+
+    /// The restart failed its checks: every container whose image changed
+    /// gets its old image back (the `candidate` tag becomes the reference
+    /// again, the service is recreated without a pull). Data that a new
+    /// version already migrated is not touched; that stays a decision of
+    /// the operator.
+    pub fn revert(&mut self) -> Reverted {
+        let mut result = Reverted::default();
+        if !self.active {
+            return result;
+        }
+        let after: BTreeMap<String, String> = self
+            .inspect()
+            .map(|found| found.into_iter().map(|(n, s)| (n, s.id)).collect())
+            .unwrap_or_default();
+        let changed: Vec<(String, Seen)> = self
+            .before
+            .iter()
+            .filter(|(name, seen)| after.get(*name).is_some_and(|id| *id != seen.id))
+            .map(|(n, s)| (n.clone(), s.clone()))
+            .collect();
+        for (name, seen) in changed {
+            let candidate = format!("{}:candidate", repository(&name));
+            let usable = !seen.files.is_empty()
+                && !seen.service.is_empty()
+                && seen.files != "<no value>"
+                && self
+                    .run(TAG_LIMIT, &["tag", &candidate, &seen.reference])
+                    .is_some();
+            if !usable {
+                result.failed.push(name);
+                continue;
+            }
+            let mut args: Vec<String> = vec!["compose".to_owned()];
+            if !seen.project.is_empty() && valid_project(&seen.project) {
+                args.push("-p".to_owned());
+                args.push(seen.project.clone());
+            }
+            for file in seen.files.split(',') {
+                args.push("-f".to_owned());
+                args.push(file.to_owned());
+            }
+            args.extend(
+                [
+                    "up",
+                    "-d",
+                    "--no-deps",
+                    "--force-recreate",
+                    "--pull",
+                    "never",
+                ]
+                .map(str::to_owned),
+            );
+            args.push(seen.service.clone());
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            if self.run(REVERT_LIMIT, &refs).is_some() {
+                result.done.push(name);
+            } else {
+                result.failed.push(name);
+            }
+        }
+        result
+    }
+}
+
+fn valid_project(project: &str) -> bool {
+    project.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && project
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
 }
 
 /// The containers whose old image is recorded but gone (`docker image
@@ -331,12 +522,7 @@ pub fn show(env: &Env<'_>, out: &mut dyn Write) -> Result<()> {
         }
         let _ = writeln!(out, "  docker tag {repo}:previous {reference}");
         if !files.is_empty() && !service.is_empty() && files != "<no value>" {
-            let valid_project = project
-                .starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-                && project.chars().all(|c| {
-                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-')
-                });
-            let project_option = if valid_project {
+            let project_option = if valid_project(project) {
                 format!("-p {project} ")
             } else {
                 String::new()
@@ -358,7 +544,7 @@ pub fn show(env: &Env<'_>, out: &mut dyn Write) -> Result<()> {
     }
     let _ = writeln!(
         out,
-        "\nNotes: Watchtower fetches the newest image again at its next run; pin the tag in the Compose file or pause the updates until the problem is solved."
+        "\nNotes: the next night pulls the newest image again; pin the tag in the Compose file or put the project on the exclusion list (updates.exclude) until the problem is solved."
     );
     let _ = writeln!(
         out,

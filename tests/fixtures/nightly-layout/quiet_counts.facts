@@ -1,4 +1,4 @@
-watchtower_counts	9|0|0|0
+container_counts	9|0|0|0
 aio_backup	confirmed
 nextcloud_version	35.0.3|35.0.3
 backup_size	24.00 GB|1.00 MB

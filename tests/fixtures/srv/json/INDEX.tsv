@@ -41,7 +41,6 @@ systemctl-is-system-running.txt	exit 0	systemctl is-system-running
 ip-j-6-addr-show-scope-global.txt	exit 0	ip -j -6 addr show scope global
 journalctl-k-p-warning-o-json.txt	exit 0	journalctl -k -p warning --since -3 days --no-pager -o json -n 20
 journalctl-b-0-p-err-o-json.txt	exit 0	journalctl -b 0 -p err -n 20 --no-pager -o json
-docker-compose-config-format-json-watchtower.txt	exit 0	docker compose -f /opt/docker/watchtower/compose.yml config --format json (environment redacted)
 borg-create-json.txt	exit 0	borg create --json ::t1 /tmp/tmp.XXXXXXXXXX/src
 borg-create-stats.stderr.txt	exit 0	borg create --stats --compression zstd,3 ::t2 /tmp/tmp.XXXXXXXXXX/src
 borg-create-json-log-json.txt	exit 0	borg create --json --log-json ::t3 /tmp/tmp.XXXXXXXXXX/src

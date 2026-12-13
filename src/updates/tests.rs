@@ -85,6 +85,7 @@ impl Rig {
             clock: AtomicI64::new(NOW),
             lists: Lists {
                 compose: vec!["/srv/a/compose.yml".to_owned()],
+                excluded: Vec::new(),
                 healthchecks: Vec::new(),
             },
         }
@@ -181,10 +182,6 @@ fn a_busy_aio_repository_only_skips_the_backup_and_the_run_goes_on() {
     let titles = rig.titles();
     assert!(
         titles.contains(&"AXIOM AIO backup skipped".to_owned()),
-        "{titles:?}"
-    );
-    assert!(
-        titles.contains(&"AXIOM Watchtower updates deferred".to_owned()),
         "{titles:?}"
     );
     assert_eq!(titles.last().unwrap(), "AXIOM update checks completed");
@@ -465,8 +462,6 @@ mod check_command {
     use super::*;
     use crate::testing::Bench;
 
-    const GOOD_COMPOSE: &str = r#"{"services":{"watchtower":{"image":"nickfedor/watchtower:latest","container_name":"watchtower","restart":"no","volumes":[{"type":"bind","source":"/var/run/docker.sock","target":"/var/run/docker.sock"}],"environment":{"WATCHTOWER_CLEANUP":"false","WATCHTOWER_DISABLE_CONTAINERS":"watchtower","WATCHTOWER_INCLUDE_STOPPED":"true","WATCHTOWER_NO_STARTUP_MESSAGE":"true","WATCHTOWER_RUN_ONCE":"true"}}}}"#;
-
     fn run(b: &Bench) -> (Result<(), String>, String) {
         let facts = crate::record::Facts::none();
         let env = Env {
@@ -487,12 +482,8 @@ mod check_command {
 
     fn prepared() -> Bench {
         let b = Bench::new();
-        b.write("opt/docker/watchtower/compose.yml", "services: {}\n");
         b.route("docker info", "ok\n");
-        b.route(
-            "docker compose -f /opt/docker/watchtower/compose.yml config --format json",
-            GOOD_COMPOSE,
-        );
+        b.route("docker compose version", "Docker Compose version v2\n");
         b
     }
 
@@ -502,29 +493,21 @@ mod check_command {
         let (result, text) = run(&b);
         assert_eq!(result, Ok(()), "{text}");
         assert!(text.contains("[ok] docker: the daemon answers\n"));
-        assert!(text.contains("[ok] watchtower: the Compose file matches the reviewed policy\n"));
+        assert!(text.contains("[ok] compose: docker compose is available\n"));
         assert!(text.contains("[ok] rollback: every recorded old image is kept\n"));
         assert!(text.contains("[note] backup: No confirmed successful backup is recorded."));
     }
 
     #[test]
-    fn a_deviating_watchtower_file_fails_with_the_reason() {
+    fn a_missing_compose_plugin_fails() {
         let b = prepared();
-        b.route(
-            "docker compose -f /opt/docker/watchtower/compose.yml config --format json",
-            &GOOD_COMPOSE.replace(
-                "\"WATCHTOWER_RUN_ONCE\":\"true\"",
-                "\"WATCHTOWER_RUN_ONCE\":\"false\"",
-            ),
-        );
+        b.route_exit("docker compose version", 1, "");
         let (result, text) = run(&b);
         assert_eq!(
             result,
             Err("1 precondition(s) of the updates are not met.".to_owned())
         );
-        assert!(
-            text.contains("[fail] watchtower: The resolved Watchtower Compose file does not match")
-        );
+        assert!(text.contains("[fail] compose: docker compose does not answer\n"));
     }
 
     #[test]
@@ -549,7 +532,7 @@ mod check_command {
         let (result, text) = run(&b);
         assert!(result.is_err());
         assert!(text.contains("[fail] docker: the daemon does not answer\n"));
-        assert!(text.contains("[fail] watchtower: not checked (Docker is not reachable)\n"));
+        assert!(text.contains("[fail] compose: not checked (Docker is not reachable)\n"));
     }
 }
 
@@ -793,40 +776,58 @@ fn when_the_old_image_cannot_be_kept_the_candidate_tag_stays() {
     assert!(!rig.calls().iter().any(|c| c.contains("rmi")));
 }
 
-mod watchtower_end {
+mod containers_two_phase {
     use super::*;
 
-    const GOOD_COMPOSE: &str = r#"{"services":{"watchtower":{"image":"nickfedor/watchtower:latest","container_name":"watchtower","restart":"no","volumes":[{"type":"bind","source":"/var/run/docker.sock","target":"/var/run/docker.sock"}],"environment":{"WATCHTOWER_CLEANUP":"false","WATCHTOWER_DISABLE_CONTAINERS":"watchtower","WATCHTOWER_INCLUDE_STOPPED":"true","WATCHTOWER_NO_STARTUP_MESSAGE":"true","WATCHTOWER_RUN_ONCE":"true"}}}}"#;
-    const WAIT_INSPECT: &str =
-        "docker inspect --format {{.State.Status}} {{.State.ExitCode}} watchtower";
-    const AGAIN_INSPECT: &str = "docker inspect --format {{.State.Status}} watchtower";
+    const FILE: &str = "/srv/a/compose.yml";
+    const PS_ALL: &str = "docker ps -a --format {{.Names}}|{{.State}}|{{.Status}}|{{.Label \"com.docker.compose.project.config_files\"}}";
+    const INSPECT: &str = "docker inspect --format {{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}} web";
 
-    /// A rig up to the wait of the one-shot container; `wait` and the
-    /// inspection after it are given.
-    fn rig_after(wait: i32, inspected: (i32, &str)) -> Rig {
-        let rig = Rig::new();
-        rig.bench
-            .write("opt/docker/watchtower/compose.yml", "services: {}\n");
-        let r = &rig.bench.runner;
-        answer(
-            r,
-            "docker compose -f /opt/docker/watchtower/compose.yml config --format json",
-            0,
-            GOOD_COMPOSE,
-        );
-        for line in [
-            "docker compose -f /opt/docker/watchtower/compose.yml pull -q watchtower",
-            "docker compose -f /opt/docker/watchtower/compose.yml up -d --force-recreate --no-deps watchtower",
-            "docker stop watchtower",
-        ] {
-            answer(r, line, 0, "");
-        }
-        answer(r, "docker wait watchtower", wait, "");
-        answer(r, WAIT_INSPECT, inspected.0, inspected.1);
-        rig
+    fn old() -> String {
+        format!("sha256:{}", "a".repeat(64))
     }
 
-    fn outcome(rig: &Rig) -> Result<(), String> {
+    fn new() -> String {
+        format!("sha256:{}", "b".repeat(64))
+    }
+
+    fn pending(rig: &Rig, pulled: i64) {
+        rig.bench.write(
+            "var/lib/axiom/image-pending.tsv",
+            &format!(
+                "# pulled {pulled}\nweb\timg:1\t{}\t{FILE}\tweb\tproj\n",
+                old()
+            ),
+        );
+    }
+
+    fn pulled_rig(rig: &Rig) {
+        let r = &rig.bench.runner;
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj\n", old()),
+        );
+        answer(
+            r,
+            &format!("docker tag {} axiom-rollback/web:candidate", old()),
+            0,
+            "",
+        );
+    }
+
+    fn pull_result(rig: &Rig) -> Result<(), String> {
+        let env = rig.env(rig.bench.runner.as_ref());
+        containers::pull(&env, &rig.lists, NOW)
+    }
+
+    fn stage(rig: &mut Rig) -> Result<(), RunFailure> {
+        let file = rig.bench.dir.path().join("facts");
+        std::fs::create_dir_all(rig.bench.paths.state_dir()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        rig.facts = Facts::at(file);
         let env = rig.env(rig.bench.runner.as_ref());
         let clock = || NOW;
         let sleep = |_: Duration| {};
@@ -834,62 +835,187 @@ mod watchtower_end {
         let mut updates = Updates::new(
             &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
         );
-        updates.run_watchtower_locked()
-    }
-
-    fn stopped(rig: &Rig) -> bool {
-        rig.calls().iter().any(|c| c == "docker stop watchtower")
+        updates.container_stage()
     }
 
     #[test]
-    fn an_exited_container_is_not_stopped_again_and_a_failed_exit_is_reported() {
-        let rig = rig_after(0, (0, "exited 1\n"));
-        let error = outcome(&rig).unwrap_err();
-        assert_eq!(
-            error,
-            "Watchtower exited unsuccessfully (state: exited, exit: 1)."
+    fn a_successful_pull_records_the_images_for_the_restart() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pulled_rig(&rig);
+        answer(
+            &rig.bench.runner,
+            &format!("docker compose -f {FILE} pull"),
+            0,
+            "",
         );
-        assert!(!stopped(&rig));
+        pull_result(&rig).unwrap();
+        let record = rig.bench.read("var/lib/axiom/image-pending.tsv");
+        assert!(
+            record.starts_with(&format!("# pulled {NOW}\nweb\timg:1\t")),
+            "{record}"
+        );
+        assert!(!rig.calls().iter().any(|c| c.contains(" up ")));
     }
 
     #[test]
-    fn a_container_that_still_runs_is_stopped_and_the_result_says_so() {
-        let rig = rig_after(1, (0, "running 0\n"));
-        answer(&rig.bench.runner, AGAIN_INSPECT, 0, "exited\n");
-        let error = outcome(&rig).unwrap_err();
+    fn a_failed_pull_ends_the_phase_and_keeps_the_rollback_images() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pulled_rig(&rig);
+        // A record of an earlier night must not survive a failed pull.
+        pending(&rig, NOW - 100);
+        answer(
+            &rig.bench.runner,
+            &format!("docker compose -f {FILE} pull"),
+            1,
+            "",
+        );
+        let error = pull_result(&rig).unwrap_err();
         assert!(
-            error.contains("did not complete successfully before its wait timeout")
-                && error.ends_with("The container was stopped."),
+            error.contains("docker compose pull failed for /srv/a/compose.yml"),
             "{error}"
         );
-        assert!(stopped(&rig));
+        assert!(!rig.bench.paths.image_pending_file().exists());
+        assert!(!rig.calls().iter().any(|c| c.contains("rmi")));
     }
 
     #[test]
-    fn an_unknown_state_stops_the_container_and_the_stop_is_checked() {
-        for (again, certain) in [
-            ((0, "exited\n"), true),
-            ((0, "running\n"), false),
-            ((1, "exited\n"), false),
-        ] {
-            let rig = rig_after(0, (1, ""));
-            answer(&rig.bench.runner, AGAIN_INSPECT, again.0, again.1);
-            let error = outcome(&rig).unwrap_err();
-            assert!(
-                error.starts_with("Could not inspect the Watchtower container after its wait."),
-                "{error}"
-            );
-            assert_eq!(
-                error.contains("The container was stopped."),
-                certain,
-                "{error}"
-            );
-            assert_eq!(
-                error.contains("could NOT be confirmed as stopped"),
-                !certain,
-                "{error}"
-            );
-            assert!(stopped(&rig));
-        }
+    fn excluded_projects_are_not_pulled() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        rig.lists.excluded = vec![FILE.to_owned()];
+        pull_result(&rig).unwrap();
+        assert!(rig.calls().is_empty(), "{:?}", rig.calls());
     }
+
+    #[test]
+    fn without_a_pending_pull_nothing_restarts() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        stage(&mut rig).unwrap();
+        assert!(rig.calls().is_empty());
+        // A record of an earlier night is dropped.
+        pending(&rig, NOW - 31 * 3600);
+        stage(&mut rig).unwrap();
+        assert!(rig.calls().is_empty());
+        assert!(!rig.bench.paths.image_pending_file().exists());
+    }
+
+    #[test]
+    fn a_healthy_restart_keeps_the_old_image_and_reports_the_update() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pending(&rig, NOW - 3600);
+        let r = &rig.bench.runner;
+        answer(r, &format!("docker compose -f {FILE} up -d"), 0, "");
+        answer(
+            r,
+            PS_ALL,
+            0,
+            &format!("web|running|Up 5 seconds (healthy)|{FILE}\n"),
+        );
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
+        );
+        answer(
+            r,
+            &format!("docker tag {} axiom-rollback/web:previous", old()),
+            0,
+            "",
+        );
+        answer(r, "docker rmi axiom-rollback/web:candidate", 0, "");
+        stage(&mut rig).unwrap();
+        let facts = rig.facts.read();
+        assert!(facts.contains("container_counts\t1|1|0|1\n"), "{facts}");
+        assert!(
+            facts.contains("container_update\tweb|img:1|bbbbbbbbbbbb\n"),
+            "{facts}"
+        );
+        assert!(
+            rig.bench
+                .read("var/lib/axiom/image-rollback.tsv")
+                .starts_with("web\timg:1\t")
+        );
+        assert!(!rig.bench.paths.image_pending_file().exists());
+    }
+
+    #[test]
+    fn a_failed_check_puts_the_old_image_back_and_alerts() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pending(&rig, NOW - 3600);
+        let r = &rig.bench.runner;
+        answer(r, &format!("docker compose -f {FILE} up -d"), 0, "");
+        answer(
+            r,
+            PS_ALL,
+            0,
+            &format!("web|restarting|Restarting (1) 2 seconds ago|{FILE}\n"),
+        );
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
+        );
+        answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+        answer(
+            r,
+            &format!(
+                "docker compose -p proj -f {FILE} up -d --no-deps --force-recreate --pull never web"
+            ),
+            0,
+            "",
+        );
+        let failure = stage(&mut rig).unwrap_err();
+        assert!(!failure.safe);
+        assert!(
+            failure.error.message().contains("Rolled back: web."),
+            "{}",
+            failure.error.message()
+        );
+        assert!(
+            rig.titles()
+                .contains(&"AXIOM container update rolled back".to_owned())
+        );
+        assert!(
+            rig.calls()
+                .iter()
+                .any(|c| c.contains("--force-recreate --pull never web"))
+        );
+    }
+}
+
+#[test]
+fn update_kinds_are_read_from_only_and_skip() {
+    let all = Kinds::ALL;
+    assert_eq!(Kinds::parse(&[]), Ok(all));
+    assert_eq!(
+        Kinds::parse(&["--only", "containers"]),
+        Ok(Kinds {
+            system: false,
+            containers: true
+        })
+    );
+    assert_eq!(
+        Kinds::parse(&["--skip", "containers"]),
+        Ok(Kinds {
+            system: true,
+            containers: false
+        })
+    );
+    assert_eq!(Kinds::parse(&["--only", "system,containers"]), Ok(all));
+    assert!(Kinds::parse(&["--skip", "system,containers"]).is_err());
+    assert!(
+        Kinds::parse(&["--only", "watchtower"])
+            .unwrap_err()
+            .contains("unknown update kind")
+    );
+    assert!(Kinds::parse(&["--only"]).is_err());
 }
