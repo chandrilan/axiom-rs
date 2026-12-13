@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-13)
 
 - fix(tick): auf einem `storage-node` startet der Takt keinen Monitor mehr (auf dem Pi meldete er Server-Probleme)
 - feat(help): `axiom help` neu: nach Aufgaben gruppiert, jeder Befehl mit allen Unterbefehlen, Erklärung und Maschine (Server, Pi); `axiom COMMAND --help` und `axiom help COMMAND` mit Beispielen. Übersicht und Befehlsseiten kommen aus einer Tabelle
