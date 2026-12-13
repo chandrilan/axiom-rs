@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- feat(help): `axiom help` neu: nach Aufgaben gruppiert, jeder Befehl mit allen Unterbefehlen, Erklärung und Maschine (Server, Pi); `axiom COMMAND --help` und `axiom help COMMAND` mit Beispielen. Übersicht und Befehlsseiten kommen aus einer Tabelle
+- fix(cli): ein falscher oder unvollständiger Unterbefehl zeigt die Seite des Befehls und nennt die Eingabe. Ein Befehl ohne Unterbefehl ist kein Fehler mehr: `aio`, `dyndns`, `previews`, `tools`, `timeshift` zeigen `status`, `reboot` `evaluate`, `updates` `check`, `config` und `lists` `validate`; die übrigen zeigen ihre Seite
+
 ## 0.2.2 (2026-12-13)
 
 - fix(cli): jedes Wort der Hilfeübersicht ist ein bekannter Befehl. `axiom apps`, `backup`, `borg`, `updates`, `aio`, `reboot`, `previews`, `dyndns`, `tools`, `config`, `storage` ohne Unterbefehl meldeten „Unknown command“; jetzt zeigen sie ihre Unterbefehle und enden mit „Missing subcommand“ (Exit 2), ohne etwas zu starten. Die lesenden Wörter laufen wie die Hilfe sagt: `axiom state` = `state show`, `axiom offsite` = `offsite check`, `axiom monitor` = `monitor status`. Ein Test prüft alle Wörter der Übersicht

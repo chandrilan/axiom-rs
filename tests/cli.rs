@@ -57,7 +57,7 @@ fn the_help_lists_the_night_the_tick_and_the_recovery() {
         "  tick ",
         "  schedule ",
         "  boot recover ",
-        "  status,",
+        "  status ",
     ] {
         assert!(text.contains(command), "{command}: {text}");
     }
@@ -67,9 +67,9 @@ fn the_help_lists_the_night_the_tick_and_the_recovery() {
 fn the_new_commands_are_listed_in_the_help() {
     for (command, line) in [
         ("state", "state show [--json]"),
-        ("status", "status [--json]"),
-        ("storage", "storage pull | storage scrub"),
-        ("disk-check", "disk-check [--boot]"),
+        ("status", "status --json"),
+        ("storage", "storage scrub --dry-run"),
+        ("disk-check", "disk-check --boot"),
     ] {
         let out = axiom(&["help", command]);
         let text = String::from_utf8_lossy(&out.stdout);

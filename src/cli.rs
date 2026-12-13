@@ -5,7 +5,6 @@ use crate::config::Config;
 use crate::fsutil::OwnerCheck;
 use crate::paths::Paths;
 use crate::redact::Redactor;
-use help::USAGE;
 use jiff::tz::TimeZone;
 use std::io::Write;
 
@@ -61,6 +60,27 @@ pub fn run(
         let _ = write!(out, "{text}");
         return 0;
     }
+    // `axiom COMMAND --help` shows the page of the command and starts nothing.
+    if let [name, rest @ ..] = words.as_slice()
+        && (rest.iter().any(|w| matches!(*w, "--help" | "-h"))
+            || (rest == ["help"] && *name != "schedule"))
+        && let Some(text) = help::command(name)
+    {
+        let _ = write!(out, "{text}");
+        return 0;
+    }
+    // A bare command with a read-only answer gives it.
+    if let [name] = words.as_slice()
+        && let Some(sub) = match *name {
+            "aio" | "dyndns" | "previews" | "tools" | "timeshift" => Some("status"),
+            "reboot" => Some("evaluate"),
+            "updates" => Some("check"),
+            "config" | "lists" => Some("validate"),
+            _ => None,
+        }
+    {
+        words.push(sub);
+    }
     if !matches!(
         words.as_slice(),
         [] | [
@@ -89,7 +109,7 @@ pub fn run(
     }
     match words.as_slice() {
         [] | ["help" | "--help" | "-h"] => {
-            let _ = write!(out, "{USAGE}");
+            let _ = write!(out, "{}", help::overview());
             0
         }
         ["help", "--all"] => {
@@ -147,11 +167,7 @@ pub fn run(
                 _ => None,
             };
             let Some(mode) = mode else {
-                let _ = writeln!(
-                    err,
-                    "axiom: ERROR: Usage: axiom self-update [--check|--build|--rollback]"
-                );
-                return 2;
+                return wrong_usage(err, "self-update", rest);
             };
             let result = require_root(owner)
                 .and_then(|()| ops::self_update(paths, owner, debug, clock, mode, out));
@@ -172,10 +188,6 @@ pub fn run(
                 Err(error) => fail(err, &error),
             }
         }
-        ["signups", ..] => {
-            let _ = writeln!(err, "axiom: ERROR: Usage: axiom signups notify|rebuild");
-            2
-        }
         ["diagnose", rest @ ..] if rest.is_empty() || rest == ["--print"] => {
             let result = (|| {
                 require_root(owner)?;
@@ -186,10 +198,6 @@ pub fn run(
                 Ok(()) => 0,
                 Err(error) => fail(err, &error),
             }
-        }
-        ["diagnose", ..] => {
-            let _ = writeln!(err, "axiom: ERROR: Usage: axiom diagnose [--print]");
-            2
         }
         ["setup"] | ["setup", "--enable-timers"] => {
             match ops::setup(paths, owner, debug, clock, words.len() == 2) {
@@ -263,13 +271,6 @@ pub fn run(
                 Err(error) => fail(err, &error),
             }
         }
-        ["apps", "update", other, ..] => {
-            let _ = writeln!(
-                err,
-                "axiom: ERROR: Unknown option for apps update: {other}."
-            );
-            2
-        }
         ["borg", "check", rest @ ..] if rest.len() <= 1 => {
             let depth = match rest {
                 [] => Ok(None),
@@ -278,10 +279,7 @@ pub fn run(
                 [other, ..] => Err(*other),
             };
             match depth {
-                Err(other) => {
-                    let _ = writeln!(err, "axiom: ERROR: Unknown option for borg check: {other}.");
-                    2
-                }
+                Err(other) => wrong_usage(err, "borg", &["check", other]),
                 Ok(depth) => {
                     let result = (|| {
                         require_root(owner)?;
@@ -294,10 +292,6 @@ pub fn run(
                     }
                 }
             }
-        }
-        ["borg", "check", other, ..] => {
-            let _ = writeln!(err, "axiom: ERROR: Unknown option for borg check: {other}.");
-            2
         }
         ["offsite"] | ["offsite", "serve" | "check"] => {
             // Bare `offsite` is the read-only rehearsal, as the help says.
@@ -363,11 +357,7 @@ pub fn run(
             };
             let too_many = matches!(rest, ["info" | "alert", _, _, ..]);
             let Some(level) = level.filter(|_| !too_many) else {
-                let _ = writeln!(
-                    err,
-                    "axiom: ERROR: Usage: axiom notify test [info|alert] [TEXT]"
-                );
-                return 2;
+                return wrong_usage(err, "notify", &words[1..]);
             };
             let text = text.map_or("This is a test message. No action is required.", |t| *t);
             let result = (|| {
@@ -388,13 +378,6 @@ pub fn run(
                 Ok(()) => 0,
                 Err(error) => fail(err, &error),
             }
-        }
-        ["lists", ..] => {
-            let _ = writeln!(
-                err,
-                "axiom: ERROR: Usage: axiom lists validate [--syntax-only]"
-            );
-            2
         }
         ["notify", "nightly-sample"] => {
             let result = (|| {
@@ -512,11 +495,7 @@ pub fn run(
                     | ["setup", "--restore", _]
             ) =>
         {
-            let _ = writeln!(
-                err,
-                "axiom: ERROR: Usage: axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]"
-            );
-            2
+            wrong_usage(err, "timeshift", rest)
         }
         ["timeshift", rest @ ..] => {
             let result = (|| {
@@ -538,21 +517,6 @@ pub fn run(
         ["history", "import"] => history_import(None, paths, owner, out, err),
         ["history", "import", dir] => history_import(Some(dir), paths, owner, out, err),
         ["history"] | ["history", "status"] => history_status(paths, owner, clock, out, err),
-        ["history", ..] => {
-            let _ = writeln!(
-                err,
-                "axiom: ERROR: Usage: axiom history [status|import [DIR]|show [--month YYYY-MM] [--kind KIND] [--grep TEXT] [--days N]]"
-            );
-            2
-        }
-        // A bare word of the overview (`axiom apps`, `axiom dyndns` ...) is no
-        // unknown command: show what it knows, never guess an action.
-        [name] if help::command(name).is_some() => {
-            let text = help::command(name).unwrap_or_default();
-            let _ = write!(err, "{text}");
-            let _ = writeln!(err, "axiom: ERROR: Missing subcommand for '{name}'.");
-            2
-        }
         // The job names of `axiom schedule` are no commands; say what is meant.
         [job @ ("storage-pull" | "storage-scrub")] => {
             let command = job.replacen('-', " ", 1);
@@ -562,8 +526,14 @@ pub fn run(
             );
             2
         }
+        // A group without a harmless default: show its page, start nothing.
+        [name] if help::find(name).is_some() => {
+            let _ = write!(out, "{}", help::command(name).unwrap_or_default());
+            0
+        }
+        [name, rest @ ..] if help::find(name).is_some() => wrong_usage(err, name, rest),
         _ => {
-            let _ = write!(err, "{USAGE}");
+            let _ = write!(err, "{}", help::overview());
             let _ = writeln!(err, "axiom: ERROR: Unknown command.");
             // A dry remark, only for a person at an interactive terminal.
             if let Some(remark) = crate::egg::unknown_command(
@@ -575,6 +545,17 @@ pub fn run(
             2
         }
     }
+}
+
+/// The page of the command, then what was wrong.
+fn wrong_usage(err: &mut dyn Write, name: &str, rest: &[&str]) -> u8 {
+    let _ = writeln!(err, "{}", help::command(name).unwrap_or_default());
+    let _ = writeln!(
+        err,
+        "axiom: ERROR: Unknown or incomplete: 'axiom {name} {}'.",
+        rest.join(" ")
+    );
+    2
 }
 
 /// A line after `axiom status` on a special day, only on an interactive
@@ -819,12 +800,15 @@ fn monitor_command(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
+    if !matches!(
+        args,
+        [] | ["status" | "release" | "hold" | "run" | "log-sample"]
+            | ["hold" | "log-sample", _]
+            | ["run", "--dry-run"]
+    ) {
+        return wrong_usage(err, "monitor", args);
+    }
     let result = (|| -> crate::error::Result<()> {
-        let usage = || {
-            crate::error::Error::usage(
-                "Usage: axiom monitor [status|hold [MINUTES]|release|run --dry-run|log-sample [SINCE]]",
-            )
-        };
         match args {
             [] | ["status"] => {
                 require_root(owner)?;
@@ -864,7 +848,7 @@ fn monitor_command(
                 crate::exec::require_tools(crate::exec::PRODUCTION_PATH, &["docker"])?;
                 let _ = write!(out, "{}", ops::log_sample(paths, since));
             }
-            _ => return Err(usage()),
+            _ => {}
         }
         Ok(())
     })();
@@ -970,9 +954,8 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_fits_on_one_screen_and_the_details_come_per_command() {
+    fn the_overview_is_readable_and_the_details_come_per_command() {
         let (_, out, _) = run_args(&["help"]);
-        assert!(out.lines().count() <= 30, "{out}");
         assert!(out.lines().all(|l| l.len() <= 80), "{out}");
         assert!(!out.contains("tick"), "internal commands stay hidden");
         let (_, all, _) = run_args(&["help", "--all"]);
@@ -986,11 +969,49 @@ mod tests {
     }
 
     #[test]
-    fn every_command_of_the_reference_is_in_the_overview_or_internal() {
+    fn every_command_of_the_table_is_listed_and_has_help() {
         let (_, all, _) = run_args(&["help", "--all"]);
-        for line in help::reference_lines() {
-            let first = line.split_whitespace().next().unwrap();
-            assert!(all.contains(first), "{first} is not listed");
+        assert!(all.lines().all(|l| l.len() <= 80), "{all}");
+        for command in help::COMMANDS {
+            assert!(
+                all.contains(&format!("\n  {}", command.name)),
+                "{}",
+                command.name
+            );
+            let (code, page, err) = run_args(&[command.name, "--help"]);
+            assert_eq!((code, err.as_str()), (0, ""), "{}", command.name);
+            assert!(page.lines().all(|l| l.len() <= 80), "{page}");
+        }
+    }
+
+    #[test]
+    fn a_bare_group_answers_without_an_error() {
+        for name in [
+            "apps", "backup", "borg", "boot", "notify", "signups", "storage",
+        ] {
+            let (code, out, err) = run_args(&[name]);
+            assert_eq!((code, err.as_str()), (0, ""), "{name}");
+            assert!(
+                out.starts_with(&format!("Usage: axiom {name} ...")),
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wrong_subcommand_shows_the_page_of_its_command() {
+        for command in help::COMMANDS {
+            // These take free words or have messages of their own.
+            if ["schedule", "upgrade-notes", "tick"].contains(&command.name) {
+                continue;
+            }
+            let (code, _, err) = run_args(&[command.name, "frobnicate"]);
+            assert_eq!(code, 2, "{}: {err}", command.name);
+            assert!(
+                err.contains(&format!("Usage: axiom {} ...", command.name)),
+                "{}: {err}",
+                command.name
+            );
         }
     }
 
@@ -1000,7 +1021,7 @@ mod tests {
         let (_, overview, _) = run_args(&["help"]);
         let words: Vec<&str> = overview
             .lines()
-            .filter(|line| line.starts_with("  "))
+            .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
             .flat_map(|line| {
                 let head = line.trim_start();
                 let end = head.find("  ").unwrap_or(head.len());
@@ -1049,7 +1070,7 @@ mod tests {
             assert_eq!(code, 2, "{args:?}");
             assert_eq!(out, "");
             assert!(err.contains("Usage: axiom"));
-            assert!(err.contains("Unknown command."));
+            assert!(err.contains("Unknown"), "{err}");
         }
     }
 
@@ -1149,10 +1170,7 @@ mod tests {
 
         let (code, _, err) = go(&["history", "frobnicate"]);
         assert_eq!(code, 2);
-        assert!(
-            err.contains("Usage: axiom history [status|import [DIR]|show"),
-            "{err}"
-        );
+        assert!(err.contains("Usage: axiom history ..."), "{err}");
         let (code, out, err) = go(&["history", "status"]);
         assert_eq!((code, err.as_str()), (0, ""));
         assert!(out.contains("  Events:  1\n"), "{out}");
@@ -1216,7 +1234,7 @@ mod tests {
         assert!(err.contains("axiom setup"), "{err}");
         let (code, _, err) = run_args(&["aio", "frobnicate"]);
         assert_eq!(code, 2);
-        assert!(err.contains("Unknown command."));
+        assert!(err.contains("Unknown or incomplete: 'axiom aio frobnicate'"));
     }
 
     #[test]
@@ -1248,15 +1266,16 @@ mod tests {
         assert_eq!(code, 2, "{err}");
         let (code, _, err) = run_args(&["updates", "frobnicate"]);
         assert_eq!(code, 2);
-        assert!(err.contains("Unknown command."));
+        assert!(err.contains("Unknown or incomplete: 'axiom updates frobnicate'"));
     }
 
     #[test]
     fn backup_run_without_an_installation_exits_with_3() {
         let (code, out, err) = run_args(&["backup", "run"]);
         assert_eq!((code, out.as_str()), (3, ""), "{err}");
-        let (code, _, _) = run_args(&["backup"]);
-        assert_eq!(code, 2);
+        let (code, out, _) = run_args(&["backup"]);
+        assert_eq!(code, 0);
+        assert!(out.starts_with("Usage: axiom backup ..."), "{out}");
     }
 
     #[test]
@@ -1290,14 +1309,10 @@ mod tests {
 
     #[test]
     fn signups_takes_exactly_notify_or_rebuild_and_needs_an_installation() {
-        for words in [
-            &["signups"][..],
-            &["signups", "other"],
-            &["signups", "notify", "now"],
-        ] {
+        for words in [&["signups", "other"][..], &["signups", "notify", "now"]] {
             let (code, _, err) = run_args(words);
             assert_eq!(code, 2, "{words:?}");
-            assert!(err.contains("Usage: axiom signups notify|rebuild"), "{err}");
+            assert!(err.contains("Usage: axiom signups ..."), "{err}");
         }
         for sub in ["notify", "rebuild"] {
             let (code, out, err) = run_args(&["signups", sub]);
@@ -1310,7 +1325,7 @@ mod tests {
         for words in [&["diagnose", "now"][..], &["diagnose", "--print", "x"]] {
             let (code, _, err) = run_args(words);
             assert_eq!(code, 2, "{words:?}");
-            assert!(err.contains("Usage: axiom diagnose [--print]"), "{err}");
+            assert!(err.contains("Usage: axiom diagnose ..."), "{err}");
         }
         for words in [&["diagnose"][..], &["diagnose", "--print"]] {
             let (code, out, err) = run_args(words);
@@ -1323,7 +1338,6 @@ mod tests {
         for words in [
             &["notify", "test", "info", "a", "b"][..],
             &["notify", "test", "x", "y"],
-            &["lists"],
             &["lists", "validate", "--all"],
         ] {
             let (code, _, _) = run_args(words);
@@ -1343,19 +1357,13 @@ mod tests {
     #[test]
     fn timeshift_checks_its_words_before_anything_else() {
         for words in [
-            &["timeshift"][..],
-            &["timeshift", "frobnicate"],
+            &["timeshift", "frobnicate"][..],
             &["timeshift", "setup", "--restore"],
             &["timeshift", "setup", "--dry-run", "x"],
         ] {
             let (code, out, err) = run_args(words);
             assert_eq!((code, out.as_str()), (2, ""), "{words:?}");
-            assert!(
-                err.contains(
-                    "Usage: axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]"
-                ),
-                "{err}"
-            );
+            assert!(err.contains("Usage: axiom timeshift ..."), "{err}");
         }
         let (code, _, err) = run_args(&["timeshift", "status"]);
         assert_eq!(code, 3, "{err}");

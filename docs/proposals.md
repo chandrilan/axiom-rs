@@ -30,6 +30,7 @@ Status: `open`, `approved`, `rejected`. Umgesetzte und entschiedene Vorschläge 
 | V-089 | Neu | Pi / Updates | **System-Updates des Pi über denselben apt-Schritt wie am Server** (Plan, Richtlinie, Meldung), weiterhin ohne selbsttätigen Neustart. | Gleiches Verhalten und gleiche Meldungen auf beiden Maschinen. Vorher klären, wie der Pi heute aktualisiert wird. | open |
 | V-090 | Neu | CLI / Aufbau | **Eine Befehlstabelle als einzige Quelle** für Aufruf, Übersicht, `help`, Rolle (V-086) und Probelauf. | Heute stehen die Befehle mehrfach getrennt (Zuordnung in `cli.rs`, `USAGE`, `INTERNAL`, `REFERENCE`); 0.2.2 musste Abweichungen dazwischen beheben. | open |
 | V-091 | Anderes Verhalten | CLI | **Befehle nach Aufgabe ordnen:** `status` (Zustand samt `health`, Monitor, offene Probleme), `check` (Einrichtung samt `config validate`, `lists validate`); `backup run/check/aio` (statt `backup`, `borg`, `aio`); `storage pull/scrub/check` (statt `disk-check`); `help --all` listet wirklich alle Befehle. | Zustand und Prüfung sind heute auf `status`, `check`, `health`, `monitor`, `diagnose` verteilt, Sicherung auf drei Wörter. `help --all` zeigt nur Übersicht und interne Befehle. | open |
+| V-092 | Anderes Verhalten | CLI / Hilfe | **Ausführliche, gegliederte Hilfe; jeder Hauptbefehl ohne Unterbefehl antwortet; falsche Unterbefehle zeigen die Hilfe des Befehls.** | Betreiber 2026-12-13. | approved |
 
 
 ## Für später (nach Abschluss des Neubaus)

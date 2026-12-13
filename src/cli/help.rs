@@ -1,122 +1,575 @@
-//! The help texts: a short grouped overview, the full reference per command
-//! (`axiom help COMMAND`) and the internal commands (`axiom help --all`).
+//! The help texts, all made from one table: the overview (`axiom help`), the
+//! page of one command (`axiom help COMMAND`, `axiom COMMAND --help`) and the
+//! list with the internal commands (`axiom help --all`).
 
-/// The overview that fits on one screen (V-073).
-pub(super) const USAGE: &str = "\
-Usage: axiom [--debug] COMMAND
+use std::fmt::Write as _;
 
-Overview
-  status, check      State of everything; is everything in place (read-only)
-  history, state     The event archive; all state files
-  monitor, health    Alerts and checks; SMART, RAID and kernel log
-Runs
-  nightly            The whole night: backup, updates, reboot decision, summary
-  backup, borg       Local Borg backup; check of both repositories
-  updates, apps      apt, Docker and container updates; Nextcloud apps
-  aio, timeshift     Nextcloud AIO backup; nightly Timeshift snapshot
-  reboot, previews   Reboot decision; Nextcloud previews
-  dyndns, tools      DynDNS update; versions of the core tools
-Schedule
-  schedule           Show or change when the jobs run
-Setup and maintenance
-  setup, config      Directories, configuration, systemd units and timers
-  lists, diagnose    Check the lists; redacted diagnostic export
-  self-update        Install the newest release
-  upgrade-notes      Checklists for major upgrades
-Storage and offsite
-  offsite            Rehearse the offsite gate on the server
-  storage, disk-check  Storage-node jobs (pull, scrub); the disk watch
+/// Widest line of any help text.
+const WIDTH: usize = 80;
+/// Column of the descriptions in the overview and on the command pages.
+const COLUMN: usize = 34;
 
-One command in detail: axiom help COMMAND      Internal ones: axiom help --all
-";
+const BOTH: &str = "server and Pi";
+const SERVER: &str = "server";
+const PI: &str = "Pi";
 
-/// The internal commands, shown only by `axiom help --all`.
-const INTERNAL: &str = "\
-Internal (started by timers, jobs and SSH, not for daily use)
-  tick               Timer entry point (every minute): start the jobs that are due
-  boot recover       Recover Docker, mounts, AIO and services after a boot
-  offsite serve      Forced command of backup-puller: serve one pull
-  signups            Sign-up page jobs (off by default)
-  notify             Send a test message or the nightly sample
-";
+/// One command with everything the help says about it.
+pub(super) struct Command {
+    pub name: &'static str,
+    group: &'static str,
+    summary: &'static str,
+    machine: &'static str,
+    /// Arguments after the name (empty: the bare command) and what they do.
+    pub usage: &'static [(&'static str, &'static str)],
+    examples: &'static [&'static str],
+    internal: bool,
+}
 
-/// Every command with its options, one line each (the source of `help COMMAND`).
-const REFERENCE: &str = "\
-  aio status        Show the Nextcloud AIO state (exit 1 unless ready)
-  aio backup [--dry-run]  Run and verify the AIO daily backup (with AIO's own updates)
-  config validate   Check the configuration files (syntax, rights, values)
-  health [status]   Show the open health findings
-  health run        Run the health checks (SMART, RAID, kernel log)
-  health accept     Accept today's SMART counters as the new baseline
-  history status    Show size, event count and time span of the archive
-  history show      Show the archive (--month, --kind, --grep, --days)
-  history import [DIR]  Import the Bash archive once (default: <state>/history; repeatable)
-  monitor status    Show the state of the monitor
-  monitor hold [MINUTES]  Silence monitor alerts (default 60, at most 1440)
-  monitor release   Remove the hold
-  monitor run [--dry-run]  Run all checks (dry run: only list the results)
-  backup run [--dry-run]  Run the local Borg backup (services stand still meanwhile)
-  updates simulate  Simulate and classify the apt changes; installs nothing
-  updates pull      Pull the container images before the backup (nightly step; a failure keeps everything as it is)
-  updates run [--only|--skip system,containers] [--dry-run]  Apply the policy-authorized updates (apt, Docker) and restart the containers with the pulled images
-  updates check     Check the preconditions of the updates (Docker, Compose, rollback tags, backup); changes nothing
-  updates rollback  Show the old images kept after container updates
-  dyndns update [--force]  Check the addresses; on a change update both INWX hosts (Caddy and LiveKit follow)
-  previews run      Generate Nextcloud previews now (waits for a maintenance run; the tick retries)
-  previews status   Show the last preview run
-  signups notify    Report the notices of the sign-up page (a tick job, off by default)
-  signups rebuild   Rebuild the sign-up stack from scratch (weekly tick job, off by default)
-  notify test [info|alert] [TEXT]  Send a test message
-  lists validate [--syntax-only]  Check the lists of targets, projects and URLs
-  check             Check that everything is in place (changes nothing)
-  config sync       Add the settings that are missing to the configuration files
-  config migrate    Convert the old config.conf, secrets.conf and lists to TOML (once)
-  diagnose [--print]  Write a redacted diagnostic export that may be passed on
-  dyndns status     Show the last DynDNS run and open problems
-  reboot evaluate   Show the reboot reasons and what blocks a reboot (never reboots)
-  reboot run [--test] [--dry-run]  Reboot the server if needed and safe (--test: also if not needed)
-  timeshift snapshot  Create the nightly Timeshift snapshot and prune old ones
-  timeshift status  Show device, snapshots, newest snapshot and deviations
-  timeshift setup [--dry-run|--restore FILE]  Set Timeshift up the way AXIOM needs it
-  apps update [--now] [--dry-run]  Update the Nextcloud apps on the configured weekday (--now: today)
-  borg check [--full|--quick]  Check both Borg repositories (default: by date)
-  offsite check     Rehearse the offsite gate (read-only)
-  offsite serve     Forced command of backup-puller: serve one pull (not for manual use)
-  storage pull | storage scrub [--dry-run]  Jobs of a storage-node (pull the second copy; Btrfs scrub)
-  disk-check [--boot]  Watch the data disk (SMART, Btrfs counters); any role
-  state show [--json]  Show all state files (readable, in order)
-  self-update [--check|--build|--rollback]  Install the newest release (--check: only look; --build: build the source; --rollback: back to axiom.prev)
-  schedule show --json  The schedule as JSON
-  tools check       Record the versions of the core tools, report changes, check smartd
-  tools status      Show the recorded tool versions
-  setup [--enable-timers]  Create directories, configuration and the systemd units (--enable-timers: start the timers)
-  upgrade-notes [AREA]  Short checklists for major upgrades (text only)
-  nightly [--dry-run]  Run the whole night: backup, Timeshift, updates, apps, reboot decision, summary (--dry-run: plan only)
-  notify nightly-sample  Send the nightly message once with example data (layout preview)
-  boot recover [--dry-run]  Recover Docker, mounts, AIO and services after a boot or an interrupted run
-  status [--json]   Show boot, runs, backups, incidents, AIO, services and schedules (read-only)
-  tick [--dry-run]  Timer entry point (every minute): start the jobs that are due
-  schedule [HELP]   Show or change when the jobs run (axiom schedule help)
-  version           Show the installed version
-  help              Show this help
-";
+macro_rules! command {
+    ($name:literal, $group:literal, $machine:ident, $summary:literal,
+     [$(($args:literal, $what:literal)),+ $(,)?], [$($example:literal),* $(,)?]
+     $(, $internal:ident)?) => {
+        Command {
+            name: $name,
+            group: $group,
+            summary: $summary,
+            machine: $machine,
+            usage: &[$(($args, $what)),+],
+            examples: &[$($example),*],
+            internal: command!(@internal $($internal)?),
+        }
+    };
+    (@internal) => { false };
+    (@internal internal) => { true };
+}
 
-/// The whole overview including the internal commands.
+/// The groups in the order of the overview.
+const GROUPS: [&str; 7] = [
+    "LOOK (changes nothing unless said)",
+    "NIGHTLY RUN AND UPDATES",
+    "BACKUP AND SNAPSHOTS",
+    "SECOND COPY (offsite)",
+    "SERVICES",
+    "SCHEDULE AND ALERTS",
+    "SETUP AND MAINTENANCE",
+];
+
+pub(super) const COMMANDS: &[Command] = &[
+    command!(
+        "status",
+        "LOOK (changes nothing unless said)",
+        BOTH,
+        "State of everything at a glance",
+        [
+            ("", "Boot, runs, backups, incidents, services, schedules"),
+            ("--json", "The same as JSON")
+        ],
+        ["sudo axiom status"]
+    ),
+    command!(
+        "check",
+        "LOOK (changes nothing unless said)",
+        BOTH,
+        "Is everything installed and configured?",
+        [("", "Tools, settings, lists, directories, systemd units")],
+        ["sudo axiom check"]
+    ),
+    command!(
+        "health",
+        "LOOK (changes nothing unless said)",
+        BOTH,
+        "SMART, RAID and kernel log",
+        [
+            ("", "Show the open findings (same as 'health status')"),
+            ("status", "Show the open findings"),
+            ("run", "Run the health checks now"),
+            (
+                "accept",
+                "Accept today's SMART counters as the new baseline"
+            )
+        ],
+        ["sudo axiom health run"]
+    ),
+    command!(
+        "history",
+        "LOOK (changes nothing unless said)",
+        BOTH,
+        "The event archive",
+        [
+            ("", "Size, event count and time span (same as 'status')"),
+            ("status", "Size, event count and time span"),
+            ("show [--days N] [--month YYYY-MM]", "Show events"),
+            (
+                "show [--kind KIND] [--grep TEXT]",
+                "Filter events by kind or text"
+            ),
+            ("import [DIR]", "Import the old Bash archive (repeatable)")
+        ],
+        ["sudo axiom history show --days 2"]
+    ),
+    command!(
+        "state",
+        "LOOK (changes nothing unless said)",
+        BOTH,
+        "All state files, readable",
+        [
+            ("", "Show them (same as 'state show')"),
+            ("show [--json]", "Show them, optionally as JSON")
+        ],
+        []
+    ),
+    command!(
+        "diagnose",
+        "LOOK (changes nothing unless said)",
+        BOTH,
+        "Redacted export you may pass on",
+        [
+            ("", "Write the export to a file"),
+            ("--print", "Print it instead")
+        ],
+        ["sudo axiom diagnose --print"]
+    ),
+    command!(
+        "nightly",
+        "NIGHTLY RUN AND UPDATES",
+        SERVER,
+        "The whole night in one run",
+        [
+            ("", "STARTS NOW: backup, updates, apps, reboot decision"),
+            ("--dry-run", "Show the plan only")
+        ],
+        ["sudo axiom nightly --dry-run"]
+    ),
+    command!(
+        "updates",
+        "NIGHTLY RUN AND UPDATES",
+        SERVER,
+        "apt, Docker and container updates",
+        [
+            ("", "Same as 'updates check'"),
+            ("check", "Check the preconditions; changes nothing"),
+            ("simulate", "Show the apt changes; installs nothing"),
+            ("pull", "Pull container images; containers keep running"),
+            (
+                "run [--dry-run]",
+                "Apply the allowed updates and restart containers"
+            ),
+            ("run --only|--skip KINDS", "KINDS: system,containers"),
+            ("rollback", "Show the old images kept for a way back")
+        ],
+        ["sudo axiom updates run --only containers"]
+    ),
+    command!(
+        "apps",
+        "NIGHTLY RUN AND UPDATES",
+        SERVER,
+        "Nextcloud apps",
+        [
+            (
+                "update",
+                "Update the apps if today is the configured weekday"
+            ),
+            ("update --now", "Update the apps today"),
+            ("update --dry-run", "Show what would happen")
+        ],
+        ["sudo axiom apps update --now"]
+    ),
+    command!(
+        "reboot",
+        "NIGHTLY RUN AND UPDATES",
+        SERVER,
+        "Planned reboot",
+        [
+            ("", "Same as 'reboot evaluate'"),
+            ("evaluate", "Show reasons and blockers; never reboots"),
+            ("run [--dry-run]", "REBOOTS if needed and safe"),
+            ("run --test", "REBOOTS even if not needed")
+        ],
+        ["sudo axiom reboot evaluate"]
+    ),
+    command!(
+        "backup",
+        "BACKUP AND SNAPSHOTS",
+        SERVER,
+        "Local Borg backup",
+        [
+            ("run", "Back up now; services stand still meanwhile"),
+            ("run --dry-run", "Show what would happen")
+        ],
+        ["sudo axiom backup run --dry-run"]
+    ),
+    command!(
+        "borg",
+        "BACKUP AND SNAPSHOTS",
+        SERVER,
+        "Check the Borg repositories",
+        [
+            ("check", "Check both; depth by date"),
+            ("check --quick", "Faster check"),
+            ("check --full", "Full check (takes long)")
+        ],
+        ["sudo axiom borg check --quick"]
+    ),
+    command!(
+        "aio",
+        "BACKUP AND SNAPSHOTS",
+        SERVER,
+        "Nextcloud AIO",
+        [
+            ("", "Same as 'aio status'"),
+            ("status", "State of AIO (exit 1 unless ready)"),
+            ("backup [--dry-run]", "Run and verify the AIO daily backup")
+        ],
+        ["sudo axiom aio status"]
+    ),
+    command!(
+        "timeshift",
+        "BACKUP AND SNAPSHOTS",
+        SERVER,
+        "System snapshots",
+        [
+            ("", "Same as 'timeshift status'"),
+            ("status", "Device, snapshots and deviations"),
+            ("snapshot", "Create a snapshot now and prune old ones"),
+            (
+                "setup [--dry-run]",
+                "Configure Timeshift the way AXIOM needs it"
+            ),
+            (
+                "setup --restore FILE",
+                "Restore a saved Timeshift configuration"
+            )
+        ],
+        ["sudo axiom timeshift status"]
+    ),
+    command!(
+        "storage",
+        "SECOND COPY (offsite)",
+        PI,
+        "Jobs of the Pi that holds the second copy",
+        [
+            (
+                "pull",
+                "Fetch the backup from the server now, then snapshot"
+            ),
+            ("scrub", "Btrfs scrub of the backup disk"),
+            ("scrub --dry-run", "Show what the scrub would do")
+        ],
+        ["sudo axiom storage pull"]
+    ),
+    command!(
+        "disk-check",
+        "SECOND COPY (offsite)",
+        BOTH,
+        "Watch the backup disk",
+        [
+            ("", "Disk present, SMART, Btrfs counters"),
+            ("--boot", "The report after a restart")
+        ],
+        ["sudo axiom disk-check"]
+    ),
+    command!(
+        "offsite",
+        "SECOND COPY (offsite)",
+        SERVER,
+        "The server's side of the Pi's pull",
+        [
+            ("", "Same as 'offsite check'"),
+            ("check", "Rehearse the gate; changes nothing")
+        ],
+        ["sudo axiom offsite check"]
+    ),
+    command!(
+        "previews",
+        "SERVICES",
+        SERVER,
+        "Nextcloud previews",
+        [
+            ("", "Same as 'previews status'"),
+            ("status", "Show the last run"),
+            ("run", "Generate previews now")
+        ],
+        []
+    ),
+    command!(
+        "dyndns",
+        "SERVICES",
+        SERVER,
+        "DynDNS",
+        [
+            ("", "Same as 'dyndns status'"),
+            ("status", "Show the last run and open problems"),
+            ("update", "Check the addresses, update on a change"),
+            ("update --force", "Update even without a change")
+        ],
+        ["sudo axiom dyndns update"]
+    ),
+    command!(
+        "tools",
+        "SERVICES",
+        SERVER,
+        "Versions of the core tools",
+        [
+            ("", "Same as 'tools status'"),
+            ("status", "Show the recorded versions"),
+            ("check", "Record versions, report changes, check smartd")
+        ],
+        []
+    ),
+    command!(
+        "schedule",
+        "SCHEDULE AND ALERTS",
+        BOTH,
+        "When the jobs run ('axiom schedule help')",
+        [
+            ("", "All jobs with next run and last result"),
+            ("JOB", "One job with its next five runs"),
+            ("JOB EXPRESSION|default|off", "Change when it runs"),
+            ("pause JOB|all [DURATION]", "Pause (default 1h, at most 7d)"),
+            ("resume JOB|all", "End a pause"),
+            ("run JOB", "Start a job now"),
+            ("check", "Check the file; show what would run")
+        ],
+        [
+            "sudo axiom schedule nightly 02:30",
+            "sudo axiom schedule pause all 2h"
+        ]
+    ),
+    command!(
+        "monitor",
+        "SCHEDULE AND ALERTS",
+        SERVER,
+        "Alerts",
+        [
+            ("", "Same as 'monitor status'"),
+            ("status", "State of the monitor"),
+            (
+                "hold [MINUTES]",
+                "Silence alerts (default 60, at most 1440)"
+            ),
+            ("release", "End the silence"),
+            ("run [--dry-run]", "Run all checks now"),
+            ("log-sample [SINCE]", "Errors of the watched logs (24h, 7d)")
+        ],
+        ["sudo axiom monitor hold 120"]
+    ),
+    command!(
+        "notify",
+        "SCHEDULE AND ALERTS",
+        BOTH,
+        "Test the messages",
+        [
+            ("test [info|alert] [TEXT]", "Send a test message"),
+            (
+                "nightly-sample",
+                "Send the nightly message with example data"
+            )
+        ],
+        ["sudo axiom notify test alert \"Hello\""]
+    ),
+    command!(
+        "setup",
+        "SETUP AND MAINTENANCE",
+        BOTH,
+        "Create directories, configuration, units",
+        [
+            ("", "CHANGES THE SYSTEM: set up what is missing"),
+            ("--enable-timers", "Also start the timers")
+        ],
+        ["sudo axiom setup"]
+    ),
+    command!(
+        "config",
+        "SETUP AND MAINTENANCE",
+        BOTH,
+        "Configuration files",
+        [
+            ("", "Same as 'config validate'"),
+            ("validate", "Check syntax, rights and values"),
+            ("sync", "Add missing settings"),
+            ("migrate", "Convert the old files to TOML (once)")
+        ],
+        ["sudo axiom config validate"]
+    ),
+    command!(
+        "lists",
+        "SETUP AND MAINTENANCE",
+        BOTH,
+        "Lists of targets, projects and URLs",
+        [
+            ("", "Same as 'lists validate'"),
+            ("validate [--syntax-only]", "Check the lists")
+        ],
+        []
+    ),
+    command!(
+        "self-update",
+        "SETUP AND MAINTENANCE",
+        BOTH,
+        "Update AXIOM itself",
+        [
+            ("", "INSTALLS the newest release"),
+            ("--check", "Only look for a newer release"),
+            ("--build", "Build from source instead"),
+            ("--rollback", "Back to the previous version")
+        ],
+        ["sudo axiom self-update --check"]
+    ),
+    command!(
+        "upgrade-notes",
+        "SETUP AND MAINTENANCE",
+        BOTH,
+        "Checklists for major upgrades",
+        [("", "List the areas"), ("AREA", "Show one checklist")],
+        []
+    ),
+    command!(
+        "version",
+        "SETUP AND MAINTENANCE",
+        BOTH,
+        "Show the installed version",
+        [("", "Show the version")],
+        []
+    ),
+    command!(
+        "tick",
+        "INTERNAL",
+        BOTH,
+        "Timer entry point, every minute",
+        [
+            ("", "Start the jobs that are due"),
+            ("--dry-run", "Only show them")
+        ],
+        [],
+        internal
+    ),
+    command!(
+        "boot",
+        "INTERNAL",
+        SERVER,
+        "Recovery after a boot",
+        [(
+            "recover [--dry-run]",
+            "Recover Docker, mounts, AIO and services"
+        )],
+        [],
+        internal
+    ),
+    command!(
+        "signups",
+        "INTERNAL",
+        SERVER,
+        "Sign-up page jobs (off by default)",
+        [
+            ("notify", "Report notices"),
+            ("rebuild", "Rebuild the stack")
+        ],
+        [],
+        internal
+    ),
+];
+
+/// The command of that name.
+pub(super) fn find(name: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.name == name)
+}
+
+/// Appends `left` in a column and `text` wrapped beside it.
+fn row(out: &mut String, indent: usize, left: &str, text: &str) {
+    let mut line = format!("{:indent$}{left}", "");
+    if line.len() + 2 > COLUMN {
+        out.push_str(&line);
+        out.push('\n');
+        line.clear();
+    }
+    let _ = write!(line, "{:1$}", "", COLUMN - line.len());
+    for word in text.split(' ') {
+        if line.len() > COLUMN && line.len() + 1 + word.len() > WIDTH {
+            out.push_str(&line);
+            out.push('\n');
+            line = " ".repeat(COLUMN);
+        }
+        if line.len() > COLUMN {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    out.push_str(line.trim_end());
+    out.push('\n');
+}
+
+fn section(out: &mut String, command: &Command) {
+    let _ = writeln!(
+        out,
+        "\n  {:<16}{}  [{}]",
+        command.name, command.summary, command.machine
+    );
+    for (args, what) in command.usage {
+        let left = if args.is_empty() {
+            command.name.to_owned()
+        } else {
+            format!("{} {args}", command.name)
+        };
+        row(out, 4, &left, what);
+    }
+}
+
+fn listing(internal: bool) -> String {
+    let mut out = String::from(
+        "Usage: axiom [--debug] COMMAND\n\n\
+         Run as root (sudo). The machine a command is meant for is shown in [ ].\n",
+    );
+    for group in GROUPS {
+        let _ = write!(out, "\n\n{group}\n");
+        for command in COMMANDS.iter().filter(|c| c.group == group) {
+            section(&mut out, command);
+        }
+    }
+    if internal {
+        out.push_str("\n\nINTERNAL (started by timers, jobs and SSH)\n");
+        for command in COMMANDS.iter().filter(|c| c.internal) {
+            section(&mut out, command);
+        }
+        row(
+            &mut out,
+            4,
+            "offsite serve",
+            "Forced command of backup-puller: serve one pull",
+        );
+    }
+    out.push_str(
+        "\n\nOne command in detail:  axiom help COMMAND   or   axiom COMMAND --help\n\
+         Internal commands:      axiom help --all\n",
+    );
+    out
+}
+
+/// The overview.
+pub(super) fn overview() -> String {
+    listing(false)
+}
+
+/// The overview with the internal commands.
 pub(super) fn all() -> String {
-    format!("{USAGE}\n{INTERNAL}")
+    listing(true)
 }
 
-/// The reference lines of one command, or `None` if there are none.
+/// The page of one command.
 pub(super) fn command(name: &str) -> Option<String> {
-    let lines: Vec<&str> = REFERENCE
-        .lines()
-        .filter(|line| line.split_whitespace().next() == Some(name))
-        .collect();
-    (!lines.is_empty()).then(|| format!("Usage: axiom {name} ...\n\n{}\n", lines.join("\n")))
-}
-
-/// The lines of the reference (tests).
-#[cfg(test)]
-pub(super) fn reference_lines() -> Vec<&'static str> {
-    REFERENCE.lines().collect()
+    let command = find(name)?;
+    let mut out = format!(
+        "Usage: axiom {name} ...\n\n{}\nMeant for: {}\n\nCOMMANDS\n\n",
+        command.summary, command.machine
+    );
+    for (args, what) in command.usage {
+        let left = format!("axiom {name} {args}");
+        row(&mut out, 2, left.trim_end(), what);
+    }
+    if !command.examples.is_empty() {
+        out.push_str("\nEXAMPLES\n\n");
+        for example in command.examples {
+            let _ = writeln!(out, "  {example}");
+        }
+    }
+    Some(out)
 }

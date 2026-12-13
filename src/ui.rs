@@ -294,6 +294,10 @@ pub fn decorate_line(style: Style, line: &str) -> String {
         if rest == "All checks passed." {
             return format!("{} {}", style.ok_mark(), style.bold(rest));
         }
+        let heading = rest.split(" (").next().unwrap_or(rest);
+        if heading.len() > 3 && heading.chars().all(|c| c.is_ascii_uppercase() || c == ' ') {
+            return style.bold(rest);
+        }
         if rest == "AXIOM status" || (rest.ends_with(':') && !rest.contains(' ')) {
             return style.bold(rest);
         }
