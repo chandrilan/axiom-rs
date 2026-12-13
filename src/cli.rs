@@ -304,6 +304,12 @@ pub fn run(
             let serve = args.get(1).map(String::as_str) == Some("serve");
             let result = (|| {
                 require_root(owner)?;
+                // The gate belongs to the machine that owns the repositories.
+                if !crate::roles::Roles::read(paths).has(crate::roles::Role::Service) {
+                    return Err(crate::error::Error::usage(
+                        "offsite check/serve runs on the server (role service-node); this machine has no such role. On the storage node use 'axiom storage pull'.",
+                    ));
+                }
                 let services = ops::services(paths, owner, debug, clock)?;
                 ops::offsite(&services, paths, clock, owner, serve, out)
             })();
