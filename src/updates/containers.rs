@@ -60,8 +60,12 @@ pub fn pull(env: &Env<'_>, lists: &Lists, now: i64) -> Result<(), String> {
     let mut failed = Vec::new();
     for file in &files {
         env.logger.info(&format!("Pulling the images of {file}."));
+        let step = env.logger.live(&format!("Pulling images: {file}"));
         let out = docker(env, PULL_LIMIT, &["compose", "-f", file, "pull"]);
-        if !out.success() {
+        if out.success() {
+            step.done();
+        } else {
+            step.failed(&format!("exit status {}", out.status_number()));
             failed.push(format!("{file} (exit status {})", out.status_number()));
         }
     }
