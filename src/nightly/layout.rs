@@ -18,7 +18,7 @@ const AIO_HELPERS: [&str; 2] = ["nextcloud-aio-borgbackup", "nextcloud-aio-watch
 /// listed under "Also:".
 const KNOWN_TITLES: [&str; 6] = [
     "AXIOM backup completed",
-    "AXIOM Watchtower update report",
+    "AXIOM container update report",
     "AXIOM apt updates completed",
     "AXIOM update checks completed",
     "AXIOM Docker updates completed",
@@ -125,13 +125,13 @@ fn is_app_name(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-/// Watchtower counts: scanned, updated, failed, removed.
+/// Container counts: scanned, updated, failed, kept as rollback.
 #[derive(Clone, Copy, Debug)]
 struct Counts {
     scanned: u64,
     updated: u64,
     failed: u64,
-    removed: u64,
+    kept: u64,
 }
 
 #[derive(Default)]
@@ -225,29 +225,29 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 c.updated_any = true;
                 c.app_names.push(name.to_owned());
             }
-            "watchtower_counts" => {
+            "container_counts" => {
                 let parts: Vec<&str> = value.split('|').collect();
                 if parts.len() == 4 {
                     let number = |text: &str| {
                         text.trim().parse::<u64>().map_err(|_| {
-                            LayoutError(format!("the Watchtower count '{text}' is not a number"))
+                            LayoutError(format!("the container count '{text}' is not a number"))
                         })
                     };
                     c.counts = Some(Counts {
                         scanned: number(parts[0])?,
                         updated: number(parts[1])?,
                         failed: number(parts[2])?,
-                        removed: number(parts[3])?,
+                        kept: number(parts[3])?,
                     });
                 } else {
                     c.counts = None;
                 }
             }
-            "watchtower_update" | "watchtower_database" => {
+            "container_update" | "container_database" => {
                 let mut parts = value.splitn(3, '|');
                 let name = parts.next().unwrap_or("");
                 let image = parts.next().unwrap_or("");
-                let database = key == "watchtower_database";
+                let database = key == "container_database";
                 c.updated_any = true;
                 if database {
                     c.db_count += 1;
@@ -306,7 +306,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
 /// Builds the message.
 ///
 /// # Errors
-/// A malformed Watchtower count; the caller then sends the plain summary.
+/// A malformed container count; the caller then sends the plain summary.
 #[allow(clippy::too_many_lines)]
 pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     let mut c = collect(input.facts)?;
@@ -341,9 +341,9 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             (GREEN, word)
         }
         Outcome::Ok => match c.counts {
-            // Watchtower failed to update containers: not "all up to date".
+            // The container update failed: not "all up to date".
             Some(counts) if counts.failed > 0 => {
-                (RED, format!("{} Watchtower failure(s)", counts.failed))
+                (RED, format!("{} container failure(s)", counts.failed))
             }
             _ => (BLUE, "all up to date".to_owned()),
         },
@@ -368,12 +368,12 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         let _ = write!(text, "\n{note}");
     }
 
-    // Watchtower first, then Nextcloud, WordPress, Timeshift, apt, apps.
+    // Containers first, then Nextcloud, WordPress, Timeshift, apt, apps.
     if let Some(counts) = c.counts {
-        let removed = format!(
-            "{} old image{} removed",
-            counts.removed,
-            if counts.removed == 1 { "" } else { "s" }
+        let kept = format!(
+            "{} old image{} kept",
+            counts.kept,
+            if counts.kept == 1 { "" } else { "s" }
         );
         let mut line = if counts.updated > 0 {
             format!("{} of {} updated", counts.updated, counts.scanned)
@@ -398,44 +398,44 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             let _ = write!(
                 html,
                 "<b>{}</b> <b>{}</b> {}<br/>",
-                font(BLUE, "Watchtower"),
+                font(BLUE, "Containers"),
                 escape(&line),
-                font(GREY, &format!("· {} failed · {removed}", counts.failed))
+                font(GREY, &format!("· {} failed · {kept}", counts.failed))
             );
         } else {
             let _ = write!(
                 html,
                 "{} <b>{}</b> <b>{}</b><br/>{}",
                 font(GREEN, "▲"),
-                font(BLUE, "Watchtower"),
+                font(BLUE, "Containers"),
                 escape(&line),
                 c.wt_html
             );
             let _ = write!(
                 html,
                 "{}<br/>",
-                font(GREY, &format!("{} failed · {removed}", counts.failed))
+                font(GREY, &format!("{} failed · {kept}", counts.failed))
             );
         }
         let _ = write!(
             text,
-            "\n\nWatchtower · {line}{}\n{} failed · {removed}",
+            "\n\nContainers · {line}{}\n{} failed · {kept}",
             c.wt_text, counts.failed
         );
     } else {
-        // A failed run usually stopped before Watchtower ran; say so.
+        // A failed run usually stopped before the containers were updated; say so.
         let note = if input.outcome == Outcome::Failed {
-            "no report (an earlier step failed; Watchtower may not have run)"
+            "no report (an earlier step failed; the containers may not have been updated)"
         } else {
             "no report"
         };
         let _ = write!(
             html,
             "<b>{}</b> {}<br/>",
-            font(BLUE, "Watchtower"),
+            font(BLUE, "Containers"),
             font(GREY, note)
         );
-        let _ = write!(text, "\n\nWatchtower · {note}");
+        let _ = write!(text, "\n\nContainers · {note}");
     }
 
     let mut backup_html = String::new();

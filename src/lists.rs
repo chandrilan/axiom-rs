@@ -350,6 +350,44 @@ pub fn from_table(
     Ok(found)
 }
 
+/// The Compose files the container updates leave alone (`updates.exclude`).
+/// The list may be empty; every entry must be a managed Compose file.
+///
+/// # Errors
+/// Configuration error (exit 3) for a malformed entry or one that is not in
+/// the managed list.
+pub fn update_exclusions(table: &toml::Table, shown: &str, root: &Path) -> Result<Vec<String>> {
+    let found = strings(table, "updates", "exclude", shown)?;
+    let managed = from_table(table, shown, root, List::ManagedCompose, false).unwrap_or_default();
+    let mut seen = HashSet::new();
+    for (i, entry) in found.iter().enumerate() {
+        let place = format!("{shown}: updates.exclude[{}]", i + 1);
+        check_entry(Kind::Compose, entry, &place, root, false)?;
+        if !seen.insert(entry.as_str()) {
+            return Err(Error::config(format!("{place}: duplicate entry.")));
+        }
+        if !managed.contains(entry) {
+            return Err(Error::config(format!(
+                "{place}: not in the managed Compose list; only managed projects can be excluded."
+            )));
+        }
+    }
+    Ok(found)
+}
+
+/// [`update_exclusions`] of the installed `config.toml`.
+///
+/// # Errors
+/// See [`update_exclusions`]; also a missing or unreadable `config.toml`.
+pub fn update_exclusions_of(paths: &Paths) -> Result<Vec<String>> {
+    let table = read_config(paths)?;
+    update_exclusions(
+        &table,
+        &config_file(paths).display().to_string(),
+        paths.root(),
+    )
+}
+
 /// The entries of one list, with the success message of Bash.
 ///
 /// # Errors
@@ -658,5 +696,40 @@ mod tests {
         );
         b.write("etc/axiom/config.toml", "= broken");
         assert!(entries_quiet(&b.paths, List::BackupTargets, false).is_err());
+    }
+
+    #[test]
+    fn the_exclusions_must_be_managed_projects() {
+        let table: toml::Table = r#"
+[[compose]]
+file = "/a/compose.yml"
+[[compose]]
+file = "/b/compose.yml"
+[updates]
+exclude = ["/b/compose.yml"]
+"#
+        .parse()
+        .unwrap();
+        let root = std::path::Path::new("/");
+        assert_eq!(
+            update_exclusions(&table, "config.toml", root).unwrap(),
+            ["/b/compose.yml"]
+        );
+        let stranger: toml::Table = r#"
+[[compose]]
+file = "/a/compose.yml"
+[updates]
+exclude = ["/c/compose.yml"]
+"#
+        .parse()
+        .unwrap();
+        let error = update_exclusions(&stranger, "config.toml", root).unwrap_err();
+        assert!(error.message().contains("not in the managed Compose list"));
+        let none: toml::Table = "[[compose]]\nfile = \"/a/compose.yml\"\n".parse().unwrap();
+        assert!(
+            update_exclusions(&none, "config.toml", root)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

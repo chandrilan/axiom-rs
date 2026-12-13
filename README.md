@@ -24,7 +24,7 @@ AXIOM wird täglich um 03:00 Uhr ausgeführt und übernimmt die Wartung eines De
 |---|---------|-------------|
 | 🌙 | **Nachtlauf** | Backup, Timeshift, Updates, Nextcloud-Apps, Neustartentscheidung und konsolidierter Statusbericht |
 | 💾 | **Backup** | Borg-Backups der Dienste (Dienste werden währenddessen angehalten und anschließend geordnet gestartet), Nextcloud-AIO-Tagesbackup sowie Integritätsprüfung beider Repositories mit stichprobenartigem Restore-Test |
-| 🔄 | **Updates** | apt-Updates gemäß Richtlinie, Aktualisierung der Docker-Container über Watchtower, Fallback-Images sowie Neustarts nur bei Bedarf und erfüllten Sicherheitsbedingungen |
+| 🔄 | **Updates** | apt-Updates gemäß Richtlinie, zweistufige Aktualisierung der Docker-Container (Pull vor dem Backup, Neustart danach, Rückfall der Images bei Fehlern), Fallback-Images sowie Neustarts nur bei Bedarf und erfüllten Sicherheitsbedingungen |
 | 🩺 | **Monitoring** | Überwachung im 10-Minuten-Intervall (u. a. Dienste, Container, Endpunkte und systemd-Fehler), Systemdiagnose (SMART, RAID, Kernel-Logs) sowie Alarmierung nur bei neuen oder eskalierten Vorfällen |
 | 🧯 | **Recovery** | Wiederherstellung von Docker, Mounts, AIO und Diensten nach jedem Systemstart oder einem abgebrochenen Ausführungslauf |
 | 🌍 | **DynDNS** | Unabhängige Aktualisierung von IPv4 und IPv6 mit minütlicher Schnellprüfung |

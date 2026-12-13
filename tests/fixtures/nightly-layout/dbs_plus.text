@@ -1,9 +1,9 @@
 AXIOM nightly run · 2 container update(s)
 
-Watchtower · 1 of 12 updated + 1 database
+Containers · 1 of 12 updated + 1 database
 ■ x · img
 ■ db1 · postgres:17 (database)
-0 failed · 1 old image removed
+0 failed · 1 old image kept
 
 S
 debian-server · 2026-12-10 03:04 · took 5s

@@ -27,6 +27,9 @@ const LISTS_TEMPLATE: &str = r#"
 # file = "/opt/docker/mariadb/compose.yml"
 # database = true           # a database project (dumped for the backup)
 #
+# [updates]
+# exclude = ["/opt/docker/example/compose.yml"]   # managed projects the container updates leave alone
+#
 # [monitor]
 # containers = ["extra-container"]
 # services = ["crowdsec"]

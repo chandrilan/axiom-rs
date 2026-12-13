@@ -1,10 +1,10 @@
 AXIOM nightly run · 3 container update(s)
 
-Watchtower · 3 of 12 updated
+Containers · 3 of 12 updated
 ■ searxng · searxng/searxng:latest
 ■ searxng-valkey · valkey/valkey:alpine
 ■ wp-valkey · valkey/valkey:alpine
-0 failed · 3 old images removed
+0 failed · 3 old images kept
 Nextcloud 35.0.2 → 35.0.3 · AIO backup confirmed
 ■ nextcloud-aio-nextcloud updated
 ■ nextcloud-aio-apache updated

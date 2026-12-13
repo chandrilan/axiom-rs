@@ -1,7 +1,7 @@
-watchtower_counts	12|3|0|3
-watchtower_update	searxng|searxng/searxng:latest|692ae226a3d3
-watchtower_update	searxng-valkey|valkey/valkey:alpine|ccaebbf234ae
-watchtower_update	wp-valkey|valkey/valkey:alpine|ccaebbf234ae
+container_counts	12|3|0|3
+container_update	searxng|searxng/searxng:latest|692ae226a3d3
+container_update	searxng-valkey|valkey/valkey:alpine|ccaebbf234ae
+container_update	wp-valkey|valkey/valkey:alpine|ccaebbf234ae
 nextcloud_version	35.0.2|35.0.3
 aio_update	nextcloud-aio-nextcloud|5f1e2d3c4b5a
 aio_update	nextcloud-aio-apache|9a8b7c6d5e4f

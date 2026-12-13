@@ -22,14 +22,48 @@ pub(in crate::cli) fn update_lists(
             ));
             Vec::new()
         });
+    let excluded = lists::update_exclusions_of(paths)?;
     Ok(crate::updates::Lists {
         compose,
+        excluded,
         healthchecks,
     })
 }
 
-/// `axiom updates run`.
-pub(in crate::cli) fn updates_run(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+/// `axiom updates pull`: phase 1 of the container updates, before the
+/// backup.
+pub(in crate::cli) fn updates_pull(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+) -> Result<()> {
+    crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+    locked_run(
+        services,
+        paths,
+        "Another AXIOM maintenance run is active; the container pull was skipped.",
+        |_proof, _locks, _state| {
+            let lists = update_lists(services, paths)
+                .map_err(|error| crate::job::RunFailure { error, safe: true })?;
+            with_env(services, paths, clock, |env| {
+                crate::updates::containers::pull(env, &lists, Timestamp::now().as_second())
+            })
+            .map_err(|error| crate::job::RunFailure { error, safe: true })?
+            .map_err(|reason| crate::job::RunFailure {
+                error: crate::error::Error::failure(reason),
+                safe: true,
+            })
+        },
+    )
+}
+
+/// `axiom updates run [--only|--skip <kinds>]`.
+pub(in crate::cli) fn updates_run(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    kinds: crate::updates::Kinds,
+) -> Result<()> {
     use crate::updates::Updates;
     crate::exec::require_tools(PRODUCTION_PATH, &["apt-get", "systemctl", "docker", "curl"])?;
     let hostname = services
@@ -49,7 +83,8 @@ pub(in crate::cli) fn updates_run(services: &Services, paths: &Paths, clock: &Cl
                 let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
                 let mut updates = Updates::new(
                     env, state, locks, &lists, &now, &sleep, &has_tool, &hostname,
-                );
+                )
+                .with_kinds(kinds);
                 updates.run(proof)
             })
             .map_err(|error| crate::job::RunFailure { error, safe: true })?

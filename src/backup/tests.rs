@@ -788,7 +788,7 @@ fn the_nightly_run_pulls_database_images_and_keeps_the_old_one() {
     );
     let facts = std::fs::read_to_string(file).unwrap();
     assert!(
-        facts.contains("watchtower_database\tmariadb|mariadb:12.3|sha256:bbbbb\n"),
+        facts.contains("container_database\tmariadb|mariadb:12.3|sha256:bbbbb\n"),
         "{facts}"
     );
 }

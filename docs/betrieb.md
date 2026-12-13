@@ -18,12 +18,13 @@ Der Takt entscheidet je Minute, welche Jobs laut Zeitplan fällig sind, und star
 Dauert im Regelfall 13 bis 16 Minuten. Reihenfolge:
 
 0. Vorab: liegt ein alter Laufmarker, stellt die Recovery zuerst Dienste und AIO wieder her
-1. `backup`: lokales Borg-Backup und Nextcloud-AIO-Tagesbackup
-2. `timeshift`: Snapshot (nur wenn aktiv)
-3. `updates`: apt, Docker-Container (Watchtower), Rückfall-Images; die Richtlinie verlangt ein bestätigtes Backup
-4. `apps`: Nextcloud-Apps (nur am festgelegten Wochentag)
-5. `reboot`: Entscheidung; wenn nötig und sicher, Neustart mit anschließender Recovery
-6. **Eine** Matrix-Nachricht mit allem Wichtigen: Container-Updates zuerst, der Rest kurz
+1. `pull`: Container-Images aller verwalteten Compose-Projekte (ohne die Ausschlussliste) laden, alte Images als Rückfall-Tags sichern; scheitert der Pull, bleibt alles wie es ist (kein Container-Update in dieser Nacht), das Backup läuft trotzdem
+2. `backup`: lokales Borg-Backup und Nextcloud-AIO-Tagesbackup; der Neustart der Dienste danach nutzt schon die geladenen Images
+3. `timeshift`: Snapshot (nur wenn aktiv)
+4. `updates`: apt, dann `docker compose up -d` für alle Projekte, Prüfung von Containern und Endpunkten, bei Fehlern Rückfall der Images (Daten nie automatisch); die Richtlinie verlangt ein bestätigtes Backup
+5. `apps`: Nextcloud-Apps (nur am festgelegten Wochentag)
+6. `reboot`: Entscheidung; wenn nötig und sicher, Neustart mit anschließender Recovery
+7. **Eine** Matrix-Nachricht mit allem Wichtigen: Container-Updates zuerst, der Rest kurz
 
 Ein fehlgeschlagener Schritt bricht die Nacht nicht ab; die Zusammenfassung nennt je Schritt `ok`, `WARNING` oder `FAILED` mit Dauer.
 

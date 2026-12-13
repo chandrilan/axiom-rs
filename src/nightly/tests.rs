@@ -122,6 +122,7 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
     assert_eq!(
         names,
         [
+            "updates pull",
             "backup run",
             "timeshift snapshot",
             "updates run",
@@ -139,18 +140,18 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
     assert!(
         sent[0]
             .2
-            .contains("Nightly run took 5s. backup: ok, 1s; timeshift: ok, 1s; updates: ok, 1s; apps: ok, 1s; reboot: ok, 1s")
+            .contains("Nightly run took 6s. pull: ok, 1s; backup: ok, 1s; timeshift: ok, 1s; updates: ok, 1s; apps: ok, 1s; reboot: ok, 1s")
     );
     let last = state::read(&rig.bench.paths).unwrap();
-    assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 5));
-    assert_eq!(last.finished_at, Some(START + 5));
+    assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 6));
+    assert_eq!(last.finished_at, Some(START + 6));
     let history = history_kinds(&rig);
-    assert_eq!(history.iter().filter(|(k, _)| k == "step").count(), 5);
+    assert_eq!(history.iter().filter(|(k, _)| k == "step").count(), 6);
     let ver = history.iter().find(|(k, _)| k == "ver").unwrap();
     assert_eq!(ver.1, format!("{{\"v\":\"{}\"}}", crate::version()));
     let run = history.iter().find(|(k, _)| k == "run").unwrap();
     assert!(
-        run.1.contains("\"st\":\"ok\"") && run.1.contains("\"n\":5"),
+        run.1.contains("\"st\":\"ok\"") && run.1.contains("\"n\":6"),
         "{run:?}"
     );
 }
@@ -184,7 +185,7 @@ fn only_the_reboot_step_gets_the_summary_so_far() {
         if args == &["reboot", "run"] {
             assert_eq!(
                 summary.as_deref(),
-                Some("Nightly run: backup: ok, 1s; updates: ok, 1s; apps: ok, 1s")
+                Some("Nightly run: pull: ok, 1s; backup: ok, 1s; updates: ok, 1s; apps: ok, 1s")
             );
         } else {
             assert_eq!(summary, None, "{args:?}");
@@ -220,7 +221,7 @@ fn a_failed_step_does_not_stop_the_night_and_the_alert_names_the_count() {
     let rig = rig(|args, _| i32::from(args == ["updates", "run"]) * 3);
     let status = rig.nightly(false).run().unwrap();
     assert_eq!(status, Status::Failed);
-    assert_eq!(rig.calls().len(), 4, "apps and reboot still run");
+    assert_eq!(rig.calls().len(), 5, "apps and reboot still run");
     let sent = rig.bench.notify.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(
@@ -452,7 +453,7 @@ fn the_restart_announcement_uses_the_layout_and_falls_back_to_the_summary() {
     assert!(text.contains("apt: 1 package (curl)"));
     assert!(html.unwrap().contains("restarting the server"));
     let (text, html) = restart_announcement(
-        "watchtower_counts\tx|1|0|0\n",
+        "container_counts\tx|1|0|0\n",
         None,
         "n",
         "h",

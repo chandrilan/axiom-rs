@@ -346,7 +346,7 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
             "apt-get update and a simulated dist-upgrade; the policy allows only changes without removals".to_owned(),
             "Docker and containerd updates only with a confirmed AIO backup and a local backup today".to_owned(),
             "apt dist-upgrade, autoremove, clean".to_owned(),
-            "keep the old images as rollback tags, run Watchtower once, finish the rollback records".to_owned(),
+            "restart the containers with the images pulled before the backup (docker compose up -d), check containers and endpoints, roll the images back on a failure, finish the rollback records".to_owned(),
             format!(
                 "final stages: CrowdSec hub, image care, {} endpoint(s), WordPress",
                 entries(facts.healthchecks.as_ref()).len()

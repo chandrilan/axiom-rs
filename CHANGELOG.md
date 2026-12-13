@@ -2,8 +2,10 @@
 
 ## Unveröffentlicht
 
+- feat(ui): einheitliche Terminal-Ausgabe (V-079): auf einem Terminal Marken (✔ ✖ ▲ •), Laufuhr und eine Live-Zeile für laufende Werkzeuge und Schritte; ohne Terminal, mit `NO_COLOR` oder `TERM=dumb` bleibt die Ausgabe zeilenorientiert (`axiom: LEVEL: Text`); die Logdatei ist unverändert und ohne Escape-Codes. Keine neue Abhängigkeit (`src/ui.rs`). Dazu ein paar stille Easter Eggs, die nur auf einem farbfähigen Terminal erscheinen (`--version`, unbekannter Befehl, versteckte Befehle, Festtage in `status`), nie in Logs, Meldungen, JSON oder Timer-Läufen.
 - feat(roles): Rollen `service-node` und `storage-node` (V-078). `ROLES` in `config.toml` ist Pflicht ohne Standard; die Pflichtschlüssel `EMAIL_ADDRESS`, `BORG_REPO` und `BORG_PASSPHRASE` gelten nur für den service-node. Der Takt kennt neue Jobs `storage-pull`, `storage-scrub` und `disk-check`, ein Job einer fremden Rolle ist standardmäßig `off`. `setup`, `check`, `status`, `schedule` und die systemd-Units (Pi: nur Takt-Timer) richten sich nach den Rollen; `config migrate` trägt `service-node` ein.
 - **Bruch:** `axiom offsite-pi pull|scrub|disk-check` heißt jetzt `axiom storage pull|scrub` und `axiom disk-check` (Rolle egal); der Pi liest `config.toml`/`secrets.toml` und meldet über den Matrix-Weg von AXIOM statt über `shoutrrr` und `/etc/offsite-backup.env`. Neue Einstellung `STORAGE_MOUNT` (Standard `/mnt/backup`).
+- feat(updates): Container-Updates in zwei Stufen ohne Watchtower (V-080): `axiom updates pull` (neuer Nachtschritt `pull` vor dem Backup) sichert die laufenden Images als `axiom-rollback/<name>:candidate` und lädt die Images aller verwalteten Compose-Projekte; ein Fehler beendet die Stufe, die Container behalten ihre Images. `axiom updates run` startet nach dem Backup alle Projekte mit `docker compose up -d`, prüft Container und Endpunkte und setzt bei Fehlern die alten Images zurück (Daten nie automatisch). Ausschlussliste `[updates] exclude` in `config.toml`; `updates run --only|--skip system,containers` wählt die Update-Arten. Watchtower samt Compose-Prüfung entfällt; die Fakten heißen jetzt `container_*`.
 
 ## 0.1.6 (2026-12-12)
 

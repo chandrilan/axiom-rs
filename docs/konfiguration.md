@@ -66,6 +66,9 @@ file = "/opt/docker/caddy/compose.yml"
 file = "/opt/docker/nextcloud/compose.yml"
 database = true                                  # Datenbank-Images werden vor dem Stoppen gezogen
 
+[updates]
+exclude = ["/opt/docker/example/compose.yml"]     # verwaltete Projekte, die das Container-Update auslässt
+
 [monitor]
 containers = ["caddy"]                            # weitere Schlüssel: services, ignore_container,
                                                   # log_containers, log_ignore, [[monitor.http]]

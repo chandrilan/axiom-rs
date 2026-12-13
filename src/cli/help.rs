@@ -57,8 +57,9 @@ const REFERENCE: &str = "\
   monitor run [--dry-run]  Run all checks (dry run: only list the results)
   backup run [--dry-run]  Run the local Borg backup (services stand still meanwhile)
   updates simulate  Simulate and classify the apt changes; installs nothing
-  updates run [--dry-run]  Apply the policy-authorized updates (apt, Docker, containers)
-  updates check     Check the preconditions of the updates (Docker, Watchtower, rollback tags, backup); changes nothing
+  updates pull      Pull the container images before the backup (nightly step; a failure keeps everything as it is)
+  updates run [--only|--skip system,containers] [--dry-run]  Apply the policy-authorized updates (apt, Docker) and restart the containers with the pulled images
+  updates check     Check the preconditions of the updates (Docker, Compose, rollback tags, backup); changes nothing
   updates rollback  Show the old images kept after container updates
   dyndns update [--force]  Check the addresses; on a change update both INWX hosts (Caddy and LiveKit follow)
   previews run      Generate Nextcloud previews now (waits for a maintenance run; the tick retries)
