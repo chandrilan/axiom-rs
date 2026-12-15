@@ -134,7 +134,7 @@ pub(super) fn with_env<R>(
     let http = UreqHttp::new();
     let facts = crate::record::Facts::from_env(paths);
     let notifier = notifier(services, paths, &http, &facts)?;
-    let history = History::open(&paths.history_db()).ok();
+    let history = open_history(&services.logger, &paths.history_db());
     let env = crate::job::Env {
         paths,
         runner: services.runner.as_ref(),
@@ -147,6 +147,23 @@ pub(super) fn with_env<R>(
         nightly_run_id: std::env::var("AXIOM_NIGHTLY_RUN_ID").ok(),
     };
     Ok(job(&env))
+}
+
+
+/// Opens the optional event archive. Its failure must not stop maintenance,
+/// but must be visible instead of silently disabling history.
+pub(super) fn open_history(logger: &Logger, path: &std::path::Path) -> Option<History> {
+    match History::open(path) {
+        Ok(history) => Some(history),
+        Err(error) => {
+            logger.warn(&format!(
+                "History archive {} is unavailable; maintenance continues without history: {}",
+                path.display(),
+                error.message()
+            ));
+            None
+        }
+    }
 }
 
 /// The state and log directories must exist and be private to root.
