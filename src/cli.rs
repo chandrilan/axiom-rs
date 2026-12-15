@@ -33,8 +33,97 @@ impl Clock {
 
 /// Runs the command line `args` (without the program name) and returns the
 /// process exit code: 0 success, 1 failure, 2 wrong usage, 3 configuration.
-#[allow(clippy::too_many_lines)]
+///
+/// Safety net (V-116): a job that runs unattended and fails without having
+/// sent any alert gets one here, so that no failure passes unnoticed.
 pub fn run(
+    args: &[String],
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let alerts_before = crate::notify::alerts_sent();
+    let mut tee = Tee {
+        inner: err,
+        seen: Vec::new(),
+    };
+    let code = dispatch(args, paths, owner, clock, out, &mut tee);
+    if code != 0 && owner == OwnerCheck::Root {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let unattended = std::env::var_os("SUDO_USER").is_none()
+            && !std::io::IsTerminal::is_terminal(&std::io::stdin())
+            && std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_none();
+        if needs_alert(
+            &words,
+            unattended,
+            alerts_before,
+            crate::notify::alerts_sent(),
+        ) {
+            let text = String::from_utf8_lossy(&tee.seen).into_owned();
+            ops::unreported_failure(paths, owner, clock, &words.join(" "), code, &text);
+        }
+    }
+    code
+}
+
+/// Copies what is written to the error output, so that the safety net can
+/// quote the message.
+struct Tee<'a> {
+    inner: &'a mut dyn Write,
+    seen: Vec<u8>,
+}
+
+impl Write for Tee<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.seen.len() < 16_384 {
+            self.seen.extend_from_slice(buf);
+        }
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Whether a failed command needs the alert of the safety net: it is a job
+/// (not a question or a rehearsal), it ran unattended (a person at a
+/// terminal sees the error, a nightly step is reported by the night) and
+/// nobody sent an alert in the meantime.
+fn needs_alert(words: &[&str], unattended: bool, before: u32, now: u32) -> bool {
+    if !unattended || now != before || words.contains(&"--dry-run") {
+        return false;
+    }
+    let job = match words {
+        [only] => matches!(*only, "nightly" | "disk-check"),
+        [first, rest @ ..] => match *first {
+            "backup" | "dyndns" | "health" | "previews" | "borg" | "timeshift" | "storage"
+            | "signups" => true,
+            "aio" | "reboot" | "tools" | "monitor" | "boot" | "updates" | "apps" => {
+                let wanted: &[&str] = match *first {
+                    "aio" => &["backup"],
+                    "reboot" | "monitor" => &["run"],
+                    "tools" => &["check"],
+                    "boot" => &["recover"],
+                    "apps" => &["update"],
+                    _ => &["run", "pull"],
+                };
+                rest.first().is_some_and(|word| wanted.contains(word))
+            }
+            _ => false,
+        },
+        [] => false,
+    };
+    job && !matches!(
+        words,
+        ["dyndns" | "previews" | "borg", "status"] | ["timeshift", "status" | "setup"]
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn dispatch(
     args: &[String],
     paths: &Paths,
     owner: OwnerCheck,
@@ -885,6 +974,28 @@ fn config_validate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_safety_net_alerts_only_for_unattended_silent_job_failures() {
+        let job = ["backup", "run"];
+        assert!(needs_alert(&job, true, 0, 0), "a silent unattended failure");
+        assert!(!needs_alert(&job, true, 0, 1), "it already sent an alert");
+        assert!(!needs_alert(&job, false, 0, 0), "a person sees the error");
+        assert!(!needs_alert(&["backup", "run", "--dry-run"], true, 0, 0));
+        assert!(!needs_alert(&["status"], true, 0, 0), "not a job");
+        assert!(!needs_alert(&["timeshift", "status"], true, 0, 0));
+        assert!(!needs_alert(&["help"], true, 0, 0));
+        for words in [
+            vec!["nightly"],
+            vec!["storage", "pull"],
+            vec!["disk-check"],
+            vec!["monitor", "run"],
+            vec!["updates", "run"],
+            vec!["dyndns", "update"],
+        ] {
+            assert!(needs_alert(&words, true, 3, 3), "{words:?}");
+        }
+    }
 
     #[test]
     fn the_schedule_can_be_shown_as_json() {

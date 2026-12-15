@@ -222,7 +222,7 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
             Some(_) => out.push(CheckResult::ok("run:missed")),
         }
     } else {
-        out.push(CheckResult::fail_now(
+        out.push(CheckResult::not_yet(
             "run:missed",
             "no confirmed successful backup run is recorded",
         ));
@@ -240,7 +240,7 @@ fn backup_marker(
     missing: &str,
 ) -> CheckResult {
     match stamp {
-        None => CheckResult::fail_now(key, missing),
+        None => CheckResult::not_yet(key, missing),
         Some(s) => match marker_age(now, s) {
             None => CheckResult::fail_now(key, future),
             Some(age) if age > BACKUP_MAX_HOURS * 3600 => {
@@ -439,7 +439,7 @@ pub(super) fn borg_results(ctx: &Ctx) -> Vec<CheckResult> {
         let key = format!("borgcheck:{id}");
         let file = state_file(&ctx.paths, &format!("borg-check-{id}"));
         let Ok(meta) = fs::symlink_metadata(&file) else {
-            out.push(CheckResult::fail_now(
+            out.push(CheckResult::not_yet(
                 &key,
                 "no repository check result has ever been recorded",
             ));
@@ -528,7 +528,7 @@ pub(super) fn tools_review(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "tools:review";
     let file = state_file(&ctx.paths, "tool-versions");
     if !exists_or_link(&file) {
-        return vec![CheckResult::fail_now(
+        return vec![CheckResult::not_yet(
             key,
             "no tool version review has ever been recorded",
         )];

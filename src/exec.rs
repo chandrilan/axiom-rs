@@ -41,6 +41,9 @@ pub struct Command {
     /// The program talks over AXIOM's own stdin, stdout and stderr (the
     /// forced SSH command serving rsync); nothing is captured then.
     pub inherit_stdio: bool,
+    /// With `inherit_stdio`: stderr is still passed on unchanged, but also
+    /// captured, so that the evidence of a failure can show it (V-113).
+    pub tee_stderr: bool,
 }
 
 impl Command {
@@ -56,6 +59,7 @@ impl Command {
             stdin: None,
             cwd: None,
             inherit_stdio: false,
+            tee_stderr: false,
         }
     }
 
@@ -63,6 +67,15 @@ impl Command {
     #[must_use]
     pub fn inherit_stdio(mut self) -> Self {
         self.inherit_stdio = true;
+        self
+    }
+
+    /// Like [`Command::inherit_stdio`], but stderr is copied: the program
+    /// still writes to AXIOM's stderr, and AXIOM keeps what was written.
+    #[must_use]
+    pub fn inherit_stdio_keeping_stderr(mut self) -> Self {
+        self.inherit_stdio = true;
+        self.tee_stderr = true;
         self
     }
 
@@ -273,7 +286,7 @@ impl Runner for SystemRunner {
                 Stdio::null()
             })
             .stdout(stream(command.inherit_stdio))
-            .stderr(stream(command.inherit_stdio))
+            .stderr(stream(command.inherit_stdio && !command.tee_stderr))
             .process_group(0);
         let mut child = process
             .spawn()
@@ -286,8 +299,8 @@ impl Runner for SystemRunner {
                 })
             })
         });
-        let out_reader = child.stdout.take().map(read_all);
-        let err_reader = child.stderr.take().map(read_all);
+        let out_reader = child.stdout.take().map(|r| read_all(r, false));
+        let err_reader = child.stderr.take().map(|r| read_all(r, command.tee_stderr));
 
         let deadline = started + command.timeout;
         let mut timed_out = false;
@@ -367,7 +380,7 @@ struct Capture {
     handle: thread::JoinHandle<()>,
 }
 
-fn read_all<R: Read + Send + 'static>(mut reader: R) -> Capture {
+fn read_all<R: Read + Send + 'static>(mut reader: R, pass_on: bool) -> Capture {
     let buffer = Arc::new(Mutex::new(Vec::new()));
     let cut = Arc::new(AtomicBool::new(false));
     let (shared, flag) = (Arc::clone(&buffer), Arc::clone(&cut));
@@ -377,6 +390,9 @@ fn read_all<R: Read + Send + 'static>(mut reader: R) -> Capture {
             match reader.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    if pass_on {
+                        let _ = std::io::stderr().write_all(&chunk[..n]);
+                    }
                     let Ok(mut kept) = shared.lock() else { break };
                     let room = MAX_OUTPUT.saturating_sub(kept.len());
                     kept.extend_from_slice(&chunk[..n.min(room)]);
@@ -637,6 +653,30 @@ pub fn retry<T>(
     }
 }
 
+/// Like [`retry`], but with a growing pause (V-115): the attempt after number
+/// `n` follows after `pauses[n - 1]`, so there are `pauses.len() + 1` attempts
+/// at most. `sleep` is injected so that tests do not wait.
+pub fn retry_growing<T>(
+    pauses: &[Duration],
+    mut sleep: impl FnMut(Duration),
+    mut attempt: impl FnMut(u32) -> Attempt<T>,
+) -> T {
+    let mut number = 1;
+    let mut pauses = pauses.iter();
+    loop {
+        match attempt(number) {
+            Attempt::Done(value) | Attempt::Abort(value) => return value,
+            Attempt::Retry(value) => {
+                let Some(pause) = pauses.next() else {
+                    return value;
+                };
+                sleep(*pause);
+                number += 1;
+            }
+        }
+    }
+}
+
 /// A scripted runner for tests: answers calls in order and records them.
 #[derive(Debug, Default)]
 pub struct FakeRunner {
@@ -782,6 +822,39 @@ mod tests {
             .unwrap();
         assert_eq!(out.status, Status::Exited(3));
         assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    }
+
+    #[test]
+    fn inherited_stdio_can_keep_a_copy_of_stderr_only() {
+        let out = SystemRunner::default()
+            .run(&sh("echo data; echo problem >&2; exit 2", 5).inherit_stdio_keeping_stderr())
+            .unwrap();
+        assert_eq!(out.status, Status::Exited(2));
+        assert!(out.stdout.is_empty(), "the data stream is never captured");
+        assert_eq!(out.stderr, "problem\n");
+    }
+
+    #[test]
+    fn growing_pauses_give_up_after_the_last_one() {
+        let mut slept = Vec::new();
+        let pauses = [Duration::from_secs(1), Duration::from_secs(5)];
+        let value = retry_growing(&pauses, |p| slept.push(p), Attempt::Retry);
+        assert_eq!(value, 3, "three attempts for two pauses");
+        assert_eq!(slept, pauses);
+        let done = retry_growing(
+            &pauses,
+            |_| {},
+            |n| {
+                if n == 2 {
+                    Attempt::Done(n)
+                } else {
+                    Attempt::Retry(n)
+                }
+            },
+        );
+        assert_eq!(done, 2);
+        let aborted = retry_growing(&pauses, |_| {}, Attempt::Abort);
+        assert_eq!(aborted, 1);
     }
 
     #[test]

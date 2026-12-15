@@ -28,6 +28,10 @@ pub struct CheckResult {
     pub detail: String,
     /// Consecutive failures needed before an alert; `None` = the setting.
     pub threshold: Option<u32>,
+    /// The failure is "this has never happened yet" (no backup recorded, no
+    /// check result): normal on a fresh installation until the first run
+    /// (V-101).
+    pub never_ran: bool,
 }
 
 impl CheckResult {
@@ -49,6 +53,16 @@ impl CheckResult {
         Self::new(key, false, detail, Some(1))
     }
 
+    /// A failure that only says "has not run yet"; the first days after the
+    /// installation it counts as passing ([`checks::apply_fresh_grace`]).
+    #[must_use]
+    pub fn not_yet(key: &str, detail: &str) -> Self {
+        Self {
+            never_ran: true,
+            ..Self::new(key, false, detail, Some(1))
+        }
+    }
+
     fn new(key: &str, ok: bool, detail: &str, threshold: Option<u32>) -> Self {
         let key: String = key
             .chars()
@@ -64,6 +78,7 @@ impl CheckResult {
             ok,
             detail,
             threshold,
+            never_ran: false,
         }
     }
 }

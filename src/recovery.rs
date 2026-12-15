@@ -33,6 +33,14 @@ const VERIFY_DELAY: Duration = Duration::from_mins(1);
 /// The services to start: Compose file and, if recorded, the service names.
 type Plan = Vec<(String, Option<Vec<String>>)>;
 const MAX_ATTEMPTS: u32 = 3;
+
+/// What the attempt counter of this boot allows.
+enum Budget {
+    Allowed,
+    Exhausted,
+    /// The counter cannot be read or written: the reason.
+    Damaged(String),
+}
 const AIO_SETTLE_ATTEMPTS: u32 = 10;
 const AIO_SETTLE_DELAY: Duration = Duration::from_secs(30);
 const STORAGE_PROBE: Duration = Duration::from_secs(30);
@@ -139,20 +147,34 @@ impl Recovery<'_> {
         self.env.notify.notify(level, subject, text, None);
     }
 
-    /// Counts one more attempt; `false` when the budget of this boot is used.
-    fn attempt_allowed(&self) -> bool {
+    /// Counts one more attempt. A missing counter file is the normal start at
+    /// zero; one that cannot be read or is not a number is never taken for
+    /// zero (V-110): that would hand out the budget of this boot again.
+    fn attempt_budget(&self) -> Budget {
         let file = self.run_file("recovery-attempts-boot-recovery");
-        let count: u32 = fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| t.lines().next().map(str::to_owned))
-            .filter(|l| !l.is_empty() && l.len() <= 4 && l.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|l| l.parse().ok())
-            .unwrap_or(0)
-            + 1;
-        if fs::write(&file, format!("{count}\n")).is_err() {
-            return false;
+        let before: u32 = match fs::read_to_string(&file) {
+            Ok(text) => {
+                let line = text.lines().next().unwrap_or("");
+                if line.is_empty() || line.len() > 4 || !line.bytes().all(|b| b.is_ascii_digit()) {
+                    return Budget::Damaged(format!("it holds \"{}\"", line.escape_debug()));
+                }
+                match line.parse() {
+                    Ok(n) => n,
+                    Err(_) => return Budget::Damaged("it holds no number".to_owned()),
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(e) => return Budget::Damaged(format!("it cannot be read: {e}")),
+        };
+        let count = before + 1;
+        if let Err(e) = crate::fsutil::write_atomic(&file, format!("{count}\n").as_bytes(), 0o600) {
+            return Budget::Damaged(format!("it cannot be written: {e}"));
         }
-        count <= MAX_ATTEMPTS
+        if count <= MAX_ATTEMPTS {
+            Budget::Allowed
+        } else {
+            Budget::Exhausted
+        }
     }
 
     /// A verified recovery closes the incident: budget and once-per-incident
@@ -848,16 +870,30 @@ impl Recovery<'_> {
         if !self.decide(&mut boot)? {
             return Ok(());
         }
-        if !self.attempt_allowed() {
-            self.alert_once(
-                "attempts",
-                Level::Alert,
-                "AXIOM boot recovery attempts exhausted",
-                &format!("Boot recovery was attempted {MAX_ATTEMPTS} times during this boot without verified success. No further automatic attempts are made; manual inspection is required."),
-            );
-            return Err(Error::failure(
-                "Boot recovery attempts are exhausted for this boot; manual inspection is required.",
-            ));
+        match self.attempt_budget() {
+            Budget::Allowed => {}
+            Budget::Exhausted => {
+                self.alert_once(
+                    "attempts",
+                    Level::Alert,
+                    "AXIOM boot recovery attempts exhausted",
+                    &format!("Boot recovery was attempted {MAX_ATTEMPTS} times during this boot without verified success. No further automatic attempts are made; manual inspection is required."),
+                );
+                return Err(Error::failure(
+                    "Boot recovery attempts are exhausted for this boot; manual inspection is required.",
+                ));
+            }
+            Budget::Damaged(why) => {
+                self.alert_once(
+                    "attempts",
+                    Level::Alert,
+                    "AXIOM boot recovery counter damaged",
+                    &format!("The attempt counter of boot recovery is unusable ({why}). The budget of this boot cannot be known, so no further automatic attempts are made; manual inspection is required."),
+                );
+                return Err(Error::failure(format!(
+                    "The boot recovery attempt counter is unusable ({why}); no further automatic attempts, manual inspection is required."
+                )));
+            }
         }
         self.begin_run(&proof, &boot)?;
         self.require_docker(&boot)?;

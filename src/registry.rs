@@ -49,6 +49,12 @@ pub const ITEMS: &[Item] = &[
         "monitor paused until a time (`monitor hold`)",
     ),
     item(
+        "monitor-first-run",
+        State,
+        "monitor",
+        "time of the first monitor run (grace for \"never ran yet\")",
+    ),
+    item(
         "monitor-maintenance-seen",
         State,
         "monitor",

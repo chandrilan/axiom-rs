@@ -1267,3 +1267,90 @@ fn container_logs_with_errors_or_unreadable_are_findings() {
     assert!(find(&results, "log:quiet").ok);
     assert!(detail(&results, "log:gone").contains("cannot be read"));
 }
+
+#[test]
+fn never_ran_passes_only_in_the_first_days_after_the_installation() {
+    let mut results = vec![
+        CheckResult::not_yet(
+            "backup:manual-borg",
+            "no confirmed local backup is recorded",
+        ),
+        CheckResult::fail_now("disk:/", "95% used"),
+        CheckResult::ok("docker:daemon"),
+    ];
+    assert_eq!(checks::apply_fresh_grace(&mut results, NOW, NOW + 3600), 1);
+    assert!(results[0].ok && results[0].detail.is_empty());
+    assert!(!results[1].ok, "a real problem is never graced");
+
+    let mut later = vec![CheckResult::not_yet("tools:review", "never recorded")];
+    assert_eq!(
+        checks::apply_fresh_grace(&mut later, NOW, NOW + checks::FRESH_GRACE),
+        0,
+        "after the grace period it is a problem"
+    );
+    assert!(!later[0].ok);
+}
+
+#[test]
+fn the_consequences_of_a_docker_failure_stand_below_their_cause() {
+    let settings = Settings::default();
+    let bench = Bench::new();
+    let zone = berlin();
+    let mut store = Store::default();
+    let down = [
+        CheckResult::fail_now("docker:daemon", "the Docker daemon does not answer"),
+        CheckResult::fail_now("stacks:caddy", "no service running"),
+        CheckResult::fail_now("http:cloud", "no answer"),
+        CheckResult::fail_now("disk:/", "95% used"),
+    ];
+    let eval = store.evaluate(&down, &settings, NOW, &redact);
+    Reporter {
+        paths: &bench.paths,
+        notify: &bench.notify,
+        logger: &bench.logger,
+        hostname: "srv",
+        zone: &zone,
+        now: NOW,
+    }
+    .report(&mut store, &eval);
+    let sent = bench.notify.sent();
+    assert_eq!(sent.len(), 1, "one message");
+    assert!(
+        sent[0].1.contains("docker daemon") && sent[0].1.contains("disk /"),
+        "{}",
+        sent[0].1
+    );
+    assert!(!sent[0].1.contains("stacks"), "{}", sent[0].1);
+    assert!(
+        sent[0]
+            .2
+            .contains("Consequences of the same cause (docker daemon): stacks caddy, http cloud"),
+        "{}",
+        sent[0].2
+    );
+    assert!(
+        !sent[0].2.contains("  - stacks caddy"),
+        "no entry of its own: {}",
+        sent[0].2
+    );
+}
+
+#[test]
+fn without_a_failing_root_cause_nothing_is_bundled() {
+    let settings = Settings::default();
+    let bench = Bench::new();
+    let zone = berlin();
+    let mut store = Store::default();
+    let down = [CheckResult::fail_now("stacks:caddy", "no service running")];
+    let eval = store.evaluate(&down, &settings, NOW, &redact);
+    Reporter {
+        paths: &bench.paths,
+        notify: &bench.notify,
+        logger: &bench.logger,
+        hostname: "srv",
+        zone: &zone,
+        now: NOW,
+    }
+    .report(&mut store, &eval);
+    assert!(bench.notify.sent()[0].2.contains("  - stacks caddy:"));
+}

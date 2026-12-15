@@ -16,6 +16,17 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+/// Alerts this process has handed to a notifier (V-116): the safety net in
+/// `cli::run` looks whether a failed job said anything.
+static ALERTS_SENT: AtomicU32 = AtomicU32::new(0);
+
+/// How many alerts this process has sent so far (delivered or kept as
+/// undelivered).
+#[must_use]
+pub fn alerts_sent() -> u32 {
+    ALERTS_SENT.load(Ordering::Relaxed)
+}
 use std::time::Duration;
 
 /// Attempts per Matrix message and pause between them.
@@ -363,6 +374,9 @@ impl<'a> Notifier<'a> {
         {
             sink(&subject, &text);
             return Channel::Nightly;
+        }
+        if level == Level::Alert {
+            ALERTS_SENT.fetch_add(1, Ordering::Relaxed);
         }
         let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let matrix_stopped = self.matrix_stopped.load(Ordering::Relaxed);

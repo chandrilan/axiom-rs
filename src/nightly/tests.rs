@@ -75,6 +75,7 @@ impl Rig {
             locks: &self.locks,
             hostname: "debian-server",
             timeshift,
+            maintenance_wait: Duration::from_millis(50),
             zone: TimeZone::UTC,
             clock: &*self.clock_fn,
             after: &*self.after_fn,
@@ -476,4 +477,42 @@ fn the_sample_message_is_the_documented_one() {
             .text
             .ends_with("debian-server · 2026-12-10 03:04 · took 12m 35s (sample)")
     );
+}
+
+#[test]
+fn a_maintenance_run_that_ends_in_time_does_not_spoil_the_night() {
+    let rig = rig(|_, _| 0);
+    let held = rig.locks.maintenance().unwrap().expect("free");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        drop(held);
+    });
+    let nightly = Nightly {
+        maintenance_wait: Duration::from_secs(5),
+        ..rig.nightly(false)
+    };
+    let status = nightly.run().unwrap();
+    release.join().unwrap();
+    assert_ne!(status, Status::Failed);
+    assert!(
+        rig.bench.notify.sent().iter().all(|m| m.0 != Level::Alert),
+        "no alert: {:?}",
+        rig.bench.notify.sent()
+    );
+}
+
+#[test]
+fn a_maintenance_lock_that_stays_busy_means_one_message_and_no_steps() {
+    let rig = rig(|_, _| 0);
+    let _held = rig.locks.maintenance().unwrap().expect("free");
+    let err = rig.nightly(false).run().unwrap_err();
+    assert!(
+        err.message().contains("maintenance lock was still held"),
+        "{}",
+        err.message()
+    );
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].1, "AXIOM: the nightly run did not run");
+    assert!(rig.calls().is_empty(), "no step started");
 }

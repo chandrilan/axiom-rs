@@ -3,7 +3,9 @@
 //! the repositories, snapshots read-only and applies the retention rules.
 
 use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec, span};
-use crate::exec::{Command, Output, head_tail_lines, stopped_reason, tail_lines};
+use crate::exec::{
+    Attempt, Command, Output, head_tail_lines, retry_growing, stopped_reason, tail_lines,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -21,7 +23,23 @@ const MANIFEST: &str = "OFFSITE-MANIFEST.txt";
 const MANIFEST_MAX_AGE: i64 = 43_200;
 const MONITOR_MAX_AGE: i64 = 7200;
 const TRANSFER_LIMIT: u64 = 72_000;
-const IDLE_TIMEOUT: &str = "7200";
+/// Seconds without data after which rsync gives up on a dead connection (and
+/// the server side lets go of its locks, V-114).
+const IDLE_TIMEOUT: &str = "900";
+/// Pauses before the second to the sixth attempt of the transfer (V-114,
+/// V-115): the daily reconnect of the router needs a few minutes.
+const TRANSFER_PAUSES: [Duration; 5] = [
+    Duration::from_mins(2),
+    Duration::from_mins(5),
+    Duration::from_mins(15),
+    Duration::from_mins(30),
+    Duration::from_hours(1),
+];
+/// rsync statuses that mean "the connection broke" (protocol error, timeout,
+/// connection timeout, ssh status 255).
+const CONNECTION_STATUSES: [i32; 4] = [12, 30, 35, 255];
+/// A new attempt needs at least this much of the total time left.
+const MIN_REMAINING: u64 = 600;
 const BTRFS: u64 = 600;
 const REPOSITORIES: [&str; 2] = ["manual-borg", "nextcloud-aio/borg"];
 
@@ -37,6 +55,17 @@ fn fail(reason: impl Into<String>) -> Failure {
         reason: reason.into(),
         output: String::new(),
     }
+}
+
+/// What a (possibly resumed) transfer did.
+#[derive(Debug, Default)]
+struct Transfer {
+    /// Bytes and files over all attempts.
+    bytes: Option<u64>,
+    files: Option<u64>,
+    /// When the connection broke (`HH:MM (status N)`).
+    interruptions: Vec<String>,
+    attempts: u32,
 }
 
 /// What the manifest says.
@@ -313,48 +342,119 @@ impl Pi<'_> {
         Ok(())
     }
 
-    fn transfer(&self) -> Result<Output, Failure> {
+    /// One rsync run. After a broken connection (V-114) the transfer resumes
+    /// (`--partial`) up to five times with growing pauses, within the total
+    /// time limit; the snapshot only comes after a complete transfer.
+    #[allow(clippy::too_many_lines)]
+    fn transfer(&self) -> Result<Transfer, Failure> {
         let target = format!("{TARGET}:/");
         let destination = format!("{}/", self.backup_dir().display());
         let ssh = format!(
             "ssh -p {PORT} -i {KEY} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30"
         );
-        let mut command = Command::new(
-            "rsync",
-            &[
-                "-a",
-                "--delete-after",
-                "--stats",
-                &format!("--timeout={IDLE_TIMEOUT}"),
-                "-e",
-                &ssh,
-                &target,
-                &destination,
-            ],
-            Duration::from_secs(TRANSFER_LIMIT),
+        let begin = (self.clock)();
+        let mut transfer = Transfer::default();
+        let mut tried = 0;
+        let mut connection_lost = false;
+        let result = retry_growing(
+            &TRANSFER_PAUSES,
+            |p| (self.sleep)(p),
+            |number| {
+                tried = number;
+                connection_lost = false;
+                let used = u64::try_from((self.clock)() - begin).unwrap_or(0);
+                let remaining = TRANSFER_LIMIT.saturating_sub(used);
+                if number > 1 && remaining < MIN_REMAINING {
+                    return Attempt::Abort(Err(fail(format!(
+                        "the connection kept breaking and the total time of {TRANSFER_LIMIT}s is used up after {} attempt(s). No snapshot was created.",
+                        number - 1
+                    ))));
+                }
+                let limit = Duration::from_secs(remaining.max(MIN_REMAINING));
+                let mut command = Command::new(
+                    "rsync",
+                    &[
+                        "-a",
+                        "--partial",
+                        "--delete-after",
+                        "--stats",
+                        &format!("--timeout={IDLE_TIMEOUT}"),
+                        "-e",
+                        &ssh,
+                        &target,
+                        &destination,
+                    ],
+                    limit,
+                );
+                command.kill_after = Duration::from_mins(1);
+                let out = match self.runner.run(&command) {
+                    Ok(out) => out,
+                    Err(e) => {
+                        return Attempt::Abort(Err(fail(format!(
+                            "rsync could not be started: {}",
+                            e.message()
+                        ))));
+                    }
+                };
+                let (bytes, files) = parse_stats(&out.combined());
+                transfer.bytes =
+                    bytes.map_or(transfer.bytes, |b| Some(transfer.bytes.unwrap_or(0) + b));
+                transfer.files =
+                    files.map_or(transfer.files, |f| Some(transfer.files.unwrap_or(0) + f));
+                if out.success() {
+                    return Attempt::Done(Ok(out));
+                }
+                let output = out.combined();
+                if stopped_reason(limit, &out).is_some() {
+                    return Attempt::Abort(Err(Failure {
+                        reason: format!(
+                            "the transfer was killed or exceeded {TRANSFER_LIMIT}s and was stopped. No snapshot was created."
+                        ),
+                        output,
+                    }));
+                }
+                let status = out.status_number();
+                if status == 24 {
+                    return Attempt::Abort(Err(Failure {
+                    reason: "rsync reported vanished source files (status 24). The server changed during the transfer. No snapshot was created.".to_owned(),
+                    output,
+                }));
+                }
+                let lost =
+                    CONNECTION_STATUSES.contains(&status) || output.contains("not responding");
+                if lost {
+                    let at = crate::timefmt::format_epoch((self.clock)(), &self.zone, "%H:%M");
+                    transfer
+                        .interruptions
+                        .push(format!("{at} (status {status})"));
+                    (self.say)(&format!(
+                        "offsite-pull: the connection broke at {at} (rsync status {status}); the transfer is resumed after a pause."
+                    ));
+                }
+                connection_lost = lost;
+                let reason = format!("rsync exit status {status}. No snapshot was created.");
+                let value = Err(Failure { reason, output });
+                if lost {
+                    Attempt::Retry(value)
+                } else {
+                    Attempt::Abort(value)
+                }
+            },
         );
-        command.kill_after = Duration::from_mins(1);
-        let out = self
-            .runner
-            .run(&command)
-            .map_err(|e| fail(format!("rsync could not be started: {}", e.message())))?;
-        let output = out.combined();
-        if out.success() {
-            return Ok(out);
+        transfer.attempts = tried;
+        match result {
+            Ok(_) => Ok(transfer),
+            Err(mut failure) => {
+                if connection_lost {
+                    failure.reason = format!(
+                        "the connection kept breaking: {} attempt(s) failed ({}). No snapshot was created.",
+                        tried,
+                        transfer.interruptions.join(", ")
+                    );
+                }
+                Err(failure)
+            }
         }
-        let reason = if stopped_reason(Duration::from_secs(TRANSFER_LIMIT), &out).is_some() {
-            format!(
-                "the transfer was killed or exceeded {TRANSFER_LIMIT}s and was stopped. No snapshot was created."
-            )
-        } else if out.status_number() == 24 {
-            "rsync reported vanished source files (status 24). The server changed during the transfer. No snapshot was created.".to_owned()
-        } else {
-            format!(
-                "rsync exit status {}. No snapshot was created.",
-                out.status_number()
-            )
-        };
-        Err(Failure { reason, output })
     }
 
     fn complete(&self) -> Result<(), Failure> {
@@ -547,7 +647,7 @@ impl Pi<'_> {
         }
         let _ = std::fs::remove_file(self.backup_dir().join(MANIFEST));
         let transferred = match self.transfer() {
-            Ok(out) => out,
+            Ok(transfer) => transfer,
             Err(failure) => return failed(&failure),
         };
         let manifest_text = {
@@ -579,8 +679,7 @@ impl Pi<'_> {
         let (first, rest) = summary.split_once('\n').unwrap_or((&summary, ""));
         let _ = write!(text, " · {first}\n{}\n", manifest.detail);
         text.push_str(rest);
-        let (bytes, files) = parse_stats(&transferred.combined());
-        if let (Some(bytes), Some(files)) = (bytes, files) {
+        if let (Some(bytes), Some(files)) = (transferred.bytes, transferred.files) {
             let _ = write!(text, "Transferred {} in {files} file(s)", iec(bytes));
             if let Some(disk) = self.disk_summary() {
                 let _ = write!(text, " · {disk}");
@@ -597,12 +696,24 @@ impl Pi<'_> {
             (self.say)(&message);
             return code;
         }
+        let mut warnings = Vec::new();
+        if !transferred.interruptions.is_empty() {
+            warnings.push(format!(
+                "the connection broke ({}); the transfer was resumed and finished with attempt {}",
+                transferred.interruptions.join(", "),
+                transferred.attempts
+            ));
+        }
+        warnings.extend(manifest.watchdog.iter().cloned());
         let message = if let Some(note) = &manifest.note {
             format!(
                 "⚠️ Offsite backup STALE: {note}.\n{text}\nThe snapshot is marked stale; the good snapshots were kept. Check the nightly run on the server (axiom status)."
             )
-        } else if let Some(warning) = &manifest.watchdog {
-            format!("⚠️ Offsite backup OK, but {warning}\n{text}")
+        } else if !warnings.is_empty() {
+            format!(
+                "⚠️ Offsite backup OK, but {}\n{text}",
+                warnings.join("; and ")
+            )
         } else {
             format!("✅ Offsite backup OK\n{text}")
         };

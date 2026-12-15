@@ -197,6 +197,7 @@ pub(in crate::cli) fn nightly_run(
         locks: &locks,
         hostname: &hostname,
         timeshift,
+        maintenance_wait: std::time::Duration::from_mins(30),
         zone: clock.zone.clone(),
         clock: &now,
         after: &after,

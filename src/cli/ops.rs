@@ -268,3 +268,35 @@ pub(super) fn bootstrap(paths: &Paths, debug: bool, clock: &Clock) -> Result<(Lo
     let logger = logger(paths, Redactor::new(), debug, clock);
     Ok((logger, Locks::open(paths.lock_dir())?))
 }
+
+/// The safety net of `cli::run` (V-116): a command ended with `code` and
+/// sent no alert; this one says so. Without a usable configuration nothing
+/// can be sent, then the line stays in the log.
+pub(super) fn unreported_failure(
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    command: &str,
+    code: u8,
+    stderr: &str,
+) {
+    let reason = stderr
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("axiom: ERROR: "))
+        .unwrap_or("no error text");
+    let Ok(services) = services(paths, owner, false, clock) else {
+        return;
+    };
+    let text = format!("`axiom {command}` ended with status {code} and sent no alert: {reason}");
+    services.logger.error(&text);
+    let http = UreqHttp::new();
+    if let Ok(notifier) = notifier(&services, paths, &http, &crate::record::Facts::none()) {
+        notifier.notify(
+            crate::notify::Level::Alert,
+            "AXIOM: a job failed without an alert",
+            &text,
+            None,
+        );
+    }
+}

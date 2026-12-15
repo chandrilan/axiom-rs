@@ -66,6 +66,12 @@ pub fn status(
             _ => report.push_str("configuration: not readable\n"),
         }
     }
+    for mount in super::stale_mounts(env.paths) {
+        let _ = writeln!(
+            report,
+            "stale-mount: {mount} (the Timeshift process is gone; the next snapshot step releases it)"
+        );
+    }
     match read_snapshots(&settings.snapshot_dir) {
         Ok(found) => {
             // A directory without a readable info.json is what a crashed or

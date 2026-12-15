@@ -695,15 +695,38 @@ impl Offsite<'_> {
             Duration::from_secs(self.settings.max_session),
         )
         .env("SSH_ORIGINAL_COMMAND", request)
-        .inherit_stdio();
+        .inherit_stdio_keeping_stderr();
+        let mounts_before = self.export_mounts();
         let result = run_logged(env.runner, env.logger, &command, LogOptions::default());
-        let outcome = self.conclude(&result, request);
+        let outcome = self.conclude(&result, request, &mounts_before);
         self.cleanup(&session);
         drop(granted);
         outcome
     }
 
-    fn conclude(&self, result: &Result<crate::exec::Output>, request: &str) -> Result<()> {
+    /// The mount lines of the backup disk and the export, as the kernel lists
+    /// them now: compared at the start and at the end of a failed session.
+    fn export_mounts(&self) -> String {
+        let export = self.export().display().to_string();
+        let mount = self.env.paths.backup_mount().display().to_string();
+        std::fs::read_to_string(self.env.paths.proc_dir().join("mounts"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| {
+                line.split_whitespace()
+                    .nth(1)
+                    .is_some_and(|point| point.starts_with(&export) || point.starts_with(&mount))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn conclude(
+        &self,
+        result: &Result<crate::exec::Output>,
+        request: &str,
+        mounts_before: &str,
+    ) -> Result<()> {
         let env = self.env;
         let max = self.settings.max_session;
         let out = match result {
@@ -771,7 +794,7 @@ impl Offsite<'_> {
         env.logger.error(&message);
         // Evidence first, so that the incident file can name it (like the
         // Timeshift one does): the request, the system state and what
-        // rrsync printed (nothing while it talks over AXIOM's own streams).
+        // rrsync wrote to stderr (stdout is the data stream and stays out).
         let mut evidence = Evidence::begin(summary, env.logger.run_id().as_str());
         evidence.add_text(
             "session",
@@ -788,6 +811,12 @@ impl Offsite<'_> {
         evidence.add_text(
             "rrsync output",
             &crate::exec::tail_lines(&out.combined(), 100),
+        );
+        evidence.add_text("mounts at the start of the session", mounts_before);
+        evidence.add_text("mounts now", &self.export_mounts());
+        evidence.add_text(
+            "kernel messages during the session",
+            &crate::timeshift::kernel_excerpt_since(env, out.elapsed.as_secs() / 60 + 2),
         );
         evidence.add_system_state(env.runner, None, &[env.paths.backup_mount().as_path()]);
         let details = match env.recorder().keep_evidence("offsite", evidence) {

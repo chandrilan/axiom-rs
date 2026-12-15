@@ -187,6 +187,26 @@ pub fn collect(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
     out
 }
 
+/// Days after the first monitor run during which "has never run yet" is not a
+/// problem (V-101): a fresh installation has no backup, no check result and no
+/// review before its first night.
+pub const FRESH_GRACE: i64 = 2 * 86_400;
+
+/// Lets the "never ran" failures pass while the monitor is younger than
+/// [`FRESH_GRACE`]; returns how many it let pass.
+pub fn apply_fresh_grace(results: &mut [CheckResult], first_run: i64, now: i64) -> usize {
+    if now - first_run >= FRESH_GRACE {
+        return 0;
+    }
+    let mut passed = 0;
+    for result in results.iter_mut().filter(|r| r.never_ran && !r.ok) {
+        result.ok = true;
+        result.detail.clear();
+        passed += 1;
+    }
+    passed
+}
+
 /// The dry-run listing: `%-4s %-40s %s`, sorted.
 #[must_use]
 pub fn dry_run_lines(results: &[CheckResult]) -> Vec<String> {

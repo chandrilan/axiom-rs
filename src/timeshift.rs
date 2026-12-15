@@ -18,7 +18,7 @@ pub use status::status;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::exec::{
-    Attempt, Command, LogOptions, Output, Status, retry, run_logged, stopped_reason,
+    Attempt, Command, LogOptions, Output, Status, retry_growing, run_logged, stopped_reason,
 };
 use crate::job::Env;
 use crate::lock::MaintenanceLock;
@@ -36,8 +36,13 @@ pub const COMMENT_PREFIX: &str = "axiom nightly";
 const CREATE_LIMIT: Duration = Duration::from_hours(1);
 const DELETE_LIMIT: Duration = Duration::from_mins(30);
 const LIST_LIMIT: Duration = Duration::from_mins(5);
-/// Pause before the one new attempt after a crash of `timeshift --create`.
-const CRASH_RETRY_PAUSE: Duration = Duration::from_mins(1);
+/// Pauses before the second, third and fourth attempt of `timeshift --create`
+/// (V-115): a crash or a failure is tried again with a growing pause.
+const CREATE_PAUSES: [Duration; 3] = [
+    Duration::from_mins(1),
+    Duration::from_mins(5),
+    Duration::from_mins(15),
+];
 const KERNEL_LOG_LIMIT: Duration = Duration::from_secs(30);
 /// Kernel lines kept in the evidence of a crash.
 const KERNEL_LINES_SHOWN: usize = 40;
@@ -234,6 +239,49 @@ impl Failure<'_> {
     }
 }
 
+/// Mounts `/run/timeshift/<pid>/backup` whose process no longer exists: what
+/// a crashed Timeshift leaves behind (V-112).
+#[must_use]
+pub fn stale_mounts(paths: &Paths) -> Vec<String> {
+    let mounts = fs::read_to_string(paths.proc_dir().join("mounts")).unwrap_or_default();
+    mounts
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .filter_map(|point| {
+            let pid = point
+                .strip_prefix("/run/timeshift/")?
+                .strip_suffix("/backup")?;
+            let alive = !pid.is_empty()
+                && pid.bytes().all(|b| b.is_ascii_digit())
+                && paths.proc_dir().join(pid).is_dir();
+            (!alive).then(|| point.to_owned())
+        })
+        .collect()
+}
+
+/// Lets go of the mounts a crashed Timeshift left behind, so that they do
+/// not disturb the new snapshot; every one is reported as a quiet incident.
+fn release_stale_mounts(env: &Env<'_>) {
+    for mount in stale_mounts(env.paths) {
+        let released = env
+            .runner
+            .run(&Command::new(
+                "umount",
+                &["--", &mount],
+                Duration::from_mins(1),
+            ))
+            .is_ok_and(|o| o.success());
+        let text = if released {
+            format!("a mount left behind by a crashed Timeshift run was released: {mount}")
+        } else {
+            format!("a mount left behind by a crashed Timeshift run could not be released: {mount}")
+        };
+        env.logger.warn(&text);
+        env.recorder()
+            .note_incident("timeshift-stale-mount", &text, None);
+    }
+}
+
 /// `axiom timeshift snapshot` (the nightly step; also by hand).
 ///
 /// The caller holds the maintenance lock (`_lock`); without it, no job may
@@ -285,6 +333,7 @@ fn snapshot_pausing(
             mount.display()
         )));
     }
+    release_stale_mounts(env);
     env.logger
         .info(&format!("Creating a Timeshift snapshot (tags {tags})."));
     let create = Command::new(
@@ -299,7 +348,7 @@ fn snapshot_pausing(
         ],
         CREATE_LIMIT,
     );
-    let output = create_surviving_a_crash(env, &create, sleep)?;
+    let output = create_with_retries(env, settings, &create, sleep)?;
     if let Some(reason) = stopped_reason(CREATE_LIMIT, &output) {
         return Err(failure(None).fail(&format!("timeshift --create {reason}")));
     }
@@ -328,51 +377,130 @@ fn snapshot_pausing(
     prune(env, settings, &snapshots, &name)
 }
 
-/// Runs `timeshift --create`. A crash (a signal long before the time limit)
-/// is not a verdict on the system: Timeshift crashed once in a `GLib` thread
-/// although the disk was fine. One new attempt after a pause, the kernel
-/// messages kept as evidence; only a second crash is a failure.
-fn create_surviving_a_crash(
+/// Runs `timeshift --create` and tries again after a failure (V-115): a crash
+/// (a signal long before the time limit) or a status other than 0 is not a
+/// verdict on the system; Timeshift once crashed in a `GLib` thread although
+/// the disk was fine. Up to four attempts with growing pauses
+/// ([`CREATE_PAUSES`]); before every new attempt the mount and the free space
+/// are checked again. A timeout, a full disk or a start error are final. The
+/// kernel messages of a crash are kept as evidence; only the last failure is
+/// an error.
+#[allow(clippy::too_many_lines)]
+fn create_with_retries(
     env: &Env<'_>,
+    settings: &Settings,
     create: &Command,
     sleep: impl FnMut(Duration),
 ) -> Result<Output> {
+    let mount = env.paths.backup_mount();
+    let minimum_kib = settings.min_free_gib.saturating_mul(1_048_576);
     let mut kernel_log: Option<String> = None;
-    let mut crashes = Vec::new();
-    let attempted = retry(2, CRASH_RETRY_PAUSE, sleep, |_| {
-        match run_logged(env.runner, env.logger, create, LogOptions::default()) {
-            Err(error) => Attempt::Abort(Err(error)),
-            Ok(out) => {
-                if let Status::Signaled(signal) = out.status {
-                    let what = format!(
-                        "timeshift --create crashed with {} after {}s",
-                        signal_name(signal),
-                        out.elapsed.as_secs()
-                    );
-                    env.logger.warn(&format!("{what}; trying once more."));
-                    kernel_log = Some(kernel_excerpt(env));
-                    crashes.push(what);
-                    Attempt::Retry(Ok(out))
-                } else {
-                    Attempt::Done(Ok(out))
-                }
+    let mut problems: Vec<String> = Vec::new();
+    let mut tried = 0;
+    let attempted = retry_growing(&CREATE_PAUSES, sleep, |number| {
+        tried = number;
+        if number > 1 {
+            // The disk may be the reason: look again before the new attempt.
+            let disk = storage::require_mountpoint(env.runner, &mount).and_then(|()| {
+                storage::require_available_space(env.runner, &mount, minimum_kib, 10_000)
+            });
+            if let Err(message) = disk {
+                env.logger.error(&message);
+                let reason = format!(
+                    "the backup disk {} has a problem before attempt {number} ({})",
+                    mount.display(),
+                    problems.join("; ")
+                );
+                return Attempt::Abort(Err((
+                    true,
+                    Failure {
+                        env,
+                        created: None,
+                        kernel: kernel_log.as_deref(),
+                    }
+                    .fail(&reason),
+                )));
             }
         }
-    });
-    let output = attempted.map_err(|e| {
-        Failure {
-            env,
-            created: None,
-            kernel: None,
+        let out = match run_logged(env.runner, env.logger, create, LogOptions::default()) {
+            Err(error) => return Attempt::Abort(Err((false, error))),
+            Ok(out) => out,
+        };
+        let crashed = matches!(out.status, Status::Signaled(_)) && out.elapsed < CREATE_LIMIT;
+        let problem = match out.status {
+            Status::Signaled(signal) if crashed => Some(format!(
+                "timeshift --create crashed with {} after {}s",
+                signal_name(signal),
+                out.elapsed.as_secs()
+            )),
+            Status::Exited(code) if code != 0 && stopped_reason(CREATE_LIMIT, &out).is_none() => {
+                Some(format!(
+                    "timeshift --create ended with status {code} after {}s",
+                    out.elapsed.as_secs()
+                ))
+            }
+            _ => None,
+        };
+        let Some(problem) = problem else {
+            return if stopped_reason(CREATE_LIMIT, &out).is_some() || out.success() {
+                // done, or a timeout: the caller names it
+                Attempt::Done(Ok(out))
+            } else {
+                Attempt::Abort(Ok(out))
+            };
+        };
+        let disk_full = {
+            let text = out.combined().to_ascii_lowercase();
+            text.contains("no space left") || text.contains("not enough space")
+        };
+        if crashed {
+            kernel_log = Some(kernel_excerpt(env));
         }
-        .fail(&format!("timeshift --create could not start: {e}"))
+        problems.push(problem.clone());
+        if disk_full {
+            return Attempt::Abort(Ok(out));
+        }
+        env.logger.warn(&format!("{problem}; trying again."));
+        Attempt::Retry(Ok(out))
+    });
+    let output = attempted.map_err(|(reported, e)| {
+        // A failure that was already reported comes back unchanged.
+        if reported {
+            e
+        } else {
+            Failure {
+                env,
+                created: None,
+                kernel: None,
+            }
+            .fail(&format!("timeshift --create could not start: {e}"))
+        }
     })?;
-    if let Status::Signaled(signal) = output.status {
+    let worked = output.success();
+    if worked && tried > 1 {
+        let note = format!(
+            "{}; attempt {tried} worked",
+            problems.last().map_or("", String::as_str)
+        );
+        if env.facts.active() {
+            env.facts.add(env.logger, "timeshift_warning", &note);
+        }
+        let kind = if problems.iter().any(|p| p.contains("crashed")) {
+            "timeshift-crash"
+        } else {
+            "timeshift-retry"
+        };
+        env.recorder()
+            .note_incident(kind, &note, kernel_log.as_deref());
+    }
+    let timed_out = matches!(output.status, Status::TimedOut | Status::Exited(124 | 137))
+        || output.elapsed >= CREATE_LIMIT;
+    if !worked && tried > 1 && !timed_out && !problems.is_empty() {
         let reason = format!(
-            "timeshift --create crashed with {} (status {}) after {}s, again on the second attempt",
-            signal_name(signal),
-            128 + signal,
-            output.elapsed.as_secs()
+            "{}, on all {tried} attempts",
+            problems
+                .last()
+                .map_or("timeshift --create failed", String::as_str)
         );
         return Err(Failure {
             env,
@@ -380,14 +508,6 @@ fn create_surviving_a_crash(
             kernel: kernel_log.as_deref(),
         }
         .fail(&reason));
-    }
-    if let Some(crash) = crashes.first() {
-        let note = format!("{crash}; the second attempt worked");
-        if env.facts.active() {
-            env.facts.add(env.logger, "timeshift_warning", &note);
-        }
-        env.recorder()
-            .note_incident("timeshift-crash", &note, kernel_log.as_deref());
     }
     Ok(output)
 }
@@ -410,9 +530,16 @@ fn signal_name(signal: i32) -> String {
 /// (segfault, memory, disk, USB); a note if there are none or the log cannot
 /// be read.
 fn kernel_excerpt(env: &Env<'_>) -> String {
+    kernel_excerpt_since(env, 10)
+}
+
+/// [`kernel_excerpt`] for the last `minutes` minutes (also used by the
+/// offsite evidence, V-113).
+pub(crate) fn kernel_excerpt_since(env: &Env<'_>, minutes: u64) -> String {
+    let since = format!("-{minutes}min");
     let command = Command::new(
         "journalctl",
-        &["-k", "--no-pager", "--since", "-10min"],
+        &["-k", "--no-pager", "--since", &since],
         KERNEL_LOG_LIMIT,
     );
     let Ok(out) = env.runner.run(&command) else {
@@ -442,7 +569,7 @@ fn kernel_excerpt(env: &Env<'_>) -> String {
         })
         .collect();
     if lines.is_empty() {
-        return "no matching kernel messages in the last 10 minutes".to_owned();
+        return format!("no matching kernel messages in the last {minutes} minutes");
     }
     let skip = lines.len().saturating_sub(KERNEL_LINES_SHOWN);
     lines[skip..].join("\n")

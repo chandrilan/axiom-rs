@@ -280,10 +280,10 @@ fn every_failure_leaves_evidence_an_incident_and_an_alert() {
     let mut runner = FakeTimeshift::new(&w);
     runner.create_code = 3;
     let env = w.env(&runner, NOW, berlin());
-    let err = snapshot(&env, &w.settings, &w.lock()).unwrap_err();
+    let err = snapshot_pausing(&env, &w.settings, &w.lock(), |_| {}).unwrap_err();
     assert_eq!(
         err.message(),
-        "Timeshift snapshot failed: timeshift --create ended with status 3"
+        "Timeshift snapshot failed: timeshift --create ended with status 3 after 0s, on all 4 attempts"
     );
     let sent = w.notify.sent();
     assert_eq!(sent.len(), 1);
@@ -291,7 +291,7 @@ fn every_failure_leaves_evidence_an_incident_and_an_alert() {
     assert_eq!(sent[0].1, "AXIOM: Timeshift snapshot failed");
     assert_eq!(
         sent[0].2,
-        "timeshift --create ended with status 3. The system has no fresh way back for the next update."
+        "timeshift --create ended with status 3 after 0s, on all 4 attempts. The system has no fresh way back for the next update."
     );
     let state = w.bench.paths.state_dir();
     let incident = std::fs::read_dir(&state)
@@ -306,7 +306,7 @@ fn every_failure_leaves_evidence_an_incident_and_an_alert() {
         .expect("incident file");
     let text = std::fs::read_to_string(incident).unwrap();
     assert!(
-        text.contains("summary=Timeshift snapshot failed: timeshift --create ended with status 3"),
+        text.contains("summary=Timeshift snapshot failed: timeshift --create ended with status 3 after 0s, on all 4 attempts"),
         "{text}"
     );
     assert!(text.contains("details:\nevidence: "), "{text}");
@@ -325,11 +325,11 @@ fn during_the_nightly_run_a_failure_is_a_fact_not_an_alert() {
     let mut runner = FakeTimeshift::new(&w);
     runner.create_code = 1;
     let env = w.env(&runner, NOW, berlin());
-    snapshot(&env, &w.settings, &w.lock()).unwrap_err();
+    snapshot_pausing(&env, &w.settings, &w.lock(), |_| {}).unwrap_err();
     assert!(w.notify.sent().is_empty());
     assert_eq!(
         std::fs::read_to_string(file).unwrap(),
-        "timeshift_warning\ttimeshift --create ended with status 1\n"
+        "timeshift_warning\ttimeshift --create ended with status 1 after 0s, on all 4 attempts\n"
     );
 }
 
@@ -1049,7 +1049,7 @@ fn one_crash_is_retried_once_and_leaves_a_quiet_incident() {
 
     assert_eq!(
         pauses,
-        [CRASH_RETRY_PAUSE],
+        [CREATE_PAUSES[0]],
         "one pause before the new attempt"
     );
     let calls = runner.calls.lock().unwrap().clone();
@@ -1072,7 +1072,7 @@ fn one_crash_is_retried_once_and_leaves_a_quiet_incident() {
         .expect("an incident file for the crash");
     let text = std::fs::read_to_string(incident).unwrap();
     assert!(
-        text.contains("crashed with SIGSEGV after 25s; the second attempt worked"),
+        text.contains("crashed with SIGSEGV after 25s; attempt 2 worked"),
         "{text}"
     );
     assert!(text.contains("segfault at 30 in libgobject"), "{text}");
@@ -1083,10 +1083,10 @@ fn one_crash_is_retried_once_and_leaves_a_quiet_incident() {
 }
 
 #[test]
-fn a_crash_on_both_attempts_fails_with_the_kernel_messages_as_evidence() {
+fn a_crash_on_every_attempt_fails_with_the_kernel_messages_as_evidence() {
     let w = World::new();
     let runner = FakeTimeshift::new(&w);
-    *runner.crashes_left.lock().unwrap() = 2;
+    *runner.crashes_left.lock().unwrap() = 4;
     w.bench.route(
         KERNEL_COMMAND,
         "kernel: async-task-stdo[1]: segfault at 30 in libgobject-2.0.so.0.8400.4\n",
@@ -1095,7 +1095,7 @@ fn a_crash_on_both_attempts_fails_with_the_kernel_messages_as_evidence() {
     let err = snapshot_pausing(&env, &w.settings, &w.lock(), |_| {}).unwrap_err();
     assert_eq!(
         err.message(),
-        "Timeshift snapshot failed: timeshift --create crashed with SIGSEGV (status 139) after 25s, again on the second attempt"
+        "Timeshift snapshot failed: timeshift --create crashed with SIGSEGV after 25s, on all 4 attempts"
     );
     let sent = w.notify.sent();
     assert_eq!(sent.len(), 1, "{sent:?}");
@@ -1127,4 +1127,68 @@ fn a_directory_without_info_json_is_incomplete_and_never_counts_as_newest() {
         text.contains("incomplete: 2026-12-10_03-04-22 (no readable info.json"),
         "{text}"
     );
+}
+
+#[test]
+fn pauses_grow_and_a_later_attempt_can_still_work() {
+    let w = World::new();
+    let runner = FakeTimeshift::new(&w);
+    *runner.crashes_left.lock().unwrap() = 2;
+    w.bench.route(KERNEL_COMMAND, "kernel: segfault at 30\n");
+    let env = w.env(&runner, NOW, berlin());
+    let mut pauses = Vec::new();
+    snapshot_pausing(&env, &w.settings, &w.lock(), |p| pauses.push(p)).unwrap();
+    assert_eq!(pauses, [CREATE_PAUSES[0], CREATE_PAUSES[1]]);
+    assert!(w.notify.sent().is_empty(), "attempt 3 worked: no alert");
+}
+
+#[test]
+fn a_full_disk_is_final_and_not_tried_again() {
+    struct Full<'a>(FakeTimeshift<'a>);
+    impl Runner for Full<'_> {
+        fn run(&self, command: &Command) -> Result<Output> {
+            if command.program == "timeshift" && command.args[0] == "--create" {
+                return Ok(Output::exited(1, "", "No space left on device\n"));
+            }
+            self.0.run(command)
+        }
+    }
+    let w = World::new();
+    let runner = Full(FakeTimeshift::new(&w));
+    let env = w.env(&runner, NOW, berlin());
+    let mut pauses = Vec::new();
+    let err = snapshot_pausing(&env, &w.settings, &w.lock(), |p| pauses.push(p)).unwrap_err();
+    assert!(pauses.is_empty(), "no new attempt for a full disk");
+    assert!(
+        err.message().contains("ended with status 1"),
+        "{}",
+        err.message()
+    );
+}
+
+#[test]
+fn a_mount_of_a_dead_timeshift_process_is_found_and_released() {
+    let w = World::new();
+    w.bench.write(
+        "proc/mounts",
+        "/dev/sda1 /mnt/backup btrfs rw 0 0\n/dev/sda1 /run/timeshift/4711/backup btrfs rw 0 0\n/dev/sda1 /run/timeshift/4712/backup btrfs rw 0 0\n",
+    );
+    // process 4712 is still alive
+    std::fs::create_dir_all(w.bench.paths.proc_dir().join("4712")).unwrap();
+    assert_eq!(
+        stale_mounts(&w.bench.paths),
+        ["/run/timeshift/4711/backup"],
+        "only the one whose process is gone"
+    );
+    let runner = FakeTimeshift::new(&w);
+    let env = w.env(&runner, NOW, berlin());
+    snapshot_pausing(&env, &w.settings, &w.lock(), |_| {}).unwrap();
+    let calls = runner.calls.lock().unwrap().clone();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == "umount -- /run/timeshift/4711/backup"),
+        "{calls:?}"
+    );
+    assert!(w.notify.sent().is_empty(), "a quiet incident, no alert");
 }

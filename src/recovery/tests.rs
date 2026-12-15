@@ -677,3 +677,30 @@ fn leftover_evidence_in_the_same_boot_starts_a_recovery_and_the_old_marker_is_ar
     );
     let _ = RefCell::new(0);
 }
+
+#[test]
+fn a_damaged_attempt_counter_is_not_taken_for_zero() {
+    for content in ["", "abc\n", "99999\n"] {
+        let rig = rig();
+        rig.record_boot(OLD_BOOT);
+        answer(&rig.bench.runner, "docker info", 1, "");
+        let run = rig.bench.paths.run_dir();
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("recovery-attempts-boot-recovery"), content).unwrap();
+        let error = rig.run(false).unwrap_err();
+        assert!(
+            error.message().contains("attempt counter is unusable"),
+            "{content:?}: {}",
+            error.message()
+        );
+        assert_eq!(
+            rig.sent().last().unwrap().1,
+            "AXIOM boot recovery counter damaged"
+        );
+        assert_eq!(
+            std::fs::read_to_string(run.join("recovery-attempts-boot-recovery")).unwrap(),
+            content,
+            "a damaged counter is left for inspection"
+        );
+    }
+}

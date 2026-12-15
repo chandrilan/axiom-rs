@@ -121,6 +121,18 @@ pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> O
         .then(|| "grace period after maintenance".to_owned())
 }
 
+/// When the monitor ran for the first time (recorded once).
+fn first_run(ctx: &Ctx, logger: &Logger) -> i64 {
+    let file = state_file(&ctx.paths, "monitor-first-run");
+    if let Some(since) = read_epoch(&file, "since") {
+        return since.min(ctx.now);
+    }
+    if fsutil::write_atomic(&file, format!("since={}\n", ctx.now).as_bytes(), 0o600).is_err() {
+        logger.warn("Cannot record the first monitor run.");
+    }
+    ctx.now
+}
+
 /// A full monitor run: lock, heartbeat, quiet check, checks, report, state.
 ///
 /// # Errors
@@ -152,7 +164,14 @@ pub fn run(
         record_alive(&ctx.paths, logger, ctx.now);
         return Ok(Outcome::Quiet(reason));
     }
-    let results = checks::collect(ctx);
+    let mut results = checks::collect(ctx);
+    let first_run = first_run(ctx, logger);
+    let graced = checks::apply_fresh_grace(&mut results, first_run, ctx.now);
+    if graced > 0 {
+        logger.info(&format!(
+            "{graced} check(s) report that something has not run yet; the first days after the installation they pass."
+        ));
+    }
     let store_path = state_file(&ctx.paths, "monitor-state.tsv");
     let (mut store, malformed) = Store::try_load(&store_path).map_err(|e| {
         crate::error::Error::failure(format!(

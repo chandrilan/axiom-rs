@@ -221,6 +221,9 @@ pub struct Nightly<'a> {
     pub hostname: &'a str,
     /// Whether the Timeshift step runs.
     pub timeshift: bool,
+    /// How long the night waits for a maintenance run that holds the
+    /// maintenance lock when the night starts (V-084).
+    pub maintenance_wait: Duration,
     pub zone: TimeZone,
     /// Seconds since the epoch, read again each time.
     pub clock: &'a dyn Fn() -> i64,
@@ -460,6 +463,41 @@ impl Nightly<'_> {
         }
     }
 
+    /// V-084: a maintenance run started by hand holds the maintenance lock.
+    /// The night waits for it once, here, instead of letting every step fail
+    /// on the lock; if the lock stays busy, the night does not run and says
+    /// so in one message.
+    fn wait_for_maintenance(&self) -> Result<()> {
+        if !self.locks.is_held("maintenance") {
+            return Ok(());
+        }
+        let minutes = self.maintenance_wait.as_secs() / 60;
+        self.logger.info(&format!(
+            "A maintenance run holds the maintenance lock; the night waits for it (at most {minutes} minutes)."
+        ));
+        let waited = self
+            .locks
+            .acquire("maintenance", Mode::Exclusive, self.maintenance_wait)?;
+        if waited.is_some() {
+            self.logger
+                .info("The maintenance lock is free; the night starts.");
+            return Ok(());
+        }
+        let text = format!(
+            "A maintenance run held the maintenance lock for more than {minutes} minutes, so the night did not run. Nothing was changed. Start it again with 'axiom nightly' when the maintenance is done."
+        );
+        self.logger.error(&text);
+        self.notify.notify(
+            Level::Alert,
+            "AXIOM: the nightly run did not run",
+            &text,
+            None,
+        );
+        Err(Error::failure(
+            "The nightly run was not started: the maintenance lock was still held after the waiting time.",
+        ))
+    }
+
     /// The whole night. `Ok(Status::Failed)` is a failed night whose
     /// messages were sent; the process then exits with status 1.
     ///
@@ -479,6 +517,7 @@ impl Nightly<'_> {
         // night stays locked as long as any step lives, even if this process
         // is killed.
         let _inherited = lock.inheritable().ok();
+        self.wait_for_maintenance()?;
         let mut results = Vec::new();
         // One message per night: the steps record facts and collect their
         // routine messages here.

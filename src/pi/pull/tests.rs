@@ -172,6 +172,8 @@ fn rsync_statistics_are_read_with_thousands_separators() {
 #[derive(Clone)]
 struct Plan0 {
     rsync_exit: i32,
+    /// Statuses of the first rsync calls (then `rsync_exit`).
+    rsync_script: Vec<i32>,
     manifest: Option<String>,
     complete: bool,
     /// Leaves out `config` or `data` of the first repository.
@@ -195,7 +197,14 @@ impl Runner for Sim {
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
         match (command.program.as_str(), args.as_slice()) {
             ("rsync", _) => {
-                let plan = self.plan.lock().unwrap().clone();
+                let plan = {
+                    let mut guard = self.plan.lock().unwrap();
+                    let mut plan = guard.clone();
+                    if !guard.rsync_script.is_empty() {
+                        plan.rsync_exit = guard.rsync_script.remove(0);
+                    }
+                    plan
+                };
                 let backup = self.mount().join("@backup");
                 if plan.complete {
                     for repo in REPOSITORIES {
@@ -271,6 +280,7 @@ fn rig() -> Rig {
     );
     let plan = Plan0 {
         rsync_exit: 0,
+        rsync_script: Vec::new(),
         manifest: Some(manifest(
             NOW - 30,
             NOW - 3600,
@@ -540,4 +550,78 @@ fn a_second_start_within_a_minute_does_not_overwrite_a_snapshot() {
     rig.add_snapshot("2026-12-12_1001", false);
     assert_eq!(rig.pull(), 1);
     assert!(rig.sent.lock().unwrap()[0].contains("already exists (second start within a minute?)"));
+}
+
+fn pull_with_sleeps(rig: &Rig, sleeps: &Mutex<Vec<Duration>>) -> i32 {
+    let sent = rig.sent.clone();
+    let send = move |m: &str| {
+        sent.lock().unwrap().push(m.to_owned());
+        true
+    };
+    let said = rig.said.clone();
+    let say = move |m: &str| said.lock().unwrap().push(m.to_owned());
+    let clock = || NOW + 90;
+    let sleep = |d: Duration| sleeps.lock().unwrap().push(d);
+    let pi = Pi {
+        mount: crate::pi::MOUNT,
+        root: rig.dir.path().to_path_buf(),
+        runner: rig.sim.as_ref(),
+        zone: TimeZone::UTC,
+        clock: &clock,
+        sleep: &sleep,
+        send: &send,
+        say: &say,
+    };
+    pi.pull()
+}
+
+#[test]
+fn a_broken_connection_is_resumed_and_only_a_warning() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().rsync_script = vec![255, 12];
+    let sleeps = Mutex::new(Vec::new());
+    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert_eq!(
+        *sleeps.lock().unwrap(),
+        [TRANSFER_PAUSES[0], TRANSFER_PAUSES[1]]
+    );
+    assert_eq!(
+        rig.snapshots().len(),
+        1,
+        "the snapshot exists after the resume"
+    );
+    let sent = rig.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].starts_with("⚠️ Offsite backup OK, but the connection broke (10:01 (status 255), 10:01 (status 12)); the transfer was resumed and finished with attempt 3"),
+        "{}",
+        sent[0]
+    );
+}
+
+#[test]
+fn a_connection_that_keeps_breaking_ends_after_all_attempts() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().rsync_exit = 255;
+    let sleeps = Mutex::new(Vec::new());
+    assert_eq!(pull_with_sleeps(&rig, &sleeps), 1);
+    assert_eq!(sleeps.lock().unwrap().len(), TRANSFER_PAUSES.len());
+    assert!(rig.snapshots().is_empty());
+    let sent = rig.sent.lock().unwrap().clone();
+    assert!(
+        sent[0].starts_with(
+            "⚠️ Offsite backup FAILED: the connection kept breaking: 6 attempt(s) failed"
+        ),
+        "{}",
+        sent[0]
+    );
+}
+
+#[test]
+fn other_rsync_failures_are_not_repeated() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().rsync_exit = 23;
+    let sleeps = Mutex::new(Vec::new());
+    assert_eq!(pull_with_sleeps(&rig, &sleeps), 1);
+    assert!(sleeps.lock().unwrap().is_empty());
 }

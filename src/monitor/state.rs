@@ -233,6 +233,22 @@ fn join_keys(keys: &[String]) -> String {
         .collect()
 }
 
+/// The check whose failure explains others (V-101) and the keys that are only
+/// its consequences: with Docker down, every container, stack and endpoint
+/// fails too.
+const ROOT_CAUSE: &str = "docker:daemon";
+const FOLLOW_UP_PREFIXES: [&str; 4] = ["docker:", "stacks:", "http:", "logs:"];
+
+/// Splits `keys` into the ones to report on their own and the follow-ups of
+/// a failing root cause that is itself among them.
+fn split_follow_ups(keys: &[String]) -> (Vec<&String>, Vec<&String>) {
+    if !keys.iter().any(|k| k == ROOT_CAUSE) {
+        return (keys.iter().collect(), Vec::new());
+    }
+    keys.iter()
+        .partition(|k| *k == ROOT_CAUSE || !FOLLOW_UP_PREFIXES.iter().any(|p| k.starts_with(p)))
+}
+
 impl Reporter<'_> {
     fn deliver(&self, level: Level, subject: &str, body: &str) -> bool {
         let file = state_file(self.paths, "monitor-delivery-failed");
@@ -264,10 +280,26 @@ impl Reporter<'_> {
             at(self.now, "%Y-%m-%d %H:%M:%S %Z")
         );
         let entries = store.entries();
-        if !eval.new.is_empty() {
+        // One cause, one entry: the consequences stand below it.
+        let all: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
+        let (_, follow) = split_follow_ups(&all);
+        let is_follow_up = |key: &String| follow.contains(&key);
+        let new: Vec<&String> = eval.new.iter().filter(|k| !is_follow_up(k)).collect();
+        let remind: Vec<&String> = eval.remind.iter().filter(|k| !is_follow_up(k)).collect();
+        let consequences = |body: &mut String| {
+            if !follow.is_empty() {
+                let _ = writeln!(
+                    body,
+                    "    Consequences of the same cause ({}): {}",
+                    ROOT_CAUSE.replace(':', " "),
+                    join_keys(&follow.iter().map(|k| (*k).clone()).collect::<Vec<_>>())
+                );
+            }
+        };
+        if !new.is_empty() {
             body.push_str("\nNew problems:\n");
-            for key in &eval.new {
-                let e = &entries[key];
+            for key in &new {
+                let e = &entries[*key];
                 let _ = writeln!(
                     body,
                     "  - {}: {} (since {})",
@@ -275,12 +307,15 @@ impl Reporter<'_> {
                     e.detail,
                     at(e.first, "%d.%m. %H:%M")
                 );
+                if key.as_str() == ROOT_CAUSE {
+                    consequences(&mut body);
+                }
             }
         }
-        if !eval.remind.is_empty() {
+        if !remind.is_empty() {
             body.push_str("\nStill open (reminder):\n");
-            for key in &eval.remind {
-                let e = &entries[key];
+            for key in &remind {
+                let e = &entries[*key];
                 let _ = writeln!(
                     body,
                     "  - {}: {} (open for {})",
@@ -288,6 +323,9 @@ impl Reporter<'_> {
                     e.detail,
                     duration(self.now - e.first)
                 );
+                if key.as_str() == ROOT_CAUSE && new.iter().all(|k| k.as_str() != ROOT_CAUSE) {
+                    consequences(&mut body);
+                }
             }
         }
         let others: Vec<_> = entries
@@ -308,7 +346,9 @@ impl Reporter<'_> {
     pub fn report(&self, store: &mut Store, eval: &Evaluation) {
         if !eval.new.is_empty() || !eval.remind.is_empty() {
             let keys: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
-            let subject = format!("Monitoring: {}", join_keys(&keys));
+            let (main, _) = split_follow_ups(&keys);
+            let main: Vec<String> = main.into_iter().cloned().collect();
+            let subject = format!("Monitoring: {}", join_keys(&main));
             let body = self.alert_body(store, eval);
             if self.deliver(Level::Alert, &subject, &body) {
                 for key in &eval.new {
