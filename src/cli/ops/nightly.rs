@@ -142,7 +142,7 @@ pub(in crate::cli) fn nightly_run(
     let http = UreqHttp::new();
     // The night itself sends its messages; only the steps collect.
     let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
-    let history = History::open(&paths.history_db()).ok();
+    let history = super::open_history(&services.logger, &paths.history_db());
     let locks = Locks::open(paths.lock_dir())?;
     let hostname = services
         .config
