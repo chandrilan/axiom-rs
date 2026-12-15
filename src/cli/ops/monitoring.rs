@@ -134,7 +134,7 @@ pub(in crate::cli) fn timeshift_command(
     let http = UreqHttp::new();
     let facts = crate::record::Facts::from_env(paths);
     let notifier = notifier(services, paths, &http, &facts)?;
-    let history = History::open(&paths.history_db()).ok();
+    let history = super::open_history(&services.logger, &paths.history_db());
     let env = crate::job::Env {
         paths,
         runner: services.runner.as_ref(),
