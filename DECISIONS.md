@@ -2,6 +2,7 @@
 
 Kurzeinträge: Datum, Entscheidung, Grund.
 
+- 2026-12-15: **V-105 abgenommen. V-028 ebenfalls abgenommen, aber ausdrücklich auf unbestimmte Zeit zurückgestellt** und nicht Teil der laufenden Arbeit.
 - 2026-12-15: **V-082, V-083, V-084, V-086 bis V-091, V-093, V-094, V-096, V-098, V-102, V-103 und V-106 abgenommen** (Betreiber). V-096 bleibt bis zur Btrfs-Neuformatierung zurückgestellt; V-106 zunächst nur technische Untersuchung. V-097 abgelehnt: Keepalive vermutlich unnötig; vor dem Entfernen prüfen, ob die konkrete Platte es benötigt.
 - 2026-12-15: **Nachtmeldung / Ausgabe (Ergänzung zu V-099):** Die Nachtmeldung wird ab „AIO backup confirmed“ neu gegliedert, ohne länger zu werden. Kerndaten sollen auf einen Blick erfassbar sein; interne Snapshot-Namen werden vermieden oder in verständliche Angaben übersetzt. Kompakte Abschnitte und klare Reihenfolge statt zusätzlicher Details.
 - 2026-12-15: **Systematische Vereinheitlichung als Leitlinie:** Pi und Server sollen soweit sinnvoll dieselben zentralen Befehlsdefinitionen, Rollenregeln, Abläufe, Status-/Meldewege und gemeinsame Implementierungen verwenden. Keine getrennten Befehlsstränge oder Sonderimplementierungen ohne sachlichen Grund. Bei der weiteren Prüfung systematisch nach Duplikaten, auseinanderlaufenden Zuständigkeiten und unnötigen Rollengrenzen suchen; sinnvolle Ausnahmen begründen.
