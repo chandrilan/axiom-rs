@@ -111,6 +111,7 @@ Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite
 | Takt läuft nicht | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
 | Fehler in `schedule.conf` | der Takt nimmt dann alle Standards; `axiom schedule check` zeigt die Zeile |
 | Neue Version verursacht Probleme | `sudo axiom self-update --rollback` |
+| Offsite-Pull bricht nach über einer Stunde ab (Pi: „Timeout, server … not responding“, Server: rrsync Status 13 etwa 14 Minuten später, kein „session closed“ in `journalctl -u ssh`) | Der Router trennt täglich kurz (am Heimanschluss gegen 05:56, mit neuer IP und neuem IPv6-Präfix) und reißt lange Netzvorgänge ab. Prüfen: Router-Ereignisse und `grep -i dyndns /var/log/axiom/axiom.log`; Sitzung läuft erst nach der TCP-Frist zu Ende. Der nächste Lauf beginnt neu (Schutz vorgeschlagen: V-114) |
 | Zustandsformat „zu neu“ | die Datei wurde von einer neueren Version geschrieben; nur `self-update`, `diagnose` und `check` laufen noch |
 
 ## Große Versionssprünge
