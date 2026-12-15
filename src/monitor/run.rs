@@ -203,20 +203,36 @@ pub fn prepare(
     started_by_tick: bool,
 ) -> Prepared {
     let (settings, bad) = super::Settings::from_config(config);
-    let warnings = bad.iter().map(super::Settings::warning).collect();
+    let mut warnings: Vec<String> = bad.iter().map(super::Settings::warning).collect();
     let list = super::MonitorList::from_config(&crate::lists::config_file(paths));
     let mut options = super::checks::Options::from_config(config);
     let database = paths.history_db();
-    if std::fs::symlink_metadata(&database).is_ok_and(|m| m.is_file())
-        && let Ok(history) = crate::history::History::open(&database)
-    {
-        options.long_run_limit = crate::history::runtime_limit(
-            &history,
-            now,
-            i64::try_from(settings.runtime_factor).unwrap_or(2),
-            i64::try_from(settings.runtime_margin_minutes).unwrap_or(60),
-            options.long_run_limit,
-        );
+    match std::fs::symlink_metadata(&database) {
+        Ok(meta) if meta.file_type().is_file() => match crate::history::History::open(&database) {
+            Ok(history) => {
+                options.long_run_limit = crate::history::runtime_limit(
+                    &history,
+                    now,
+                    i64::try_from(settings.runtime_factor).unwrap_or(2),
+                    i64::try_from(settings.runtime_margin_minutes).unwrap_or(60),
+                    options.long_run_limit,
+                );
+            }
+            Err(error) => warnings.push(format!(
+                "History archive {} is unavailable for the monitor runtime estimate: {}",
+                database.display(),
+                error.message()
+            )),
+        },
+        Ok(_) => warnings.push(format!(
+            "History archive {} is not a regular file; the monitor uses its configured runtime limit.",
+            database.display()
+        )),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => warnings.push(format!(
+            "History archive {} cannot be inspected; the monitor uses its configured runtime limit: {error}",
+            database.display()
+        )),
+        Err(_) => {}
     }
     Prepared {
         ctx: Arc::new(Ctx {
