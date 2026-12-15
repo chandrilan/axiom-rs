@@ -85,7 +85,19 @@ struct FakeTimeshift<'a> {
     make_snapshot: bool,
     delete_removes: bool,
     delete_code: i32,
+    /// How many `--create` calls die with SIGSEGV before one works.
+    crashes_left: Mutex<u32>,
     calls: Mutex<Vec<String>>,
+}
+
+/// What a crashed `timeshift --create` looks like: SIGSEGV after 25 s.
+fn segfault() -> Output {
+    Output {
+        status: Status::Signaled(11),
+        stdout: "Creating new backup...\n".to_owned(),
+        stderr: String::new(),
+        elapsed: Duration::from_secs(25),
+    }
 }
 
 impl<'a> FakeTimeshift<'a> {
@@ -97,6 +109,7 @@ impl<'a> FakeTimeshift<'a> {
             make_snapshot: true,
             delete_removes: true,
             delete_code: 0,
+            crashes_left: Mutex::new(0),
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -109,6 +122,18 @@ impl Runner for FakeTimeshift<'_> {
         if command.program == "timeshift" {
             let args = &command.args;
             if args[0] == "--create" {
+                {
+                    let mut left = self.crashes_left.lock().unwrap();
+                    if *left > 0 {
+                        *left -= 1;
+                        // a crashed run leaves a directory without info.json
+                        std::fs::create_dir_all(
+                            self.world.settings.snapshot_dir.join("2026-12-10_03-04-22"),
+                        )
+                        .unwrap();
+                        return Ok(segfault());
+                    }
+                }
                 if self.make_snapshot {
                     let comment = args.last().unwrap();
                     self.world.snapshot("2026-12-10_03-04-23", comment, "daily");
@@ -481,12 +506,14 @@ fn snapshot_names_comments_and_tags_come_from_the_directories() {
             Snapshot {
                 name: "2026-12-02_00-00-00".into(),
                 comment: String::new(),
-                tags: String::new()
+                tags: String::new(),
+                complete: false
             },
             Snapshot {
                 name: "2026-12-09_03-06-12".into(),
                 comment: "axiom nightly x".into(),
-                tags: "daily".into()
+                tags: "daily".into(),
+                complete: true
             },
         ]
     );
@@ -999,6 +1026,105 @@ fn the_status_reports_off_unreadable_and_deviating_states() {
     let text = String::from_utf8(out).unwrap();
     assert!(
         text.starts_with("nightly-snapshot: on\nconfiguration: not readable\n"),
+        "{text}"
+    );
+}
+
+// --- a crashed timeshift ---------------------------------------------------
+
+const KERNEL_COMMAND: &str = "journalctl -k --no-pager --since -10min";
+
+#[test]
+fn one_crash_is_retried_once_and_leaves_a_quiet_incident() {
+    let w = World::new();
+    let runner = FakeTimeshift::new(&w);
+    *runner.crashes_left.lock().unwrap() = 1;
+    w.bench.route(
+        KERNEL_COMMAND,
+        "kernel: eth0: link up\nkernel: async-task-stdo[2891248]: segfault at 30 in libgobject-2.0.so.0.8400.4\n",
+    );
+    let env = w.env(&runner, NOW, berlin());
+    let mut pauses = Vec::new();
+    snapshot_pausing(&env, &w.settings, &w.lock(), |p| pauses.push(p)).unwrap();
+
+    assert_eq!(
+        pauses,
+        [CRASH_RETRY_PAUSE],
+        "one pause before the new attempt"
+    );
+    let calls = runner.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("timeshift --create"))
+            .count(),
+        2
+    );
+    assert!(
+        w.notify.sent().is_empty(),
+        "the second attempt worked: no alert"
+    );
+    let state = w.bench.paths.state_dir();
+    let incident = std::fs::read_dir(&state)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().contains("timeshift-crash"))
+        .expect("an incident file for the crash");
+    let text = std::fs::read_to_string(incident).unwrap();
+    assert!(
+        text.contains("crashed with SIGSEGV after 25s; the second attempt worked"),
+        "{text}"
+    );
+    assert!(text.contains("segfault at 30 in libgobject"), "{text}");
+    assert!(
+        !text.contains("link up"),
+        "only matching kernel lines: {text}"
+    );
+}
+
+#[test]
+fn a_crash_on_both_attempts_fails_with_the_kernel_messages_as_evidence() {
+    let w = World::new();
+    let runner = FakeTimeshift::new(&w);
+    *runner.crashes_left.lock().unwrap() = 2;
+    w.bench.route(
+        KERNEL_COMMAND,
+        "kernel: async-task-stdo[1]: segfault at 30 in libgobject-2.0.so.0.8400.4\n",
+    );
+    let env = w.env(&runner, NOW, berlin());
+    let err = snapshot_pausing(&env, &w.settings, &w.lock(), |_| {}).unwrap_err();
+    assert_eq!(
+        err.message(),
+        "Timeshift snapshot failed: timeshift --create crashed with SIGSEGV (status 139) after 25s, again on the second attempt"
+    );
+    let sent = w.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, Level::Alert);
+    let evidence_dir = w.bench.paths.state_dir().join("evidence");
+    let file = std::fs::read_dir(evidence_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(text.contains("kernel messages around the crash"), "{text}");
+    assert!(text.contains("segfault at 30"), "{text}");
+}
+
+#[test]
+fn a_directory_without_info_json_is_incomplete_and_never_counts_as_newest() {
+    let w = World::new();
+    w.snapshot("2026-12-09_03-06-12", "axiom nightly a", "daily");
+    std::fs::create_dir_all(w.settings.snapshot_dir.join("2026-12-10_03-04-22")).unwrap();
+    let env = w.env(&*w.bench.runner, NOW, berlin());
+    let mut out = Vec::new();
+    status(&env, &w.settings, true, &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("snapshots: 1 (1 by AXIOM)\n"), "{text}");
+    assert!(text.contains("newest: 2026-12-09_03-06-12 "), "{text}");
+    assert!(
+        text.contains("incomplete: 2026-12-10_03-04-22 (no readable info.json"),
         "{text}"
     );
 }

@@ -17,7 +17,9 @@ pub use status::status;
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, Status, run_logged, stopped_reason};
+use crate::exec::{
+    Attempt, Command, LogOptions, Output, Status, retry, run_logged, stopped_reason,
+};
 use crate::job::Env;
 use crate::lock::MaintenanceLock;
 use crate::notify::Level;
@@ -34,6 +36,11 @@ pub const COMMENT_PREFIX: &str = "axiom nightly";
 const CREATE_LIMIT: Duration = Duration::from_hours(1);
 const DELETE_LIMIT: Duration = Duration::from_mins(30);
 const LIST_LIMIT: Duration = Duration::from_mins(5);
+/// Pause before the one new attempt after a crash of `timeshift --create`.
+const CRASH_RETRY_PAUSE: Duration = Duration::from_mins(1);
+const KERNEL_LOG_LIMIT: Duration = Duration::from_secs(30);
+/// Kernel lines kept in the evidence of a crash.
+const KERNEL_LINES_SHOWN: usize = 40;
 
 const KEEP_DAILY_DEFAULT: u32 = 3;
 const KEEP_WEEKLY_DEFAULT: u32 = 0;
@@ -106,6 +113,10 @@ pub struct Snapshot {
     pub name: String,
     pub comment: String,
     pub tags: String,
+    /// Whether Timeshift finished it: its `info.json` exists and parses. A
+    /// crashed or interrupted run leaves a directory without one; Timeshift
+    /// itself does not list such a directory.
+    pub complete: bool,
 }
 
 impl Snapshot {
@@ -163,6 +174,7 @@ pub fn read_snapshots(dir: &Path) -> std::io::Result<Vec<Snapshot>> {
             Snapshot {
                 comment: field("comments"),
                 tags: field("tags"),
+                complete: info.is_some(),
                 name,
             }
         })
@@ -183,6 +195,8 @@ struct Failure<'a> {
     env: &'a Env<'a>,
     /// The snapshot that was created before the failure, if any.
     created: Option<String>,
+    /// Kernel messages around a crash of `timeshift --create`, if any.
+    kernel: Option<&'a str>,
 }
 
 impl Failure<'_> {
@@ -199,6 +213,9 @@ impl Failure<'_> {
         let title = format!("Timeshift snapshot failed: {reason}");
         let mut evidence = Evidence::begin(&title, env.logger.run_id().as_str());
         evidence.add_system_state(env.runner, None, &[env.paths.backup_mount().as_path()]);
+        if let Some(kernel) = self.kernel {
+            evidence.add_text("kernel messages around the crash", kernel);
+        }
         let recorder = env.recorder();
         let file = recorder.keep_evidence("timeshift-snapshot", evidence);
         let details = file.map(|f| format!("evidence: {}", f.display()));
@@ -224,7 +241,17 @@ impl Failure<'_> {
 ///
 /// # Errors
 /// The failure after evidence, incident and message were written.
-pub fn snapshot(env: &Env<'_>, settings: &Settings, _lock: &MaintenanceLock) -> Result<()> {
+pub fn snapshot(env: &Env<'_>, settings: &Settings, lock: &MaintenanceLock) -> Result<()> {
+    snapshot_pausing(env, settings, lock, std::thread::sleep)
+}
+
+/// [`snapshot`] with the pause between a crash and the new attempt injected.
+fn snapshot_pausing(
+    env: &Env<'_>,
+    settings: &Settings,
+    _lock: &MaintenanceLock,
+    sleep: impl FnMut(Duration),
+) -> Result<()> {
     let comment = format!("{COMMENT_PREFIX} {}", env.comment_run_id());
     let sunday = jiff::Timestamp::from_second(env.now)
         .is_ok_and(|t| t.to_zoned_datetime(env.zone.clone()).weekday() == Weekday::Sunday);
@@ -236,7 +263,11 @@ pub fn snapshot(env: &Env<'_>, settings: &Settings, _lock: &MaintenanceLock) -> 
         "D"
     };
     let mount = env.paths.backup_mount();
-    let failure = |created: Option<String>| Failure { env, created };
+    let failure = |created: Option<String>| Failure {
+        env,
+        created,
+        kernel: None,
+    };
     if let Err(message) = storage::require_mountpoint(env.runner, &mount) {
         env.logger.error(&message);
         return Err(failure(None).fail(&format!(
@@ -268,8 +299,7 @@ pub fn snapshot(env: &Env<'_>, settings: &Settings, _lock: &MaintenanceLock) -> 
         ],
         CREATE_LIMIT,
     );
-    let output = run_logged(env.runner, env.logger, &create, LogOptions::default())
-        .map_err(|e| failure(None).fail(&format!("timeshift --create could not start: {e}")))?;
+    let output = create_surviving_a_crash(env, &create, sleep)?;
     if let Some(reason) = stopped_reason(CREATE_LIMIT, &output) {
         return Err(failure(None).fail(&format!("timeshift --create {reason}")));
     }
@@ -281,7 +311,10 @@ pub fn snapshot(env: &Env<'_>, settings: &Settings, _lock: &MaintenanceLock) -> 
     let Ok(snapshots) = read_snapshots(&settings.snapshot_dir) else {
         return Err(failure(None).fail("the snapshot directory cannot be read after the snapshot"));
     };
-    let Some(created) = snapshots.iter().rfind(|s| s.comment == comment) else {
+    let Some(created) = snapshots
+        .iter()
+        .rfind(|s| s.complete && s.comment == comment)
+    else {
         return Err(failure(None).fail(&format!(
             "timeshift --create reported success, but no snapshot with the comment '{comment}' exists"
         )));
@@ -295,6 +328,126 @@ pub fn snapshot(env: &Env<'_>, settings: &Settings, _lock: &MaintenanceLock) -> 
     prune(env, settings, &snapshots, &name)
 }
 
+/// Runs `timeshift --create`. A crash (a signal long before the time limit)
+/// is not a verdict on the system: Timeshift crashed once in a `GLib` thread
+/// although the disk was fine. One new attempt after a pause, the kernel
+/// messages kept as evidence; only a second crash is a failure.
+fn create_surviving_a_crash(
+    env: &Env<'_>,
+    create: &Command,
+    sleep: impl FnMut(Duration),
+) -> Result<Output> {
+    let mut kernel_log: Option<String> = None;
+    let mut crashes = Vec::new();
+    let attempted = retry(2, CRASH_RETRY_PAUSE, sleep, |_| {
+        match run_logged(env.runner, env.logger, create, LogOptions::default()) {
+            Err(error) => Attempt::Abort(Err(error)),
+            Ok(out) => {
+                if let Status::Signaled(signal) = out.status {
+                    let what = format!(
+                        "timeshift --create crashed with {} after {}s",
+                        signal_name(signal),
+                        out.elapsed.as_secs()
+                    );
+                    env.logger.warn(&format!("{what}; trying once more."));
+                    kernel_log = Some(kernel_excerpt(env));
+                    crashes.push(what);
+                    Attempt::Retry(Ok(out))
+                } else {
+                    Attempt::Done(Ok(out))
+                }
+            }
+        }
+    });
+    let output = attempted.map_err(|e| {
+        Failure {
+            env,
+            created: None,
+            kernel: None,
+        }
+        .fail(&format!("timeshift --create could not start: {e}"))
+    })?;
+    if let Status::Signaled(signal) = output.status {
+        let reason = format!(
+            "timeshift --create crashed with {} (status {}) after {}s, again on the second attempt",
+            signal_name(signal),
+            128 + signal,
+            output.elapsed.as_secs()
+        );
+        return Err(Failure {
+            env,
+            created: None,
+            kernel: kernel_log.as_deref(),
+        }
+        .fail(&reason));
+    }
+    if let Some(crash) = crashes.first() {
+        let note = format!("{crash}; the second attempt worked");
+        if env.facts.active() {
+            env.facts.add(env.logger, "timeshift_warning", &note);
+        }
+        env.recorder()
+            .note_incident("timeshift-crash", &note, kernel_log.as_deref());
+    }
+    Ok(output)
+}
+
+/// The name of a signal as people know it.
+fn signal_name(signal: i32) -> String {
+    match signal {
+        4 => "SIGILL".to_owned(),
+        6 => "SIGABRT".to_owned(),
+        7 => "SIGBUS".to_owned(),
+        8 => "SIGFPE".to_owned(),
+        9 => "SIGKILL".to_owned(),
+        11 => "SIGSEGV".to_owned(),
+        15 => "SIGTERM".to_owned(),
+        other => format!("signal {other}"),
+    }
+}
+
+/// The kernel messages of the last minutes that can explain a crash
+/// (segfault, memory, disk, USB); a note if there are none or the log cannot
+/// be read.
+fn kernel_excerpt(env: &Env<'_>) -> String {
+    let command = Command::new(
+        "journalctl",
+        &["-k", "--no-pager", "--since", "-10min"],
+        KERNEL_LOG_LIMIT,
+    );
+    let Ok(out) = env.runner.run(&command) else {
+        return "the kernel log could not be read".to_owned();
+    };
+    let wanted = [
+        "segfault",
+        "general protection",
+        "oom",
+        "out of memory",
+        "killed process",
+        "i/o error",
+        "blk_update_request",
+        "uas",
+        "usb",
+        "reset",
+        "btrfs",
+        "ext4",
+        "md127",
+    ];
+    let lines: Vec<&str> = out
+        .stdout
+        .lines()
+        .filter(|line| {
+            let lower = line.to_ascii_lowercase();
+            wanted.iter().any(|word| lower.contains(word))
+        })
+        .collect();
+    if lines.is_empty() {
+        return "no matching kernel messages in the last 10 minutes".to_owned();
+    }
+    let skip = lines.len().saturating_sub(KERNEL_LINES_SHOWN);
+    lines[skip..].join("\n")
+}
+
 /// Keeps the newest `keep_daily` daily and `keep_weekly` weekly AXIOM
 /// snapshots and `new`; deletes the other AXIOM snapshots. Snapshots
 /// without the AXIOM comment are never touched.
@@ -302,6 +455,7 @@ fn prune(env: &Env<'_>, settings: &Settings, snapshots: &[Snapshot], new: &str) 
     let failure = Failure {
         env,
         created: Some(new.to_owned()),
+        kernel: None,
     };
     let (mut daily, mut weekly) = (0, 0);
     let mut remove = Vec::new();

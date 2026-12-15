@@ -586,6 +586,23 @@ pub fn tail_lines(text: &str, max: usize) -> String {
     out
 }
 
+/// The first `head` and the last `tail` lines of `text`, with a note about the
+/// lines in between. For a message, where the cause is often in the first line
+/// and the consequences are in the last ones.
+#[must_use]
+pub fn head_tail_lines(text: &str, head: usize, tail: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= head + tail {
+        return text.trim_end_matches('\n').to_owned();
+    }
+    let omitted = lines.len() - head - tail;
+    format!(
+        "{}\n({omitted} output lines omitted)\n{}",
+        lines[..head].join("\n"),
+        lines[lines.len() - tail..].join("\n")
+    )
+}
+
 /// What a retried attempt wants to happen next.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Attempt<T> {
@@ -971,6 +988,17 @@ mod tests {
             tail_lines(text, 2),
             "(3 earlier output lines omitted)\nl4\nl5"
         );
+    }
+
+    #[test]
+    fn head_and_tail_keep_the_cause_and_the_consequence() {
+        let text = "cause\nl2\nl3\nl4\nl5\nl6\nl7\nend\n";
+        assert_eq!(
+            head_tail_lines(text, 1, 2),
+            "cause\n(5 output lines omitted)\nl7\nend"
+        );
+        assert_eq!(head_tail_lines(text, 4, 4), text.trim_end());
+        assert_eq!(head_tail_lines("", 2, 5), "");
     }
 
     #[test]

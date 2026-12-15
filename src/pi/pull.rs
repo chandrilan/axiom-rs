@@ -3,7 +3,7 @@
 //! the repositories, snapshots read-only and applies the retention rules.
 
 use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec, span};
-use crate::exec::{Command, Output, stopped_reason, tail_lines};
+use crate::exec::{Command, Output, head_tail_lines, stopped_reason, tail_lines};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -521,7 +521,7 @@ impl Pi<'_> {
         let failed = |failure: &Failure| -> i32 {
             let mut message = format!("⚠️ Offsite backup FAILED: {}", failure.reason);
             if !failure.output.is_empty() {
-                let _ = write!(message, "\n{}", tail_lines(&failure.output, 5));
+                let _ = write!(message, "\n{}", head_tail_lines(&failure.output, 2, 5));
             }
             let evidence = format!(
                 "reason: {}\nsnapshot: {name}\nstarted: {started}\n\n{message}\n\n== output\n{}\n== findmnt\n{}\n== df\n{}\n",

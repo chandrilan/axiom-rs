@@ -67,13 +67,25 @@ pub fn status(
         }
     }
     match read_snapshots(&settings.snapshot_dir) {
-        Ok(snapshots) => {
+        Ok(found) => {
+            // A directory without a readable info.json is what a crashed or
+            // interrupted Timeshift run leaves; Timeshift does not list it,
+            // and it is no way back.
+            let (snapshots, incomplete): (Vec<_>, Vec<_>) =
+                found.into_iter().partition(|s| s.complete);
             let own = snapshots.iter().filter(|s| s.is_axiom()).count();
             let _ = writeln!(report, "snapshots: {} ({own} by AXIOM)", snapshots.len());
             if let Some(newest) = snapshots.last() {
                 let age = name_epoch(&newest.name, &env.zone)
                     .map_or(-1, |epoch| (env.now - epoch) / 3600);
                 let _ = writeln!(report, "newest: {} ({age} h old)", newest.name);
+            }
+            for broken in incomplete {
+                let _ = writeln!(
+                    report,
+                    "incomplete: {} (no readable info.json: a crashed or interrupted run; not a way back, AXIOM never deletes it; check it, then remove it by hand)",
+                    broken.name
+                );
             }
         }
         Err(_) => {

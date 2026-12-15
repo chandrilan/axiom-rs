@@ -1,9 +1,9 @@
 //! Tick, schedule, status, boot recovery and the nightly run.
 
 use super::{
-    Clock, Error, History, Locks, OwnerCheck, PRODUCTION_PATH, Paths, Redactor, Result, Services,
-    Timestamp, UreqHttp, Write, check_private_dirs, has_tool, health, logger, notifier,
-    silent_logger, with_env,
+    Clock, Error, Locks, OwnerCheck, PRODUCTION_PATH, Paths, Redactor, Result, Services, Timestamp,
+    UreqHttp, Write, check_private_dirs, has_tool, health, logger, notifier, silent_logger,
+    with_env,
 };
 
 /// `axiom tick [--dry-run]`: called by cron every minute. Exit 1 without a

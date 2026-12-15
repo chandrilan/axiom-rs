@@ -149,7 +149,6 @@ pub(super) fn with_env<R>(
     Ok(job(&env))
 }
 
-
 /// Opens the optional event archive. Its failure must not stop maintenance,
 /// but must be visible instead of silently disabling history.
 pub(super) fn open_history(logger: &Logger, path: &std::path::Path) -> Option<History> {

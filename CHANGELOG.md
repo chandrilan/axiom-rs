@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- fix(timeshift): ein Absturz von `timeshift --create` (Signal, z. B. SIGSEGV) wird einmal nach einer Minute wiederholt; die Beweisdatei enthält die passenden Kernel-Meldungen (Segfault, Speicher, Platte, USB). Gelingt der zweite Versuch, bleibt es bei einem ruhigen Vorfall `timeshift-crash`; erst ein zweiter Absturz ist ein Fehler mit Alarm. Der Text nennt das Signal (`SIGSEGV`) statt nur „killed by a signal“
+- fix(timeshift): ein Verzeichnis ohne lesbare `info.json` (Rest eines abgebrochenen Laufs) zählt nicht als Snapshot; `axiom timeshift status` zeigt es als `incomplete` und nennt es nie als neuesten Stand, AXIOM löscht es nicht
+- fix(offsite): die Incident-Datei eines Offsite-Fehlers nennt den Pfad der Beweisdatei und die Sitzungsdauer; die Beweisdatei enthält jetzt auch Dauer und Systemzustand (vorher wurde der Pfad verworfen)
+- fix(pi): die Fehlermeldung des Pi zeigt die ersten 2 und die letzten 5 Zeilen der Ausgabe (die Ursache „Timeout, server … not responding“ stand in der ersten und fiel weg)
+- chore: zwei ungenutzte Importe entfernt (Clippy)
+
 ## 0.2.3 (2026-12-13)
 
 - fix(tick): auf einem `storage-node` startet der Takt keinen Monitor mehr (auf dem Pi meldete er Server-Probleme)

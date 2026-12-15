@@ -1,8 +1,8 @@
 //! Monitor, health check and `timeshift` runs.
 
 use super::{
-    Arc, Clock, Error, History, Locks, Notifier, Notify, NotifySettings, PRODUCTION_PATH, Paths,
-    Result, Services, UreqHttp, Write, health, monitor, notifier,
+    Arc, Clock, Error, Locks, Notifier, Notify, NotifySettings, PRODUCTION_PATH, Paths, Result,
+    Services, UreqHttp, Write, health, monitor, notifier,
 };
 
 /// `axiom monitor run [--dry-run]`.

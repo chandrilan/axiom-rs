@@ -769,10 +769,18 @@ impl Offsite<'_> {
             )
         };
         env.logger.error(&message);
-        env.recorder()
-            .note_incident("offsite-failed", summary, Some(&details));
-        env.notify.notify(Level::Alert, subject, &text, None);
+        // Evidence first, so that the incident file can name it (like the
+        // Timeshift one does): the request, the system state and what
+        // rrsync printed (nothing while it talks over AXIOM's own streams).
         let mut evidence = Evidence::begin(summary, env.logger.run_id().as_str());
+        evidence.add_text(
+            "session",
+            &format!(
+                "rrsync ended with status {} after {}s (limit {max}s)",
+                out.status_number(),
+                out.elapsed.as_secs()
+            ),
+        );
         evidence.add_text(
             "request",
             &request.chars().take(REQUEST_SHOWN).collect::<String>(),
@@ -781,7 +789,18 @@ impl Offsite<'_> {
             "rrsync output",
             &crate::exec::tail_lines(&out.combined(), 100),
         );
-        let _ = env.recorder().keep_evidence("offsite", evidence);
+        evidence.add_system_state(env.runner, None, &[env.paths.backup_mount().as_path()]);
+        let details = match env.recorder().keep_evidence("offsite", evidence) {
+            Some(file) => format!(
+                "{details} It ran {}s.\nevidence: {}",
+                out.elapsed.as_secs(),
+                file.display()
+            ),
+            None => details,
+        };
+        env.recorder()
+            .note_incident("offsite-failed", summary, Some(&details));
+        env.notify.notify(Level::Alert, subject, &text, None);
         Err(Error::failure(message))
     }
 }
