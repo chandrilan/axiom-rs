@@ -80,7 +80,7 @@ pub(in crate::cli) fn health_run(
     );
     let notify: &dyn Notify = &notifier;
     let database = paths.history_db();
-    let history = History::open(&database).ok();
+    let history = super::open_history(&services.logger, &database);
     let env = health::Env {
         paths,
         runner: &services.runner,
