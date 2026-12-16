@@ -192,6 +192,8 @@ struct Plan0 {
     rsync_exit: i32,
     /// Statuses of the first rsync calls (then `rsync_exit`).
     rsync_script: Vec<i32>,
+    /// That many first rsync calls are refused by a still running session.
+    busy: u32,
     manifest: Option<String>,
     complete: bool,
     /// Leaves out `config` or `data` of the first repository.
@@ -217,6 +219,17 @@ impl Runner for Sim {
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
         match (command.program.as_str(), args.as_slice()) {
             ("rsync", _) => {
+                {
+                    let mut plan = self.plan.lock().unwrap();
+                    if plan.busy > 0 {
+                        plan.busy -= 1;
+                        return Ok(Output::exited(
+                            12,
+                            "",
+                            "axiom: offsite transfer refused: another offsite session is already active.\n",
+                        ));
+                    }
+                }
                 let plan = {
                     let mut guard = self.plan.lock().unwrap();
                     let mut plan = guard.clone();
@@ -301,6 +314,7 @@ fn rig() -> Rig {
     let plan = Plan0 {
         rsync_exit: 0,
         rsync_script: Vec::new(),
+        busy: 0,
         manifest: Some(manifest(
             NOW - 30,
             NOW - 3600,
@@ -618,6 +632,48 @@ fn a_broken_connection_is_resumed_and_only_a_warning() {
         "{}",
         sent[0]
     );
+}
+
+#[test]
+fn a_server_busy_with_an_old_session_is_not_a_broken_connection() {
+    let rig = rig();
+    // More refusals than there are attempts: they must not use any up.
+    rig.sim.plan.lock().unwrap().busy = 8;
+    let sleeps = Mutex::new(Vec::new());
+    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert_eq!(*sleeps.lock().unwrap(), [BUSY_PAUSE; 8]);
+    assert_eq!(rig.snapshots().len(), 1);
+    let sent = rig.sent.lock().unwrap().clone();
+    assert!(!sent[0].contains("broke"), "{}", sent[0]);
+}
+
+#[test]
+fn a_server_that_stays_busy_ends_with_the_time_limit() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().busy = u32::MAX;
+    let now = Mutex::new(NOW + 90);
+    let sent = rig.sent.clone();
+    let send = move |m: &str| {
+        sent.lock().unwrap().push(m.to_owned());
+        true
+    };
+    let say = |_: &str| {};
+    let clock = || *now.lock().unwrap();
+    let sleep = |d: Duration| *now.lock().unwrap() += i64::try_from(d.as_secs()).unwrap();
+    let pi = Pi {
+        mount: crate::pi::MOUNT,
+        root: rig.dir.path().to_path_buf(),
+        runner: rig.sim.as_ref(),
+        zone: TimeZone::UTC,
+        clock: &clock,
+        sleep: &sleep,
+        send: &send,
+        say: &say,
+    };
+    assert_eq!(pi.pull(), 1);
+    assert!(rig.snapshots().is_empty());
+    let sent = rig.sent.lock().unwrap().clone();
+    assert!(sent[0].contains("stayed busy"), "{}", sent[0]);
 }
 
 #[test]

@@ -38,6 +38,11 @@ const TRANSFER_PAUSES: [Duration; 5] = [
 /// rsync statuses that mean "the connection broke" (protocol error, timeout,
 /// connection timeout, ssh status 255).
 const CONNECTION_STATUSES: [i32; 4] = [12, 30, 35, 255];
+/// What `offsite serve` says when an older session still holds its lock
+/// (V-126): not a broken connection, so it costs no attempt.
+const BUSY_MARKER: &str = "another offsite session is already active";
+/// Pause before the server is asked again.
+const BUSY_PAUSE: Duration = Duration::from_mins(5);
 /// A new attempt needs at least this much of the total time left.
 const MIN_REMAINING: u64 = 600;
 const BTRFS: u64 = 600;
@@ -362,14 +367,21 @@ impl Pi<'_> {
         let mut transfer = Transfer::default();
         let mut tried = 0;
         let mut connection_lost = false;
+        let mut waited = false;
         let result = retry_growing(
             &TRANSFER_PAUSES,
             |p| (self.sleep)(p),
-            |number| {
+            // Asked again while the server is busy, without using up an attempt.
+            |number| loop {
                 tried = number;
                 connection_lost = false;
                 let used = u64::try_from((self.clock)() - begin).unwrap_or(0);
                 let remaining = TRANSFER_LIMIT.saturating_sub(used);
+                if waited && number == 1 && remaining < MIN_REMAINING {
+                    return Attempt::Abort(Err(fail(format!(
+                        "the server stayed busy with an older session and the total time of {TRANSFER_LIMIT}s is used up. No snapshot was created."
+                    ))));
+                }
                 if number > 1 && remaining < MIN_REMAINING {
                     return Attempt::Abort(Err(fail(format!(
                         "the connection kept breaking and the total time of {TRANSFER_LIMIT}s is used up after {} attempt(s). No snapshot was created.",
@@ -426,6 +438,14 @@ impl Pi<'_> {
                     output,
                 }));
                 }
+                if output.contains(BUSY_MARKER) {
+                    (self.say)(
+                        "offsite-pull: the server is still busy with an older session; asking again after a pause.",
+                    );
+                    waited = true;
+                    (self.sleep)(BUSY_PAUSE);
+                    continue;
+                }
                 let lost =
                     CONNECTION_STATUSES.contains(&status) || output.contains("not responding");
                 if lost {
@@ -440,11 +460,11 @@ impl Pi<'_> {
                 connection_lost = lost;
                 let reason = format!("rsync exit status {status}. No snapshot was created.");
                 let value = Err(Failure { reason, output });
-                if lost {
+                return if lost {
                     Attempt::Retry(value)
                 } else {
                     Attempt::Abort(value)
-                }
+                };
             },
         );
         transfer.attempts = tried;

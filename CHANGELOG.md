@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+
+- fix(pi): weist der Server den Offsite-Pull ab, weil eine ältere Sitzung noch läuft, zählt das nicht mehr als Verbindungsabbruch und verbraucht keinen Versuch (V-126); der Pi fragt alle 5 Minuten erneut, begrenzt durch die Gesamtfrist.
+
 ## 0.2.5 (2026-12-16)
 
 - feat(backup,offsite): gemeinsames Borg-Repository (V-121): zeigt `BORG_REPO` auf das AIO-Repository, schreibt AXIOM seine `<hostname>-*`-Archive dorthin (Sperre `aio-borg`, AIO-Passphrase, `--lock-wait`), Offsite exportiert nur noch `nextcloud-aio`, der Pi verlangt `manual-borg` nicht mehr, Borg-Prüfung, Monitor und `status` kennen nur `aio-borg`. Ohne Änderung an `BORG_REPO` bleibt alles wie bisher.
