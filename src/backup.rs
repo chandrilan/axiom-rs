@@ -387,7 +387,7 @@ impl<'a> Backup<'a> {
         };
         if Path::new(repository) != expected {
             return Err(Error::config(format!(
-                "BORG_REPO must point to the manual repository at {}.",
+                "BORG_REPO must point to the Borg repository at {}.",
                 expected.display()
             )));
         }

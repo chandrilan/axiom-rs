@@ -705,7 +705,7 @@ fn hostname_repository_and_lock_are_checked_first() {
         failure
             .error
             .message()
-            .starts_with("BORG_REPO must point to the manual repository at ")
+            .starts_with("BORG_REPO must point to the Borg repository at ")
     );
 
     let w = World::new();

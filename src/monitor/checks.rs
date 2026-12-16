@@ -60,8 +60,14 @@ impl Options {
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
         Self {
-            aio_borg_repo: config.text("AIO_BORG_REPO").map(PathBuf::from),
-            borg_repo: config.text("BORG_REPO").map(PathBuf::from),
+            aio_borg_repo: config
+                .text("AIO_BORG_REPO")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            borg_repo: config
+                .text("BORG_REPO")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
             timeshift_enabled: config.flag("TIMESHIFT_ENABLED"),
             timeshift_snapshot_dir: config.text("TIMESHIFT_SNAPSHOT_DIR").map(PathBuf::from),
             hostname: config.text("HOSTNAME").unwrap_or_default().to_owned(),
@@ -226,4 +232,31 @@ pub fn dry_run_lines(results: &[CheckResult]) -> Vec<String> {
         .collect();
     lines.sort();
     lines
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::Options;
+    use crate::config::{Config, Value};
+
+    #[test]
+    fn empty_repository_settings_count_as_unset() {
+        let text = |v: &str| Value::Text(v.to_owned());
+        let config =
+            Config::with_values(vec![("AIO_BORG_REPO", text("")), ("BORG_REPO", text(""))]);
+        let options = Options::from_config(&config);
+        assert_eq!(options.aio_borg_repo, None);
+        assert_eq!(options.borg_repo, None);
+
+        let config = Config::with_values(vec![
+            ("AIO_BORG_REPO", text("/mnt/aio/borg")),
+            ("BORG_REPO", text("/mnt/aio/borg")),
+        ]);
+        let options = Options::from_config(&config);
+        assert_eq!(
+            options.aio_borg_repo.as_deref(),
+            Some("/mnt/aio/borg".as_ref())
+        );
+        assert_eq!(options.borg_repo, options.aio_borg_repo);
+    }
 }

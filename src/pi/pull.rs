@@ -72,6 +72,9 @@ struct Transfer {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Manifest {
     pub stale: bool,
+    /// The server writes into one shared repository and exports no manual
+    /// one (V-121); absent in manifests of older servers.
+    pub shared: bool,
     pub note: Option<String>,
     pub detail: String,
     pub watchdog: Option<String>,
@@ -121,12 +124,14 @@ pub fn verify_manifest(
         }
     };
     let stale_field = map.get("stale").copied().unwrap_or("");
-    let (true, Some(created), Some(aio), Some(manual), true) = (
+    let shared_field = map.get("shared_repository").copied().unwrap_or("");
+    let (true, Some(created), Some(aio), Some(manual), true, true) = (
         session_ok,
         created,
         aio,
         manual,
         ["yes", "no", ""].contains(&stale_field),
+        ["yes", "no", ""].contains(&shared_field),
     ) else {
         return Err(fail("the offsite manifest is malformed."));
     };
@@ -173,6 +178,7 @@ pub fn verify_manifest(
         _ => Some("the AXIOM monitor on the server recorded an invalid last run".to_owned()),
     };
     Ok(Manifest {
+        shared: shared_field == "yes",
         stale,
         note,
         detail,
@@ -457,17 +463,12 @@ impl Pi<'_> {
         }
     }
 
-    fn complete(&self) -> Result<(), Failure> {
+    fn complete(&self, shared: bool) -> Result<(), Failure> {
         for repository in REPOSITORIES {
             let base = self.backup_dir().join(repository);
-            // A server with one shared repository (V-121) no longer exports
-            // the manual one: absent, or the empty mount point folder.
-            if repository == "manual-borg"
-                && std::fs::read_dir(&base).map_or_else(
-                    |e| e.kind() == std::io::ErrorKind::NotFound,
-                    |mut entries| entries.next().is_none(),
-                )
-            {
+            // A server with one shared repository (V-121) says so in its
+            // manifest and no longer exports the manual one.
+            if shared && repository == "manual-borg" {
                 continue;
             }
             // Real entries only: a symlink could point anywhere.
@@ -671,7 +672,7 @@ impl Pi<'_> {
             Ok(m) => m,
             Err(failure) => return failed(&failure),
         };
-        if let Err(failure) = self.complete() {
+        if let Err(failure) = self.complete(manifest.shared) {
             return failed(&failure);
         }
         if manifest.stale && self.mark_stale().is_err() {

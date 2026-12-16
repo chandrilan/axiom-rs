@@ -122,6 +122,24 @@ fn a_manifest_that_does_not_belong_to_this_transfer_is_rejected() {
     assert!(reason(Some(&bad_id)).contains("malformed"));
     let bad_stale = manifest(NOW, NOW, NOW, "").replace("stale=no", "stale=maybe");
     assert!(reason(Some(&bad_stale)).contains("malformed"));
+    let bad_shared = manifest(NOW, NOW, NOW, "shared_repository=maybe\n");
+    assert!(reason(Some(&bad_shared)).contains("malformed"));
+}
+
+#[test]
+fn the_manifest_says_whether_the_server_has_one_shared_repository() {
+    let shared = |extra: &str| {
+        verify_manifest(
+            Some(&manifest(NOW - 60, NOW - 60, NOW - 60, extra)),
+            NOW,
+            &TimeZone::UTC,
+        )
+        .unwrap()
+        .shared
+    };
+    assert!(shared("shared_repository=yes\n"));
+    assert!(!shared("shared_repository=no\n"));
+    assert!(!shared("")); // an older server
 }
 
 #[test]
@@ -634,11 +652,29 @@ fn a_server_with_one_shared_repository_needs_no_manual_one() {
     // absent, or only the empty mount point folder of the export
     for empty_folder in [false, true] {
         let rig = rig();
-        rig.sim.plan.lock().unwrap().shared = true;
+        {
+            let mut plan = rig.sim.plan.lock().unwrap();
+            plan.shared = true;
+            plan.manifest = plan
+                .manifest
+                .take()
+                .map(|m| format!("{m}shared_repository=yes\n"));
+        }
         if empty_folder {
             std::fs::create_dir_all(rig.dir.path().join("mnt/backup/@backup/manual-borg")).unwrap();
         }
         assert_eq!(rig.pull(), 0, "{empty_folder}");
         assert_eq!(rig.snapshots().len(), 1, "{empty_folder}");
     }
+}
+
+#[test]
+fn without_the_shared_flag_an_empty_manual_repository_is_still_incomplete() {
+    // an older server, or a server with two repositories whose export failed
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().shared = true;
+    std::fs::create_dir_all(rig.dir.path().join("mnt/backup/@backup/manual-borg")).unwrap();
+    assert_eq!(rig.pull(), 1);
+    assert!(rig.sent.lock().unwrap()[0].contains("is incomplete"));
+    assert!(rig.snapshots().is_empty());
 }

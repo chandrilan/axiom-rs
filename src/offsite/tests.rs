@@ -219,7 +219,7 @@ fn the_manifest_carries_the_gate_result() {
         "{text}"
     );
     assert!(
-        text.contains("gate=passed\nstale=no\nmax_age_seconds=129600\n"),
+        text.contains("gate=passed\nstale=no\nshared_repository=no\nmax_age_seconds=129600\n"),
         "{text}"
     );
     assert!(text.contains("aio_backup_run_id=A1\n"), "{text}");
@@ -519,4 +519,21 @@ fn a_shared_repository_exports_only_the_aio_folder() {
         !calls.iter().any(|c| c.contains("manual-borg")),
         "{calls:?}"
     );
+}
+
+#[test]
+fn the_manifest_tells_the_pi_about_a_shared_repository() {
+    let mut rig = rig();
+    rig.settings.shared = true;
+    let text = rig.with(|o| {
+        let granted = o.try_acquire().ok().unwrap();
+        let mut session = Session {
+            mounted: Vec::new(),
+            manifest: None,
+        };
+        o.write_manifest(&mut session, &granted, "1797000000")
+            .unwrap();
+        std::fs::read_to_string(session.manifest.clone().unwrap()).unwrap()
+    });
+    assert!(text.contains("stale=no\nshared_repository=yes\n"), "{text}");
 }
