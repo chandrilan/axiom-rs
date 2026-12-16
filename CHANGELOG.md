@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.2.6 (2026-12-16)
 
 - fix(pi): weist der Server den Offsite-Pull ab, weil eine ältere Sitzung noch läuft, zählt das nicht mehr als Verbindungsabbruch und verbraucht keinen Versuch (V-126); der Pi fragt alle 5 Minuten erneut, begrenzt durch die Gesamtfrist.
 
