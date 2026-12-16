@@ -39,6 +39,10 @@ const EXCLUDES: [&str; 5] = [
     "/opt/docker/caddy/not-cs-log",
 ];
 
+/// Shared repository (V-121): wait for the other writer's Borg lock, and give
+/// the cache resync after its archives more time.
+const SHARED_LOCK_WAIT: &str = "3600";
+const SHARED_INFO_LIMIT: Duration = Duration::from_hours(3);
 const SYNC_LIMIT: Duration = Duration::from_mins(5);
 const INFO_LIMIT: Duration = Duration::from_mins(2);
 const CREATE_LIMIT: Duration = Duration::from_hours(6);
@@ -51,6 +55,9 @@ pub struct Settings {
     pub hostname: String,
     pub repository: String,
     pub passphrase: String,
+    /// `AIO_BORG_REPO`; `None` = the default on the backup disk.
+    pub aio_repository: Option<String>,
+    pub aio_passphrase: Option<String>,
 }
 
 impl Settings {
@@ -70,6 +77,14 @@ impl Settings {
             hostname: need("HOSTNAME")?,
             repository: need("BORG_REPO")?,
             passphrase: need("BORG_PASSPHRASE")?,
+            aio_repository: config
+                .text("AIO_BORG_REPO")
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
+            aio_passphrase: config
+                .text("AIO_BORG_PASSPHRASE")
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
         })
     }
 }
@@ -191,12 +206,42 @@ impl<'a> Backup<'a> {
         self.env.paths.backup_mount()
     }
 
+    fn aio_path(&self) -> std::path::PathBuf {
+        self.settings.aio_repository.as_deref().map_or_else(
+            || self.mount().join("nextcloud-aio/borg"),
+            |p| Path::new(p.trim_end_matches('/')).to_path_buf(),
+        )
+    }
+
+    /// AXIOM writes into the AIO repository (V-121).
+    fn shared(&self) -> bool {
+        Path::new(self.settings.repository.trim_end_matches('/')) == self.aio_path()
+    }
+
+    fn repository_id(&self) -> &'static str {
+        if self.shared() {
+            "aio-borg"
+        } else {
+            REPOSITORY_ID
+        }
+    }
+
     /// A Borg call: repository and passphrase only in its environment.
     fn borg(&mut self, limit: Duration, args: &[String]) -> Output {
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let shared = self.shared();
+        if shared && !refs.is_empty() {
+            refs.splice(1..1, ["--lock-wait", SHARED_LOCK_WAIT]);
+        }
+        let passphrase = if shared {
+            self.settings.aio_passphrase.as_ref()
+        } else {
+            None
+        }
+        .unwrap_or(&self.settings.passphrase);
         let command = Command::new("borg", &refs, limit)
             .env("BORG_REPO", &self.settings.repository)
-            .env("BORG_PASSPHRASE", &self.settings.passphrase);
+            .env("BORG_PASSPHRASE", passphrase);
         let output = run_logged(
             self.env.runner,
             self.env.logger,
@@ -335,7 +380,11 @@ impl<'a> Backup<'a> {
             storage::require_mountpoint(self.env.runner, path).map_err(Error::failure)?;
         }
         let repository = self.settings.repository.trim_end_matches('/');
-        let expected = mount.join(REPOSITORY_ID);
+        let expected = if self.shared() {
+            self.aio_path()
+        } else {
+            mount.join(REPOSITORY_ID)
+        };
         if Path::new(repository) != expected {
             return Err(Error::config(format!(
                 "BORG_REPO must point to the manual repository at {}.",
@@ -583,15 +632,21 @@ impl<'a> Backup<'a> {
         self.check_hostname().map_err(early)?;
         self.check_repository().map_err(early)?;
         let Some(_repository) = locks
-            .repository(REPOSITORY_ID, Mode::Exclusive)
+            .repository(self.repository_id(), Mode::Exclusive)
             .map_err(early)?
         else {
             return Err(early(Error::failure(
-                "The manual Borg repository is busy; backup was deferred.",
+                "The Borg repository is busy; backup was deferred.",
             )));
         };
-        if !self.borg_words(INFO_LIMIT, &["info"]).success() {
-            let reason = "The manual Borg repository failed its read-only access check; no services were stopped.";
+        let info_limit = if self.shared() {
+            SHARED_INFO_LIMIT
+        } else {
+            INFO_LIMIT
+        };
+        if !self.borg_words(info_limit, &["info"]).success() {
+            let reason =
+                "The Borg repository failed its read-only access check; no services were stopped.";
             self.incident(reason);
             return Err(early(Error::failure(reason)));
         }

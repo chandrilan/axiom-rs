@@ -88,6 +88,10 @@ pub(in crate::cli) fn status(
         has_docker: has_tool("docker"),
         dyndns: Some(&settings),
         roles: services.config.roles(),
+        repositories: crate::borgcheck::repository_ids(crate::borgcheck::shared_repository(
+            &services.config,
+            paths,
+        )),
     };
     let mut buffer = Vec::new();
     report.report(&schedule, &mut buffer);

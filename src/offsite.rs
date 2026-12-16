@@ -39,12 +39,14 @@ pub struct Settings {
     pub wait: u64,
     pub max_age: u64,
     pub max_session: u64,
+    /// AXIOM writes into the AIO repository: only that one is exported (V-121).
+    pub shared: bool,
 }
 
 impl Settings {
     /// # Errors
     /// A value is outside its range (exit 3).
-    pub fn from_config(config: &Config) -> Result<Self> {
+    pub fn from_config(config: &Config, paths: &crate::paths::Paths) -> Result<Self> {
         let value = |key: &str, default: u64, low: u64, high: u64| -> Result<u64> {
             let Some(found) = config.integer(key) else {
                 return Ok(default);
@@ -66,6 +68,7 @@ impl Settings {
             wait: value("OFFSITE_WAIT_SECONDS", 5400, 0, 7_000)?,
             max_age: value("OFFSITE_MAX_AGE_SECONDS", 129_600, 3600, 604_800)?,
             max_session: value("OFFSITE_MAX_SESSION_SECONDS", 28_800, 600, 72_000)?,
+            shared: crate::borgcheck::shared_repository(config, paths),
         })
     }
 }
@@ -210,6 +213,14 @@ pub struct Offsite<'a> {
 }
 
 impl Offsite<'_> {
+    fn repositories(&self) -> &'static [(&'static str, &'static str)] {
+        if self.settings.shared {
+            &REPOSITORIES[..1]
+        } else {
+            &REPOSITORIES
+        }
+    }
+
     fn export(&self) -> PathBuf {
         self.env.paths.offsite_export_dir()
     }
@@ -249,7 +260,7 @@ impl Offsite<'_> {
                 mount.display()
             )));
         }
-        for (_, folder) in REPOSITORIES {
+        for (_, folder) in self.repositories() {
             let path = self.source(folder);
             if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
                 return Err(blocked(format!(
@@ -336,7 +347,7 @@ impl Offsite<'_> {
         }
         self.run_marker_allows()?;
         let mut held = Vec::new();
-        for (id, _) in REPOSITORIES {
+        for (id, _) in self.repositories() {
             if let Ok(Some(lock)) = self.locks.repository(id, Mode::Shared) {
                 held.push(lock);
             } else {
@@ -435,7 +446,7 @@ impl Offsite<'_> {
         let srv = self.env.paths.srv_dir();
         let export = self.export();
         let mut dirs = vec![srv.clone(), export.clone()];
-        dirs.extend(REPOSITORIES.iter().map(|(_, f)| export.join(f)));
+        dirs.extend(self.repositories().iter().map(|(_, f)| export.join(f)));
         for dir in &dirs {
             let meta = std::fs::symlink_metadata(dir)
                 .map_err(|_| format!("{} is missing.", dir.display()))?;
@@ -464,7 +475,7 @@ impl Offsite<'_> {
     fn mount_exports(&self, session: &mut Session) -> std::result::Result<(), String> {
         self.export_paths_ok()?;
         let limit = Duration::from_mins(1);
-        for (_, folder) in REPOSITORIES {
+        for (_, folder) in self.repositories() {
             let target = self.export().join(folder);
             let source = self.source(folder);
             if self.mountpoint(&target) {
@@ -876,7 +887,7 @@ impl Offsite<'_> {
         match self.check_mounts() {
             Ok(()) => add(
                 "ok",
-                "the backup volume and both repository folders are there".to_owned(),
+                "the backup volume and the repository folders are there".to_owned(),
             ),
             Err(r) => add("FAIL", r.reason),
         }
@@ -917,7 +928,7 @@ impl Offsite<'_> {
             ),
             Err(reason) => add("FAIL", reason),
         }
-        for (_, folder) in REPOSITORIES {
+        for (_, folder) in self.repositories() {
             let target = self.export().join(folder);
             if !std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) {
                 add(

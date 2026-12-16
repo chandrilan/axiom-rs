@@ -328,7 +328,7 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
     let compose = entries(facts.compose.as_ref());
     match command {
         Command::Backup => vec![
-            "take the maintenance lock and the exclusive repository lock 'manual-borg'".to_owned(),
+            "take the maintenance lock and the exclusive lock of the Borg repository".to_owned(),
             "check both mounts, the repository path and the free space of the backup disk (prune first at 97 % use)".to_owned(),
             format!("record the running services of the managed Compose files ({})", names(compose)),
             format!("stop them in reverse order ({})", names(&reversed(compose))),

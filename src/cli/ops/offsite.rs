@@ -21,7 +21,7 @@ pub(in crate::cli) fn offsite(
     }
     crate::exec::require_tools(PRODUCTION_PATH, &tools)?;
     check_private_dirs(paths)?;
-    let settings = crate::offsite::Settings::from_config(&services.config)?;
+    let settings = crate::offsite::Settings::from_config(&services.config, paths)?;
     let hostname = services
         .config
         .text("HOSTNAME")

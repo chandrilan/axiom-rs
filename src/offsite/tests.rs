@@ -71,6 +71,7 @@ fn rig() -> Rig {
             wait: 60,
             max_age: 129_600,
             max_session: 28_800,
+            shared: false,
         },
     }
 }
@@ -145,17 +146,25 @@ fn the_limits_have_defaults_and_ranges() {
                 .unwrap();
         crate::config::Config::from_tables(&local, &secret).unwrap()
     };
-    let defaults = Settings::from_config(&config("")).unwrap();
+    let defaults = Settings::from_config(&config(""), &crate::paths::Paths::system()).unwrap();
     assert_eq!(
         (defaults.wait, defaults.max_age, defaults.max_session),
         (5400, 129_600, 28_800)
     );
-    let too_long = Settings::from_config(&config("OFFSITE_WAIT_SECONDS = 50000")).unwrap_err();
+    let too_long = Settings::from_config(
+        &config("OFFSITE_WAIT_SECONDS = 50000"),
+        &crate::paths::Paths::system(),
+    )
+    .unwrap_err();
     assert_eq!(
         too_long.message(),
         "OFFSITE_WAIT_SECONDS must not exceed 7000."
     );
-    let too_short = Settings::from_config(&config("OFFSITE_MAX_AGE_SECONDS = 10")).unwrap_err();
+    let too_short = Settings::from_config(
+        &config("OFFSITE_MAX_AGE_SECONDS = 10"),
+        &crate::paths::Paths::system(),
+    )
+    .unwrap_err();
     assert_eq!(
         too_short.message(),
         "OFFSITE_MAX_AGE_SECONDS must be between 3600 and 604800."
@@ -485,4 +494,29 @@ fn the_check_reports_each_item_and_counts_problems() {
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("FAIL: No confirmed successful manual-borg backup is recorded.\n"));
     assert!(text.contains("FAIL: rrsync is not installed\n"));
+}
+
+#[test]
+fn a_shared_repository_exports_only_the_aio_folder() {
+    let mut rig = rig();
+    rig.settings.shared = true;
+    // the old repository stays on the disk and may even be locked
+    let other = Locks::open(rig.bench.paths.lock_dir()).unwrap();
+    let _old = other
+        .repository("manual-borg", Mode::Exclusive)
+        .unwrap()
+        .unwrap();
+    rig.serve().unwrap();
+    let calls: Vec<String> = rig
+        .bench
+        .runner
+        .calls()
+        .iter()
+        .map(Command::display)
+        .collect();
+    assert!(calls.iter().any(|c| c.starts_with("mount --bind")));
+    assert!(
+        !calls.iter().any(|c| c.contains("manual-borg")),
+        "{calls:?}"
+    );
 }

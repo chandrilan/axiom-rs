@@ -460,6 +460,16 @@ impl Pi<'_> {
     fn complete(&self) -> Result<(), Failure> {
         for repository in REPOSITORIES {
             let base = self.backup_dir().join(repository);
+            // A server with one shared repository (V-121) no longer exports
+            // the manual one: absent, or the empty mount point folder.
+            if repository == "manual-borg"
+                && std::fs::read_dir(&base).map_or_else(
+                    |e| e.kind() == std::io::ErrorKind::NotFound,
+                    |mut entries| entries.next().is_none(),
+                )
+            {
+                continue;
+            }
             // Real entries only: a symlink could point anywhere.
             let real = |name: &str, dir: bool| {
                 std::fs::symlink_metadata(base.join(name)).is_ok_and(|m| {

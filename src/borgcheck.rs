@@ -145,6 +145,39 @@ impl Settings {
     }
 }
 
+/// Where the AIO repository is: `AIO_BORG_REPO` or the default on the backup disk.
+#[must_use]
+pub fn aio_repository(config: &Config, paths: &crate::paths::Paths) -> String {
+    config
+        .text("AIO_BORG_REPO")
+        .filter(|v| !v.is_empty())
+        .map_or_else(
+            || format!("{}/nextcloud-aio/borg", paths.backup_mount().display()),
+            str::to_owned,
+        )
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// `BORG_REPO` points at the AIO repository: AXIOM writes its own archives
+/// there and there is no separate manual repository (V-121).
+#[must_use]
+pub fn shared_repository(config: &Config, paths: &crate::paths::Paths) -> bool {
+    config
+        .text("BORG_REPO")
+        .is_some_and(|v| v.trim_end_matches('/') == aio_repository(config, paths))
+}
+
+/// The repositories that exist in this mode, in lock order.
+#[must_use]
+pub fn repository_ids(shared: bool) -> &'static [&'static str] {
+    if shared {
+        &REPOSITORIES[..1]
+    } else {
+        &REPOSITORIES
+    }
+}
+
 /// The configured repositories as `(id, path)`; a repository without its
 /// setting is left out (nothing to measure or check there).
 #[must_use]
@@ -153,12 +186,8 @@ pub fn configured_repositories(
     paths: &crate::paths::Paths,
 ) -> Vec<(&'static str, String)> {
     let set = |key: &str| config.text(key).filter(|v| !v.is_empty());
-    let aio = set("AIO_BORG_REPO").map_or_else(
-        || format!("{}/nextcloud-aio/borg", paths.backup_mount().display()),
-        str::to_owned,
-    );
-    let mut found = vec![("aio-borg", aio.trim_end_matches('/').to_owned())];
-    if let Some(manual) = set("BORG_REPO") {
+    let mut found = vec![("aio-borg", aio_repository(config, paths))];
+    if let Some(manual) = set("BORG_REPO").filter(|_| !shared_repository(config, paths)) {
         found.push(("manual-borg", manual.trim_end_matches('/').to_owned()));
     }
     found
@@ -701,7 +730,8 @@ impl<'a> BorgCheck<'a> {
             .info(&format!("Borg integrity check, mode: {}.", depth.as_str()));
         let (mut failed, mut deferred) = (false, false);
         let mut text = String::new();
-        for id in REPOSITORIES {
+        let shared = self.settings.repository == self.settings.aio_repository;
+        for &id in repository_ids(shared) {
             let outcome = self.check_one(id, depth);
             let _ = writeln!(
                 text,

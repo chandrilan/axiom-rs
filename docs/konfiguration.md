@@ -105,3 +105,11 @@ axiom schedule check                      # Datei prüfen und zeigen, was der Ta
 `axiom schedule JOB off` schaltet einen Job ab; `nightly` und `recovery-check` brauchen dafür `--force`. `axiom schedule help` zeigt alles.
 
 Ausdrücke: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 07:00 jan,jul`, `day last 03:00`, `every 10m at :05`, `every 6h at :30`, `off`. Mehrere Zeiten werden mit `;` getrennt (`06:00; 18:00`). Das Nachholfenster sagt, wie spät ein verpasster Lauf noch nachgeholt wird (z. B. nach einem Neustart um 03:00).
+
+## Ein gemeinsames Borg-Repository (V-121)
+
+Zeigt `BORG_REPO` auf das AIO-Repository (`/mnt/data-backup/nextcloud-aio/borg`), schreibt AXIOM seine Archive dorthin und `manual-borg` wird weder geprüft noch zum Pi übertragen (lokal bleibt es liegen).
+
+- Zuerst den Pi aktualisieren, dann den Server umstellen und sofort `axiom backup run` ausführen.
+- In der AIO-Oberfläche stehen auch die `<hostname>-*`-Archive: für eine Nextcloud-Wiederherstellung nur `*-nextcloud-aio` wählen.
+

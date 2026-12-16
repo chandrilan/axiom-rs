@@ -435,7 +435,13 @@ pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
 
 pub(super) fn borg_results(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
-    for id in ["aio-borg", "manual-borg"] {
+    let aio = ctx
+        .options
+        .aio_borg_repo
+        .clone()
+        .unwrap_or_else(|| ctx.paths.backup_mount().join("nextcloud-aio/borg"));
+    let shared = ctx.options.borg_repo.as_ref() == Some(&aio);
+    for &id in crate::borgcheck::repository_ids(shared) {
         let key = format!("borgcheck:{id}");
         let file = state_file(&ctx.paths, &format!("borg-check-{id}"));
         let Ok(meta) = fs::symlink_metadata(&file) else {

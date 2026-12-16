@@ -38,6 +38,7 @@ fn report(bench: &Bench, docker: bool) -> String {
         has_docker: docker,
         dyndns: None,
         roles: crate::roles::Roles::of(&[crate::roles::Role::Service]),
+        repositories: crate::borgcheck::repository_ids(false),
     };
     let mut out = Vec::new();
     status.report(&schedule, &mut out);

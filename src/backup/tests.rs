@@ -223,6 +223,8 @@ impl World {
                 hostname: "srv".to_owned(),
                 repository: repository.display().to_string(),
                 passphrase: "secret-pass".to_owned(),
+                aio_repository: None,
+                aio_passphrase: None,
             },
             lists: Lists {
                 targets: vec!["/etc".to_owned(), "/home".to_owned()],
@@ -675,7 +677,7 @@ fn a_repository_that_fails_its_access_check_stops_before_anything_happens() {
     let failure = w.execute(false).unwrap_err();
     assert_eq!(
         failure.error.message(),
-        "The manual Borg repository failed its read-only access check; no services were stopped."
+        "The Borg repository failed its read-only access check; no services were stopped."
     );
     assert!(failure.safe);
     assert!(w.marker().is_none(), "no run began");
@@ -726,7 +728,7 @@ fn hostname_repository_and_lock_are_checked_first() {
     let failure = w.execute(false).unwrap_err();
     assert_eq!(
         failure.error.message(),
-        "The manual Borg repository is busy; backup was deferred."
+        "The Borg repository is busy; backup was deferred."
     );
 }
 
@@ -852,5 +854,24 @@ fn settings_need_hostname_repository_and_passphrase() {
     assert_eq!(
         Settings::from_config(&missing).unwrap_err().message(),
         "BORG_REPO is not set."
+    );
+}
+
+#[test]
+fn a_shared_repository_waits_for_the_borg_lock_and_prunes_only_its_own_archives() {
+    let mut w = World::new();
+    let repository = w.bench.paths.backup_mount().join("nextcloud-aio/borg");
+    std::fs::create_dir_all(&repository).unwrap();
+    w.settings.repository = repository.display().to_string();
+    w.execute(false).unwrap();
+    let borg = borg_calls(&w);
+    assert_eq!(borg[0], "borg info --lock-wait 3600");
+    assert!(
+        borg[1].starts_with("borg create --lock-wait 3600 --json"),
+        "{borg:?}"
+    );
+    assert_eq!(
+        borg[2],
+        "borg prune --lock-wait 3600 --list --glob-archives srv-* --keep-daily=30 --keep-monthly=6"
     );
 }

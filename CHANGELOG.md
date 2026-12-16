@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- feat(backup,offsite): gemeinsames Borg-Repository (V-121): zeigt `BORG_REPO` auf das AIO-Repository, schreibt AXIOM seine `<hostname>-*`-Archive dorthin (Sperre `aio-borg`, AIO-Passphrase, `--lock-wait`), Offsite exportiert nur noch `nextcloud-aio`, der Pi verlangt `manual-borg` nicht mehr, Borg-Prüfung, Monitor und `status` kennen nur `aio-borg`. Ohne Änderung an `BORG_REPO` bleibt alles wie bisher.
+
 ## 0.2.4 (2026-12-15)
 
 - feat(pi): der Offsite-Pull setzt nach einem Verbindungsabbruch (rsync 12, 30, 35, 255, „not responding“) selbsttätig fort (V-114, V-115): `--partial`, bis zu fünf weitere Versuche nach 2, 5, 15, 30 und 60 Minuten innerhalb der Gesamtfrist von 72 000 s; der Snapshot entsteht erst nach vollständigem Erfolg. Gelingt der Pull nach einer Wiederholung, meldet er „⚠️ Offsite backup OK, but the connection broke (05:56 (status 255)); the transfer was resumed and finished with attempt 2“ statt eines Alarms; erst das Scheitern aller Versuche ist ein Fehler. Die Leerlauf-Frist von rsync ist von 7200 auf 900 s verkürzt, damit der Server tote Sitzungen früher freigibt. Die übertragenen Bytes und Dateien werden über alle Versuche summiert.

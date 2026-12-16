@@ -178,6 +178,8 @@ struct Plan0 {
     complete: bool,
     /// Leaves out `config` or `data` of the first repository.
     without: Option<&'static str>,
+    /// The server exports only the AIO repository (V-121).
+    shared: bool,
 }
 
 struct Sim {
@@ -207,7 +209,7 @@ impl Runner for Sim {
                 };
                 let backup = self.mount().join("@backup");
                 if plan.complete {
-                    for repo in REPOSITORIES {
+                    for repo in REPOSITORIES.iter().skip(usize::from(plan.shared)) {
                         std::fs::create_dir_all(backup.join(repo).join("data")).unwrap();
                         std::fs::write(backup.join(repo).join("config"), "x").unwrap();
                     }
@@ -289,6 +291,7 @@ fn rig() -> Rig {
         )),
         complete: true,
         without: None,
+        shared: false,
     };
     Rig {
         sim: Arc::new(Sim {
@@ -624,4 +627,18 @@ fn other_rsync_failures_are_not_repeated() {
     let sleeps = Mutex::new(Vec::new());
     assert_eq!(pull_with_sleeps(&rig, &sleeps), 1);
     assert!(sleeps.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_server_with_one_shared_repository_needs_no_manual_one() {
+    // absent, or only the empty mount point folder of the export
+    for empty_folder in [false, true] {
+        let rig = rig();
+        rig.sim.plan.lock().unwrap().shared = true;
+        if empty_folder {
+            std::fs::create_dir_all(rig.dir.path().join("mnt/backup/@backup/manual-borg")).unwrap();
+        }
+        assert_eq!(rig.pull(), 0, "{empty_folder}");
+        assert_eq!(rig.snapshots().len(), 1, "{empty_folder}");
+    }
 }

@@ -33,6 +33,8 @@ pub struct Status<'a> {
     /// The roles of this machine; a pure storage-node has no services,
     /// backup of its own or monitor to report.
     pub roles: crate::roles::Roles,
+    /// The Borg repositories of this mode (V-121).
+    pub repositories: &'static [&'static str],
 }
 
 fn epoch(text: &str) -> Option<i64> {
@@ -68,7 +70,7 @@ impl Status<'_> {
 
     /// One line per Borg repository: the last check and how long ago it ended.
     fn borg_check(&self, out: &mut dyn Write) {
-        for id in ["aio-borg", "manual-borg"] {
+        for &id in self.repositories {
             let file = self.paths.state_dir().join(format!("borg-check-{id}"));
             let Some(status) = boot::state_value(&file, "status") else {
                 let _ = writeln!(out, "borg-check {id}: no result yet");

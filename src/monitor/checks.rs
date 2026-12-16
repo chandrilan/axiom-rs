@@ -44,6 +44,8 @@ pub(crate) const INODE_LIMIT: u64 = 90;
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub aio_borg_repo: Option<PathBuf>,
+    /// `BORG_REPO`.
+    pub borg_repo: Option<PathBuf>,
     /// `TIMESHIFT_ENABLED`; `None` = on if Timeshift is installed and configured.
     pub timeshift_enabled: Option<bool>,
     pub timeshift_snapshot_dir: Option<PathBuf>,
@@ -59,6 +61,7 @@ impl Options {
     pub fn from_config(config: &Config) -> Self {
         Self {
             aio_borg_repo: config.text("AIO_BORG_REPO").map(PathBuf::from),
+            borg_repo: config.text("BORG_REPO").map(PathBuf::from),
             timeshift_enabled: config.flag("TIMESHIFT_ENABLED"),
             timeshift_snapshot_dir: config.text("TIMESHIFT_SNAPSHOT_DIR").map(PathBuf::from),
             hostname: config.text("HOSTNAME").unwrap_or_default().to_owned(),
