@@ -120,7 +120,12 @@ pub(in crate::cli) fn storage(
         say: &say,
     };
     match command {
-        "pull" => pi.pull(),
+        "pull" if rest == ["--dry-run"] => pi.pull_dry(),
+        "pull" if rest.is_empty() => pi.pull(),
+        "pull" => {
+            let _ = writeln!(err, "axiom: storage pull takes only --dry-run.");
+            2
+        }
         "scrub" => pi.scrub(rest),
         _ => pi.disk_check(rest == ["--boot"]),
     }

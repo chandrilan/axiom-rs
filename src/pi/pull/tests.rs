@@ -406,6 +406,88 @@ fn a_good_pull_snapshots_prunes_and_reports_success() {
     );
 }
 
+const PROBE: &str = "ssh -p 2222 -i /home/pi/.ssh/offsite-backup -o BatchMode=yes -o ConnectTimeout=30 -o PreferredAuthentications=none -o PubkeyAuthentication=no backup-puller@example.org true";
+
+impl Rig {
+    fn pull_dry(&self) -> i32 {
+        let said = self.said.clone();
+        let sent = self.sent.clone();
+        let say = move |m: &str| said.lock().unwrap().push(m.to_owned());
+        let send = move |m: &str| {
+            sent.lock().unwrap().push(m.to_owned());
+            true
+        };
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let pi = Pi {
+            mount: crate::pi::MOUNT,
+            root: self.dir.path().to_path_buf(),
+            runner: self.sim.as_ref(),
+            zone: TimeZone::UTC,
+            clock: &clock,
+            sleep: &sleep,
+            send: &send,
+            say: &say,
+        };
+        pi.pull_dry()
+    }
+}
+
+#[test]
+fn a_dry_pull_checks_and_shows_the_plan_and_changes_nothing() {
+    let rig = rig();
+    for day in 1..=11 {
+        rig.add_snapshot(&format!("2026-12-{day:02}_0430"), false);
+    }
+    let key = rig.dir.path().join("home/pi/.ssh/offsite-backup");
+    std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+    std::fs::write(&key, "key").unwrap();
+    rig.sim.base.route(
+        PROBE,
+        Output::exited(
+            255,
+            "",
+            "backup-puller@example.org: Permission denied (publickey).\n",
+        ),
+    );
+    let before = rig.snapshots();
+    assert_eq!(rig.pull_dry(), 0);
+    let said = rig.said.lock().unwrap().join("\n");
+    assert!(said.contains("A pull could start now."), "{said}");
+    assert!(said.contains("would remove 2026-12-01_0430"), "{said}");
+    assert_eq!(rig.snapshots(), before, "no snapshot, none removed");
+    assert!(rig.sent.lock().unwrap().is_empty(), "nothing reported");
+    assert!(
+        !rig.dir
+            .path()
+            .join("mnt/backup/@backup")
+            .join(MANIFEST)
+            .exists()
+    );
+}
+
+#[test]
+fn a_dry_pull_names_what_is_missing() {
+    let rig = rig();
+    // no key, and the server does not answer
+    rig.sim.base.route(
+        PROBE,
+        Output::exited(
+            255,
+            "",
+            "ssh: connect to host example.org port 2222: Connection timed out\n",
+        ),
+    );
+    assert_eq!(rig.pull_dry(), 1);
+    let said = rig.said.lock().unwrap().join("\n");
+    assert!(said.contains("FAILED  the SSH key"), "{said}");
+    assert!(
+        said.contains("FAILED  backup-puller@example.org does not answer"),
+        "{said}"
+    );
+    assert!(said.contains("2 check(s) failed"), "{said}");
+}
+
 #[test]
 fn a_failed_rsync_creates_no_snapshot_and_reports_the_reason() {
     let rig = rig();

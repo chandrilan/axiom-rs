@@ -255,6 +255,10 @@ pub(super) const COMMANDS: &[Command] = &[
                 "pull",
                 "Fetch the backup from the server now, then snapshot"
             ),
+            (
+                "pull --dry-run",
+                "Check disk, key and server and show the retention plan; transfers nothing"
+            ),
             ("scrub", "Btrfs scrub of the backup disk"),
             ("scrub --dry-run", "Show what the scrub would do")
         ],

@@ -518,7 +518,7 @@ fn dispatch(
             }
         }
         ["storage", "pull" | "scrub"]
-        | ["storage", "scrub", "--dry-run"]
+        | ["storage", "pull" | "scrub", "--dry-run"]
         | ["disk-check"]
         | ["disk-check", "--boot"] => {
             if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {

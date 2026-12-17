@@ -640,6 +640,110 @@ impl Pi<'_> {
         EXIT_UNDELIVERED
     }
 
+    /// `storage pull --dry-run` (V-071): checks what a pull needs (disk, Btrfs
+    /// layout, key, the server answering over SSH) and shows what retention
+    /// would remove. No transfer, no snapshot, no state, no message. The
+    /// process exit status: 0 if a pull could start now, else 1.
+    #[must_use]
+    pub fn pull_dry(&self) -> i32 {
+        let Ok(Some(_lock)) = self.lock("offsite-pull") else {
+            (self.say)("offsite-pull: another run is still active; this start does nothing.");
+            return EXIT_BUSY;
+        };
+        let name = crate::timefmt::format_epoch((self.clock)(), &self.zone, "%Y-%m-%d_%H%M");
+        let say = |line: &str| (self.say)(line);
+        say("Dry run: nothing is transferred, no snapshot is made, nothing is reported.");
+        let mut problems = 0;
+        let disk = self.checks(&name);
+        match &disk {
+            Ok(()) => say(&format!(
+                "ok      backup disk at {} (Btrfs, @backup, @snapshots)",
+                self.mount_text()
+            )),
+            Err(failure) => {
+                problems += 1;
+                say(&format!("FAILED  {}", failure.reason));
+            }
+        }
+        if std::fs::symlink_metadata(self.at(KEY)).is_ok_and(|m| m.file_type().is_file()) {
+            say(&format!("ok      SSH key {KEY}"));
+        } else {
+            problems += 1;
+            say(&format!("FAILED  the SSH key {KEY} is missing"));
+        }
+        // No login and no command: the server only has to answer and refuse
+        // (publickey), so no session starts and nothing is served.
+        let port = PORT.to_owned();
+        let probe = Command::new(
+            "ssh",
+            &[
+                "-p",
+                &port,
+                "-i",
+                KEY,
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=30",
+                "-o",
+                "PreferredAuthentications=none",
+                "-o",
+                "PubkeyAuthentication=no",
+                TARGET,
+                "true",
+            ],
+            Duration::from_secs(60),
+        );
+        match self.runner.run(&probe) {
+            Ok(out) if out.combined().contains("Permission denied") => {
+                say(&format!("ok      {TARGET} answers on port {PORT}"));
+            }
+            Ok(out) => {
+                problems += 1;
+                say(&format!(
+                    "FAILED  {TARGET} does not answer: {}",
+                    head_tail_lines(out.combined().trim(), 1, 2)
+                ));
+            }
+            Err(error) => {
+                problems += 1;
+                say(&format!(
+                    "FAILED  ssh could not be started: {}",
+                    error.message()
+                ));
+            }
+        }
+        if disk.is_ok() {
+            let (all, foreign) = self.valid_snapshots();
+            let plan = retention(&all, false);
+            say(&format!(
+                "plan    {} snapshot(s) now; the next pull would create {name} and remove {} ({}/{}/{}; rule {KEEP_DAILY}/{KEEP_WEEKLY}/{KEEP_MONTHLY})",
+                all.len(),
+                plan.delete.len(),
+                plan.daily,
+                plan.weekly,
+                plan.monthly
+            ));
+            for old in &plan.delete {
+                say(&format!("        would remove {old}"));
+            }
+            if foreign > 0 {
+                say(&format!(
+                    "        {foreign} foreign entr(ies) would stay untouched"
+                ));
+            }
+        }
+        if problems == 0 {
+            say("A pull could start now.");
+            0
+        } else {
+            say(&format!(
+                "{problems} check(s) failed: a pull would fail now."
+            ));
+            1
+        }
+    }
+
     /// The whole pull; the process exit status.
     #[must_use]
     #[allow(clippy::too_many_lines)]
