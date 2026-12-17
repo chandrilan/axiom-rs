@@ -10,7 +10,6 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command as Process, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -131,6 +130,15 @@ pub struct Output {
 }
 
 impl Output {
+    /// True if a stream was longer than the limit and its middle was dropped
+    /// (V-109). Callers that read the content must not take such an output as
+    /// complete.
+    #[must_use]
+    pub fn is_truncated(&self) -> bool {
+        let marked = |text: &str| text.contains(&format!("\n{CUT_MARK} "));
+        marked(&self.stdout) || marked(&self.stderr)
+    }
+
     /// True only for a clean exit with status 0.
     #[must_use]
     pub fn success(&self) -> bool {
@@ -366,24 +374,73 @@ impl Runner for SystemRunner {
     }
 }
 
-/// The most output of one stream that is kept (the rest is read and dropped,
-/// so that the tool never blocks on a full pipe).
+/// The most output of one stream that is kept: the first and the last half
+/// (V-109). What lies between is read and dropped, so that the tool never
+/// blocks on a full pipe, and the loss is marked in the text.
 const MAX_OUTPUT: usize = 16 * 1024 * 1024;
+/// How much of the beginning is kept; the end gets the same.
+const KEEP_HEAD: usize = MAX_OUTPUT / 2;
 /// How long the readers may take to finish once the tool has ended. A
 /// descendant that keeps the pipe open (a daemon) must not hold the run.
 const READ_GRACE: Duration = Duration::from_secs(5);
+/// The start of the line that marks the cut (see [`Output::is_truncated`]).
+pub const CUT_MARK: &str = "[output cut:";
+
+/// The kept parts of one stream: the beginning, the end and what was dropped.
+#[derive(Default)]
+struct Kept {
+    head: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
+    dropped: u64,
+}
+
+impl Kept {
+    fn push(&mut self, mut data: &[u8]) {
+        let room = KEEP_HEAD.saturating_sub(self.head.len());
+        let take = room.min(data.len());
+        self.head.extend_from_slice(&data[..take]);
+        data = &data[take..];
+        if data.is_empty() {
+            return;
+        }
+        let keep = MAX_OUTPUT - KEEP_HEAD;
+        if data.len() >= keep {
+            self.dropped += (self.tail.len() + data.len() - keep) as u64;
+            self.tail.clear();
+            self.tail.extend(&data[data.len() - keep..]);
+        } else {
+            let overflow = (self.tail.len() + data.len()).saturating_sub(keep);
+            self.tail.drain(..overflow);
+            self.dropped += overflow as u64;
+            self.tail.extend(data);
+        }
+    }
+
+    fn into_text(self) -> String {
+        let mut bytes = self.head;
+        if self.dropped > 0 {
+            bytes.extend_from_slice(
+                format!(
+                    "\n{CUT_MARK} {} bytes in the middle dropped, the beginning and the end are kept]\n",
+                    self.dropped
+                )
+                .as_bytes(),
+            );
+        }
+        bytes.extend(self.tail);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
 
 /// One stream that is read by its own thread into a shared, bounded buffer.
 struct Capture {
-    buffer: Arc<Mutex<Vec<u8>>>,
-    cut: Arc<AtomicBool>,
+    buffer: Arc<Mutex<Kept>>,
     handle: thread::JoinHandle<()>,
 }
 
 fn read_all<R: Read + Send + 'static>(mut reader: R, pass_on: bool) -> Capture {
-    let buffer = Arc::new(Mutex::new(Vec::new()));
-    let cut = Arc::new(AtomicBool::new(false));
-    let (shared, flag) = (Arc::clone(&buffer), Arc::clone(&cut));
+    let buffer = Arc::new(Mutex::new(Kept::default()));
+    let shared = Arc::clone(&buffer);
     let handle = thread::spawn(move || {
         let mut chunk = [0_u8; 8192];
         loop {
@@ -394,20 +451,12 @@ fn read_all<R: Read + Send + 'static>(mut reader: R, pass_on: bool) -> Capture {
                         let _ = std::io::stderr().write_all(&chunk[..n]);
                     }
                     let Ok(mut kept) = shared.lock() else { break };
-                    let room = MAX_OUTPUT.saturating_sub(kept.len());
-                    kept.extend_from_slice(&chunk[..n.min(room)]);
-                    if n > room {
-                        flag.store(true, Ordering::Relaxed);
-                    }
+                    kept.push(&chunk[..n]);
                 }
             }
         }
     });
-    Capture {
-        buffer,
-        cut,
-        handle,
-    }
+    Capture { buffer, handle }
 }
 
 fn join_text(capture: &Capture) -> String {
@@ -415,16 +464,12 @@ fn join_text(capture: &Capture) -> String {
     while !capture.handle.is_finished() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
-    let bytes = capture
+    capture
         .buffer
         .lock()
         .map(|mut kept| std::mem::take(&mut *kept))
-        .unwrap_or_default();
-    let mut text = String::from_utf8_lossy(&bytes).into_owned();
-    if capture.cut.load(Ordering::Relaxed) {
-        text.push_str("\n[output cut: limit of 16 MiB]\n");
-    }
-    text
+        .unwrap_or_default()
+        .into_text()
 }
 
 /// SIGTERM to the whole process group, SIGKILL after `grace` for whatever is
@@ -1128,15 +1173,45 @@ mod tests {
     }
 
     #[test]
-    fn output_beyond_the_limit_is_dropped_with_a_note() {
+    fn output_beyond_the_limit_keeps_the_beginning_and_the_end_with_a_note() {
+        // 17 000 000 bytes: 'a' for the first half, 'b' to the end.
         let out = SystemRunner::default()
-            .run(&sh("head -c 17000000 /dev/zero | tr '\\0' x", 60))
+            .run(&sh(
+                "head -c 8500000 /dev/zero | tr '\\0' a; head -c 8500000 /dev/zero | tr '\\0' b; printf END",
+                60,
+            ))
             .unwrap();
-        assert!(out.stdout.ends_with("[output cut: limit of 16 MiB]\n"));
-        assert_eq!(
-            out.stdout.len(),
-            MAX_OUTPUT + "\n[output cut: limit of 16 MiB]\n".len()
-        );
+        assert!(out.is_truncated());
+        assert!(out.stdout.starts_with("aaaa"));
+        assert!(out.stdout.ends_with("bbbbEND"), "the end is kept");
+        assert!(out.stdout.contains("bytes in the middle dropped"));
+        assert!(out.stdout.len() < MAX_OUTPUT + 200);
         assert!(out.success());
+    }
+
+    #[test]
+    fn short_output_is_not_marked() {
+        let out = SystemRunner::default()
+            .run(&sh("printf hello", 60))
+            .unwrap();
+        assert_eq!(out.stdout, "hello");
+        assert!(!out.is_truncated());
+    }
+
+    #[test]
+    fn the_kept_parts_add_up_across_chunks() {
+        let mut kept = Kept::default();
+        let total = MAX_OUTPUT + 1000;
+        let data: Vec<u8> = (0..total).map(|i| u8::try_from(i % 251).unwrap()).collect();
+        for part in data.chunks(8192) {
+            kept.push(part);
+        }
+        assert_eq!(kept.head.len() + kept.tail.len(), MAX_OUTPUT);
+        assert_eq!(kept.dropped, 1000);
+        assert_eq!(kept.head[..], data[..KEEP_HEAD]);
+        assert_eq!(
+            kept.tail.iter().copied().collect::<Vec<_>>(),
+            data[total - (MAX_OUTPUT - KEEP_HEAD)..]
+        );
     }
 }

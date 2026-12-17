@@ -143,7 +143,14 @@ fn setup_makes_the_private_directories_and_then_syncs() {
     let b = Bench::new();
     let (logger, log) = chatty_logger();
     let locks = Locks::open(b.paths.lock_dir()).unwrap();
-    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    setup(
+        &b.paths,
+        &logger,
+        &locks,
+        OwnerCheck::Ignore,
+        Some(Roles::ALL),
+    )
+    .unwrap();
     for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
         assert_eq!(
             fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
@@ -165,7 +172,14 @@ fn setup_creates_the_timeshift_excludes_once_and_keeps_an_edited_list() {
     let b = Bench::new();
     let (logger, _) = chatty_logger();
     let locks = Locks::open(b.paths.lock_dir()).unwrap();
-    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    setup(
+        &b.paths,
+        &logger,
+        &locks,
+        OwnerCheck::Ignore,
+        Some(Roles::ALL),
+    )
+    .unwrap();
     let file = b.paths.config_dir().join("timeshift-excludes.list");
     assert_eq!(fs::read_to_string(&file).unwrap(), DEFAULT_EXCLUDES);
     assert_eq!(
@@ -173,8 +187,65 @@ fn setup_creates_the_timeshift_excludes_once_and_keeps_an_edited_list() {
         0o640
     );
     fs::write(&file, "/mine/**\n").unwrap();
-    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    setup(
+        &b.paths,
+        &logger,
+        &locks,
+        OwnerCheck::Ignore,
+        Some(Roles::ALL),
+    )
+    .unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), "/mine/**\n");
+}
+
+#[test]
+fn setup_without_a_role_installs_nothing_that_runs_jobs() {
+    let b = Bench::new();
+    let (logger, _) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    let error = setup(&b.paths, &logger, &locks, OwnerCheck::Ignore, None).unwrap_err();
+    assert!(
+        error.message().contains("no role yet"),
+        "{}",
+        error.message()
+    );
+    assert!(
+        b.paths.config_dir().join("config.toml").is_file(),
+        "the files are made"
+    );
+    assert!(
+        crate::units::missing(&b.paths, Roles::ALL).len() == 4,
+        "no unit written"
+    );
+    assert!(Roles::read(&b.paths).is_empty());
+}
+
+#[test]
+fn setup_with_a_role_writes_it_and_never_overwrites_another_one() {
+    let b = Bench::new();
+    let (logger, _) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    let storage = Roles::of(&[crate::roles::Role::Storage]);
+    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore, Some(storage)).unwrap();
+    let text = fs::read_to_string(b.paths.config_dir().join("config.toml")).unwrap();
+    assert!(text.contains("ROLES = [\"storage-node\"]\n"), "{text}");
+    assert_eq!(Roles::read(&b.paths), storage);
+    // The same again is fine and later runs without a flag keep it.
+    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore, Some(storage)).unwrap();
+    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore, None).unwrap();
+    let error = setup(
+        &b.paths,
+        &logger,
+        &locks,
+        OwnerCheck::Ignore,
+        Some(Roles::ALL),
+    )
+    .unwrap_err();
+    assert!(
+        error.message().contains("already set"),
+        "{}",
+        error.message()
+    );
 }
 
 fn valid_config(b: &Bench) -> Config {
@@ -234,8 +305,8 @@ fn a_prepared_installation_passes_the_check() {
     for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
         fs::create_dir_all(dir).unwrap();
     }
-    crate::units::write(&b.paths, &b.logger, crate::roles::Roles::ALL).unwrap();
     let config = valid_config(&b);
+    crate::units::write(&b.paths, &b.logger, config.roles()).unwrap();
     let report = check(&b.paths, &config, &|_| false);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);

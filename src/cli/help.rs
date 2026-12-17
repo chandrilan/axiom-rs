@@ -377,9 +377,13 @@ pub(super) const COMMANDS: &[Command] = &[
         "Create directories, configuration, units",
         [
             ("", "CHANGES THE SYSTEM: set up what is missing"),
+            (
+                "--role service-node|storage-node",
+                "Say what this machine is (or both, comma-separated); asked at a terminal"
+            ),
             ("--enable-timers", "Also start the timers")
         ],
-        ["sudo axiom setup"]
+        ["sudo axiom setup --role service-node --enable-timers"]
     ),
     command!(
         "config",

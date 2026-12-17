@@ -1,5 +1,13 @@
 # Changelog
 
+## Unveröffentlicht
+
+- fix(tick): lässt sich `cron.log` nicht öffnen, obwohl das Verzeichnis da ist, meldet der Takt das einmal deutlich (der Job startet trotzdem, seine Ausgabe geht ins Leere) (V-111).
+- fix(exec): überschreitet die Ausgabe eines Programms 16 MiB, bleiben die ersten und die letzten 8 MiB erhalten, die Mitte fällt weg und ist markiert (`[output cut: …]`); `Output::is_truncated()` zeigt es den Aufrufern (V-109).
+- feat(setup): die Rolle wird ausdrücklich gewählt (V-100): `axiom setup --role service-node|storage-node` (beide mit Komma), am Terminal fragt `setup` danach. Ohne `ROLES` legt `setup` nur Verzeichnisse und Dateien an, schreibt keine Units und endet mit einem Hinweis; Takt, Boot-Recovery und Zeitplan tun ohne Rolle nichts. Eine bereits gesetzte, andere Rolle wird nie überschrieben.
+- feat(setup): `setup` entfernt Units, die zu keiner Rolle der Maschine gehören (Timer zuerst: stoppen, deaktivieren, Datei löschen); `check` meldet übrig gebliebene (V-087).
+- docs(claude): Regel 9 in `CLAUDE.md`: aus echten Vorfällen lernen ohne neue Dokumentart (V-117).
+
 ## 0.2.7 (2026-12-17)
 
 - feat(nightly): eine gemeinsame Borg-Zeile in der Nachtmeldung: Ziel-Repository, Gesamtgröße, neue Daten, Gesamtdauer und Zahl der Archive von AXIOM und AIO zusammen (V-127, V-128). Die AIO-Werte stammen aus der `--stats`-Ausgabe im Log des AIO-Borg-Containers; fehlen sie, steht „without the AIO archive“ dabei. Die Offsite-Logzeile nennt im gemeinsamen Betrieb nur noch ein Repository.

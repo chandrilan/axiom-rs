@@ -169,21 +169,8 @@ fn required_open(kind: Kind, text: &str, roles: Roles) -> Vec<&'static str> {
 /// The roles named in the text of `config.toml`; all of them while none is
 /// named yet (every required setting is then listed as open).
 fn roles_in(text: &str) -> Roles {
-    let table = text.parse::<toml::Table>().unwrap_or_default();
-    let named: Vec<Role> = table
-        .get("ROLES")
-        .and_then(toml::Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|v| v.as_str().and_then(Role::parse))
-                .collect()
-        })
-        .unwrap_or_default();
-    if named.is_empty() {
-        Roles::ALL
-    } else {
-        Roles::of(&named)
-    }
+    let named = roles_named(text);
+    if named.is_empty() { Roles::ALL } else { named }
 }
 
 /// `axiom config sync`.
@@ -192,6 +179,17 @@ fn roles_in(text: &str) -> Roles {
 /// Failure if another maintenance run is active, a file is not valid TOML
 /// or cannot be written; configuration error for unsafe files.
 pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -> Result<()> {
+    sync_with_role(paths, logger, locks, owner, None)
+}
+
+/// `config sync`, and with `role` (`setup --role`) also writes `ROLES`.
+fn sync_with_role(
+    paths: &Paths,
+    logger: &Logger,
+    locks: &Locks,
+    owner: OwnerCheck,
+    role: Option<Roles>,
+) -> Result<()> {
     let Some(_maintenance) = locks.maintenance()? else {
         return Err(Error::failure(
             "Another maintenance run is active; try again later.",
@@ -231,7 +229,10 @@ pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCh
                 )));
             }
         };
-        let (text, added) = synced(kind, existing.as_deref())?;
+        let (mut text, added) = synced(kind, existing.as_deref())?;
+        if let (Kind::Local, Some(chosen)) = (kind, role) {
+            text = with_roles(&text, chosen)?;
+        }
         if existing.as_deref() != Some(text.as_str()) {
             fsutil::write_atomic(&file, text.as_bytes(), 0o600)?;
             if existing.is_none() {
@@ -260,11 +261,79 @@ pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCh
     Ok(())
 }
 
-/// `axiom setup`: private directories, then `config sync`.
+/// The text of `config.toml` with `ROLES` set to `chosen` (V-100). An
+/// existing, different choice is never overwritten.
 ///
 /// # Errors
-/// See [`config_sync`]; also a failure to create a directory.
-pub fn setup(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -> Result<()> {
+/// Configuration error if `ROLES` is set to something else, or if the text
+/// has no `ROLES` line.
+pub fn with_roles(text: &str, chosen: Roles) -> Result<String> {
+    let current = roles_named(text);
+    if !current.is_empty() {
+        return if current == chosen {
+            Ok(text.to_owned())
+        } else {
+            Err(Error::config(format!(
+                "ROLES is already set to [{current}]; change it in config.toml by hand (asked for [{chosen}])."
+            )))
+        };
+    }
+    let line = format!(
+        "ROLES = [{}]",
+        chosen
+            .names()
+            .iter()
+            .map(|name| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let mut replaced = false;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if !replaced && l.starts_with("ROLES") && l[5..].trim_start().starts_with('=') {
+                replaced = true;
+                line.clone()
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    if !replaced {
+        return Err(Error::config("config.toml has no ROLES line to set."));
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
+/// The roles named in `text`, none if there is no usable list.
+fn roles_named(text: &str) -> Roles {
+    let table = text.parse::<toml::Table>().unwrap_or_default();
+    Roles::of(
+        &table
+            .get("ROLES")
+            .and_then(toml::Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str().and_then(Role::parse))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+    )
+}
+
+/// `axiom setup`: private directories, then `config sync`. Without a role
+/// (`ROLES` or `role`) nothing is installed that runs jobs (V-100).
+///
+/// # Errors
+/// See [`config_sync`]; also a failure to create a directory, and a
+/// configuration error if the machine has no role.
+pub fn setup(
+    paths: &Paths,
+    logger: &Logger,
+    locks: &Locks,
+    owner: OwnerCheck,
+    role: Option<Roles>,
+) -> Result<()> {
     for dir in [
         paths.state_dir(),
         paths.log_dir(),
@@ -274,9 +343,15 @@ pub fn setup(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -
         fsutil::create_private_dir(&dir)?;
         fsutil::check_private(&dir, owner)?;
     }
-    config_sync(paths, logger, locks, owner)?;
+    sync_with_role(paths, logger, locks, owner, role)?;
+    let roles = Roles::read(paths);
+    if roles.is_empty() {
+        return Err(Error::config(
+            "This machine has no role yet: nothing was installed that runs jobs. Run 'axiom setup --role service-node' or '--role storage-node' (both words together for both), or set ROLES in config.toml.",
+        ));
+    }
     write_default_excludes(paths, logger)?;
-    crate::units::write(paths, logger, Roles::read(paths))?;
+    crate::units::write(paths, logger, roles)?;
     logger.info("Setup finished. Fill in the required settings, then run 'axiom check'.");
     Ok(())
 }
@@ -347,6 +422,13 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
         report.warnings.push(format!(
             "systemd units not in place: {}; run 'axiom setup'.",
             units.join(", ")
+        ));
+    }
+    let foreign = crate::units::foreign_present(paths, config.roles());
+    if !foreign.is_empty() {
+        report.warnings.push(format!(
+            "systemd units of another role are still installed: {}; run 'axiom setup' to remove them.",
+            foreign.join(", ")
         ));
     }
     let roles = config.roles();

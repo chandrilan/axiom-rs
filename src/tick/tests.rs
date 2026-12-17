@@ -55,6 +55,11 @@ fn rig() -> Rig {
     let locks = Locks::open(bench.paths.lock_dir()).unwrap();
     // A young machine: no heartbeat is expected yet.
     bench.write("proc/uptime", "100.00 100.00\n");
+    // Without a role nothing is scheduled (V-100); this rig is both.
+    bench.write(
+        "etc/axiom/config.toml",
+        "ROLES = [\"service-node\", \"storage-node\"]\n",
+    );
     // The boot is known already; the boot-recovery tests remove the marker.
     bench.write("run/axiom/tick-boot", "1\n");
     let log = Buffer::default();
@@ -751,6 +756,23 @@ fn the_launcher_uses_a_systemd_scope_only_when_the_switch_is_on() {
             "env"
         ]
     );
+}
+
+#[test]
+fn a_log_that_cannot_be_opened_is_reported_once_and_the_job_still_starts() {
+    let bench = Bench::new();
+    let dir = bench.paths.log_dir();
+    fs::create_dir_all(dir.join("cron.log")).unwrap(); // a directory cannot be appended to
+    let spawner = SystemSpawner::new(&bench.paths).with_scope(false);
+    assert!(spawner.log.is_some());
+    assert!(spawner.open_log().is_none());
+    assert!(spawner.warned.get(), "reported");
+    assert!(
+        spawner.open_log().is_none(),
+        "still no log, no second report"
+    );
+    fs::remove_dir(dir.join("cron.log")).unwrap();
+    assert!(spawner.open_log().is_some());
 }
 
 #[test]

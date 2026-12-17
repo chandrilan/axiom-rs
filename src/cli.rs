@@ -288,8 +288,9 @@ fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["setup"] | ["setup", "--enable-timers"] => {
-            match ops::setup(paths, owner, debug, clock, words.len() == 2) {
+        ["setup", flags @ ..] if parse_setup(flags).is_some() => {
+            let (enable, role) = parse_setup(flags).unwrap_or_default();
+            match ops::setup(paths, owner, debug, clock, enable, role) {
                 Ok(()) => 0,
                 Err(error) => fail(err, &error),
             }
@@ -772,6 +773,28 @@ fn recorded_command(words: &[&str]) -> Option<String> {
     Some(name)
 }
 
+/// The flags of `setup`: `--enable-timers` and `--role ROLE` (several times
+/// or `a,b`). `None` for anything else; the role part is `None` if no
+/// `--role` was given.
+fn parse_setup(flags: &[&str]) -> Option<(bool, Option<crate::roles::Roles>)> {
+    use crate::roles::{Role, Roles};
+    let mut enable = false;
+    let mut roles: Vec<Role> = Vec::new();
+    let mut rest = flags.iter();
+    while let Some(flag) = rest.next() {
+        match *flag {
+            "--enable-timers" => enable = true,
+            "--role" => {
+                for name in rest.next()?.split(',') {
+                    roles.push(Role::parse(name.trim())?);
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some((enable, (!roles.is_empty()).then(|| Roles::of(&roles))))
+}
+
 /// A person at a terminal confirms the whole night first (V-098); the
 /// schedule and pipes start at once.
 fn confirm_nightly(out: &mut dyn Write) -> bool {
@@ -1028,7 +1051,10 @@ mod tests {
 
     #[test]
     fn the_schedule_can_be_shown_as_json() {
-        let (code, out, err) = run_args(&["schedule", "show", "--json"]);
+        let (code, out, err) = run_args_with(
+            &["schedule", "show", "--json"],
+            "ROLES = [\"service-node\"]\n",
+        );
         assert_eq!(code, 0, "{err}");
         assert!(
             out.trim_start().starts_with('{') || out.trim_start().starts_with('['),
@@ -1057,7 +1083,17 @@ mod tests {
     }
 
     fn run_args(args: &[&str]) -> (u8, String, String) {
+        run_args_with(args, "")
+    }
+
+    /// The same with the text of `config.toml` (the roles are in it).
+    fn run_args_with(args: &[&str], config: &str) -> (u8, String, String) {
         let root = tempfile::tempdir().unwrap();
+        if !config.is_empty() {
+            let dir = root.path().join("etc/axiom");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("config.toml"), config).unwrap();
+        }
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = run(

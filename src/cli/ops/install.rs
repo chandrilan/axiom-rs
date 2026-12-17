@@ -5,23 +5,62 @@ use super::{
     bootstrap,
 };
 
-/// `axiom setup`.
+/// `axiom setup [--role ROLE]… [--enable-timers]`.
 pub(in crate::cli) fn setup(
     paths: &Paths,
     owner: OwnerCheck,
     debug: bool,
     clock: &Clock,
     enable_timers: bool,
+    role: Option<crate::roles::Roles>,
 ) -> Result<()> {
     crate::cli::require_root(owner)?;
     let (logger, locks) = bootstrap(paths, debug, clock)?;
-    crate::setup::setup(paths, &logger, &locks, owner)?;
-    if enable_timers {
+    // V-100: a person at a terminal who gave no role is asked for it.
+    let role = role.or_else(|| {
+        crate::roles::Roles::read(paths)
+            .is_empty()
+            .then(ask_role)
+            .flatten()
+    });
+    crate::setup::setup(paths, &logger, &locks, owner, role)?;
+    let roles = crate::roles::Roles::read(paths);
+    if enable_timers || !crate::units::foreign_present(paths, roles).is_empty() {
         crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
-        crate::units::enable(&runner, &logger, crate::roles::Roles::read(paths))?;
+        // V-087: units of other roles go before the own ones start.
+        crate::units::remove_foreign(paths, &runner, &logger, roles)?;
+        if enable_timers {
+            crate::units::enable(&runner, &logger, roles)?;
+        }
     }
     Ok(())
+}
+
+/// Asks at a terminal what this machine is; `None` without a terminal or
+/// with an answer that is none of the three.
+fn ask_role() -> Option<crate::roles::Roles> {
+    use crate::roles::{Role, Roles};
+    use std::io::{BufRead, IsTerminal, Write as _};
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        return None;
+    }
+    let mut out = std::io::stderr();
+    write!(
+        out,
+        "What is this machine?\n  1  service-node (runs the services, makes the backup)\n  2  storage-node (keeps the second copy)\n  3  both\nChoose [1/2/3]: "
+    )
+    .and_then(|()| out.flush())
+    .ok()?;
+    let mut answer = String::new();
+    stdin.lock().read_line(&mut answer).ok()?;
+    match answer.trim() {
+        "1" | "service-node" => Some(Roles::of(&[Role::Service])),
+        "2" | "storage-node" => Some(Roles::of(&[Role::Storage])),
+        "3" | "both" => Some(Roles::ALL),
+        _ => None,
+    }
 }
 
 /// `axiom config sync`.

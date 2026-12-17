@@ -91,6 +91,70 @@ pub fn files(roles: Roles) -> Vec<(&'static str, String)> {
     files
 }
 
+/// The names of the AXIOM units that belong to no role of this machine but
+/// to a role of another one (V-087): a leftover of an earlier setup.
+#[must_use]
+pub fn foreign(roles: Roles) -> Vec<&'static str> {
+    let own: Vec<&str> = files(roles).iter().map(|(name, _)| *name).collect();
+    files(Roles::ALL)
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| !own.contains(name))
+        .collect()
+}
+
+/// The foreign units whose file is still there (for `axiom check`).
+#[must_use]
+pub fn foreign_present(paths: &Paths, roles: Roles) -> Vec<&'static str> {
+    let dir = directory(paths);
+    foreign(roles)
+        .into_iter()
+        .filter(|name| dir.join(name).exists())
+        .collect()
+}
+
+fn is_timer(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext == "timer")
+}
+
+/// Stops, disables and deletes the units of other roles (V-087): timers
+/// first, so that they cannot start the service again. Returns the names
+/// that were removed.
+///
+/// # Errors
+/// A file cannot be removed.
+pub fn remove_foreign(
+    paths: &Paths,
+    runner: &dyn Runner,
+    logger: &Logger,
+    roles: Roles,
+) -> Result<Vec<&'static str>> {
+    let dir = directory(paths);
+    let mut gone = Vec::new();
+    let mut names = foreign_present(paths, roles);
+    names.sort_by_key(|name| !is_timer(name));
+    for name in names {
+        for action in ["stop", "disable"] {
+            let command = Command::new("systemctl", &[action, name], Duration::from_mins(1));
+            // A unit that is not loaded is no problem: the file goes anyway.
+            let _ = run_logged(runner, logger, &command, LogOptions::default());
+        }
+        fs::remove_file(dir.join(name))?;
+        logger.info(&format!(
+            "{}: removed (belongs to no role of this machine).",
+            dir.join(name).display()
+        ));
+        gone.push(name);
+    }
+    if !gone.is_empty() {
+        let command = Command::new("systemctl", &["daemon-reload"], Duration::from_mins(1));
+        let _ = run_logged(runner, logger, &command, LogOptions::default());
+    }
+    Ok(gone)
+}
+
 fn directory(paths: &Paths) -> std::path::PathBuf {
     paths.root().join("etc/systemd/system")
 }
@@ -196,6 +260,28 @@ pub fn enable(runner: &dyn Runner, logger: &Logger, roles: Roles) -> Result<()> 
         timers.join(" and ")
     ));
     Ok(())
+}
+
+#[cfg(test)]
+mod foreign_tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    #[test]
+    fn units_of_other_roles_are_found_and_removed_timer_first() {
+        let b = Bench::new();
+        write(&b.paths, &b.logger, Roles::ALL).unwrap();
+        let storage = Roles::of(&[Role::Storage]);
+        let found = foreign_present(&b.paths, storage);
+        assert_eq!(foreign(storage), found);
+        assert!(found.contains(&"axiom-monitor.timer"));
+        assert!(foreign_present(&b.paths, Roles::ALL).is_empty());
+        let removed = remove_foreign(&b.paths, b.runner.as_ref(), &b.logger, storage).unwrap();
+        assert_eq!(removed.len(), found.len());
+        assert!(is_timer(removed[0]), "{removed:?}");
+        assert!(foreign_present(&b.paths, storage).is_empty());
+        assert!(missing(&b.paths, storage).is_empty(), "own units stay");
+    }
 }
 
 #[cfg(test)]

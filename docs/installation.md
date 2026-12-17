@@ -41,7 +41,7 @@ axiom lists validate         # Backup-Ziele, Compose-Dateien, URLs
 axiom check                  # ist alles an seinem Platz? (ändert nichts)
 axiom nightly --dry-run      # was würde der Nachtlauf tun?
 
-axiom setup --enable-timers  # startet axiom-tick.timer und axiom-monitor.timer
+axiom setup --role service-node --enable-timers  # Rolle wählen (am Terminal fragt setup), startet die Timer
 axiom status
 ```
 

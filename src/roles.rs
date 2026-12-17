@@ -94,8 +94,8 @@ impl Roles {
     /// The roles written in `config.toml`, read without any check and
     /// without the owner rules: the tick must still know what to do when
     /// the configuration is broken. A missing or unreadable file or a
-    /// list that names no known role gives [`Roles::ALL`], because doing too
-    /// much for one night is better than doing nothing.
+    /// list that names no known role gives no role at all (V-100): a machine
+    /// that was never told what it is creates no jobs, timers or messages.
     #[must_use]
     pub fn read(paths: &Paths) -> Self {
         let text = std::fs::read_to_string(paths.config_dir().join("config.toml")).ok();
@@ -104,7 +104,7 @@ impl Roles {
             .as_ref()
             .and_then(|table| table.get("ROLES"))
             .and_then(toml::Value::as_array);
-        let roles = list.map_or(Self::default(), |list| {
+        list.map_or(Self::default(), |list| {
             Self::of(
                 &list
                     .iter()
@@ -112,8 +112,7 @@ impl Roles {
                     .filter_map(Role::parse)
                     .collect::<Vec<_>>(),
             )
-        });
-        if roles.is_empty() { Self::ALL } else { roles }
+        })
     }
 }
 

@@ -77,6 +77,8 @@ pub struct SystemSpawner {
     log: Option<PathBuf>,
     /// `TICK_SYSTEMD_SCOPE`: every job runs in its own systemd scope (V-046).
     scope: bool,
+    /// The failed opening of `cron.log` was reported already (once per tick).
+    warned: std::cell::Cell<bool>,
 }
 
 impl SystemSpawner {
@@ -87,6 +89,7 @@ impl SystemSpawner {
         Self {
             log: dir.is_dir().then(|| dir.join("cron.log")),
             scope: scope_enabled(paths),
+            warned: std::cell::Cell::new(false),
         }
     }
 
@@ -95,6 +98,24 @@ impl SystemSpawner {
     pub fn with_scope(mut self, scope: bool) -> Self {
         self.scope = scope;
         self
+    }
+
+    /// V-111: a log that exists but cannot be opened is reported once per tick;
+    /// the job still starts, its output goes to /dev/null.
+    fn open_log(&self) -> Option<std::fs::File> {
+        let file = self.log.as_ref()?;
+        match OpenOptions::new().create(true).append(true).open(file) {
+            Ok(open) => Some(open),
+            Err(err) => {
+                if !self.warned.replace(true) {
+                    eprintln!(
+                        "axiom tick: cannot open {}: {err}; the output of the job is lost.",
+                        file.display()
+                    );
+                }
+                None
+            }
+        }
     }
 
     /// The words in front of `env`: `setsid -f`, and with the switch
@@ -139,15 +160,16 @@ impl Spawner for SystemSpawner {
         args: &[&str],
         inherit: Option<OwnedFd>,
     ) -> bool {
-        let sink = |log: &Option<PathBuf>| -> Stdio {
-            log.as_ref()
-                .and_then(|f| OpenOptions::new().create(true).append(true).open(f).ok())
-                .map_or_else(Stdio::null, Stdio::from)
-        };
         if self.log.is_none() {
             // Output of the job goes to /dev/null; the tick status says so.
             eprintln!("axiom tick: cron.log is not available; the output of the job is lost.");
         }
+        let log_file = self.open_log();
+        let sink = |file: &Option<std::fs::File>| -> Stdio {
+            file.as_ref()
+                .and_then(|f| f.try_clone().ok())
+                .map_or_else(Stdio::null, Stdio::from)
+        };
         let words = self.launcher(env);
         let mut command = Command::new(&words[0]);
         command.args(&words[1..]);
@@ -159,8 +181,8 @@ impl Spawner for SystemSpawner {
             .args(args)
             .env("PATH", FIXED_PATH)
             .stdin(Stdio::null())
-            .stdout(sink(&self.log))
-            .stderr(sink(&self.log));
+            .stdout(sink(&log_file))
+            .stderr(sink(&log_file));
         let started = command.status().is_ok_and(|s| s.success());
         drop(inherit);
         started
