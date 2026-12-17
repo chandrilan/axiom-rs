@@ -14,6 +14,9 @@ use crate::paths::Paths;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
+
+/// The list of the Bash version that marked the database projects (V-094).
+const LEGACY_DATABASE_LIST: &str = "database-compose.list";
 use std::path::Path;
 
 /// Name of the backup directory below the configuration directory.
@@ -120,20 +123,12 @@ fn render_settings(kind: Kind, values: &BTreeMap<String, String>) -> (String, Ve
 
 /// `[backup]`, `[healthcheck]` and the `[[compose]]` tables.
 #[must_use]
-pub fn render_lists(
-    backup: &[String],
-    managed: &[String],
-    database: &[String],
-    urls: &[String],
-) -> String {
+pub fn render_lists(backup: &[String], managed: &[String], urls: &[String]) -> String {
     let array = |items: &[String]| array_lines(items);
     let mut text = format!("[backup]\ntargets = [\n{}]\n\n", array(backup));
     let _ = write!(text, "[healthcheck]\nurls = [\n{}]\n", array(urls));
     for file in managed {
         let _ = write!(text, "\n[[compose]]\nfile = {}\n", quoted(file));
-        if database.contains(file) {
-            text.push_str("database = true\n");
-        }
     }
     text
 }
@@ -238,16 +233,15 @@ pub fn run(paths: &Paths, logger: &Logger) -> Result<()> {
     };
     let backup = list_of(List::BackupTargets)?;
     let managed = list_of(List::ManagedCompose)?;
-    let database = list_of(List::DatabaseCompose)?;
+    // V-094: the old database list has no meaning any more; it only moves
+    // to `pre-toml/` with the others.
     let urls = list_of(List::HealthcheckUrls)?;
-    if let Some(missing) = database.iter().find(|d| !managed.contains(d)) {
-        return Err(Error::config(format!(
-            "database-compose.list names {missing}, which managed-compose.list does not."
-        )));
-    }
     config_text.push('\n');
-    config_text.push_str(&render_lists(&backup, &managed, &database, &urls));
+    config_text.push_str(&render_lists(&backup, &managed, &urls));
 
+    if dir.join(LEGACY_DATABASE_LIST).exists() {
+        migrated.push(LEGACY_DATABASE_LIST.to_owned());
+    }
     let monitor_path = dir.join("monitor.list");
     if monitor_path.exists() {
         migrated.push("monitor.list".to_owned());

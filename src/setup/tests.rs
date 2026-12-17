@@ -199,6 +199,54 @@ fn setup_creates_the_timeshift_excludes_once_and_keeps_an_edited_list() {
 }
 
 #[test]
+fn sync_adds_only_the_settings_of_the_role() {
+    use crate::config::Scope;
+    let storage = Roles::of(&[crate::roles::Role::Storage]);
+    let (text, added) = synced_for(Kind::Local, None, storage).unwrap();
+    assert!(added.contains(&"STORAGE_MOUNT".to_owned()), "{added:?}");
+    assert!(!added.contains(&"BORG_REPO".to_owned()), "{added:?}");
+    assert!(
+        !added.contains(&"TIMESHIFT_ENABLED".to_owned()),
+        "{added:?}"
+    );
+    assert!(
+        added
+            .iter()
+            .all(|k| crate::config::find(k).is_some_and(|s| s.scope != Scope::Service))
+    );
+    assert!(!text.contains("[backup]"), "the lists are for a server");
+    let service = Roles::of(&[crate::roles::Role::Service]);
+    let (text, added) = synced_for(Kind::Local, None, service).unwrap();
+    assert!(!added.contains(&"STORAGE_MOUNT".to_owned()), "{added:?}");
+    assert!(added.contains(&"TIMESHIFT_ENABLED".to_owned()));
+    assert!(text.contains("[backup]"));
+    // Lines that are there stay, also those of another role.
+    let (kept, none) = synced_for(Kind::Local, Some("STORAGE_MOUNT = \"/x\"\n"), service).unwrap();
+    assert!(kept.contains("STORAGE_MOUNT = \"/x\""));
+    assert!(!none.contains(&"STORAGE_MOUNT".to_owned()));
+    let (secrets, _) = synced_for(Kind::Secret, None, storage).unwrap();
+    assert!(
+        secrets.contains("MATRIX_TOKEN") && !secrets.contains("BORG_PASSPHRASE"),
+        "{secrets}"
+    );
+}
+
+#[test]
+fn setup_for_a_storage_node_writes_a_short_configuration() {
+    let b = Bench::new();
+    let (logger, _) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    let storage = Roles::of(&[crate::roles::Role::Storage]);
+    setup(&b.paths, &logger, &locks, OwnerCheck::Ignore, Some(storage)).unwrap();
+    let text = fs::read_to_string(b.paths.config_dir().join("config.toml")).unwrap();
+    assert!(
+        text.contains("STORAGE_MOUNT") && !text.contains("BORG_REPO"),
+        "{text}"
+    );
+    assert!(text.lines().count() < 40, "{}", text.lines().count());
+}
+
+#[test]
 fn setup_without_a_role_installs_nothing_that_runs_jobs() {
     let b = Bench::new();
     let (logger, _) = chatty_logger();
@@ -251,7 +299,7 @@ fn setup_with_a_role_writes_it_and_never_overwrites_another_one() {
 fn valid_config(b: &Bench) -> Config {
     b.write(
         "etc/axiom/config.toml",
-        "[backup]\ntargets = [\"/srv\"]\n[healthcheck]\nurls = [\"https://h/x\"]\n[[compose]]\nfile = \"/srv/c.yml\"\ndatabase = true\n",
+        "[backup]\ntargets = [\"/srv\"]\n[healthcheck]\nurls = [\"https://h/x\"]\n[[compose]]\nfile = \"/srv/c.yml\"\n",
     );
     b.write("srv/c.yml", "");
     Config::default()
@@ -310,6 +358,36 @@ fn a_prepared_installation_passes_the_check() {
     let report = check(&b.paths, &config, &|_| false);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn the_obsolete_database_flag_is_warned_about_and_sync_removes_it() {
+    let b = Bench::new();
+    let (logger, _) = chatty_logger();
+    let locks = Locks::open(b.paths.lock_dir()).unwrap();
+    for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let config = valid_config(&b);
+    b.write(
+        "etc/axiom/config.toml",
+        "[[compose]]\nfile = \"/srv/c.yml\"\ndatabase = true\n",
+    );
+    fs::set_permissions(
+        b.paths.config_dir().join("config.toml"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let report = check(&b.paths, &config, &|_| false);
+    assert!(
+        report.warnings.iter().any(|w| w.contains("'database = …'")),
+        "{:?}",
+        report.warnings
+    );
+    config_sync(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
+    let text = read(&b, "config.toml");
+    assert!(!text.contains("database"), "{text}");
+    assert!(text.contains("file = \"/srv/c.yml\""));
 }
 
 #[test]

@@ -164,7 +164,7 @@ pub fn config_section(config: &Config) -> String {
         } else {
             "local"
         };
-        let required = if setting.service_only {
+        let required = if setting.service_only() && setting.required {
             "required for service-node"
         } else if setting.required {
             "required"

@@ -345,7 +345,7 @@ fn server() -> Bench {
     std::fs::write(&legacy, fixture("monitor-list")).unwrap();
     let config = format!(
         "{}\n{}",
-        crate::migrate::render_lists(&[], &managed, &[], &[]),
+        crate::migrate::render_lists(&[], &managed, &[]),
         crate::migrate::render_monitor(&MonitorList::load(&legacy))
     );
     b.write("etc/axiom/config.toml", &config);

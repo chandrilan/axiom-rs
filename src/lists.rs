@@ -1,8 +1,8 @@
-//! The versioned lists: backup targets, managed Compose files, database
-//! Compose files and health-check URLs. They live in `config.toml` (V-026):
-//! `backup.targets`, `healthcheck.urls` and `[[compose]]` tables with
-//! `file` and an optional `database = true`. The old `*.list` format is only
-//! read by `config migrate`.
+//! The versioned lists: backup targets, managed Compose files and
+//! health-check URLs. They live in `config.toml` (V-026): `backup.targets`,
+//! `healthcheck.urls` and `[[compose]]` tables with `file`. The old `*.list`
+//! format is only read by `config migrate`. The flag `database = true` of
+//! earlier versions is still read and ignored (V-094).
 
 use crate::error::{Error, Result};
 use crate::log::Logger;
@@ -32,21 +32,19 @@ impl Kind {
     }
 }
 
-/// The four lists with their file names.
+/// The three lists with their file names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum List {
     BackupTargets,
     ManagedCompose,
-    DatabaseCompose,
     HealthcheckUrls,
 }
 
 impl List {
     /// All lists in the order `lists validate` checks them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 3] = [
         Self::BackupTargets,
         Self::ManagedCompose,
-        Self::DatabaseCompose,
         Self::HealthcheckUrls,
     ];
 
@@ -56,7 +54,6 @@ impl List {
         match self {
             Self::BackupTargets => "backup-targets.list",
             Self::ManagedCompose => "managed-compose.list",
-            Self::DatabaseCompose => "database-compose.list",
             Self::HealthcheckUrls => "healthcheck-urls.list",
         }
     }
@@ -64,7 +61,7 @@ impl List {
     pub(crate) fn kind(self) -> Kind {
         match self {
             Self::BackupTargets => Kind::Backup,
-            Self::ManagedCompose | Self::DatabaseCompose => Kind::Compose,
+            Self::ManagedCompose => Kind::Compose,
             Self::HealthcheckUrls => Kind::Url,
         }
     }
@@ -223,8 +220,10 @@ fn strings(table: &toml::Table, section: &str, key: &str, shown: &str) -> Result
         .collect()
 }
 
-/// One `[[compose]]` entry.
-fn compose_entries(table: &toml::Table, shown: &str) -> Result<Vec<(String, bool)>> {
+/// The `file` of every `[[compose]]` entry. `database` is an obsolete key
+/// (V-094): it is accepted, its value must still be true or false, and it
+/// does nothing; [`obsolete_database_flags`] counts it for a warning.
+fn compose_entries(table: &toml::Table, shown: &str) -> Result<Vec<String>> {
     let Some(value) = table.get("compose") else {
         return Ok(Vec::new());
     };
@@ -249,15 +248,62 @@ fn compose_entries(table: &toml::Table, shown: &str) -> Result<Vec<(String, bool
             .get("file")
             .and_then(toml::Value::as_str)
             .ok_or_else(|| Error::config(format!("{place}: file must be a string.")))?;
-        let database = match item.get("database") {
-            None => false,
-            Some(v) => v.as_bool().ok_or_else(|| {
+        if let Some(flag) = item.get("database") {
+            flag.as_bool().ok_or_else(|| {
                 Error::config(format!("{place}: database must be true or false."))
-            })?,
-        };
-        out.push((file.to_owned(), database));
+            })?;
+        }
+        out.push(file.to_owned());
     }
     Ok(out)
+}
+
+/// How many `[[compose]]` entries still carry the obsolete `database` key.
+#[must_use]
+pub fn obsolete_database_flags(table: &toml::Table) -> usize {
+    table
+        .get("compose")
+        .and_then(toml::Value::as_array)
+        .map_or(0, |items| {
+            items
+                .iter()
+                .filter(|item| item.as_table().is_some_and(|t| t.contains_key("database")))
+                .count()
+        })
+}
+
+/// The text without the obsolete lines `database = true|false` (V-094), or
+/// `None` if there are none or removing them would change anything else.
+#[must_use]
+pub fn without_database_flags(text: &str) -> Option<String> {
+    let is_flag = |line: &str| {
+        let code = line.split('#').next().unwrap_or("").trim();
+        code.strip_prefix("database")
+            .map(str::trim_start)
+            .and_then(|rest| rest.strip_prefix('='))
+            .is_some_and(|value| matches!(value.trim(), "true" | "false"))
+    };
+    let kept: Vec<&str> = text.lines().filter(|line| !is_flag(line)).collect();
+    if kept.len() == text.lines().count() {
+        return None;
+    }
+    let mut out = kept.join("\n");
+    out.push('\n');
+    let before = text.parse::<toml::Table>().ok()?;
+    let after = out.parse::<toml::Table>().ok()?;
+    // Only the key `database` in `[[compose]]` may be gone.
+    let mut expected = before;
+    if let Some(items) = expected
+        .get_mut("compose")
+        .and_then(toml::Value::as_array_mut)
+    {
+        for item in items {
+            if let Some(table) = item.as_table_mut() {
+                table.remove("database");
+            }
+        }
+    }
+    (expected == after).then_some(out)
 }
 
 /// The entries of one list from the parsed `config.toml` (`shown` names the
@@ -282,21 +328,19 @@ pub fn from_table(
             "healthcheck.urls",
             strings(table, "healthcheck", "urls", shown)?,
         ),
-        List::ManagedCompose | List::DatabaseCompose => {
+        List::ManagedCompose => {
             let all = compose_entries(table, shown)?;
-            let mut checked = Vec::new();
-            for (i, (file, _)) in all.iter().enumerate() {
+            for (i, file) in all.iter().enumerate() {
                 check_entry(
                     kind,
                     file,
                     &format!("{shown}: compose[{}]", i + 1),
                     root,
-                    check_paths && list == List::ManagedCompose,
+                    check_paths,
                 )?;
-                checked.push(file.clone());
             }
             let mut seen = HashSet::new();
-            for (i, file) in checked.iter().enumerate() {
+            for (i, file) in all.iter().enumerate() {
                 if !seen.insert(file.as_str()) {
                     return Err(Error::config(format!(
                         "{shown}: compose[{}]: duplicate entry.",
@@ -304,27 +348,10 @@ pub fn from_table(
                     )));
                 }
             }
-            let wanted: Vec<String> = all
-                .into_iter()
-                .filter(|(_, database)| list == List::ManagedCompose || *database)
-                .map(|(file, _)| file)
-                .collect();
-            if check_paths && list == List::DatabaseCompose {
-                for file in &wanted {
-                    check_entry(kind, file, &format!("{shown}: compose"), root, true)?;
-                }
-            }
-            (
-                if list == List::ManagedCompose {
-                    "compose"
-                } else {
-                    "compose with database = true"
-                },
-                wanted,
-            )
+            ("compose", all)
         }
     };
-    if list != List::ManagedCompose && list != List::DatabaseCompose {
+    if list != List::ManagedCompose {
         let mut seen = HashSet::new();
         for (i, entry) in found.iter().enumerate() {
             check_entry(
@@ -589,9 +616,6 @@ mod tests {
         assert!(
             log.contains("compose list is syntactically valid (2 entries; existence not checked).")
         );
-        assert!(
-            log.contains("compose list is syntactically valid (1 entries; existence not checked).")
-        );
         assert!(log.contains("url list is syntactically valid (1 entries)."));
         // existence of backup targets is separate from the rest
         b.write("opt/a/compose.yml", "");
@@ -601,16 +625,34 @@ mod tests {
     }
 
     #[test]
-    fn the_database_flag_selects_the_database_projects_in_file_order() {
+    fn the_obsolete_database_flag_is_read_and_ignored() {
         let b = Bench::new();
         b.write("etc/axiom/config.toml", TOML_LISTS);
         assert_eq!(
             entries_quiet(&b.paths, List::ManagedCompose, false).unwrap(),
             ["/opt/a/compose.yml", "/opt/b/compose.yml"]
         );
+        let table: toml::Table = TOML_LISTS.parse().unwrap();
+        assert_eq!(obsolete_database_flags(&table), 1);
+    }
+
+    #[test]
+    fn the_obsolete_flag_lines_are_removed_and_nothing_else() {
+        let text = "[[compose]]\nfile = \"/a/c.yml\"\ndatabase = true   # old\n\n[[compose]]\nfile = \"/b/c.yml\"\ndatabase=false\n";
+        let clean = without_database_flags(text).unwrap();
         assert_eq!(
-            entries_quiet(&b.paths, List::DatabaseCompose, false).unwrap(),
-            ["/opt/a/compose.yml"]
+            clean,
+            "[[compose]]\nfile = \"/a/c.yml\"\n\n[[compose]]\nfile = \"/b/c.yml\"\n"
+        );
+        assert_eq!(
+            without_database_flags(&clean),
+            None,
+            "nothing left to remove"
+        );
+        assert_eq!(
+            without_database_flags("database = true\n"),
+            None,
+            "a top-level key is not the flag"
         );
     }
 
@@ -668,11 +710,6 @@ mod tests {
                 "[[compose]]\nfile = \"/a/b.yml\"\n[[compose]]\nfile = \"/a/b.yml\"",
                 List::ManagedCompose,
                 "compose[2]: duplicate entry.",
-            ),
-            (
-                "[[compose]]\nfile = \"/a/b.yml\"",
-                List::DatabaseCompose,
-                "compose with database = true contains no entries.",
             ),
         ] {
             b.write("etc/axiom/config.toml", text);

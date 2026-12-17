@@ -25,7 +25,6 @@ const LISTS_TEMPLATE: &str = r#"
 #
 # [[compose]]                # managed Compose projects, in start order
 # file = "/opt/docker/mariadb/compose.yml"
-# database = true           # a database project (dumped for the backup)
 #
 # [updates]
 # exclude = ["/opt/docker/example/compose.yml"]   # managed projects the container updates leave alone
@@ -74,6 +73,19 @@ fn default_line(key: &str) -> String {
 /// # Errors
 /// Configuration error if the existing text is not valid TOML.
 pub fn synced(kind: Kind, existing: Option<&str>) -> Result<(String, Vec<String>)> {
+    synced_for(kind, existing, Roles::ALL)
+}
+
+/// [`synced`] for a machine with `roles` (V-081): only the settings that
+/// belong to one of its roles are added; lines that are there stay.
+///
+/// # Errors
+/// Configuration error if the existing text is not valid TOML.
+pub fn synced_for(
+    kind: Kind,
+    existing: Option<&str>,
+    roles: Roles,
+) -> Result<(String, Vec<String>)> {
     let table = match existing {
         Some(text) => text
             .parse::<toml::Table>()
@@ -82,7 +94,7 @@ pub fn synced(kind: Kind, existing: Option<&str>) -> Result<(String, Vec<String>
     };
     let missing: Vec<&str> = SCHEMA
         .iter()
-        .filter(|s| s.kind == kind && !table.contains_key(s.key))
+        .filter(|s| s.kind == kind && s.belongs_to(roles) && !table.contains_key(s.key))
         .map(|s| s.key)
         .collect();
     let mut block = String::new();
@@ -93,7 +105,7 @@ pub fn synced(kind: Kind, existing: Option<&str>) -> Result<(String, Vec<String>
     let Some(text) = existing else {
         let mut text = String::from(header(kind));
         text.push_str(&block);
-        if kind == Kind::Local {
+        if kind == Kind::Local && roles.has(Role::Service) {
             text.push_str(LISTS_TEMPLATE);
         }
         return Ok((text, added));
@@ -229,9 +241,26 @@ fn sync_with_role(
                 )));
             }
         };
-        let (mut text, added) = synced(kind, existing.as_deref())?;
+        // The roles decide which settings are added (V-081): the chosen one,
+        // else the one in the file, else (none named yet) all.
+        let wanted = match (kind, role) {
+            (Kind::Local, Some(chosen)) => chosen,
+            (Kind::Local, None) => existing.as_deref().map_or(Roles::ALL, roles_in),
+            (Kind::Secret, _) => roles,
+        };
+        let (mut text, added) = synced_for(kind, existing.as_deref(), wanted)?;
         if let (Kind::Local, Some(chosen)) = (kind, role) {
             text = with_roles(&text, chosen)?;
+        }
+        // V-094: the flag `database = …` of the [[compose]] tables does nothing any more.
+        if kind == Kind::Local
+            && let Some(clean) = crate::lists::without_database_flags(&text)
+        {
+            text = clean;
+            logger.info(&format!(
+                "{}: removed the obsolete 'database' lines of the [[compose]] tables.",
+                file.display()
+            ));
         }
         if existing.as_deref() != Some(text.as_str()) {
             fsutil::write_atomic(&file, text.as_bytes(), 0o600)?;
@@ -397,6 +426,26 @@ const SERVICE_TOOLS: [&str; 3] = ["borg", "docker", "mail"];
 const STORAGE_TOOLS: [&str; 5] = ["btrfs", "rsync", "mountpoint", "findmnt", "smartctl"];
 const SERVICE_USEFUL: [&str; 3] = ["smartctl", "needrestart", "timeshift"];
 
+/// Obsolete lines in `config.toml` and units of other roles (V-094, V-087).
+fn leftovers(paths: &Paths, config: &Config, report: &mut Report) {
+    let obsolete = std::fs::read_to_string(crate::lists::config_file(paths))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .map_or(0, |table| crate::lists::obsolete_database_flags(&table));
+    if obsolete > 0 {
+        report.warnings.push(format!(
+            "config.toml: {obsolete} [[compose]] table(s) still have 'database = …'; the flag does nothing any more, 'axiom config sync' removes it."
+        ));
+    }
+    let foreign = crate::units::foreign_present(paths, config.roles());
+    if !foreign.is_empty() {
+        report.warnings.push(format!(
+            "systemd units of another role are still installed: {}; run 'axiom setup' to remove them.",
+            foreign.join(", ")
+        ));
+    }
+}
+
 /// `axiom check`: everything that must be in place before the first run;
 /// changes nothing. `tool_missing` answers whether a program is absent.
 #[must_use]
@@ -424,13 +473,7 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
             units.join(", ")
         ));
     }
-    let foreign = crate::units::foreign_present(paths, config.roles());
-    if !foreign.is_empty() {
-        report.warnings.push(format!(
-            "systemd units of another role are still installed: {}; run 'axiom setup' to remove them.",
-            foreign.join(", ")
-        ));
-    }
+    leftovers(paths, config, &mut report);
     let roles = config.roles();
     let mut needed: Vec<&str> = Vec::new();
     if roles.has(Role::Service) {

@@ -117,8 +117,6 @@ pub struct Facts {
     pub targets: Option<ListFact>,
     /// Managed Compose files in startup order.
     pub compose: Option<ListFact>,
-    /// Compose files with a database.
-    pub database: Option<ListFact>,
     /// Endpoint URLs checked after the updates.
     pub healthchecks: Option<ListFact>,
     /// `Err(reason)` if the settings the run needs are unusable.
@@ -142,7 +140,6 @@ impl Facts {
             nightly_active: false,
             targets: None,
             compose: None,
-            database: None,
             healthchecks: None,
             settings: Ok(()),
             weekday: None,
@@ -296,7 +293,6 @@ fn checks(command: Command, facts: &Facts) -> Vec<Check> {
     for (name, fact) in [
         ("backup targets", facts.targets.as_ref()),
         ("managed Compose list", facts.compose.as_ref()),
-        ("database Compose list", facts.database.as_ref()),
         ("endpoint list", facts.healthchecks.as_ref()),
     ] {
         found.extend(list_check(name, fact));
@@ -333,10 +329,6 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
             format!("record the running services of the managed Compose files ({})", names(compose)),
             format!("stop them in reverse order ({})", names(&reversed(compose))),
             format!("borg create for the targets ({})", names(entries(facts.targets.as_ref()))),
-            format!(
-                "in the nightly run: pull the database images first ({})",
-                names(entries(facts.database.as_ref()))
-            ),
             "restore the services in list order and wait until they run".to_owned(),
             "borg prune (30 daily, 6 monthly), compact, sync; write the freshness marker".to_owned(),
         ],
@@ -521,7 +513,6 @@ mod tests {
             "/opt/docker/a/compose.yml",
             "/opt/docker/b/compose.yml",
         ]));
-        facts.database = Some(listed(&["/opt/docker/b/compose.yml"]));
         let report = build(Command::Backup, &facts);
         assert!(report.passed());
         let text = report.render();

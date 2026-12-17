@@ -1,7 +1,6 @@
 //! The local Borg backup (`axiom backup run`): the managed Compose services
 //! stand still while Borg reads the data, and every way out puts them back.
 
-mod images;
 #[cfg(test)]
 mod tests;
 
@@ -96,8 +95,6 @@ pub struct Lists {
     pub targets: Vec<String>,
     /// Managed Compose files in startup order.
     pub compose: Vec<String>,
-    /// Compose files whose images are pulled in the gap.
-    pub database: Vec<String>,
 }
 
 pub use crate::job::RunFailure;
@@ -110,8 +107,6 @@ pub struct Backup<'a> {
     state: &'a RunState,
     /// Seconds since the epoch, read again each time (duration of the run).
     clock: &'a dyn Fn() -> i64,
-    /// The nightly run also pulls the database images.
-    nightly: bool,
     services: Managed<'a>,
     safe: Cell<bool>,
     /// What each Borg call said, for the evidence file.
@@ -183,7 +178,6 @@ impl<'a> Backup<'a> {
         state: &'a RunState,
         clock: &'a dyn Fn() -> i64,
         sleep: &'a dyn Fn(Duration),
-        nightly: bool,
     ) -> Self {
         Self {
             env,
@@ -191,7 +185,6 @@ impl<'a> Backup<'a> {
             lists,
             state,
             clock,
-            nightly,
             services: Managed::new(env, state, &lists.compose, sleep),
             safe: Cell::new(true),
             borg_log: String::new(),
@@ -698,11 +691,6 @@ impl<'a> Backup<'a> {
             Ok(_) => {}
         }
 
-        // The pull runs while the services still run (V-060): it takes no
-        // downtime, and restoring recreates exactly the changed containers.
-        if self.nightly {
-            self.pull_database_images();
-        }
         self.stop_or_abort()?;
         let create = self.create()?;
         let (sync, marker) = self.after_create()?;

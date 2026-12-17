@@ -25,14 +25,12 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
     let lists = Lists {
         targets: load(List::BackupTargets)?,
         compose: load(List::ManagedCompose)?,
-        database: load(List::DatabaseCompose)?,
     };
     let state = RunState::new(paths.run_marker());
-    let nightly = std::env::var("AXIOM_NIGHTLY_STEP").is_ok_and(|v| v == "1");
     let outcome = with_env(services, paths, clock, |env| {
         let now = || Timestamp::now().as_second();
         let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
-        let mut backup = Backup::new(env, &settings, &lists, &state, &now, &sleep, nightly);
+        let mut backup = Backup::new(env, &settings, &lists, &state, &now, &sleep);
         backup.run(&proof, &locks)
     })?;
     match outcome {

@@ -40,60 +40,89 @@ pub struct Setting {
     pub key: &'static str,
     pub kind: Kind,
     pub required: bool,
-    /// Required only on a machine with the `service-node` role (V-078); a
-    /// pure `storage-node` may leave it out.
-    pub service_only: bool,
+    /// The roles a machine needs the setting for (V-078, V-081): `config
+    /// sync` writes it, and a required one must have a value, only there.
+    pub scope: Scope,
     pub ty: Type,
 }
 
+/// Which machines a setting belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// Every machine.
+    Both,
+    /// Only a machine with the `service-node` role.
+    Service,
+    /// Only a machine with the `storage-node` role.
+    Storage,
+}
+
 impl Setting {
+    /// True if the setting has a meaning on a machine with `roles`.
+    #[must_use]
+    pub fn belongs_to(&self, roles: crate::roles::Roles) -> bool {
+        match self.scope {
+            Scope::Both => true,
+            Scope::Service => roles.has(crate::roles::Role::Service),
+            Scope::Storage => roles.has(crate::roles::Role::Storage),
+        }
+    }
+
     /// True if the setting must have a value on a machine with `roles`.
     #[must_use]
     pub fn needed_for(&self, roles: crate::roles::Roles) -> bool {
-        self.required && (!self.service_only || roles.has(crate::roles::Role::Service))
+        self.required && self.belongs_to(roles)
+    }
+
+    /// True for a setting only the service-node role has.
+    #[must_use]
+    pub fn service_only(&self) -> bool {
+        self.scope == Scope::Service
     }
 }
 
-const fn local(key: &'static str, required: bool, ty: Type) -> Setting {
+const fn setting(key: &'static str, kind: Kind, required: bool, scope: Scope, ty: Type) -> Setting {
     Setting {
         key,
-        kind: Kind::Local,
+        kind,
         required,
-        service_only: false,
+        scope,
         ty,
     }
 }
 
-/// A setting only the service-node role needs.
+/// A setting of every machine.
+const fn local(key: &'static str, required: bool, ty: Type) -> Setting {
+    setting(key, Kind::Local, required, Scope::Both, ty)
+}
+
+/// A required setting only the service-node role needs.
 const fn service(key: &'static str, ty: Type) -> Setting {
-    Setting {
-        key,
-        kind: Kind::Local,
-        required: true,
-        service_only: true,
-        ty,
-    }
+    setting(key, Kind::Local, true, Scope::Service, ty)
+}
+
+/// An optional setting only the service-node role has.
+const fn service_opt(key: &'static str, ty: Type) -> Setting {
+    setting(key, Kind::Local, false, Scope::Service, ty)
+}
+
+/// An optional setting only the storage-node role has.
+const fn storage_opt(key: &'static str, ty: Type) -> Setting {
+    setting(key, Kind::Local, false, Scope::Storage, ty)
 }
 
 const fn secret(key: &'static str, required: bool) -> Setting {
-    Setting {
-        key,
-        kind: Kind::Secret,
-        required,
-        service_only: false,
-        ty: Type::Secret,
-    }
+    setting(key, Kind::Secret, required, Scope::Both, Type::Secret)
 }
 
-/// A secret only the service-node role needs.
+/// A required secret only the service-node role needs.
 const fn service_secret(key: &'static str) -> Setting {
-    Setting {
-        key,
-        kind: Kind::Secret,
-        required: true,
-        service_only: true,
-        ty: Type::Secret,
-    }
+    setting(key, Kind::Secret, true, Scope::Service, Type::Secret)
+}
+
+/// An optional secret only the service-node role has.
+const fn service_secret_opt(key: &'static str) -> Setting {
+    setting(key, Kind::Secret, false, Scope::Service, Type::Secret)
 }
 
 /// The only supported value of `CONFIG_VERSION`.
@@ -105,47 +134,47 @@ pub const SCHEMA: &[Setting] = &[
     local("ROLES", true, Type::Roles),
     local("HOSTNAME", true, Type::Hostname),
     service("EMAIL_ADDRESS", Type::Email),
-    local("ADMIN_USER", false, Type::Username),
-    local("CADDY_EXTRA_CONF", false, Type::Path),
-    local("USER_HOME", false, Type::String),
-    local("HOSTNAME_HOME", false, Type::Hostname),
-    local("USER_BETA", false, Type::String),
-    local("HOSTNAME_BETA", false, Type::Hostname),
+    service_opt("ADMIN_USER", Type::Username),
+    service_opt("CADDY_EXTRA_CONF", Type::Path),
+    service_opt("USER_HOME", Type::String),
+    service_opt("HOSTNAME_HOME", Type::Hostname),
+    service_opt("USER_BETA", Type::String),
+    service_opt("HOSTNAME_BETA", Type::Hostname),
     local("MATRIX_URL", true, Type::Url),
     local("MATRIX_ROOM_INFO", true, Type::MatrixRoom),
     local("MATRIX_ROOM_ALERT", true, Type::MatrixRoom),
-    local("OFFSITE_WAIT_SECONDS", false, Type::Integer),
-    local("OFFSITE_MAX_AGE_SECONDS", false, Type::Integer),
-    local("OFFSITE_PULL_OVERDUE_SECONDS", false, Type::Integer),
-    local("NIGHTLY_RUNTIME_WARN_FACTOR", false, Type::Integer),
-    local("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", false, Type::Integer),
-    local("OFFSITE_MAX_SESSION_SECONDS", false, Type::Integer),
+    service_opt("OFFSITE_WAIT_SECONDS", Type::Integer),
+    service_opt("OFFSITE_MAX_AGE_SECONDS", Type::Integer),
+    service_opt("OFFSITE_PULL_OVERDUE_SECONDS", Type::Integer),
+    service_opt("NIGHTLY_RUNTIME_WARN_FACTOR", Type::Integer),
+    service_opt("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", Type::Integer),
+    service_opt("OFFSITE_MAX_SESSION_SECONDS", Type::Integer),
     service("BORG_REPO", Type::Path),
     service_secret("BORG_PASSPHRASE"),
     secret("MATRIX_TOKEN", true),
-    secret("PASSWORD_HOME", false),
-    secret("PASSWORD_BETA", false),
-    local("AIO_BORG_REPO", false, Type::Path),
-    local("LIVEKIT_ENV_FILE", false, Type::Path),
-    local("LIVEKIT_COMPOSE_FILE", false, Type::Path),
+    service_secret_opt("PASSWORD_HOME"),
+    service_secret_opt("PASSWORD_BETA"),
+    service_opt("AIO_BORG_REPO", Type::Path),
+    service_opt("LIVEKIT_ENV_FILE", Type::Path),
+    service_opt("LIVEKIT_COMPOSE_FILE", Type::Path),
     local("MONITOR_THRESHOLD", false, Type::Integer),
     local("MONITOR_REMIND_HOURS", false, Type::Integer),
     local("MONITOR_MAINT_GRACE_MINUTES", false, Type::Integer),
-    local("NEXTCLOUD_APP_UPDATE_WEEKDAY", false, Type::Integer),
+    service_opt("NEXTCLOUD_APP_UPDATE_WEEKDAY", Type::Integer),
     local("MISSED_RUN_HOURS", false, Type::Integer),
-    secret("AIO_BORG_PASSPHRASE", false),
-    local("BORG_RESTORE_SAMPLE", false, Type::YesNo),
-    local("TIMESHIFT_ENABLED", false, Type::YesNo),
-    local("TIMESHIFT_SNAPSHOT_DIR", false, Type::Path),
-    local("TIMESHIFT_MIN_FREE_GIB", false, Type::Integer),
-    local("TIMESHIFT_KEEP_DAILY", false, Type::Integer),
-    local("TIMESHIFT_KEEP_WEEKLY", false, Type::Integer),
-    local("SIGNUPS_COMPOSE_FILE", false, Type::Path),
-    local("SIGNUPS_NOTIFY_DIR", false, Type::Path),
+    service_secret_opt("AIO_BORG_PASSPHRASE"),
+    service_opt("BORG_RESTORE_SAMPLE", Type::YesNo),
+    service_opt("TIMESHIFT_ENABLED", Type::YesNo),
+    service_opt("TIMESHIFT_SNAPSHOT_DIR", Type::Path),
+    service_opt("TIMESHIFT_MIN_FREE_GIB", Type::Integer),
+    service_opt("TIMESHIFT_KEEP_DAILY", Type::Integer),
+    service_opt("TIMESHIFT_KEEP_WEEKLY", Type::Integer),
+    service_opt("SIGNUPS_COMPOSE_FILE", Type::Path),
+    service_opt("SIGNUPS_NOTIFY_DIR", Type::Path),
     local("SELF_UPDATE_BUILD_USER", false, Type::Username),
     local("SELF_UPDATE_REPO", false, Type::Path),
     local("TICK_SYSTEMD_SCOPE", false, Type::YesNo),
-    local("STORAGE_MOUNT", false, Type::Path),
+    storage_opt("STORAGE_MOUNT", Type::Path),
     secret("GITHUB_TOKEN", false),
 ];
 
@@ -213,7 +242,7 @@ mod tests {
         );
         let service_only: Vec<_> = SCHEMA
             .iter()
-            .filter(|s| s.service_only)
+            .filter(|s| s.service_only() && s.required)
             .map(|s| s.key)
             .collect();
         assert_eq!(

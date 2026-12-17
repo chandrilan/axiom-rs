@@ -8,7 +8,7 @@
 mod schema;
 mod validate;
 
-pub use schema::{CONFIG_VERSION, Kind, SCHEMA, Setting, Type, find};
+pub use schema::{CONFIG_VERSION, Kind, SCHEMA, Scope, Setting, Type, find};
 
 use crate::error::{Error, Result};
 use crate::fsutil::{self, OwnerCheck};

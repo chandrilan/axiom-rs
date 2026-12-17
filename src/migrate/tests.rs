@@ -55,9 +55,7 @@ fn a_full_migration_produces_valid_files_and_keeps_the_old_ones() {
     assert!(config.contains("MONITOR_THRESHOLD = 3\n"), "{config}");
     assert!(config.contains("BORG_RESTORE_SAMPLE = false\n"));
     assert!(config.contains("HOSTNAME = \"srv.example.org\"\n"));
-    assert!(
-        config.contains("[[compose]]\nfile = \"/opt/docker/a/compose.yml\"\ndatabase = true\n")
-    );
+    assert!(config.contains("[[compose]]\nfile = \"/opt/docker/a/compose.yml\"\n"));
     assert!(config.contains("[[monitor.http]]\nname = \"Web\""));
     let secrets = fs::read_to_string(dir.join("secrets.toml")).unwrap();
     assert!(secrets.contains("BORG_PASSPHRASE = \"correct horse battery\"\n"));
@@ -74,10 +72,9 @@ fn a_full_migration_produces_valid_files_and_keeps_the_old_ones() {
             "{list:?}"
         );
     }
-    assert_eq!(
-        lists::entries_quiet(&b.paths, List::DatabaseCompose, false).unwrap(),
-        ["/opt/docker/a/compose.yml"]
-    );
+    // V-094: the database list has no meaning any more; it only moves away.
+    assert!(!config.contains("database"), "{config}");
+    assert!(dir.join(BACKUP_DIR).join("database-compose.list").is_file());
     let monitor = MonitorList::from_config(&lists::config_file(&b.paths));
     assert_eq!(
         (monitor.problem, monitor.http.len(), monitor.containers),
@@ -138,23 +135,6 @@ fn an_existing_toml_file_means_there_is_nothing_to_migrate() {
             .unwrap_err()
             .message()
             .contains("nothing to migrate")
-    );
-}
-
-#[test]
-fn a_database_project_must_also_be_managed() {
-    let b = Bench::new();
-    legacy(&b);
-    b.write(
-        "etc/axiom/database-compose.list",
-        "/opt/docker/zzz/compose.yml\n",
-    );
-    let (logger, _) = chatty_logger();
-    assert!(
-        run(&b.paths, &logger)
-            .unwrap_err()
-            .message()
-            .contains("managed-compose.list does not")
     );
 }
 

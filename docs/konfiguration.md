@@ -24,7 +24,7 @@ axiom config migrate   # einmalig: alte .conf/.list-Dateien der Bash-Version nac
 | Schlüssel | Bedeutung |
 |-----------|-----------|
 | `CONFIG_VERSION` | Formatversion, derzeit `1` |
-| `ROLES` | Rollen der Maschine (V-078), Liste: `["service-node"]`, `["storage-node"]` oder beide. Pflicht ohne Standard; `config sync` legt `ROLES = []` an, bis du die Rolle einträgst |
+| `ROLES` | Rollen der Maschine (V-078), Liste: `["service-node"]`, `["storage-node"]` oder beide. Pflicht ohne Standard; `config sync` legt `ROLES = []` an, bis du die Rolle einträgst (oder `axiom setup --role …`); je Rolle werden nur die passenden Einstellungen angelegt (V-081) |
 | `HOSTNAME` | Name der Maschine |
 | `MATRIX_URL`, `MATRIX_ROOM_INFO`, `MATRIX_ROOM_ALERT` | Matrix-Server und die zwei Räume (Info, Alarm); auf dem Pi dürfen beide derselbe Raum sein |
 | `MATRIX_TOKEN` (Geheimnis) | Zugangstoken des Meldekontos |
@@ -64,7 +64,6 @@ file = "/opt/docker/caddy/compose.yml"
 
 [[compose]]
 file = "/opt/docker/nextcloud/compose.yml"
-database = true                                  # Datenbank-Images werden vor dem Stoppen gezogen
 
 [updates]
 exclude = ["/opt/docker/example/compose.yml"]     # verwaltete Projekte, die das Container-Update auslässt

@@ -1,4 +1,3 @@
-use super::images::previous_tag_for_tests as previous_tag;
 use super::*;
 use crate::exec::{RoutedRunner, Runner};
 use crate::notify::RecordingNotify;
@@ -229,14 +228,13 @@ impl World {
             lists: Lists {
                 targets: vec!["/etc".to_owned(), "/home".to_owned()],
                 compose: vec![COMPOSE_A.to_owned(), COMPOSE_B.to_owned()],
-                database: vec![COMPOSE_A.to_owned()],
             },
             clock: Mutex::new(NOW),
             sleeps: Mutex::default(),
         }
     }
 
-    fn execute(&self, nightly: bool) -> std::result::Result<(), RunFailure> {
+    fn execute(&self) -> std::result::Result<(), RunFailure> {
         let env = Env {
             paths: &self.bench.paths,
             runner: &self.fake,
@@ -263,7 +261,6 @@ impl World {
             &self.state,
             &clock,
             &sleep,
-            nightly,
         );
         backup.run(&proof, &locks)
     }
@@ -293,7 +290,7 @@ fn borg_calls(world: &World) -> Vec<String> {
 #[test]
 fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
     let w = World::new();
-    w.execute(false).unwrap();
+    w.execute().unwrap();
     let calls = w.fake.calls();
     let position = |needle: &str| {
         calls
@@ -343,7 +340,7 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
 #[test]
 fn the_passphrase_only_reaches_borg_and_never_a_log_or_an_argument() {
     let w = World::new();
-    w.execute(false).unwrap();
+    w.execute().unwrap();
     for call in w.fake.calls() {
         assert!(!call.contains("secret-pass"), "{call}");
     }
@@ -354,13 +351,13 @@ fn the_passphrase_only_reaches_borg_and_never_a_log_or_an_argument() {
 fn the_plan_file_lists_every_file_with_its_services_while_they_are_down() {
     let w = World::new();
     w.fake.borg_status("create", 2);
-    let _ = w.execute(false);
+    let _ = w.execute();
     // after the failure everything is restored and the plan is gone; the
     // content is checked through a failed restoration below
     assert!(!w.plan_file().exists());
     let w = World::new();
     w.fake.stuck.lock().unwrap().insert("nginx".to_owned());
-    let _ = w.execute(false);
+    let _ = w.execute();
     assert_eq!(
         std::fs::read_to_string(w.plan_file()).unwrap(),
         format!("{COMPOSE_A}\tdb\n{COMPOSE_B}\tsynapse nginx\n")
@@ -374,7 +371,7 @@ fn archive_name_and_sizes_become_nightly_facts() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "").unwrap();
     w.facts = Facts::at(file.clone());
-    w.execute(true).unwrap();
+    w.execute().unwrap();
     let facts = std::fs::read_to_string(file).unwrap();
     assert!(
         facts.contains("backup_archive\tsrv-2026-12-10_03-10\n"),
@@ -415,7 +412,7 @@ fn the_real_borg_create_json_gives_name_and_sizes() {
 #[test]
 fn history_gets_one_bkp_event_with_status_and_duration() {
     let w = World::new();
-    w.execute(false).unwrap();
+    w.execute().unwrap();
     let events = w
         .bench
         .history
@@ -433,7 +430,7 @@ fn a_service_that_cannot_be_stopped_aborts_after_restoring_everything() {
         .lock()
         .unwrap()
         .insert(COMPOSE_A.to_owned());
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert_eq!(
         failure.error.message(),
         "Backup aborted because a managed service could not be stopped."
@@ -453,7 +450,7 @@ fn a_service_that_cannot_be_stopped_aborts_after_restoring_everything() {
 fn an_unrestored_plan_of_an_earlier_run_blocks_everything() {
     let w = World::new();
     w.bench.write("var/lib/axiom/backup-services", "x\ty\n");
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert!(failure.safe);
     assert!(
         failure
@@ -476,7 +473,7 @@ fn compose_answers_are_checked_before_anything_is_stopped() {
         .lock()
         .unwrap()
         .insert(COMPOSE_B.to_owned(), vec!["bad name!".to_owned()]);
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert_eq!(
         failure.error.message(),
         format!("Compose returned an invalid service name for {COMPOSE_B}.")
@@ -489,7 +486,7 @@ fn compose_answers_are_checked_before_anything_is_stopped() {
 fn a_critical_borg_create_restores_the_services_and_skips_prune_and_compact() {
     let w = World::new();
     w.fake.borg_status("create", 2);
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert_eq!(
         failure.error.message(),
         "Borg create failed with critical exit status 2."
@@ -514,7 +511,7 @@ fn a_critical_borg_create_restores_the_services_and_skips_prune_and_compact() {
 fn borg_warnings_finish_the_run_with_an_alert() {
     let w = World::new();
     w.fake.borg_status("create", 1);
-    w.execute(false).unwrap();
+    w.execute().unwrap();
     let sent = w.notify.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(
@@ -540,7 +537,7 @@ fn borg_warnings_finish_the_run_with_an_alert() {
 fn a_failed_prune_or_compact_is_a_warning_not_a_failure() {
     let w = World::new();
     w.fake.borg_status("prune", 2);
-    w.execute(false).unwrap();
+    w.execute().unwrap();
     assert_eq!(w.subjects(), ["AXIOM backup completed with warnings"]);
     assert!(
         w.notify.sent()[0]
@@ -553,7 +550,7 @@ fn a_failed_prune_or_compact_is_a_warning_not_a_failure() {
 fn services_that_do_not_come_back_fail_the_run_and_stay_in_the_plan() {
     let w = World::new();
     w.fake.stuck.lock().unwrap().insert("nginx".to_owned());
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert_eq!(
         failure.error.message(),
         "Borg create finished, but service restoration was incomplete."
@@ -594,7 +591,7 @@ fn the_exit_hook_restores_when_a_later_step_fails() {
     // the hook runs on every error path: simulate a failure after the stop
     w.fake.borg_status("create", 2);
     w.fake.stuck.lock().unwrap().insert("db".to_owned());
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert!(!failure.safe);
     assert!(
         w.fake
@@ -611,7 +608,7 @@ fn the_exit_hook_restores_when_a_later_step_fails() {
 fn a_disk_over_the_limit_is_pruned_first_and_the_backup_continues() {
     let w = World::new();
     w.fake.set_use(&["98%", "90%"]);
-    w.execute(false).unwrap();
+    w.execute().unwrap();
     let borg = borg_calls(&w);
     assert_eq!(
         borg[1],
@@ -629,7 +626,7 @@ fn a_disk_over_the_limit_is_pruned_first_and_the_backup_continues() {
 fn a_disk_that_stays_full_gets_the_emergency_retention() {
     let w = World::new();
     w.fake.set_use(&["98%", "98%", "90%"]);
-    w.execute(false).unwrap();
+    w.execute().unwrap();
     let borg = borg_calls(&w);
     assert_eq!(
         borg[3],
@@ -646,7 +643,7 @@ fn a_disk_that_stays_full_gets_the_emergency_retention() {
 fn a_disk_that_cannot_be_freed_refuses_the_backup_without_touching_services() {
     let w = World::new();
     w.fake.set_use(&["99%"]);
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     let mount = w.bench.paths.backup_mount().display().to_string();
     assert_eq!(
         failure.error.message(),
@@ -665,7 +662,7 @@ fn a_disk_that_cannot_be_freed_refuses_the_backup_without_touching_services() {
 fn an_unreadable_disk_use_prunes_nothing() {
     let w = World::new();
     w.fake.set_use(&[""]);
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     let mount = w.bench.paths.backup_mount().display().to_string();
     assert_eq!(
         failure.error.message(),
@@ -678,7 +675,7 @@ fn an_unreadable_disk_use_prunes_nothing() {
 fn a_repository_that_fails_its_access_check_stops_before_anything_happens() {
     let w = World::new();
     w.fake.borg_status("info", 2);
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert_eq!(
         failure.error.message(),
         "The Borg repository failed its read-only access check; no services were stopped."
@@ -692,7 +689,7 @@ fn a_repository_that_fails_its_access_check_stops_before_anything_happens() {
 fn hostname_repository_and_lock_are_checked_first() {
     let mut w = World::new();
     w.settings.hostname = "other".to_owned();
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert_eq!(failure.error.exit_code(), 3);
     assert!(
         failure
@@ -703,7 +700,7 @@ fn hostname_repository_and_lock_are_checked_first() {
 
     let mut w = World::new();
     w.settings.repository = "/mnt/elsewhere/manual-borg".to_owned();
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert_eq!(failure.error.exit_code(), 3);
     assert!(
         failure
@@ -714,7 +711,7 @@ fn hostname_repository_and_lock_are_checked_first() {
 
     let w = World::new();
     std::fs::remove_dir_all(w.bench.paths.backup_mount().join("manual-borg")).unwrap();
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert!(
         failure
             .error
@@ -729,7 +726,7 @@ fn hostname_repository_and_lock_are_checked_first() {
         .unwrap()
         .unwrap();
     drop(locks);
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert_eq!(
         failure.error.message(),
         "The Borg repository is busy; backup was deferred."
@@ -743,7 +740,7 @@ fn an_unfinished_earlier_run_blocks_the_start() {
         "var/lib/axiom/active-run",
         "format = 1\nrun_id = \"old\"\nboot_id = \"b\"\npid = 1\nstarted_at = 1\nphase = \"borg-create\"\nstatus = \"failed\"\n",
     );
-    let failure = w.execute(false).unwrap_err();
+    let failure = w.execute().unwrap_err();
     assert!(
         failure
             .error
@@ -753,92 +750,6 @@ fn an_unfinished_earlier_run_blocks_the_start() {
         failure.error.message()
     );
     assert!(w.fake.calls().iter().all(|c| !c.contains("compose")));
-}
-
-#[test]
-fn the_nightly_run_pulls_database_images_and_keeps_the_old_one() {
-    let mut w = World::new();
-    let file = w.bench.paths.run_dir().join(".axiom.AbC123xy");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "").unwrap();
-    w.facts = Facts::at(file.clone());
-    w.bench.write("opt/docker/mariadb/compose.yml", "");
-    w.fake.images.lock().unwrap().insert(
-        "mariadb:12.3".to_owned(),
-        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
-    );
-    w.fake.pulls.lock().unwrap().insert(
-        "mariadb:12.3".to_owned(),
-        "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
-    );
-    w.execute(true).unwrap();
-    let calls = w.fake.calls();
-    let pull = calls
-        .iter()
-        .position(|c| c == "docker pull -q mariadb:12.3")
-        .unwrap();
-    let down = calls
-        .iter()
-        .position(|c| c.contains(&format!("-f {COMPOSE_A} down")))
-        .unwrap();
-    let up = calls
-        .iter()
-        .position(|c| c.contains(&format!("-f {COMPOSE_A} up -d db")))
-        .unwrap();
-    assert!(pull < down && down < up, "pulled before the services stop");
-    assert!(
-        calls.contains(
-            &"docker tag sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaa axiom-previous/mariadb:previous"
-                .to_owned()
-        )
-    );
-    let facts = std::fs::read_to_string(file).unwrap();
-    assert!(
-        facts.contains("container_database\tmariadb|mariadb:12.3|sha256:bbbbb\n"),
-        "{facts}"
-    );
-}
-
-#[test]
-fn database_images_are_left_alone_outside_the_nightly_run_and_on_errors() {
-    let w = World::new();
-    w.bench.write("opt/docker/mariadb/compose.yml", "");
-    w.execute(false).unwrap();
-    assert!(w.fake.calls().iter().all(|c| !c.starts_with("docker pull")));
-
-    let w = World::new();
-    w.bench.write("opt/docker/mariadb/compose.yml", "");
-    w.fake
-        .pull_fails
-        .lock()
-        .unwrap()
-        .insert("mariadb:12.3".to_owned());
-    w.execute(true).unwrap();
-    assert!(w.bench.log.text().contains(
-        "The mariadb image mariadb:12.3 could not be pulled; the current image stays in use."
-    ));
-}
-
-#[test]
-fn the_previous_image_tag_drops_digest_and_tag_and_cleans_characters() {
-    assert_eq!(
-        previous_tag("mariadb:12.3"),
-        "axiom-previous/mariadb:previous"
-    );
-    assert_eq!(
-        previous_tag("docker.io/postgres:18-alpine"),
-        "axiom-previous/docker.io-postgres:previous"
-    );
-    assert_eq!(
-        previous_tag("registry:5000/Team/App@sha256:abc"),
-        "axiom-previous/registry-5000-Team-App:previous"
-            .replace("Team", "-eam")
-            .replace("App", "-pp")
-    );
-    assert_eq!(
-        previous_tag("registry:5000/team/app:1"),
-        "axiom-previous/registry-5000-team-app:previous"
-    );
 }
 
 #[test]
@@ -867,7 +778,7 @@ fn a_shared_repository_waits_for_the_borg_lock_and_prunes_only_its_own_archives(
     let repository = w.bench.paths.backup_mount().join("nextcloud-aio/borg");
     std::fs::create_dir_all(&repository).unwrap();
     w.settings.repository = repository.display().to_string();
-    w.execute(false).unwrap();
+    w.execute().unwrap();
     let borg = borg_calls(&w);
     assert_eq!(borg[0], "borg info --lock-wait 3600");
     assert!(
