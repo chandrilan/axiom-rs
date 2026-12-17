@@ -692,7 +692,7 @@ impl Pi<'_> {
                 TARGET,
                 "true",
             ],
-            Duration::from_secs(60),
+            Duration::from_mins(1),
         );
         match self.runner.run(&probe) {
             Ok(out) if out.combined().contains("Permission denied") => {
