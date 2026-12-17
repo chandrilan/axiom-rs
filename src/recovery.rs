@@ -68,6 +68,8 @@ pub struct Recovery<'a> {
     pub has_tool: &'a dyn Fn(&str) -> bool,
     /// Run as a step of the nightly run (`AXIOM_NIGHTLY_STEP=1`).
     pub nightly_step: bool,
+    /// Started by the schedule (`recovery-check`), not by a person.
+    pub scheduled: bool,
 }
 
 /// Progress notes of a long wait.
@@ -857,6 +859,14 @@ impl Recovery<'_> {
             return Ok(());
         }
         let Some(proof) = self.locks.maintenance()? else {
+            // Another run works on the services; the next check looks again
+            // (V-124).
+            if self.scheduled && !self.nightly_step {
+                logger.info(
+                    "A maintenance run is active; the recovery check is left to the next run.",
+                );
+                return Ok(());
+            }
             return Err(Error::failure(
                 "Another AXIOM maintenance run is active; boot recovery was not started.",
             ));

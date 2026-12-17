@@ -116,3 +116,44 @@ fn only_a_real_version_counts() {
         assert!(!is_version(bad), "{bad}");
     }
 }
+
+fn night(facts: &str) -> String {
+    compose(&Input {
+        facts,
+        outcome: Outcome::Ok,
+        summary: "7 steps ok",
+        duration_text: "20m 00s",
+        failed_steps: 0,
+        note: None,
+        hostname: "debian-server",
+        stamp: "2026-12-17 03:04",
+    })
+    .unwrap()
+    .text
+}
+
+#[test]
+fn the_borg_line_adds_up_the_archives_of_axiom_and_aio() {
+    let text = night(
+        "aio_backup\tconfirmed\nbackup_archive\th-1\nbackup_size\t24.00 GB|200.00 MB\n\
+         backup_bytes\t24000000000|200000000\nbackup_duration\t100\n\
+         backup_repository\taio-borg\naio_backup_stats\t1000000000000|500000000|755|1\n",
+    );
+    assert!(
+        text.contains("Borg backup (aio-borg): 1.02 TB (700.00 MB new) · 14m 15s · 2 archives"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_missing_aio_statistic_is_said_and_not_counted_as_zero() {
+    let text = night(
+        "aio_backup\tconfirmed\nbackup_archive\th-1\nbackup_size\t24.00 GB|200.00 MB\n\
+         backup_bytes\t24000000000|200000000\nbackup_duration\t100\n\
+         backup_repository\taio-borg\n",
+    );
+    assert!(
+        text.contains("24.00 GB (200.00 MB new) · 1m 40s · without the AIO archive"),
+        "{text}"
+    );
+}

@@ -81,6 +81,10 @@ impl Rig {
     }
 
     fn run(&self, nightly_step: bool) -> Result<()> {
+        self.run_as(nightly_step, false)
+    }
+
+    fn run_as(&self, nightly_step: bool, scheduled: bool) -> Result<()> {
         let env = Env {
             paths: &self.bench.paths,
             runner: self.bench.runner.as_ref(),
@@ -105,6 +109,7 @@ impl Rig {
             sleep: &sleep,
             has_tool: &has_tool,
             nightly_step,
+            scheduled,
         }
         .run()
     }
@@ -602,6 +607,15 @@ fn another_maintenance_run_means_no_recovery() {
         error.message(),
         "Another AXIOM maintenance run is active; boot recovery was not started."
     );
+}
+
+#[test]
+fn the_scheduled_check_leaves_a_running_maintenance_alone_quietly() {
+    let rig = rig();
+    let _busy = rig.locks.maintenance().unwrap().unwrap();
+    rig.run_as(false, true).unwrap();
+    assert!(rig.sent().is_empty());
+    assert!(rig.run_as(true, true).is_err());
 }
 
 #[test]

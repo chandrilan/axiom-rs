@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7 (2026-12-17)
+
+- feat(nightly): eine gemeinsame Borg-Zeile in der Nachtmeldung: Ziel-Repository, Gesamtgröße, neue Daten, Gesamtdauer und Zahl der Archive von AXIOM und AIO zusammen (V-127, V-128). Die AIO-Werte stammen aus der `--stats`-Ausgabe im Log des AIO-Borg-Containers; fehlen sie, steht „without the AIO archive“ dabei. Die Offsite-Logzeile nennt im gemeinsamen Betrieb nur noch ein Repository.
+- feat(cli): `axiom nightly` fragt am Terminal nach, bevor die Nacht startet (V-098).
+- fix(recovery): die geplante Wiederherstellungsprüfung meldet keinen Fehler mehr, wenn gerade ein anderer Wartungslauf läuft (V-124).
+- fix(pi): das Alter des Server-Monitors wird gegen den Sitzungsbeginn gerechnet, nicht gegen das Ende der Übertragung (V-129).
+
 ## 0.2.6 (2026-12-16)
 
 - fix(pi): weist der Server den Offsite-Pull ab, weil eine ältere Sitzung noch läuft, zählt das nicht mehr als Verbindungsabbruch und verbraucht keinen Versuch (V-126); der Pi fragt alle 5 Minuten erneut, begrenzt durch die Gesamtfrist.

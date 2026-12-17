@@ -697,9 +697,11 @@ impl Offsite<'_> {
             ],
             "offg",
         );
-        env.logger.info(
-            "Offsite session started: both repositories are exported read-only and protected by shared locks.",
-        );
+        env.logger.info(if self.settings.shared {
+            "Offsite session started: the shared repository is exported read-only and protected by a shared lock."
+        } else {
+            "Offsite session started: both repositories are exported read-only and protected by shared locks."
+        });
         let export = self.export().display().to_string();
         let command = Command::new(
             "rrsync",

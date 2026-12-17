@@ -693,6 +693,9 @@ app_update\tdeck|1.16.0
 backup_archive\tdebian-server-2026-11-19_23-29
 backup_size\t24.00 GB|233.32 MB
 backup_duration\t100
+backup_bytes\t24000000000|233320000
+backup_repository\taio-borg
+aio_backup_stats\t1310000000000|510000000|754|1
 message\tAXIOM boot recovery completed: example
 ";
 

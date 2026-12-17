@@ -2,6 +2,7 @@
 //! Matrix HTML built from the facts the steps recorded and the step results.
 //! Pure: no state, no commands, no network.
 
+use crate::backup::borg_size;
 use std::fmt::Write as _;
 
 const GREEN: &str = "#3fb950";
@@ -154,6 +155,9 @@ struct Collected {
     backup_archive: String,
     backup_size: String,
     backup_seconds: String,
+    backup_bytes: String,
+    backup_repository: String,
+    aio_stats: String,
     snapshot: String,
     snapshot_warning: String,
     other: String,
@@ -286,6 +290,9 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
             "backup_archive" => value.clone_into(&mut c.backup_archive),
             "backup_size" => value.clone_into(&mut c.backup_size),
             "backup_duration" => value.clone_into(&mut c.backup_seconds),
+            "backup_bytes" => value.clone_into(&mut c.backup_bytes),
+            "backup_repository" => value.clone_into(&mut c.backup_repository),
+            "aio_backup_stats" => value.clone_into(&mut c.aio_stats),
             "timeshift_snapshot" => value.clone_into(&mut c.snapshot),
             "timeshift_warning" => value.clone_into(&mut c.snapshot_warning),
             "message" => {
@@ -526,38 +533,17 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         );
     }
 
-    // The archive name is left out; size and time say enough.
-    if !c.backup_archive.is_empty() || !c.backup_size.is_empty() {
-        let mut line = String::new();
-        let (mut big, mut small) = (String::new(), String::new());
-        if !c.backup_size.is_empty() {
-            let total = split_bar(&c.backup_size).0;
-            let new = c
-                .backup_size
-                .split_once('|')
-                .map_or(c.backup_size.as_str(), |(_, rest)| rest);
-            let _ = write!(line, "{total} ({new} new)");
-            total.clone_into(&mut big);
-            small = format!("({new} new)");
-        }
-        if !c.backup_seconds.is_empty() && c.backup_seconds.bytes().all(|b| b.is_ascii_digit()) {
-            let seconds: u64 = c.backup_seconds.parse().unwrap_or(0);
-            let duration = format_duration(seconds);
-            if !line.is_empty() {
-                line.push_str(" · ");
-            }
-            line.push_str(&duration);
-            if !small.is_empty() {
-                small.push_str(" · ");
-            }
-            small.push_str(&duration);
-        }
-        let shown = format!("{big}{}{small}", if big.is_empty() { "" } else { " " });
+    if let Some((label, big, small)) = borg_summary(&c) {
+        let line = match (big.is_empty(), small.is_empty()) {
+            (false, false) => format!("{big} {small}"),
+            (false, true) => big,
+            (true, _) => small,
+        };
         if !backup_html.is_empty() {
             backup_html.push_str(" · ");
         }
-        let _ = write!(backup_html, "Borg backup {}", escape(&shown));
-        let _ = write!(text, "\nBorg backup: {line}");
+        let _ = write!(backup_html, "{label} {}", escape(&line));
+        let _ = write!(text, "\n{label}: {line}");
     }
 
     if !c.snapshot.is_empty() {
@@ -584,6 +570,59 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     let _ = write!(html, "{}</font>", escape(&meta));
     let _ = write!(text, "\n{meta}");
     Ok(Message { text, html })
+}
+
+/// The one backup line of the night (V-127, V-128): label, total size and
+/// the rest. The archive of AXIOM and those of AIO are added up; names are
+/// left out, size and time say enough.
+fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
+    let numbers =
+        |text: &str| -> Option<Vec<u64>> { text.split('|').map(|n| n.parse().ok()).collect() };
+    let aio = numbers(&c.aio_stats).filter(|n| n.len() == 4);
+    let own = numbers(&c.backup_bytes).filter(|n| n.len() == 2);
+    let has_own = !c.backup_archive.is_empty() || !c.backup_size.is_empty();
+    if !has_own && aio.is_none() {
+        return None;
+    }
+    let mut seconds = c.backup_seconds.parse::<u64>().ok();
+    let mut archives = u64::from(has_own);
+    let mut sizes = c
+        .backup_size
+        .split_once('|')
+        .map(|(total, new)| (total.to_owned(), new.to_owned()));
+    let mut note = "";
+    if let Some(aio) = &aio {
+        archives += aio[3];
+        seconds = Some(seconds.unwrap_or(0).saturating_add(aio[2]));
+        let (original, new) = own.map_or((0, 0), |n| (n[0], n[1]));
+        sizes = Some((
+            borg_size(original.saturating_add(aio[0])),
+            borg_size(new.saturating_add(aio[1])),
+        ));
+    } else if c.aio_backup_seen && !c.backup_repository.is_empty() {
+        note = "without the AIO archive";
+    }
+    let label = match (c.backup_repository.as_str(), aio.is_some()) {
+        ("aio-borg", _) => "Borg backup (aio-borg)",
+        ("manual-borg", true) => "Borg backup (2 repositories)",
+        ("manual-borg", false) => "Borg backup (manual-borg)",
+        _ => "Borg backup",
+    };
+    let big = sizes.as_ref().map_or(String::new(), |s| s.0.clone());
+    let mut small = Vec::new();
+    if let Some((_, new)) = &sizes {
+        small.push(format!("({new} new)"));
+    }
+    if let Some(seconds) = seconds {
+        small.push(format_duration(seconds));
+    }
+    if archives > 1 {
+        small.push(format!("{archives} archives"));
+    }
+    if !note.is_empty() {
+        small.push(note.to_owned());
+    }
+    Some((label.to_owned(), big, small.join(" · ")))
 }
 
 #[cfg(test)]

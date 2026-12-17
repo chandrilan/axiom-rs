@@ -392,7 +392,11 @@ fn the_real_borg_create_json_gives_name_and_sizes() {
     let real = crate::testing::json_fixture("srv", "borg-create-json.txt");
     assert_eq!(
         parse_create(&real),
-        Ok(("t1".to_owned(), "508 B|482 B".to_owned()))
+        Ok(Created {
+            name: "t1".to_owned(),
+            sizes: "508 B|482 B".to_owned(),
+            bytes: "508|482".to_owned()
+        })
     );
     assert_eq!(borg_size(24_310_000_000), "24.31 GB");
     assert_eq!(borg_size(999_999), "1000.00 kB");

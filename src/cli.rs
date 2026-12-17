@@ -426,6 +426,10 @@ fn dispatch(
         ["nightly"] => {
             let result = (|| {
                 require_root(owner)?;
+                if owner == OwnerCheck::Root && !confirm_nightly(out) {
+                    writeln!(out, "Not started.")?;
+                    return Ok(true);
+                }
                 let services = ops::services(paths, owner, debug, clock)?;
                 ops::nightly_run(&services, paths, clock, debug)
             })();
@@ -766,6 +770,31 @@ fn recorded_command(words: &[&str]) -> Option<String> {
         _ => return None,
     };
     Some(name)
+}
+
+/// A person at a terminal confirms the whole night first (V-098); the
+/// schedule and pipes start at once.
+fn confirm_nightly(out: &mut dyn Write) -> bool {
+    use std::io::{BufRead, IsTerminal};
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() || std::env::var_os("AXIOM_TICK_JOB").is_some() {
+        return true;
+    }
+    if write!(
+        out,
+        "Start the whole nightly run now (backup, updates, reboot decision)? [y/N] "
+    )
+    .and_then(|()| out.flush())
+    .is_err()
+    {
+        return false;
+    }
+    let mut answer = String::new();
+    stdin.lock().read_line(&mut answer).is_ok() && is_yes(&answer)
+}
+
+fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 /// Records a manual command in the history archive: as root, from a

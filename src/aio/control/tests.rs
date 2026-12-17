@@ -756,3 +756,28 @@ fn a_lock_file_that_stays_uninspectable_ends_the_wait_after_the_unknown_limit() 
     );
     assert_eq!(looks, 6);
 }
+
+#[test]
+fn the_statistics_of_all_aio_archives_are_added_up() {
+    let block = "Duration: 1 minutes 2.00 seconds\n\
+                       Original size      Compressed size    Deduplicated size\n\
+This archive:               24.31 GB             11.20 GB            512.00 MB\n\
+All archives:                1.00 TB              1.00 TB            900.00 GB\n";
+    let log = format!(
+        "{block}{block}Backup finished successfully on 17.12.2026 - 04:00:00 (01 hours 02 minutes 03 seconds).\n"
+    );
+    assert_eq!(
+        super::ArchiveStats::parse(&log),
+        Some(super::ArchiveStats {
+            original: 48_620_000_000,
+            new: 1_024_000_000,
+            seconds: 3723,
+            archives: 2,
+        })
+    );
+    assert_eq!(super::ArchiveStats::parse("no statistics"), None);
+    assert_eq!(
+        super::ArchiveStats::parse("This archive: 1 XB 1 GB 1 GB"),
+        None
+    );
+}

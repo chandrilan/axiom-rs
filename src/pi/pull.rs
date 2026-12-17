@@ -170,7 +170,8 @@ pub fn verify_manifest(
         Some("none") => Some("the AXIOM monitor on the server has never recorded a run".to_owned()),
         Some(v) if numeric(Some(&v), 12).is_some() => {
             let t = numeric(Some(&v), 12).unwrap_or(0);
-            let ago = now - t;
+            // Against the start of the session, not the end of the transfer (V-129).
+            let ago = created - t;
             if (0..=MONITOR_MAX_AGE).contains(&ago) {
                 None
             } else {

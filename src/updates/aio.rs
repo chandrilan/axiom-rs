@@ -148,7 +148,7 @@ impl<'a> Updates<'a> {
 
     /// Compares with the state after the AIO run, records the facts and
     /// announces a Nextcloud update.
-    fn record_aio_facts(&mut self, before: &Snapshot) {
+    fn record_aio_facts(&mut self, before: &Snapshot, started: i64) {
         // After an AIO update Nextcloud needs a while before occ answers
         // with the new version: wait for AIO before the second snapshot.
         let _ = self
@@ -157,6 +157,26 @@ impl<'a> Updates<'a> {
         let after = self.aio_snapshot();
         let env = self.env;
         env.facts.add(env.logger, "aio_backup", "confirmed");
+        if let Some(stats) = self.control().archive_stats(started) {
+            env.logger.info(&format!(
+                "AIO backup finished: {} archive(s), {} ({} new), {}s.",
+                stats.archives,
+                crate::backup::borg_size(stats.original),
+                crate::backup::borg_size(stats.new),
+                stats.seconds
+            ));
+            env.facts.add(
+                env.logger,
+                "aio_backup_stats",
+                &format!(
+                    "{}|{}|{}|{}",
+                    stats.original, stats.new, stats.seconds, stats.archives
+                ),
+            );
+        } else {
+            env.logger
+                .warn("The AIO Borg log carries no statistics; the night's report omits its size.");
+        }
         env.facts.add(
             env.logger,
             "nextcloud_version",
@@ -201,13 +221,14 @@ impl<'a> Updates<'a> {
         let Ok(held) = Held::new(proof, &lock) else {
             return 2;
         };
+        let started = (self.clock)();
         let result = self.control().daily_backup(held);
         drop(lock);
         let reason = match result {
             Ok(reason) => {
                 self.aio_status = AioBackup::Confirmed;
                 self.aio_reason = reason;
-                self.record_aio_facts(&before);
+                self.record_aio_facts(&before, started);
                 return 0;
             }
             Err(reason) => reason,
@@ -264,6 +285,7 @@ impl<'a> Updates<'a> {
         self.phase("aio-daily-backup");
         let before = self.aio_snapshot();
         let held = Held::new(proof, &lock).map_err(early)?;
+        let started = (self.clock)();
         let reason = match self.control().daily_backup(held) {
             Ok(reason) => reason,
             Err(reason) => {
@@ -285,7 +307,7 @@ impl<'a> Updates<'a> {
             }
         };
         self.phase("aio-backup-reporting");
-        self.record_aio_facts(&before);
+        self.record_aio_facts(&before, started);
         self.env
             .notify
             .notify(Level::Info, "Nextcloud AIO backup completed", &reason, None);

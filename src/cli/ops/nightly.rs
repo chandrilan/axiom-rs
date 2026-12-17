@@ -128,6 +128,7 @@ pub(in crate::cli) fn boot_recover(
             sleep: &sleep,
             has_tool: &has_tool,
             nightly_step,
+            scheduled: std::env::var("AXIOM_TICK_JOB").is_ok_and(|v| !v.is_empty()),
         }
         .run()
     })?

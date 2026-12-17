@@ -135,7 +135,10 @@ pub(super) const COMMANDS: &[Command] = &[
         SERVER,
         "The whole night in one run",
         [
-            ("", "STARTS NOW: backup, updates, apps, reboot decision"),
+            (
+                "",
+                "Asks first, then: backup, updates, apps, reboot decision"
+            ),
             ("--dry-run", "Show the plan only")
         ],
         ["sudo axiom nightly --dry-run"]

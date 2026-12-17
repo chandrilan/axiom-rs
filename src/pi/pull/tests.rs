@@ -165,12 +165,7 @@ fn old_server_backups_make_the_transfer_stale() {
 
 #[test]
 fn an_old_monitor_run_is_a_watchdog_warning() {
-    let text = manifest(
-        NOW - 60,
-        NOW,
-        NOW,
-        &format!("monitor_last_run={}\n", NOW - 9000),
-    );
+    let text = manifest(NOW, NOW, NOW, &format!("monitor_last_run={}\n", NOW - 9000));
     let m = verify_manifest(Some(&text), NOW, &TimeZone::UTC).unwrap();
     assert!(
         m.watchdog
@@ -733,4 +728,16 @@ fn without_the_shared_flag_an_empty_manual_repository_is_still_incomplete() {
     assert_eq!(rig.pull(), 1);
     assert!(rig.sent.lock().unwrap()[0].contains("is incomplete"));
     assert!(rig.snapshots().is_empty());
+}
+
+#[test]
+fn a_long_transfer_does_not_make_the_server_monitor_look_stale() {
+    let text = manifest(
+        NOW - 8400,
+        NOW - 9000,
+        NOW - 9000,
+        &format!("monitor_last_run={}\n", NOW - 8960),
+    );
+    let m = verify_manifest(Some(&text), NOW, &TimeZone::UTC).unwrap();
+    assert_eq!(m.watchdog, None);
 }

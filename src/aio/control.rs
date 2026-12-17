@@ -801,6 +801,13 @@ impl<'a> Control<'a> {
         Ok("The AIO script completed, Borg exited successfully during this run, and AIO returned to idle with healthy Apache.".to_owned())
     }
 
+    /// Sizes and duration of the archives AIO wrote after `started`, read
+    /// from the `--stats` output in the log of its Borg container.
+    #[must_use]
+    pub fn archive_stats(&self, started: i64) -> Option<ArchiveStats> {
+        ArchiveStats::parse(&self.borg_log(started)?)
+    }
+
     /// Keeps the facts of a failed or unconfirmed backup: the script output
     /// is otherwise lost, and without it the cause cannot be read later.
     fn keep_evidence(&self, output: &str, reason: &str, started: i64) {
@@ -999,6 +1006,66 @@ impl<'a> Control<'a> {
         }
         Err("AIO daily backup has not been run.".to_owned())
     }
+}
+
+/// What the AIO Borg script reports about one run (V-127, V-128).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArchiveStats {
+    pub original: u64,
+    pub new: u64,
+    pub seconds: u64,
+    pub archives: u32,
+}
+
+impl ArchiveStats {
+    /// Sums every "This archive:" line; the duration is the one of the
+    /// final success line. `None` without statistics or with unknown ones.
+    fn parse(log: &str) -> Option<Self> {
+        let mut stats = Self::default();
+        for line in log.lines() {
+            if let Some(rest) = line.trim().strip_prefix("This archive:") {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                let [value, unit, _, _, new, new_unit] = words[..] else {
+                    return None;
+                };
+                stats.original = stats.original.saturating_add(bytes(value, unit)?);
+                stats.new = stats.new.saturating_add(bytes(new, new_unit)?);
+                stats.archives += 1;
+            } else if line.contains("Backup finished successfully on") {
+                stats.seconds = readable_seconds(line)?;
+            }
+        }
+        (stats.archives > 0).then_some(stats)
+    }
+}
+
+/// A size as Borg prints it (decimal units).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn bytes(value: &str, unit: &str) -> Option<u64> {
+    let power = ["B", "kB", "MB", "GB", "TB", "PB"]
+        .iter()
+        .position(|u| *u == unit)?;
+    let value: f64 = value.parse().ok()?;
+    let factor = 1000_f64.powi(i32::try_from(power).ok()?);
+    (value >= 0.0).then(|| (value * factor).round() as u64)
+}
+
+/// "02 hours 03 minutes 04 seconds" of the script's success line.
+fn readable_seconds(line: &str) -> Option<u64> {
+    let inner = line.split_once('(')?.1.split_once(')')?.0;
+    let words: Vec<&str> = inner.split_whitespace().collect();
+    let [hours, "hours", minutes, "minutes", seconds, "seconds"] = words[..] else {
+        return None;
+    };
+    Some(
+        hours.parse::<u64>().ok()? * 3600
+            + minutes.parse::<u64>().ok()? * 60
+            + seconds.parse::<u64>().ok()?,
+    )
 }
 
 #[cfg(test)]

@@ -123,8 +123,17 @@ fn status_of(output: &Output) -> i32 {
     output.code().unwrap_or(99)
 }
 
-/// Name and "original|deduplicated" sizes of `borg create --json`.
-fn parse_create(text: &str) -> std::result::Result<(String, String), String> {
+/// What `borg create --json` says: name, sizes as text and in bytes
+/// (both "original|deduplicated").
+#[derive(Debug, PartialEq, Eq)]
+struct Created {
+    name: String,
+    sizes: String,
+    bytes: String,
+}
+
+/// Name and sizes of `borg create --json`.
+fn parse_create(text: &str) -> std::result::Result<Created, String> {
     let root: serde_json::Value =
         serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
     let archive = root.get("archive").ok_or("no archive object")?;
@@ -139,17 +148,17 @@ fn parse_create(text: &str) -> std::result::Result<(String, String), String> {
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| format!("no {field}"))
     };
-    let sizes = format!(
-        "{}|{}",
-        borg_size(size("original_size")?),
-        borg_size(size("deduplicated_size")?)
-    );
-    Ok((name.to_owned(), sizes))
+    let (original, new) = (size("original_size")?, size("deduplicated_size")?);
+    Ok(Created {
+        name: name.to_owned(),
+        sizes: format!("{}|{}", borg_size(original), borg_size(new)),
+        bytes: format!("{original}|{new}"),
+    })
 }
 
 /// Decimal units with two decimals, like the text output of Borg.
 #[allow(clippy::cast_precision_loss)]
-fn borg_size(bytes: u64) -> String {
+pub(crate) fn borg_size(bytes: u64) -> String {
     const UNITS: [&str; 6] = ["B", "kB", "MB", "GB", "TB", "PB"];
     let mut value = bytes as f64;
     let mut unit = 0;
@@ -491,9 +500,11 @@ impl<'a> Backup<'a> {
     fn record_archive_facts(&self, output: &Output) {
         let facts = self.env.facts;
         match parse_create(&output.stdout) {
-            Ok((name, sizes)) => {
-                facts.add(self.env.logger, "backup_archive", &name);
-                facts.add(self.env.logger, "backup_size", &sizes);
+            Ok(created) => {
+                facts.add(self.env.logger, "backup_archive", &created.name);
+                facts.add(self.env.logger, "backup_size", &created.sizes);
+                facts.add(self.env.logger, "backup_bytes", &created.bytes);
+                facts.add(self.env.logger, "backup_repository", self.repository_id());
             }
             Err(reason) => self.incident(&format!(
                 "The output of borg create has an unknown format ({reason}); the archive name and sizes are missing from the report. Update AXIOM or Borg."
