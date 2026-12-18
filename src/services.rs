@@ -17,10 +17,51 @@ const COMPOSE_LIMIT: Duration = Duration::from_mins(5);
 const RESTORE_WAIT_ATTEMPTS: u32 = 6;
 const RESTORE_WAIT_DELAY: Duration = Duration::from_secs(10);
 
+/// How far one Compose file got (V-143). Written to the plan file before
+/// an action starts (`Stopping`, `Starting`) and after it was confirmed
+/// (`Stopped`, `Started`), so a crash leaves the exact state behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Step {
+    /// Found as it was; nothing done yet.
+    #[default]
+    Found,
+    Stopping,
+    Stopped,
+    Starting,
+    /// Running again and verified (also: nothing ran, nothing to do).
+    Started,
+}
+
+impl Step {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Found => "found",
+            Self::Stopping => "stopping",
+            Self::Stopped => "stopped",
+            Self::Starting => "starting",
+            Self::Started => "started",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Self> {
+        [
+            Self::Found,
+            Self::Stopping,
+            Self::Stopped,
+            Self::Starting,
+            Self::Started,
+        ]
+        .into_iter()
+        .find(|s| s.word() == word)
+    }
+}
+
 /// The services that ran before the stop, per Compose file.
 #[derive(Debug, Default)]
 struct Plan {
     entries: Vec<(String, Vec<String>)>,
+    /// Same order as `entries`.
+    steps: Vec<Step>,
     stopped: bool,
     alerted: bool,
 }
@@ -71,15 +112,23 @@ impl<'a> Managed<'a> {
         let Ok(text) = fs::read_to_string(&file) else {
             return false;
         };
-        let mut found: Vec<(String, Vec<String>)> = Vec::new();
+        let mut found: Vec<(String, Vec<String>, Step)> = Vec::new();
         for line in text.lines() {
-            let Some((name, services)) = line.split_once('\t') else {
+            let Some((name, rest)) = line.split_once('\t') else {
                 return false;
+            };
+            // The third column (V-143) is missing in plans of older runs.
+            let (services, step) = match rest.split_once('\t') {
+                Some((services, word)) => match Step::parse(word) {
+                    Some(step) => (services, step),
+                    None => return false,
+                },
+                None => (rest, Step::Found),
             };
             if name.is_empty()
                 || services.contains('\t')
                 || !self.files.iter().any(|f| f == name)
-                || found.iter().any(|(f, _)| f == name)
+                || found.iter().any(|(f, _, _)| f == name)
             {
                 return false;
             }
@@ -91,17 +140,29 @@ impl<'a> Managed<'a> {
             if !names.iter().all(|s| valid_service(s)) {
                 return false;
             }
-            found.push((name.to_owned(), names));
+            found.push((name.to_owned(), names, step));
         }
         if found.len() != self.files.len() {
             return false;
         }
-        self.plan.entries = self
+        let ordered: Vec<(String, Vec<String>, Step)> = self
             .files
             .iter()
-            .filter_map(|f| found.iter().find(|(n, _)| n == f).cloned())
+            .filter_map(|f| found.iter().find(|(n, _, _)| n == f).cloned())
             .collect();
+        self.plan.entries = ordered
+            .iter()
+            .map(|(f, s, _)| (f.clone(), s.clone()))
+            .collect();
+        self.plan.steps = ordered.iter().map(|(_, _, st)| *st).collect();
         self.plan.stopped = true;
+        for (file, _, step) in &ordered {
+            if *step != Step::Started {
+                self.env
+                    .logger
+                    .info(&format!("Recorded plan: {file} is {}.", step.word()));
+            }
+        }
         true
     }
 
@@ -187,8 +248,9 @@ impl<'a> Managed<'a> {
 
     fn record_plan(&self) -> Result<()> {
         let mut text = String::new();
-        for (file, services) in &self.plan.entries {
-            let _ = writeln!(text, "{file}\t{}", services.join(" "));
+        for (i, (file, services)) in self.plan.entries.iter().enumerate() {
+            let step = self.plan.steps.get(i).copied().unwrap_or_default();
+            let _ = writeln!(text, "{file}\t{}\t{}", services.join(" "), step.word());
         }
         fsutil::write_atomic(
             &self.env.paths.backup_services_file(),
@@ -203,6 +265,36 @@ impl<'a> Managed<'a> {
         })
     }
 
+    /// Moves one file to a step and writes the plan; `false` if the plan
+    /// could not be written (the caller must not go on with the action).
+    fn step(&mut self, file: &str, step: Step) -> bool {
+        if let Some(at) = self.plan.entries.iter().position(|(f, _)| f == file) {
+            if self.plan.steps.len() <= at {
+                self.plan.steps.resize(self.plan.entries.len(), Step::Found);
+            }
+            self.plan.steps[at] = step;
+        }
+        match self.record_plan() {
+            Ok(()) => true,
+            Err(error) => {
+                self.env.logger.warn(&format!(
+                    "Cannot record the step of {file}: {}",
+                    error.message()
+                ));
+                false
+            }
+        }
+    }
+
+    fn step_of(&self, file: &str) -> Step {
+        self.plan
+            .entries
+            .iter()
+            .position(|(f, _)| f == file)
+            .and_then(|at| self.plan.steps.get(at).copied())
+            .unwrap_or_default()
+    }
+
     /// Records what runs now. An existing plan belongs to a run whose
     /// services were never restored; it is not overwritten.
     fn capture(&mut self) -> Result<()> {
@@ -214,6 +306,7 @@ impl<'a> Managed<'a> {
             )));
         }
         self.plan.entries.clear();
+        self.plan.steps.clear();
         for file in self.files {
             let services = self.running_services(file).map_err(|status| {
                 Error::failure(format!(
@@ -225,6 +318,12 @@ impl<'a> Managed<'a> {
                     "Compose returned an invalid service name for {file}."
                 )));
             }
+            // Nothing ran: nothing to stop and nothing to start again.
+            self.plan.steps.push(if services.is_empty() {
+                Step::Started
+            } else {
+                Step::Found
+            });
             self.plan.entries.push((file.clone(), services));
         }
         self.record_plan()
@@ -270,6 +369,9 @@ impl<'a> Managed<'a> {
             .collect();
         for file in todo {
             self.phase("stopping-services");
+            if !self.step(&file, Step::Stopping) {
+                return false;
+            }
             if !self
                 .compose(COMPOSE_LIMIT, &["compose", "-f", &file, "down"])
                 .success()
@@ -277,6 +379,9 @@ impl<'a> Managed<'a> {
                 self.env.logger.warn(&format!(
                     "Stopping managed services failed for {file}; backup will not start."
                 ));
+                return false;
+            }
+            if !self.step(&file, Step::Stopped) {
                 return false;
             }
         }
@@ -322,12 +427,16 @@ impl<'a> Managed<'a> {
         let logger = self.env.logger;
         let mut failed = false;
         for (file, names) in entries.iter().filter(|(_, s)| !s.is_empty()) {
-            let mut up = vec!["compose", "-f", file.as_str(), "up", "-d"];
-            up.extend(names.iter().map(String::as_str));
-            if !self.compose(COMPOSE_LIMIT, &up).success() {
-                logger.warn(&format!(
-                    "Compose reported a start error for {file}; checking and retrying missing services individually."
-                ));
+            // What is verified as started needs no new `up`, only a check.
+            if self.step_of(file) != Step::Started {
+                let _ = self.step(file, Step::Starting);
+                let mut up = vec!["compose", "-f", file.as_str(), "up", "-d"];
+                up.extend(names.iter().map(String::as_str));
+                if !self.compose(COMPOSE_LIMIT, &up).success() {
+                    logger.warn(&format!(
+                        "Compose reported a start error for {file}; checking and retrying missing services individually."
+                    ));
+                }
             }
             let Ok(found) = self.running_services(file) else {
                 logger.error(&format!("Could not verify restored services in {file}."));
@@ -368,13 +477,19 @@ impl<'a> Managed<'a> {
                     running = found.into_iter().collect();
                 }
             }
+            let mut file_failed = false;
             for service in names {
                 if !running.contains(service) {
                     logger.error(&format!(
                         "Previously running service {service} is not running after restoration."
                     ));
-                    failed = true;
+                    file_failed = true;
                 }
+            }
+            if file_failed {
+                failed = true;
+            } else {
+                let _ = self.step(file, Step::Started);
             }
         }
         if failed {

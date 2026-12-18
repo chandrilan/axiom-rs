@@ -361,7 +361,7 @@ fn the_plan_file_lists_every_file_with_its_services_while_they_are_down() {
     let _ = w.execute();
     assert_eq!(
         std::fs::read_to_string(w.plan_file()).unwrap(),
-        format!("{COMPOSE_A}\tdb\n{COMPOSE_B}\tsynapse nginx\n")
+        format!("{COMPOSE_A}\tdb\tstarted\n{COMPOSE_B}\tsynapse nginx\tstarting\n")
     );
 }
 

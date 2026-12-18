@@ -384,6 +384,50 @@ fn a_recorded_plan_starts_exactly_the_recorded_services_and_is_removed_after_ver
 }
 
 #[test]
+fn a_file_the_plan_shows_as_started_is_only_verified_not_started_again() {
+    // V-143: after a power cut the plan says how far each file got.
+    let rig = rig();
+    rig.record_boot(OLD_BOOT);
+    rig.bench.write(
+        "var/lib/axiom/backup-services",
+        &format!("{FILE}\tweb\tstarted\n"),
+    );
+    healthy(&rig);
+    rig.bench.route(
+        &format!("docker compose -f {FILE} ps --services --status running --status restarting --status paused"),
+        "web\n",
+    );
+    rig.run(false).unwrap();
+    let calls: Vec<String> = rig
+        .bench
+        .runner
+        .calls()
+        .iter()
+        .map(Command::display)
+        .collect();
+    assert!(calls.iter().all(|c| !c.contains(" up -d")), "{calls:?}");
+    assert!(!rig.bench.paths.backup_services_file().exists());
+}
+
+#[test]
+fn a_plan_with_an_unknown_step_is_unusable() {
+    let rig = rig();
+    rig.record_boot(OLD_BOOT);
+    rig.bench.write(
+        "var/lib/axiom/backup-services",
+        &format!("{FILE}\tweb\tsideways\n"),
+    );
+    healthy(&rig);
+    rig.run(false).unwrap();
+    assert!(
+        rig.bench
+            .log
+            .text()
+            .contains("The recorded service state is unreadable")
+    );
+}
+
+#[test]
 fn an_unreadable_plan_falls_back_to_starting_everything() {
     let rig = rig();
     rig.record_boot(OLD_BOOT);
