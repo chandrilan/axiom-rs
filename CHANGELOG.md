@@ -18,6 +18,7 @@ Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.
 - feat(restore): `axiom restore mount TAG --to VERZ` hängt die Archive eines Sicherungsstands als ein schreibgeschützter Baum unter den Originalpfaden ein, `axiom restore umount VERZ` löst ihn wieder (V-139).
 - feat(monitor): Ein stehen gebliebener Borg-Mount wird gemeldet (`backup:restore-mount`).
 - feat(backup): Zeitgrenzen von `borg create`, Aufräumen und `compact` einstellbar (`BACKUP_CREATE_LIMIT_HOURS`, `BACKUP_PRUNE_LIMIT_HOURS`, `BACKUP_COMPACT_LIMIT_HOURS`; V-119, erste Stufe)
+- feat(monitor): jeder vom Takt gestartete Job speichert Zeit und Exit-Code seines letzten Laufs, der Monitor meldet fehlgeschlagene Jobs als `job:<name>` (V-116 Teil 5)
 - feat(github-mirror): `axiom github-mirror run|status`, stündlicher Job des Takts: spiegelt alle eigenen GitHub-Repos (`affiliation=owner`) als `git clone --mirror` auf das Daten-RAID; Token aus einer Datei über einen Credential-Helper, nur bei eingehängtem Mount, ein fehlgeschlagenes Repo stoppt die anderen nicht, Alarm nur beim Wechsel auf Fehler (V-144).
 - fix(aio): Der Marker „AIO-Backup bestätigt“ wird gesetzt, sobald Borg-Container und Protokoll die Sicherung bestätigen; ob AIO danach gesund wird, ist ein eigener Befund und lässt den Marker unberührt (V-145).
 - fix(aio): Nach AIO-Start, AIO-Backup und AIO-Update wartet AXIOM auf `unhealthy` (bis zu einer Stunde, Nachtmeldung/Protokoll nennen die Dauer), statt sofort abzubrechen; solange AIO `unhealthy` ist, wird auch der Neustart verschoben (V-135).

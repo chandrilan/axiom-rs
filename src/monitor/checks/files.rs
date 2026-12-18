@@ -271,6 +271,33 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
     out
 }
 
+/// V-116: a job the tick started ended with an error the last time.
+/// A later success replaces the entry; entries of jobs that no longer run
+/// are forgotten after a week.
+pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
+    const FORGET_AFTER: i64 = 7 * 24 * 3600;
+    crate::jobresult::all(&ctx.paths)
+        .into_iter()
+        .filter(|r| ctx.now - r.when < FORGET_AFTER)
+        .map(|r| {
+            let key = format!("job:{}", r.job);
+            if r.code == 0 {
+                CheckResult::ok(&key)
+            } else {
+                CheckResult::fail(
+                    &key,
+                    &format!(
+                        "job {} ended with exit code {} ({} h ago); `axiom history` and the incident folder show why",
+                        r.job,
+                        r.code,
+                        (ctx.now - r.when).max(0) / 3600
+                    ),
+                )
+            }
+        })
+        .collect()
+}
+
 /// V-139: a Borg mount that stays keeps the repository locked for writers
 /// and the next backup waits for it.
 fn restore_mount(ctx: &Ctx) -> CheckResult {

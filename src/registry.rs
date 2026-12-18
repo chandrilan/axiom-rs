@@ -43,6 +43,12 @@ use Place::{Log, Run, State};
 /// carry their own number; the directory as a whole has `format` (V-030).
 pub const ITEMS: &[Item] = &[
     item(
+        "job-result-*",
+        State,
+        "jobresult",
+        "when and with which exit code a job started by the tick ended last (one file per job, V-116)",
+    ),
+    item(
         "expected-load",
         State,
         "monitor",

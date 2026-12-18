@@ -50,6 +50,12 @@ pub fn run(
         seen: Vec::new(),
     };
     let code = dispatch(args, paths, owner, clock, out, &mut tee);
+    if owner == OwnerCheck::Root
+        && !args.iter().any(|a| a == "--dry-run")
+        && let Some(job) = std::env::var_os("AXIOM_TICK_JOB")
+    {
+        crate::jobresult::record(paths, &job.to_string_lossy(), code, clock.now);
+    }
     if code != 0 && owner == OwnerCheck::Root {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let unattended = std::env::var_os("SUDO_USER").is_none()

@@ -1921,3 +1921,21 @@ fn a_borg_mount_that_stays_is_reported_by_the_monitor() {
     let text = detail(&results, "backup:restore-mount");
     assert!(text.contains("/mnt/stand.parts/a"), "{text}");
 }
+
+#[test]
+fn a_job_that_failed_the_last_time_is_reported_until_it_succeeds() {
+    let b = server();
+    let results = run_checks(&b, false);
+    assert!(results.iter().all(|r| !r.key.starts_with("job:")));
+    crate::jobresult::record(&b.paths, "dyndns", 1, NOW - 7200);
+    crate::jobresult::record(&b.paths, "previews", 0, NOW - 60);
+    let results = run_checks(&b, false);
+    let text = detail(&results, "job:dyndns");
+    assert!(
+        text.contains("exit code 1") && text.contains("2 h ago"),
+        "{text}"
+    );
+    assert!(find(&results, "job:previews").ok);
+    crate::jobresult::record(&b.paths, "dyndns", 0, NOW - 10);
+    assert!(find(&run_checks(&b, false), "job:dyndns").ok);
+}

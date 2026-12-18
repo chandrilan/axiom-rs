@@ -133,6 +133,7 @@ Der Ordner über `borg` (heute `nextcloud-aio`) kann neutral heißen, z. B. `ser
 |---------|-----------------|
 | Dienste nach der Nacht nicht oben | `axiom status`, dann `axiom boot recover`; Vorfall und Beweise im Zustandsverzeichnis |
 | „Wartungssperre belegt“ | `axiom status` zeigt den Lauf; nicht von Hand in `/run/axiom/locks` eingreifen |
+| Monitor meldet `job:<name>` | Der vom Takt gestartete Job endete beim letzten Lauf mit Fehlercode (Datei `job-result-<name>` im Zustandsverzeichnis); `axiom history` und der Vorfallsordner zeigen den Grund; der nächste erfolgreiche Lauf löscht die Meldung |
 | Monitor still, obwohl etwas kaputt ist | `axiom monitor status`: steht ein `hold`? `axiom monitor release` |
 | Takt läuft nicht | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
 | Fehler in `schedule.conf` | der Takt nimmt dann alle Standards; `axiom schedule check` zeigt die Zeile |

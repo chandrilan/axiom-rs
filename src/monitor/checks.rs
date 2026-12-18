@@ -135,6 +135,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
             ("pi".into(), Box::new(files::pi)),
             ("disk".into(), Box::new(disk::disk)),
             ("undelivered".into(), Box::new(files::undelivered)),
+            ("jobs".into(), Box::new(files::job_results)),
         ];
     }
     let mut jobs: Vec<(String, Job)> = vec![
@@ -151,6 +152,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("tick".into(), Box::new(files::tick)),
         ("offsite-pull".into(), Box::new(files::offsite_pull)),
         ("timeshift".into(), Box::new(files::timeshift)),
+        ("jobs".into(), Box::new(files::job_results)),
     ];
     if !ctx.list.upstream.is_empty() {
         jobs.push(("upstream".into(), Box::new(upstream::upstream)));

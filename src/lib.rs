@@ -27,6 +27,7 @@ pub mod github_mirror;
 pub mod health;
 pub mod history;
 pub mod job;
+pub mod jobresult;
 pub mod lists;
 pub mod lock;
 pub mod log;
