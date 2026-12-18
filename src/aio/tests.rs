@@ -459,6 +459,50 @@ fn waiting_refuses_at_once_for_unhealthy_and_the_like() {
 }
 
 #[test]
+fn a_patient_wait_sits_out_unhealthy_while_a_new_image_starts() {
+    // 2026-12-18 03:29: right after the backup Nextcloud was `unhealthy` for
+    // minutes and became healthy; refusing at once left the night half done.
+    let (logger, log) = chatty_logger();
+    let runner = flip(APACHE, Output::exited(0, "unhealthy\n", ""), 3);
+    let sleeps = RefCell::new(0_u32);
+    let clock = Cell::new(0_u64);
+    let sleep = |d: Duration| {
+        *sleeps.borrow_mut() += 1;
+        clock.set(clock.get() + d.as_secs());
+    };
+    let elapsed = || Duration::from_secs(clock.get());
+    let waited = Wait {
+        runner: &runner,
+        logger: &logger,
+        sleep: &sleep,
+        elapsed: &elapsed,
+    }
+    .until_settled(120, Duration::from_secs(30), 0, true)
+    .unwrap();
+    assert!(waited.ready);
+    assert_eq!(*sleeps.borrow(), 3);
+    assert!(
+        log.text()
+            .contains("AIO was unhealthy for 90 s while starting and is healthy now."),
+        "{}",
+        log.text()
+    );
+    // the patience is bounded: an AIO that stays unhealthy ends the wait
+    let b = Bench::new();
+    let stuck = flip(APACHE, Output::exited(0, "unhealthy\n", ""), 999);
+    let waited = Wait {
+        runner: &stuck,
+        logger: &b.logger,
+        sleep: &|_| {},
+        elapsed: &|| Duration::ZERO,
+    }
+    .until_settled(4, Duration::from_secs(30), 0, true)
+    .unwrap();
+    assert!(!waited.ready);
+    assert_eq!(waited.last.state, State::Unhealthy);
+}
+
+#[test]
 fn stopped_is_tolerated_only_as_often_as_allowed() {
     let stopped = Output::exited(
         0,

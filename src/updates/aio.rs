@@ -3,7 +3,8 @@
 
 use super::{AioBackup, Updates};
 use crate::aio::Inspection;
-use crate::aio::control::{BUSY_WAIT_ATTEMPTS, Control, Held, WAIT_DELAY};
+use crate::aio::control::{Control, Held};
+use crate::aio::control::{PATIENT_ATTEMPTS, PATIENT_DELAY};
 use crate::exec::{Command, LogOptions, Output, run_logged};
 use crate::fsutil;
 use crate::lock::{MaintenanceLock, Mode};
@@ -16,8 +17,6 @@ use std::fs;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-/// 60 x 10 s: about ten minutes for AIO to settle after an AIO update.
-const SETTLE_ATTEMPTS: u32 = 60;
 /// The Nextcloud container may not run yet for a minute.
 const SETTLE_STOPPED_ALLOWED: u32 = 6;
 
@@ -74,7 +73,7 @@ impl<'a> Updates<'a> {
     pub(super) fn wait_aio_ready(&mut self) -> Inspection {
         let waited = self
             .control()
-            .wait_until_idle(BUSY_WAIT_ATTEMPTS, WAIT_DELAY, 0);
+            .wait_until_settled(PATIENT_ATTEMPTS, PATIENT_DELAY, 0, true);
         self.aio_seen = format!("{} {}", waited.last.state, waited.last.reason);
         waited.last
     }
@@ -257,9 +256,12 @@ impl<'a> Updates<'a> {
     fn record_aio_facts(&mut self, before: &Snapshot, started: i64) {
         // After an AIO update Nextcloud needs a while before occ answers
         // with the new version: wait for AIO before the second snapshot.
-        let _ = self
-            .control()
-            .wait_until_idle(SETTLE_ATTEMPTS, WAIT_DELAY, SETTLE_STOPPED_ALLOWED);
+        let _ = self.control().wait_until_settled(
+            PATIENT_ATTEMPTS,
+            PATIENT_DELAY,
+            SETTLE_STOPPED_ALLOWED,
+            true,
+        );
         let after = self.aio_snapshot();
         let old_version = self.reconcile_aio(before, &after);
         let env = self.env;

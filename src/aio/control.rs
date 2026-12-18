@@ -27,6 +27,11 @@ const WATCHTOWER_LINE: &str =
 const UPDATE_LINE: &str = "Starting mastercontainer update...";
 const BACKUP_RUNNING: &str = "/mnt/docker-aio-config/data/daily_backup_running";
 const BACKUP_TIME: &str = "/mnt/docker-aio-config/data/daily_backup_time";
+/// After a start, a backup or an update Docker may call a container
+/// `unhealthy` for many minutes (new Nextcloud image, `occ upgrade`):
+/// 120 x 30 s, one hour at most (V-135).
+pub(crate) const PATIENT_ATTEMPTS: u32 = 120;
+pub(crate) const PATIENT_DELAY: Duration = Duration::from_secs(30);
 const SHORT: Duration = Duration::from_secs(15);
 /// The daily backup may run this long.
 pub const BACKUP_LIMIT: Duration = Duration::from_hours(6);
@@ -181,6 +186,19 @@ impl<'a> Control<'a> {
     /// Waits for an idle AIO (see [`Wait::until_idle`]).
     #[must_use]
     pub fn wait_until_idle(&self, attempts: u32, delay: Duration, stopped_allowed: u32) -> Waited {
+        self.wait_until_settled(attempts, delay, stopped_allowed, false)
+    }
+
+    /// Waits for an idle AIO after something started or restarted it;
+    /// `unhealthy` counts as still starting (V-135, see [`Wait::until_settled`]).
+    #[must_use]
+    pub fn wait_until_settled(
+        &self,
+        attempts: u32,
+        delay: Duration,
+        stopped_allowed: u32,
+        patient: bool,
+    ) -> Waited {
         let elapsed = || self.started.elapsed();
         let wait = Wait {
             runner: self.env.runner,
@@ -188,7 +206,7 @@ impl<'a> Control<'a> {
             sleep: self.sleep,
             elapsed: &elapsed,
         };
-        wait.until_idle(attempts, delay, stopped_allowed)
+        wait.until_settled(attempts, delay, stopped_allowed, patient)
             .unwrap_or_else(|_| Waited {
                 ready: false,
                 last: self.inspect(),
@@ -315,7 +333,10 @@ impl<'a> Control<'a> {
         if output_has_error(&out.combined()) {
             return Err("The AIO start script output contains an error indication.".to_owned());
         }
-        if !self.wait_until_idle(60, Duration::from_secs(30), 6).ready {
+        if !self
+            .wait_until_settled(PATIENT_ATTEMPTS, PATIENT_DELAY, 6, true)
+            .ready
+        {
             return Err(format!(
                 "AIO did not reach a healthy idle state after start (command status: {}).",
                 out.status_number()
@@ -684,7 +705,7 @@ impl<'a> Control<'a> {
     pub fn verify_borg_result(&self, started: i64) -> std::result::Result<(), String> {
         // After the backup AIO starts its containers again and reports busy
         // for a while; wait up to ten minutes for it to settle.
-        let waited = self.wait_until_idle(40, Duration::from_secs(15), 0);
+        let waited = self.wait_until_settled(PATIENT_ATTEMPTS, PATIENT_DELAY, 0, true);
         if !waited.last.state.ready() {
             return Err(format!(
                 "AIO did not return to a confirmed idle state (state: {}).",

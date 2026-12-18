@@ -120,8 +120,8 @@ pub fn evaluate(env: &Env<'_>, state: &RunState, has_docker: bool) -> Result<Eva
                 "AIO services are not running (state: {})",
                 aio.state
             )),
-            State::Busy | State::Restore => found.blockers.push(format!(
-                "AIO maintenance is in progress (state: {})",
+            State::Busy | State::Restore | State::Unhealthy => found.blockers.push(format!(
+                "AIO maintenance is in progress or it is still starting (state: {})",
                 aio.state
             )),
             State::Degraded => env.logger.warn(&format!(

@@ -493,6 +493,24 @@ impl Wait<'_> {
         delay: Duration,
         stopped_allowed: u32,
     ) -> Result<Waited> {
+        self.until_settled(attempts, delay, stopped_allowed, false)
+    }
+
+    /// Like [`Self::until_idle`]; with `patient` a container that Docker
+    /// calls `unhealthy` is waited for like a busy one (V-135): right after
+    /// a start or a new Nextcloud image that is the normal way to `healthy`.
+    /// The attempts bound the wait; a container that stopped ends it at
+    /// once through `stopped`.
+    ///
+    /// # Errors
+    /// A usage error for out-of-range arguments.
+    pub fn until_settled(
+        &self,
+        attempts: u32,
+        delay: Duration,
+        stopped_allowed: u32,
+        patient: bool,
+    ) -> Result<Waited> {
         if !(1..=120).contains(&attempts) {
             self.logger
                 .warn("AIO wait attempts must be between 1 and 120.");
@@ -508,6 +526,7 @@ impl Wait<'_> {
         let started = (self.elapsed)();
         let mut last_note: Option<Duration> = None;
         let mut stopped_seen = 0;
+        let mut unhealthy_since: Option<Duration> = None;
         let mut last = verdict(State::Unknown, "AIO state has not been inspected.");
         for attempt in 1..=attempts {
             last = inspect(self.runner, self.logger);
@@ -515,6 +534,12 @@ impl Wait<'_> {
                 State::Idle => {
                     self.logger
                         .debug(&format!("AIO became idle after {attempt} inspection(s)."));
+                    if let Some(since) = unhealthy_since {
+                        self.logger.info(&format!(
+                            "AIO was unhealthy for {} s while starting and is healthy now.",
+                            (self.elapsed)().saturating_sub(since).as_secs()
+                        ));
+                    }
                     return Ok(Waited { ready: true, last });
                 }
                 State::Degraded => {
@@ -525,6 +550,9 @@ impl Wait<'_> {
                     return Ok(Waited { ready: true, last });
                 }
                 State::Busy | State::Unknown => {}
+                State::Unhealthy if patient => {
+                    unhealthy_since.get_or_insert_with(|| (self.elapsed)());
+                }
                 State::Stopped => {
                     stopped_seen += 1;
                     if stopped_seen > stopped_allowed {

@@ -66,6 +66,18 @@ file = "/opt/docker/caddy/compose.yml"
 [[compose]]
 file = "/opt/docker/nextcloud/compose.yml"
 
+# Optional (V-123 A, V-134): ohne [[service]] wird alles gemeinsam gestoppt und
+# in einem Archiv gesichert. Mit [[service]] bekommt jeder Dienst sein Archiv
+# `<host>-<datum>-<name>`; `needs` heißt: wird zusammen mit dem anderen
+# Dienst gestoppt (konsistent), aber jeder behält sein eigenes Archiv. Jede
+# verwaltete Compose-Datei gehört zu genau einem Dienst; Pfade, die kein Dienst
+# beansprucht, kommen ohne Stopp in das Archiv `rest`.
+[[service]]
+name = "nextcloud"
+compose = "/opt/docker/nextcloud/compose.yml"     # fehlt bei Diensten ohne Compose-Projekt
+paths = ["/opt/docker/nextcloud"]
+needs = []
+
 [updates]
 exclude = ["/opt/docker/example/compose.yml"]     # verwaltete Projekte, die das Container-Update auslässt
 
