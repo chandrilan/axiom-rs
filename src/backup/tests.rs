@@ -232,6 +232,9 @@ impl World {
                 aio_passphrase: None,
                 keep_daily: 30,
                 keep_monthly: 6,
+                create_limit: Duration::from_hours(6),
+                prune_limit: Duration::from_hours(2),
+                compact_limit: Duration::from_hours(6),
             },
             lists: Lists {
                 targets: vec!["/etc".to_owned(), "/home".to_owned()],

@@ -49,9 +49,11 @@ const SHARED_LOCK_WAIT: &str = "3600";
 const SHARED_INFO_LIMIT: Duration = Duration::from_hours(3);
 const SYNC_LIMIT: Duration = Duration::from_mins(5);
 const INFO_LIMIT: Duration = Duration::from_mins(2);
-const CREATE_LIMIT: Duration = Duration::from_hours(6);
-const PRUNE_LIMIT: Duration = Duration::from_hours(2);
-const COMPACT_LIMIT: Duration = Duration::from_hours(6);
+/// Defaults (hours) of `BACKUP_CREATE_LIMIT_HOURS`, `BACKUP_PRUNE_LIMIT_HOURS`
+/// and `BACKUP_COMPACT_LIMIT_HOURS` (V-119).
+const CREATE_HOURS: u32 = 6;
+const PRUNE_HOURS: u32 = 2;
+const COMPACT_HOURS: u32 = 6;
 
 /// What the run needs from the configuration.
 #[derive(Clone, Debug)]
@@ -66,6 +68,14 @@ pub struct Settings {
     pub keep_daily: u32,
     /// `BACKUP_KEEP_MONTHLY`: months with a kept backup state.
     pub keep_monthly: u32,
+    /// Time limits of `borg create`, `prune`/`delete` and `compact`.
+    pub create_limit: Duration,
+    pub prune_limit: Duration,
+    pub compact_limit: Duration,
+}
+
+fn hours(count: u32) -> Duration {
+    Duration::from_hours(u64::from(count))
 }
 
 impl Settings {
@@ -93,6 +103,9 @@ impl Settings {
         Ok(Self {
             keep_daily: keep("BACKUP_KEEP_DAILY", KEEP_DAILY, 1, 365)?,
             keep_monthly: keep("BACKUP_KEEP_MONTHLY", KEEP_MONTHLY, 0, 120)?,
+            create_limit: hours(keep("BACKUP_CREATE_LIMIT_HOURS", CREATE_HOURS, 1, 72)?),
+            prune_limit: hours(keep("BACKUP_PRUNE_LIMIT_HOURS", PRUNE_HOURS, 1, 24)?),
+            compact_limit: hours(keep("BACKUP_COMPACT_LIMIT_HOURS", COMPACT_HOURS, 1, 24)?),
             hostname: need("HOSTNAME")?,
             repository: need("BORG_REPO")?,
             passphrase: need("BORG_PASSPHRASE")?,
@@ -460,7 +473,9 @@ impl<'a> Backup<'a> {
 
     fn prune(&mut self, daily: u32, monthly: u32) -> bool {
         self.prune_series_with(daily, monthly) == 0
-            && self.borg_words(COMPACT_LIMIT, &["compact"]).success()
+            && self
+                .borg_words(self.settings.compact_limit, &["compact"])
+                .success()
     }
 
     /// Borg's prune over this host's archives: the current name pattern and
@@ -472,7 +487,7 @@ impl<'a> Backup<'a> {
         let mut status = 0;
         for pattern in [format!("????????_??????-{host}*"), format!("{host}-*")] {
             let out = self.borg_words(
-                PRUNE_LIMIT,
+                self.settings.prune_limit,
                 &[
                     "prune",
                     "--list",
@@ -656,7 +671,7 @@ impl<'a> Backup<'a> {
             self.settings.hostname
         ));
         args.extend(group.paths.iter().cloned());
-        let output = self.borg(CREATE_LIMIT, &args);
+        let output = self.borg(self.settings.create_limit, &args);
         let status = status_of(&output);
         if status < 2 {
             return Ok((status, self.parse_created(&output)));
@@ -826,7 +841,7 @@ impl<'a> Backup<'a> {
             self.prune_states()
         };
         self.phase("borg-compact");
-        let compact = status_of(&self.borg_words(COMPACT_LIMIT, &["compact"]));
+        let compact = status_of(&self.borg_words(self.settings.compact_limit, &["compact"]));
         self.phase("final-sync");
         let sync = self.sync(SYNC_LIMIT);
         (prune, compact, sync)
@@ -845,7 +860,7 @@ impl<'a> Backup<'a> {
         let shared = self.shared();
         // Every archive of the repository; what is not ours has no stamp
         // of these series and stays untouched.
-        let listed = self.borg_words(PRUNE_LIMIT, &["list", "--short"]);
+        let listed = self.borg_words(self.settings.prune_limit, &["list", "--short"]);
         let status = status_of(&listed);
         if status >= 2 {
             return status;
@@ -873,7 +888,7 @@ impl<'a> Backup<'a> {
                 continue;
             }
             let target = format!("::{name}");
-            let out = self.borg_words(PRUNE_LIMIT, &["delete", "--list", &target]);
+            let out = self.borg_words(self.settings.prune_limit, &["delete", "--list", &target]);
             worst = worst.max(status_of(&out));
         }
         worst
