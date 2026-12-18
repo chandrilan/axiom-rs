@@ -23,6 +23,10 @@
 
 ---
 
+## 🔗 Zusammenspiel mit docker-stacks
+
+Die Docker-Compose-Stacks und ihre Dienstkonfiguration liegen im separaten Repository [`chandrilan/docker-stacks`](https://github.com/chandrilan/docker-stacks). Wenn eine AXIOM-Aufgabe konkrete Stacks, Compose-Dateien oder deren Logs betrifft, dort die maßgebliche Konfiguration nachsehen und Änderungen bei Bedarf repoübergreifend abstimmen.
+
 ## 🧭 Worum es geht
 
 Ein Heimserver mit Docker, Nextcloud AIO und Matrix erfordert laufende Wartung: Sicherungen müssen erstellt und auf Wiederherstellbarkeit geprüft werden, Updates sollen ohne Ausfall eingespielt werden, Störungen müssen zuverlässig auffallen. AXIOM führt diese Aufgaben automatisch aus und fasst das Ergebnis in einer verständlichen Meldung zusammen, statt jede Einzelwarnung getrennt zu versenden.
