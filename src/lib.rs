@@ -65,6 +65,7 @@ pub mod ui;
 pub mod units;
 pub mod updates;
 pub mod upgrade_notes;
+pub mod versions;
 
 #[cfg(test)]
 mod testing;

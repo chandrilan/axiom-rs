@@ -103,6 +103,41 @@ pub(in crate::cli) fn health_run(
 
 /// `axiom apt [run [--dry-run]]` (V-089): the apt block of the server's updates
 /// on its own, for a machine without AIO and containers.
+/// `axiom versions [--refresh]` (V-093): what runs, what is newest.
+pub(in crate::cli) fn versions_command(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    refresh: bool,
+    out: &mut dyn Write,
+) {
+    let loaded = crate::versions::spec::load(paths);
+    for problem in &loaded.problems {
+        let _ = writeln!(out, "Problem: {problem}");
+    }
+    if loaded.components.is_empty() {
+        let _ = writeln!(
+            out,
+            "No software is watched: {} has no usable file ('axiom config sync' installs examples).",
+            paths.versions_dir().display()
+        );
+        return;
+    }
+    let runner = services.runner.as_ref();
+    if refresh || crate::versions::due(paths, clock.now) {
+        let history = super::open_history(&services.logger, &paths.history_db());
+        crate::versions::refresh(
+            runner,
+            paths,
+            &loaded.components,
+            clock.now,
+            history.as_ref(),
+        );
+    }
+    let rows = crate::versions::rows(runner, paths, &loaded.components, clock.now);
+    let _ = write!(out, "{}", crate::versions::table(&rows));
+}
+
 pub(in crate::cli) fn apt_command(
     services: &Services,
     paths: &Paths,

@@ -1553,3 +1553,156 @@ fn a_run_that_is_still_active_after_the_warning_time_is_reported() {
     b.write("var/lib/axiom/active-run", &marker(NOW - 3_000));
     assert!(find(&run_checks(&b, false), "run:duration").ok);
 }
+
+const GITHUB_ATOM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/element-hq/synapse/releases</id>
+  <title>Release notes from synapse</title>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.122.0rc1</id>
+    <link rel="alternate" type="text/html" href="https://github.com/element-hq/synapse/releases/tag/v1.122.0rc1"/>
+    <title>Synapse 1.122.0rc1</title>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.121.0</id>
+    <link rel="alternate" type="text/html" href="https://github.com/element-hq/synapse/releases/tag/v1.121.0"/>
+    <title>Synapse 1.121.0</title>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.120.2</id>
+    <link rel="alternate" type="text/html" href="https://github.com/element-hq/synapse/releases/tag/v1.120.2"/>
+    <title>Synapse 1.120.2</title>
+  </entry>
+</feed>
+"#;
+
+const HUB_TAGS: &str = r#"{"count":3,"next":null,"results":[{"name":"18.1-alpine","last_updated":"2026-12-01"},{"name":"18.1","last_updated":"2026-12-01"},{"name":"18","last_updated":"2026-12-01"},{"name":"17.7","last_updated":"2026-11-20"}]}"#;
+
+fn versions_server() -> Bench {
+    let b = server();
+    let files = [
+        (
+            "immich",
+            "[[component]]\nnotify = \"major\"\nnotes = \"https://github.com/immich-app/immich/releases/tag/{latest}\"\nlatest = { from = \"github-release\", repo = \"immich-app/immich\" }\nrunning = { from = \"container\", container = \"immich_server\" }\n",
+        ),
+        (
+            "synapse",
+            "[[component]]\nnotify = \"minor\"\nlatest = { from = \"atom\", url = \"https://github.com/element-hq/synapse/releases.atom\" }\nrunning = { from = \"container\", container = \"synapse\" }\n",
+        ),
+        (
+            "postgres",
+            "[[component]]\nnotify = \"major\"\nlatest = { from = \"registry\", image = \"library/postgres\" }\nrunning = { from = \"container\", container = \"db\" }\n",
+        ),
+    ];
+    for (name, text) in files {
+        b.write(&format!("etc/axiom/versions.d/{name}.toml"), text);
+    }
+    let ok = |text: &str| crate::exec::Output::exited(0, text, "");
+    b.runner.route(
+        "curl -fsSL --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/immich-app/immich/releases/latest",
+        ok("https://github.com/immich-app/immich/releases/tag/v3.0.0"),
+    );
+    b.runner.route(
+        "curl -fsSL --max-time 30 --max-filesize 1048576 https://github.com/element-hq/synapse/releases.atom",
+        ok(GITHUB_ATOM),
+    );
+    b.runner.route(
+        "curl -fsSL --max-time 30 --max-filesize 1048576 https://hub.docker.com/v2/repositories/library/postgres/tags?page_size=100&ordering=last_updated",
+        ok(HUB_TAGS),
+    );
+    for (container, image) in [
+        ("immich_server", "ghcr.io/immich-app/immich-server:v2.4.1"),
+        ("synapse", "ghcr.io/element-hq/synapse:v1.120.2"),
+        ("db", "postgres:17.7@sha256:abcdef"),
+    ] {
+        b.runner.route(
+            &format!("docker inspect --format {{{{.Config.Image}}}} {container}"),
+            ok(&format!("{image}\n")),
+        );
+    }
+    b
+}
+
+#[test]
+fn versions_report_what_each_scheme_asks_for_and_ignore_pre_releases() {
+    let b = versions_server();
+    let results = run_checks(&b, false);
+    assert!(find(&results, "versions:files").ok);
+    let immich = detail(&results, "versions:immich:update");
+    assert!(immich.contains("3.0.0 is out (running 2.4.1"), "{immich}");
+    assert!(immich.contains("releases/tag/v3.0.0"), "{immich}");
+    // The release candidate is not "newest": 1.121.0 is.
+    let synapse = detail(&results, "versions:synapse:update");
+    assert!(
+        synapse.contains("1.121.0 is out (running 1.120.2"),
+        "{synapse}"
+    );
+    // Postgres 17 to 18 would be major, but the server runs 17 and 18 exists: reported.
+    assert!(!find(&results, "versions:postgres:update").ok);
+    assert!(find(&results, "versions:postgres:fetch").ok);
+    // Nothing is fetched twice within a day.
+    let fetches = |b: &Bench| {
+        b.runner
+            .calls()
+            .iter()
+            .filter(|c| {
+                c.program == "curl"
+                    && ["releases", "hub.docker.com"]
+                        .iter()
+                        .any(|w| c.display().contains(w))
+            })
+            .count()
+    };
+    let before = fetches(&b);
+    assert_eq!(before, 3);
+    run_checks(&b, false);
+    assert_eq!(fetches(&b), before);
+}
+
+#[test]
+fn versions_are_quiet_when_nothing_new_matches_and_silent_when_a_fetch_fails() {
+    let b = versions_server();
+    // Same major, same minor: nothing to report for these schemes.
+    b.runner.route(
+        "docker inspect --format {{.Config.Image}} immich_server",
+        crate::exec::Output::exited(0, "ghcr.io/immich-app/immich-server:v3.1.0\n", ""),
+    );
+    b.runner.route(
+        "docker inspect --format {{.Config.Image}} synapse",
+        crate::exec::Output::exited(0, "ghcr.io/element-hq/synapse:v1.121.4\n", ""),
+    );
+    b.runner.route(
+        "docker inspect --format {{.Config.Image}} db",
+        crate::exec::Output::exited(0, "postgres:18.1\n", ""),
+    );
+    let results = run_checks(&b, false);
+    assert!(find(&results, "versions:immich:update").ok);
+    assert!(find(&results, "versions:synapse:update").ok);
+    assert!(find(&results, "versions:postgres:update").ok);
+    // Fails for a day: silent. After three weeks without success: a finding.
+    let c = context(&b, NOW + 2 * 86_400, false);
+    b.runner.route_error(
+        "curl -fsSL --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/immich-app/immich/releases/latest",
+        "no network",
+    );
+    let results = checks::collect(&c);
+    assert!(find(&results, "versions:immich:fetch").ok);
+    let c = context(&b, NOW + 23 * 86_400, false);
+    let results = checks::collect(&c);
+    assert!(
+        detail(&results, "versions:immich:fetch").contains("for three weeks"),
+        "{results:#?}"
+    );
+}
+
+#[test]
+fn a_broken_versions_file_is_one_finding_and_the_rest_keeps_working() {
+    let b = versions_server();
+    b.write(
+        "etc/axiom/versions.d/bad.toml",
+        "[[component]]\nnotify = \"often\"\n",
+    );
+    let results = run_checks(&b, false);
+    assert!(detail(&results, "versions:files").contains("bad.toml"));
+    assert!(!find(&results, "versions:immich:update").ok);
+}

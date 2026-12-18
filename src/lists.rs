@@ -473,6 +473,13 @@ pub fn validate(
         };
         entries(paths, logger, list, check)?;
     }
+    let versions = crate::versions::spec::load(paths);
+    if let Some(problem) = versions.problems.first() {
+        return Err(Error::config(format!(
+            "{}: {problem}",
+            paths.versions_dir().display()
+        )));
+    }
     Ok(())
 }
 

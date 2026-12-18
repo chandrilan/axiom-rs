@@ -49,6 +49,12 @@ pub const ITEMS: &[Item] = &[
         "a wanted phase of high load until a time (`monitor expect-load`)",
     ),
     item(
+        "versions-cache",
+        State,
+        "monitor",
+        "newest versions of the watched software, fetched once a day (`versions.d`)",
+    ),
+    item(
         "monitor-hold",
         State,
         "monitor",

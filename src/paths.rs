@@ -34,6 +34,12 @@ impl Paths {
         self.join("etc/axiom")
     }
 
+    /// One file per watched software (`/etc/axiom/versions.d`, V-093).
+    #[must_use]
+    pub fn versions_dir(&self) -> PathBuf {
+        self.join("etc/axiom/versions.d")
+    }
+
     /// Durable state (`/var/lib/axiom`).
     #[must_use]
     pub fn state_dir(&self) -> PathBuf {

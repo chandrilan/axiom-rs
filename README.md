@@ -7,11 +7,19 @@
 
 <p align="center">
   <b>Automated eXecution of Infrastructure Operations &amp; Maintenance</b><br>
-  Wartung für einen Heimserver und seinen Offsite-Pi: Backup, Updates, Neustart, Überwachung und verständliche Meldungen.
+  Wartung für einen Heimserver und seinen Offsite-Pi, die man nicht mehr beaufsichtigen muss:<br>
+  sichern, aktualisieren, neu starten, überwachen – und danach eine ruhige, verständliche Meldung.
 </p>
 
 <p align="center">
-  Rust · eine Binärdatei für x86_64 und aarch64
+  🦀 Rust · 📦 eine Binärdatei für x86_64 und aarch64 · ⚡ ohne Interpreter und Laufzeitumgebung
+  <br>
+  🧪 über 900 Tests, viele mit echten Ausgaben des eigenen Servers · 🔒 <code>unsafe</code> ist per Compiler verboten, nicht nur unüblich
+</p>
+
+<p align="center">
+  🌙 Nachtlauf mit Backup und Updates · ♻️ Wiederherstellung ohne Überschreiben · 🔔 eine Meldung statt dreißig<br>
+  🏝️ Offsite-Kopie über Tor · ⏪ Rückfall bei fehlgeschlagenen Updates · 🧭 jeder Befehl mit <code>--dry-run</code>
 </p>
 
 ---

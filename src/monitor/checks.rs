@@ -5,7 +5,8 @@
 mod files;
 pub mod logs;
 pub(crate) mod system;
-mod upstream;
+pub(crate) mod upstream;
+mod versions;
 
 use super::{CheckResult, MonitorList, Settings};
 use crate::config::Config;
@@ -148,6 +149,9 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
     ];
     if !ctx.list.upstream.is_empty() {
         jobs.push(("upstream".into(), Box::new(upstream::upstream)));
+    }
+    if ctx.paths.versions_dir().is_dir() {
+        jobs.push(("versions".into(), Box::new(versions::versions)));
     }
     if !ctx.list.log_containers.is_empty() {
         jobs.push(("logs".into(), Box::new(logs::logs)));

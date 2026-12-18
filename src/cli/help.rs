@@ -431,6 +431,17 @@ pub(super) const COMMANDS: &[Command] = &[
         ]
     ),
     command!(
+        "versions",
+        "SCHEDULE AND ALERTS",
+        BOTH,
+        "Watched software: running and newest version",
+        [
+            ("", "The table (newest versions come from a daily cache)"),
+            ("--refresh", "Fetch the newest versions now first")
+        ],
+        ["sudo axiom versions"]
+    ),
+    command!(
         "monitor",
         "SCHEDULE AND ALERTS",
         BOTH,

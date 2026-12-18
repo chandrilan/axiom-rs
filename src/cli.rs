@@ -624,6 +624,21 @@ fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
+        ["versions", rest @ ..] if !matches!(rest, [] | ["--refresh"]) => {
+            wrong_usage(err, "versions", rest)
+        }
+        ["versions", rest @ ..] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::versions_command(&services, paths, clock, !rest.is_empty(), out);
+                Ok(())
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
         ["timeshift", rest @ ..]
             if !matches!(
                 rest,
