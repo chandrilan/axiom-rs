@@ -43,6 +43,9 @@ pub struct Command {
     /// With `inherit_stdio`: stderr is still passed on unchanged, but also
     /// captured, so that the evidence of a failure can show it (V-113).
     pub tee_stderr: bool,
+    /// What the program prints is captured and also shown on stderr while it
+    /// runs (the live progress of a transfer, V-095).
+    pub show_stdout: bool,
 }
 
 impl Command {
@@ -59,7 +62,15 @@ impl Command {
             cwd: None,
             inherit_stdio: false,
             tee_stderr: false,
+            show_stdout: false,
         }
+    }
+
+    /// Shows the output on stderr while the program runs; it is still captured.
+    #[must_use]
+    pub fn show_stdout(mut self) -> Self {
+        self.show_stdout = true;
+        self
     }
 
     /// Lets the program use AXIOM's stdin, stdout and stderr directly.
@@ -307,7 +318,10 @@ impl Runner for SystemRunner {
                 })
             })
         });
-        let out_reader = child.stdout.take().map(|r| read_all(r, false));
+        let out_reader = child
+            .stdout
+            .take()
+            .map(|r| read_all(r, command.show_stdout));
         let err_reader = child.stderr.take().map(|r| read_all(r, command.tee_stderr));
 
         let deadline = started + command.timeout;
@@ -867,6 +881,14 @@ mod tests {
             .unwrap();
         assert_eq!(out.status, Status::Exited(3));
         assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    }
+
+    #[test]
+    fn shown_output_is_still_captured() {
+        let out = SystemRunner::default()
+            .run(&sh("echo progress; echo done", 5).show_stdout())
+            .unwrap();
+        assert_eq!(out.stdout, "progress\ndone\n");
     }
 
     #[test]

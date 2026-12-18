@@ -414,21 +414,19 @@ impl Pi<'_> {
                     ))));
                 }
                 let limit = Duration::from_secs(remaining.max(MIN_REMAINING));
-                let mut command = Command::new(
-                    "rsync",
-                    &[
-                        "-a",
-                        "--partial",
-                        "--delete-after",
-                        "--stats",
-                        &format!("--timeout={IDLE_TIMEOUT}"),
-                        "-e",
-                        &ssh,
-                        &target,
-                        &destination,
-                    ],
-                    limit,
-                );
+                // At a terminal the transfer shows its progress (V-095); the
+                // result is still read from the captured statistics.
+                let live = std::io::IsTerminal::is_terminal(&std::io::stderr());
+                let timeout = format!("--timeout={IDLE_TIMEOUT}");
+                let mut arguments = vec!["-a", "--partial", "--delete-after", "--stats", &timeout];
+                if live {
+                    arguments.push("--info=progress2");
+                }
+                arguments.extend(["-e", &ssh, &target, &destination]);
+                let mut command = Command::new("rsync", &arguments, limit);
+                if live {
+                    command = command.show_stdout();
+                }
                 command.kill_after = Duration::from_mins(1);
                 let out = match self.runner.run(&command) {
                     Ok(out) => out,
