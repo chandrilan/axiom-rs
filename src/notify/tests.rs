@@ -71,6 +71,7 @@ fn settings() -> Settings {
         matrix_url: "https://matrix.example.org/".to_owned(),
         room_info: "!info:example.org".to_owned(),
         room_alert: "!alert:example.org".to_owned(),
+        room_versions: String::new(),
         matrix_token: "syt_secret_token".to_owned(),
     }
 }

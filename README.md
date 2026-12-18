@@ -17,21 +17,11 @@
   ✅ Backups werden nicht nur erzeugt, sondern per Stichproben-Restore geprüft · 🔒 <code>unsafe</code> ist per Compiler verboten
 </p>
 
-<p align="center">
-  🌙 Nachtlauf mit Backup und Updates · ♻️ Wiederherstellung ohne Überschreiben · 🔔 eine Meldung statt dreißig<br>
-  🏝️ Offsite-Kopie über Tor · ⏪ Rückfall bei fehlgeschlagenen Updates · 🧭 jeder Befehl mit <code>--dry-run</code>
-</p>
-
 ---
 
 ## 🧭 Worum es geht
 
-Ein Heimserver mit Docker, Nextcloud AIO und Matrix will gepflegt werden: Sicherungen müssen laufen und prüfbar sein, Updates sollen eingespielt werden, ohne dass dabei etwas kaputtgeht, und wenn etwas schiefläuft, möchte man es erfahren, aber nicht dreißig Mal. AXIOM übernimmt diese Arbeit und meldet sich mit einer ruhigen, verständlichen Zusammenfassung statt mit einem Strom von Einzelwarnungen.
-
-Das Programm kennt zwei Rollen, die eine Maschine auch gemeinsam haben kann:
-
-- 🖥️ **`service-node`**: der Server. Er führt nachts die Wartung aus, überwacht sich im Zehn-Minuten-Takt und hält die Borg-Repositories.
-- 🥧 **`storage-node`**: der Raspberry Pi am Offsite-Standort. Er holt die verschlüsselten Backups ab, prüft die Datenträger und führt Dateisystem-Scrubs aus. Er ist nur über Tor erreichbar und startet nie von selbst neu.
+Ein Heimserver mit Docker, Nextcloud AIO und Matrix erfordert laufende Wartung: Sicherungen müssen erstellt und auf Wiederherstellbarkeit geprüft werden, Updates sollen ohne Ausfall eingespielt werden, Störungen müssen zuverlässig auffallen. AXIOM führt diese Aufgaben automatisch aus und fasst das Ergebnis in einer verständlichen Meldung zusammen, statt jede Einzelwarnung getrennt zu versenden.
 
 ## 🛠️ Was AXIOM tut
 
@@ -41,8 +31,8 @@ Das Programm kennt zwei Rollen, die eine Maschine auch gemeinsam haben kann:
 |---------|--------------|
 | 🌙 **Nachtlauf** | Täglich um 03:00 Uhr: Backup, Timeshift, Updates, Nextcloud-Apps, Neustartentscheidung und ein konsolidierter Bericht am Morgen |
 | 📦 **Backup** | Borg-Backups der Dienste (sie werden währenddessen angehalten und danach in der richtigen Reihenfolge gestartet), das Tagesbackup von Nextcloud AIO sowie Integritätsprüfung beider Repositories mit stichprobenartigem Restore-Test |
-| ♻️ **Wiederherstellung** | `axiom restore` holt einzelne Dateien aus einem Archiv in ein neues Verzeichnis; Vorhandenes wird dabei nie überschrieben |
-| 🏝️ **Offsite-Pi** | Abruf der Backups, Scrub und Datenträgerüberwachung auf dem Raspberry Pi |
+| ♻️ **Wiederherstellung** | `axiom restore` stellt einzelne Dateien oder Verzeichnisse aus einem Archiv in einem neuen Verzeichnis bereit; vorhandene Dateien bleiben unangetastet |
+| 🏝️ **Offsite-Pi** | Zweite Kopie der Backups an einem anderen Standort: Abruf per SSH, Scrub und Datenträgerüberwachung auf dem Raspberry Pi |
 
 ### 🔄 Aktuell halten
 
@@ -60,6 +50,13 @@ Das Programm kennt zwei Rollen, die eine Maschine auch gemeinsam haben kann:
 | 🔔 **Benachrichtigungen** | Matrix direkt per HTTP, danach E-Mail, zuletzt eine Datei; sensible Angaben werden aus jeder Nachricht entfernt |
 | 🌐 **DynDNS** | IPv4 und IPv6 unabhängig voneinander, mit minütlicher Schnellprüfung |
 | 🗄️ **Archiv** | Ereignisse und Messwerte in SQLite, dazu eine Prognose des Speicherbedarfs |
+
+## 🧩 Rollen
+
+AXIOM kennt zwei Rollen, die eine Maschine auch gemeinsam übernehmen kann:
+
+- 🖥️ **`service-node`**: der Server. Er führt nachts die Wartung aus, überwacht sich im Zehn-Minuten-Takt und hält die Borg-Repositories.
+- 🥧 **`storage-node`**: der Raspberry Pi am Offsite-Standort. Er holt die verschlüsselten Backups per SSH ab, prüft die Datenträger und führt Dateisystem-Scrubs aus. Seine Administration läuft ausschließlich über Tor; er startet nie von selbst neu.
 
 ## 🚀 Schnellstart
 

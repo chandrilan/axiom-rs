@@ -31,6 +31,11 @@ pub enum Running {
         container: String,
         label: Option<String>,
     },
+    /// The newest line of the container's log that matches the component's
+    /// `pattern` (group 1 is the version).
+    Log { container: String },
+    /// `VERSION_ID` of `/etc/os-release`.
+    OsRelease,
     /// The tag of a service in a compose file.
     Compose { file: String, service: String },
     /// The output of a program.
@@ -129,6 +134,10 @@ fn running(table: &toml::Table) -> Result<Running, String> {
             container: need("container")?,
             label: text(source, "label"),
         }),
+        Some("log") => Ok(Running::Log {
+            container: need("container")?,
+        }),
+        Some("os-release") => Ok(Running::OsRelease),
         Some("compose") => Ok(Running::Compose {
             file: need("file")?,
             service: need("service")?,
@@ -138,7 +147,7 @@ fn running(table: &toml::Table) -> Result<Running, String> {
             args: words(source, "args"),
         }),
         Some(other) => Err(format!(
-            "running: unknown source '{other}' (container, compose, command)"
+            "running: unknown source '{other}' (container, log, os-release, compose, command)"
         )),
         None => Err("running: 'from' is missing".into()),
     }
@@ -168,6 +177,16 @@ fn component(
         (Some(n), true) => (format!("{file}-{}", safe_id(n)), format!("{title} {n}")),
         _ => (file.to_owned(), title.to_owned()),
     };
+    let log = matches!(
+        table
+            .get("running")
+            .and_then(|r| r.get("from"))
+            .and_then(toml::Value::as_str),
+        Some("log")
+    );
+    if log && pattern.is_none() {
+        return Err("running from a log needs a 'pattern' (group 1 is the version)".into());
+    }
     Ok(Component {
         id,
         title,

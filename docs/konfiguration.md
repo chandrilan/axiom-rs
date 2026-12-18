@@ -39,6 +39,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom config validate`.
 
 | Gruppe | Schlüssel (Standard; Bereich) |
 |--------|-------------------------------|
+| Meldungen | `MATRIX_ROOM_VERSIONS` (Raum für die Meldungen der Versionsüberwachung; ohne Angabe der Alarmraum) |
 | Speicher | `STORAGE_MOUNT` (`/mnt/backup`): Einhängepunkt der Datenplatte für `storage pull`, `storage scrub` und `disk-check` |
 | Offsite | `OFFSITE_WAIT_SECONDS` (5400; bis 7000), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–72000) |
 | Nachtlauf | `NIGHTLY_LATEST_START` (05:00; Uhrzeit, ab der der Nachtlauf nicht mehr auf einen Wartungslauf wartet), `NIGHTLY_WARN_AT` (08:00; läuft ein davor gestarteter Lauf dann noch, meldet der Monitor es; ein hartes Ende gibt es nicht), `NIGHTLY_RUNTIME_WARN_FACTOR` (2; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (60; 10–720), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Montag … 7, 0 = aus) |
@@ -121,10 +122,9 @@ repo = "immich-app/immich"          # GitHub, Release-Datei `releases/latest/dow
 asset = "docker-compose.yml"
 compose = "/opt/docker/immich/compose.yml"
 service = "database"                # dessen image: wird verglichen
-container = "immich"                # dessen Tag liefert den laufenden Major
 ```
 
-Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende `image:`-Zeile und einen neuen Major. Abruffehler schweigen, nach drei Wochen ohne Erfolg warnt `upstream:NAME:fetch`.
+Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende `image:`-Zeile (neue Versionen der Software selbst meldet `versions.d`). Abruffehler schweigen, nach drei Wochen ohne Erfolg warnt `upstream:NAME:fetch`.
 
 ## Versionsüberwachung (`/etc/axiom/versions.d`)
 
@@ -141,6 +141,6 @@ latest = { from = "atom", url = "https://github.com/element-hq/synapse/releases.
 running = { from = "container", container = "synapse" }
 ```
 
-Quellen der neuesten Version (`latest.from`): `github-release` (`repo`), `atom` (`url`), `registry` (`image`, Docker Hub; nur reine Zahlen-Tags, sonst `pattern`), `url` (`url` und `pattern`), `command` (`program`, `args`). Quellen der laufenden Version (`running.from`): `container` (`container`, optional `label`; sonst der Tag des Images), `compose` (`file`, `service`), `command`. Vorabversionen (rc, beta, alpha, pre, dev …) zählen nie als neueste Version.
+Quellen der neuesten Version (`latest.from`): `github-release` (`repo`), `atom` (`url`), `registry` (`image`, Docker Hub; nur reine Zahlen-Tags, sonst `pattern`), `url` (`url` und `pattern`), `command` (`program`, `args`). Quellen der laufenden Version (`running.from`): `container` (`container`, optional `label`; sonst der Tag des Images), `log` (`container`; `pattern` mit Gruppe 1 = Version, die neueste passende Zeile der letzten 500 Logzeilen zählt), `os-release` (`VERSION_ID` aus `/etc/os-release`), `compose` (`file`, `service`), `command`. Vorabversionen (rc, beta, alpha, pre, dev …) zählen nie als neueste Version.
 
-Die neuesten Versionen werden einmal täglich geholt, die Befunde (`versions:NAME:update`) bei jedem Monitorlauf aus Cache und laufender Version neu abgeleitet; neue Befunde eines Laufs gehen in einer Meldung hinaus, Erinnerungen wie bei jedem Befund. Abruffehler schweigen, nach drei Wochen ohne Erfolg meldet `versions:NAME:fetch`. Eine neue neueste Version steht zusätzlich als Ereignis `version_found` im Verlauf.
+Die Befunde gehen in den Matrix-Raum `MATRIX_ROOM_VERSIONS` (optional; ohne Angabe in den Alarmraum), getrennt von den übrigen Meldungen des Monitors. Die neuesten Versionen werden einmal täglich geholt, die Befunde (`versions:NAME:update`) bei jedem Monitorlauf aus Cache und laufender Version neu abgeleitet; neue Befunde eines Laufs gehen in einer Meldung hinaus, Erinnerungen wie bei jedem Befund. Abruffehler schweigen, nach drei Wochen ohne Erfolg meldet `versions:NAME:fetch`. Eine neue neueste Version steht zusätzlich als Ereignis `version_found` im Verlauf.

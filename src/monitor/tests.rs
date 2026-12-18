@@ -1455,13 +1455,13 @@ fn load_needs_its_minutes_and_a_marked_phase_doubles_the_limit() {
 }
 
 #[test]
-fn upstream_reports_a_differing_image_and_a_new_major_once_a_day() {
+fn upstream_reports_a_differing_image_once_a_day() {
     let b = server();
     let config = b.read("etc/axiom/config.toml");
     b.write(
         "etc/axiom/config.toml",
         &format!(
-            "{config}\n[[monitor.upstream]]\nname = \"immich\"\nrepo = \"immich-app/immich\"\nasset = \"docker-compose.yml\"\ncompose = \"/opt/immich.yml\"\nservice = \"database\"\ncontainer = \"immich\"\n"
+            "{config}\n[[monitor.upstream]]\nname = \"immich\"\nrepo = \"immich-app/immich\"\nasset = \"docker-compose.yml\"\ncompose = \"/opt/immich.yml\"\nservice = \"database\"\n"
         ),
     );
     b.write(
@@ -1478,15 +1478,10 @@ fn upstream_reports_a_differing_image_and_a_new_major_once_a_day() {
             "",
         ),
     );
-    b.runner.route(
-        "docker inspect --format {{.Config.Image}} immich",
-        crate::exec::Output::exited(0, "ghcr.io/immich-app/immich-server:v3\n", ""),
-    );
     let results = run_checks(&b, false);
     assert!(detail(&results, "upstream:immich:image").contains(
         "ours ghcr.io/immich-app/postgres:14-old, theirs ghcr.io/immich-app/postgres:14-new"
     ));
-    assert!(detail(&results, "upstream:immich:major").contains("new major version (running v3)"));
     assert!(find(&results, "upstream:immich:fetch").ok);
     // The second run of the day does not fetch again.
     let before = b
@@ -1503,18 +1498,13 @@ fn upstream_reports_a_differing_image_and_a_new_major_once_a_day() {
         .filter(|c| c.program == "curl" && c.display().contains("latest/download"))
         .count();
     assert_eq!(before, after);
-    // Our file follows upstream and the container runs v4: quiet.
+    // Our file follows upstream: quiet.
     b.write(
         "opt/immich.yml",
         "services:\n  database:\n    image: ghcr.io/immich-app/postgres:14-new\n",
     );
-    b.runner.route(
-        "docker inspect --format {{.Config.Image}} immich",
-        crate::exec::Output::exited(0, "x:v4\n", ""),
-    );
     let results = run_checks(&b, false);
     assert!(find(&results, "upstream:immich:image").ok);
-    assert!(find(&results, "upstream:immich:major").ok);
 }
 
 #[test]
@@ -1524,7 +1514,7 @@ fn a_failed_fetch_is_silent_for_three_weeks() {
     b.write(
         "etc/axiom/config.toml",
         &format!(
-            "{config}\n[[monitor.upstream]]\nname = \"immich\"\nrepo = \"immich-app/immich\"\nasset = \"docker-compose.yml\"\ncompose = \"/opt/immich.yml\"\nservice = \"database\"\ncontainer = \"immich\"\n"
+            "{config}\n[[monitor.upstream]]\nname = \"immich\"\nrepo = \"immich-app/immich\"\nasset = \"docker-compose.yml\"\ncompose = \"/opt/immich.yml\"\nservice = \"database\"\n"
         ),
     );
     // No route for curl: the fetch fails.
@@ -1705,4 +1695,51 @@ fn a_broken_versions_file_is_one_finding_and_the_rest_keeps_working() {
     let results = run_checks(&b, false);
     assert!(detail(&results, "versions:files").contains("bad.toml"));
     assert!(!find(&results, "versions:immich:update").ok);
+}
+
+#[test]
+fn version_findings_go_out_on_their_own_and_do_not_mix_with_alarms() {
+    use crate::notify::Level;
+    let settings = Settings::default();
+    let bench = Bench::new();
+    let zone = berlin();
+    let mut store = Store::default();
+    let results = [
+        CheckResult::fail_now("disk:/", "95% used"),
+        CheckResult::fail_now(
+            "versions:immich:update",
+            "Immich: 3.0.0 is out (running 2.4.1)",
+        ),
+        CheckResult::fail_now("versions:synapse:update", "Synapse: 1.121.0 is out"),
+    ];
+    let eval = store.evaluate(&results, &settings, NOW, &redact);
+    let reporter = |now| Reporter {
+        paths: &bench.paths,
+        notify: &bench.notify,
+        logger: &bench.logger,
+        hostname: "srv",
+        zone: &zone,
+        now,
+    };
+    reporter(NOW).report(&mut store, &eval);
+    let sent = bench.notify.sent();
+    assert_eq!(sent.len(), 2, "{sent:#?}");
+    let alarm = sent.iter().find(|m| m.0 == Level::Alert).unwrap();
+    assert!(!alarm.2.contains("Immich"), "{}", alarm.2);
+    let versions = sent.iter().find(|m| m.0 == Level::Versions).unwrap();
+    assert!(
+        versions.2.contains("Immich") && versions.2.contains("Synapse"),
+        "{}",
+        versions.2
+    );
+    assert!(!versions.2.contains("disk"), "{}", versions.2);
+    // Recovery of a version finding goes to the same room.
+    let eval = store.evaluate(
+        &[CheckResult::ok("versions:immich:update")],
+        &settings,
+        NOW + 600,
+        &redact,
+    );
+    reporter(NOW + 600).report(&mut store, &eval);
+    assert_eq!(bench.notify.sent().last().unwrap().0, Level::Versions);
 }

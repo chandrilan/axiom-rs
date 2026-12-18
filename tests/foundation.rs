@@ -38,6 +38,7 @@ fn settings() -> Settings {
         matrix_url: "https://matrix.example.org".to_owned(),
         room_info: "!i:example.org".to_owned(),
         room_alert: "!a:example.org".to_owned(),
+        room_versions: String::new(),
         matrix_token: "token-123456".to_owned(),
     }
 }

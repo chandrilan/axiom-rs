@@ -129,6 +129,28 @@ pub fn running(runner: &dyn Runner, paths: &Paths, component: &Component) -> Opt
             };
             parse(text, pattern)
         }
+        Running::Log { container } => {
+            let args = [
+                "logs".to_owned(),
+                "--tail".into(),
+                "500".into(),
+                container.clone(),
+            ];
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = runner
+                .run(&Command::new("docker", &args, Duration::from_secs(30)))
+                .ok()
+                .filter(Output::success)?;
+            // The newest start line wins; containers log to either stream.
+            let text = format!("{}\n{}", out.stdout, out.stderr);
+            let last = pattern?.captures_iter(&text).last()?;
+            parse(last.get(1)?.as_str(), None)
+        }
+        Running::OsRelease => {
+            let text = std::fs::read_to_string(paths.root().join("etc/os-release")).ok()?;
+            let line = text.lines().find_map(|l| l.strip_prefix("VERSION_ID="))?;
+            parse(line.trim_matches('"'), None)
+        }
         Running::Compose { file, service } => {
             let text =
                 std::fs::read_to_string(paths.root().join(file.trim_start_matches('/'))).ok()?;
@@ -139,5 +161,57 @@ pub fn running(runner: &dyn Runner, paths: &Paths, component: &Component) -> Opt
             program: name,
             args,
         } => parse(&program(runner, name, args)?, pattern),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+    use crate::versions::spec::load;
+
+    fn component(b: &Bench, text: &str) -> Component {
+        b.write("etc/axiom/versions.d/x.toml", text);
+        load(&b.paths).components.remove(0)
+    }
+
+    #[test]
+    fn the_newest_log_line_and_os_release_give_the_running_version() {
+        let b = Bench::new();
+        let c = component(
+            &b,
+            "[[component]]\npattern = 'lk-jwt-service version (\\S+)'\nlatest = { from = \"url\", url = \"https://example.org/v\" }\nrunning = { from = \"log\", container = \"lk-jwt\" }\n",
+        );
+        b.runner.route(
+            "docker logs --tail 500 lk-jwt",
+            Output::exited(0, "", "starting lk-jwt-service version 0.3.0\nrestart\nstarting lk-jwt-service version 0.4.1\nserving\n"),
+        );
+        assert_eq!(
+            running(b.runner.as_ref(), &b.paths, &c).unwrap().numbers,
+            [0, 4, 1]
+        );
+        let os = component(
+            &b,
+            "[[component]]\nlatest = { from = \"url\", url = \"https://example.org/v\" }\nrunning = { from = \"os-release\" }\n",
+        );
+        b.write(
+            "etc/os-release",
+            "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nVERSION_ID=\"13\"\nID=debian\n",
+        );
+        assert_eq!(
+            running(b.runner.as_ref(), &b.paths, &os).unwrap().numbers,
+            [13]
+        );
+    }
+
+    #[test]
+    fn a_log_source_without_pattern_is_a_problem() {
+        let b = Bench::new();
+        b.write(
+            "etc/axiom/versions.d/y.toml",
+            "[[component]]\nlatest = { from = \"url\", url = \"https://example.org/v\" }\nrunning = { from = \"log\", container = \"c\" }\n",
+        );
+        let loaded = load(&b.paths);
+        assert!(loaded.problems[0].contains("needs a 'pattern'"));
     }
 }

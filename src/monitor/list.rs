@@ -53,8 +53,6 @@ pub struct UpstreamWatch {
     /// Our compose file and the service whose `image:` is compared.
     pub compose: String,
     pub service: String,
-    /// The running container whose tag gives the major version.
-    pub container: String,
 }
 
 /// The parsed list; `problem` holds the last problem found (valid entries
@@ -165,7 +163,7 @@ fn read_upstream(item: &toml::Value) -> Result<UpstreamWatch, &'static str> {
     if table.keys().any(|k| {
         !matches!(
             k.as_str(),
-            "name" | "repo" | "asset" | "compose" | "service" | "container"
+            "name" | "repo" | "asset" | "compose" | "service"
         )
     }) {
         return Err("unknown key");
@@ -190,16 +188,12 @@ fn read_upstream(item: &toml::Value) -> Result<UpstreamWatch, &'static str> {
     let service = text("service")
         .filter(|s| name_ok(s, true, "_.-", 100))
         .ok_or("service is missing or invalid")?;
-    let container = text("container")
-        .filter(|c| name_ok(c, true, "_.-", 255))
-        .ok_or("container is missing or invalid")?;
     Ok(UpstreamWatch {
         name: name.to_owned(),
         repo: repo.to_owned(),
         asset: asset.to_owned(),
         compose: compose.to_owned(),
         service: service.to_owned(),
-        container: container.to_owned(),
     })
 }
 

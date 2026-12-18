@@ -45,6 +45,9 @@ pub enum Level {
     Info,
     /// Goes to the alert room, never collected.
     Alert,
+    /// Goes to the room of the version watcher (`MATRIX_ROOM_VERSIONS`;
+    /// the alert room if none is set), never collected.
+    Versions,
 }
 
 impl Level {
@@ -52,6 +55,7 @@ impl Level {
         match self {
             Self::Info => "INFO",
             Self::Alert => "ALERT",
+            Self::Versions => "VERSIONS",
         }
     }
 }
@@ -157,6 +161,8 @@ pub struct Settings {
     pub matrix_url: String,
     pub room_info: String,
     pub room_alert: String,
+    /// Empty: the version findings go to the alert room.
+    pub room_versions: String,
     pub matrix_token: String,
 }
 
@@ -179,6 +185,10 @@ impl Settings {
             matrix_url: get("MATRIX_URL")?,
             room_info: get("MATRIX_ROOM_INFO")?,
             room_alert: get("MATRIX_ROOM_ALERT")?,
+            room_versions: config
+                .text("MATRIX_ROOM_VERSIONS")
+                .unwrap_or_default()
+                .to_owned(),
             matrix_token: get("MATRIX_TOKEN")?,
         })
     }
@@ -445,6 +455,8 @@ impl<'a> Notifier<'a> {
         let room = match level {
             Level::Info => &self.settings.room_info,
             Level::Alert => &self.settings.room_alert,
+            Level::Versions if self.settings.room_versions.is_empty() => &self.settings.room_alert,
+            Level::Versions => &self.settings.room_versions,
         };
         // The same transaction id on every attempt: a lost reply must not
         // produce a duplicate message.

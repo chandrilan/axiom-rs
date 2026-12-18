@@ -203,6 +203,27 @@ impl Store {
     }
 }
 
+/// The findings of the version watcher.
+const VERSIONS_PREFIX: &str = "versions:";
+
+/// Splits an evaluation into the version findings and everything else.
+fn split_versions(eval: &Evaluation) -> (Evaluation, Evaluation) {
+    let part = |keep: bool| {
+        let pick = |keys: &[String]| -> Vec<String> {
+            keys.iter()
+                .filter(|k| k.starts_with(VERSIONS_PREFIX) == keep)
+                .cloned()
+                .collect()
+        };
+        Evaluation {
+            new: pick(&eval.new),
+            remind: pick(&eval.remind),
+            recovered: pick(&eval.recovered),
+        }
+    };
+    (part(true), part(false))
+}
+
 /// What reporting needs.
 pub struct Reporter<'a> {
     pub paths: &'a Paths,
@@ -272,7 +293,7 @@ impl Reporter<'_> {
         true
     }
 
-    fn alert_body(&self, store: &Store, eval: &Evaluation) -> String {
+    fn alert_body(&self, store: &Store, eval: &Evaluation, versions: bool) -> String {
         let at = |t: i64, p: &str| format_epoch(t, self.zone, p);
         let mut body = format!(
             "Host: {}\nTime: {}\n",
@@ -330,7 +351,12 @@ impl Reporter<'_> {
         }
         let others: Vec<_> = entries
             .iter()
-            .filter(|(k, e)| e.alerted > 0 && !eval.new.contains(k) && !eval.remind.contains(k))
+            .filter(|(k, e)| {
+                e.alerted > 0
+                    && !eval.new.contains(k)
+                    && !eval.remind.contains(k)
+                    && k.starts_with(VERSIONS_PREFIX) == versions
+            })
             .collect();
         if !others.is_empty() {
             body.push_str("\nOther open problems:\n");
@@ -342,15 +368,27 @@ impl Reporter<'_> {
     }
 
     /// Reports new problems and recoveries; the state changes only for what
-    /// was delivered.
+    /// was delivered. The findings of the version watcher go out on their
+    /// own, to their own room.
     pub fn report(&self, store: &mut Store, eval: &Evaluation) {
+        let (versions, rest): (Evaluation, Evaluation) = split_versions(eval);
+        self.report_part(store, &rest, false);
+        self.report_part(store, &versions, true);
+    }
+
+    fn report_part(&self, store: &mut Store, eval: &Evaluation, versions: bool) {
+        let (alert_level, recovery_level) = if versions {
+            (Level::Versions, Level::Versions)
+        } else {
+            (Level::Alert, Level::Info)
+        };
         if !eval.new.is_empty() || !eval.remind.is_empty() {
             let keys: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
             let (main, _) = split_follow_ups(&keys);
             let main: Vec<String> = main.into_iter().cloned().collect();
             let subject = format!("Monitoring: {}", join_keys(&main));
-            let body = self.alert_body(store, eval);
-            if self.deliver(Level::Alert, &subject, &body) {
+            let body = self.alert_body(store, eval, versions);
+            if self.deliver(alert_level, &subject, &body) {
                 for key in &eval.new {
                     if let Some(e) = store.entries.get_mut(key) {
                         e.alerted = self.now;
@@ -380,7 +418,7 @@ impl Reporter<'_> {
                     duration(self.now - first)
                 );
             }
-            if self.deliver(Level::Info, &subject, &body) {
+            if self.deliver(recovery_level, &subject, &body) {
                 for key in &eval.recovered {
                     store.entries.remove(key);
                 }

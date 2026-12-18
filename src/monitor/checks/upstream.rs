@@ -1,7 +1,8 @@
 //! Upstream release files (V-093): once a day the release file of a
 //! project is fetched and compared with our compose file; a differing
-//! `image:` line of the watched service and a new major version are
-//! reported. A failed fetch is no alarm; three weeks without a success are.
+//! `image:` line of the watched service is reported. (New versions of the
+//! software itself are the job of `versions.d`.) A failed fetch is no
+//! alarm; three weeks without a success are.
 
 use super::Ctx;
 use crate::exec::Command;
@@ -41,16 +42,6 @@ pub fn service_image(text: &str, service: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// The major version of a tag (`v3` and `3.1.2` give 3).
-fn major(tag: &str) -> Option<u64> {
-    let digits: String = tag
-        .trim_start_matches(|c: char| !c.is_ascii_digit())
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    digits.parse().ok()
 }
 
 /// The release tag in the final URL `.../download/<tag>/<asset>`.
@@ -172,35 +163,5 @@ fn one(ctx: &Ctx, watch: &UpstreamWatch) -> Vec<CheckResult> {
             ),
         ),
     });
-    let key = format!("upstream:{name}:major");
-    let running = ctx
-        .runner
-        .run(&Command::new(
-            "docker",
-            &[
-                "inspect",
-                "--format",
-                "{{.Config.Image}}",
-                watch.container.as_str(),
-            ],
-            Duration::from_secs(20),
-        ))
-        .ok()
-        .filter(crate::exec::Output::success)
-        .map(|o| o.stdout.trim().to_owned());
-    let running_tag = running
-        .as_deref()
-        .and_then(|i| i.rsplit_once(':'))
-        .map(|(_, t)| t);
-    match (running_tag.and_then(major), major(&tag)) {
-        (Some(have), Some(latest)) if latest > have => out.push(CheckResult::fail_now(
-            &key,
-            &format!(
-                "{} {tag} is out: a new major version (running v{have}); read the release notes before the jump (https://github.com/{}/releases/tag/{tag})",
-                watch.repo, watch.repo
-            ),
-        )),
-        _ => out.push(CheckResult::ok(&key)),
-    }
     out
 }
