@@ -101,6 +101,38 @@ pub(in crate::cli) fn health_run(
     }
 }
 
+/// `axiom apt [run [--dry-run]]` (V-089): the apt block of the server's updates
+/// on its own, for a machine without AIO and containers.
+pub(in crate::cli) fn apt_command(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    dry: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    crate::exec::require_tools(PRODUCTION_PATH, &["apt-get"])?;
+    let http = UreqHttp::new();
+    let facts = crate::record::Facts::from_env(paths);
+    let notifier = notifier(services, paths, &http, &facts)?;
+    let history = super::open_history(&services.logger, &paths.history_db());
+    let env = crate::job::Env {
+        paths,
+        runner: services.runner.as_ref(),
+        logger: &services.logger,
+        notify: &notifier,
+        history: history.as_ref(),
+        facts: &facts,
+        now: clock.now,
+        zone: clock.zone.clone(),
+        nightly_run_id: std::env::var("AXIOM_NIGHTLY_RUN_ID").ok(),
+    };
+    let locks = Locks::open(paths.lock_dir())?;
+    let held = locks.maintenance()?.ok_or_else(|| {
+        Error::failure("Another AXIOM maintenance run is active; the apt run was not started.")
+    })?;
+    crate::updates::aptjob::run(&env, &held, dry, out)
+}
+
 /// `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]|remove-incomplete NAME`.
 pub(in crate::cli) fn timeshift_command(
     services: &Services,

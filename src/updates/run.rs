@@ -240,6 +240,7 @@ impl Updates<'_> {
         }
         let plan = planned.plan.ok();
         let policy = apt::evaluate(planned.refresh_valid, plan.as_ref());
+        self.removals_allowed = policy.removals;
         if let Some(plan) = &plan {
             self.changes.clone_from(&plan.changes);
         }
@@ -299,8 +300,12 @@ impl Updates<'_> {
         } else {
             self.phase("apt-install");
             match self.apply_dist_upgrade() {
-                Ok(()) => "The apt dist-upgrade (--no-remove) completed."
-                    .clone_into(&mut self.apply_reason),
+                Ok(()) => if self.removals_allowed {
+                    "The apt dist-upgrade completed."
+                } else {
+                    "The apt dist-upgrade (--no-remove) completed."
+                }
+                .clone_into(&mut self.apply_reason),
                 Err(reason) => {
                     self.apply_reason.clone_from(&reason);
                     return Err(self.fail(

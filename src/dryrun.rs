@@ -335,7 +335,7 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
         Command::UpdatesRun => vec![
             "take the maintenance lock; the safety gate must be green".to_owned(),
             "try the AIO daily backup (exclusive lock 'aio-borg'; a busy repository skips Docker updates)".to_owned(),
-            "apt-get update and a simulated dist-upgrade; the policy allows only changes without removals".to_owned(),
+            "apt-get update and a simulated dist-upgrade; removals are allowed only for packages that the same plan replaces (V-089)".to_owned(),
             "Docker and containerd updates only with a confirmed AIO backup and a local backup today".to_owned(),
             "apt dist-upgrade, autoremove, clean".to_owned(),
             "restart the containers with the images pulled before the backup (docker compose up -d), check containers and endpoints, roll the images back on a failure, finish the rollback records".to_owned(),

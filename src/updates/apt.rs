@@ -33,6 +33,8 @@ pub struct Plan {
     pub changes: Vec<Change>,
     /// Packages that would be removed (`Remv`, `Purg`).
     pub removals: Vec<String>,
+    /// For each removal the packages apt names as its cause (`[a b]`).
+    pub removal_causes: Vec<Vec<String>>,
     /// Docker and containerd packages among all records.
     pub docker: Vec<String>,
     /// Whether the simulation holds any record.
@@ -67,6 +69,22 @@ fn valid_package(name: &str) -> bool {
             Regex::new(r"^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?$").expect("static pattern")
         })
         .is_match(name)
+}
+
+/// The packages in the second bracket of a `Remv` record: what makes apt
+/// remove it, e.g. `[libcamera-ipa:arm64 ]`.
+fn removal_causes(rest: &str) -> Vec<String> {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    let pattern = PATTERN
+        .get_or_init(|| Regex::new(r"\[[^\]]*\][ \t]*\[([^\]]*)\]").expect("static pattern"));
+    pattern
+        .captures(rest)
+        .map(|c| {
+            c[1].split_whitespace()
+                .map(|p| p.split(':').next().unwrap_or(p).to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn summary(line: &str) -> Option<(usize, usize)> {
@@ -138,6 +156,7 @@ pub fn parse_simulation(text: &str) -> Result<Plan, String> {
         plan.any = true;
         if removal {
             plan.removals.push(name.clone());
+            plan.removal_causes.push(removal_causes(rest));
         } else if let Some((old, new)) = versions(rest) {
             plan.changes.push(Change {
                 name: name.clone(),
@@ -163,6 +182,21 @@ pub fn parse_simulation(text: &str) -> Result<Plan, String> {
 }
 
 impl Plan {
+    /// True if there are removals and every one is caused by a package that
+    /// the same plan upgrades or installs (a library replaced by its new
+    /// version); Docker packages never qualify (V-089).
+    #[must_use]
+    pub fn removals_are_replacements(&self) -> bool {
+        !self.removals.is_empty()
+            && self.docker.iter().all(|d| !self.removals.contains(d))
+            && self.removal_causes.iter().all(|causes| {
+                !causes.is_empty()
+                    && causes
+                        .iter()
+                        .all(|cause| self.changes.iter().any(|c| &c.name == cause))
+            })
+    }
+
     /// The reason text of a valid simulation.
     #[must_use]
     pub fn reason(&self) -> &'static str {
@@ -192,6 +226,9 @@ pub struct Policy {
     pub reason: String,
     /// The plan has Docker or containerd packages (only with `Apply`).
     pub docker: bool,
+    /// The plan removes packages that the same plan replaces: `apt-get`
+    /// then runs without `--no-remove`.
+    pub removals: bool,
 }
 
 /// All or nothing: the whole plan of this run is installed or nothing is.
@@ -201,6 +238,7 @@ pub fn evaluate(refresh_valid: bool, plan: Option<&Plan>) -> Policy {
         mode,
         reason: reason.to_owned(),
         docker,
+        removals: false,
     };
     if !refresh_valid {
         return decide(
@@ -222,10 +260,22 @@ pub fn evaluate(refresh_valid: bool, plan: Option<&Plan>) -> Policy {
             "The apt simulation contains no package changes.",
             false,
         )
+    } else if plan.removals_are_replacements() {
+        Policy {
+            removals: true,
+            ..decide(
+                Mode::Apply,
+                &format!(
+                    "The plan removes only packages that it replaces ({}).",
+                    plan.removals.join(", ")
+                ),
+                !plan.docker.is_empty(),
+            )
+        }
     } else if !plan.removals.is_empty() {
         decide(
             Mode::Deferred,
-            "The plan would remove packages; AXIOM never removes packages, so all updates wait for the operator.",
+            "The plan would remove packages that it does not replace; AXIOM removes nothing else, so all updates wait for the operator.",
             false,
         )
     } else {
@@ -365,7 +415,7 @@ mod tests {
         assert_eq!(policy.mode, Mode::Deferred);
         assert_eq!(
             policy.reason,
-            "The plan would remove packages; AXIOM never removes packages, so all updates wait for the operator."
+            "The plan would remove packages that it does not replace; AXIOM removes nothing else, so all updates wait for the operator."
         );
     }
 
@@ -483,5 +533,32 @@ mod tests {
     fn the_recorded_needrestart_output_needs_no_reboot() {
         let text = crate::testing::fixture("needrestart-batch");
         assert!(!parse_needrestart(&text).unwrap().required());
+    }
+
+    /// The real simulation of the Pi (2026-12-18): a library is replaced by
+    /// its next version.
+    const PI_PLAN: &str = "Inst libcamera0.8 (0.8.0+rpt20261104-1 Raspberry Pi Foundation:stable [arm64]) []\nInst rpicam-apps-core [1.14.0-1] (1.15.0-1 Raspberry Pi Foundation:stable [arm64]) []\nInst librpicam-app1 [1.14.0-1] (1.15.0-1 Raspberry Pi Foundation:stable [arm64]) []\nRemv libcamera0.7 [0.7.2+rpt20261009-1] [libcamera-ipa:arm64 ]\nInst libcamera-ipa [0.7.2+rpt20261009-1] (0.8.0+rpt20261104-1 Raspberry Pi Foundation:stable [arm64])\n3 upgraded, 1 newly installed, 1 to remove and 0 not upgraded.\n";
+
+    #[test]
+    fn a_removal_that_the_plan_replaces_is_allowed() {
+        let plan = parse_simulation(PI_PLAN).unwrap();
+        assert_eq!(plan.removals, ["libcamera0.7"]);
+        assert_eq!(plan.removal_causes, [["libcamera-ipa"]]);
+        let policy = evaluate(true, Some(&plan));
+        assert_eq!(policy.mode, Mode::Apply);
+        assert!(policy.removals, "{}", policy.reason);
+    }
+
+    #[test]
+    fn other_removals_still_wait_for_the_operator() {
+        let unrelated = PI_PLAN.replace("[libcamera-ipa:arm64 ]", "[some-other:arm64 ]");
+        let plan = parse_simulation(&unrelated).unwrap();
+        assert_eq!(evaluate(true, Some(&plan)).mode, Mode::Deferred);
+        let docker = "Inst docker-ce [1] (2)\nRemv containerd.io [1] [docker-ce:arm64 ]\n1 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n";
+        let plan = parse_simulation(docker).unwrap();
+        assert_eq!(evaluate(true, Some(&plan)).mode, Mode::Deferred);
+        let none = "Remv old [1]\n0 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n";
+        let plan = parse_simulation(none).unwrap();
+        assert_eq!(evaluate(true, Some(&plan)).mode, Mode::Deferred);
     }
 }

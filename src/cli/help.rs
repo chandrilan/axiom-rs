@@ -209,6 +209,18 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom apps update --now"]
     ),
     command!(
+        "apt",
+        "NIGHTLY RUN AND UPDATES",
+        BOTH,
+        "System packages (apt) on their own",
+        [
+            ("", "Same as 'apt run --dry-run'"),
+            ("run", "Install the apt updates; never restarts"),
+            ("run --dry-run", "Show the plan and the decision")
+        ],
+        ["sudo axiom apt run --dry-run"]
+    ),
+    command!(
         "reboot",
         "NIGHTLY RUN AND UPDATES",
         SERVER,

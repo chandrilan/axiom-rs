@@ -559,7 +559,7 @@ fn the_help_is_the_documented_text() {
     assert!(out.starts_with("axiom schedule                         all jobs: schedule, next run"));
     assert!(
         out.ends_with(
-            "Jobs: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, disk-check.\n"
+            "Jobs: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, disk-check.\n"
         )
     );
     assert_eq!(out.lines().count(), 19);

@@ -1,0 +1,118 @@
+//! `axiom apt run` (V-089): the apt block on its own, for a machine that
+//! has no AIO and no containers (the storage-node). The same plan, the same
+//! policy and the same messages as the server's run; never a restart.
+
+use super::apt::{self, Mode};
+use super::aptblock::Apt;
+use crate::error::{Error, Result};
+use crate::job::Env;
+use crate::lock::MaintenanceLock;
+use crate::notify::Level;
+use std::io::Write;
+
+/// Plans, decides and (without `dry`) installs.
+///
+/// # Errors
+/// The refresh, the simulation or the installation failed; an alert went out.
+pub fn run(env: &Env<'_>, _proof: &MaintenanceLock, dry: bool, out: &mut dyn Write) -> Result<()> {
+    let block = Apt { runner: env.runner };
+    let planned = block.refresh_and_plan();
+    let plan = match (&planned.refresh_valid, planned.plan) {
+        (true, Ok(plan)) => plan,
+        (valid, plan) => {
+            let reason = match (valid, plan) {
+                (true, Err(why)) => why,
+                _ => planned.refresh_reason,
+            };
+            if !dry {
+                env.notify.notify(
+                    Level::Alert,
+                    "AXIOM apt refresh failed",
+                    &format!("{reason} No package installation was attempted."),
+                    None,
+                );
+            }
+            return Err(Error::failure(format!(
+                "apt refresh or simulation failed: {reason}"
+            )));
+        }
+    };
+    let policy = apt::evaluate(true, Some(&plan));
+    let list = |names: Vec<String>| {
+        if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    let changes = list(plan.changes.iter().map(|c| c.name.clone()).collect());
+    if dry {
+        let _ = writeln!(out, "Changes: {changes}");
+        let _ = writeln!(out, "Removals: {}", list(plan.removals.clone()));
+        let _ = writeln!(out, "Decision: {:?}. {}", policy.mode, policy.reason);
+        return Ok(());
+    }
+    match policy.mode {
+        Mode::None => {
+            env.logger.info("No apt package updates are available.");
+            Ok(())
+        }
+        Mode::Deferred => {
+            env.logger.warn(&policy.reason);
+            env.notify.notify(
+                Level::Alert,
+                "AXIOM apt updates deferred",
+                &policy.reason,
+                None,
+            );
+            Ok(())
+        }
+        Mode::Apply if policy.docker => {
+            let reason = "The plan contains Docker/containerd packages; they need the procedure of the server, so nothing is installed here.";
+            env.notify
+                .notify(Level::Alert, "AXIOM apt updates deferred", reason, None);
+            Ok(())
+        }
+        Mode::Apply => {
+            if let Err(reason) = block.apply(policy.removals) {
+                env.notify.notify(
+                    Level::Alert,
+                    "AXIOM apt transaction failed",
+                    &crate::error::sentence(&reason),
+                    None,
+                );
+                return Err(Error::failure(format!("apt transaction failed: {reason}")));
+            }
+            let mut problems = Vec::new();
+            for (name, output) in ["autoremove", "clean"].into_iter().zip(block.cleanup()) {
+                if !output.success() {
+                    problems.push(format!(
+                        "apt-get {name} failed with exit status {}.",
+                        output.status_number()
+                    ));
+                }
+            }
+            let due = env.paths.root().join("run/reboot-required").exists();
+            let mut body = format!(
+                "{} package(s) updated: {changes}. {}",
+                plan.changes.len(),
+                policy.reason
+            );
+            if due {
+                body.push_str(" A restart is due; this machine never restarts by itself.");
+            }
+            if problems.is_empty() {
+                env.notify
+                    .notify(Level::Info, "AXIOM apt updates completed", &body, None);
+            } else {
+                env.notify.notify(
+                    Level::Alert,
+                    "AXIOM apt updates completed with warnings",
+                    &format!("{body} Warnings: {}", problems.join(" ")),
+                    None,
+                );
+            }
+            Ok(())
+        }
+    }
+}

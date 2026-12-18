@@ -5,6 +5,8 @@
 
 mod aio;
 pub mod apt;
+mod aptblock;
+pub mod aptjob;
 pub mod containers;
 pub(crate) mod gate;
 mod rollback;
@@ -186,6 +188,8 @@ pub struct Updates<'a> {
     changes: Vec<Change>,
     containers_updated: u32,
     kinds: Kinds,
+    /// The policy allowed removals that the plan itself replaces.
+    removals_allowed: bool,
     crowdsec_reason: String,
     /// This run holds the marker on disk.
     marker: bool,
@@ -229,6 +233,7 @@ impl<'a> Updates<'a> {
             changes: Vec::new(),
             containers_updated: 0,
             kinds: Kinds::ALL,
+            removals_allowed: false,
             crowdsec_reason: "CrowdSec hub maintenance has not been attempted.".to_owned(),
             marker: false,
             hostname: hostname.to_owned(),

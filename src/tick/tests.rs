@@ -388,11 +388,11 @@ fn the_configuration_file_is_read_line_by_line() {
     for (text, error) in [
         (
             "nightly 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, disk-check",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, disk-check",
         ),
         (
             "backup = 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, disk-check",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, disk-check",
         ),
         (
             "nightly = 03:00\n\nnightly = 04:00\n",

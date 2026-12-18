@@ -3,8 +3,8 @@
 //! `WordPress` version.
 
 use super::Updates;
-use super::apt::{self, Plan};
-use crate::exec::{Command, Output, tail_lines};
+use super::aptblock::{Apt, Planned};
+use crate::exec::tail_lines;
 use crate::fsutil;
 use crate::job::RunFailure;
 use crate::log::Level as LogLevel;
@@ -17,123 +17,37 @@ const HEALTHCHECK_ROUNDS: u32 = 12;
 const HEALTHCHECK_DELAY: Duration = Duration::from_secs(15);
 const WORDPRESS_FILE_PATTERN: &str = r"^[0-9]+\.[0-9]+(\.[0-9]+)?[A-Za-z0-9.+~-]{0,20}$";
 
-/// The outcome of the index refresh and the simulation.
-pub(super) struct Planned {
-    pub refresh_valid: bool,
-    /// The reason text of the refresh (also used when the simulation fails).
-    pub refresh_reason: String,
-    pub plan: Result<Plan, String>,
-}
-
 impl Updates<'_> {
-    /// A call whose output may hold repository URLs or credentials: the
-    /// output is not logged.
-    fn capture(
-        &self,
-        limit: Duration,
-        program: &str,
-        args: &[&str],
-        noninteractive: bool,
-    ) -> Output {
-        let mut command = Command::new(program, args, limit);
-        if noninteractive {
-            command = command
-                .env("DEBIAN_FRONTEND", "noninteractive")
-                .env("NEEDRESTART_MODE", "l");
-        }
-        self.env
-            .runner
-            .run(&command)
-            .unwrap_or_else(|error| Output::exited(127, "", error.message()))
-    }
-
-    /// Refreshes the indexes, then simulates. A failed refresh invalidates
-    /// the plan and is never taken for an empty update set.
     pub(super) fn refresh_and_plan(&self) -> Planned {
-        let refresh = self.capture(Duration::from_mins(30), "apt-get", &["update"], false);
-        let status = refresh.status_number();
-        let failed_text = Regex::new(r"(?im)^(Err:|E:)|Failed to fetch|Some index files failed")
-            .expect("static pattern")
-            .is_match(&refresh.combined());
-        let reason = if status != 0 {
-            Some(format!("apt-get update failed with exit status {status}."))
-        } else if failed_text {
-            Some("apt-get update reported failed or incomplete repository indexes.".to_owned())
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            return Planned {
-                refresh_valid: false,
-                refresh_reason: reason,
-                plan: Err(
-                    "No plan is valid because apt-get update failed or was incomplete.".to_owned(),
-                ),
-            };
+        Apt {
+            runner: self.env.runner,
         }
-        Planned {
-            refresh_valid: true,
-            refresh_reason: "apt package indexes were refreshed successfully during this run."
-                .to_owned(),
-            plan: self.simulate_dist_upgrade(),
-        }
+        .refresh_and_plan()
     }
 
-    fn simulate_dist_upgrade(&self) -> Result<Plan, String> {
-        let output = self.command(Duration::from_mins(10), "apt-get", &["-s", "dist-upgrade"]);
-        let status = output.status_number();
-        if status != 0 {
-            return Err(format!(
-                "apt-get simulation failed with exit status {status}."
-            ));
-        }
-        apt::parse_simulation(&output.combined())
-    }
-
-    /// Installs the whole plan: `dist-upgrade` without removals. Needrestart
-    /// only lists what needs a restart; the one controlled reboot of the
-    /// night does the restarting.
+    /// Installs the whole plan; the policy says whether replacements of the
+    /// plan may remove their predecessors.
     pub(super) fn apply_dist_upgrade(&self) -> Result<(), String> {
-        let output = self.capture(
-            Duration::from_hours(2),
-            "apt-get",
-            &[
-                "-y",
-                "--no-remove",
-                "-o",
-                "Dpkg::Options::=--force-confdef",
-                "-o",
-                "Dpkg::Options::=--force-confold",
-                "dist-upgrade",
-            ],
-            true,
-        );
-        let status = output.status_number();
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(format!(
-                "The apt dist-upgrade (--no-remove) failed with exit status {status}."
-            ))
+        Apt {
+            runner: self.env.runner,
         }
+        .apply(self.removals_allowed)
     }
 
     /// `autoremove` and `clean`; a failure is a warning and an incident,
     /// never an abort.
     pub(super) fn cleanup_packages(&mut self) {
         let logger = self.env.logger;
+        let outputs = Apt {
+            runner: self.env.runner,
+        }
+        .cleanup();
         let mut statuses = [0, 0];
-        let steps: [(&str, &[&str], u64, bool); 2] = [
-            ("autoremove", &["-y", "autoremove"], 3600, true),
-            ("clean", &["clean"], 600, false),
-        ];
-        for (index, (name, args, seconds, noninteractive)) in steps.into_iter().enumerate() {
-            let output = self.capture(
-                Duration::from_secs(seconds),
-                "apt-get",
-                args,
-                noninteractive,
-            );
+        for (index, (name, output)) in ["autoremove", "clean"]
+            .into_iter()
+            .zip(&outputs)
+            .enumerate()
+        {
             let status = output.status_number();
             statuses[index] = status;
             if status != 0 {

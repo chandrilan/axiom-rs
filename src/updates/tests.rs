@@ -239,10 +239,7 @@ fn a_plan_with_removals_waits_for_the_operator() {
         (*level, title.as_str()),
         (Level::Alert, "AXIOM updates deferred")
     );
-    assert!(
-        text.starts_with("The plan would remove packages;"),
-        "{text}"
-    );
+    assert!(text.starts_with("The plan would remove packages"), "{text}");
     assert!(!rig.calls().iter().any(|c| c == DIST));
     assert!(!rig.marker_exists());
 }
@@ -1018,4 +1015,79 @@ fn update_kinds_are_read_from_only_and_skip() {
             .contains("unknown update kind")
     );
     assert!(Kinds::parse(&["--only"]).is_err());
+}
+
+mod apt_job {
+    use super::*;
+
+    const PI_PLAN: &str = "Inst libcamera0.8 (0.8.0 Pi:stable [arm64]) []\nRemv libcamera0.7 [0.7.2] [libcamera-ipa:arm64 ]\nInst libcamera-ipa [0.7.2] (0.8.0 Pi:stable [arm64])\n1 upgraded, 1 newly installed, 1 to remove and 0 not upgraded.\n";
+    const FREE: &str = "apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade";
+
+    fn job(rig: &Rig, dry: bool) -> (Result<(), crate::error::Error>, String) {
+        let env = rig.env(rig.bench.runner.as_ref());
+        let mut out = Vec::new();
+        let result = aptjob::run(&env, &rig.maintenance, dry, &mut out);
+        (result, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn a_removal_that_the_plan_replaces_runs_without_no_remove_and_never_restarts() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, PI_PLAN);
+        answer(&rig.bench.runner, FREE, 0, "done\n");
+        answer(&rig.bench.runner, "apt-get -y autoremove", 0, "");
+        answer(&rig.bench.runner, "apt-get clean", 0, "");
+        let (result, _) = job(&rig, false);
+        result.unwrap();
+        let calls = rig.calls();
+        assert!(calls.iter().any(|c| c == FREE), "{calls:?}");
+        assert!(!calls.iter().any(|c| c == DIST || c.contains("reboot")));
+        let sent = rig.sent();
+        let (level, title, _) = sent.last().unwrap();
+        assert_eq!(
+            (*level, title.as_str()),
+            (Level::Info, "AXIOM apt updates completed")
+        );
+    }
+
+    #[test]
+    fn a_foreign_removal_is_deferred_with_an_alert_and_installs_nothing() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, REMOVAL);
+        let (result, _) = job(&rig, false);
+        result.unwrap();
+        assert!(
+            !rig.calls()
+                .iter()
+                .any(|c| c.contains("dist-upgrade") && !c.contains("-s"))
+        );
+        let sent = rig.sent();
+        let (level, title, _) = sent.last().unwrap();
+        assert_eq!(
+            (*level, title.as_str()),
+            (Level::Alert, "AXIOM apt updates deferred")
+        );
+    }
+
+    #[test]
+    fn a_dry_run_only_shows_the_plan_and_the_decision() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, PI_PLAN);
+        let (result, out) = job(&rig, true);
+        result.unwrap();
+        assert!(out.contains("Removals: libcamera0.7"), "{out}");
+        assert!(out.contains("Decision: Apply"), "{out}");
+        assert!(!rig.calls().iter().any(|c| c == FREE));
+    }
+
+    #[test]
+    fn docker_packages_are_left_to_the_server() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, DOCKER);
+        let (result, _) = job(&rig, false);
+        result.unwrap();
+        assert!(!rig.calls().iter().any(|c| c == DIST || c == FREE));
+        let sent = rig.sent();
+        assert_eq!(sent.last().unwrap().1, "AXIOM apt updates deferred");
+    }
 }

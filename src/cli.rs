@@ -101,6 +101,7 @@ fn needs_alert(words: &[&str], unattended: bool, before: u32, now: u32) -> bool 
         [first, rest @ ..] => match *first {
             "backup" | "dyndns" | "health" | "previews" | "borg" | "timeshift" | "storage"
             | "signups" => true,
+            "apt" => rest.first() == Some(&"run"),
             "aio" | "reboot" | "tools" | "monitor" | "boot" | "updates" | "apps" => {
                 let wanted: &[&str] = match *first {
                     "aio" => &["backup"],
@@ -179,6 +180,9 @@ fn dispatch(
         }
     {
         words.push(sub);
+    }
+    if words == ["apt"] {
+        words = vec!["apt", "run", "--dry-run"];
     }
     if !matches!(
         words.as_slice(),
@@ -588,6 +592,21 @@ fn dispatch(
                     }
                     0
                 }
+                Err(error) => fail(err, &error),
+            }
+        }
+        ["apt", rest @ ..] if !matches!(rest, ["run"] | ["run", "--dry-run"]) => {
+            wrong_usage(err, "apt", rest)
+        }
+        ["apt", rest @ ..] => {
+            let dry = rest.len() == 2;
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::apt_command(&services, paths, clock, dry, out)
+            })();
+            match result {
+                Ok(()) => 0,
                 Err(error) => fail(err, &error),
             }
         }
