@@ -22,7 +22,9 @@ use std::time::Duration;
 
 /// The repositories, in lexical order as the lock rules demand.
 pub const REPOSITORIES: [&str; 2] = ["aio-borg", "manual-borg"];
-const WAIT_ATTEMPTS: u32 = 120;
+/// A check waits for a busy repository or AIO as long as it takes: a backup
+/// that lasts longer must not make the check give up.
+const WAIT_ATTEMPTS: u32 = u32::MAX;
 const WAIT_DELAY: Duration = Duration::from_mins(1);
 const QUICK_TIMEOUT: Duration = Duration::from_hours(8);
 const FULL_TIMEOUT: Duration = Duration::from_hours(72);
@@ -319,7 +321,7 @@ impl<'a> BorgCheck<'a> {
         })
     }
 
-    /// Waits for the exclusive repository lock; two hours at most.
+    /// Waits for the exclusive repository lock until it is free.
     fn acquire(&self, id: &str) -> Result<Option<crate::lock::Lock>> {
         for attempt in 1..=self.attempts {
             if let Some(lock) = self.locks.repository(id, LockMode::Exclusive)? {
@@ -344,9 +346,8 @@ impl<'a> BorgCheck<'a> {
                     if last_note.is_none_or(|t| now - t >= NOTE_EVERY) {
                         last_note = Some(now);
                         self.env.logger.info(&format!(
-                            "Borg check waits for Nextcloud AIO (state: {}), attempt {attempt} of {}, {}s apart.",
+                            "Borg check waits for Nextcloud AIO (state: {}), attempt {attempt}, {}s apart.",
                             found.state,
-                            self.attempts,
                             WAIT_DELAY.as_secs()
                         ));
                     }

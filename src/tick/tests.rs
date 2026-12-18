@@ -498,7 +498,7 @@ fn a_deferred_job_is_started_again_every_minute_for_half_an_hour() {
 }
 
 #[test]
-fn an_old_or_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
+fn a_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
     let rig = rig();
     rig.bench.write(
         STATE_DIR,
@@ -506,7 +506,7 @@ fn an_old_or_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
     );
     rig.bench.write(
         "run/axiom/defer-previews",
-        &format!("{}\n", at("2026-12-10T02:00:00Z")),
+        &format!("{}\n", at("2026-12-10T04:00:00Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
     assert_eq!(rig.bench.read("run/axiom/defer-previews"), "");
@@ -527,6 +527,22 @@ fn an_old_or_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
         !rig.bench.read("run/axiom/defer-previews").is_empty(),
         "kept for later"
     );
+}
+
+#[test]
+fn a_deferred_job_is_started_again_however_long_it_has_waited() {
+    let rig = rig();
+    rig.bench.write(
+        STATE_DIR,
+        &state_with(&["previews|2026-12-10T03:00|1796871600|started|"]),
+    );
+    // Deferred ten hours ago (a long backup): still retried.
+    rig.bench.write(
+        "run/axiom/defer-previews",
+        &format!("{}\n", at("2026-12-09T17:00:00Z")),
+    );
+    rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
+    assert!(rig.calls().iter().any(|c| c.1[0].1 == "previews"));
 }
 
 #[test]

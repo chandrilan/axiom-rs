@@ -31,8 +31,6 @@ use std::time::Duration;
 pub const MAX_SECONDS: u64 = 20;
 /// A monitor heartbeat older than this makes the tick start the monitor.
 pub const HEAL_SECONDS: i64 = 1800;
-/// A deferred job is started again every minute for at most this long.
-pub const RETRY_SECONDS: i64 = 1800;
 /// How long an overrun keeps the state word `overrun`.
 const OVERRUN_MEMORY: i64 = 3600;
 /// `PATH` of the tick and of what it starts, never the caller's.
@@ -574,7 +572,9 @@ impl Tick<'_> {
         if mode != Mode::Run {
             return;
         }
-        if stamp > self.now || self.now - stamp > RETRY_SECONDS {
+        // No time limit: the job runs as soon as it is free; the next regular
+        // slot of the job starts a fresh deferral.
+        if stamp > self.now {
             defer::clear(self.paths, name);
             return;
         }
