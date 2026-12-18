@@ -113,6 +113,21 @@ pub fn offsite_server(paths: &Paths, now: i64, overdue: Option<i64>, out: &mut d
     }
 }
 
+/// The version of the Pi next to this server's, with a hint if they differ.
+pub fn pi_version(paths: &Paths, now: i64, out: &mut dyn Write) {
+    match crate::offsite::pi_version(paths) {
+        Some((version, seen)) => {
+            let _ = writeln!(out, "pi-version: {version}, reported {}", ago(now, seen));
+            if let Some(note) = crate::offsite::pi_version_note(paths) {
+                let _ = writeln!(out, "  {note}");
+            }
+        }
+        None => {
+            let _ = writeln!(out, "pi-version: not reported yet");
+        }
+    }
+}
+
 /// What the Pi tells about its own work: pull, scrub, disk, snapshots.
 pub fn pi(paths: &Paths, mount: &str, now: i64, out: &mut dyn Write) {
     for (kind, label) in [("pull", "last pull"), ("scrub", "last scrub")] {

@@ -537,3 +537,28 @@ fn the_manifest_tells_the_pi_about_a_shared_repository() {
     });
     assert!(text.contains("stale=no\nshared_repository=yes\n"), "{text}");
 }
+
+#[test]
+fn the_pi_names_its_version_and_a_difference_is_worded() {
+    let rig = rig();
+    let paths = &rig.bench.paths;
+    assert!(pi_version_note(paths).is_none());
+    let own = env!("CARGO_PKG_VERSION");
+    rig.with(|o| o.serve(Some(PULL_USER), Some(&format!("axiom-hello {own}")), "1"))
+        .unwrap();
+    assert_eq!(pi_version(paths).unwrap().0, own);
+    assert!(pi_version_note(paths).is_none());
+    rig.with(|o| o.serve(Some(PULL_USER), Some("axiom-hello 0.0.1"), "1"))
+        .unwrap();
+    let note = pi_version_note(paths).unwrap();
+    assert!(note.contains("The Pi runs AXIOM 0.0.1"), "{note}");
+    assert!(
+        rig.with(|o| o.serve(Some(PULL_USER), Some("axiom-hello 1;rm"), "1"))
+            .is_err()
+    );
+    assert_eq!(pi_version(paths).unwrap().0, "0.0.1");
+    assert!(
+        rig.with(|o| o.serve(Some("someone"), Some("axiom-hello 1"), "1"))
+            .is_err()
+    );
+}

@@ -143,6 +143,12 @@ impl Paths {
         self.state_dir().join("last-offsite-pull")
     }
 
+    /// The AXIOM version the Pi reported at its last pull (`pi-version`).
+    #[must_use]
+    pub fn pi_version_file(&self) -> PathBuf {
+        self.state_dir().join("pi-version")
+    }
+
     /// The marker of a planned reboot (`planned-reboot`).
     #[must_use]
     pub fn planned_reboot_file(&self) -> PathBuf {

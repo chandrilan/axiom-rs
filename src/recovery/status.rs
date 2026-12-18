@@ -134,6 +134,7 @@ impl Status<'_> {
             return;
         }
         extras::offsite_server(paths, self.now, self.pull_overdue, out);
+        extras::pi_version(paths, self.now, out);
         let nightly = state_dir.join("last-nightly");
         match boot::state_value(&nightly, "status") {
             Some(status) => match boot::state_value(&nightly, "finished_at")

@@ -600,6 +600,10 @@ impl Nightly<'_> {
             format_duration(duration),
             summary.text
         );
+        if let Some(note) = crate::offsite::pi_version_note(self.paths) {
+            text.push(' ');
+            text.push_str(&note);
+        }
         let status;
         if self.reboot_requested(reboot_from) {
             // Boot recovery reports the summary after the restart.

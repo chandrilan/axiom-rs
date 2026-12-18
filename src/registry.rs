@@ -214,6 +214,12 @@ pub const ITEMS: &[Item] = &[
         "changes between two tool checks",
     ),
     item(
+        "pi-version",
+        State,
+        "offsite",
+        "the AXIOM version the Pi reported at its last pull",
+    ),
+    item(
         "last-offsite-pull",
         State,
         "offsite",

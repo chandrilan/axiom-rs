@@ -651,6 +651,9 @@ impl Offsite<'_> {
             ));
         }
         let request = request.unwrap_or_default();
+        if let Some(version) = request.strip_prefix(HELLO) {
+            return self.note_pi_version(version);
+        }
         if !valid_request(request) {
             return Err(Error::usage(
                 "Only a read-only rsync pull (rsync --server --sender) is served.",
@@ -855,6 +858,31 @@ pub fn monitor_last_run(paths: &crate::paths::Paths) -> String {
         .map_or_else(|| "none".to_owned(), |t| t.to_string())
 }
 
+/// The short request in which the Pi names its AXIOM version (V-102).
+pub const HELLO: &str = "axiom-hello ";
+
+/// What the server knows of the Pi's version: `(version, seen_at)`.
+#[must_use]
+pub fn pi_version(paths: &crate::paths::Paths) -> Option<(String, i64)> {
+    let file = paths.pi_version_file();
+    let version = crate::recovery::boot::state_value(&file, "version")?;
+    let seen = crate::recovery::boot::state_value(&file, "seen_at")?
+        .parse()
+        .ok()?;
+    Some((version, seen))
+}
+
+/// A sentence for the status and the night message if the Pi runs another
+/// AXIOM version than this server; `None` if equal or not yet known.
+#[must_use]
+pub fn pi_version_note(paths: &crate::paths::Paths) -> Option<String> {
+    let (version, _) = pi_version(paths)?;
+    let own = env!("CARGO_PKG_VERSION");
+    (version != own).then(|| {
+        format!("The Pi runs AXIOM {version}, this server {own}; update the older one (axiom self-update).")
+    })
+}
+
 /// `^rsync --server --sender [A-Za-z0-9 ._/=,@%+:~-]{0,900}$`
 #[must_use]
 pub fn valid_request(request: &str) -> bool {
@@ -880,6 +908,22 @@ pub struct Line {
 }
 
 impl Offsite<'_> {
+    /// V-102: keeps the version the Pi names; serves no data.
+    fn note_pi_version(&self, version: &str) -> Result<()> {
+        let valid = !version.is_empty()
+            && version.len() <= 40
+            && version
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c));
+        if !valid {
+            return Err(Error::usage("The version of the Pi is not a version."));
+        }
+        let body = format!("version={version}\nseen_at={}\n", (self.clock)());
+        write_atomic(&self.env.paths.pi_version_file(), body.as_bytes(), 0o600)
+            .map_err(|e| Error::failure(e.message()))?;
+        Ok(())
+    }
+
     /// The read-only rehearsal of the gate; never touches a lock.
     ///
     /// # Errors

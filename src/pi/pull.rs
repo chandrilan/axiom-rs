@@ -354,6 +354,30 @@ impl Pi<'_> {
         Ok(())
     }
 
+    /// V-102: tells the server which AXIOM this Pi runs. An older server does
+    /// not know the request and refuses it; that is no problem for the pull.
+    fn hello(&self) {
+        let port = PORT;
+        let key = KEY;
+        let request = format!("axiom-hello {}", env!("CARGO_PKG_VERSION"));
+        let _ = self.run(
+            "ssh",
+            &[
+                "-p",
+                port,
+                "-i",
+                key,
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=30",
+                TARGET,
+                &request,
+            ],
+            60,
+        );
+    }
+
     /// One rsync run. After a broken connection (V-114) the transfer resumes
     /// (`--partial`) up to five times with growing pauses, within the total
     /// time limit; the snapshot only comes after a complete transfer.
@@ -787,6 +811,7 @@ impl Pi<'_> {
             self.mount().display()
         ));
         let _ = std::fs::remove_file(self.backup_dir().join(MANIFEST));
+        self.hello();
         self.step("transfer from the server started (rsync over SSH; this takes as long as the changes need)");
         let transferred = match self.transfer() {
             Ok(transfer) => transfer,

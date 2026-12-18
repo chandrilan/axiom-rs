@@ -51,7 +51,7 @@ fn report(bench: &Bench, docker: bool) -> String {
 fn a_bare_system_reports_what_is_missing() {
     let bench = Bench::new();
     let out = report(&bench, false);
-    let head: Vec<&str> = out.lines().take(13).collect();
+    let head: Vec<&str> = out.lines().take(14).collect();
     assert_eq!(head[0], "AXIOM status");
     assert_eq!(head[1], "roles: service-node");
     assert!(
@@ -65,6 +65,7 @@ fn a_bare_system_reports_what_is_missing() {
             "last-recorded-boot: none",
             "running now: nothing",
             "offsite: no pull served yet",
+            "pi-version: not reported yet",
             "last-nightly: none",
             "active-run: none",
             "last-successful-backup: none",
@@ -75,11 +76,11 @@ fn a_bare_system_reports_what_is_missing() {
         ]
         .iter()
         .enumerate()
-        .map(|(i, want)| if i == 9 { head[12] } else { *want })
+        .map(|(i, want)| if i == 10 { head[13] } else { *want })
         .collect::<Vec<_>>()
         .as_slice()
     );
-    assert!(head[12].starts_with("managed-compose: list is missing ("));
+    assert!(head[13].starts_with("managed-compose: list is missing ("));
 }
 
 #[test]
@@ -128,7 +129,7 @@ fn a_busy_system_shows_boot_runs_ages_incidents_and_services() {
     );
     let out = report(&bench, true);
     let expected = format!(
-        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nplanned-reboot: marker exists\nrunning now: nothing\noffsite: no pull served yet\nlast-nightly: ok, finished 90s ago\nlast-interrupted-run: archived\n  run_id=r9\n  started_at=77\n  phase=boot-verify\n  status=interrupted\nlast-successful-backup: 3600s ago\nlast-successful-aio-backup: 7200s ago\nrecent incidents:\n  incident-20261203T030000-boot.txt\n  incident-20261204T030000-boot.txt\n  incident-20261205T030000-boot.txt\n  incident-20261206T030000-boot.txt\n  incident-20261207T030000-boot.txt\naio-state: idle ("
+        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nplanned-reboot: marker exists\nrunning now: nothing\noffsite: no pull served yet\npi-version: not reported yet\nlast-nightly: ok, finished 90s ago\nlast-interrupted-run: archived\n  run_id=r9\n  started_at=77\n  phase=boot-verify\n  status=interrupted\nlast-successful-backup: 3600s ago\nlast-successful-aio-backup: 7200s ago\nrecent incidents:\n  incident-20261203T030000-boot.txt\n  incident-20261204T030000-boot.txt\n  incident-20261205T030000-boot.txt\n  incident-20261206T030000-boot.txt\n  incident-20261207T030000-boot.txt\naio-state: idle ("
     );
     assert!(out.starts_with(&expected), "{out}");
     assert!(out.contains("\nservices running in /srv/a/compose.yml: web, db\nservices running in /srv/b/compose.yml: none\n"), "{out}");
@@ -224,7 +225,7 @@ fn the_report_has_the_shape_of_the_bash_report_on_the_server() {
     let out = report(&bench, false);
     assert!(out.ends_with("tick: ok, last tick 27s ago\n"), "{out}");
     let wanted = format!(
-        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nrunning now: nothing\noffsite: no pull served yet\nlast-nightly: ok, finished 62054s ago\nlast-interrupted-run: archived\n  run_id=20261125T030434-4118133\n  started_at=1795572275\n  phase=restore-managed-compose\n  status=failed\nlast-successful-backup: 62782s ago\nlast-successful-aio-backup: 62173s ago\nincidents: none\n"
+        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nrunning now: nothing\noffsite: no pull served yet\npi-version: not reported yet\nlast-nightly: ok, finished 62054s ago\nlast-interrupted-run: archived\n  run_id=20261125T030434-4118133\n  started_at=1795572275\n  phase=restore-managed-compose\n  status=failed\nlast-successful-backup: 62782s ago\nlast-successful-aio-backup: 62173s ago\nincidents: none\n"
     );
     assert!(out.starts_with(&wanted), "{out}");
     let lines: Vec<&str> = out.lines().collect();
