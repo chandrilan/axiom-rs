@@ -45,6 +45,12 @@ fn parse_line(line: &str) -> Option<Parsed> {
         return None;
     };
     check_ident(&kind, "event kind").ok()?;
+    // `wtc` was Watchtower's per-container event (V-137).
+    let kind = if kind == "wtc" {
+        "ctu".to_owned()
+    } else {
+        kind
+    };
     let run = match object.remove("run") {
         None => None,
         Some(Value::String(text)) => Some(text),

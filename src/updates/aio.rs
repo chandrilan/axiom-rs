@@ -211,7 +211,7 @@ impl<'a> Updates<'a> {
                 env.facts
                     .add(env.logger, "aio_update", &format!("{name}|{id}"));
                 self.history(
-                    "wtc",
+                    "ctu",
                     &[
                         ("n", Value::from(name.clone())),
                         ("img", Value::from("aio")),

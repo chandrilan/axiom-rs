@@ -483,7 +483,7 @@ mod aio_record {
 
     fn updated(rig: &Rig) -> Vec<String> {
         let query = Query {
-            kind: Some("wtc".to_owned()),
+            kind: Some("ctu".to_owned()),
             since: None,
             until: None,
         };
@@ -1021,7 +1021,7 @@ mod containers_two_phase {
                 .contains(&"AXIOM containers updated in a night that did not finish".to_owned())
         );
         let query = crate::history::Query {
-            kind: Some("wtc".to_owned()),
+            kind: Some("ctu".to_owned()),
             since: None,
             until: None,
         };

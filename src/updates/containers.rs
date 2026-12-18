@@ -273,7 +273,7 @@ impl Updates<'_> {
     }
 }
 
-/// The facts for the night's message and one history event `wtc` per
+/// The facts for the night's message and one history event `ctu` per
 /// container that runs a new image.
 fn record_changed(env: &Env<'_>, changed: &[Changed]) {
     for c in changed {
@@ -297,7 +297,7 @@ fn record_changed(env: &Env<'_>, changed: &[Changed]) {
             if !c.new_version.is_empty() {
                 fields.push(("nv", Value::from(c.new_version.clone())));
             }
-            history.record(env.logger, env.now, "wtc", None, &fields);
+            history.record(env.logger, env.now, "ctu", None, &fields);
         }
     }
 }
