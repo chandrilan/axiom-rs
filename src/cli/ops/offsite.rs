@@ -119,13 +119,21 @@ pub(in crate::cli) fn storage(
         send: &send,
         say: &say,
     };
+    // The end of a real pull or scrub is noted for `axiom status`.
+    let note = |kind: &str, code: i32| {
+        if code != crate::pi::EXIT_BUSY {
+            crate::recovery::status::extras::record_pi_run(paths, kind, code, now());
+        }
+        code
+    };
     match command {
         "pull" if rest == ["--dry-run"] => pi.pull_dry(),
-        "pull" if rest.is_empty() => pi.pull(),
+        "pull" if rest.is_empty() => note("pull", pi.pull()),
         "pull" => {
             let _ = writeln!(err, "axiom: storage pull takes only --dry-run.");
             2
         }
+        "scrub" if rest.is_empty() => note("scrub", pi.scrub(rest)),
         "scrub" => pi.scrub(rest),
         _ => pi.disk_check(rest == ["--boot"]),
     }

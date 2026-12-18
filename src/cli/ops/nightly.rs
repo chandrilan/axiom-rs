@@ -92,6 +92,15 @@ pub(in crate::cli) fn status(
             &services.config,
             paths,
         )),
+        mount: services
+            .config
+            .text("STORAGE_MOUNT")
+            .unwrap_or(crate::pi::MOUNT),
+        pull_overdue: services
+            .config
+            .text("OFFSITE_PULL_OVERDUE_SECONDS")
+            .and_then(|v| v.parse().ok())
+            .or(Some(259_200)),
     };
     let mut buffer = Vec::new();
     report.report(&schedule, &mut buffer);

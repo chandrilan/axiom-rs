@@ -39,6 +39,8 @@ fn report(bench: &Bench, docker: bool) -> String {
         dyndns: None,
         roles: crate::roles::Roles::of(&[crate::roles::Role::Service]),
         repositories: crate::borgcheck::repository_ids(false),
+        mount: crate::pi::MOUNT,
+        pull_overdue: Some(259_200),
     };
     let mut out = Vec::new();
     status.report(&schedule, &mut out);
@@ -49,7 +51,7 @@ fn report(bench: &Bench, docker: bool) -> String {
 fn a_bare_system_reports_what_is_missing() {
     let bench = Bench::new();
     let out = report(&bench, false);
-    let head: Vec<&str> = out.lines().take(11).collect();
+    let head: Vec<&str> = out.lines().take(13).collect();
     assert_eq!(head[0], "AXIOM status");
     assert_eq!(head[1], "roles: service-node");
     assert!(
@@ -61,6 +63,8 @@ fn a_bare_system_reports_what_is_missing() {
         &head[3..],
         [
             "last-recorded-boot: none",
+            "running now: nothing",
+            "offsite: no pull served yet",
             "last-nightly: none",
             "active-run: none",
             "last-successful-backup: none",
@@ -71,11 +75,11 @@ fn a_bare_system_reports_what_is_missing() {
         ]
         .iter()
         .enumerate()
-        .map(|(i, want)| if i == 7 { head[10] } else { *want })
+        .map(|(i, want)| if i == 9 { head[12] } else { *want })
         .collect::<Vec<_>>()
         .as_slice()
     );
-    assert!(head[10].starts_with("managed-compose: list is missing ("));
+    assert!(head[12].starts_with("managed-compose: list is missing ("));
 }
 
 #[test]
@@ -124,7 +128,7 @@ fn a_busy_system_shows_boot_runs_ages_incidents_and_services() {
     );
     let out = report(&bench, true);
     let expected = format!(
-        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nplanned-reboot: marker exists\nlast-nightly: ok, finished 90s ago\nlast-interrupted-run: archived\n  run_id=r9\n  started_at=77\n  phase=boot-verify\n  status=interrupted\nlast-successful-backup: 3600s ago\nlast-successful-aio-backup: 7200s ago\nrecent incidents:\n  incident-20261203T030000-boot.txt\n  incident-20261204T030000-boot.txt\n  incident-20261205T030000-boot.txt\n  incident-20261206T030000-boot.txt\n  incident-20261207T030000-boot.txt\naio-state: idle ("
+        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nplanned-reboot: marker exists\nrunning now: nothing\noffsite: no pull served yet\nlast-nightly: ok, finished 90s ago\nlast-interrupted-run: archived\n  run_id=r9\n  started_at=77\n  phase=boot-verify\n  status=interrupted\nlast-successful-backup: 3600s ago\nlast-successful-aio-backup: 7200s ago\nrecent incidents:\n  incident-20261203T030000-boot.txt\n  incident-20261204T030000-boot.txt\n  incident-20261205T030000-boot.txt\n  incident-20261206T030000-boot.txt\n  incident-20261207T030000-boot.txt\naio-state: idle ("
     );
     assert!(out.starts_with(&expected), "{out}");
     assert!(out.contains("\nservices running in /srv/a/compose.yml: web, db\nservices running in /srv/b/compose.yml: none\n"), "{out}");
@@ -220,7 +224,7 @@ fn the_report_has_the_shape_of_the_bash_report_on_the_server() {
     let out = report(&bench, false);
     assert!(out.ends_with("tick: ok, last tick 27s ago\n"), "{out}");
     let wanted = format!(
-        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nlast-nightly: ok, finished 62054s ago\nlast-interrupted-run: archived\n  run_id=20261125T030434-4118133\n  started_at=1795572275\n  phase=restore-managed-compose\n  status=failed\nlast-successful-backup: 62782s ago\nlast-successful-aio-backup: 62173s ago\nincidents: none\n"
+        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nrunning now: nothing\noffsite: no pull served yet\nlast-nightly: ok, finished 62054s ago\nlast-interrupted-run: archived\n  run_id=20261125T030434-4118133\n  started_at=1795572275\n  phase=restore-managed-compose\n  status=failed\nlast-successful-backup: 62782s ago\nlast-successful-aio-backup: 62173s ago\nincidents: none\n"
     );
     assert!(out.starts_with(&wanted), "{out}");
     let lines: Vec<&str> = out.lines().collect();
@@ -231,4 +235,73 @@ fn the_report_has_the_shape_of_the_bash_report_on_the_server() {
             .unwrap_or_else(|| panic!("{needle}: {out}"))
     };
     assert!(at("borg-check aio-borg: ok (quick), 108 h ago") < at("tick:"));
+}
+
+#[test]
+fn what_runs_now_comes_from_the_locks() {
+    use crate::lock::Mode;
+    let bench = Bench::new();
+    assert!(report(&bench, false).contains("running now: nothing\n"));
+    let locks = Locks::open(bench.paths.lock_dir()).unwrap();
+    let _nightly = locks
+        .acquire("nightly", Mode::Exclusive, Duration::ZERO)
+        .unwrap();
+    let _job = locks
+        .acquire("job-demo", Mode::Exclusive, Duration::ZERO)
+        .unwrap();
+    let out = report(&bench, false);
+    assert!(
+        out.contains("running now: nightly run; job demo\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_server_names_the_last_pull_and_marks_a_late_one() {
+    let bench = Bench::new();
+    assert!(report(&bench, false).contains("offsite: no pull served yet\n"));
+    bench.write(
+        "var/lib/axiom/last-offsite-pull",
+        &format!("served_at={}\n", NOW - 7200),
+    );
+    assert!(report(&bench, false).contains("offsite: last pull served 2 h ago\n"));
+    bench.write(
+        "var/lib/axiom/last-offsite-pull",
+        &format!("served_at={}\n", NOW - 400_000),
+    );
+    assert!(report(&bench, false).contains("(OVERDUE)"));
+}
+
+#[test]
+fn the_pi_shows_its_jobs_disk_and_snapshots() {
+    let bench = Bench::new();
+    let show = |bench: &Bench| {
+        let mut out = Vec::new();
+        extras::pi(&bench.paths, crate::pi::MOUNT, NOW, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+    let empty = show(&bench);
+    assert!(empty.contains("last pull: no result yet") && empty.contains("snapshots: none found"));
+    extras::record_pi_run(&bench.paths, "pull", 0, NOW - 3600 * 5);
+    extras::record_pi_run(&bench.paths, "scrub", 1, NOW - 60 * 30);
+    bench.write(
+        "var/lib/offsite-disk-check/last-dump",
+        &format!("dumped_at={}\ndisk=mounted\n", NOW - 600),
+    );
+    let mount = crate::pi::MOUNT.trim_start_matches('/');
+    for name in ["2026-12-16_0300", "2026-12-17_0300"] {
+        std::fs::create_dir_all(bench.paths.root().join(mount).join("@snapshots").join(name))
+            .unwrap();
+    }
+    let out = show(&bench);
+    assert!(out.contains("last pull: ok, 5 h ago"), "{out}");
+    assert!(out.contains("last scrub: failed, 30 min ago"), "{out}");
+    assert!(
+        out.contains("backup disk: mounted (checked 10 min ago)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("snapshots: 2, newest 2026-12-17_0300"),
+        "{out}"
+    );
 }

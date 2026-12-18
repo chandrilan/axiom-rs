@@ -1,0 +1,174 @@
+//! The parts of `axiom status` for the second copy and for what runs now
+//! (V-088, V-118). Everything is read from files and locks; a missing piece
+//! is shown as missing, never as an error.
+
+use crate::lock::Locks;
+use crate::paths::Paths;
+use std::fs;
+use std::io::Write;
+
+use super::super::boot::state_value;
+
+/// A lock that is held and the words for it.
+const SERVER_LOCKS: &[(&str, &str)] = &[
+    ("nightly", "nightly run"),
+    (
+        "maintenance",
+        "a changing run (backup, updates, reboot or setup)",
+    ),
+    (
+        "manual-borg",
+        "local Borg repository in use (backup or check)",
+    ),
+    (
+        "aio-borg",
+        "AIO Borg repository in use (AIO backup, updates or check)",
+    ),
+    (
+        "offsite-session",
+        "offsite session (the Pi fetches the backup)",
+    ),
+    ("monitor", "monitor run"),
+    ("dyndns", "DynDNS update"),
+    ("previews", "previews run"),
+    ("signups", "signups job"),
+];
+
+/// The locks of the jobs on the Pi (`/run`).
+const PI_LOCKS: &[(&str, &str)] = &[
+    ("offsite-pull", "pull of the backup"),
+    ("offsite-scrub", "Btrfs scrub"),
+    ("offsite-disk-check", "check of the backup disk"),
+];
+
+fn is_held_in(dir: &std::path::Path, name: &str) -> bool {
+    Locks::open(dir.to_path_buf()).is_ok_and(|locks| locks.is_held(name))
+}
+
+/// "running now: …" on this machine; "nothing" if no lock is held.
+pub fn running(paths: &Paths, out: &mut dyn Write) {
+    let mut found: Vec<String> = Vec::new();
+    let dir = paths.lock_dir();
+    for (name, what) in SERVER_LOCKS {
+        if is_held_in(&dir, name) {
+            found.push((*what).to_owned());
+        }
+    }
+    if let Ok(entries) = fs::read_dir(&dir) {
+        let mut jobs: Vec<String> = entries
+            .filter_map(std::result::Result::ok)
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.strip_suffix(".lock")
+                    .filter(|n| n.starts_with("job-"))
+                    .map(str::to_owned)
+            })
+            .filter(|n| is_held_in(&dir, n))
+            .collect();
+        jobs.sort();
+        found.extend(jobs.iter().map(|n| format!("job {}", &n["job-".len()..])));
+    }
+    let run = paths.root().join("run");
+    for (name, what) in PI_LOCKS {
+        if is_held_in(&run, name) {
+            found.push((*what).to_owned());
+        }
+    }
+    if found.is_empty() {
+        let _ = writeln!(out, "running now: nothing");
+    } else {
+        let _ = writeln!(out, "running now: {}", found.join("; "));
+    }
+}
+
+fn ago(now: i64, then: i64) -> String {
+    let seconds = (now - then).max(0);
+    match seconds {
+        0..=119 => format!("{seconds} s ago"),
+        120..=7199 => format!("{} min ago", seconds / 60),
+        7200..=172_799 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} d ago", seconds / 86400),
+    }
+}
+
+fn epoch(value: Option<String>) -> Option<i64> {
+    value.and_then(|v| v.parse().ok())
+}
+
+/// The second copy as the server sees it: the last pull it served.
+pub fn offsite_server(paths: &Paths, now: i64, overdue: Option<i64>, out: &mut dyn Write) {
+    match epoch(state_value(&paths.offsite_pull_file(), "served_at")) {
+        Some(at) => {
+            let late = overdue.is_some_and(|limit| now - at > limit);
+            let _ = writeln!(
+                out,
+                "offsite: last pull served {}{}",
+                ago(now, at),
+                if late { " (OVERDUE)" } else { "" }
+            );
+        }
+        None => {
+            let _ = writeln!(out, "offsite: no pull served yet");
+        }
+    }
+}
+
+/// What the Pi tells about its own work: pull, scrub, disk, snapshots.
+pub fn pi(paths: &Paths, mount: &str, now: i64, out: &mut dyn Write) {
+    for (kind, label) in [("pull", "last pull"), ("scrub", "last scrub")] {
+        let file = paths.state_dir().join(format!("last-pi-{kind}"));
+        let status = state_value(&file, "status");
+        let finished = epoch(state_value(&file, "finished_at"));
+        match (status, finished) {
+            (Some(status), Some(at)) => {
+                let _ = writeln!(out, "{label}: {status}, {}", ago(now, at));
+            }
+            _ => {
+                let _ = writeln!(out, "{label}: no result yet");
+            }
+        }
+    }
+    let dump = paths.root().join("var/lib/offsite-disk-check/last-dump");
+    match (
+        state_value(&dump, "disk"),
+        epoch(state_value(&dump, "dumped_at")),
+    ) {
+        (Some(disk), Some(at)) => {
+            let _ = writeln!(out, "backup disk: {disk} (checked {})", ago(now, at));
+        }
+        _ => {
+            let _ = writeln!(out, "backup disk: no check recorded yet");
+        }
+    }
+    let snapshots = paths
+        .root()
+        .join(mount.trim_start_matches('/'))
+        .join("@snapshots");
+    let mut names: Vec<String> = fs::read_dir(&snapshots)
+        .into_iter()
+        .flatten()
+        .filter_map(std::result::Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    match names.last() {
+        Some(newest) => {
+            let _ = writeln!(out, "snapshots: {}, newest {newest}", names.len());
+        }
+        None => {
+            let _ = writeln!(out, "snapshots: none found in {}", snapshots.display());
+        }
+    }
+}
+
+/// Notes the end of a Pi job for `status` (not for dry runs or a busy lock).
+pub fn record_pi_run(paths: &Paths, kind: &str, code: i32, now: i64) {
+    let body = format!(
+        "status={}\nfinished_at={now}\n",
+        if code == 0 { "ok" } else { "failed" }
+    );
+    let dir = paths.state_dir();
+    let _ = crate::fsutil::create_private_dir(&dir);
+    let _ =
+        crate::fsutil::write_atomic(&dir.join(format!("last-pi-{kind}")), body.as_bytes(), 0o600);
+}

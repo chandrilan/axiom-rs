@@ -19,6 +19,8 @@ use std::time::Duration;
 
 use super::boot;
 
+pub mod extras;
+
 /// What the report reads.
 pub struct Status<'a> {
     pub paths: &'a Paths,
@@ -35,6 +37,10 @@ pub struct Status<'a> {
     pub roles: crate::roles::Roles,
     /// The Borg repositories of this mode (V-121).
     pub repositories: &'static [&'static str],
+    /// The mount point of the backup disk on a storage-node.
+    pub mount: &'a str,
+    /// `OFFSITE_PULL_OVERDUE_SECONDS`, to mark a late pull.
+    pub pull_overdue: Option<i64>,
 }
 
 fn epoch(text: &str) -> Option<i64> {
@@ -119,10 +125,15 @@ impl Status<'_> {
         if paths.planned_reboot_file().exists() {
             let _ = writeln!(out, "planned-reboot: marker exists");
         }
+        extras::running(paths, out);
+        if self.roles.has(crate::roles::Role::Storage) {
+            extras::pi(paths, self.mount, self.now, out);
+        }
         if !self.roles.has(crate::roles::Role::Service) {
             let _ = schedule.status(out);
             return;
         }
+        extras::offsite_server(paths, self.now, self.pull_overdue, out);
         let nightly = state_dir.join("last-nightly");
         match boot::state_value(&nightly, "status") {
             Some(status) => match boot::state_value(&nightly, "finished_at")
