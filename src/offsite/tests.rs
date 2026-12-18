@@ -72,6 +72,7 @@ fn rig() -> Rig {
             max_age: 129_600,
             max_session: 28_800,
             shared: false,
+            aio_folder: "nextcloud-aio".to_owned(),
         },
     }
 }
@@ -98,7 +99,7 @@ impl Rig {
         let offsite = Offsite {
             env: &env,
             locks: &self.locks,
-            settings: self.settings,
+            settings: self.settings.clone(),
             hostname: "srv",
             owner: OwnerCheck::Ignore,
             sleep: &sleep,
@@ -156,6 +157,32 @@ fn only_a_read_only_rsync_pull_is_a_valid_request() {
         "rsync --server --sender {}",
         "a".repeat(901)
     )));
+}
+
+#[test]
+fn the_folder_of_the_aio_repository_comes_from_the_configuration() {
+    let config = |text: &str| {
+        let base = "CONFIG_VERSION = 1\nROLES = [\"service-node\"]\nHOSTNAME = \"srv\"\nEMAIL_ADDRESS = \"a@b.c\"\nMATRIX_URL = \"https://m.example\"\nMATRIX_ROOM_INFO = \"!i:e\"\nMATRIX_ROOM_ALERT = \"!a:e\"\nBORG_REPO = \"/b\"\n";
+        let local: toml::Table = format!("{base}{text}").parse().unwrap();
+        let secret: toml::Table =
+            "BORG_PASSPHRASE = \"passphrase1\"\nMATRIX_TOKEN = \"token-abcdef\"\n"
+                .parse()
+                .unwrap();
+        crate::config::Config::from_tables(&local, &secret).unwrap()
+    };
+    let paths = crate::paths::Paths::system();
+    let mount = paths.backup_mount().display().to_string();
+    let folder = |text: &str| crate::borgcheck::aio_folder(&config(text), &paths);
+    assert_eq!(folder(""), "nextcloud-aio");
+    assert_eq!(
+        folder(&format!("AIO_BORG_REPO = \"{mount}/server-backup/borg\"")),
+        "server-backup"
+    );
+    // A path of another shape keeps the default.
+    assert_eq!(
+        folder("AIO_BORG_REPO = \"/elsewhere/borg\""),
+        "nextcloud-aio"
+    );
 }
 
 #[test]
@@ -242,7 +269,7 @@ fn the_manifest_carries_the_gate_result() {
         "{text}"
     );
     assert!(
-        text.contains("gate=passed\nstale=no\nshared_repository=no\nmax_age_seconds=129600\n"),
+        text.contains("gate=passed\nstale=no\nshared_repository=no\naio_folder=nextcloud-aio\nmax_age_seconds=129600\n"),
         "{text}"
     );
     assert!(text.contains("aio_backup_run_id=A1\n"), "{text}");

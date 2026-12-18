@@ -119,6 +119,10 @@ Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite
 
 AXIOM entscheidet allein, was bleibt: `BACKUP_KEEP_DAILY` (30) und `BACKUP_KEEP_MONTHLY` (6). Liegen AXIOMs Archive und die von AIO im selben Repository, werden beide als gemeinsamer Sicherungsstand behandelt und gemeinsam abgelaufen (`borg delete`, danach `borg compact`). Damit AIO nicht vorher selbst löscht, setzt man im Master-Container `BORG_RETENTION_POLICY="--keep-within=3650d"` (Container danach neu anlegen; es gehen keine Daten verloren).
 
+## Repository-Ordner umbenennen (V-132)
+
+Der Ordner über `borg` (heute `nextcloud-aio`) kann neutral heißen, z. B. `server-backup`. Reihenfolge: (1) kein Lauf aktiv (`sudo axiom status`), (2) auf dem Server `sudo mv /mnt/data-backup/nextcloud-aio /mnt/data-backup/server-backup`, (3) im AIO-Interface den Backup-Ort auf `/mnt/data-backup/server-backup` setzen und „reset backup location“ drücken, (4) `BORG_REPO` und `AIO_BORG_REPO` in `config.toml` auf `/mnt/data-backup/server-backup/borg`, (5) `sudo axiom config validate && sudo axiom check`, (6) auf dem Pi den Ordner im Sicherungsvolume einmal umbenennen, bevor der nächste Zug läuft (sonst wird alles neu übertragen). Der Pi liest den neuen Namen aus dem Manifest des Servers.
+
 ## Typische Störungen
 
 | Symptom | Nachsehen / tun |

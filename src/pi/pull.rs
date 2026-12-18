@@ -48,7 +48,10 @@ const BUSY_PAUSE: Duration = Duration::from_mins(5);
 /// A new attempt needs at least this much of the total time left.
 const MIN_REMAINING: u64 = 600;
 const BTRFS: u64 = 600;
-const REPOSITORIES: [&str; 2] = ["manual-borg", "nextcloud-aio/borg"];
+/// The manual repository folder; the AIO one is `<aio_folder>/borg` with the
+/// folder from the manifest (V-132), by default this one.
+const MANUAL_REPOSITORY: &str = "manual-borg";
+const DEFAULT_AIO_FOLDER: &str = "nextcloud-aio";
 
 /// A failed pull: the reason for the message and the output kept with it.
 #[derive(Debug)]
@@ -84,6 +87,8 @@ pub struct Manifest {
     /// The server writes into one shared repository and exports no manual
     /// one (V-121); absent in manifests of older servers.
     pub shared: bool,
+    /// Folder of the AIO repository (`<folder>/borg`); the default for older servers.
+    pub aio_folder: String,
     pub note: Option<String>,
     pub detail: String,
     pub watchdog: Option<String>,
@@ -134,6 +139,17 @@ pub fn verify_manifest(
     };
     let stale_field = map.get("stale").copied().unwrap_or("");
     let shared_field = map.get("shared_repository").copied().unwrap_or("");
+    let aio_folder = map.get("aio_folder").copied().unwrap_or(DEFAULT_AIO_FOLDER);
+    // One plain folder name: it becomes a path below the backup folder.
+    let plain = !aio_folder.is_empty()
+        && aio_folder != "."
+        && aio_folder != ".."
+        && aio_folder
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if !plain {
+        return Err(fail("the offsite manifest is malformed."));
+    }
     let (true, Some(created), Some(aio), Some(manual), true, true) = (
         session_ok,
         created,
@@ -189,6 +205,7 @@ pub fn verify_manifest(
     };
     Ok(Manifest {
         shared: shared_field == "yes",
+        aio_folder: aio_folder.to_owned(),
         stale,
         note,
         detail,
@@ -562,12 +579,13 @@ impl Pi<'_> {
         }
     }
 
-    fn complete(&self, shared: bool) -> Result<(), Failure> {
-        for repository in REPOSITORIES {
+    fn complete(&self, shared: bool, aio_folder: &str) -> Result<(), Failure> {
+        let aio = format!("{aio_folder}/borg");
+        for repository in [MANUAL_REPOSITORY, aio.as_str()] {
             let base = self.backup_dir().join(repository);
             // A server with one shared repository (V-121) says so in its
             // manifest and no longer exports the manual one.
-            if shared && repository == "manual-borg" {
+            if shared && repository == MANUAL_REPOSITORY {
                 continue;
             }
             // Real entries only: a symlink could point anywhere.
@@ -924,7 +942,7 @@ impl Pi<'_> {
             "manifest of the server checked: {}",
             manifest.detail
         ));
-        if let Err(failure) = self.complete(manifest.shared) {
+        if let Err(failure) = self.complete(manifest.shared, &manifest.aio_folder) {
             return failed(&failure);
         }
         self.step("backup complete (repositories and files present)");

@@ -29,18 +29,23 @@ const UMOUNT_ATTEMPTS: u32 = 5;
 const REQUEST_SHOWN: usize = 200;
 /// `(id, folder)`: source `<backup mount>/<folder>`, target `<export>/<folder>`.
 pub const REPOSITORIES: [(&str, &str); 2] = [
-    ("aio-borg", "nextcloud-aio"),
+    ("aio-borg", DEFAULT_AIO_FOLDER),
     ("manual-borg", "manual-borg"),
 ];
+/// The folder of the AIO repository on the backup disk when the configured
+/// path does not say otherwise (V-132).
+pub const DEFAULT_AIO_FOLDER: &str = "nextcloud-aio";
 
 /// The three limits, in seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub wait: u64,
     pub max_age: u64,
     pub max_session: u64,
     /// AXIOM writes into the AIO repository: only that one is exported (V-121).
     pub shared: bool,
+    /// Folder of the AIO repository on the backup disk (V-132).
+    pub aio_folder: String,
 }
 
 impl Settings {
@@ -69,6 +74,7 @@ impl Settings {
             max_age: value("OFFSITE_MAX_AGE_SECONDS", 129_600, 3600, 604_800)?,
             max_session: value("OFFSITE_MAX_SESSION_SECONDS", 28_800, 600, 72_000)?,
             shared: crate::borgcheck::shared_repository(config, paths),
+            aio_folder: crate::borgcheck::aio_folder(config, paths),
         })
     }
 }
@@ -213,12 +219,13 @@ pub struct Offsite<'a> {
 }
 
 impl Offsite<'_> {
-    fn repositories(&self) -> &'static [(&'static str, &'static str)] {
-        if self.settings.shared {
-            &REPOSITORIES[..1]
-        } else {
-            &REPOSITORIES
+    /// `(id, folder)` of the exported repositories.
+    fn repositories(&self) -> Vec<(&'static str, String)> {
+        let mut found = vec![(REPOSITORIES[0].0, self.settings.aio_folder.clone())];
+        if !self.settings.shared {
+            found.push((REPOSITORIES[1].0, REPOSITORIES[1].1.to_owned()));
         }
+        found
     }
 
     fn export(&self) -> PathBuf {
@@ -261,7 +268,7 @@ impl Offsite<'_> {
             )));
         }
         for (_, folder) in self.repositories() {
-            let path = self.source(folder);
+            let path = self.source(&folder);
             if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
                 return Err(blocked(format!(
                     "The repository directory is missing or is a symlink: {}.",
@@ -476,8 +483,8 @@ impl Offsite<'_> {
         self.export_paths_ok()?;
         let limit = Duration::from_mins(1);
         for (_, folder) in self.repositories() {
-            let target = self.export().join(folder);
-            let source = self.source(folder);
+            let target = self.export().join(&folder);
+            let source = self.source(&folder);
             if self.mountpoint(&target) {
                 return Err(format!(
                     "{} is already mounted (left over from an earlier session?). Unmount it manually.",
@@ -508,12 +515,13 @@ impl Offsite<'_> {
         monitor_last_run: &str,
     ) -> std::result::Result<(), String> {
         let text = format!(
-            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nshared_repository={}\nmax_age_seconds={}\naio_backup_timestamp={}\naio_backup_run_id={}\nmanual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
+            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nshared_repository={}\naio_folder={}\nmax_age_seconds={}\naio_backup_timestamp={}\naio_backup_run_id={}\nmanual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
             self.env.logger.run_id().as_str(),
             (self.clock)(),
             self.hostname,
             if granted.stale { "yes" } else { "no" },
             if self.settings.shared { "yes" } else { "no" },
+            self.settings.aio_folder,
             self.settings.max_age,
             granted.aio.timestamp,
             granted.aio.run_id,

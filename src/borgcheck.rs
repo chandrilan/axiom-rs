@@ -161,6 +161,22 @@ pub fn aio_repository(config: &Config, paths: &crate::paths::Paths) -> String {
         .to_owned()
 }
 
+/// The folder on the backup disk that holds the AIO repository
+/// (`<mount>/<folder>/borg`); the default folder if the path has another shape.
+#[must_use]
+pub fn aio_folder(config: &Config, paths: &crate::paths::Paths) -> String {
+    let repository = aio_repository(config, paths);
+    std::path::Path::new(&repository)
+        .strip_prefix(paths.backup_mount())
+        .ok()
+        .filter(|rest| rest.components().count() == 2)
+        .and_then(|rest| rest.components().next())
+        .map_or_else(
+            || crate::offsite::DEFAULT_AIO_FOLDER.to_owned(),
+            |c| c.as_os_str().to_string_lossy().into_owned(),
+        )
+}
+
 /// `BORG_REPO` points at the AIO repository: AXIOM writes its own archives
 /// there and there is no separate manual repository (V-121).
 #[must_use]

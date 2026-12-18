@@ -143,6 +143,31 @@ fn the_manifest_says_whether_the_server_has_one_shared_repository() {
 }
 
 #[test]
+fn the_manifest_names_the_folder_of_the_aio_repository() {
+    let folder = |extra: &str| {
+        verify_manifest(
+            Some(&manifest(NOW - 60, NOW - 60, NOW - 60, extra)),
+            NOW,
+            &TimeZone::UTC,
+        )
+        .map(|m| m.aio_folder)
+    };
+    assert_eq!(
+        folder("aio_folder=server-backup\n").unwrap(),
+        "server-backup"
+    );
+    assert_eq!(folder("").unwrap(), "nextcloud-aio"); // an older server
+    for bad in [
+        "aio_folder=\n",
+        "aio_folder=..\n",
+        "aio_folder=a/b\n",
+        "aio_folder=a b\n",
+    ] {
+        assert!(folder(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn old_server_backups_make_the_transfer_stale() {
     let text = manifest(
         NOW - 60,
@@ -244,17 +269,20 @@ impl Runner for Sim {
                 };
                 let backup = self.mount().join("@backup");
                 if plan.complete {
-                    for repo in REPOSITORIES.iter().skip(usize::from(plan.shared)) {
+                    for repo in ["manual-borg", "nextcloud-aio/borg"]
+                        .iter()
+                        .skip(usize::from(plan.shared))
+                    {
                         std::fs::create_dir_all(backup.join(repo).join("data")).unwrap();
                         std::fs::write(backup.join(repo).join("config"), "x").unwrap();
                     }
                     match plan.without {
                         Some("config") => {
-                            std::fs::remove_file(backup.join(REPOSITORIES[0]).join("config"))
+                            std::fs::remove_file(backup.join("manual-borg").join("config"))
                                 .unwrap();
                         }
                         Some(_) => {
-                            std::fs::remove_dir(backup.join(REPOSITORIES[0]).join("data")).unwrap();
+                            std::fs::remove_dir(backup.join("manual-borg").join("data")).unwrap();
                         }
                         None => {}
                     }
