@@ -97,6 +97,20 @@ impl Status<'_> {
 
     /// Writes the whole report.
     #[allow(clippy::too_many_lines)]
+    /// The open findings of the nightly health checks, if there are any
+    /// (V-091: `status` is the one place for the state of the machine).
+    fn health(&self, out: &mut dyn Write) {
+        let findings = crate::health::open_findings(self.paths);
+        if findings.is_empty() {
+            return;
+        }
+        let _ = writeln!(out, "health: {} open finding(s)", findings.len());
+        for (severity, key, detail) in &findings {
+            let _ = writeln!(out, "  {severity} {key}: {detail}");
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
     pub fn report(&self, schedule: &Schedule<'_>, out: &mut dyn Write) {
         let paths = self.paths;
         let state_dir = paths.state_dir();
@@ -248,6 +262,7 @@ impl Status<'_> {
             }
         }
         let _ = write!(out, "{}", monitor::status(paths, &self.zone, self.now));
+        self.health(out);
         self.borg_check(out);
         dyndns::status(paths, self.now, self.dyndns, out);
         crate::previews::status(paths, self.now, out);

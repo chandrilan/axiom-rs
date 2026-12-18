@@ -338,3 +338,15 @@ fn an_exclusive_lock_tells_since_when_it_is_held_and_forgets_it_afterwards() {
     drop(held);
     assert_eq!(locks.started("nightly"), None);
 }
+
+#[test]
+fn open_health_findings_stand_in_the_status() {
+    let bench = Bench::new();
+    assert!(!report(&bench, false).contains("health:"));
+    bench.write(
+        "var/lib/axiom/health-state.tsv",
+        "smart:sda\twarning\t1000\t1000\t1\tReallocated sectors grew\n",
+    );
+    let out = report(&bench, false);
+    assert!(out.contains("health: 1 open finding(s)"), "{out}");
+}

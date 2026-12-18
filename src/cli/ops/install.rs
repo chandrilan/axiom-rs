@@ -105,18 +105,27 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
             services.logger.warn(&warning);
         }
     }
-    for error in &report.errors {
+    for (_, key) in services.config.unknown_keys() {
+        services.logger.warn(&format!(
+            "Unknown setting {key} is ignored; remove the line if it is obsolete."
+        ));
+    }
+    // V-091: `check` is the one place for the state of the installation, the
+    // lists and the version files included.
+    let lists = crate::lists::validate(paths, &services.logger, true, true);
+    let mut errors = report.errors.clone();
+    if let Err(error) = lists {
+        errors.push(error.message().to_owned());
+    }
+    for error in &errors {
         services.logger.error(error);
     }
-    if report.errors.is_empty() {
+    if errors.is_empty() {
         writeln!(out, "All checks passed.")
             .map_err(|e| Error::failure(format!("Cannot write the output: {e}.")))?;
         Ok(())
     } else {
-        Err(Error::config(format!(
-            "{} check(s) failed.",
-            report.errors.len()
-        )))
+        Err(Error::config(format!("{} check(s) failed.", errors.len())))
     }
 }
 

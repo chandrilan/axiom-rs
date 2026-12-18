@@ -230,6 +230,15 @@ pub fn accept(env: &Env, out: &mut dyn Write) -> std::io::Result<()> {
     )
 }
 
+/// The open findings as (severity, key, detail).
+#[must_use]
+pub fn open_findings(paths: &Paths) -> Vec<(String, String, String)> {
+    state::read_findings(&paths.health_state())
+        .into_iter()
+        .map(|f| (f.severity, f.key, f.detail))
+        .collect()
+}
+
 /// `axiom health [status]`: the open findings (read only).
 ///
 /// # Errors
