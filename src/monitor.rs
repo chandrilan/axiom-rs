@@ -13,7 +13,7 @@ mod run;
 mod settings;
 pub(crate) mod state;
 
-pub use list::{HttpEntry, MonitorList, VersionSource, VersionWatch};
+pub use list::{HttpEntry, MonitorList, UpstreamWatch, VersionSource, VersionWatch};
 pub use run::{AioState, DryRun, Outcome, Prepared, dry_run, prepare, quiet_reason, run};
 pub use settings::{OutOfRange, Settings};
 pub use state::{Entry, Evaluation, Reporter, Store, hold, record_alive, release, status};

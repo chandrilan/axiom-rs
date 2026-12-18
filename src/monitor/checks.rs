@@ -5,6 +5,7 @@
 mod files;
 pub mod logs;
 pub(crate) mod system;
+mod upstream;
 
 use super::{CheckResult, MonitorList, Settings};
 use crate::config::Config;
@@ -137,6 +138,9 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("offsite-pull".into(), Box::new(files::offsite_pull)),
         ("timeshift".into(), Box::new(files::timeshift)),
     ];
+    if !ctx.list.upstream.is_empty() {
+        jobs.push(("upstream".into(), Box::new(upstream::upstream)));
+    }
     if !ctx.list.log_containers.is_empty() {
         jobs.push(("logs".into(), Box::new(logs::logs)));
     }

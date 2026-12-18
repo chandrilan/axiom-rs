@@ -112,3 +112,16 @@ Zeigt `BORG_REPO` auf das AIO-Repository (`/mnt/data-backup/nextcloud-aio/borg`)
 - Zuerst den Pi aktualisieren, dann den Server umstellen und sofort `axiom backup run` ausführen.
 - In der AIO-Oberfläche stehen auch die `<hostname>-*`-Archive: für eine Nextcloud-Wiederherstellung nur `*-nextcloud-aio` wählen.
 
+## Upstream-Prüfung (`[[monitor.upstream]]`)
+
+```toml
+[[monitor.upstream]]
+name = "immich"
+repo = "immich-app/immich"          # GitHub, Release-Datei `releases/latest/download/ASSET`
+asset = "docker-compose.yml"
+compose = "/opt/docker/immich/compose.yml"
+service = "database"                # dessen image: wird verglichen
+container = "immich"                # dessen Tag liefert den laufenden Major
+```
+
+Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende `image:`-Zeile und einen neuen Major. Abruffehler schweigen, nach drei Wochen ohne Erfolg warnt `upstream:NAME:fetch`.
