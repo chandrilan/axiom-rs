@@ -46,6 +46,10 @@ pub struct Command {
     /// What the program prints is captured and also shown on stderr while it
     /// runs (the live progress of a transfer, V-095).
     pub show_stdout: bool,
+    /// A directory: as soon as it holds an entry, the program is stopped and
+    /// ends as [`Status::Yielded`] (V-120: whoever needs the repository
+    /// announces it there).
+    pub yield_to: Option<std::path::PathBuf>,
 }
 
 impl Command {
@@ -63,7 +67,15 @@ impl Command {
             inherit_stdio: false,
             tee_stderr: false,
             show_stdout: false,
+            yield_to: None,
         }
+    }
+
+    /// Stops the program when the directory holds an entry.
+    #[must_use]
+    pub fn yield_to(mut self, dir: std::path::PathBuf) -> Self {
+        self.yield_to = Some(dir);
+        self
     }
 
     /// Shows the output on stderr while the program runs; it is still captured.
@@ -129,6 +141,9 @@ pub enum Status {
     Signaled(i32),
     /// Stopped by AXIOM because the time limit was reached.
     TimedOut,
+    /// Stopped by AXIOM because someone needs what the program holds
+    /// ([`Command::yield_to`]).
+    Yielded,
 }
 
 /// The result of a finished program.
@@ -172,6 +187,7 @@ impl Output {
         match self.status {
             Status::Exited(code) => code,
             Status::TimedOut => 124,
+            Status::Yielded => 75,
             Status::Signaled(signal) => 128 + signal,
         }
     }
@@ -281,6 +297,7 @@ fn stream(inherit: bool) -> Stdio {
 }
 
 impl Runner for SystemRunner {
+    #[allow(clippy::too_many_lines)]
     fn run(&self, command: &Command) -> Result<Output> {
         if let Some(signal) = self.interrupted() {
             return Err(Error::interrupted(signal));
@@ -326,6 +343,8 @@ impl Runner for SystemRunner {
 
         let deadline = started + command.timeout;
         let mut timed_out = false;
+        let mut yielded = false;
+        let mut last_look = Instant::now();
         let mut stopped_by = None;
         let status = loop {
             if let Some(signal) = self.interrupted() {
@@ -340,7 +359,18 @@ impl Runner for SystemRunner {
                     timed_out = true;
                     break stop_group(&mut child, command.kill_after);
                 }
-                Ok(None) => thread::sleep(Duration::from_millis(10)),
+                Ok(None) => {
+                    if let Some(dir) = &command.yield_to
+                        && last_look.elapsed() >= Duration::from_secs(1)
+                    {
+                        last_look = Instant::now();
+                        if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
+                            yielded = true;
+                            break stop_group(&mut child, command.kill_after);
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
                 Err(err) => {
                     // The tool and its group must not run on unobserved.
                     let _ = stop_group(&mut child, command.kill_after);
@@ -351,7 +381,7 @@ impl Runner for SystemRunner {
                 }
             }
         };
-        if !timed_out && stopped_by.is_none() {
+        if !timed_out && !yielded && stopped_by.is_none() {
             // Members of the group that outlive the tool get a SIGTERM (V-053);
             // a daemon that wants to stay starts its own session.
             use rustix::process::{Pid, Signal, kill_process_group};
@@ -369,6 +399,8 @@ impl Runner for SystemRunner {
         }
         let status = if timed_out {
             Status::TimedOut
+        } else if yielded {
+            Status::Yielded
         } else {
             match status {
                 Some(s) => s
@@ -557,7 +589,7 @@ pub fn stopped_reason(limit: Duration, output: &Output) -> Option<String> {
         Status::TimedOut => 124,
         Status::Signaled(signal) => 128 + signal,
         Status::Exited(code @ (124 | 137)) => code,
-        Status::Exited(_) => return None,
+        Status::Exited(_) | Status::Yielded => return None,
     };
     Some(if status == 124 || elapsed >= limit_secs {
         format!("did not finish within {limit_secs}s and was stopped")
@@ -1034,6 +1066,24 @@ mod tests {
         let out = SystemRunner::default().run(&cmd).unwrap();
         assert_eq!(out.status, Status::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_program_gives_way_when_the_directory_gets_an_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("wanted");
+        let writer = {
+            let note = note.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                std::fs::write(note, "").unwrap();
+            })
+        };
+        let cmd = sh("sleep 20", 30).yield_to(dir.path().to_path_buf());
+        let out = SystemRunner::default().run(&cmd).unwrap();
+        writer.join().unwrap();
+        assert_eq!(out.status, Status::Yielded);
+        assert!(out.elapsed < Duration::from_secs(10), "{:?}", out.elapsed);
     }
 
     #[test]

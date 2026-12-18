@@ -712,13 +712,32 @@ impl Offsite<'_> {
             Duration::from_secs(self.settings.max_session),
         )
         .env("SSH_ORIGINAL_COMMAND", request)
+        .yield_to(self.locks.demand_dir())
         .inherit_stdio_keeping_stderr();
+        self.forget_old_demands();
         let mounts_before = self.export_mounts();
         let result = run_logged(env.runner, env.logger, &command, LogOptions::default());
         let outcome = self.conclude(&result, request, &mounts_before);
         self.cleanup(&session);
         drop(granted);
         outcome
+    }
+
+    /// Announcements of earlier days must not stop a new session at once.
+    fn forget_old_demands(&self) {
+        let dir = self.locks.demand_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_none_or(|age| age > Duration::from_mins(10));
+            if old {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 
     /// The mount lines of the backup disk and the export, as the kernel lists
@@ -770,6 +789,24 @@ impl Offsite<'_> {
                 return Err(Error::failure(message));
             }
         };
+        // A pause is no failure (V-120): someone needs the repository, or the
+        // upper limit of the session is reached. The Pi keeps the partial
+        // transfer and continues with its next pull.
+        let reached_limit = matches!(out.status, crate::exec::Status::TimedOut);
+        if matches!(out.status, crate::exec::Status::Yielded) || reached_limit {
+            let why = if reached_limit {
+                format!("the upper limit of {max}s is reached")
+            } else {
+                "the repository is needed elsewhere".to_owned()
+            };
+            env.logger.info(&format!("Offsite session paused: {why}."));
+            eprint_line(&format!(
+                "axiom: offsite session paused: {why}; the transfer continues with the next pull."
+            ));
+            record_session(env, (self.clock)(), "paused", out.elapsed.as_secs(), &why);
+            self.history(&[("st", json!("paused"))], "pip");
+            return Ok(());
+        }
         if out.success() {
             env.logger.info("Offsite session finished.");
             let body = format!("format=1\nserved_at={}\n", (self.clock)());

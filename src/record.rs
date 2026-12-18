@@ -272,6 +272,7 @@ impl Evidence {
                     crate::exec::Status::Exited(code) => code.to_string(),
                     crate::exec::Status::Signaled(sig) => format!("signal {sig}"),
                     crate::exec::Status::TimedOut => "timed out".to_owned(),
+                    crate::exec::Status::Yielded => "paused for another user".to_owned(),
                 };
                 let mut text = out.stdout;
                 text.push_str(&out.stderr);

@@ -378,6 +378,40 @@ fn success_markers_are_checked_strictly() {
 }
 
 #[test]
+fn a_session_that_gives_way_is_a_pause_without_an_alarm() {
+    let rig = rig();
+    let export = rig.bench.paths.offsite_export_dir();
+    let mut paused = crate::exec::Output::exited(0, "", "");
+    paused.status = crate::exec::Status::Yielded;
+    rig.bench
+        .runner
+        .route(&format!("rrsync -ro {}", export.display()), paused);
+    rig.serve().unwrap();
+    assert!(rig.subjects().is_empty());
+    let kept = rig.bench.read("var/lib/axiom/last-offsite-session");
+    assert!(kept.contains("status=paused"), "{kept}");
+    assert!(rig.bench.read("var/lib/axiom/last-offsite-pull").is_empty());
+}
+
+#[test]
+fn the_upper_limit_of_a_session_is_a_pause_too() {
+    let rig = rig();
+    let export = rig.bench.paths.offsite_export_dir();
+    let mut limit = crate::exec::Output::exited(0, "", "");
+    limit.status = crate::exec::Status::TimedOut;
+    rig.bench
+        .runner
+        .route(&format!("rrsync -ro {}", export.display()), limit);
+    rig.serve().unwrap();
+    assert!(rig.subjects().is_empty());
+    assert!(
+        rig.bench
+            .read("var/lib/axiom/last-offsite-session")
+            .contains("status=paused")
+    );
+}
+
+#[test]
 fn a_failed_transfer_alerts_and_still_cleans_up() {
     let rig = rig();
     let export = rig.bench.paths.offsite_export_dir();

@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// How long a process that needs a repository waits for the offsite session
+/// to give way.
+const YIELD_WAIT: Duration = Duration::from_mins(2);
 /// How long a maintenance lock may be waited for before the run is skipped.
 pub const PROBE_WAIT: Duration = Duration::from_secs(1);
 
@@ -203,6 +206,32 @@ impl Locks {
         matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
     }
 
+    /// The directory where a need for a repository is announced; the
+    /// offsite session watches it.
+    #[must_use]
+    pub fn demand_dir(&self) -> PathBuf {
+        self.dir.join("repo-demand")
+    }
+
+    /// Announces the need for the repository and waits until the offsite
+    /// session has let go of it (at most [`YIELD_WAIT`]).
+    fn wait_for_session(&self, id: &str) -> Result<Option<Lock>> {
+        let dir = self.demand_dir();
+        let _ = fs::create_dir_all(&dir);
+        let note = dir.join(format!("{}-{id}", std::process::id()));
+        let _ = fs::write(&note, "");
+        let deadline = Instant::now() + YIELD_WAIT;
+        let lock = loop {
+            let lock = self.acquire(&format!("repository-{id}"), Mode::Exclusive, Duration::ZERO);
+            if !matches!(lock, Ok(None)) || Instant::now() >= deadline {
+                break lock;
+            }
+            thread::sleep(Duration::from_millis(500));
+        };
+        let _ = fs::remove_file(&note);
+        lock
+    }
+
     /// Takes a Borg repository lock without waiting (`repository-<id>`).
     ///
     /// A process must take several repository locks in lexical order of
@@ -232,7 +261,12 @@ impl Locks {
                 held.iter().next_back().map_or("", String::as_str)
             )));
         }
-        let lock = self.acquire(&format!("repository-{id}"), mode, Duration::ZERO)?;
+        let mut lock = self.acquire(&format!("repository-{id}"), mode, Duration::ZERO)?;
+        if lock.is_none() && mode == Mode::Exclusive && self.is_held("offsite-session") {
+            // A running offsite session gives way: the demand is announced,
+            // the session pauses and lets go (V-120).
+            lock = self.wait_for_session(id)?;
+        }
         Ok(lock.map(|mut lock| {
             held.insert(id.to_owned());
             lock.repository = Some((Arc::clone(&self.held_repositories), id.to_owned()));
@@ -263,6 +297,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let locks = Locks::open(dir.path().join("locks")).unwrap();
         (dir, locks)
+    }
+
+    #[test]
+    fn a_writer_announces_its_need_and_gets_the_repository_when_the_session_lets_go() {
+        let (_dir, locks) = locks();
+        let _session = locks
+            .acquire("offsite-session", Mode::Exclusive, Duration::ZERO)
+            .unwrap()
+            .unwrap();
+        let reader = locks.repository("aio-borg", Mode::Shared).unwrap().unwrap();
+        let demands = locks.demand_dir();
+        let other = Locks::open(locks.dir.clone()).unwrap();
+        let waiting = thread::spawn(move || other.repository("aio-borg", Mode::Exclusive));
+        // The session sees the announcement and lets go.
+        let begin = Instant::now();
+        while !std::fs::read_dir(&demands).is_ok_and(|mut d| d.next().is_some()) {
+            assert!(begin.elapsed() < Duration::from_secs(10), "no announcement");
+            thread::sleep(Duration::from_millis(50));
+        }
+        drop(reader);
+        assert!(waiting.join().unwrap().unwrap().is_some());
+        assert!(std::fs::read_dir(&demands).unwrap().next().is_none());
     }
 
     #[test]

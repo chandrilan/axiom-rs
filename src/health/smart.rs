@@ -42,6 +42,7 @@ fn smartctl(run: &Run, args: &[&str]) -> (i32, String) {
             let code = match status {
                 Status::Exited(code) => code,
                 Status::TimedOut => 124,
+                Status::Yielded => 75,
                 Status::Signaled(signal) => 128 + signal,
             };
             (code, stdout)

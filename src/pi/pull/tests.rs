@@ -189,6 +189,7 @@ struct Plan0 {
     rsync_script: Vec<i32>,
     /// That many first rsync calls are refused by a still running session.
     busy: u32,
+    paused: bool,
     manifest: Option<String>,
     complete: bool,
     /// Leaves out `config` or `data` of the first repository.
@@ -216,6 +217,13 @@ impl Runner for Sim {
             ("rsync", _) => {
                 {
                     let mut plan = self.plan.lock().unwrap();
+                    if plan.paused {
+                        return Ok(Output::exited(
+                            12,
+                            "",
+                            "axiom: offsite session paused: the repository is needed elsewhere; the transfer continues with the next pull.\n",
+                        ));
+                    }
                     if plan.busy > 0 {
                         plan.busy -= 1;
                         return Ok(Output::exited(
@@ -310,6 +318,7 @@ fn rig() -> Rig {
         rsync_exit: 0,
         rsync_script: Vec::new(),
         busy: 0,
+        paused: false,
         manifest: Some(manifest(
             NOW - 30,
             NOW - 3600,
@@ -709,6 +718,17 @@ fn a_broken_connection_is_resumed_and_only_a_warning() {
         "{}",
         sent[0]
     );
+}
+
+#[test]
+fn a_session_paused_by_the_server_ends_quietly_without_a_snapshot() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().paused = true;
+    let sleeps = Mutex::new(Vec::new());
+    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert!(sleeps.lock().unwrap().is_empty());
+    assert!(rig.snapshots().is_empty());
+    assert!(rig.sent.lock().unwrap().is_empty());
 }
 
 #[test]

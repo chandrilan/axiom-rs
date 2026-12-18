@@ -40,6 +40,8 @@ const TRANSFER_PAUSES: [Duration; 5] = [
 const CONNECTION_STATUSES: [i32; 4] = [12, 30, 35, 255];
 /// What `offsite serve` says when an older session still holds its lock
 /// (V-126): not a broken connection, so it costs no attempt.
+/// The line the server prints when it pauses the session (V-120).
+const PAUSE_MARKER: &str = "offsite session paused";
 const BUSY_MARKER: &str = "another offsite session is already active";
 /// Pause before the server is asked again.
 const BUSY_PAUSE: Duration = Duration::from_mins(5);
@@ -71,6 +73,8 @@ struct Transfer {
     /// When the connection broke (`HH:MM (status N)`).
     interruptions: Vec<String>,
     attempts: u32,
+    /// The server paused the session: nothing is wrong, the next pull goes on.
+    paused: bool,
 }
 
 /// What the manifest says.
@@ -461,6 +465,10 @@ impl Pi<'_> {
                     output,
                 }));
                 }
+                if output.contains(PAUSE_MARKER) {
+                    transfer.paused = true;
+                    return Attempt::Done(Ok(out));
+                }
                 if output.contains(BUSY_MARKER) {
                     (self.say)(
                         "offsite-pull: the server is still busy with an older session; asking again after a pause.",
@@ -815,6 +823,15 @@ impl Pi<'_> {
             Ok(transfer) => transfer,
             Err(failure) => return failed(&failure),
         };
+        if transferred.paused {
+            let done = transferred
+                .bytes
+                .map_or_else(String::new, |b| format!(" ({} so far)", iec(b)));
+            (self.say)(&format!(
+                "offsite-pull: the server paused the session{done}; the transfer is continued with the next pull, no snapshot yet."
+            ));
+            return 0;
+        }
         self.step(&match (transferred.bytes, transferred.files) {
             (Some(bytes), Some(files)) => format!(
                 "transfer finished: {} in {files} file(s), {} attempt(s)",

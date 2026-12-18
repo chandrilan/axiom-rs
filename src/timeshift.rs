@@ -218,6 +218,7 @@ fn status_number(output: &Output) -> i32 {
     match output.status {
         Status::Exited(code) => code,
         Status::TimedOut => 124,
+        Status::Yielded => 75,
         Status::Signaled(signal) => 128 + signal,
     }
 }
