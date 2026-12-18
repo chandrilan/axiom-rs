@@ -240,7 +240,7 @@ fn status_hold_and_release() {
     let text = monitor::status(&bench.paths, &zone, NOW);
     assert_eq!(
         text,
-        "monitor-last-run: never\nmonitor-hold: none\nmonitor-open-problems: none\nundelivered-messages: 0\n"
+        "monitor-last-run: never\nmonitor-hold: none\nexpected-load: none\nmonitor-open-problems: none\nundelivered-messages: 0\n"
     );
     let msg = monitor::hold(&bench.paths, &zone, NOW, Some("30")).unwrap();
     assert_eq!(msg, "Monitor alerts are on hold until 2026-12-10 12:08:20.");
@@ -281,7 +281,7 @@ fn status_lists_open_and_pending_problems() {
     let text = monitor::status(&bench.paths, &berlin(), NOW);
     assert_eq!(
         text,
-        "monitor-last-run: 495s ago\nmonitor-hold: none\nmonitor-open-problems: 1\n  container db since 2026-12-10 09:06: not running\nmonitor-failing-below-threshold: 1\nmonitor-delivery: failed at 2026-12-10 11:36:40; repeating later\nundelivered-messages: 0\n"
+        "monitor-last-run: 495s ago\nmonitor-hold: none\nexpected-load: none\nmonitor-open-problems: 1\n  container db since 2026-12-10 09:06: not running\nmonitor-failing-below-threshold: 1\nmonitor-delivery: failed at 2026-12-10 11:36:40; repeating later\nundelivered-messages: 0\n"
     );
 }
 
@@ -1426,4 +1426,30 @@ fn a_storage_node_is_checked_for_what_a_pi_keeps_and_not_for_services() {
     assert!(detail(&results, "pi:pull").starts_with("the last pull failed 2 h ago"));
     assert!(detail(&results, "pi:disk").contains("backup disk was missing"));
     assert!(detail(&results, "pi:reboot-required").contains("restart is due"));
+}
+
+#[test]
+fn load_needs_its_minutes_and_a_marked_phase_doubles_the_limit() {
+    let b = server();
+    b.write("proc/loadavg", "9.00 9.00 9.50 1/100 1\n");
+    let results = run_checks(&b, false);
+    // 30 minutes at one run per 10 minutes: three runs, not the default two.
+    assert_eq!(find(&results, "res:load").threshold, Some(3));
+    let zone = TimeZone::get("Europe/Berlin").unwrap();
+    super::expect::set(&b.paths, &zone, NOW, "3w", "photo import").unwrap();
+    // 9.5 is above 8 but within twice the limit: expected, no alarm.
+    assert!(find(&run_checks(&b, false), "res:load").ok);
+    assert!(super::status(&b.paths, &zone, NOW).contains("expected-load: until"));
+    assert!(super::status(&b.paths, &zone, NOW).contains("(photo import)"));
+    // Far above even that: an alarm in spite of the phase.
+    b.write("proc/loadavg", "17.00 17.00 17.50 1/100 1\n");
+    assert!(
+        detail(&run_checks(&b, false), "res:load").contains("above even the expected load phase")
+    );
+    // The phase ends by itself and by hand.
+    b.write("proc/loadavg", "9.00 9.00 9.50 1/100 1\n");
+    assert!(super::expect::active(&b.paths, NOW + 22 * 86_400).is_none());
+    super::expect::clear(&b.paths).unwrap();
+    assert!(!find(&run_checks(&b, false), "res:load").ok);
+    assert!(super::expect::set(&b.paths, &zone, NOW, "100d", "").is_err());
 }

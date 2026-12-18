@@ -42,7 +42,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom config validate`.
 | Speicher | `STORAGE_MOUNT` (`/mnt/backup`): Einhängepunkt der Datenplatte für `storage pull`, `storage scrub` und `disk-check` |
 | Offsite | `OFFSITE_WAIT_SECONDS` (5400; bis 7000), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–72000) |
 | Nachtlauf | `NIGHTLY_RUNTIME_WARN_FACTOR` (2; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (60; 10–720), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Montag … 7, 0 = aus) |
-| Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = aus), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120) |
+| Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = aus), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120), `LOAD_MINUTES` (30; 10–720): so lange muss die Last über der Grenze liegen, bevor sie alarmiert; `axiom monitor expect-load 3w --reason "Import"` erlaubt für diese Zeit die doppelte Grenze |
 | Borg und AIO | `AIO_BORG_REPO` (`/mnt/data-backup/nextcloud-aio/borg`), `AIO_BORG_PASSPHRASE` (Geheimnis; leer: die Borg-Passphrase), `BORG_RESTORE_SAMPLE` (ja) |
 | Timeshift | `TIMESHIFT_ENABLED` (leer: ja, wenn `/etc/timeshift/timeshift.json` existiert), `TIMESHIFT_SNAPSHOT_DIR` (`/mnt/data-backup/timeshift/snapshots`), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_KEEP_DAILY` (3, mindestens 1), `TIMESHIFT_KEEP_WEEKLY` (0) |
 | DynDNS und Dienste | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, die Zugänge `USER_*`, `HOSTNAME_*`, `PASSWORD_*` (Geheimnis) |

@@ -418,10 +418,17 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Silence alerts (default 60, at most 1440)"
             ),
             ("release", "End the silence"),
+            (
+                "expect-load DURATION|off [--reason TEXT]",
+                "Wanted high load (an import): alarm only above twice the limit"
+            ),
             ("run [--dry-run]", "Run all checks now"),
             ("log-sample [SINCE]", "Errors of the watched logs (24h, 7d)")
         ],
-        ["sudo axiom monitor hold 120"]
+        [
+            "sudo axiom monitor hold 120",
+            "sudo axiom monitor expect-load 3w --reason \"photo import\""
+        ]
     ),
     command!(
         "notify",

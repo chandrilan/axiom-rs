@@ -985,7 +985,8 @@ fn monitor_command(
     if !matches!(
         args,
         [] | ["status" | "release" | "hold" | "run" | "log-sample"]
-            | ["hold" | "log-sample", _]
+            | ["hold" | "log-sample" | "expect-load", _]
+            | ["expect-load", _, "--reason", _]
             | ["run", "--dry-run"]
     ) {
         return wrong_usage(err, "monitor", args);
@@ -1004,6 +1005,17 @@ fn monitor_command(
                 require_root(owner)?;
                 let minutes = args.get(1).copied();
                 let text = crate::monitor::hold(paths, &clock.zone, clock.now, minutes)?;
+                let _ = writeln!(out, "{text}");
+            }
+            ["expect-load", "off"] => {
+                require_root(owner)?;
+                let _ = writeln!(out, "{}", crate::monitor::expect::clear(paths)?);
+            }
+            ["expect-load", duration, rest @ ..] => {
+                require_root(owner)?;
+                let reason = rest.get(1).copied().unwrap_or("");
+                let text =
+                    crate::monitor::expect::set(paths, &clock.zone, clock.now, duration, reason)?;
                 let _ = writeln!(out, "{text}");
             }
             ["release"] => {

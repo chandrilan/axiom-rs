@@ -43,6 +43,12 @@ use Place::{Log, Run, State};
 /// carry their own number; the directory as a whole has `format` (V-030).
 pub const ITEMS: &[Item] = &[
     item(
+        "expected-load",
+        State,
+        "monitor",
+        "a wanted phase of high load until a time (`monitor expect-load`)",
+    ),
+    item(
         "monitor-hold",
         State,
         "monitor",

@@ -438,10 +438,28 @@ pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
         Some((text, value)) => {
             #[allow(clippy::cast_precision_loss)]
             let limit = cores as f64 * LOAD_FACTOR;
-            if value > limit {
-                out.push(CheckResult::fail(
+            // Over the limit for `LOAD_MINUTES` (the monitor runs every 10 minutes).
+            let runs = u32::try_from(ctx.settings.load_minutes.div_ceil(10)).unwrap_or(3);
+            let expected = crate::monitor::expect::active(&ctx.paths, ctx.now);
+            if let Some(phase) = expected.filter(|_| value > limit) {
+                if value > limit * 2.0 {
+                    out.push(CheckResult::fail_after(
+                        "res:load",
+                        &format!(
+                            "15 minute load {text} on {cores} cores is above even the expected load phase (limit {:.1})",
+                            limit * 2.0
+                        ),
+                        runs,
+                    ));
+                } else {
+                    let _ = phase;
+                    out.push(CheckResult::ok("res:load"));
+                }
+            } else if value > limit {
+                out.push(CheckResult::fail_after(
                     "res:load",
                     &format!("15 minute load {text} on {cores} cores"),
+                    runs,
                 ));
             } else {
                 out.push(CheckResult::ok("res:load"));

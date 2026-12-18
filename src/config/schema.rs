@@ -162,6 +162,7 @@ pub const SCHEMA: &[Setting] = &[
     local("MONITOR_MAINT_GRACE_MINUTES", false, Type::Integer),
     service_opt("NEXTCLOUD_APP_UPDATE_WEEKDAY", Type::Integer),
     local("MISSED_RUN_HOURS", false, Type::Integer),
+    local("LOAD_MINUTES", false, Type::Integer),
     service_secret_opt("AIO_BORG_PASSPHRASE"),
     service_opt("BORG_RESTORE_SAMPLE", Type::YesNo),
     service_opt("TIMESHIFT_ENABLED", Type::YesNo),

@@ -414,6 +414,7 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
         }
         _ => out.push_str("monitor-hold: none\n"),
     }
+    out.push_str(&super::expect::status_line(paths, zone, now));
     let open: Vec<_> = store
         .entries
         .iter()

@@ -3,7 +3,7 @@
 use crate::config::Config;
 
 /// (key, default, min, max)
-const RANGES: [(&str, u64, u64, u64); 7] = [
+const RANGES: [(&str, u64, u64, u64); 8] = [
     ("MONITOR_THRESHOLD", 2, 1, 6),
     ("MONITOR_REMIND_HOURS", 24, 0, 168),
     ("MONITOR_MAINT_GRACE_MINUTES", 15, 0, 120),
@@ -11,6 +11,7 @@ const RANGES: [(&str, u64, u64, u64); 7] = [
     ("OFFSITE_PULL_OVERDUE_SECONDS", 259_200, 43_200, 604_800),
     ("NIGHTLY_RUNTIME_WARN_FACTOR", 2, 2, 10),
     ("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", 60, 10, 720),
+    ("LOAD_MINUTES", 30, 10, 720),
 ];
 
 /// A setting outside its allowed range.
@@ -40,6 +41,8 @@ pub struct Settings {
     pub runtime_factor: u64,
     /// Margin (minutes) for the same limit.
     pub runtime_margin_minutes: u64,
+    /// Minutes the load must stay over the limit before an alert (V-107).
+    pub load_minutes: u64,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             offsite_pull_overdue: 259_200,
             runtime_factor: 2,
             runtime_margin_minutes: 60,
+            load_minutes: 30,
         }
     }
 }
@@ -88,6 +92,7 @@ impl Settings {
             offsite_pull_overdue: value("OFFSITE_PULL_OVERDUE_SECONDS"),
             runtime_factor: 2,
             runtime_margin_minutes: 60,
+            load_minutes: value("LOAD_MINUTES"),
         };
         settings.runtime_factor = value("NIGHTLY_RUNTIME_WARN_FACTOR");
         settings.runtime_margin_minutes = value("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES");

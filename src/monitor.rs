@@ -7,6 +7,7 @@
 //! recovered when it ends. None of the checks changes the system.
 
 pub mod checks;
+pub mod expect;
 mod list;
 mod run;
 mod settings;
@@ -45,6 +46,12 @@ impl CheckResult {
     #[must_use]
     pub fn fail(key: &str, detail: &str) -> Self {
         Self::new(key, false, detail, None)
+    }
+
+    /// A failing result that alerts after `runs` consecutive failures.
+    #[must_use]
+    pub fn fail_after(key: &str, detail: &str, runs: u32) -> Self {
+        Self::new(key, false, detail, Some(runs))
     }
 
     /// A failing result that alerts at once.
