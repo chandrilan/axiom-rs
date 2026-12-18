@@ -469,7 +469,7 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
     keys.sort_unstable();
     keys.dedup();
     // Checks that the Bash version did not have are not in its dry run.
-    keys.retain(|k| *k != "notify:undelivered");
+    keys.retain(|k| *k != "notify:undelivered" && *k != "backup:restore-mount");
     let dry = fixture("axiom-monitor-dry");
     let expected: Vec<&str> = dry
         .lines()
@@ -1906,4 +1906,18 @@ fn a_configured_archive_that_was_left_out_or_is_old_fails_the_archive_check() {
         "{text}"
     );
     assert!(!text.contains("s0"), "{text}");
+}
+
+#[test]
+fn a_borg_mount_that_stays_is_reported_by_the_monitor() {
+    let b = server();
+    let results = run_checks(&b, false);
+    assert!(find(&results, "backup:restore-mount").ok);
+    b.write(
+        "proc/mounts",
+        "borgfs /mnt/stand.parts/a fuse.borgfs ro,nosuid 0 0\n",
+    );
+    let results = run_checks(&b, false);
+    let text = detail(&results, "backup:restore-mount");
+    assert!(text.contains("/mnt/stand.parts/a"), "{text}");
 }

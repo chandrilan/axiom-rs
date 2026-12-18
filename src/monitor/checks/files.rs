@@ -267,7 +267,31 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
     }
     out.push(aio_backup(ctx, &aio_success));
     out.extend(archives_saved(ctx));
+    out.push(restore_mount(ctx));
     out
+}
+
+/// V-139: a Borg mount that stays keeps the repository locked for writers
+/// and the next backup waits for it.
+fn restore_mount(ctx: &Ctx) -> CheckResult {
+    let key = "backup:restore-mount";
+    let mounts = fs::read_to_string(ctx.paths.proc_dir().join("mounts")).unwrap_or_default();
+    let found: Vec<&str> = mounts
+        .lines()
+        .filter(|l| l.split_whitespace().next() == Some("borgfs"))
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .collect();
+    if found.is_empty() {
+        CheckResult::ok(key)
+    } else {
+        CheckResult::fail(
+            key,
+            &format!(
+                "a Borg mount is still in place ({}); it blocks the backup: axiom restore umount",
+                found.join(", ")
+            ),
+        )
+    }
 }
 
 /// V-140: every archive the configuration expects was saved recently.
