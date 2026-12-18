@@ -49,6 +49,12 @@ pub const ITEMS: &[Item] = &[
         "a wanted phase of high load until a time (`monitor expect-load`)",
     ),
     item(
+        "last-offsite-session",
+        State,
+        "offsite",
+        "result of the last offsite session served (ok or failed, how long)",
+    ),
+    item(
         "versions-cache",
         State,
         "monitor",

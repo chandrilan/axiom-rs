@@ -45,13 +45,33 @@ fn is_held_in(dir: &std::path::Path, name: &str) -> bool {
     Locks::open(dir.to_path_buf()).is_ok_and(|locks| locks.is_held(name))
 }
 
+/// The words for a held lock with how long it has been running, if known.
+fn with_age(dir: &std::path::Path, name: &str, what: &str, now: i64) -> String {
+    let started = Locks::open(dir.to_path_buf())
+        .ok()
+        .and_then(|locks| locks.started(name));
+    match started {
+        Some(at) => format!("{what} (running for {})", span(now - at)),
+        None => what.to_owned(),
+    }
+}
+
+fn span(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    match seconds {
+        0..=119 => format!("{seconds} s"),
+        120..=7199 => format!("{} min", seconds / 60),
+        _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
 /// "running now: …" on this machine; "nothing" if no lock is held.
-pub fn running(paths: &Paths, out: &mut dyn Write) {
+pub fn running(paths: &Paths, now: i64, out: &mut dyn Write) {
     let mut found: Vec<String> = Vec::new();
     let dir = paths.lock_dir();
     for (name, what) in SERVER_LOCKS {
         if is_held_in(&dir, name) {
-            found.push((*what).to_owned());
+            found.push(with_age(&dir, name, what, now));
         }
     }
     if let Ok(entries) = fs::read_dir(&dir) {
@@ -66,12 +86,15 @@ pub fn running(paths: &Paths, out: &mut dyn Write) {
             .filter(|n| is_held_in(&dir, n))
             .collect();
         jobs.sort();
-        found.extend(jobs.iter().map(|n| format!("job {}", &n["job-".len()..])));
+        found.extend(
+            jobs.iter()
+                .map(|n| with_age(&dir, n, &format!("job {}", &n["job-".len()..]), now)),
+        );
     }
     let run = paths.root().join("run");
     for (name, what) in PI_LOCKS {
         if is_held_in(&run, name) {
-            found.push((*what).to_owned());
+            found.push(with_age(&run, name, what, now));
         }
     }
     if found.is_empty() {
@@ -111,6 +134,27 @@ pub fn offsite_server(paths: &Paths, now: i64, overdue: Option<i64>, out: &mut d
             let _ = writeln!(out, "offsite: no pull served yet");
         }
     }
+}
+
+/// The result of the last offsite session (V-118), one line.
+pub fn offsite_session(paths: &Paths, now: i64, out: &mut dyn Write) {
+    let file = paths.state_dir().join("last-offsite-session");
+    let (Some(status), Some(at)) = (
+        state_value(&file, "status"),
+        epoch(state_value(&file, "finished_at")),
+    ) else {
+        return;
+    };
+    let took = epoch(state_value(&file, "seconds"))
+        .map_or(String::new(), |s| format!(", took {}", span(s)));
+    let note = state_value(&file, "note")
+        .filter(|n| !n.is_empty())
+        .map_or(String::new(), |n| format!(" ({n})"));
+    let _ = writeln!(
+        out,
+        "offsite-session: {status}, {}{took}{note}",
+        ago(now, at)
+    );
 }
 
 /// The version of the Pi next to this server's, with a hint if they differ.

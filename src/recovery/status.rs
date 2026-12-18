@@ -125,7 +125,7 @@ impl Status<'_> {
         if paths.planned_reboot_file().exists() {
             let _ = writeln!(out, "planned-reboot: marker exists");
         }
-        extras::running(paths, out);
+        extras::running(paths, self.now, out);
         if self.roles.has(crate::roles::Role::Storage) {
             extras::pi(paths, self.mount, self.now, out);
         }
@@ -134,6 +134,7 @@ impl Status<'_> {
             return;
         }
         extras::offsite_server(paths, self.now, self.pull_overdue, out);
+        extras::offsite_session(paths, self.now, out);
         extras::pi_version(paths, self.now, out);
         let nightly = state_dir.join("last-nightly");
         match boot::state_value(&nightly, "status") {

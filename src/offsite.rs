@@ -738,6 +738,7 @@ impl Offsite<'_> {
             .join("\n")
     }
 
+    #[allow(clippy::too_many_lines)]
     fn conclude(
         &self,
         result: &Result<crate::exec::Output>,
@@ -778,6 +779,7 @@ impl Offsite<'_> {
                     env.paths.offsite_pull_file().display()
                 ));
             }
+            record_session(env, (self.clock)(), "ok", out.elapsed.as_secs(), "");
             self.history(&[("st", json!("ok"))], "pip");
             return Ok(());
         }
@@ -809,6 +811,13 @@ impl Offsite<'_> {
             )
         };
         env.logger.error(&message);
+        record_session(
+            env,
+            (self.clock)(),
+            "failed",
+            out.elapsed.as_secs(),
+            &message,
+        );
         // Evidence first, so that the incident file can name it (like the
         // Timeshift one does): the request, the system state and what
         // rrsync wrote to stderr (stdout is the data stream and stays out).
@@ -1021,3 +1030,15 @@ impl Offsite<'_> {
 
 #[cfg(test)]
 mod tests;
+
+/// Keeps the result of the last offsite session for `axiom status` (V-118).
+fn record_session(env: &Env<'_>, now: i64, status: &str, seconds: u64, note: &str) {
+    let note = note.replace('\n', " ");
+    let body =
+        format!("format=1\nfinished_at={now}\nstatus={status}\nseconds={seconds}\nnote={note}\n");
+    let _ = write_atomic(
+        &env.paths.state_dir().join("last-offsite-session"),
+        body.as_bytes(),
+        0o600,
+    );
+}

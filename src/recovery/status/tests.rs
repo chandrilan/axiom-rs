@@ -252,7 +252,8 @@ fn what_runs_now_comes_from_the_locks() {
         .unwrap();
     let out = report(&bench, false);
     assert!(
-        out.contains("running now: nightly run; job demo\n"),
+        out.contains("running now: nightly run (running for ")
+            && out.contains("); job demo (running for "),
         "{out}"
     );
 }
@@ -305,4 +306,35 @@ fn the_pi_shows_its_jobs_disk_and_snapshots() {
         out.contains("snapshots: 2, newest 2026-12-17_0300"),
         "{out}"
     );
+}
+
+#[test]
+fn the_server_shows_how_the_last_offsite_session_ended() {
+    let bench = Bench::new();
+    assert!(!report(&bench, false).contains("offsite-session:"));
+    bench.write(
+        "var/lib/axiom/last-offsite-session",
+        "format=1\nfinished_at=1000\nstatus=failed\nseconds=5220\nnote=rrsync ended with status 12.\n",
+    );
+    let out = report(&bench, false);
+    assert!(
+        out.contains("offsite-session: failed,")
+            && out.contains("took 87 min")
+            && out.contains("(rrsync ended with status 12.)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_exclusive_lock_tells_since_when_it_is_held_and_forgets_it_afterwards() {
+    use crate::lock::Mode;
+    let bench = Bench::new();
+    let locks = Locks::open(bench.paths.lock_dir()).unwrap();
+    let held = locks
+        .acquire("nightly", Mode::Exclusive, Duration::ZERO)
+        .unwrap()
+        .unwrap();
+    assert!(locks.started("nightly").is_some());
+    drop(held);
+    assert_eq!(locks.started("nightly"), None);
 }

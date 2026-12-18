@@ -28,12 +28,18 @@ pub enum Mode {
 pub struct Lock {
     file: File,
     name: String,
+    /// An exclusive lock wrote its start time into the file; it is wiped
+    /// again on release.
+    stamped: bool,
     /// For repository locks: the bookkeeping entry removed on drop.
     repository: Option<(Arc<Mutex<BTreeSet<String>>>, String)>,
 }
 
 impl Drop for Lock {
     fn drop(&mut self) {
+        if self.stamped {
+            let _ = self.file.set_len(0);
+        }
         if let Some((held, id)) = self.repository.take()
             && let Ok(mut held) = held.lock()
         {
@@ -59,6 +65,18 @@ impl Lock {
     pub fn name(&self) -> &str {
         &self.name
     }
+}
+
+/// Writes `started=<epoch>` into a freshly locked file (V-118).
+fn stamp(mut file: &File) -> bool {
+    use std::io::Write as _;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    file.set_len(0).is_ok()
+        && file
+            .write_all(format!("started={now}\n").as_bytes())
+            .is_ok()
 }
 
 /// The lock held by the single run that may change the system.
@@ -120,9 +138,11 @@ impl Locks {
             };
             match attempt {
                 Ok(()) => {
+                    let stamped = mode == Mode::Exclusive && stamp(&file);
                     return Ok(Some(Lock {
                         file,
                         name: name.to_owned(),
+                        stamped,
                         repository: None,
                     }));
                 }
@@ -152,6 +172,21 @@ impl Locks {
         Ok(self
             .acquire("maintenance", Mode::Exclusive, PROBE_WAIT)?
             .map(MaintenanceLock))
+    }
+
+    /// When the holder of the named exclusive lock started (epoch), if it
+    /// wrote that down.
+    #[must_use]
+    pub fn started(&self, name: &str) -> Option<i64> {
+        if check_name(name).is_err() {
+            return None;
+        }
+        fs::read_to_string(self.dir.join(format!("{name}.lock")))
+            .ok()?
+            .lines()
+            .find_map(|l| l.strip_prefix("started="))?
+            .parse()
+            .ok()
     }
 
     /// Whether another process holds the named lock right now (a shared
