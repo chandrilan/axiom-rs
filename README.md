@@ -5,33 +5,53 @@
   </picture>
 </p>
 
-# AXIOM
+<p align="center">
+  <b>Automated eXecution of Infrastructure Operations &amp; Maintenance</b><br>
+  Wartung für einen Heimserver und seinen Offsite-Pi: Backup, Updates, Neustart, Überwachung und verständliche Meldungen.
+</p>
 
-Automated eXecution of Infrastructure Operations & Maintenance.
-
-AXIOM ist ein in Rust geschriebenes Wartungsprogramm für einen Debian-Heimserver und einen Raspberry Pi als Offsite-Standort. Es wird als einzelne statische Binärdatei (x86_64 und aarch64) ausgeliefert, enthält kein `unsafe` und wird mit Tests auf Grundlage realer Programmausgaben entwickelt.
+<p align="center">
+  Rust · eine Binärdatei für x86_64 und aarch64 · kein <code>unsafe</code> · Tests mit realen Ausgaben
+</p>
 
 ---
 
-## Überblick
+## Worum es geht
 
-Auf dem Server führt AXIOM täglich um 03:00 Uhr die Wartung aus (Docker, Nextcloud AIO, Matrix u. a.) und fasst das Ergebnis in einer Statusmeldung am Morgen zusammen. Auf dem Raspberry Pi ruft es die verschlüsselten Borg-Backups ab, überwacht die Datenträger und führt Dateisystem-Scrubs aus. Welche Aufgaben eine Maschine übernimmt, bestimmt ihre Rolle (`service-node` oder `storage-node`).
+Ein Heimserver mit Docker, Nextcloud AIO und Matrix will gepflegt werden: Sicherungen müssen laufen und prüfbar sein, Updates sollen eingespielt werden, ohne dass dabei etwas kaputtgeht, und wenn etwas schiefläuft, möchte man es erfahren, aber nicht dreißig Mal. AXIOM übernimmt diese Arbeit und meldet sich mit einer ruhigen, verständlichen Zusammenfassung statt mit einem Strom von Einzelwarnungen.
 
-## Funktionsumfang
+Das Programm kennt zwei Rollen, die eine Maschine auch gemeinsam haben kann:
+
+- **`service-node`**: der Server. Er führt nachts die Wartung aus, überwacht sich im Zehn-Minuten-Takt und hält die Borg-Repositories.
+- **`storage-node`**: der Raspberry Pi am Offsite-Standort. Er holt die verschlüsselten Backups ab, prüft die Datenträger und führt Dateisystem-Scrubs aus. Er ist nur über Tor erreichbar und startet nie von selbst neu.
+
+## Was AXIOM tut
+
+**Sichern und wiederherstellen**
 
 | Bereich | Beschreibung |
 |---------|--------------|
-| **Nachtlauf** | Backup, Timeshift, Updates, Nextcloud-Apps, Neustartentscheidung und konsolidierter Statusbericht |
-| **Backup** | Borg-Backups der Dienste (Dienste werden währenddessen angehalten und anschließend geordnet gestartet), Nextcloud-AIO-Tagesbackup sowie Integritätsprüfung beider Repositories mit stichprobenartigem Restore-Test |
-| **Updates** | apt-Updates gemäß Richtlinie, zweistufige Aktualisierung der Docker-Container (Pull vor dem Backup, Neustart danach, Rückfall der Images bei Fehlern), Fallback-Images sowie Neustarts nur bei Bedarf und erfüllten Sicherheitsbedingungen |
-| **Monitoring** | Überwachung im 10-Minuten-Intervall (u. a. Dienste, Container, Endpunkte und systemd-Fehler), Systemdiagnose (SMART, RAID, Kernel-Logs) sowie Alarmierung nur bei neuen oder eskalierten Vorfällen |
-| **Wiederherstellung** | `axiom restore` holt einzelne Dateien aus einem Borg-Archiv in ein neues Verzeichnis; vorhandene Daten werden nie überschrieben |
-| **Recovery** | Wiederherstellung von Docker, Mounts, AIO und Diensten nach jedem Systemstart oder einem abgebrochenen Ausführungslauf |
-| **DynDNS** | Unabhängige Aktualisierung von IPv4 und IPv6 mit minütlicher Schnellprüfung |
-| **Benachrichtigungen** | Versand über Matrix (direkt per HTTP), anschließend E-Mail und zuletzt Datei; sensible Informationen werden aus allen Nachrichten entfernt |
-| **Offsite-Pi** | Abruf der Backups, Dateisystem-Scrub und Datenträgerüberwachung; der Pi ist ausschließlich über Tor erreichbar |
-| **Archivierung** | Speicherung von Ereignissen und Messwerten in SQLite sowie Prognose des Speicherbedarfs |
-| **Zeitsteuerung** | Job-Scheduler mit Nachholfenster, Pausierung und Zurückstellung; ein systemd-Timer wird minütlich ausgeführt und aktiviert den Scheduler |
+| **Nachtlauf** | Täglich um 03:00 Uhr: Backup, Timeshift, Updates, Nextcloud-Apps, Neustartentscheidung und ein konsolidierter Bericht am Morgen |
+| **Backup** | Borg-Backups der Dienste (sie werden währenddessen angehalten und danach in der richtigen Reihenfolge gestartet), das Tagesbackup von Nextcloud AIO sowie Integritätsprüfung beider Repositories mit stichprobenartigem Restore-Test |
+| **Wiederherstellung** | `axiom restore` holt einzelne Dateien aus einem Archiv in ein neues Verzeichnis; Vorhandenes wird dabei nie überschrieben |
+| **Offsite-Pi** | Abruf der Backups, Scrub und Datenträgerüberwachung auf dem Raspberry Pi |
+
+**Aktuell halten**
+
+| Bereich | Beschreibung |
+|---------|--------------|
+| **Updates** | apt-Updates nach Richtlinie; Docker-Container zweistufig (Pull vor dem Backup, Neustart danach, Rückfall der Images bei Fehlern); Neustarts nur bei Bedarf und wenn alle Sicherheitsbedingungen erfüllt sind |
+| **Zeitsteuerung** | Eigener Scheduler mit Nachholfenster, Pausen und Zurückstellung; ein systemd-Timer startet ihn jede Minute |
+
+**Beobachten und melden**
+
+| Bereich | Beschreibung |
+|---------|--------------|
+| **Monitoring** | Dienste, Container, Endpunkte und systemd-Fehler alle zehn Minuten; Systemdiagnose (SMART, RAID, Kernel-Logs); Alarm nur bei neuen oder verschärften Vorfällen |
+| **Recovery** | Stellt nach jedem Start oder einem abgebrochenen Lauf Docker, Mounts, AIO und Dienste wieder her |
+| **Benachrichtigungen** | Matrix direkt per HTTP, danach E-Mail, zuletzt eine Datei; sensible Angaben werden aus jeder Nachricht entfernt |
+| **DynDNS** | IPv4 und IPv6 unabhängig voneinander, mit minütlicher Schnellprüfung |
+| **Archiv** | Ereignisse und Messwerte in SQLite, dazu eine Prognose des Speicherbedarfs |
 
 ## Schnellstart
 
