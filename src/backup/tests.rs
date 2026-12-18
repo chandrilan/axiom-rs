@@ -883,15 +883,15 @@ fn each_group_is_stopped_saved_and_started_on_its_own_with_its_own_archive_serie
             .iter()
             .all(|c| !c.contains(&format!("-f {COMPOSE_B} down")))
     );
-    let prunes: Vec<&String> = calls
-        .iter()
-        .filter(|c| c.starts_with("borg prune"))
-        .collect();
-    assert_eq!(prunes.len(), 4, "{prunes:?}");
+    // With services the retention works per backup state (V-141).
     assert!(
-        prunes
+        calls.iter().all(|c| !c.starts_with("borg prune")),
+        "{calls:?}"
+    );
+    assert!(
+        calls
             .iter()
-            .any(|c| c.contains("srv-????-??-??_??-??-chat "))
+            .any(|c| c.starts_with("borg list") && c.contains("srv-????-??-??_??-??*"))
     );
     assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
 }

@@ -2,6 +2,7 @@
 //! stand still while Borg reads the data, and every way out puts them back.
 
 pub mod manifest;
+pub mod retention;
 #[cfg(test)]
 mod tests;
 
@@ -770,53 +771,74 @@ impl<'a> Backup<'a> {
         Ok((sync, marker))
     }
 
-    /// One archive series per group (V-123 A): the daily and monthly keeps
-    /// count within it. With services the old unsuffixed series is pruned too.
-    fn prune_patterns(&self) -> Vec<String> {
-        let host = &self.settings.hostname;
-        let stamp = "????-??-??_??-??";
-        let groups = self.lists.groups();
-        if groups
-            .iter()
-            .flat_map(|g| &g.archives)
-            .all(|a| a.name.is_empty())
-        {
-            return vec![format!("{host}-*")];
-        }
-        let mut patterns = vec![format!("{host}-{stamp}")];
-        patterns.extend(
-            groups
-                .iter()
-                .flat_map(|g| &g.archives)
-                .map(|a| format!("{host}-{stamp}-{}", a.name)),
-        );
-        patterns
-    }
-
     fn housekeeping(&mut self) -> (i32, i32, i32) {
         self.phase("borg-prune");
-        let daily = format!("--keep-daily={KEEP_DAILY}");
-        let monthly = format!("--keep-monthly={KEEP_MONTHLY}");
-        let mut prune = 0;
-        for pattern in self.prune_patterns() {
-            let status = status_of(&self.borg_words(
-                PRUNE_LIMIT,
-                &[
-                    "prune",
-                    "--list",
-                    "--glob-archives",
-                    &pattern,
-                    &daily,
-                    &monthly,
-                ],
-            ));
-            prune = prune.max(status);
-        }
+        let prune = if self.lists.services.is_empty() {
+            self.prune_series()
+        } else {
+            self.prune_states()
+        };
         self.phase("borg-compact");
         let compact = status_of(&self.borg_words(COMPACT_LIMIT, &["compact"]));
         self.phase("final-sync");
         let sync = self.sync(SYNC_LIMIT);
         (prune, compact, sync)
+    }
+
+    /// Without services: one series, Borg's own prune.
+    fn prune_series(&mut self) -> i32 {
+        let daily = format!("--keep-daily={KEEP_DAILY}");
+        let monthly = format!("--keep-monthly={KEEP_MONTHLY}");
+        let pattern = format!("{}-*", self.settings.hostname);
+        status_of(&self.borg_words(
+            PRUNE_LIMIT,
+            &[
+                "prune",
+                "--list",
+                "--glob-archives",
+                &pattern,
+                &daily,
+                &monthly,
+            ],
+        ))
+    }
+
+    /// With services: the archives of one run are kept or removed together
+    /// (V-141). Returns the worst status of the list and delete calls.
+    fn prune_states(&mut self) -> i32 {
+        let host = self.settings.hostname.clone();
+        let pattern = format!("{host}-????-??-??_??-??*");
+        let listed = self.borg_words(
+            PRUNE_LIMIT,
+            &["list", "--short", "--glob-archives", &pattern],
+        );
+        let status = status_of(&listed);
+        if status >= 2 {
+            return status;
+        }
+        let names: Vec<String> = listed
+            .stdout
+            .lines()
+            .map(str::trim)
+            .filter(|n| retention::stamp_of(n, &host).is_some())
+            .map(str::to_owned)
+            .collect();
+        let stamps: Vec<String> = names
+            .iter()
+            .filter_map(|n| retention::stamp_of(n, &host))
+            .collect();
+        let kept = retention::keep(&stamps, KEEP_DAILY as usize, KEEP_MONTHLY as usize);
+        let mut worst = status;
+        for name in &names {
+            let stamp = retention::stamp_of(name, &host).unwrap_or_default();
+            if kept.contains(&stamp) {
+                continue;
+            }
+            let target = format!("::{name}");
+            let out = self.borg_words(PRUNE_LIMIT, &["delete", "--list", &target]);
+            worst = worst.max(status_of(&out));
+        }
+        worst
     }
 
     fn history_bkp(&self, status: &str, seconds: i64) {
