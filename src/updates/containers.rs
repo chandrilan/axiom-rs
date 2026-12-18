@@ -227,11 +227,14 @@ impl Updates<'_> {
             "container_counts",
             &format!("{}|{}|0|{}", done.scanned, done.changed.len(), done.kept),
         );
-        for (name, reference, id) in &done.changed {
+        for c in &done.changed {
             env.facts.add(
                 env.logger,
                 "container_update",
-                &format!("{name}|{reference}|{id}"),
+                &format!(
+                    "{}|{}|{}|{}|{}",
+                    c.name, c.reference, c.id, c.old_version, c.new_version
+                ),
             );
         }
         env.logger.info(&format!(

@@ -248,9 +248,14 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 }
             }
             "container_update" | "container_database" => {
-                let mut parts = value.splitn(3, '|');
+                let mut parts = value.splitn(5, '|');
                 let name = parts.next().unwrap_or("");
                 let image = parts.next().unwrap_or("");
+                let _id = parts.next();
+                let version = version_change(
+                    parts.next().unwrap_or("").trim(),
+                    parts.next().unwrap_or("").trim(),
+                );
                 let database = key == "container_database";
                 c.updated_any = true;
                 if database {
@@ -259,6 +264,9 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 let mut line = name.to_owned();
                 if !image.is_empty() {
                     let _ = write!(line, " · {image}");
+                }
+                if !version.is_empty() {
+                    let _ = write!(line, " · {version}");
                 }
                 if database {
                     line.push_str(" (database)");
@@ -272,6 +280,9 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 );
                 if !image.is_empty() {
                     c.wt_html.push_str(&font(GREY, &escape(image)));
+                }
+                if !version.is_empty() {
+                    let _ = write!(c.wt_html, " {}", font(GREY, &escape(&version)));
                 }
                 if database {
                     let _ = write!(c.wt_html, " {}", font(GREY, "(database)"));
@@ -627,3 +638,28 @@ fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
 
 #[cfg(test)]
 mod tests;
+
+/// "v1.2 → v1.3" (or just the new one) from the image labels, empty if
+/// the new version is unknown or the same as the old one.
+fn version_change(old: &str, new: &str) -> String {
+    if new.is_empty() || old == new {
+        String::new()
+    } else if old.is_empty() {
+        new.to_owned()
+    } else {
+        format!("{old} → {new}")
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::version_change;
+
+    #[test]
+    fn a_version_change_is_shown_only_when_it_tells_something() {
+        assert_eq!(version_change("v1.0", "v1.1"), "v1.0 → v1.1");
+        assert_eq!(version_change("", "v1.1"), "v1.1");
+        assert_eq!(version_change("v1.1", "v1.1"), "");
+        assert_eq!(version_change("v1.0", ""), "");
+    }
+}

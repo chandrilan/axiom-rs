@@ -31,6 +31,8 @@ struct Seen {
     files: String,
     service: String,
     project: String,
+    /// `org.opencontainers.image.version` of the image, if it has one.
+    version: String,
 }
 
 fn valid_container(name: &str) -> bool {
@@ -52,13 +54,25 @@ fn repository(name: &str) -> String {
     format!("{REPOSITORY}/{}", name.to_lowercase())
 }
 
+/// One container that runs a new image.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Changed {
+    pub name: String,
+    pub reference: String,
+    /// The new short image id.
+    pub id: String,
+    /// The versions from the image label before and after (empty if unknown).
+    pub old_version: String,
+    pub new_version: String,
+}
+
 /// What [`Rollback::finish`] found.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Finished {
     /// Containers that were recorded before the pull.
     pub scanned: usize,
-    /// Containers whose image changed: name, reference, new short id.
-    pub changed: Vec<(String, String, String)>,
+    /// Containers whose image changed.
+    pub changed: Vec<Changed>,
     /// Containers with a kept old image (this night's and earlier ones).
     pub kept: usize,
 }
@@ -115,7 +129,7 @@ impl<'a> Rollback<'a> {
         let mut args = vec![
             "inspect",
             "--format",
-            "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}",
+            "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}|{{index .Config.Labels \"org.opencontainers.image.version\"}}",
         ];
         args.extend(names);
         let out = self.run(INSPECT_LIMIT, &args)?;
@@ -123,7 +137,7 @@ impl<'a> Rollback<'a> {
             out.combined()
                 .lines()
                 .filter_map(|line| {
-                    let mut fields = line.splitn(6, '|');
+                    let mut fields = line.splitn(7, '|');
                     let name = fields.next()?.trim_start_matches('/').to_owned();
                     let seen = Seen {
                         reference: fields.next()?.to_owned(),
@@ -131,6 +145,7 @@ impl<'a> Rollback<'a> {
                         files: fields.next().unwrap_or_default().to_owned(),
                         service: fields.next().unwrap_or_default().to_owned(),
                         project: fields.next().unwrap_or_default().to_owned(),
+                        version: fields.next().unwrap_or_default().trim().to_owned(),
                     };
                     (!name.is_empty()).then_some((name, seen))
                 })
@@ -193,6 +208,7 @@ impl<'a> Rollback<'a> {
                     &seen.files,
                     &seen.service,
                     &seen.project,
+                    &seen.version,
                 ]
                 .join("\t"),
             );
@@ -249,7 +265,7 @@ impl<'a> Rollback<'a> {
             );
         }
         for line in lines {
-            let mut f = line.splitn(6, '\t');
+            let mut f = line.splitn(7, '\t');
             let (Some(name), Some(reference), Some(id)) = (f.next(), f.next(), f.next()) else {
                 continue;
             };
@@ -264,6 +280,7 @@ impl<'a> Rollback<'a> {
                     files: f.next().unwrap_or_default().to_owned(),
                     service: f.next().unwrap_or_default().to_owned(),
                     project: f.next().unwrap_or_default().to_owned(),
+                    version: f.next().unwrap_or_default().to_owned(),
                 },
             );
         }
@@ -281,8 +298,11 @@ impl<'a> Rollback<'a> {
         }
         found.scanned = self.before.len();
         self.active = false;
-        let after: BTreeMap<String, String> = if let Some(found) = self.inspect() {
-            found.into_iter().map(|(n, s)| (n, s.id)).collect()
+        let after: BTreeMap<String, (String, String)> = if let Some(found) = self.inspect() {
+            found
+                .into_iter()
+                .map(|(n, s)| (n, (s.id, s.version)))
+                .collect()
         } else {
             self.env
                 .logger
@@ -301,17 +321,21 @@ impl<'a> Rollback<'a> {
             // The candidate tag is the only reference to the old image until
             // `previous` is set: it goes only when the image is known to be
             // unchanged or `previous` holds it (else a prune would delete it).
-            let mut candidate_done = after.get(name).is_some_and(|id| *id == seen.id);
-            if let Some(new_id) = after.get(name)
+            let mut candidate_done = after.get(name).is_some_and(|(id, _)| *id == seen.id);
+            if let Some((new_id, new_version)) = after.get(name)
                 && *new_id != seen.id
             {
                 let tag = format!("{repo}:previous");
                 if self.run(TAG_LIMIT, &["tag", &seen.id, &tag]).is_some() {
                     candidate_done = true;
                     let short = |id: &str| id.get(7..19).unwrap_or(id).to_owned();
-                    found
-                        .changed
-                        .push((name.clone(), seen.reference.clone(), short(new_id)));
+                    found.changed.push(Changed {
+                        name: name.clone(),
+                        reference: seen.reference.clone(),
+                        id: short(new_id),
+                        old_version: seen.version.clone(),
+                        new_version: new_version.clone(),
+                    });
                     lines.insert(
                         name.clone(),
                         [

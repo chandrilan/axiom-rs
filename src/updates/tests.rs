@@ -644,7 +644,7 @@ fn the_candidate_tag_stays_when_the_state_after_the_update_is_unknown() {
     let rig = Rig::new();
     let r = &rig.bench.runner;
     let old = format!("sha256:{}", "a".repeat(64));
-    let format = "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}";
+    let format = "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}|{{index .Config.Labels \"org.opencontainers.image.version\"}}";
     answer(r, "docker ps --format {{.Names}}", 0, "web\n");
     answer(
         r,
@@ -672,7 +672,7 @@ fn the_candidate_tag_stays_when_the_state_after_the_update_is_unknown() {
 /// A rollback snapshot of the container `web` (image `old`), ready for `finish`.
 fn rollback_rig(rig: &Rig, old: &str) -> String {
     let r = &rig.bench.runner;
-    let format = "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}";
+    let format = "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}|{{index .Config.Labels \"org.opencontainers.image.version\"}}";
     answer(r, "docker ps --format {{.Names}}", 0, "web\n");
     answer(
         r,
@@ -778,7 +778,7 @@ mod containers_two_phase {
 
     const FILE: &str = "/srv/a/compose.yml";
     const PS_ALL: &str = "docker ps -a --format {{.Names}}|{{.State}}|{{.Status}}|{{.Label \"com.docker.compose.project.config_files\"}}";
-    const INSPECT: &str = "docker inspect --format {{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}} web";
+    const INSPECT: &str = "docker inspect --format {{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}|{{index .Config.Labels \"org.opencontainers.image.version\"}} web";
 
     fn old() -> String {
         format!("sha256:{}", "a".repeat(64))
@@ -904,6 +904,11 @@ mod containers_two_phase {
         let mut rig = Rig::new();
         rig.lists.compose = vec![FILE.to_owned()];
         pending(&rig, NOW - 3600);
+        let record = rig.bench.read("var/lib/axiom/image-pending.tsv");
+        rig.bench.write(
+            "var/lib/axiom/image-pending.tsv",
+            &record.replace("\tproj\n", "\tproj\tv1.0.0\n"),
+        );
         let r = &rig.bench.runner;
         answer(r, &format!("docker compose -f {FILE} up -d"), 0, "");
         answer(
@@ -917,7 +922,7 @@ mod containers_two_phase {
             r,
             INSPECT,
             0,
-            &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
+            &format!("/web|img:1|{}|{FILE}|web|proj|v1.1.0\n", new()),
         );
         answer(
             r,
@@ -930,7 +935,7 @@ mod containers_two_phase {
         let facts = rig.facts.read();
         assert!(facts.contains("container_counts\t1|1|0|1\n"), "{facts}");
         assert!(
-            facts.contains("container_update\tweb|img:1|bbbbbbbbbbbb\n"),
+            facts.contains("container_update\tweb|img:1|bbbbbbbbbbbb|v1.0.0|v1.1.0\n"),
             "{facts}"
         );
         assert!(

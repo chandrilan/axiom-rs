@@ -684,7 +684,7 @@ impl Nightly<'_> {
 /// Facts for the sample message (`axiom notify nightly-sample`).
 const SAMPLE_FACTS: &str = "\
 container_counts\t12|3|0|3
-container_update\tsearxng|searxng/searxng:latest|692ae226a3d3
+container_update\tsearxng|searxng/searxng:latest|692ae226a3d3|2026.12.9|2026.12.17
 container_update\tsearxng-valkey|valkey/valkey:alpine|ccaebbf234ae
 container_update\twp-valkey|valkey/valkey:alpine|ccaebbf234ae
 nextcloud_version\t35.0.2|35.0.3
