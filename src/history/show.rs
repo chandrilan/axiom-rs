@@ -204,6 +204,18 @@ fn describe(event: &Event) -> String {
         "pip" => format!("pi-pull   {}", field("st")),
         "nc" => format!("nextcloud {} (before: {})", field("v"), field("o")),
         "cmd" => format!("command   {} by {}", field("c"), field("u")),
+        "inst" => {
+            let before = event
+                .data
+                .get("ov")
+                .map(|v| format!(" (was {})", value_text(v)))
+                .unwrap_or_default();
+            format!("installed {} {}{before}", field("component"), field("v"))
+        }
+        "inst_miss" => format!(
+            "installed {} could not be read (last known value kept)",
+            field("component")
+        ),
         "ctu" => {
             let change = match (event.data.get("ov"), event.data.get("nv")) {
                 (Some(old), Some(new)) => {

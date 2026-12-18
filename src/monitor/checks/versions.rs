@@ -25,12 +25,12 @@ pub(super) fn versions(ctx: &Ctx) -> Vec<CheckResult> {
     if loaded.components.is_empty() {
         return out;
     }
+    let database = ctx.paths.history_db();
+    let history = database
+        .is_file()
+        .then(|| crate::history::History::open(&database).ok())
+        .flatten();
     if versions::due(&ctx.paths, ctx.now) {
-        let database = ctx.paths.history_db();
-        let history = database
-            .is_file()
-            .then(|| crate::history::History::open(&database).ok())
-            .flatten();
         versions::refresh(
             ctx.runner.as_ref(),
             &ctx.paths,
@@ -40,6 +40,7 @@ pub(super) fn versions(ctx: &Ctx) -> Vec<CheckResult> {
         );
     }
     let rows = versions::rows(ctx.runner.as_ref(), &ctx.paths, &loaded.components, ctx.now);
+    versions::record_installed(&ctx.paths, &rows, ctx.now, history.as_ref());
     for (row, status) in rows {
         let key = format!("versions:{}:update", row.id);
         out.push(match (status, &row.running, &row.latest) {

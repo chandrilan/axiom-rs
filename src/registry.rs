@@ -67,6 +67,12 @@ pub const ITEMS: &[Item] = &[
         "newest versions of the watched software, fetched once a day (`versions.d`)",
     ),
     item(
+        "versions-installed",
+        State,
+        "monitor",
+        "last known installed version of each watched software and the day of the last record",
+    ),
+    item(
         "monitor-hold",
         State,
         "monitor",

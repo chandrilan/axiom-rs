@@ -183,6 +183,62 @@ pub fn rows(
         .collect()
 }
 
+fn installed_path(paths: &Paths) -> std::path::PathBuf {
+    paths.state_dir().join("versions-installed")
+}
+
+/// Once a day: the installed version of every component goes into the
+/// history (event `inst`: `component`, `v`, and `ov` after a change), also
+/// when nothing changed. A reading that fails never replaces the last known
+/// value; it is an event of its own (`inst_miss`), so a gap can be seen.
+/// This is the running side of the table above, not a second source logic.
+pub fn record_installed(
+    paths: &Paths,
+    rows: &[(Row, Status)],
+    now: i64,
+    history: Option<&crate::history::History>,
+) {
+    use serde_json::Value;
+    let Some(history) = history else {
+        return;
+    };
+    let mut state = fs::read_to_string(installed_path(paths))
+        .map(|text| {
+            text.lines()
+                .filter_map(|l| l.split_once('='))
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .unwrap_or_default();
+    let day = (now / DAY).to_string();
+    if state.get("day") == Some(&day) {
+        return;
+    }
+    for (row, _) in rows {
+        let key = format!("v.{}", row.id);
+        let component = Value::from(row.id.as_str());
+        if let Some(running) = &row.running {
+            let mut fields = vec![
+                ("component", component),
+                ("v", Value::from(running.text.as_str())),
+            ];
+            if let Some(before) = state.get(&key).filter(|b| **b != running.text) {
+                fields.push(("ov", Value::from(before.as_str())));
+            }
+            let _ = history.try_record(now, "inst", None, &fields);
+            state.insert(key, running.text.clone());
+        } else {
+            let _ = history.try_record(now, "inst_miss", None, &[("component", component)]);
+        }
+    }
+    state.insert("day".to_owned(), day);
+    let mut text = String::new();
+    for (k, v) in &state {
+        let _ = writeln!(text, "{k}={v}");
+    }
+    let _ = crate::fsutil::write_atomic(&installed_path(paths), text.as_bytes(), 0o600);
+}
+
 fn shown(version: Option<&Version>) -> String {
     version.map_or_else(|| "?".to_owned(), Version::dotted)
 }
@@ -300,5 +356,90 @@ mod tests {
         // A removed example is not an error: it comes back.
         fs::remove_file(&mine).unwrap();
         assert!(install_examples(&b.paths).unwrap()[0].contains("created"));
+    }
+
+    fn row(id: &str, running: Option<&str>) -> (Row, Status) {
+        (
+            Row {
+                id: id.to_owned(),
+                title: id.to_owned(),
+                notify: "minor",
+                running: running.and_then(|t| parse::parse(t, None)),
+                latest: None,
+                notes: None,
+                silent: false,
+            },
+            Status::Unknown,
+        )
+    }
+
+    fn kinds(history: &crate::history::History) -> Vec<(String, String)> {
+        history
+            .events(&crate::history::Query {
+                kind: None,
+                since: None,
+                until: None,
+            })
+            .unwrap()
+            .into_iter()
+            .map(|e| {
+                (
+                    e.kind,
+                    e.data
+                        .iter()
+                        .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or("")))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_installed_versions_are_recorded_once_a_day_with_the_change_and_the_gaps() {
+        let b = Bench::new();
+        let history = crate::history::History::open(&b.paths.history_db()).unwrap();
+        let day = 1_797_000_000 / DAY * DAY;
+        record_installed(
+            &b.paths,
+            &[row("nc", Some("31.0.5")), row("db", None)],
+            day,
+            Some(&history),
+        );
+        // The same day again: nothing is recorded twice.
+        record_installed(
+            &b.paths,
+            &[row("nc", Some("31.0.5"))],
+            day + 600,
+            Some(&history),
+        );
+        // The next day: unchanged is recorded too, a failed reading keeps the last value.
+        record_installed(
+            &b.paths,
+            &[row("nc", Some("31.0.5")), row("db", None)],
+            day + DAY,
+            Some(&history),
+        );
+        // Then a change shows both versions.
+        record_installed(
+            &b.paths,
+            &[row("nc", Some("31.0.6"))],
+            day + 2 * DAY,
+            Some(&history),
+        );
+        let found = kinds(&history);
+        assert_eq!(
+            found
+                .iter()
+                .map(|(k, d)| format!("{k}:{d}"))
+                .collect::<Vec<_>>(),
+            [
+                "inst:component=nc v=31.0.5",
+                "inst_miss:component=db",
+                "inst:component=nc v=31.0.5",
+                "inst_miss:component=db",
+                "inst:component=nc v=31.0.6 ov=31.0.5",
+            ]
+        );
     }
 }
