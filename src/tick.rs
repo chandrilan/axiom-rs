@@ -597,10 +597,10 @@ impl Tick<'_> {
     }
 
     /// Starts the monitor once if it has not run for a long time (it has its
-    /// own timer). Only a service-node has a monitor: it watches services, so
-    /// on a storage-node every check would report a false problem.
+    /// own timer). Every role has a monitor; the role selects its checks
+    /// (V-085). A machine without a role does nothing (V-100).
     fn heal(&self, mode: Mode) {
-        if !crate::roles::Roles::read(self.paths).has(crate::roles::Role::Service) {
+        if crate::roles::Roles::read(self.paths).is_empty() {
             return;
         }
         let heartbeat = read_line(&self.run_file("monitor-heartbeat"))

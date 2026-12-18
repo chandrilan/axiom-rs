@@ -1354,3 +1354,34 @@ fn without_a_failing_root_cause_nothing_is_bundled() {
     .report(&mut store, &eval);
     assert!(bench.notify.sent()[0].2.contains("  - stacks caddy:"));
 }
+
+#[test]
+fn a_storage_node_is_checked_for_what_a_pi_keeps_and_not_for_services() {
+    let b = server();
+    let mut ctx = std::sync::Arc::try_unwrap(context(&b, NOW, false))
+        .ok()
+        .unwrap();
+    ctx.options.roles = crate::roles::Roles::of(&[crate::roles::Role::Storage]);
+    b.write(
+        "var/lib/axiom/last-pi-pull",
+        &format!("status=failed\nfinished_at={}\n", NOW - 7200),
+    );
+    b.write(
+        "var/lib/offsite-disk-check/last-dump",
+        "dumped_at=1\ndisk=missing\n",
+    );
+    b.write("run/reboot-required", "");
+    let results = checks::collect(&std::sync::Arc::new(ctx));
+    let keys: Vec<&str> = results.iter().map(|r| r.key.as_str()).collect();
+    for key in [
+        "docker:daemon",
+        "offsite:pull",
+        "backup:manual",
+        "tools:review",
+    ] {
+        assert!(!keys.contains(&key), "{key}: {keys:?}");
+    }
+    assert!(detail(&results, "pi:pull").starts_with("the last pull failed 2 h ago"));
+    assert!(detail(&results, "pi:disk").contains("backup disk was missing"));
+    assert!(detail(&results, "pi:reboot-required").contains("restart is due"));
+}

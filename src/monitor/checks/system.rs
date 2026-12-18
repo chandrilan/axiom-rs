@@ -26,6 +26,16 @@ fn succeeded(ctx: &Ctx, program: &str, args: &[&str], limit: u64) -> Option<Outp
         .filter(Output::success)
 }
 
+/// The stdout of a successful command, if it ran.
+pub(super) fn succeeded_text(
+    ctx: &Ctx,
+    program: &str,
+    args: &[&str],
+    limit: u64,
+) -> Option<String> {
+    succeeded(ctx, program, args, limit).map(|o| o.stdout)
+}
+
 fn lines(text: &str) -> Vec<&str> {
     text.lines().filter(|l| !l.is_empty()).collect()
 }
@@ -266,14 +276,47 @@ pub(crate) fn df_has_no_inodes(text: &str) -> bool {
 }
 
 pub(super) fn storage(ctx: &Ctx) -> Vec<CheckResult> {
-    let mut out = Vec::new();
     let backup = ctx.paths.backup_mount();
     let raid = ctx.paths.raid_mount();
+    let root = ctx.paths.root().to_string_lossy().into_owned();
+    let mut out = mounts(ctx, &[&backup, &raid]);
+    out.extend(space(
+        ctx,
+        &[
+            (root, 90),
+            (raid.to_string_lossy().into_owned(), 90),
+            (backup.to_string_lossy().into_owned(), 92),
+        ],
+    ));
+    out
+}
+
+/// The disk and the system card of a storage-node (V-085).
+pub(super) fn pi_storage(ctx: &Ctx) -> Vec<CheckResult> {
+    let disk = ctx.paths.root().join(
+        ctx.options
+            .storage_mount
+            .as_deref()
+            .unwrap_or_else(|| std::path::Path::new(crate::pi::MOUNT))
+            .to_string_lossy()
+            .trim_start_matches('/'),
+    );
+    let root = ctx.paths.root().to_string_lossy().into_owned();
+    let mut out = mounts(ctx, &[&disk]);
+    out.extend(space(
+        ctx,
+        &[(root, 90), (disk.to_string_lossy().into_owned(), 92)],
+    ));
+    out
+}
+
+fn mounts(ctx: &Ctx, points: &[&std::path::Path]) -> Vec<CheckResult> {
+    let mut out = Vec::new();
     let display = |p: &std::path::Path| {
         let root = ctx.paths.root();
         format!("/{}", p.strip_prefix(root).unwrap_or(p).display())
     };
-    for path in [&backup, &raid] {
+    for path in points {
         let (shown, arg) = (display(path), path.to_string_lossy().into_owned());
         let key = format!("mount:{shown}");
         if succeeded(ctx, "mountpoint", &["-q", &arg], 10).is_none() {
@@ -292,15 +335,19 @@ pub(super) fn storage(ctx: &Ctx) -> Vec<CheckResult> {
             Some(_) => out.push(CheckResult::ok(&key)),
         }
     }
-    let root = ctx.paths.root().to_string_lossy().into_owned();
-    let specs = [
-        (root, 90_u64),
-        (raid.to_string_lossy().into_owned(), 90),
-        (backup.to_string_lossy().into_owned(), 92),
-    ];
+    out
+}
+
+fn space(ctx: &Ctx, specs: &[(String, u64)]) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    let display = |p: &std::path::Path| {
+        let root = ctx.paths.root();
+        format!("/{}", p.strip_prefix(root).unwrap_or(p).display())
+    };
     for (arg, limit) in specs {
-        let shown = display(std::path::Path::new(&arg));
-        let used = succeeded(ctx, "df", &["-P", &arg], 15).and_then(|o| df_percent(&o.stdout));
+        let limit = *limit;
+        let shown = display(std::path::Path::new(arg));
+        let used = succeeded(ctx, "df", &["-P", arg], 15).and_then(|o| df_percent(&o.stdout));
         let Some(used) = used else {
             out.push(CheckResult::fail(
                 &format!("disk:{shown}"),
@@ -316,7 +363,7 @@ pub(super) fn storage(ctx: &Ctx) -> Vec<CheckResult> {
         } else {
             out.push(CheckResult::ok(&format!("disk:{shown}")));
         }
-        let inode_output = succeeded(ctx, "df", &["-Pi", &arg], 15).map(|o| o.stdout);
+        let inode_output = succeeded(ctx, "df", &["-Pi", arg], 15).map(|o| o.stdout);
         let key = format!("inodes:{shown}");
         match inode_output {
             Some(text) if df_has_no_inodes(&text) => out.push(CheckResult::ok(&key)),

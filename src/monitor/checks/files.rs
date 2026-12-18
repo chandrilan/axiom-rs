@@ -530,6 +530,76 @@ pub(super) fn offsite_pull(ctx: &Ctx) -> Vec<CheckResult> {
     }]
 }
 
+/// What the Pi keeps itself (V-085): the result of its last pull, the
+/// disk recorded by the disk check, a restart that is due.
+pub(super) fn pi(ctx: &Ctx) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    let pull = state_file(&ctx.paths, "last-pi-pull");
+    if let (Some(status), Some(finished)) = (
+        read_value(&pull, "status"),
+        read_epoch(&pull, "finished_at"),
+    ) {
+        let age = ctx.now - finished;
+        let limit = i64::try_from(ctx.settings.offsite_pull_overdue).unwrap_or(i64::MAX);
+        out.push(if status != "ok" {
+            CheckResult::fail(
+                "pi:pull",
+                &format!(
+                    "the last pull failed {} h ago (the message has the reason)",
+                    age / 3600
+                ),
+            )
+        } else if age > limit {
+            CheckResult::fail_now(
+                "pi:pull",
+                &format!(
+                    "the last successful pull is {} h old (limit {} h)",
+                    age / 3600,
+                    limit / 3600
+                ),
+            )
+        } else {
+            CheckResult::ok("pi:pull")
+        });
+    }
+    let dump = ctx
+        .paths
+        .root()
+        .join("var/lib/offsite-disk-check/last-dump");
+    if read_value(&dump, "disk").as_deref() == Some("missing") {
+        out.push(CheckResult::fail_now(
+            "pi:disk",
+            "the backup disk was missing at the last disk check",
+        ));
+    } else if dump.is_file() {
+        out.push(CheckResult::ok("pi:disk"));
+    }
+    out.push(
+        if exists_or_link(&ctx.paths.root().join("run/reboot-required")) {
+            CheckResult::fail(
+                "pi:reboot-required",
+                "a restart is due (the Pi never restarts by itself; do it with a person at hand)",
+            )
+        } else {
+            CheckResult::ok("pi:reboot-required")
+        },
+    );
+    if let Some(text) = super::system::succeeded_text(ctx, "vcgencmd", &["measure_temp"], 10) {
+        let degrees: Option<f64> = text
+            .trim()
+            .strip_prefix("temp=")
+            .and_then(|t| t.trim_end_matches("'C").parse().ok());
+        if let Some(degrees) = degrees {
+            out.push(if degrees >= 80.0 {
+                CheckResult::fail("pi:temperature", &format!("{degrees} °C (limit 80 °C)"))
+            } else {
+                CheckResult::ok("pi:temperature")
+            });
+        }
+    }
+    out
+}
+
 pub(super) fn tools_review(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "tools:review";
     let file = state_file(&ctx.paths, "tool-versions");

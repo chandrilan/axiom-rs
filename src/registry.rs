@@ -214,6 +214,18 @@ pub const ITEMS: &[Item] = &[
         "changes between two tool checks",
     ),
     item(
+        "last-pi-pull",
+        State,
+        "offsite",
+        "result and end of the last pull of this Pi (read by status and monitor)",
+    ),
+    item(
+        "last-pi-scrub",
+        State,
+        "offsite",
+        "result and end of the last scrub of this Pi",
+    ),
+    item(
         "pi-version",
         State,
         "offsite",

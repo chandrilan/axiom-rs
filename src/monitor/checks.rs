@@ -53,6 +53,19 @@ pub struct Options {
     pub hostname: String,
     /// Run time limit for a nightly run (seconds), from the archive.
     pub long_run_limit: i64,
+    /// The roles of this machine (V-085): they select the checks.
+    pub roles: crate::roles::Roles,
+    /// `STORAGE_MOUNT`: the backup disk of a storage-node.
+    pub storage_mount: Option<PathBuf>,
+}
+
+impl Options {
+    /// True unless this machine only keeps the second copy: then there are
+    /// no containers, stacks, backups or AIO to watch.
+    #[must_use]
+    pub fn has_services(&self) -> bool {
+        !self.roles.has(crate::roles::Role::Storage) || self.roles.has(crate::roles::Role::Service)
+    }
 }
 
 impl Options {
@@ -72,6 +85,8 @@ impl Options {
             timeshift_snapshot_dir: config.text("TIMESHIFT_SNAPSHOT_DIR").map(PathBuf::from),
             hostname: config.text("HOSTNAME").unwrap_or_default().to_owned(),
             long_run_limit: LONG_RUN_SECONDS,
+            roles: config.roles(),
+            storage_mount: config.text("STORAGE_MOUNT").map(PathBuf::from),
         }
     }
 }
@@ -98,6 +113,16 @@ pub const JOB_DEADLINE: Duration = Duration::from_mins(2);
 type Job = Box<dyn FnOnce(&Ctx) -> Vec<CheckResult> + Send>;
 
 fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
+    if !ctx.options.has_services() {
+        // The second copy (V-085): what a Pi has to watch.
+        return vec![
+            ("systemd".into(), Box::new(system::systemd) as Job),
+            ("storage".into(), Box::new(system::pi_storage)),
+            ("resources".into(), Box::new(system::resources)),
+            ("tick".into(), Box::new(files::tick)),
+            ("pi".into(), Box::new(files::pi)),
+        ];
+    }
     let mut jobs: Vec<(String, Job)> = vec![
         ("docker".into(), Box::new(system::docker)),
         ("stacks".into(), Box::new(system::stacks)),

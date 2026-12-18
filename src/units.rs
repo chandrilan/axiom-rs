@@ -8,7 +8,7 @@ use crate::exec::{Command, LogOptions, Runner, run_logged};
 use crate::fsutil;
 use crate::log::Logger;
 use crate::paths::Paths;
-use crate::roles::{Role, Roles};
+use crate::roles::Roles;
 use std::fmt::Write as _;
 use std::fs;
 use std::time::Duration;
@@ -17,15 +17,11 @@ use std::time::Duration;
 pub const EXE: &str = "/usr/local/bin/axiom";
 
 /// The timers a machine with `roles` has, in the order they are enabled.
-/// Every role has the tick; the monitor watches the services of a
-/// service-node.
+/// Every role has the tick and the monitor; the role selects the checks of
+/// the monitor (V-085).
 #[must_use]
-pub fn timers(roles: Roles) -> Vec<&'static str> {
-    let mut timers = vec!["axiom-tick.timer"];
-    if roles.has(Role::Service) {
-        timers.push("axiom-monitor.timer");
-    }
-    timers
+pub fn timers(_roles: Roles) -> Vec<&'static str> {
+    vec!["axiom-tick.timer", "axiom-monitor.timer"]
 }
 
 fn service(description: &str, command: &str, timeout: u32, quiet: bool) -> String {
@@ -57,7 +53,7 @@ fn timer(description: &str, boot: bool, calendar: &str) -> String {
 
 /// The unit files of a machine with `roles`: name and text.
 #[must_use]
-pub fn files(roles: Roles) -> Vec<(&'static str, String)> {
+pub fn files(_roles: Roles) -> Vec<(&'static str, String)> {
     let mut files = vec![
         (
             "axiom-tick.service",
@@ -73,7 +69,7 @@ pub fn files(roles: Roles) -> Vec<(&'static str, String)> {
             timer("AXIOM tick every minute", true, "minutely"),
         ),
     ];
-    if roles.has(Role::Service) {
+    {
         files.push((
             "axiom-monitor.service",
             service(
@@ -268,19 +264,17 @@ mod foreign_tests {
     use crate::testing::Bench;
 
     #[test]
-    fn units_of_other_roles_are_found_and_removed_timer_first() {
+    fn every_role_has_the_same_units_so_nothing_is_foreign_since_v_085() {
+        use crate::roles::Role;
         let b = Bench::new();
         write(&b.paths, &b.logger, Roles::ALL).unwrap();
         let storage = Roles::of(&[Role::Storage]);
-        let found = foreign_present(&b.paths, storage);
-        assert_eq!(foreign(storage), found);
-        assert!(found.contains(&"axiom-monitor.timer"));
-        assert!(foreign_present(&b.paths, Roles::ALL).is_empty());
-        let removed = remove_foreign(&b.paths, b.runner.as_ref(), &b.logger, storage).unwrap();
-        assert_eq!(removed.len(), found.len());
-        assert!(is_timer(removed[0]), "{removed:?}");
+        assert!(foreign(storage).is_empty());
         assert!(foreign_present(&b.paths, storage).is_empty());
+        let removed = remove_foreign(&b.paths, b.runner.as_ref(), &b.logger, storage).unwrap();
+        assert!(removed.is_empty());
         assert!(missing(&b.paths, storage).is_empty(), "own units stay");
+        assert!(timers(storage).contains(&"axiom-monitor.timer"));
     }
 }
 

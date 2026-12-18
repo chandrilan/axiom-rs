@@ -393,7 +393,7 @@ pub(super) const COMMANDS: &[Command] = &[
     command!(
         "monitor",
         "SCHEDULE AND ALERTS",
-        SERVER,
+        BOTH,
         "Alerts",
         [
             ("", "Same as 'monitor status'"),

@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- feat(monitor): der Monitor läuft auf jeder Rolle (V-085, Teil): Timer und Takt auch auf dem `storage-node` (der Zwischenfix „kein Monitor auf dem Pi“ aus 0.2.3 entfällt); die Rolle wählt die Prüfungen. Auf dem Pi: Units, Mounts und Platz von Backup-Platte und SD-Karte, Takt, letzter Pull, fehlende Platte, „Neustart steht aus“, Temperatur. `monitor` gehört damit zu den Befehlen beider Maschinen.
 - feat(timeshift): `axiom timeshift remove-incomplete NAME` entfernt das Verzeichnis eines abgebrochenen Laufs ohne `info.json` (V-112). Nur auf Namen, nie automatisch; verweigert bei echten Snapshots, im Btrfs-Modus und bei Mounts darunter.
 - feat(offsite): der Pi nennt dem Server vor dem Pull seine AXIOM-Version (`axiom-hello VERSION`, ein Zeilenbefehl des erzwungenen SSH-Befehls, der keine Daten ausliefert); der Server merkt sie in `pi-version`. Weicht sie ab, steht das in `axiom status` und im Satz der Nachtmeldung (V-102). Ein älterer Server lehnt die Anfrage ab; der Pull läuft trotzdem.
 - feat(storage): `storage pull`, `scrub` und `check` melden jeden Schritt als Zeile mit Uhrzeit (Sperre, Platte, Übertragung mit Zahlen, Manifest, Snapshot, Ergebnis); ohne Terminal sind es dieselben schlichten Zeilen im Log (V-095 zum Teil).
