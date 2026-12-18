@@ -358,6 +358,54 @@ impl Pi<'_> {
         Ok(())
     }
 
+    /// V-125: what the server says about the backups: `(busy, time of the
+    /// older confirmed backup)`. An older server does not know the request;
+    /// then the pull goes on as before.
+    fn server_state(&self) -> Option<(bool, i64)> {
+        let request = "axiom-state";
+        let out = self.run(
+            "ssh",
+            &[
+                "-p",
+                PORT,
+                "-i",
+                KEY,
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=30",
+                TARGET,
+                request,
+            ],
+            90,
+        )?;
+        if !out.success() {
+            return None;
+        }
+        let line = out.stdout.lines().find(|l| l.starts_with("busy="))?;
+        let mut busy = None;
+        let mut backup = None;
+        for part in line.split_whitespace() {
+            match part.split_once('=') {
+                Some(("busy", v)) => busy = Some(v == "yes"),
+                Some(("backup", v)) => backup = v.parse::<i64>().ok(),
+                _ => {}
+            }
+        }
+        Some((busy?, backup?))
+    }
+
+    fn fetched_stamp_file(&self) -> PathBuf {
+        self.at("var/lib/offsite-pull/last-backup")
+    }
+
+    fn fetched_stamp(&self) -> i64 {
+        std::fs::read_to_string(self.fetched_stamp_file())
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0)
+    }
+
     /// V-102: tells the server which AXIOM this Pi runs. An older server does
     /// not know the request and refuses it; that is no problem for the pull.
     fn hello(&self) {
@@ -782,6 +830,24 @@ impl Pi<'_> {
             (self.say)("offsite-pull: another run is still active; this start does nothing.");
             return EXIT_BUSY;
         };
+        // An unattended start asks first and ends at once when there is
+        // nothing to do (V-125); at a terminal the pull always runs.
+        let mut served_backup = 0;
+        if let Some((busy, backup)) = self.server_state() {
+            served_backup = backup;
+            if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                if busy {
+                    (self.say)(
+                        "offsite-pull: the server is busy with a run; asking again at the next start.",
+                    );
+                    return 0;
+                }
+                if backup > 0 && backup <= self.fetched_stamp() {
+                    (self.say)("offsite-pull: no new backup on the server; nothing to fetch.");
+                    return 0;
+                }
+            }
+        }
         let started = (self.clock)();
         let name = crate::timefmt::format_epoch(started, &self.zone, "%Y-%m-%d_%H%M");
         self.step(&format!("pull {name}: no other pull is running"));
@@ -871,6 +937,14 @@ impl Pi<'_> {
             return failed(&failure);
         }
         self.step(&format!("snapshot {name} created, retention follows"));
+        if served_backup > 0 {
+            let _ = crate::fsutil::create_private_dir(&self.at("var/lib/offsite-pull"));
+            let _ = crate::fsutil::write_atomic(
+                &self.fetched_stamp_file(),
+                format!("{served_backup}\n").as_bytes(),
+                0o600,
+            );
+        }
         let mut summary = String::new();
         let retained = self.retain(&name, manifest.stale, &mut summary);
         let duration = (self.clock)() - started;

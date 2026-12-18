@@ -633,6 +633,36 @@ impl Offsite<'_> {
         Error::failure(format!("Offsite transfer refused: {reason}"))
     }
 
+    /// The answer to the state request, or `None` for any other request: one
+    /// line `busy=yes|no backup=<epoch>`, where `backup` is the time of the
+    /// older one of the two confirmed backups (0 if there is none). It comes
+    /// from the locks and the success markers that exist anyway (V-125).
+    #[must_use]
+    pub fn state_answer(&self, sudo_user: Option<&str>, request: Option<&str>) -> Option<String> {
+        if sudo_user != Some(PULL_USER) || request != Some(STATE_REQUEST) {
+            return None;
+        }
+        let busy = ["maintenance", "nightly", "offsite-session"]
+            .iter()
+            .any(|name| self.locks.is_held(name));
+        let now = (self.clock)();
+        let stamp = |file: PathBuf, id: &str| {
+            read_marker(&file, id, self.hostname, now, self.owner)
+                .map_or(0, |marker| marker.timestamp)
+        };
+        let aio = stamp(self.env.paths.aio_success_file(), "aio-borg");
+        let manual = stamp(self.env.paths.backup_success_file(), "manual-borg");
+        let backup = if self.settings.shared {
+            aio
+        } else {
+            aio.min(manual)
+        };
+        Some(format!(
+            "busy={} backup={backup}",
+            if busy { "yes" } else { "no" }
+        ))
+    }
+
     /// The forced command of the Pi. `request` is `SSH_ORIGINAL_COMMAND`.
     ///
     /// # Errors
@@ -903,6 +933,9 @@ pub fn monitor_last_run(paths: &crate::paths::Paths) -> String {
     crate::monitor::state::read_epoch(&paths.state_dir().join("monitor-last-run"), "last_run")
         .map_or_else(|| "none".to_owned(), |t| t.to_string())
 }
+
+/// The request in which the Pi asks what there is to fetch (V-125).
+pub const STATE_REQUEST: &str = "axiom-state";
 
 /// The short request in which the Pi names its AXIOM version (V-102).
 pub const HELLO: &str = "axiom-hello ";

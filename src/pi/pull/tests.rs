@@ -190,6 +190,7 @@ struct Plan0 {
     /// That many first rsync calls are refused by a still running session.
     busy: u32,
     paused: bool,
+    state: Option<&'static str>,
     manifest: Option<String>,
     complete: bool,
     /// Leaves out `config` or `data` of the first repository.
@@ -263,6 +264,13 @@ impl Runner for Sim {
                 }
                 Ok(Output::exited(plan.rsync_exit, STATS, ""))
             }
+            ("ssh", args) if args.last() == Some(&"axiom-state") => {
+                let state = self.plan.lock().unwrap().state;
+                Ok(state.map_or_else(
+                    || Output::exited(1, "", "refused"),
+                    |text| Output::exited(0, text, ""),
+                ))
+            }
             ("btrfs", ["subvolume", "show", _] | ["filesystem", "sync", _]) => {
                 Ok(Output::exited(0, "", ""))
             }
@@ -319,6 +327,7 @@ fn rig() -> Rig {
         rsync_script: Vec::new(),
         busy: 0,
         paused: false,
+        state: None,
         manifest: Some(manifest(
             NOW - 30,
             NOW - 3600,
@@ -718,6 +727,47 @@ fn a_broken_connection_is_resumed_and_only_a_warning() {
         "{}",
         sent[0]
     );
+}
+
+#[test]
+fn a_busy_server_or_nothing_new_ends_the_unattended_pull_quietly() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().state = Some("busy=yes backup=1000\n");
+    let sleeps = Mutex::new(Vec::new());
+    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert!(rig.snapshots().is_empty());
+    assert!(
+        rig.said
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("server is busy"))
+    );
+    // A pull that went through remembers the backup it fetched.
+    rig.sim.plan.lock().unwrap().state = Some("busy=no backup=1000\n");
+    assert_eq!(
+        pull_with_sleeps(&rig, &sleeps),
+        0,
+        "{:?}",
+        rig.said.lock().unwrap()
+    );
+    assert_eq!(rig.snapshots().len(), 1);
+    // The same backup again: nothing to fetch.
+    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert_eq!(rig.snapshots().len(), 1);
+    assert!(
+        rig.said
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("no new backup"))
+    );
+    // A newer one is fetched.
+    rig.sim.plan.lock().unwrap().state = Some("busy=no backup=2000\n");
+    let _ = std::fs::remove_dir_all(rig.dir.path().join("mnt/backup/@snapshots"));
+    std::fs::create_dir_all(rig.dir.path().join("mnt/backup/@snapshots")).unwrap();
+    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert_eq!(rig.snapshots().len(), 1);
 }
 
 #[test]

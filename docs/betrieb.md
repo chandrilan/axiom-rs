@@ -105,7 +105,7 @@ Der Pi (Zweitkopie bei Dritten) ist nur über Tor erreichbar und startet nie von
 
 | Befehl | Zweck |
 |--------|-------|
-| `axiom storage pull` (Job `storage-pull`) | zieht die Sicherung vom Server (mit Snapshot) |
+| `axiom storage pull` (Job `storage-pull`) | zieht die Sicherung vom Server (mit Snapshot); unbeaufsichtigt fragt er zuerst den Server („läuft ein Lauf? gibt es eine neuere Sicherung?“) und beendet sich sofort, wenn es nichts zu holen gibt; sinnvoll z. B. mit `axiom schedule storage-pull every 15m` |
 | `axiom apt run [--dry-run]` (Job `storage-apt`) | apt-Updates ohne Neustart; Entfernungen nur für Pakete, die derselbe Plan ersetzt |
 | `axiom storage scrub [--dry-run]` (Job `storage-scrub`) | Btrfs-Scrub, Auswertung der Gerätezähler |
 | `axiom storage accept` | übernimmt die SMART- und Btrfs-Werte von heute als angenommen (nach einer geprüften Warnung) |

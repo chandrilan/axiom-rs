@@ -122,6 +122,29 @@ impl Rig {
 }
 
 #[test]
+fn the_state_answer_says_whether_a_run_is_active_and_since_when_the_backups_stand() {
+    let rig = rig();
+    let ask = |rig: &Rig| rig.with(|o| o.state_answer(Some(PULL_USER), Some(STATE_REQUEST)));
+    let free = ask(&rig).unwrap();
+    assert!(free.starts_with("busy=no backup="), "{free}");
+    assert!(!free.ends_with("backup=0"), "{free}");
+    let other = Locks::open(rig.bench.paths.lock_dir()).unwrap();
+    let _night = other
+        .acquire("nightly", Mode::Exclusive, Duration::ZERO)
+        .unwrap();
+    assert!(ask(&rig).unwrap().starts_with("busy=yes"));
+    // Nobody else gets an answer.
+    assert!(
+        rig.with(|o| o.state_answer(Some("root"), Some(STATE_REQUEST)))
+            .is_none()
+    );
+    assert!(
+        rig.with(|o| o.state_answer(Some(PULL_USER), Some(REQUEST)))
+            .is_none()
+    );
+}
+
+#[test]
 fn only_a_read_only_rsync_pull_is_a_valid_request() {
     assert!(valid_request(REQUEST));
     assert!(valid_request("rsync --server --sender "));

@@ -41,6 +41,13 @@ pub(in crate::cli) fn offsite(
             clock: &now,
         };
         if serve {
+            let sudo_user = std::env::var("SUDO_USER").ok();
+            let request = std::env::var("SSH_ORIGINAL_COMMAND").ok();
+            if let Some(answer) = offsite.state_answer(sudo_user.as_deref(), request.as_deref()) {
+                writeln!(out, "{answer}")
+                    .map_err(|e| crate::error::Error::failure(e.to_string()))?;
+                return Ok(());
+            }
             offsite.serve(
                 std::env::var("SUDO_USER").ok().as_deref(),
                 std::env::var("SSH_ORIGINAL_COMMAND").ok().as_deref(),
