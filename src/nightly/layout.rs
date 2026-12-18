@@ -83,6 +83,23 @@ pub fn format_duration(total: u64) -> String {
     }
 }
 
+/// The time of a snapshot as people read it: `2026-12-10_03-04-23` becomes
+/// `2026-12-10 03:04`; any other name stays as it is (V-099: no internal names).
+fn snapshot_time(name: &str) -> String {
+    let b = name.as_bytes();
+    let shape = b.len() == 19
+        && name.bytes().enumerate().all(|(i, c)| match i {
+            4 | 7 | 13 | 16 => c == b'-',
+            10 => c == b'_',
+            _ => c.is_ascii_digit(),
+        });
+    if shape {
+        format!("{} {}:{}", &name[..10], &name[11..13], &name[14..16])
+    } else {
+        name.to_owned()
+    }
+}
+
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -564,8 +581,9 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         if !backup_html.is_empty() {
             backup_html.push_str(" · ");
         }
-        let _ = write!(backup_html, "Timeshift snapshot {}", escape(&c.snapshot));
-        let _ = write!(text, "\nTimeshift snapshot: {}", c.snapshot);
+        let shown = snapshot_time(&c.snapshot);
+        let _ = write!(backup_html, "Timeshift snapshot {}", escape(&shown));
+        let _ = write!(text, "\nTimeshift snapshot: {shown}");
     }
 
     if let Some((state, age)) = c.offsite.split_once('|') {
