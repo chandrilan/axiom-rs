@@ -61,7 +61,7 @@ Auf dem Server als root:
 # Erstinstallation: Release-Binärdatei auf den Server übertragen (siehe docs/installation.md)
 install -m 0755 axiom-x86_64 /usr/local/bin/axiom
 
-axiom setup                 # Verzeichnisse, Konfiguration und systemd-Units einrichten
+axiom setup --role service-node   # oder storage-node (Pi): Verzeichnisse, Konfiguration, systemd-Units
 $EDITOR /etc/axiom/config.toml /etc/axiom/secrets.toml
 axiom check                 # Installations- und Konfigurationsprüfung
 axiom setup --enable-timers # Scheduler und Monitoring aktivieren
