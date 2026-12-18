@@ -44,29 +44,50 @@ fn old_stamp(archive: &str, host: &str) -> Option<String> {
     })
 }
 
-/// The stamps that stay: the newest of each of the `daily` newest days and
-/// of each of the `monthly` newest months.
+/// What stays, for several archive series that share their backup states
+/// (AXIOM's and AIO's, V-141): the `daily` newest days and `monthly`
+/// newest months are chosen over all series together; in each series the
+/// last state of each of those days and months stays, and always the newest
+/// state of the series. Returns the kept stamps per series.
 #[must_use]
-pub fn keep(stamps: &[String], daily: usize, monthly: usize) -> BTreeSet<String> {
-    let mut sorted: Vec<&String> = stamps.iter().collect();
-    sorted.sort();
-    sorted.dedup();
-    let mut kept = BTreeSet::new();
-    for (width, limit) in [(8, daily), (6, monthly)] {
-        let mut seen: Vec<&str> = Vec::new();
-        for stamp in sorted.iter().rev() {
+pub fn keep(series: &[Vec<String>], daily: usize, monthly: usize) -> Vec<BTreeSet<String>> {
+    let mut all: Vec<&String> = series.iter().flatten().collect();
+    all.sort();
+    all.dedup();
+    let newest = |width: usize, limit: usize| -> Vec<&str> {
+        let mut periods: Vec<&str> = Vec::new();
+        for stamp in all.iter().rev() {
             let period = &stamp[..width];
-            if seen.contains(&period) {
-                continue;
+            if !periods.contains(&period) {
+                if periods.len() >= limit {
+                    break;
+                }
+                periods.push(period);
             }
-            if seen.len() >= limit {
-                break;
-            }
-            seen.push(period);
-            kept.insert((*stamp).clone());
         }
-    }
-    kept
+        periods
+    };
+    let days = newest(8, daily);
+    let months = newest(6, monthly);
+    series
+        .iter()
+        .map(|stamps| {
+            let mut sorted: Vec<&String> = stamps.iter().collect();
+            sorted.sort();
+            let mut kept = BTreeSet::new();
+            if let Some(last) = sorted.last() {
+                kept.insert((*last).clone());
+            }
+            for (width, periods) in [(8, &days), (6, &months)] {
+                for period in periods {
+                    if let Some(last) = sorted.iter().rev().find(|s| s[..width] == **period) {
+                        kept.insert((*last).clone());
+                    }
+                }
+            }
+            kept
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -106,11 +127,41 @@ mod tests {
             "20261201_150000",
             "20261202_030000",
         ]);
-        let kept = keep(&all, 2, 2);
+        let kept = &keep(&[all], 2, 2)[0];
         // two newest days: 12-02 and 12-01 (its later state); months: 12 and 11.
         assert_eq!(
-            kept.into_iter().collect::<Vec<_>>(),
+            kept.iter().cloned().collect::<Vec<_>>(),
             ["20261130_030000", "20261201_150000", "20261202_030000"]
+        );
+    }
+
+    #[test]
+    fn days_are_chosen_over_all_series_and_each_series_keeps_its_newest() {
+        let ours = stamps(&["20261201_030000", "20261203_030000"]);
+        let aio = stamps(&["20261101_020000", "20261202_020000", "20261203_020000"]);
+        let kept = keep(&[ours, aio], 2, 0);
+        // days: 12-03 and 12-02. Ours has no state on 12-02, so only 12-03
+        // stays; AIO keeps both of its states on those days.
+        assert_eq!(
+            kept[0].iter().cloned().collect::<Vec<_>>(),
+            ["20261203_030000"]
+        );
+        assert_eq!(
+            kept[1].iter().cloned().collect::<Vec<_>>(),
+            ["20261202_020000", "20261203_020000"]
+        );
+        // A series that stopped long ago still keeps its newest state.
+        let stale = keep(
+            &[
+                stamps(&["20260101_030000", "20260102_030000"]),
+                stamps(&["20261203_020000"]),
+            ],
+            1,
+            0,
+        );
+        assert_eq!(
+            stale[0].iter().cloned().collect::<Vec<_>>(),
+            ["20260102_030000"]
         );
     }
 }

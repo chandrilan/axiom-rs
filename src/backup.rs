@@ -25,6 +25,8 @@ use std::time::Duration;
 
 /// A backup disk this full (percent) gets no new archive.
 pub(crate) const DISK_MAX_PERCENT: u32 = 97;
+/// Name AIO gives its archives (`<stamp>-nextcloud-aio`).
+const AIO_ARCHIVE_NAME: &str = "nextcloud-aio";
 /// Defaults of `BACKUP_KEEP_DAILY` and `BACKUP_KEEP_MONTHLY`.
 const KEEP_DAILY: u32 = 30;
 const KEEP_MONTHLY: u32 = 6;
@@ -801,7 +803,7 @@ impl<'a> Backup<'a> {
 
     fn housekeeping(&mut self) -> (i32, i32, i32) {
         self.phase("borg-prune");
-        let prune = if self.lists.services.is_empty() {
+        let prune = if self.lists.services.is_empty() && !self.shared() {
             self.prune_series()
         } else {
             self.prune_states()
@@ -818,37 +820,39 @@ impl<'a> Backup<'a> {
         self.prune_series_with(self.settings.keep_daily, self.settings.keep_monthly)
     }
 
-    /// With services: the archives of one run are kept or removed together
-    /// (V-141). Returns the worst status of the list and delete calls.
+    /// With services or a shared repository: the archives of one run are
+    /// kept or removed together, AIO's included (V-141). Returns the worst
+    /// status of the list and delete calls.
     fn prune_states(&mut self) -> i32 {
         let host = self.settings.hostname.clone();
+        let shared = self.shared();
         // Every archive of the repository; what is not ours has no stamp
-        // of this host and stays untouched.
+        // of these series and stays untouched.
         let listed = self.borg_words(PRUNE_LIMIT, &["list", "--short"]);
         let status = status_of(&listed);
         if status >= 2 {
             return status;
         }
-        let names: Vec<String> = listed
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|n| retention::stamp_of(n, &host).is_some())
-            .map(str::to_owned)
-            .collect();
-        let stamps: Vec<String> = names
-            .iter()
-            .filter_map(|n| retention::stamp_of(n, &host))
+        let names: Vec<String> = listed.stdout.lines().map(|n| n.trim().to_owned()).collect();
+        let stamp = |name: &str, series: usize| match series {
+            0 => retention::stamp_of(name, &host),
+            _ if shared => retention::stamp_of(name, AIO_ARCHIVE_NAME),
+            _ => None,
+        };
+        let series: Vec<Vec<String>> = (0..2)
+            .map(|i| names.iter().filter_map(|n| stamp(n, i)).collect())
             .collect();
         let kept = retention::keep(
-            &stamps,
+            &series,
             self.settings.keep_daily as usize,
             self.settings.keep_monthly as usize,
         );
         let mut worst = status;
         for name in &names {
-            let stamp = retention::stamp_of(name, &host).unwrap_or_default();
-            if kept.contains(&stamp) {
+            let Some((i, stamp)) = (0..2).find_map(|i| stamp(name, i).map(|s| (i, s))) else {
+                continue;
+            };
+            if kept[i].contains(&stamp) {
                 continue;
             }
             let target = format!("::{name}");

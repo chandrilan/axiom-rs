@@ -23,6 +23,8 @@ struct Fake {
     down_fails: Mutex<HashSet<String>>,
     /// Borg exit status per subcommand (default 0).
     borg: Mutex<HashMap<String, i32>>,
+    /// What `borg list --short` prints.
+    listing: Mutex<String>,
     /// Outputs of `df -P` for the use of the backup disk, one per call.
     use_of_disk: Mutex<VecDeque<String>>,
     /// Image ids by image name; `pull` replaces the id with the one in `pulls`.
@@ -47,6 +49,7 @@ impl Fake {
             down_fails: Mutex::default(),
             borg: Mutex::default(),
             use_of_disk: Mutex::default(),
+            listing: Mutex::default(),
             images: Mutex::default(),
             pulls: Mutex::default(),
             pull_fails: Mutex::default(),
@@ -150,6 +153,9 @@ impl Runner for Fake {
             "borg" => {
                 let sub = args[0].clone();
                 let code = self.borg.lock().unwrap().get(&sub).copied().unwrap_or(0);
+                if sub == "list" {
+                    return Ok(Output::exited(code, &self.listing.lock().unwrap(), ""));
+                }
                 let out = if sub == "create" && code < 2 {
                     STATS
                 } else {
@@ -802,14 +808,8 @@ fn a_shared_repository_waits_for_the_borg_lock_and_prunes_only_its_own_archives(
         borg[1].starts_with("borg create --lock-wait 3600 --json"),
         "{borg:?}"
     );
-    assert_eq!(
-        borg[2],
-        "borg prune --lock-wait 3600 --list --glob-archives ????????_??????-srv* --keep-daily=30 --keep-monthly=6"
-    );
-    assert_eq!(
-        borg[3],
-        "borg prune --lock-wait 3600 --list --glob-archives srv-* --keep-daily=30 --keep-monthly=6"
-    );
+    // AIO's archives share the repository: the backup states are pruned as units.
+    assert_eq!(borg[2], "borg list --lock-wait 3600 --short");
 }
 
 fn service(
@@ -923,4 +923,36 @@ fn the_manifest_remembers_what_each_run_saved_and_names_what_is_missing() {
     let made = ["20261218_030000-srv-db".to_owned()];
     let expected = ["db".to_owned(), "chat".to_owned()];
     assert_eq!(manifest::missing(&expected, &made), ["chat"]);
+}
+
+#[test]
+fn old_backup_states_go_together_with_aios_archives_and_foreign_archives_stay() {
+    let mut w = World::new();
+    let repository = w.bench.paths.backup_mount().join("nextcloud-aio/borg");
+    std::fs::create_dir_all(&repository).unwrap();
+    w.settings.repository = repository.display().to_string();
+    w.settings.keep_daily = 2;
+    w.settings.keep_monthly = 0;
+    *w.fake.listing.lock().unwrap() = [
+        "borg-benchmark-crud2",
+        "20261201_020000-nextcloud-aio",
+        "srv-2026-12-01_03-00",
+        "20261202_020000-nextcloud-aio",
+        "20261202_030000-srv",
+        "20261203_020000-nextcloud-aio",
+        "20261203_030000-srv",
+    ]
+    .join("\n");
+    w.execute().unwrap();
+    let deleted: Vec<String> = borg_calls(&w)
+        .into_iter()
+        .filter(|c| c.contains("borg delete") || c.starts_with("borg delete"))
+        .collect();
+    assert_eq!(
+        deleted,
+        [
+            "borg delete --lock-wait 3600 --list ::20261201_020000-nextcloud-aio",
+            "borg delete --lock-wait 3600 --list ::srv-2026-12-01_03-00",
+        ]
+    );
 }

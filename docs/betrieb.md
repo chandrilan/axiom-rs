@@ -115,6 +115,10 @@ Die Jobs laufen im Takt (`axiom schedule`), nicht mehr per Cron. Welche Jobs sta
 
 Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite serve` ist der erzwungene Befehl des Pull-Benutzers und nicht für den Handgebrauch. Bleibt der Pull aus, meldet der Server nach `OFFSITE_PULL_OVERDUE_SECONDS`. Nach einem Neustart des Pi muss eine Person vor Ort die Backup-Platte einschalten.
 
+## Aufbewahrung der Sicherungen
+
+AXIOM entscheidet allein, was bleibt: `BACKUP_KEEP_DAILY` (30) und `BACKUP_KEEP_MONTHLY` (6). Liegen AXIOMs Archive und die von AIO im selben Repository, werden beide als gemeinsamer Sicherungsstand behandelt und gemeinsam abgelaufen (`borg delete`, danach `borg compact`). Damit AIO nicht vorher selbst löscht, setzt man im Master-Container `BORG_RETENTION_POLICY="--keep-within=3650d"` (Container danach neu anlegen; es gehen keine Daten verloren).
+
 ## Typische Störungen
 
 | Symptom | Nachsehen / tun |
