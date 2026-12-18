@@ -133,6 +133,12 @@ pub const ITEMS: &[Item] = &[
         "freshness marker of the local backup",
     ),
     item(
+        "last-backup-archives",
+        State,
+        "backup",
+        "when each configured archive was last saved",
+    ),
+    item(
         "last-successful-aio-backup",
         State,
         "aio",

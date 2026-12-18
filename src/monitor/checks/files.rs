@@ -266,7 +266,51 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
         ));
     }
     out.push(aio_backup(ctx, &aio_success));
+    out.extend(archives_saved(ctx));
     out
+}
+
+/// V-140: every archive the configuration expects was saved recently.
+fn archives_saved(ctx: &Ctx) -> Option<CheckResult> {
+    use crate::lists::{self, List};
+    let key = "backup:archives";
+    let lists = crate::backup::Lists {
+        targets: lists::entries_quiet(&ctx.paths, List::BackupTargets, false).ok()?,
+        compose: Vec::new(),
+        services: lists::service_defs_of(&ctx.paths).ok()?,
+    };
+    let expected = lists.expected_archives();
+    if expected.is_empty() {
+        return None;
+    }
+    let Some(times) = crate::backup::manifest::read(&ctx.paths.backup_archives_file()) else {
+        return Some(CheckResult::not_yet(
+            key,
+            "no archive manifest is recorded yet",
+        ));
+    };
+    let late: Vec<String> = expected
+        .iter()
+        .filter_map(|name| match times.get(name) {
+            None => Some(format!("{name} (never)")),
+            Some(at) => match marker_age(ctx.now, *at) {
+                Some(age) if age <= BACKUP_MAX_HOURS * 3600 => None,
+                Some(age) => Some(format!("{name} ({} h)", age / 3600)),
+                None => Some(format!("{name} (dated in the future)")),
+            },
+        })
+        .collect();
+    Some(if late.is_empty() {
+        CheckResult::ok(key)
+    } else {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "configured archives not saved recently: {}",
+                late.join(", ")
+            ),
+        )
+    })
 }
 
 fn backup_marker(

@@ -1,6 +1,7 @@
 //! The local Borg backup (`axiom backup run`): the managed Compose services
 //! stand still while Borg reads the data, and every way out puts them back.
 
+pub mod manifest;
 #[cfg(test)]
 mod tests;
 
@@ -127,6 +128,18 @@ fn find_root(parent: &mut [usize], mut i: usize) -> usize {
 }
 
 impl Lists {
+    /// The archive suffixes this setup expects every run to make; none
+    /// without `[[service]]`.
+    #[must_use]
+    pub fn expected_archives(&self) -> Vec<String> {
+        self.groups()
+            .into_iter()
+            .flat_map(|g| g.archives)
+            .map(|a| a.name)
+            .filter(|n| !n.is_empty())
+            .collect()
+    }
+
     /// The groups of one run. Without `[[service]]`: one group with all
     /// targets and all files. Otherwise services joined by `needs` (both
     /// directions) are stopped together, so that dependent data stays
@@ -632,6 +645,38 @@ impl<'a> Backup<'a> {
         ))))
     }
 
+    /// V-140: every archive the configuration expects was made; an absent
+    /// one is an incident, the rest is written to the manifest.
+    fn confirm_archives(&self, created: &[Created]) {
+        let expected = self.lists.expected_archives();
+        if expected.is_empty() {
+            return;
+        }
+        let made: Vec<String> = created.iter().map(|c| c.name.clone()).collect();
+        let missing = manifest::missing(&expected, &made);
+        let confirmed: Vec<String> = expected
+            .iter()
+            .filter(|name| !missing.contains(name))
+            .cloned()
+            .collect();
+        if let Err(error) = manifest::record(
+            &self.env.paths.backup_archives_file(),
+            &confirmed,
+            (self.clock)(),
+        ) {
+            self.env.logger.warn(&format!(
+                "Cannot write the archive manifest: {}",
+                error.message()
+            ));
+        }
+        if !missing.is_empty() {
+            self.incident(&format!(
+                "Borg did not confirm these configured archives: {}.",
+                missing.join(", ")
+            ));
+        }
+    }
+
     fn parse_created(&self, output: &Output) -> Option<Created> {
         match parse_create(&output.stdout) {
             Ok(created) => Some(created),
@@ -911,6 +956,7 @@ impl<'a> Backup<'a> {
             }
         }
         self.record_archive_facts(&created);
+        self.confirm_archives(&created);
         let (sync, marker) = self.after_create()?;
         let (prune, compact, final_sync) = self.housekeeping();
 

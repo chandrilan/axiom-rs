@@ -895,3 +895,18 @@ fn each_group_is_stopped_saved_and_started_on_its_own_with_its_own_archive_serie
     );
     assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
 }
+
+#[test]
+fn the_manifest_remembers_what_each_run_saved_and_names_what_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("last-backup-archives");
+    assert!(manifest::read(&file).is_none());
+    manifest::record(&file, &["db".to_owned(), "chat".to_owned()], 100).unwrap();
+    manifest::record(&file, &["db".to_owned()], 200).unwrap();
+    let times = manifest::read(&file).unwrap();
+    assert_eq!(times.get("db"), Some(&200));
+    assert_eq!(times.get("chat"), Some(&100));
+    let made = ["srv-2026-12-18_03-00-db".to_owned()];
+    let expected = ["db".to_owned(), "chat".to_owned()];
+    assert_eq!(manifest::missing(&expected, &made), ["chat"]);
+}

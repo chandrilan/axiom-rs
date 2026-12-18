@@ -112,6 +112,12 @@ impl Paths {
         self.state_dir().join("last-successful-backup")
     }
 
+    /// The archives of the last runs with their times (`last-backup-archives`).
+    #[must_use]
+    pub fn backup_archives_file(&self) -> PathBuf {
+        self.state_dir().join("last-backup-archives")
+    }
+
     /// The freshness marker of the AIO backup (`last-successful-aio-backup`).
     #[must_use]
     pub fn aio_success_file(&self) -> PathBuf {

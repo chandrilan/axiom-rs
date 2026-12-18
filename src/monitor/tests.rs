@@ -1866,3 +1866,44 @@ fn kept_messages_are_sent_again_and_reported_while_they_wait() {
     assert!(!dir.join("run1-1.txt").exists());
     assert!(find(&run_checks(&b, false), "notify:undelivered").ok);
 }
+
+#[test]
+fn a_configured_archive_that_was_left_out_or_is_old_fails_the_archive_check() {
+    use std::fmt::Write as _;
+    // V-140: the expectation comes from the configuration, not from what the
+    // repository happens to contain.
+    let b = server();
+    let path = "etc/axiom/config.toml";
+    let config = std::fs::read_to_string(b.dir.path().join(path)).unwrap();
+    let mut config = config.replacen("targets = [\n]", "targets = [\"/srv\"]", 1);
+    for (n, line) in config
+        .clone()
+        .lines()
+        .filter(|l| l.starts_with("file = "))
+        .enumerate()
+    {
+        let _ = write!(
+            config,
+            "\n[[service]]\nname = \"s{n}\"\ncompose = {}\npaths = [\"/srv/s{n}\"]\n",
+            line.trim_start_matches("file = ")
+        );
+    }
+    b.write(path, &config);
+    let results = run_checks(&b, false);
+    assert_eq!(
+        find(&results, "backup:archives").detail,
+        "no archive manifest is recorded yet"
+    );
+    let now = 1_796_890_000;
+    b.write(
+        "var/lib/axiom/last-backup-archives",
+        &format!("format=1\ns0\t{now}\nrest\t{now}\n"),
+    );
+    let results = run_checks(&b, false);
+    let text = detail(&results, "backup:archives");
+    assert!(
+        text.starts_with("configured archives not saved recently: s1 (never)"),
+        "{text}"
+    );
+    assert!(!text.contains("s0"), "{text}");
+}
