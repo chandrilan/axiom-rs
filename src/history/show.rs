@@ -204,6 +204,20 @@ fn describe(event: &Event) -> String {
         "pip" => format!("pi-pull   {}", field("st")),
         "nc" => format!("nextcloud {} (before: {})", field("v"), field("o")),
         "cmd" => format!("command   {} by {}", field("c"), field("u")),
+        "ctu" => {
+            let change = match (event.data.get("ov"), event.data.get("nv")) {
+                (Some(old), Some(new)) => {
+                    format!(" {} -> {}", value_text(old), value_text(new))
+                }
+                _ => String::new(),
+            };
+            format!(
+                "container {} ({}, image {}){change}",
+                field("n"),
+                field("img"),
+                field("v")
+            )
+        }
         kind => {
             let mut text = kind.to_owned();
             if let Some(run) = &event.run {
@@ -579,6 +593,39 @@ mod tests {
         assert_eq!(
             render(&history, &ShowOptions::default()),
             "2026-12-09 03:00  step      backup exit ? after ?s (run ?)\n2026-12-09 03:01  apt       curl new -> ?\n2026-12-09 03:02  command   ? by ?\n"
+        );
+    }
+
+    #[test]
+    fn a_container_update_reads_as_a_sentence_with_the_version_change() {
+        let (_dir, history) = open();
+        put(
+            &history,
+            "2026-12-09 03:15",
+            "ctu",
+            None,
+            &[
+                ("n", json!("searxng")),
+                ("img", json!("searxng/searxng:latest")),
+                ("v", json!("30bf0e630e84")),
+                ("ov", json!("1.0")),
+                ("nv", json!("1.1")),
+            ],
+        );
+        put(
+            &history,
+            "2026-12-09 03:16",
+            "ctu",
+            None,
+            &[
+                ("n", json!("authelia")),
+                ("img", json!("authelia/authelia:latest")),
+                ("v", json!("e097")),
+            ],
+        );
+        assert_eq!(
+            render(&history, &ShowOptions::default()),
+            "2026-12-09 03:15  container searxng (searxng/searxng:latest, image 30bf0e630e84) 1.0 -> 1.1\n2026-12-09 03:16  container authelia (authelia/authelia:latest, image e097)\n"
         );
     }
 

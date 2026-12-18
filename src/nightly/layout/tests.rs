@@ -82,6 +82,29 @@ fn a_malformed_container_count_is_a_layout_error_not_a_panic() {
 }
 
 #[test]
+fn changed_containers_without_a_summary_are_never_called_no_report() {
+    let built = compose(&Input {
+        facts: "container_update\tsearxng|searxng/searxng:latest|abc123||\n",
+        outcome: Outcome::Failed,
+        summary: "S",
+        duration_text: "took 1s",
+        failed_steps: 1,
+        note: None,
+        hostname: "",
+        stamp: "2026-12-10 03:04",
+    })
+    .unwrap();
+    assert!(
+        built.text.contains(
+            "Containers · changed (no summary reported)\n■ searxng · searxng/searxng:latest"
+        ),
+        "{}",
+        built.text
+    );
+    assert!(!built.text.contains("no report"), "{}", built.text);
+}
+
+#[test]
 fn a_count_line_with_the_wrong_number_of_fields_counts_as_no_report() {
     let built = compose(&Input {
         facts: "container_counts\t12|1|0\n",

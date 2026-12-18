@@ -460,6 +460,22 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             "\n\nContainers · {line}{}\n{} failed · {kept}",
             c.wt_text, counts.failed
         );
+    } else if !c.wt_text.is_empty() {
+        // Containers were changed, but the update step left no summary
+        // (an aborted night): never "no report" when something changed.
+        let _ = write!(
+            html,
+            "{} <b>{}</b> {}<br/>{}",
+            font(GREEN, "▲"),
+            font(BLUE, "Containers"),
+            font(GREY, "changed (no summary reported)"),
+            c.wt_html
+        );
+        let _ = write!(
+            text,
+            "\n\nContainers · changed (no summary reported){}",
+            c.wt_text
+        );
     } else {
         // A failed run usually stopped before the containers were updated; say so.
         let note = if input.outcome == Outcome::Failed {
