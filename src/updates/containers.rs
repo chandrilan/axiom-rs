@@ -10,9 +10,12 @@
 //! backup): `docker compose up -d` for the same projects, then the containers
 //! and the endpoints are checked. A failed check puts the old images back.
 
+use super::rollback::Changed;
 use super::{Lists, Updates};
 use crate::exec::{Command, LogOptions, Output, run_logged};
 use crate::job::{Env, RunFailure};
+use crate::notify::Level;
+use serde_json::Value;
 use std::time::Duration;
 
 const PULL_LIMIT: Duration = Duration::from_mins(30);
@@ -49,7 +52,41 @@ fn docker(env: &Env<'_>, limit: Duration, args: &[&str]) -> Output {
 pub fn pull(env: &Env<'_>, lists: &Lists, now: i64) -> Result<(), String> {
     let files = updated_files(lists);
     let mut rollback = super::rollback::Rollback::new(env);
-    // An earlier record belongs to a night that did not finish.
+    // A record that is still here belongs to a night that did not finish its
+    // update stage (for example the AIO check failed): the restart after the
+    // backup has probably started the pulled images already. Find out which,
+    // keep their old images under `previous` and report them before the
+    // record goes; else the update would stay unnamed and without a way back
+    // (2026-12-18).
+    if rollback.load_pending(now, PENDING_MAX_AGE).is_ok() {
+        let done = rollback.finish(now);
+        if !done.changed.is_empty() {
+            record_changed(env, &done.changed);
+            let names: Vec<String> = done
+                .changed
+                .iter()
+                .map(|c| {
+                    if c.old_version.is_empty() || c.new_version.is_empty() {
+                        c.name.clone()
+                    } else {
+                        format!("{} ({} -> {})", c.name, c.old_version, c.new_version)
+                    }
+                })
+                .collect();
+            let text = names.join(", ");
+            env.logger.warn(&format!(
+                "Containers with a new image from a night that did not finish its update stage: {text}."
+            ));
+            env.notify.notify(
+                Level::Info,
+                "AXIOM containers updated in a night that did not finish",
+                &format!(
+                    "The update stage of that night did not run, so these containers were only found now: {text}. Their old images are kept for a way back (`axiom updates rollback` lists them)."
+                ),
+                None,
+            );
+        }
+    }
     rollback.clear_pending();
     if files.is_empty() {
         env.logger
@@ -227,21 +264,41 @@ impl Updates<'_> {
             "container_counts",
             &format!("{}|{}|0|{}", done.scanned, done.changed.len(), done.kept),
         );
-        for c in &done.changed {
-            env.facts.add(
-                env.logger,
-                "container_update",
-                &format!(
-                    "{}|{}|{}|{}|{}",
-                    c.name, c.reference, c.id, c.old_version, c.new_version
-                ),
-            );
-        }
+        record_changed(env, &done.changed);
         env.logger.info(&format!(
             "Container update: {} of {} container(s) run a new image.",
             done.changed.len(),
             done.scanned
         ));
+    }
+}
+
+/// The facts for the night's message and one history event `wtc` per
+/// container that runs a new image.
+fn record_changed(env: &Env<'_>, changed: &[Changed]) {
+    for c in changed {
+        env.facts.add(
+            env.logger,
+            "container_update",
+            &format!(
+                "{}|{}|{}|{}|{}",
+                c.name, c.reference, c.id, c.old_version, c.new_version
+            ),
+        );
+        if let Some(history) = env.history {
+            let mut fields = vec![
+                ("n", Value::from(c.name.clone())),
+                ("img", Value::from(c.reference.clone())),
+                ("v", Value::from(c.id.clone())),
+            ];
+            if !c.old_version.is_empty() {
+                fields.push(("ov", Value::from(c.old_version.clone())));
+            }
+            if !c.new_version.is_empty() {
+                fields.push(("nv", Value::from(c.new_version.clone())));
+            }
+            history.record(env.logger, env.now, "wtc", None, &fields);
+        }
     }
 }
 

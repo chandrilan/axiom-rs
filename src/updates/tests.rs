@@ -455,6 +455,102 @@ fn aio_backup_run_reports_an_unconfirmed_backup() {
     );
 }
 
+mod aio_record {
+    use super::*;
+    use crate::history::Query;
+
+    const OLD: &str = "sha256:aaaaaaaaaaaa1111111111111111111111111111111111111111111111111111";
+    const NEW: &str = "sha256:bbbbbbbbbbbb2222222222222222222222222222222222222222222222222222";
+    const NC: &str = "nextcloud-aio-nextcloud";
+
+    fn snapshot(version: &str, image: &str) -> aio::Snapshot {
+        aio::Snapshot {
+            version: version.to_owned(),
+            images: vec![(NC.to_owned(), image.to_owned())],
+        }
+    }
+
+    fn reconcile(rig: &Rig, before: &aio::Snapshot, now: &aio::Snapshot) -> String {
+        let env = rig.env(rig.bench.runner.as_ref());
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        let updates = Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        );
+        updates.reconcile_aio(before, now)
+    }
+
+    fn updated(rig: &Rig) -> Vec<String> {
+        let query = Query {
+            kind: Some("wtc".to_owned()),
+            since: None,
+            until: None,
+        };
+        rig.bench
+            .history
+            .events(&query)
+            .unwrap()
+            .iter()
+            .map(|e| {
+                format!(
+                    "{} {}",
+                    e.data["n"].as_str().unwrap(),
+                    e.data["v"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+
+    /// 2026-12-18: AIO updated Nextcloud (35.0.3 to 35.0.4) in a run that
+    /// failed on the unhealthy state before its second snapshot. The next
+    /// run starts on 35.0.4, so only the record of the last run can show it.
+    #[test]
+    fn an_update_in_a_run_that_failed_is_found_by_the_next_run() {
+        let rig = Rig::new();
+        std::fs::write(
+            rig.bench.paths.aio_record_file(),
+            format!("nextcloud\t35.0.3\nimage\t{NC}\t{OLD}\n"),
+        )
+        .unwrap();
+        let start = snapshot("35.0.4", NEW);
+        assert_eq!(reconcile(&rig, &start, &start), "35.0.3");
+        assert_eq!(updated(&rig), ["nextcloud-aio-nextcloud bbbbbbbbbbbb"]);
+        let record = std::fs::read_to_string(rig.bench.paths.aio_record_file()).unwrap();
+        assert_eq!(record, format!("nextcloud\t35.0.4\nimage\t{NC}\t{NEW}\n"));
+        assert_eq!(reconcile(&rig, &start, &start), "35.0.4");
+        assert_eq!(updated(&rig).len(), 1, "reported once");
+    }
+
+    #[test]
+    fn without_a_record_the_start_of_the_run_is_the_reference() {
+        let rig = Rig::new();
+        let unchanged = snapshot("35.0.3", OLD);
+        assert_eq!(reconcile(&rig, &unchanged, &unchanged), "35.0.3");
+        assert!(updated(&rig).is_empty(), "the first run only saves");
+        std::fs::remove_file(rig.bench.paths.aio_record_file()).unwrap();
+        assert_eq!(
+            reconcile(&rig, &unchanged, &snapshot("35.0.4", NEW)),
+            "35.0.3"
+        );
+        assert_eq!(updated(&rig).len(), 1);
+    }
+
+    #[test]
+    fn an_unreadable_version_keeps_the_recorded_one() {
+        let rig = Rig::new();
+        std::fs::write(
+            rig.bench.paths.aio_record_file(),
+            format!("nextcloud\t35.0.3\nimage\t{NC}\t{OLD}\n"),
+        )
+        .unwrap();
+        let blind = snapshot("unknown", OLD);
+        assert_eq!(reconcile(&rig, &blind, &blind), "35.0.3");
+        let record = std::fs::read_to_string(rig.bench.paths.aio_record_file()).unwrap();
+        assert!(record.starts_with("nextcloud\t35.0.3\n"), "{record}");
+    }
+}
+
 mod check_command {
     use super::*;
     use crate::testing::Bench;
@@ -874,7 +970,70 @@ mod containers_two_phase {
             "{error}"
         );
         assert!(!rig.bench.paths.image_pending_file().exists());
-        assert!(!rig.calls().iter().any(|c| c.contains("rmi")));
+        assert!(
+            !rig.calls()
+                .iter()
+                .any(|c| c.contains("rmi") && c.contains(":previous"))
+        );
+    }
+
+    /// 2026-12-18: the update stage of the night failed at the AIO check
+    /// after the backup had restarted the containers with the pulled
+    /// images. The next pull must find, name and keep them before the record
+    /// of the pull goes.
+    #[test]
+    fn a_night_that_did_not_finish_is_reported_by_the_next_pull() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pending(&rig, NOW - 24 * 3600);
+        let r = &rig.bench.runner;
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj|v1.1.0\n", new()),
+        );
+        answer(
+            r,
+            &format!("docker tag {} axiom-rollback/web:previous", old()),
+            0,
+            "",
+        );
+        answer(r, "docker rmi axiom-rollback/web:candidate", 0, "");
+        answer(
+            r,
+            &format!("docker tag {} axiom-rollback/web:candidate", new()),
+            0,
+            "",
+        );
+        answer(r, &format!("docker compose -f {FILE} pull"), 1, "");
+        assert!(pull_result(&rig).is_err());
+        assert!(
+            rig.calls()
+                .iter()
+                .any(|c| c == &format!("docker tag {} axiom-rollback/web:previous", old())),
+            "{:?}",
+            rig.calls()
+        );
+        assert!(
+            rig.titles()
+                .contains(&"AXIOM containers updated in a night that did not finish".to_owned())
+        );
+        let query = crate::history::Query {
+            kind: Some("wtc".to_owned()),
+            since: None,
+            until: None,
+        };
+        let events = rig.bench.history.events(&query).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data["n"], "web");
+        assert_eq!(events[0].data["nv"], "v1.1.0");
+        assert!(
+            rig.bench
+                .read("var/lib/axiom/image-rollback.tsv")
+                .starts_with("web\t")
+        );
     }
 
     #[test]
