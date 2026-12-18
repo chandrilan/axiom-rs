@@ -595,6 +595,7 @@ fn dispatch(
             if !matches!(
                 rest,
                 ["snapshot" | "status" | "setup"]
+                    | ["remove-incomplete", _]
                     | ["setup", "--dry-run"]
                     | ["setup", "--restore", _]
             ) =>

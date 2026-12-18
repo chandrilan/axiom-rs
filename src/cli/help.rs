@@ -273,6 +273,10 @@ pub(super) const COMMANDS: &[Command] = &[
             ("status", "Device, snapshots and deviations"),
             ("snapshot", "Create a snapshot now and prune old ones"),
             (
+                "remove-incomplete NAME",
+                "Remove a directory without info.json (a crashed run); only the one you name"
+            ),
+            (
                 "setup [--dry-run]",
                 "Configure Timeshift the way AXIOM needs it"
             ),

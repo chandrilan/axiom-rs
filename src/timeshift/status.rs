@@ -89,7 +89,7 @@ pub fn status(
             for broken in incomplete {
                 let _ = writeln!(
                     report,
-                    "incomplete: {} (no readable info.json: a crashed or interrupted run; not a way back, AXIOM never deletes it; check it, then remove it by hand)",
+                    "incomplete: {} (no readable info.json: a crashed or interrupted run; not a way back, AXIOM never deletes it by itself; check it, then 'axiom timeshift remove-incomplete NAME')",
                     broken.name
                 );
             }

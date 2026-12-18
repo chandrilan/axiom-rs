@@ -1192,3 +1192,35 @@ fn a_mount_of_a_dead_timeshift_process_is_found_and_released() {
     );
     assert!(w.notify.sent().is_empty(), "a quiet incident, no alert");
 }
+
+#[test]
+fn only_a_named_incomplete_directory_is_removed() {
+    let w = World::new();
+    w.snapshot("2026-12-09_03-06-12", "axiom nightly a", "daily");
+    let broken = w.settings.snapshot_dir.join("2026-12-10_03-04-22");
+    std::fs::create_dir_all(broken.join("localhost")).unwrap();
+    let env = w.env(&*w.bench.runner, NOW, berlin());
+    let held = w.lock();
+    let mut out = Vec::new();
+    let remove =
+        |name: &str, out: &mut Vec<u8>| remove_incomplete(&env, &w.settings, name, &held, out);
+    assert!(remove("not-a-name", &mut out).is_err());
+    assert!(
+        remove("2026-12-01_00-00-00", &mut out).is_err(),
+        "unknown directory"
+    );
+    let real = remove("2026-12-09_03-06-12", &mut out).unwrap_err();
+    assert!(
+        real.message().contains("real snapshot"),
+        "{}",
+        real.message()
+    );
+    assert!(w.settings.snapshot_dir.join("2026-12-09_03-06-12").exists());
+    remove("2026-12-10_03-04-22", &mut out).unwrap();
+    assert!(!broken.exists());
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .contains("removed incomplete snapshot")
+    );
+}

@@ -101,7 +101,7 @@ pub(in crate::cli) fn health_run(
     }
 }
 
-/// `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]`.
+/// `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]|remove-incomplete NAME`.
 pub(in crate::cli) fn timeshift_command(
     services: &Services,
     paths: &Paths,
@@ -114,6 +114,7 @@ pub(in crate::cli) fn timeshift_command(
         Snapshot,
         Status,
         Setup(SetupMode),
+        RemoveIncomplete(String),
     }
     let usage =
         || Error::usage("Usage: axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]");
@@ -123,12 +124,13 @@ pub(in crate::cli) fn timeshift_command(
         ["setup"] => Action::Setup(SetupMode::Apply),
         ["setup", "--dry-run"] => Action::Setup(SetupMode::DryRun),
         ["setup", "--restore", file] => Action::Setup(SetupMode::Restore(file.into())),
+        ["remove-incomplete", name] => Action::RemoveIncomplete((*name).to_owned()),
         _ => return Err(usage()),
     };
     let tools: &[&str] = match action {
         Action::Snapshot => &["timeshift", "jq", "timeout", "find"],
         Action::Setup(_) => &["jq", "diff", "timeshift"],
-        Action::Status => &[],
+        Action::Status | Action::RemoveIncomplete(_) => &[],
     };
     crate::exec::require_tools(PRODUCTION_PATH, tools)?;
     let http = UreqHttp::new();
@@ -159,6 +161,10 @@ pub(in crate::cli) fn timeshift_command(
         Action::Snapshot => {
             let held = lock("the Timeshift snapshot")?;
             timeshift::snapshot(&env, &settings, &held)
+        }
+        Action::RemoveIncomplete(name) => {
+            let held = lock("the removal")?;
+            timeshift::remove_incomplete(&env, &settings, &name, &held, out)
         }
         Action::Status => {
             let installed = crate::exec::require_tools(PRODUCTION_PATH, &["timeshift"]).is_ok();

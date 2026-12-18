@@ -7,12 +7,14 @@
 //! checks every deletion on disk.
 
 mod config;
+mod remove;
 mod status;
 
 #[cfg(test)]
 mod tests;
 
 pub use config::{SetupMode, deviations, restore, setup};
+pub use remove::remove_incomplete;
 pub use status::status;
 
 use crate::config::Config;
