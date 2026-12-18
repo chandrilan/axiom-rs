@@ -193,6 +193,8 @@ pub fn run(
         now: ctx.now,
     }
     .report(&mut store, &evaluation);
+    // What no channel accepted earlier goes out again now that one works.
+    super::undelivered::resend(&ctx.paths, notify, logger);
     store.save(&store_path)?;
     record_alive(&ctx.paths, logger, ctx.now);
     logger.debug(&format!(

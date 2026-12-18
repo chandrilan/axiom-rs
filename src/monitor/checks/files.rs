@@ -628,6 +628,21 @@ pub(super) fn pi(ctx: &Ctx) -> Vec<CheckResult> {
     out
 }
 
+/// Messages that no channel accepted and that are still kept (V-116).
+pub(super) fn undelivered(ctx: &Ctx) -> Vec<CheckResult> {
+    vec![
+        match crate::monitor::undelivered::waiting(&ctx.paths, ctx.now) {
+            Some((count, hours)) => CheckResult::fail_now(
+                "notify:undelivered",
+                &format!(
+                    "{count} message(s) could not be delivered and wait in the undelivered directory (the oldest {hours} h); they are sent again with every run"
+                ),
+            ),
+            None => CheckResult::ok("notify:undelivered"),
+        },
+    ]
+}
+
 pub(super) fn tools_review(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "tools:review";
     let file = state_file(&ctx.paths, "tool-versions");

@@ -468,6 +468,8 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
     let mut keys: Vec<&str> = results.iter().map(|r| r.key.as_str()).collect();
     keys.sort_unstable();
     keys.dedup();
+    // Checks that the Bash version did not have are not in its dry run.
+    keys.retain(|k| *k != "notify:undelivered");
     let dry = fixture("axiom-monitor-dry");
     let expected: Vec<&str> = dry
         .lines()
@@ -1837,4 +1839,30 @@ fn a_failed_smart_health_and_an_unknown_format_are_reported() {
         crate::exec::Output::exited(0, "garbage", ""),
     );
     assert!(detail(&pi_results(&b, NOW), "pi:smart-format").contains("unknown format"));
+}
+
+#[test]
+fn kept_messages_are_sent_again_and_reported_while_they_wait() {
+    let b = server();
+    let dir = b.paths.undelivered_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("run1-1.txt"),
+        "ALERT: Backup failed\n\nthe disk is full\n",
+    )
+    .unwrap();
+    let results = run_checks(&b, false);
+    assert!(
+        detail(&results, "notify:undelivered").starts_with("1 message(s) could not be delivered")
+    );
+    assert_eq!(
+        super::undelivered::resend(&b.paths, &b.notify, &b.logger),
+        0
+    );
+    let sent = b.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].1.starts_with("(late) Backup failed"), "{sent:?}");
+    assert!(sent[0].2.contains("the disk is full"));
+    assert!(!dir.join("run1-1.txt").exists());
+    assert!(find(&run_checks(&b, false), "notify:undelivered").ok);
 }

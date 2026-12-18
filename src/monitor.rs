@@ -12,6 +12,7 @@ mod list;
 mod run;
 mod settings;
 pub(crate) mod state;
+mod undelivered;
 
 pub use list::{HttpEntry, MonitorList, UpstreamWatch, VersionSource, VersionWatch};
 pub use run::{AioState, DryRun, Outcome, Prepared, dry_run, prepare, quiet_reason, run};

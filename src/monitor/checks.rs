@@ -134,6 +134,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
             ("tick".into(), Box::new(files::tick)),
             ("pi".into(), Box::new(files::pi)),
             ("disk".into(), Box::new(disk::disk)),
+            ("undelivered".into(), Box::new(files::undelivered)),
         ];
     }
     let mut jobs: Vec<(String, Job)> = vec![
@@ -146,6 +147,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("backups".into(), Box::new(files::backups)),
         ("borg-results".into(), Box::new(files::borg_results)),
         ("tools-review".into(), Box::new(files::tools_review)),
+        ("undelivered".into(), Box::new(files::undelivered)),
         ("tick".into(), Box::new(files::tick)),
         ("offsite-pull".into(), Box::new(files::offsite_pull)),
         ("timeshift".into(), Box::new(files::timeshift)),

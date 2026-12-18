@@ -143,10 +143,12 @@ impl Recovery<'_> {
         if flag.exists() {
             return;
         }
-        if fs::write(&flag, "").is_err() {
-            return;
+        // The flag is set after the delivery: a message nobody received is
+        // sent again by the next run (V-116).
+        let channel = self.env.notify.notify(level, subject, text, None);
+        if channel != crate::notify::Channel::None {
+            let _ = fs::write(&flag, "");
         }
-        self.env.notify.notify(level, subject, text, None);
     }
 
     /// Counts one more attempt. A missing counter file is the normal start at
