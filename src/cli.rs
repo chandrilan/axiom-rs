@@ -158,6 +158,16 @@ fn dispatch(
         let _ = write!(out, "{text}");
         return 0;
     }
+    // V-091: the regrouped forms (`backup check|aio`, `storage check`) run as
+    // the older names, which the rest of the code knows.
+    let mut words = canonical_words(&words);
+    // V-086: a command of the other machine says so instead of running.
+    if let Some(first) = words.first()
+        && let Some(text) = help::refusal(first, crate::roles::Roles::read(paths))
+    {
+        let _ = writeln!(err, "axiom: ERROR: {text}");
+        return 2;
+    }
     // A bare command with a read-only answer gives it.
     if let [name] = words.as_slice()
         && let Some(sub) = match *name {
@@ -198,7 +208,7 @@ fn dispatch(
     }
     match words.as_slice() {
         [] | ["help" | "--help" | "-h"] => {
-            let _ = write!(out, "{}", help::overview());
+            let _ = write!(out, "{}", help::overview(crate::roles::Roles::read(paths)));
             0
         }
         ["help", "--all"] => {
@@ -627,7 +637,7 @@ fn dispatch(
         }
         [name, rest @ ..] if help::find(name).is_some() => wrong_usage(err, name, rest),
         _ => {
-            let _ = write!(err, "{}", help::overview());
+            let _ = write!(err, "{}", help::overview(crate::roles::Roles::read(paths)));
             let _ = writeln!(err, "axiom: ERROR: Unknown command.");
             // A dry remark, only for a person at an interactive terminal.
             if let Some(remark) = crate::egg::unknown_command(
@@ -638,6 +648,17 @@ fn dispatch(
             }
             2
         }
+    }
+}
+
+/// The regrouped commands (V-091) as the forms the dispatch knows.
+fn canonical_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    match words {
+        ["backup", "check", rest @ ..] => [&["borg", "check"][..], rest].concat(),
+        ["backup", "aio"] | ["backup", "aio", "status"] => vec!["aio", "status"],
+        ["backup", "aio", "run", rest @ ..] => [&["aio", "backup"][..], rest].concat(),
+        ["storage", "check", rest @ ..] => [&["disk-check"][..], rest].concat(),
+        _ => words.to_vec(),
     }
 }
 
@@ -1150,7 +1171,7 @@ mod tests {
         assert!(all.lines().all(|l| l.len() <= 80), "{all}");
         for command in help::COMMANDS {
             assert!(
-                all.contains(&format!("\n  {}", command.name)),
+                command.is_older() || all.contains(&format!("\n  {}", command.name)),
                 "{}",
                 command.name
             );
@@ -1158,6 +1179,45 @@ mod tests {
             assert_eq!((code, err.as_str()), (0, ""), "{}", command.name);
             assert!(page.lines().all(|l| l.len() <= 80), "{page}");
         }
+    }
+
+    #[test]
+    fn a_command_of_the_other_machine_says_so_and_the_help_follows_the_role() {
+        let storage = "ROLES = [\"storage-node\"]\n";
+        let (code, _, err) = run_args_with(&["timeshift", "status"], storage);
+        assert_eq!(code, 2);
+        assert!(
+            err.contains("storage-node") && err.contains("does not exist"),
+            "{err}"
+        );
+        let (code, _, err) = run_args_with(&["backup", "run"], storage);
+        assert_eq!(code, 2, "{err}");
+        let (_, out, _) = run_args_with(&["help"], storage);
+        assert!(
+            out.contains("storage") && !out.contains("timeshift"),
+            "{out}"
+        );
+        let (_, all, _) = run_args_with(&["help", "--all"], storage);
+        assert!(all.contains("timeshift") && all.contains("backup check"));
+    }
+
+    #[test]
+    fn the_regrouped_forms_run_as_the_older_names() {
+        let words = |w: &[&'static str]| canonical_words(w);
+        assert_eq!(
+            words(&["backup", "check", "--quick"]),
+            ["borg", "check", "--quick"]
+        );
+        assert_eq!(words(&["backup", "aio"]), ["aio", "status"]);
+        assert_eq!(
+            words(&["backup", "aio", "run", "--dry-run"]),
+            ["aio", "backup", "--dry-run"]
+        );
+        assert_eq!(
+            words(&["storage", "check", "--boot"]),
+            ["disk-check", "--boot"]
+        );
+        assert_eq!(words(&["backup", "run"]), ["backup", "run"]);
     }
 
     #[test]

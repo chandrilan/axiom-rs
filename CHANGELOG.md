@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- feat(cli): jeder Befehl kennt seine Rolle (V-086, V-090): die Befehlstabelle in `cli/help.rs` ist die eine Quelle für Rolle, Übersicht und `help`; ein Befehl der anderen Maschine (z. B. `timeshift` auf dem Pi) endet mit Hinweis und Exit 2, `help` zeigt nur, was zur Rolle passt. Neu geordnet (V-091, Teil): `backup check`, `backup aio [run]`, `storage check`; die alten Wörter gelten weiter. `help --all` listet wirklich alle Befehle samt älteren Namen.
 - fix(tick): lässt sich `cron.log` nicht öffnen, obwohl das Verzeichnis da ist, meldet der Takt das einmal deutlich (der Job startet trotzdem, seine Ausgabe geht ins Leere) (V-111).
 - fix(exec): überschreitet die Ausgabe eines Programms 16 MiB, bleiben die ersten und die letzten 8 MiB erhalten, die Mitte fällt weg und ist markiert (`[output cut: …]`); `Output::is_truncated()` zeigt es den Aufrufern (V-109).
 - feat(setup): die Rolle wird ausdrücklich gewählt (V-100): `axiom setup --role service-node|storage-node` (beide mit Komma), am Terminal fragt `setup` danach. Ohne `ROLES` legt `setup` nur Verzeichnisse und Dateien an, schreibt keine Units und endet mit einem Hinweis; Takt, Boot-Recovery und Zeitplan tun ohne Rolle nichts. Eine bereits gesetzte, andere Rolle wird nie überschrieben.

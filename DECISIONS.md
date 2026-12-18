@@ -109,3 +109,7 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 
 - Der Takt wählt bei einer doppelten lokalen Uhrzeit den Durchgang, in dem `jetzt` liegt (`Slot::from_local_at`); wie Bash (`tick_epoch` geht vom Versatz der aktuellen Zeit aus). Vorher galt in der zweiten Stunde jeder Every-Job als „missed“ (Slot eine Stunde zurück, Aufholfrist 0): 12 Läufe von `every 5m`, darunter der Recovery-Check, fielen aus.
 - Über Bash hinaus: der zweite Durchgang trägt im Slot-Text das Suffix `#2` (`2026-10-25T02:00#2`). Damit läuft auch ein `every 1h` in beiden Durchgängen (Bash verliert dort einen Lauf, weil der Text gleich ist). Tages- und Wochenjobs vergleichen nur die lokale Zeit (`base_text`) und laufen weiter einmal. Alte Zustandsdateien bleiben lesbar; nur ein älteres AXIOM würde eine Zeile mit `#2` überspringen (der Job zählt dann neu ab dem nächsten Slot).
+
+## Befehlstabelle statt Dispatch aus der Tabelle (V-090)
+
+Die Tabelle `COMMANDS` in `src/cli/help.rs` ist die eine Quelle für Name, Rolle, Übersicht und `help`; die zentrale Rollenprüfung (V-086) liest sie. Der Dispatch selbst bleibt ein handgeschriebenes `match`, weil die Argumente je Befehl unterschiedlich getypt sind; ein Test hält Tabelle und Aufruf zusammen (jeder Tabellenname hat Hilfe, ältere Namen werden auf ihre neue Form abgebildet).

@@ -22,7 +22,25 @@ pub(super) struct Command {
     /// Arguments after the name (empty: the bare command) and what they do.
     pub usage: &'static [(&'static str, &'static str)],
     examples: &'static [&'static str],
-    internal: bool,
+    kind: Kind,
+}
+
+impl Command {
+    /// True for an older name that `help --all` lists under its new form.
+    #[cfg(test)]
+    pub(super) fn is_older(&self) -> bool {
+        self.kind == Kind::Older
+    }
+}
+
+/// Where a command shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Normal,
+    /// Started by timers, jobs and SSH (`help --all`).
+    Internal,
+    /// An older name that still works; shown under `help --all` only.
+    Older,
 }
 
 macro_rules! command {
@@ -36,12 +54,25 @@ macro_rules! command {
             machine: $machine,
             usage: &[$(($args, $what)),+],
             examples: &[$($example),*],
-            internal: command!(@internal $($internal)?),
+            kind: command!(@kind $($internal)?),
         }
     };
-    (@internal) => { false };
-    (@internal internal) => { true };
+    (@kind) => { Kind::Normal };
+    (@kind internal) => { Kind::Internal };
+    (@kind older) => { Kind::Older };
 }
+
+/// The older names of the commands that were regrouped (V-091); they keep
+/// working, `help --all` names them.
+const ALIASES: &[(&str, &str)] = &[
+    (
+        "borg check [--quick|--full]",
+        "backup check [--quick|--full]",
+    ),
+    ("aio status", "backup aio"),
+    ("aio backup [--dry-run]", "backup aio run [--dry-run]"),
+    ("disk-check [--boot]", "storage check [--boot]"),
+];
 
 /// The groups in the order of the overview.
 const GROUPS: [&str; 7] = [
@@ -197,7 +228,12 @@ pub(super) const COMMANDS: &[Command] = &[
         "Local Borg backup",
         [
             ("run", "Back up now; services stand still meanwhile"),
-            ("run --dry-run", "Show what would happen")
+            ("run --dry-run", "Show what would happen"),
+            ("check", "Check the Borg repositories; depth by date"),
+            ("check --quick", "Faster check"),
+            ("check --full", "Full check (takes long)"),
+            ("aio", "State of Nextcloud AIO (same as 'aio status')"),
+            ("aio run [--dry-run]", "Run and verify the AIO daily backup")
         ],
         ["sudo axiom backup run --dry-run"]
     ),
@@ -211,7 +247,8 @@ pub(super) const COMMANDS: &[Command] = &[
             ("check --quick", "Faster check"),
             ("check --full", "Full check (takes long)")
         ],
-        ["sudo axiom borg check --quick"]
+        ["sudo axiom borg check --quick"],
+        older
     ),
     command!(
         "aio",
@@ -223,7 +260,8 @@ pub(super) const COMMANDS: &[Command] = &[
             ("status", "State of AIO (exit 1 unless ready)"),
             ("backup [--dry-run]", "Run and verify the AIO daily backup")
         ],
-        ["sudo axiom aio status"]
+        ["sudo axiom aio status"],
+        older
     ),
     command!(
         "timeshift",
@@ -260,7 +298,12 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Check disk, key and server and show the retention plan; transfers nothing"
             ),
             ("scrub", "Btrfs scrub of the backup disk"),
-            ("scrub --dry-run", "Show what the scrub would do")
+            ("scrub --dry-run", "Show what the scrub would do"),
+            (
+                "check",
+                "Watch the backup disk: present, SMART, Btrfs counters"
+            ),
+            ("check --boot", "The report after a restart")
         ],
         ["sudo axiom storage pull"]
     ),
@@ -273,7 +316,8 @@ pub(super) const COMMANDS: &[Command] = &[
             ("", "Disk present, SMART, Btrfs counters"),
             ("--boot", "The report after a restart")
         ],
-        ["sudo axiom disk-check"]
+        ["sudo axiom disk-check"],
+        older
     ),
     command!(
         "offsite",
@@ -480,6 +524,39 @@ pub(super) const COMMANDS: &[Command] = &[
     ),
 ];
 
+impl Command {
+    /// The role a machine needs to run the command (V-086); none for a
+    /// command of every machine.
+    pub(super) fn needs(&self) -> Option<crate::roles::Role> {
+        match self.machine {
+            SERVER => Some(crate::roles::Role::Service),
+            PI => Some(crate::roles::Role::Storage),
+            _ => None,
+        }
+    }
+
+    /// True if a machine with `roles` can use the command; a machine without
+    /// a role yet can use all (it is being set up).
+    pub(super) fn fits(&self, roles: crate::roles::Roles) -> bool {
+        roles.is_empty() || self.needs().is_none_or(|role| roles.has(role))
+    }
+}
+
+/// Why `name` cannot run on a machine with `roles`, if it cannot (V-086).
+pub(super) fn refusal(name: &str, roles: crate::roles::Roles) -> Option<String> {
+    let command = find(name)?;
+    if command.fits(roles) {
+        return None;
+    }
+    let (what, role) = match command.needs()? {
+        crate::roles::Role::Service => ("the server", "service-node"),
+        crate::roles::Role::Storage => ("the Pi that holds the second copy", "storage-node"),
+    };
+    Some(format!(
+        "'{name}' is a command of {what} (role {role}); it does not exist on this machine (role {roles}). 'axiom help --all' shows every command."
+    ))
+}
+
 /// The command of that name.
 pub(super) fn find(name: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.name == name)
@@ -525,21 +602,32 @@ fn section(out: &mut String, command: &Command) {
     }
 }
 
-fn listing(internal: bool) -> String {
+/// The text with the commands that suit `roles`; `internal` adds the
+/// internal ones and (as `help --all`) the commands of every machine.
+fn listing(internal: bool, roles: crate::roles::Roles) -> String {
     let mut out = String::from(
         "Usage: axiom [--debug] COMMAND\n\n\
          Run as root (sudo). The machine a command is meant for is shown in [ ].\n",
     );
+    let shown = |c: &Command| internal || c.fits(roles);
     for group in GROUPS {
         let _ = write!(out, "\n\n{group}\n");
-        for command in COMMANDS.iter().filter(|c| c.group == group) {
+        for command in COMMANDS
+            .iter()
+            .filter(|c| c.group == group && c.kind == Kind::Normal && shown(c))
+        {
             section(&mut out, command);
         }
     }
     if internal {
         out.push_str("\n\nINTERNAL (started by timers, jobs and SSH)\n");
-        for command in COMMANDS.iter().filter(|c| c.internal) {
+        for command in COMMANDS.iter().filter(|c| c.kind == Kind::Internal) {
             section(&mut out, command);
+        }
+        // The same listing as everything above: nothing is left out.
+        out.push_str("\n\nOTHER FORMS (older names stay valid)\n");
+        for (old, new) in ALIASES {
+            row(&mut out, 4, old, &format!("same as: {new}"));
         }
         row(
             &mut out,
@@ -550,19 +638,20 @@ fn listing(internal: bool) -> String {
     }
     out.push_str(
         "\n\nOne command in detail:  axiom help COMMAND   or   axiom COMMAND --help\n\
-         Internal commands:      axiom help --all\n",
+         Every command, also those of the other machine:  axiom help --all\n",
     );
     out
 }
 
-/// The overview.
-pub(super) fn overview() -> String {
-    listing(false)
+/// The overview of what suits a machine with `roles`.
+pub(super) fn overview(roles: crate::roles::Roles) -> String {
+    listing(false, roles)
 }
 
-/// The overview with the internal commands.
+/// Every command, also those of the other machine, the internal ones and
+/// the older names.
 pub(super) fn all() -> String {
-    listing(true)
+    listing(true, crate::roles::Roles::ALL)
 }
 
 /// The page of one command.
