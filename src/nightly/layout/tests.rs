@@ -157,3 +157,25 @@ fn a_missing_aio_statistic_is_said_and_not_counted_as_zero() {
         "{text}"
     );
 }
+
+#[test]
+fn the_state_of_the_second_copy_is_one_phrase_in_the_backup_line() {
+    let base = fixture("apt_one.facts");
+    let build = |state: &str| {
+        compose(&Input {
+            facts: &format!("{base}offsite_state\t{state}\n"),
+            outcome: Outcome::Ok,
+            summary: "ok",
+            duration_text: "1 min",
+            failed_steps: 0,
+            note: None,
+            hostname: "srv",
+            stamp: "2026-12-10 03:04",
+        })
+        .unwrap()
+        .text
+    };
+    assert!(build("ok|79200").contains("Offsite ✔ (pull served 22 h ago)"));
+    assert!(build("late|180000").contains("Offsite ⚠ no pull for 50 h"));
+    assert!(build("failed|7200").contains("Offsite ✖ last session failed 2 h ago"));
+}

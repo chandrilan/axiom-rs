@@ -1031,6 +1031,29 @@ impl Offsite<'_> {
 #[cfg(test)]
 mod tests;
 
+/// The state of the second copy for the nightly message (V-082): `ok|AGE`,
+/// `late|AGE` (no pull for more than 36 hours), `failed|AGE` (the last
+/// session ended badly) or nothing if no session was ever served.
+#[must_use]
+pub fn night_state(paths: &crate::paths::Paths, now: i64) -> Option<String> {
+    use crate::recovery::boot::state_value as value;
+    let served = value(&paths.offsite_pull_file(), "served_at").and_then(|v| v.parse::<i64>().ok());
+    let session = paths.state_dir().join("last-offsite-session");
+    let status = value(&session, "status");
+    let finished = value(&session, "finished_at").and_then(|v| v.parse::<i64>().ok());
+    if status.as_deref() == Some("failed")
+        && let Some(at) = finished
+        && served.is_none_or(|ok| at >= ok)
+    {
+        return Some(format!("failed|{}", (now - at).max(0)));
+    }
+    let age = (now - served?).max(0);
+    Some(format!(
+        "{}|{age}",
+        if age > 36 * 3600 { "late" } else { "ok" }
+    ))
+}
+
 /// Keeps the result of the last offsite session for `axiom status` (V-118).
 fn record_session(env: &Env<'_>, now: i64, status: &str, seconds: u64, note: &str) {
     let note = note.replace('\n', " ");

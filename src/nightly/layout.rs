@@ -160,6 +160,8 @@ struct Collected {
     aio_stats: String,
     snapshot: String,
     snapshot_warning: String,
+    /// `ok|AGE`, `late|AGE` or `failed|AGE` (V-082).
+    offsite: String,
     other: String,
     updated_any: bool,
 }
@@ -304,6 +306,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
             "backup_bytes" => value.clone_into(&mut c.backup_bytes),
             "backup_repository" => value.clone_into(&mut c.backup_repository),
             "aio_backup_stats" => value.clone_into(&mut c.aio_stats),
+            "offsite_state" => value.clone_into(&mut c.offsite),
             "timeshift_snapshot" => value.clone_into(&mut c.snapshot),
             "timeshift_warning" => value.clone_into(&mut c.snapshot_warning),
             "message" => {
@@ -563,6 +566,20 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         }
         let _ = write!(backup_html, "Timeshift snapshot {}", escape(&c.snapshot));
         let _ = write!(text, "\nTimeshift snapshot: {}", c.snapshot);
+    }
+
+    if let Some((state, age)) = c.offsite.split_once('|') {
+        let hours = age.parse::<u64>().unwrap_or(0) / 3600;
+        let word = match state {
+            "ok" => format!("Offsite ✔ (pull served {hours} h ago)"),
+            "late" => format!("Offsite ⚠ no pull for {hours} h"),
+            _ => format!("Offsite ✖ last session failed {hours} h ago"),
+        };
+        if !backup_html.is_empty() {
+            backup_html.push_str(" · ");
+        }
+        backup_html.push_str(&escape(&word));
+        let _ = write!(text, "\n{word}");
     }
 
     let _ = write!(html, "<hr/><font data-mx-color=\"{GREY}\">");

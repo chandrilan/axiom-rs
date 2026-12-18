@@ -442,6 +442,10 @@ impl Nightly<'_> {
         note: Option<&str>,
     ) -> (String, Option<String>) {
         let stamp = timefmt::format_epoch(self.now(), &self.zone, "%Y-%m-%d %H:%M");
+        let facts = &match crate::offsite::night_state(self.paths, self.now()) {
+            Some(state) => format!("{facts}offsite_state\t{state}\n"),
+            None => facts.to_owned(),
+        };
         let built = layout::compose(&Input {
             facts,
             outcome,

@@ -93,11 +93,13 @@ pub(in crate::cli) fn storage(
         // The headline is the first line; good news goes to the info room,
         // everything else to the alert room.
         let (subject, text) = message.split_once('\n').unwrap_or((message, ""));
-        let level = if message.starts_with("✅") || message.starts_with("ℹ") {
-            crate::notify::Level::Info
-        } else {
-            crate::notify::Level::Alert
-        };
+        // Good news is no message of the Pi (V-082): the nightly message of the
+        // server says "Offsite ✔" when the pull was served.
+        if message.starts_with("✅") || message.starts_with("ℹ") {
+            eprintln_line(subject);
+            return true;
+        }
+        let level = crate::notify::Level::Alert;
         crate::notify::Notify::notify_direct(&notifier, level, subject, text, None)
             != crate::notify::Channel::None
     };
