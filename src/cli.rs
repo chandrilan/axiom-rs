@@ -99,8 +99,8 @@ fn needs_alert(words: &[&str], unattended: bool, before: u32, now: u32) -> bool 
     let job = match words {
         [only] => matches!(*only, "nightly" | "disk-check"),
         [first, rest @ ..] => match *first {
-            "backup" | "dyndns" | "health" | "previews" | "borg" | "timeshift" | "storage"
-            | "signups" => true,
+            "backup" | "dyndns" | "health" | "previews" | "github-mirror" | "borg"
+            | "timeshift" | "storage" | "signups" => true,
             "apt" => rest.first() == Some(&"run"),
             "aio" | "reboot" | "tools" | "monitor" | "boot" | "updates" | "apps" => {
                 let wanted: &[&str] = match *first {
@@ -119,7 +119,8 @@ fn needs_alert(words: &[&str], unattended: bool, before: u32, now: u32) -> bool 
     };
     job && !matches!(
         words,
-        ["dyndns" | "previews" | "borg", "status"] | ["timeshift", "status" | "setup"]
+        ["dyndns" | "previews" | "github-mirror" | "borg", "status"]
+            | ["timeshift", "status" | "setup"]
     )
 }
 
@@ -172,7 +173,9 @@ fn dispatch(
     // A bare command with a read-only answer gives it.
     if let [name] = words.as_slice()
         && let Some(sub) = match *name {
-            "aio" | "dyndns" | "previews" | "tools" | "timeshift" => Some("status"),
+            "aio" | "dyndns" | "previews" | "github-mirror" | "tools" | "timeshift" => {
+                Some("status")
+            }
             "reboot" => Some("evaluate"),
             "updates" => Some("check"),
             "config" | "lists" => Some("validate"),
@@ -350,7 +353,7 @@ fn dispatch(
         | ["reboot", "run", "--test"]
         | ["dyndns", "update" | "status"]
         | ["dyndns", "update", "--force"]
-        | ["previews", "run" | "status"] => {
+        | ["previews" | "github-mirror", "run" | "status"] => {
             root_command(&words, paths, owner, debug, clock, out, err)
         }
         ["backup", "run"] => {
@@ -780,6 +783,11 @@ fn root_command(
             ["previews", "run"] => ops::previews_run(&services, paths, clock),
             ["previews", "status"] => {
                 crate::previews::status(paths, clock.now, out);
+                Ok(true)
+            }
+            ["github-mirror", "run"] => ops::github_mirror_run(&services, paths, clock),
+            ["github-mirror", "status"] => {
+                crate::github_mirror::status(paths, clock.now, out);
                 Ok(true)
             }
             ["dyndns", "update"] => ops::dyndns_update(&services, paths, clock, false),
@@ -1555,6 +1563,8 @@ mod tests {
             &["dyndns", "status"],
             &["previews", "run"],
             &["previews", "status"],
+            &["github-mirror", "run"],
+            &["github-mirror", "status"],
         ] {
             let (code, out, err) = run_args(args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");

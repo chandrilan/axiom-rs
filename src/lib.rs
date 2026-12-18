@@ -23,6 +23,7 @@ pub mod error;
 pub mod exec;
 pub mod failedunits;
 pub mod fsutil;
+pub mod github_mirror;
 pub mod health;
 pub mod history;
 pub mod job;

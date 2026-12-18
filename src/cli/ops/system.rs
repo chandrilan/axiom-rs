@@ -101,3 +101,21 @@ pub(in crate::cli) fn previews_run(
         crate::previews::Previews::new(env, &locks, has_tool("docker"), tick, &now).run()
     })?
 }
+
+/// `axiom github-mirror run`.
+pub(in crate::cli) fn github_mirror_run(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+) -> Result<bool> {
+    check_private_dirs(paths)?;
+    let settings = crate::github_mirror::Settings::from_config(&services.config);
+    let token = std::fs::read_to_string(&settings.token_file)
+        .ok()
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty());
+    let fetch = crate::selfupdate::GithubFetch::new(token);
+    with_env(services, paths, clock, |env| {
+        crate::github_mirror::Mirror::new(env, &settings, &fetch).run()
+    })?
+}

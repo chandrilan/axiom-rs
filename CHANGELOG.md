@@ -5,6 +5,7 @@
 Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.2.7 wurde nie veröffentlicht), erscheint im nächsten Gesamtrelease ganz am Ende.
 
 - feat(backup): Das Manifest `last-backup-archives` hält fest, wann jedes erwartete Archiv zuletzt gesichert wurde; fehlt eines nach dem Lauf, entsteht ein Vorfall, und der Monitor meldet `backup:archives`, wenn ein konfiguriertes Archiv fehlt oder älter als das Limit ist (V-140, Teil).
+- feat(github-mirror): `axiom github-mirror run|status`, stündlicher Job des Takts: spiegelt alle eigenen GitHub-Repos (`affiliation=owner`) als `git clone --mirror` auf das Daten-RAID; Token aus einer Datei über einen Credential-Helper, nur bei eingehängtem Mount, ein fehlgeschlagenes Repo stoppt die anderen nicht, Alarm nur beim Wechsel auf Fehler (V-144).
 - fix(aio): Der Marker „AIO-Backup bestätigt“ wird gesetzt, sobald Borg-Container und Protokoll die Sicherung bestätigen; ob AIO danach gesund wird, ist ein eigener Befund und lässt den Marker unberührt (V-145).
 - fix(aio): Nach AIO-Start, AIO-Backup und AIO-Update wartet AXIOM auf `unhealthy` (bis zu einer Stunde, Nachtmeldung/Protokoll nennen die Dauer), statt sofort abzubrechen; solange AIO `unhealthy` ist, wird auch der Neustart verschoben (V-135).
 - feat(backup): `[[service]]` in `config.toml` (V-123 A, V-134): je Dienst stoppen, sichern, starten, ein Archiv `<host>-<datum>-<dienst>`; `needs` stoppt Dienste gemeinsam, jeder behält sein Archiv; der Rest kommt als `rest` ohne Stopp; Aufräumen je Archivreihe.

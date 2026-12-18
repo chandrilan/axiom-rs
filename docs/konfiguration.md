@@ -49,6 +49,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom config validate`.
 | DynDNS und Dienste | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, die Zugänge `USER_*`, `HOSTNAME_*`, `PASSWORD_*` (Geheimnis) |
 | Selbstupdate | `GITHUB_TOKEN` (Geheimnis), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
 | Takt | `TICK_SYSTEMD_SCOPE` (an; Jobs laufen in einem eigenen `systemd-run --scope`) |
+| GitHub-Mirror (V-144) | `GITHUB_MIRROR_DIR` (`/mnt/data-raid/github-mirror`), `GITHUB_MIRROR_MOUNT` (`/mnt/data-raid`; muss ein Mount sein, sonst läuft nichts), `GITHUB_TOKEN_FILE` (`/etc/axiom/github-token`, `chmod 600`, Fine-grained Token mit Contents: Read und Metadata: Read) |
 | Anmeldeseite | `SIGNUPS_COMPOSE_FILE`, `SIGNUPS_NOTIFY_DIR` (standardmäßig aus) |
 
 ## Listen in `config.toml`
@@ -98,6 +99,7 @@ Standard aus dem Code; `schedule.conf` enthält nur Abweichungen. Eine Datei mit
 | `recovery-check` | alle 10 Minuten (:03) | – |
 | `dyndns` | alle 5 Minuten | – |
 | `previews` | alle 5 Minuten | – |
+| `github-mirror` | stündlich (:17) | – |
 | `borg-check` | sonntags 06:00 | 24 h |
 | `tools-check` | am 1. von Jan, Apr, Jul, Okt 07:00 | beliebig |
 | `signups`, `signups-rebuild` | aus | – |

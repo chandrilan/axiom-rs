@@ -8,7 +8,7 @@ Für den Alltag mit AXIOM: was nachts passiert, wo man nachsieht und was bei St�
 systemd-Timer  axiom-tick.timer   (jede Minute)   ──►  axiom tick  ──►  startet fällige Jobs
                axiom-monitor.timer (alle 10 Min.) ──►  axiom monitor run (nur lesend)
 
-Jobs des Takts: nightly · recovery-check · dyndns · previews · borg-check · tools-check
+Jobs des Takts: nightly · recovery-check · dyndns · previews · borg-check · tools-check · github-mirror
 ```
 
 Der Takt entscheidet je Minute, welche Jobs laut Zeitplan fällig sind, und startet sie in einem eigenen `systemd-run --scope`. Jeder Job hält Sperren: nie zwei verändernde Läufe gleichzeitig. Ist die Wartungssperre belegt, wird ein Lauf übersprungen oder zurückgestellt und vom Takt später wiederholt.

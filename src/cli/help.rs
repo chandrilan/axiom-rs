@@ -369,6 +369,18 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom offsite check"]
     ),
     command!(
+        "github-mirror",
+        "SERVICES",
+        SERVER,
+        "Mirror of the GitHub repositories",
+        [
+            ("", "Same as 'github-mirror status'"),
+            ("status", "Show the last run"),
+            ("run", "Mirror all own repositories now")
+        ],
+        []
+    ),
+    command!(
         "previews",
         "SERVICES",
         SERVER,

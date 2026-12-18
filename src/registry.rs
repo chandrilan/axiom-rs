@@ -238,6 +238,12 @@ pub const ITEMS: &[Item] = &[
     item("dyndns-quick", State, "dyndns", "quick-check cache"),
     item("previews-state", State, "previews", "preview run counters"),
     item(
+        "github-mirror-state",
+        State,
+        "github-mirror",
+        "result of the last GitHub mirror run",
+    ),
+    item(
         "tool-versions",
         State,
         "tools",
