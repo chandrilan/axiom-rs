@@ -5,5 +5,5 @@ title = "LiveKit"
 notify = "minor"
 notes = "https://github.com/livekit/livekit/releases/tag/{latest}"
 latest = { from = "github-release", repo = "livekit/livekit" }
-# Adjust the container name to yours ('docker ps').
-running = { from = "container", container = "livekit" }
+# Adjust to yours: the version comes from the program in the container.
+running = { from = "command", program = "docker", args = ["exec", "matrix-livekit", "/livekit-server", "--version"] }

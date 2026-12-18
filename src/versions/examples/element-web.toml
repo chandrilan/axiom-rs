@@ -5,5 +5,5 @@ title = "Element Web"
 notify = "minor"
 notes = "https://github.com/element-hq/element-web/releases/tag/{latest}"
 latest = { from = "atom", url = "https://github.com/element-hq/element-web/releases.atom" }
-# Adjust the container name to yours ('docker ps').
-running = { from = "container", container = "element-web" }
+# The image is often shown by id only, so the version comes from its label.
+running = { from = "container", container = "matrix-element-web", label = "org.opencontainers.image.version" }

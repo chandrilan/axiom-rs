@@ -5,5 +5,5 @@ title = "Synapse"
 notify = "minor"
 notes = "https://github.com/element-hq/synapse/releases/tag/{latest}"
 latest = { from = "atom", url = "https://github.com/element-hq/synapse/releases.atom" }
-# Adjust the container name to yours ('docker ps').
-running = { from = "container", container = "synapse" }
+# The image is often shown by id only, so the version comes from its label.
+running = { from = "container", container = "matrix-synapse", label = "org.opencontainers.image.version" }

@@ -215,3 +215,44 @@ mod tests {
         assert!(loaded.problems[0].contains("needs a 'pattern'"));
     }
 }
+
+#[cfg(test)]
+mod real_answers {
+    use super::*;
+
+    /// The start of the real feed of 2026-12-17 (GitHub, Synapse).
+    const FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/element-hq/synapse/releases</id>
+  <link type="text/html" rel="alternate" href="https://github.com/element-hq/synapse/releases"/>
+  <link type="application/atom+xml" rel="self" href="https://github.com/element-hq/synapse/releases.atom"/>
+  <title>Release notes from synapse</title>
+  <updated>2026-12-17T08:17:02Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/731190011/v1.167.1</id>
+    <updated>2026-12-17T08:52:30Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/element-hq/synapse/releases/tag/v1.167.1"/>
+    <title>v1.167.1</title>
+  </entry>
+</feed>"#;
+
+    #[test]
+    fn the_real_atom_feed_gives_its_release() {
+        let found = newest(atom_versions(FEED, None)).unwrap();
+        assert_eq!(found.numbers, [1, 167, 1]);
+    }
+
+    #[test]
+    fn the_real_redirect_of_a_release_page_gives_its_tag() {
+        let url = "https://github.com/immich-app/immich/releases/tag/v3.4.3";
+        let (_, tag) = url.rsplit_once("/releases/tag/").unwrap();
+        assert_eq!(parse(tag, None).unwrap().numbers, [3, 4, 3]);
+    }
+
+    #[test]
+    fn an_image_shown_by_id_has_no_tag_and_a_real_tag_is_read() {
+        assert_eq!(image_tag("a309b68d1581"), None);
+        assert_eq!(image_tag("postgres:18-alpine"), Some("18-alpine"));
+        assert_eq!(parse("18-alpine", None).unwrap().numbers, [18]);
+    }
+}

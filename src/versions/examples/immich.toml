@@ -5,5 +5,5 @@ title = "Immich"
 notify = "major"
 notes = "https://github.com/immich-app/immich/releases/tag/{latest}"
 latest = { from = "github-release", repo = "immich-app/immich" }
-# Adjust the container name to yours ('docker ps').
-running = { from = "container", container = "immich_server" }
+# The image is often shown by id only, so the version comes from its label.
+running = { from = "container", container = "immich", label = "org.opencontainers.image.version" }
