@@ -4,6 +4,8 @@ title = "PostgreSQL"
 
 [[component]]
 notify = "major"
+# Our image is the alpine flavour (postgres:18-alpine): compare those tags.
+pattern = '^(\d+(?:\.\d+)*)-alpine$'
 notes = "https://www.postgresql.org/docs/release/"
 latest = { from = "registry", image = "library/postgres" }
 # Adjust the container name to yours ('docker ps').

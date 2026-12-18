@@ -116,6 +116,8 @@ pub fn running(runner: &dyn Runner, paths: &Paths, component: &Component) -> Opt
             };
             let args = [
                 "inspect".to_owned(),
+                "--type".into(),
+                "container".into(),
                 "--format".into(),
                 format,
                 container.clone(),

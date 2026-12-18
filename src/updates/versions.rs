@@ -147,7 +147,7 @@ impl Updates<'_> {
                 let out = self.command(
                     Duration::from_secs(20),
                     "docker",
-                    &["inspect", "-f", &format, container],
+                    &["inspect", "--type", "container", "-f", &format, container],
                 );
                 out.success().then(|| out.stdout.trim().to_owned())
             }

@@ -1606,7 +1606,7 @@ fn versions_server() -> Bench {
         ("db", "postgres:17.7@sha256:abcdef"),
     ] {
         b.runner.route(
-            &format!("docker inspect --format {{{{.Config.Image}}}} {container}"),
+            &format!("docker inspect --type container --format {{{{.Config.Image}}}} {container}"),
             ok(&format!("{image}\n")),
         );
     }
@@ -1654,15 +1654,15 @@ fn versions_are_quiet_when_nothing_new_matches_and_silent_when_a_fetch_fails() {
     let b = versions_server();
     // Same major, same minor: nothing to report for these schemes.
     b.runner.route(
-        "docker inspect --format {{.Config.Image}} immich_server",
+        "docker inspect --type container --format {{.Config.Image}} immich_server",
         crate::exec::Output::exited(0, "ghcr.io/immich-app/immich-server:v3.1.0\n", ""),
     );
     b.runner.route(
-        "docker inspect --format {{.Config.Image}} synapse",
+        "docker inspect --type container --format {{.Config.Image}} synapse",
         crate::exec::Output::exited(0, "ghcr.io/element-hq/synapse:v1.121.4\n", ""),
     );
     b.runner.route(
-        "docker inspect --format {{.Config.Image}} db",
+        "docker inspect --type container --format {{.Config.Image}} db",
         crate::exec::Output::exited(0, "postgres:18.1\n", ""),
     );
     let results = run_checks(&b, false);

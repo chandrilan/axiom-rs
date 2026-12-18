@@ -540,7 +540,7 @@ mod version_hints {
         answer(
             &rig.bench.runner,
             &format!(
-                "docker inspect -f {{{{index .Config.Labels \"org.opencontainers.image.version\"}}}} {container}"
+                "docker inspect --type container -f {{{{index .Config.Labels \"org.opencontainers.image.version\"}}}} {container}"
             ),
             0,
             &format!("{version}\n"),
