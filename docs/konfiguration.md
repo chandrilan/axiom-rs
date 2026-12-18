@@ -70,7 +70,7 @@ file = "/opt/docker/nextcloud/compose.yml"
 
 # Optional (V-123 A, V-134): ohne [[service]] wird alles gemeinsam gestoppt und
 # in einem Archiv gesichert. Mit [[service]] bekommt jeder Dienst sein Archiv
-# `<host>-<datum>-<name>`; `needs` heißt: wird zusammen mit dem anderen
+# `<datum>_<zeit>-<host>-<name>` (UTC, wie bei AIO); `needs` heißt: wird zusammen mit dem anderen
 # Dienst gestoppt (konsistent), aber jeder behält sein eigenes Archiv. Jede
 # verwaltete Compose-Datei gehört zu genau einem Dienst; Pfade, die kein Dienst
 # beansprucht, kommen ohne Stopp in das Archiv `rest`.

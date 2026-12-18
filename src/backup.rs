@@ -452,21 +452,32 @@ impl<'a> Backup<'a> {
     }
 
     fn prune(&mut self, daily: u32, monthly: u32) -> bool {
-        let pattern = format!("{}-*", self.settings.hostname);
+        self.prune_series_with(daily, monthly) == 0
+            && self.borg_words(COMPACT_LIMIT, &["compact"]).success()
+    }
+
+    /// Borg's prune over this host's archives: the current name pattern and
+    /// the one before V-146. Returns the worst exit status.
+    fn prune_series_with(&mut self, daily: u32, monthly: u32) -> i32 {
         let daily = format!("--keep-daily={daily}");
         let monthly = format!("--keep-monthly={monthly}");
-        let prune = self.borg_words(
-            PRUNE_LIMIT,
-            &[
-                "prune",
-                "--list",
-                "--glob-archives",
-                &pattern,
-                &daily,
-                &monthly,
-            ],
-        );
-        prune.success() && self.borg_words(COMPACT_LIMIT, &["compact"]).success()
+        let host = &self.settings.hostname;
+        let mut status = 0;
+        for pattern in [format!("????????_??????-{host}*"), format!("{host}-*")] {
+            let out = self.borg_words(
+                PRUNE_LIMIT,
+                &[
+                    "prune",
+                    "--list",
+                    "--glob-archives",
+                    &pattern,
+                    &daily,
+                    &monthly,
+                ],
+            );
+            status = status.max(status_of(&out));
+        }
+        status
     }
 
     /// Frees space on a full disk. `Ok(report)` when the disk is fine
@@ -634,7 +645,7 @@ impl<'a> Backup<'a> {
             format!("-{}", group.name)
         };
         args.push(format!(
-            "::{}-{{now:%Y-%m-%d_%H-%M}}{suffix}",
+            "::{{utcnow:%Y%m%d_%H%M%S}}-{}{suffix}",
             self.settings.hostname
         ));
         args.extend(group.paths.iter().cloned());
@@ -720,14 +731,11 @@ impl<'a> Backup<'a> {
         let name = if created.len() == 1 {
             first.name.clone()
         } else {
-            // Without the group suffix: `<host>-<date>_<time>`.
-            let stem = first
-                .name
-                .strip_prefix(&format!("{}-", self.settings.hostname))
-                .and_then(|rest| rest.get(..16))
-                .map_or(first.name.as_str(), |d| d);
+            // Without the group suffix: `<date>_<time>-<host>`.
+            let stem = retention::stamp_of(&first.name, &self.settings.hostname)
+                .unwrap_or_else(|| first.name.clone());
             format!(
-                "{}-{stem} ({} archives)",
+                "{stem}-{} ({} archives)",
                 self.settings.hostname,
                 created.len()
             )
@@ -807,31 +815,16 @@ impl<'a> Backup<'a> {
 
     /// Without services: one series, Borg's own prune.
     fn prune_series(&mut self) -> i32 {
-        let daily = format!("--keep-daily={}", self.settings.keep_daily);
-        let monthly = format!("--keep-monthly={}", self.settings.keep_monthly);
-        let pattern = format!("{}-*", self.settings.hostname);
-        status_of(&self.borg_words(
-            PRUNE_LIMIT,
-            &[
-                "prune",
-                "--list",
-                "--glob-archives",
-                &pattern,
-                &daily,
-                &monthly,
-            ],
-        ))
+        self.prune_series_with(self.settings.keep_daily, self.settings.keep_monthly)
     }
 
     /// With services: the archives of one run are kept or removed together
     /// (V-141). Returns the worst status of the list and delete calls.
     fn prune_states(&mut self) -> i32 {
         let host = self.settings.hostname.clone();
-        let pattern = format!("{host}-????-??-??_??-??*");
-        let listed = self.borg_words(
-            PRUNE_LIMIT,
-            &["list", "--short", "--glob-archives", &pattern],
-        );
+        // Every archive of the repository; what is not ours has no stamp
+        // of this host and stays untouched.
+        let listed = self.borg_words(PRUNE_LIMIT, &["list", "--short"]);
         let status = status_of(&listed);
         if status >= 2 {
             return status;
