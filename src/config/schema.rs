@@ -172,6 +172,7 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("TIMESHIFT_SNAPSHOT_DIR", Type::Path),
     service_opt("TIMESHIFT_MIN_FREE_GIB", Type::Integer),
     service_opt("TIMESHIFT_KEEP_DAILY", Type::Integer),
+    service_opt("TIMESHIFT_RETRY_PAUSES", Type::String),
     service_opt("TIMESHIFT_KEEP_WEEKLY", Type::Integer),
     service_opt("SIGNUPS_COMPOSE_FILE", Type::Path),
     service_opt("SIGNUPS_NOTIFY_DIR", Type::Path),

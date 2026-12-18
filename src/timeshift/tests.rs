@@ -1224,3 +1224,18 @@ fn only_a_named_incomplete_directory_is_removed() {
             .contains("removed incomplete snapshot")
     );
 }
+
+#[test]
+fn the_plan_of_pauses_is_read_from_seconds_and_bad_plans_count_as_unset() {
+    assert_eq!(
+        parse_pauses("30, 120,600"),
+        Some(vec![
+            Duration::from_secs(30),
+            Duration::from_mins(2),
+            Duration::from_mins(10)
+        ])
+    );
+    for bad in ["", "0", "7201", "a,b", "1,2,3,4,5,6,7", "10,,20"] {
+        assert_eq!(parse_pauses(bad), None, "{bad:?}");
+    }
+}

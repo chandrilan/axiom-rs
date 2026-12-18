@@ -64,6 +64,26 @@ pub struct Settings {
     pub keep_weekly: u32,
     pub snapshot_dir: PathBuf,
     pub min_free_gib: u64,
+    /// Pauses before the second, third, … attempt of `timeshift --create`
+    /// (`TIMESHIFT_RETRY_PAUSES`, V-115).
+    pub retry_pauses: Vec<Duration>,
+}
+
+/// Reads a plan of pauses: seconds separated by commas, at most six, each
+/// between 1 and 7200; anything else counts as unset.
+#[must_use]
+pub fn parse_pauses(text: &str) -> Option<Vec<Duration>> {
+    let pauses: Option<Vec<Duration>> = text
+        .split(',')
+        .map(|part| {
+            part.trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|s| (1..=7200).contains(s))
+                .map(Duration::from_secs)
+        })
+        .collect();
+    pauses.filter(|p| !p.is_empty() && p.len() <= 6)
 }
 
 impl Settings {
@@ -89,6 +109,10 @@ impl Settings {
                 .integer("TIMESHIFT_MIN_FREE_GIB")
                 .filter(|v| *v <= 999_999)
                 .unwrap_or(MIN_FREE_GIB_DEFAULT),
+            retry_pauses: config
+                .text("TIMESHIFT_RETRY_PAUSES")
+                .and_then(parse_pauses)
+                .unwrap_or_else(|| CREATE_PAUSES.to_vec()),
         }
     }
 
@@ -101,6 +125,7 @@ impl Settings {
             keep_weekly: KEEP_WEEKLY_DEFAULT,
             snapshot_dir: paths.backup_mount().join("timeshift/snapshots"),
             min_free_gib: MIN_FREE_GIB_DEFAULT,
+            retry_pauses: CREATE_PAUSES.to_vec(),
         }
     }
 
@@ -399,7 +424,7 @@ fn create_with_retries(
     let mut kernel_log: Option<String> = None;
     let mut problems: Vec<String> = Vec::new();
     let mut tried = 0;
-    let attempted = retry_growing(&CREATE_PAUSES, sleep, |number| {
+    let attempted = retry_growing(&settings.retry_pauses, sleep, |number| {
         tried = number;
         if number > 1 {
             // The disk may be the reason: look again before the new attempt.
