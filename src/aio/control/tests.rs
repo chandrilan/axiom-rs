@@ -175,6 +175,43 @@ fn a_verified_backup_writes_the_marker() {
 }
 
 #[test]
+fn a_backup_confirmed_by_borg_keeps_its_marker_when_aio_stays_unhealthy() {
+    // 2026-12-18: the backup was fine, AIO was unhealthy for a while; the
+    // missing marker then raised a false alarm 36 h later (V-145).
+    let rig = Rig::new();
+    let before = Arc::new(RoutedRunner::new());
+    healthy(&before);
+    let after = Arc::new(RoutedRunner::new());
+    healthy(&after);
+    answer(
+        &after,
+        "docker ps --filter health=unhealthy --format {{.Names}}",
+        0,
+        "nextcloud-aio-nextcloud\n",
+    );
+    let df = format!("df -P -- {}", rig.bench.paths.backup_mount().display());
+    let reply =
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 50 50 40% /m\n";
+    for runner in [&before, &after] {
+        answer(runner, &df, 0, reply);
+        answer(runner, BACKUP, 0, "x\nDaily backup script has finished\n");
+    }
+    let runner = Phased {
+        before,
+        after,
+        trigger: BACKUP,
+        switched: AtomicBool::new(false),
+    };
+    let got = rig.with(&runner, |c, held| c.daily_backup(held));
+    let reason = got.unwrap_err();
+    assert!(
+        reason.contains("confirmed by Borg, but AIO did not return"),
+        "{reason}"
+    );
+    assert!(rig.bench.paths.aio_success_file().exists());
+}
+
+#[test]
 fn a_full_disk_stops_the_backup_before_it_starts() {
     let rig = Rig::new();
     healthy(&rig.bench.runner);

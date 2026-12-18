@@ -703,15 +703,6 @@ impl<'a> Control<'a> {
     /// # Errors
     /// The reason why the backup is not confirmed.
     pub fn verify_borg_result(&self, started: i64) -> std::result::Result<(), String> {
-        // After the backup AIO starts its containers again and reports busy
-        // for a while; wait up to ten minutes for it to settle.
-        let waited = self.wait_until_settled(PATIENT_ATTEMPTS, PATIENT_DELAY, 0, true);
-        if !waited.last.state.ready() {
-            return Err(format!(
-                "AIO did not return to a confirmed idle state (state: {}).",
-                waited.last.state
-            ));
-        }
         // The script reports completion a moment before the Borg container
         // has finished stopping.
         let mut seen = None;
@@ -777,6 +768,18 @@ impl<'a> Control<'a> {
         }
         if borg_error_pattern().is_match(&log) {
             return Err("The Borg backup log contains an error indication.".to_owned());
+        }
+        // Borg and its log confirm the backup; that is recorded now (V-145).
+        // How AIO fares afterwards is a finding of its own: right after the
+        // backup AIO starts its containers again and may be busy or
+        // `unhealthy` for a long time.
+        self.record_or_warn();
+        let waited = self.wait_until_settled(PATIENT_ATTEMPTS, PATIENT_DELAY, 0, true);
+        if !waited.last.state.ready() {
+            return Err(format!(
+                "The AIO backup is confirmed by Borg, but AIO did not return to a confirmed idle state (state: {}).",
+                waited.last.state
+            ));
         }
         let after = self.inspect();
         if !after.state.ready() {
