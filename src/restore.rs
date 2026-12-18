@@ -26,6 +26,11 @@ pub enum Request<'a> {
     List,
     /// The files of an archive that contain a text.
     Files { archive: &'a str, filter: &'a str },
+    /// Mount the archives of one backup state side by side under a new
+    /// directory and show them as one tree (V-139).
+    Mount { state: &'a str, to: &'a Path },
+    /// Undo `Mount`.
+    Umount { to: &'a Path },
     /// Extract paths of an archive into a new directory.
     Get {
         archive: &'a str,
@@ -42,7 +47,7 @@ pub enum Request<'a> {
 pub fn parse<'a>(words: &[&'a str]) -> Result<(&'a str, Request<'a>)> {
     let usage = || {
         Error::usage(
-            "Usage: axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PATH... --to NEWDIR   (add --repo aio-borg|manual-borg; ARCHIVE may be 'latest')",
+            "Usage: axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PATH... --to NEWDIR | mount DAY --to NEWDIR | umount DIR   (add --repo aio-borg|manual-borg; ARCHIVE or DAY may be 'latest'; DAY is YYYYMMDD)",
         )
     };
     let (mut repo, mut to, mut rest) = ("aio-borg", None, Vec::new());
@@ -65,6 +70,10 @@ pub fn parse<'a>(words: &[&'a str]) -> Result<(&'a str, Request<'a>)> {
             filter: "",
         },
         (["files", archive, filter], None) => Request::Files { archive, filter },
+        (["mount", state], Some(to)) => Request::Mount { state, to },
+        (["umount", dir], None) => Request::Umount {
+            to: Path::new(*dir),
+        },
         (["get", archive, paths @ ..], Some(to)) if !paths.is_empty() => Request::Get {
             archive,
             paths: paths.to_vec(),
@@ -187,6 +196,12 @@ pub fn run(
                 "Next: axiom restore get {name} PATH... --to NEWDIR   (a directory that does not exist yet)"
             );
         }
+        Request::Mount { state, to } => {
+            let listed = call(&borg(QUICK, &["list", "--short"]))?;
+            let chosen = state_archives(&listed, state)?;
+            mount_state(runner, &borg, &call, &chosen, to, out)?;
+        }
+        Request::Umount { to } => unmount_state(runner, to, out)?,
         Request::Get { archive, paths, to } => {
             if std::fs::symlink_metadata(to).is_ok() {
                 return Err(Error::usage(format!(
@@ -220,6 +235,196 @@ pub fn run(
         }
     }
     Ok(())
+}
+
+/// `(day, stamp, series)` of an archive name: `<YYYYMMDD_HHMMSS>-<series>`
+/// (AIO's and AXIOM's current names) or `<host>-YYYY-MM-DD_HH-MM[-<service>]`.
+fn split_name(name: &str) -> Option<(String, String, String)> {
+    use std::sync::LazyLock;
+    static NEW: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^(\d{8})_(\d{6})-(.+)$").unwrap());
+    static OLD: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^(.+?)-(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})(-.+)?$").unwrap()
+    });
+    if let Some(found) = NEW.captures(name) {
+        return Some((
+            found[1].to_owned(),
+            format!("{}_{}", &found[1], &found[2]),
+            found[3].to_owned(),
+        ));
+    }
+    let found = OLD.captures(name)?;
+    let day = format!("{}{}{}", &found[2], &found[3], &found[4]);
+    let stamp = format!("{day}_{}{}00", &found[5], &found[6]);
+    let series = format!("{}{}", &found[1], found.get(7).map_or("", |m| m.as_str()));
+    Some((day, stamp, series))
+}
+
+/// The archives of one backup state: the last archive of each series on
+/// the day (`latest` = the newest day with an archive).
+fn state_archives(listed: &str, state: &str) -> Result<Vec<String>> {
+    let parsed: Vec<(String, String, String, String)> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|n| archive_name(n))
+        .filter_map(|n| split_name(n).map(|(d, s, r)| (n.to_owned(), d, s, r)))
+        .collect();
+    let day = if state == "latest" {
+        parsed.iter().map(|p| p.1.clone()).max()
+    } else {
+        let compact = state.replace('-', "");
+        (compact.len() == 8 && compact.bytes().all(|b| b.is_ascii_digit())).then_some(compact)
+    }
+    .ok_or_else(|| {
+        Error::usage(
+            "The state is a day: YYYYMMDD (or 'latest'); 'axiom restore list' shows the archives.",
+        )
+    })?;
+    let mut last: std::collections::BTreeMap<&str, (&str, &str)> =
+        std::collections::BTreeMap::new();
+    for (name, d, stamp, series) in &parsed {
+        if *d == day
+            && last
+                .get(series.as_str())
+                .is_none_or(|(_, s)| stamp.as_str() > *s)
+        {
+            last.insert(series, (name, stamp));
+        }
+    }
+    if last.is_empty() {
+        return Err(Error::failure(format!(
+            "There is no archive of {day} ('axiom restore list' shows the newest)."
+        )));
+    }
+    Ok(last.values().map(|(n, _)| (*n).to_owned()).collect())
+}
+
+fn parts_dir(to: &Path) -> std::path::PathBuf {
+    let mut name = to.as_os_str().to_owned();
+    name.push(".parts");
+    std::path::PathBuf::from(name)
+}
+
+/// Mounts every archive below `<to>.parts/<archive>` and lays one read-only
+/// tree over them at `to`.
+fn mount_state(
+    runner: &dyn Runner,
+    borg: &dyn Fn(Duration, &[&str]) -> Command,
+    call: &dyn Fn(&Command) -> Result<String>,
+    archives: &[String],
+    to: &Path,
+    out: &mut dyn Write,
+) -> Result<()> {
+    if !to.is_absolute() {
+        return Err(Error::usage("The target must be an absolute path."));
+    }
+    let parts = parts_dir(to);
+    if std::fs::symlink_metadata(to).is_ok() || std::fs::symlink_metadata(&parts).is_ok() {
+        return Err(Error::usage(format!(
+            "{} (or its .parts directory) exists already; the mount needs new directories.",
+            to.display()
+        )));
+    }
+    fsutil::create_private_dir(&parts)?;
+    fsutil::create_private_dir(to)?;
+    let mut mounted: Vec<std::path::PathBuf> = Vec::new();
+    let result = (|| -> Result<()> {
+        for archive in archives {
+            let part = parts.join(archive);
+            fsutil::create_private_dir(&part)?;
+            let reference = format!("::{archive}");
+            let target = part.display().to_string();
+            call(&borg(QUICK, &["mount", &reference, &target]))?;
+            mounted.push(part);
+        }
+        // Top-level names that several archives hold are merged below.
+        let mut owners: std::collections::BTreeMap<String, Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for (archive, part) in archives.iter().zip(&mounted) {
+            for entry in std::fs::read_dir(part).into_iter().flatten().flatten() {
+                owners
+                    .entry(entry.file_name().to_string_lossy().into_owned())
+                    .or_default()
+                    .push(archive);
+            }
+        }
+        let target = to.display().to_string();
+        let lower: Vec<String> = mounted.iter().map(|p| p.display().to_string()).collect();
+        let command = if lower.len() == 1 {
+            Command::new("mount", &["--bind", "-o", "ro", &lower[0], &target], QUICK)
+        } else {
+            let options = format!("ro,lowerdir={}", lower.join(":"));
+            Command::new(
+                "mount",
+                &["-t", "overlay", "overlay", "-o", &options, &target],
+                QUICK,
+            )
+        };
+        call(&command)?;
+        for (name, who) in owners.iter().filter(|(_, who)| who.len() > 1) {
+            let _ = writeln!(
+                out,
+                "Merged: /{name} exists in {} archives ({}); for a file in several of them the first archive shown wins.",
+                who.len(),
+                who.join(", ")
+            );
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        // Nothing stays half mounted.
+        let _ = unmount_state(runner, to, &mut std::io::sink());
+        return Err(error);
+    }
+    let _ = writeln!(
+        out,
+        "{} archive(s) of one state are mounted read-only at {} (one tree, the original paths).",
+        archives.len(),
+        to.display()
+    );
+    for archive in archives {
+        let _ = writeln!(out, "  {archive}");
+    }
+    let _ = writeln!(
+        out,
+        "While they are mounted, the repository is locked for writers and the night's backup waits. Done? axiom restore umount {}",
+        to.display()
+    );
+    Ok(())
+}
+
+/// Undoes `mount_state`: the tree, then every archive, then the directories.
+fn unmount_state(runner: &dyn Runner, to: &Path, out: &mut dyn Write) -> Result<()> {
+    let ok = |program: &str, args: &[&str]| {
+        runner
+            .run(&Command::new(program, args, QUICK))
+            .is_ok_and(|o| o.success())
+    };
+    let mounted = |path: &Path| ok("mountpoint", &["-q", "--", &path.display().to_string()]);
+    let mut problems = Vec::new();
+    if mounted(to) && !ok("umount", &[&to.display().to_string()]) {
+        problems.push(to.display().to_string());
+    }
+    let parts = parts_dir(to);
+    for entry in std::fs::read_dir(&parts).into_iter().flatten().flatten() {
+        let part = entry.path();
+        if mounted(&part) && !ok("borg", &["umount", &part.display().to_string()]) {
+            problems.push(part.display().to_string());
+            continue;
+        }
+        let _ = std::fs::remove_dir(&part);
+    }
+    if problems.is_empty() {
+        let _ = std::fs::remove_dir(&parts);
+        let _ = std::fs::remove_dir(to);
+        let _ = writeln!(out, "Unmounted {}.", to.display());
+        Ok(())
+    } else {
+        Err(Error::failure(format!(
+            "Still mounted: {}. Close programs that use the tree and try again.",
+            problems.join(", ")
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -337,5 +542,97 @@ mod tests {
             .unwrap();
         let (result, _) = go(&b, &["list"]);
         assert!(result.unwrap_err().message().contains("is in use"));
+    }
+
+    const LISTING: &str = "borg-benchmark-crud2\n20261201_020000-nextcloud-aio\n20261202_020000-nextcloud-aio\n20261202_030000-srv\n20261202_030000-srv-db\nsrv-2026-12-01_03-00\n20261203_020000-nextcloud-aio\n";
+
+    #[test]
+    fn a_state_is_the_last_archive_of_each_series_on_one_day() {
+        let day = |state: &str| state_archives(LISTING, state).unwrap();
+        assert_eq!(
+            day("20261202"),
+            [
+                "20261202_020000-nextcloud-aio",
+                "20261202_030000-srv",
+                "20261202_030000-srv-db"
+            ]
+        );
+        // The old name of the host series counts for its day.
+        assert_eq!(
+            day("2026-12-01"),
+            ["20261201_020000-nextcloud-aio", "srv-2026-12-01_03-00"]
+        );
+        assert_eq!(day("latest"), ["20261203_020000-nextcloud-aio"]);
+        assert!(state_archives(LISTING, "20250101").is_err());
+        assert!(state_archives(LISTING, "tomorrow").is_err());
+    }
+
+    #[test]
+    fn mount_puts_each_archive_below_parts_and_one_tree_over_them() {
+        let b = Bench::new();
+        answer(&b.runner, "borg list --short", 0, LISTING);
+        let target = b.paths.root().join("state");
+        let to = target.to_str().unwrap().to_owned();
+        let parts = format!("{to}.parts");
+        for name in [
+            "20261202_020000-nextcloud-aio",
+            "20261202_030000-srv",
+            "20261202_030000-srv-db",
+        ] {
+            answer(
+                &b.runner,
+                &format!("borg mount ::{name} {parts}/{name}"),
+                0,
+                "",
+            );
+        }
+        answer(
+            &b.runner,
+            &format!(
+                "mount -t overlay overlay -o ro,lowerdir={parts}/20261202_020000-nextcloud-aio:{parts}/20261202_030000-srv:{parts}/20261202_030000-srv-db {to}"
+            ),
+            0,
+            "",
+        );
+        let (result, out) = go(&b, &["mount", "20261202", "--to", &to]);
+        result.unwrap();
+        assert!(
+            out.contains("3 archive(s) of one state are mounted read-only"),
+            "{out}"
+        );
+        assert!(out.contains("axiom restore umount"), "{out}");
+        // An existing target is refused.
+        let (result, _) = go(&b, &["mount", "20261202", "--to", &to]);
+        assert!(result.unwrap_err().message().contains("exists already"));
+    }
+
+    #[test]
+    fn a_failing_mount_leaves_nothing_behind() {
+        let b = Bench::new();
+        answer(&b.runner, "borg list --short", 0, LISTING);
+        let target = b.paths.root().join("broken");
+        let to = target.to_str().unwrap().to_owned();
+        let name = "20261203_020000-nextcloud-aio";
+        answer(
+            &b.runner,
+            &format!("borg mount ::{name} {to}.parts/{name}"),
+            2,
+            "",
+        );
+        let (result, _) = go(&b, &["mount", "latest", "--to", &to]);
+        assert!(result.is_err());
+        assert!(!target.exists());
+        assert!(!std::path::Path::new(&format!("{to}.parts")).exists());
+    }
+
+    #[test]
+    fn umount_words_are_parsed() {
+        assert_eq!(
+            parse(&["umount", "/x"]).unwrap().1,
+            Request::Umount {
+                to: Path::new("/x")
+            }
+        );
+        assert!(parse(&["mount", "20261202"]).is_err());
     }
 }
