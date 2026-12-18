@@ -132,7 +132,7 @@ pub(super) const COMMANDS: &[Command] = &[
             ("show [--days N] [--month YYYY-MM]", "Show events"),
             (
                 "show [--kind KIND] [--grep TEXT]",
-                "Filter events by kind or text"
+                "Filter events by kind (several with commas; 'updates' = pkg,ctu) or text"
             ),
             ("import [DIR]", "Import the old Bash archive (repeatable)")
         ],

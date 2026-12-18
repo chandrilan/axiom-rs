@@ -53,13 +53,20 @@ impl ShowOptions {
                 "--kind" => match value {
                     Some(v)
                         if !v.is_empty()
-                            && v.bytes().all(|b| {
-                                b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+                            && v.split(',').all(|kind| {
+                                !kind.is_empty()
+                                    && kind.bytes().all(|b| {
+                                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+                                    })
                             }) =>
                     {
                         options.kind = Some(v.to_owned());
                     }
-                    _ => return Err(usage("--kind needs a kind such as step, run, pkg.")),
+                    _ => {
+                        return Err(usage(
+                            "--kind needs a kind such as step, run, pkg (or several, separated by commas).",
+                        ));
+                    }
                 },
                 "--grep" => match value {
                     Some(v) if !v.is_empty() => options.grep = Some(v.to_owned()),
@@ -266,11 +273,28 @@ pub fn show(
         since = Some(since.map_or(start, |s| s.max(start)));
         until = Some(end);
     }
+    // One kind is filtered by the archive, several (`pkg,ctu`) here; the word
+    // `updates` stands for the installed packages and the updated containers.
+    let wanted: Vec<&str> = options
+        .kind
+        .as_deref()
+        .map(|k| {
+            if k == "updates" {
+                vec!["pkg", "ctu"]
+            } else {
+                k.split(',').collect()
+            }
+        })
+        .unwrap_or_default();
     let (events, skipped) = history.events_counted(&Query {
-        kind: options.kind.clone(),
+        kind: (wanted.len() == 1).then(|| wanted[0].to_owned()),
         since,
         until,
     })?;
+    let events: Vec<_> = events
+        .into_iter()
+        .filter(|e| wanted.len() < 2 || wanted.contains(&e.kind.as_str()))
+        .collect();
     let mut shown = 0;
     for event in &events {
         let line = format!(
@@ -566,6 +590,35 @@ mod tests {
     }
 
     #[test]
+    fn several_kinds_and_the_word_updates_select_packages_and_containers() {
+        let (_dir, history) = open();
+        put(
+            &history,
+            "2026-12-09 03:10",
+            "pkg",
+            None,
+            &[("n", json!("curl")), ("o", json!("1")), ("v", json!("2"))],
+        );
+        put(
+            &history,
+            "2026-12-09 03:20",
+            "ctu",
+            None,
+            &[
+                ("n", json!("web")),
+                ("img", json!("nginx:1")),
+                ("v", json!("sha256:aaaaaaaaaaaa")),
+            ],
+        );
+        put(&history, "2026-12-09 03:30", "bkp", None, &[]);
+        for kind in ["updates", "pkg,ctu"] {
+            let shown = render(&history, &args(&["--kind", kind, "--days", "7"]));
+            assert!(shown.contains("curl") && shown.contains("web"), "{shown}");
+            assert_eq!(shown.lines().count(), 2, "{shown}");
+        }
+    }
+
+    #[test]
     fn kind_and_grep_filter_the_stored_kind_and_the_shown_line() {
         let (_dir, history) = server_history();
         let backups = render(&history, &args(&["--kind", "bkp", "--days", "30"]));
@@ -652,7 +705,7 @@ mod tests {
             (&["--month"], "history show: --month needs YYYY-MM."),
             (
                 &["--kind", "Step"],
-                "history show: --kind needs a kind such as step, run, pkg.",
+                "history show: --kind needs a kind such as step, run, pkg (or several, separated by commas).",
             ),
             (&["--grep", ""], "history show: --grep needs a text."),
             (&["--days", "x"], "history show: --days needs a number."),
