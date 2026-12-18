@@ -1,0 +1,10 @@
+# PostgreSQL: only a new major version (18 to 19) matters; it needs a
+# dump and restore, not just a new image.
+title = "PostgreSQL"
+
+[[component]]
+notify = "major"
+notes = "https://www.postgresql.org/docs/release/"
+latest = { from = "registry", image = "library/postgres" }
+# Adjust the container name to yours ('docker ps').
+running = { from = "container", container = "postgres" }

@@ -1,0 +1,9 @@
+# Element Web: report every new minor version.
+title = "Element Web"
+
+[[component]]
+notify = "minor"
+notes = "https://github.com/element-hq/element-web/releases/tag/{latest}"
+latest = { from = "atom", url = "https://github.com/element-hq/element-web/releases.atom" }
+# Adjust the container name to yours ('docker ps').
+running = { from = "container", container = "element-web" }

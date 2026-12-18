@@ -1,0 +1,9 @@
+# LiveKit server: report every new minor version.
+title = "LiveKit"
+
+[[component]]
+notify = "minor"
+notes = "https://github.com/livekit/livekit/releases/tag/{latest}"
+latest = { from = "github-release", repo = "livekit/livekit" }
+# Adjust the container name to yours ('docker ps').
+running = { from = "container", container = "livekit" }

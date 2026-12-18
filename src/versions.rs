@@ -219,3 +219,86 @@ pub fn table(rows: &[(Row, Status)]) -> String {
     }
     out
 }
+
+/// The example files that ship with AXIOM (name, text).
+const EXAMPLES: [(&str, &str); 5] = [
+    (
+        "element-web.toml",
+        include_str!("versions/examples/element-web.toml"),
+    ),
+    ("immich.toml", include_str!("versions/examples/immich.toml")),
+    (
+        "livekit.toml",
+        include_str!("versions/examples/livekit.toml"),
+    ),
+    (
+        "postgres.toml",
+        include_str!("versions/examples/postgres.toml"),
+    ),
+    (
+        "synapse.toml",
+        include_str!("versions/examples/synapse.toml"),
+    ),
+];
+
+/// What `install_examples` did, as log lines.
+///
+/// Missing example files are written; a file that exists and differs is
+/// kept as it is (the operator's version wins), and said so.
+///
+/// # Errors
+/// Fails if the directory or a file cannot be written.
+pub fn install_examples(paths: &Paths) -> crate::error::Result<Vec<String>> {
+    let dir = paths.versions_dir();
+    let mut lines = Vec::new();
+    for (name, text) in EXAMPLES {
+        let file = dir.join(name);
+        match fs::read_to_string(&file) {
+            Ok(existing) if existing == text => {}
+            Ok(_) => lines.push(format!(
+                "{}: differs from the example, kept.",
+                file.display()
+            )),
+            Err(_) if file.exists() => {
+                lines.push(format!("{}: not readable, kept.", file.display()));
+            }
+            Err(_) => {
+                fs::create_dir_all(&dir)?;
+                crate::fsutil::write_atomic(&file, text.as_bytes(), 0o644)?;
+                lines.push(format!("{}: created from the example.", file.display()));
+            }
+        }
+    }
+    Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    #[test]
+    fn the_shipped_examples_are_valid_files() {
+        let b = Bench::new();
+        let lines = install_examples(&b.paths).unwrap();
+        assert_eq!(lines.len(), 5);
+        let loaded = spec::load(&b.paths);
+        assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+        assert_eq!(loaded.components.len(), 5);
+    }
+
+    #[test]
+    fn a_changed_file_is_kept_and_nothing_is_overwritten() {
+        let b = Bench::new();
+        install_examples(&b.paths).unwrap();
+        let mine = b.paths.versions_dir().join("immich.toml");
+        fs::write(&mine, "# mine\n").unwrap();
+        let lines = install_examples(&b.paths).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("differs from the example, kept"));
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "# mine\n");
+        // A removed example is not an error: it comes back.
+        fs::remove_file(&mine).unwrap();
+        assert!(install_examples(&b.paths).unwrap()[0].contains("created"));
+    }
+}

@@ -125,3 +125,22 @@ container = "immich"                # dessen Tag liefert den laufenden Major
 ```
 
 Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende `image:`-Zeile und einen neuen Major. Abruffehler schweigen, nach drei Wochen ohne Erfolg warnt `upstream:NAME:fetch`.
+
+## Versionsüberwachung (`/etc/axiom/versions.d`)
+
+Je Software eine TOML-Datei; `axiom config sync` legt Beispiele für Immich, Synapse, Element Web, LiveKit und PostgreSQL an, wenn sie fehlen, und überschreibt nie eine abweichende Datei (sie wird nur genannt). `axiom lists validate` prüft die Dateien, `axiom versions` zeigt Name, laufende und neueste Version, Schema und Stand.
+
+```toml
+title = "Synapse"
+
+[[component]]          # mehrere Teile: je ein [[component]] mit `name`
+notify = "minor"       # major | minor | patch | any (Standard: major)
+pattern = '...'        # optional: Regex, Gruppe 1 ist der Versionstext
+notes = "https://github.com/element-hq/synapse/releases/tag/{latest}"
+latest = { from = "atom", url = "https://github.com/element-hq/synapse/releases.atom" }
+running = { from = "container", container = "synapse" }
+```
+
+Quellen der neuesten Version (`latest.from`): `github-release` (`repo`), `atom` (`url`), `registry` (`image`, Docker Hub; nur reine Zahlen-Tags, sonst `pattern`), `url` (`url` und `pattern`), `command` (`program`, `args`). Quellen der laufenden Version (`running.from`): `container` (`container`, optional `label`; sonst der Tag des Images), `compose` (`file`, `service`), `command`. Vorabversionen (rc, beta, alpha, pre, dev …) zählen nie als neueste Version.
+
+Die neuesten Versionen werden einmal täglich geholt, die Befunde (`versions:NAME:update`) bei jedem Monitorlauf aus Cache und laufender Version neu abgeleitet; neue Befunde eines Laufs gehen in einer Meldung hinaus, Erinnerungen wie bei jedem Befund. Abruffehler schweigen, nach drei Wochen ohne Erfolg meldet `versions:NAME:fetch`. Eine neue neueste Version steht zusätzlich als Ereignis `version_found` im Verlauf.

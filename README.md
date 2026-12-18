@@ -14,7 +14,7 @@
 <p align="center">
   🦀 Rust · 📦 eine Binärdatei für x86_64 und aarch64 · ⚡ ohne Interpreter und Laufzeitumgebung
   <br>
-  🧪 über 900 Tests, viele mit echten Ausgaben des eigenen Servers · 🔒 <code>unsafe</code> ist per Compiler verboten, nicht nur unüblich
+  ✅ Backups werden nicht nur erzeugt, sondern per Stichproben-Restore geprüft · 🔒 <code>unsafe</code> ist per Compiler verboten
 </p>
 
 <p align="center">

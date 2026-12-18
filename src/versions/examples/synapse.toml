@@ -1,0 +1,9 @@
+# Synapse: report every new minor version (1.y).
+title = "Synapse"
+
+[[component]]
+notify = "minor"
+notes = "https://github.com/element-hq/synapse/releases/tag/{latest}"
+latest = { from = "atom", url = "https://github.com/element-hq/synapse/releases.atom" }
+# Adjust the container name to yours ('docker ps').
+running = { from = "container", container = "synapse" }

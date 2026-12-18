@@ -1,0 +1,9 @@
+# Immich: a new major version needs the release notes first.
+title = "Immich"
+
+[[component]]
+notify = "major"
+notes = "https://github.com/immich-app/immich/releases/tag/{latest}"
+latest = { from = "github-release", repo = "immich-app/immich" }
+# Adjust the container name to yours ('docker ps').
+running = { from = "container", container = "immich_server" }

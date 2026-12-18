@@ -280,6 +280,12 @@ fn sync_with_role(
         }
         open.extend(required_open(kind, &text, roles));
     }
+    if roles.has(Role::Service) {
+        // V-093: the examples of the version watcher; local files win.
+        for line in crate::versions::install_examples(paths)? {
+            logger.info(&line);
+        }
+    }
     logger.info("Configuration files synchronized. Existing content was preserved.");
     if !open.is_empty() {
         logger.warn(&format!(
