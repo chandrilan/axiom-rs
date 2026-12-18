@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.2.7 wurde nie veröffentlicht), erscheint im nächsten Gesamtrelease ganz am Ende.
+
 - feat(monitor): `[[monitor.upstream]]` (V-093, Teil): einmal täglich holt der Monitor die Release-Datei eines Projekts von GitHub und meldet eine abweichende `image:`-Zeile des beobachteten Dienstes und einen neuen Major gegenüber dem laufenden Container; Abruffehler schweigen, nach drei Wochen ohne Erfolg warnt eine Meldung. Der Rest (allgemeine Quellen und Schemata je Software) steht im Vorschlag.
 - feat(restore): `axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PFAD... --to NEUESVERZEICHNIS` (V-104, nur Server): Stand wählen (`latest` gilt), Pfade suchen, einzelne Dateien zurückholen. Es wird nur gelesen (geteilte Repositorysperre) und nur in ein neues Verzeichnis geschrieben, das noch nicht existieren darf; Pfade mit `..` und Optionen als Namen werden abgelehnt. `--repo aio-borg|manual-borg` wählt das Repository.
 - feat(monitor): Lastalarme (V-107): `res:load` alarmiert erst, wenn die 15-Minuten-Last `LOAD_MINUTES` (Standard 30) über der Grenze von 2 je Kern lag; `axiom monitor expect-load DAUER [--reason TEXT]` markiert eine gewollte Lastphase (bis 90 Tage, endet von selbst, `expect-load off` beendet sie): darin alarmiert nur Last über der doppelten Grenze, alle anderen Prüfungen bleiben wie sie sind; `monitor status` zeigt die Phase. Dass ein offener Befund nicht bei jedem Lauf neu gemeldet wird (stabiler Schlüssel, Erinnerung nach `MONITOR_REMIND_HOURS`, eine Entwarnung), leistet der Zustandsautomat schon.
@@ -22,9 +24,6 @@
 - refactor(backup): das Datenbank-Flag fällt weg (V-094): `database = true` in `[[compose]]`, die Liste `database-compose`, die Backup-Phase `database-pull` und der Fall `container_database` entfallen; `updates pull` zieht die Images aller verwalteten Projekte ohnehin vor dem Backup, Rückfall-Tags und Meldung der geänderten Container kommen aus dem Update-Schritt. Das Flag wird noch gelesen und ignoriert (`check` warnt), `config sync` entfernt die Zeilen, `config migrate` verschiebt `database-compose.list` nur noch nach `pre-toml/`.
 - feat(pi): `axiom storage pull --dry-run` (V-071): prüft Platte und Btrfs-Aufbau, Schlüssel und ob der Server per SSH antwortet (ohne Sitzung, nichts wird ausgeliefert) und zeigt den Aufbewahrungsplan; keine Übertragung, kein Snapshot, kein Zustand, keine Meldung. Die Probe des `disk-check` übernimmt der gemeinsame Monitor (V-085, `monitor run --dry-run` gibt es schon).
 - docs(claude): Regel 9 in `CLAUDE.md`: aus echten Vorfällen lernen ohne neue Dokumentart (V-117).
-
-## 0.2.7 (2026-12-17)
-
 - feat(nightly): eine gemeinsame Borg-Zeile in der Nachtmeldung: Ziel-Repository, Gesamtgröße, neue Daten, Gesamtdauer und Zahl der Archive von AXIOM und AIO zusammen (V-127, V-128). Die AIO-Werte stammen aus der `--stats`-Ausgabe im Log des AIO-Borg-Containers; fehlen sie, steht „without the AIO archive“ dabei. Die Offsite-Logzeile nennt im gemeinsamen Betrieb nur noch ein Repository.
 - feat(cli): `axiom nightly` fragt am Terminal nach, bevor die Nacht startet (V-098).
 - fix(recovery): die geplante Wiederherstellungsprüfung meldet keinen Fehler mehr, wenn gerade ein anderer Wartungslauf läuft (V-124).
