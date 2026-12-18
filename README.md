@@ -12,9 +12,13 @@
 </p>
 
 <p align="center">
+  💾 Sicherung vor jedem Update · ⏪ automatischer Rückfall bei fehlgeschlagenen Container-Updates<br>
+  🏝️ zweite Kopie an einem anderen Standort, vom Pi abgeholt und verschlüsselt · ✅ Backups per Stichproben-Restore geprüft<br>
+  🩹 selbsttätige Wiederherstellung nach Neustart oder Abbruch · 🔔 eine zusammengefasste Meldung statt vieler Einzelwarnungen
+</p>
+
+<p align="center">
   🦀 Rust · 📦 eine Binärdatei für x86_64 und aarch64 · ⚡ ohne Interpreter und Laufzeitumgebung
-  <br>
-  ✅ Backups werden nicht nur erzeugt, sondern per Stichproben-Restore geprüft · 🔒 <code>unsafe</code> ist per Compiler verboten
 </p>
 
 ---
