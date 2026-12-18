@@ -341,8 +341,8 @@ pub(super) const COMMANDS: &[Command] = &[
             ("scrub", "Btrfs scrub of the backup disk"),
             ("scrub --dry-run", "Show what the scrub would do"),
             (
-                "check",
-                "Watch the backup disk: present, SMART, Btrfs counters"
+                "accept",
+                "Take the SMART and Btrfs readings of today as the accepted values"
             ),
             ("check --boot", "The report after a restart")
         ],
@@ -352,11 +352,8 @@ pub(super) const COMMANDS: &[Command] = &[
         "disk-check",
         "SECOND COPY (offsite)",
         BOTH,
-        "Watch the backup disk",
-        [
-            ("", "Disk present, SMART, Btrfs counters"),
-            ("--boot", "The report after a restart")
-        ],
+        "The report after a restart (the watch over the disk runs in the monitor)",
+        [("--boot", "The report after a restart")],
         ["sudo axiom disk-check"],
         older
     ),

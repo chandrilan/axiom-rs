@@ -602,18 +602,6 @@ pub(super) fn pi(ctx: &Ctx) -> Vec<CheckResult> {
             CheckResult::ok("pi:pull")
         });
     }
-    let dump = ctx
-        .paths
-        .root()
-        .join("var/lib/offsite-disk-check/last-dump");
-    if read_value(&dump, "disk").as_deref() == Some("missing") {
-        out.push(CheckResult::fail_now(
-            "pi:disk",
-            "the backup disk was missing at the last disk check",
-        ));
-    } else if dump.is_file() {
-        out.push(CheckResult::ok("pi:disk"));
-    }
     out.push(
         if exists_or_link(&ctx.paths.root().join("run/reboot-required")) {
             CheckResult::fail(

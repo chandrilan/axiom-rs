@@ -55,6 +55,12 @@ pub const ITEMS: &[Item] = &[
         "result of the last offsite session served (ok or failed, how long)",
     ),
     item(
+        "pi-disk",
+        State,
+        "monitor",
+        "last SMART and Btrfs readings of the backup disk and the accepted values (`storage accept`)",
+    ),
+    item(
         "versions-cache",
         State,
         "monitor",

@@ -65,7 +65,7 @@ Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwur
 | `offsite` | Server-Seite der Zweitkopie: `offsite serve` (erzwungener SSH-Befehl des Pull-Benutzers, gibt `rrsync` die echte Ein- und Ausgabe) und `offsite check` |
 | `ui`, `egg` | Terminal-Ausgabe (V-079): Marken, Farben, Laufuhr und Live-Zeile nur auf einem farbfähigen Terminal, sonst zeilenorientiert; `egg` hält die stillen Easter Eggs (nie in Logs, Meldungen, JSON) |
 | `roles` | Rollen `service-node` und `storage-node` (V-078): Pflichtschlüssel, Standard-Jobs, Timer, `check`, `status` |
-| `pi` | Die Jobs des storage-node als Unterbefehle (`storage pull`, `storage scrub`, `disk-check`); gleiche Konfiguration und gleicher Meldeweg wie überall |
+| `pi` | Die Jobs des storage-node als Unterbefehle (`storage pull`, `storage scrub`, `storage accept`, `disk-check --boot`); gleiche Konfiguration und gleicher Meldeweg wie überall |
 | `selfupdate` | `self-update`: Release holen, SHA-256 und Selbsttest prüfen, Datei per Hardlink und `rename` tauschen, `axiom.prev` als Rückfall |
 | `signals` | HUP, INT, TERM werden nur vermerkt; der Prozess-Läufer stoppt das laufende Programm und liefert Exit 128 + Signal |
 | `signups` | Anmeldeseite: Meldungen aus der Warteschlange, wöchentlicher Neubau (standardmäßig aus) |

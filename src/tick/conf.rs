@@ -32,7 +32,7 @@ const SERVICE: &[Role] = &[Role::Service];
 const STORAGE: &[Role] = &[Role::Storage];
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 12] = [
+pub const SPECS: [Spec; 11] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -110,17 +110,10 @@ pub const SPECS: [Spec; 12] = [
         command: &["apt", "run"],
         roles: STORAGE,
     },
-    Spec {
-        name: "disk-check",
-        default_expr: "every 1h at :07",
-        default_catchup: "0",
-        command: &["disk-check"],
-        roles: STORAGE,
-    },
 ];
 
 /// The job names for messages.
-pub const JOB_LIST: &str = "nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, disk-check";
+pub const JOB_LIST: &str = "nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt";
 
 /// Finds a job by name.
 #[must_use]

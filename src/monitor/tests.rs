@@ -1408,10 +1408,6 @@ fn a_storage_node_is_checked_for_what_a_pi_keeps_and_not_for_services() {
         "var/lib/axiom/last-pi-pull",
         &format!("status=failed\nfinished_at={}\n", NOW - 7200),
     );
-    b.write(
-        "var/lib/offsite-disk-check/last-dump",
-        "dumped_at=1\ndisk=missing\n",
-    );
     b.write("run/reboot-required", "");
     let results = checks::collect(&std::sync::Arc::new(ctx));
     let keys: Vec<&str> = results.iter().map(|r| r.key.as_str()).collect();
@@ -1424,7 +1420,6 @@ fn a_storage_node_is_checked_for_what_a_pi_keeps_and_not_for_services() {
         assert!(!keys.contains(&key), "{key}: {keys:?}");
     }
     assert!(detail(&results, "pi:pull").starts_with("the last pull failed 2 h ago"));
-    assert!(detail(&results, "pi:disk").contains("backup disk was missing"));
     assert!(detail(&results, "pi:reboot-required").contains("restart is due"));
 }
 
@@ -1742,4 +1737,104 @@ fn version_findings_go_out_on_their_own_and_do_not_mix_with_alarms() {
     );
     reporter(NOW + 600).report(&mut store, &eval);
     assert_eq!(bench.notify.sent().last().unwrap().0, Level::Versions);
+}
+
+const DISK_STATS: &str = "{\"__header\":{\"version\":\"1\"},\"device-stats\":[{\"device\":\"/dev/sda1\",\"devid\":1,\"write_io_errs\":0,\"read_io_errs\":0,\"flush_io_errs\":0,\"corruption_errs\":0,\"generation_errs\":0}]}";
+
+/// A storage node with a backup disk that is mounted and healthy.
+fn pi_with_disk() -> (Bench, String) {
+    let b = server();
+    let mount = b.dir.path().join("mnt/backup").display().to_string();
+    std::fs::create_dir_all(&mount).unwrap();
+    b.runner.route(
+        &format!("mountpoint -q {mount}"),
+        crate::exec::Output::exited(0, "", ""),
+    );
+    b.runner.route(
+        &format!("findmnt -no SOURCE -- {mount}"),
+        crate::exec::Output::exited(0, "/dev/sda1\n", ""),
+    );
+    b.runner.route(
+        "lsblk -no PKNAME /dev/sda1",
+        crate::exec::Output::exited(0, "sda\n", ""),
+    );
+    b.runner.route(
+        "smartctl -j -H -A -d sat /dev/sda",
+        crate::exec::Output::exited(
+            0,
+            &crate::testing::json_fixture("pi", "smartctl-j-h-a-d-sat-dev-sda.txt"),
+            "",
+        ),
+    );
+    b.runner.route(
+        &format!("btrfs --format json device stats {mount}"),
+        crate::exec::Output::exited(0, DISK_STATS, ""),
+    );
+    (b, mount)
+}
+
+fn pi_results(b: &Bench, now: i64) -> Vec<CheckResult> {
+    let mut ctx = std::sync::Arc::try_unwrap(context(b, now, false))
+        .ok()
+        .unwrap();
+    ctx.options.roles = crate::roles::Roles::of(&[crate::roles::Role::Storage]);
+    checks::collect(&std::sync::Arc::new(ctx))
+}
+
+#[test]
+fn a_healthy_backup_disk_is_silent_and_leaves_a_dump() {
+    let (b, _) = pi_with_disk();
+    let results = pi_results(&b, NOW);
+    for key in [
+        "pi:smart",
+        "pi:smart-format",
+        "pi:smart-counters",
+        "pi:btrfs",
+    ] {
+        assert!(find(&results, key).ok, "{key}");
+    }
+    let dump =
+        std::fs::read_to_string(b.dir.path().join("var/lib/offsite-disk-check/last-dump")).unwrap();
+    assert!(dump.contains("disk=mounted\n"), "{dump}");
+}
+
+#[test]
+fn rising_counters_fail_until_they_are_accepted_and_smart_is_read_once_a_day() {
+    let (b, mount) = pi_with_disk();
+    assert!(find(&pi_results(&b, NOW), "pi:btrfs").ok);
+    b.runner.route(
+        &format!("btrfs --format json device stats {mount}"),
+        crate::exec::Output::exited(
+            0,
+            &DISK_STATS.replace("\"corruption_errs\":0", "\"corruption_errs\":3"),
+            "",
+        ),
+    );
+    // Within the day nothing is read again.
+    assert!(find(&pi_results(&b, NOW + 3600), "pi:btrfs").ok);
+    let results = pi_results(&b, NOW + 90_000);
+    assert!(detail(&results, "pi:btrfs").contains("rose from 0 to 3"));
+    // Still failing on the cached reading until the values are accepted.
+    assert!(!find(&pi_results(&b, NOW + 90_100), "pi:btrfs").ok);
+    checks::accept_disk_values(&b.paths);
+    assert!(find(&pi_results(&b, NOW + 90_200), "pi:btrfs").ok);
+}
+
+#[test]
+fn a_failed_smart_health_and_an_unknown_format_are_reported() {
+    let (b, _) = pi_with_disk();
+    let failed = crate::testing::json_fixture("pi", "smartctl-j-h-a-d-sat-dev-sda.txt")
+        .replace("\"passed\": true", "\"passed\": false")
+        .replace("\"passed\":true", "\"passed\":false");
+    b.runner.route(
+        "smartctl -j -H -A -d sat /dev/sda",
+        crate::exec::Output::exited(0, &failed, ""),
+    );
+    assert!(detail(&pi_results(&b, NOW), "pi:smart").contains("FAILED"));
+    let (b, _) = pi_with_disk();
+    b.runner.route(
+        "smartctl -j -H -A -d sat /dev/sda",
+        crate::exec::Output::exited(0, "garbage", ""),
+    );
+    assert!(detail(&pi_results(&b, NOW), "pi:smart-format").contains("unknown format"));
 }

@@ -388,11 +388,11 @@ fn the_configuration_file_is_read_line_by_line() {
     for (text, error) in [
         (
             "nightly 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, disk-check",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt",
         ),
         (
             "backup = 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, disk-check",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt",
         ),
         (
             "nightly = 03:00\n\nnightly = 04:00\n",
@@ -856,19 +856,19 @@ fn the_defaults_follow_the_roles_of_the_machine() {
     let storage = Config::defaults_for(Roles::of(&[Role::Storage]));
     assert_eq!(storage.job("nightly").expr_text, "off");
     assert_eq!(storage.job("storage-pull").expr_text, "04:30");
-    assert_eq!(storage.job("disk-check").expr_text, "every 1h at :07");
+    assert_eq!(storage.job("storage-apt").expr_text, "06:00");
     let service = Config::defaults_for(Roles::of(&[Role::Service]));
     assert_eq!(service.job("nightly").expr_text, "03:00");
     assert_eq!(service.job("storage-pull").expr_text, "off");
     // A job of another role can be switched on; the file then keeps the line.
     let both = Config::parse_for(
-        "disk-check = every 2h at :10\n",
+        "storage-apt = every 2h at :10\n",
         Roles::of(&[Role::Service]),
     )
     .unwrap();
-    assert_eq!(both.job("disk-check").expr_text, "every 2h at :10");
-    assert!(both.render().contains("disk-check = every 2h at :10"));
-    assert!(!service.render().contains("disk-check"));
+    assert_eq!(both.job("storage-apt").expr_text, "every 2h at :10");
+    assert!(both.render().contains("storage-apt = every 2h at :10"));
+    assert!(!service.render().contains("storage-apt"));
 }
 
 #[test]

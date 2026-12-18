@@ -545,7 +545,7 @@ fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["storage", "pull" | "scrub"]
+        ["storage", "pull" | "scrub" | "accept"]
         | ["storage", "pull" | "scrub", "--dry-run"]
         | ["disk-check"]
         | ["disk-check", "--boot"] => {

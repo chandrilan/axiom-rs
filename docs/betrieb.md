@@ -108,9 +108,10 @@ Der Pi (Zweitkopie bei Dritten) ist nur über Tor erreichbar und startet nie von
 | `axiom storage pull` (Job `storage-pull`) | zieht die Sicherung vom Server (mit Snapshot) |
 | `axiom apt run [--dry-run]` (Job `storage-apt`) | apt-Updates ohne Neustart; Entfernungen nur für Pakete, die derselbe Plan ersetzt |
 | `axiom storage scrub [--dry-run]` (Job `storage-scrub`) | Btrfs-Scrub, Auswertung der Gerätezähler |
-| `axiom disk-check [--boot]` (Job `disk-check`) | Platten-Wächter, SMART- und Zählerwarnung; auf jeder Rolle verfügbar |
+| `axiom storage accept` | übernimmt die SMART- und Btrfs-Werte von heute als angenommen (nach einer geprüften Warnung) |
+| `axiom disk-check --boot` | die Meldung nach einem Neustart mit dem letzten Zustand davor |
 
-Alle drei laufen im Takt (`axiom schedule`), nicht mehr per Cron. Welche Jobs standardmäßig laufen, hängt von der Rolle ab: ein Job einer fremden Rolle steht auf `off` und lässt sich mit `axiom schedule <job> <zeit>` einschalten (z. B. `disk-check` auf dem Server, mit `STORAGE_MOUNT`).
+Die Jobs laufen im Takt (`axiom schedule`), nicht mehr per Cron. Welche Jobs standardmäßig laufen, hängt von der Rolle ab: ein Job einer fremden Rolle steht auf `off` und lässt sich mit `axiom schedule <job> <zeit>` einschalten. Die Platte des Pi (SMART einmal täglich, Btrfs-Zähler, Einhängung) überwacht der Monitor (`monitor run`, Schlüssel `pi:smart`, `pi:smart-counters`, `pi:btrfs`); steigende Zähler melden mit Erinnerung, bis sie mit `axiom storage accept` angenommen sind (V-085).
 
 Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite serve` ist der erzwungene Befehl des Pull-Benutzers und nicht für den Handgebrauch. Bleibt der Pull aus, meldet der Server nach `OFFSITE_PULL_OVERDUE_SECONDS`. Nach einem Neustart des Pi muss eine Person vor Ort die Backup-Platte einschalten.
 

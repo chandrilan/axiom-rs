@@ -137,6 +137,13 @@ pub(in crate::cli) fn storage(
         }
         "scrub" if rest.is_empty() => note("scrub", pi.scrub(rest)),
         "scrub" => pi.scrub(rest),
+        "accept" => {
+            crate::monitor::checks::accept_disk_values(paths);
+            eprintln_line(
+                "The SMART and Btrfs readings of the backup disk are the accepted values now.",
+            );
+            0
+        }
         _ => pi.disk_check(rest == ["--boot"]),
     }
 }

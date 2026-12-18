@@ -2,6 +2,7 @@
 //! system. External programs go through the [`Runner`], files are read
 //! below the injected [`Paths`] root, so tests can use real server output.
 
+mod disk;
 mod files;
 pub mod logs;
 pub(crate) mod system;
@@ -17,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+pub(crate) use disk::accept as accept_disk_values;
 pub(crate) use files::file_epoch;
 pub use files::{RunKind, RunMarkerInfo, inspect_run_marker, inspect_run_marker_at};
 
@@ -131,6 +133,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
             ("resources".into(), Box::new(system::resources)),
             ("tick".into(), Box::new(files::tick)),
             ("pi".into(), Box::new(files::pi)),
+            ("disk".into(), Box::new(disk::disk)),
         ];
     }
     let mut jobs: Vec<(String, Job)> = vec![
