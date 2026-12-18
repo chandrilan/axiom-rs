@@ -113,3 +113,4 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 ## Befehlstabelle statt Dispatch aus der Tabelle (V-090)
 
 Die Tabelle `COMMANDS` in `src/cli/help.rs` ist die eine Quelle für Name, Rolle, Übersicht und `help`; die zentrale Rollenprüfung (V-086) liest sie. Der Dispatch selbst bleibt ein handgeschriebenes `match`, weil die Argumente je Befehl unterschiedlich getypt sind; ein Test hält Tabelle und Aufruf zusammen (jeder Tabellenname hat Hilfe, ältere Namen werden auf ihre neue Form abgebildet).
+- 2026-12-18: **Speicherarchitektur (Ergebnis der heutigen Evaluierung):** SQLite bleibt auf die Historie beschränkt; alle übrigen Zustände bleiben dateibasiert. Die Entscheidung ist eine pragmatische Bestandsaufnahme, kein dauerhaftes Verbot einer späteren Neubewertung.

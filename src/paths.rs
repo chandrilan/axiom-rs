@@ -167,6 +167,13 @@ impl Paths {
         self.state_dir().join("wordpress-versions")
     }
 
+    /// What the last run saw of AIO: the Nextcloud version and the image of
+    /// every AIO container (`aio-record`).
+    #[must_use]
+    pub fn aio_record_file(&self) -> PathBuf {
+        self.state_dir().join("aio-record")
+    }
+
     /// The run marker of an unfinished run.
     #[must_use]
     pub fn run_marker(&self) -> PathBuf {

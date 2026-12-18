@@ -151,6 +151,12 @@ pub const ITEMS: &[Item] = &[
         "old images kept by the last updates",
     ),
     item(
+        "aio-record",
+        State,
+        "updates",
+        "Nextcloud version and AIO container images seen by the last run",
+    ),
+    item(
         "wordpress-versions",
         State,
         "updates",

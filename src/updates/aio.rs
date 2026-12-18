@@ -5,9 +5,14 @@ use super::{AioBackup, Updates};
 use crate::aio::Inspection;
 use crate::aio::control::{BUSY_WAIT_ATTEMPTS, Control, Held, WAIT_DELAY};
 use crate::exec::{Command, LogOptions, Output, run_logged};
+use crate::fsutil;
 use crate::lock::{MaintenanceLock, Mode};
 use crate::notify::Level;
 use regex::Regex;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -24,6 +29,20 @@ fn version_pattern() -> &'static Regex {
 fn container_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| Regex::new(r"^nextcloud-aio-[a-z0-9-]+$").expect("static pattern"))
+}
+
+/// What the last run saw of AIO. An update that happens during a run that
+/// fails before its second snapshot is still found by the next run, because
+/// that run compares with this record and not only with its own start.
+#[derive(Default)]
+struct Record {
+    version: Option<String>,
+    images: BTreeMap<String, String>,
+}
+
+fn image_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"^sha256:[0-9a-f]{12,64}$").expect("static pattern"))
 }
 
 /// The Nextcloud version and the image id of every AIO container.
@@ -123,6 +142,93 @@ impl<'a> Updates<'a> {
         Snapshot { version, images }
     }
 
+    fn load_aio_record(&self) -> Record {
+        let file = self.env.paths.aio_record_file();
+        let mut record = Record::default();
+        if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
+            return record;
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            return record;
+        };
+        for line in text.lines() {
+            let mut parts = line.split('\t');
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some("nextcloud"), Some(version), None) if version_pattern().is_match(version) => {
+                    record.version = Some(version.to_owned());
+                }
+                (Some("image"), Some(name), Some(image))
+                    if container_pattern().is_match(name) && image_pattern().is_match(image) =>
+                {
+                    record.images.insert(name.to_owned(), image.to_owned());
+                }
+                _ => {}
+            }
+        }
+        record
+    }
+
+    fn save_aio_record(&self, record: &Record) {
+        let mut text = String::new();
+        if let Some(version) = &record.version {
+            let _ = writeln!(text, "nextcloud\t{version}");
+        }
+        for (name, image) in &record.images {
+            let _ = writeln!(text, "image\t{name}\t{image}");
+        }
+        let file = self.env.paths.aio_record_file();
+        if let Err(error) = fsutil::write_atomic(&file, text.as_bytes(), 0o600) {
+            self.env.logger.warn(&format!(
+                "The AIO record {} could not be written: {error}; the next run cannot see what this run saw.",
+                file.display()
+            ));
+        }
+    }
+
+    /// Compares a snapshot with what the last run saw (with `before`, the
+    /// snapshot at the start of this run, while no record exists), reports
+    /// AIO containers with a new image and saves the new record. Returns the
+    /// Nextcloud version to compare the new one with.
+    pub(super) fn reconcile_aio(&self, before: &Snapshot, now: &Snapshot) -> String {
+        let env = self.env;
+        let mut record = self.load_aio_record();
+        let old_version = record
+            .version
+            .clone()
+            .unwrap_or_else(|| before.version.clone());
+        for (name, image) in &now.images {
+            if !(name.starts_with("nextcloud-aio-") && image_pattern().is_match(image)) {
+                continue;
+            }
+            let previous = record.images.get(name).cloned().or_else(|| {
+                before
+                    .images
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, i)| i.clone())
+            });
+            if previous.is_some_and(|p| &p != image) {
+                let id = image.trim_start_matches("sha256:");
+                env.facts
+                    .add(env.logger, "aio_update", &format!("{name}|{id}"));
+                self.history(
+                    "wtc",
+                    &[
+                        ("n", Value::from(name.clone())),
+                        ("img", Value::from("aio")),
+                        ("v", Value::from(id.chars().take(12).collect::<String>())),
+                    ],
+                );
+            }
+            record.images.insert(name.clone(), image.clone());
+        }
+        if version_pattern().is_match(&now.version) {
+            record.version = Some(now.version.clone());
+        }
+        self.save_aio_record(&record);
+        old_version
+    }
+
     /// A changed Nextcloud version is announced by Matrix and e-mail; one
     /// that could be read before but not afterwards is an alert.
     fn announce_nextcloud(&self, old: &str, new: &str) {
@@ -155,6 +261,7 @@ impl<'a> Updates<'a> {
             .control()
             .wait_until_idle(SETTLE_ATTEMPTS, WAIT_DELAY, SETTLE_STOPPED_ALLOWED);
         let after = self.aio_snapshot();
+        let old_version = self.reconcile_aio(before, &after);
         let env = self.env;
         env.facts.add(env.logger, "aio_backup", "confirmed");
         if let Some(stats) = self.control().archive_stats(started) {
@@ -180,26 +287,16 @@ impl<'a> Updates<'a> {
         env.facts.add(
             env.logger,
             "nextcloud_version",
-            &format!("{}|{}", before.version, after.version),
+            &format!("{old_version}|{}", after.version),
         );
         self.history(
             "nc",
             &[
                 ("v", after.version.clone().into()),
-                ("o", before.version.clone().into()),
+                ("o", old_version.clone().into()),
             ],
         );
-        for (name, image) in &after.images {
-            let known = before.images.iter().any(|(n, i)| n == name && i == image);
-            if name.starts_with("nextcloud-aio-") && image.starts_with("sha256:") && !known {
-                env.facts.add(
-                    env.logger,
-                    "aio_update",
-                    &format!("{name}|{}", image.trim_start_matches("sha256:")),
-                );
-            }
-        }
-        self.announce_nextcloud(&before.version, &after.version);
+        self.announce_nextcloud(&old_version, &after.version);
     }
 
     /// Runs the AIO daily backup under this maintenance run. An uncertain
@@ -241,12 +338,21 @@ impl<'a> Updates<'a> {
                 "{reason} AIO is not confirmed healthy/idle afterward (state: {}; {}).",
                 state.state, state.reason
             );
+            // AIO may have updated its containers or Nextcloud before it
+            // failed: record what can still be read, so that this update is
+            // neither lost nor reported late without a name.
+            let after = self.aio_snapshot();
+            let old_version = self.reconcile_aio(&before, &after);
+            if version_pattern().is_match(&after.version) {
+                self.announce_nextcloud(&old_version, &after.version);
+            }
             return 2;
         }
         // An unconfirmed backup can still have updated Nextcloud; AIO is
         // healthy again, so compare.
         let after = self.aio_snapshot();
-        self.announce_nextcloud(&before.version, &after.version);
+        let old_version = self.reconcile_aio(&before, &after);
+        self.announce_nextcloud(&old_version, &after.version);
         self.aio_status = AioBackup::Unconfirmed;
         self.aio_reason = format!(
             "{reason} AIO is nevertheless confirmed healthy/idle; a plan with Docker waits for a confirmed backup."

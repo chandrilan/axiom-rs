@@ -117,3 +117,9 @@ make release VERSION=0.1.4   # Release-Artefakte in dist/ erstellen (PUBLISH=1 v
 ~~~
 
 Erforderlich sind rustup (Toolchain-Version siehe rust-toolchain.toml), cargo-nextest und cargo-deny (Installation über cargo install --locked cargo-nextest cargo-deny). Die Entwicklungsrichtlinien für das Repository sind in [CLAUDE.md](CLAUDE.md) dokumentiert.
+
+---
+
+## 🔗 Zusammenspiel mit docker-stacks
+
+Die Docker-Compose-Stacks und ihre Dienstkonfiguration liegen im separaten Repository [`chandrilan/docker-stacks`](https://github.com/chandrilan/docker-stacks). Wenn eine AXIOM-Aufgabe konkrete Stacks, Compose-Dateien oder deren Logs betrifft, dort die maßgebliche Konfiguration nachsehen und Änderungen bei Bedarf repoübergreifend abstimmen.
