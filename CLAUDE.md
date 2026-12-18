@@ -12,7 +12,7 @@ Rust rewrite of AXIOM (server and Raspberry Pi maintenance). Plan: `docs/plan.md
 8. Keep the progress section at the top of `docs/plan.md` current (emoji bars, status icons): update it in the same commit as any progress.
 9. A real incident (not an idea) ends in code, not in a report: a test with the real excerpt as fixture, a proposal for the *class* of the failure instead of the single case (network drop, crashed or hung tool, half-finished state after an abort, silent connection loss, clashing runs, disk/USB dropout, the alert channel itself failing), and one line in `docs/betrieb.md` under "Typische Störungen". No new kind of document (operator 2026-12-18).
 
-## Session-Verwaltung
+## Session Management
 
-- Eine Session für eine zusammenhängende Aufgabe möglichst lange fortführen. Nicht allein wegen Nachrichtenanzahl, Kontextverbrauch oder Komprimierung wechseln.
-- Eine neue Session beginnen, wenn eine inhaltlich unabhängige Aufgabe startet und der bisherige Gesprächskontext keinen wesentlichen Vorteil mehr bietet.
+- Keep a session going for as long as it serves one coherent task. Do not start a new session solely because of message count, context usage, or compaction.
+- Start a new session when beginning an independent task and the existing conversation context no longer provides a significant advantage.
