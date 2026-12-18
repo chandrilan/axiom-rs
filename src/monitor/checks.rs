@@ -54,6 +54,9 @@ pub struct Options {
     pub hostname: String,
     /// Run time limit for a nightly run (seconds), from the archive.
     pub long_run_limit: i64,
+    /// `NIGHTLY_WARN_AT`: a run that is still active after this time of day
+    /// is reported (V-133).
+    pub warn_at: String,
     /// The roles of this machine (V-085): they select the checks.
     pub roles: crate::roles::Roles,
     /// `STORAGE_MOUNT`: the backup disk of a storage-node.
@@ -86,6 +89,11 @@ impl Options {
             timeshift_snapshot_dir: config.text("TIMESHIFT_SNAPSHOT_DIR").map(PathBuf::from),
             hostname: config.text("HOSTNAME").unwrap_or_default().to_owned(),
             long_run_limit: LONG_RUN_SECONDS,
+            warn_at: config
+                .text("NIGHTLY_WARN_AT")
+                .filter(|v| !v.is_empty())
+                .unwrap_or("08:00")
+                .to_owned(),
             roles: config.roles(),
             storage_mount: config.text("STORAGE_MOUNT").map(PathBuf::from),
         }

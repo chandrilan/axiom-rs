@@ -211,7 +211,7 @@ pub(in crate::cli) fn nightly_run(
         locks: &locks,
         hostname: &hostname,
         timeshift,
-        maintenance_wait: std::time::Duration::from_mins(30),
+        maintenance_wait: latest_start_wait(&services.config, clock),
         zone: clock.zone.clone(),
         clock: &now,
         after: &after,
@@ -253,5 +253,49 @@ pub(in crate::cli) fn nightly_sample(
             "The sample nightly message was not delivered via Matrix (channel: {}).",
             channel.as_str()
         )))
+    }
+}
+
+/// How long the night waits for a maintenance run: until `NIGHTLY_LATEST_START`
+/// (default 05:00); after that time it does not start (V-133).
+fn latest_start_wait(config: &crate::config::Config, clock: &Clock) -> std::time::Duration {
+    let text = config
+        .text("NIGHTLY_LATEST_START")
+        .filter(|v| !v.is_empty())
+        .unwrap_or("05:00");
+    wait_until(clock.now, &clock.zone, text)
+}
+
+/// Seconds from `now` until today's `text` (`HH:MM`); zero once it has
+/// passed; an unreadable text counts as 05:00.
+fn wait_until(now: i64, zone: &jiff::tz::TimeZone, text: &str) -> std::time::Duration {
+    crate::timefmt::clock_today(now, zone, text)
+        .or_else(|| crate::timefmt::clock_today(now, zone, "05:00"))
+        .map_or(std::time::Duration::ZERO, |at| {
+            std::time::Duration::from_secs(u64::try_from(at - now).unwrap_or(0))
+        })
+}
+
+#[cfg(test)]
+mod latest_start_tests {
+    use super::wait_until;
+    use jiff::tz::TimeZone;
+    use std::time::Duration;
+
+    #[test]
+    fn the_night_waits_until_the_latest_start_and_not_beyond() {
+        let berlin = TimeZone::get("Europe/Berlin").unwrap();
+        // 2026-12-10 03:04:01 local.
+        let now = 1_796_868_241;
+        assert_eq!(
+            wait_until(now, &berlin, "05:00"),
+            Duration::from_secs(55 * 60 + 59 + 60 * 60)
+        );
+        assert_eq!(wait_until(now, &berlin, "03:00"), Duration::ZERO);
+        // Nonsense falls back to 05:00.
+        assert_eq!(
+            wait_until(now, &berlin, "later"),
+            wait_until(now, &berlin, "05:00")
+        );
     }
 }

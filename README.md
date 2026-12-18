@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  Rust · eine Binärdatei für x86_64 und aarch64 · kein <code>unsafe</code> · Tests mit realen Ausgaben
+  Rust · eine Binärdatei für x86_64 und aarch64
 </p>
 
 ---

@@ -98,6 +98,8 @@ pub(super) fn run_marker(ctx: &Ctx) -> Vec<CheckResult> {
         RunKind::Active => {
             out.push(CheckResult::ok("run:unfinished"));
             let limit = ctx.options.long_run_limit;
+            let warn_at = crate::timefmt::clock_today(ctx.now, &ctx.zone, &ctx.options.warn_at)
+                .or_else(|| crate::timefmt::clock_today(ctx.now, &ctx.zone, "08:00"));
             if info.started > 0 && ctx.now - info.started > limit {
                 out.push(CheckResult::fail_now(
                     "run:duration",
@@ -105,6 +107,18 @@ pub(super) fn run_marker(ctx: &Ctx) -> Vec<CheckResult> {
                         "a run has been active for {} min (usual: {} min at most; {})",
                         (ctx.now - info.started) / 60,
                         limit / 60,
+                        info.detail
+                    ),
+                ));
+            } else if let Some(at) =
+                warn_at.filter(|at| info.started > 0 && info.started < *at && ctx.now >= *at)
+            {
+                out.push(CheckResult::fail_now(
+                    "run:duration",
+                    &format!(
+                        "a run that started at {} is still active after {} ({})",
+                        crate::timefmt::format_epoch(info.started, &ctx.zone, "%H:%M"),
+                        crate::timefmt::format_epoch(at, &ctx.zone, "%H:%M"),
                         info.detail
                     ),
                 ));

@@ -1535,3 +1535,21 @@ fn a_failed_fetch_is_silent_for_three_weeks() {
         detail(&results, "upstream:immich:fetch").contains("could not be fetched for three weeks")
     );
 }
+
+#[test]
+fn a_run_that_is_still_active_after_the_warning_time_is_reported() {
+    let b = server();
+    let marker = |started: i64| {
+        format!(
+            "format = 1\nrun_id = \"r\"\nboot_id = \"unknown\"\npid = 4242\nstarted_at = {started}\nphase = \"backup\"\nstatus = \"running\"\n"
+        )
+    };
+    b.write("proc/4242/stat", "x");
+    // NOW is 11:58: a run from 03:00 is still active after 08:00.
+    b.write("var/lib/axiom/active-run", &marker(NOW - 32_000));
+    let text = detail(&run_checks(&b, false), "run:duration");
+    assert!(text.contains("still active after 08:00"), "{text}");
+    // A run started after 08:00 is not late.
+    b.write("var/lib/axiom/active-run", &marker(NOW - 3_000));
+    assert!(find(&run_checks(&b, false), "run:duration").ok);
+}
