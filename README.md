@@ -16,44 +16,44 @@
 
 ---
 
-## Worum es geht
+## 🧭 Worum es geht
 
 Ein Heimserver mit Docker, Nextcloud AIO und Matrix will gepflegt werden: Sicherungen müssen laufen und prüfbar sein, Updates sollen eingespielt werden, ohne dass dabei etwas kaputtgeht, und wenn etwas schiefläuft, möchte man es erfahren, aber nicht dreißig Mal. AXIOM übernimmt diese Arbeit und meldet sich mit einer ruhigen, verständlichen Zusammenfassung statt mit einem Strom von Einzelwarnungen.
 
 Das Programm kennt zwei Rollen, die eine Maschine auch gemeinsam haben kann:
 
-- **`service-node`**: der Server. Er führt nachts die Wartung aus, überwacht sich im Zehn-Minuten-Takt und hält die Borg-Repositories.
-- **`storage-node`**: der Raspberry Pi am Offsite-Standort. Er holt die verschlüsselten Backups ab, prüft die Datenträger und führt Dateisystem-Scrubs aus. Er ist nur über Tor erreichbar und startet nie von selbst neu.
+- 🖥️ **`service-node`**: der Server. Er führt nachts die Wartung aus, überwacht sich im Zehn-Minuten-Takt und hält die Borg-Repositories.
+- 🥧 **`storage-node`**: der Raspberry Pi am Offsite-Standort. Er holt die verschlüsselten Backups ab, prüft die Datenträger und führt Dateisystem-Scrubs aus. Er ist nur über Tor erreichbar und startet nie von selbst neu.
 
-## Was AXIOM tut
+## 🛠️ Was AXIOM tut
 
-**Sichern und wiederherstellen**
-
-| Bereich | Beschreibung |
-|---------|--------------|
-| **Nachtlauf** | Täglich um 03:00 Uhr: Backup, Timeshift, Updates, Nextcloud-Apps, Neustartentscheidung und ein konsolidierter Bericht am Morgen |
-| **Backup** | Borg-Backups der Dienste (sie werden währenddessen angehalten und danach in der richtigen Reihenfolge gestartet), das Tagesbackup von Nextcloud AIO sowie Integritätsprüfung beider Repositories mit stichprobenartigem Restore-Test |
-| **Wiederherstellung** | `axiom restore` holt einzelne Dateien aus einem Archiv in ein neues Verzeichnis; Vorhandenes wird dabei nie überschrieben |
-| **Offsite-Pi** | Abruf der Backups, Scrub und Datenträgerüberwachung auf dem Raspberry Pi |
-
-**Aktuell halten**
+### 💾 Sichern und wiederherstellen
 
 | Bereich | Beschreibung |
 |---------|--------------|
-| **Updates** | apt-Updates nach Richtlinie; Docker-Container zweistufig (Pull vor dem Backup, Neustart danach, Rückfall der Images bei Fehlern); Neustarts nur bei Bedarf und wenn alle Sicherheitsbedingungen erfüllt sind |
-| **Zeitsteuerung** | Eigener Scheduler mit Nachholfenster, Pausen und Zurückstellung; ein systemd-Timer startet ihn jede Minute |
+| 🌙 **Nachtlauf** | Täglich um 03:00 Uhr: Backup, Timeshift, Updates, Nextcloud-Apps, Neustartentscheidung und ein konsolidierter Bericht am Morgen |
+| 📦 **Backup** | Borg-Backups der Dienste (sie werden währenddessen angehalten und danach in der richtigen Reihenfolge gestartet), das Tagesbackup von Nextcloud AIO sowie Integritätsprüfung beider Repositories mit stichprobenartigem Restore-Test |
+| ♻️ **Wiederherstellung** | `axiom restore` holt einzelne Dateien aus einem Archiv in ein neues Verzeichnis; Vorhandenes wird dabei nie überschrieben |
+| 🏝️ **Offsite-Pi** | Abruf der Backups, Scrub und Datenträgerüberwachung auf dem Raspberry Pi |
 
-**Beobachten und melden**
+### 🔄 Aktuell halten
 
 | Bereich | Beschreibung |
 |---------|--------------|
-| **Monitoring** | Dienste, Container, Endpunkte und systemd-Fehler alle zehn Minuten; Systemdiagnose (SMART, RAID, Kernel-Logs); Alarm nur bei neuen oder verschärften Vorfällen |
-| **Recovery** | Stellt nach jedem Start oder einem abgebrochenen Lauf Docker, Mounts, AIO und Dienste wieder her |
-| **Benachrichtigungen** | Matrix direkt per HTTP, danach E-Mail, zuletzt eine Datei; sensible Angaben werden aus jeder Nachricht entfernt |
-| **DynDNS** | IPv4 und IPv6 unabhängig voneinander, mit minütlicher Schnellprüfung |
-| **Archiv** | Ereignisse und Messwerte in SQLite, dazu eine Prognose des Speicherbedarfs |
+| ⬆️ **Updates** | apt-Updates nach Richtlinie; Docker-Container zweistufig (Pull vor dem Backup, Neustart danach, Rückfall der Images bei Fehlern); Neustarts nur bei Bedarf und wenn alle Sicherheitsbedingungen erfüllt sind |
+| ⏱️ **Zeitsteuerung** | Eigener Scheduler mit Nachholfenster, Pausen und Zurückstellung; ein systemd-Timer startet ihn jede Minute |
 
-## Schnellstart
+### 👁️ Beobachten und melden
+
+| Bereich | Beschreibung |
+|---------|--------------|
+| 📊 **Monitoring** | Dienste, Container, Endpunkte und systemd-Fehler alle zehn Minuten; Systemdiagnose (SMART, RAID, Kernel-Logs); Alarm nur bei neuen oder verschärften Vorfällen |
+| 🩹 **Recovery** | Stellt nach jedem Start oder einem abgebrochenen Lauf Docker, Mounts, AIO und Dienste wieder her |
+| 🔔 **Benachrichtigungen** | Matrix direkt per HTTP, danach E-Mail, zuletzt eine Datei; sensible Angaben werden aus jeder Nachricht entfernt |
+| 🌐 **DynDNS** | IPv4 und IPv6 unabhängig voneinander, mit minütlicher Schnellprüfung |
+| 🗄️ **Archiv** | Ereignisse und Messwerte in SQLite, dazu eine Prognose des Speicherbedarfs |
+
+## 🚀 Schnellstart
 
 Auf dem Server als root:
 
@@ -70,7 +70,7 @@ axiom status                # Systemstatus anzeigen
 
 Ausführliche Anleitung: [docs/installation.md](docs/installation.md).
 
-## Regelmäßiger Betrieb
+## 📟 Regelmäßiger Betrieb
 
 ~~~sh
 axiom status                # Boot-Status, Ausführungsläufe, Backups, Vorfälle, AIO, Dienste und Zeitpläne
@@ -83,7 +83,7 @@ axiom help backup           # Detailhilfe zu einem Befehl
 
 Alle zustandsverändernden Befehle unterstützen --dry-run. Weitere Informationen enthält das [Betriebshandbuch](docs/betrieb.md).
 
-## Dokumentation
+## 📚 Dokumentation
 
 | Dokument | Inhalt |
 |----------|--------|
@@ -97,7 +97,7 @@ Alle zustandsverändernden Befehle unterstützen --dry-run. Weitere Informatione
 | [docs/proposals.md](docs/proposals.md) | Liste geplanter Erweiterungen und Vorschläge |
 | [docs/plan.md](docs/plan.md) | Entwicklungsplan und Fortschrittsübersicht |
 
-## Entwicklung
+## 🧪 Entwicklung
 
 ~~~sh
 make hooks     # einmalig: Pre-Push-Hook installieren
