@@ -454,6 +454,10 @@ impl Pi<'_> {
         let mut exit = 0;
         let mut undelivered = !self.pending_boot();
         let present = self.disk_present();
+        self.step(&match &present {
+            Ok(()) => "backup disk is present; SMART and Btrfs counters follow".to_owned(),
+            Err(reason) => format!("backup disk is missing: {reason}"),
+        });
         if let Err(reason) = &present {
             exit = 1;
             undelivered |= !self.check_missing(reason, now);
@@ -462,6 +466,7 @@ impl Pi<'_> {
             undelivered |= !self.smart_check(now);
             undelivered |= !self.btrfs_check();
         }
+        self.step("checks done");
         self.write_dump(present.is_ok());
         undelivered |= !self.reboot_notice(now);
         if undelivered {

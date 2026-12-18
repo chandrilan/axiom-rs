@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- feat(storage): `storage pull`, `scrub` und `check` melden jeden Schritt als Zeile mit Uhrzeit (Sperre, Platte, Übertragung mit Zahlen, Manifest, Snapshot, Ergebnis); ohne Terminal sind es dieselben schlichten Zeilen im Log (V-095 zum Teil).
 - feat(status): `status` zeigt auf beiden Maschinen „running now“ (aus den Sperren) und den Stand der zweiten Kopie: auf dem Server den zuletzt ausgelieferten Pull samt `(OVERDUE)`, auf dem `storage-node` letzten Pull, letzten Scrub, Backup-Platte und Snapshots (V-088, V-118 zum Teil). `storage pull|scrub` merken sich ihr Ergebnis in `last-pi-pull`/`last-pi-scrub`.
 - feat(cli): jeder Befehl kennt seine Rolle (V-086, V-090): die Befehlstabelle in `cli/help.rs` ist die eine Quelle für Rolle, Übersicht und `help`; ein Befehl der anderen Maschine (z. B. `timeshift` auf dem Pi) endet mit Hinweis und Exit 2, `help` zeigt nur, was zur Rolle passt. Neu geordnet (V-091, Teil): `backup check`, `backup aio [run]`, `storage check`; die alten Wörter gelten weiter. `help --all` listet wirklich alle Befehle samt älteren Namen.
 - fix(tick): lässt sich `cron.log` nicht öffnen, obwohl das Verzeichnis da ist, meldet der Takt das einmal deutlich (der Job startet trotzdem, seine Ausgabe geht ins Leere) (V-111).

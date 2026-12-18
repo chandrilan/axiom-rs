@@ -823,3 +823,29 @@ fn a_long_transfer_does_not_make_the_server_monitor_look_stale() {
     let m = verify_manifest(Some(&text), NOW, &TimeZone::UTC).unwrap();
     assert_eq!(m.watchdog, None);
 }
+
+#[test]
+fn a_pull_says_each_step_while_it_runs() {
+    let rig = rig();
+    assert_eq!(rig.pull(), 0);
+    let said = rig.said.lock().unwrap().join("\n");
+    let mut at = 0;
+    for step in [
+        "no other pull is running",
+        "backup disk ready",
+        "transfer from the server started",
+        "transfer finished: 1.5MB in 1204 file(s)",
+        "manifest of the server checked",
+        "backup complete",
+        "created, retention follows",
+        "✅ Offsite backup OK",
+    ] {
+        let found = said[at..].find(step);
+        assert!(found.is_some(), "{step} (in this order): {said}");
+        at += found.unwrap();
+    }
+    assert!(
+        said.lines().next().unwrap().starts_with("10:01:30 "),
+        "{said}"
+    );
+}

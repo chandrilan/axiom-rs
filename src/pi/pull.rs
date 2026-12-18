@@ -754,6 +754,7 @@ impl Pi<'_> {
         };
         let started = (self.clock)();
         let name = crate::timefmt::format_epoch(started, &self.zone, "%Y-%m-%d_%H%M");
+        self.step(&format!("pull {name}: no other pull is running"));
         let failed = |failure: &Failure| -> i32 {
             let mut message = format!("⚠️ Offsite backup FAILED: {}", failure.reason);
             if !failure.output.is_empty() {
@@ -781,11 +782,27 @@ impl Pi<'_> {
         if let Err(failure) = self.checks(&name) {
             return failed(&failure);
         }
+        self.step(&format!(
+            "backup disk ready at {} (Btrfs, @backup, @snapshots)",
+            self.mount().display()
+        ));
         let _ = std::fs::remove_file(self.backup_dir().join(MANIFEST));
+        self.step("transfer from the server started (rsync over SSH; this takes as long as the changes need)");
         let transferred = match self.transfer() {
             Ok(transfer) => transfer,
             Err(failure) => return failed(&failure),
         };
+        self.step(&match (transferred.bytes, transferred.files) {
+            (Some(bytes), Some(files)) => format!(
+                "transfer finished: {} in {files} file(s), {} attempt(s)",
+                iec(bytes),
+                transferred.attempts
+            ),
+            _ => format!(
+                "transfer finished after {} attempt(s)",
+                transferred.attempts
+            ),
+        });
         let manifest_text = {
             let path = self.backup_dir().join(MANIFEST);
             std::fs::symlink_metadata(&path)
@@ -797,9 +814,14 @@ impl Pi<'_> {
             Ok(m) => m,
             Err(failure) => return failed(&failure),
         };
+        self.step(&format!(
+            "manifest of the server checked: {}",
+            manifest.detail
+        ));
         if let Err(failure) = self.complete(manifest.shared) {
             return failed(&failure);
         }
+        self.step("backup complete (repositories and files present)");
         if manifest.stale && self.mark_stale().is_err() {
             return failed(&fail(
                 "the stale marker could not be written to the manifest. No snapshot was created.",
@@ -808,6 +830,7 @@ impl Pi<'_> {
         if let Err(failure) = self.snapshot(&name) {
             return failed(&failure);
         }
+        self.step(&format!("snapshot {name} created, retention follows"));
         let mut summary = String::new();
         let retained = self.retain(&name, manifest.stale, &mut summary);
         let duration = (self.clock)() - started;
@@ -853,6 +876,7 @@ impl Pi<'_> {
         } else {
             format!("✅ Offsite backup OK\n{text}")
         };
+        (self.say)(&message);
         self.deliver(&message, "pull-undelivered", 0)
     }
 }

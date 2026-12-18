@@ -77,6 +77,13 @@ impl<'a> Pi<'a> {
             .map(|o| o.stdout)
     }
 
+    /// One step of a job, for the person at the terminal or the log of the
+    /// timer: a plain line with the time (V-095).
+    pub fn step(&self, line: &str) {
+        let at = crate::timefmt::format_epoch((self.clock)(), &self.zone, "%H:%M:%S");
+        (self.say)(&format!("{at} {line}"));
+    }
+
     /// An exclusive lock in the run directory; `None` if another run holds it.
     ///
     /// # Errors

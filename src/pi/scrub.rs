@@ -242,6 +242,9 @@ impl Pi<'_> {
             return self.scrub_failed(&format!("{mount} is not a Btrfs file system."), "");
         }
         let mount = self.mount().display().to_string();
+        if !dry {
+            self.step(&format!("{mount} is mounted and Btrfs"));
+        }
         let before = self.scrub_status();
         if before.as_ref().is_some_and(|s| s.state == "running") {
             (self.say)("offsite-scrub: a scrub is already running; this start does nothing.");
@@ -262,6 +265,7 @@ impl Pi<'_> {
             return 0;
         }
         let started = (self.clock)();
+        self.step("scrub started; it runs until every block is checked (this can take hours)");
         let mut command = Command::new(
             "ionice",
             &["-c3", "btrfs", "scrub", "start", "-B", "-R", &mount],
@@ -298,6 +302,7 @@ impl Pi<'_> {
                 &output,
             );
         }
+        self.step(&format!("scrub finished: {}", status.counters()));
         let hard = status.hard_errors();
         if status_code == 3 && hard == 0 {
             return self.scrub_failed(
