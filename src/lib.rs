@@ -44,6 +44,7 @@ pub mod record;
 pub mod recovery;
 pub mod redact;
 pub mod registry;
+pub mod restore;
 pub mod roles;
 pub mod schedule;
 pub mod selfupdate;

@@ -130,7 +130,7 @@ impl Settings {
         })
     }
 
-    fn repository_for(&self, id: &str) -> Option<&str> {
+    pub(crate) fn repository_for(&self, id: &str) -> Option<&str> {
         match id {
             "aio-borg" => Some(&self.aio_repository),
             "manual-borg" => Some(&self.repository),
@@ -138,7 +138,7 @@ impl Settings {
         }
     }
 
-    fn passphrase_for(&self, id: &str) -> &str {
+    pub(crate) fn passphrase_for(&self, id: &str) -> &str {
         if id == "aio-borg" {
             self.aio_passphrase.as_deref().unwrap_or(&self.passphrase)
         } else {

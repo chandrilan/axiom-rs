@@ -65,6 +65,16 @@ axiom monitor hold 120             # Alarme 2 Stunden still (Standard 60, höchs
 axiom monitor release              # Stille aufheben
 ```
 
+## Dateien zurückholen
+
+```sh
+sudo axiom restore list                                   # die neuesten Archive
+sudo axiom restore files latest etc/hosts                 # Pfade suchen
+sudo axiom restore get latest etc/hosts --to /root/back   # in ein NEUES Verzeichnis
+```
+
+Es wird nur gelesen; ein vorhandenes Zielverzeichnis wird abgelehnt, nichts wird überschrieben. Auch als Übung gedacht.
+
 ## Vor einer Wartung
 
 ```sh

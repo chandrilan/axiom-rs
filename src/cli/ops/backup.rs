@@ -76,6 +76,27 @@ pub(in crate::cli) fn aio_backup(services: &Services, paths: &Paths, clock: &Clo
     )
 }
 
+/// `axiom restore list|files|get ...` (V-104).
+pub(in crate::cli) fn restore(
+    services: &Services,
+    paths: &Paths,
+    words: &[&str],
+    out: &mut dyn std::io::Write,
+) -> Result<()> {
+    let (repo, request) = crate::restore::parse(words)?;
+    crate::exec::require_tools(PRODUCTION_PATH, &["borg"])?;
+    let settings = crate::borgcheck::Settings::from_config(&services.config, paths)?;
+    let locks = Locks::open(paths.lock_dir())?;
+    crate::restore::run(
+        services.runner.as_ref(),
+        &settings,
+        &locks,
+        repo,
+        &request,
+        out,
+    )
+}
+
 /// `axiom borg check [--full|--quick]`.
 pub(in crate::cli) fn borg_check(
     services: &Services,

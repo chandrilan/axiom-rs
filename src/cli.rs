@@ -375,6 +375,20 @@ fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
+        ["restore", rest @ ..] if crate::restore::parse(rest).is_err() => {
+            wrong_usage(err, "restore", rest)
+        }
+        ["restore", rest @ ..] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                ops::restore(&services, paths, rest, out)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
         ["borg", "check", rest @ ..] if rest.len() <= 1 => {
             let depth = match rest {
                 [] => Ok(None),

@@ -250,6 +250,31 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom backup run --dry-run"]
     ),
     command!(
+        "restore",
+        "BACKUP AND SNAPSHOTS",
+        SERVER,
+        "Get files back from Borg (into a new directory)",
+        [
+            ("list", "The newest archives"),
+            (
+                "files ARCHIVE [TEXT]",
+                "The paths of an archive that contain TEXT"
+            ),
+            (
+                "get ARCHIVE PATH... --to NEWDIR",
+                "Extract into a directory that is new"
+            ),
+            (
+                "... --repo aio-borg|manual-borg",
+                "Choose the repository (default aio-borg)"
+            )
+        ],
+        [
+            "sudo axiom restore list",
+            "sudo axiom restore get latest etc/hosts --to /root/back"
+        ]
+    ),
+    command!(
         "borg",
         "BACKUP AND SNAPSHOTS",
         SERVER,
