@@ -557,3 +557,45 @@ fn out_of_range_arguments_are_usage_errors() {
         assert_eq!(err.exit_code(), 2);
     }
 }
+
+#[test]
+fn the_keep_within_of_the_master_container_is_read_from_its_environment() {
+    use super::keep_within_days;
+    // Without the variable AIO keeps 7 days of everything.
+    assert_eq!(keep_within_days("PATH=/usr/bin\n"), Some(7));
+    assert_eq!(
+        keep_within_days("A=1\nBORG_RETENTION_POLICY=--keep-within=3650d\n"),
+        Some(3650)
+    );
+    assert_eq!(
+        keep_within_days("BORG_RETENTION_POLICY=--keep-within=26w --keep-monthly=6\n"),
+        Some(182)
+    );
+    assert_eq!(
+        keep_within_days("BORG_RETENTION_POLICY=--keep-monthly=6\n"),
+        None
+    );
+    assert_eq!(
+        keep_within_days("BORG_RETENTION_POLICY=--keep-within=x\n"),
+        None
+    );
+}
+
+#[test]
+fn a_stingy_policy_of_the_master_container_is_warned_about_a_generous_one_is_not() {
+    use crate::exec::Output;
+    let inspect = |env: &str| {
+        let runner = crate::exec::RoutedRunner::new();
+        runner.route(
+            "docker inspect --format {{range .Config.Env}}{{println .}}{{end}} nextcloud-aio-mastercontainer",
+            Output::exited(0, env, ""),
+        );
+        super::retention_warning(&runner, 186)
+    };
+    let warning = inspect("PATH=/bin\n").expect("the default keeps only 7 days");
+    assert!(
+        warning.contains("7 days") && warning.contains("186"),
+        "{warning}"
+    );
+    assert!(inspect("BORG_RETENTION_POLICY=--keep-within=3650d\n").is_none());
+}

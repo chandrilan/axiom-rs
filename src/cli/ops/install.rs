@@ -105,6 +105,20 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
             services.logger.warn(&warning);
         }
     }
+    if services.config.roles().has(crate::roles::Role::Service)
+        && services.config.text("AIO_BORG_REPO").is_some()
+        && crate::exec::require_tools(PRODUCTION_PATH, &["docker"]).is_ok()
+    {
+        let runner = SystemRunner::with_path(PRODUCTION_PATH);
+        let settings = crate::backup::Settings::from_config(&services.config);
+        if let Ok(settings) = settings {
+            let need = settings.keep_monthly.max(1) * 31;
+            let need = need.max(settings.keep_daily);
+            if let Some(warning) = crate::aio::retention_warning(&runner, need) {
+                services.logger.warn(&warning);
+            }
+        }
+    }
     for (_, key) in services.config.unknown_keys() {
         services.logger.warn(&format!(
             "Unknown setting {key} is ignored; remove the line if it is obsolete."

@@ -233,6 +233,57 @@ fn probe(runner: &dyn Runner, limit: Duration, args: &[&str], no_is_expected: bo
     }
 }
 
+/// V-142: the days the retention policy of the AIO mastercontainer keeps
+/// every archive, from its environment (`BORG_RETENTION_POLICY`; without it
+/// AIO keeps 7 days, then weekly and monthly ones). `None`: no
+/// `--keep-within` at all.
+#[must_use]
+pub fn keep_within_days(container_env: &str) -> Option<u32> {
+    let policy = container_env
+        .lines()
+        .find_map(|l| l.strip_prefix("BORG_RETENTION_POLICY="))
+        .unwrap_or("--keep-within=7d");
+    policy.split_whitespace().find_map(|word| {
+        let value = word.strip_prefix("--keep-within=")?;
+        let (number, unit) = value.split_at(value.len().checked_sub(1)?);
+        let number: u32 = number.parse().ok()?;
+        match unit {
+            "H" => Some(number / 24),
+            "d" => Some(number),
+            "w" => number.checked_mul(7),
+            "m" => number.checked_mul(31),
+            "y" => number.checked_mul(366),
+            _ => None,
+        }
+    })
+}
+
+/// V-142 for `axiom check`: a warning if AIO's own pruning keeps less than
+/// AXIOM's rule (`need_days`), so that it would delete archives before
+/// AXIOM may. Nothing if the mastercontainer cannot be inspected.
+#[must_use]
+pub fn retention_warning(runner: &dyn Runner, need_days: u32) -> Option<String> {
+    let Probe::Ok(env) = probe(
+        runner,
+        PROBE_LIMIT,
+        &[
+            "inspect",
+            "--format",
+            "{{range .Config.Env}}{{println .}}{{end}}",
+            MASTER,
+        ],
+        false,
+    ) else {
+        return None;
+    };
+    let kept = keep_within_days(&env).unwrap_or(0);
+    (kept < need_days).then(|| {
+        format!(
+            "The AIO mastercontainer keeps all archives only for {kept} days (BORG_RETENTION_POLICY), AXIOM's rule needs {need_days}: AIO would delete archives before AXIOM may. Set BORG_RETENTION_POLICY=\"--keep-within={need_days}d\" or more (docs/betrieb.md, 'Aufbewahrung der Sicherungen')."
+        )
+    })
+}
+
 fn exec_master(runner: &dyn Runner, program_args: &[&str]) -> Probe {
     let mut args = vec!["exec", MASTER];
     args.extend_from_slice(program_args);
