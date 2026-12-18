@@ -144,6 +144,8 @@ pub const SCHEMA: &[Setting] = &[
     local("MATRIX_ROOM_INFO", true, Type::MatrixRoom),
     local("MATRIX_ROOM_ALERT", true, Type::MatrixRoom),
     service_opt("MATRIX_ROOM_VERSIONS", Type::MatrixRoom),
+    service_opt("BACKUP_KEEP_DAILY", Type::Integer),
+    service_opt("BACKUP_KEEP_MONTHLY", Type::Integer),
     service_opt("OFFSITE_WAIT_SECONDS", Type::Integer),
     service_opt("OFFSITE_MAX_AGE_SECONDS", Type::Integer),
     service_opt("OFFSITE_PULL_OVERDUE_SECONDS", Type::Integer),

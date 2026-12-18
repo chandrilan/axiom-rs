@@ -224,6 +224,8 @@ impl World {
                 passphrase: "secret-pass".to_owned(),
                 aio_repository: None,
                 aio_passphrase: None,
+                keep_daily: 30,
+                keep_monthly: 6,
             },
             lists: Lists {
                 targets: vec!["/etc".to_owned(), "/home".to_owned()],

@@ -25,6 +25,7 @@ use std::time::Duration;
 
 /// A backup disk this full (percent) gets no new archive.
 pub(crate) const DISK_MAX_PERCENT: u32 = 97;
+/// Defaults of `BACKUP_KEEP_DAILY` and `BACKUP_KEEP_MONTHLY`.
 const KEEP_DAILY: u32 = 30;
 const KEEP_MONTHLY: u32 = 6;
 /// Retention on a disk that is still full after the normal prune.
@@ -59,6 +60,10 @@ pub struct Settings {
     /// `AIO_BORG_REPO`; `None` = the default on the backup disk.
     pub aio_repository: Option<String>,
     pub aio_passphrase: Option<String>,
+    /// `BACKUP_KEEP_DAILY`: days with a kept backup state (V-141).
+    pub keep_daily: u32,
+    /// `BACKUP_KEEP_MONTHLY`: months with a kept backup state.
+    pub keep_monthly: u32,
 }
 
 impl Settings {
@@ -74,7 +79,18 @@ impl Settings {
                 .map(str::to_owned)
                 .ok_or_else(|| Error::config(format!("{key} is not set.")))
         };
+        let keep = |key: &str, default: u32, low: u32, high: u32| -> Result<u32> {
+            let Some(found) = config.integer(key) else {
+                return Ok(default);
+            };
+            u32::try_from(found)
+                .ok()
+                .filter(|v| (low..=high).contains(v))
+                .ok_or_else(|| Error::config(format!("{key} must be between {low} and {high}.")))
+        };
         Ok(Self {
+            keep_daily: keep("BACKUP_KEEP_DAILY", KEEP_DAILY, 1, 365)?,
+            keep_monthly: keep("BACKUP_KEEP_MONTHLY", KEEP_MONTHLY, 0, 120)?,
             hostname: need("HOSTNAME")?,
             repository: need("BORG_REPO")?,
             passphrase: need("BORG_PASSPHRASE")?,
@@ -465,9 +481,10 @@ impl<'a> Backup<'a> {
         }
         self.phase("borg-prune-disk-full");
         self.env.logger.warn(&format!(
-            "{before}; pruning with the normal retention ({KEEP_DAILY} daily, {KEEP_MONTHLY} monthly) first."
+            "{before}; pruning with the normal retention ({} daily, {} monthly) first.",
+            self.settings.keep_daily, self.settings.keep_monthly
         ));
-        if !self.prune(KEEP_DAILY, KEEP_MONTHLY) {
+        if !self.prune(self.settings.keep_daily, self.settings.keep_monthly) {
             return Err(format!(
                 "{before}; prune or compact with the normal retention failed"
             ));
@@ -480,15 +497,18 @@ impl<'a> Backup<'a> {
         if used.is_none() {
             return Err(format!("{before}; after the normal prune {now}"));
         }
+        // The emergency retention is never longer than the normal one.
+        let emergency_daily = EMERGENCY_KEEP_DAILY.min(self.settings.keep_daily);
+        let emergency_monthly = EMERGENCY_KEEP_MONTHLY.min(self.settings.keep_monthly);
         self.env.logger.warn(&format!(
-            "{now} after the normal prune; pruning with the emergency retention ({EMERGENCY_KEEP_DAILY} daily, {EMERGENCY_KEEP_MONTHLY} monthly)."
+            "{now} after the normal prune; pruning with the emergency retention ({emergency_daily} daily, {emergency_monthly} monthly)."
         ));
-        if !self.prune(EMERGENCY_KEEP_DAILY, EMERGENCY_KEEP_MONTHLY) {
+        if !self.prune(emergency_daily, emergency_monthly) {
             return Err(format!(
                 "{before}; prune or compact with the emergency retention failed"
             ));
         }
-        let emergency = format!("{EMERGENCY_KEEP_DAILY} daily, {EMERGENCY_KEEP_MONTHLY} monthly");
+        let emergency = format!("{emergency_daily} daily, {emergency_monthly} monthly");
         match self.disk_full() {
             None => Ok(format!(
                 "{before}; the emergency retention ({emergency}) freed enough space"
@@ -787,8 +807,8 @@ impl<'a> Backup<'a> {
 
     /// Without services: one series, Borg's own prune.
     fn prune_series(&mut self) -> i32 {
-        let daily = format!("--keep-daily={KEEP_DAILY}");
-        let monthly = format!("--keep-monthly={KEEP_MONTHLY}");
+        let daily = format!("--keep-daily={}", self.settings.keep_daily);
+        let monthly = format!("--keep-monthly={}", self.settings.keep_monthly);
         let pattern = format!("{}-*", self.settings.hostname);
         status_of(&self.borg_words(
             PRUNE_LIMIT,
@@ -827,7 +847,11 @@ impl<'a> Backup<'a> {
             .iter()
             .filter_map(|n| retention::stamp_of(n, &host))
             .collect();
-        let kept = retention::keep(&stamps, KEEP_DAILY as usize, KEEP_MONTHLY as usize);
+        let kept = retention::keep(
+            &stamps,
+            self.settings.keep_daily as usize,
+            self.settings.keep_monthly as usize,
+        );
         let mut worst = status;
         for name in &names {
             let stamp = retention::stamp_of(name, &host).unwrap_or_default();
