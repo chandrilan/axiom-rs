@@ -280,6 +280,8 @@ struct Created {
     bytes: String,
     original: u64,
     new: u64,
+    /// `nfiles` of the statistics, if Borg printed it.
+    files: Option<u64>,
 }
 
 /// Name and sizes of `borg create --json`.
@@ -305,6 +307,9 @@ fn parse_create(text: &str) -> std::result::Result<Created, String> {
         bytes: format!("{original}|{new}"),
         original,
         new,
+        files: archive
+            .pointer("/stats/nfiles")
+            .and_then(serde_json::Value::as_u64),
     })
 }
 
@@ -682,6 +687,18 @@ impl<'a> Backup<'a> {
     /// V-140: every archive the configuration expects was made; an absent
     /// one is an incident, the rest is written to the manifest.
     fn confirm_archives(&self, created: &[Created]) {
+        // An archive without a single file means a target that was not there.
+        let empty: Vec<&str> = created
+            .iter()
+            .filter(|c| c.files == Some(0))
+            .map(|c| c.name.as_str())
+            .collect();
+        if !empty.is_empty() {
+            self.incident(&format!(
+                "Borg created archives without any file: {}. A configured target may be missing or empty.",
+                empty.join(", ")
+            ));
+        }
         let expected = self.lists.expected_archives();
         if expected.is_empty() {
             return;

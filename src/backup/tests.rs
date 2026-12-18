@@ -408,6 +408,7 @@ fn the_real_borg_create_json_gives_name_and_sizes() {
             bytes: "508|482".to_owned(),
             original: 508,
             new: 482,
+            files: Some(1),
         })
     );
     assert_eq!(borg_size(24_310_000_000), "24.31 GB");
@@ -955,4 +956,18 @@ fn old_backup_states_go_together_with_aios_archives_and_foreign_archives_stay() 
             "borg delete --lock-wait 3600 --list ::srv-2026-12-01_03-00",
         ]
     );
+}
+
+#[test]
+fn the_file_count_of_an_archive_is_read_from_the_statistics() {
+    let count = |nfiles: &str| {
+        parse_create(&format!(
+            r#"{{"archive":{{"name":"x","stats":{{"original_size":1,"compressed_size":1,"deduplicated_size":1{nfiles}}}}}}}"#
+        ))
+        .unwrap()
+        .files
+    };
+    assert_eq!(count(r#","nfiles":0"#), Some(0));
+    assert_eq!(count(r#","nfiles":9"#), Some(9));
+    assert_eq!(count(""), None);
 }
