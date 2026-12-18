@@ -465,7 +465,7 @@ fn the_state_file_round_trips_and_skips_what_does_not_fit() {
     state.write(&file).unwrap();
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
-        "format=1\nnightly|2026-12-09T03:00|1796785200|started|\nborg-check|||reset|5\n"
+        "format=1\nnightly|2026-12-09T03:00|1796785200|started|||\nborg-check|||reset|5||\n"
     );
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,

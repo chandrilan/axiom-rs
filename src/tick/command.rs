@@ -3,7 +3,7 @@
 //! made under `tick.lock`, so the tick never reads a half-written file.
 
 use super::conf::{self, Config, JOB_LIST, Job, SPECS};
-use super::state::{JobState, State};
+use super::state::{JobState, PAUSE_FOREVER, State};
 use super::{Judge, Spawner, Tick};
 use crate::error::{Error, Result};
 use crate::fsutil::{self, OwnerCheck};
@@ -23,11 +23,6 @@ use std::time::Duration;
 
 /// How long a change waits for the tick.
 pub const LOCK_WAIT: Duration = Duration::from_secs(10);
-/// A pause lasts at most this long.
-const PAUSE_MAX: i64 = 7 * 86_400;
-/// Longer pauses (and `off`) of guarded jobs need `--force`.
-const GUARD_MAX: i64 = 86_400;
-
 /// What the jobs that protect the server would lose.
 fn guarded(job: &str) -> Option<&'static str> {
     match job {
@@ -111,10 +106,20 @@ impl Schedule<'_> {
     }
 
     fn pause_text(&self, state: &JobState) -> Option<String> {
-        state
-            .paused
-            .filter(|p| *p > self.now)
-            .map(|p| format!("paused until {}", self.stamp(p)))
+        state.paused.filter(|p| *p > self.now).map(|p| {
+            let mut text = if p >= PAUSE_FOREVER {
+                "paused until 'schedule resume'".to_owned()
+            } else {
+                format!("paused until {}", self.stamp(p))
+            };
+            if let Some(since) = state.pause_since {
+                let _ = write!(text, ", since {}", self.stamp(since));
+            }
+            if !state.pause_reason.is_empty() {
+                let _ = write!(text, " ({})", state.pause_reason);
+            }
+            text
+        })
     }
 
     fn require_root(&self) -> Result<()> {
@@ -211,7 +216,7 @@ impl Schedule<'_> {
                 Ok(())
             }
             ["check", ..] => self.check(out),
-            ["pause", rest @ ..] => self.pause(rest, force),
+            ["pause", rest @ ..] => self.pause(rest),
             ["resume", rest @ ..] => self.resume(rest),
             ["run", rest @ ..] => self.run_now(rest.first().copied().unwrap_or("")),
             ["reset", rest @ ..] => self.reset(rest),
@@ -433,38 +438,59 @@ impl Schedule<'_> {
         })
     }
 
-    fn pause(&self, args: &[&str], force: bool) -> Result<()> {
-        let target = args.first().copied().unwrap_or("");
-        let duration = args.get(1).copied().unwrap_or("1h");
-        let jobs = Self::targets(target)?;
-        let seconds = parse_duration(duration).ok_or_else(|| {
-            Error::usage("Usage: axiom schedule pause <job|all> [DURATION], DURATION like 30m, 2h, 3d (default 1h, at most 7d).")
-        })?;
-        if seconds > PAUSE_MAX {
-            return Err(Error::usage("A pause lasts at most 7 days (7d)."));
-        }
-        for job in &jobs {
-            if let Some(loss) = guarded(job)
-                && seconds > GUARD_MAX
-                && !force
-            {
-                return Err(Error::usage(format!(
-                    "Pausing {job} for more than 24 h means {loss}. Add --force if that is really wanted."
-                )));
+    /// `pause JOB|all [--for DURATION] [--reason TEXT]`; without a duration
+    /// until `resume` (V-105). The older `pause JOB DURATION` still works.
+    fn pause(&self, args: &[&str]) -> Result<()> {
+        let usage = || {
+            Error::usage(
+                "Usage: axiom schedule pause <job|all> [--for DURATION] [--reason TEXT]; DURATION like 30m, 2h, 3d; without --for the pause lasts until 'axiom schedule resume'.",
+            )
+        };
+        let (mut target, mut duration, mut reason) = (None, None, String::new());
+        let mut words = args.iter().copied();
+        while let Some(word) = words.next() {
+            match word {
+                "--for" => duration = Some(words.next().ok_or_else(usage)?),
+                "--reason" => {
+                    let text: String = words
+                        .next()
+                        .ok_or_else(usage)?
+                        .chars()
+                        .map(|c| if c == '|' || c.is_control() { ' ' } else { c })
+                        .take(80)
+                        .collect();
+                    text.trim().clone_into(&mut reason);
+                }
+                _ if word.starts_with("--") => return Err(usage()),
+                _ if target.is_none() => target = Some(word),
+                _ if duration.is_none() => duration = Some(word),
+                _ => return Err(usage()),
             }
         }
+        let target = target.ok_or_else(usage)?;
+        let jobs = Self::targets(target)?;
+        let until = match duration {
+            None => PAUSE_FOREVER,
+            Some(text) => self.now + parse_duration(text).ok_or_else(usage)?,
+        };
         let _lock = self.lock()?;
         let mut state = State::read(&State::file(self.paths));
         for job in &jobs {
             let mut entry = state.job(job);
-            entry.paused = Some(self.now + seconds);
+            entry.paused = Some(until);
+            entry.pause_since = Some(self.now);
+            entry.pause_reason.clone_from(&reason);
             state.set(job, entry);
         }
         self.write_state(&state)?;
-        self.logger.info(&format!(
-            "Paused {target} for {duration} (until {}).",
-            self.stamp(self.now + seconds)
-        ));
+        self.logger.info(&if until >= PAUSE_FOREVER {
+            format!("Paused {target} until 'axiom schedule resume'; nothing is made up afterwards.")
+        } else {
+            format!(
+                "Paused {target} until {}; nothing is made up afterwards.",
+                self.stamp(until)
+            )
+        });
         Ok(())
     }
 
@@ -475,7 +501,11 @@ impl Schedule<'_> {
         let mut state = State::read(&State::file(self.paths));
         for job in &jobs {
             let mut entry = state.job(job);
-            entry.paused = None;
+            // The end stays recorded: the monitor awaits the next regular run from then on.
+            if entry.paused.is_some_and(|until| until > self.now) {
+                entry.paused = Some(self.now);
+            }
+            entry.pause_reason.clear();
             state.set(job, entry);
         }
         self.write_state(&state)?;
@@ -723,7 +753,7 @@ axiom schedule JOB EXPRESSION          change the schedule, e.g. axiom schedule 
 axiom schedule JOB default             back to the default
 axiom schedule JOB off [--force]       no runs by schedule (nightly and recovery-check need --force)
 axiom schedule JOB catchup DURATION    catch-up window: 0, 2h, 1d, any or default
-axiom schedule pause JOB|all [DURATION]  pause, default 1h, at most 7d (30m, 2h, 3d)
+axiom schedule pause JOB|all [--for DURATION] [--reason TEXT]  no runs and no alarm for what is missed, until resume (or for 30m, 2h, 3d)
 axiom schedule resume JOB|all          end a pause
 axiom schedule run JOB                 start now, the same way as the tick
 axiom schedule reset JOB|all           forget the record (after a wrong clock): count anew from the next slot

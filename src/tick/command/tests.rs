@@ -341,25 +341,35 @@ fn a_broken_file_is_never_overwritten_by_a_change() {
 #[test]
 fn pause_resume_and_reset_change_the_state() {
     let rig = rig();
-    rig.ok(&["pause", "dyndns", "2h"]);
+    rig.ok(&["pause", "dyndns", "--for", "2h", "--reason", "import | big"]);
     let state = State::read(&State::file(&rig.bench.paths));
-    assert_eq!(state.job("dyndns").paused, Some(NOW + 7200));
+    let job = state.job("dyndns");
+    assert_eq!(job.paused, Some(NOW + 7200));
+    assert_eq!(job.pause_since, Some(NOW));
+    assert_eq!(job.pause_reason, "import   big");
     assert!(
         rig.log
             .text()
-            .contains("Paused dyndns for 2h (until 2026-12-10 12:30).")
+            .contains("Paused dyndns until 2026-12-10 12:30; nothing is made up afterwards.")
     );
-    rig.ok(&["pause", "all"]);
+    // Without a duration the pause lasts until `resume`, however long.
+    rig.ok(&["pause", "all", "--reason", "import"]);
     let state = State::read(&State::file(&rig.bench.paths));
     assert!(
         SPECS
             .iter()
-            .all(|s| state.job(s.name).paused == Some(NOW + 3600))
+            .all(|s| state.job(s.name).paused == Some(PAUSE_FOREVER))
+    );
+    assert!(
+        rig.ok(&["nightly"]).contains(
+            "pause:      paused until 'schedule resume', since 2026-12-10 10:30 (import)"
+        ),
     );
     rig.ok(&["resume", "all"]);
     assert!(rig.log.text().contains("Pause of all ended."));
     let state = State::read(&State::file(&rig.bench.paths));
-    assert!(SPECS.iter().all(|s| state.job(s.name).paused.is_none()));
+    // The end stays recorded, the pause no longer holds.
+    assert!(SPECS.iter().all(|s| state.job(s.name).paused == Some(NOW)));
     rig.bench.write(
         "var/lib/axiom/schedule-state",
         "format=1\nnightly|2026-12-10T03:00|5|started|\n",
@@ -369,23 +379,23 @@ fn pause_resume_and_reset_change_the_state() {
 }
 
 #[test]
-fn pauses_are_limited_and_guarded_jobs_need_force_beyond_a_day() {
+fn a_pause_has_no_limit_and_a_wrong_form_shows_the_usage() {
     let rig = rig();
-    assert_eq!(
-        rig.err(&["pause", "dyndns", "8d"]).message(),
-        "A pause lasts at most 7 days (7d)."
-    );
-    assert!(
-        rig.err(&["pause", "dyndns", "soon"])
-            .message()
-            .starts_with("Usage: axiom schedule pause <job|all> [DURATION]")
-    );
-    assert_eq!(
-        rig.err(&["pause", "nightly", "2d"]).message(),
-        "Pausing nightly for more than 24 h means no backup, no Timeshift snapshot, no updates and no reboot. Add --force if that is really wanted."
-    );
-    rig.ok(&["pause", "nightly", "24h"]);
-    rig.ok(&["pause", "nightly", "2d", "--force"]);
+    rig.ok(&["pause", "nightly", "--for", "30d"]);
+    rig.ok(&["pause", "nightly", "2d"]);
+    for bad in [
+        &["pause", "dyndns", "--for", "soon"][..],
+        &["pause", "dyndns", "--for"],
+        &["pause", "dyndns", "--what"],
+        &["pause"],
+    ] {
+        assert!(
+            rig.err(bad)
+                .message()
+                .starts_with("Usage: axiom schedule pause <job|all>"),
+            "{bad:?}"
+        );
+    }
     assert_eq!(rig.err(&["pause", "nope"]).exit_code(), 2);
 }
 

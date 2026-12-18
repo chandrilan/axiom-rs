@@ -145,7 +145,30 @@ fn marker_age(now: i64, stamp: i64) -> Option<i64> {
     (stamp <= now).then_some(now - stamp)
 }
 
+/// Is the job paused by the operator (V-105)? A paused job owes no run, so
+/// what is old because of the pause is no alarm; a real failure still is.
+fn paused(ctx: &Ctx, job: &str) -> bool {
+    crate::tick::state::State::read(&crate::tick::state::State::file(&ctx.paths))
+        .job(job)
+        .paused
+        .is_some_and(|until| until > ctx.now)
+}
+
+/// When the last pause of the job ended (0: never). What is old counts from
+/// then on, so that after `resume` the next regular run is awaited and no
+/// alarm comes for the time of the pause.
+fn pause_end(ctx: &Ctx, job: &str) -> i64 {
+    let entry =
+        crate::tick::state::State::read(&crate::tick::state::State::file(&ctx.paths)).job(job);
+    entry
+        .paused
+        .filter(|until| *until <= ctx.now && entry.pause_since.is_some())
+        .unwrap_or(0)
+}
+
 pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
+    let on_hold = paused(ctx, "nightly");
+    let floor = pause_end(ctx, "nightly");
     let mut out = Vec::new();
     let now = ctx.now;
     let limit_hours = ctx.settings.missed_run_hours;
@@ -158,7 +181,7 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
         let status = read_value(&nightly, "status").unwrap_or_else(|| "unknown".to_owned());
         let finished = read_epoch(&nightly, "finished_at").unwrap_or(0);
         let reboot_marker = state_file(&ctx.paths, "planned-reboot");
-        match marker_age(now, finished)
+        match marker_age(now, finished.max(floor))
             .filter(|_| finished > 0 || read_epoch(&nightly, "finished_at").is_some())
         {
             None => out.push(CheckResult::fail_now(
@@ -185,7 +208,7 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
                             age / 60
                         ),
                     ));
-                } else if age > limit_seconds {
+                } else if age > limit_seconds && !on_hold {
                     out.push(CheckResult::fail_now(
                         "run:missed",
                         &format!(
@@ -200,19 +223,20 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
         }
         out.push(backup_marker(
             now,
-            read_epoch(&success, "timestamp"),
+            read_epoch(&success, "timestamp").map(|s| s.max(floor)),
             "backup:manual-borg",
             "the local backup marker is dated in the future",
             "no confirmed local backup for",
             "no confirmed local backup is recorded",
+            on_hold,
         ));
     } else if let Some(stamp) = read_epoch(&success, "timestamp") {
-        match marker_age(now, stamp) {
+        match marker_age(now, stamp.max(floor)) {
             None => out.push(CheckResult::fail_now(
                 "run:missed",
                 "the local backup marker is dated in the future",
             )),
-            Some(age) if age > limit_seconds => out.push(CheckResult::fail_now(
+            Some(age) if age > limit_seconds && !on_hold => out.push(CheckResult::fail_now(
                 "run:missed",
                 &format!(
                     "no successful backup run was confirmed for {} h (limit {limit_hours} h)",
@@ -238,12 +262,13 @@ fn backup_marker(
     future: &str,
     old_prefix: &str,
     missing: &str,
+    on_hold: bool,
 ) -> CheckResult {
     match stamp {
         None => CheckResult::not_yet(key, missing),
         Some(s) => match marker_age(now, s) {
             None => CheckResult::fail_now(key, future),
-            Some(age) if age > BACKUP_MAX_HOURS * 3600 => {
+            Some(age) if age > BACKUP_MAX_HOURS * 3600 && !on_hold => {
                 CheckResult::fail_now(key, &format!("{old_prefix} {} h", age / 3600))
             }
             Some(_) => CheckResult::ok(key),
@@ -258,11 +283,12 @@ fn aio_backup(ctx: &Ctx, marker: &Path) -> CheckResult {
             None => CheckResult::fail_now(key, "the AIO backup marker is malformed or unreadable"),
             Some(_) => backup_marker(
                 ctx.now,
-                read_epoch(marker, "timestamp"),
+                read_epoch(marker, "timestamp").map(|s| s.max(pause_end(ctx, "nightly"))),
                 key,
                 "the AIO backup marker is dated in the future",
                 "no confirmed AIO backup for",
                 "",
+                paused(ctx, "nightly"),
             ),
         };
     }
@@ -282,7 +308,7 @@ fn aio_backup(ctx: &Ctx, marker: &Path) -> CheckResult {
         return CheckResult::fail_now(key, "the AIO repository path is missing");
     }
     let window = Duration::from_secs(u64::try_from(BACKUP_MAX_HOURS * 3600).unwrap_or(0));
-    if recent_file(&repo, 1, window) {
+    if recent_file(&repo, 1, window) || paused(ctx, "nightly") {
         CheckResult::ok(key)
     } else {
         CheckResult::fail_now(
@@ -414,13 +440,13 @@ pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
             &format!("the newest Timeshift snapshot name {newest} cannot be read"),
         )];
     };
-    let age = ctx.now - epoch;
+    let age = ctx.now - epoch.max(pause_end(ctx, "nightly"));
     vec![if epoch > ctx.now + 3600 {
         CheckResult::fail_now(
             key,
             &format!("the newest Timeshift snapshot ({newest}) is dated in the future"),
         )
-    } else if age > BACKUP_MAX_HOURS * 3600 {
+    } else if age > BACKUP_MAX_HOURS * 3600 && !paused(ctx, "nightly") {
         CheckResult::fail_now(
             key,
             &format!(
@@ -539,7 +565,7 @@ pub(super) fn pi(ctx: &Ctx) -> Vec<CheckResult> {
         read_value(&pull, "status"),
         read_epoch(&pull, "finished_at"),
     ) {
-        let age = ctx.now - finished;
+        let age = ctx.now - finished.max(pause_end(ctx, "storage-pull"));
         let limit = i64::try_from(ctx.settings.offsite_pull_overdue).unwrap_or(i64::MAX);
         out.push(if status != "ok" {
             CheckResult::fail(
@@ -549,7 +575,7 @@ pub(super) fn pi(ctx: &Ctx) -> Vec<CheckResult> {
                     age / 3600
                 ),
             )
-        } else if age > limit {
+        } else if age > limit && !paused(ctx, "storage-pull") {
             CheckResult::fail_now(
                 "pi:pull",
                 &format!(
@@ -695,6 +721,7 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
         let slot = f.get(1).copied().unwrap_or("");
         let key = format!("schedule:{job}");
         out.push(match f.get(3).copied().unwrap_or("") {
+            "missed" if paused(ctx, job) => CheckResult::ok(&key),
             "missed" => CheckResult::fail(
                 &key,
                 &format!("the slot {slot} of {job} was missed (outside its catch-up window); 'axiom schedule {job}' shows the next run"),

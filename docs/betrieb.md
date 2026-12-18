@@ -68,8 +68,10 @@ axiom monitor release              # Stille aufheben
 ## Vor einer Wartung
 
 ```sh
-axiom schedule pause all 2h        # keine Jobs starten
-axiom monitor hold 120             # Monitor still
+axiom schedule pause all --reason "Import"   # keine Jobs, keine Alarme für Verpasstes, bis resume
+axiom schedule pause nightly --for 48h      # oder mit Ende
+axiom schedule resume all          # nichts wird nachgeholt; der nächste reguläre Lauf zählt
+axiom monitor hold 120             # Monitor ganz still (höchstens 24 h)
 # ... Wartung ...
 axiom schedule resume all
 axiom monitor release

@@ -95,7 +95,7 @@ axiom schedule nightly                    # ein Job mit seinen nächsten fünf L
 axiom schedule nightly 02:30              # Zeitplan ändern
 axiom schedule nightly default            # zurück zum Standard
 axiom schedule nightly catchup 3h         # Nachholfenster (0, 2h, 1d, any, default)
-axiom schedule pause borg-check 3d        # anhalten (Standard 1h, höchstens 7d)
+axiom schedule pause borg-check --for 3d --reason "Import"   # ohne --for bis resume; Pause erscheint in schedule und status
 axiom schedule resume borg-check
 axiom schedule run previews               # jetzt starten, wie der Takt es täte
 axiom schedule check                      # Datei prüfen und zeigen, was der Takt jetzt täte

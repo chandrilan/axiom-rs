@@ -1,6 +1,6 @@
 //! `schedule-state`: what the tick remembers about each job.
 //!
-//! `format=1`, then one line `JOB|SLOT|START|RESULT|PAUSED_UNTIL` per job
+//! `format=1`, then one line `JOB|SLOT|START|RESULT|PAUSED_UNTIL|PAUSED_SINCE|REASON` per job
 //! (a pipe, not a tab, so an empty field cannot shift the next one).
 
 use super::conf::SPECS;
@@ -23,7 +23,15 @@ pub struct JobState {
     pub result: String,
     /// Epoch until which the job is paused.
     pub paused: Option<i64>,
+    /// Epoch at which the pause began (V-105).
+    pub pause_since: Option<i64>,
+    /// Why (free text, never contains `|` or a line break).
+    pub pause_reason: String,
 }
+
+/// A pause without an end: it lasts until `schedule resume` (12 digits, as
+/// the state file reads no more).
+pub const PAUSE_FOREVER: i64 = 999_999_999_999;
 
 impl JobState {
     fn is_empty(&self) -> bool {
@@ -77,7 +85,7 @@ impl State {
             return state;
         };
         for line in text.lines() {
-            let mut fields = line.splitn(5, '|');
+            let mut fields = line.splitn(7, '|');
             let job = fields.next().unwrap_or("");
             let slot = fields.next().unwrap_or("");
             if super::conf::spec(job).is_none() || !(slot.is_empty() || is_slot_text(slot)) {
@@ -90,6 +98,11 @@ impl State {
             entry.start = epoch(fields.next().unwrap_or(""));
             fields.next().unwrap_or("").clone_into(&mut entry.result);
             entry.paused = epoch(fields.next().unwrap_or(""));
+            entry.pause_since = epoch(fields.next().unwrap_or(""));
+            fields
+                .next()
+                .unwrap_or("")
+                .clone_into(&mut entry.pause_reason);
         }
         state
     }
@@ -117,12 +130,14 @@ impl State {
             };
             let _ = writeln!(
                 text,
-                "{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{}|{}|{}",
                 spec.name,
                 job.slot.as_deref().unwrap_or(""),
                 job.start.map_or(String::new(), |n| n.to_string()),
                 job.result,
                 job.paused.map_or(String::new(), |n| n.to_string()),
+                job.pause_since.map_or(String::new(), |n| n.to_string()),
+                job.pause_reason,
             );
         }
         fsutil::write_atomic(file, text.as_bytes(), 0o600)

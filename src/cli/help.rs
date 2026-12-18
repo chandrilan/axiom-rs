@@ -392,14 +392,17 @@ pub(super) const COMMANDS: &[Command] = &[
             ("", "All jobs with next run and last result"),
             ("JOB", "One job with its next five runs"),
             ("JOB EXPRESSION|default|off", "Change when it runs"),
-            ("pause JOB|all [DURATION]", "Pause (default 1h, at most 7d)"),
+            (
+                "pause JOB|all [--for DURATION] [--reason TEXT]",
+                "Pause until resume (or for a time)"
+            ),
             ("resume JOB|all", "End a pause"),
             ("run JOB", "Start a job now"),
             ("check", "Check the file; show what would run")
         ],
         [
             "sudo axiom schedule nightly 02:30",
-            "sudo axiom schedule pause all 2h"
+            "sudo axiom schedule pause nightly --reason \"import\""
         ]
     ),
     command!(

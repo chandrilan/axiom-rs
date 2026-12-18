@@ -736,6 +736,48 @@ fn backup_markers_old_or_failed() {
 }
 
 #[test]
+fn a_pause_silences_what_is_old_because_of_it_and_nothing_else() {
+    let b = server();
+    let old = "format=1\nfinished_at=1796700000\nstatus=ok\n";
+    b.write("var/lib/axiom/last-nightly", old);
+    b.write(
+        "var/lib/axiom/last-successful-backup",
+        "format=1\ntimestamp=1796700000\n",
+    );
+    b.write(
+        "var/lib/axiom/last-successful-aio-backup",
+        "format=1\ntimestamp=1796700000\n",
+    );
+    let state = |until: i64, since: &str| {
+        b.write(
+            "var/lib/axiom/schedule-state",
+            &format!(
+                "format=1\nnightly|2026-12-09T03:00|1796700000|paused|{until}|{since}|import\n"
+            ),
+        );
+    };
+    // Paused: the old run, backups and a missed slot are no alarm.
+    state(999_999_999_999, "1796600000");
+    let results = run_checks(&b, false);
+    for key in ["run:missed", "backup:manual-borg", "backup:aio-borg"] {
+        assert!(find(&results, key).ok, "{key}");
+    }
+    // A failed run is still a failure.
+    b.write(
+        "var/lib/axiom/last-nightly",
+        "format=1\nfinished_at=1796700000\nstatus=failed\n",
+    );
+    assert!(detail(&run_checks(&b, false), "run:missed").contains("status failed"));
+    b.write("var/lib/axiom/last-nightly", old);
+    // Just resumed: the next regular run is awaited, counted from the end of the pause.
+    state(NOW - 3600, "1796600000");
+    assert!(find(&run_checks(&b, false), "run:missed").ok);
+    // Long after the pause the old record is an alarm again.
+    state(NOW - 30 * 3600, "1796600000");
+    assert!(detail(&run_checks(&b, false), "run:missed").contains("no successful nightly run"));
+}
+
+#[test]
 fn reboot_pending_with_marker_still_present() {
     let b = server();
     b.write(
