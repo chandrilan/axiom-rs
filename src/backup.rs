@@ -95,6 +95,127 @@ pub struct Lists {
     pub targets: Vec<String>,
     /// Managed Compose files in startup order.
     pub compose: Vec<String>,
+    /// `[[service]]` entries (V-134); none = everything is one unit.
+    pub services: Vec<crate::lists::ServiceDef>,
+}
+
+/// One archive of a run (V-123 A): its name suffix and what goes in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Archive {
+    /// Archive suffix; empty for the one archive of a setup without services.
+    pub name: String,
+    pub paths: Vec<String>,
+    /// Paths of services that lie below `paths` and are left out.
+    pub excludes: Vec<String>,
+}
+
+/// What is stopped and started together (V-134), with the archives saved
+/// while it stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// Compose files to stop and start, in startup order.
+    pub compose: Vec<String>,
+    pub archives: Vec<Archive>,
+}
+
+fn find_root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+impl Lists {
+    /// The groups of one run. Without `[[service]]`: one group with all
+    /// targets and all files. Otherwise services joined by `needs` (both
+    /// directions) are stopped together, so that dependent data stays
+    /// consistent, and each of them still gets its own archive; a service
+    /// that several others need is stopped and saved once. What no service
+    /// owns is saved as `rest` without stopping anything.
+    #[must_use]
+    pub fn groups(&self) -> Vec<Group> {
+        if self.services.is_empty() {
+            return vec![Group {
+                compose: self.compose.clone(),
+                archives: vec![Archive {
+                    name: String::new(),
+                    paths: self.targets.clone(),
+                    excludes: Vec::new(),
+                }],
+            }];
+        }
+        let count = self.services.len();
+        let mut parent: Vec<usize> = (0..count).collect();
+        for (i, def) in self.services.iter().enumerate() {
+            for need in &def.needs {
+                if let Some(j) = self.services.iter().position(|d| &d.name == need) {
+                    let (a, b) = (find_root(&mut parent, i), find_root(&mut parent, j));
+                    parent[a.max(b)] = a.min(b);
+                }
+            }
+        }
+        let mut members: Vec<Vec<usize>> = Vec::new();
+        let mut seen: Vec<usize> = Vec::new();
+        for i in 0..count {
+            let r = find_root(&mut parent, i);
+            if let Some(at) = seen.iter().position(|x| *x == r) {
+                members[at].push(i);
+            } else {
+                seen.push(r);
+                members.push(vec![i]);
+            }
+        }
+        let mut groups: Vec<Group> = members
+            .iter()
+            .map(|ids| Group {
+                // Startup order of the managed list, not of the services.
+                compose: self
+                    .compose
+                    .iter()
+                    .filter(|file| {
+                        ids.iter()
+                            .any(|i| self.services[*i].compose.as_ref() == Some(*file))
+                    })
+                    .cloned()
+                    .collect(),
+                archives: ids
+                    .iter()
+                    .map(|i| Archive {
+                        name: self.services[*i].name.clone(),
+                        paths: self.services[*i].paths.clone(),
+                        excludes: Vec::new(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let owned: Vec<String> = self
+            .services
+            .iter()
+            .flat_map(|d| d.paths.iter().cloned())
+            .collect();
+        let rest: Vec<String> = self
+            .targets
+            .iter()
+            .filter(|t| !owned.contains(t))
+            .cloned()
+            .collect();
+        if !rest.is_empty() {
+            let excludes = owned
+                .into_iter()
+                .filter(|o| rest.iter().any(|t| o.starts_with(&format!("{t}/"))))
+                .collect();
+            groups.push(Group {
+                compose: Vec::new(),
+                archives: vec![Archive {
+                    name: "rest".to_owned(),
+                    paths: rest,
+                    excludes,
+                }],
+            });
+        }
+        groups
+    }
 }
 
 pub use crate::job::RunFailure;
@@ -125,6 +246,8 @@ struct Created {
     name: String,
     sizes: String,
     bytes: String,
+    original: u64,
+    new: u64,
 }
 
 /// Name and sizes of `borg create --json`.
@@ -148,6 +271,8 @@ fn parse_create(text: &str) -> std::result::Result<Created, String> {
         name: name.to_owned(),
         sizes: format!("{}|{}", borg_size(original), borg_size(new)),
         bytes: format!("{original}|{new}"),
+        original,
+        new,
     })
 }
 
@@ -412,15 +537,13 @@ impl<'a> Backup<'a> {
     }
 
     /// Stops the services; on failure restores them and aborts.
-    fn stop_or_abort(&mut self) -> std::result::Result<(), RunFailure> {
-        let stopped = self.services.stop();
+    fn stop_or_abort(&mut self, group: &Group) -> std::result::Result<(), RunFailure> {
+        let stopped = self.services.stop_files(&group.compose);
         if self.services.stopped() {
             self.safe.set(false);
         }
-        match stopped {
-            Err(error) => return Err(RunFailure { error, safe: true }),
-            Ok(true) => return Ok(()),
-            Ok(false) => {}
+        if stopped {
+            return Ok(());
         }
         self.phase("restoring-services");
         if !self.restore_services(false) {
@@ -441,11 +564,23 @@ impl<'a> Backup<'a> {
         )))
     }
 
+    /// Records what runs; nothing is stopped yet.
+    fn begin_services(&mut self) -> std::result::Result<(), RunFailure> {
+        let began = self.services.begin();
+        if self.services.stopped() {
+            self.safe.set(false);
+        }
+        began.map_err(|error| RunFailure { error, safe: true })
+    }
+
     fn restore_services(&mut self, keep_plan: bool) -> bool {
         self.services.restore(keep_plan)
     }
 
-    fn create(&mut self) -> std::result::Result<i32, RunFailure> {
+    fn create(
+        &mut self,
+        group: &Archive,
+    ) -> std::result::Result<(i32, Option<Created>), RunFailure> {
         self.phase("borg-create");
         let mut args: Vec<String> = ["create", "--json", "--compression", "zstd,3"]
             .iter()
@@ -455,16 +590,24 @@ impl<'a> Backup<'a> {
             args.push("--exclude".to_owned());
             args.push(pattern.to_owned());
         }
+        for path in &group.excludes {
+            args.push("--exclude".to_owned());
+            args.push(format!("pp:{path}"));
+        }
+        let suffix = if group.name.is_empty() {
+            String::new()
+        } else {
+            format!("-{}", group.name)
+        };
         args.push(format!(
-            "::{}-{{now:%Y-%m-%d_%H-%M}}",
+            "::{}-{{now:%Y-%m-%d_%H-%M}}{suffix}",
             self.settings.hostname
         ));
-        args.extend(self.lists.targets.iter().cloned());
+        args.extend(group.paths.iter().cloned());
         let output = self.borg(CREATE_LIMIT, &args);
         let status = status_of(&output);
         if status < 2 {
-            self.record_archive_facts(&output);
-            return Ok(status);
+            return Ok((status, self.parse_created(&output)));
         }
         self.phase("restoring-services");
         if !self.restore_services(false) {
@@ -489,20 +632,54 @@ impl<'a> Backup<'a> {
         ))))
     }
 
-    /// For the nightly message: archive name and sizes of `create --json`.
-    fn record_archive_facts(&self, output: &Output) {
-        let facts = self.env.facts;
+    fn parse_created(&self, output: &Output) -> Option<Created> {
         match parse_create(&output.stdout) {
-            Ok(created) => {
-                facts.add(self.env.logger, "backup_archive", &created.name);
-                facts.add(self.env.logger, "backup_size", &created.sizes);
-                facts.add(self.env.logger, "backup_bytes", &created.bytes);
-                facts.add(self.env.logger, "backup_repository", self.repository_id());
+            Ok(created) => Some(created),
+            Err(reason) => {
+                self.incident(&format!(
+                    "The output of borg create has an unknown format ({reason}); the archive name and sizes are missing from the report. Update AXIOM or Borg."
+                ));
+                None
             }
-            Err(reason) => self.incident(&format!(
-                "The output of borg create has an unknown format ({reason}); the archive name and sizes are missing from the report. Update AXIOM or Borg."
-            )),
         }
+    }
+
+    /// For the nightly message: archive name and sizes of `create --json`;
+    /// several groups are one line with the summed sizes.
+    fn record_archive_facts(&self, created: &[Created]) {
+        let facts = self.env.facts;
+        let Some(first) = created.first() else {
+            return;
+        };
+        let name = if created.len() == 1 {
+            first.name.clone()
+        } else {
+            // Without the group suffix: `<host>-<date>_<time>`.
+            let stem = first
+                .name
+                .strip_prefix(&format!("{}-", self.settings.hostname))
+                .and_then(|rest| rest.get(..16))
+                .map_or(first.name.as_str(), |d| d);
+            format!(
+                "{}-{stem} ({} archives)",
+                self.settings.hostname,
+                created.len()
+            )
+        };
+        let original: u64 = created.iter().map(|c| c.original).sum();
+        let new: u64 = created.iter().map(|c| c.new).sum();
+        facts.add(self.env.logger, "backup_archive", &name);
+        facts.add(
+            self.env.logger,
+            "backup_size",
+            &format!("{}|{}", borg_size(original), borg_size(new)),
+        );
+        facts.add(
+            self.env.logger,
+            "backup_bytes",
+            &format!("{original}|{new}"),
+        );
+        facts.add(self.env.logger, "backup_repository", self.repository_id());
     }
 
     /// The freshness marker, only after create, sync and restoration.
@@ -548,22 +725,48 @@ impl<'a> Backup<'a> {
         Ok((sync, marker))
     }
 
+    /// One archive series per group (V-123 A): the daily and monthly keeps
+    /// count within it. With services the old unsuffixed series is pruned too.
+    fn prune_patterns(&self) -> Vec<String> {
+        let host = &self.settings.hostname;
+        let stamp = "????-??-??_??-??";
+        let groups = self.lists.groups();
+        if groups
+            .iter()
+            .flat_map(|g| &g.archives)
+            .all(|a| a.name.is_empty())
+        {
+            return vec![format!("{host}-*")];
+        }
+        let mut patterns = vec![format!("{host}-{stamp}")];
+        patterns.extend(
+            groups
+                .iter()
+                .flat_map(|g| &g.archives)
+                .map(|a| format!("{host}-{stamp}-{}", a.name)),
+        );
+        patterns
+    }
+
     fn housekeeping(&mut self) -> (i32, i32, i32) {
         self.phase("borg-prune");
-        let pattern = format!("{}-*", self.settings.hostname);
         let daily = format!("--keep-daily={KEEP_DAILY}");
         let monthly = format!("--keep-monthly={KEEP_MONTHLY}");
-        let prune = status_of(&self.borg_words(
-            PRUNE_LIMIT,
-            &[
-                "prune",
-                "--list",
-                "--glob-archives",
-                &pattern,
-                &daily,
-                &monthly,
-            ],
-        ));
+        let mut prune = 0;
+        for pattern in self.prune_patterns() {
+            let status = status_of(&self.borg_words(
+                PRUNE_LIMIT,
+                &[
+                    "prune",
+                    "--list",
+                    "--glob-archives",
+                    &pattern,
+                    &daily,
+                    &monthly,
+                ],
+            ));
+            prune = prune.max(status);
+        }
         self.phase("borg-compact");
         let compact = status_of(&self.borg_words(COMPACT_LIMIT, &["compact"]));
         self.phase("final-sync");
@@ -691,8 +894,23 @@ impl<'a> Backup<'a> {
             Ok(_) => {}
         }
 
-        self.stop_or_abort()?;
-        let create = self.create()?;
+        self.begin_services()?;
+        let mut create = 0;
+        let mut created = Vec::new();
+        for group in self.lists.groups() {
+            self.stop_or_abort(&group)?;
+            for archive in &group.archives {
+                let (status, made) = self.create(archive)?;
+                create = create.max(status);
+                created.extend(made);
+            }
+            if !self.services.start_files(&group.compose) {
+                let reason = "Borg create finished, but service restoration was incomplete.";
+                self.incident(reason);
+                return Err(self.fail(Error::failure(reason)));
+            }
+        }
+        self.record_archive_facts(&created);
         let (sync, marker) = self.after_create()?;
         let (prune, compact, final_sync) = self.housekeeping();
 

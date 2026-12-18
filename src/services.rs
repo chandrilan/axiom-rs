@@ -239,17 +239,36 @@ impl<'a> Managed<'a> {
     /// The plan could not be recorded or an old plan exists; nothing was
     /// stopped then.
     pub fn stop(&mut self) -> Result<bool> {
+        self.begin()?;
+        let all: Vec<String> = self.files.to_vec();
+        Ok(self.stop_files(&all))
+    }
+
+    /// Records what runs and takes the services as stopped from now on: the
+    /// exit hook and boot recovery start them from the plan, whatever
+    /// [`Self::stop_files`] got to do (V-134).
+    ///
+    /// # Errors
+    /// The plan could not be recorded or an old plan exists; nothing was
+    /// stopped then.
+    pub fn begin(&mut self) -> Result<()> {
         self.capture()?;
         self.plan.stopped = true;
-        let files: Vec<String> = self
+        Ok(())
+    }
+
+    /// Stops the projects of these files (those with running services), in
+    /// reverse startup order; `false` if a stop failed. Needs [`Self::begin`].
+    pub fn stop_files(&mut self, files: &[String]) -> bool {
+        let todo: Vec<String> = self
             .plan
             .entries
             .iter()
             .rev()
-            .filter(|(_, s)| !s.is_empty())
+            .filter(|(f, s)| !s.is_empty() && files.contains(f))
             .map(|(f, _)| f.clone())
             .collect();
-        for file in files {
+        for file in todo {
             self.phase("stopping-services");
             if !self
                 .compose(COMPOSE_LIMIT, &["compose", "-f", &file, "down"])
@@ -258,10 +277,23 @@ impl<'a> Managed<'a> {
                 self.env.logger.warn(&format!(
                     "Stopping managed services failed for {file}; backup will not start."
                 ));
-                return Ok(false);
+                return false;
             }
         }
-        Ok(true)
+        true
+    }
+
+    /// Starts and verifies the services of these files only; the plan file
+    /// stays until the final [`Self::restore`].
+    pub fn start_files(&mut self, files: &[String]) -> bool {
+        let entries: Vec<(String, Vec<String>)> = self
+            .plan
+            .entries
+            .iter()
+            .filter(|(f, _)| files.contains(f))
+            .cloned()
+            .collect();
+        self.start_entries(&entries)
     }
 
     /// Starts what ran before, checks it and retries what is missing. The
@@ -271,10 +303,24 @@ impl<'a> Managed<'a> {
         if !self.plan.stopped {
             return true;
         }
+        let entries = self.plan.entries.clone();
+        if !self.start_entries(&entries) {
+            return false;
+        }
+        let logger = self.env.logger;
+        if !keep_plan && fs::remove_file(self.env.paths.backup_services_file()).is_err() {
+            logger.error("Could not remove the completed backup service-state file.");
+            return false;
+        }
+        self.plan.stopped = false;
+        logger.info("All previously running managed services were restored and verified.");
+        true
+    }
+
+    fn start_entries(&mut self, entries: &[(String, Vec<String>)]) -> bool {
         let _cleanup = crate::signals::CleanupGuard::begin();
         let logger = self.env.logger;
         let mut failed = false;
-        let entries = self.plan.entries.clone();
         for (file, names) in entries.iter().filter(|(_, s)| !s.is_empty()) {
             let mut up = vec!["compose", "-f", file.as_str(), "up", "-d"];
             up.extend(names.iter().map(String::as_str));
@@ -344,12 +390,6 @@ impl<'a> Managed<'a> {
             }
             return false;
         }
-        if !keep_plan && fs::remove_file(self.env.paths.backup_services_file()).is_err() {
-            logger.error("Could not remove the completed backup service-state file.");
-            return false;
-        }
-        self.plan.stopped = false;
-        logger.info("All previously running managed services were restored and verified.");
         true
     }
 

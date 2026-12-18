@@ -228,6 +228,7 @@ impl World {
             lists: Lists {
                 targets: vec!["/etc".to_owned(), "/home".to_owned()],
                 compose: vec![COMPOSE_A.to_owned(), COMPOSE_B.to_owned()],
+                services: Vec::new(),
             },
             clock: Mutex::new(NOW),
             sleeps: Mutex::default(),
@@ -392,7 +393,9 @@ fn the_real_borg_create_json_gives_name_and_sizes() {
         Ok(Created {
             name: "t1".to_owned(),
             sizes: "508 B|482 B".to_owned(),
-            bytes: "508|482".to_owned()
+            bytes: "508|482".to_owned(),
+            original: 508,
+            new: 482,
         })
     );
     assert_eq!(borg_size(24_310_000_000), "24.31 GB");
@@ -789,4 +792,106 @@ fn a_shared_repository_waits_for_the_borg_lock_and_prunes_only_its_own_archives(
         borg[2],
         "borg prune --lock-wait 3600 --list --glob-archives srv-* --keep-daily=30 --keep-monthly=6"
     );
+}
+
+fn service(
+    name: &str,
+    compose: Option<&str>,
+    paths: &[&str],
+    needs: &[&str],
+) -> crate::lists::ServiceDef {
+    crate::lists::ServiceDef {
+        name: name.to_owned(),
+        compose: compose.map(str::to_owned),
+        paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+        needs: needs.iter().map(|n| (*n).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn services_that_need_each_other_stand_together_but_keep_their_own_archives() {
+    let lists = Lists {
+        targets: vec!["/etc".to_owned(), "/opt/docker".to_owned()],
+        compose: vec![
+            "/a.yml".to_owned(),
+            "/b.yml".to_owned(),
+            "/c.yml".to_owned(),
+        ],
+        services: vec![
+            service("web", Some("/b.yml"), &["/opt/docker/web"], &["db"]),
+            service("db", Some("/a.yml"), &["/opt/docker/db"], &[]),
+            service("chat", Some("/c.yml"), &["/opt/docker/chat"], &[]),
+        ],
+    };
+    let groups = lists.groups();
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0].compose, ["/a.yml", "/b.yml"]);
+    let names: Vec<&str> = groups[0].archives.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["web", "db"]);
+    assert_eq!(groups[1].compose, ["/c.yml"]);
+    assert!(groups[2].compose.is_empty());
+    let rest = &groups[2].archives[0];
+    assert_eq!(rest.paths, ["/etc", "/opt/docker"]);
+    assert_eq!(
+        rest.excludes,
+        ["/opt/docker/web", "/opt/docker/db", "/opt/docker/chat"]
+    );
+    let plain = Lists {
+        services: Vec::new(),
+        ..lists
+    };
+    assert_eq!(plain.groups().len(), 1);
+    assert!(plain.groups()[0].archives[0].name.is_empty());
+}
+
+#[test]
+fn each_group_is_stopped_saved_and_started_on_its_own_with_its_own_archive_series() {
+    let mut w = World::new();
+    w.lists.targets = vec!["/etc".to_owned(), "/home".to_owned()];
+    w.lists.services = vec![
+        service("db", Some(COMPOSE_A), &["/home/db"], &[]),
+        service("chat", Some(COMPOSE_B), &["/home/chat"], &[]),
+    ];
+    w.execute().unwrap();
+    let calls = w.fake.calls.lock().unwrap().clone();
+    let at = |needle: &str| {
+        calls
+            .iter()
+            .position(|c| c.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {calls:?}"))
+    };
+    let creates: Vec<&String> = calls
+        .iter()
+        .filter(|c| c.starts_with("borg create"))
+        .collect();
+    assert_eq!(creates.len(), 3, "{creates:?}");
+    assert!(
+        creates[0].contains("::srv-{now:%Y-%m-%d_%H-%M}-db /home/db"),
+        "{creates:?}"
+    );
+    assert!(creates[1].contains("-chat /home/chat"), "{creates:?}");
+    assert!(creates[2].contains("-rest /etc /home"), "{creates:?}");
+    assert!(creates[2].contains("--exclude pp:/home/db"), "{creates:?}");
+    // The second project keeps running while the first one is saved.
+    let first_create = calls
+        .iter()
+        .position(|c| c.starts_with("borg create"))
+        .unwrap();
+    assert!(at(&format!("-f {COMPOSE_A} down")) < first_create);
+    assert!(
+        calls[..first_create]
+            .iter()
+            .all(|c| !c.contains(&format!("-f {COMPOSE_B} down")))
+    );
+    let prunes: Vec<&String> = calls
+        .iter()
+        .filter(|c| c.starts_with("borg prune"))
+        .collect();
+    assert_eq!(prunes.len(), 4, "{prunes:?}");
+    assert!(
+        prunes
+            .iter()
+            .any(|c| c.contains("srv-????-??-??_??-??-chat "))
+    );
+    assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
 }

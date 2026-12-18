@@ -258,6 +258,168 @@ fn compose_entries(table: &toml::Table, shown: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// One `[[service]]` entry (V-134): what the backup stops and saves as one
+/// unit. Dependencies (`needs`) are stopped and saved together with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServiceDef {
+    pub name: String,
+    /// The managed Compose file of the service; none for a service that is
+    /// only paths (or a system service).
+    pub compose: Option<String>,
+    /// Backup paths that belong to the service.
+    pub paths: Vec<String>,
+    /// Names of the services that must be stopped and saved together.
+    pub needs: Vec<String>,
+}
+
+fn service_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+fn text_array(item: &toml::Table, key: &str, place: &str) -> Result<Vec<String>> {
+    let Some(value) = item.get(key) else {
+        return Ok(Vec::new());
+    };
+    let bad = || Error::config(format!("{place}: {key} must be an array of strings."));
+    value
+        .as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|v| v.as_str().map(str::to_owned).ok_or_else(bad))
+        .collect()
+}
+
+/// The `[[service]]` entries (may be none: then everything is one unit as
+/// before). Checks names, that Compose files are managed, that paths are
+/// backup targets (or below one) and used once, and that `needs` names
+/// exist.
+///
+/// # Errors
+/// Configuration error (exit 3) naming the first problem.
+#[allow(clippy::too_many_lines)]
+pub fn service_defs(table: &toml::Table, shown: &str, root: &Path) -> Result<Vec<ServiceDef>> {
+    let Some(value) = table.get("service") else {
+        return Ok(Vec::new());
+    };
+    let array = value.as_array().ok_or_else(|| {
+        Error::config(format!(
+            "{shown}: service must be a list of [[service]] tables."
+        ))
+    })?;
+    let managed = from_table(table, shown, root, List::ManagedCompose, false).unwrap_or_default();
+    let targets = strings(table, "backup", "targets", shown)?;
+    let mut out: Vec<ServiceDef> = Vec::new();
+    for (i, item) in array.iter().enumerate() {
+        let place = format!("{shown}: service[{}]", i + 1);
+        let item = item
+            .as_table()
+            .ok_or_else(|| Error::config(format!("{place}: must be a table.")))?;
+        if let Some(key) = item
+            .keys()
+            .find(|k| !matches!(k.as_str(), "name" | "compose" | "paths" | "needs"))
+        {
+            return Err(Error::config(format!("{place}: unknown key {key}.")));
+        }
+        let name = item
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .filter(|n| service_name_ok(n))
+            .ok_or_else(|| {
+                Error::config(format!(
+                    "{place}: name must be 1-40 letters, digits, '.', '_' or '-'."
+                ))
+            })?;
+        if out.iter().any(|d| d.name == name) {
+            return Err(Error::config(format!("{place}: duplicate name {name}.")));
+        }
+        let compose = match item.get("compose") {
+            None => None,
+            Some(v) => {
+                let file = v
+                    .as_str()
+                    .ok_or_else(|| Error::config(format!("{place}: compose must be a string.")))?;
+                if !managed.iter().any(|m| m == file) {
+                    return Err(Error::config(format!(
+                        "{place}: compose {file} is not in the managed Compose list."
+                    )));
+                }
+                if let Some(other) = out.iter().find(|d| d.compose.as_deref() == Some(file)) {
+                    return Err(Error::config(format!(
+                        "{place}: compose {file} already belongs to service {}.",
+                        other.name
+                    )));
+                }
+                Some(file.to_owned())
+            }
+        };
+        let paths = text_array(item, "paths", &place)?;
+        for path in &paths {
+            check_entry(Kind::Backup, path, &place, root, false)?;
+            let covered = targets
+                .iter()
+                .any(|t| path == t || path.starts_with(&format!("{t}/")));
+            if !covered {
+                return Err(Error::config(format!(
+                    "{place}: path {path} is not below a backup target."
+                )));
+            }
+            if let Some(other) = out.iter().find(|d| d.paths.iter().any(|p| p == path)) {
+                return Err(Error::config(format!(
+                    "{place}: path {path} already belongs to service {}.",
+                    other.name
+                )));
+            }
+        }
+        if paths.is_empty() {
+            return Err(Error::config(format!(
+                "{place}: paths is empty; list the data that is saved while the service stands."
+            )));
+        }
+        out.push(ServiceDef {
+            name: name.to_owned(),
+            compose,
+            paths,
+            needs: text_array(item, "needs", &place)?,
+        });
+    }
+    for (i, def) in out.iter().enumerate() {
+        for need in &def.needs {
+            if need == &def.name || !out.iter().any(|d| &d.name == need) {
+                return Err(Error::config(format!(
+                    "{shown}: service[{}]: needs {need}: no such other service.",
+                    i + 1
+                )));
+            }
+        }
+    }
+    for file in &managed {
+        if !out.iter().any(|d| d.compose.as_ref() == Some(file)) {
+            return Err(Error::config(format!(
+                "{shown}: managed Compose file {file} belongs to no [[service]]; add it to one."
+            )));
+        }
+    }
+    Ok(out)
+}
+
+/// [`service_defs`] of the installed `config.toml`.
+///
+/// # Errors
+/// See [`service_defs`]; also a missing or unreadable `config.toml`.
+pub fn service_defs_of(paths: &Paths) -> Result<Vec<ServiceDef>> {
+    let table = read_config(paths)?;
+    service_defs(
+        &table,
+        &config_file(paths).display().to_string(),
+        paths.root(),
+    )
+}
+
 /// How many `[[compose]]` entries still carry the obsolete `database` key.
 #[must_use]
 pub fn obsolete_database_flags(table: &toml::Table) -> usize {
@@ -472,6 +634,10 @@ pub fn validate(
             check_paths
         };
         entries(paths, logger, list, check)?;
+    }
+    let defs = service_defs_of(paths)?;
+    if !defs.is_empty() {
+        logger.info(&format!("service list is valid ({} services).", defs.len()));
     }
     let versions = crate::versions::spec::load(paths);
     if let Some(problem) = versions.problems.first() {

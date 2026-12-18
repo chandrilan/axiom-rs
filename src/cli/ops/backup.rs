@@ -25,6 +25,7 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
     let lists = Lists {
         targets: load(List::BackupTargets)?,
         compose: load(List::ManagedCompose)?,
+        services: lists::service_defs_of(paths)?,
     };
     let state = RunState::new(paths.run_marker());
     let outcome = with_env(services, paths, clock, |env| {
