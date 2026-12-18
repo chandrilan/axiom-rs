@@ -1,6 +1,6 @@
 # CLAUDE.md (AXIOM, Rust)
 
-Rust rewrite of AXIOM (server and Raspberry Pi maintenance). Plan: `docs/plan.md`. The Rust code and `docs/` are the source of truth; the earlier Bash version (repo `chandrilan/axiom-bash`) is history only and is not consulted.
+Rust rewrite of AXIOM (server and Raspberry Pi maintenance). Plan: `docs/plan.md`.
 
 1. Run `make check` before every commit that changes more than documentation. It must pass. Documentation-only commits (only `docs/` and top-level `*.md`) skip it (operator 2026-12-11); the pre-push hook applies the same rule.
 2. Deviations from current behaviour and anything new go into `docs/proposals.md` first; implement only after the operator approved (status `approved`). Proposals of any kind are welcome (features, removal, order, behaviour, result, way of implementation). **Permanent and mandatory:** whenever an AI has an idea or notices anything conceivably better, from a tiny tweak to a full rewrite or removal, it MUST propose it; never keep something just because it is so. The operator always decides.
