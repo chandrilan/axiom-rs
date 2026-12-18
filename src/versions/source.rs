@@ -252,6 +252,15 @@ mod real_answers {
     }
 
     #[test]
+    fn the_real_labels_and_the_livekit_output_give_their_versions() {
+        let numbers = |t: &str| parse(t, None).unwrap().numbers;
+        assert_eq!(numbers("v3.4.3"), [3, 4, 3]);
+        assert_eq!(numbers("1.167.1"), [1, 167, 1]);
+        assert_eq!(numbers("v1.12.38"), [1, 12, 38]);
+        assert_eq!(numbers("livekit-server version 1.14.1"), [1, 14, 1]);
+    }
+
+    #[test]
     fn an_image_shown_by_id_has_no_tag_and_a_real_tag_is_read() {
         assert_eq!(image_tag("a309b68d1581"), None);
         assert_eq!(image_tag("postgres:18-alpine"), Some("18-alpine"));
