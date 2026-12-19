@@ -25,6 +25,10 @@ Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.
 - feat(updates): ohne bestätigtes Backup von heute wird kein Container aktualisiert; schon gestartete neue Images gehen auf die alten zurück, der nächste Zug holt neu (V-147)
 - feat(updates): `docker compose pull` und `apt-get update` werden bei einem vorübergehenden Fehler (Netzabbruch, DNS) nach 30 s, 2 min und 5 min wiederholt; Platte voll, Zugriff verweigert, unbekanntes Image und Zeitüberschreitung nicht (V-115 Teil 4)
 - feat(storage): die Verbindung des Pi zum Server ist einstellbar: `OFFSITE_TARGET`, `OFFSITE_PORT`, `OFFSITE_KEY`, `PULL_LIMIT_HOURS`, `PULL_IDLE_MINUTES` (Standards wie bisher; V-119, erste Stufe)
+- feat(storage): die Aufbewahrung des Pi ist einstellbar: `PULL_KEEP_DAILY`, `PULL_KEEP_WEEKLY`, `PULL_KEEP_MONTHLY`, `PULL_KEEP_STALE` (Standard 7/4/6/3; V-119)
+- feat(timeshift): `TIMESHIFT_CREATE_LIMIT_MINUTES` (60) begrenzt die Laufzeit von `timeshift --create` (V-119)
+- feat(monitor): Grenzen einstellbar: `MONITOR_BACKUP_MAX_HOURS`, `MONITOR_TLS_MIN_DAYS`, `MONITOR_MEMORY_MIN_MB`, `MONITOR_INODE_PERCENT` (V-119)
+- feat(versions): der Abruf der neuesten Versionen wiederholt vorübergehende Fehler (`curl --retry 2`; V-115)
 - feat(github-mirror): `axiom github-mirror run|status`, stündlicher Job des Takts: spiegelt alle eigenen GitHub-Repos (`affiliation=owner`) als `git clone --mirror` auf das Daten-RAID; Token aus einer Datei über einen Credential-Helper, nur bei eingehängtem Mount, ein fehlgeschlagenes Repo stoppt die anderen nicht, Alarm nur beim Wechsel auf Fehler (V-144).
 - fix(aio): Der Marker „AIO-Backup bestätigt“ wird gesetzt, sobald Borg-Container und Protokoll die Sicherung bestätigen; ob AIO danach gesund wird, ist ein eigener Befund und lässt den Marker unberührt (V-145).
 - fix(aio): Nach AIO-Start, AIO-Backup und AIO-Update wartet AXIOM auf `unhealthy` (bis zu einer Stunde, Nachtmeldung/Protokoll nennen die Dauer), statt sofort abzubrechen; solange AIO `unhealthy` ist, wird auch der Neustart verschoben (V-135).

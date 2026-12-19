@@ -1,7 +1,7 @@
 //! Tests of the monitor: unit tests of each part and one run against the
 //! recorded outputs of the real server.
 
-use super::checks::{self, Ctx, Options};
+use super::checks::{self, Ctx, Limits, Options};
 use super::state::Reporter;
 use super::{CheckResult, MonitorList, Settings, Store};
 use crate::monitor;
@@ -1586,15 +1586,15 @@ fn versions_server() -> Bench {
     }
     let ok = |text: &str| crate::exec::Output::exited(0, text, "");
     b.runner.route(
-        "curl -fsSL --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/immich-app/immich/releases/latest",
+        "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/immich-app/immich/releases/latest",
         ok("https://github.com/immich-app/immich/releases/tag/v3.0.0"),
     );
     b.runner.route(
-        "curl -fsSL --max-time 30 --max-filesize 1048576 https://github.com/element-hq/synapse/releases.atom",
+        "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 https://github.com/element-hq/synapse/releases.atom",
         ok(GITHUB_ATOM),
     );
     b.runner.route(
-        "curl -fsSL --max-time 30 --max-filesize 1048576 https://hub.docker.com/v2/repositories/library/postgres/tags?page_size=100&ordering=last_updated",
+        "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 https://hub.docker.com/v2/repositories/library/postgres/tags?page_size=100&ordering=last_updated",
         ok(HUB_TAGS),
     );
     for (container, image) in [
@@ -1669,7 +1669,7 @@ fn versions_are_quiet_when_nothing_new_matches_and_silent_when_a_fetch_fails() {
     // Fails for a day: silent. After three weeks without success: a finding.
     let c = context(&b, NOW + 2 * 86_400, false);
     b.runner.route_error(
-        "curl -fsSL --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/immich-app/immich/releases/latest",
+        "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/immich-app/immich/releases/latest",
         "no network",
     );
     let results = checks::collect(&c);
@@ -1938,4 +1938,28 @@ fn a_job_that_failed_the_last_time_is_reported_until_it_succeeds() {
     assert!(find(&results, "job:previews").ok);
     crate::jobresult::record(&b.paths, "dyndns", 0, NOW - 10);
     assert!(find(&run_checks(&b, false), "job:dyndns").ok);
+}
+
+#[test]
+fn the_limits_default_to_the_constants_and_ignore_values_out_of_range() {
+    use crate::config::{Config, Value as V};
+    let none = Limits::from_config(&Config::with_values(vec![]));
+    assert_eq!(
+        (
+            none.backup_max_hours,
+            none.tls_min_days,
+            none.memory_min_mb,
+            none.inode_percent
+        ),
+        (36, 14, 300, 90)
+    );
+    let set = Limits::from_config(&Config::with_values(vec![
+        ("MONITOR_BACKUP_MAX_HOURS", V::Integer(60)),
+        ("MONITOR_TLS_MIN_DAYS", V::Integer(0)),
+        ("MONITOR_INODE_PERCENT", V::Integer(85)),
+    ]));
+    assert_eq!(
+        (set.backup_max_hours, set.tls_min_days, set.inode_percent),
+        (60, 14, 85)
+    );
 }

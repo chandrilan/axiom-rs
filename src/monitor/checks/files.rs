@@ -1,8 +1,7 @@
 //! Checks that read the marker files of the other AXIOM parts.
 
 use super::{
-    BACKUP_MAX_HOURS, BORG_CHECK_MAX_DAYS, Ctx, REBOOT_PENDING_GRACE, STALE_RUN_SECONDS,
-    TICK_MAX_AGE, TOOLS_MAX_DAYS,
+    BORG_CHECK_MAX_DAYS, Ctx, REBOOT_PENDING_GRACE, STALE_RUN_SECONDS, TICK_MAX_AGE, TOOLS_MAX_DAYS,
 };
 use crate::exec::PRODUCTION_PATH;
 use crate::monitor::CheckResult;
@@ -236,7 +235,7 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
             }
         }
         out.push(backup_marker(
-            now,
+            ctx,
             read_epoch(&success, "timestamp").map(|s| s.max(floor)),
             "backup:manual-borg",
             "the local backup marker is dated in the future",
@@ -345,7 +344,7 @@ fn archives_saved(ctx: &Ctx) -> Option<CheckResult> {
         .filter_map(|name| match times.get(name) {
             None => Some(format!("{name} (never)")),
             Some(at) => match marker_age(ctx.now, *at) {
-                Some(age) if age <= BACKUP_MAX_HOURS * 3600 => None,
+                Some(age) if age <= ctx.options.limits.backup_max_hours * 3600 => None,
                 Some(age) => Some(format!("{name} ({} h)", age / 3600)),
                 None => Some(format!("{name} (dated in the future)")),
             },
@@ -365,7 +364,7 @@ fn archives_saved(ctx: &Ctx) -> Option<CheckResult> {
 }
 
 fn backup_marker(
-    now: i64,
+    ctx: &Ctx,
     stamp: Option<i64>,
     key: &str,
     future: &str,
@@ -375,9 +374,9 @@ fn backup_marker(
 ) -> CheckResult {
     match stamp {
         None => CheckResult::not_yet(key, missing),
-        Some(s) => match marker_age(now, s) {
+        Some(s) => match marker_age(ctx.now, s) {
             None => CheckResult::fail_now(key, future),
-            Some(age) if age > BACKUP_MAX_HOURS * 3600 && !on_hold => {
+            Some(age) if age > ctx.options.limits.backup_max_hours * 3600 && !on_hold => {
                 CheckResult::fail_now(key, &format!("{old_prefix} {} h", age / 3600))
             }
             Some(_) => CheckResult::ok(key),
@@ -391,7 +390,7 @@ fn aio_backup(ctx: &Ctx, marker: &Path) -> CheckResult {
         return match read_epoch(marker, "timestamp") {
             None => CheckResult::fail_now(key, "the AIO backup marker is malformed or unreadable"),
             Some(_) => backup_marker(
-                ctx.now,
+                ctx,
                 read_epoch(marker, "timestamp").map(|s| s.max(pause_end(ctx, "nightly"))),
                 key,
                 "the AIO backup marker is dated in the future",
@@ -416,14 +415,16 @@ fn aio_backup(ctx: &Ctx, marker: &Path) -> CheckResult {
     if !repo.is_dir() {
         return CheckResult::fail_now(key, "the AIO repository path is missing");
     }
-    let window = Duration::from_secs(u64::try_from(BACKUP_MAX_HOURS * 3600).unwrap_or(0));
+    let window =
+        Duration::from_secs(u64::try_from(ctx.options.limits.backup_max_hours * 3600).unwrap_or(0));
     if recent_file(&repo, 1, window) || paused(ctx, "nightly") {
         CheckResult::ok(key)
     } else {
         CheckResult::fail_now(
             key,
             &format!(
-                "no file in the AIO repository changed for more than {BACKUP_MAX_HOURS} h (file time only; no confirmed marker exists yet)"
+                "no file in the AIO repository changed for more than {} h (file time only; no confirmed marker exists yet)",
+                ctx.options.limits.backup_max_hours
             ),
         )
     }
@@ -555,12 +556,13 @@ pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
             key,
             &format!("the newest Timeshift snapshot ({newest}) is dated in the future"),
         )
-    } else if age > BACKUP_MAX_HOURS * 3600 && !paused(ctx, "nightly") {
+    } else if age > ctx.options.limits.backup_max_hours * 3600 && !paused(ctx, "nightly") {
         CheckResult::fail_now(
             key,
             &format!(
-                "the newest Timeshift snapshot ({newest}) is {} h old (limit {BACKUP_MAX_HOURS} h)",
-                age / 3600
+                "the newest Timeshift snapshot ({newest}) is {} h old (limit {} h)",
+                age / 3600,
+                ctx.options.limits.backup_max_hours
             ),
         )
     } else {

@@ -13,11 +13,23 @@ use std::time::Duration;
 const MAX_BYTES: usize = 1 << 20;
 
 fn curl(runner: &dyn Runner, extra: &[&str], url: &str) -> Option<String> {
-    let mut args = vec!["-fsSL", "--max-time", "30", "--max-filesize", "1048576"];
+    // curl itself repeats after a transient failure (V-115): twice, 5 s apart.
+    let mut args = vec![
+        "-fsSL",
+        "--retry",
+        "2",
+        "--retry-delay",
+        "5",
+        "--retry-connrefused",
+        "--max-time",
+        "30",
+        "--max-filesize",
+        "1048576",
+    ];
     args.extend_from_slice(extra);
     args.push(url);
     let out = runner
-        .run(&Command::new("curl", &args, Duration::from_secs(40)))
+        .run(&Command::new("curl", &args, Duration::from_mins(2)))
         .ok()
         .filter(Output::success)?;
     (out.stdout.len() <= MAX_BYTES).then_some(out.stdout)

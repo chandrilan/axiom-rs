@@ -12,10 +12,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 type Key = fn(jiff::civil::DateTime) -> String;
-pub const KEEP_DAILY: usize = 7;
-pub const KEEP_WEEKLY: usize = 4;
-pub const KEEP_MONTHLY: usize = 6;
-pub const KEEP_STALE: usize = 3;
 const MANIFEST: &str = "OFFSITE-MANIFEST.txt";
 const MANIFEST_MAX_AGE: i64 = 43_200;
 const MONITOR_MAX_AGE: i64 = 7200;
@@ -239,13 +235,19 @@ pub struct Plan {
 /// stale snapshots beyond the newest `KEEP_STALE` are removed.
 #[must_use]
 pub fn retention(snapshots: &[Snapshot], stale_run: bool) -> Plan {
+    retention_with(snapshots, stale_run, super::Keep::default())
+}
+
+/// [`retention`] with the rules of `PULL_KEEP_*` (V-119).
+#[must_use]
+pub fn retention_with(snapshots: &[Snapshot], stale_run: bool, keep: super::Keep) -> Plan {
     let mut plan = Plan::default();
     if stale_run {
         let mut stale: Vec<&Snapshot> = snapshots.iter().filter(|s| s.stale).collect();
         stale.sort_by(|a, b| b.name.cmp(&a.name));
         plan.delete = stale
             .into_iter()
-            .skip(KEEP_STALE)
+            .skip(keep.stale)
             .map(|s| s.name.clone())
             .collect();
         plan.delete.sort();
@@ -255,12 +257,12 @@ pub fn retention(snapshots: &[Snapshot], stale_run: bool) -> Plan {
     good.sort_by(|a, b| b.name.cmp(&a.name));
     let mut kept: BTreeSet<&str> = BTreeSet::new();
     let rules: [(usize, Key); 3] = [
-        (KEEP_DAILY, |d| d.date().to_string()),
-        (KEEP_WEEKLY, |d| {
+        (keep.daily, |d| d.date().to_string()),
+        (keep.weekly, |d| {
             let w = d.date().iso_week_date();
             format!("{}-{:02}", w.year(), w.week())
         }),
-        (KEEP_MONTHLY, |d| format!("{}-{:02}", d.year(), d.month())),
+        (keep.monthly, |d| format!("{}-{:02}", d.year(), d.month())),
     ];
     let mut counts = [0usize; 3];
     for (index, (limit, key)) in rules.iter().enumerate() {
@@ -689,7 +691,7 @@ impl Pi<'_> {
                 "the new snapshot is not the newest valid one; retention was skipped.".to_owned(),
             );
         }
-        let plan = retention(&all, stale_run);
+        let plan = retention_with(&all, stale_run, self.link.keep);
         let mut removed = 0;
         let mut failed = None;
         for name in &plan.delete {
@@ -709,8 +711,13 @@ impl Pi<'_> {
             format!("{kept} snapshot(s) ({stale_kept} of them stale; the good ones are untouched)")
         } else {
             format!(
-                "{kept} snapshot(s) ({}/{}/{}; rule {KEEP_DAILY}/{KEEP_WEEKLY}/{KEEP_MONTHLY})",
-                plan.daily, plan.weekly, plan.monthly
+                "{kept} snapshot(s) ({}/{}/{}; rule {}/{}/{})",
+                plan.daily,
+                plan.weekly,
+                plan.monthly,
+                self.link.keep.daily,
+                self.link.keep.weekly,
+                self.link.keep.monthly
             )
         };
         summary.insert_str(0, &format!("{head}\n"));
@@ -738,6 +745,7 @@ impl Pi<'_> {
     /// would remove. No transfer, no snapshot, no state, no message. The
     /// process exit status: 0 if a pull could start now, else 1.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn pull_dry(&self) -> i32 {
         let Ok(Some(_lock)) = self.lock("offsite-pull") else {
             (self.say)("offsite-pull: another run is still active; this start does nothing.");
@@ -813,14 +821,17 @@ impl Pi<'_> {
         }
         if disk.is_ok() {
             let (all, foreign) = self.valid_snapshots();
-            let plan = retention(&all, false);
+            let plan = retention_with(&all, false, self.link.keep);
             say(&format!(
-                "plan    {} snapshot(s) now; the next pull would create {name} and remove {} ({}/{}/{}; rule {KEEP_DAILY}/{KEEP_WEEKLY}/{KEEP_MONTHLY})",
+                "plan    {} snapshot(s) now; the next pull would create {name} and remove {} ({}/{}/{}; rule {}/{}/{})",
                 all.len(),
                 plan.delete.len(),
                 plan.daily,
                 plan.weekly,
-                plan.monthly
+                plan.monthly,
+                self.link.keep.daily,
+                self.link.keep.weekly,
+                self.link.keep.monthly
             ));
             for old in &plan.delete {
                 say(&format!("        would remove {old}"));

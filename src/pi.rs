@@ -16,6 +16,27 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How many snapshots of the Pi are kept (`PULL_KEEP_*`, V-119).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keep {
+    pub daily: usize,
+    pub weekly: usize,
+    pub monthly: usize,
+    /// Stale snapshots kept when a stale pull is the newest.
+    pub stale: usize,
+}
+
+impl Default for Keep {
+    fn default() -> Self {
+        Self {
+            daily: 7,
+            weekly: 4,
+            monthly: 6,
+            stale: 3,
+        }
+    }
+}
+
 /// How the Pi reaches the server (V-119): the defaults are what the Pi
 /// always used; `OFFSITE_*` and `PULL_*` in `config.toml` override them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +50,7 @@ pub struct Link {
     pub limit: u64,
     /// Seconds without data after which rsync gives up (as text for rsync).
     pub idle: String,
+    pub keep: Keep,
 }
 
 impl Default for Link {
@@ -39,6 +61,7 @@ impl Default for Link {
             key: "/home/pi/.ssh/offsite-backup".to_owned(),
             limit: 72_000,
             idle: "900".to_owned(),
+            keep: Keep::default(),
         }
     }
 }
@@ -84,6 +107,17 @@ impl Link {
         if let Some(minutes) = ranged("PULL_IDLE_MINUTES", 1, 60)? {
             link.idle = (minutes * 60).to_string();
         }
+        let count =
+            |key: &str, low: u64, high: u64, into: &mut usize| -> crate::error::Result<()> {
+                if let Some(v) = ranged(key, low, high)? {
+                    *into = usize::try_from(v).unwrap_or(*into);
+                }
+                Ok(())
+            };
+        count("PULL_KEEP_DAILY", 1, 365, &mut link.keep.daily)?;
+        count("PULL_KEEP_WEEKLY", 0, 104, &mut link.keep.weekly)?;
+        count("PULL_KEEP_MONTHLY", 0, 120, &mut link.keep.monthly)?;
+        count("PULL_KEEP_STALE", 1, 30, &mut link.keep.stale)?;
         Ok(link)
     }
 }

@@ -95,6 +95,7 @@ fn the_link_defaults_hold_and_the_settings_are_checked() {
         ("OFFSITE_PORT", V::Text("22".into())),
         ("PULL_LIMIT_HOURS", V::Integer(5)),
         ("PULL_IDLE_MINUTES", V::Integer(10)),
+        ("PULL_KEEP_DAILY", V::Integer(14)),
     ]);
     let link = Link::from_config(&set).unwrap();
     assert_eq!(
@@ -106,6 +107,7 @@ fn the_link_defaults_hold_and_the_settings_are_checked() {
         ),
         ("puller@example.org", "22", 5 * 3600, "600")
     );
+    assert_eq!((link.keep.daily, link.keep.weekly), (14, 4));
 
     for (key, value) in [
         ("OFFSITE_TARGET", V::Text("-oProxyCommand=x".into())),

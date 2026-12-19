@@ -44,9 +44,60 @@ pub(crate) const LOAD_FACTOR: f64 = 2.0;
 pub(crate) const MEMORY_MIN_MB: u64 = 300;
 pub(crate) const INODE_LIMIT: u64 = 90;
 
+/// The limits of the checks that `config.toml` may change (V-119); the
+/// defaults are the constants above.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// `MONITOR_BACKUP_MAX_HOURS`: age of the newest backup or snapshot.
+    pub backup_max_hours: i64,
+    /// `MONITOR_TLS_MIN_DAYS`: days a certificate must still be valid.
+    pub tls_min_days: i64,
+    /// `MONITOR_MEMORY_MIN_MB`: free memory below which the check fails.
+    pub memory_min_mb: u64,
+    /// `MONITOR_INODE_PERCENT`: inode use at which the check fails.
+    pub inode_percent: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            backup_max_hours: BACKUP_MAX_HOURS,
+            tls_min_days: TLS_MIN_DAYS,
+            memory_min_mb: MEMORY_MIN_MB,
+            inode_percent: INODE_LIMIT,
+        }
+    }
+}
+
+impl Limits {
+    /// A value outside its range counts as unset.
+    #[must_use]
+    pub fn from_config(config: &Config) -> Self {
+        let mut limits = Self::default();
+        let pick = |key: &str, low: u64, high: u64| {
+            config.integer(key).filter(|v| (low..=high).contains(v))
+        };
+        let signed = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+        if let Some(v) = pick("MONITOR_BACKUP_MAX_HOURS", 6, 720) {
+            limits.backup_max_hours = signed(v);
+        }
+        if let Some(v) = pick("MONITOR_TLS_MIN_DAYS", 1, 60) {
+            limits.tls_min_days = signed(v);
+        }
+        if let Some(v) = pick("MONITOR_MEMORY_MIN_MB", 50, 8192) {
+            limits.memory_min_mb = v;
+        }
+        if let Some(v) = pick("MONITOR_INODE_PERCENT", 50, 99) {
+            limits.inode_percent = v;
+        }
+        limits
+    }
+}
+
 /// Settings that come from `config.toml` and are only read here.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
+    pub limits: Limits,
     pub aio_borg_repo: Option<PathBuf>,
     /// `BORG_REPO`.
     pub borg_repo: Option<PathBuf>,
@@ -80,6 +131,7 @@ impl Options {
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
         Self {
+            limits: Limits::from_config(config),
             aio_borg_repo: config
                 .text("AIO_BORG_REPO")
                 .filter(|v| !v.is_empty())

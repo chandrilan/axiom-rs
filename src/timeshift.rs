@@ -35,7 +35,8 @@ use std::time::Duration;
 
 /// Comment prefix of AXIOM's snapshots.
 pub const COMMENT_PREFIX: &str = "axiom nightly";
-const CREATE_LIMIT: Duration = Duration::from_hours(1);
+/// Default of `TIMESHIFT_CREATE_LIMIT_MINUTES`.
+const CREATE_LIMIT_MINUTES: u64 = 60;
 const DELETE_LIMIT: Duration = Duration::from_mins(30);
 const LIST_LIMIT: Duration = Duration::from_mins(5);
 /// Pauses before the second, third and fourth attempt of `timeshift --create`
@@ -67,6 +68,9 @@ pub struct Settings {
     /// Pauses before the second, third, … attempt of `timeshift --create`
     /// (`TIMESHIFT_RETRY_PAUSES`, V-115).
     pub retry_pauses: Vec<Duration>,
+    /// How long `timeshift --create` may run (`TIMESHIFT_CREATE_LIMIT_MINUTES`,
+    /// 5-360, V-119).
+    pub create_limit: Duration,
 }
 
 /// Reads a plan of pauses: seconds separated by commas, at most six, each
@@ -113,6 +117,12 @@ impl Settings {
                 .text("TIMESHIFT_RETRY_PAUSES")
                 .and_then(parse_pauses)
                 .unwrap_or_else(|| CREATE_PAUSES.to_vec()),
+            create_limit: Duration::from_mins(
+                config
+                    .integer("TIMESHIFT_CREATE_LIMIT_MINUTES")
+                    .filter(|v| (5..=360).contains(v))
+                    .unwrap_or(CREATE_LIMIT_MINUTES),
+            ),
         }
     }
 
@@ -126,6 +136,7 @@ impl Settings {
             snapshot_dir: paths.backup_mount().join("timeshift/snapshots"),
             min_free_gib: MIN_FREE_GIB_DEFAULT,
             retry_pauses: CREATE_PAUSES.to_vec(),
+            create_limit: Duration::from_mins(CREATE_LIMIT_MINUTES),
         }
     }
 
@@ -374,10 +385,10 @@ fn snapshot_pausing(
             "--comments",
             &comment,
         ],
-        CREATE_LIMIT,
+        settings.create_limit,
     );
     let output = create_with_retries(env, settings, &create, sleep)?;
-    if let Some(reason) = stopped_reason(CREATE_LIMIT, &output) {
+    if let Some(reason) = stopped_reason(settings.create_limit, &output) {
         return Err(failure(None).fail(&format!("timeshift --create {reason}")));
     }
     let code = status_number(&output);
@@ -454,14 +465,17 @@ fn create_with_retries(
             Err(error) => return Attempt::Abort(Err((false, error))),
             Ok(out) => out,
         };
-        let crashed = matches!(out.status, Status::Signaled(_)) && out.elapsed < CREATE_LIMIT;
+        let crashed =
+            matches!(out.status, Status::Signaled(_)) && out.elapsed < settings.create_limit;
         let problem = match out.status {
             Status::Signaled(signal) if crashed => Some(format!(
                 "timeshift --create crashed with {} after {}s",
                 signal_name(signal),
                 out.elapsed.as_secs()
             )),
-            Status::Exited(code) if code != 0 && stopped_reason(CREATE_LIMIT, &out).is_none() => {
+            Status::Exited(code)
+                if code != 0 && stopped_reason(settings.create_limit, &out).is_none() =>
+            {
                 Some(format!(
                     "timeshift --create ended with status {code} after {}s",
                     out.elapsed.as_secs()
@@ -470,7 +484,7 @@ fn create_with_retries(
             _ => None,
         };
         let Some(problem) = problem else {
-            return if stopped_reason(CREATE_LIMIT, &out).is_some() || out.success() {
+            return if stopped_reason(settings.create_limit, &out).is_some() || out.success() {
                 // done, or a timeout: the caller names it
                 Attempt::Done(Ok(out))
             } else {
@@ -522,7 +536,7 @@ fn create_with_retries(
             .note_incident(kind, &note, kernel_log.as_deref());
     }
     let timed_out = matches!(output.status, Status::TimedOut | Status::Exited(124 | 137))
-        || output.elapsed >= CREATE_LIMIT;
+        || output.elapsed >= settings.create_limit;
     if !worked && tried > 1 && !timed_out && !problems.is_empty() {
         let reason = format!(
             "{}, on all {tried} attempts",

@@ -1,10 +1,7 @@
 //! Checks of running things: Docker, stacks, systemd, storage, RAID,
 //! resources, HTTP and TLS.
 
-use super::{
-    AIO_CORE_CONTAINERS, Ctx, DEFAULT_SERVICES, INODE_LIMIT, LOAD_FACTOR, MEMORY_MIN_MB,
-    TLS_MIN_DAYS,
-};
+use super::{AIO_CORE_CONTAINERS, Ctx, DEFAULT_SERVICES, LOAD_FACTOR};
 use crate::exec::{Command, Output, Status};
 use crate::monitor::{CheckResult, HttpEntry};
 use std::collections::BTreeSet;
@@ -368,10 +365,9 @@ fn space(ctx: &Ctx, specs: &[(String, u64)]) -> Vec<CheckResult> {
         match inode_output {
             Some(text) if df_has_no_inodes(&text) => out.push(CheckResult::ok(&key)),
             Some(text) => match df_percent(&text) {
-                Some(i) if i >= INODE_LIMIT => out.push(CheckResult::fail_now(
-                    &key,
-                    &format!("{i}% of the inodes are used"),
-                )),
+                Some(i) if i >= ctx.options.limits.inode_percent => out.push(
+                    CheckResult::fail_now(&key, &format!("{i}% of the inodes are used")),
+                ),
                 Some(_) => out.push(CheckResult::ok(&key)),
                 None => out.push(CheckResult::fail(&key, "the inode usage cannot be read")),
             },
@@ -484,7 +480,7 @@ pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
             "res:memory",
             "available memory cannot be read",
         )),
-        Some(mb) if mb < MEMORY_MIN_MB => out.push(CheckResult::fail(
+        Some(mb) if mb < ctx.options.limits.memory_min_mb => out.push(CheckResult::fail(
             "res:memory",
             &format!("only {mb} MB of memory are available"),
         )),
@@ -606,7 +602,7 @@ pub(super) fn tls(ctx: &Ctx, host: &str) -> CheckResult {
         return CheckResult::fail(&key, "the certificate cannot be read");
     };
     let days = (expiry - ctx.now) / 86_400;
-    if days < TLS_MIN_DAYS {
+    if days < ctx.options.limits.tls_min_days {
         CheckResult::fail_now(&key, &format!("the certificate expires in {days} days"))
     } else {
         CheckResult::ok(&key)
