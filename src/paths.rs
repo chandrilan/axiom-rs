@@ -34,6 +34,12 @@ impl Paths {
         self.join("etc/axiom")
     }
 
+    /// The definition of the services (`/etc/axiom/services.toml`, V-134).
+    #[must_use]
+    pub fn services_file(&self) -> PathBuf {
+        self.config_dir().join("services.toml")
+    }
+
     /// One file per watched software (`/etc/axiom/versions.d`, V-093).
     #[must_use]
     pub fn versions_dir(&self) -> PathBuf {

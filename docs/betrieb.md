@@ -119,6 +119,10 @@ Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite
 
 AXIOM entscheidet allein, was bleibt: `BACKUP_KEEP_DAILY` (30) und `BACKUP_KEEP_MONTHLY` (6). Liegen AXIOMs Archive und die von AIO im selben Repository, werden beide als gemeinsamer Sicherungsstand behandelt und gemeinsam abgelaufen (`borg delete`, danach `borg compact`). Damit AIO nicht vorher selbst löscht, setzt man im Master-Container `BORG_RETENTION_POLICY="--keep-within=3650d"` (Container danach neu anlegen; es gehen keine Daten verloren).
 
+## Dienste in `services.toml` umziehen (V-134, V-140)
+
+Die `[[service]]`-Blöcke aus `config.toml` in `/etc/axiom/services.toml` ausschneiden (Rechte 0600 wie `config.toml`), danach `[backup] targets` und alle `[[compose]]` aus `config.toml` löschen: sie folgen aus den Diensten. Pfade, die bisher nur unter `targets` standen, kommen in einen Dienst ohne `compose` (z. B. `rest`). Prüfen: `sudo axiom lists validate && sudo axiom backup run --dry-run`; die Liste der Compose-Dateien im Plan zeigt die abgeleitete Startreihenfolge.
+
 ## Einen Sicherungsstand durchsuchen (V-139)
 
 `sudo axiom restore mount 20261218 --to /mnt/stand` hängt die Archive dieses Tages (AXIOM je Dienst und AIO) gemeinsam, schreibgeschützt und unter den ursprünglichen Pfaden ein; `latest` nimmt den jüngsten Tag. Danach wieder `sudo axiom restore umount /mnt/stand`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet.

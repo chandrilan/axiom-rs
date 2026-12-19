@@ -192,8 +192,16 @@ impl Config {
     }
 }
 
-/// The tables of `config.toml` that hold the lists (`lists`, `monitor`).
-const LIST_TABLES: [&str; 5] = ["backup", "healthcheck", "compose", "monitor", "updates"];
+/// The tables of `config.toml` that hold the lists (`backup`, `compose`,
+/// `service`, `healthcheck`, `monitor`, `updates`).
+const LIST_TABLES: [&str; 6] = [
+    "backup",
+    "healthcheck",
+    "compose",
+    "service",
+    "monitor",
+    "updates",
+];
 
 fn file_name(kind: Kind) -> &'static str {
     match kind {

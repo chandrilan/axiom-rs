@@ -170,12 +170,185 @@ pub fn config_file(paths: &Paths) -> std::path::PathBuf {
     paths.config_dir().join("config.toml")
 }
 
-/// Reads `config.toml` as a TOML table (a regular file, no symbolic link).
+/// Reads `config.toml` as a TOML table (a regular file, no symbolic link)
+/// with the definition of the services completed: `services.toml` if there
+/// is one, and the backup targets and the managed Compose files derived from
+/// the services if `config.toml` does not list them itself (V-134, V-140).
 ///
 /// # Errors
 /// Configuration error (exit 3) if the file is missing, not a regular file
-/// or not valid TOML.
+/// or not valid TOML, or if the definition is given twice.
 pub fn read_config(paths: &Paths) -> Result<toml::Table> {
+    let mut table = read_plain_config(paths)?;
+    let file = services_file(paths);
+    let shown = config_file(paths).display().to_string();
+    let services = match fs::symlink_metadata(&file) {
+        Err(_) => None,
+        Ok(meta) if meta.file_type().is_file() => {
+            let text = fs::read_to_string(&file)
+                .map_err(|e| Error::config(format!("{}: {e}", file.display())))?;
+            let parsed = text
+                .parse::<toml::Table>()
+                .map_err(|e| Error::config(format!("{}: {}", file.display(), e.message())))?;
+            Some((file.display().to_string(), parsed))
+        }
+        Ok(_) => {
+            return Err(Error::config(format!(
+                "{} must be a regular file.",
+                file.display()
+            )));
+        }
+    };
+    complete_definition(&mut table, services, &shown)?;
+    Ok(table)
+}
+
+/// The file with the definition of the services.
+#[must_use]
+pub fn services_file(paths: &Paths) -> std::path::PathBuf {
+    paths.services_file()
+}
+
+/// One definition (V-140): the services say which Compose projects and paths
+/// the backup has. With `services.toml` the file is the definition and
+/// `config.toml` must not repeat any of it; without it `[[service]]` may
+/// stay in `config.toml`. Targets and the managed Compose list that are not
+/// written are derived (Compose files foundations first: a service starts
+/// after those it needs).
+fn complete_definition(
+    table: &mut toml::Table,
+    file: Option<(String, toml::Table)>,
+    shown: &str,
+) -> Result<()> {
+    if let Some((name, found)) = file {
+        if let Some(key) = found.keys().find(|k| k.as_str() != "service") {
+            return Err(Error::config(format!(
+                "{name}: unknown key {key}; the file holds [[service]] tables only."
+            )));
+        }
+        for (key, present) in [
+            ("[[service]]", table.contains_key("service")),
+            ("[[compose]]", table.contains_key("compose")),
+            (
+                "backup.targets",
+                table
+                    .get("backup")
+                    .and_then(toml::Value::as_table)
+                    .is_some_and(|t| t.contains_key("targets")),
+            ),
+        ] {
+            if present {
+                return Err(Error::config(format!(
+                    "{shown}: {key} must not be here when {name} exists: the services are defined once. Remove it (it follows from the services)."
+                )));
+            }
+        }
+        if let Some(services) = found.get("service") {
+            table.insert("service".to_owned(), services.clone());
+        }
+    }
+    let Some(items) = table.get("service").and_then(toml::Value::as_array) else {
+        return Ok(());
+    };
+    let service = |item: &toml::Value| item.as_table().cloned();
+    let defs: Vec<toml::Table> = items.iter().filter_map(service).collect();
+    let mut paths: Vec<toml::Value> = Vec::new();
+    for def in &defs {
+        for path in def
+            .get("paths")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if path.is_str() && !paths.contains(path) {
+                paths.push(path.clone());
+            }
+        }
+    }
+    let has_targets = table
+        .get("backup")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|t| t.contains_key("targets"));
+    if !has_targets && !paths.is_empty() {
+        let mut backup = table
+            .get("backup")
+            .and_then(toml::Value::as_table)
+            .cloned()
+            .unwrap_or_default();
+        backup.insert("targets".to_owned(), toml::Value::Array(paths));
+        table.insert("backup".to_owned(), toml::Value::Table(backup));
+    }
+    if !table.contains_key("compose") {
+        let files: Vec<toml::Value> = startup_order(&defs)
+            .into_iter()
+            .map(|file| {
+                let mut entry = toml::Table::new();
+                entry.insert("file".to_owned(), toml::Value::String(file));
+                toml::Value::Table(entry)
+            })
+            .collect();
+        if !files.is_empty() {
+            table.insert("compose".to_owned(), toml::Value::Array(files));
+        }
+    }
+    Ok(())
+}
+
+/// The Compose files of the services in startup order: what a service needs
+/// comes before it; otherwise the order of the file. A cycle is cut where it
+/// closes (`service_defs` reports nothing about it: the services of a cycle
+/// are stopped together anyway).
+fn visit(
+    index: usize,
+    defs: &[toml::Table],
+    names: &[Option<String>],
+    done: &mut Vec<String>,
+    visiting: &mut Vec<usize>,
+    files: &mut Vec<String>,
+) {
+    let Some(own) = names[index].clone() else {
+        return;
+    };
+    if done.contains(&own) || visiting.contains(&index) {
+        return;
+    }
+    visiting.push(index);
+    for need in defs[index]
+        .get("needs")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+    {
+        if let Some(other) = names.iter().position(|n| n.as_deref() == Some(need)) {
+            visit(other, defs, names, done, visiting, files);
+        }
+    }
+    visiting.pop();
+    done.push(own);
+    if let Some(file) = defs[index].get("compose").and_then(toml::Value::as_str)
+        && !files.iter().any(|f| f == file)
+    {
+        files.push(file.to_owned());
+    }
+}
+
+fn startup_order(defs: &[toml::Table]) -> Vec<String> {
+    let name = |d: &toml::Table| {
+        d.get("name")
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
+    };
+    let mut done: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
+    let names: Vec<Option<String>> = defs.iter().map(name).collect();
+    for index in 0..defs.len() {
+        visit(index, defs, &names, &mut done, &mut Vec::new(), &mut files);
+    }
+    files
+}
+
+fn read_plain_config(paths: &Paths) -> Result<toml::Table> {
     let file = config_file(paths);
     let regular = fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
     let text = if regular {
@@ -941,5 +1114,118 @@ exclude = ["/c/compose.yml"]
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    // --- one definition of the services (V-134, V-140) ----------------------
+
+    const SERVICES: &str = "\
+[[service]]
+name = \"nextcloud\"
+compose = \"/opt/docker/nextcloud/compose.yml\"
+paths = [\"/opt/docker/nextcloud\"]
+needs = [\"db\"]
+
+[[service]]
+name = \"db\"
+compose = \"/opt/docker/db/compose.yml\"
+paths = [\"/opt/docker/db\", \"/var/lib/db\"]
+
+[[service]]
+name = \"etc\"
+paths = [\"/etc/axiom\"]
+";
+
+    #[test]
+    fn services_in_the_config_define_targets_and_the_startup_order() {
+        let b = Bench::new();
+        write_list(&b, "config.toml", SERVICES);
+        let targets = entries_quiet(&b.paths, List::BackupTargets, false).unwrap();
+        assert_eq!(
+            targets,
+            [
+                "/opt/docker/nextcloud",
+                "/opt/docker/db",
+                "/var/lib/db",
+                "/etc/axiom"
+            ]
+        );
+        // The database comes first although it is written second.
+        let compose = entries_quiet(&b.paths, List::ManagedCompose, false).unwrap();
+        assert_eq!(
+            compose,
+            [
+                "/opt/docker/db/compose.yml",
+                "/opt/docker/nextcloud/compose.yml"
+            ]
+        );
+        let defs = service_defs_of(&b.paths).unwrap();
+        assert_eq!(defs.len(), 3);
+        assert_eq!(defs[2].compose, None, "a service of paths only");
+    }
+
+    #[test]
+    fn the_file_of_the_services_is_the_definition_and_the_config_does_not_repeat_it() {
+        let b = Bench::new();
+        write_list(&b, "config.toml", "HOSTNAME = \"srv\"\n");
+        write_list(&b, "services.toml", SERVICES);
+        let defs = service_defs_of(&b.paths).unwrap();
+        assert_eq!(defs[0].name, "nextcloud");
+        assert_eq!(
+            entries_quiet(&b.paths, List::BackupTargets, false)
+                .unwrap()
+                .len(),
+            4
+        );
+        for (extra, key) in [
+            ("[backup]\ntargets = [\"/etc\"]\n", "backup.targets"),
+            ("[[compose]]\nfile = \"/a/compose.yml\"\n", "[[compose]]"),
+            (
+                "[[service]]\nname = \"x\"\npaths = [\"/x\"]\n",
+                "[[service]]",
+            ),
+        ] {
+            write_list(&b, "config.toml", extra);
+            let error = read_config(&b.paths).unwrap_err();
+            assert!(
+                error.message().contains(key) && error.message().contains("defined once"),
+                "{key}: {}",
+                error.message()
+            );
+        }
+        write_list(&b, "config.toml", "");
+        write_list(&b, "services.toml", "HOSTNAME = \"x\"\n");
+        assert!(
+            read_config(&b.paths)
+                .unwrap_err()
+                .message()
+                .contains("unknown key HOSTNAME")
+        );
+        write_list(&b, "services.toml", "= broken");
+        assert!(read_config(&b.paths).is_err());
+    }
+
+    #[test]
+    fn written_targets_and_compose_files_stay_as_they_are_and_are_still_checked() {
+        let b = Bench::new();
+        write_list(
+            &b,
+            "config.toml",
+            &format!(
+                "[backup]\ntargets = [\"/opt/docker\", \"/var/lib/db\", \"/etc/axiom\"]\n\n[[compose]]\nfile = \"/opt/docker/nextcloud/compose.yml\"\n\n[[compose]]\nfile = \"/opt/docker/db/compose.yml\"\n\n{SERVICES}"
+            ),
+        );
+        let compose = entries_quiet(&b.paths, List::ManagedCompose, false).unwrap();
+        assert_eq!(
+            compose[0], "/opt/docker/nextcloud/compose.yml",
+            "the written order wins"
+        );
+        assert_eq!(service_defs_of(&b.paths).unwrap().len(), 3);
+        // Without services nothing is derived: the old setup is untouched.
+        write_list(&b, "config.toml", "[backup]\ntargets = [\"/a\"]\n");
+        assert_eq!(
+            entries_quiet(&b.paths, List::BackupTargets, false).unwrap(),
+            ["/a"]
+        );
+        assert!(entries_quiet(&b.paths, List::ManagedCompose, false).is_err());
     }
 }

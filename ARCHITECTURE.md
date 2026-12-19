@@ -77,6 +77,17 @@ Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwur
 
 Schnittstellen zur Außenwelt (`Runner`, `Http`, `Notify`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein (`RoutedRunner` antwortet je Kommandozeile, `RecordingNotify` merkt sich Meldungen).
 
+## Dienste und Sicherung als ein Entwurf (V-123, V-134, V-140, V-143)
+
+Vier Vorschläge sind ein Ablauf, kein Satz unabhängiger Funktionen:
+
+1. **Definition (V-134, V-140).** `services.toml` ist die einzige Quelle: je Dienst Name, optional Compose-Projekt, Pfade, `needs`. `lists::read_config` leitet daraus die Sicherungsziele und die Startreihenfolge der Compose-Dateien ab; alle anderen Teile lesen nur diese abgeleiteten Listen (`lists::entries`, `lists::service_defs_of`), niemand kennt eine zweite Definition.
+2. **Ablauf (V-123).** `backup::Lists::groups` bildet aus `needs` Gruppen. Je Gruppe: stoppen, je Dienst ein Archiv sichern, starten. Ein Fehler eines Dienstes bricht die anderen nicht ab, er wird wieder gestartet.
+3. **Zustand (V-143).** Der Plan (`backup-services`) hält je Compose-Datei fest, wie weit sie ist (`found` … `started`), jeweils vor und nach der Aktion; er ist die einzige Wahrheit darüber, was nach einem Absturz wieder zu starten ist (Boot-Recovery). Er nutzt dieselben Namen wie die Definition.
+4. **Prüfung (V-140, V-141).** Aus der Definition folgen die erwarteten Archive; nach dem Lauf hält das Manifest `last-backup-archives` fest, was gesichert wurde, ein fehlendes oder leeres Archiv ist ein Vorfall, der Monitor prüft `backup:archives`. Die Aufbewahrung gilt je Sicherungsstand (alle Archive eines Laufs bleiben oder gehen gemeinsam).
+
+Bewusst nicht: eine Prüfung je Pfad (`borg list` über große Archive ist teuer; ein Pfad ohne Dateien zeigt sich als leeres Archiv). Variante B von V-123 (ein Archiv über Snapshots) bleibt `later`, die Zuordnung der Definition würde sie tragen.
+
 ## Fluss eines verändernden Laufs
 
 1. `Locks::maintenance()` (belegt: Lauf überspringen), 2. `RunState::begin` (alter Marker: Abbruch), 3. Phasen mit `set_phase`, Werkzeuge über `Runner`, Ereignisse in `History`, Meldungen über `Notifier`, 4. `finish` nach geprüften Nachbedingungen, sonst `conclude` beim Beenden.

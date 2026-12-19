@@ -71,17 +71,8 @@ file = "/opt/docker/caddy/compose.yml"
 [[compose]]
 file = "/opt/docker/nextcloud/compose.yml"
 
-# Optional (V-123 A, V-134): ohne [[service]] wird alles gemeinsam gestoppt und
-# in einem Archiv gesichert. Mit [[service]] bekommt jeder Dienst sein Archiv
-# `<datum>_<zeit>-<host>-<name>` (UTC, wie bei AIO); `needs` heißt: wird zusammen mit dem anderen
-# Dienst gestoppt (konsistent), aber jeder behält sein eigenes Archiv. Jede
-# verwaltete Compose-Datei gehört zu genau einem Dienst; Pfade, die kein Dienst
-# beansprucht, kommen ohne Stopp in das Archiv `rest`.
-[[service]]
-name = "nextcloud"
-compose = "/opt/docker/nextcloud/compose.yml"     # fehlt bei Diensten ohne Compose-Projekt
-paths = ["/opt/docker/nextcloud"]
-needs = []
+# Dienste (V-123 A, V-134, V-140): siehe den Abschnitt „Dienste“ unten. Mit
+# Diensten entfallen `targets` und `[[compose]]`: sie ergeben sich aus ihnen.
 
 [updates]
 exclude = ["/opt/docker/example/compose.yml"]     # verwaltete Projekte, die das Container-Update auslässt
@@ -109,6 +100,32 @@ remind_hours = 12            # Stunden bis zur Erinnerung (0–168, 0 = keine)
 ```
 
 Ohne Regel gelten `MONITOR_THRESHOLD` und `MONITOR_REMIND_HOURS`. Eine Regel ohne `enabled = false`, `threshold` und `remind_hours` ist ein Fehler (sie bewirkte nichts), ebenso doppelte Namen. Die Prüfungen des Monitors selbst (`monitor:…`, `hang:…`) lassen sich nicht abschalten oder ändern: ein Monitor, der sich selbst stummschaltet, kann das nicht melden. Der Prüflauf selbst läuft weiter; die Regel verwirft nur das Ergebnis, `monitor run --dry-run` zählt die abgeschalteten.
+
+## Dienste (`services.toml`)
+
+Ohne Dienste wird alles gemeinsam gestoppt und in einem Archiv gesichert (so bleibt ein alter Aufbau gültig, mit `[backup] targets` und `[[compose]]`). Mit Diensten gibt es **eine** Definition: sie steht in `/etc/axiom/services.toml` (oder, wer keine zweite Datei will, als `[[service]]` in `config.toml`) und enthält nur `[[service]]`-Tabellen.
+
+```toml
+[[service]]
+name = "nextcloud"                                # 1-40 Zeichen: Buchstaben, Ziffern, . _ -
+compose = "/opt/docker/nextcloud/compose.yml"     # fehlt bei Diensten ohne Compose-Projekt
+paths = ["/opt/docker/nextcloud"]                 # was gesichert wird, solange der Dienst steht
+needs = ["db"]                                    # braucht den Dienst db
+
+[[service]]
+name = "db"
+compose = "/opt/docker/db/compose.yml"
+paths = ["/opt/docker/db", "/var/lib/db"]
+
+[[service]]
+name = "etc"                                      # nur Pfade: wird nicht gestoppt, nur gesichert
+paths = ["/etc/axiom"]
+```
+
+- **Sicherungsziele und Startreihenfolge folgen aus den Diensten.** `[backup] targets` und `[[compose]]` dürfen dann nicht mehr in `config.toml` stehen (bei `services.toml` ein Fehler mit dem Namen des Schlüssels). Gestartet wird so, dass ein Dienst nach denen kommt, die er braucht (`needs`: die Datenbank vor Nextcloud), gestoppt in umgekehrter Reihenfolge; sonst gilt die Reihenfolge der Datei.
+- Dienste, die über `needs` zusammenhängen, werden gemeinsam gestoppt und nacheinander gesichert; jeder behält sein Archiv `<datum>_<zeit>-<host>-<name>` (UTC wie bei AIO). Ein Fehler bei einem Dienst stoppt die anderen nicht; er wird trotzdem wieder gestartet.
+- Jede Compose-Datei und jeder Pfad gehört zu genau einem Dienst. Pfade, die zu keinem Dienst gehören, gehören in einen Dienst ohne `compose` (z. B. `rest`): so steht jedes Ziel in der Definition und die Vollständigkeitsprüfung (`backup:archives`) kennt es.
+- Wer `[backup] targets` und `[[compose]]` selbst schreibt, behält deren Reihenfolge; `axiom lists validate` prüft dann, dass beides zu den Diensten passt.
 
 ## Zeitplan
 
