@@ -4,6 +4,7 @@
 
 Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.2.7 wurde nie veröffentlicht), erscheint im nächsten Gesamtrelease ganz am Ende.
 
+- docs: `docs/plan.md` aufgelöst (V-148); der Stand der Vorschläge steht allein in `docs/proposals.md`.
 - refactor(backup)!: Der Altbetrieb mit zwei Borg-Repositorys ist gestrichen (V-122): ein Repository (`BORG_REPO`, das von AIO), `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` entfallen (`axiom check` nennt sie), `axiom restore --repo` entfällt, der Pi und der Offsite-Export kennen nur noch dieses Repository, `BORG_REPO` muss `<Backup-Mount>/<Ordner>/borg` sein. Neuer Ablauf zum Aufräumen von `manual-borg` und für V-132 in `docs/betrieb.md`.
 - feat(aio): `axiom check` erkennt `BORG_APPEND_ONLY=true` am Master-Container (AIO legt dann nur noch Archive an, kein Prune und kein Compact) und warnt nur noch, wenn das fehlt (V-142).
 - feat(backup): Eine Definition der Dienste (V-134, V-140): `/etc/axiom/services.toml` (oder `[[service]]` in `config.toml`) ist die einzige Quelle; Sicherungsziele (`backup.targets`) und die Startreihenfolge der Compose-Dateien folgen daraus (ein Dienst startet nach denen, die er braucht), eine zweite Definition in `config.toml` neben `services.toml` ist ein Fehler. Der Entwurf von Definition, Ablauf, Zustand und Prüfung steht in `ARCHITECTURE.md`. `[[service]]` ist keine unbekannte Einstellung mehr.

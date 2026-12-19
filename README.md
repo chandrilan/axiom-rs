@@ -104,7 +104,6 @@ Alle zustandsverändernden Befehle unterstützen --dry-run. Weitere Informatione
 | [CHANGELOG.md](CHANGELOG.md) | Änderungen nach Version |
 | [docs/major-upgrades.md](docs/major-upgrades.md) | Checklisten für größere Versions-Upgrades |
 | [docs/proposals.md](docs/proposals.md) | Liste geplanter Erweiterungen und Vorschläge |
-| [docs/plan.md](docs/plan.md) | Entwicklungsplan und Fortschrittsübersicht |
 
 ## 🧪 Entwicklung
 
