@@ -72,6 +72,8 @@ pub struct MonitorList {
     pub versions: Vec<VersionWatch>,
     /// Upstream release files to compare (V-093).
     pub upstream: Vec<UpstreamWatch>,
+    /// `[[monitor.check]]`: switches and limits per check (V-119).
+    pub rules: Vec<super::rules::CheckRule>,
     pub problem: Option<String>,
 }
 
@@ -311,6 +313,7 @@ impl MonitorList {
         self.read_log_settings(monitor);
         self.read_versions(monitor);
         self.read_upstream(monitor);
+        self.read_rules(monitor);
         match monitor.get("http") {
             None => {}
             Some(toml::Value::Array(items)) => {
@@ -336,9 +339,34 @@ impl MonitorList {
                     | "log_ignore"
                     | "version"
                     | "upstream"
+                    | "check"
             )
         }) {
             self.problem = Some(format!("monitor.{key}: unknown key"));
+        }
+    }
+
+    fn read_rules(&mut self, monitor: &toml::Table) {
+        let Some(value) = monitor.get("check") else {
+            return;
+        };
+        let Some(items) = value.as_array() else {
+            self.problem =
+                Some("monitor.check must be a list of [[monitor.check]] tables".to_owned());
+            return;
+        };
+        for (n, item) in items.iter().enumerate() {
+            match super::rules::read_rule(item) {
+                Ok(rule) if self.rules.iter().any(|r| r.check == rule.check) => {
+                    self.problem = Some(format!(
+                        "monitor.check[{}]: {} is listed twice",
+                        n + 1,
+                        rule.check
+                    ));
+                }
+                Ok(rule) => self.rules.push(rule),
+                Err(message) => self.problem = Some(format!("monitor.check[{}]: {message}", n + 1)),
+            }
         }
     }
 

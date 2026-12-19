@@ -1963,3 +1963,133 @@ fn the_limits_default_to_the_constants_and_ignore_values_out_of_range() {
         (60, 14, 85)
     );
 }
+
+// --- rules per check (V-119, stage 2) --------------------------------------
+
+fn rule(
+    check: &str,
+    enabled: bool,
+    threshold: Option<u32>,
+    remind: Option<u64>,
+) -> super::CheckRule {
+    super::CheckRule {
+        check: check.to_owned(),
+        enabled,
+        threshold,
+        remind_hours: remind,
+    }
+}
+
+#[test]
+fn a_rule_gives_one_check_its_own_threshold_and_reminder() {
+    let settings = Settings::default();
+    let bench = Bench::new();
+    let zone = berlin();
+    let rules = [
+        rule("disk", true, Some(4), Some(2)),
+        rule("disk:usb", true, None, Some(0)),
+    ];
+    let results = [fail("disk:root"), fail("disk:usb"), fail("docker:daemon")];
+    let mut store = Store::default();
+    let step = |store: &mut Store, at: i64| {
+        let eval = store.evaluate_with(&results, &settings, &rules, at, &redact);
+        Reporter {
+            paths: &bench.paths,
+            notify: &bench.notify,
+            logger: &bench.logger,
+            hostname: "srv",
+            zone: &zone,
+            now: at,
+        }
+        .report(store, &eval);
+        eval
+    };
+    // The default threshold is 2; `disk:root` has its own (4); `disk:usb`
+    // matches the longer name and takes the threshold of its domain's check
+    // result (the default), because its rule sets none.
+    assert!(step(&mut store, NOW).new.is_empty());
+    assert_eq!(
+        step(&mut store, NOW + 300).new,
+        ["disk:usb", "docker:daemon"]
+    );
+    assert!(step(&mut store, NOW + 600).new.is_empty());
+    assert_eq!(step(&mut store, NOW + 900).new, ["disk:root"]);
+    // After 3 h: `disk:root` reminds (2 h), `disk:usb` never, the rest not yet (24 h).
+    assert_eq!(step(&mut store, NOW + 3 * 3600).remind, ["disk:root"]);
+    assert_eq!(
+        step(&mut store, NOW + 30 * 3600).remind,
+        ["disk:root", "docker:daemon"]
+    );
+}
+
+#[test]
+fn a_switched_off_check_has_no_state_and_no_message() {
+    let settings = Settings::default();
+    let rules = [
+        rule("backup", false, None, None),
+        rule("backup:age", true, Some(1), None),
+    ];
+    let mut store = Store::default();
+    let results = [fail("backup:archives"), fail("backup:age")];
+    let eval = store.evaluate_with(&results, &settings, &rules, NOW, &redact);
+    assert_eq!(
+        eval.new,
+        ["backup:age"],
+        "the specific rule switches it back on"
+    );
+    assert!(!store.entries().contains_key("backup:archives"));
+    // A check that was failing before it was switched off leaves no state.
+    let mut store = Store::default();
+    store.evaluate(&[fail("backup:archives")], &settings, NOW, &redact);
+    assert!(store.entries().contains_key("backup:archives"));
+    let eval = store.evaluate_with(
+        &[fail("backup:archives")],
+        &settings,
+        &rules,
+        NOW + 60,
+        &redact,
+    );
+    assert_eq!(eval, super::Evaluation::default());
+    assert!(!store.entries().contains_key("backup:archives"));
+}
+
+#[test]
+fn monitor_check_tables_are_read_checked_and_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[[monitor.check]]\ncheck = \"pi\"\nenabled = false\n\n[[monitor.check]]\ncheck = \"disk:root\"\nthreshold = 3\nremind_hours = 12\n",
+    )
+    .unwrap();
+    let list = MonitorList::from_config(&path);
+    assert_eq!(list.problem, None);
+    assert_eq!(list.rules.len(), 2);
+    assert_eq!(list.rules[1].threshold, Some(3));
+    for (text, problem) in [
+        (
+            "[[monitor.check]]\ncheck = \"disk\"",
+            "monitor.check[1]: sets nothing",
+        ),
+        (
+            "[[monitor.check]]\ncheck = \"monitor:timer\"\nenabled = false",
+            "monitor.check[1]: the checks of the monitor itself",
+        ),
+        (
+            "[[monitor.check]]\ncheck = \"disk\"\nthreshold = 9",
+            "monitor.check[1]: threshold must be 1 to 6",
+        ),
+        (
+            "[[monitor.check]]\ncheck = \"disk\"\nthreshold = 2\n[[monitor.check]]\ncheck = \"disk\"\nenabled = false",
+            "monitor.check[2]: disk is listed twice",
+        ),
+        (
+            "[monitor]\ncheck = \"disk\"",
+            "monitor.check must be a list",
+        ),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let found = MonitorList::from_config(&path).problem.unwrap_or_default();
+        assert!(found.starts_with(problem), "{text}: {found}");
+    }
+}

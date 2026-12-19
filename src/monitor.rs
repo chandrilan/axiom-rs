@@ -9,12 +9,14 @@
 pub mod checks;
 pub mod expect;
 mod list;
+mod rules;
 mod run;
 mod settings;
 pub(crate) mod state;
 mod undelivered;
 
 pub use list::{HttpEntry, MonitorList, UpstreamWatch, VersionSource, VersionWatch};
+pub use rules::{CheckRule, rule_for};
 pub use run::{AioState, DryRun, Outcome, Prepared, dry_run, prepare, quiet_reason, run};
 pub use settings::{OutOfRange, Settings};
 pub use state::{Entry, Evaluation, Reporter, Store, hold, record_alive, release, status};

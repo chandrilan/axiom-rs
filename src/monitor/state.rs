@@ -156,10 +156,30 @@ impl Store {
         now: i64,
         redact: &dyn Fn(&str) -> String,
     ) -> Evaluation {
+        self.evaluate_with(results, settings, &[], now, redact)
+    }
+
+    /// Like [`Store::evaluate`], with the per-check rules of `config.toml`
+    /// (V-119): a switched-off check is dropped with its state, the others
+    /// may bring their own threshold and reminder interval.
+    pub fn evaluate_with(
+        &mut self,
+        results: &[CheckResult],
+        settings: &Settings,
+        rules: &[super::CheckRule],
+        now: i64,
+        redact: &dyn Fn(&str) -> String,
+    ) -> Evaluation {
         let mut out = Evaluation::default();
         let mut seen = BTreeSet::new();
         for result in results {
             if result.key.is_empty() || result.key.contains('\t') {
+                continue;
+            }
+            let rule = super::rule_for(rules, &result.key);
+            if rule.is_some_and(|r| !r.enabled) {
+                // Off: no state and no recovery message for a silenced check.
+                self.entries.remove(&result.key);
                 continue;
             }
             seen.insert(result.key.clone());
@@ -185,13 +205,20 @@ impl Store {
             }
             entry.last_seen = now;
             entry.detail = redact(&result.detail);
-            let threshold = u64::from(result.threshold.unwrap_or(settings.threshold));
+            let threshold = u64::from(
+                rule.and_then(|r| r.threshold)
+                    .or(result.threshold)
+                    .unwrap_or(settings.threshold),
+            );
+            let remind_hours = rule
+                .and_then(|r| r.remind_hours)
+                .unwrap_or(settings.remind_hours);
             if entry.count >= threshold {
                 if entry.alerted == 0 {
                     out.new.push(result.key.clone());
-                } else if settings.remind_hours > 0
+                } else if remind_hours > 0
                     && now - entry.last_alert
-                        >= i64::try_from(settings.remind_hours * 3600).unwrap_or(i64::MAX)
+                        >= i64::try_from(remind_hours * 3600).unwrap_or(i64::MAX)
                 {
                     out.remind.push(result.key.clone());
                 }

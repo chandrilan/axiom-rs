@@ -4,6 +4,7 @@
 
 Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.2.7 wurde nie veröffentlicht), erscheint im nächsten Gesamtrelease ganz am Ende.
 
+- feat(monitor): `[[monitor.check]]` in `config.toml` schaltet eine Prüfung oder einen ganzen Bereich ab und gibt ihr eigene Schwelle und Erinnerung; die Prüfungen des Monitors selbst bleiben fest (V-119, Stufe 2).
 - feat(backup): Das Manifest `last-backup-archives` hält fest, wann jedes erwartete Archiv zuletzt gesichert wurde; fehlt eines nach dem Lauf, entsteht ein Vorfall, und der Monitor meldet `backup:archives`, wenn ein konfiguriertes Archiv fehlt oder älter als das Limit ist (V-140, Teil).
 - feat(backup): Der Plan der Dienste (`backup-services`) hält je Compose-Datei fest, wie weit sie ist (`found`, `stopping`, `stopped`, `starting`, `started`), jeweils vor und nach der Aktion; die Boot-Recovery startet nur, was nicht als `started` bestätigt ist, und prüft alles, bevor der Plan fällt (V-143).
 - feat(backup): Mit `[[service]]` bewahrt AXIOM je Sicherungsstand auf (30 Tage, 6 Monate): alle Archive eines Laufs bleiben oder gehen gemeinsam, statt je Archivreihe getrennt (V-141, erster Teil).
