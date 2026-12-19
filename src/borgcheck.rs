@@ -432,14 +432,14 @@ impl<'a> BorgCheck<'a> {
                 }
             }
         }
-        let listed = self.run(&self.borg(id, SAMPLE_TIMEOUT, &["list", "--json", "--last", "1"]));
+        let listed = self.run(&self.borg(id, SAMPLE_TIMEOUT, &["list", "--json", "--last", "60"]));
         if !listed.success() {
             return (
                 Sample::Failed,
                 format!("the newest archive of {id} could not be listed"),
             );
         }
-        let archive = match newest_archive(&listed.stdout) {
+        let archive = match sample_archive(&listed.stdout, (self.clock)() / 86_400) {
             Ok(name) => name,
             Err(reason) => {
                 return (
@@ -821,23 +821,43 @@ impl Drop for SampleDir {
     }
 }
 
-/// The name of the newest archive in `borg list --json --last 1`; empty if
-/// the repository holds none.
-fn newest_archive(text: &str) -> std::result::Result<String, String> {
+/// The archive the restore sample is taken from, out of
+/// `borg list --json --last N`: the newest archive of one series (V-122 (6)),
+/// every day of another one (AXIOM's services, AIO's series), so that over
+/// the days each kind of archive is restored once in a while. Empty if the
+/// list is empty.
+fn sample_archive(text: &str, day: i64) -> std::result::Result<String, String> {
     let root: serde_json::Value =
         serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
     let archives = root
         .get("archives")
         .and_then(serde_json::Value::as_array)
         .ok_or("no archives list")?;
-    match archives.first() {
-        None => Ok(String::new()),
-        Some(archive) => archive
+    // series -> (stamp, name) of the newest; archives of an unknown form are
+    // one series of their own, the last one listed counts.
+    let mut newest: std::collections::BTreeMap<String, (String, String)> =
+        std::collections::BTreeMap::new();
+    for archive in archives {
+        let name = archive
             .get("name")
             .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| "an archive has no name".to_owned()),
+            .ok_or_else(|| "an archive has no name".to_owned())?;
+        let (stamp, series) = crate::restore::split_name(name)
+            .map_or((String::new(), String::new()), |(_, stamp, series)| {
+                (stamp, series)
+            });
+        let entry = newest.entry(series).or_default();
+        if stamp >= entry.0 {
+            *entry = (stamp, name.to_owned());
+        }
     }
+    let count = i64::try_from(newest.len()).unwrap_or(1).max(1);
+    let pick = usize::try_from(day.rem_euclid(count)).unwrap_or(0);
+    Ok(newest
+        .into_values()
+        .nth(pick)
+        .map(|(_, name)| name)
+        .unwrap_or_default())
 }
 
 /// The command that lists the candidate files of an archive.

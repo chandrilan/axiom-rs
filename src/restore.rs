@@ -239,7 +239,7 @@ pub fn run(
 
 /// `(day, stamp, series)` of an archive name: `<YYYYMMDD_HHMMSS>-<series>`
 /// (AIO's and AXIOM's current names) or `<host>-YYYY-MM-DD_HH-MM[-<service>]`.
-fn split_name(name: &str) -> Option<(String, String, String)> {
+pub(crate) fn split_name(name: &str) -> Option<(String, String, String)> {
     use std::sync::LazyLock;
     static NEW: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^(\d{8})_(\d{6})-(.+)$").unwrap());

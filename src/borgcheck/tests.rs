@@ -222,7 +222,7 @@ fn a_failed_restore_sample_fails_a_passed_check() {
     let mut rig = rig();
     rig.settings.restore_sample = true;
     rig.bench.route(
-        "borg list --json --last 1",
+        "borg list --json --last 60",
         r#"{"archives":[{"name":"nightly-2026-12-12"}]}"#,
     );
     // The fake borg restores nothing, so the sample file is missing.
@@ -246,13 +246,36 @@ fn a_failed_restore_sample_fails_a_passed_check() {
 }
 
 #[test]
-fn the_newest_archive_is_read_from_the_json_list() {
+fn the_sample_archive_is_the_newest_of_one_series_and_the_series_rotate_by_day() {
     let real = crate::testing::json_fixture("srv", "borg-list-json-last-1-small-repo.txt");
-    assert_eq!(newest_archive(&real), Ok("t3".to_owned()));
-    assert_eq!(newest_archive(r#"{"archives":[]}"#), Ok(String::new()));
-    assert!(newest_archive("t3\n").unwrap_err().starts_with("not JSON"));
-    assert_eq!(newest_archive("{}"), Err("no archives list".to_owned()));
-    assert!(newest_archive(r#"{"archives":[{}]}"#).is_err());
+    assert_eq!(sample_archive(&real, 0), Ok("t3".to_owned()));
+    assert_eq!(sample_archive(r#"{"archives":[]}"#, 0), Ok(String::new()));
+    assert!(
+        sample_archive("t3\n", 0)
+            .unwrap_err()
+            .starts_with("not JSON")
+    );
+    assert_eq!(sample_archive("{}", 0), Err("no archives list".to_owned()));
+    assert!(sample_archive(r#"{"archives":[{}]}"#, 0).is_err());
+    let listed = r#"{"archives":[
+        {"name":"20261217_010000-nextcloud-aio"},
+        {"name":"20261218_010000-nextcloud-aio"},
+        {"name":"20261218_030000-srv"},
+        {"name":"20261218_030000-srv-matrix"},
+        {"name":"20261217_030000-srv-matrix"}]}"#;
+    assert_eq!(
+        sample_archive(listed, 0),
+        Ok("20261218_010000-nextcloud-aio".to_owned())
+    );
+    assert_eq!(
+        sample_archive(listed, 1),
+        Ok("20261218_030000-srv".to_owned())
+    );
+    assert_eq!(
+        sample_archive(listed, 2),
+        Ok("20261218_030000-srv-matrix".to_owned())
+    );
+    assert_eq!(sample_archive(listed, 3), sample_archive(listed, 0));
 }
 
 #[test]
@@ -260,7 +283,7 @@ fn an_archive_free_repository_skips_the_sample_without_failing() {
     let mut rig = rig();
     rig.settings.restore_sample = true;
     rig.bench
-        .route("borg list --json --last 1", r#"{"archives":[]}"#);
+        .route("borg list --json --last 60", r#"{"archives":[]}"#);
     rig.run(Some(Depth::Quick)).unwrap();
     let record = rig.record("aio-borg");
     assert!(record.contains("status=ok"), "{record}");

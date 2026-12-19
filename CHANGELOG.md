@@ -21,6 +21,7 @@ Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.
 - feat(monitor): jeder vom Takt gestartete Job speichert Zeit und Exit-Code seines letzten Laufs, der Monitor meldet fehlgeschlagene Jobs als `job:<name>` (V-116 Teil 5)
 - feat(history): `history show --kind` nimmt mehrere Arten mit Komma, `--kind updates` zeigt installierte Pakete und aktualisierte Container (z. B. `--days 1` für heute, `--days 7` für die Woche; V-136 Teil 5)
 - feat(check): `axiom check` warnt, wenn der AIO-Master-Container Archive kürzer behält als AXIOMs Aufbewahrung (`BORG_RETENTION_POLICY`; V-142)
+- feat(borgcheck): die Restore-Stichprobe nimmt reihum das neueste Archiv je Reihe (Dienste, AIO) statt immer das neueste des Repositorys (V-122 Teil 6)
 - feat(github-mirror): `axiom github-mirror run|status`, stündlicher Job des Takts: spiegelt alle eigenen GitHub-Repos (`affiliation=owner`) als `git clone --mirror` auf das Daten-RAID; Token aus einer Datei über einen Credential-Helper, nur bei eingehängtem Mount, ein fehlgeschlagenes Repo stoppt die anderen nicht, Alarm nur beim Wechsel auf Fehler (V-144).
 - fix(aio): Der Marker „AIO-Backup bestätigt“ wird gesetzt, sobald Borg-Container und Protokoll die Sicherung bestätigen; ob AIO danach gesund wird, ist ein eigener Befund und lässt den Marker unberührt (V-145).
 - fix(aio): Nach AIO-Start, AIO-Backup und AIO-Update wartet AXIOM auf `unhealthy` (bis zu einer Stunde, Nachtmeldung/Protokoll nennen die Dauer), statt sofort abzubrechen; solange AIO `unhealthy` ist, wird auch der Neustart verschoben (V-135).
