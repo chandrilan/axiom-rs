@@ -158,6 +158,7 @@ axiom version
 sudo axiom status
 sudo axiom schedule pause storage-pull --reason "Ordner umbenennen"
 sudo mv /mnt/data-backup/nextcloud-aio /mnt/data-backup/server-backup
+sudo install -d -m 0700 -o root -g root /srv/axiom-offsite-export/server-backup
 sudo sed -i 's#/mnt/data-backup/nextcloud-aio/borg#/mnt/data-backup/server-backup/borg#' /etc/axiom/config.toml
 sudo sed -i '/^AIO_BORG_REPO/d; /^AIO_BORG_PASSPHRASE/d' /etc/axiom/config.toml /etc/axiom/secrets.toml
 sudo grep -E '^(BORG_REPO|AIO_BORG)' /etc/axiom/config.toml
@@ -205,6 +206,7 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 | Dienste nach der Nacht nicht oben | `axiom status`, dann `axiom boot recover`; Vorfall und Beweise im Zustandsverzeichnis |
 | „Wartungssperre belegt“ | `axiom status` zeigt den Lauf; nicht von Hand in `/run/axiom/locks` eingreifen |
 | Nach Strg+C oder `systemctl stop` steht „Status 127“, „could not run“ oder ein Vorfall | Behoben mit V-158: ein Abbruch endet als `interrupted` (Exit 128 plus Signal), ohne Vorfall und ohne Alarm; `axiom borg check` behält dabei sein früheres Ergebnis. Steht trotzdem ein Vorfall nach einem Abbruch, ist es ein Fehler: Auszug als Fixture melden |
+| „offsite transfer refused: /srv/axiom-offsite-export/<Ordner> is missing“, der Pi meldet rsync-Status 12 (2026-12-19, nach dem Umbenennen des Repository-Ordners) | Der Export-Ordner trägt den Namen des Repository-Ordners und wird nicht von AXIOM angelegt: `sudo install -d -m 0700 -o root -g root /srv/axiom-offsite-export/<Ordner>`, danach `sudo axiom check`; der Pi holt beim nächsten Versuch nach (Vorschlag V-161: AXIOM legt ihn selbst an) |
 | Monitor meldet `job:<name>` | Der vom Takt gestartete Job endete beim letzten Lauf mit Fehlercode (Datei `job-result-<name>` im Zustandsverzeichnis); `axiom history` und der Vorfallsordner zeigen den Grund; der nächste erfolgreiche Lauf löscht die Meldung |
 | Monitor still, obwohl etwas kaputt ist | `axiom monitor status`: steht ein `hold`? `axiom monitor release` |
 | Takt läuft nicht | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
