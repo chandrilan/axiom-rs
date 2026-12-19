@@ -210,6 +210,34 @@ impl Updates<'_> {
                 .info(&format!("Container update skipped: {reason}."));
             return Ok(());
         }
+        // V-147: a night without a confirmed backup changes no container. The
+        // restart after a failed backup may already have started the pulled
+        // images; they go back to the old ones.
+        if !self.backup_today() {
+            let reverted = self.rollback.revert();
+            self.rollback.clear_pending();
+            let outcome = format!(
+                "Put back the old image of: {}. Could not put back: {}.",
+                or_none(&reverted.done),
+                or_none(&reverted.failed)
+            );
+            self.env.logger.warn(&format!(
+                "No confirmed backup from today: the container update is skipped. {outcome}"
+            ));
+            self.env.notify.notify(
+                if reverted.failed.is_empty() {
+                    Level::Info
+                } else {
+                    Level::Alert
+                },
+                "AXIOM container update skipped: no backup from today",
+                &format!(
+                    "The pulled images are not used without a confirmed backup of today; the next night pulls again. {outcome}"
+                ),
+                None,
+            );
+            return Ok(());
+        }
         self.phase("containers-up");
         let files = updated_files(self.lists);
         let mut problems = Vec::new();

@@ -921,6 +921,12 @@ mod containers_two_phase {
         std::fs::create_dir_all(rig.bench.paths.state_dir()).unwrap();
         std::fs::write(&file, "").unwrap();
         rig.facts = Facts::at(file);
+        if !rig.bench.paths.backup_success_file().exists() {
+            rig.bench.write(
+                "var/lib/axiom/last-successful-backup",
+                &format!("format=1\ntimestamp={NOW}\nhostname=h\nrun_id=r\n"),
+            );
+        }
         let env = rig.env(rig.bench.runner.as_ref());
         let clock = || NOW;
         let sleep = |_: Duration| {};
@@ -1150,6 +1156,57 @@ mod containers_two_phase {
                 .iter()
                 .any(|c| c.contains("--force-recreate --pull never web"))
         );
+    }
+
+    /// V-147: no confirmed backup of today, the restart after the failed
+    /// backup already started the pulled image: it goes back, nothing else
+    /// is restarted.
+    #[test]
+    fn without_a_backup_from_today_no_container_is_updated() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pending(&rig, NOW - 3600);
+        rig.bench.write(
+            "var/lib/axiom/last-successful-backup",
+            &format!(
+                "format=1\ntimestamp={}\nhostname=h\nrun_id=r\n",
+                NOW - 3 * 86_400
+            ),
+        );
+        let r = &rig.bench.runner;
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
+        );
+        answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+        answer(
+            r,
+            &format!(
+                "docker compose -p proj -f {FILE} up -d --no-deps --force-recreate --pull never web"
+            ),
+            0,
+            "",
+        );
+        stage(&mut rig).unwrap();
+        assert!(
+            rig.titles()
+                .contains(&"AXIOM container update skipped: no backup from today".to_owned())
+        );
+        let calls = rig.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains("--force-recreate --pull never web"))
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|c| c.ends_with(&format!("-f {FILE} up -d")))
+        );
+        assert!(!rig.bench.paths.image_pending_file().exists());
     }
 }
 
