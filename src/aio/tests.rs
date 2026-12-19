@@ -598,4 +598,6 @@ fn a_stingy_policy_of_the_master_container_is_warned_about_a_generous_one_is_not
         "{warning}"
     );
     assert!(inspect("BORG_RETENTION_POLICY=--keep-within=3650d\n").is_none());
+    assert!(inspect("BORG_APPEND_ONLY=true\n").is_none());
+    assert!(inspect("BORG_APPEND_ONLY=false\n").is_some());
 }

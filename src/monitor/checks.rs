@@ -98,7 +98,6 @@ impl Limits {
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub limits: Limits,
-    pub aio_borg_repo: Option<PathBuf>,
     /// `BORG_REPO`.
     pub borg_repo: Option<PathBuf>,
     /// `TIMESHIFT_ENABLED`; `None` = on if Timeshift is installed and configured.
@@ -132,10 +131,6 @@ impl Options {
     pub fn from_config(config: &Config) -> Self {
         Self {
             limits: Limits::from_config(config),
-            aio_borg_repo: config
-                .text("AIO_BORG_REPO")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
             borg_repo: config
                 .text("BORG_REPO")
                 .filter(|v| !v.is_empty())
@@ -375,18 +370,10 @@ mod option_tests {
         let config =
             Config::with_values(vec![("AIO_BORG_REPO", text("")), ("BORG_REPO", text(""))]);
         let options = Options::from_config(&config);
-        assert_eq!(options.aio_borg_repo, None);
         assert_eq!(options.borg_repo, None);
 
-        let config = Config::with_values(vec![
-            ("AIO_BORG_REPO", text("/mnt/aio/borg")),
-            ("BORG_REPO", text("/mnt/aio/borg")),
-        ]);
+        let config = Config::with_values(vec![("BORG_REPO", text("/mnt/aio/borg"))]);
         let options = Options::from_config(&config);
-        assert_eq!(
-            options.aio_borg_repo.as_deref(),
-            Some("/mnt/aio/borg".as_ref())
-        );
-        assert_eq!(options.borg_repo, options.aio_borg_repo);
+        assert_eq!(options.borg_repo.as_deref(), Some("/mnt/aio/borg".as_ref()));
     }
 }

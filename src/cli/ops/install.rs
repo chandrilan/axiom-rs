@@ -106,7 +106,6 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
         }
     }
     if services.config.roles().has(crate::roles::Role::Service)
-        && services.config.text("AIO_BORG_REPO").is_some()
         && crate::exec::require_tools(PRODUCTION_PATH, &["docker"]).is_ok()
     {
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
@@ -119,7 +118,7 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
             }
         }
     }
-    if let Some(warning) = crate::borgcheck::two_repositories_warning(&services.config, paths) {
+    if let Some(warning) = crate::borgcheck::old_keys_warning(&services.config) {
         services.logger.warn(&warning);
     }
     for (_, key) in services.config.unknown_keys() {

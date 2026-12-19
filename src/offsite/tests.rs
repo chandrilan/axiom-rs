@@ -71,7 +71,6 @@ fn rig() -> Rig {
             wait: 60,
             max_age: 129_600,
             max_session: 28_800,
-            shared: false,
             aio_folder: "nextcloud-aio".to_owned(),
         },
     }
@@ -162,7 +161,7 @@ fn only_a_read_only_rsync_pull_is_a_valid_request() {
 #[test]
 fn the_folder_of_the_aio_repository_comes_from_the_configuration() {
     let config = |text: &str| {
-        let base = "CONFIG_VERSION = 1\nROLES = [\"service-node\"]\nHOSTNAME = \"srv\"\nEMAIL_ADDRESS = \"a@b.c\"\nMATRIX_URL = \"https://m.example\"\nMATRIX_ROOM_INFO = \"!i:e\"\nMATRIX_ROOM_ALERT = \"!a:e\"\nBORG_REPO = \"/b\"\n";
+        let base = "CONFIG_VERSION = 1\nROLES = [\"service-node\"]\nHOSTNAME = \"srv\"\nEMAIL_ADDRESS = \"a@b.c\"\nMATRIX_URL = \"https://m.example\"\nMATRIX_ROOM_INFO = \"!i:e\"\nMATRIX_ROOM_ALERT = \"!a:e\"\n";
         let local: toml::Table = format!("{base}{text}").parse().unwrap();
         let secret: toml::Table =
             "BORG_PASSPHRASE = \"passphrase1\"\nMATRIX_TOKEN = \"token-abcdef\"\n"
@@ -173,16 +172,14 @@ fn the_folder_of_the_aio_repository_comes_from_the_configuration() {
     let paths = crate::paths::Paths::system();
     let mount = paths.backup_mount().display().to_string();
     let folder = |text: &str| crate::borgcheck::aio_folder(&config(text), &paths);
-    assert_eq!(folder(""), "nextcloud-aio");
+    // `BORG_REPO` of the base config is not below the mount: the default.
+    assert_eq!(folder("BORG_REPO = \"/b\""), "nextcloud-aio");
     assert_eq!(
-        folder(&format!("AIO_BORG_REPO = \"{mount}/server-backup/borg\"")),
+        folder(&format!("BORG_REPO = \"{mount}/server-backup/borg\"")),
         "server-backup"
     );
     // A path of another shape keeps the default.
-    assert_eq!(
-        folder("AIO_BORG_REPO = \"/elsewhere/borg\""),
-        "nextcloud-aio"
-    );
+    assert_eq!(folder("BORG_REPO = \"/elsewhere/borg\""), "nextcloud-aio");
 }
 
 #[test]
@@ -241,9 +238,8 @@ fn a_session_serves_one_pull_and_cleans_up() {
     let first_umount = calls.iter().position(|c| c.starts_with("umount")).unwrap();
     let rrsync = calls.iter().position(|c| c.starts_with("rrsync")).unwrap();
     assert!(rrsync < first_umount);
-    assert_eq!(calls.iter().filter(|c| c.starts_with("umount")).count(), 2);
-    // reverse order: the second repository is released first
-    assert!(calls[first_umount].ends_with("manual-borg"), "{calls:?}");
+    assert_eq!(calls.iter().filter(|c| c.starts_with("umount")).count(), 1);
+    assert!(calls[first_umount].ends_with("nextcloud-aio"), "{calls:?}");
 }
 
 #[test]
@@ -269,7 +265,7 @@ fn the_manifest_carries_the_gate_result() {
         "{text}"
     );
     assert!(
-        text.contains("gate=passed\nstale=no\nshared_repository=no\naio_folder=nextcloud-aio\nmax_age_seconds=129600\n"),
+        text.contains("gate=passed\nstale=no\nshared_repository=yes\naio_folder=nextcloud-aio\nmax_age_seconds=129600\n"),
         "{text}"
     );
     assert!(text.contains("aio_backup_run_id=A1\n"), "{text}");
@@ -336,13 +332,13 @@ fn a_busy_repository_is_waited_for_and_then_timed_out() {
     let rig = rig();
     let other = Locks::open(rig.bench.paths.lock_dir()).unwrap();
     let _writer = other
-        .repository("manual-borg", Mode::Exclusive)
+        .repository("aio-borg", Mode::Exclusive)
         .unwrap()
         .unwrap();
     let error = rig.serve().unwrap_err();
     assert_eq!(
         error.message(),
-        "Offsite transfer refused: Timed out after 60s: Repository manual-borg is being written or checked."
+        "Offsite transfer refused: Timed out after 60s: Repository aio-borg is being written or checked."
     );
 }
 
@@ -475,14 +471,14 @@ fn a_failed_transfer_alerts_and_still_cleans_up() {
     );
     assert!(rig.bench.read("var/lib/axiom/last-offsite-pull").is_empty());
     let calls = rig.bench.runner.calls();
-    assert_eq!(calls.iter().filter(|c| c.program == "umount").count(), 2);
+    assert_eq!(calls.iter().filter(|c| c.program == "umount").count(), 1);
 }
 
 #[test]
 fn a_busy_export_mount_is_detached_lazily_with_an_alert() {
     let rig = rig();
     let export = rig.bench.paths.offsite_export_dir();
-    let target = export.join("manual-borg").display().to_string();
+    let target = export.join("nextcloud-aio").display().to_string();
     rig.bench.route_exit(&format!("umount {target}"), 32, "");
     rig.bench
         .route(&format!("fuser -vm {target}"), "root 1 rsync\n");
@@ -562,7 +558,7 @@ fn the_check_reports_each_item_and_counts_problems() {
         "{text}"
     );
     assert!(
-        text.contains("[ok]   manual-borg backup confirmed, run M1\n"),
+        text.contains("[ok]   axiom-backup backup confirmed, run M1\n"),
         "{text}"
     );
     assert!(text.contains("[ok]   rrsync is installed\n"), "{text}");
@@ -576,39 +572,13 @@ fn the_check_reports_each_item_and_counts_problems() {
         "The offsite gate would refuse a transfer (2 problem(s))."
     );
     let text = String::from_utf8(out).unwrap();
-    assert!(text.contains("[fail] No confirmed successful manual-borg backup is recorded.\n"));
+    assert!(text.contains("[fail] No confirmed successful axiom-backup backup is recorded.\n"));
     assert!(text.contains("[fail] rrsync is not installed\n"));
 }
 
 #[test]
-fn a_shared_repository_exports_only_the_aio_folder() {
-    let mut rig = rig();
-    rig.settings.shared = true;
-    // the old repository stays on the disk and may even be locked
-    let other = Locks::open(rig.bench.paths.lock_dir()).unwrap();
-    let _old = other
-        .repository("manual-borg", Mode::Exclusive)
-        .unwrap()
-        .unwrap();
-    rig.serve().unwrap();
-    let calls: Vec<String> = rig
-        .bench
-        .runner
-        .calls()
-        .iter()
-        .map(Command::display)
-        .collect();
-    assert!(calls.iter().any(|c| c.starts_with("mount --bind")));
-    assert!(
-        !calls.iter().any(|c| c.contains("manual-borg")),
-        "{calls:?}"
-    );
-}
-
-#[test]
 fn the_manifest_tells_the_pi_about_a_shared_repository() {
-    let mut rig = rig();
-    rig.settings.shared = true;
+    let rig = rig();
     let text = rig.with(|o| {
         let granted = o.try_acquire().ok().unwrap();
         let mut session = Session {

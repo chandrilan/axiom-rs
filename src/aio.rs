@@ -258,6 +258,17 @@ pub fn keep_within_days(container_env: &str) -> Option<u32> {
     })
 }
 
+/// V-142: AIO only adds archives and neither prunes nor compacts
+/// (`BORG_APPEND_ONLY=true` of the mastercontainer): AXIOM alone decides what
+/// is kept.
+#[must_use]
+pub fn append_only(container_env: &str) -> bool {
+    container_env
+        .lines()
+        .find_map(|l| l.strip_prefix("BORG_APPEND_ONLY="))
+        .is_some_and(|v| v.trim() == "true")
+}
+
 /// V-142 for `axiom check`: a warning if AIO's own pruning keeps less than
 /// AXIOM's rule (`need_days`), so that it would delete archives before
 /// AXIOM may. Nothing if the mastercontainer cannot be inspected.
@@ -276,10 +287,13 @@ pub fn retention_warning(runner: &dyn Runner, need_days: u32) -> Option<String> 
     ) else {
         return None;
     };
+    if append_only(&env) {
+        return None;
+    }
     let kept = keep_within_days(&env).unwrap_or(0);
     (kept < need_days).then(|| {
         format!(
-            "The AIO mastercontainer keeps all archives only for {kept} days (BORG_RETENTION_POLICY), AXIOM's rule needs {need_days}: AIO would delete archives before AXIOM may. Set BORG_RETENTION_POLICY=\"--keep-within={need_days}d\" or more (docs/betrieb.md, 'Aufbewahrung der Sicherungen')."
+            "The AIO mastercontainer keeps all archives only for {kept} days (BORG_RETENTION_POLICY), AXIOM's rule needs {need_days}: AIO would delete archives before AXIOM may. Set BORG_APPEND_ONLY=true on the mastercontainer: AIO then only adds archives and AXIOM alone prunes (docs/betrieb.md, 'Aufbewahrung der Sicherungen')."
         )
     })
 }

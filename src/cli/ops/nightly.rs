@@ -88,10 +88,7 @@ pub(in crate::cli) fn status(
         has_docker: has_tool("docker"),
         dyndns: Some(&settings),
         roles: services.config.roles(),
-        repositories: crate::borgcheck::repository_ids(crate::borgcheck::shared_repository(
-            &services.config,
-            paths,
-        )),
+        repositories: crate::borgcheck::repository_ids(),
         mount: services
             .config
             .text("STORAGE_MOUNT")
@@ -181,7 +178,7 @@ pub(in crate::cli) fn nightly_run(
                 services.runner.as_ref(),
                 history,
                 &services.logger,
-                &crate::borgcheck::configured_repositories(&services.config, paths),
+                &crate::borgcheck::configured_repositories(&services.config),
                 at,
             );
             let monday = Timestamp::from_second(at)

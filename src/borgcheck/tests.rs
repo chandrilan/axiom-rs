@@ -21,9 +21,7 @@ fn rig() -> Rig {
     let bench = Bench::new();
     let mount = bench.paths.backup_mount();
     let aio = mount.join("nextcloud-aio/borg");
-    let manual = mount.join("borg");
     std::fs::create_dir_all(&aio).unwrap();
-    std::fs::create_dir_all(&manual).unwrap();
     bench.route(&format!("mountpoint -q -- {}", mount.display()), "");
     idle_routes(&bench.runner);
     bench.route(OCC_STATUS, "maintenance: false\nneedsDbUpgrade: false\n");
@@ -31,10 +29,8 @@ fn rig() -> Rig {
         bench.route(&format!("borg check {depth}"), "");
     }
     let settings = Settings {
-        aio_repository: aio.display().to_string(),
-        repository: manual.display().to_string(),
+        repository: aio.display().to_string(),
         passphrase: "secret".to_owned(),
-        aio_passphrase: None,
         restore_sample: false,
         backup_mount: mount,
     };
@@ -128,7 +124,7 @@ fn the_mode_follows_the_date_when_none_is_given() {
     let rig = rig();
     rig.run(None).unwrap();
     // 2026-12-12 is no first week of a quarter.
-    assert!(rig.record("manual-borg").contains("mode=quick"));
+    assert!(rig.record("aio-borg").contains("mode=quick"));
 }
 
 #[test]
@@ -179,8 +175,7 @@ fn a_missing_repository_directory_is_a_failure() {
     std::fs::remove_dir_all(&rig.settings.repository).unwrap();
     let error = rig.run(Some(Depth::Quick)).unwrap_err();
     assert!(error.to_string().contains("check failed"), "{error}");
-    assert!(rig.record("aio-borg").contains("status=ok"));
-    let record = rig.record("manual-borg");
+    let record = rig.record("aio-borg");
     assert!(record.contains("status=failed"), "{record}");
     assert!(record.contains("the repository path is missing or is a symlink"));
 }
@@ -189,20 +184,17 @@ fn a_missing_repository_directory_is_a_failure() {
 fn a_repository_locked_for_the_whole_waiting_time_is_deferred() {
     let rig = rig();
     let other = Locks::open(rig.bench.paths.lock_dir()).unwrap();
-    let held = other
-        .repository("manual-borg", LockMode::Exclusive)
-        .unwrap();
+    let held = other.repository("aio-borg", LockMode::Exclusive).unwrap();
     assert!(held.is_some());
     let error = rig.run(Some(Depth::Quick)).unwrap_err();
     assert!(error.to_string().contains("was deferred"), "{error}");
-    assert!(rig.record("aio-borg").contains("status=ok"));
-    let record = rig.record("manual-borg");
+    let record = rig.record("aio-borg");
     assert!(record.contains("status=deferred"), "{record}");
     assert!(record.contains("stayed locked by another AXIOM task"));
 }
 
 #[test]
-fn a_busy_aio_defers_only_its_own_repository() {
+fn a_busy_aio_defers_the_check() {
     let rig = rig();
     rig.bench
         .route(OCC_STATUS, "maintenance: true\nneedsDbUpgrade: false\n");
@@ -214,7 +206,6 @@ fn a_busy_aio_defers_only_its_own_repository() {
         record.contains("stayed busy or could not be judged"),
         "{record}"
     );
-    assert!(rig.record("manual-borg").contains("status=ok"));
 }
 
 #[test]
@@ -236,11 +227,11 @@ fn a_failed_restore_sample_fails_a_passed_check() {
         .route(&format!("borg extract {reference} data/file.txt"), "");
     let error = rig.run(Some(Depth::Quick)).unwrap_err();
     assert!(error.to_string().contains("check failed"), "{error}");
-    let record = rig.record("manual-borg");
+    let record = rig.record("aio-borg");
     assert!(record.contains("status=failed"), "{record}");
     assert!(record.contains("sample=failed"), "{record}");
     assert!(
-        record.contains("the check passed, but the restore sample failed: the restored sample file of manual-borg is missing"),
+        record.contains("the check passed, but the restore sample failed: the restored sample file of aio-borg is missing"),
         "{record}"
     );
 }
@@ -295,7 +286,7 @@ fn an_archive_free_repository_skips_the_sample_without_failing() {
 }
 
 #[test]
-fn the_history_gets_one_event_per_repository() {
+fn the_history_gets_one_event_for_the_repository() {
     let rig = rig();
     rig.run(Some(Depth::Quick)).unwrap();
     let events = rig
@@ -306,16 +297,7 @@ fn the_history_gets_one_event_per_repository() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(events.len(), 2, "{events:?}");
-}
-
-#[test]
-fn the_aio_repository_uses_its_own_passphrase_when_set() {
-    let mut settings = rig().settings;
-    assert_eq!(settings.passphrase_for("aio-borg"), "secret");
-    settings.aio_passphrase = Some("aio".to_owned());
-    assert_eq!(settings.passphrase_for("aio-borg"), "aio");
-    assert_eq!(settings.passphrase_for("manual-borg"), "secret");
+    assert_eq!(events.len(), 1, "{events:?}");
 }
 
 fn files_command_for_tests(rig: &Rig, reference: &str) -> String {
@@ -401,51 +383,15 @@ fn the_sample_is_drawn_from_the_whole_listing_and_is_the_same_all_day() {
 }
 
 #[test]
-fn one_function_decides_whether_the_repository_is_shared() {
-    let mount = std::path::Path::new("/mnt/data-backup");
-    let aio = "/mnt/data-backup/server-backup/borg";
-    assert!(is_shared(Some(aio), aio, mount));
-    assert!(is_shared(
-        Some(aio),
-        "/mnt/data-backup/server-backup/borg/",
-        mount
-    ));
-    assert!(!is_shared(Some(aio), "/mnt/data-backup/manual-borg", mount));
-    // Without AIO_BORG_REPO the default folder counts.
-    assert!(is_shared(
-        None,
-        "/mnt/data-backup/nextcloud-aio/borg",
-        mount
-    ));
-    assert!(is_shared(
-        Some(""),
-        "/mnt/data-backup/nextcloud-aio/borg",
-        mount
-    ));
-    assert!(
-        !is_shared(None, "", mount),
-        "no repository is no shared one"
-    );
-}
-
-#[test]
-fn the_old_operation_with_two_repositories_is_named_and_the_shared_one_is_quiet() {
+fn leftover_keys_of_the_old_operation_are_named() {
     use crate::config::{Config, Value};
     let text = |v: &str| Value::Text(v.to_owned());
-    let paths = crate::paths::Paths::with_root(std::path::Path::new("/"));
-    let two = Config::with_values(vec![
-        ("BORG_REPO", text("/mnt/data-backup/manual-borg")),
-        ("AIO_BORG_REPO", text("/mnt/data-backup/nextcloud-aio/borg")),
-    ]);
-    let warning = two_repositories_warning(&two, &paths).expect("two repositories");
-    assert!(warning.contains("manual-borg"));
-    assert!(warning.contains("one shared repository"), "{warning}");
-    let one = Config::with_values(vec![
+    let old = Config::with_values(vec![
         ("BORG_REPO", text("/mnt/data-backup/nextcloud-aio/borg")),
         ("AIO_BORG_REPO", text("/mnt/data-backup/nextcloud-aio/borg")),
     ]);
-    assert_eq!(two_repositories_warning(&one, &paths), None);
-    // Without AIO there is only AXIOM's repository: nothing to warn about.
-    let alone = Config::with_values(vec![("BORG_REPO", text("/srv/borg"))]);
-    assert_eq!(two_repositories_warning(&alone, &paths), None);
+    let warning = old_keys_warning(&old).expect("old key");
+    assert!(warning.contains("AIO_BORG_REPO"), "{warning}");
+    let new = Config::with_values(vec![("BORG_REPO", text("/srv/borg"))]);
+    assert_eq!(old_keys_warning(&new), None);
 }

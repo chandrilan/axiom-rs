@@ -37,9 +37,8 @@ const BUSY_PAUSE: Duration = Duration::from_mins(5);
 /// A new attempt needs at least this much of the total time left.
 const MIN_REMAINING: u64 = 600;
 const BTRFS: u64 = 600;
-/// The manual repository folder; the AIO one is `<aio_folder>/borg` with the
-/// folder from the manifest (V-132), by default this one.
-const MANUAL_REPOSITORY: &str = "manual-borg";
+/// The repository is `<aio_folder>/borg` with the folder from the manifest
+/// (V-132), by default this one.
 const DEFAULT_AIO_FOLDER: &str = "nextcloud-aio";
 
 /// A failed pull: the reason for the message and the output kept with it.
@@ -73,10 +72,7 @@ struct Transfer {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Manifest {
     pub stale: bool,
-    /// The server writes into one shared repository and exports no manual
-    /// one (V-121); absent in manifests of older servers.
-    pub shared: bool,
-    /// Folder of the AIO repository (`<folder>/borg`); the default for older servers.
+    /// Folder of the repository (`<folder>/borg`); the default for older servers.
     pub aio_folder: String,
     pub note: Option<String>,
     pub detail: String,
@@ -163,7 +159,7 @@ pub fn verify_manifest(
     }
     if stale {
         note = Some(format!(
-            "the server backups are older than the limit of {}: manual {} old, AIO {} old",
+            "the server backups are older than the limit of {}: AXIOM {} old, AIO {} old",
             span(limit),
             span(created - manual),
             span(created - aio)
@@ -171,7 +167,7 @@ pub fn verify_manifest(
     }
     let shown = |t: i64| crate::timefmt::format_epoch(t, zone, "%Y-%m-%d %H:%M");
     let detail = format!(
-        "Server backups: manual {}, AIO {}",
+        "Server backups: AXIOM {}, AIO {}",
         shown(manual),
         shown(aio)
     );
@@ -193,7 +189,6 @@ pub fn verify_manifest(
         _ => Some("the AXIOM monitor on the server recorded an invalid last run".to_owned()),
     };
     Ok(Manifest {
-        shared: shared_field == "yes",
         aio_folder: aio_folder.to_owned(),
         stale,
         note,
@@ -578,15 +573,11 @@ impl Pi<'_> {
         }
     }
 
-    fn complete(&self, shared: bool, aio_folder: &str) -> Result<(), Failure> {
+    fn complete(&self, aio_folder: &str) -> Result<(), Failure> {
         let aio = format!("{aio_folder}/borg");
-        for repository in [MANUAL_REPOSITORY, aio.as_str()] {
+        {
+            let repository = aio.as_str();
             let base = self.backup_dir().join(repository);
-            // A server with one shared repository (V-121) says so in its
-            // manifest and no longer exports the manual one.
-            if shared && repository == MANUAL_REPOSITORY {
-                continue;
-            }
             // Real entries only: a symlink could point anywhere.
             let real = |name: &str, dir: bool| {
                 std::fs::symlink_metadata(base.join(name)).is_ok_and(|m| {
@@ -955,7 +946,7 @@ impl Pi<'_> {
             "manifest of the server checked: {}",
             manifest.detail
         ));
-        if let Err(failure) = self.complete(manifest.shared, &manifest.aio_folder) {
+        if let Err(failure) = self.complete(&manifest.aio_folder) {
             return failed(&failure);
         }
         self.step("backup complete (repositories and files present)");

@@ -271,10 +271,6 @@ pub(super) const COMMANDS: &[Command] = &[
             (
                 "umount DIR",
                 "Undo the mount (a mounted repository blocks the night's backup)"
-            ),
-            (
-                "... --repo aio-borg|manual-borg",
-                "Choose the repository (default aio-borg)"
             )
         ],
         [

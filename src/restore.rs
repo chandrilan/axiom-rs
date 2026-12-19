@@ -12,7 +12,8 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-const REPOSITORIES: [&str; 2] = ["aio-borg", "manual-borg"];
+/// The one repository (lock name).
+pub const REPOSITORY: &str = "aio-borg";
 const QUICK: Duration = Duration::from_mins(10);
 const EXTRACT: Duration = Duration::from_hours(6);
 /// How many archives `list` shows, how many files `files` shows.
@@ -39,29 +40,24 @@ pub enum Request<'a> {
     },
 }
 
-/// The words after `axiom restore`: `[--repo ID]` somewhere, then
-/// `list`, `files ARCHIVE [TEXT]` or `get ARCHIVE PATH... --to DIR`.
+/// The words after `axiom restore`: `list`, `files ARCHIVE [TEXT]` or `get ARCHIVE PATH... --to DIR`.
 ///
 /// # Errors
 /// A usage error.
-pub fn parse<'a>(words: &[&'a str]) -> Result<(&'a str, Request<'a>)> {
+pub fn parse<'a>(words: &[&'a str]) -> Result<Request<'a>> {
     let usage = || {
         Error::usage(
-            "Usage: axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PATH... --to NEWDIR | mount DAY --to NEWDIR | umount DIR   (add --repo aio-borg|manual-borg; ARCHIVE or DAY may be 'latest'; DAY is YYYYMMDD)",
+            "Usage: axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PATH... --to NEWDIR | mount DAY --to NEWDIR | umount DIR   (ARCHIVE or DAY may be 'latest'; DAY is YYYYMMDD)",
         )
     };
-    let (mut repo, mut to, mut rest) = ("aio-borg", None, Vec::new());
+    let (mut to, mut rest) = (None, Vec::new());
     let mut it = words.iter().copied();
     while let Some(word) = it.next() {
         match word {
-            "--repo" => repo = it.next().ok_or_else(usage)?,
             "--to" => to = Some(Path::new(it.next().ok_or_else(usage)?)),
             _ if word.starts_with("--") => return Err(usage()),
             _ => rest.push(word),
         }
-    }
-    if !REPOSITORIES.contains(&repo) {
-        return Err(usage());
     }
     let request = match (rest.as_slice(), to) {
         (["list"], None) => Request::List,
@@ -81,7 +77,7 @@ pub fn parse<'a>(words: &[&'a str]) -> Result<(&'a str, Request<'a>)> {
         },
         _ => return Err(usage()),
     };
-    Ok((repo, request))
+    Ok(request)
 }
 
 /// A path inside an archive: relative, no `..`.
@@ -435,17 +431,15 @@ mod tests {
 
     fn settings(b: &Bench) -> Settings {
         Settings {
-            aio_repository: "/r/aio".into(),
             repository: "/r/manual".into(),
             passphrase: "secret1".into(),
-            aio_passphrase: None,
             restore_sample: false,
             backup_mount: b.paths.backup_mount(),
         }
     }
 
     fn go(b: &Bench, words: &[&str]) -> (crate::error::Result<()>, String) {
-        let (repo, request) = match parse(words) {
+        let request = match parse(words) {
             Ok(parsed) => parsed,
             Err(error) => return (Err(error), String::new()),
         };
@@ -455,7 +449,7 @@ mod tests {
             b.runner.as_ref(),
             &settings(b),
             &locks,
-            repo,
+            REPOSITORY,
             &request,
             &mut out,
         );
@@ -464,25 +458,15 @@ mod tests {
 
     #[test]
     fn the_words_are_parsed_and_wrong_ones_show_the_usage() {
-        assert_eq!(parse(&["list"]).unwrap(), ("aio-borg", Request::List));
-        let (repo, request) = parse(&[
-            "get",
-            "latest",
-            "etc/hosts",
-            "--to",
-            "/x",
-            "--repo",
-            "manual-borg",
-        ])
-        .unwrap();
-        assert_eq!(repo, "manual-borg");
+        assert_eq!(parse(&["list"]).unwrap(), Request::List);
+        let request = parse(&["get", "latest", "etc/hosts", "--to", "/x"]).unwrap();
         assert!(matches!(request, Request::Get { .. }));
         for bad in [
             &[][..],
             &["get", "a"],
             &["get", "a", "p"],
             &["list", "--to", "/x"],
-            &["list", "--repo", "other"],
+            &["list", "--repo", "aio-borg"],
             &["list", "--what"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
@@ -628,7 +612,7 @@ mod tests {
     #[test]
     fn umount_words_are_parsed() {
         assert_eq!(
-            parse(&["umount", "/x"]).unwrap().1,
+            parse(&["umount", "/x"]).unwrap(),
             Request::Umount {
                 to: Path::new("/x")
             }

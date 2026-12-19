@@ -748,11 +748,7 @@ fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
     } else if c.aio_backup_seen && !c.backup_repository.is_empty() {
         note = "without the AIO archive";
     }
-    let label = match (c.backup_repository.as_str(), aio.is_some()) {
-        ("manual-borg", true) => "Borg (2 repositories)",
-        ("manual-borg", false) => "Borg (manual-borg)",
-        _ => "Borg",
-    };
+    let label = "Borg";
     let big = sizes.as_ref().map_or(String::new(), |s| s.0.clone());
     let mut small = Vec::new();
     if let Some((_, new)) = &sizes {

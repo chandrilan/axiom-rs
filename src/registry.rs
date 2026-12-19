@@ -408,11 +408,7 @@ pub const LOCKS: &[(&str, &str)] = &[
     ),
     (
         "aio-borg",
-        "exclusive: the AIO Borg repository (updates, reboot, AIO backup, apps)",
-    ),
-    (
-        "manual-borg",
-        "exclusive: the local Borg repository (backup, borg check)",
+        "exclusive: the Borg repository (backup, borg check, updates, reboot, AIO backup, apps)",
     ),
     ("monitor", "one monitor run at a time"),
     ("signups", "one signups job at a time"),

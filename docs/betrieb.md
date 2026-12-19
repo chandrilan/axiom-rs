@@ -117,20 +117,23 @@ Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite
 
 ## Aufbewahrung der Sicherungen
 
-AXIOM entscheidet allein, was bleibt (AIOs eigenes Aufräumen lässt sich nicht abschalten, nur so großzügig stellen, dass es nie vor AXIOM löscht; `axiom check` warnt, wenn der Master-Container weniger behält, als AXIOMs Regel braucht): `BACKUP_KEEP_DAILY` (30) und `BACKUP_KEEP_MONTHLY` (6). Liegen AXIOMs Archive und die von AIO im selben Repository, werden beide als gemeinsamer Sicherungsstand behandelt und gemeinsam abgelaufen (`borg delete`, danach `borg compact`). Damit AIO nicht vorher selbst löscht, setzt man im Master-Container `BORG_RETENTION_POLICY="--keep-within=3650d"` (Container danach neu anlegen; es gehen keine Daten verloren). Befehle (Server):
+AXIOM entscheidet allein, was bleibt: `BACKUP_KEEP_DAILY` (30) und `BACKUP_KEEP_MONTHLY` (6). AXIOMs Archive und die von AIO liegen im selben Repository und werden als gemeinsamer Sicherungsstand behandelt und gemeinsam abgelaufen (`borg delete`, danach `borg compact`). Damit AIO nicht selbst aufräumt, setzt man am Master-Container `BORG_APPEND_ONLY=true`: AIO legt dann nur noch Archive an und führt weder `prune` noch `compact` aus (AIO-Quelltext, `Containers/borgbackup/backupscript.sh`, geprüft 2026-12-19). `axiom check` warnt, solange das fehlt und AIOs Standardregel (7 Tage, wöchentlich, monatlich) weniger behält als AXIOMs Regel. Befehle (Server):
 
 ```bash
-docker inspect nextcloud-aio-mastercontainer --format '{{range .Config.Env}}{{println .}}{{end}}' | grep BORG_RETENTION || echo "keine eigene Regel gesetzt"
+docker inspect nextcloud-aio-mastercontainer --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E 'BORG_(APPEND_ONLY|RETENTION)' || echo "nichts gesetzt"
 docker inspect nextcloud-aio-mastercontainer --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}'
-# In der genannten Compose-Datei unter environment des Master-Containers ergänzen:  BORG_RETENTION_POLICY: "--keep-within=3650d"
-# dann im Ordner dieser Datei:
+```
+
+In der ausgegebenen Compose-Datei unter `environment` des Master-Containers ergänzen: `BORG_APPEND_ONLY: "true"`. Danach im Ordner dieser Datei:
+
+```bash
 docker compose up -d nextcloud-aio-mastercontainer
 sudo axiom check
 ```
 
 ## Ein Repository (V-121, V-122)
 
-`axiom check` warnt, solange AXIOM ein eigenes zweites Repository (`manual-borg`) neben dem von AIO führt. Der Weg zu einem Repository: (1) `BORG_REPO` und `AIO_BORG_REPO` auf denselben Pfad setzen (`.../borg` des AIO-Ordners), (2) nach dem nächsten Nachtlauf in der AIO-Oberfläche die Archivliste ansehen und prüfen, dass die Archive `<datum>_<zeit>-<host>[-<dienst>]` von AXIOM nichts löschen oder verändern (V-122, 7), (3) eine Wiederherstellung aus dem gemeinsamen Repository üben (`axiom restore mount latest --to /mnt/stand`), (4) erst dann den alten Ordner `manual-borg` auf Server und Pi entfernen. Pi und Monitor lesen den Modus aus dem Manifest und der Konfiguration: es gibt je Modus nur eine Stelle, die darüber entscheidet (`borgcheck::is_shared`).
+AXIOM kennt nur noch ein Borg-Repository: `BORG_REPO` zeigt auf das Repository von AIO (`<Backup-Mount>/<Ordner>/borg`), AXIOM und AIO schreiben dort hinein. `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` gibt es nicht mehr (`axiom check` nennt sie, solange sie in der Konfiguration stehen). Den alten Ordner `manual-borg` räumt man einmal auf (nach dem Update auf Server und Pi, nach einer Wiederherstellungsprobe, Befehle unter „Repository-Ordner umbenennen“ ganz unten).
 
 ## Dienste in `services.toml` umziehen (V-134, V-140)
 
@@ -140,24 +143,55 @@ Die `[[service]]`-Blöcke aus `config.toml` in `/etc/axiom/services.toml` aussch
 
 `sudo axiom restore mount 20261218 --to /mnt/stand` hängt die Archive dieses Tages (AXIOM je Dienst und AIO) gemeinsam, schreibgeschützt und unter den ursprünglichen Pfaden ein; `latest` nimmt den jüngsten Tag. Danach wieder `sudo axiom restore umount /mnt/stand`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet.
 
-## Repository-Ordner umbenennen (V-132)
+## Repository-Ordner umbenennen und Altbetrieb aufräumen (V-132, V-122)
 
-Der Ordner über `borg` (heute `nextcloud-aio`) kann neutral heißen, z. B. `server-backup`. Reihenfolge: (1) kein Lauf aktiv (`sudo axiom status`), (2) auf dem Server `sudo mv /mnt/data-backup/nextcloud-aio /mnt/data-backup/server-backup`, (3) im AIO-Interface den Backup-Ort auf `/mnt/data-backup/server-backup` setzen und „reset backup location“ drücken, (4) `BORG_REPO` und `AIO_BORG_REPO` in `config.toml` auf `/mnt/data-backup/server-backup/borg`, (5) `sudo axiom config validate && sudo axiom check`, (6) auf dem Pi den Ordner im Sicherungsvolume einmal umbenennen, bevor der nächste Zug läuft (sonst wird alles neu übertragen). Der Pi liest den neuen Namen aus dem Manifest des Servers.
-
-Befehle (Server, danach AIO-Oberfläche, danach Pi; jeder Block für sich, Ausgabe an AXIOM zurück):
+Der Ordner über `borg` (heute `nextcloud-aio`) kann neutral heißen, z. B. `server-backup`. Reihenfolge: zuerst die neue Version auf beide Maschinen, dann auf dem Server umbenennen, in der AIO-Oberfläche den Backup-Ort neu setzen, zuletzt auf dem Pi. Jeder Block für sich, die Ausgabe an AXIOM zurück.
 
 ```bash
-# Server: kein Lauf aktiv, Ordner umbenennen, Konfiguration anpassen
+# Server und Pi: neue Version holen (nach dem Release)
+sudo axiom self-update
+axiom version
+```
+
+```bash
+# Server: kein Lauf aktiv, Ordner umbenennen, Konfiguration anpassen, alte Schlüssel streichen
 sudo axiom status
 sudo mv /mnt/data-backup/nextcloud-aio /mnt/data-backup/server-backup
 sudo sed -i 's#/mnt/data-backup/nextcloud-aio/borg#/mnt/data-backup/server-backup/borg#' /etc/axiom/config.toml
-# danach in der AIO-Oberfläche den Backup-Ort auf /mnt/data-backup/server-backup setzen („reset backup location“)
+sudo sed -i '/^AIO_BORG_REPO/d; /^AIO_BORG_PASSPHRASE/d' /etc/axiom/config.toml /etc/axiom/secrets.toml
+sudo grep -E '^(BORG_REPO|AIO_BORG)' /etc/axiom/config.toml
+```
+
+Danach in der AIO-Oberfläche den Backup-Ort auf `/mnt/data-backup/server-backup` setzen und „reset backup location“ drücken. Dann:
+
+```bash
+# Server: prüfen und Wiederherstellung üben
 sudo axiom config validate && sudo axiom check
+sudo mkdir -p /mnt/stand
+sudo axiom restore mount latest --to /mnt/stand
+ls /mnt/stand | head
+sudo axiom restore umount /mnt/stand
 ```
 
 ```bash
 # Pi: Ordner im Sicherungsvolume einmal umbenennen, bevor der nächste Zug läuft
 sudo mv /mnt/backup/@backup/nextcloud-aio /mnt/backup/@backup/server-backup
+sudo axiom storage pull --dry-run
+```
+
+Erst wenn der nächste Nachtlauf und ein Pull ohne Fehler durch sind, den alten Ordner `manual-borg` entfernen (er wird nicht mehr geprüft und nicht mehr übertragen):
+
+```bash
+# Server: der neue Weg trägt (zeigt BORG_REPO nicht auf manual-borg?), dann alten Ordner entfernen
+sudo grep '^BORG_REPO' /etc/axiom/config.toml
+sudo axiom status
+sudo rm -rf /mnt/data-backup/manual-borg
+sudo rmdir /srv/axiom-offsite-export/manual-borg 2>/dev/null; true
+```
+
+```bash
+# Pi: alten Ordner im Sicherungsvolume entfernen (alte Snapshots laufen mit ihrer Aufbewahrung ab)
+sudo rm -rf /mnt/backup/@backup/manual-borg
 sudo axiom storage pull --dry-run
 ```
 

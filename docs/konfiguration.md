@@ -48,7 +48,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom config validate`.
 | Nachtlauf | `NIGHTLY_SKIP` (leer; Schritte, die der Nachtlauf auslässt, durch Komma getrennt: `timeshift`, `apps`, `reboot`; Sicherung, Aktualisierung und Wiederherstellung lassen sich nicht abschalten; V-119), `NIGHTLY_LATEST_START` (05:00; Uhrzeit, ab der der Nachtlauf nicht mehr auf einen Wartungslauf wartet), `NIGHTLY_WARN_AT` (08:00; läuft ein davor gestarteter Lauf dann noch, meldet der Monitor es; ein hartes Ende gibt es nicht), `NIGHTLY_RUNTIME_WARN_FACTOR` (2; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (60; 10–720), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Montag … 7, 0 = aus) |
 | Monitor-Grenzen | `MONITOR_BACKUP_MAX_HOURS` (36; 6–720): höchstes Alter der Sicherung, `MONITOR_TLS_MIN_DAYS` (14; 1–60): Restlaufzeit der Zertifikate, `MONITOR_MEMORY_MIN_MB` (300; 50–8192): freier Speicher, `MONITOR_INODE_PERCENT` (90; 50–99): Inode-Belegung (V-119); ein Wert außerhalb gilt als nicht gesetzt |
 | Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = aus), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120), `LOAD_MINUTES` (30; 10–720): so lange muss die Last über der Grenze liegen, bevor sie alarmiert; `axiom monitor expect-load 3w --reason "Import"` erlaubt für diese Zeit die doppelte Grenze |
-| Borg und AIO | `AIO_BORG_REPO` (`/mnt/data-backup/nextcloud-aio/borg`), `AIO_BORG_PASSPHRASE` (Geheimnis; leer: die Borg-Passphrase), `BORG_RESTORE_SAMPLE` (ja) |
+| Borg und AIO | `BORG_RESTORE_SAMPLE` (ja); `BORG_REPO` ist das Repository von AIO (V-122) |
 | Timeshift | `TIMESHIFT_ENABLED` (leer: ja, wenn `/etc/timeshift/timeshift.json` existiert), `TIMESHIFT_SNAPSHOT_DIR` (`/mnt/data-backup/timeshift/snapshots`), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360: so lange darf `timeshift --create` laufen), `TIMESHIFT_KEEP_DAILY` (3, mindestens 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: Sekunden vor dem 2., 3., 4. Versuch von `timeshift --create`, höchstens sechs Werte von 1 bis 7200) |
 | DynDNS und Dienste | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, die Zugänge `USER_*`, `HOSTNAME_*`, `PASSWORD_*` (Geheimnis) |
 | Selbstupdate | `GITHUB_TOKEN` (Geheimnis), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
@@ -160,9 +160,8 @@ Ausdrücke: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 0
 
 ## Ein gemeinsames Borg-Repository (V-121)
 
-Zeigt `BORG_REPO` auf das AIO-Repository (`/mnt/data-backup/nextcloud-aio/borg`), schreibt AXIOM seine Archive dorthin und `manual-borg` wird weder geprüft noch zum Pi übertragen (lokal bleibt es liegen).
+`BORG_REPO` ist das Repository von AIO (`<Backup-Mount>/<Ordner>/borg`, z. B. `/mnt/data-backup/server-backup/borg`); AXIOM schreibt seine Archive dorthin. Es gibt kein zweites Repository mehr (V-122), `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` sind entfallen.
 
-- Zuerst den Pi aktualisieren, dann den Server umstellen und sofort `axiom backup run` ausführen.
 - In der AIO-Oberfläche stehen auch die `<hostname>-*`-Archive: für eine Nextcloud-Wiederherstellung nur `*-nextcloud-aio` wählen.
 
 ## Upstream-Prüfung (`[[monitor.upstream]]`)

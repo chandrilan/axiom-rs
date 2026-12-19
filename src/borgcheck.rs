@@ -21,7 +21,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 /// The repositories, in lexical order as the lock rules demand.
-pub const REPOSITORIES: [&str; 2] = ["aio-borg", "manual-borg"];
+pub const REPOSITORIES: [&str; 1] = ["aio-borg"];
 /// A check waits for a busy repository or AIO as long as it takes: a backup
 /// that lasts longer must not make the check give up.
 const WAIT_ATTEMPTS: u32 = u32::MAX;
@@ -87,10 +87,8 @@ impl Depth {
 /// The settings of the check.
 #[derive(Clone, Debug)]
 pub struct Settings {
-    pub aio_repository: String,
     pub repository: String,
     pub passphrase: String,
-    pub aio_passphrase: Option<String>,
     pub restore_sample: bool,
     pub backup_mount: std::path::PathBuf,
 }
@@ -110,62 +108,38 @@ impl Settings {
                 .map(str::to_owned)
                 .ok_or_else(|| Error::config(format!("{key} is not set.")))
         };
-        let aio = config
-            .text("AIO_BORG_REPO")
-            .filter(|v| !v.is_empty())
-            .map_or_else(
-                || format!("{}/nextcloud-aio/borg", backup_mount.display()),
-                str::to_owned,
-            );
         Ok(Self {
-            aio_repository: aio.trim_end_matches('/').to_owned(),
             repository: need("BORG_REPO")?.trim_end_matches('/').to_owned(),
             passphrase: need("BORG_PASSPHRASE")?,
-            aio_passphrase: config
-                .text("AIO_BORG_PASSPHRASE")
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
             restore_sample: config.flag("BORG_RESTORE_SAMPLE").unwrap_or(true),
             backup_mount,
         })
     }
 
     pub(crate) fn repository_for(&self, id: &str) -> Option<&str> {
-        match id {
-            "aio-borg" => Some(&self.aio_repository),
-            "manual-borg" => Some(&self.repository),
-            _ => None,
-        }
+        (id == REPOSITORIES[0]).then_some(self.repository.as_str())
     }
 
-    pub(crate) fn passphrase_for(&self, id: &str) -> &str {
-        if id == "aio-borg" {
-            self.aio_passphrase.as_deref().unwrap_or(&self.passphrase)
-        } else {
-            &self.passphrase
-        }
+    pub(crate) fn passphrase_for(&self, _id: &str) -> &str {
+        &self.passphrase
     }
 }
 
-/// Where the AIO repository is: `AIO_BORG_REPO` or the default on the backup disk.
+/// Where the repository is: `BORG_REPO`, shared by AXIOM and AIO (V-122).
 #[must_use]
-pub fn aio_repository(config: &Config, paths: &crate::paths::Paths) -> String {
+pub fn repository(config: &Config) -> String {
     config
-        .text("AIO_BORG_REPO")
-        .filter(|v| !v.is_empty())
-        .map_or_else(
-            || format!("{}/nextcloud-aio/borg", paths.backup_mount().display()),
-            str::to_owned,
-        )
+        .text("BORG_REPO")
+        .unwrap_or_default()
         .trim_end_matches('/')
         .to_owned()
 }
 
-/// The folder on the backup disk that holds the AIO repository
+/// The folder on the backup disk that holds the repository
 /// (`<mount>/<folder>/borg`); the default folder if the path has another shape.
 #[must_use]
 pub fn aio_folder(config: &Config, paths: &crate::paths::Paths) -> String {
-    let repository = aio_repository(config, paths);
+    let repository = repository(config);
     std::path::Path::new(&repository)
         .strip_prefix(paths.backup_mount())
         .ok()
@@ -177,67 +151,26 @@ pub fn aio_folder(config: &Config, paths: &crate::paths::Paths) -> String {
         )
 }
 
-/// `BORG_REPO` points at the AIO repository: AXIOM writes its own archives
-/// there and there is no separate manual repository (V-121). The one place
-/// that decides it (V-122): `aio` is `AIO_BORG_REPO` (unset: the default
-/// below the backup mount), `repo` is `BORG_REPO`.
+/// The warning for a leftover of the old operation with two repositories
+/// (V-122): `AIO_BORG_REPO` is gone, the key is ignored.
 #[must_use]
-pub fn is_shared(aio: Option<&str>, repo: &str, mount: &std::path::Path) -> bool {
-    let aio = aio.filter(|v| !v.is_empty()).map_or_else(
-        || format!("{}/nextcloud-aio/borg", mount.display()),
-        str::to_owned,
-    );
-    !repo.is_empty() && repo.trim_end_matches('/') == aio.trim_end_matches('/')
-}
-
-/// [`is_shared`] of the configuration.
-#[must_use]
-pub fn shared_repository(config: &Config, paths: &crate::paths::Paths) -> bool {
-    is_shared(
-        config.text("AIO_BORG_REPO"),
-        config.text("BORG_REPO").unwrap_or_default(),
-        &paths.backup_mount(),
-    )
-}
-
-/// The warning for the old operation with two repositories (V-122), if the
-/// configuration is that: AXIOM keeps its own repository next to the one of
-/// AIO. The shared repository is the way on; the old mode stays until the
-/// operator has switched.
-#[must_use]
-pub fn two_repositories_warning(config: &Config, paths: &crate::paths::Paths) -> Option<String> {
-    let repo = config.text("BORG_REPO").filter(|v| !v.is_empty())?;
-    config.text("AIO_BORG_REPO").filter(|v| !v.is_empty())?;
-    (!shared_repository(config, paths)).then(|| {
-        format!(
-            "BORG_REPO ({repo}) is not the repository of AIO: AXIOM keeps a second repository (manual-borg). That is the old operation with two repositories; the way on is one shared repository (BORG_REPO = AIO_BORG_REPO, 'docs/betrieb.md', 'Ein Repository')."
-        )
+pub fn old_keys_warning(config: &Config) -> Option<String> {
+    let set = |key: &str| config.text(key).is_some_and(|v| !v.is_empty());
+    (set("AIO_BORG_REPO") || set("AIO_BORG_PASSPHRASE")).then(|| {
+        "AIO_BORG_REPO / AIO_BORG_PASSPHRASE are no longer used (one repository, BORG_REPO): delete the lines from the configuration.".to_owned()
     })
 }
 
-/// The repositories that exist in this mode, in lock order.
+/// The repositories, in lock order.
 #[must_use]
-pub fn repository_ids(shared: bool) -> &'static [&'static str] {
-    if shared {
-        &REPOSITORIES[..1]
-    } else {
-        &REPOSITORIES
-    }
+pub fn repository_ids() -> &'static [&'static str] {
+    &REPOSITORIES
 }
 
-/// The configured repositories as `(id, path)`; a repository without its
-/// setting is left out (nothing to measure or check there).
+/// The configured repository as `(id, path)`.
 #[must_use]
-pub fn configured_repositories(
-    config: &Config,
-    paths: &crate::paths::Paths,
-) -> Vec<(&'static str, String)> {
-    let set = |key: &str| config.text(key).filter(|v| !v.is_empty());
-    let mut found = vec![("aio-borg", aio_repository(config, paths))];
-    if let Some(manual) = set("BORG_REPO").filter(|_| !shared_repository(config, paths)) {
-        found.push(("manual-borg", manual.trim_end_matches('/').to_owned()));
-    }
-    found
+pub fn configured_repositories(config: &Config) -> Vec<(&'static str, String)> {
+    vec![(REPOSITORIES[0], repository(config))]
 }
 
 /// How one repository ended.
@@ -637,11 +570,7 @@ impl<'a> BorgCheck<'a> {
             // AIO is waited for before the lock is taken, so that its backup
             // and the offsite pull are not blocked for nothing (V-063); the
             // state is looked at again under the lock.
-            let early = if id == "aio-borg" {
-                self.wait_for_aio()
-            } else {
-                Ok(())
-            };
+            let early = self.wait_for_aio();
             if early.is_ok() {
                 if let Ok(Some(lock)) = self.acquire(id) {
                     held = Some(lock);
@@ -655,7 +584,7 @@ impl<'a> BorgCheck<'a> {
                 held = None;
             }
             let aio = match early {
-                Ok(()) if id == "aio-borg" => self.wait_for_aio(),
+                Ok(()) => self.wait_for_aio(),
                 other => other,
             };
             if let Err(reason) = aio {
@@ -783,8 +712,7 @@ impl<'a> BorgCheck<'a> {
             .info(&format!("Borg integrity check, mode: {}.", depth.as_str()));
         let (mut failed, mut deferred) = (false, false);
         let mut text = String::new();
-        let shared = self.settings.repository == self.settings.aio_repository;
-        for &id in repository_ids(shared) {
+        for &id in repository_ids() {
             let outcome = self.check_one(id, depth);
             let _ = writeln!(
                 text,
@@ -828,7 +756,7 @@ impl<'a> BorgCheck<'a> {
             return Err(Error::failure("A Borg repository check was deferred."));
         }
         env.logger
-            .info(&format!("Both repositories passed the {mode} check."));
+            .info(&format!("The repository passed the {mode} check."));
         Ok(())
     }
 }

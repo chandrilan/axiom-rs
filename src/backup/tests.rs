@@ -212,8 +212,8 @@ impl World {
             &format!("df -Pi -- {}", mount.display()),
             "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/sdc1 100 1 99 1% /m\n",
         );
-        std::fs::create_dir_all(mount.join("manual-borg")).unwrap();
-        let repository = mount.join("manual-borg").canonicalize().unwrap();
+        std::fs::create_dir_all(mount.join("nextcloud-aio/borg")).unwrap();
+        let repository = mount.join("nextcloud-aio/borg").canonicalize().unwrap();
         // the paths of the bench must be the canonical ones
         let fake = Fake::new(&bench);
         let state = RunState::new(bench.paths.run_marker());
@@ -228,8 +228,6 @@ impl World {
                 hostname: "srv".to_owned(),
                 repository: repository.display().to_string(),
                 passphrase: "secret-pass".to_owned(),
-                aio_repository: None,
-                aio_passphrase: None,
                 keep_daily: 30,
                 keep_monthly: 6,
                 create_limit: Duration::from_hours(6),
@@ -290,12 +288,21 @@ impl World {
     }
 }
 
-fn borg_calls(world: &World) -> Vec<String> {
+fn raw_borg_calls(world: &World) -> Vec<String> {
     world
         .fake
         .calls()
         .into_iter()
         .filter(|c| c.starts_with("borg "))
+        .collect()
+}
+
+/// The Borg calls without the lock wait every call carries (the repository
+/// is shared with AIO).
+fn borg_calls(world: &World) -> Vec<String> {
+    raw_borg_calls(world)
+        .into_iter()
+        .map(|c| c.replacen(" --lock-wait 3600", "", 1))
         .collect()
 }
 
@@ -318,22 +325,16 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
         position(&format!("-f {COMPOSE_A} up -d db"))
             < position(&format!("-f {COMPOSE_B} up -d synapse nginx"))
     );
-    assert!(position(&format!("-f {COMPOSE_B} up -d synapse nginx")) < position("borg prune"));
+    assert!(position(&format!("-f {COMPOSE_B} up -d synapse nginx")) < position("borg list"));
     let borg = borg_calls(&w);
     assert_eq!(borg[0], "borg info");
     assert_eq!(
         borg[1],
         "borg create --json --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log ::{utcnow:%Y%m%d_%H%M%S}-srv /etc /home"
     );
-    assert_eq!(
-        borg[2],
-        "borg prune --list --glob-archives ????????_??????-srv* --keep-daily=30 --keep-monthly=6"
-    );
-    assert_eq!(
-        borg[3],
-        "borg prune --list --glob-archives srv-* --keep-daily=30 --keep-monthly=6"
-    );
-    assert_eq!(borg[4], "borg compact");
+    // the backup states are pruned as units (V-141), then compacted
+    assert_eq!(borg[2], "borg list --short");
+    assert_eq!(borg[3], "borg compact");
     assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
     assert_eq!(w.fake.running_of(COMPOSE_B), ["synapse", "nginx"]);
     assert!(
@@ -555,7 +556,7 @@ fn borg_warnings_finish_the_run_with_an_alert() {
 #[test]
 fn a_failed_prune_or_compact_is_a_warning_not_a_failure() {
     let w = World::new();
-    w.fake.borg_status("prune", 2);
+    w.fake.borg_status("list", 2);
     w.execute().unwrap();
     assert_eq!(w.subjects(), ["AXIOM backup completed with warnings"]);
     assert!(
@@ -737,7 +738,7 @@ fn hostname_repository_and_lock_are_checked_first() {
     );
 
     let w = World::new();
-    std::fs::remove_dir_all(w.bench.paths.backup_mount().join("manual-borg")).unwrap();
+    std::fs::remove_dir_all(w.bench.paths.backup_mount().join("nextcloud-aio/borg")).unwrap();
     let failure = w.execute().unwrap_err();
     assert!(
         failure
@@ -748,10 +749,7 @@ fn hostname_repository_and_lock_are_checked_first() {
 
     let w = World::new();
     let locks = Locks::open(w.bench.paths.lock_dir()).unwrap();
-    let _held = locks
-        .repository("manual-borg", Mode::Shared)
-        .unwrap()
-        .unwrap();
+    let _held = locks.repository("aio-borg", Mode::Shared).unwrap().unwrap();
     drop(locks);
     let failure = w.execute().unwrap_err();
     assert_eq!(
@@ -801,12 +799,9 @@ fn settings_need_hostname_repository_and_passphrase() {
 
 #[test]
 fn a_shared_repository_waits_for_the_borg_lock_and_prunes_only_its_own_archives() {
-    let mut w = World::new();
-    let repository = w.bench.paths.backup_mount().join("nextcloud-aio/borg");
-    std::fs::create_dir_all(&repository).unwrap();
-    w.settings.repository = repository.display().to_string();
+    let w = World::new();
     w.execute().unwrap();
-    let borg = borg_calls(&w);
+    let borg = raw_borg_calls(&w);
     assert_eq!(borg[0], "borg info --lock-wait 3600");
     assert!(
         borg[1].starts_with("borg create --lock-wait 3600 --json"),
@@ -910,7 +905,7 @@ fn each_group_is_stopped_saved_and_started_on_its_own_with_its_own_archive_serie
         calls.iter().all(|c| !c.starts_with("borg prune")),
         "{calls:?}"
     );
-    assert!(calls.iter().any(|c| c.starts_with("borg list --short")));
+    assert!(calls.iter().any(|c| c.starts_with("borg list")));
     assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
 }
 
@@ -932,9 +927,6 @@ fn the_manifest_remembers_what_each_run_saved_and_names_what_is_missing() {
 #[test]
 fn old_backup_states_go_together_with_aios_archives_and_foreign_archives_stay() {
     let mut w = World::new();
-    let repository = w.bench.paths.backup_mount().join("nextcloud-aio/borg");
-    std::fs::create_dir_all(&repository).unwrap();
-    w.settings.repository = repository.display().to_string();
     w.settings.keep_daily = 2;
     w.settings.keep_monthly = 0;
     *w.fake.listing.lock().unwrap() = [
@@ -950,13 +942,13 @@ fn old_backup_states_go_together_with_aios_archives_and_foreign_archives_stay() 
     w.execute().unwrap();
     let deleted: Vec<String> = borg_calls(&w)
         .into_iter()
-        .filter(|c| c.contains("borg delete") || c.starts_with("borg delete"))
+        .filter(|c| c.starts_with("borg delete"))
         .collect();
     assert_eq!(
         deleted,
         [
-            "borg delete --lock-wait 3600 --list ::20261201_020000-nextcloud-aio",
-            "borg delete --lock-wait 3600 --list ::srv-2026-12-01_03-00",
+            "borg delete --list ::20261201_020000-nextcloud-aio",
+            "borg delete --list ::srv-2026-12-01_03-00",
         ]
     );
 }

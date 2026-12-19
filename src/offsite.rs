@@ -1,8 +1,8 @@
 //! Offsite delivery on the server: `axiom offsite serve` (the forced SSH
 //! command of `backup-puller`) and `axiom offsite check`.
 //!
-//! A session exports both Borg repositories read-only (bind mounts) under
-//! shared repository locks and lets `rrsync` serve exactly one pull. The
+//! A session exports the Borg repository read-only (bind mount) under
+//! a shared repository lock and lets `rrsync` serve exactly one pull. The
 //! gate refuses when anything could make the copy inconsistent.
 
 use crate::config::Config;
@@ -28,10 +28,7 @@ const NOTE_EVERY: u64 = 300;
 const UMOUNT_ATTEMPTS: u32 = 5;
 const REQUEST_SHOWN: usize = 200;
 /// `(id, folder)`: source `<backup mount>/<folder>`, target `<export>/<folder>`.
-pub const REPOSITORIES: [(&str, &str); 2] = [
-    ("aio-borg", DEFAULT_AIO_FOLDER),
-    ("manual-borg", "manual-borg"),
-];
+pub const REPOSITORIES: [(&str, &str); 1] = [("aio-borg", DEFAULT_AIO_FOLDER)];
 /// The folder of the AIO repository on the backup disk when the configured
 /// path does not say otherwise (V-132).
 pub const DEFAULT_AIO_FOLDER: &str = "nextcloud-aio";
@@ -42,8 +39,6 @@ pub struct Settings {
     pub wait: u64,
     pub max_age: u64,
     pub max_session: u64,
-    /// AXIOM writes into the AIO repository: only that one is exported (V-121).
-    pub shared: bool,
     /// Folder of the AIO repository on the backup disk (V-132).
     pub aio_folder: String,
 }
@@ -73,7 +68,6 @@ impl Settings {
             wait: value("OFFSITE_WAIT_SECONDS", 5400, 0, 7_000)?,
             max_age: value("OFFSITE_MAX_AGE_SECONDS", 129_600, 3600, 604_800)?,
             max_session: value("OFFSITE_MAX_SESSION_SECONDS", 28_800, 600, 72_000)?,
-            shared: crate::borgcheck::shared_repository(config, paths),
             aio_folder: crate::borgcheck::aio_folder(config, paths),
         })
     }
@@ -221,11 +215,7 @@ pub struct Offsite<'a> {
 impl Offsite<'_> {
     /// `(id, folder)` of the exported repositories.
     fn repositories(&self) -> Vec<(&'static str, String)> {
-        let mut found = vec![(REPOSITORIES[0].0, self.settings.aio_folder.clone())];
-        if !self.settings.shared {
-            found.push((REPOSITORIES[1].0, REPOSITORIES[1].1.to_owned()));
-        }
-        found
+        vec![(REPOSITORIES[0].0, self.settings.aio_folder.clone())]
     }
 
     fn export(&self) -> PathBuf {
@@ -380,7 +370,7 @@ impl Offsite<'_> {
         );
         let manual = read_marker(
             &self.env.paths.backup_success_file(),
-            "manual-borg",
+            "axiom-backup",
             self.hostname,
             now,
             self.owner,
@@ -515,12 +505,11 @@ impl Offsite<'_> {
         monitor_last_run: &str,
     ) -> std::result::Result<(), String> {
         let text = format!(
-            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nshared_repository={}\naio_folder={}\nmax_age_seconds={}\naio_backup_timestamp={}\naio_backup_run_id={}\nmanual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
+            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nshared_repository=yes\naio_folder={}\nmax_age_seconds={}\naio_backup_timestamp={}\naio_backup_run_id={}\nmanual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
             self.env.logger.run_id().as_str(),
             (self.clock)(),
             self.hostname,
             if granted.stale { "yes" } else { "no" },
-            if self.settings.shared { "yes" } else { "no" },
             self.settings.aio_folder,
             self.settings.max_age,
             granted.aio.timestamp,
@@ -658,13 +647,7 @@ impl Offsite<'_> {
             read_marker(&file, id, self.hostname, now, self.owner)
                 .map_or(0, |marker| marker.timestamp)
         };
-        let aio = stamp(self.env.paths.aio_success_file(), "aio-borg");
-        let manual = stamp(self.env.paths.backup_success_file(), "manual-borg");
-        let backup = if self.settings.shared {
-            aio
-        } else {
-            aio.min(manual)
-        };
+        let backup = stamp(self.env.paths.aio_success_file(), "aio-borg");
         Some(format!(
             "busy={} backup={backup}",
             if busy { "yes" } else { "no" }
@@ -738,11 +721,9 @@ impl Offsite<'_> {
             ],
             "offg",
         );
-        env.logger.info(if self.settings.shared {
-            "Offsite session started: the shared repository is exported read-only and protected by a shared lock."
-        } else {
-            "Offsite session started: both repositories are exported read-only and protected by shared locks."
-        });
+        env.logger.info(
+            "Offsite session started: the repository is exported read-only and protected by a shared lock.",
+        );
         let export = self.export().display().to_string();
         let command = Command::new(
             "rrsync",
@@ -1032,7 +1013,7 @@ impl Offsite<'_> {
         let now = (self.clock)();
         for (id, file) in [
             ("aio-borg", self.env.paths.aio_success_file()),
-            ("manual-borg", self.env.paths.backup_success_file()),
+            ("axiom-backup", self.env.paths.backup_success_file()),
         ] {
             match read_marker(&file, id, self.hostname, now, self.owner) {
                 Ok(marker) => {

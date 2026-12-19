@@ -38,7 +38,7 @@ fn report(bench: &Bench, docker: bool) -> String {
         has_docker: docker,
         dyndns: None,
         roles: crate::roles::Roles::of(&[crate::roles::Role::Service]),
-        repositories: crate::borgcheck::repository_ids(false),
+        repositories: crate::borgcheck::repository_ids(),
         mount: crate::pi::MOUNT,
         pull_overdue: Some(259_200),
     };
@@ -160,23 +160,14 @@ fn the_borg_check_lines_follow_the_bash_report() {
             NOW - 108 * 3600 - 5
         ),
     );
-    bench.write(
-        "var/lib/axiom/borg-check-manual-borg",
-        "status=failed\nfinished_at=oops\n",
-    );
     let out = report(&bench, false);
     assert!(
-        out.contains(&format!(
-            "borg-check aio-borg: ok (quick), 108 h ago\nborg-check manual-borg: failed (unknown), {} h ago\n",
-            NOW / 3600
-        )),
+        out.contains("borg-check aio-borg: ok (quick), 108 h ago\n"),
         "{out}"
     );
     let bare = report(&Bench::new(), false);
     assert!(
-        bare.contains(
-            "borg-check aio-borg: no result yet\nborg-check manual-borg: no result yet\n"
-        ),
+        bare.contains("borg-check aio-borg: no result yet\n"),
         "{bare}"
     );
 }

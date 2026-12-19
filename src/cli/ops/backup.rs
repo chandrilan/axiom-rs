@@ -84,7 +84,7 @@ pub(in crate::cli) fn restore(
     words: &[&str],
     out: &mut dyn std::io::Write,
 ) -> Result<()> {
-    let (repo, request) = crate::restore::parse(words)?;
+    let request = crate::restore::parse(words)?;
     crate::exec::require_tools(PRODUCTION_PATH, &["borg"])?;
     let settings = crate::borgcheck::Settings::from_config(&services.config, paths)?;
     let locks = Locks::open(paths.lock_dir())?;
@@ -92,7 +92,7 @@ pub(in crate::cli) fn restore(
         services.runner.as_ref(),
         &settings,
         &locks,
-        repo,
+        crate::restore::REPOSITORY,
         &request,
         out,
     )

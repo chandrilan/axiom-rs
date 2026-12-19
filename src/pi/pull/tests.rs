@@ -96,7 +96,7 @@ fn a_good_manifest_passes_and_carries_the_server_times() {
     assert_eq!(m.watchdog, None);
     assert_eq!(
         m.detail,
-        "Server backups: manual 2026-12-12 09:00, AIO 2026-12-12 08:00"
+        "Server backups: AXIOM 2026-12-12 09:00, AIO 2026-12-12 08:00"
     );
 }
 
@@ -124,22 +124,6 @@ fn a_manifest_that_does_not_belong_to_this_transfer_is_rejected() {
     assert!(reason(Some(&bad_stale)).contains("malformed"));
     let bad_shared = manifest(NOW, NOW, NOW, "shared_repository=maybe\n");
     assert!(reason(Some(&bad_shared)).contains("malformed"));
-}
-
-#[test]
-fn the_manifest_says_whether_the_server_has_one_shared_repository() {
-    let shared = |extra: &str| {
-        verify_manifest(
-            Some(&manifest(NOW - 60, NOW - 60, NOW - 60, extra)),
-            NOW,
-            &TimeZone::UTC,
-        )
-        .unwrap()
-        .shared
-    };
-    assert!(shared("shared_repository=yes\n"));
-    assert!(!shared("shared_repository=no\n"));
-    assert!(!shared("")); // an older server
 }
 
 #[test]
@@ -180,7 +164,7 @@ fn old_server_backups_make_the_transfer_stale() {
     assert!(
         m.note
             .unwrap()
-            .starts_with("the server backups are older than the limit of 1 d 12 h: manual ")
+            .starts_with("the server backups are older than the limit of 1 d 12 h: AXIOM ")
     );
     assert_eq!(
         m.watchdog.unwrap(),
@@ -220,8 +204,6 @@ struct Plan0 {
     complete: bool,
     /// Leaves out `config` or `data` of the first repository.
     without: Option<&'static str>,
-    /// The server exports only the AIO repository (V-121).
-    shared: bool,
 }
 
 struct Sim {
@@ -269,20 +251,19 @@ impl Runner for Sim {
                 };
                 let backup = self.mount().join("@backup");
                 if plan.complete {
-                    for repo in ["manual-borg", "nextcloud-aio/borg"]
-                        .iter()
-                        .skip(usize::from(plan.shared))
                     {
+                        let repo = "nextcloud-aio/borg";
                         std::fs::create_dir_all(backup.join(repo).join("data")).unwrap();
                         std::fs::write(backup.join(repo).join("config"), "x").unwrap();
                     }
                     match plan.without {
                         Some("config") => {
-                            std::fs::remove_file(backup.join("manual-borg").join("config"))
+                            std::fs::remove_file(backup.join("nextcloud-aio/borg").join("config"))
                                 .unwrap();
                         }
                         Some(_) => {
-                            std::fs::remove_dir(backup.join("manual-borg").join("data")).unwrap();
+                            std::fs::remove_dir(backup.join("nextcloud-aio/borg").join("data"))
+                                .unwrap();
                         }
                         None => {}
                     }
@@ -364,7 +345,6 @@ fn rig() -> Rig {
         )),
         complete: true,
         without: None,
-        shared: false,
     };
     Rig {
         sim: Arc::new(Sim {
@@ -443,7 +423,7 @@ fn a_good_pull_snapshots_prunes_and_reports_success() {
         "{message}"
     );
     assert!(
-        message.contains("Server backups: manual 2026-12-12 08:00, AIO 2026-12-12 09:00"),
+        message.contains("Server backups: AXIOM 2026-12-12 08:00, AIO 2026-12-12 09:00"),
         "{message}"
     );
     assert!(message.contains("Removed "), "{message}");
@@ -582,7 +562,7 @@ fn an_incomplete_or_locked_repository_is_not_snapshotted() {
     let lock = locked
         .dir
         .path()
-        .join("mnt/backup/@backup/manual-borg/lock.exclusive");
+        .join("mnt/backup/@backup/nextcloud-aio/borg/lock.exclusive");
     std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
     std::fs::write(&lock, "").unwrap();
     // the simulated rsync leaves the lock file in place
@@ -880,38 +860,6 @@ fn other_rsync_failures_are_not_repeated() {
     let sleeps = Mutex::new(Vec::new());
     assert_eq!(pull_with_sleeps(&rig, &sleeps), 1);
     assert!(sleeps.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_server_with_one_shared_repository_needs_no_manual_one() {
-    // absent, or only the empty mount point folder of the export
-    for empty_folder in [false, true] {
-        let rig = rig();
-        {
-            let mut plan = rig.sim.plan.lock().unwrap();
-            plan.shared = true;
-            plan.manifest = plan
-                .manifest
-                .take()
-                .map(|m| format!("{m}shared_repository=yes\n"));
-        }
-        if empty_folder {
-            std::fs::create_dir_all(rig.dir.path().join("mnt/backup/@backup/manual-borg")).unwrap();
-        }
-        assert_eq!(rig.pull(), 0, "{empty_folder}");
-        assert_eq!(rig.snapshots().len(), 1, "{empty_folder}");
-    }
-}
-
-#[test]
-fn without_the_shared_flag_an_empty_manual_repository_is_still_incomplete() {
-    // an older server, or a server with two repositories whose export failed
-    let rig = rig();
-    rig.sim.plan.lock().unwrap().shared = true;
-    std::fs::create_dir_all(rig.dir.path().join("mnt/backup/@backup/manual-borg")).unwrap();
-    assert_eq!(rig.pull(), 1);
-    assert!(rig.sent.lock().unwrap()[0].contains("is incomplete"));
-    assert!(rig.snapshots().is_empty());
 }
 
 #[test]

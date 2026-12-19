@@ -477,6 +477,8 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
         .filter(|k| k.contains(':'))
         .collect();
     let mut expected = expected;
+    // The second repository is gone (V-122).
+    expected.retain(|k| *k != "borgcheck:manual-borg");
     expected.sort_unstable();
     assert_eq!(keys, expected);
 }
@@ -801,20 +803,12 @@ fn borg_check_offsite_and_tools_problems() {
         "var/lib/axiom/borg-check-aio-borg",
         "status=failed\nfinished_at=1796890000\n",
     );
-    b.write(
-        "var/lib/axiom/borg-check-manual-borg",
-        "status=ok\nfinished_at=1796000000\n",
-    );
     b.write("var/lib/axiom/last-offsite-pull", "served_at=1796000000\n");
     b.write("var/lib/axiom/tool-versions", "checked_at=1780000000\n");
     let results = run_checks(&b, false);
     assert!(
         detail(&results, "borgcheck:aio-borg")
             .starts_with("the last repository check failed 2 h ago")
-    );
-    assert_eq!(
-        detail(&results, "borgcheck:manual-borg"),
-        "the last successful check is 10 days old"
     );
     assert!(
         detail(&results, "offsite:pull")

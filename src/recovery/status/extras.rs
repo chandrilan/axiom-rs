@@ -17,12 +17,8 @@ const SERVER_LOCKS: &[(&str, &str)] = &[
         "a changing run (backup, updates, reboot or setup)",
     ),
     (
-        "manual-borg",
-        "local Borg repository in use (backup or check)",
-    ),
-    (
         "aio-borg",
-        "AIO Borg repository in use (AIO backup, updates or check)",
+        "Borg repository in use (backup, AIO backup, updates or check)",
     ),
     (
         "offsite-session",

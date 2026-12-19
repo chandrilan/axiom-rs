@@ -33,7 +33,7 @@ const KEEP_MONTHLY: u32 = 6;
 /// Retention on a disk that is still full after the normal prune.
 const EMERGENCY_KEEP_DAILY: u32 = 15;
 const EMERGENCY_KEEP_MONTHLY: u32 = 3;
-const REPOSITORY_ID: &str = "manual-borg";
+const REPOSITORY_ID: &str = "aio-borg";
 const EXCLUDES: [&str; 5] = [
     "*/.cache/tealdeer",
     "*/.local/share/tldr",
@@ -43,12 +43,11 @@ const EXCLUDES: [&str; 5] = [
     "/opt/docker/caddy/not-cs-log",
 ];
 
-/// Shared repository (V-121): wait for the other writer's Borg lock, and give
-/// the cache resync after its archives more time.
+/// The repository is shared with AIO (V-121): wait for the other writer's Borg
+/// lock, and give the cache resync after its archives more time.
 const SHARED_LOCK_WAIT: &str = "3600";
-const SHARED_INFO_LIMIT: Duration = Duration::from_hours(3);
+const INFO_LIMIT: Duration = Duration::from_hours(3);
 const SYNC_LIMIT: Duration = Duration::from_mins(5);
-const INFO_LIMIT: Duration = Duration::from_mins(2);
 /// Defaults (hours) of `BACKUP_CREATE_LIMIT_HOURS`, `BACKUP_PRUNE_LIMIT_HOURS`
 /// and `BACKUP_COMPACT_LIMIT_HOURS` (V-119).
 const CREATE_HOURS: u32 = 6;
@@ -61,9 +60,6 @@ pub struct Settings {
     pub hostname: String,
     pub repository: String,
     pub passphrase: String,
-    /// `AIO_BORG_REPO`; `None` = the default on the backup disk.
-    pub aio_repository: Option<String>,
-    pub aio_passphrase: Option<String>,
     /// `BACKUP_KEEP_DAILY`: days with a kept backup state (V-141).
     pub keep_daily: u32,
     /// `BACKUP_KEEP_MONTHLY`: months with a kept backup state.
@@ -109,14 +105,6 @@ impl Settings {
             hostname: need("HOSTNAME")?,
             repository: need("BORG_REPO")?,
             passphrase: need("BORG_PASSPHRASE")?,
-            aio_repository: config
-                .text("AIO_BORG_REPO")
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
-            aio_passphrase: config
-                .text("AIO_BORG_PASSPHRASE")
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned),
         })
     }
 }
@@ -383,43 +371,13 @@ impl<'a> Backup<'a> {
         self.env.paths.backup_mount()
     }
 
-    fn aio_path(&self) -> std::path::PathBuf {
-        self.settings.aio_repository.as_deref().map_or_else(
-            || self.mount().join("nextcloud-aio/borg"),
-            |p| Path::new(p.trim_end_matches('/')).to_path_buf(),
-        )
-    }
-
-    /// AXIOM writes into the AIO repository (V-121).
-    fn shared(&self) -> bool {
-        crate::borgcheck::is_shared(
-            self.settings.aio_repository.as_deref(),
-            &self.settings.repository,
-            &self.mount(),
-        )
-    }
-
-    fn repository_id(&self) -> &'static str {
-        if self.shared() {
-            "aio-borg"
-        } else {
-            REPOSITORY_ID
-        }
-    }
-
     /// A Borg call: repository and passphrase only in its environment.
     fn borg(&mut self, limit: Duration, args: &[String]) -> Output {
         let mut refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let shared = self.shared();
-        if shared && !refs.is_empty() {
+        if !refs.is_empty() {
             refs.splice(1..1, ["--lock-wait", SHARED_LOCK_WAIT]);
         }
-        let passphrase = if shared {
-            self.settings.aio_passphrase.as_ref()
-        } else {
-            None
-        }
-        .unwrap_or(&self.settings.passphrase);
+        let passphrase = &self.settings.passphrase;
         let command = Command::new("borg", &refs, limit)
             .env("BORG_REPO", &self.settings.repository)
             .env("BORG_PASSPHRASE", passphrase);
@@ -578,15 +536,14 @@ impl<'a> Backup<'a> {
             storage::require_mountpoint(self.env.runner, path).map_err(Error::failure)?;
         }
         let repository = self.settings.repository.trim_end_matches('/');
-        let expected = if self.shared() {
-            self.aio_path()
-        } else {
-            mount.join(REPOSITORY_ID)
-        };
-        if Path::new(repository) != expected {
+        // `<mount>/<folder>/borg`: the folder is the one AIO uses (V-132).
+        let shaped = Path::new(repository)
+            .strip_prefix(&mount)
+            .is_ok_and(|rest| rest.components().count() == 2 && rest.ends_with("borg"));
+        if !shaped {
             return Err(Error::config(format!(
-                "BORG_REPO must point to the Borg repository at {}.",
-                expected.display()
+                "BORG_REPO must point to the Borg repository at {}/<folder>/borg.",
+                mount.display()
             )));
         }
         let real = Path::new(repository);
@@ -791,7 +748,7 @@ impl<'a> Backup<'a> {
             "backup_bytes",
             &format!("{original}|{new}"),
         );
-        facts.add(self.env.logger, "backup_repository", self.repository_id());
+        facts.add(self.env.logger, "backup_repository", REPOSITORY_ID);
     }
 
     /// The freshness marker, only after create, sync and restoration.
@@ -839,11 +796,7 @@ impl<'a> Backup<'a> {
 
     fn housekeeping(&mut self) -> (i32, i32, i32) {
         self.phase("borg-prune");
-        let prune = if self.lists.services.is_empty() && !self.shared() {
-            self.prune_series()
-        } else {
-            self.prune_states()
-        };
+        let prune = self.prune_states();
         self.phase("borg-compact");
         let compact = status_of(&self.borg_words(self.settings.compact_limit, &["compact"]));
         self.phase("final-sync");
@@ -851,17 +804,11 @@ impl<'a> Backup<'a> {
         (prune, compact, sync)
     }
 
-    /// Without services: one series, Borg's own prune.
-    fn prune_series(&mut self) -> i32 {
-        self.prune_series_with(self.settings.keep_daily, self.settings.keep_monthly)
-    }
-
-    /// With services or a shared repository: the archives of one run are
+    /// The archives of one run are
     /// kept or removed together, AIO's included (V-141). Returns the worst
     /// status of the list and delete calls.
     fn prune_states(&mut self) -> i32 {
         let host = self.settings.hostname.clone();
-        let shared = self.shared();
         // Every archive of the repository; what is not ours has no stamp
         // of these series and stays untouched.
         let listed = self.borg_words(self.settings.prune_limit, &["list", "--short"]);
@@ -872,8 +819,7 @@ impl<'a> Backup<'a> {
         let names: Vec<String> = listed.stdout.lines().map(|n| n.trim().to_owned()).collect();
         let stamp = |name: &str, series: usize| match series {
             0 => retention::stamp_of(name, &host),
-            _ if shared => retention::stamp_of(name, AIO_ARCHIVE_NAME),
-            _ => None,
+            _ => retention::stamp_of(name, AIO_ARCHIVE_NAME),
         };
         let series: Vec<Vec<String>> = (0..2)
             .map(|i| names.iter().filter_map(|n| stamp(n, i)).collect())
@@ -963,19 +909,14 @@ impl<'a> Backup<'a> {
         self.check_hostname().map_err(early)?;
         self.check_repository().map_err(early)?;
         let Some(_repository) = locks
-            .repository(self.repository_id(), Mode::Exclusive)
+            .repository(REPOSITORY_ID, Mode::Exclusive)
             .map_err(early)?
         else {
             return Err(early(Error::failure(
                 "The Borg repository is busy; backup was deferred.",
             )));
         };
-        let info_limit = if self.shared() {
-            SHARED_INFO_LIMIT
-        } else {
-            INFO_LIMIT
-        };
-        if !self.borg_words(info_limit, &["info"]).success() {
+        if !self.borg_words(INFO_LIMIT, &["info"]).success() {
             let reason =
                 "The Borg repository failed its read-only access check; no services were stopped.";
             self.incident(reason);
