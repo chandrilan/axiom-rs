@@ -191,7 +191,6 @@ pub(in crate::cli) fn nightly_run(
         let env = health::Env {
             paths,
             runner: &services.runner,
-            notify: &notifier,
             logger: &services.logger,
             history: history.as_ref(),
             now: at,

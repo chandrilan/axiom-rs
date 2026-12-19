@@ -11,7 +11,7 @@ use crate::history::History;
 use crate::lock::Locks;
 use crate::log::{Logger, RunId, Verbosity};
 use crate::monitor;
-use crate::notify::{Notifier, Notify, Settings as NotifySettings, UreqHttp};
+use crate::notify::{Notifier, Settings as NotifySettings, UreqHttp};
 use crate::paths::Paths;
 use crate::redact::Redactor;
 use jiff::Timestamp;

@@ -1,8 +1,8 @@
 //! Monitor, health check and `timeshift` runs.
 
 use super::{
-    Arc, Clock, Error, Locks, Notifier, Notify, NotifySettings, PRODUCTION_PATH, Paths, Result,
-    Services, UreqHttp, Write, health, monitor, notifier,
+    Arc, Clock, Error, Locks, Notifier, NotifySettings, PRODUCTION_PATH, Paths, Result, Services,
+    UreqHttp, Write, health, monitor, notifier,
 };
 
 /// `axiom monitor run [--dry-run]`.
@@ -70,28 +70,28 @@ pub(in crate::cli) fn health_run(
     accept: bool,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let http = UreqHttp::new();
-    let notifier = Notifier::new(
-        NotifySettings::from_config(&services.config)?,
-        &http,
-        &services.runner,
-        &services.logger,
-        paths.undelivered_dir(),
-    );
-    let notify: &dyn Notify = &notifier;
     let database = paths.history_db();
     let history = super::open_history(&services.logger, &database);
     let env = health::Env {
         paths,
         runner: &services.runner,
-        notify,
         logger: &services.logger,
         history: history.as_ref(),
         now: clock.now,
         zone: clock.zone.clone(),
     };
     if accept {
-        health::accept(&env, out).map_err(|e| Error::failure(e.to_string()))
+        health::accept(&env, out).map_err(|e| Error::failure(e.to_string()))?;
+        // One command for both machines (V-133): the Pi also takes over the
+        // readings of its backup disk, which `storage accept` did alone.
+        if services.config.roles().has(crate::roles::Role::Storage) {
+            crate::monitor::checks::accept_disk_values(paths);
+            let _ = writeln!(
+                out,
+                "The SMART and Btrfs readings of the backup disk are the accepted values now."
+            );
+        }
+        Ok(())
     } else {
         let alerts = health::run(&env);
         services

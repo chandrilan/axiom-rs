@@ -165,7 +165,6 @@ pub fn run(
         return Ok(Outcome::Quiet(reason));
     }
     let mut results = checks::collect(ctx);
-    super::rules::drop_disabled(&mut results, &ctx.list.rules);
     let first_run = first_run(ctx, logger);
     let graced = checks::apply_fresh_grace(&mut results, first_run, ctx.now);
     if graced > 0 {
@@ -183,6 +182,8 @@ pub fn run(
     for _ in 0..malformed {
         logger.warn("The monitor state contains a malformed line; it is ignored.");
     }
+    checks::close_vanished(&mut results, store.entries().keys().cloned());
+    super::rules::drop_disabled(&mut results, &ctx.list.rules);
     let redactor = logger.redactor();
     let evaluation = store.evaluate_with(&results, &ctx.settings, &ctx.list.rules, ctx.now, &|t| {
         redactor.apply(t)

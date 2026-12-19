@@ -4,6 +4,7 @@
 
 Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.2.7 wurde nie veröffentlicht), erscheint im nächsten Gesamtrelease ganz am Ende.
 
+- feat(monitor): Die Gesundheitsprüfung geht im Monitor auf (V-133): offene Befunde von `health run` (Warnung, kritisch) sind Prüfungen `health:<Schlüssel>` mit Schwelle, Erinnerung und Entwarnung des Monitors; `health run` sendet selbst nichts mehr. `health accept` gilt auch auf dem Pi (Btrfs-Werte; `storage accept` bleibt als älterer Name). Fehlt die Backup-Platte des Pi, nennt die Meldung die letzten Kernel-Zeilen.
 - feat(ui): Einheitliche Ausgabe (V-099): alle Prüflisten nutzen `[ok]`/`[fail]`/`[warn]`/`[note]` (`ui::mark_line`), lange Namenslisten werden gekürzt (`apt`), ein unbekannter Befehl nennt sein Wort statt die ganze Übersicht zu drucken; die Nachtmeldung hat einen kompakten Fuß (`Backup:`, `Copies:`, `Steps:`), die Dauer steht nur einmal.
 - feat(monitor): `[[monitor.check]]` in `config.toml` schaltet eine Prüfung oder einen ganzen Bereich ab und gibt ihr eigene Schwelle und Erinnerung; die Prüfungen des Monitors selbst bleiben fest (V-119, Stufe 2).
 - feat(backup): Das Manifest `last-backup-archives` hält fest, wann jedes erwartete Archiv zuletzt gesichert wurde; fehlt eines nach dem Lauf, entsteht ein Vorfall, und der Monitor meldet `backup:archives`, wenn ein konfiguriertes Archiv fehlt oder älter als das Limit ist (V-140, Teil).

@@ -1,10 +1,10 @@
 //! Health of the server: SMART, RAID and kernel log in ONE state model
-//!.
+//!
 //!
 //! Severity `notice < warning < critical`; a finding has a key
 //! `<domain>:<thing>`. Only a new or escalated finding of severity warning
-//! or critical sends an alert; a notice only goes to the archive. Every
-//! check is best effort: a failing check means "not checkable", never
+//! or critical is reported by the monitor (V-133); a notice only goes to the
+//! archive. Every check is best effort: a failing check means "not checkable", never
 //! "healthy", and never fails the night.
 
 mod kernel;
@@ -21,7 +21,6 @@ use crate::exec::Runner;
 use crate::fsutil;
 use crate::history::History;
 use crate::log::Logger;
-use crate::notify::{Level, Notify};
 use crate::paths::Paths;
 use jiff::tz::TimeZone;
 use serde_json::Value;
@@ -71,7 +70,6 @@ fn rank_of(name: &str) -> u8 {
 pub struct Env<'a> {
     pub paths: &'a Paths,
     pub runner: &'a dyn Runner,
-    pub notify: &'a dyn Notify,
     pub logger: &'a Logger,
     /// The archive; `None` if it could not be opened (best effort).
     pub history: Option<&'a History>,
@@ -156,14 +154,11 @@ impl<'a> Run<'a> {
                 ("st", Value::from(event)),
             ],
         );
+        // The message is the monitor's (V-133): it reads the open findings
+        // (`health:<key>`) and gives them threshold, reminder and recovery
+        // like every other check.
         if rank >= 2 {
             self.alerts += 1;
-            self.env.notify.notify(
-                Level::Alert,
-                &format!("AXIOM health: {severity_name}: {key}"),
-                &detail,
-                None,
-            );
         }
     }
 

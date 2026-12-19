@@ -1,7 +1,6 @@
 use super::kernel::{Kind, classify};
 use super::*;
 use crate::history::Query;
-use crate::notify::Level;
 use crate::testing::{Bench, fixture, json_fixture};
 use serde_json::{Value, json};
 
@@ -12,11 +11,22 @@ fn berlin() -> TimeZone {
     TimeZone::get("Europe/Berlin").unwrap()
 }
 
+/// The open findings the monitor reports (not the notices) as
+/// `severity key: detail`, sorted.
+fn open(bench: &Bench) -> Vec<String> {
+    let mut found: Vec<String> = open_findings(&bench.paths)
+        .into_iter()
+        .filter(|(severity, _, _)| severity != "notice")
+        .map(|(severity, key, detail)| format!("{severity} {key}: {detail}"))
+        .collect();
+    found.sort();
+    found
+}
+
 fn env(bench: &Bench, now: i64) -> Env<'_> {
     Env {
         paths: &bench.paths,
         runner: &bench.runner,
-        notify: &bench.notify,
         logger: &bench.logger,
         history: Some(&bench.history),
         now,
@@ -181,7 +191,7 @@ fn a_healthy_server_is_quiet_and_leaves_one_smart_event_per_disk() {
     bench.write("proc/mdstat", &fixture("mdstat"));
     let alerts = run(&env(&bench, NOW));
     assert_eq!(alerts, 0);
-    assert!(bench.notify.sent().is_empty());
+    assert!(open(&bench).is_empty());
     assert_eq!(bench.read("var/lib/axiom/health-state.tsv"), "");
     let events = archive(&bench, "smart");
     assert_eq!(events.len(), 4);
@@ -219,25 +229,20 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     let next = NOW + 86_400;
     journal(&bench, NOW, "", "");
     assert_eq!(run(&env(&bench, next)), 1);
-    let sent = bench.notify.sent();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].0, Level::Alert);
     assert_eq!(
-        sent[0].1,
-        "AXIOM health: critical: smart:TOSHIBA_MQ04UBD200-0004:pending"
-    );
-    assert_eq!(
-        sent[0].2,
-        "Attribute 197 of TOSHIBA_MQ04UBD200-0004 (/dev/sdb) rose from 0 to 8."
+        open(&bench),
+        [
+            "critical smart:TOSHIBA_MQ04UBD200-0004:pending: Attribute 197 of TOSHIBA_MQ04UBD200-0004 (/dev/sdb) rose from 0 to 8."
+        ]
     );
     let hlth = archive(&bench, "hlth");
     assert_eq!(hlth.len(), 1);
     assert_eq!(hlth[0]["st"], "new");
 
-    // The same value the next night: still open, no second alert.
+    // The same value the next night: still open, nothing new.
     journal(&bench, next, "", "");
     assert_eq!(run(&env(&bench, next + 86_400)), 0);
-    assert_eq!(bench.notify.sent().len(), 1);
+    assert_eq!(open(&bench).len(), 1);
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
         state.starts_with("smart:TOSHIBA_MQ04UBD200-0004:pending\tcritical\t"),
@@ -280,9 +285,10 @@ fn a_reallocated_sector_on_the_first_sight_is_not_an_alarm_but_growth_is() {
     bench.route("smartctl -j -H -A /dev/sdb", &grown);
     journal(&bench, NOW, "", "");
     assert_eq!(run(&env(&bench, NOW + 86_400)), 1);
-    assert_eq!(
-        bench.notify.sent()[0].1,
-        "AXIOM health: warning: smart:TOSHIBA_MQ04UBD200-0004:reallocated"
+    assert!(
+        open(&bench)[0].starts_with("warning smart:TOSHIBA_MQ04UBD200-0004:reallocated: "),
+        "{:?}",
+        open(&bench)
     );
 }
 
@@ -328,14 +334,11 @@ fn temperature_limits_differ_for_hdd_and_ssd() {
         1,
         "56 is too hot for an HDD, 69 is fine for an SSD"
     );
-    assert!(
-        bench.notify.sent()[0]
-            .1
-            .ends_with("ST4000DM004-2U9104-0003:temperature")
-    );
     assert_eq!(
-        bench.notify.sent()[0].2,
-        "ST4000DM004-2U9104-0003 (/dev/sdc) is at 56 °C."
+        open(&bench),
+        [
+            "warning smart:ST4000DM004-2U9104-0003:temperature: ST4000DM004-2U9104-0003 (/dev/sdc) is at 56 °C."
+        ]
     );
 }
 
@@ -347,14 +350,11 @@ fn ssd_wear_below_the_limits_alerts() {
     bench.route("smartctl -j -H -A /dev/sda", &worn);
     journal(&bench, SINCE_DEFAULT, "", "");
     assert_eq!(run(&env(&bench, NOW)), 1);
-    let sent = bench.notify.sent();
     assert_eq!(
-        sent[0].1,
-        "AXIOM health: critical: smart:SAMSUNG_MZNTY128HDHP-00000-0001:wear"
-    );
-    assert_eq!(
-        sent[0].2,
-        "SAMSUNG_MZNTY128HDHP-00000-0001 has 9 % of its life left."
+        open(&bench),
+        [
+            "critical smart:SAMSUNG_MZNTY128HDHP-00000-0001:wear: SAMSUNG_MZNTY128HDHP-00000-0001 has 9 % of its life left."
+        ]
     );
 }
 
@@ -526,14 +526,13 @@ fn the_raid_status_is_judged_and_closed_only_when_readable() {
         "Personalities : [raid1]\nmd127 : active raid1 sdb1[1]\n      1953381376 blocks super 1.2 [2/1] [U_]\n\nmd1 : inactive sdc1[0](S)\n      100 blocks\n\nunused devices: <none>\n",
     );
     assert_eq!(run(&env(&bench, NOW)), 2);
-    let sent = bench.notify.sent();
-    assert_eq!(sent[0].1, "AXIOM health: critical: raid:md127");
     assert_eq!(
-        sent[0].2,
-        "The RAID md127 is degraded (U_); a member is missing."
+        open(&bench),
+        [
+            "critical raid:md127: The RAID md127 is degraded (U_); a member is missing.",
+            "critical raid:md1: The RAID md1 is inactive (it is not running)."
+        ]
     );
-    assert_eq!(sent[1].1, "AXIOM health: critical: raid:md1");
-    assert_eq!(sent[1].2, "The RAID md1 is inactive (it is not running).");
 
     // Unreadable mdstat: nothing is judged, nothing is closed.
     std::fs::remove_file(bench.dir.path().join("proc/mdstat")).unwrap();
@@ -677,14 +676,15 @@ fn the_kernel_log_is_counted_per_rule_and_the_cursor_moves() {
 ";
     journal(&bench, SINCE_DEFAULT, warning, info);
     assert_eq!(run(&env(&bench, NOW)), 2);
-    let sent = bench.notify.sent();
-    assert_eq!(sent[0].1, "AXIOM health: warning: kernel:ata-reset");
+    let found = open(&bench);
     assert!(
-        sent[0].2.starts_with("2 kernel message(s) of the kind ata-reset since 2026-12-09 01:04; first: srv kernel: ata2.00: exception"),
-        "{}",
-        sent[0].2
+        found[0].starts_with("warning kernel:ata-reset: 2 kernel message(s) of the kind ata-reset since 2026-12-09 01:04; first: srv kernel: ata2.00: exception"),
+        "{found:?}"
     );
-    assert_eq!(sent[1].1, "AXIOM health: warning: kernel:usb-reset");
+    assert!(
+        found[1].starts_with("warning kernel:usb-reset: "),
+        "{found:?}"
+    );
     let counts: Vec<(String, i64)> = archive(&bench, "kern")
         .iter()
         .map(|e| {

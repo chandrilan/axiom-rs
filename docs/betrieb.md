@@ -44,7 +44,7 @@ Wird der Lauf unterbrochen (Signal, Absturz, Stromausfall), bleibt der Laufmarke
 | Was ist passiert? | `axiom history show --days 1` (Filter: `--month`, `--kind`, `--grep`) |
 | Wie groß ist das Archiv? | `axiom history status` |
 | Welche Zustandsdateien gibt es? | `axiom state show` |
-| Was meldet die Gesundheitsprüfung? | `axiom health` |
+| Was meldet die Gesundheitsprüfung? | `axiom health` (offene Befunde); gemeldet werden sie vom Monitor als `health:<Schlüssel>` mit Erinnerung und Entwarnung, `axiom health accept` nimmt die heutigen Werte an (auf dem Pi auch die der Backup-Platte) |
 | Wann laufen die Jobs? | `axiom schedule` |
 | Läuft der Monitor? | `axiom monitor status` |
 | Welche Updates stehen an? | `axiom updates simulate`, `axiom updates check` |

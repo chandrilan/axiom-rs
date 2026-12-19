@@ -300,11 +300,58 @@ pub(super) fn pi_storage(ctx: &Ctx) -> Vec<CheckResult> {
     );
     let root = ctx.paths.root().to_string_lossy().into_owned();
     let mut out = mounts(ctx, &[&disk]);
+    // A disk that is gone: the kernel says why (V-133), in the message itself.
+    if out.iter().any(|r| !r.ok) {
+        let hint = kernel_hint(&succeeded_text(ctx, "dmesg", &[], 30).unwrap_or_default());
+        if !hint.is_empty() {
+            for result in out.iter_mut().filter(|r| !r.ok) {
+                *result = CheckResult::fail_now(
+                    &result.key,
+                    &format!("{} (kernel: {hint})", result.detail),
+                );
+            }
+        }
+    }
     out.extend(space(
         ctx,
         &[(root, 90), (disk.to_string_lossy().into_owned(), 92)],
     ));
     out
+}
+
+/// The last lines of the kernel log that tell about a disk, USB, the file
+/// system or the power supply, in one short line.
+pub(super) fn kernel_hint(log: &str) -> String {
+    const WORDS: [&str; 9] = [
+        "usb",
+        "sd",
+        "ata",
+        "btrfs",
+        "i/o error",
+        "disconnect",
+        "reset",
+        "voltage",
+        "mmc",
+    ];
+    let mut picked: Vec<&str> = log
+        .lines()
+        .filter(|l| {
+            let lower = l.to_ascii_lowercase();
+            WORDS.iter().any(|w| lower.contains(w))
+        })
+        .collect();
+    let start = picked.len().saturating_sub(2);
+    picked.drain(..start);
+    let text = picked
+        .iter()
+        .map(|l| {
+            l.trim().trim_start_matches(|c: char| {
+                c == '[' || c.is_ascii_digit() || c == '.' || c == ' ' || c == ']'
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+    text.chars().take(160).collect()
 }
 
 fn mounts(ctx: &Ctx, points: &[&std::path::Path]) -> Vec<CheckResult> {

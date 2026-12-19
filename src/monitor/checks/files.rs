@@ -297,6 +297,21 @@ pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
         .collect()
 }
 
+/// The open findings of `health run` (V-133) as checks: `health:<key>`,
+/// failing at once (the finding is already deduplicated by its own state),
+/// with the severity in front of the detail. Notices stay in the archive. A
+/// finding that ended is no longer listed; [`close_vanished`] turns it into a
+/// passing result so that the monitor announces the recovery.
+pub fn health(ctx: &Ctx) -> Vec<CheckResult> {
+    crate::health::open_findings(&ctx.paths)
+        .into_iter()
+        .filter(|(severity, _, _)| severity != "notice")
+        .map(|(severity, key, detail)| {
+            CheckResult::fail_now(&format!("health:{key}"), &format!("{severity}: {detail}"))
+        })
+        .collect()
+}
+
 /// V-139: a Borg mount that stays keeps the repository locked for writers
 /// and the next backup waits for it.
 fn restore_mount(ctx: &Ctx) -> CheckResult {

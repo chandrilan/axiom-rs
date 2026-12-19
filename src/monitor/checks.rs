@@ -188,6 +188,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
             ("disk".into(), Box::new(disk::disk)),
             ("undelivered".into(), Box::new(files::undelivered)),
             ("jobs".into(), Box::new(files::job_results)),
+            ("health".into(), Box::new(files::health)),
         ];
     }
     let mut jobs: Vec<(String, Job)> = vec![
@@ -205,6 +206,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("offsite-pull".into(), Box::new(files::offsite_pull)),
         ("timeshift".into(), Box::new(files::timeshift)),
         ("jobs".into(), Box::new(files::job_results)),
+        ("health".into(), Box::new(files::health)),
     ];
     if !ctx.list.upstream.is_empty() {
         jobs.push(("upstream".into(), Box::new(upstream::upstream)));
@@ -294,6 +296,31 @@ pub fn collect(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
         }
     }
     out
+}
+
+/// Keys of checks whose set is not fixed (the findings of `health`): one
+/// that failed before and is gone now has ended, so it gets a passing result
+/// and the recovery is announced like any other.
+/// Each is `(key prefix, name of the job that reports them)`.
+pub const DYNAMIC_PREFIXES: [(&str, &str); 1] = [("health:", "health")];
+
+/// Adds a passing result for every tracked key of a dynamic domain that this
+/// run no longer reports.
+pub fn close_vanished(results: &mut Vec<CheckResult>, tracked: impl Iterator<Item = String>) {
+    // A job that did not finish said nothing: that is no recovery.
+    let hung = |job: &str| {
+        let key = format!("hang:{job}");
+        results.iter().any(|r| r.key == key)
+    };
+    let gone: Vec<String> = tracked
+        .filter(|key| {
+            DYNAMIC_PREFIXES
+                .iter()
+                .any(|(prefix, job)| key.starts_with(prefix) && !hung(job))
+        })
+        .filter(|key| !results.iter().any(|r| &r.key == key))
+        .collect();
+    results.extend(gone.iter().map(|key| CheckResult::ok(key)));
 }
 
 /// Days after the first monitor run during which "has never run yet" is not a

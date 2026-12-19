@@ -2093,3 +2093,95 @@ fn monitor_check_tables_are_read_checked_and_applied() {
         assert!(found.starts_with(problem), "{text}: {found}");
     }
 }
+
+// --- the findings of `health` as checks (V-133) -------------------------------
+
+#[test]
+fn open_health_findings_are_checks_and_a_notice_is_not() {
+    let b = server();
+    b.write(
+        "var/lib/axiom/health-state.tsv",
+        "smart:sda:pending\tcritical\t1796000000\t1796800000\t3\tAttribute 197 rose from 0 to 8.\nkernel:usb-reset\tnotice\t1796000000\t1796800000\t1\tone reset\nraid:md1\twarning\t1796000000\t1796800000\t2\tThe RAID md1 is inactive.\n",
+    );
+    let mut results = run_checks(&b, false);
+    results.retain(|r| r.key.starts_with("health:"));
+    results.sort_by(|a, b| a.key.cmp(&b.key));
+    let keys: Vec<(&str, bool)> = results.iter().map(|r| (r.key.as_str(), r.ok)).collect();
+    assert_eq!(
+        keys,
+        [
+            ("health:raid:md1", false),
+            ("health:smart:sda:pending", false)
+        ]
+    );
+    assert_eq!(
+        results[1].detail,
+        "critical: Attribute 197 rose from 0 to 8."
+    );
+    assert_eq!(
+        results[1].threshold,
+        Some(1),
+        "the finding is deduplicated by health itself"
+    );
+}
+
+#[test]
+fn a_finding_that_ended_is_announced_as_recovered_and_a_hung_check_is_not() {
+    let settings = Settings::default();
+    let mut store = Store::default();
+    let failing = [CheckResult::fail_now("health:raid:md1", "warning: down")];
+    let eval = store.evaluate(&failing, &settings, NOW, &redact);
+    assert_eq!(eval.new, ["health:raid:md1"]);
+    let bench = Bench::new();
+    let zone = berlin();
+    Reporter {
+        paths: &bench.paths,
+        notify: &bench.notify,
+        logger: &bench.logger,
+        hostname: "srv",
+        zone: &zone,
+        now: NOW,
+    }
+    .report(&mut store, &eval);
+    // The finding is gone from the state: the run reports nothing for it.
+    let mut results = vec![CheckResult::ok("docker:daemon")];
+    checks::close_vanished(&mut results, store.entries().keys().cloned());
+    assert!(results.iter().any(|r| r.key == "health:raid:md1" && r.ok));
+    let eval = store.evaluate(&results, &settings, NOW + 300, &redact);
+    assert_eq!(eval.recovered, ["health:raid:md1"]);
+    // The `health` check did not finish: silence is no recovery.
+    let mut results = vec![CheckResult::fail_now("hang:health", "no answer")];
+    checks::close_vanished(&mut results, ["health:raid:md1".to_owned()].into_iter());
+    assert_eq!(results.len(), 1);
+    // Other domains are never closed this way.
+    let mut results = Vec::new();
+    checks::close_vanished(&mut results, ["docker:daemon".to_owned()].into_iter());
+    assert!(results.is_empty());
+}
+
+#[test]
+fn a_missing_backup_disk_names_the_kernel_lines_in_the_message() {
+    let b = server();
+    b.runner.route(
+        "dmesg",
+        crate::exec::Output::exited(
+            0,
+            "[ 10.1] eth0: link up\n[  4711.5] usb 1-1: USB disconnect, device number 2\n[  4711.9] sd 0:0:0:0: [sda] Synchronize Cache(10) failed: Result: hostbyte=DID_NO_CONNECT\n",
+            "",
+        ),
+    );
+    let results = pi_results(&b, NOW);
+    let mount = results
+        .iter()
+        .find(|r| r.key.starts_with("mount:") && !r.ok)
+        .expect("the missing disk fails");
+    assert!(
+        mount
+            .detail
+            .starts_with("not mounted (kernel: usb 1-1: USB disconnect"),
+        "{}",
+        mount.detail
+    );
+    assert!(mount.detail.contains("sd 0:0:0:0"), "{}", mount.detail);
+    assert!(!mount.detail.contains("eth0"), "{}", mount.detail);
+}

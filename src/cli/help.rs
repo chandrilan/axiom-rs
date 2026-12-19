@@ -116,7 +116,7 @@ pub(super) const COMMANDS: &[Command] = &[
             ("run", "Run the health checks now"),
             (
                 "accept",
-                "Accept today's SMART counters as the new baseline"
+                "Accept today's SMART counters as the new baseline (on the Pi also the Btrfs readings)"
             )
         ],
         ["sudo axiom health run"]
@@ -350,7 +350,7 @@ pub(super) const COMMANDS: &[Command] = &[
             ("scrub --dry-run", "Show what the scrub would do"),
             (
                 "accept",
-                "Take the SMART and Btrfs readings of today as the accepted values"
+                "Same as 'health accept' on the Pi (the older name)"
             ),
             ("check --boot", "The report after a restart")
         ],
