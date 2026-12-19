@@ -16,6 +16,78 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How the Pi reaches the server (V-119): the defaults are what the Pi
+/// always used; `OFFSITE_*` and `PULL_*` in `config.toml` override them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// `user@host` of the export account.
+    pub target: String,
+    pub port: String,
+    /// The private SSH key.
+    pub key: String,
+    /// Total time of one pull in seconds.
+    pub limit: u64,
+    /// Seconds without data after which rsync gives up (as text for rsync).
+    pub idle: String,
+}
+
+impl Default for Link {
+    fn default() -> Self {
+        Self {
+            target: "backup-puller@example.org".to_owned(),
+            port: "2222".to_owned(),
+            key: "/home/pi/.ssh/offsite-backup".to_owned(),
+            limit: 72_000,
+            idle: "900".to_owned(),
+        }
+    }
+}
+
+impl Link {
+    /// Reads `OFFSITE_TARGET`, `OFFSITE_PORT`, `OFFSITE_KEY`,
+    /// `PULL_LIMIT_HOURS` (1-72) and `PULL_IDLE_MINUTES` (1-60).
+    ///
+    /// # Errors
+    /// Configuration error for a value out of its range or with spaces.
+    pub fn from_config(config: &crate::config::Config) -> crate::error::Result<Self> {
+        use crate::error::Error;
+        let mut link = Self::default();
+        let word = |key: &str, into: &mut String| -> crate::error::Result<()> {
+            if let Some(value) = config.text(key).filter(|v| !v.is_empty()) {
+                if value.contains(char::is_whitespace) || value.starts_with('-') {
+                    return Err(Error::config(format!(
+                        "{key} must be one word and must not start with '-'."
+                    )));
+                }
+                value.clone_into(into);
+            }
+            Ok(())
+        };
+        word("OFFSITE_TARGET", &mut link.target)?;
+        word("OFFSITE_PORT", &mut link.port)?;
+        word("OFFSITE_KEY", &mut link.key)?;
+        if link.port.parse::<u16>().is_err() {
+            return Err(Error::config("OFFSITE_PORT must be a port number."));
+        }
+        let ranged = |key: &str, low: u64, high: u64| -> crate::error::Result<Option<u64>> {
+            match config.integer(key) {
+                None => Ok(None),
+                Some(v) if (low..=high).contains(&v) => Ok(Some(v)),
+                Some(_) => Err(Error::config(format!(
+                    "{key} must be between {low} and {high}."
+                ))),
+            }
+        };
+        if let Some(hours) = ranged("PULL_LIMIT_HOURS", 1, 72)? {
+            link.limit = hours * 3600;
+        }
+        if let Some(minutes) = ranged("PULL_IDLE_MINUTES", 1, 60)? {
+            link.idle = (minutes * 60).to_string();
+        }
+        Ok(link)
+    }
+}
+
 /// The backup disk.
 pub const MOUNT: &str = "/mnt/backup";
 /// Exit status: another run is active.
@@ -33,6 +105,8 @@ pub struct Pi<'a> {
     pub zone: jiff::tz::TimeZone,
     pub clock: &'a dyn Fn() -> i64,
     pub sleep: &'a dyn Fn(Duration),
+    /// The connection to the server.
+    pub link: Link,
     /// Sends a message; true if it was delivered.
     pub send: &'a dyn Fn(&str) -> bool,
     /// Progress and hints for the operator (stderr).

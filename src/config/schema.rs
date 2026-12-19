@@ -188,6 +188,11 @@ pub const SCHEMA: &[Setting] = &[
     local("SELF_UPDATE_REPO", false, Type::Path),
     local("TICK_SYSTEMD_SCOPE", false, Type::YesNo),
     storage_opt("STORAGE_MOUNT", Type::Path),
+    storage_opt("OFFSITE_TARGET", Type::String),
+    storage_opt("OFFSITE_PORT", Type::String),
+    storage_opt("OFFSITE_KEY", Type::Path),
+    storage_opt("PULL_LIMIT_HOURS", Type::Integer),
+    storage_opt("PULL_IDLE_MINUTES", Type::Integer),
     secret("GITHUB_TOKEN", false),
 ];
 

@@ -399,6 +399,7 @@ impl Rig {
             zone: TimeZone::UTC,
             clock: &clock,
             sleep: &sleep,
+            link: crate::pi::Link::default(),
             send: &send,
             say: &say,
         };
@@ -472,6 +473,7 @@ impl Rig {
             zone: TimeZone::UTC,
             clock: &clock,
             sleep: &sleep,
+            link: crate::pi::Link::default(),
             send: &send,
             say: &say,
         };
@@ -727,6 +729,7 @@ fn pull_with_sleeps(rig: &Rig, sleeps: &Mutex<Vec<Duration>>) -> i32 {
         zone: TimeZone::UTC,
         clock: &clock,
         sleep: &sleep,
+        link: crate::pi::Link::default(),
         send: &send,
         say: &say,
     };
@@ -842,6 +845,7 @@ fn a_server_that_stays_busy_ends_with_the_time_limit() {
         zone: TimeZone::UTC,
         clock: &clock,
         sleep: &sleep,
+        link: crate::pi::Link::default(),
         send: &send,
         say: &say,
     };

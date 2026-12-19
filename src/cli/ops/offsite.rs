@@ -118,6 +118,13 @@ pub(in crate::cli) fn storage(
         .text("STORAGE_MOUNT")
         .unwrap_or(crate::pi::MOUNT)
         .to_owned();
+    let link = match crate::pi::Link::from_config(&services.config) {
+        Ok(link) => link,
+        Err(error) => {
+            let _ = writeln!(err, "axiom: {}", error.message());
+            return i32::from(error.exit_code());
+        }
+    };
     let pi = crate::pi::Pi {
         root: paths.root().to_path_buf(),
         mount: &mount,
@@ -125,6 +132,7 @@ pub(in crate::cli) fn storage(
         zone: clock.zone.clone(),
         clock: &now,
         sleep: &sleep,
+        link,
         send: &send,
         say: &say,
     };

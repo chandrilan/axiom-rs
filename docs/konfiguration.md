@@ -41,6 +41,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom config validate`.
 |--------|-------------------------------|
 | Meldungen | `MATRIX_ROOM_VERSIONS` (Raum für die Meldungen der Versionsüberwachung; ohne Angabe der Alarmraum) |
 | Speicher | `STORAGE_MOUNT` (`/mnt/backup`): Einhängepunkt der Datenplatte für `storage pull`, `storage scrub` und die Plattenprüfung des Monitors |
+| Verbindung zum Server (Pi) | `OFFSITE_TARGET` (`backup-puller@example.org`), `OFFSITE_PORT` (`2222`), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): Gesamtzeit eines Abrufs, `PULL_IDLE_MINUTES` (15; 1–60): so lange darf rsync ohne Daten bleiben (V-119) |
 | Zeitgrenzen Borg | `BACKUP_CREATE_LIMIT_HOURS` (6; 1–72), `BACKUP_PRUNE_LIMIT_HOURS` (2; 1–24), `BACKUP_COMPACT_LIMIT_HOURS` (6; 1–24): so lange darf `borg create`, das Aufräumen und `compact` höchstens laufen (V-119) | 
 | Aufbewahrung | `BACKUP_KEEP_DAILY` (30; 1–365) und `BACKUP_KEEP_MONTHLY` (6; 0–120): Tage und Monate, für die je der letzte Sicherungsstand bleibt; die Notfall-Aufbewahrung ist nie länger | 
 | Offsite | `OFFSITE_WAIT_SECONDS` (5400; bis 7000), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–72000; ihr Erreichen ist eine Pause, kein Fehler) |

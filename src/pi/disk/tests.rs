@@ -80,6 +80,7 @@ impl Rig {
             zone: TimeZone::UTC,
             clock: &clock,
             sleep: &sleep,
+            link: crate::pi::Link::default(),
             send: &send,
             say: &say,
         }

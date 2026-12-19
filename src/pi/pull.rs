@@ -11,9 +11,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const TARGET: &str = "backup-puller@example.org";
-const PORT: &str = "2222";
-const KEY: &str = "/home/pi/.ssh/offsite-backup";
 type Key = fn(jiff::civil::DateTime) -> String;
 pub const KEEP_DAILY: usize = 7;
 pub const KEEP_WEEKLY: usize = 4;
@@ -22,10 +19,6 @@ pub const KEEP_STALE: usize = 3;
 const MANIFEST: &str = "OFFSITE-MANIFEST.txt";
 const MANIFEST_MAX_AGE: i64 = 43_200;
 const MONITOR_MAX_AGE: i64 = 7200;
-const TRANSFER_LIMIT: u64 = 72_000;
-/// Seconds without data after which rsync gives up on a dead connection (and
-/// the server side lets go of its locks, V-114).
-const IDLE_TIMEOUT: &str = "900";
 /// Pauses before the second to the sixth attempt of the transfer (V-114,
 /// V-115): the daily reconnect of the router needs a few minutes.
 const TRANSFER_PAUSES: [Duration; 5] = [
@@ -384,14 +377,14 @@ impl Pi<'_> {
             "ssh",
             &[
                 "-p",
-                PORT,
+                &self.link.port,
                 "-i",
-                KEY,
+                &self.link.key,
                 "-o",
                 "BatchMode=yes",
                 "-o",
                 "ConnectTimeout=30",
-                TARGET,
+                &self.link.target,
                 request,
             ],
             90,
@@ -426,8 +419,8 @@ impl Pi<'_> {
     /// V-102: tells the server which AXIOM this Pi runs. An older server does
     /// not know the request and refuses it; that is no problem for the pull.
     fn hello(&self) {
-        let port = PORT;
-        let key = KEY;
+        let port = &self.link.port;
+        let key = &self.link.key;
         let request = format!("axiom-hello {}", env!("CARGO_PKG_VERSION"));
         let _ = self.run(
             "ssh",
@@ -440,7 +433,7 @@ impl Pi<'_> {
                 "BatchMode=yes",
                 "-o",
                 "ConnectTimeout=30",
-                TARGET,
+                &self.link.target,
                 &request,
             ],
             60,
@@ -452,10 +445,11 @@ impl Pi<'_> {
     /// time limit; the snapshot only comes after a complete transfer.
     #[allow(clippy::too_many_lines)]
     fn transfer(&self) -> Result<Transfer, Failure> {
-        let target = format!("{TARGET}:/");
+        let target = format!("{}:/", self.link.target);
         let destination = format!("{}/", self.backup_dir().display());
         let ssh = format!(
-            "ssh -p {PORT} -i {KEY} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30"
+            "ssh -p {} -i {} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30",
+            self.link.port, self.link.key
         );
         let begin = (self.clock)();
         let mut transfer = Transfer::default();
@@ -470,15 +464,17 @@ impl Pi<'_> {
                 tried = number;
                 connection_lost = false;
                 let used = u64::try_from((self.clock)() - begin).unwrap_or(0);
-                let remaining = TRANSFER_LIMIT.saturating_sub(used);
+                let remaining = self.link.limit.saturating_sub(used);
                 if waited && number == 1 && remaining < MIN_REMAINING {
                     return Attempt::Abort(Err(fail(format!(
-                        "the server stayed busy with an older session and the total time of {TRANSFER_LIMIT}s is used up. No snapshot was created."
+                        "the server stayed busy with an older session and the total time of {}s is used up. No snapshot was created.",
+                        self.link.limit
                     ))));
                 }
                 if number > 1 && remaining < MIN_REMAINING {
                     return Attempt::Abort(Err(fail(format!(
-                        "the connection kept breaking and the total time of {TRANSFER_LIMIT}s is used up after {} attempt(s). No snapshot was created.",
+                        "the connection kept breaking and the total time of {}s is used up after {} attempt(s). No snapshot was created.",
+                        self.link.limit,
                         number - 1
                     ))));
                 }
@@ -486,7 +482,7 @@ impl Pi<'_> {
                 // At a terminal the transfer shows its progress (V-095); the
                 // result is still read from the captured statistics.
                 let live = std::io::IsTerminal::is_terminal(&std::io::stderr());
-                let timeout = format!("--timeout={IDLE_TIMEOUT}");
+                let timeout = format!("--timeout={}", self.link.idle);
                 let mut arguments = vec!["-a", "--partial", "--delete-after", "--stats", &timeout];
                 if live {
                     arguments.push("--info=progress2");
@@ -518,7 +514,8 @@ impl Pi<'_> {
                 if stopped_reason(limit, &out).is_some() {
                     return Attempt::Abort(Err(Failure {
                         reason: format!(
-                            "the transfer was killed or exceeded {TRANSFER_LIMIT}s and was stopped. No snapshot was created."
+                            "the transfer was killed or exceeded {}s and was stopped. No snapshot was created.",
+                            self.link.limit
                         ),
                         output,
                     }));
@@ -761,22 +758,23 @@ impl Pi<'_> {
                 say(&format!("FAILED  {}", failure.reason));
             }
         }
-        if std::fs::symlink_metadata(self.at(KEY)).is_ok_and(|m| m.file_type().is_file()) {
-            say(&format!("ok      SSH key {KEY}"));
+        if std::fs::symlink_metadata(self.at(&self.link.key)).is_ok_and(|m| m.file_type().is_file())
+        {
+            say(&format!("ok      SSH key {}", self.link.key));
         } else {
             problems += 1;
-            say(&format!("FAILED  the SSH key {KEY} is missing"));
+            say(&format!("FAILED  the SSH key {} is missing", self.link.key));
         }
         // No login and no command: the server only has to answer and refuse
         // (publickey), so no session starts and nothing is served.
-        let port = PORT.to_owned();
+        let port = self.link.port.clone();
         let probe = Command::new(
             "ssh",
             &[
                 "-p",
                 &port,
                 "-i",
-                KEY,
+                &self.link.key,
                 "-o",
                 "BatchMode=yes",
                 "-o",
@@ -785,19 +783,23 @@ impl Pi<'_> {
                 "PreferredAuthentications=none",
                 "-o",
                 "PubkeyAuthentication=no",
-                TARGET,
+                &self.link.target,
                 "true",
             ],
             Duration::from_mins(1),
         );
         match self.runner.run(&probe) {
             Ok(out) if out.combined().contains("Permission denied") => {
-                say(&format!("ok      {TARGET} answers on port {PORT}"));
+                say(&format!(
+                    "ok      {} answers on port {}",
+                    self.link.target, self.link.port
+                ));
             }
             Ok(out) => {
                 problems += 1;
                 say(&format!(
-                    "FAILED  {TARGET} does not answer: {}",
+                    "FAILED  {} does not answer: {}",
+                    self.link.target,
                     head_tail_lines(out.combined().trim(), 1, 2)
                 ));
             }

@@ -59,6 +59,7 @@ fn evidence_prunes_the_oldest_by_time_and_never_the_new_file() {
         zone: jiff::tz::TimeZone::UTC,
         clock: &clock,
         sleep: &sleep,
+        link: crate::pi::Link::default(),
         send: &send,
         say: &say,
     };
@@ -80,4 +81,40 @@ fn evidence_prunes_the_oldest_by_time_and_never_the_new_file() {
     assert_ne!(a, b);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "one");
     assert_eq!(std::fs::read_to_string(&b).unwrap(), "two");
+}
+
+#[test]
+fn the_link_defaults_hold_and_the_settings_are_checked() {
+    use crate::config::{Config, Value as V};
+    let none = Config::with_values(vec![]);
+    assert_eq!(Link::from_config(&none).unwrap(), Link::default());
+    assert_eq!(Link::default().limit, 20 * 3600);
+
+    let set = Config::with_values(vec![
+        ("OFFSITE_TARGET", V::Text("puller@example.org".into())),
+        ("OFFSITE_PORT", V::Text("22".into())),
+        ("PULL_LIMIT_HOURS", V::Integer(5)),
+        ("PULL_IDLE_MINUTES", V::Integer(10)),
+    ]);
+    let link = Link::from_config(&set).unwrap();
+    assert_eq!(
+        (
+            link.target.as_str(),
+            link.port.as_str(),
+            link.limit,
+            link.idle.as_str()
+        ),
+        ("puller@example.org", "22", 5 * 3600, "600")
+    );
+
+    for (key, value) in [
+        ("OFFSITE_TARGET", V::Text("-oProxyCommand=x".into())),
+        ("OFFSITE_TARGET", V::Text("a b".into())),
+        ("OFFSITE_PORT", V::Text("http".into())),
+        ("PULL_LIMIT_HOURS", V::Integer(0)),
+        ("PULL_IDLE_MINUTES", V::Integer(61)),
+    ] {
+        let bad = Config::with_values(vec![(key, value)]);
+        assert!(Link::from_config(&bad).is_err(), "{key}");
+    }
 }
