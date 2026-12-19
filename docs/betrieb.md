@@ -129,6 +129,8 @@ Der Ordner über `borg` (heute `nextcloud-aio`) kann neutral heißen, z. B. `ser
 
 ## Typische Störungen
 
+Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) und den Vorfall (`incident-…`) im Zustandsverzeichnis; der Vorfall nennt den Beweis und den Zustand der Maschine zum Zeitpunkt (Last, freier Speicher, Laufzeit). Kam eine Meldung bei niemandem an, sendet AXIOM sie beim nächsten Lauf erneut (DynDNS, Previews, Dienstwiederherstellung), der Monitor sendet `undelivered/` erneut.
+
 | Symptom | Nachsehen / tun |
 |---------|-----------------|
 | Dienste nach der Nacht nicht oben | `axiom status`, dann `axiom boot recover`; Vorfall und Beweise im Zustandsverzeichnis |

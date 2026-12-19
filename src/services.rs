@@ -495,13 +495,15 @@ impl<'a> Managed<'a> {
         if failed {
             self.env.notify.set_matrix_stopped(true);
             if !self.plan.alerted {
-                self.plan.alerted = true;
-                self.env.notify.notify(
+                // Only a delivered alert counts (V-116): else the next try
+                // says it again.
+                let channel = self.env.notify.notify(
                     Level::Alert,
                     "AXIOM could not restore managed services",
                     "At least one previously running Compose service could not be restarted or verified. Check the local run marker and restore service availability.",
                     None,
                 );
+                self.plan.alerted = channel != crate::notify::Channel::None;
             }
             return false;
         }

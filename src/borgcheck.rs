@@ -381,7 +381,14 @@ impl<'a> BorgCheck<'a> {
         )
     }
 
-    fn keep_evidence(&self, id: &str, depth: Depth, status: i32, reason: &str, output: &str) {
+    fn evidence(
+        &self,
+        id: &str,
+        depth: Depth,
+        status: i32,
+        reason: &str,
+        output: &str,
+    ) -> Evidence {
         let env = self.env;
         let mut evidence = Evidence::begin(
             &format!("Borg check ({}) of {id} failed: {reason}", depth.as_str()),
@@ -402,7 +409,7 @@ impl<'a> BorgCheck<'a> {
             Duration::from_secs(15),
             &["docker", "ps", "-a", "--format", "{{.Names}} {{.Status}}"],
         );
-        let _ = env.recorder().keep_evidence("borg-check", evidence);
+        evidence
     }
 
     /// After a successful check one small file of the newest archive is
@@ -669,16 +676,16 @@ impl<'a> BorgCheck<'a> {
 
     fn fail(&self, id: &str, depth: Depth, outcome: &Outcome, output: &str) {
         let details = tail_lines(output, DETAIL_LINES);
-        self.env.recorder().note_incident(
+        self.env.recorder().raise(
             "borg-check-failed",
             &format!(
                 "Borg check ({}) of {id} failed: {}",
                 depth.as_str(),
                 outcome.reason
             ),
+            Some(self.evidence(id, depth, outcome.exit_status, &outcome.reason, output)),
             Some(&details),
         );
-        self.keep_evidence(id, depth, outcome.exit_status, &outcome.reason, output);
     }
 
     /// Records the result (file and history) and logs it.

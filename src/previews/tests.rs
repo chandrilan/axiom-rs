@@ -101,6 +101,25 @@ fn without_a_result_the_status_says_so() {
 }
 
 #[test]
+fn an_alert_nobody_received_is_said_again_at_the_next_failure() {
+    let mut rig = Rig::new();
+    rig.bench.notify = crate::notify::RecordingNotify::new(crate::notify::Channel::None);
+    answer(&rig.runner, OCC, 1, "boom\n");
+    for _ in 0..5 {
+        assert!(!rig.run(true, Tick::default()));
+    }
+    let alerts = rig
+        .bench
+        .notify
+        .sent()
+        .into_iter()
+        .filter(|(_, t, _)| t == "AXIOM preview generation keeps failing")
+        .count();
+    assert_eq!(alerts, 3, "runs 3, 4 and 5 try again");
+    assert!(rig.state().ends_with("failures=5\nalerted=0\n"));
+}
+
+#[test]
 fn failures_are_counted_alerted_once_and_cleared_by_a_success() {
     let rig = Rig::new();
     answer(&rig.runner, OCC, 1, "boom\n");
@@ -116,9 +135,10 @@ fn failures_are_counted_alerted_once_and_cleared_by_a_success() {
         .collect();
     assert_eq!(alerts.len(), 1);
     assert_eq!(
-        alerts[0].2,
+        crate::testing::headline(&alerts[0].2),
         "The last 3 preview runs failed (last exit status 1). Check the log for the occ output."
     );
+    assert!(alerts[0].2.contains("\nEvidence: ") && alerts[0].2.contains("\nIncident: "));
     assert!(rig.state().contains("status=failed\nexit_status=1\n"));
     assert!(rig.state().ends_with("failures=4\nalerted=1\n"));
     assert_eq!(

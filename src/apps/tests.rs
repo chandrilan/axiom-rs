@@ -264,7 +264,11 @@ fn an_app_that_stays_pending_is_a_partial_update() {
     assert_eq!(sent[0].1, "AXIOM Nextcloud apps updated");
     assert_eq!(sent[0].2, "1 app(s): calendar");
     assert_eq!(
-        (sent[1].0, sent[1].1.as_str(), sent[1].2.as_str()),
+        (
+            sent[1].0,
+            sent[1].1.as_str(),
+            crate::testing::headline(&sent[1].2)
+        ),
         (
             Level::Alert,
             "AXIOM Nextcloud apps partly updated",
@@ -293,7 +297,7 @@ fn a_failing_occ_reports_the_state_and_fails() {
     let last = sent.last().unwrap();
     assert_eq!(last.1, "AXIOM Nextcloud app update failed");
     assert_eq!(
-        last.2,
+        crate::testing::headline(&last.2),
         "occ app:update failed with exit status 1. Still pending: deck. Updated: calendar. Nextcloud is not in maintenance mode and needs no upgrade."
     );
 }
@@ -343,7 +347,7 @@ fn a_failed_upgrade_alerts_that_the_apps_may_be_half_updated() {
     let error = rig.run(None, false).unwrap_err();
     assert_eq!(error.message(), "occ upgrade failed after the app update.");
     assert_eq!(
-        rig.sent().last().unwrap().2,
+        crate::testing::headline(&rig.sent().last().unwrap().2),
         "occ upgrade failed after the app update. The apps may be half updated; check 'axiom aio status' and the Nextcloud log."
     );
 }
@@ -357,7 +361,7 @@ fn without_an_aio_backup_of_today_the_apps_wait() {
     assert_eq!(sent[0].0, Level::Alert);
     assert_eq!(sent[0].1, "AXIOM app updates deferred");
     assert_eq!(
-        sent[0].2,
+        crate::testing::headline(&sent[0].2),
         "The last confirmed AIO backup is from 2026-12-10, not from today. The Nextcloud apps were not updated; run 'axiom aio backup' first or wait for the next run."
     );
     assert!(!rig.calls().iter().any(|c| c.contains("occ")));

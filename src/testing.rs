@@ -10,6 +10,13 @@ use crate::redact::Redactor;
 use std::path::PathBuf;
 
 /// A temporary installation root with everything a check needs.
+/// A message without the lines that name the evidence and incident files
+/// (`Recorder::raise`): what the tests compare. The paths differ per run.
+#[must_use]
+pub fn headline(text: &str) -> &str {
+    text.split("\nEvidence: ").next().unwrap_or(text)
+}
+
 pub struct Bench {
     pub dir: tempfile::TempDir,
     pub paths: Paths,

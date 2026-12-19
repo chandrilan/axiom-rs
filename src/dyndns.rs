@@ -476,6 +476,7 @@ impl<'a> Dyndns<'a> {
     /// occurred in this run.
     fn evaluate(&mut self) -> bool {
         let (mut problems, mut alert, mut recovered) = (false, String::new(), String::new());
+        let mut alerting: Vec<String> = Vec::new();
         for (key, ok) in &self.seen {
             if *ok {
                 if self.fails.get(key).copied().unwrap_or(0) >= ALERT_AFTER {
@@ -489,13 +490,33 @@ impl<'a> Dyndns<'a> {
                 if count == ALERT_AFTER {
                     let reason = self.reasons.get(key).map_or("", String::as_str);
                     let _ = writeln!(alert, "{reason} (failed in {count} runs in a row)");
+                    alerting.push(key.clone());
                 }
             }
         }
         if !alert.is_empty() {
-            self.env
-                .notify
-                .notify(Level::Alert, "AXIOM DynDNS has a problem", &alert, None);
+            let mut evidence = crate::record::Evidence::begin(
+                "DynDNS keeps failing",
+                self.env.logger.run_id().as_str(),
+            );
+            evidence.add_text("problems", &alert);
+            let raised =
+                self.env
+                    .recorder()
+                    .raise("dyndns", "DynDNS keeps failing", Some(evidence), None);
+            let channel = self.env.notify.notify(
+                Level::Alert,
+                "AXIOM DynDNS has a problem",
+                &format!("{alert}{}", raised.note()),
+                None,
+            );
+            // Nobody got it (V-116): the next run reaches the threshold
+            // again and says it again, instead of never.
+            if channel == crate::notify::Channel::None {
+                for key in alerting {
+                    self.fails.insert(key, ALERT_AFTER - 1);
+                }
+            }
         }
         if !recovered.is_empty() {
             self.env

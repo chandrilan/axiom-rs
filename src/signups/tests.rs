@@ -341,9 +341,10 @@ fn a_failing_build_alerts_and_does_not_start_the_stack() {
     assert_eq!(sent[0].0, Level::Alert);
     assert_eq!(sent[0].1, "AXIOM sign-up rebuild failed");
     assert_eq!(
-        sent[0].2,
+        crate::testing::headline(&sent[0].2),
         "docker compose build or up for the sign-up stack failed (exit status 2). The running containers were not replaced if the build failed; check the log."
     );
+    assert!(sent[0].2.contains("\nEvidence: ") && sent[0].2.contains("\nIncident: "));
 }
 
 #[test]

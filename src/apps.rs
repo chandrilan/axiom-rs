@@ -240,8 +240,23 @@ impl Apps<'_> {
             })
     }
 
+    /// An alert leaves an incident with the facts behind it (V-116); the
+    /// message names the files.
     fn notify(&self, level: Level, subject: &str, text: &str) {
-        self.env.notify.notify(level, subject, text, None);
+        if level == Level::Alert {
+            let mut evidence =
+                crate::record::Evidence::begin(subject, self.env.logger.run_id().as_str());
+            evidence.add_text("message", text);
+            let raised = self
+                .env
+                .recorder()
+                .raise("apps", subject, Some(evidence), None);
+            self.env
+                .notify
+                .notify(level, subject, &format!("{text}{}", raised.note()), None);
+        } else {
+            self.env.notify.notify(level, subject, text, None);
+        }
     }
 
     fn wait_idle(&self) -> crate::aio::Waited {

@@ -119,6 +119,7 @@ impl<'a> Previews<'a> {
     ///
     /// # Errors
     /// The lock file cannot be used.
+    #[allow(clippy::too_many_lines)]
     pub fn run(&self) -> Result<bool> {
         let logger = self.env.logger;
         let Some(_lock) = self
@@ -186,7 +187,6 @@ impl<'a> Previews<'a> {
         let status = output.status_number();
         failures += 1;
         if failures >= ALERT_AFTER && alerted == 0 {
-            alerted = 1;
             let mut evidence = Evidence::begin(
                 &format!(
                     "Preview generation failed {failures} runs in a row (exit status {status})"
@@ -203,18 +203,29 @@ impl<'a> Previews<'a> {
                 Duration::from_secs(15),
                 &["docker", "ps", "-a", "--format", "{{.Names}} {{.Status}}"],
             );
-            let _ = self.env.recorder().keep_evidence("previews", evidence);
+            let raised = self.env.recorder().raise(
+                "previews",
+                &format!(
+                    "Preview generation failed {failures} runs in a row (exit status {status})"
+                ),
+                Some(evidence),
+                None,
+            );
             let mut text = String::new();
             let _ = write!(
                 text,
-                "The last {failures} preview runs failed (last exit status {status}). Check the log for the occ output."
+                "The last {failures} preview runs failed (last exit status {status}). Check the log for the occ output.{}",
+                raised.note()
             );
-            self.env.notify.notify(
+            // Only a delivered alert counts (V-116): else the next run says
+            // it again.
+            let channel = self.env.notify.notify(
                 Level::Alert,
                 "AXIOM preview generation keeps failing",
                 &text,
                 None,
             );
+            alerted = u64::from(channel != crate::notify::Channel::None);
         }
         self.record("failed", status, started, failures, alerted);
         logger.error(&format!(

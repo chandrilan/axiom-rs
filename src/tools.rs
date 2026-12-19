@@ -271,10 +271,21 @@ impl Tools<'_> {
             env.logger.info("No tool version changed.");
         }
         if !problems.is_empty() {
+            let mut evidence = crate::record::Evidence::begin(
+                "The tool check found problems",
+                env.logger.run_id().as_str(),
+            );
+            evidence.add_text("problems", &problems);
+            let raised = env.recorder().raise(
+                "tools",
+                "The tool check found problems",
+                Some(evidence),
+                None,
+            );
             env.notify.notify(
                 Level::Alert,
                 "AXIOM tool check found a problem",
-                &problems,
+                &format!("{problems}{}", raised.note()),
                 None,
             );
             return Err(Error::failure("The tool check found problems."));

@@ -13,6 +13,7 @@ use crate::timefmt::format_epoch;
 use jiff::tz::TimeZone;
 use regex::Regex;
 use serde_json::json;
+use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -47,7 +48,13 @@ pub struct Recorder<'a> {
 impl Recorder<'_> {
     /// Records an incident; never fails (a problem is a warning).
     pub fn note_incident(&self, kind: &str, summary: &str, details: Option<&str>) {
-        if self.incident(kind, summary, details).is_none() {
+        // Every incident says in one line how the machine was (V-116).
+        let mut text = details.unwrap_or_default().to_owned();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let _ = write!(text, "machine: {}", machine_state(self.paths));
+        if self.incident(kind, summary, Some(&text)).is_none() {
             self.logger.warn(&format!(
                 "Could not record the incident file for: {summary}"
             ));
@@ -99,6 +106,41 @@ impl Recorder<'_> {
         Some(file)
     }
 
+    /// The one way a module reports a failure that needs a person (V-116):
+    /// first the evidence, then the incident file that names the evidence
+    /// (or says that there is none) and the state of the machine, and the
+    /// caller then alerts with [`Raised::note`] in the message. Never fails.
+    #[allow(clippy::must_use_candidate)] // a caller may only want the files written
+    pub fn raise(
+        &self,
+        kind: &str,
+        reason: &str,
+        evidence: Option<Evidence>,
+        details: Option<&str>,
+    ) -> Raised {
+        let evidence_file = evidence.and_then(|e| self.keep_evidence(kind, e));
+        let mut text = details.unwrap_or_default().to_owned();
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        match &evidence_file {
+            Some(file) => {
+                let _ = writeln!(text, "evidence: {}", file.display());
+            }
+            None => text.push_str("evidence: none was kept\n"),
+        }
+        let _ = writeln!(text, "machine: {}", machine_state(self.paths));
+        let incident = self.incident(kind, reason, Some(text.trim_end()));
+        if incident.is_none() {
+            self.logger
+                .warn(&format!("Could not record the incident file for: {reason}"));
+        }
+        Raised {
+            incident,
+            evidence: evidence_file,
+        }
+    }
+
     #[must_use = "the file may be named in a message"]
     /// Writes the collected `evidence` as `evidence/<kind>-<Zeit>-<Zufall>.txt`
     /// (redacted before it is shortened) and prunes old files of the kind.
@@ -137,6 +179,64 @@ impl Recorder<'_> {
             .info(&format!("Evidence was kept in {}", file.display()));
         prune(&dir, kind);
         Some(file)
+    }
+}
+
+/// What `raise` left behind.
+#[derive(Clone, Debug, Default)]
+pub struct Raised {
+    pub incident: Option<PathBuf>,
+    pub evidence: Option<PathBuf>,
+}
+
+impl Raised {
+    /// The lines for the end of an alert: where the evidence and the incident
+    /// are, so that nobody has to look for them.
+    #[must_use]
+    pub fn note(&self) -> String {
+        let mut text = String::new();
+        if let Some(file) = &self.evidence {
+            let _ = write!(text, "\nEvidence: {}", file.display());
+        }
+        if let Some(file) = &self.incident {
+            let _ = write!(text, "\nIncident: {}", file.display());
+        }
+        text
+    }
+}
+
+/// Load, available memory and uptime in one line, from `/proc` (what a
+/// person wants to know first when reading an incident later).
+#[must_use]
+pub fn machine_state(paths: &Paths) -> String {
+    let proc = paths.proc_dir();
+    let read = |name: &str| fs::read_to_string(proc.join(name)).unwrap_or_default();
+    let load = read("loadavg");
+    let load: Vec<&str> = load.split_whitespace().take(3).collect();
+    let memory = read("meminfo")
+        .lines()
+        .find_map(|l| l.strip_prefix("MemAvailable:"))
+        .and_then(|v| {
+            v.split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<u64>().ok())
+        })
+        .map(|kib| format!("{} MiB free", kib / 1024));
+    let uptime = read("uptime")
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.split('.').next().and_then(|n| n.parse::<u64>().ok()))
+        .map(|s| format!("up {} d {} h", s / 86_400, s % 86_400 / 3600));
+    let parts = [
+        (!load.is_empty()).then(|| format!("load {}", load.join(" "))),
+        memory,
+        uptime,
+    ];
+    let line: Vec<String> = parts.into_iter().flatten().collect();
+    if line.is_empty() {
+        "not readable".to_owned()
+    } else {
+        line.join(", ")
     }
 }
 
@@ -406,6 +506,51 @@ mod tests {
     }
 
     #[test]
+    fn raise_keeps_the_evidence_then_names_it_in_the_incident_with_the_machine_state() {
+        let b = Bench::new();
+        b.write("proc/loadavg", "0.52 0.40 0.31 1/200 999\n");
+        b.write(
+            "proc/meminfo",
+            "MemTotal: 8000000 kB\nMemAvailable: 2097152 kB\n",
+        );
+        b.write("proc/uptime", "190000.55 100.0\n");
+        let r = recorder(&b);
+        let mut evidence = Evidence::begin("it broke", "r1");
+        evidence.add_text("output", "boom");
+        let raised = r.raise("demo", "Demo failed.", Some(evidence), Some("extra detail"));
+        let evidence_file = raised.evidence.clone().expect("evidence kept");
+        let incident = std::fs::read_to_string(raised.incident.clone().expect("incident")).unwrap();
+        assert!(incident.contains("summary=Demo failed.\n"), "{incident}");
+        assert!(incident.contains("extra detail\n"), "{incident}");
+        assert!(
+            incident.contains(&format!("evidence: {}\n", evidence_file.display())),
+            "{incident}"
+        );
+        assert!(
+            incident.contains("machine: load 0.52 0.40 0.31, 2048 MiB free, up 2 d 4 h"),
+            "{incident}"
+        );
+        let note = raised.note();
+        assert!(
+            note.contains("\nEvidence: ") && note.contains("\nIncident: "),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn raise_without_evidence_says_so_and_a_bad_kind_only_warns() {
+        let b = Bench::new();
+        let r = recorder(&b);
+        let raised = r.raise("demo", "No evidence.", None, None);
+        assert!(raised.evidence.is_none());
+        let incident = std::fs::read_to_string(raised.incident.unwrap()).unwrap();
+        assert!(incident.contains("evidence: none was kept\n"), "{incident}");
+        assert!(incident.contains("machine: not readable"), "{incident}");
+        let bad = r.raise("Bad Kind", "x", None, None);
+        assert!(bad.incident.is_none() && bad.note().is_empty());
+    }
+
+    #[test]
     fn an_incident_is_a_private_file_and_an_archive_event() {
         let b = Bench::new();
         recorder(&b).note_incident("timeshift-snapshot", "it broke", Some("line 1\nline 2"));
@@ -415,7 +560,7 @@ mod tests {
             .join("incident-20261210T020401-timeshift-snapshot.txt");
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "kind=timeshift-snapshot\ndate=2026-12-10T02:04:01Z\nrun_id=r1\nsummary=it broke\ndetails:\nline 1\nline 2\n"
+            "kind=timeshift-snapshot\ndate=2026-12-10T02:04:01Z\nrun_id=r1\nsummary=it broke\ndetails:\nline 1\nline 2\nmachine: not readable\n"
         );
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
         let events = b.history.events(&Query::default()).unwrap();
@@ -446,7 +591,11 @@ mod tests {
         let first =
             fs::read_to_string(b.paths.state_dir().join("incident-20261210T020401-x.txt")).unwrap();
         assert!(first.contains("summary=first [REDACTED]"), "{first}");
-        assert!(!first.contains("details:"));
+        // Only the state of the machine stands below, no details of the caller.
+        assert!(
+            first.ends_with("details:\nmachine: not readable\n"),
+            "{first}"
+        );
     }
 
     #[test]

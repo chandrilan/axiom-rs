@@ -125,3 +125,9 @@ Die Tabelle `COMMANDS` in `src/cli/help.rs` ist die eine Quelle für Name, Rolle
 
 - `health run` bleibt die Auswertung (SMART, RAID, Kernel-Log; eigene Befundliste mit Schweregrad), meldet aber nichts mehr selbst: der Monitor liest die offenen Befunde (`health:<Schlüssel>`, Warnung und kritisch, sofort, ohne Schwelle, mit Erinnerung nach `MONITOR_REMIND_HOURS`) und meldet auch die Entwarnung, wenn der Befund endet (`checks::close_vanished`; ein hängender Lesevorgang gilt nicht als Entwarnung). Hinweise (`notice`) bleiben im Archiv.
 - Abweichung: eine Verschärfung (Warnung → kritisch) erzeugt keine neue Meldung mehr, die Stufe steht im Text der nächsten Erinnerung; die Meldung kommt frühestens mit dem nächsten Monitorlauf (höchstens fünf Minuten, nach einem Wartungslauf nach der Schonfrist).
+
+## 2026-12-19 Alarm-Sicherheitsnetz: ein Baustein (V-116, Teil 3, 4, 7, 8)
+
+- `Recorder::raise(kind, reason, evidence, details)` ist der eine Weg: Beweisdatei, dann Vorfall (nennt den Beweis oder „none was kept“, dazu `machine:` mit Last, freiem Speicher und Laufzeit aus `/proc`), die Meldung hängt `Raised::note()` an. Schon vorhandene `note_incident`-Aufrufe (Backup, Updates, Reboot, Recovery, Timeshift, Offsite) bekommen die Zeile `machine:` ebenfalls.
+- Das Zustellen ist Teil des Zustands: DynDNS (Zähler zurück auf die Schwelle minus eins), Previews (`alerted=0`) und die Dienstwiederherstellung setzen ihr „gemeldet“ nur nach einer Zustellung. Die Gesundheitsprüfung meldet nicht mehr selbst (V-133), der Monitor wiederholt die Meldung und sendet `undelivered/` erneut.
+- Nicht aufgenommen: der Pi-Pull und der Pi-Scrub hängen den Pfad der Beweisdatei schon an ihre Meldung; Recovery und Offsite schreiben Vorfälle mit eigenem Beweispfad. Ein Test je Modul: DynDNS, Previews, Sign-ups, Tools, Apps prüfen Beweis und Vorfall in der Meldung.

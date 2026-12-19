@@ -150,13 +150,18 @@ fn a_required_tool_that_is_missing_is_an_alert_and_a_failure() {
     let sent = rig.sent();
     let alert = sent.last().unwrap();
     assert_eq!(
-        (alert.0, alert.1.as_str(), alert.2.as_str()),
+        (
+            alert.0,
+            alert.1.as_str(),
+            crate::testing::headline(&alert.2)
+        ),
         (
             Level::Alert,
             "AXIOM tool check found a problem",
             "required tool needrestart is not usable (missing)\n"
         )
     );
+    assert!(alert.2.contains("\nEvidence: ") && alert.2.contains("\nIncident: "));
     // the snapshot is written all the same
     assert!(
         rig.bench

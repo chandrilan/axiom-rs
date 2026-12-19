@@ -154,7 +154,9 @@ fn a_verified_backup_writes_the_marker() {
         0,
         "x\nDaily backup script has finished\n",
     );
-    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    let got = rig
+        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got.as_deref(),
         Ok(
@@ -216,7 +218,9 @@ fn a_full_disk_stops_the_backup_before_it_starts() {
     let rig = Rig::new();
     healthy(&rig.bench.runner);
     disk(&rig.bench, 98);
-    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    let got = rig
+        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .map_err(|e| crate::testing::headline(&e).to_owned());
     let mount = rig.bench.paths.backup_mount();
     assert_eq!(
         got,
@@ -245,7 +249,9 @@ fn an_error_in_the_script_output_is_not_a_backup_and_the_evidence_is_kept() {
         0,
         "error: boom\nDaily backup script has finished\n",
     );
-    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    let got = rig
+        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
         Err(
@@ -265,7 +271,9 @@ fn a_missing_completion_message_is_not_a_backup() {
     healthy(&rig.bench.runner);
     disk(&rig.bench, 40);
     answer(&rig.bench.runner, BACKUP, 0, "nothing\n");
-    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    let got = rig
+        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
         Err(
@@ -292,7 +300,9 @@ fn a_borg_container_that_finished_before_the_run_is_not_this_backup() {
         0,
         "Daily backup script has finished\n",
     );
-    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    let got = rig
+        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
         Err("The AIO Borg container did not finish during this backup run. (daily-backup command status: 0).".to_owned())
@@ -326,7 +336,9 @@ fn borg_errors_and_a_missing_success_line_are_not_a_backup() {
             0,
             "Daily backup script has finished\n",
         );
-        let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+        let got = rig
+            .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+            .map_err(|e| crate::testing::headline(&e).to_owned());
         assert_eq!(
             got,
             Err(format!("{reason} (daily-backup command status: 0)."))
@@ -363,13 +375,18 @@ fn a_killed_call_is_never_retried() {
     healthy(&rig.bench.runner);
     disk(&rig.bench, 40);
     answer(&rig.bench.runner, BACKUP, 137, "partial\n");
-    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    let got = rig
+        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .map_err(|e| crate::testing::headline(&e).to_owned());
     let reason = got.unwrap_err();
     assert!(
         reason.starts_with("The AIO daily-backup call was killed by a signal after "),
         "{reason}"
     );
-    assert!(reason.ends_with("will not be retried."), "{reason}");
+    assert!(
+        crate::testing::headline(&reason).ends_with("will not be retried."),
+        "{reason}"
+    );
     let runs = rig
         .bench
         .runner

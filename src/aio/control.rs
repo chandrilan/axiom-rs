@@ -834,7 +834,7 @@ impl<'a> Control<'a> {
 
     /// Keeps the facts of a failed or unconfirmed backup: the script output
     /// is otherwise lost, and without it the cause cannot be read later.
-    fn keep_evidence(&self, output: &str, reason: &str, started: i64) {
+    fn keep_evidence(&self, output: &str, reason: &str, started: i64) -> String {
         let mut evidence = Evidence::begin(reason, self.env.logger.run_id().as_str());
         evidence.add_text("started_epoch", &started.to_string());
         evidence.add_text("AIO script output", &tail_lines(output, 300));
@@ -862,7 +862,12 @@ impl<'a> Control<'a> {
         if let Some(log) = self.borg_log(started) {
             evidence.add_text("Borg container log", &tail_lines(&log, 100));
         }
-        let _ = self.env.recorder().keep_evidence("aio-backup", evidence);
+        // Evidence, incident (which names the evidence) and the way to both
+        // in the message (V-116).
+        self.env
+            .recorder()
+            .raise("aio-backup", reason, Some(evidence), None)
+            .note()
     }
 
     /// Writes the freshness marker of a verified AIO backup, in the format
@@ -956,9 +961,10 @@ impl<'a> Control<'a> {
                 let reason = crate::exec::stopped_reason(BACKUP_LIMIT, &out)
                     .unwrap_or_else(|| "was stopped".to_owned());
                 let state = self.inspect();
-                self.keep_evidence(&text, &format!("the daily-backup call {reason}"), started);
+                let note =
+                    self.keep_evidence(&text, &format!("the daily-backup call {reason}"), started);
                 return Err(format!(
-                    "The AIO daily-backup call {reason}; the actual AIO state is {}. The running in-container script was not assumed cancelled and will not be retried.",
+                    "The AIO daily-backup call {reason}; the actual AIO state is {}. The running in-container script was not assumed cancelled and will not be retried.{note}",
                     state.state
                 ));
             }
@@ -970,7 +976,7 @@ impl<'a> Control<'a> {
                 }
                 Err(reason) => reason,
             };
-            self.keep_evidence(
+            let note = self.keep_evidence(
                 &text,
                 &format!("{verify_reason} (daily-backup command status: {status})"),
                 started,
@@ -980,7 +986,7 @@ impl<'a> Control<'a> {
             // interrupted call shows that it is being replaced.
             if attempt == ATTEMPTS || status == 0 || !announced {
                 return Err(format!(
-                    "{verify_reason} (daily-backup command status: {status})."
+                    "{verify_reason} (daily-backup command status: {status}).{note}"
                 ));
             }
             logger.info("The AIO script announced a mastercontainer update and was interrupted; waiting up to 10 minutes for the replacement.");

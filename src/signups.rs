@@ -310,6 +310,7 @@ pub fn rebuild(
     defer::clear(env.paths, JOB);
     logger.info("Rebuilding the sign-up stack.");
     let mut status = 0;
+    let mut last = crate::exec::Output::exited(0, "", "");
     for args in [
         &["compose", "-f", compose, "build", "--pull", "--no-cache"][..],
         &["compose", "-f", compose, "up", "-d", "--remove-orphans"],
@@ -323,15 +324,28 @@ pub fn rebuild(
         .unwrap_or_else(|error| crate::exec::Output::exited(127, "", error.message()));
         if !output.success() {
             status = output.status_number();
+            last = output;
             break;
         }
     }
     if status != 0 {
+        let reason = format!(
+            "docker compose build or up for the sign-up stack failed (exit status {status})"
+        );
+        let mut evidence = crate::record::Evidence::begin(&reason, logger.run_id().as_str());
+        evidence.add_text(
+            "docker compose output",
+            &crate::exec::tail_lines(&last.combined(), 200),
+        );
+        let raised = env
+            .recorder()
+            .raise("signups", &reason, Some(evidence), None);
         env.notify.notify(
             Level::Alert,
             "AXIOM sign-up rebuild failed",
             &format!(
-                "docker compose build or up for the sign-up stack failed (exit status {status}). The running containers were not replaced if the build failed; check the log."
+                "{reason}. The running containers were not replaced if the build failed; check the log.{}",
+                raised.note()
             ),
             None,
         );

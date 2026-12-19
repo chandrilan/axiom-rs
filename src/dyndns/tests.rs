@@ -275,6 +275,27 @@ fn an_unusable_answer_falls_through_to_the_next_service() {
 }
 
 #[test]
+fn an_alert_nobody_received_is_said_again_at_the_next_run() {
+    let mut rig = Rig::new();
+    rig.bench.notify = crate::notify::RecordingNotify::new(crate::notify::Channel::None);
+    let broken = Net::new();
+    for part in ["icanhazip", "ipify", "amazonaws", "ident.me"] {
+        broken.on(part, 6, "");
+    }
+    for round in 0..5 {
+        assert!(!rig.run(&broken, NOW + round * 300, true, true).unwrap());
+    }
+    let alerts = rig
+        .bench
+        .notify
+        .sent()
+        .into_iter()
+        .filter(|(_, t, _)| t == "AXIOM DynDNS has a problem")
+        .count();
+    assert_eq!(alerts, 3, "runs 3, 4 and 5 try again");
+}
+
+#[test]
 fn a_problem_is_alerted_at_the_third_run_in_a_row_and_its_end_is_reported() {
     let rig = Rig::new();
     let broken = Net::new();
@@ -293,8 +314,23 @@ fn a_problem_is_alerted_at_the_third_run_in_a_row_and_its_end_is_reported() {
         .collect();
     assert_eq!(alerts.len(), 1);
     assert_eq!(
-        alerts[0].2,
+        crate::testing::headline(&alerts[0].2),
         "the public IPv4 address could not be determined (failed in 3 runs in a row)\n"
+    );
+    // Evidence and incident are named in the message and exist (V-116).
+    assert!(alerts[0].2.contains("\nEvidence: ") && alerts[0].2.contains("\nIncident: "));
+    let incident = rig.bench.read(&format!(
+        "var/lib/axiom/{}",
+        std::fs::read_dir(rig.bench.dir.path().join("var/lib/axiom"))
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.starts_with("incident-") && n.ends_with("-dyndns.txt"))
+            .expect("an incident file")
+    ));
+    assert!(
+        incident.contains("evidence: ") && incident.contains("machine: "),
+        "{incident}"
     );
     assert!(rig.state("dyndns-state").contains("fail.ip4=4\n"));
     let good = Net::new();
