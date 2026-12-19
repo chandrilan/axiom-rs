@@ -223,7 +223,12 @@ fn describe(event: &Event) -> String {
             "installed {} could not be read (last known value kept)",
             field("component")
         ),
-        "ctu" => {
+        "ctu" | "ctr" => {
+            let what = if event.kind == "ctr" {
+                " restarted on a new image"
+            } else {
+                ""
+            };
             let change = match (event.data.get("ov"), event.data.get("nv")) {
                 (Some(old), Some(new)) => {
                     format!(" {} -> {}", value_text(old), value_text(new))
@@ -231,7 +236,7 @@ fn describe(event: &Event) -> String {
                 _ => String::new(),
             };
             format!(
-                "container {} ({}, image {}){change}",
+                "container {}{what} ({}, image {}){change}",
                 field("n"),
                 field("img"),
                 field("v")
@@ -280,7 +285,7 @@ pub fn show(
         .as_deref()
         .map(|k| {
             if k == "updates" {
-                vec!["pkg", "ctu"]
+                vec!["pkg", "ctu", "ctr"]
             } else {
                 k.split(',').collect()
             }

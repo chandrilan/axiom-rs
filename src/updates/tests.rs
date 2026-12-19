@@ -844,6 +844,48 @@ fn a_changed_image_keeps_the_old_one_as_previous_and_is_recorded() {
 }
 
 #[test]
+fn observing_the_restart_names_changed_containers_and_touches_nothing() {
+    let rig = Rig::new();
+    let old = format!("sha256:{}", "a".repeat(64));
+    let new = format!("sha256:{}", "b".repeat(64));
+    let format = rollback_rig(&rig, &old);
+    let r = &rig.bench.runner;
+    let env = rig.env(r.as_ref());
+    let mut rollback = rollback::Rollback::new(&env);
+    rollback.snapshot();
+    assert!(rollback.save_pending(NOW));
+    let calls_before = rig.calls().len();
+    answer(
+        r,
+        &format!("docker inspect --format {format} web"),
+        0,
+        &format!("/web|img:1|{new}|||\n"),
+    );
+    let mut observer = rollback::Rollback::new(&env);
+    let changed = observer.observe(NOW, 30 * 3600);
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].name, "web");
+    assert_eq!(changed[0].id, "b".repeat(12));
+    let later: Vec<String> = rig.calls().into_iter().skip(calls_before).collect();
+    assert!(
+        later
+            .iter()
+            .all(|c| c.contains("ps") || c.contains("inspect")),
+        "{later:?}"
+    );
+    // The record stays for the update stage.
+    let mut stage = rollback::Rollback::new(&env);
+    assert!(stage.load_pending(NOW, 30 * 3600).is_ok());
+    // Without a record nothing is observed.
+    stage.clear_pending();
+    assert!(
+        rollback::Rollback::new(&env)
+            .observe(NOW, 30 * 3600)
+            .is_empty()
+    );
+}
+
+#[test]
 fn when_the_old_image_cannot_be_kept_the_candidate_tag_stays() {
     let rig = Rig::new();
     let old = format!("sha256:{}", "a".repeat(64));

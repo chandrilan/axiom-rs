@@ -31,6 +31,11 @@ struct Fake {
     images: Mutex<HashMap<String, String>>,
     pulls: Mutex<HashMap<String, String>>,
     pull_fails: Mutex<HashSet<String>>,
+    /// `borg create` fails critically when a word of its line contains one of these.
+    create_fails: Mutex<Vec<String>>,
+    /// After a failed create the repository no longer answers `borg info`.
+    dies_with_create: Mutex<bool>,
+    repository_dead: Mutex<bool>,
     calls: Mutex<Vec<String>>,
 }
 
@@ -53,6 +58,9 @@ impl Fake {
             images: Mutex::default(),
             pulls: Mutex::default(),
             pull_fails: Mutex::default(),
+            create_fails: Mutex::default(),
+            dies_with_create: Mutex::default(),
+            repository_dead: Mutex::default(),
             calls: Mutex::default(),
         };
         fake.set_use(&["60%"]);
@@ -87,6 +95,7 @@ impl Fake {
 }
 
 impl Runner for Fake {
+    #[allow(clippy::too_many_lines)]
     fn run(&self, command: &Command) -> Result<Output> {
         let line = command.display();
         self.calls.lock().unwrap().push(line.clone());
@@ -152,7 +161,23 @@ impl Runner for Fake {
             }
             "borg" => {
                 let sub = args[0].clone();
-                let code = self.borg.lock().unwrap().get(&sub).copied().unwrap_or(0);
+                let mut code = self.borg.lock().unwrap().get(&sub).copied().unwrap_or(0);
+                if sub == "create"
+                    && self
+                        .create_fails
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|f| args.iter().any(|a| a.contains(f.as_str())))
+                {
+                    code = 2;
+                    if *self.dies_with_create.lock().unwrap() {
+                        *self.repository_dead.lock().unwrap() = true;
+                    }
+                }
+                if sub == "info" && *self.repository_dead.lock().unwrap() {
+                    code = 2;
+                }
                 if sub == "list" {
                     return Ok(Output::exited(code, &self.listing.lock().unwrap(), ""));
                 }
@@ -859,6 +884,81 @@ fn services_that_need_each_other_stand_together_but_keep_their_own_archives() {
     };
     assert_eq!(plain.groups().len(), 1);
     assert!(plain.groups()[0].archives[0].name.is_empty());
+}
+
+#[test]
+fn a_critical_failure_of_one_service_does_not_stop_the_other_groups() {
+    let mut w = World::new();
+    w.lists.targets = vec!["/etc".to_owned(), "/home".to_owned()];
+    w.lists.services = vec![
+        service("db", Some(COMPOSE_A), &["/home/db"], &[]),
+        service("chat", Some(COMPOSE_B), &["/home/chat"], &[]),
+    ];
+    w.fake
+        .create_fails
+        .lock()
+        .unwrap()
+        .push("-srv-db".to_owned());
+    let failure = w.execute().unwrap_err();
+    assert_eq!(
+        failure.error.message(),
+        "Borg create failed with critical exit status 2."
+    );
+    assert!(failure.safe);
+    let creates: Vec<String> = w
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("borg create"))
+        .collect();
+    assert_eq!(
+        creates.len(),
+        3,
+        "the other groups were still saved: {creates:?}"
+    );
+    let borg = borg_calls(&w);
+    assert!(
+        borg.iter()
+            .all(|c| !c.starts_with("borg prune") && !c.starts_with("borg compact"))
+    );
+    assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
+    assert_eq!(w.fake.running_of(COMPOSE_B), ["synapse", "nginx"]);
+    let sent = w.notify.sent();
+    assert!(
+        sent[0]
+            .2
+            .starts_with("borg create exited with status 2 for db."),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_repository_that_stops_answering_after_a_failure_ends_the_night_at_once() {
+    let mut w = World::new();
+    w.lists.targets = vec!["/etc".to_owned(), "/home".to_owned()];
+    w.lists.services = vec![
+        service("db", Some(COMPOSE_A), &["/home/db"], &[]),
+        service("chat", Some(COMPOSE_B), &["/home/chat"], &[]),
+    ];
+    w.fake
+        .create_fails
+        .lock()
+        .unwrap()
+        .push("-srv-db".to_owned());
+    *w.fake.dies_with_create.lock().unwrap() = true;
+    let failure = w.execute().unwrap_err();
+    assert_eq!(
+        failure.error.message(),
+        "Borg create failed with critical exit status 2."
+    );
+    let creates = w
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("borg create"))
+        .count();
+    assert_eq!(creates, 1, "no further group is stopped for nothing");
+    assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
 }
 
 #[test]

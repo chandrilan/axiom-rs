@@ -612,10 +612,10 @@ impl<'a> Backup<'a> {
         self.services.restore(keep_plan)
     }
 
-    fn create(
-        &mut self,
-        group: &Archive,
-    ) -> std::result::Result<(i32, Option<Created>), RunFailure> {
+    /// One `borg create`. A critical status (2 or more) is returned like any
+    /// other, so that the other groups of the night still get their turn
+    /// (V-149); the caller restores the services and decides.
+    fn create(&mut self, group: &Archive) -> (i32, Option<Created>) {
         self.phase("borg-create");
         let mut args: Vec<String> = ["create", "--json", "--compression", "zstd,3"]
             .iter()
@@ -642,29 +642,46 @@ impl<'a> Backup<'a> {
         let output = self.borg(self.settings.create_limit, &args);
         let status = status_of(&output);
         if status < 2 {
-            return Ok((status, self.parse_created(&output)));
+            return (status, self.parse_created(&output));
         }
+        (status, None)
+    }
+
+    /// The end of a night in which `borg create` failed critically for one
+    /// or more archives: everything is restored, nothing is pruned.
+    fn critical_failure(&mut self, failed: &[(String, i32)]) -> RunFailure {
         self.phase("restoring-services");
         if !self.restore_services(false) {
             let reason = "Borg create failed and service restoration was incomplete.";
             self.incident(reason);
-            return Err(self.fail(Error::failure(reason)));
+            return self.fail(Error::failure(reason));
         }
         self.safe.set(true);
+        let status = failed.iter().map(|(_, s)| *s).max().unwrap_or(2);
+        let names: Vec<&str> = failed
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .filter(|n| !n.is_empty())
+            .collect();
+        let which = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" for {}", names.join(", "))
+        };
         self.incident(&format!(
-            "borg create failed with critical exit status {status}; prune and compact were not run."
+            "borg create failed with critical exit status {status}{which}; prune and compact were not run."
         ));
         self.env.notify.notify(
             Level::Alert,
             "AXIOM Borg backup failed",
             &format!(
-                "borg create exited with status {status}. Prune and compact were not run; updates are not part of this package."
+                "borg create exited with status {status}{which}. Prune and compact were not run; updates are not part of this package."
             ),
             None,
         );
-        Err(self.fail(Error::failure(format!(
+        self.fail(Error::failure(format!(
             "Borg create failed with critical exit status {status}."
-        ))))
+        )))
     }
 
     /// V-140: every archive the configuration expects was made; an absent
@@ -795,6 +812,8 @@ impl<'a> Backup<'a> {
             return Err(self.fail(Error::failure(reason)));
         }
         self.safe.set(true);
+        // The restart may have started pulled images (V-136, 6).
+        crate::updates::containers::observe_restart(self.env, (self.clock)());
         self.phase("sync");
         let sync = self.sync(SYNC_LIMIT);
         let marker = i32::from(!(sync == 0 && self.record_success()));
@@ -970,18 +989,33 @@ impl<'a> Backup<'a> {
         self.begin_services()?;
         let mut create = 0;
         let mut created = Vec::new();
+        let mut critical: Vec<(String, i32)> = Vec::new();
         for group in self.lists.groups() {
             self.stop_or_abort(&group)?;
+            let before = critical.len();
             for archive in &group.archives {
-                let (status, made) = self.create(archive)?;
-                create = create.max(status);
-                created.extend(made);
+                let (status, made) = self.create(archive);
+                if status >= 2 {
+                    critical.push((archive.name.clone(), status));
+                } else {
+                    create = create.max(status);
+                    created.extend(made);
+                }
             }
             if !self.services.start_files(&group.compose) {
                 let reason = "Borg create finished, but service restoration was incomplete.";
                 self.incident(reason);
                 return Err(self.fail(Error::failure(reason)));
             }
+            // A failure of one service must not stop the others (V-149),
+            // unless the repository itself no longer answers: then nothing
+            // more is stopped for nothing.
+            if critical.len() > before && !self.borg_words(INFO_LIMIT, &["info"]).success() {
+                return Err(self.critical_failure(&critical));
+            }
+        }
+        if !critical.is_empty() {
+            return Err(self.critical_failure(&critical));
         }
         self.record_archive_facts(&created);
         self.confirm_archives(&created);

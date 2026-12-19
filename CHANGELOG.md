@@ -5,6 +5,8 @@
 Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.2.7 wurde nie veröffentlicht), erscheint im nächsten Gesamtrelease ganz am Ende.
 
 - docs: `docs/plan.md` aufgelöst (V-148); der Stand der Vorschläge steht allein in `docs/proposals.md`.
+- feat(backup): Ein kritischer Fehler beim Sichern eines Dienstes bricht die übrigen Dienstgruppen nicht mehr ab (V-149): seine Dienste werden wieder gestartet, die anderen Gruppen werden gesichert, am Ende meldet der Lauf den Fehler und überspringt Prune und Compact; antwortet das Repository danach nicht mehr, endet die Nacht sofort, damit nichts umsonst gestoppt wird.
+- feat(updates): Der Neustart nach dem Backup vergleicht die Container schon dort mit dem Stand vor dem Pull (V-136, 6): nur lesend, Ereignis `ctr` mit der echten Zeit; Rollback-Weg und Meldung der Updatestufe bleiben unverändert.
 - feat(backup): Die Zusatzarchive von AIO (`-additional-docker-volumes`, `-additional-host-mounts`) werden mit ihrem Sicherungsstand aufbewahrt und aufgeräumt (V-141); der Ordner des GitHub-Mirrors kommt automatisch ins Borg-Backup, solange kein Ziel ihn schon deckt (V-144).
 - feat(nightly): Die Nachtmeldung zeigt einen Wechsel des installierten Versionsstands als `Name alt → neu` mit hervorgehobenem neuen Stand (V-136).
 - feat(versions): Die Meldung über eine neue Version nennt die ersten Worte der Release-Notes-Seite; Beispieldatei `debian.toml` für die neueste Debian-Version (V-093).

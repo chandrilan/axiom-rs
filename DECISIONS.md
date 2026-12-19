@@ -145,3 +145,9 @@ Die Tabelle `COMMANDS` in `src/cli/help.rs` ist die eine Quelle für Name, Rolle
 - V-115: Wiederholungen gibt es bei Pull, Timeshift, `docker compose pull`, `apt-get update` und dem Versionsabruf; GitHub-Mirror, Selbstupdate und Apps-Update bleiben bewusst ohne (Gründe im CHANGELOG und im Code).
 - V-103 gilt als Regel weiter: bei jeder CLI-Änderung Ausgabe, Verfügbarkeit und Ablehnung je Rolle gezielt prüfen, ohne eigene Testsuite.
 - V-138: der Bericht ist geliefert.
+
+## 2026-12-19 Fehlerisolation im Backup und Vergleich beim Neustart (V-149, V-136)
+
+- Ein kritisch fehlgeschlagenes `borg create` einer Dienstgruppe stoppt die übrigen Gruppen nicht mehr. Ausnahme: antwortet das Repository danach nicht mehr (`borg info` scheitert), endet die Nacht sofort, denn jede weitere Gruppe würde für nichts gestoppt. Prune, Compact und der Erfolgsmarker entfallen wie bisher bei jedem kritischen Fehler.
+- Der Vergleich der Container nach dem Neustart des Backups ist nur lesend (`Rollback::observe`): Das Etikett `previous`, das Entfernen von `candidate` und der Rückweg bleiben der Updatestufe, weil der Rückweg den Merkzettel braucht. Das Ereignis `ctr` ist die erste Sichtung mit der echten Zeit; `ctu` bleibt das Ergebnis der Updatestufe.
+

@@ -44,6 +44,40 @@ fn docker(env: &Env<'_>, limit: Duration, args: &[&str]) -> Output {
         .unwrap_or_else(|error| Output::exited(127, "", error.message()))
 }
 
+/// Right after the restart of a backup (V-136, 6): names the containers that
+/// already run a pulled image and writes one `ctr` event each, with the real
+/// time of the change. Read only: the record and the way back stay for
+/// `axiom updates run`. Never fails.
+pub fn observe_restart(env: &Env<'_>, now: i64) {
+    let mut rollback = super::rollback::Rollback::new(env);
+    let changed = rollback.observe(now, PENDING_MAX_AGE);
+    if changed.is_empty() {
+        return;
+    }
+    let names: Vec<&str> = changed.iter().map(|c| c.name.as_str()).collect();
+    env.logger.info(&format!(
+        "The restart after the backup started a new image for: {}.",
+        names.join(", ")
+    ));
+    let Some(history) = env.history else {
+        return;
+    };
+    for c in &changed {
+        let mut fields = vec![
+            ("n", Value::from(c.name.clone())),
+            ("img", Value::from(c.reference.clone())),
+            ("v", Value::from(c.id.clone())),
+        ];
+        if !c.old_version.is_empty() {
+            fields.push(("ov", Value::from(c.old_version.clone())));
+        }
+        if !c.new_version.is_empty() {
+            fields.push(("nv", Value::from(c.new_version.clone())));
+        }
+        history.record(env.logger, env.now, "ctr", None, &fields);
+    }
+}
+
 /// Phase 1: `axiom updates pull`.
 ///
 /// # Errors

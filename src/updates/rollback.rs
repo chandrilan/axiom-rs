@@ -288,6 +288,35 @@ impl<'a> Rollback<'a> {
         Ok(())
     }
 
+    /// Read only (V-136, 6): which containers of the record already run a
+    /// different image than before the pull, e.g. right after the restart
+    /// of the backup. Nothing is tagged, removed or cleared: the record stays
+    /// for the update stage and its way back. Never fails; empty if there is
+    /// no usable record or the containers cannot be inspected.
+    pub fn observe(&mut self, now: i64, max_age: i64) -> Vec<Changed> {
+        if self.load_pending(now, max_age).is_err() {
+            return Vec::new();
+        }
+        self.active = false;
+        let Some(after) = self.inspect() else {
+            return Vec::new();
+        };
+        let short = |id: &str| id.get(7..19).unwrap_or(id).to_owned();
+        after
+            .into_iter()
+            .filter_map(|(name, seen)| {
+                let before = self.before.get(&name)?;
+                (before.id != seen.id).then(|| Changed {
+                    name,
+                    reference: before.reference.clone(),
+                    id: short(&seen.id),
+                    old_version: before.version.clone(),
+                    new_version: seen.version,
+                })
+            })
+            .collect()
+    }
+
     /// After the restart: every container whose image changed keeps its old
     /// image under `previous` and gets a line in the state file; the
     /// `candidate` tags go. Never fails.
