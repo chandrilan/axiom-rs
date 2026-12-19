@@ -768,6 +768,60 @@ pub fn retry_growing<T>(
     }
 }
 
+/// Pauses between the attempts of a network step (V-115): 30 s, 2 min, 5 min.
+pub const NETWORK_PAUSES: [Duration; 3] = [
+    Duration::from_secs(30),
+    Duration::from_mins(2),
+    Duration::from_mins(5),
+];
+
+/// True if a failed program will not do better on a second try: full disk,
+/// refused access, an unknown image, a broken configuration (V-115 part 4).
+/// Everything else that fails by itself (network drop, DNS, a server that
+/// answers 5xx) counts as transient.
+#[must_use]
+pub fn is_permanent_failure(output: &Output) -> bool {
+    let text = output.combined().to_lowercase();
+    [
+        "no space left",
+        "read-only file system",
+        "denied",
+        "unauthorized",
+        "manifest unknown",
+        "not found",
+        "invalid",
+        "yaml:",
+        "permission",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+/// Runs a network step again after a transient failure. A success, a stop
+/// by AXIOM (time limit, yield), a signal and a permanent failure end it;
+/// `note` is told which attempt failed and how long the pause is.
+pub fn retry_network(
+    pauses: &[Duration],
+    sleep: &dyn Fn(Duration),
+    mut note: impl FnMut(u32, Duration),
+    mut run: impl FnMut() -> Output,
+) -> Output {
+    retry_growing(pauses, sleep, |number| {
+        let out = run();
+        if out.success() {
+            Attempt::Done(out)
+        } else if matches!(out.status, Status::Exited(_)) && !is_permanent_failure(&out) {
+            note(
+                number,
+                pauses.get(number as usize - 1).copied().unwrap_or_default(),
+            );
+            Attempt::Retry(out)
+        } else {
+            Attempt::Abort(out)
+        }
+    })
+}
+
 /// A scripted runner for tests: answers calls in order and records them.
 #[derive(Debug, Default)]
 pub struct FakeRunner {
@@ -1189,6 +1243,74 @@ mod tests {
         );
         assert_eq!(head_tail_lines(text, 4, 4), text.trim_end());
         assert_eq!(head_tail_lines("", 2, 5), "");
+    }
+
+    #[test]
+    fn network_retry_skips_permanent_and_stopped_failures() {
+        let pauses = [Duration::from_secs(1), Duration::from_secs(2)];
+        let slept = std::cell::RefCell::new(Vec::new());
+        let sleep = |p: Duration| slept.borrow_mut().push(p);
+        let mut calls = 0;
+        let out = retry_network(
+            &pauses,
+            &sleep,
+            |_, _| {},
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Output::exited(1, "", "dial tcp: i/o timeout")
+                } else {
+                    Output::exited(0, "ok", "")
+                }
+            },
+        );
+        assert!(out.success());
+        assert_eq!(*slept.borrow(), pauses);
+
+        for stderr in [
+            "no space left on device",
+            "pull access denied",
+            "manifest unknown",
+        ] {
+            let mut calls = 0;
+            let out = retry_network(
+                &pauses,
+                &sleep,
+                |_, _| {},
+                || {
+                    calls += 1;
+                    Output::exited(1, "", stderr)
+                },
+            );
+            assert_eq!((calls, out.code()), (1, Some(1)), "{stderr}");
+        }
+
+        let mut calls = 0;
+        let out = retry_network(
+            &pauses,
+            &sleep,
+            |_, _| {},
+            || {
+                calls += 1;
+                Output {
+                    status: Status::TimedOut,
+                    ..Output::exited(0, "", "")
+                }
+            },
+        );
+        assert_eq!((calls, out.status), (1, Status::TimedOut));
+
+        let mut calls = 0;
+        retry_network(
+            &pauses,
+            &sleep,
+            |_, _| {},
+            || {
+                calls += 1;
+                Output::exited(1, "", "temporary failure in name resolution")
+            },
+        );
+        assert_eq!(calls, 3);
     }
 
     #[test]

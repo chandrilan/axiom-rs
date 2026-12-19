@@ -913,7 +913,7 @@ mod containers_two_phase {
 
     fn pull_result(rig: &Rig) -> Result<(), String> {
         let env = rig.env(rig.bench.runner.as_ref());
-        containers::pull(&env, &rig.lists, NOW)
+        containers::pull(&env, &rig.lists, NOW, &|_| {})
     }
 
     fn stage(rig: &mut Rig) -> Result<(), RunFailure> {
@@ -1247,7 +1247,7 @@ mod apt_job {
     fn job(rig: &Rig, dry: bool) -> (Result<(), crate::error::Error>, String) {
         let env = rig.env(rig.bench.runner.as_ref());
         let mut out = Vec::new();
-        let result = aptjob::run(&env, &rig.maintenance, dry, &mut out);
+        let result = aptjob::run(&env, &rig.maintenance, dry, &|_| {}, &mut out);
         (result, String::from_utf8(out).unwrap())
     }
 

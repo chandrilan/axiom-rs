@@ -46,7 +46,12 @@ pub(in crate::cli) fn updates_pull(
             let lists = update_lists(services, paths)
                 .map_err(|error| crate::job::RunFailure { error, safe: true })?;
             with_env(services, paths, clock, |env| {
-                crate::updates::containers::pull(env, &lists, Timestamp::now().as_second())
+                crate::updates::containers::pull(
+                    env,
+                    &lists,
+                    Timestamp::now().as_second(),
+                    &|pause| std::thread::sleep(pause),
+                )
             })
             .map_err(|error| crate::job::RunFailure { error, safe: true })?
             .map_err(|reason| crate::job::RunFailure {

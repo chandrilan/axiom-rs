@@ -3,7 +3,7 @@
 //! containers); the storage-node runs it alone (`axiom apt run`).
 
 use super::apt::{self, Plan};
-use crate::exec::{Command, Output, Runner};
+use crate::exec::{Command, NETWORK_PAUSES, Output, Runner, retry_network};
 use regex::Regex;
 use std::time::Duration;
 
@@ -19,6 +19,8 @@ pub(super) struct Planned {
 /// credentials and is never logged.
 pub(super) struct Apt<'a> {
     pub runner: &'a dyn Runner,
+    /// Pauses between the attempts of the index refresh (V-115).
+    pub sleep: &'a dyn Fn(Duration),
 }
 
 impl Apt<'_> {
@@ -37,7 +39,14 @@ impl Apt<'_> {
     /// Refreshes the indexes, then simulates. A failed refresh invalidates
     /// the plan and is never taken for an empty update set.
     pub(super) fn refresh_and_plan(&self) -> Planned {
-        let refresh = self.capture(Duration::from_mins(30), &["update"], false);
+        // A dropped connection to a mirror is the common failure here; a
+        // refused or broken source is not retried (V-115).
+        let refresh = retry_network(
+            &NETWORK_PAUSES,
+            self.sleep,
+            |_, _| {},
+            || self.capture(Duration::from_mins(30), &["update"], false),
+        );
         let status = refresh.status_number();
         let failed_text = Regex::new(r"(?im)^(Err:|E:)|Failed to fetch|Some index files failed")
             .expect("static pattern")

@@ -12,7 +12,7 @@
 
 use super::rollback::Changed;
 use super::{Lists, Updates};
-use crate::exec::{Command, LogOptions, Output, run_logged};
+use crate::exec::{Command, LogOptions, NETWORK_PAUSES, Output, retry_network, run_logged};
 use crate::job::{Env, RunFailure};
 use crate::notify::Level;
 use serde_json::Value;
@@ -49,7 +49,12 @@ fn docker(env: &Env<'_>, limit: Duration, args: &[&str]) -> Output {
 /// # Errors
 /// The reason that no container is updated tonight (a failed pull); the
 /// rollback images stay.
-pub fn pull(env: &Env<'_>, lists: &Lists, now: i64) -> Result<(), String> {
+pub fn pull(
+    env: &Env<'_>,
+    lists: &Lists,
+    now: i64,
+    sleep: &dyn Fn(Duration),
+) -> Result<(), String> {
     let files = updated_files(lists);
     let mut rollback = super::rollback::Rollback::new(env);
     // A record that is still here belongs to a night that did not finish its
@@ -98,7 +103,19 @@ pub fn pull(env: &Env<'_>, lists: &Lists, now: i64) -> Result<(), String> {
     for file in &files {
         env.logger.info(&format!("Pulling the images of {file}."));
         let step = env.logger.live(&format!("Pulling images: {file}"));
-        let out = docker(env, PULL_LIMIT, &["compose", "-f", file, "pull"]);
+        // A dropped connection is tried again; a refused or unknown image is
+        // not (V-115).
+        let out = retry_network(
+            &NETWORK_PAUSES,
+            sleep,
+            |number, pause| {
+                env.logger.warn(&format!(
+                    "Pulling the images of {file} failed (attempt {number}); trying again in {}s.",
+                    pause.as_secs()
+                ));
+            },
+            || docker(env, PULL_LIMIT, &["compose", "-f", file, "pull"]),
+        );
         if out.success() {
             step.done();
         } else {

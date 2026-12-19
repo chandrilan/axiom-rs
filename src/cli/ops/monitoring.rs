@@ -165,7 +165,7 @@ pub(in crate::cli) fn apt_command(
     let held = locks.maintenance()?.ok_or_else(|| {
         Error::failure("Another AXIOM maintenance run is active; the apt run was not started.")
     })?;
-    crate::updates::aptjob::run(&env, &held, dry, out)
+    crate::updates::aptjob::run(&env, &held, dry, &|pause| std::thread::sleep(pause), out)
 }
 
 /// `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]|remove-incomplete NAME`.

@@ -14,8 +14,18 @@ use std::io::Write;
 ///
 /// # Errors
 /// The refresh, the simulation or the installation failed; an alert went out.
-pub fn run(env: &Env<'_>, _proof: &MaintenanceLock, dry: bool, out: &mut dyn Write) -> Result<()> {
-    let block = Apt { runner: env.runner };
+#[allow(clippy::too_many_lines)]
+pub fn run(
+    env: &Env<'_>,
+    _proof: &MaintenanceLock,
+    dry: bool,
+    sleep: &dyn Fn(std::time::Duration),
+    out: &mut dyn Write,
+) -> Result<()> {
+    let block = Apt {
+        runner: env.runner,
+        sleep,
+    };
     let planned = block.refresh_and_plan();
     let plan = match (&planned.refresh_valid, planned.plan) {
         (true, Ok(plan)) => plan,

@@ -21,6 +21,7 @@ impl Updates<'_> {
     pub(super) fn refresh_and_plan(&self) -> Planned {
         Apt {
             runner: self.env.runner,
+            sleep: self.sleep,
         }
         .refresh_and_plan()
     }
@@ -30,6 +31,7 @@ impl Updates<'_> {
     pub(super) fn apply_dist_upgrade(&self) -> Result<(), String> {
         Apt {
             runner: self.env.runner,
+            sleep: self.sleep,
         }
         .apply(self.removals_allowed)
     }
@@ -40,6 +42,7 @@ impl Updates<'_> {
         let logger = self.env.logger;
         let outputs = Apt {
             runner: self.env.runner,
+            sleep: self.sleep,
         }
         .cleanup();
         let mut statuses = [0, 0];
