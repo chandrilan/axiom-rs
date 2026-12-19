@@ -178,12 +178,41 @@ pub fn aio_folder(config: &Config, paths: &crate::paths::Paths) -> String {
 }
 
 /// `BORG_REPO` points at the AIO repository: AXIOM writes its own archives
-/// there and there is no separate manual repository (V-121).
+/// there and there is no separate manual repository (V-121). The one place
+/// that decides it (V-122): `aio` is `AIO_BORG_REPO` (unset: the default
+/// below the backup mount), `repo` is `BORG_REPO`.
+#[must_use]
+pub fn is_shared(aio: Option<&str>, repo: &str, mount: &std::path::Path) -> bool {
+    let aio = aio.filter(|v| !v.is_empty()).map_or_else(
+        || format!("{}/nextcloud-aio/borg", mount.display()),
+        str::to_owned,
+    );
+    !repo.is_empty() && repo.trim_end_matches('/') == aio.trim_end_matches('/')
+}
+
+/// [`is_shared`] of the configuration.
 #[must_use]
 pub fn shared_repository(config: &Config, paths: &crate::paths::Paths) -> bool {
-    config
-        .text("BORG_REPO")
-        .is_some_and(|v| v.trim_end_matches('/') == aio_repository(config, paths))
+    is_shared(
+        config.text("AIO_BORG_REPO"),
+        config.text("BORG_REPO").unwrap_or_default(),
+        &paths.backup_mount(),
+    )
+}
+
+/// The warning for the old operation with two repositories (V-122), if the
+/// configuration is that: AXIOM keeps its own repository next to the one of
+/// AIO. The shared repository is the way on; the old mode stays until the
+/// operator has switched.
+#[must_use]
+pub fn two_repositories_warning(config: &Config, paths: &crate::paths::Paths) -> Option<String> {
+    let repo = config.text("BORG_REPO").filter(|v| !v.is_empty())?;
+    config.text("AIO_BORG_REPO").filter(|v| !v.is_empty())?;
+    (!shared_repository(config, paths)).then(|| {
+        format!(
+            "BORG_REPO ({repo}) is not the repository of AIO: AXIOM keeps a second repository (manual-borg). That is the old operation with two repositories; the way on is one shared repository (BORG_REPO = AIO_BORG_REPO, 'docs/betrieb.md', 'Ein Repository')."
+        )
+    })
 }
 
 /// The repositories that exist in this mode, in lock order.

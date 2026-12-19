@@ -119,6 +119,10 @@ Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite
 
 AXIOM entscheidet allein, was bleibt: `BACKUP_KEEP_DAILY` (30) und `BACKUP_KEEP_MONTHLY` (6). Liegen AXIOMs Archive und die von AIO im selben Repository, werden beide als gemeinsamer Sicherungsstand behandelt und gemeinsam abgelaufen (`borg delete`, danach `borg compact`). Damit AIO nicht vorher selbst löscht, setzt man im Master-Container `BORG_RETENTION_POLICY="--keep-within=3650d"` (Container danach neu anlegen; es gehen keine Daten verloren).
 
+## Ein Repository (V-121, V-122)
+
+`axiom check` warnt, solange AXIOM ein eigenes zweites Repository (`manual-borg`) neben dem von AIO führt. Der Weg zu einem Repository: (1) `BORG_REPO` und `AIO_BORG_REPO` auf denselben Pfad setzen (`.../borg` des AIO-Ordners), (2) nach dem nächsten Nachtlauf in der AIO-Oberfläche die Archivliste ansehen und prüfen, dass die Archive `<datum>_<zeit>-<host>[-<dienst>]` von AXIOM nichts löschen oder verändern (V-122, 7), (3) eine Wiederherstellung aus dem gemeinsamen Repository üben (`axiom restore mount latest --to /mnt/stand`), (4) erst dann den alten Ordner `manual-borg` auf Server und Pi entfernen. Pi und Monitor lesen den Modus aus dem Manifest und der Konfiguration: es gibt je Modus nur eine Stelle, die darüber entscheidet (`borgcheck::is_shared`).
+
 ## Dienste in `services.toml` umziehen (V-134, V-140)
 
 Die `[[service]]`-Blöcke aus `config.toml` in `/etc/axiom/services.toml` ausschneiden (Rechte 0600 wie `config.toml`), danach `[backup] targets` und alle `[[compose]]` aus `config.toml` löschen: sie folgen aus den Diensten. Pfade, die bisher nur unter `targets` standen, kommen in einen Dienst ohne `compose` (z. B. `rest`). Prüfen: `sudo axiom lists validate && sudo axiom backup run --dry-run`; die Liste der Compose-Dateien im Plan zeigt die abgeleitete Startreihenfolge.

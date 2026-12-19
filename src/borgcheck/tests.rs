@@ -399,3 +399,53 @@ fn the_sample_is_drawn_from_the_whole_listing_and_is_the_same_all_day() {
     );
     assert_eq!(draw("drwxr-xr-x\t0\tdata\n", 1), "");
 }
+
+#[test]
+fn one_function_decides_whether_the_repository_is_shared() {
+    let mount = std::path::Path::new("/mnt/data-backup");
+    let aio = "/mnt/data-backup/server-backup/borg";
+    assert!(is_shared(Some(aio), aio, mount));
+    assert!(is_shared(
+        Some(aio),
+        "/mnt/data-backup/server-backup/borg/",
+        mount
+    ));
+    assert!(!is_shared(Some(aio), "/mnt/data-backup/manual-borg", mount));
+    // Without AIO_BORG_REPO the default folder counts.
+    assert!(is_shared(
+        None,
+        "/mnt/data-backup/nextcloud-aio/borg",
+        mount
+    ));
+    assert!(is_shared(
+        Some(""),
+        "/mnt/data-backup/nextcloud-aio/borg",
+        mount
+    ));
+    assert!(
+        !is_shared(None, "", mount),
+        "no repository is no shared one"
+    );
+}
+
+#[test]
+fn the_old_operation_with_two_repositories_is_named_and_the_shared_one_is_quiet() {
+    use crate::config::{Config, Value};
+    let text = |v: &str| Value::Text(v.to_owned());
+    let paths = crate::paths::Paths::with_root(std::path::Path::new("/"));
+    let two = Config::with_values(vec![
+        ("BORG_REPO", text("/mnt/data-backup/manual-borg")),
+        ("AIO_BORG_REPO", text("/mnt/data-backup/nextcloud-aio/borg")),
+    ]);
+    let warning = two_repositories_warning(&two, &paths).expect("two repositories");
+    assert!(warning.contains("manual-borg"));
+    assert!(warning.contains("one shared repository"), "{warning}");
+    let one = Config::with_values(vec![
+        ("BORG_REPO", text("/mnt/data-backup/nextcloud-aio/borg")),
+        ("AIO_BORG_REPO", text("/mnt/data-backup/nextcloud-aio/borg")),
+    ]);
+    assert_eq!(two_repositories_warning(&one, &paths), None);
+    // Without AIO there is only AXIOM's repository: nothing to warn about.
+    let alone = Config::with_values(vec![("BORG_REPO", text("/srv/borg"))]);
+    assert_eq!(two_repositories_warning(&alone, &paths), None);
+}

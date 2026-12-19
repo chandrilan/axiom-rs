@@ -587,12 +587,18 @@ pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
 
 pub(super) fn borg_results(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
-    let aio = ctx
-        .options
-        .aio_borg_repo
-        .clone()
-        .unwrap_or_else(|| ctx.paths.backup_mount().join("nextcloud-aio/borg"));
-    let shared = ctx.options.borg_repo.as_ref() == Some(&aio);
+    let shared = crate::borgcheck::is_shared(
+        ctx.options
+            .aio_borg_repo
+            .as_deref()
+            .and_then(std::path::Path::to_str),
+        ctx.options
+            .borg_repo
+            .as_deref()
+            .and_then(std::path::Path::to_str)
+            .unwrap_or_default(),
+        &ctx.paths.backup_mount(),
+    );
     for &id in crate::borgcheck::repository_ids(shared) {
         let key = format!("borgcheck:{id}");
         let file = state_file(&ctx.paths, &format!("borg-check-{id}"));

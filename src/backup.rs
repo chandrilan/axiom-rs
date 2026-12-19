@@ -392,7 +392,11 @@ impl<'a> Backup<'a> {
 
     /// AXIOM writes into the AIO repository (V-121).
     fn shared(&self) -> bool {
-        Path::new(self.settings.repository.trim_end_matches('/')) == self.aio_path()
+        crate::borgcheck::is_shared(
+            self.settings.aio_repository.as_deref(),
+            &self.settings.repository,
+            &self.mount(),
+        )
     }
 
     fn repository_id(&self) -> &'static str {

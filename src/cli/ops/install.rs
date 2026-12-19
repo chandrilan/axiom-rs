@@ -119,6 +119,9 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
             }
         }
     }
+    if let Some(warning) = crate::borgcheck::two_repositories_warning(&services.config, paths) {
+        services.logger.warn(&warning);
+    }
     for (_, key) in services.config.unknown_keys() {
         services.logger.warn(&format!(
             "Unknown setting {key} is ignored; remove the line if it is obsolete."
