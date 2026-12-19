@@ -8,11 +8,10 @@ Status: `open`, `approved`, `in progress` (wird gerade umgesetzt), `later` (irge
 
 | ID | Art | Bereich | Vorschlag | Begründung | Status |
 |----|-----|---------|-----------|------------|--------|
-| V-150 | Anderes Verhalten | Backup | **Vollprüfung (`--verify-data`, bis 72 h) blockiert das Repository** (Backup, AIO-Backup, Updates, Offsite). Vorschlag: in Teilen prüfen (`--max-duration`, Fortsetzung) oder nur in einem Fenster ohne Nachtlauf. | V-108 B2 | open |
-| V-151 | Anderes Verhalten | Nachtlauf | **AIO-Backup als eigener Nachtschritt** statt innerhalb des Update-Laufs, damit ein Hänger dort Updates und Backup nicht gemeinsam stoppt. | V-108 B6 | open |
-| V-152 | Anderes Verhalten | Backup | **GitHub-Spiegel und Dienst `rest` ändern Dateien während der Sicherung** (Status 1, Spiegel ohne Wartungssperre). Vorschlag: Spiegel unter die Wartungssperre oder vor dem Backup. | V-108 B8 | open |
-| V-153 | Anderes Verhalten | Verlauf | **`History::open` schreibt bei jedem Start** (WAL-Pragma, Umstellung `wtc`→`ctu`, `user_version`); Lesebefehle sollten schreibgeschützt öffnen. | V-108 B10 | open |
-| V-154 | Aufräumen | Doku/Registry | README-Aussage zu `--dry-run`, doppelte Werkzeuglisten, Lücken in `registry::ITEMS`, Wiederherstellungsplan gegen geänderte Konfiguration (`load_recorded`). | V-108 B11–B13 | open |
+| V-150 | Anderes Verhalten | Backup | **Vollprüfung (`--verify-data`, bis 72 h) blockiert das Repository** (Backup, AIO-Backup, Updates, Offsite). Vorschlag: in Teilen prüfen (`--max-duration`, Fortsetzung) oder nur in einem Fenster ohne Nachtlauf. | V-108 B2 | open (Betreiber 2026-12-19: Vorschlag Wartungsfenster steht zur Entscheidung) |
+| V-151 | Anderes Verhalten | Nachtlauf | **AIO-Backup als eigener Nachtschritt** statt innerhalb des Update-Laufs, damit ein Hänger dort Updates und Backup nicht gemeinsam stoppt. | V-108 B6 | later (Betreiber 2026-12-19) |
+| V-152 | Anderes Verhalten | Backup | **GitHub-Spiegel und Dienst `rest` ändern Dateien während der Sicherung** (Status 1, Spiegel ohne Wartungssperre). Vorschlag: Spiegel unter die Wartungssperre oder vor dem Backup. | V-108 B8 | done (Betreiber 2026-12-19: Spiegel läuft nicht während eines Wartungslaufs, `github-mirror run` nimmt die Wartungssperre) |
+| V-154 | Aufräumen | Doku/Registry | README-Aussage zu `--dry-run`, doppelte Werkzeuglisten, Lücken in `registry::ITEMS`, Wiederherstellungsplan gegen geänderte Konfiguration (`load_recorded`). | V-108 B11–B13 | approved (Betreiber 2026-12-19; README-Teil erledigt, Rest offen) |
 | V-096 | Anderes Verhalten | Backup | **Backup aus Snapshot:** Dienste stoppen, Snapshot, sofort wieder starten, dann `borg create` vom Snapshot, Snapshot löschen. Setzt Btrfs voraus (docker-stacks `docs/proposals.md`, P-001). Datenbank-Volumes und `/opt/docker` müssen dafür ebenfalls auf Btrfs liegen oder während des Stopps dorthin kopiert werden. | Idee des Betreibers 2026-12-13: kürzere Ausfallzeit. | later (Betreiber 2026-12-19: Server und Datenbank-Volumes liegen auf ext4, Btrfs nur bei einer Neuinstallation; bis dahin Status quo) |
 
 

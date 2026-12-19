@@ -172,3 +172,4 @@ Die Zeilen standen mit Begründung in der Vorschlagsliste; sie bleiben hier als 
 ## 2026-12-19 Gesamtanalyse durch unabhängigen Subagenten (V-108)
 
 Bericht abgeliefert, V-108 damit erledigt. Kritisch (behoben vor 0.3.0): **B1** gemeinsamer Archivstempel je Lauf und Aufbewahrung je Dienstreihe (siehe CHANGELOG), dazu B4/B5 (Manifest bei Abbruch, exakter Namensvergleich) und B3 (Pull pausieren beim Ordner-Umbenennen, in `docs/betrieb.md`). Offen als Vorschläge: V-150 (B2), V-151 (B6), V-152 (B8), V-153 (B10), V-154 (B11–B13). B7 (`BORG_APPEND_ONLY`) wurde am AIO-Quelltext belegt. Datenhaltung: keine pauschale SQLite-Ausweitung; Dateien bleiben Dateien, `history.db` bleibt SQLite.
+- V-153 abgelehnt (Betreiber 2026-12-19, „egal“): `History::open` schreibt bei jedem Start Verwaltungsdaten; harmlos. V-151 (AIO-Backup als eigener Nachtschritt) zurückgestellt (`later`).

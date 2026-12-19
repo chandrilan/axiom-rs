@@ -112,6 +112,7 @@ Die Schritte mit fertigen Befehlsblöcken stehen in `docs/betrieb.md` („Reposi
 - `fix(recovery)`: die geplante Wiederherstellungsprüfung meldet keinen Fehler mehr, wenn gerade ein anderer Wartungslauf läuft (V-124).
 - `fix(backup)`: **Datenverlust-Fehler vor der Veröffentlichung gefunden (V-108):** jedes `borg create` setzte seinen Zeitstempel selbst, die Archive der Dienste einer Nacht hatten verschiedene Stempel, die Aufbewahrung hielt je Tag nur eines und löschte die übrigen Dienste. Jetzt trägt ein Lauf einen festen Stempel, und die Aufbewahrung rechnet je Dienstreihe (`<Rechner>-<Dienst>`, bei AIO je Name); der Notfall-Prune löscht ebenfalls je Sicherungsstand statt per Glob.
 - `fix(backup)`: bricht eine Nacht kritisch ab, stehen die bis dahin angelegten Archive im Manifest und in den Archivfakten; die Bestätigung je Dienst vergleicht exakt (`<Stempel>-<Rechner>-<Dienst>`), nicht mehr per Namensende.
+- `fix(github-mirror)`: der stündliche Spiegel nimmt die Wartungssperre; läuft gerade Nachtlauf oder Backup, wartet er auf die nächste Stunde, statt Dateien unter `borg create` zu ändern (V-152).
 - `fix(pi)`: das Alter des Server-Monitors wird gegen den Sitzungsbeginn gerechnet, nicht gegen das Ende der Übertragung (V-129).
 - Die Korrekturen zu AIO (Marker, `unhealthy`, abgebrochene Nacht) stehen unter „AIO“, die zu den Alarmen unter „Überwachung“.
 
