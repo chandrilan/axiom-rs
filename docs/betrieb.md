@@ -168,7 +168,6 @@ Danach in der AIO-Oberfläche den Backup-Ort auf `/mnt/data-backup/server-backup
 ```bash
 # Server: prüfen und Wiederherstellung üben
 sudo axiom config validate && sudo axiom check
-sudo mkdir -p /mnt/stand
 sudo axiom restore mount latest --to /mnt/stand
 ls /mnt/stand | head
 sudo axiom restore umount /mnt/stand
