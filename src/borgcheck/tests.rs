@@ -170,6 +170,27 @@ fn a_failing_borg_check_is_recorded_reported_and_does_not_stop_the_other() {
 }
 
 #[test]
+fn a_check_stopped_by_ctrl_c_is_no_failure_no_incident_and_no_alert() {
+    // V-156/V-158: `borg check exited with status 127` after Strg+C.
+    let rig = rig();
+    rig.bench
+        .runner
+        .route_interrupted("borg check --repository-only", 2);
+    let stop = crate::signals::pretend_stop(2);
+    let error = rig.run(Some(Depth::Quick)).unwrap_err();
+    drop(stop);
+    assert_eq!(error.signal(), Some(2), "{error}");
+    assert!(rig.subjects().is_empty(), "{:?}", rig.subjects());
+    assert!(rig.record("aio-borg").is_empty(), "no result is recorded");
+    let incidents = std::fs::read_dir(rig.bench.paths.state_dir())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("incident-"))
+        .count();
+    assert_eq!(incidents, 0);
+}
+
+#[test]
 fn a_missing_repository_directory_is_a_failure() {
     let rig = rig();
     std::fs::remove_dir_all(&rig.settings.repository).unwrap();

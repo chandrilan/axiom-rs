@@ -9,7 +9,7 @@
 
 use crate::defer;
 use crate::error::Result;
-use crate::exec::{Command, LogOptions, run_logged};
+use crate::exec::{Command, LogOptions, run_or_stop};
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
 use crate::notify::Level;
@@ -315,13 +315,12 @@ pub fn rebuild(
         &["compose", "-f", compose, "build", "--pull", "--no-cache"][..],
         &["compose", "-f", compose, "up", "-d", "--remove-orphans"],
     ] {
-        let output = run_logged(
+        let output = run_or_stop(
             env.runner,
             logger,
             &Command::new("docker", args, BUILD_LIMIT),
             LogOptions::default(),
-        )
-        .unwrap_or_else(|error| crate::exec::Output::exited(127, "", error.message()));
+        );
         if !output.success() {
             status = output.status_number();
             last = output;

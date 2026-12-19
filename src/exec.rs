@@ -639,6 +639,7 @@ pub fn run_logged(
     match &output {
         Ok(o) if o.success() || options.expected.contains(&o.code().unwrap_or(-1)) => live.done(),
         Ok(_) => live.failed("see the output"),
+        Err(error) if error.signal().is_some() => live.failed("stopped"),
         Err(_) => live.failed("could not run"),
     }
     let output = output?;
@@ -678,6 +679,39 @@ pub fn run_logged(
         }
     }
     Ok(output)
+}
+
+/// [`run_logged`] for callers that handle a failed call as an [`Output`]
+/// (V-158). A stop request (Ctrl+C, SIGTERM) during or just before the call
+/// gives an output that ended by that signal (`128 + signal`), never the
+/// status 127 of a program that could not be started; callers and the
+/// recorder see the stop through [`crate::signals::stopping`]. Only a real
+/// start failure (program missing, no rights) becomes 127 with its message.
+pub fn run_or_stop(
+    runner: &dyn Runner,
+    logger: &crate::log::Logger,
+    command: &Command,
+    options: LogOptions<'_>,
+) -> Output {
+    or_stop(run_logged(runner, logger, command, options))
+}
+
+/// The result of [`Runner::run`] as an [`Output`], with the rules of
+/// [`run_or_stop`] (V-158).
+#[must_use]
+pub fn or_stop(result: Result<Output>) -> Output {
+    match result {
+        Ok(output) => output,
+        Err(error) => match error.signal() {
+            Some(signal) => Output {
+                status: Status::Signaled(signal),
+                stdout: String::new(),
+                stderr: error.message().to_owned(),
+                elapsed: Duration::ZERO,
+            },
+            None => Output::exited(127, "", error.message()),
+        },
+    }
 }
 
 /// The last `max` lines of `text`, preceded by a note if lines were cut.
@@ -876,6 +910,9 @@ impl Runner for FakeRunner {
     }
 }
 
+/// Marks a route that ends like an interrupted call.
+const INTERRUPT_MARK: &str = "\u{0}interrupted:";
+
 /// A runner for tests that answers by command line (`program arg arg`),
 /// independent of the order of the calls, and records them.
 #[derive(Debug, Default)]
@@ -913,6 +950,18 @@ impl RoutedRunner {
             .push((command_line.to_owned(), Err(message.to_owned())));
     }
 
+    /// Makes `command_line` end like a call that a stop request (`signal`)
+    /// interrupted; [`crate::signals::pretend_stop`] makes the stop pending.
+    ///
+    /// # Panics
+    /// If another thread panicked while holding the routes.
+    pub fn route_interrupted(&self, command_line: &str, signal: i32) {
+        self.routes.lock().unwrap().push((
+            command_line.to_owned(),
+            Err(format!("{INTERRUPT_MARK}{signal}")),
+        ));
+    }
+
     /// All commands run so far.
     ///
     /// # Panics
@@ -930,7 +979,10 @@ impl Runner for RoutedRunner {
         let routes = self.routes.lock().unwrap();
         match routes.iter().rev().find(|(key, _)| *key == line) {
             Some((_, Ok(output))) => Ok(output.clone()),
-            Some((_, Err(message))) => Err(Error::failure(message.clone())),
+            Some((_, Err(message))) => Err(message
+                .strip_prefix(INTERRUPT_MARK)
+                .and_then(|signal| signal.parse().ok())
+                .map_or_else(|| Error::failure(message.clone()), Error::interrupted)),
             None => Err(Error::failure(format!(
                 "cannot start {}: no such program (no route for `{line}`)",
                 command.program
@@ -1057,6 +1109,60 @@ mod tests {
             err.message()
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_stopped_call_is_a_signal_ending_and_never_a_program_that_could_not_start() {
+        // V-158: Ctrl+C during a tool call used to become "status 127".
+        #[allow(clippy::unnecessary_wraps)]
+        fn always() -> Option<i32> {
+            Some(2)
+        }
+        let runner = SystemRunner::default().with_interrupt(always);
+        let logger = crate::testing::chatty_logger().0;
+        let out = run_or_stop(&runner, &logger, &sh("true", 5), LogOptions::default());
+        assert_eq!(out.status, Status::Signaled(2), "{out:?}");
+        assert_eq!(out.status_number(), 130);
+        assert!(!out.success());
+        assert_ne!(out.code(), Some(127));
+        assert!(out.stderr.starts_with("Received SIGINT"), "{}", out.stderr);
+    }
+
+    #[test]
+    fn only_the_runner_helpers_turn_a_failed_call_into_status_127() {
+        // V-158: a hand-made `unwrap_or_else(.. Output::exited(127 ..))` throws
+        // a stop request away; every caller goes through `or_stop`.
+        fn scan(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    scan(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && path.file_name().is_some_and(|n| n != "exec.rs")
+                    && std::fs::read_to_string(&path)
+                        .unwrap()
+                        .contains("Output::exited(127")
+                {
+                    found.push(path.display().to_string());
+                }
+            }
+        }
+        let mut found = Vec::new();
+        scan(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut found,
+        );
+        assert!(found.is_empty(), "use exec::or_stop instead: {found:?}");
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_started_is_still_status_127() {
+        let routed = RoutedRunner::new();
+        let logger = crate::testing::chatty_logger().0;
+        let command = Command::new("no-such-tool", &[], Duration::from_secs(5));
+        let out = run_or_stop(&routed, &logger, &command, LogOptions::default());
+        assert_eq!(out.code(), Some(127));
+        assert!(out.stderr.contains("no such program"), "{}", out.stderr);
     }
 
     #[test]

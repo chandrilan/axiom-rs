@@ -4,6 +4,7 @@ use super::{
     Clock, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, Write, check_private_dirs,
     has_tool, locked_run, with_env,
 };
+use crate::dryrun::Command as DryCommand;
 
 /// `axiom reboot evaluate`: what a reboot would be for and what blocks it.
 pub(in crate::cli) fn reboot_evaluate(
@@ -29,7 +30,10 @@ pub(in crate::cli) fn reboot_run(
 ) -> Result<()> {
     use crate::lists::{self, List};
     use crate::reboot::Reboot;
-    crate::exec::require_tools(PRODUCTION_PATH, &["docker", "needrestart", "systemctl"])?;
+    crate::exec::require_tools(
+        PRODUCTION_PATH,
+        DryCommand::RebootRun { test: false }.tools(),
+    )?;
     locked_run(
         services,
         paths,

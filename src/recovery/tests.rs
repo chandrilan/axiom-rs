@@ -410,6 +410,42 @@ fn a_file_the_plan_shows_as_started_is_only_verified_not_started_again() {
 }
 
 #[test]
+fn a_plan_survives_a_changed_list_of_managed_files() {
+    // V-154: a file taken out of the list since the plan was written is named,
+    // not started; the rest of the plan is still restored (no fallback start).
+    let rig = rig();
+    rig.record_boot(OLD_BOOT);
+    rig.bench.write(
+        "var/lib/axiom/backup-services",
+        &format!("{FILE}\tweb\n/srv/gone/docker-compose.yml\tdb\n"),
+    );
+    healthy(&rig);
+    rig.bench
+        .route(&format!("docker compose -f {FILE} up -d web"), "");
+    rig.bench.route(
+        &format!("docker compose -f {FILE} ps --services --status running --status restarting --status paused"),
+        "web\n",
+    );
+    rig.run(false).unwrap();
+    let calls: Vec<String> = rig
+        .bench
+        .runner
+        .calls()
+        .iter()
+        .map(Command::display)
+        .collect();
+    assert!(calls.contains(&format!("docker compose -f {FILE} up -d web")));
+    assert!(!calls.iter().any(|c| c.contains("/srv/gone")), "{calls:?}");
+    assert!(!calls.contains(&format!("docker compose -f {FILE} up -d")));
+    let log = rig.bench.log.text();
+    assert!(
+        log.contains("/srv/gone/docker-compose.yml is no longer a managed Compose file"),
+        "{log}"
+    );
+    assert!(!log.contains("The recorded service state is unreadable"));
+}
+
+#[test]
 fn a_plan_with_an_unknown_step_is_unusable() {
     let rig = rig();
     rig.record_boot(OLD_BOOT);

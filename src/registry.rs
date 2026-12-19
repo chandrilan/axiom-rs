@@ -412,6 +412,15 @@ pub const LOCKS: &[(&str, &str)] = &[
     ),
     ("monitor", "one monitor run at a time"),
     ("signups", "one signups job at a time"),
+    ("dyndns", "one DynDNS run at a time"),
+    ("previews", "one previews run at a time"),
+    (
+        "offsite-session",
+        "the offsite session of the server: who holds it, serves the Pi",
+    ),
+    ("offsite-pull", "Pi: one pull at a time"),
+    ("offsite-scrub", "Pi: one scrub at a time"),
+    ("offsite-disk-check", "Pi: one disk check at a time"),
 ];
 
 fn matches(pattern: &str, name: &str) -> bool {
@@ -488,6 +497,42 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "not in registry::ITEMS: {missing:?}");
+    }
+
+    /// Every lock a module takes by a literal name is described in `LOCKS`
+    /// (V-154): the table was missing six of them.
+    #[test]
+    fn every_lock_name_in_the_code_is_listed() {
+        let take =
+            regex::Regex::new(r#"(?:\.acquire|\.lock|\.is_held|\.started)\(\s*"([a-z][a-z-]*)""#)
+                .unwrap();
+        let mut missing = Vec::new();
+        let mut files = vec![std::path::PathBuf::from("src")];
+        while let Some(path) = files.pop() {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                files.extend(fs::read_dir(&path).unwrap().flatten().map(|e| e.path()));
+                continue;
+            }
+            let name = path.to_string_lossy().into_owned();
+            if path.extension().is_none_or(|e| e != "rs")
+                || name.contains("tests")
+                || name.ends_with("registry.rs")
+                || name.ends_with("lock.rs")
+            {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            let text = text.split("#[cfg(test)]").next().unwrap_or("");
+            for caps in take.captures_iter(text) {
+                if !LOCKS.iter().any(|(lock, _)| *lock == &caps[1]) {
+                    missing.push(format!("{name}: {}", &caps[1]));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "not in registry::LOCKS: {missing:?}");
     }
 
     #[test]

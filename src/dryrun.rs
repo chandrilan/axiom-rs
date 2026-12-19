@@ -31,6 +31,8 @@ pub enum Command {
 
 impl Command {
     /// The tools the real run requires, in the order the real run checks.
+    /// The real commands read this list too (V-154): one list, so that the
+    /// plan can never promise what the run does not check.
     #[must_use]
     pub fn tools(self) -> &'static [&'static str] {
         match self {
@@ -463,6 +465,22 @@ pub fn build(command: Command, facts: &Facts) -> Report {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_nightly_plan_needs_every_tool_of_its_steps() {
+        use super::Command::{AppsUpdate, Backup, Nightly, RebootRun, UpdatesRun};
+        let nightly = Nightly.tools();
+        for step in [
+            Backup,
+            UpdatesRun,
+            RebootRun { test: false },
+            AppsUpdate { now: false },
+        ] {
+            for tool in step.tools() {
+                assert!(nightly.contains(tool), "{tool} of {}", step.display());
+            }
+        }
+    }
+
     use super::*;
 
     #[allow(clippy::unnecessary_wraps)]

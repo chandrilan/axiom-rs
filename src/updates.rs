@@ -16,7 +16,7 @@ mod stages;
 mod tests;
 mod versions;
 
-use crate::exec::{Command, LogOptions, Output, run_logged, tail_lines};
+use crate::exec::{Command, LogOptions, Output, run_logged, run_or_stop, tail_lines};
 use crate::job::Env;
 use crate::lock::Locks;
 use crate::notify::Level;
@@ -271,13 +271,12 @@ impl<'a> Updates<'a> {
 
     fn command(&self, limit: Duration, program: &str, args: &[&str]) -> Output {
         let command = Command::new(program, args, limit);
-        run_logged(
+        run_or_stop(
             self.env.runner,
             self.env.logger,
             &command,
             LogOptions::default(),
         )
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
     fn gate_context(&self) -> gate::Context<'_> {
@@ -460,8 +459,7 @@ pub fn check(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> {
 /// The simulation failed or could not be parsed.
 pub fn simulate(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> {
     let command = Command::new("apt-get", &["-s", "dist-upgrade"], Duration::from_mins(10));
-    let output = run_logged(env.runner, env.logger, &command, LogOptions::default())
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+    let output = run_or_stop(env.runner, env.logger, &command, LogOptions::default());
     let status = output.code().unwrap_or(99);
     if status != 0 {
         return Err(crate::error::Error::failure(format!(

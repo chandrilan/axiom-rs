@@ -7,7 +7,7 @@
 use crate::aio::State;
 use crate::aio::control::{Control, Held};
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, run_logged};
+use crate::exec::{Command, LogOptions, run_logged, run_or_stop};
 use crate::fsutil;
 use crate::job::{Env, RunFailure};
 use crate::lock::{Lock, Locks, MaintenanceLock, Mode};
@@ -70,8 +70,7 @@ impl Evaluation {
 /// needrestart gave no usable answer.
 pub fn evaluate(env: &Env<'_>, state: &RunState, has_docker: bool) -> Result<Evaluation> {
     let command = Command::new("needrestart", &["-b", "-r", "l"], Duration::from_mins(5));
-    let output = run_logged(env.runner, env.logger, &command, LogOptions::default())
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+    let output = run_or_stop(env.runner, env.logger, &command, LogOptions::default());
     if !output.success() {
         return Err(Error::failure(
             "needrestart could not evaluate the reboot state.",

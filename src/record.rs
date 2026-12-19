@@ -48,6 +48,9 @@ pub struct Recorder<'a> {
 impl Recorder<'_> {
     /// Records an incident; never fails (a problem is a warning).
     pub fn note_incident(&self, kind: &str, summary: &str, details: Option<&str>) {
+        if self.stopped() {
+            return;
+        }
         // Every incident says in one line how the machine was (V-116).
         let mut text = details.unwrap_or_default().to_owned();
         if !text.is_empty() && !text.ends_with('\n') {
@@ -58,6 +61,20 @@ impl Recorder<'_> {
             self.logger.warn(&format!(
                 "Could not record the incident file for: {summary}"
             ));
+        }
+    }
+
+    /// A stop request (Ctrl+C, SIGTERM) is pending: what failed since is a
+    /// consequence of it, not a fault, so no incident is written (V-158).
+    fn stopped(&self) -> bool {
+        if let Some(signal) = crate::signals::stopping() {
+            self.logger.info(&format!(
+                "No incident is recorded: the run was stopped by {}.",
+                crate::signals::name(signal)
+            ));
+            true
+        } else {
+            false
         }
     }
 
@@ -118,6 +135,9 @@ impl Recorder<'_> {
         evidence: Option<Evidence>,
         details: Option<&str>,
     ) -> Raised {
+        if self.stopped() {
+            return Raised::default();
+        }
         let evidence_file = evidence.and_then(|e| self.keep_evidence(kind, e));
         let mut text = details.unwrap_or_default().to_owned();
         if !text.is_empty() {
@@ -503,6 +523,32 @@ mod tests {
             now: 1_796_868_241,
             zone: TimeZone::UTC,
         }
+    }
+
+    #[test]
+    fn nothing_is_raised_for_what_failed_after_a_stop_request() {
+        // V-158: a run stopped by Ctrl+C or SIGTERM writes no incident.
+        let b = Bench::new();
+        let r = recorder(&b);
+        let stop = crate::signals::pretend_stop(2);
+        let raised = r.raise("demo", "Demo failed.", None, None);
+        r.note_incident("demo", "Demo failed.", None);
+        assert!(raised.incident.is_none() && raised.evidence.is_none());
+        assert!(!b.paths.state_dir().exists() || incidents(&b).is_empty());
+        drop(stop);
+        let raised = r.raise("demo", "Demo failed.", None, None);
+        assert!(raised.incident.is_some());
+    }
+
+    fn incidents(b: &Bench) -> Vec<String> {
+        std::fs::read_dir(b.paths.state_dir())
+            .map(|dir| {
+                dir.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with("incident-"))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     #[test]

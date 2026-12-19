@@ -8,7 +8,7 @@ mod tests;
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, run_logged, tail_lines};
+use crate::exec::{Command, LogOptions, Output, run_logged, run_or_stop, tail_lines};
 use crate::fsutil;
 use crate::job::Env;
 use crate::lock::{Locks, MaintenanceLock, Mode};
@@ -396,13 +396,12 @@ impl<'a> Backup<'a> {
             // a renamed repository folder is a documented operation (V-132)
             .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes")
             .env("BORG_PASSPHRASE", passphrase);
-        let output = run_logged(
+        let output = run_or_stop(
             self.env.runner,
             self.env.logger,
             &command,
             LogOptions::default(),
-        )
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+        );
         let mut text = output.stdout.clone();
         text.push_str(&output.stderr);
         let status = output

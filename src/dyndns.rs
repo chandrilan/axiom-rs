@@ -19,7 +19,7 @@ pub mod addr;
 use crate::aio::State;
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, run_logged};
+use crate::exec::{Command, LogOptions, Output, run_or_stop};
 use crate::fsutil;
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
@@ -188,7 +188,7 @@ impl<'a> Dyndns<'a> {
     }
 
     fn probe(&self, command: &Command, expected: &[i32]) -> Output {
-        run_logged(
+        run_or_stop(
             self.env.runner,
             self.env.logger,
             command,
@@ -197,7 +197,6 @@ impl<'a> Dyndns<'a> {
                 quiet_ok: true,
             },
         )
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
     // --- addresses -------------------------------------------------------
@@ -375,11 +374,7 @@ impl<'a> Dyndns<'a> {
         .stdin(format!("user = \"{escaped}\"\nurl = \"{url}\"\n"));
         command.kill_after = Duration::from_secs(10);
         // Not logged: the command line and the answer may carry credentials.
-        let output = self
-            .env
-            .runner
-            .run(&command)
-            .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+        let output = crate::exec::or_stop(self.env.runner.run(&command));
         if !output.success() {
             return Inwx::Failed(format!(
                 "the INWX request for {id} failed (curl status {})",

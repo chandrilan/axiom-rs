@@ -4,6 +4,7 @@ use super::{
     Clock, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, Write, check_private_dirs,
     fsutil, has_tool, locked_run, with_env,
 };
+use crate::dryrun::Command as DryCommand;
 
 /// The managed Compose files and the endpoint URLs of the updates.
 pub(in crate::cli) fn update_lists(
@@ -70,7 +71,7 @@ pub(in crate::cli) fn updates_run(
     kinds: crate::updates::Kinds,
 ) -> Result<()> {
     use crate::updates::Updates;
-    crate::exec::require_tools(PRODUCTION_PATH, &["apt-get", "systemctl", "docker", "curl"])?;
+    crate::exec::require_tools(PRODUCTION_PATH, DryCommand::UpdatesRun.tools())?;
     let hostname = services
         .config
         .text("HOSTNAME")
@@ -133,7 +134,10 @@ pub(in crate::cli) fn apps_update(
     let locks = Locks::open(paths.lock_dir())?;
     let preflight = || {
         check_private_dirs(paths)?;
-        crate::exec::require_tools(PRODUCTION_PATH, &["docker", "timeout"])
+        crate::exec::require_tools(
+            PRODUCTION_PATH,
+            DryCommand::AppsUpdate { now: false }.tools(),
+        )
     };
     with_env(services, paths, clock, |env| {
         let now = || Timestamp::now().as_second();

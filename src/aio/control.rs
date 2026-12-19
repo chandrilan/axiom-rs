@@ -9,7 +9,7 @@
 use super::{Inspection, State, Wait, Waited, inspect};
 use crate::backup::DISK_MAX_PERCENT;
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, run_logged, tail_lines};
+use crate::exec::{Command, LogOptions, Output, run_or_stop, tail_lines};
 use crate::job::Env;
 use crate::lock::{Lock, MaintenanceLock};
 use crate::record::Evidence;
@@ -168,13 +168,12 @@ impl<'a> Control<'a> {
 
     fn docker(&self, limit: Duration, args: &[&str]) -> Output {
         let command = Command::new("docker", args, limit);
-        run_logged(
+        run_or_stop(
             self.env.runner,
             self.env.logger,
             &command,
             LogOptions::default(),
         )
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
     /// One inspection of AIO.
@@ -943,8 +942,7 @@ impl<'a> Control<'a> {
                 ],
                 BACKUP_LIMIT,
             );
-            let out = run_logged(self.env.runner, logger, &command, LogOptions::default())
-                .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+            let out = run_or_stop(self.env.runner, logger, &command, LogOptions::default());
             let status = out.status_number();
             let text = out.combined();
             let elapsed = (self.clock)() - started;

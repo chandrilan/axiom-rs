@@ -7,7 +7,7 @@
 
 use crate::defer;
 use crate::error::Result;
-use crate::exec::{Command, LogOptions, Output, run_logged};
+use crate::exec::{Command, LogOptions, run_or_stop};
 use crate::fsutil;
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
@@ -169,8 +169,7 @@ impl<'a> Previews<'a> {
             ],
             RUN_LIMIT,
         );
-        let output = run_logged(self.env.runner, logger, &command, LogOptions::default())
-            .unwrap_or_else(|error| Output::exited(127, "", error.message()));
+        let output = run_or_stop(self.env.runner, logger, &command, LogOptions::default());
         if output.success() {
             if alerted > 0 {
                 self.env.notify.notify(

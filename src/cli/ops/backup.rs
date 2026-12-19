@@ -4,16 +4,14 @@ use super::{
     Clock, Error, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, check_private_dirs,
     fsutil, has_tool, locked_run, with_env,
 };
+use crate::dryrun::Command as DryCommand;
 
 /// `axiom backup run`.
 pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
     use crate::backup::{Backup, Lists, Settings};
     use crate::lists::{self, List};
     use crate::state::RunState;
-    crate::exec::require_tools(
-        PRODUCTION_PATH,
-        &["borg", "docker", "mountpoint", "df", "hostname", "sync"],
-    )?;
+    crate::exec::require_tools(PRODUCTION_PATH, DryCommand::Backup.tools())?;
     let locks = Locks::open(paths.lock_dir())?;
     let proof = locks.maintenance()?.ok_or_else(|| {
         Error::failure("Another AXIOM maintenance run is active; backup was not started.")
@@ -56,7 +54,7 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
 /// `axiom aio backup`.
 pub(in crate::cli) fn aio_backup(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
     use crate::updates::Updates;
-    crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+    crate::exec::require_tools(PRODUCTION_PATH, DryCommand::AioBackup.tools())?;
     let hostname = services
         .config
         .text("HOSTNAME")

@@ -31,9 +31,7 @@ impl Apt<'_> {
                 .env("DEBIAN_FRONTEND", "noninteractive")
                 .env("NEEDRESTART_MODE", "l");
         }
-        self.runner
-            .run(&command)
-            .unwrap_or_else(|error| Output::exited(127, "", error.message()))
+        crate::exec::or_stop(self.runner.run(&command))
     }
 
     /// Refreshes the indexes, then simulates. A failed refresh invalidates

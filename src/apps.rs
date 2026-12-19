@@ -9,7 +9,7 @@
 
 use crate::aio::control::Control;
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, run_logged, stopped_reason};
+use crate::exec::{Command, LogOptions, Output, run_or_stop, stopped_reason};
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
 use crate::notify::Level;
@@ -105,13 +105,12 @@ impl Apps<'_> {
         let mut all = vec!["exec", "-u", "www-data", CONTAINER, "php", "occ"];
         all.extend_from_slice(args);
         let command = Command::new("docker", &all, Duration::from_secs(seconds));
-        run_logged(
+        run_or_stop(
             self.env.runner,
             self.env.logger,
             &command,
             LogOptions::default(),
         )
-        .unwrap_or_else(|_| Output::exited(127, "", ""))
     }
 
     fn list_pending(&self) -> std::result::Result<Vec<Pending>, String> {

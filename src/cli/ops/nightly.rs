@@ -5,6 +5,7 @@ use super::{
     UreqHttp, Write, check_private_dirs, has_tool, health, logger, notifier, silent_logger,
     with_env,
 };
+use crate::dryrun::Command as DryCommand;
 
 /// `axiom tick [--dry-run]`: called by cron every minute. Exit 1 without a
 /// word on failure; the status file and the log say why.
@@ -116,7 +117,7 @@ pub(in crate::cli) fn boot_recover(
     use crate::lists::{self, List};
     use crate::recovery::Recovery;
     use crate::state::RunState;
-    crate::exec::require_tools(PRODUCTION_PATH, &["docker", "mountpoint", "timeout"])?;
+    crate::exec::require_tools(PRODUCTION_PATH, DryCommand::BootRecover.tools())?;
     let locks = Locks::open(paths.lock_dir())?;
     check_private_dirs(paths)?;
     let compose = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;

@@ -12,7 +12,7 @@
 
 use super::rollback::Changed;
 use super::{Lists, Updates};
-use crate::exec::{Command, LogOptions, NETWORK_PAUSES, Output, retry_network, run_logged};
+use crate::exec::{Command, LogOptions, NETWORK_PAUSES, Output, retry_network, run_or_stop};
 use crate::job::{Env, RunFailure};
 use crate::notify::Level;
 use serde_json::Value;
@@ -40,8 +40,7 @@ pub fn updated_files(lists: &Lists) -> Vec<&String> {
 
 fn docker(env: &Env<'_>, limit: Duration, args: &[&str]) -> Output {
     let command = Command::new("docker", args, limit);
-    run_logged(env.runner, env.logger, &command, LogOptions::default())
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
+    run_or_stop(env.runner, env.logger, &command, LogOptions::default())
 }
 
 /// Right after the restart of a backup (V-136, 6): names the containers that

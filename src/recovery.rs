@@ -11,7 +11,7 @@ pub mod status;
 use crate::aio::control::{Control, Held};
 use crate::aio::{self, State as AioState};
 use crate::error::{Error, Result};
-use crate::exec::{Attempt, Command, LogOptions, Output, retry, run_logged};
+use crate::exec::{Attempt, Command, LogOptions, Output, retry, run_or_stop};
 use crate::job::Env;
 use crate::lock::{Locks, MaintenanceLock, Mode};
 use crate::notify::Level;
@@ -89,13 +89,12 @@ impl Recovery<'_> {
 
     fn command(&self, limit: Duration, args: &[&str]) -> Output {
         let command = Command::new("docker", args, limit);
-        run_logged(
+        run_or_stop(
             self.env.runner,
             self.env.logger,
             &command,
             LogOptions::default(),
         )
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
     fn waiting(&self) -> Waiting {

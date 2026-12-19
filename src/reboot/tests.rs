@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::aio::tests::{answer, idle_routes};
-use crate::exec::{RoutedRunner, Runner};
+use crate::exec::{Output, RoutedRunner, Runner};
 use crate::notify::Level;
 use crate::record::Facts;
 use crate::testing::Bench;

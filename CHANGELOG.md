@@ -2,7 +2,9 @@
 
 ## Unveröffentlicht
 
-Nichts seit 0.3.1.
+- `fix(signals)`: ein Abbruch durch Strg+C oder SIGTERM während eines Werkzeugaufrufs wurde an 17 Stellen zu einem vorgetäuschten „Status 127 / could not run“ und löste Vorfall und Alarm aus (V-156, V-158). Ein Abbruch endet jetzt als `interrupted` (Exit 128 plus Signal): gemeinsame Hilfsfunktion `exec::run_or_stop`, kein Vorfall und keine Beweisdatei nach einer Stop-Anforderung, `axiom borg check` behält sein früheres Ergebnis und alarmiert nicht. Ein Test verbietet neues `Output::exited(127` außerhalb von `exec.rs`.
+- `fix(recovery)`: ein gespeicherter Wiederherstellungsplan wird nicht mehr verworfen, wenn sich die Liste der verwalteten Compose-Dateien seit dem Lauf geändert hat; bleibt eine Datei übrig, wird nur der Plan der noch verwalteten Dateien wiederhergestellt, nicht mehr verwaltete werden im Protokoll genannt (V-154).
+- `refactor`: die Werkzeuglisten der Probeläufe und der echten Befehle sind eine Liste (`dryrun::Command::tools`); `registry::LOCKS` nennt jetzt alle Sperren (`dyndns`, `previews`, `offsite-session`, Pi: `offsite-pull`, `offsite-scrub`, `offsite-disk-check`), ein Test prüft das gegen den Code (V-154).
 
 ## 0.3.1 (2026-12-19)
 

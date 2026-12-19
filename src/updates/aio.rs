@@ -5,7 +5,7 @@ use super::{AioBackup, Updates};
 use crate::aio::Inspection;
 use crate::aio::control::{Control, Held};
 use crate::aio::control::{PATIENT_ATTEMPTS, PATIENT_DELAY};
-use crate::exec::{Command, LogOptions, Output, run_logged};
+use crate::exec::{Command, LogOptions, Output, run_or_stop};
 use crate::fsutil;
 use crate::lock::{MaintenanceLock, Mode};
 use crate::notify::Level;
@@ -59,13 +59,12 @@ impl<'a> Updates<'a> {
 
     fn docker_output(&self, limit: Duration, args: &[&str]) -> Output {
         let command = Command::new("docker", args, limit);
-        run_logged(
+        run_or_stop(
             self.env.runner,
             self.env.logger,
             &command,
             LogOptions::default(),
         )
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
     /// A bounded wait for idle after a stage that restarts containers; the

@@ -9,7 +9,7 @@
 use crate::aio::{State, inspect};
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, run_logged, stopped_reason, tail_lines};
+use crate::exec::{Command, LogOptions, Output, run_or_stop, stopped_reason, tail_lines};
 use crate::fsutil::write_atomic;
 use crate::job::Env;
 use crate::lock::{Locks, Mode as LockMode};
@@ -179,6 +179,8 @@ pub enum Verdict {
     Ok,
     Failed,
     Deferred,
+    /// Stopped by a signal (Ctrl+C, SIGTERM): no result, incident or alert (V-158).
+    Interrupted,
 }
 
 impl Verdict {
@@ -188,6 +190,7 @@ impl Verdict {
             Self::Ok => "ok",
             Self::Failed => "failed",
             Self::Deferred => "deferred",
+            Self::Interrupted => "interrupted",
         }
     }
 }
@@ -264,13 +267,12 @@ impl<'a> BorgCheck<'a> {
     }
 
     fn run(&self, command: &Command) -> Output {
-        run_logged(
+        run_or_stop(
             self.env.runner,
             self.env.logger,
             command,
             LogOptions::default(),
         )
-        .unwrap_or_else(|_| Output::exited(127, "", ""))
     }
 
     /// Runs `command`; for a full check an alert goes out if it still runs
@@ -630,6 +632,15 @@ impl<'a> BorgCheck<'a> {
             }
         }
         drop(held);
+        if outcome.verdict != Verdict::Ok
+            && let Some(signal) = crate::signals::stopping()
+        {
+            // What failed after the stop request is a consequence of it: the
+            // earlier result stays, nothing is raised (V-158).
+            outcome.verdict = Verdict::Interrupted;
+            outcome.exit_status = 128 + signal;
+            outcome.reason = format!("stopped by {}", crate::signals::name(signal));
+        }
         self.finish(id, depth, started, &outcome);
         outcome
     }
@@ -651,6 +662,13 @@ impl<'a> BorgCheck<'a> {
     /// Records the result (file and history) and logs it.
     fn finish(&self, id: &str, depth: Depth, started: i64, outcome: &Outcome) {
         let env = self.env;
+        if outcome.verdict == Verdict::Interrupted {
+            env.logger.warn(&format!(
+                "Borg check of {id} was stopped: {}.",
+                outcome.reason
+            ));
+            return;
+        }
         let finished = (self.clock)();
         let reason = env
             .logger
@@ -697,6 +715,7 @@ impl<'a> BorgCheck<'a> {
                 depth.as_str(),
                 outcome.reason
             )),
+            Verdict::Interrupted => {}
         }
     }
 
@@ -726,6 +745,11 @@ impl<'a> BorgCheck<'a> {
                 Verdict::Failed => failed = true,
                 Verdict::Deferred => deferred = true,
                 Verdict::Ok => {}
+                Verdict::Interrupted => {
+                    return Err(Error::interrupted(
+                        crate::signals::pending().unwrap_or(outcome.exit_status - 128),
+                    ));
+                }
             }
         }
         let mode = depth.as_str();

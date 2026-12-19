@@ -2,7 +2,7 @@
 //! check that it is back. The backup and the Docker updates share this.
 
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, run_logged};
+use crate::exec::{Command, LogOptions, Output, run_or_stop};
 use crate::fsutil;
 use crate::job::Env;
 use crate::notify::Level;
@@ -101,9 +101,15 @@ impl<'a> Managed<'a> {
     }
 
     /// Loads the plan file an earlier run left behind (boot recovery) and
-    /// takes it as stopped. `false` if the file is missing, unreadable or
-    /// does not match the managed Compose files exactly (every managed file
-    /// once, no other, valid names).
+    /// takes it as stopped. `false` if the file is missing or unreadable
+    /// (broken lines, unknown step, invalid or repeated names).
+    ///
+    /// The managed files may have changed since the plan was written (V-154):
+    /// a file that is no longer managed is left alone and named in the log
+    /// (AXIOM does not start what the operator took out of its care), a file
+    /// that was added since was not stopped by that run and stays out of the
+    /// plan. Only the plan of the files that are still managed is restored,
+    /// instead of starting every managed service.
     pub fn load_recorded(&mut self) -> bool {
         let file = self.env.paths.backup_services_file();
         if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
@@ -125,10 +131,7 @@ impl<'a> Managed<'a> {
                 },
                 None => (rest, Step::Found),
             };
-            if name.is_empty()
-                || services.contains('\t')
-                || !self.files.iter().any(|f| f == name)
-                || found.iter().any(|(f, _, _)| f == name)
+            if name.is_empty() || services.contains('\t') || found.iter().any(|(f, _, _)| f == name)
             {
                 return false;
             }
@@ -142,8 +145,19 @@ impl<'a> Managed<'a> {
             }
             found.push((name.to_owned(), names, step));
         }
-        if found.len() != self.files.len() {
-            return false;
+        for (name, _, _) in found.iter().filter(|(n, _, _)| !self.files.contains(n)) {
+            self.env.logger.warn(&format!(
+                "Recorded plan: {name} is no longer a managed Compose file; AXIOM does not start it, check it by hand."
+            ));
+        }
+        for name in self
+            .files
+            .iter()
+            .filter(|f| !found.iter().any(|(n, _, _)| n == *f))
+        {
+            self.env.logger.info(&format!(
+                "Recorded plan: {name} was added after the plan was written and was not stopped by that run."
+            ));
         }
         let ordered: Vec<(String, Vec<String>, Step)> = self
             .files
@@ -203,13 +217,12 @@ impl<'a> Managed<'a> {
 
     fn compose(&self, limit: Duration, args: &[&str]) -> Output {
         let command = Command::new("docker", args, limit);
-        run_logged(
+        run_or_stop(
             self.env.runner,
             self.env.logger,
             &command,
             LogOptions::default(),
         )
-        .unwrap_or_else(|error| Output::exited(127, "", error.message()))
     }
 
     /// The services Compose reports as running, restarting or paused (stdout

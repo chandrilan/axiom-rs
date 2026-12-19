@@ -62,13 +62,46 @@ pub fn install() -> std::io::Result<()> {
     result
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A stop request that exists for this test thread only.
+    static PRETEND: Cell<i32> = const { Cell::new(0) };
+}
+
+/// Tests: makes a stop request by `signal` pending on this thread until the
+/// guard is dropped (the real flag is process-wide and would reach other tests).
+#[cfg(test)]
+#[must_use]
+pub fn pretend_stop(signal: i32) -> impl Drop {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            PRETEND.with(|p| p.set(0));
+        }
+    }
+    PRETEND.with(|p| p.set(signal));
+    Reset
+}
+
 /// The signal that asked the process to stop, if any.
 #[must_use]
 pub fn pending() -> Option<i32> {
+    #[cfg(test)]
+    if let pretended @ 1.. = PRETEND.with(Cell::get) {
+        return Some(pretended);
+    }
     match PENDING.load(Ordering::SeqCst) {
         0 => None,
         signal => Some(signal),
     }
+}
+
+/// The signal that asked the process to stop, unless a cleanup section is
+/// open: whatever fails while this is `Some` is a consequence of the stop
+/// (V-158), not a fault to report.
+#[must_use]
+pub fn stopping() -> Option<i32> {
+    if cleaning_up() { None } else { pending() }
 }
 
 /// The name of a handled signal (`SIGTERM`).
