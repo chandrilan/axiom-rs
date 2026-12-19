@@ -183,11 +183,11 @@ impl Report {
             self.command
         );
         for check in &self.checks {
-            let _ = match &check.result {
-                Ok(detail) if detail.is_empty() => writeln!(text, "  [ok]   {}", check.name),
-                Ok(detail) => writeln!(text, "  [ok]   {}: {detail}", check.name),
-                Err(reason) => writeln!(text, "  [fail] {}: {reason}", check.name),
+            let line = match &check.result {
+                Ok(detail) => crate::ui::mark_line(crate::ui::Mark::Ok, &check.name, detail),
+                Err(reason) => crate::ui::mark_line(crate::ui::Mark::Fail, &check.name, reason),
             };
+            let _ = writeln!(text, "  {line}");
         }
         let _ = writeln!(text, "\nPlan:");
         for (index, step) in self.steps.iter().enumerate() {

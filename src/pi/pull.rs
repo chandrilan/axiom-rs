@@ -758,20 +758,20 @@ impl Pi<'_> {
         let disk = self.checks(&name);
         match &disk {
             Ok(()) => say(&format!(
-                "ok      backup disk at {} (Btrfs, @backup, @snapshots)",
+                "[ok]   backup disk at {} (Btrfs, @backup, @snapshots)",
                 self.mount_text()
             )),
             Err(failure) => {
                 problems += 1;
-                say(&format!("FAILED  {}", failure.reason));
+                say(&format!("[fail] {}", failure.reason));
             }
         }
         if std::fs::symlink_metadata(self.at(&self.link.key)).is_ok_and(|m| m.file_type().is_file())
         {
-            say(&format!("ok      SSH key {}", self.link.key));
+            say(&format!("[ok]   SSH key {}", self.link.key));
         } else {
             problems += 1;
-            say(&format!("FAILED  the SSH key {} is missing", self.link.key));
+            say(&format!("[fail] the SSH key {} is missing", self.link.key));
         }
         // No login and no command: the server only has to answer and refuse
         // (publickey), so no session starts and nothing is served.
@@ -799,14 +799,14 @@ impl Pi<'_> {
         match self.runner.run(&probe) {
             Ok(out) if out.combined().contains("Permission denied") => {
                 say(&format!(
-                    "ok      {} answers on port {}",
+                    "[ok]   {} answers on port {}",
                     self.link.target, self.link.port
                 ));
             }
             Ok(out) => {
                 problems += 1;
                 say(&format!(
-                    "FAILED  {} does not answer: {}",
+                    "[fail] {} does not answer: {}",
                     self.link.target,
                     head_tail_lines(out.combined().trim(), 1, 2)
                 ));
@@ -814,7 +814,7 @@ impl Pi<'_> {
             Err(error) => {
                 problems += 1;
                 say(&format!(
-                    "FAILED  ssh could not be started: {}",
+                    "[fail] ssh could not be started: {}",
                     error.message()
                 ));
             }
@@ -823,7 +823,7 @@ impl Pi<'_> {
             let (all, foreign) = self.valid_snapshots();
             let plan = retention_with(&all, false, self.link.keep);
             say(&format!(
-                "plan    {} snapshot(s) now; the next pull would create {name} and remove {} ({}/{}/{}; rule {}/{}/{})",
+                "[note] {} snapshot(s) now; the next pull would create {name} and remove {} ({}/{}/{}; rule {}/{}/{})",
                 all.len(),
                 plan.delete.len(),
                 plan.daily,

@@ -4,7 +4,7 @@ Containers · 3 scanned, none updated
 1 failed · 0 old images kept
 
 Timeshift cleanup failed: cleanup went wrong. The snapshot of this night exists.
-Timeshift snapshot: 2026-12-10 03:00
 
+Copies: Timeshift 2026-12-10 03:00
 S3
 debian-server · 2026-12-10 03:04 · took 7m 00s

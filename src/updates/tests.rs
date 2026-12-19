@@ -585,9 +585,9 @@ mod check_command {
         let b = prepared();
         let (result, text) = run(&b);
         assert_eq!(result, Ok(()), "{text}");
-        assert!(text.contains("[ok] docker: the daemon answers\n"));
-        assert!(text.contains("[ok] compose: docker compose is available\n"));
-        assert!(text.contains("[ok] rollback: every recorded old image is kept\n"));
+        assert!(text.contains("[ok]   docker: the daemon answers\n"));
+        assert!(text.contains("[ok]   compose: docker compose is available\n"));
+        assert!(text.contains("[ok]   rollback: every recorded old image is kept\n"));
         assert!(text.contains("[note] backup: No confirmed successful backup is recorded."));
     }
 

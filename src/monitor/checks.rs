@@ -319,19 +319,22 @@ pub fn apply_fresh_grace(results: &mut [CheckResult], first_run: i64, now: i64) 
 /// The dry-run listing: `%-4s %-40s %s`, sorted.
 #[must_use]
 pub fn dry_run_lines(results: &[CheckResult]) -> Vec<String> {
-    let mut lines: Vec<String> = results
-        .iter()
+    // Failures first, each group by key.
+    let mut sorted: Vec<&CheckResult> = results.iter().collect();
+    sorted.sort_by(|a, b| (a.ok, &a.key).cmp(&(b.ok, &b.key)));
+    sorted
+        .into_iter()
         .map(|r| {
-            format!(
-                "{:<4} {:<40} {}",
-                if r.ok { "OK" } else { "FAIL" },
-                r.key,
-                r.detail
-            )
+            let mark = if r.ok {
+                crate::ui::Mark::Ok
+            } else {
+                crate::ui::Mark::Fail
+            };
+            format!("{} {:<36} {}", mark.tag(), r.key, r.detail)
+                .trim_end()
+                .to_owned()
         })
-        .collect();
-    lines.sort();
-    lines
+        .collect()
 }
 
 #[cfg(test)]

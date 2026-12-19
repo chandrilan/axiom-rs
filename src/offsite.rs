@@ -1090,9 +1090,22 @@ impl Offsite<'_> {
         let problems = lines.iter().filter(|l| l.level == "FAIL").count();
         let mut text = String::new();
         for line in &lines {
-            let _ = writeln!(text, "{}: {}", line.level, line.text);
+            let mark = match line.level {
+                "ok" => crate::ui::Mark::Ok,
+                "WARN" => crate::ui::Mark::Warn,
+                _ => crate::ui::Mark::Fail,
+            };
+            let _ = writeln!(text, "{}", crate::ui::mark_line(mark, "", &line.text));
         }
-        text.push_str("Locks were not probed: a read-only check never touches them.\n");
+        let _ = writeln!(
+            text,
+            "{}",
+            crate::ui::mark_line(
+                crate::ui::Mark::Note,
+                "",
+                "locks were not probed: a read-only check never touches them"
+            )
+        );
         let _ = out.write_all(text.as_bytes());
         if problems > 0 {
             return Err(Error::failure(format!(

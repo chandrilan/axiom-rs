@@ -140,9 +140,9 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
     );
     assert!(sent[0].2.starts_with("AXIOM nightly run · all up to date"));
     assert!(
-        sent[0]
-            .2
-            .contains("Nightly run took 6s. pull: ok, 1s; backup: ok, 1s; timeshift: ok, 1s; updates: ok, 1s; apps: ok, 1s; reboot: ok, 1s")
+        sent[0].2.contains(
+            "Steps: pull 1s · backup 1s · timeshift 1s · updates 1s · apps 1s · reboot 1s"
+        )
     );
     let last = state::read(&rig.bench.paths).unwrap();
     assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 6));
@@ -213,7 +213,7 @@ fn the_facts_of_the_steps_end_up_in_the_message() {
     );
     assert!(text.contains("apt: 1 package (curl)"), "{text}");
     assert!(
-        text.contains("Borg backup: 24.00 GB (233.32 MB new)"),
+        text.contains("Backup: Borg 24.00 GB (233.32 MB new)"),
         "{text}"
     );
 }
@@ -238,7 +238,7 @@ fn a_failed_step_does_not_stop_the_night_and_the_alert_names_the_count() {
             .2
             .starts_with("AXIOM nightly run · 1 failed step(s)")
     );
-    assert!(sent[0].2.contains("updates: FAILED (exit status 3), 1s"));
+    assert!(sent[0].2.contains("✖ updates failed (exit 3) 1s"));
     assert_eq!(state::read(&rig.bench.paths).unwrap().status, "failed");
     let warned = rig.bench.log.text();
     assert!(
@@ -289,7 +289,7 @@ fn a_failed_timeshift_step_alerts_at_once_but_the_night_stays_ok() {
         (sent[1].0, sent[1].1.as_str()),
         (Level::Info, "AXIOM nightly run completed with a warning")
     );
-    assert!(sent[1].2.contains("timeshift: WARNING (exit status 1), 1s"));
+    assert!(sent[1].2.contains("⚠ timeshift warning (exit 1) 1s"));
     assert!(sent[1].2.contains(
         "Timeshift snapshot failed: No space left. The updates ran without a fresh way back."
     ));

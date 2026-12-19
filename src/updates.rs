@@ -382,8 +382,13 @@ impl<'a> Updates<'a> {
 pub fn check(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> {
     let mut failed = 0;
     let mut line = |status: &str, name: &str, detail: &str| {
-        let _ = writeln!(out, "[{status}] {name}: {detail}");
-        if status == "fail" {
+        let mark = match status {
+            "ok" => crate::ui::Mark::Ok,
+            "fail" => crate::ui::Mark::Fail,
+            _ => crate::ui::Mark::Note,
+        };
+        let _ = writeln!(out, "{}", crate::ui::mark_line(mark, name, detail));
+        if mark == crate::ui::Mark::Fail {
             failed += 1;
         }
     };

@@ -487,9 +487,9 @@ fn dry_run_lines_are_sorted_and_padded() {
         CheckResult::fail("b:two", "broken"),
         CheckResult::ok("a:one"),
     ]);
-    // Whole lines are sorted, as `sort` did in the Bash version: FAIL before OK.
-    assert_eq!(lines[0], format!("{:<4} {:<40} broken", "FAIL", "b:two"));
-    assert_eq!(lines[1], format!("{:<4} {:<40} ", "OK", "a:one"));
+    // Failures come first; the marks are those of every check list.
+    assert_eq!(lines[0], format!("[fail] {:<36} broken", "b:two"));
+    assert_eq!(lines[1], "[ok]   a:one");
 }
 
 // --- failures on the real-server bench -------------------------------------

@@ -158,6 +158,60 @@ impl Style {
     }
 }
 
+/// The result of one line of a check list; every command that lists checks
+/// writes its lines with [`mark_line`], so that they look the same
+/// everywhere (V-099) and a terminal can colour them ([`decorate_line`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Ok,
+    Fail,
+    Warn,
+    /// Neither good nor bad: a remark or a plan line.
+    Note,
+}
+
+impl Mark {
+    /// The mark as the fixed-width tag (`[ok]  `, `[fail]`).
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::Ok => "[ok]  ",
+            Self::Fail => "[fail]",
+            Self::Warn => "[warn]",
+            Self::Note => "[note]",
+        }
+    }
+}
+
+/// `[ok]   name: detail` (the detail may be empty): one line of a check
+/// list, always the same width of mark.
+#[must_use]
+pub fn mark_line(mark: Mark, name: &str, detail: &str) -> String {
+    let text = if detail.is_empty() {
+        name.to_owned()
+    } else if name.is_empty() {
+        detail.to_owned()
+    } else {
+        format!("{name}: {detail}")
+    };
+    format!("{} {text}", mark.tag())
+}
+
+/// `a, b, c` for a short list, `a, b, c … and 190 more` for a long one: a
+/// summary line stays one readable line (V-099).
+#[must_use]
+pub fn name_list(names: &[String], shown: usize) -> String {
+    match names {
+        [] => "none".to_owned(),
+        _ if names.len() <= shown + 2 => names.join(", "),
+        _ => format!(
+            "{} … and {} more",
+            names[..shown].join(", "),
+            names.len() - shown
+        ),
+    }
+}
+
 /// `0.4s`, `12s`, `3m05s`, `1h02m`: short enough for a margin.
 #[must_use]
 pub fn elapsed(time: Duration) -> String {
@@ -290,6 +344,9 @@ pub fn decorate_line(style: Style, line: &str) -> String {
     if let Some(after) = rest.strip_prefix("[warn]") {
         return format!("{indent}{}     {after}", style.warn_mark());
     }
+    if let Some(after) = rest.strip_prefix("[note]") {
+        return format!("{indent}{}     {after}", style.info_mark());
+    }
     if indent.is_empty() {
         if rest == "All checks passed." {
             return format!("{} {}", style.ok_mark(), style.bold(rest));
@@ -402,6 +459,43 @@ mod tests {
         assert_eq!(fit("abc", 2), "abc");
         let rule = rule(Style::PLAIN, "Step 3/7: backup");
         assert!(rule.starts_with("━━ Step 3/7: backup ━"), "{rule}");
+    }
+
+    #[test]
+    fn check_lines_share_one_form_and_a_terminal_colours_them() {
+        assert_eq!(
+            mark_line(Mark::Ok, "docker", "the daemon answers"),
+            "[ok]   docker: the daemon answers"
+        );
+        assert_eq!(mark_line(Mark::Fail, "lock", ""), "[fail] lock");
+        assert_eq!(mark_line(Mark::Warn, "", "stale"), "[warn] stale");
+        assert_eq!(
+            mark_line(Mark::Note, "backup", "later"),
+            "[note] backup: later"
+        );
+        let c = Style::detect(true, false, Some("xterm"));
+        for (mark, glyph) in [
+            (Mark::Ok, "✔"),
+            (Mark::Fail, "✖"),
+            (Mark::Warn, "▲"),
+            (Mark::Note, "•"),
+        ] {
+            let line = decorate_line(c, &mark_line(mark, "x", "y"));
+            assert!(
+                line.contains(glyph) && !line.contains(mark.tag().trim_end()),
+                "{mark:?}: {line:?}"
+            );
+            assert!(line.ends_with("x: y"), "{line:?}");
+        }
+        assert_eq!(decorate_line(Style::PLAIN, "[note] x"), "[note] x");
+    }
+
+    #[test]
+    fn a_long_list_of_names_is_cut_with_its_count() {
+        let names: Vec<String> = (1..=20).map(|n| format!("p{n}")).collect();
+        assert_eq!(name_list(&[], 3), "none");
+        assert_eq!(name_list(&names[..5], 3), "p1, p2, p3, p4, p5");
+        assert_eq!(name_list(&names, 3), "p1, p2, p3 … and 17 more");
     }
 
     #[test]

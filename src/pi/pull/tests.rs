@@ -528,9 +528,9 @@ fn a_dry_pull_names_what_is_missing() {
     );
     assert_eq!(rig.pull_dry(), 1);
     let said = rig.said.lock().unwrap().join("\n");
-    assert!(said.contains("FAILED  the SSH key"), "{said}");
+    assert!(said.contains("[fail] the SSH key"), "{said}");
     assert!(
-        said.contains("FAILED  backup-puller@example.org does not answer"),
+        said.contains("[fail] backup-puller@example.org does not answer"),
         "{said}"
     );
     assert!(said.contains("2 check(s) failed"), "{said}");

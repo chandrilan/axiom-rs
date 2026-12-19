@@ -2,5 +2,5 @@ AXIOM nightly run · all up to date
 
 Containers · no report
 
-Nightly run took 4m 02s. backup: ok, 2m 00s; updates: ok, 1m 00s
+Steps: backup 2m 00s · updates 1m 00s
 debian-server · 2026-12-10 03:04 · took 4m 02s

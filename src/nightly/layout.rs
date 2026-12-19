@@ -492,7 +492,7 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         let _ = write!(text, "\n\nContainers · {note}");
     }
 
-    let mut backup_html = String::new();
+    let mut footer = Footer::default();
     if !c.nextcloud_new.is_empty() || !c.aio_html.is_empty() || c.aio_backup_seen {
         if !c.nextcloud_old.is_empty()
             && !c.nextcloud_new.is_empty()
@@ -508,20 +508,16 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             );
             let _ = write!(
                 text,
-                "\nNextcloud {} → {} · AIO backup confirmed",
+                "\nNextcloud {} → {}",
                 c.nextcloud_old, c.nextcloud_new
             );
         } else if !c.nextcloud_new.is_empty() {
-            let _ = write!(
-                text,
-                "\nNextcloud {} · unchanged · AIO backup confirmed",
-                c.nextcloud_new
-            );
-        } else {
-            text.push_str("\nNextcloud · AIO backup confirmed");
+            let _ = write!(text, "\nNextcloud {} · unchanged", c.nextcloud_new);
         }
-        // Backups are grey and share one line.
-        "AIO backup confirmed".clone_into(&mut backup_html);
+        // What was kept safe goes to the footer (V-099).
+        if c.aio_backup_seen {
+            footer.backup.push("AIO ✔".to_owned());
+        }
         html.push_str(&c.aio_html);
         text.push_str(&c.aio_text);
     }
@@ -586,44 +582,49 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             (false, true) => big,
             (true, _) => small,
         };
-        if !backup_html.is_empty() {
-            backup_html.push_str(" · ");
-        }
-        let _ = write!(backup_html, "{label} {}", escape(&line));
-        let _ = write!(text, "\n{label}: {line}");
+        footer.backup.push(format!("{label} {line}"));
     }
 
     if !c.snapshot.is_empty() {
-        if !backup_html.is_empty() {
-            backup_html.push_str(" · ");
-        }
-        let shown = snapshot_time(&c.snapshot);
-        let _ = write!(backup_html, "Timeshift snapshot {}", escape(&shown));
-        let _ = write!(text, "\nTimeshift snapshot: {shown}");
+        footer
+            .copies
+            .push(format!("Timeshift {}", snapshot_time(&c.snapshot)));
     }
 
     if let Some((state, age)) = c.offsite.split_once('|') {
         let hours = age.parse::<u64>().unwrap_or(0) / 3600;
-        let word = match state {
-            "ok" => format!("Offsite ✔ (pull served {hours} h ago)"),
-            "late" => format!("Offsite ⚠ no pull for {hours} h"),
-            _ => format!("Offsite ✖ last session failed {hours} h ago"),
-        };
-        if !backup_html.is_empty() {
-            backup_html.push_str(" · ");
+        match state {
+            "ok" => footer.copies.push(format!("Offsite ✔ {hours} h ago")),
+            // A deviation is not footer: it gets a line of its own.
+            "late" => {
+                let line = format!("Offsite: no pull for {hours} h");
+                let _ = write!(html, "{} <b>{}</b><br/>", font(YELLOW, "■"), escape(&line));
+                let _ = write!(text, "\n\n{line}");
+            }
+            _ => {
+                let line = format!("Offsite: the last session failed {hours} h ago");
+                let _ = write!(html, "{} <b>{}</b><br/>", font(RED, "■"), escape(&line));
+                let _ = write!(text, "\n\n{line}");
+            }
         }
-        backup_html.push_str(&escape(&word));
-        let _ = write!(text, "\n{word}");
     }
 
+    let steps = steps_line(input.summary);
     let _ = write!(html, "<hr/><font data-mx-color=\"{GREY}\">");
-    if !backup_html.is_empty() {
-        let _ = write!(html, "✓ {backup_html}<br/>");
-    }
-    // A blank line separates the sections from the summary.
     text.push('\n');
-    let _ = write!(html, "{}<br/>", escape(input.summary));
-    let _ = write!(text, "\n{}", input.summary);
+    for (label, items) in [("Backup", &footer.backup), ("Copies", &footer.copies)] {
+        if !items.is_empty() {
+            let line = format!("{label}: {}", items.join(" · "));
+            let _ = write!(html, "{}<br/>", escape(&line));
+            let _ = write!(text, "\n{line}");
+        }
+    }
+    let _ = write!(html, "{}<br/>", escape(&steps.line));
+    let _ = write!(text, "\n{}", steps.line);
+    if let Some(note) = &steps.note {
+        let _ = write!(html, "{}<br/>", escape(note));
+        let _ = write!(text, "\n{note}");
+    }
     if !c.other.is_empty() {
         let also = format!("Also: {}", c.other);
         let _ = write!(html, "{}<br/>", escape(&also));
@@ -632,6 +633,89 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     let _ = write!(html, "{}</font>", escape(&meta));
     let _ = write!(text, "\n{meta}");
     Ok(Message { text, html })
+}
+
+/// The footer lines of the message (V-099): what is safe, then the steps.
+#[derive(Default)]
+struct Footer {
+    /// AIO and Borg, one line.
+    backup: Vec<String>,
+    /// Timeshift and the second copy, one line.
+    copies: Vec<String>,
+}
+
+/// The steps of the night in one short line.
+struct Steps {
+    line: String,
+    /// Text that came after the last step (a note about the Pi, a hint).
+    note: Option<String>,
+}
+
+/// `Steps: backup 1m 40s · updates 10m 43s`, a failed one marked
+/// `✖ updates failed (exit 3) 1s`. The summary of the night is
+/// `Nightly run took T. name: word, duration; …` (or `Nightly run: …`);
+/// anything that does not look like that stays as it is.
+fn steps_line(summary: &str) -> Steps {
+    let plain = || Steps {
+        line: summary.to_owned(),
+        note: None,
+    };
+    let body = if let Some(rest) = summary.strip_prefix("Nightly run took ") {
+        match rest.split_once(". ") {
+            Some((_, body)) => body,
+            None => return plain(),
+        }
+    } else if let Some(rest) = summary.strip_prefix("Nightly run: ") {
+        rest
+    } else {
+        return plain();
+    };
+    let mut items = Vec::new();
+    let mut note = None;
+    let pieces: Vec<&str> = body.split("; ").collect();
+    for (index, piece) in pieces.iter().enumerate() {
+        let Some((name, rest)) = piece.split_once(": ") else {
+            return plain();
+        };
+        let Some((word, tail)) = rest.split_once(", ") else {
+            return plain();
+        };
+        let word_ok = word == "ok"
+            || (word.ends_with(')')
+                && (word.starts_with("FAILED (exit status ")
+                    || word.starts_with("WARNING (exit status ")));
+        let duration_len = tail.split_inclusive('s').next().map_or(0, str::len);
+        let (duration, after) = tail.split_at(duration_len);
+        let duration_ok = !duration.is_empty()
+            && duration
+                .chars()
+                .all(|ch| ch.is_ascii_digit() || ch == ' ' || matches!(ch, 'h' | 'm' | 's'));
+        if !word_ok
+            || !duration_ok
+            || name.is_empty()
+            || !name.chars().all(|ch| ch.is_ascii_lowercase() || ch == '-')
+        {
+            return plain();
+        }
+        if !after.trim().is_empty() {
+            if index + 1 != pieces.len() {
+                return plain();
+            }
+            note = Some(after.trim().to_owned());
+        }
+        let code = word.rsplit(' ').next().unwrap_or("").trim_end_matches(')');
+        items.push(if word == "ok" {
+            format!("{name} {duration}")
+        } else if word.starts_with("WARNING") {
+            format!("⚠ {name} warning (exit {code}) {duration}")
+        } else {
+            format!("✖ {name} failed (exit {code}) {duration}")
+        });
+    }
+    Steps {
+        line: format!("Steps: {}", items.join(" · ")),
+        note,
+    }
 }
 
 /// The one backup line of the night (V-127, V-128): label, total size and
@@ -665,10 +749,9 @@ fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
         note = "without the AIO archive";
     }
     let label = match (c.backup_repository.as_str(), aio.is_some()) {
-        ("aio-borg", _) => "Borg backup (aio-borg)",
-        ("manual-borg", true) => "Borg backup (2 repositories)",
-        ("manual-borg", false) => "Borg backup (manual-borg)",
-        _ => "Borg backup",
+        ("manual-borg", true) => "Borg (2 repositories)",
+        ("manual-borg", false) => "Borg (manual-borg)",
+        _ => "Borg",
     };
     let big = sizes.as_ref().map_or(String::new(), |s| s.0.clone());
     let mut small = Vec::new();

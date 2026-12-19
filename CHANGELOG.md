@@ -4,6 +4,7 @@
 
 Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.2.7 wurde nie veröffentlicht), erscheint im nächsten Gesamtrelease ganz am Ende.
 
+- feat(ui): Einheitliche Ausgabe (V-099): alle Prüflisten nutzen `[ok]`/`[fail]`/`[warn]`/`[note]` (`ui::mark_line`), lange Namenslisten werden gekürzt (`apt`), ein unbekannter Befehl nennt sein Wort statt die ganze Übersicht zu drucken; die Nachtmeldung hat einen kompakten Fuß (`Backup:`, `Copies:`, `Steps:`), die Dauer steht nur einmal.
 - feat(monitor): `[[monitor.check]]` in `config.toml` schaltet eine Prüfung oder einen ganzen Bereich ab und gibt ihr eigene Schwelle und Erinnerung; die Prüfungen des Monitors selbst bleiben fest (V-119, Stufe 2).
 - feat(backup): Das Manifest `last-backup-archives` hält fest, wann jedes erwartete Archiv zuletzt gesichert wurde; fehlt eines nach dem Lauf, entsteht ein Vorfall, und der Monitor meldet `backup:archives`, wenn ein konfiguriertes Archiv fehlt oder älter als das Limit ist (V-140, Teil).
 - feat(backup): Der Plan der Dienste (`backup-services`) hält je Compose-Datei fest, wie weit sie ist (`found`, `stopping`, `stopped`, `starting`, `started`), jeweils vor und nach der Aktion; die Boot-Recovery startet nur, was nicht als `started` bestätigt ist, und prüft alles, bevor der Plan fällt (V-143).

@@ -55,9 +55,10 @@ pub fn run(
             names.join(", ")
         }
     };
-    let changes = list(plan.changes.iter().map(|c| c.name.clone()).collect());
+    let names: Vec<String> = plan.changes.iter().map(|c| c.name.clone()).collect();
+    let changes = list(names.clone());
     if dry {
-        let _ = writeln!(out, "Changes: {changes}");
+        let _ = writeln!(out, "Changes: {}", crate::ui::name_list(&names, 12));
         let _ = writeln!(out, "Removals: {}", list(plan.removals.clone()));
         let _ = writeln!(out, "Decision: {:?}. {}", policy.mode, policy.reason);
         return Ok(());

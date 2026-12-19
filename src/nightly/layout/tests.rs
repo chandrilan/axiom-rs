@@ -1,6 +1,7 @@
-//! The layout is compared with recorded output of the Bash version
-//! (`tests/fixtures/nightly-layout`: `<case>.facts` and `<case>.meta` are
-//! the input, `<case>.text` and `<case>.html` what Bash built from them).
+//! The layout is compared with recorded output (`tests/fixtures/nightly-layout`:
+//! `<case>.facts` and `<case>.meta` are the input, `<case>.text` and
+//! `<case>.html` what the layout builds from them; the compact footer of
+//! V-099 was recorded on 2026-12-19).
 
 use super::*;
 use std::fs;
@@ -38,7 +39,7 @@ fn compose_case(case: &str) -> Result<Message, LayoutError> {
 }
 
 #[test]
-fn every_recorded_case_is_built_exactly_like_bash() {
+fn every_recorded_case_is_built_exactly_as_recorded() {
     let cases = fixture("cases.txt");
     let names: Vec<&str> = cases.lines().collect();
     assert!(names.len() >= 14, "{names:?}");
@@ -163,7 +164,7 @@ fn the_borg_line_adds_up_the_archives_of_axiom_and_aio() {
          backup_repository\taio-borg\naio_backup_stats\t1000000000000|500000000|755|1\n",
     );
     assert!(
-        text.contains("Borg backup (aio-borg): 1.02 TB (700.00 MB new) · 14m 15s · 2 archives"),
+        text.contains("Backup: AIO ✔ · Borg 1.02 TB (700.00 MB new) · 14m 15s · 2 archives"),
         "{text}"
     );
 }
@@ -182,7 +183,7 @@ fn a_missing_aio_statistic_is_said_and_not_counted_as_zero() {
 }
 
 #[test]
-fn the_state_of_the_second_copy_is_one_phrase_in_the_backup_line() {
+fn the_second_copy_is_one_phrase_in_the_footer_and_a_deviation_has_its_own_line() {
     let base = fixture("apt_one.facts");
     let build = |state: &str| {
         compose(&Input {
@@ -198,7 +199,33 @@ fn the_state_of_the_second_copy_is_one_phrase_in_the_backup_line() {
         .unwrap()
         .text
     };
-    assert!(build("ok|79200").contains("Offsite ✔ (pull served 22 h ago)"));
-    assert!(build("late|180000").contains("Offsite ⚠ no pull for 50 h"));
-    assert!(build("failed|7200").contains("Offsite ✖ last session failed 2 h ago"));
+    assert!(build("ok|79200").contains("Copies: Offsite ✔ 22 h ago"));
+    let late = build("late|180000");
+    assert!(late.contains("\n\nOffsite: no pull for 50 h\n"), "{late}");
+    assert!(!late.contains("Copies:"), "{late}");
+    assert!(build("failed|7200").contains("Offsite: the last session failed 2 h ago"));
+}
+
+#[test]
+fn the_steps_are_one_short_line_and_odd_summaries_stay_as_they_are() {
+    let steps = |summary: &str| steps_line(summary);
+    assert_eq!(
+        steps("Nightly run took 12m 35s. backup: ok, 1m 40s; updates: FAILED (exit status 3), 1s; timeshift: WARNING (exit status 1), 2s").line,
+        "Steps: backup 1m 40s · ✖ updates failed (exit 3) 1s · ⚠ timeshift warning (exit 1) 2s"
+    );
+    assert_eq!(
+        steps("Nightly run: backup: ok, 1h 02m 05s").line,
+        "Steps: backup 1h 02m 05s"
+    );
+    let noted = steps("Nightly run took 5s. backup: ok, 1s The Pi runs an older version.");
+    assert_eq!(noted.line, "Steps: backup 1s");
+    assert_eq!(noted.note.as_deref(), Some("The Pi runs an older version."));
+    for odd in [
+        "S3",
+        "ok",
+        "Nightly run took 5s.",
+        "Nightly run took 5s. no steps here",
+    ] {
+        assert_eq!(steps(odd).line, odd);
+    }
 }

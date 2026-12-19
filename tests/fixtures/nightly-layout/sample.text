@@ -5,13 +5,14 @@ Containers · 3 of 12 updated
 ■ searxng-valkey · valkey/valkey:alpine
 ■ wp-valkey · valkey/valkey:alpine
 0 failed · 3 old images kept
-Nextcloud 35.0.2 → 35.0.3 · AIO backup confirmed
+Nextcloud 35.0.2 → 35.0.3
 ■ nextcloud-aio-nextcloud updated
 ■ nextcloud-aio-apache updated
 apt: 1 package (needrestart)
 Nextcloud apps: 2 apps (calendar, deck)
-Borg backup: 24.00 GB (233.32 MB new) · 1m 40s
 
-Nightly run took 12m 35s. backup: ok, 1m 40s; updates: ok, 10m 43s; reboot: ok, 3s (sample)
+Backup: AIO ✔ · Borg 24.00 GB (233.32 MB new) · 1m 40s
+Steps: backup 1m 40s · updates 10m 43s · reboot 3s
+(sample)
 Also: AXIOM boot recovery completed
 debian-server · 2026-12-10 03:04 · took 12m 35s (sample)

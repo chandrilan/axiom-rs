@@ -29,12 +29,12 @@ fn help_goes_to_stdout_with_exit_0() {
 }
 
 #[test]
-fn an_unknown_command_prints_usage_on_stderr_and_exits_with_2() {
+fn an_unknown_command_names_the_word_on_stderr_and_exits_with_2() {
     let out = axiom(&["no-such-command"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("Unknown command."), "{err}");
+    assert!(err.contains("Unknown command 'no-such-command'."), "{err}");
 }
 
 #[test]
@@ -97,17 +97,14 @@ fn the_jokes_never_appear_when_the_output_is_not_a_terminal() {
         assert_eq!(out.status.code(), Some(2), "{word}");
         assert!(out.stdout.is_empty(), "{word}");
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("Unknown command."), "{err}");
-        assert!(
-            !err.contains("crab") && !err.contains("server keeps"),
-            "{err}"
-        );
+        assert!(err.contains(&format!("Unknown command '{word}'.")), "{err}");
+        assert!(!err.contains("server keeps"), "{err}");
     }
     let out = axiom(&["frobnicate"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(
         err.lines().last(),
-        Some("axiom: ERROR: Unknown command."),
+        Some("axiom: ERROR: Unknown command 'frobnicate'. 'axiom help' lists the commands."),
         "{err}"
     );
     let out = axiom(&["--version"]);

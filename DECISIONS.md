@@ -114,3 +114,9 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 
 Die Tabelle `COMMANDS` in `src/cli/help.rs` ist die eine Quelle für Name, Rolle, Übersicht und `help`; die zentrale Rollenprüfung (V-086) liest sie. Der Dispatch selbst bleibt ein handgeschriebenes `match`, weil die Argumente je Befehl unterschiedlich getypt sind; ein Test hält Tabelle und Aufruf zusammen (jeder Tabellenname hat Hilfe, ältere Namen werden auf ihre neue Form abgebildet).
 - 2026-12-18: **Speicherarchitektur (Ergebnis der heutigen Evaluierung):** SQLite bleibt auf die Historie beschränkt; alle übrigen Zustände bleiben dateibasiert. Die Entscheidung ist eine pragmatische Bestandsaufnahme, kein dauerhaftes Verbot einer späteren Neubewertung.
+
+## 2026-12-19 Einheitliche Ausgabe (V-099)
+
+- Jede Zeile einer Prüfliste (Trockenläufe, `updates check`, `offsite check`, `monitor run --dry-run`, `storage pull --dry-run`) hat dieselbe Form `[ok]`/`[fail]`/`[warn]`/`[note]` plus Text (`ui::Mark`, `ui::mark_line`); ein Terminal färbt sie (`decorate_line`), in Pipe und Datei bleibt es Klartext. Vorher gab es fünf Schreibweisen (`OK`/`FAIL`, `ok:`/`FAIL:`, `ok      `/`FAILED  `, `[ok]`, `[note]`).
+- Lange Namenslisten kürzt `ui::name_list` (`a, b … and 190 more`); ein unbekannter Befehl nennt sein Wort und den Weg (`axiom help`) in einer Zeile statt die ganze Übersicht zu drucken.
+- Die Nachtmeldung trennt den Fuß nach Inhalt: `Backup:` (AIO ✔ und Borg), `Copies:` (Timeshift und Offsite), `Steps:` (je Schritt Name und Dauer, Fehler und Warnungen mit Zeichen und Exit-Status). Die Gesamtdauer steht nur noch einmal (in der Kopfzeile des Fußes). Eine Abweichung der Zweitkopie („kein Pull“, „Sitzung fehlgeschlagen“) steht als eigene farbige Zeile über dem Fuß, nicht grau darin. Die Zusammenfassung selbst (`Nightly run took …`) bleibt unverändert in Zustand, Historie und Neustartmarke; nur die Darstellung liest sie um.

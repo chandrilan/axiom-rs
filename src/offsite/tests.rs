@@ -558,15 +558,15 @@ fn the_check_reports_each_item_and_counts_problems() {
     rig.with(|o| o.check(true, &mut out)).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(
-        text.contains("ok: aio-borg backup confirmed, run A1\n"),
+        text.contains("[ok]   aio-borg backup confirmed, run A1\n"),
         "{text}"
     );
     assert!(
-        text.contains("ok: manual-borg backup confirmed, run M1\n"),
+        text.contains("[ok]   manual-borg backup confirmed, run M1\n"),
         "{text}"
     );
-    assert!(text.contains("ok: rrsync is installed\n"), "{text}");
-    assert!(text.ends_with("Locks were not probed: a read-only check never touches them.\n"));
+    assert!(text.contains("[ok]   rrsync is installed\n"), "{text}");
+    assert!(text.ends_with("[note] locks were not probed: a read-only check never touches them\n"));
 
     std::fs::remove_file(rig.bench.paths.backup_success_file()).unwrap();
     let mut out = Vec::new();
@@ -576,8 +576,8 @@ fn the_check_reports_each_item_and_counts_problems() {
         "The offsite gate would refuse a transfer (2 problem(s))."
     );
     let text = String::from_utf8(out).unwrap();
-    assert!(text.contains("FAIL: No confirmed successful manual-borg backup is recorded.\n"));
-    assert!(text.contains("FAIL: rrsync is not installed\n"));
+    assert!(text.contains("[fail] No confirmed successful manual-borg backup is recorded.\n"));
+    assert!(text.contains("[fail] rrsync is not installed\n"));
 }
 
 #[test]

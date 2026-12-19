@@ -695,8 +695,16 @@ fn dispatch(
         }
         [name, rest @ ..] if help::find(name).is_some() => wrong_usage(err, name, rest),
         _ => {
-            let _ = write!(err, "{}", help::overview(crate::roles::Roles::read(paths)));
-            let _ = writeln!(err, "axiom: ERROR: Unknown command.");
+            // One line that names the word and the way on, not the whole
+            // overview with the error at its far end (V-099).
+            let named = args
+                .iter()
+                .find(|a| !a.starts_with("--"))
+                .map_or_else(String::new, |word| format!(" '{word}'"));
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: Unknown command{named}. 'axiom help' lists the commands."
+            );
             // A dry remark, only for a person at an interactive terminal.
             if let Some(remark) = crate::egg::unknown_command(
                 crate::ui::Style::stderr(),
@@ -1380,8 +1388,18 @@ mod tests {
             let (code, out, err) = run_args(args);
             assert_eq!(code, 2, "{args:?}");
             assert_eq!(out, "");
-            assert!(err.contains("Usage: axiom"));
             assert!(err.contains("Unknown"), "{err}");
+            if args[0] == "frobnicate" {
+                // The word and the way on, not the whole overview (V-099).
+                assert_eq!(
+                    err.lines().collect::<Vec<_>>(),
+                    [
+                        "axiom: ERROR: Unknown command 'frobnicate'. 'axiom help' lists the commands."
+                    ]
+                );
+            } else {
+                assert!(err.contains("Usage: axiom"), "{err}");
+            }
         }
     }
 
