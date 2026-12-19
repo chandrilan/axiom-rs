@@ -75,6 +75,7 @@ impl Rig {
             locks: &self.locks,
             hostname: "debian-server",
             timeshift,
+            skip: &[],
             maintenance_wait: Duration::from_millis(50),
             zone: TimeZone::UTC,
             clock: &*self.clock_fn,
@@ -515,4 +516,24 @@ fn a_maintenance_lock_that_stays_busy_means_one_message_and_no_steps() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].1, "AXIOM: the nightly run did not run");
     assert!(rig.calls().is_empty(), "no step started");
+}
+
+#[test]
+fn nightly_skip_switches_off_only_the_steps_that_may_go() {
+    assert_eq!(
+        skipped_steps(Some("apps, reboot,backup,nonsense")),
+        ["apps", "reboot"]
+    );
+    assert!(skipped_steps(None).is_empty());
+
+    let rig = rig(|_, _| 0);
+    let skip = skipped_steps(Some("timeshift,apps,backup"));
+    let mut nightly = rig.nightly(true);
+    nightly.skip = &skip;
+    assert_eq!(nightly.run().unwrap(), Status::Ok);
+    let names: Vec<String> = rig.calls().iter().map(|c| c.join(" ")).collect();
+    assert_eq!(
+        names,
+        ["updates pull", "backup run", "updates run", "reboot run"]
+    );
 }

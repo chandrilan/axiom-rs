@@ -90,6 +90,24 @@ pub const STEPS: [StepDef; 7] = [
     },
 ];
 
+/// Steps `NIGHTLY_SKIP` may switch off (V-119 stage 2). Recovery, pull,
+/// backup and updates stay: the protections (backup before updates) are
+/// fixed.
+pub const SKIPPABLE: [&str; 3] = ["timeshift", "apps", "reboot"];
+
+/// The step names of `NIGHTLY_SKIP` (comma separated) that may be skipped;
+/// anything else is ignored.
+#[must_use]
+pub fn skipped_steps(setting: Option<&str>) -> Vec<String> {
+    setting
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|name| SKIPPABLE.contains(name))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Steps that only warn: a missing snapshot must not stop the updates or
 /// mark the night as failed (operator 2026-11-19).
 const WARN_ONLY: [&str; 1] = ["timeshift"];
@@ -221,6 +239,8 @@ pub struct Nightly<'a> {
     pub hostname: &'a str,
     /// Whether the Timeshift step runs.
     pub timeshift: bool,
+    /// Steps switched off by `NIGHTLY_SKIP`.
+    pub skip: &'a [String],
     /// How long the night waits for a maintenance run that holds the
     /// maintenance lock when the night starts (V-084).
     pub maintenance_wait: Duration,
@@ -367,6 +387,19 @@ impl Nightly<'_> {
     /// A failed Timeshift step is a warning for the night, but it is alerted
     /// at once: the updates run next without a fresh way back. The nightly
     /// run alerts, not the step, so every way to fail is covered.
+    /// Whether a step runs tonight: its condition holds and `NIGHTLY_SKIP`
+    /// does not name it.
+    fn wanted(&self, def: &StepDef) -> bool {
+        if self.skip.iter().any(|name| name == def.name) {
+            return false;
+        }
+        match def.condition {
+            Condition::Always => true,
+            Condition::RunMarkerPresent => self.marker_exists(),
+            Condition::TimeshiftEnabled => self.timeshift,
+        }
+    }
+
     fn timeshift_alert(&self, last: &StepResult, facts: &str) {
         if last.name != "timeshift" || last.status == 0 {
             return;
@@ -551,22 +584,10 @@ impl Nightly<'_> {
         // V-013: the version of the binary, once per night.
         self.event("ver", &[("v", json!(crate::version()))]);
         let mut reboot_from = self.now();
-        let wanted_steps = STEPS
-            .iter()
-            .filter(|def| match def.condition {
-                Condition::Always => true,
-                Condition::RunMarkerPresent => self.marker_exists(),
-                Condition::TimeshiftEnabled => self.timeshift,
-            })
-            .count();
+        let wanted_steps = STEPS.iter().filter(|def| self.wanted(def)).count();
         let mut position = 0;
         for def in STEPS {
-            let wanted = match def.condition {
-                Condition::Always => true,
-                Condition::RunMarkerPresent => self.marker_exists(),
-                Condition::TimeshiftEnabled => self.timeshift,
-            };
-            if !wanted {
+            if !self.wanted(&def) {
                 continue;
             }
             position += 1;

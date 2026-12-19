@@ -26,6 +26,7 @@ Alles hier, einschließlich der Änderungen, die für 0.2.7 vorgesehen waren (0.
 - feat(updates): `docker compose pull` und `apt-get update` werden bei einem vorübergehenden Fehler (Netzabbruch, DNS) nach 30 s, 2 min und 5 min wiederholt; Platte voll, Zugriff verweigert, unbekanntes Image und Zeitüberschreitung nicht (V-115 Teil 4)
 - feat(storage): die Verbindung des Pi zum Server ist einstellbar: `OFFSITE_TARGET`, `OFFSITE_PORT`, `OFFSITE_KEY`, `PULL_LIMIT_HOURS`, `PULL_IDLE_MINUTES` (Standards wie bisher; V-119, erste Stufe)
 - feat(storage): die Aufbewahrung des Pi ist einstellbar: `PULL_KEEP_DAILY`, `PULL_KEEP_WEEKLY`, `PULL_KEEP_MONTHLY`, `PULL_KEEP_STALE` (Standard 7/4/6/3; V-119)
+- feat(nightly): `NIGHTLY_SKIP` lässt die Schritte `timeshift`, `apps` und `reboot` aus; `nightly --dry-run` nennt sie als übersprungen (V-119 Stufe 2)
 - feat(timeshift): `TIMESHIFT_CREATE_LIMIT_MINUTES` (60) begrenzt die Laufzeit von `timeshift --create` (V-119)
 - feat(monitor): Grenzen einstellbar: `MONITOR_BACKUP_MAX_HOURS`, `MONITOR_TLS_MIN_DAYS`, `MONITOR_MEMORY_MIN_MB`, `MONITOR_INODE_PERCENT` (V-119)
 - feat(versions): der Abruf der neuesten Versionen wiederholt vorübergehende Fehler (`curl --retry 2`; V-115)

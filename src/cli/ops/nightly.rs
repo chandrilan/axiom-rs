@@ -202,6 +202,7 @@ pub(in crate::cli) fn nightly_run(
             .logger
             .info(&format!("Health run finished: {alerts} alert(s)."));
     };
+    let skip = crate::nightly::skipped_steps(services.config.text("NIGHTLY_SKIP"));
     let status = Nightly {
         paths,
         logger: &services.logger,
@@ -211,6 +212,7 @@ pub(in crate::cli) fn nightly_run(
         locks: &locks,
         hostname: &hostname,
         timeshift,
+        skip: &skip,
         maintenance_wait: latest_start_wait(&services.config, clock),
         zone: clock.zone.clone(),
         clock: &now,

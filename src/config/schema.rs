@@ -154,6 +154,7 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("OFFSITE_PULL_OVERDUE_SECONDS", Type::Integer),
     service_opt("NIGHTLY_RUNTIME_WARN_FACTOR", Type::Integer),
     service_opt("NIGHTLY_LATEST_START", Type::String),
+    service_opt("NIGHTLY_SKIP", Type::String),
     service_opt("NIGHTLY_WARN_AT", Type::String),
     service_opt("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", Type::Integer),
     service_opt("OFFSITE_MAX_SESSION_SECONDS", Type::Integer),

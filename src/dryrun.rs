@@ -125,6 +125,8 @@ pub struct Facts {
     pub weekday: Option<(u8, u8)>,
     /// For `nightly`: whether the Timeshift step is part of the night.
     pub timeshift: Option<bool>,
+    /// For `nightly`: the steps `NIGHTLY_SKIP` switches off.
+    pub skip: Vec<String>,
 }
 
 impl Facts {
@@ -144,6 +146,7 @@ impl Facts {
             settings: Ok(()),
             weekday: None,
             timeshift: None,
+            skip: Vec::new(),
         }
     }
 }
@@ -409,6 +412,9 @@ fn nightly_steps(facts: &Facts) -> Vec<String> {
     for def in STEPS {
         let command = format!("{} ('{}')", def.name, def.args.join(" "));
         let skipped = match def.condition {
+            _ if facts.skip.iter().any(|name| name == def.name) => {
+                Some("switched off by NIGHTLY_SKIP".to_owned())
+            }
             Condition::RunMarkerPresent if facts.marker.0 == RunKind::None => {
                 Some("no run marker is left over".to_owned())
             }
