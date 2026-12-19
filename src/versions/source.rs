@@ -35,6 +35,50 @@ fn curl(runner: &dyn Runner, extra: &[&str], url: &str) -> Option<String> {
     (out.stdout.len() <= MAX_BYTES).then_some(out.stdout)
 }
 
+/// A few words of the release notes page at `url`: the text without tags
+/// and scripts, whitespace folded, cut at `limit` characters (V-093). `None`
+/// if the page cannot be read or has no text.
+pub fn excerpt(runner: &dyn Runner, url: &str, limit: usize) -> Option<String> {
+    let page = curl(runner, &[], url)?;
+    let mut text = String::new();
+    let (mut in_tag, mut skip_until) = (false, None::<&str>);
+    let lower = page.to_ascii_lowercase();
+    let mut i = 0;
+    while i < page.len() {
+        if let Some(end) = skip_until {
+            match lower[i..].find(end) {
+                Some(at) => i += at + end.len(),
+                None => break,
+            }
+            skip_until = None;
+            continue;
+        }
+        let rest = &lower[i..];
+        if !in_tag && rest.starts_with("<script") {
+            skip_until = Some("</script>");
+            continue;
+        }
+        if !in_tag && rest.starts_with("<style") {
+            skip_until = Some("</style>");
+            continue;
+        }
+        let c = page[i..].chars().next()?;
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+        i += c.len_utf8();
+    }
+    let folded = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = folded.chars().take(limit).collect();
+    (!cut.is_empty()).then_some(cut)
+}
+
 fn program(runner: &dyn Runner, program: &str, args: &[String]) -> Option<String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = runner
@@ -277,5 +321,33 @@ mod real_answers {
         assert_eq!(image_tag("a309b68d1581"), None);
         assert_eq!(image_tag("postgres:18-alpine"), Some("18-alpine"));
         assert_eq!(parse("18-alpine", None).unwrap().numbers, [18]);
+    }
+}
+
+#[cfg(test)]
+mod excerpt_tests {
+    use super::*;
+    use crate::exec::RoutedRunner;
+
+    #[test]
+    fn the_excerpt_is_the_text_without_tags_and_scripts_cut_at_the_limit() {
+        let runner = RoutedRunner::new();
+        runner.route(
+            "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 https://x.example/notes",
+            crate::exec::Output::exited(
+                0,
+                "<html><head><style>p{color:red}</style><script>var a='<b>';</script></head><body><h1>Release  1.3</h1><p>Fixes <b>a bug</b>.</p></body></html>",
+                "",
+            ),
+        );
+        assert_eq!(
+            excerpt(&runner, "https://x.example/notes", 100).as_deref(),
+            Some("Release 1.3 Fixes a bug .")
+        );
+        assert_eq!(
+            excerpt(&runner, "https://x.example/notes", 7).as_deref(),
+            Some("Release")
+        );
+        assert_eq!(excerpt(&runner, "https://nowhere.example", 100), None);
     }
 }

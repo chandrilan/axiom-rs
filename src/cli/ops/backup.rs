@@ -22,8 +22,12 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
     lists::validate(paths, &services.logger, true, true)?;
     let settings = Settings::from_config(&services.config)?;
     let load = |list| lists::entries(paths, &services.logger, list, false);
+    let mut targets = load(List::BackupTargets)?;
+    if let Some(mirror) = crate::github_mirror::extra_backup_target(&services.config, &targets) {
+        targets.push(mirror);
+    }
     let lists = Lists {
-        targets: load(List::BackupTargets)?,
+        targets,
         compose: load(List::ManagedCompose)?,
         services: lists::service_defs_of(paths)?,
     };

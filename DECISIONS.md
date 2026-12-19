@@ -131,3 +131,17 @@ Die Tabelle `COMMANDS` in `src/cli/help.rs` ist die eine Quelle für Name, Rolle
 - `Recorder::raise(kind, reason, evidence, details)` ist der eine Weg: Beweisdatei, dann Vorfall (nennt den Beweis oder „none was kept“, dazu `machine:` mit Last, freiem Speicher und Laufzeit aus `/proc`), die Meldung hängt `Raised::note()` an. Schon vorhandene `note_incident`-Aufrufe (Backup, Updates, Reboot, Recovery, Timeshift, Offsite) bekommen die Zeile `machine:` ebenfalls.
 - Das Zustellen ist Teil des Zustands: DynDNS (Zähler zurück auf die Schwelle minus eins), Previews (`alerted=0`) und die Dienstwiederherstellung setzen ihr „gemeldet“ nur nach einer Zustellung. Die Gesundheitsprüfung meldet nicht mehr selbst (V-133), der Monitor wiederholt die Meldung und sendet `undelivered/` erneut.
 - Nicht aufgenommen: der Pi-Pull und der Pi-Scrub hängen den Pfad der Beweisdatei schon an ihre Meldung; Recovery und Offsite schreiben Vorfälle mit eigenem Beweispfad. Ein Test je Modul: DynDNS, Previews, Sign-ups, Tools, Apps prüfen Beweis und Vorfall in der Meldung.
+
+## 2026-12-19 Untersuchung dienstweises Backup und gemeinsames Repository (V-106)
+
+- **Ausfallzeit:** umgesetzt als `[[service]]` (V-123 A, V-134): Dienste, die sich brauchen (`needs`), stehen zusammen, jede Gruppe wird für sich gestoppt, gesichert und gestartet, bevor die nächste kommt; ein Dienst, den mehrere brauchen, steht und wird einmal gesichert. Die Downtime ist je Gruppe die Dauer ihres `borg create`.
+- **Gemeinsames Repository:** Borg dedupliziert über alle Archive eines Repositorys, nicht zwischen Repositorys. Ein Repository für alle Dienstarchive und die von AIO bringt die Deduplizierung (gleiche Chunks von Datenbank, Medien und Dateien) und eine Sperre, keine zweite Kopie. Wiederherstellbarkeit: jedes Archiv ist einzeln wiederherstellbar; `axiom restore mount DAY` legt alle Archive eines Tages als einen Baum an (V-139). Aufbewahrung: ein Sicherungsstand wird als Einheit behalten oder gelöscht (V-141), AIOs eigenes Aufräumen ist mit `BORG_APPEND_ONLY` abgeschaltet (V-142).
+- **Risiko Fehlerisolation (Befund):** Die Archive teilen ein Repository und seine Sperre: ein beschädigtes Repository trifft alle Dienste zugleich (dagegen schützen `borg check` und der Offsite-Pull). Ein kritischer Fehler eines Dienstarchivs bricht heute den Lauf ab, nachdem seine Dienste wieder laufen; die übrigen Gruppen werden in dieser Nacht nicht gesichert. Dazu steht Vorschlag V-149.
+
+
+## 2026-12-19 Abschluss von V-122, V-132, V-139, V-142, V-144, V-115, V-103, V-138
+
+- Code umgesetzt und aus der Vorschlagsliste gelöscht. Was der Betreiber am Server tut (Update, Ordner umbenennen, `BORG_APPEND_ONLY` setzen, Wiederherstellungsprobe, `manual-borg` entfernen, Test des GitHub-Tokens), steht als Befehlsblöcke in `docs/betrieb.md`.
+- V-115: Wiederholungen gibt es bei Pull, Timeshift, `docker compose pull`, `apt-get update` und dem Versionsabruf; GitHub-Mirror, Selbstupdate und Apps-Update bleiben bewusst ohne (Gründe im CHANGELOG und im Code).
+- V-103 gilt als Regel weiter: bei jeder CLI-Änderung Ausgabe, Verfügbarkeit und Ablehnung je Rolle gezielt prüfen, ohne eigene Testsuite.
+- V-138: der Bericht ist geliefert.

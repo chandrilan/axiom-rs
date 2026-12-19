@@ -25,8 +25,15 @@ use std::time::Duration;
 
 /// A backup disk this full (percent) gets no new archive.
 pub(crate) const DISK_MAX_PERCENT: u32 = 97;
-/// Name AIO gives its archives (`<stamp>-nextcloud-aio`).
-const AIO_ARCHIVE_NAME: &str = "nextcloud-aio";
+/// Names AIO gives its archives (`<stamp>-nextcloud-aio` and, with the
+/// additional backups switched on, `<stamp>-additional-docker-volumes` and
+/// `<stamp>-additional-host-mounts`; one run, one stamp). Each is a series of
+/// its own in the retention (V-141).
+const AIO_ARCHIVE_NAMES: [&str; 3] = [
+    "nextcloud-aio",
+    "additional-docker-volumes",
+    "additional-host-mounts",
+];
 /// Defaults of `BACKUP_KEEP_DAILY` and `BACKUP_KEEP_MONTHLY`.
 const KEEP_DAILY: u32 = 30;
 const KEEP_MONTHLY: u32 = 6;
@@ -819,9 +826,10 @@ impl<'a> Backup<'a> {
         let names: Vec<String> = listed.stdout.lines().map(|n| n.trim().to_owned()).collect();
         let stamp = |name: &str, series: usize| match series {
             0 => retention::stamp_of(name, &host),
-            _ => retention::stamp_of(name, AIO_ARCHIVE_NAME),
+            i => retention::stamp_of(name, AIO_ARCHIVE_NAMES[i - 1]),
         };
-        let series: Vec<Vec<String>> = (0..2)
+        let count = AIO_ARCHIVE_NAMES.len() + 1;
+        let series: Vec<Vec<String>> = (0..count)
             .map(|i| names.iter().filter_map(|n| stamp(n, i)).collect())
             .collect();
         let kept = retention::keep(
@@ -831,7 +839,7 @@ impl<'a> Backup<'a> {
         );
         let mut worst = status;
         for name in &names {
-            let Some((i, stamp)) = (0..2).find_map(|i| stamp(name, i).map(|s| (i, s))) else {
+            let Some((i, stamp)) = (0..count).find_map(|i| stamp(name, i).map(|s| (i, s))) else {
                 continue;
             };
             if kept[i].contains(&stamp) {

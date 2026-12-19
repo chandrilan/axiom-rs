@@ -1635,7 +1635,7 @@ fn versions_report_what_each_scheme_asks_for_and_ignore_pre_releases() {
             .count()
     };
     let before = fetches(&b);
-    assert_eq!(before, 3);
+    assert_eq!(before, 4);
     run_checks(&b, false);
     assert_eq!(fetches(&b), before);
 }

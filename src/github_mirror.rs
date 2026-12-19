@@ -37,6 +37,18 @@ pub struct Settings {
     pub token_file: PathBuf,
 }
 
+/// The mirror folder as a backup target (V-144): it goes into the Borg
+/// backup once it exists, unless a target already covers it.
+#[must_use]
+pub fn extra_backup_target(config: &crate::config::Config, targets: &[String]) -> Option<String> {
+    let dir = Settings::from_config(config).dir;
+    let text = dir.to_str()?.trim_end_matches('/').to_owned();
+    let covered = targets
+        .iter()
+        .any(|t| text == *t || text.starts_with(&format!("{}/", t.trim_end_matches('/'))));
+    (dir.is_dir() && !covered).then_some(text)
+}
+
 impl Settings {
     #[must_use]
     pub fn from_config(config: &crate::config::Config) -> Self {

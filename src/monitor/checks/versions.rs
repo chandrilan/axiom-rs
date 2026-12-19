@@ -47,14 +47,17 @@ pub(super) fn versions(ctx: &Ctx) -> Vec<CheckResult> {
             (Status::Update, Some(running), Some(latest)) => CheckResult::fail_now(
                 &key,
                 &format!(
-                    "{}: {} is out (running {}, reported at '{}'){}",
+                    "{}: {} is out (running {}, reported at '{}'){}{}",
                     row.title,
                     latest.dotted(),
                     running.dotted(),
                     row.notify,
                     row.notes
                         .as_ref()
-                        .map_or_else(String::new, |n| format!(": {n}"))
+                        .map_or_else(String::new, |n| format!(": {n}")),
+                    row.excerpt
+                        .as_ref()
+                        .map_or_else(String::new, |e| format!(" - {e}")),
                 ),
             ),
             _ => CheckResult::ok(&key),

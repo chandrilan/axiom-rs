@@ -175,3 +175,23 @@ fn names_are_checked_and_the_status_tells_the_last_run() {
         "No GitHub mirror run is recorded.\n"
     );
 }
+
+#[test]
+fn the_mirror_folder_joins_the_backup_unless_a_target_covers_it() {
+    use crate::config::{Config, Value};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().display().to_string();
+    let config = Config::with_values(vec![("GITHUB_MIRROR_DIR", Value::Text(path.clone()))]);
+    assert_eq!(extra_backup_target(&config, &[]), Some(path.clone()));
+    assert_eq!(
+        extra_backup_target(&config, std::slice::from_ref(&path)),
+        None
+    );
+    let parent = dir.path().parent().unwrap().display().to_string();
+    assert_eq!(extra_backup_target(&config, &[parent]), None);
+    let missing = Config::with_values(vec![(
+        "GITHUB_MIRROR_DIR",
+        Value::Text("/nonexistent/mirror".to_owned()),
+    )]);
+    assert_eq!(extra_backup_target(&missing, &[]), None);
+}

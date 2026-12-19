@@ -462,6 +462,38 @@ impl Nightly<'_> {
                 .is_some_and(|created| created >= start)
     }
 
+    /// Facts for installed versions that changed since the last day (the
+    /// monitor records them once a day as `inst` with `ov`, V-136).
+    fn installed_changes(&self) -> String {
+        let Some(history) = self.history else {
+            return String::new();
+        };
+        let query = crate::history::Query {
+            kind: Some("inst".to_owned()),
+            since: Some(self.now() - 26 * 3600),
+            until: None,
+        };
+        let text = |event: &crate::history::Event, key: &str| {
+            event
+                .data
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        };
+        history
+            .events(&query)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|e| {
+                let (name, old, new) = (text(e, "component")?, text(e, "ov")?, text(e, "v")?);
+                (!(name.contains(['|', '\t', '\n'])
+                    || old.contains(['|', '\t', '\n'])
+                    || new.contains(['|', '\t', '\n'])))
+                .then(|| format!("installed_version\t{name}|{old}|{new}\n"))
+            })
+            .collect()
+    }
+
     /// The nightly message; the layout is cosmetic: if it fails or yields
     /// nothing, the plain summary is sent, so a layout error never costs the
     /// night's report.
@@ -479,6 +511,7 @@ impl Nightly<'_> {
             Some(state) => format!("{facts}offsite_state\t{state}\n"),
             None => facts.to_owned(),
         };
+        let facts = &format!("{facts}{}", self.installed_changes());
         let built = layout::compose(&Input {
             facts,
             outcome,

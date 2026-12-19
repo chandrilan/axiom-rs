@@ -162,6 +162,8 @@ struct Collected {
     wp_html: String,
     wp_text: String,
     hints: Vec<String>,
+    /// `(component, old, new)` of installed versions that changed (V-136).
+    installed: Vec<(String, String, String)>,
     app_names: Vec<String>,
     counts: Option<Counts>,
     db_count: u64,
@@ -240,6 +242,19 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 );
             }
             "version_hint" if !value.is_empty() => c.hints.push(value.to_owned()),
+            "installed_version" => {
+                let mut parts = value.splitn(3, '|');
+                if let (Some(name), Some(old), Some(new)) =
+                    (parts.next(), parts.next(), parts.next())
+                    && !name.is_empty()
+                    && !old.is_empty()
+                    && !new.is_empty()
+                    && old != new
+                {
+                    c.installed
+                        .push((name.to_owned(), old.to_owned(), new.to_owned()));
+                }
+            }
             "app_update" => {
                 let name = split_bar(value).0;
                 if !is_app_name(name) {
@@ -524,6 +539,17 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
 
     html.push_str(&c.wp_html);
     text.push_str(&c.wp_text);
+    for (name, old, new) in &c.installed {
+        let _ = write!(
+            html,
+            "{} <b>{}</b> {} → <b>{}</b><br/>",
+            font(GREEN, "▲"),
+            font(BLUE, &escape(name)),
+            escape(old),
+            escape(new)
+        );
+        let _ = write!(text, "\n{name} {old} → {new}");
+    }
     for hint in &c.hints {
         let _ = write!(html, "{} {}<br/>", font(BLUE, "ⓘ"), escape(hint));
         let _ = write!(text, "\nⓘ {hint}");

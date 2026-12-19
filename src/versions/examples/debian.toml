@@ -1,0 +1,10 @@
+# Debian: the newest stable release. A major jump (13 to 14) is a
+# reinstall-or-upgrade decision, not something to do by accident.
+title = "Debian"
+
+[[component]]
+notify = "major"
+pattern = '(?m)^Version: (\d+)'
+notes = "https://www.debian.org/releases/stable/"
+latest = { from = "url", url = "https://deb.debian.org/debian/dists/stable/Release" }
+running = { from = "os-release" }

@@ -229,3 +229,11 @@ fn the_steps_are_one_short_line_and_odd_summaries_stay_as_they_are() {
         assert_eq!(steps(odd).line, odd);
     }
 }
+
+#[test]
+fn a_changed_installed_version_is_shown_with_the_new_one_highlighted() {
+    let facts = "installed_version\tSynapse|1.2.0|1.3.0\ninstalled_version\tImmich|2.0|2.0\n";
+    let c = collect(facts).unwrap();
+    assert_eq!(c.installed.len(), 1);
+    assert_eq!(c.installed[0].2, "1.3.0");
+}

@@ -41,6 +41,8 @@ pub struct Row {
     pub running: Option<Version>,
     pub latest: Option<Version>,
     pub notes: Option<String>,
+    /// The first words of the release notes page of the newest version.
+    pub excerpt: Option<String>,
     /// No successful fetch for three weeks.
     pub silent: bool,
 }
@@ -60,6 +62,9 @@ impl Row {
         }
     }
 }
+
+/// How much of the release notes the message shows.
+const EXCERPT_CHARS: usize = 400;
 
 fn cache_path(paths: &Paths) -> std::path::PathBuf {
     paths.state_dir().join("versions-cache")
@@ -119,6 +124,19 @@ pub fn refresh(
             Some(version) => {
                 let _ = writeln!(text, "ok.{id}={now}\nlatest.{id}={}", version.text);
                 let before = old.get(&format!("latest.{id}"));
+                // The release notes are read once per new version.
+                let excerpt = match (&component.notes, before.is_some_and(|b| *b == version.text)) {
+                    (Some(_), true) => old.get(&format!("excerpt.{id}")).cloned(),
+                    (Some(notes), false) => source::excerpt(
+                        runner,
+                        &notes.replace("{latest}", &version.text),
+                        EXCERPT_CHARS,
+                    ),
+                    (None, _) => None,
+                };
+                if let Some(excerpt) = excerpt {
+                    let _ = writeln!(text, "excerpt.{id}={excerpt}");
+                }
                 if before.is_some_and(|b| *b != version.text)
                     && let Some(history) = history
                 {
@@ -136,7 +154,7 @@ pub fn refresh(
                 }
             }
             None => {
-                for key in ["ok", "latest"] {
+                for key in ["ok", "latest", "excerpt"] {
                     if let Some(value) = old.get(&format!("{key}.{id}")) {
                         let _ = writeln!(text, "{key}.{id}={value}");
                     }
@@ -174,6 +192,7 @@ pub fn rows(
                     .as_ref()
                     .zip(latest.as_ref())
                     .map(|(n, l)| n.replace("{latest}", &l.text)),
+                excerpt: cache.get(&format!("excerpt.{}", c.id)).cloned(),
                 silent: last_ok.is_some_and(|t| now - t > SILENT_LIMIT),
                 latest,
             };
@@ -277,7 +296,8 @@ pub fn table(rows: &[(Row, Status)]) -> String {
 }
 
 /// The example files that ship with AXIOM (name, text).
-const EXAMPLES: [(&str, &str); 5] = [
+const EXAMPLES: [(&str, &str); 6] = [
+    ("debian.toml", include_str!("versions/examples/debian.toml")),
     (
         "element-web.toml",
         include_str!("versions/examples/element-web.toml"),
@@ -337,10 +357,10 @@ mod tests {
     fn the_shipped_examples_are_valid_files() {
         let b = Bench::new();
         let lines = install_examples(&b.paths).unwrap();
-        assert_eq!(lines.len(), 5);
+        assert_eq!(lines.len(), 6);
         let loaded = spec::load(&b.paths);
         assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
-        assert_eq!(loaded.components.len(), 5);
+        assert_eq!(loaded.components.len(), 6);
     }
 
     #[test]
@@ -367,6 +387,7 @@ mod tests {
                 running: running.and_then(|t| parse::parse(t, None)),
                 latest: None,
                 notes: None,
+                excerpt: None,
                 silent: false,
             },
             Status::Unknown,

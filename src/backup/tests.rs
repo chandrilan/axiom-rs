@@ -954,6 +954,35 @@ fn old_backup_states_go_together_with_aios_archives_and_foreign_archives_stay() 
 }
 
 #[test]
+fn the_additional_archives_of_aio_are_pruned_with_their_own_stand() {
+    let mut w = World::new();
+    w.settings.keep_daily = 1;
+    w.settings.keep_monthly = 0;
+    *w.fake.listing.lock().unwrap() = [
+        "20261202_020000-nextcloud-aio",
+        "20261202_020000-additional-docker-volumes",
+        "20261202_020000-additional-host-mounts",
+        "20261203_020000-nextcloud-aio",
+        "20261203_020000-additional-docker-volumes",
+        "20261203_020000-additional-host-mounts",
+    ]
+    .join("\n");
+    w.execute().unwrap();
+    let deleted: Vec<String> = borg_calls(&w)
+        .into_iter()
+        .filter(|c| c.starts_with("borg delete"))
+        .collect();
+    assert_eq!(
+        deleted,
+        [
+            "borg delete --list ::20261202_020000-nextcloud-aio",
+            "borg delete --list ::20261202_020000-additional-docker-volumes",
+            "borg delete --list ::20261202_020000-additional-host-mounts",
+        ]
+    );
+}
+
+#[test]
 fn the_file_count_of_an_archive_is_read_from_the_statistics() {
     let count = |nfiles: &str| {
         parse_create(&format!(
