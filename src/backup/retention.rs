@@ -14,6 +14,21 @@ pub fn stamp_of(archive: &str, host: &str) -> Option<String> {
     new_stamp(archive, host).or_else(|| old_stamp(archive, host))
 }
 
+/// Stamp and series name of one of this host's archives: `20261218_030012-srv-chat`
+/// is `("20261218_030012", "-chat")`, `20261218_030012-srv` is
+/// `("20261218_030012", "")`. Each service is a series of its own, so that
+/// archives with different stamps of one run never replace each other.
+#[must_use]
+pub fn series_of(archive: &str, host: &str) -> Option<(String, String)> {
+    let stamp = stamp_of(archive, host)?;
+    let suffix = if archive.get(..15) == Some(stamp.as_str()) {
+        archive.get(16 + host.len()..)?
+    } else {
+        archive.get(host.len() + 1 + 16..)?
+    };
+    Some((stamp, suffix.to_owned()))
+}
+
 fn new_stamp(archive: &str, host: &str) -> Option<String> {
     let stamp = archive.get(..15)?;
     let shape = stamp.bytes().enumerate().all(|(i, b)| match i {
@@ -93,6 +108,24 @@ pub fn keep(series: &[Vec<String>], daily: usize, monthly: usize) -> Vec<BTreeSe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_series_is_the_service_of_an_archive() {
+        let pair = |a: &str| series_of(a, "srv");
+        assert_eq!(
+            pair("20261218_030012-srv"),
+            Some(("20261218_030012".to_owned(), String::new()))
+        );
+        assert_eq!(
+            pair("20261218_030145-srv-matrix-chat"),
+            Some(("20261218_030145".to_owned(), "-matrix-chat".to_owned()))
+        );
+        assert_eq!(
+            pair("srv-2026-12-18_03-00-chat"),
+            Some(("20261218_030000".to_owned(), "-chat".to_owned()))
+        );
+        assert_eq!(pair("20261218_021606-nextcloud-aio"), None);
+    }
 
     fn stamps(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()

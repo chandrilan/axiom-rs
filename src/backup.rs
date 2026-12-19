@@ -272,6 +272,11 @@ pub struct Backup<'a> {
     safe: Cell<bool>,
     /// What each Borg call said, for the evidence file.
     borg_log: String,
+    /// The time stamp of this run's archives: one for all of them, so that
+    /// the archives of one run are one backup state (V-141). Fixed at the
+    /// start of the run; Borg's own placeholder would give each archive its
+    /// own second.
+    run_stamp: String,
 }
 
 /// Borg exit status of a call that did not end normally counts as critical.
@@ -358,6 +363,7 @@ impl<'a> Backup<'a> {
             services: Managed::new(env, state, &lists.compose, sleep),
             safe: Cell::new(true),
             borg_log: String::new(),
+            run_stamp: String::new(),
         }
     }
 
@@ -441,34 +447,10 @@ impl<'a> Backup<'a> {
     }
 
     fn prune(&mut self, daily: u32, monthly: u32) -> bool {
-        self.prune_series_with(daily, monthly) == 0
+        self.prune_states_with(daily, monthly) == 0
             && self
                 .borg_words(self.settings.compact_limit, &["compact"])
                 .success()
-    }
-
-    /// Borg's prune over this host's archives: the current name pattern and
-    /// the one before V-146. Returns the worst exit status.
-    fn prune_series_with(&mut self, daily: u32, monthly: u32) -> i32 {
-        let daily = format!("--keep-daily={daily}");
-        let monthly = format!("--keep-monthly={monthly}");
-        let host = &self.settings.hostname;
-        let mut status = 0;
-        for pattern in [format!("????????_??????-{host}*"), format!("{host}-*")] {
-            let out = self.borg_words(
-                self.settings.prune_limit,
-                &[
-                    "prune",
-                    "--list",
-                    "--glob-archives",
-                    &pattern,
-                    &daily,
-                    &monthly,
-                ],
-            );
-            status = status.max(status_of(&out));
-        }
-        status
     }
 
     /// Frees space on a full disk. `Ok(report)` when the disk is fine
@@ -634,10 +616,12 @@ impl<'a> Backup<'a> {
         } else {
             format!("-{}", group.name)
         };
-        args.push(format!(
-            "::{{utcnow:%Y%m%d_%H%M%S}}-{}{suffix}",
-            self.settings.hostname
-        ));
+        let stamp = if self.run_stamp.is_empty() {
+            "{utcnow:%Y%m%d_%H%M%S}".to_owned()
+        } else {
+            self.run_stamp.clone()
+        };
+        args.push(format!("::{stamp}-{}{suffix}", self.settings.hostname));
         args.extend(group.paths.iter().cloned());
         let output = self.borg(self.settings.create_limit, &args);
         let status = status_of(&output);
@@ -704,7 +688,7 @@ impl<'a> Backup<'a> {
             return;
         }
         let made: Vec<String> = created.iter().map(|c| c.name.clone()).collect();
-        let missing = manifest::missing(&expected, &made);
+        let missing = manifest::missing(&self.settings.hostname, &expected, &made);
         let confirmed: Vec<String> = expected
             .iter()
             .filter(|name| !missing.contains(name))
@@ -834,6 +818,14 @@ impl<'a> Backup<'a> {
     /// kept or removed together, AIO's included (V-141). Returns the worst
     /// status of the list and delete calls.
     fn prune_states(&mut self) -> i32 {
+        self.prune_states_with(self.settings.keep_daily, self.settings.keep_monthly)
+    }
+
+    /// The same with a given retention (the emergency one). Every service is a
+    /// series of its own, so that archives of one run with different stamps
+    /// never replace each other; the states are the days and months over all
+    /// series. Returns the worst status of the list and delete calls.
+    fn prune_states_with(&mut self, daily: u32, monthly: u32) -> i32 {
         let host = self.settings.hostname.clone();
         // Every archive of the repository; what is not ours has no stamp
         // of these series and stays untouched.
@@ -843,25 +835,42 @@ impl<'a> Backup<'a> {
             return status;
         }
         let names: Vec<String> = listed.stdout.lines().map(|n| n.trim().to_owned()).collect();
-        let stamp = |name: &str, series: usize| match series {
-            0 => retention::stamp_of(name, &host),
-            i => retention::stamp_of(name, AIO_ARCHIVE_NAMES[i - 1]),
+        // (series, stamp) of an archive: this host's services, AIO's three.
+        let classify = |name: &str| -> Option<(String, String)> {
+            if let Some((stamp, suffix)) = retention::series_of(name, &host) {
+                return Some((format!("host{suffix}"), stamp));
+            }
+            AIO_ARCHIVE_NAMES.iter().find_map(|aio| {
+                retention::stamp_of(name, aio).map(|stamp| (format!("aio-{aio}"), stamp))
+            })
         };
-        let count = AIO_ARCHIVE_NAMES.len() + 1;
-        let series: Vec<Vec<String>> = (0..count)
-            .map(|i| names.iter().filter_map(|n| stamp(n, i)).collect())
+        let mut keys: Vec<String> = names
+            .iter()
+            .filter_map(|n| classify(n).map(|(key, _)| key))
             .collect();
-        let kept = retention::keep(
-            &series,
-            self.settings.keep_daily as usize,
-            self.settings.keep_monthly as usize,
-        );
+        keys.sort();
+        keys.dedup();
+        let series: Vec<Vec<String>> = keys
+            .iter()
+            .map(|key| {
+                names
+                    .iter()
+                    .filter_map(|n| classify(n))
+                    .filter(|(k, _)| k == key)
+                    .map(|(_, stamp)| stamp)
+                    .collect()
+            })
+            .collect();
+        let kept = retention::keep(&series, daily as usize, monthly as usize);
         let mut worst = status;
         for name in &names {
-            let Some((i, stamp)) = (0..count).find_map(|i| stamp(name, i).map(|s| (i, s))) else {
+            let Some((key, stamp)) = classify(name) else {
                 continue;
             };
-            if kept[i].contains(&stamp) {
+            let Some(index) = keys.iter().position(|k| *k == key) else {
+                continue;
+            };
+            if kept[index].contains(&stamp) {
                 continue;
             }
             let target = format!("::{name}");
@@ -953,6 +962,10 @@ impl<'a> Backup<'a> {
         self.phase("backup-preflight");
         self.safe.set(true);
         let started = (self.clock)();
+        self.run_stamp = jiff::Timestamp::from_second(started)
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+            .strftime("%Y%m%d_%H%M%S")
+            .to_string();
 
         match self.free_space_if_full() {
             Err(report) => {
@@ -1011,10 +1024,14 @@ impl<'a> Backup<'a> {
             // unless the repository itself no longer answers: then nothing
             // more is stopped for nothing.
             if critical.len() > before && !self.borg_words(INFO_LIMIT, &["info"]).success() {
+                self.record_archive_facts(&created);
+                self.confirm_archives(&created);
                 return Err(self.critical_failure(&critical));
             }
         }
         if !critical.is_empty() {
+            self.record_archive_facts(&created);
+            self.confirm_archives(&created);
             return Err(self.critical_failure(&critical));
         }
         self.record_archive_facts(&created);

@@ -355,7 +355,7 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
     assert_eq!(borg[0], "borg info");
     assert_eq!(
         borg[1],
-        "borg create --json --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log ::{utcnow:%Y%m%d_%H%M%S}-srv /etc /home"
+        "borg create --json --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log ::20261210_020431-srv /etc /home"
     );
     // the backup states are pruned as units (V-141), then compacted
     assert_eq!(borg[2], "borg list --short");
@@ -655,16 +655,9 @@ fn a_disk_over_the_limit_is_pruned_first_and_the_backup_continues() {
     w.fake.set_use(&["98%", "90%"]);
     w.execute().unwrap();
     let borg = borg_calls(&w);
-    assert_eq!(
-        borg[1],
-        "borg prune --list --glob-archives ????????_??????-srv* --keep-daily=30 --keep-monthly=6"
-    );
-    assert_eq!(
-        borg[2],
-        "borg prune --list --glob-archives srv-* --keep-daily=30 --keep-monthly=6"
-    );
-    assert_eq!(borg[3], "borg compact");
-    assert!(borg[4].starts_with("borg create"));
+    assert_eq!(borg[1], "borg list --short");
+    assert_eq!(borg[2], "borg compact");
+    assert!(borg[3].starts_with("borg create"));
     let subjects = w.subjects();
     assert_eq!(subjects[0], "AXIOM backup disk was full: space freed");
     let text = &w.notify.sent()[0].2;
@@ -677,14 +670,8 @@ fn a_disk_that_stays_full_gets_the_emergency_retention() {
     w.fake.set_use(&["98%", "98%", "90%"]);
     w.execute().unwrap();
     let borg = borg_calls(&w);
-    assert_eq!(
-        borg[4],
-        "borg prune --list --glob-archives ????????_??????-srv* --keep-daily=15 --keep-monthly=3"
-    );
-    assert_eq!(
-        borg[5],
-        "borg prune --list --glob-archives srv-* --keep-daily=15 --keep-monthly=3"
-    );
+    assert_eq!(borg[3], "borg list --short");
+    assert_eq!(borg[4], "borg compact");
     assert!(
         w.notify.sent()[0]
             .2
@@ -983,7 +970,7 @@ fn each_group_is_stopped_saved_and_started_on_its_own_with_its_own_archive_serie
         .collect();
     assert_eq!(creates.len(), 3, "{creates:?}");
     assert!(
-        creates[0].contains("::{utcnow:%Y%m%d_%H%M%S}-srv-db /home/db"),
+        creates[0].contains("::20261210_020431-srv-db /home/db"),
         "{creates:?}"
     );
     assert!(creates[1].contains("-chat /home/chat"), "{creates:?}");
@@ -1021,7 +1008,12 @@ fn the_manifest_remembers_what_each_run_saved_and_names_what_is_missing() {
     assert_eq!(times.get("chat"), Some(&100));
     let made = ["20261218_030000-srv-db".to_owned()];
     let expected = ["db".to_owned(), "chat".to_owned()];
-    assert_eq!(manifest::missing(&expected, &made), ["chat"]);
+    assert_eq!(manifest::missing("srv", &expected, &made), ["chat"]);
+    let lookalike = ["20261218_030000-srv-old-chat".to_owned()];
+    assert_eq!(
+        manifest::missing("srv", &expected, &lookalike),
+        ["db", "chat"]
+    );
 }
 
 #[test]
@@ -1049,6 +1041,35 @@ fn old_backup_states_go_together_with_aios_archives_and_foreign_archives_stay() 
         [
             "borg delete --list ::20261201_020000-nextcloud-aio",
             "borg delete --list ::srv-2026-12-01_03-00",
+        ]
+    );
+}
+
+#[test]
+fn service_archives_of_one_night_with_different_stamps_all_survive() {
+    let mut w = World::new();
+    w.settings.keep_daily = 1;
+    w.settings.keep_monthly = 0;
+    *w.fake.listing.lock().unwrap() = [
+        "20261202_020001-srv-db",
+        "20261202_020030-srv-chat",
+        "20261202_020100-srv-rest",
+        "20261203_020001-srv-db",
+        "20261203_020030-srv-chat",
+        "20261203_020100-srv-rest",
+    ]
+    .join("\n");
+    w.execute().unwrap();
+    let deleted: Vec<String> = borg_calls(&w)
+        .into_iter()
+        .filter(|c| c.starts_with("borg delete"))
+        .collect();
+    assert_eq!(
+        deleted,
+        [
+            "borg delete --list ::20261202_020001-srv-db",
+            "borg delete --list ::20261202_020030-srv-chat",
+            "borg delete --list ::20261202_020100-srv-rest",
         ]
     );
 }

@@ -92,7 +92,7 @@ Verändernde Befehle (`backup run`, `updates run`, `reboot run`, `aio backup`, `
 ## Backups prüfen
 
 ```sh
-axiom borg check               # beide Repositories, nach Datum (Standard)
+axiom borg check               # das Repository, nach Datum (Standard)
 axiom borg check --quick       # schneller
 axiom borg check --full        # volle Prüfung
 ```
@@ -156,6 +156,7 @@ axiom version
 ```bash
 # Server: kein Lauf aktiv, Ordner umbenennen, Konfiguration anpassen, alte Schlüssel streichen
 sudo axiom status
+sudo axiom schedule pause storage-pull --reason "Ordner umbenennen"
 sudo mv /mnt/data-backup/nextcloud-aio /mnt/data-backup/server-backup
 sudo sed -i 's#/mnt/data-backup/nextcloud-aio/borg#/mnt/data-backup/server-backup/borg#' /etc/axiom/config.toml
 sudo sed -i '/^AIO_BORG_REPO/d; /^AIO_BORG_PASSPHRASE/d' /etc/axiom/config.toml /etc/axiom/secrets.toml
@@ -177,6 +178,7 @@ sudo axiom restore umount /mnt/stand
 # Pi: Ordner im Sicherungsvolume einmal umbenennen, bevor der nächste Zug läuft
 sudo mv /mnt/backup/@backup/nextcloud-aio /mnt/backup/@backup/server-backup
 sudo axiom storage pull --dry-run
+sudo axiom schedule resume storage-pull
 ```
 
 Erst wenn der nächste Nachtlauf und ein Pull ohne Fehler durch sind, den alten Ordner `manual-borg` entfernen (er wird nicht mehr geprüft und nicht mehr übertragen):

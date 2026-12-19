@@ -46,13 +46,15 @@ pub fn record(path: &Path, names: &[String], now: i64) -> crate::error::Result<(
 /// The archive names a name-suffixed archive list stands for: which of the
 /// `expected` names have no entry among the created archives.
 #[must_use]
-pub fn missing(expected: &[String], created: &[String]) -> Vec<String> {
+pub fn missing(host: &str, expected: &[String], created: &[String]) -> Vec<String> {
     expected
         .iter()
         .filter(|name| {
+            let exact = format!("-{host}-{name}");
+            // `<stamp>-<host>-<name>`: the stamp is 15 characters
             !created
                 .iter()
-                .any(|made| made.ends_with(&format!("-{name}")))
+                .any(|made| made.strip_suffix(&exact).is_some_and(|s| s.len() == 15))
         })
         .cloned()
         .collect()

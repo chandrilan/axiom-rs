@@ -110,6 +110,8 @@ Die Schritte mit fertigen Befehlsblöcken stehen in `docs/betrieb.md` („Reposi
 - `fix(tick)`: lässt sich `cron.log` nicht öffnen, obwohl das Verzeichnis da ist, meldet der Takt das einmal deutlich (der Job startet trotzdem) (V-111).
 - `fix(exec)`: überschreitet die Ausgabe eines Programms 16 MiB, bleiben die ersten und die letzten 8 MiB erhalten, die Mitte fällt weg und ist markiert (`[output cut: …]`); `Output::is_truncated()` zeigt es den Aufrufern (V-109).
 - `fix(recovery)`: die geplante Wiederherstellungsprüfung meldet keinen Fehler mehr, wenn gerade ein anderer Wartungslauf läuft (V-124).
+- `fix(backup)`: **Datenverlust-Fehler vor der Veröffentlichung gefunden (V-108):** jedes `borg create` setzte seinen Zeitstempel selbst, die Archive der Dienste einer Nacht hatten verschiedene Stempel, die Aufbewahrung hielt je Tag nur eines und löschte die übrigen Dienste. Jetzt trägt ein Lauf einen festen Stempel, und die Aufbewahrung rechnet je Dienstreihe (`<Rechner>-<Dienst>`, bei AIO je Name); der Notfall-Prune löscht ebenfalls je Sicherungsstand statt per Glob.
+- `fix(backup)`: bricht eine Nacht kritisch ab, stehen die bis dahin angelegten Archive im Manifest und in den Archivfakten; die Bestätigung je Dienst vergleicht exakt (`<Stempel>-<Rechner>-<Dienst>`), nicht mehr per Namensende.
 - `fix(pi)`: das Alter des Server-Monitors wird gegen den Sitzungsbeginn gerechnet, nicht gegen das Ende der Übertragung (V-129).
 - Die Korrekturen zu AIO (Marker, `unhealthy`, abgebrochene Nacht) stehen unter „AIO“, die zu den Alarmen unter „Überwachung“.
 
