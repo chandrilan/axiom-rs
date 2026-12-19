@@ -1,6 +1,4 @@
 //! AXIOM 2 library: all behaviour lives here, the binary is a thin CLI.
-//!
-//! the library of the `axiom` binary.
 
 // Newer clippy versions want `assert_eq!` for an emptiness check in tests; the
 // plain form reads better and the lint does not exist in the pinned toolchain.
