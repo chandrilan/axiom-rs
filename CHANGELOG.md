@@ -6,20 +6,20 @@ Nichts seit 0.3.0.
 
 ## 0.3.0 (2026-12-19)
 
-Das größte Release seit der Umschaltung auf Rust. Es fasst alles seit 0.2.6 zusammen; 0.2.7 wurde nie veröffentlicht, seine Änderungen stehen hier mit. **Es enthält einen Bruch in der Konfiguration (ein Borg-Repository statt zwei): bitte zuerst „Beim Umstieg“ lesen.**
+Dieses Release fasst alles seit 0.2.6 zusammen; 0.2.7 wurde nie veröffentlicht, seine Änderungen stehen hier mit. **Es enthält einen Bruch in der Konfiguration (ein Borg-Repository statt zwei): bitte zuerst „Beim Umstieg“ lesen.**
 
-### Die Höhepunkte
+### Überblick
 
 - **Ein Borg-Repository statt zwei.** AXIOM und AIO schreiben in dasselbe Repository; der Altbetrieb mit `manual-borg` ist gestrichen. AIOs eigenes Aufräumen schaltet `BORG_APPEND_ONLY=true` ab, AXIOM räumt allein auf.
 - **Dienstweises Backup.** Eine Definition der Dienste (`services.toml`) steuert Sicherungsziele und Startreihenfolge; jeder Dienst wird einzeln gestoppt, gesichert und wieder gestartet, mit eigenem Archiv. Ein Fehler bei einem Dienst hält die anderen nicht mehr auf.
 - **Sicherungsstände als Einheit.** Alle Archive eines Laufs (AXIOM und AIO, auch AIOs Zusatzarchive) werden gemeinsam aufbewahrt oder gelöscht; `axiom restore mount` zeigt einen ganzen Stand als einen Dateibaum.
-- **Container- und AIO-Updates, die nichts unbemerkt lassen.** Ohne bestätigtes Backup von heute ändert sich kein Container; jede Änderung wird erkannt, mit Namen und Versionen gemeldet und hat einen Rückweg.
+- **Nachvollziehbare Container- und AIO-Updates.** Ohne bestätigtes Backup von heute ändert sich kein Container; jede Änderung wird erkannt, mit Namen und Versionen gemeldet und hat einen Rückweg.
 - **Versionsüberwachung für alles Selbstgebaute** (`versions.d`): neueste gegen laufende Version, auch für Immich, Synapse, Element, LiveKit, PostgreSQL und Debian, mit einem Auszug der Release-Notes in der Meldung.
-- **Eine zweite Kopie, die sich selbst steuert.** Der Pi fragt kurz beim Server an und zieht nur, wenn etwas Neues da ist und nichts gerade das Repository braucht.
-- **Alarme mit Beweis.** Jede Meldung über einen Fehler nennt eine Beweisdatei und einen Vorfall mit dem Zustand der Maschine; nicht zugestellte Meldungen kommen wieder.
+- **Gesteuerte zweite Kopie auf dem Pi.** Der Pi fragt kurz beim Server an und zieht nur, wenn etwas Neues da ist und nichts gerade das Repository braucht.
+- **Alarme mit Beweisdatei.** Jede Meldung über einen Fehler nennt eine Beweisdatei und einen Vorfall mit dem Zustand der Maschine; nicht zugestellte Meldungen kommen wieder.
 - **Der Monitor läuft auf jeder Rolle** und übernimmt die Gesundheits- und Plattenprüfung; fast alle Grenzen sind einstellbar.
 - **GitHub-Mirror** aller eigenen Repositories auf das Daten-RAID, im Borg-Backup mitgesichert.
-- **Klare Bedienung:** jeder Befehl kennt seine Rolle, alle Prüflisten sehen gleich aus, die Nachtmeldung ist kompakt und nennt Versionswechsel.
+- **Bedienung:** jeder Befehl kennt seine Rolle, alle Prüflisten sehen gleich aus, die Nachtmeldung ist kompakt und nennt Versionswechsel.
 
 ### Beim Umstieg (Bruch)
 
@@ -110,7 +110,7 @@ Die Schritte mit fertigen Befehlsblöcken stehen in `docs/betrieb.md` („Reposi
 - `fix(tick)`: lässt sich `cron.log` nicht öffnen, obwohl das Verzeichnis da ist, meldet der Takt das einmal deutlich (der Job startet trotzdem) (V-111).
 - `fix(exec)`: überschreitet die Ausgabe eines Programms 16 MiB, bleiben die ersten und die letzten 8 MiB erhalten, die Mitte fällt weg und ist markiert (`[output cut: …]`); `Output::is_truncated()` zeigt es den Aufrufern (V-109).
 - `fix(recovery)`: die geplante Wiederherstellungsprüfung meldet keinen Fehler mehr, wenn gerade ein anderer Wartungslauf läuft (V-124).
-- `fix(backup)`: **Datenverlust-Fehler vor der Veröffentlichung gefunden (V-108):** jedes `borg create` setzte seinen Zeitstempel selbst, die Archive der Dienste einer Nacht hatten verschiedene Stempel, die Aufbewahrung hielt je Tag nur eines und löschte die übrigen Dienste. Jetzt trägt ein Lauf einen festen Stempel, und die Aufbewahrung rechnet je Dienstreihe (`<Rechner>-<Dienst>`, bei AIO je Name); der Notfall-Prune löscht ebenfalls je Sicherungsstand statt per Glob.
+- `fix(backup)`: **Fehler in der Aufbewahrung, vor der Veröffentlichung gefunden (V-108):** jedes `borg create` setzte seinen Zeitstempel selbst, die Archive der Dienste einer Nacht hatten verschiedene Stempel, die Aufbewahrung hielt je Tag nur eines und löschte die Archive der übrigen Dienste. Jetzt trägt ein Lauf einen festen Stempel, und die Aufbewahrung rechnet je Dienstreihe (`<Rechner>-<Dienst>`, bei AIO je Name); der Notfall-Prune löscht ebenfalls je Sicherungsstand statt per Glob.
 - `fix(backup)`: bricht eine Nacht kritisch ab, stehen die bis dahin angelegten Archive im Manifest und in den Archivfakten; die Bestätigung je Dienst vergleicht exakt (`<Stempel>-<Rechner>-<Dienst>`), nicht mehr per Namensende.
 - `fix(github-mirror)`: der stündliche Spiegel nimmt die Wartungssperre; läuft gerade Nachtlauf oder Backup, wartet er auf die nächste Stunde, statt Dateien unter `borg create` zu ändern (V-152).
 - `fix(pi)`: das Alter des Server-Monitors wird gegen den Sitzungsbeginn gerechnet, nicht gegen das Ende der Übertragung (V-129).
