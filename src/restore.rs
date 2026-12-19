@@ -114,6 +114,8 @@ pub fn run(
     let borg = |timeout: Duration, args: &[&str]| {
         Command::new("borg", args, timeout)
             .env("BORG_REPO", settings.repository_for(repo).unwrap_or(""))
+            // a renamed repository folder is a documented operation (V-132)
+            .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes")
             .env("BORG_PASSPHRASE", settings.passphrase_for(repo))
     };
     let call = |command: &Command| -> Result<String> {

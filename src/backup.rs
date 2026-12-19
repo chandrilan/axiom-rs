@@ -393,6 +393,8 @@ impl<'a> Backup<'a> {
         let passphrase = &self.settings.passphrase;
         let command = Command::new("borg", &refs, limit)
             .env("BORG_REPO", &self.settings.repository)
+            // a renamed repository folder is a documented operation (V-132)
+            .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes")
             .env("BORG_PASSPHRASE", passphrase);
         let output = run_logged(
             self.env.runner,

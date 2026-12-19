@@ -258,6 +258,8 @@ impl<'a> BorgCheck<'a> {
     fn borg(&self, id: &str, seconds: Duration, args: &[&str]) -> Command {
         Command::new("borg", args, seconds)
             .env("BORG_REPO", self.settings.repository_for(id).unwrap_or(""))
+            // a renamed repository folder is a documented operation (V-132)
+            .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes")
             .env("BORG_PASSPHRASE", self.settings.passphrase_for(id))
     }
 
@@ -842,6 +844,8 @@ fn files_command(check: &BorgCheck<'_>, id: &str, reference: &str, numbers: &[&s
         SAMPLE_TIMEOUT,
     )
     .env("BORG_REPO", check.settings.repository_for(id).unwrap_or(""))
+    // a renamed repository folder is a documented operation (V-132)
+    .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes")
     .env("BORG_PASSPHRASE", check.settings.passphrase_for(id))
 }
 

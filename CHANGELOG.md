@@ -2,7 +2,12 @@
 
 ## Unveröffentlicht
 
-Nichts seit 0.3.0.
+Nichts seit 0.3.1.
+
+## 0.3.1 (2026-12-19)
+
+- `fix(borg)`: nach dem Umbenennen des Repository-Ordners fragte Borg „Repository was previously located at …, continue?“ und brach ohne Antwort ab (Wiederherstellung, Prüfung, Backup). AXIOM setzt jetzt `BORG_RELOCATED_REPO_ACCESS_IS_OK=yes` für seine Borg-Aufrufe; das Umbenennen ist ein dokumentierter Vorgang (V-132).
+- `docs`: Änderungen zu 0.3.0 siehe unten; die Umstiegsschritte in `docs/betrieb.md` gelten unverändert.
 
 ## 0.3.0 (2026-12-19)
 
