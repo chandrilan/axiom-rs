@@ -10,6 +10,8 @@ use std::sync::Mutex;
 struct FakeHttp {
     replies: Mutex<VecDeque<std::result::Result<u16, String>>>,
     requests: Mutex<Vec<(String, String, String)>>,
+    pushes: Mutex<Vec<(String, String, String)>>,
+    push_reply: Mutex<Option<std::result::Result<u16, String>>>,
 }
 
 impl FakeHttp {
@@ -17,6 +19,8 @@ impl FakeHttp {
         Self {
             replies: Mutex::new(replies.into()),
             requests: Mutex::default(),
+            pushes: Mutex::default(),
+            push_reply: Mutex::default(),
         }
     }
 }
@@ -32,6 +36,18 @@ impl Http for FakeHttp {
             .unwrap()
             .pop_front()
             .unwrap_or(Err("no reply scripted".to_owned()))
+    }
+
+    fn post_text(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String> {
+        self.pushes
+            .lock()
+            .unwrap()
+            .push((url.to_owned(), bearer.to_owned(), body.to_owned()));
+        self.push_reply
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(Err("no push scripted".to_owned()))
     }
 }
 
@@ -73,6 +89,8 @@ fn settings() -> Settings {
         room_alert: "!alert:example.org".to_owned(),
         room_versions: String::new(),
         matrix_token: "syt_secret_token".to_owned(),
+        ntfy_url: String::new(),
+        ntfy_token: String::new(),
     }
 }
 
@@ -216,6 +234,55 @@ fn when_axiom_stopped_matrix_mail_is_used_at_once_without_footer() {
     let stdin = String::from_utf8(f.runner.calls()[0].stdin.clone().unwrap()).unwrap();
     assert_eq!(stdin, "text");
     assert_eq!(f.stderr.text(), "", "no warning");
+}
+
+fn push_notifier(f: &Fixture) -> Notifier<'_> {
+    let mut settings = settings();
+    settings.ntfy_url = "https://ntfy.example.org/axiom".to_owned();
+    settings.ntfy_token = "tk_push".to_owned();
+    Notifier::new(
+        settings,
+        &f.http,
+        &f.runner,
+        &f.logger,
+        f.dir.path().join("undelivered"),
+    )
+}
+
+#[test]
+fn an_alert_that_matrix_and_mail_both_missed_goes_to_the_push_stage() {
+    // V-194: Matrix and mail hang on the same server.
+    let f = fixture(FakeHttp::with(vec![Ok(404)]));
+    *f.http.push_reply.lock().unwrap() = Some(Ok(200));
+    f.runner.push(Output::exited(1, "", ""));
+    let n = push_notifier(&f);
+    assert_eq!(
+        n.notify(Level::Alert, "Disk full", "details", None),
+        Channel::Push
+    );
+    let pushes = f.http.pushes.lock().unwrap();
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(pushes[0].0, "https://ntfy.example.org/axiom");
+    assert_eq!(pushes[0].1, "tk_push");
+    assert_eq!(pushes[0].2, "[axiom server] Disk full\n\ndetails");
+    assert!(!f.dir.path().join("undelivered").exists());
+}
+
+#[test]
+fn an_info_message_never_uses_the_push_stage_and_a_failed_push_is_saved() {
+    let f = fixture(FakeHttp::with(vec![Ok(404), Ok(404)]));
+    *f.http.push_reply.lock().unwrap() = Some(Ok(503));
+    f.runner.push(Output::exited(1, "", ""));
+    f.runner.push(Output::exited(1, "", ""));
+    let n = push_notifier(&f);
+    assert_eq!(n.notify(Level::Info, "Hello", "text", None), Channel::None);
+    assert!(f.http.pushes.lock().unwrap().is_empty());
+    assert_eq!(
+        n.notify(Level::Alert, "Disk full", "details", None),
+        Channel::None
+    );
+    assert_eq!(f.http.pushes.lock().unwrap().len(), 1);
+    assert!(f.dir.path().join("undelivered").exists());
 }
 
 #[test]

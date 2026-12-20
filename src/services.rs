@@ -528,6 +528,10 @@ impl<'a> Managed<'a> {
                 );
                 self.plan.alerted = channel != crate::notify::Channel::None;
             }
+            // V-194: the flag only spared the alert the Matrix retries; it
+            // stays no longer than that, or every later message of this
+            // process would skip a Matrix that is back.
+            self.env.notify.set_matrix_stopped(false);
             return false;
         }
         true

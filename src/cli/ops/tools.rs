@@ -318,6 +318,9 @@ pub(in crate::cli) fn notify_test(
         Channel::Mail => Err(Error::failure(
             "Matrix delivery failed; the test message was sent by e-mail instead.",
         )),
+        Channel::Push => Err(Error::failure(
+            "Matrix and e-mail delivery failed; the test message went out by push instead.",
+        )),
         Channel::Nightly | Channel::None => {
             Err(Error::failure("The test message could not be delivered."))
         }

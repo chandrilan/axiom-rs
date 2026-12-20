@@ -82,6 +82,8 @@ impl Level {
 pub enum Channel {
     Matrix,
     Mail,
+    /// The independent last stage (ntfy, V-194): Matrix and mail both failed.
+    Push,
     /// Both channels accepted it (`notify_both`).
     Both,
     /// Collected in the nightly report instead of being sent.
@@ -98,6 +100,7 @@ impl Channel {
         match self {
             Self::Matrix => "matrix",
             Self::Mail => "mail",
+            Self::Push => "push",
             Self::Both => "both",
             Self::Nightly => "nightly",
             Self::None => "none",
@@ -113,6 +116,13 @@ pub trait Http: Send + Sync {
     /// # Errors
     /// Returns the transport error (no connection, timeout, TLS failure).
     fn put_json(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String>;
+
+    /// `POST`s `body` as plain text with high priority (an ntfy topic) and
+    /// returns the HTTP status code. `bearer` may be empty (no token).
+    ///
+    /// # Errors
+    /// Returns the transport error (no connection, timeout, TLS failure).
+    fn post_text(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String>;
 }
 
 /// The real HTTP client (rustls with the `ring` provider).
@@ -168,6 +178,21 @@ impl Http for UreqHttp {
             .map(|response| response.status().as_u16())
             .map_err(|err| err.to_string())
     }
+
+    fn post_text(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String> {
+        let mut request = self
+            .agent
+            .post(url)
+            .header("Priority", "high")
+            .header("Content-Type", "text/plain; charset=utf-8");
+        if !bearer.is_empty() {
+            request = request.header("Authorization", &format!("Bearer {bearer}"));
+        }
+        request
+            .send(body)
+            .map(|response| response.status().as_u16())
+            .map_err(|err| err.to_string())
+    }
 }
 
 /// The settings the notifier needs.
@@ -181,6 +206,9 @@ pub struct Settings {
     /// Empty: the version findings go to the alert room.
     pub room_versions: String,
     pub matrix_token: String,
+    /// Empty: no independent last stage (V-194).
+    pub ntfy_url: String,
+    pub ntfy_token: String,
 }
 
 impl Settings {
@@ -207,6 +235,8 @@ impl Settings {
                 .unwrap_or_default()
                 .to_owned(),
             matrix_token: get("MATRIX_TOKEN")?,
+            ntfy_url: config.text("NTFY_URL").unwrap_or_default().to_owned(),
+            ntfy_token: config.text("NTFY_TOKEN").unwrap_or_default().to_owned(),
         })
     }
 }
@@ -271,6 +301,7 @@ pub struct RecordingNotify {
     channel: Channel,
     sent: std::sync::Mutex<Vec<(Level, String, String)>>,
     matrix_stopped: AtomicBool,
+    matrix_was_stopped: AtomicBool,
 }
 
 impl RecordingNotify {
@@ -281,13 +312,20 @@ impl RecordingNotify {
             channel,
             sent: std::sync::Mutex::default(),
             matrix_stopped: AtomicBool::new(false),
+            matrix_was_stopped: AtomicBool::new(false),
         }
     }
 
-    /// Whether the Matrix channel was reported as stopped.
+    /// Whether the Matrix channel is reported as stopped right now.
     #[must_use]
     pub fn matrix_stopped(&self) -> bool {
         self.matrix_stopped.load(Ordering::Relaxed)
+    }
+
+    /// Whether the Matrix channel was reported as stopped at any time.
+    #[must_use]
+    pub fn matrix_was_stopped(&self) -> bool {
+        self.matrix_was_stopped.load(Ordering::Relaxed)
     }
 
     /// All messages so far: level, subject, text.
@@ -311,6 +349,9 @@ impl Notify for RecordingNotify {
 
     fn set_matrix_stopped(&self, stopped: bool) {
         self.matrix_stopped.store(stopped, Ordering::Relaxed);
+        if stopped {
+            self.matrix_was_stopped.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -609,8 +650,35 @@ impl<'a> Notifier<'a> {
         if self.send_mail(level, subject, &body) {
             return Channel::Mail;
         }
+        // V-194: Matrix and mail hang on the same server; an alert that
+        // neither carried goes to the independent push stage.
+        if level == Level::Alert && self.send_push(subject, text) {
+            return Channel::Push;
+        }
         self.keep_undelivered(level, subject, text, number);
         Channel::None
+    }
+
+    fn send_push(&self, subject: &str, text: &str) -> bool {
+        let url = &self.settings.ntfy_url;
+        if url.is_empty() {
+            return false;
+        }
+        let body = format!("[axiom {}] {subject}\n\n{text}", self.settings.hostname);
+        match self.http.post_text(url, &self.settings.ntfy_token, &body) {
+            Ok(status) if (200..300).contains(&status) => true,
+            Ok(status) => {
+                self.logger.warn(&format!(
+                    "The push service rejected the message (HTTP {status})."
+                ));
+                false
+            }
+            Err(err) => {
+                self.logger
+                    .warn(&format!("The push service is not reachable: {err}"));
+                false
+            }
+        }
     }
 
     /// Announces on both channels at once (Matrix info room and e-mail),

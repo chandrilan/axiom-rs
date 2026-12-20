@@ -606,7 +606,9 @@ fn services_that_do_not_come_back_fail_the_run_and_stay_in_the_plan() {
     );
     assert!(!failure.safe, "the system is not in the state it had");
     assert!(w.plan_file().exists());
-    assert!(w.notify.matrix_stopped());
+    // V-194: stopped for the alert, but not for the rest of the process
+    assert!(w.notify.matrix_was_stopped());
+    assert!(!w.notify.matrix_stopped());
     let alerts: Vec<String> = w.subjects();
     assert_eq!(
         alerts

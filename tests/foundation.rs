@@ -18,6 +18,10 @@ impl Http for MatrixDown {
     fn put_json(&self, _: &str, _: &str, _: &str) -> Result<u16, String> {
         Err("connection refused".to_owned())
     }
+
+    fn post_text(&self, _: &str, _: &str, _: &str) -> Result<u16, String> {
+        Err("connection refused".to_owned())
+    }
 }
 
 fn logger() -> Logger {
@@ -40,6 +44,8 @@ fn settings() -> Settings {
         room_alert: "!a:example.org".to_owned(),
         room_versions: String::new(),
         matrix_token: "token-123456".to_owned(),
+        ntfy_url: String::new(),
+        ntfy_token: String::new(),
     }
 }
 
