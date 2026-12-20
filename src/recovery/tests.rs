@@ -536,7 +536,10 @@ fn a_service_that_does_not_come_back_fails_the_recovery_and_keeps_the_plan() {
         rig.boot_state().contains(OLD_BOOT),
         "the boot is not recorded"
     );
-    assert!(!rig.bench.paths.run_marker().exists());
+    assert!(
+        rig.bench.paths.run_marker().exists(),
+        "the marker stays as the trigger of the next attempt (V-177)"
+    );
     let subjects: Vec<String> = rig.sent().into_iter().map(|(_, s)| s).collect();
     assert!(
         subjects.contains(&"AXIOM boot recovery is incomplete".to_owned()),
@@ -641,10 +644,10 @@ fn three_attempts_per_boot_then_one_alert() {
     rig.record_boot(OLD_BOOT);
     answer(&rig.bench.runner, "docker info", 1, "");
     for _ in 0..3 {
-        rig.run(false).unwrap_err();
+        rig.run_as(false, true).unwrap_err();
     }
     let sent = rig.sent().len();
-    let error = rig.run(false).unwrap_err();
+    let error = rig.run_as(false, true).unwrap_err();
     assert_eq!(
         error.message(),
         "Boot recovery attempts are exhausted for this boot; manual inspection is required."
@@ -654,7 +657,7 @@ fn three_attempts_per_boot_then_one_alert() {
         rig.sent().last().unwrap().1,
         "AXIOM boot recovery attempts exhausted"
     );
-    rig.run(false).unwrap_err();
+    rig.run_as(false, true).unwrap_err();
     assert_eq!(rig.sent().len(), sent + 1, "the alert is sent once");
 }
 
@@ -797,4 +800,75 @@ fn a_damaged_attempt_counter_is_not_taken_for_zero() {
             "a damaged counter is left for inspection"
         );
     }
+}
+
+#[test]
+fn a_recovery_that_could_not_start_aio_is_tried_again_by_the_next_check() {
+    // 2026-12-20 08:03: the nightly's AIO step had failed with AIO stopped.
+    // The recovery check found the marker, but the AIO start was deferred
+    // (a Borg check held the repository). The marker was removed, so the
+    // next check said "nothing to recover" and Nextcloud stayed down (V-177).
+    let rig = rig();
+    rig.record_boot(BOOT);
+    rig.bench.write(
+        "var/lib/axiom/active-run",
+        "format = 1\nrun_id = \"20261220T041141-289004\"\nboot_id = \"x\"\npid = 1\nstarted_at = 1797736301\nphase = \"aio-daily-backup\"\nstatus = \"failed\"\n",
+    );
+    healthy(&rig);
+    answer(
+        &rig.bench.runner,
+        "docker ps -a --format json",
+        0,
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
+    );
+    let _check = rig
+        .locks
+        .repository("aio-borg", Mode::Exclusive)
+        .unwrap()
+        .unwrap();
+    let error = rig.run_as(false, true).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "Boot recovery finished with an unverified system state."
+    );
+    assert!(
+        rig.bench.paths.run_marker().exists(),
+        "the unverified recovery keeps its marker as the trigger of the next attempt"
+    );
+    let error = rig.run_as(false, true).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "Boot recovery finished with an unverified system state."
+    );
+    // The second check recovered again (it archived the marker once more)
+    // instead of ending with "nothing to recover", which returns Ok.
+    let log = rig.bench.log.text();
+    assert_eq!(
+        log.matches("The unfinished run marker was archived to ")
+            .count(),
+        2,
+        "{log}"
+    );
+}
+
+#[test]
+fn a_hand_started_recovery_gets_a_fresh_attempt_budget() {
+    // V-177: after three scheduled attempts the operator's `boot recover`
+    // must still try (a damaged counter stays damaged: V-110).
+    let rig = rig();
+    rig.record_boot(OLD_BOOT);
+    answer(&rig.bench.runner, "docker info", 1, "");
+    for _ in 0..3 {
+        rig.run_as(false, true).unwrap_err();
+    }
+    let error = rig.run_as(false, true).unwrap_err();
+    assert!(error.message().contains("exhausted"), "{}", error.message());
+    let error = rig.run(false).unwrap_err();
+    assert!(
+        !error.message().contains("exhausted"),
+        "{}",
+        error.message()
+    );
 }

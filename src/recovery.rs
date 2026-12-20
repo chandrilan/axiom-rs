@@ -881,6 +881,20 @@ impl Recovery<'_> {
         if !self.decide(&mut boot)? {
             return Ok(());
         }
+        // A hand-started recovery is a new request of the operator: it gets a
+        // fresh budget (V-177); only the scheduled check and the nightly step
+        // are limited per boot.
+        // A damaged counter is still never taken for zero (V-110).
+        if !self.scheduled && !self.nightly_step {
+            let file = self.run_file("recovery-attempts-boot-recovery");
+            let valid = fs::read_to_string(&file).is_ok_and(|text| {
+                let line = text.lines().next().unwrap_or("");
+                !line.is_empty() && line.len() <= 4 && line.bytes().all(|b| b.is_ascii_digit())
+            });
+            if valid {
+                let _ = fs::remove_file(&file);
+            }
+        }
         match self.attempt_budget() {
             Budget::Allowed => {}
             Budget::Exhausted => {
@@ -981,7 +995,15 @@ impl Recovery<'_> {
                 return Ok(());
             }
         } else {
-            self.finish_marker();
+            // V-177: an unverified recovery keeps its run marker. It is the
+            // only evidence when no service plan exists (the nightly had
+            // already restored its services and removed the plan, and AIO
+            // was left stopped, 2026-12-20): without it the next check says
+            // "nothing to recover" and nobody tries again. The marker also
+            // keeps maintenance blocked while the system is not verified.
+            logger.warn(
+                "Boot recovery is not verified; the run marker stays so that the next check tries again.",
+            );
         }
         Err(self.fail_incomplete(&boot))
     }
