@@ -74,7 +74,7 @@ impl Runner for Sim {
             "docker ps --format {{.Names}}" if stopped => ok("nextcloud-aio-mastercontainer\n"),
             "systemctl reboot" => Ok(Output::exited(self.reboot_status, "", "")),
             "systemctl is-system-running" => ok(&self.system.lock().unwrap().clone()),
-            l if l == format!("docker compose -f {COMPOSE} down") => {
+            l if l == format!("docker compose -f {COMPOSE} down --timeout 120") => {
                 self.compose_down.store(true, Ordering::SeqCst);
                 ok("")
             }
@@ -318,8 +318,11 @@ fn a_planned_reboot_stops_everything_writes_the_marker_and_reboots() {
     result.unwrap();
     let calls = sim.calls();
     let position = |needle: &str| calls.iter().position(|c| c == needle).unwrap();
-    assert!(position(STOP) < position(&format!("docker compose -f {COMPOSE} down")));
-    assert!(position(&format!("docker compose -f {COMPOSE} down")) < position("systemctl reboot"));
+    assert!(position(STOP) < position(&format!("docker compose -f {COMPOSE} down --timeout 120")));
+    assert!(
+        position(&format!("docker compose -f {COMPOSE} down --timeout 120"))
+            < position("systemctl reboot")
+    );
     // nothing is started again: the recovery after the boot does that
     assert!(!calls.iter().any(|c| c == START || c.contains(" up -d")));
     let marker = rig.marker();
