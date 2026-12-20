@@ -1258,6 +1258,52 @@ mod containers_two_phase {
         );
     }
 
+    /// V-174: the AIO gate blocks the apt work, but the restart after the
+    /// backup already started the pulled image: the container stage still
+    /// runs, so the image goes back (no backup today) and the night says so.
+    #[test]
+    fn a_blocked_aio_gate_still_settles_the_restarted_containers() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, ONE);
+        disk(&rig.bench, 40);
+        answer(
+            &rig.bench.runner,
+            "docker inspect --format {{.State.Running}} nextcloud-aio-mastercontainer",
+            0,
+            "false\n",
+        );
+        let mut rig = rig;
+        rig.lists.compose = vec![FILE.to_owned()];
+        pending(&rig, NOW - 3600);
+        rig.bench.write(
+            "var/lib/axiom/last-successful-backup",
+            &format!(
+                "format=1\ntimestamp={}\nhostname=h\nrun_id=r\n",
+                NOW - 3 * 86_400
+            ),
+        );
+        let r = &rig.bench.runner;
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
+        );
+        answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+        let failure = rig.run().unwrap_err();
+        assert_eq!(
+            failure.error.message(),
+            "AIO is not in a verified safe state; apt updates were not started."
+        );
+        assert!(
+            rig.titles()
+                .contains(&"AXIOM container update skipped: no backup from today".to_owned()),
+            "{:?}",
+            rig.titles()
+        );
+    }
+
     /// V-147: no confirmed backup of today, the restart after the failed
     /// backup already started the pulled image: it goes back, nothing else
     /// is restarted.

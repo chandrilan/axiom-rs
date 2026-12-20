@@ -132,6 +132,9 @@ impl Updates<'_> {
     /// Nothing is installed in this run: report it, but still run the
     /// shared final stages (health checks).
     fn defer(&mut self, reason: &str) -> std::result::Result<(), RunFailure> {
+        // V-174: containers already restarted with the pulled images are
+        // checked and reported (or put back) also when the apt work waits.
+        self.image_stages()?;
         self.final_stages()?;
         self.finish_marker();
         // V-157: a deferral resolves itself; an alert only when it repeats.
@@ -203,6 +206,17 @@ impl Updates<'_> {
                 &self.aio_reason,
                 None,
             );
+            // V-174: the restart after the backup may already run the pulled
+            // images. They are checked and reported, or put back without a
+            // backup of today, although the apt work does not start.
+            if self.kinds.containers
+                && let Err(failure) = self.image_stages()
+            {
+                logger.warn(&format!(
+                    "The container check after the blocked AIO gate failed: {}",
+                    failure.error.message()
+                ));
+            }
             return Err(RunFailure {
                 error: Error::failure(
                     "AIO is not in a verified safe state; apt updates were not started.",
