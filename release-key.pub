@@ -1,3 +1,4 @@
 # Öffentlicher Schlüssel der Releases (Ed25519, 64 Hexzeichen, eine Zeile).
 # Solange hier keiner steht, installiert `axiom self-update` kein Release
 # (nur `--build` geht); Einrichtung: docs/betrieb.md, "Release-Schlüssel".
+d358e36e53e8bd9347ab8754c6d3573a7f8a47574f4e0e44730006d7160cdc21
