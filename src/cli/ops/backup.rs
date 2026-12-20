@@ -14,6 +14,7 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
     crate::exec::require_tools(PRODUCTION_PATH, DryCommand::Backup.tools())?;
     let locks = Locks::open(paths.lock_dir())?;
     let proof = locks.maintenance()?.ok_or_else(|| {
+        crate::notify::note_known_failure();
         Error::failure("Another AXIOM maintenance run is active; backup was not started.")
     })?;
     check_private_dirs(paths)?;
