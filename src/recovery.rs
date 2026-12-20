@@ -827,12 +827,34 @@ impl Recovery<'_> {
         ok
     }
 
+    /// Whether the archived marker belongs to a run that ended with a failure
+    /// and reported it itself.
+    fn night_already_reported(&self) -> bool {
+        fs::read_to_string(boot::interrupted_archive(self.env.paths))
+            .ok()
+            .and_then(|text| toml::from_str::<crate::state::Marker>(&text).ok())
+            .is_some_and(|m| {
+                matches!(
+                    m.status,
+                    crate::state::RunStatus::Failed | crate::state::RunStatus::FailedRecovered
+                )
+            })
+    }
+
     fn fail_incomplete(&self, boot: &Boot) -> Error {
         let reason = "Boot recovery finished with an unverified system state.";
         self.env.recorder().note_incident("boot", reason, None);
+        // V-183: a night that failed on its own has told the operator already
+        // (report and alert); the recovery that follows says the same in the
+        // silent info room. The monitor still raises what stays down.
+        let level = if self.night_already_reported() {
+            Level::Info
+        } else {
+            Level::Alert
+        };
         self.alert_once(
             "recovery-incomplete",
-            Level::Alert,
+            level,
             "AXIOM boot recovery is incomplete",
             "Boot recovery could not verify every service, mount or AIO state. The evidence is preserved in the state and incident files; check the server.",
         );

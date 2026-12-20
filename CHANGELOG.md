@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+
+- `fix(alerts)`: Scheitert die Recovery nach einem Nachtlauf, der selbst gescheitert war und berichtet hat, geht „AXIOM boot recovery is incomplete“ nur in den stillen Info-Raum; nach einem unterbrochenen Lauf bleibt es ein Alarm. Die Monitor-Meldung bleibt, sie meldet, was weiter ausfällt (V-183; Vorfall 2026-12-20: drei Meldungen für eine Ursache).
+
 ## 0.4.5 (2026-12-20)
 
 - `fix(aio)`: Nach dem ersten AIO-Aufruf (nur Sicherung, ohne `AUTOMATIC_UPDATES`, seit V-170) startet AXIOM die Container selbst, wenn AIO sie gestoppt lässt (`START_CONTAINERS`, ohne Updates); ebenso nach einem gescheiterten AIO-Schritt. Bisher blieb Nextcloud nach der bestätigten Sicherung aus und der Nachtlauf lief ohne AIO weiter (V-176; Vorfall 2026-12-20: Nextcloud stundenlang aus, `updates`, `apps` und `reboot` verweigert).

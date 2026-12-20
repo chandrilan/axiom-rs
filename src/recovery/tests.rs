@@ -921,3 +921,39 @@ fn a_hand_started_recovery_gets_a_fresh_attempt_budget() {
         error.message()
     );
 }
+
+#[test]
+fn a_recovery_after_a_night_that_reported_itself_stays_in_the_info_room() {
+    // 2026-12-20: report (07:56), "boot recovery is incomplete" (08:14) and
+    // the monitor (08:30) were three messages for one cause (V-183).
+    let rig = rig();
+    rig.record_boot(BOOT);
+    rig.bench
+        .write("var/lib/axiom/active-run", FAILED_NIGHT_MARKER);
+    aio_stopped_and_start_fails(&rig);
+    rig.run_as(false, true).unwrap_err();
+    let level = rig
+        .sent()
+        .into_iter()
+        .find(|(_, s)| s == "AXIOM boot recovery is incomplete")
+        .map(|(l, _)| l);
+    assert_eq!(level, Some(Level::Info));
+}
+
+#[test]
+fn a_recovery_after_an_interrupted_run_stays_an_alert() {
+    let rig = rig();
+    rig.record_boot(BOOT);
+    rig.bench.write(
+        "var/lib/axiom/active-run",
+        &FAILED_NIGHT_MARKER.replace("\"failed\"", "\"interrupted\""),
+    );
+    aio_stopped_and_start_fails(&rig);
+    rig.run_as(false, true).unwrap_err();
+    let level = rig
+        .sent()
+        .into_iter()
+        .find(|(_, s)| s == "AXIOM boot recovery is incomplete")
+        .map(|(l, _)| l);
+    assert_eq!(level, Some(Level::Alert));
+}
