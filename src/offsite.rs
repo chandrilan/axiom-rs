@@ -568,8 +568,9 @@ impl Offsite<'_> {
                 );
                 evidence.add_text("holders", &holders);
                 let _ = env.recorder().keep_evidence("offsite", evidence);
+                // V-157: the transfer is not affected; nothing for the operator to do now.
                 env.notify.notify(
-                    Level::Alert,
+                    Level::Info,
                     "AXIOM offsite export mount was busy",
                     "A process still used an export mount after the session; it was detached with umount -l. The transfer itself is not affected. Check which process kept it busy.",
                     None,

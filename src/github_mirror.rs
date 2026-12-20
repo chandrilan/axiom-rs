@@ -265,6 +265,9 @@ impl<'a> Mirror<'a> {
             self.env
                 .notify
                 .notify(Level::Alert, "AXIOM GitHub mirror failed", reason, None);
+        } else if !ok {
+            // Alerted by an earlier run; the safety net must not repeat it.
+            crate::notify::note_known_failure();
         }
         if !ok {
             self.env

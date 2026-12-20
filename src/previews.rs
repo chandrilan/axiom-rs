@@ -185,6 +185,11 @@ impl<'a> Previews<'a> {
         }
         let status = output.status_number();
         failures += 1;
+        if failures < ALERT_AFTER || alerted > 0 {
+            // Below the threshold on purpose, or alerted by an earlier run:
+            // not a failure without an alert for the safety net (V-157, V-159).
+            crate::notify::note_known_failure();
+        }
         if failures >= ALERT_AFTER && alerted == 0 {
             let mut evidence = Evidence::begin(
                 &format!(

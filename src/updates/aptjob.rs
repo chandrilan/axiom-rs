@@ -70,18 +70,17 @@ pub fn run(
         }
         Mode::Deferred => {
             env.logger.warn(&policy.reason);
-            env.notify.notify(
-                Level::Alert,
-                "AXIOM apt updates deferred",
-                &policy.reason,
-                None,
-            );
+            let (level, text) =
+                crate::streak::level(env.paths, "apt-deferred", env.now, &policy.reason);
+            env.notify
+                .notify(level, "AXIOM apt updates deferred", &text, None);
             Ok(())
         }
         Mode::Apply if policy.docker => {
             let reason = "The plan contains Docker/containerd packages; they need the procedure of the server, so nothing is installed here.";
+            let (level, text) = crate::streak::level(env.paths, "apt-deferred", env.now, reason);
             env.notify
-                .notify(Level::Alert, "AXIOM apt updates deferred", reason, None);
+                .notify(level, "AXIOM apt updates deferred", &text, None);
             Ok(())
         }
         Mode::Apply => {
@@ -116,10 +115,16 @@ pub fn run(
                 env.notify
                     .notify(Level::Info, "AXIOM apt updates completed", &body, None);
             } else {
-                env.notify.notify(
-                    Level::Alert,
-                    "AXIOM apt updates completed with warnings",
+                let (level, text) = crate::streak::level(
+                    env.paths,
+                    "apt-warnings",
+                    env.now,
                     &format!("{body} Warnings: {}", problems.join(" ")),
+                );
+                env.notify.notify(
+                    level,
+                    "AXIOM apt updates completed with warnings",
+                    &text,
                     None,
                 );
             }

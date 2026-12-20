@@ -281,20 +281,58 @@ fn join_keys(keys: &[String]) -> String {
         .collect()
 }
 
-/// The check whose failure explains others (V-101) and the keys that are only
-/// its consequences: with Docker down, every container, stack and endpoint
-/// fails too.
-const ROOT_CAUSE: &str = "docker:daemon";
-const FOLLOW_UP_PREFIXES: [&str; 4] = ["docker:", "stacks:", "http:", "logs:"];
+/// A check whose failure explains others (V-101, V-163) and the keys that
+/// are only its consequences: with Docker down, every container, stack and
+/// endpoint fails too; without a successful nightly run, the age of every
+/// backup does.
+struct Cause {
+    root: &'static str,
+    /// Prefixes (or whole keys) of the consequences.
+    follow: &'static [&'static str],
+}
+
+const CAUSES: [Cause; 2] = [
+    Cause {
+        root: "docker:daemon",
+        follow: &["docker:", "stacks:", "http:", "logs:"],
+    },
+    Cause {
+        root: "run:missed",
+        follow: &[
+            "backup:manual-borg",
+            "backup:aio-borg",
+            "backup:timeshift",
+            "backup:archives",
+            "borgcheck:",
+        ],
+    },
+];
+
+impl Cause {
+    fn follows(&self, key: &str) -> bool {
+        key != self.root && self.follow.iter().any(|p| key.starts_with(p))
+    }
+}
 
 /// Splits `keys` into the ones to report on their own and the follow-ups of
-/// a failing root cause that is itself among them.
-fn split_follow_ups(keys: &[String]) -> (Vec<&String>, Vec<&String>) {
-    if !keys.iter().any(|k| k == ROOT_CAUSE) {
-        return (keys.iter().collect(), Vec::new());
-    }
-    keys.iter()
-        .partition(|k| *k == ROOT_CAUSE || !FOLLOW_UP_PREFIXES.iter().any(|p| k.starts_with(p)))
+/// a failing root cause that is itself among them or in `open` (a cause
+/// that is already reported and still failing).
+fn split_follow_ups<'a>(keys: &'a [String], open: &[String]) -> (Vec<&'a String>, Vec<&'a String>) {
+    keys.iter().partition(|k| {
+        !CAUSES.iter().any(|c| {
+            c.follows(k) && (keys.iter().any(|o| o == c.root) || open.iter().any(|o| o == c.root))
+        })
+    })
+}
+
+/// The keys of causes that are open (alerted, not recovered) in the store.
+fn open_roots(store: &Store) -> Vec<String> {
+    store
+        .entries
+        .iter()
+        .filter(|(k, e)| e.alerted > 0 && CAUSES.iter().any(|c| c.root == k.as_str()))
+        .map(|(k, _)| k.clone())
+        .collect()
 }
 
 impl Reporter<'_> {
@@ -330,17 +368,22 @@ impl Reporter<'_> {
         let entries = store.entries();
         // One cause, one entry: the consequences stand below it.
         let all: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
-        let (_, follow) = split_follow_ups(&all);
+        let (_, follow) = split_follow_ups(&all, &[]);
         let is_follow_up = |key: &String| follow.contains(&key);
         let new: Vec<&String> = eval.new.iter().filter(|k| !is_follow_up(k)).collect();
         let remind: Vec<&String> = eval.remind.iter().filter(|k| !is_follow_up(k)).collect();
-        let consequences = |body: &mut String| {
-            if !follow.is_empty() {
+        let consequences = |body: &mut String, cause: &Cause| {
+            let own: Vec<String> = follow
+                .iter()
+                .filter(|k| cause.follows(k))
+                .map(|k| (*k).clone())
+                .collect();
+            if !own.is_empty() {
                 let _ = writeln!(
                     body,
                     "    Consequences of the same cause ({}): {}",
-                    ROOT_CAUSE.replace(':', " "),
-                    join_keys(&follow.iter().map(|k| (*k).clone()).collect::<Vec<_>>())
+                    cause.root.replace(':', " "),
+                    join_keys(&own)
                 );
             }
         };
@@ -355,8 +398,8 @@ impl Reporter<'_> {
                     e.detail,
                     at(e.first, "%d.%m. %H:%M")
                 );
-                if key.as_str() == ROOT_CAUSE {
-                    consequences(&mut body);
+                if let Some(cause) = CAUSES.iter().find(|c| c.root == key.as_str()) {
+                    consequences(&mut body, cause);
                 }
             }
         }
@@ -371,8 +414,10 @@ impl Reporter<'_> {
                     e.detail,
                     duration(self.now - e.first)
                 );
-                if key.as_str() == ROOT_CAUSE && new.iter().all(|k| k.as_str() != ROOT_CAUSE) {
-                    consequences(&mut body);
+                if let Some(cause) = CAUSES.iter().find(|c| c.root == key.as_str())
+                    && new.iter().all(|k| k.as_str() != cause.root)
+                {
+                    consequences(&mut body, cause);
                 }
             }
         }
@@ -383,6 +428,9 @@ impl Reporter<'_> {
                     && !eval.new.contains(k)
                     && !eval.remind.contains(k)
                     && k.starts_with(VERSIONS_PREFIX) == versions
+                    && !CAUSES
+                        .iter()
+                        .any(|c| c.follows(k) && entries.get(c.root).is_some_and(|r| r.alerted > 0))
             })
             .collect();
         if !others.is_empty() {
@@ -409,9 +457,37 @@ impl Reporter<'_> {
         } else {
             (Level::Alert, Level::Info)
         };
+        // V-163: a consequence of a cause that is already reported and still
+        // open says nothing new; it counts as reported and gets no message.
+        let open = open_roots(store);
+        let mut eval = eval.clone();
+        let quiet: Vec<String> = {
+            let all: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
+            let (_, follow) = split_follow_ups(&all, &open);
+            follow
+                .into_iter()
+                .filter(|k| {
+                    !eval
+                        .new
+                        .iter()
+                        .chain(&eval.remind)
+                        .any(|o| CAUSES.iter().any(|c| c.follows(k) && c.root == o.as_str()))
+                })
+                .cloned()
+                .collect()
+        };
+        for key in &quiet {
+            if let Some(e) = store.entries.get_mut(key) {
+                e.alerted = self.now;
+                e.last_alert = self.now;
+            }
+        }
+        eval.new.retain(|k| !quiet.contains(k));
+        eval.remind.retain(|k| !quiet.contains(k));
+        let eval = &eval;
         if !eval.new.is_empty() || !eval.remind.is_empty() {
             let keys: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
-            let (main, _) = split_follow_ups(&keys);
+            let (main, _) = split_follow_ups(&keys, &[]);
             let main: Vec<String> = main.into_iter().cloned().collect();
             let subject = format!("Monitoring: {}", join_keys(&main));
             let body = self.alert_body(store, eval, versions);
@@ -490,17 +566,45 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
         out.push_str("monitor-open-problems: none\n");
     } else {
         let _ = writeln!(out, "monitor-open-problems: {}", open.len());
-        let mut lines: Vec<String> = open
-            .iter()
-            .map(|(key, e)| {
-                format!(
-                    "  {} since {}: {}",
-                    key.replace(':', " "),
-                    format_epoch(e.first, zone, "%F %H:%M"),
-                    e.detail
-                )
-            })
-            .collect();
+        let line = |key: &String, e: &Entry, indent: &str| {
+            format!(
+                "{indent}{} since {}: {}",
+                key.replace(':', " "),
+                format_epoch(e.first, zone, "%F %H:%M"),
+                e.detail
+            )
+        };
+        // V-163: what only follows from an open cause stands below it.
+        let running = fs::symlink_metadata(paths.run_marker()).is_ok();
+        let keys: Vec<String> = open.iter().map(|(k, _)| (*k).clone()).collect();
+        let (_, follow) = split_follow_ups(&keys, &[]);
+        let mut lines: Vec<String> = Vec::new();
+        for (key, e) in &open {
+            if follow.contains(key) {
+                continue;
+            }
+            let mut text = line(key, e, "  ");
+            if let Some(cause) = CAUSES.iter().find(|c| c.root == key.as_str()) {
+                let mut below: Vec<String> = open
+                    .iter()
+                    .filter(|(k, _)| cause.follows(k))
+                    .map(|(k, e)| line(k, e, "    "))
+                    .collect();
+                below.sort();
+                if !below.is_empty() {
+                    text.push_str(if running {
+                        "\n    (consequences; a run is in progress and may resolve them)"
+                    } else {
+                        "\n    (consequences of the same cause)"
+                    });
+                    for l in below {
+                        text.push('\n');
+                        text.push_str(&l);
+                    }
+                }
+            }
+            lines.push(text);
+        }
         lines.sort();
         for line in lines {
             let _ = writeln!(out, "{line}");

@@ -107,7 +107,10 @@ pub(super) fn notifier<'a>(
         &services.runner,
         &services.logger,
         paths.undelivered_dir(),
-    );
+    )
+    .with_damping(paths.state_dir().join("alert-damping"), || {
+        jiff::Timestamp::now().as_second()
+    });
     if !facts.active() {
         return Ok(notifier);
     }

@@ -309,23 +309,30 @@ impl Apps<'_> {
             return Ok(());
         };
         if let Err(reason) = self.backup_confirmed_today() {
-            self.notify(
-                Level::Alert,
-                "AXIOM app updates deferred",
-                &format!("{reason} The Nextcloud apps were not updated; run 'axiom aio backup' first or wait for the next run."),
+            // V-157: a deferral resolves itself; an alert only when it repeats.
+            let (level, text) = crate::streak::level(
+                self.env.paths,
+                "apps-deferred",
+                self.env.now,
+                &format!(
+                    "{reason} The Nextcloud apps were not updated; run 'axiom aio backup' first or wait for the next run."
+                ),
             );
+            self.notify(level, "AXIOM app updates deferred", &text);
             return Ok(());
         }
         let waited = self.wait_idle();
         if !waited.ready {
-            self.notify(
-                Level::Alert,
-                "AXIOM app updates deferred",
+            let (level, text) = crate::streak::level(
+                self.env.paths,
+                "apps-deferred",
+                self.env.now,
                 &format!(
                     "AIO is not healthy and idle (state: {}; {}). The Nextcloud apps were not updated.",
                     waited.last.state, waited.last.reason
                 ),
             );
+            self.notify(level, "AXIOM app updates deferred", &text);
             return Ok(());
         }
 

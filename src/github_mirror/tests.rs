@@ -143,6 +143,23 @@ fn a_failing_repository_does_not_stop_the_others_and_alerts_once() {
 }
 
 #[test]
+fn a_repeated_failure_is_known_to_the_safety_net() {
+    // V-159: the second failing run exits 1 without an alert of its own;
+    // the safety net of `cli::run` must see it as already reported.
+    let mut rig = Rig::new();
+    rig.script.broken = vec!["chandrilan/axiom-rs.git"];
+    let start = crate::notify::reports_made();
+    assert!(!rig.run(&pages(&[TWO])));
+    assert_eq!(
+        crate::notify::reports_made(),
+        start,
+        "first: own alert only"
+    );
+    assert!(!rig.run(&pages(&[TWO])));
+    assert_eq!(crate::notify::reports_made(), start + 1, "second: known");
+}
+
+#[test]
 fn nothing_runs_without_the_mount_and_a_token_that_only_the_owner_can_read() {
     let mut rig = Rig::new();
     rig.script.mounted = false;

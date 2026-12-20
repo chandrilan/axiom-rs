@@ -468,6 +468,27 @@ pub(super) fn raid(ctx: &Ctx) -> Vec<CheckResult> {
     }
 }
 
+/// Whether the machine suffers from its load: little memory available or
+/// the swap nearly full (V-157). `None`: it only works hard.
+fn strain(ctx: &Ctx) -> Option<String> {
+    let meminfo = fs::read_to_string(ctx.paths.proc_dir().join("meminfo")).ok()?;
+    let kb = |name: &str| {
+        meminfo
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .and_then(|r| r.split_whitespace().next())
+            .and_then(|v| v.parse::<u64>().ok())
+    };
+    if let Some(available) = kb("MemAvailable:")
+        && available / 1024 < ctx.options.limits.memory_min_mb
+    {
+        return Some(format!("only {} MB of memory available", available / 1024));
+    }
+    let (total, free) = (kb("SwapTotal:")?, kb("SwapFree:")?);
+    (total > 0 && free.saturating_mul(10) < total)
+        .then(|| format!("swap {} percent used", (total - free) * 100 / total))
+}
+
 pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let cores: u64 = succeeded(ctx, "nproc", &[], 5)
@@ -484,13 +505,20 @@ pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
             // Over the limit for `LOAD_MINUTES` (the monitor runs every 10 minutes).
             let runs = u32::try_from(ctx.settings.load_minutes.div_ceil(10)).unwrap_or(3);
             let expected = crate::monitor::expect::active(&ctx.paths, ctx.now);
-            if let Some(phase) = expected.filter(|_| value > limit) {
+            // V-157 (5): load is the purpose of the server (import,
+            // transcoding, borg reading); it is an alarm only when the
+            // machine suffers: little memory or the swap nearly full.
+            let strain = strain(ctx);
+            if value > limit && strain.is_none() {
+                out.push(CheckResult::ok("res:load"));
+            } else if let Some(phase) = expected.filter(|_| value > limit) {
                 if value > limit * 2.0 {
                     out.push(CheckResult::fail_after(
                         "res:load",
                         &format!(
-                            "15 minute load {text} on {cores} cores is above even the expected load phase (limit {:.1})",
-                            limit * 2.0
+                            "15 minute load {text} on {cores} cores is above even the expected load phase (limit {:.1}), {}",
+                            limit * 2.0,
+                            strain.as_deref().unwrap_or("under strain")
                         ),
                         runs,
                     ));
@@ -501,7 +529,10 @@ pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
             } else if value > limit {
                 out.push(CheckResult::fail_after(
                     "res:load",
-                    &format!("15 minute load {text} on {cores} cores"),
+                    &format!(
+                        "15 minute load {text} on {cores} cores, {}",
+                        strain.as_deref().unwrap_or("under strain")
+                    ),
                     runs,
                 ));
             } else {

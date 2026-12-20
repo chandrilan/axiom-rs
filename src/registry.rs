@@ -109,6 +109,18 @@ pub const ITEMS: &[Item] = &[
         "a monitor message could not be delivered",
     ),
     item(
+        "streaks",
+        State,
+        "streak",
+        "nights in a row of self-resolving events (V-157)",
+    ),
+    item(
+        "alert-damping",
+        State,
+        "notify",
+        "alerts sent in the last day (V-157): the same alert is sent once a day",
+    ),
+    item(
         "format",
         State,
         "stateformat",

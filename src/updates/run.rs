@@ -134,12 +134,16 @@ impl Updates<'_> {
     fn defer(&mut self, reason: &str) -> std::result::Result<(), RunFailure> {
         self.final_stages()?;
         self.finish_marker();
-        self.env.notify.notify(
-            Level::Alert,
-            "AXIOM updates deferred",
+        // V-157: a deferral resolves itself; an alert only when it repeats.
+        let (level, text) = crate::streak::level(
+            self.env.paths,
+            "updates-deferred",
+            self.env.now,
             &format!("{reason} {}", self.crowdsec_reason),
-            None,
         );
+        self.env
+            .notify
+            .notify(level, "AXIOM updates deferred", &text, None);
         self.env.logger.info(&format!("Updates deferred: {reason}"));
         Ok(())
     }

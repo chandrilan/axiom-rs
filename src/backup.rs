@@ -1053,15 +1053,19 @@ impl<'a> Backup<'a> {
                 .warn(&format!("Backup completed with warnings: {result}"));
             self.history_bkp("warn", seconds);
             self.incident(&format!("Backup completed with warnings: {result}"));
-            self.env.notify.notify(
-                Level::Alert,
-                "AXIOM backup completed with warnings",
+            // V-157: the archive exists; warnings are an alert only when they repeat.
+            let (level, text) = crate::streak::level(
+                self.env.paths,
+                "backup-warnings",
+                self.env.now,
                 &format!(
                     "{} The backup archive was created, but review the Borg output.",
                     crate::error::sentence(&result)
                 ),
-                None,
             );
+            self.env
+                .notify
+                .notify(level, "AXIOM backup completed with warnings", &text, None);
             let _ = self.state.finish(self.run_id());
             return Ok(());
         }

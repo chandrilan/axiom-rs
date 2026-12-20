@@ -280,6 +280,101 @@ fn nightly_collects_info_but_alerts_go_out_immediately() {
 }
 
 #[test]
+fn the_same_alert_goes_out_once_a_day_and_the_next_one_tells_the_count() {
+    // V-157 (4): "offsite transfer refused" came six times in two hours.
+    let f = fixture(FakeHttp::with(vec![Ok(200), Ok(200), Ok(200)]));
+    let clock = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(1_000_000));
+    let now = std::sync::Arc::clone(&clock);
+    let n = notifier(&f).with_damping(f.dir.path().join("state/alert-damping"), move || {
+        now.load(Ordering::Relaxed)
+    });
+    let text = "refused: /srv/export/x is missing";
+    assert_eq!(
+        n.notify(Level::Alert, "AXIOM offsite refused", text, None),
+        Channel::Matrix
+    );
+    for minutes in [5, 65, 125] {
+        clock.store(1_000_000 + minutes * 60, Ordering::Relaxed);
+        assert_ne!(
+            n.notify(Level::Alert, "AXIOM offsite refused", text, None),
+            Channel::None,
+            "counts as delivered"
+        );
+    }
+    assert_eq!(f.http.requests.lock().unwrap().len(), 1, "one message");
+    // Another cause under the same subject is not hidden.
+    assert_eq!(
+        n.notify(
+            Level::Alert,
+            "AXIOM offsite refused",
+            "refused: disk full",
+            None
+        ),
+        Channel::Matrix
+    );
+    // A day later the alert comes again and says how often it was held back.
+    clock.store(1_000_000 + 25 * 3600, Ordering::Relaxed);
+    assert_eq!(
+        n.notify(Level::Alert, "AXIOM offsite refused", text, None),
+        Channel::Matrix
+    );
+    let requests = f.http.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(
+        requests[2].2.contains("suppressed 3 times"),
+        "{}",
+        requests[2].2
+    );
+}
+
+#[test]
+fn an_alert_nobody_received_does_not_start_the_day_of_silence() {
+    let f = fixture(FakeHttp::with(vec![]));
+    f.runner.push(Output::exited(1, "", "no mail"));
+    let n = notifier(&f).with_damping(f.dir.path().join("alert-damping"), || 1_000_000);
+    assert_eq!(n.notify(Level::Alert, "Broken", "x", None), Channel::None);
+    assert!(
+        !f.dir.path().join("alert-damping").exists()
+            || std::fs::read_to_string(f.dir.path().join("alert-damping"))
+                .unwrap()
+                .is_empty()
+    );
+}
+
+#[test]
+fn an_alert_after_a_stop_signal_says_interrupted_and_names_the_state() {
+    // V-160: the operator's Ctrl-C is no "failed".
+    let f = fixture(FakeHttp::with(vec![Ok(200), Ok(200)]));
+    let n = notifier(&f);
+    {
+        let _stop = crate::signals::pretend_stop(2);
+        n.notify(
+            Level::Alert,
+            "AXIOM Nextcloud app update failed",
+            "The apps may be half updated.",
+            None,
+        );
+    }
+    n.notify(Level::Alert, "AXIOM Nextcloud app update failed", "x", None);
+    let requests = f.http.requests.lock().unwrap();
+    assert!(
+        requests[0].2.contains("app update interrupted"),
+        "{}",
+        requests[0].2
+    );
+    assert!(
+        requests[0].2.contains("Stopped by SIGINT"),
+        "{}",
+        requests[0].2
+    );
+    assert!(
+        requests[1].2.contains("app update failed"),
+        "{}",
+        requests[1].2
+    );
+}
+
+#[test]
 fn notify_both_uses_both_channels_even_during_the_nightly_run() {
     let f = fixture(FakeHttp::with(vec![Ok(200)]));
     f.runner.push(Output::exited(0, "", ""));

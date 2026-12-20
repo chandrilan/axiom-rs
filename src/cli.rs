@@ -44,7 +44,7 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let alerts_before = crate::notify::alerts_sent();
+    let alerts_before = crate::notify::reports_made();
     let mut tee = Tee {
         inner: err,
         seen: Vec::new(),
@@ -65,7 +65,7 @@ pub fn run(
             &words,
             unattended,
             alerts_before,
-            crate::notify::alerts_sent(),
+            crate::notify::reports_made(),
         ) {
             let text = String::from_utf8_lossy(&tee.seen).into_owned();
             ops::unreported_failure(paths, owner, clock, &words.join(" "), code, &text);

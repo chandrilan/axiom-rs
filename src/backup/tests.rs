@@ -553,7 +553,7 @@ fn a_critical_borg_create_restores_the_services_and_skips_prune_and_compact() {
 }
 
 #[test]
-fn borg_warnings_finish_the_run_with_an_alert() {
+fn borg_warnings_finish_the_run_with_a_report_and_an_alert_only_when_they_repeat() {
     let w = World::new();
     w.fake.borg_status("create", 1);
     w.execute().unwrap();
@@ -561,7 +561,7 @@ fn borg_warnings_finish_the_run_with_an_alert() {
     assert_eq!(sent.len(), 1);
     assert_eq!(
         (sent[0].0, sent[0].1.as_str()),
-        (Level::Alert, "AXIOM backup completed with warnings")
+        (Level::Info, "AXIOM backup completed with warnings")
     );
     assert!(sent[0].2.starts_with("create=1, prune=0,"));
     assert!(

@@ -57,6 +57,7 @@ pub mod state;
 pub mod stateformat;
 pub mod stateview;
 pub mod storage;
+pub mod streak;
 pub mod tick;
 pub mod timefmt;
 pub mod timeshift;

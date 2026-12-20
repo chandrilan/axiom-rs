@@ -420,7 +420,7 @@ fn a_busy_aio_repository_defers_the_reboot() {
     let (level, title, text) = sent.last().unwrap();
     assert_eq!(
         (*level, title.as_str()),
-        (Level::Alert, "AXIOM reboot deferred")
+        (Level::Info, "AXIOM reboot deferred")
     );
     assert_eq!(
         text,

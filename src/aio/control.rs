@@ -420,15 +420,18 @@ impl<'a> Control<'a> {
                 }
             }
             other => {
-                self.env.notify.notify(
-                    crate::notify::Level::Alert,
-                    "Nextcloud AIO restart deferred",
+                let (level, text) = crate::streak::level(
+                    self.env.paths,
+                    "aio-restart-deferred",
+                    self.env.now,
                     &format!(
                         "AIO is in state {other} ({}); AXIOM will not issue a start request from an unverified state.",
                         state.reason
                     ),
-                    None,
                 );
+                self.env
+                    .notify
+                    .notify(level, "Nextcloud AIO restart deferred", &text, None);
                 false
             }
         };

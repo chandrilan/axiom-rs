@@ -454,12 +454,18 @@ impl<'a> Reboot<'a> {
         match self.locks.repository("aio-borg", Mode::Exclusive) {
             Ok(Some(lock)) => self.repository = Some(lock),
             Ok(None) => {
-                self.env.notify.notify(
-                    Level::Alert,
-                    "AXIOM reboot deferred",
-                    &format!("The AIO Borg repository is busy; the required reboot ({reasons}) was not prepared and is retried at the next run."),
-                    None,
+                // V-157: a busy repository resolves itself; an alert only when it repeats.
+                let (urgency, note) = crate::streak::level(
+                    self.env.paths,
+                    "reboot-deferred",
+                    self.env.now,
+                    &format!(
+                        "The AIO Borg repository is busy; the required reboot ({reasons}) was not prepared and is retried at the next run."
+                    ),
                 );
+                self.env
+                    .notify
+                    .notify(urgency, "AXIOM reboot deferred", &note, None);
                 logger.info("Reboot deferred because the AIO Borg repository is busy.");
                 return Ok(());
             }

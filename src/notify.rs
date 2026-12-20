@@ -21,11 +21,28 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 /// `cli::run` looks whether a failed job said anything.
 static ALERTS_SENT: AtomicU32 = AtomicU32::new(0);
 
+/// Failures this process ended with that are already alerted: the job's own
+/// state says it is failing since an earlier run (V-159).
+static KNOWN_FAILURES: AtomicU32 = AtomicU32::new(0);
+
 /// How many alerts this process has sent so far (delivered or kept as
 /// undelivered).
 #[must_use]
 pub fn alerts_sent() -> u32 {
     ALERTS_SENT.load(Ordering::Relaxed)
+}
+
+/// A job whose failure is not new says so here: its own state already holds
+/// "failed" and an earlier run alerted, so the safety net of `cli::run` must
+/// not repeat it on every run (V-159).
+pub fn note_known_failure() {
+    KNOWN_FAILURES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Alerts sent plus known failures noted: what the safety net compares.
+#[must_use]
+pub fn reports_made() -> u32 {
+    alerts_sent().saturating_add(KNOWN_FAILURES.load(Ordering::Relaxed))
 }
 use std::time::Duration;
 
@@ -300,6 +317,95 @@ impl Notify for RecordingNotify {
 type Sleep = Box<dyn Fn(Duration) + Send + Sync>;
 type NightlySink = Box<dyn Fn(&str, &str) + Send + Sync>;
 
+enum DampingAnswer {
+    /// Sent less than a day ago; this many repeats so far.
+    Suppress(u64),
+    /// Goes out now; `suppressed` repeats happened since the last one.
+    Send { key: String, suppressed: u64 },
+}
+
+impl Damping {
+    fn key(subject: &str, text: &str) -> String {
+        let headline = text
+            .split("\nEvidence: ")
+            .next()
+            .and_then(|t| t.lines().next())
+            .unwrap_or("");
+        format!("{subject} | {headline}")
+            .replace(['\t', '\n', '\r'], " ")
+            .chars()
+            .take(300)
+            .collect()
+    }
+
+    fn read(&self) -> Vec<Damped> {
+        std::fs::read_to_string(&self.file)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let mut f = line.split('\t');
+                let (first, sent, suppressed, key) = (f.next()?, f.next()?, f.next()?, f.next()?);
+                Some(Damped {
+                    key: key.to_owned(),
+                    first: first.parse().ok()?,
+                    sent: sent.parse().ok()?,
+                    suppressed: suppressed.parse().ok()?,
+                })
+            })
+            .collect()
+    }
+
+    fn write(&self, entries: &[Damped]) {
+        let mut body = String::new();
+        for e in entries {
+            let _ = writeln!(body, "{}\t{}\t{}\t{}", e.first, e.sent, e.suppressed, e.key);
+        }
+        if let Some(dir) = self.file.parent() {
+            let _ = fsutil::create_private_dir(dir);
+        }
+        let _ = fsutil::write_atomic(&self.file, body.as_bytes(), 0o600);
+    }
+
+    fn check(&self, subject: &str, text: &str) -> DampingAnswer {
+        let key = Self::key(subject, text);
+        let now = (self.now)();
+        let mut entries = self.read();
+        entries.retain(|e| now - e.sent < DAMPING_FORGET);
+        if let Some(entry) = entries.iter_mut().find(|e| e.key == key)
+            && now - entry.sent < DAMPING_WINDOW
+        {
+            entry.suppressed += 1;
+            let count = entry.suppressed;
+            self.write(&entries);
+            return DampingAnswer::Suppress(count);
+        }
+        let suppressed = entries
+            .iter()
+            .find(|e| e.key == key)
+            .map_or(0, |e| e.suppressed);
+        DampingAnswer::Send { key, suppressed }
+    }
+
+    fn sent(&self, key: &str) {
+        let now = (self.now)();
+        let mut entries = self.read();
+        entries.retain(|e| now - e.sent < DAMPING_FORGET);
+        match entries.iter_mut().find(|e| e.key == key) {
+            Some(entry) => {
+                entry.sent = now;
+                entry.suppressed = 0;
+            }
+            None => entries.push(Damped {
+                key: key.to_owned(),
+                first: now,
+                sent: now,
+                suppressed: 0,
+            }),
+        }
+        self.write(&entries);
+    }
+}
+
 /// Sends notifications.
 pub struct Notifier<'a> {
     settings: Settings,
@@ -311,6 +417,26 @@ pub struct Notifier<'a> {
     counter: AtomicU32,
     matrix_stopped: AtomicBool,
     nightly_sink: Option<NightlySink>,
+    damping: Option<Damping>,
+}
+
+/// V-157: the same alert (subject and first line) is sent once in this time;
+/// what repeats meanwhile is only counted.
+const DAMPING_WINDOW: i64 = 24 * 3600;
+/// An entry nobody repeated for this long is forgotten.
+const DAMPING_FORGET: i64 = 7 * 24 * 3600;
+
+struct Damping {
+    file: PathBuf,
+    now: Box<dyn Fn() -> i64 + Send + Sync>,
+}
+
+/// One line of the damping file: key, first seen, last sent, suppressed since.
+struct Damped {
+    key: String,
+    first: i64,
+    sent: i64,
+    suppressed: u64,
 }
 
 impl<'a> Notifier<'a> {
@@ -334,7 +460,23 @@ impl<'a> Notifier<'a> {
             counter: AtomicU32::new(0),
             matrix_stopped: AtomicBool::new(false),
             nightly_sink: None,
+            damping: None,
         }
+    }
+
+    /// Alerts with the same subject and first line go out once a day;
+    /// `file` keeps the count between runs, `now` is the clock (V-157).
+    #[must_use]
+    pub fn with_damping(
+        mut self,
+        file: PathBuf,
+        now: impl Fn() -> i64 + Send + Sync + 'static,
+    ) -> Self {
+        self.damping = Some(Damping {
+            file,
+            now: Box::new(now),
+        });
+        self
     }
 
     /// Replaces the sleep between Matrix attempts (tests).
@@ -378,6 +520,23 @@ impl<'a> Notifier<'a> {
         let subject = self.clean_subject(subject);
         let text = self.logger.redactor().apply(text);
         let html = html.map(|h| self.logger.redactor().apply(h));
+        // V-160: what fails because the operator stopped the run is an
+        // interruption with a state, not a fault.
+        let (subject, text, html) = match crate::signals::pending() {
+            Some(signal) if level == Level::Alert => (
+                if subject.contains(" failed") {
+                    subject.replacen(" failed", " interrupted", 1)
+                } else {
+                    format!("{subject} (interrupted)")
+                },
+                format!(
+                    "Stopped by {}; the state at this point: {text}",
+                    crate::signals::name(signal)
+                ),
+                None,
+            ),
+            _ => (subject, text, html),
+        };
         if collect
             && level == Level::Info
             && let Some(sink) = &self.nightly_sink
@@ -388,20 +547,66 @@ impl<'a> Notifier<'a> {
         if level == Level::Alert {
             ALERTS_SENT.fetch_add(1, Ordering::Relaxed);
         }
+        let mut text = text;
+        let mut damped_key = None;
+        // The monitor has its own damping (threshold, reminder interval).
+        if level == Level::Alert
+            && !subject.starts_with("Monitoring:")
+            && let Some(damping) = &self.damping
+        {
+            match damping.check(&subject, &text) {
+                DampingAnswer::Suppress(count) => {
+                    self.logger.info(&format!(
+                        "Alert \"{subject}\" was sent less than a day ago; not repeated ({count} suppressed)."
+                    ));
+                    if let Some(sink) = &self.nightly_sink {
+                        sink("Alert suppressed", &subject);
+                    }
+                    return Channel::Nightly;
+                }
+                DampingAnswer::Send { key, suppressed } => {
+                    if suppressed > 0 {
+                        let _ = write!(
+                            text,
+                            "\n\n(The same alert was suppressed {suppressed} times in the last day.)"
+                        );
+                    }
+                    damped_key = Some(key);
+                }
+            }
+        }
         let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let channel = self.send_everywhere(level, &subject, &text, html.as_deref(), number);
+        // Only an alert somebody received starts the day of silence.
+        if channel != Channel::None
+            && let (Some(damping), Some(key)) = (&self.damping, damped_key)
+        {
+            damping.sent(&key);
+        }
+        channel
+    }
+
+    fn send_everywhere(
+        &self,
+        level: Level,
+        subject: &str,
+        text: &str,
+        html: Option<&str>,
+        number: u32,
+    ) -> Channel {
         let matrix_stopped = self.matrix_stopped.load(Ordering::Relaxed);
-        if !matrix_stopped && self.send_matrix(level, &subject, &text, html.as_deref(), number) {
+        if !matrix_stopped && self.send_matrix(level, subject, text, html, number) {
             return Channel::Matrix;
         }
         let body = if matrix_stopped {
-            text.clone()
+            text.to_owned()
         } else {
             format!("{text}\n\n{MAIL_FOOTER}")
         };
-        if self.send_mail(level, &subject, &body) {
+        if self.send_mail(level, subject, &body) {
             return Channel::Mail;
         }
-        self.keep_undelivered(level, &subject, &text, number);
+        self.keep_undelivered(level, subject, text, number);
         Channel::None
     }
 

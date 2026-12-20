@@ -354,11 +354,16 @@ fn archives_saved(ctx: &Ctx) -> Option<CheckResult> {
             "no archive manifest is recorded yet",
         ));
     };
+    // V-163: like the other backup ages, what is old because the nightly run
+    // is paused (or just was) is no alarm; a missing archive still is.
+    let on_hold = paused(ctx, "nightly");
+    let floor = pause_end(ctx, "nightly");
     let late: Vec<String> = expected
         .iter()
         .filter_map(|name| match times.get(name) {
             None => Some(format!("{name} (never)")),
-            Some(at) => match marker_age(ctx.now, *at) {
+            Some(at) => match marker_age(ctx.now, (*at).max(floor)) {
+                Some(_) if on_hold => None,
                 Some(age) if age <= ctx.options.limits.backup_max_hours * 3600 => None,
                 Some(age) => Some(format!("{name} ({} h)", age / 3600)),
                 None => Some(format!("{name} (dated in the future)")),
@@ -432,7 +437,12 @@ fn aio_backup(ctx: &Ctx, marker: &Path) -> CheckResult {
     }
     let window =
         Duration::from_secs(u64::try_from(ctx.options.limits.backup_max_hours * 3600).unwrap_or(0));
-    if recent_file(&repo, 1, window) || paused(ctx, "nightly") {
+    // V-163: after a pause the next run is awaited, counted from its end.
+    let pause_floor = pause_end(ctx, "nightly");
+    if recent_file(&repo, 1, window)
+        || paused(ctx, "nightly")
+        || (pause_floor > 0 && ctx.now - pause_floor <= ctx.options.limits.backup_max_hours * 3600)
+    {
         CheckResult::ok(key)
     } else {
         CheckResult::fail_now(

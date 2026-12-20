@@ -285,6 +285,77 @@ fn status_lists_open_and_pending_problems() {
     );
 }
 
+#[test]
+fn status_puts_the_consequences_of_a_missed_nightly_run_below_their_cause() {
+    // V-163: seven open problems from one cause are one cause with its
+    // consequences, and a run in progress is said to be on its way to fix them.
+    let bench = Bench::new();
+    bench.write(
+        "var/lib/axiom/monitor-state.tsv",
+        "run:missed\t3\t1796890000\t1796890100\t1796890100\t1796899000\tno successful nightly run for 51 h\nbackup:manual-borg\t3\t1796890000\t1796890100\t1796890100\t1796899000\tno confirmed local backup for 51 h\nbackup:aio-borg\t3\t1796890000\t1796890100\t1796890100\t1796899000\tno confirmed AIO backup for 51 h\ndisk:/\t3\t1796890000\t1796890100\t1796890100\t1796899000\t93 percent used\n",
+    );
+    let text = monitor::status(&bench.paths, &berlin(), NOW);
+    assert!(text.contains("monitor-open-problems: 4\n"), "{text}");
+    assert!(
+        text.contains("  run missed since 2026-12-10 09:06: no successful nightly run for 51 h\n    (consequences of the same cause)\n    backup aio-borg since"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\n  disk / since"),
+        "unrelated stays on top: {text}"
+    );
+    assert!(!text.contains("\n  backup manual-borg"), "{text}");
+    bench.write("var/lib/axiom/active-run", "format = 1\n");
+    let text = monitor::status(&bench.paths, &berlin(), NOW);
+    assert!(
+        text.contains("a run is in progress and may resolve them"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_consequence_of_an_open_cause_gets_no_message_of_its_own() {
+    let settings = Settings::default();
+    let bench = Bench::new();
+    let zone = berlin();
+    let mut store = Store::default();
+    let report = |store: &mut Store, results: &[CheckResult]| {
+        let eval = store.evaluate(results, &settings, NOW, &redact);
+        Reporter {
+            paths: &bench.paths,
+            notify: &bench.notify,
+            logger: &bench.logger,
+            hostname: "srv",
+            zone: &zone,
+            now: NOW,
+        }
+        .report(store, &eval);
+    };
+    report(
+        &mut store,
+        &[CheckResult::fail_now(
+            "run:missed",
+            "no successful nightly run",
+        )],
+    );
+    assert_eq!(bench.notify.sent().len(), 1);
+    report(
+        &mut store,
+        &[
+            CheckResult::fail_now("run:missed", "no successful nightly run"),
+            CheckResult::fail_now("backup:aio-borg", "no confirmed AIO backup"),
+            CheckResult::fail_now("disk:/", "93 percent used"),
+        ],
+    );
+    let sent = bench.notify.sent();
+    assert_eq!(sent.len(), 2, "one message for the disk only: {sent:?}");
+    assert!(sent[1].2.contains("disk /") && !sent[1].2.contains("aio-borg: "));
+    assert!(
+        store.entries()["backup:aio-borg"].alerted > 0,
+        "counts as reported"
+    );
+}
+
 // --- the real server -------------------------------------------------------
 
 fn df_reply(text: &str, row: usize) -> String {
@@ -639,7 +710,7 @@ fn resources_load_and_memory() {
     let results = run_checks(&b, false);
     assert_eq!(
         detail(&results, "res:load"),
-        "15 minute load 9.50 on 4 cores"
+        "15 minute load 9.50 on 4 cores, only 100 MB of memory available"
     );
     assert_eq!(
         detail(&results, "res:memory"),
@@ -1422,6 +1493,8 @@ fn a_storage_node_is_checked_for_what_a_pi_keeps_and_not_for_services() {
 #[test]
 fn load_needs_its_minutes_and_a_marked_phase_doubles_the_limit() {
     let b = server();
+    let strained = "MemAvailable: 4000000 kB\nSwapTotal: 8000000 kB\nSwapFree: 500000 kB\n";
+    b.write("proc/meminfo", strained);
     b.write("proc/loadavg", "9.00 9.00 9.50 1/100 1\n");
     let results = run_checks(&b, false);
     // 30 minutes at one run per 10 minutes: three runs, not the default two.
@@ -1441,7 +1514,13 @@ fn load_needs_its_minutes_and_a_marked_phase_doubles_the_limit() {
     b.write("proc/loadavg", "9.00 9.00 9.50 1/100 1\n");
     assert!(super::expect::active(&b.paths, NOW + 22 * 86_400).is_none());
     super::expect::clear(&b.paths).unwrap();
-    assert!(!find(&run_checks(&b, false), "res:load").ok);
+    // V-157 (5): the machine suffering is an alarm, working hard is not.
+    assert_eq!(
+        detail(&run_checks(&b, false), "res:load"),
+        "15 minute load 9.50 on 4 cores, swap 93 percent used"
+    );
+    b.write("proc/meminfo", "MemAvailable: 4000000 kB\n");
+    assert!(find(&run_checks(&b, false), "res:load").ok, "load alone");
     assert!(super::expect::set(&b.paths, &zone, NOW, "100d", "").is_err());
 }
 
@@ -1900,6 +1979,57 @@ fn a_configured_archive_that_was_left_out_or_is_old_fails_the_archive_check() {
         "{text}"
     );
     assert!(!text.contains("s0"), "{text}");
+}
+
+#[test]
+fn a_pause_of_the_nightly_run_does_not_open_the_archive_check_when_it_ends() {
+    use std::fmt::Write as _;
+    // V-163: the archive ages are old because the run was postponed; ten
+    // minutes after the end of the pause they must not alarm at once.
+    let b = server();
+    let path = "etc/axiom/config.toml";
+    let config = std::fs::read_to_string(b.dir.path().join(path)).unwrap();
+    let mut config = config.replacen("targets = [\n]", "targets = [\"/srv\"]", 1);
+    for (n, line) in config
+        .clone()
+        .lines()
+        .filter(|l| l.starts_with("file = "))
+        .enumerate()
+    {
+        let _ = write!(
+            config,
+            "\n[[service]]\nname = \"s{n}\"\ncompose = {}\npaths = [\"/srv/s{n}\"]\n",
+            line.trim_start_matches("file = ")
+        );
+    }
+    b.write(path, &config);
+    let old = 1_796_700_000;
+    let mut manifest = String::from("format=1\nrest\t1796700000\n");
+    for n in 0..config.matches("[[service]]").count() {
+        let _ = writeln!(manifest, "s{n}\t{old}");
+    }
+    b.write("var/lib/axiom/last-backup-archives", &manifest);
+    let state = |until: i64| {
+        b.write(
+            "var/lib/axiom/schedule-state",
+            &format!(
+                "format=1\nnightly|2026-12-09T03:00|1796700000|paused|{until}|1796600000|import\n"
+            ),
+        );
+    };
+    state(999_999_999_999);
+    assert!(find(&run_checks(&b, false), "backup:archives").ok, "paused");
+    state(NOW - 600);
+    assert!(
+        find(&run_checks(&b, false), "backup:archives").ok,
+        "ten minutes after the end of the pause"
+    );
+    state(NOW - 100 * 3600);
+    assert!(
+        detail(&run_checks(&b, false), "backup:archives")
+            .starts_with("configured archives not saved recently"),
+        "long after the pause it alarms again"
+    );
 }
 
 #[test]

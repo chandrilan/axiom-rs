@@ -237,7 +237,7 @@ fn a_plan_with_removals_waits_for_the_operator() {
     let (level, title, text) = sent.last().unwrap();
     assert_eq!(
         (*level, title.as_str()),
-        (Level::Alert, "AXIOM updates deferred")
+        (Level::Info, "AXIOM updates deferred")
     );
     assert!(text.starts_with("The plan would remove packages"), "{text}");
     assert!(!rig.calls().iter().any(|c| c == DIST));
@@ -1328,7 +1328,7 @@ mod apt_job {
         let (level, title, _) = sent.last().unwrap();
         assert_eq!(
             (*level, title.as_str()),
-            (Level::Alert, "AXIOM apt updates deferred")
+            (Level::Info, "AXIOM apt updates deferred")
         );
     }
 

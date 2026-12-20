@@ -358,7 +358,7 @@ fn without_an_aio_backup_of_today_the_apps_wait() {
     rig.marker(SATURDAY - 2 * 86_400);
     rig.run(None, false).unwrap();
     let sent = rig.sent();
-    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(sent[0].0, Level::Info, "V-157: the first night is no alert");
     assert_eq!(sent[0].1, "AXIOM app updates deferred");
     assert_eq!(
         crate::testing::headline(&sent[0].2),

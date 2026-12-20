@@ -120,6 +120,23 @@ fn an_alert_nobody_received_is_said_again_at_the_next_failure() {
 }
 
 #[test]
+fn failures_below_the_threshold_and_after_the_alert_are_known_to_the_safety_net() {
+    // V-159: a failing run that sends no alert of its own must not make the
+    // safety net of `cli::run` say "failed without an alert" every time.
+    let rig = Rig::new();
+    answer(&rig.runner, OCC, 1, "boom\n");
+    let start = crate::notify::reports_made();
+    assert!(!rig.run(true, Tick::default()));
+    assert_eq!(crate::notify::reports_made(), start + 1, "below threshold");
+    for _ in 0..3 {
+        assert!(!rig.run(true, Tick::default()));
+    }
+    // Runs 2 and 4 are silent (known); run 3 alerts through the notifier,
+    // which the recording fake does not count.
+    assert_eq!(crate::notify::reports_made(), start + 3);
+}
+
+#[test]
 fn failures_are_counted_alerted_once_and_cleared_by_a_success() {
     let rig = Rig::new();
     answer(&rig.runner, OCC, 1, "boom\n");
