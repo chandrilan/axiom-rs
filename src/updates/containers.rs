@@ -178,12 +178,16 @@ pub(super) struct Verdict {
     pub bad: Vec<String>,
     /// Still starting (health check not yet answered).
     pub starting: Vec<String>,
+    /// Compose files of which no container was seen at all (V-188): such a
+    /// project was not judged, which is not the same as healthy.
+    pub unjudged: Vec<String>,
 }
 
 /// Judges `docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}|{{.Label ..}}'`
 /// for the containers whose Compose file is one of `files`.
 pub(super) fn judge(text: &str, files: &[&String]) -> Verdict {
     let mut verdict = Verdict::default();
+    let mut seen: Vec<&str> = Vec::new();
     for line in text.lines() {
         let mut f = line.splitn(4, '|');
         let (Some(name), Some(state), Some(status), Some(labels)) =
@@ -191,10 +195,14 @@ pub(super) fn judge(text: &str, files: &[&String]) -> Verdict {
         else {
             continue;
         };
-        if !labels
-            .split(',')
-            .any(|l| files.iter().any(|file| file.as_str() == l))
-        {
+        let mut mine = false;
+        for label in labels.split(',') {
+            if files.iter().any(|file| file.as_str() == label) {
+                mine = true;
+                seen.push(label);
+            }
+        }
+        if !mine {
             continue;
         }
         let exited_badly = state == "exited"
@@ -209,12 +217,37 @@ pub(super) fn judge(text: &str, files: &[&String]) -> Verdict {
             verdict.starting.push(name.to_owned());
         }
     }
+    verdict.unjudged = files
+        .iter()
+        .filter(|file| !seen.contains(&file.as_str()))
+        .map(|file| (*file).clone())
+        .collect();
     verdict
 }
 
 impl Updates<'_> {
     fn docker_call(&self, limit: Duration, args: &[&str]) -> Output {
         docker(self.env, limit, args)
+    }
+
+    /// V-188: a Compose file without any matching container was not checked;
+    /// that is said aloud instead of passing as healthy.
+    fn warn_unjudged(&self, files: &[String]) {
+        if files.is_empty() {
+            return;
+        }
+        let list = files.join(" ");
+        self.env.logger.warn(&format!(
+            "No container of these Compose files was found by its label, so they were not checked: {list}."
+        ));
+        self.env.notify.notify(
+            Level::Alert,
+            "AXIOM container check saw no container",
+            &format!(
+                "After the update no container carrying the label of these Compose files was found, so their health was not checked: {list}. Check the path spelling of the file (symlink, different -f path) or the stack by hand."
+            ),
+            None,
+        );
     }
 
     /// Containers of the updated projects, in rounds: recreated containers
@@ -231,6 +264,7 @@ impl Updates<'_> {
             }
             last = judge(&out.stdout, files);
             if last.bad.is_empty() && last.starting.is_empty() {
+                self.warn_unjudged(&last.unjudged);
                 return Ok(());
             }
             if round < SETTLE_ROUNDS {
@@ -422,5 +456,17 @@ manual|exited|Exited (2) 1 hour ago|
         let verdict = judge(text, &[&mine]);
         assert_eq!(verdict.bad, ["loop", "sick", "failed"]);
         assert_eq!(verdict.starting, ["slow"]);
+        assert!(verdict.unjudged.is_empty());
+    }
+
+    #[test]
+    fn a_file_without_any_container_is_unjudged_not_healthy() {
+        let a = "/a/c.yml".to_owned();
+        let b = "/b/c.yml".to_owned();
+        let text =
+            "ok|running|Up 2 minutes (healthy)|/a/c.yml\nx|running|Up 1 minute|/link/c.yml\n";
+        let verdict = judge(text, &[&a, &b]);
+        assert!(verdict.bad.is_empty() && verdict.starting.is_empty());
+        assert_eq!(verdict.unjudged, ["/b/c.yml"]);
     }
 }
