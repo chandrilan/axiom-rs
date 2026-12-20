@@ -304,3 +304,16 @@ fn aio_updates_name_the_versions_or_else_the_image_ids() {
         built.text
     );
 }
+
+#[test]
+fn recoveries_of_the_monitor_stand_in_one_line_and_apps_with_their_version() {
+    let text = night(
+        "monitor_recovered\thttp Immich (1 h 20 min), backup timeshift (11 h 0 min)\n\
+         app_update\tcalendar|5.0.1\napp_update\tdeck|garbled version\n",
+    );
+    assert!(
+        text.contains("Monitoring recovered since the last report: http Immich (1 h 20 min), backup timeshift (11 h 0 min)"),
+        "{text}"
+    );
+    assert!(text.contains("(calendar 5.0.1, deck)"), "{text}");
+}

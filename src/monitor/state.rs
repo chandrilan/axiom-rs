@@ -512,6 +512,25 @@ impl Reporter<'_> {
                 );
             }
         }
+        // V-209: a recovery after less than a day goes into the next nightly
+        // report as one line; only a long problem gets a message of its own.
+        let mut eval = eval.clone();
+        if !versions {
+            let quiet: Vec<String> = eval
+                .recovered
+                .iter()
+                .filter(|key| {
+                    let first = store.entries.get(*key).map_or(self.now, |e| e.first);
+                    self.now - first < super::digest::OWN_MESSAGE_AFTER
+                        && super::digest::add(self.paths, key, &duration(self.now - first))
+                })
+                .cloned()
+                .collect();
+            for key in &quiet {
+                store.entries.remove(key);
+            }
+            eval.recovered.retain(|k| !quiet.contains(k));
+        }
         if !eval.recovered.is_empty() {
             let subject = format!("Monitoring: recovered - {}", join_keys(&eval.recovered));
             let mut body = format!("Host: {}\n", self.hostname);

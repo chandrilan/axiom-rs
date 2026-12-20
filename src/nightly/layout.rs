@@ -264,6 +264,9 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 );
             }
             "version_hint" if !value.is_empty() => c.hints.push(value.to_owned()),
+            "monitor_recovered" if !value.is_empty() => c.hints.push(format!(
+                "Monitoring recovered since the last report: {value}"
+            )),
             "installed_version" => {
                 let mut parts = value.splitn(3, '|');
                 if let (Some(name), Some(old), Some(new)) =
@@ -278,12 +281,18 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 }
             }
             "app_update" => {
-                let name = split_bar(value).0;
+                let (name, version) = split_bar(value);
                 if !is_app_name(name) {
                     continue;
                 }
                 c.updated_any = true;
-                c.app_names.push(name.to_owned());
+                // V-209: the new version stands with the name
+                let shown = if version.is_empty() || !is_version(version) {
+                    name.to_owned()
+                } else {
+                    format!("{name} {version}")
+                };
+                c.app_names.push(shown);
             }
             "container_counts" => {
                 let parts: Vec<&str> = value.split('|').collect();

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `feat(monitor)`: V-209 (Teil) — „Monitoring: recovered“ kommt nur noch als eigene Nachricht, wenn das Problem länger als einen Tag dauerte; kürzere Erholungen stehen als eine Zeile im nächsten Nachtbericht („Monitoring recovered since the last report: …“, Datei `monitor-recovered`). Der Nachtbericht nennt bei den Nextcloud-Apps jetzt die neue Version („calendar 5.0.1“).
 
 feat(coverage): V-211 — `sudo axiom backup coverage --ignore /PFAD "Grund"` trägt den Ausschluss in `/etc/axiom/coverage-ignore.list` ein (mit denselben Prüfungen wie beim Lesen; ein schon eingetragener Pfad bleibt unverändert)
 fix(apps): V-210 — „All apps are up-to-date or no updates could be found“ gilt als leere Liste (der Schritt brach 2026-12-20 20:44 als „unknown format“ ab); ein wirklich unbekannter Text steht jetzt mit den ersten 200 Zeichen in der Meldung; ersetzt die Sonderregel „Text ohne bekannte Zeile = Formatfehler“ durch eine Liste bekannter Ausgaben. Außerdem wartet `docker compose down` bis zu 300 s je Container (vorher 120 s), das Limit des Aufrufs ist 10 min

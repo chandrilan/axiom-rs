@@ -277,6 +277,12 @@ pub const ITEMS: &[Item] = &[
         "failure counters of the monitor",
     ),
     item(
+        "monitor-recovered",
+        State,
+        "monitor",
+        "recoveries that the next nightly report names (V-209)",
+    ),
+    item(
         "monitor-last-run",
         State,
         "monitor",

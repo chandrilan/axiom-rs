@@ -1112,10 +1112,41 @@ fn run_alerts_after_two_failing_runs_then_recovers() {
     b.route("systemctl is-active --quiet cron", "");
     tick(NOW + 600);
     run_once(&b, NOW + 600, monitor::AioState::Other);
+    // V-209: a short problem leaves no message of its own; the next nightly
+    // report names it.
     let sent = b.notify.sent();
-    assert_eq!(sent.len(), 2);
-    assert_eq!(sent[1].1, "Monitoring: recovered - service cron");
+    assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(b.read("var/lib/axiom/monitor-state.tsv"), "");
+    let digest = monitor::digest::take(&b.paths);
+    assert!(digest.starts_with("service cron ("), "{digest}");
+}
+
+#[test]
+fn a_problem_of_more_than_a_day_gets_its_own_recovery_message() {
+    let b = server();
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    b.route_exit("systemctl is-active --quiet cron", 3, "");
+    let tick = |now: i64| {
+        b.write(
+            "run/axiom/tick-status",
+            &format!("format=1\nlast_tick={now}\nstate=ok\n"),
+        )
+    };
+    tick(NOW);
+    run_once(&b, NOW, monitor::AioState::Other);
+    tick(NOW + 300);
+    run_once(&b, NOW + 300, monitor::AioState::Other);
+    b.route("systemctl is-active --quiet cron", "");
+    let later = NOW + 90_000;
+    tick(later);
+    run_once(&b, later, monitor::AioState::Other);
+    let sent = b.notify.sent();
+    assert!(
+        sent.iter()
+            .any(|m| m.1 == "Monitoring: recovered - service cron"),
+        "{sent:?}"
+    );
+    assert_eq!(monitor::digest::take(&b.paths), "");
 }
 
 #[test]

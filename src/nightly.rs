@@ -605,6 +605,12 @@ impl Nightly<'_> {
             None => facts.to_owned(),
         };
         let facts = &format!("{facts}{}", self.installed_changes());
+        let recovered = crate::monitor::digest::take(self.paths);
+        let facts = &if recovered.is_empty() {
+            facts.clone()
+        } else {
+            format!("{facts}monitor_recovered\t{recovered}\n")
+        };
         let built = layout::compose(&Input {
             facts,
             outcome,
