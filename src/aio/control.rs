@@ -903,6 +903,22 @@ impl<'a> Control<'a> {
         }
     }
 
+    /// A confirmed AIO backup of the last 36 hours exists (V-170).
+    fn recent_backup(&self) -> bool {
+        let file = self.env.paths.aio_success_file();
+        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
+        let stamp = regular
+            .then(|| std::fs::read_to_string(&file).ok())
+            .flatten()
+            .and_then(|text| {
+                text.lines()
+                    .find_map(|l| l.strip_prefix("timestamp=").map(str::to_owned))
+            })
+            .and_then(|v| v.parse::<i64>().ok());
+        let now = self.env.now;
+        stamp.is_some_and(|s| s <= now && now - s <= 36 * 3600)
+    }
+
     /// Runs the documented daily-backup interface of the mastercontainer.
     /// It may replace itself during `AUTOMATIC_UPDATES`; a retry follows only
     /// after an explicit update message, a changed container id and a ready
@@ -923,6 +939,15 @@ impl<'a> Control<'a> {
         if !self.wait_until_idle(60, Duration::from_secs(30), 0).ready {
             return Err("AIO did not reach idle before the daily backup.".to_owned());
         }
+        // V-170: AIO's script goes on to update the containers even when its
+        // backup failed. It may do so only while the last confirmed AIO backup
+        // is recent; otherwise this run is a backup only.
+        let updates = self.recent_backup();
+        if !updates {
+            logger.warn(
+                "The last confirmed AIO backup is older than 36 hours: this run only backs up; AIO updates its containers after the next confirmed backup.",
+            );
+        }
         for attempt in 1..=ATTEMPTS {
             let Some(before) = self.master_id() else {
                 return Err(format!(
@@ -930,21 +955,17 @@ impl<'a> Control<'a> {
                 ));
             };
             let started = (self.clock)();
-            let command = Command::new(
-                "docker",
-                &[
-                    "exec",
-                    "--env",
-                    "DAILY_BACKUP=1",
-                    "--env",
-                    "AUTOMATIC_UPDATES=1",
-                    "--env",
-                    "SEND_SUCCESS_NOTIFICATIONS=0",
-                    MASTER,
-                    "/daily-backup.sh",
-                ],
-                BACKUP_LIMIT,
-            );
+            let mut args = vec!["exec", "--env", "DAILY_BACKUP=1"];
+            if updates {
+                args.extend(["--env", "AUTOMATIC_UPDATES=1"]);
+            }
+            args.extend([
+                "--env",
+                "SEND_SUCCESS_NOTIFICATIONS=0",
+                MASTER,
+                "/daily-backup.sh",
+            ]);
+            let command = Command::new("docker", &args, BACKUP_LIMIT);
             let out = run_or_stop(self.env.runner, logger, &command, LogOptions::default());
             let status = out.status_number();
             let text = out.combined();

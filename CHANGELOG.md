@@ -2,6 +2,11 @@
 
 ## Unveröffentlicht
 
+## 0.4.3 (2026-12-20)
+
+- `fix(report)`: Der Nachtbericht nennt auch nach gescheitertem AIO-Backup die neue Nextcloud-Version, und die Zeile „Containers“ behauptet nicht mehr, die Container seien vielleicht nicht aktualisiert worden, wenn AIO sie aktualisiert hat (V-169; Vorfall 2026-12-20).
+- `fix(aio)`: Das AIO-Skript läuft nur dann mit `AUTOMATIC_UPDATES=1`, wenn die letzte bestätigte AIO-Sicherung höchstens 36 Stunden alt ist; sonst sichert es nur und AIO aktualisiert seine Container nach der nächsten bestätigten Sicherung. AIO aktualisierte sonst seine Container auch nach einer gescheiterten Sicherung (V-170; Vorfall 2026-12-20: `borg.config` fehlte seit Tagen).
+
 ## 0.4.2 (2026-12-20)
 
 - `fix(backup)`: Heißt ein Dienst der `services.toml` selbst `rest`, bekommen die Pfade ohne Dienst (zum Beispiel der GitHub-Spiegel, der zur Laufzeit als Ziel dazukommt) kein zweites Archiv `...-rest`, sondern gehören zu diesem: Borg verweigerte das doppelte Archiv („already exists“, Status 2) und der Nachtschritt `backup` scheiterte, nachdem alle anderen Archive fertig waren (Vorfall 2026-12-20).

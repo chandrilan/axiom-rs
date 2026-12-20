@@ -237,3 +237,35 @@ fn a_changed_installed_version_is_shown_with_the_new_one_highlighted() {
     assert_eq!(c.installed.len(), 1);
     assert_eq!(c.installed[0].2, "1.3.0");
 }
+
+#[test]
+fn a_failed_update_step_with_aio_updates_does_not_claim_nothing_changed() {
+    // 2026-12-20: ten containers updated by AIO, the report said they "may
+    // not have been updated" (V-169).
+    let built = compose(&Input {
+        facts: "aio_update\tnextcloud-aio-apache|x\naio_update\tnextcloud-aio-nextcloud|x\nnextcloud_version\t32.0.1|32.0.2\n",
+        outcome: Outcome::Failed,
+        summary: "S",
+        duration_text: "took 1s",
+        failed_steps: 2,
+        note: None,
+        hostname: "",
+        stamp: "2026-12-20 02:30",
+    })
+    .unwrap();
+    assert!(
+        !built.text.contains("may not have been updated"),
+        "{}",
+        built.text
+    );
+    assert!(
+        built.text.contains("Containers · no summary (the update step failed; AIO updated its containers, see below)"),
+        "{}",
+        built.text
+    );
+    assert!(
+        built.text.contains("Nextcloud 32.0.1 → 32.0.2"),
+        "{}",
+        built.text
+    );
+}

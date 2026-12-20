@@ -496,6 +496,26 @@ mod aio_record {
     use super::*;
     use crate::history::Query;
 
+    #[test]
+    fn the_nextcloud_version_reaches_the_report_after_a_failed_aio_backup() {
+        // 2026-12-20: the AIO backup failed, AIO updated its containers anyway;
+        // the version was announced but missing from the night's message (V-169).
+        let mut rig = Rig::new();
+        let file = rig.bench.dir.path().join("facts");
+        std::fs::create_dir_all(rig.bench.paths.state_dir()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        rig.facts = Facts::at(file);
+        let env = rig.env(rig.bench.runner.as_ref());
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        let updates = Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        );
+        updates.record_version_fact("32.0.1", "32.0.2");
+        assert_eq!(rig.facts.read(), "nextcloud_version\t32.0.1|32.0.2\n");
+    }
+
     const OLD: &str = "sha256:aaaaaaaaaaaa1111111111111111111111111111111111111111111111111111";
     const NEW: &str = "sha256:bbbbbbbbbbbb2222222222222222222222222222222222222222222222222222";
     const NC: &str = "nextcloud-aio-nextcloud";

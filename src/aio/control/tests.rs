@@ -76,6 +76,14 @@ fn disk(b: &Bench, percent: u32) {
     );
 }
 
+/// A confirmed AIO backup at `stamp`: without a recent one the script runs
+/// without `AUTOMATIC_UPDATES` (V-170).
+fn write_marker(bench: &Bench, stamp: i64) {
+    let file = bench.paths.aio_success_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, format!("format=1\ntimestamp={stamp}\n")).unwrap();
+}
+
 struct Rig {
     bench: Bench,
     facts: Facts,
@@ -94,6 +102,7 @@ impl Rig {
             .repository("aio-borg", crate::lock::Mode::Exclusive)
             .unwrap()
             .unwrap();
+        write_marker(&bench, NOW - 3600);
         Self {
             bench,
             facts: Facts::none(),
@@ -259,7 +268,11 @@ fn an_error_in_the_script_output_is_not_a_backup_and_the_evidence_is_kept() {
                 .to_owned()
         )
     );
-    assert!(!rig.bench.paths.aio_success_file().exists());
+    // The marker of the earlier backup stays as it was.
+    assert_eq!(
+        std::fs::read_to_string(rig.bench.paths.aio_success_file()).unwrap(),
+        format!("format=1\ntimestamp={}\n", NOW - 3600)
+    );
     let evidence = rig.bench.paths.root().join("var/lib/axiom/evidence");
     let kept = std::fs::read_dir(evidence).map_or(0, Iterator::count);
     assert_eq!(kept, 1);
@@ -833,5 +846,37 @@ All archives:                1.00 TB              1.00 TB            900.00 GB\n
     assert_eq!(
         super::ArchiveStats::parse("This archive: 1 XB 1 GB 1 GB"),
         None
+    );
+}
+
+#[test]
+fn without_a_recent_confirmed_backup_aio_does_not_update_its_containers() {
+    // 2026-12-20: AIO's script updated ten containers although its backup had
+    // failed for days (no borg.config): the flag is only set after a recent
+    // confirmed backup (V-170).
+    let rig = Rig::new();
+    write_marker(&rig.bench, NOW - 37 * 3600);
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 40);
+    let backup_only = "docker exec --env DAILY_BACKUP=1 --env SEND_SUCCESS_NOTIFICATIONS=0 nextcloud-aio-mastercontainer /daily-backup.sh";
+    answer(
+        &rig.bench.runner,
+        backup_only,
+        0,
+        "x\nDaily backup script has finished\n",
+    );
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    assert!(got.is_ok(), "{got:?}");
+    let calls: Vec<String> = rig
+        .bench
+        .runner
+        .calls()
+        .iter()
+        .map(crate::exec::Command::display)
+        .collect();
+    assert!(calls.iter().any(|c| c == backup_only), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| c.contains("AUTOMATIC_UPDATES")),
+        "{calls:?}"
     );
 }

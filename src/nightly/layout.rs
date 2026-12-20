@@ -183,6 +183,8 @@ struct Collected {
     offsite: String,
     other: String,
     updated_any: bool,
+    /// AIO replaced containers itself (`aio_update`), whatever AXIOM's step did.
+    aio_updated: bool,
 }
 
 /// The part of `text` before the first `|` and the rest.
@@ -210,6 +212,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                     continue;
                 }
                 c.updated_any = true;
+                c.aio_updated = true;
                 let _ = write!(
                     c.aio_html,
                     "{} <b>{}</b> {}<br/>",
@@ -493,7 +496,10 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         );
     } else {
         // A failed run usually stopped before the containers were updated; say so.
-        let note = if input.outcome == Outcome::Failed {
+        let note = if c.aio_updated {
+            // AIO changed its containers; only AXIOM's summary is missing (V-169).
+            "no summary (the update step failed; AIO updated its containers, see below)"
+        } else if input.outcome == Outcome::Failed {
             "no report (an earlier step failed; the containers may not have been updated)"
         } else {
             "no report"

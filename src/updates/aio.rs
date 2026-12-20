@@ -300,6 +300,17 @@ impl<'a> Updates<'a> {
         self.announce_nextcloud(&old_version, &after.version);
     }
 
+    /// The Nextcloud version for the night's message, also when the AIO
+    /// backup failed or stayed unconfirmed: AIO updates its containers
+    /// anyway (V-169).
+    pub(super) fn record_version_fact(&self, old: &str, new: &str) {
+        self.env.facts.add(
+            self.env.logger,
+            "nextcloud_version",
+            &format!("{old}|{new}"),
+        );
+    }
+
     /// The marker of the last verified AIO backup is from today.
     fn aio_backup_today(&self) -> bool {
         let file = self.env.paths.aio_success_file();
@@ -371,6 +382,7 @@ impl<'a> Updates<'a> {
             let after = self.aio_snapshot();
             let old_version = self.reconcile_aio(&before, &after);
             if version_pattern().is_match(&after.version) {
+                self.record_version_fact(&old_version, &after.version);
                 self.announce_nextcloud(&old_version, &after.version);
             }
             return 2;
@@ -379,6 +391,9 @@ impl<'a> Updates<'a> {
         // healthy again, so compare.
         let after = self.aio_snapshot();
         let old_version = self.reconcile_aio(&before, &after);
+        if version_pattern().is_match(&after.version) {
+            self.record_version_fact(&old_version, &after.version);
+        }
         self.announce_nextcloud(&old_version, &after.version);
         self.aio_status = AioBackup::Unconfirmed;
         self.aio_reason = format!(
