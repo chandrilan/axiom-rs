@@ -133,6 +133,12 @@ pub const ITEMS: &[Item] = &[
         "since when a process AXIOM did not start holds the repository",
     ),
     item(
+        "coverage-checked",
+        State,
+        "coverage",
+        "time of the last clean coverage check (V-162, weekly)",
+    ),
+    item(
         "alert-damping",
         State,
         "notify",

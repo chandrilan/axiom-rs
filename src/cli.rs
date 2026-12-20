@@ -362,6 +362,20 @@ fn dispatch(
         | ["previews" | "github-mirror", "run" | "status"] => {
             root_command(&words, paths, owner, debug, clock, out, err)
         }
+        ["backup", "coverage"] => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                let report = crate::coverage::scan(services.runner.as_ref(), paths)?;
+                let _ = write!(out, "{}", crate::coverage::render(&report));
+                Ok::<bool, crate::error::Error>(report.findings.is_empty())
+            })();
+            match result {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(error) => fail(err, &error),
+            }
+        }
         ["backup", "run"] => {
             let result = (|| {
                 require_root(owner)?;

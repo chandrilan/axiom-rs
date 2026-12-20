@@ -1,0 +1,386 @@
+//! Coverage of the backup (V-162): what runs on the server and sits in no
+//! backup target.
+//!
+//! The backup lists are checked for entries that do not exist; this is the
+//! other direction. It reads the mounts of the running containers, the
+//! Compose directories and the mount points below `/srv` (and the RAID),
+//! and names every path that no target contains. Deliberate exclusions go
+//! into `coverage-ignore.list` in the configuration directory, one per
+//! line as `<path>  # <reason>`; a line without a reason is an error.
+
+use crate::error::{Error, Result};
+use crate::exec::{Command, Runner};
+use crate::lists::{self, List};
+use crate::paths::Paths;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::time::Duration;
+
+/// The list of deliberate exclusions, inside the configuration directory.
+pub const IGNORE_FILE: &str = "coverage-ignore.list";
+
+/// Where the Compose directories live.
+const COMPOSE_ROOT: &str = "opt/docker";
+
+/// Mount sources that are not data of the server.
+const SYSTEM_PREFIXES: [&str; 10] = [
+    "/var/run",
+    "/run",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/tmp",
+    "/etc/localtime",
+    "/etc/timezone",
+    "/etc/hosts",
+    "/etc/resolv.conf",
+];
+
+/// Containers of Nextcloud AIO: their data belongs to the AIO backup.
+const AIO_PREFIX: &str = "nextcloud-aio-";
+
+/// The export for the Pi is a bind mount of the backup itself.
+const OFFSITE_EXPORT: &str = "/srv/axiom-offsite-export";
+
+/// One path without a backup target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    pub path: String,
+    /// What uses it, for example `container nextcloud` or `Compose directory`.
+    pub used_by: Vec<String>,
+}
+
+/// The result of one scan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub findings: Vec<Finding>,
+    /// How many distinct paths were looked at.
+    pub checked: usize,
+    /// How many of them an exclusion explains.
+    pub ignored: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A mount of a container or a mount point: covered by a target above it.
+    Data,
+    /// A Compose directory: a target inside it counts as covered, too.
+    Compose,
+}
+
+/// Whether `path` is `base` or lies below it.
+fn within(path: &str, base: &str) -> bool {
+    let base = base.trim_end_matches('/');
+    path == base
+        || path
+            .strip_prefix(base)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The exclusions: `(path, reason)`.
+///
+/// # Errors
+/// Configuration error for a line without a reason or without an absolute
+/// path.
+pub fn read_ignore(paths: &Paths) -> Result<Vec<(String, String)>> {
+    let file = paths.config_dir().join(IGNORE_FILE);
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = format!("{}:{}", file.display(), number + 1);
+        let Some((path, reason)) = line.split_once('#') else {
+            return Err(Error::config(format!(
+                "{at}: the exclusion needs a reason after '#'."
+            )));
+        };
+        let (path, reason) = (path.trim(), reason.trim());
+        if reason.is_empty() {
+            return Err(Error::config(format!("{at}: the reason is empty.")));
+        }
+        if !path.starts_with('/') {
+            return Err(Error::config(format!(
+                "{at}: {path} is not an absolute path."
+            )));
+        }
+        out.push((path.trim_end_matches('/').to_owned(), reason.to_owned()));
+    }
+    Ok(out)
+}
+
+fn run_docker(runner: &dyn Runner, args: &[&str]) -> Result<String> {
+    let output = runner
+        .run(&Command::new("docker", args, Duration::from_secs(30)))
+        .map_err(|e| Error::failure(format!("docker cannot be started: {e}")))?;
+    if output.success() {
+        Ok(output.stdout)
+    } else {
+        Err(Error::failure(format!(
+            "docker {} failed: the Docker daemon does not answer.",
+            args.first().copied().unwrap_or("")
+        )))
+    }
+}
+
+/// `(container, mount sources)` of the running containers.
+fn container_mounts(runner: &dyn Runner) -> Result<Vec<(String, Vec<String>)>> {
+    let ids = run_docker(runner, &["ps", "-q"])?;
+    let ids: Vec<&str> = ids.lines().filter(|l| !l.is_empty()).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec![
+        "inspect",
+        "--format",
+        "{{.Name}}|{{range .Mounts}}{{.Source}};{{end}}",
+    ];
+    args.extend(ids);
+    let text = run_docker(runner, &args)?;
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let (name, sources) = line.split_once('|')?;
+            Some((
+                name.trim_start_matches('/').to_owned(),
+                sources
+                    .split(';')
+                    .filter(|s| s.starts_with('/'))
+                    .map(str::to_owned)
+                    .collect(),
+            ))
+        })
+        .collect())
+}
+
+/// Mount points below `/srv` and the RAID, from `/proc/mounts`.
+fn mount_points(paths: &Paths) -> Vec<String> {
+    let text = std::fs::read_to_string(paths.proc_dir().join("mounts")).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let (device, point) = (fields.next()?, fields.next()?);
+            let wanted = device.starts_with("/dev/md") || point.starts_with("/srv/");
+            (wanted && point != "/" && !within(point, OFFSITE_EXPORT)).then(|| point.to_owned())
+        })
+        .collect()
+}
+
+fn compose_directories(paths: &Paths) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(paths.root().join(COMPOSE_ROOT)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = entries
+        .filter_map(std::result::Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| format!("/{COMPOSE_ROOT}/{}", e.file_name().to_string_lossy()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Scans the server and compares it with the backup targets.
+///
+/// # Errors
+/// The Docker daemon does not answer, or a list or the exclusion file is
+/// invalid.
+pub fn scan(runner: &dyn Runner, paths: &Paths) -> Result<Report> {
+    let targets = lists::entries_quiet(paths, List::BackupTargets, false)?;
+    let ignore = read_ignore(paths)?;
+    let mut found: BTreeMap<String, (Kind, BTreeSet<String>)> = BTreeMap::new();
+    let mut add = |path: &str, kind: Kind, who: String| {
+        let path = path.trim_end_matches('/');
+        if path.is_empty() || SYSTEM_PREFIXES.iter().any(|p| within(path, p)) {
+            return;
+        }
+        let entry = found
+            .entry(path.to_owned())
+            .or_insert((kind, BTreeSet::new()));
+        entry.1.insert(who);
+    };
+    for (name, sources) in container_mounts(runner)? {
+        if name.starts_with(AIO_PREFIX) {
+            continue;
+        }
+        for source in sources {
+            add(&source, Kind::Data, format!("container {name}"));
+        }
+    }
+    for dir in compose_directories(paths) {
+        add(&dir, Kind::Compose, "Compose directory".to_owned());
+    }
+    for point in mount_points(paths) {
+        add(&point, Kind::Data, "mount point".to_owned());
+    }
+    let mut report = Report {
+        checked: found.len(),
+        ..Report::default()
+    };
+    for (path, (kind, who)) in found {
+        let covered = targets
+            .iter()
+            .any(|t| within(&path, t) || (kind == Kind::Compose && within(t, &path)));
+        if covered {
+            continue;
+        }
+        if ignore.iter().any(|(i, _)| within(&path, i)) {
+            report.ignored += 1;
+            continue;
+        }
+        report.findings.push(Finding {
+            path,
+            used_by: who.into_iter().collect(),
+        });
+    }
+    Ok(report)
+}
+
+/// The text of `axiom backup coverage`.
+#[must_use]
+pub fn render(report: &Report) -> String {
+    let mut text = format!(
+        "{} path(s) looked at, {} explained by {IGNORE_FILE}.\n",
+        report.checked, report.ignored
+    );
+    if report.findings.is_empty() {
+        text.push_str("Every path is in a backup target or deliberately excluded.\n");
+        return text;
+    }
+    text.push_str("In no backup target:\n");
+    for finding in &report.findings {
+        let _ = writeln!(text, "  {}  ({})", finding.path, finding.used_by.join(", "));
+    }
+    let _ = writeln!(
+        text,
+        "Add each to the services or the backup targets, or exclude it with a reason in /etc/axiom/{IGNORE_FILE}."
+    );
+    text
+}
+
+/// The paths of the findings in one line, for the monitor.
+#[must_use]
+pub fn summary(report: &Report) -> String {
+    let shown: Vec<&str> = report
+        .findings
+        .iter()
+        .take(5)
+        .map(|f| f.path.as_str())
+        .collect();
+    let more = report.findings.len().saturating_sub(shown.len());
+    let tail = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    format!(
+        "{} path(s) in no backup target: {}{tail}; see 'axiom backup coverage'",
+        report.findings.len(),
+        shown.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    fn server(targets: &str) -> Bench {
+        let b = Bench::new();
+        b.write(
+            "etc/axiom/config.toml",
+            &format!("[backup]\ntargets = [{targets}]\n"),
+        );
+        b.write(
+            "proc/mounts",
+            "/dev/md0 /srv/data ext4 rw 0 0\n/dev/sda1 / ext4 rw 0 0\n",
+        );
+        b.write("opt/docker/blog/compose.yml", "services: {}\n");
+        b.write("opt/docker/wiki/compose.yml", "services: {}\n");
+        b.route("docker ps -q", "a1\nb2\n");
+        b.route(
+            "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Source}};{{end}} a1 b2",
+            "/blog|/opt/docker/blog/data;/var/run/docker.sock;\n/wiki|/srv/data/wiki;/var/lib/docker/volumes/wiki_cache/_data;\n",
+        );
+        b
+    }
+
+    fn paths_of(report: &Report) -> Vec<&str> {
+        report.findings.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[test]
+    fn a_volume_that_no_target_contains_is_named_with_the_container_that_uses_it() {
+        let b = server("\"/opt/docker\", \"/srv/data\"");
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        assert_eq!(
+            paths_of(&report),
+            ["/var/lib/docker/volumes/wiki_cache/_data"]
+        );
+        assert_eq!(report.findings[0].used_by, ["container wiki"]);
+        let text = render(&report);
+        assert!(text.contains("In no backup target:"), "{text}");
+        assert!(summary(&report).starts_with("1 path(s) in no backup target"));
+    }
+
+    #[test]
+    fn everything_below_a_target_is_covered_and_the_socket_is_no_data() {
+        let b = server("\"/opt/docker\", \"/srv/data\", \"/var/lib/docker/volumes\"");
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        assert!(report.findings.is_empty(), "{report:?}");
+        assert!(render(&report).contains("Every path is in a backup target"));
+    }
+
+    #[test]
+    fn a_target_inside_a_compose_directory_covers_it_but_not_a_mount_above_it() {
+        let b = server("\"/opt/docker/blog/data\", \"/opt/docker/wiki\", \"/srv/data/wiki\"");
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        let found = paths_of(&report);
+        assert!(!found.contains(&"/opt/docker/blog"), "{found:?}");
+        assert!(found.contains(&"/srv/data"), "{found:?}");
+    }
+
+    #[test]
+    fn a_deliberate_exclusion_with_a_reason_is_counted_and_one_without_is_an_error() {
+        let b = server("\"/opt/docker\", \"/srv/data\"");
+        b.write(
+            "etc/axiom/coverage-ignore.list",
+            "# caches\n/var/lib/docker/volumes/wiki_cache  # rebuilt on start\n",
+        );
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        assert!(report.findings.is_empty());
+        assert_eq!(report.ignored, 1);
+        b.write(
+            "etc/axiom/coverage-ignore.list",
+            "/var/lib/docker/volumes/wiki_cache\n",
+        );
+        let error = scan(b.runner.as_ref(), &b.paths).unwrap_err();
+        assert!(
+            error.message().contains("needs a reason"),
+            "{}",
+            error.message()
+        );
+    }
+
+    #[test]
+    fn the_containers_of_nextcloud_aio_belong_to_the_aio_backup() {
+        let b = server("\"/opt/docker\", \"/srv/data\", \"/var/lib/docker/volumes\"");
+        b.route("docker ps -q", "n1\n");
+        b.route(
+            "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Source}};{{end}} n1",
+            "/nextcloud-aio-database|/mnt/aio/db;\n",
+        );
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        assert!(report.findings.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn a_silent_docker_daemon_is_an_error_and_not_an_empty_server() {
+        let b = server("\"/opt/docker\"");
+        b.route_exit("docker ps -q", 1, "");
+        assert!(scan(b.runner.as_ref(), &b.paths).is_err());
+    }
+}

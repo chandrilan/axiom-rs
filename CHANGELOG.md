@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- `feat(backup)`: `axiom backup coverage` und die wöchentliche Monitor-Prüfung `backup:coverage` nennen jeden Pfad laufender Dienste (Mounts der Container, Compose-Verzeichnisse, Einhängepunkte unter `/srv` und des RAID), der in keinem Sicherungsziel liegt; bewusst Ausgeschlossenes steht mit Begründung in `/etc/axiom/coverage-ignore.list`; die Container von Nextcloud AIO gehören zur AIO-Sicherung (V-162).
 - `fix(offsite)`: Der Export-Ordner `/srv/axiom-offsite-export/<Ordner>` wird vor der Sitzung selbst angelegt (root, 0700), wenn `/srv` und das Export-Verzeichnis in Ordnung sind; nach dem Umbenennen des Repository-Ordners verweigert der Server den Pull nicht mehr (V-161).
 - `fix(dryrun)`: `backup run --dry-run` (und `nightly --dry-run`) zeigt mit `services.toml` den Plan des echten Laufs: je Gruppe, was gestoppt wird, welche Archive mit welchen Pfaden entstehen (auch `rest` und ausgenommene Pfade) und was wieder gestartet wird, statt „alles stoppen, ein `borg create`“ (V-155).
 - `feat(nightly)`: die AIO-Sicherung ist ein eigener Nachtschritt `aio-backup` (`axiom aio backup`, zwischen `backup` und `timeshift`), damit ein Hänger dort weder die Updates noch die AXIOM-Sicherung mit anhält (V-151). `updates run` nutzt die heutige Bestätigung und wiederholt die AIO-Sicherung innerhalb des Nachtlaufs nicht (ein Docker-Plan wartet dann auf die nächste Nacht); von Hand gestartet verhält es sich wie bisher.

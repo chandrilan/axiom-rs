@@ -880,3 +880,38 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
     }
     out
 }
+
+/// How often the coverage of the backup is looked at when it was fine (V-162).
+const COVERAGE_EVERY: i64 = 7 * 86_400;
+
+/// `backup:coverage`: running services whose data is in no backup target.
+/// Weekly while fine, at every run while it is not, so a fix shows at once.
+pub(super) fn coverage(ctx: &Ctx) -> Vec<CheckResult> {
+    let key = "backup:coverage";
+    let stamp = state_file(&ctx.paths, "coverage-checked");
+    if read_epoch(&stamp, "checked").is_some_and(|t| ctx.now - t < COVERAGE_EVERY && t <= ctx.now) {
+        return vec![CheckResult::ok(key)];
+    }
+    // A broken list is the business of monitor:list, not of a second alarm.
+    if crate::lists::entries_quiet(&ctx.paths, crate::lists::List::BackupTargets, false).is_err() {
+        return vec![CheckResult::ok(key)];
+    }
+    match crate::coverage::scan(ctx.runner.as_ref(), &ctx.paths) {
+        // Docker is the business of docker:daemon; not a second alarm.
+        Err(error) if error.message().contains("Docker daemon") => vec![CheckResult::ok(key)],
+        Err(error) => vec![CheckResult::fail(key, error.message())],
+        Ok(report) if report.findings.is_empty() => {
+            let _ = crate::fsutil::write_atomic(
+                &stamp,
+                format!("checked={}\n", ctx.now).as_bytes(),
+                0o600,
+            );
+            vec![CheckResult::ok(key)]
+        }
+        Ok(report) => vec![CheckResult::fail_after(
+            key,
+            &crate::coverage::summary(&report),
+            2,
+        )],
+    }
+}

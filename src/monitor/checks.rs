@@ -194,6 +194,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("raid".into(), Box::new(system::raid)),
         ("resources".into(), Box::new(system::resources)),
         ("backups".into(), Box::new(files::backups)),
+        ("coverage".into(), Box::new(files::coverage)),
         ("borg-results".into(), Box::new(files::borg_results)),
         ("tools-review".into(), Box::new(files::tools_review)),
         ("undelivered".into(), Box::new(files::undelivered)),

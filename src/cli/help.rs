@@ -241,6 +241,10 @@ pub(super) const COMMANDS: &[Command] = &[
         [
             ("run", "Back up now; services stand still meanwhile"),
             ("run --dry-run", "Show what would happen"),
+            (
+                "coverage",
+                "List paths of running services that no backup target contains"
+            ),
             ("check", "Check the Borg repositories; depth by date"),
             ("check --quick", "Faster check"),
             ("check --full", "Full check (takes long)"),

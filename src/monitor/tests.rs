@@ -540,7 +540,9 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
     keys.sort_unstable();
     keys.dedup();
     // Checks that the Bash version did not have are not in its dry run.
-    keys.retain(|k| *k != "notify:undelivered" && *k != "backup:restore-mount");
+    keys.retain(|k| {
+        *k != "notify:undelivered" && *k != "backup:restore-mount" && *k != "backup:coverage"
+    });
     let dry = fixture("axiom-monitor-dry");
     let expected: Vec<&str> = dry
         .lines()
@@ -2349,4 +2351,60 @@ fn a_missing_backup_disk_names_the_kernel_lines_in_the_message() {
     );
     assert!(mount.detail.contains("sd 0:0:0:0"), "{}", mount.detail);
     assert!(!mount.detail.contains("eth0"), "{}", mount.detail);
+}
+
+#[test]
+fn an_uncovered_volume_fails_the_coverage_check_and_a_clean_week_is_not_repeated() {
+    // V-162
+    let b = server();
+    b.write(
+        "etc/axiom/config.toml",
+        "[backup]\ntargets = [\"/srv\", \"/opt/docker\"]\n",
+    );
+    b.route("docker ps -q", "a1\n");
+    b.route(
+        "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Source}};{{end}} a1",
+        "/blog|/var/lib/docker/volumes/blog_data/_data;\n",
+    );
+    let results = run_checks(&b, false);
+    let failing = find(&results, "backup:coverage");
+    assert!(!failing.ok);
+    assert!(
+        failing
+            .detail
+            .contains("/var/lib/docker/volumes/blog_data/_data"),
+        "{}",
+        failing.detail
+    );
+    assert_eq!(failing.threshold, Some(2));
+
+    // Fixed: the check turns green and is not run again for a week.
+    b.write(
+        "etc/axiom/config.toml",
+        "[backup]\ntargets = [\"/srv\", \"/opt/docker\", \"/var/lib/docker/volumes\"]\n",
+    );
+    let results = run_checks(&b, false);
+    assert!(find(&results, "backup:coverage").ok);
+    assert!(
+        b.read("var/lib/axiom/coverage-checked")
+            .contains("checked=")
+    );
+    b.write(
+        "etc/axiom/config.toml",
+        "[backup]\ntargets = [\"/srv\", \"/opt/docker\"]\n",
+    );
+    let results = run_checks(&b, false);
+    assert!(find(&results, "backup:coverage").ok);
+}
+
+#[test]
+fn a_silent_docker_daemon_is_left_to_the_docker_check() {
+    let b = server();
+    b.write(
+        "etc/axiom/config.toml",
+        "[backup]\ntargets = [\"/srv\", \"/opt/docker\"]\n",
+    );
+    b.route_exit("docker ps -q", 1, "");
+    let results = run_checks(&b, false);
+    assert!(find(&results, "backup:coverage").ok);
 }

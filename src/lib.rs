@@ -11,6 +11,7 @@ pub mod banner;
 pub mod borgcheck;
 pub mod cli;
 pub mod config;
+pub mod coverage;
 pub mod defer;
 pub mod diagnose;
 pub mod dockerps;
