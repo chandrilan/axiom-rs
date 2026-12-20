@@ -48,6 +48,16 @@ fn rig(script: impl Fn(&[&str], &[(String, String)]) -> i32 + Send + Sync + 'sta
     let bench = Bench::new();
     bench.write("proc/sys/kernel/random/boot_id", &format!("{BOOT}\n"));
     fsutil::create_private_dir(&bench.paths.state_dir()).unwrap();
+    // what the real backup steps write when they confirm a backup (V-203
+    // asks for it after a step that ended with 0)
+    bench.write(
+        "var/lib/axiom/last-successful-backup",
+        &format!("format=1\ntimestamp={}\n", START + 1),
+    );
+    bench.write(
+        "var/lib/axiom/last-successful-aio-backup",
+        &format!("timestamp={}\n", START + 1),
+    );
     let locks = Locks::open(bench.paths.lock_dir()).unwrap();
     let clock = std::sync::Arc::new(AtomicI64::new(START));
     let steps = FakeSteps {
@@ -339,7 +349,7 @@ fn a_failed_night_with_a_leftover_marker_tells_how_to_continue() {
     let sent = rig.bench.notify.sent();
     assert!(
         sent[0].2.contains(
-            "An unfinished run marker is left over; as root, run 'axiom boot recover' ('axiom status' shows it) before the next nightly run."
+            "An unfinished run marker is left over (it cannot be read); as root, run 'axiom boot recover' ('axiom status' shows it) before the next nightly run."
         ),
         "{}",
         sent[0].2

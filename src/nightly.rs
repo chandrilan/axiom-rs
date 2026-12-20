@@ -3,6 +3,7 @@
 //! steps, each in a child process, then one summary message, the result in
 //! `last-nightly` and the history.
 
+pub mod endstate;
 pub mod layout;
 pub mod measure;
 pub mod state;
@@ -778,19 +779,41 @@ impl Nightly<'_> {
         let reboot_confirmed = results
             .iter()
             .any(|r| r.name == "reboot" && r.status == 0 && r.postponed == 0);
-        if reboot_confirmed && self.reboot_requested(reboot_from) {
+        let reboot_pending_now = reboot_confirmed && self.reboot_requested(reboot_from);
+        // V-203: what the night left behind, whatever its steps said.
+        let end_findings = endstate::findings(
+            self.paths,
+            self.now(),
+            started,
+            &results,
+            reboot_pending_now,
+        );
+        let attention = end_findings
+            .iter()
+            .map(|f| f.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if reboot_pending_now {
             // Boot recovery reports the summary after the restart.
             status = Status::RebootPending;
             self.logger.info(&format!(
                 "Nightly run finished; a reboot is pending. {text}"
             ));
-            if summary.failed > 0 {
+            if summary.failed > 0 || !end_findings.is_empty() {
                 // The restart announcement is an info message; failed steps
                 // of this night are an alert now, not after the restart.
-                let title = format!(
-                    "AXIOM nightly run finished with {} failed step(s); a reboot is pending",
-                    summary.failed
-                );
+                let title = if summary.failed > 0 {
+                    format!(
+                        "AXIOM nightly run finished with {} failed step(s); a reboot is pending",
+                        summary.failed
+                    )
+                } else {
+                    "AXIOM nightly run left something behind; a reboot is pending".to_owned()
+                };
+                if !attention.is_empty() {
+                    text.push(' ');
+                    text.push_str(&attention);
+                }
                 let (body, html) = self.message(
                     &facts_text(),
                     Outcome::Failed,
@@ -808,10 +831,11 @@ impl Nightly<'_> {
                 "AXIOM nightly run finished with {} failed step(s)",
                 summary.failed
             );
-            // A marker left over by an unconfirmed run blocks every later
-            // run until recovery has looked at it: say so, with the command.
-            if self.marker_exists() {
-                text.push_str(" An unfinished run marker is left over; as root, run 'axiom boot recover' ('axiom status' shows it) before the next nightly run.");
+            // What the night left behind (a marker blocks every later run
+            // until recovery has looked at it): V-203, with the commands.
+            if !attention.is_empty() {
+                text.push(' ');
+                text.push_str(&attention);
             }
             let (body, html) = self.message(
                 &facts_text(),
@@ -819,6 +843,25 @@ impl Nightly<'_> {
                 &text,
                 &duration_text,
                 summary.failed,
+                None,
+            );
+            self.notify
+                .notify(Level::Alert, &title, &body, html.as_deref());
+        } else if !end_findings.is_empty() {
+            // V-203: every step ended with 0, but the end state is not fine.
+            status = Status::Failed;
+            text.push(' ');
+            text.push_str(&attention);
+            let title = format!(
+                "AXIOM nightly run ended in a state that needs attention ({})",
+                end_findings.len()
+            );
+            let (body, html) = self.message(
+                &facts_text(),
+                Outcome::Failed,
+                &text,
+                &duration_text,
+                0,
                 None,
             );
             self.notify
