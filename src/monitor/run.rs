@@ -29,6 +29,26 @@ pub enum AioState {
     Other,
 }
 
+/// Why the monitor does not run every check now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Quiet {
+    /// The operator's hold or the boot: nothing is checked.
+    All(String),
+    /// Maintenance (a run, AIO busy, the minutes after it) stops services on
+    /// purpose; only the checks that do not depend on them run (V-189).
+    Maintenance(String),
+}
+
+impl Quiet {
+    /// The reason in words.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::All(reason) | Self::Maintenance(reason) => reason,
+        }
+    }
+}
+
 /// How a run ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -36,6 +56,9 @@ pub enum Outcome {
     Skipped,
     /// The monitor stayed quiet on purpose (reason given).
     Quiet(String),
+    /// Maintenance is under way: the checks that do not depend on the
+    /// stopped services ran (reason given).
+    Focused(String, Evaluation),
     /// The checks ran.
     Checked(Evaluation),
 }
@@ -47,16 +70,16 @@ fn touch_maintenance(ctx: &Ctx, logger: &Logger) {
     }
 }
 
-/// `Some(reason)` if the monitor must not check now.
+/// `Some(reason)` if the monitor must not run every check now.
 #[must_use]
-pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> Option<String> {
+pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> Option<Quiet> {
     let hold = state_file(&ctx.paths, "monitor-hold");
     if let Some(until) = read_epoch(&hold, "until") {
         if until > ctx.now {
-            return Some(format!(
+            return Some(Quiet::All(format!(
                 "on hold until {}",
                 crate::timefmt::format_epoch(until, &ctx.zone, "%F %T")
-            ));
+            )));
         }
         let _ = fs::remove_file(&hold);
     }
@@ -65,7 +88,7 @@ pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> O
         .and_then(|t| t.split_whitespace().next().map(str::to_owned))
         .and_then(|u| u.split('.').next().and_then(|s| s.parse::<i64>().ok()));
     if uptime.is_some_and(|u| u < BOOT_GRACE) {
-        return Some("grace period after boot".to_owned());
+        return Some(Quiet::All("grace period after boot".to_owned()));
     }
     let marker = checks::inspect_run_marker(ctx);
     // A run beyond the long-run limit no longer silences the monitor, so that
@@ -77,7 +100,10 @@ pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> O
         && !(ctx.now - marker.started <= checks::HARD_RUN_LIMIT && checks::borg_is_reading(ctx));
     if marker.kind == RunKind::Active && !too_long {
         touch_maintenance(ctx, logger);
-        return Some(format!("a maintenance run is active ({})", marker.detail));
+        return Some(Quiet::Maintenance(format!(
+            "a maintenance run is active ({})",
+            marker.detail
+        )));
     }
     let aio_file = state_file(&ctx.paths, "monitor-aio-quiet-since");
     // Inspected only now: hold, boot grace and an active run silence first.
@@ -105,7 +131,7 @@ pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> O
                 });
             if ctx.now - since <= AIO_QUIET_MAX {
                 touch_maintenance(ctx, logger);
-                return Some(format!("Nextcloud AIO reports {name}"));
+                return Some(Quiet::Maintenance(format!("Nextcloud AIO reports {name}")));
             }
             logger.warn(&format!(
                 "AIO has reported {name} for more than {} hours; the monitor checks again.",
@@ -121,7 +147,7 @@ pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> O
     let grace = i64::try_from(ctx.settings.maint_grace_minutes * 60).unwrap_or(0);
     let modified = checks::file_epoch(&seen).unwrap_or(0);
     (seen.is_file() && ctx.now - modified < grace)
-        .then(|| "grace period after maintenance".to_owned())
+        .then(|| Quiet::Maintenance("grace period after maintenance".to_owned()))
 }
 
 /// When the monitor ran for the first time (recorded once).
@@ -161,16 +187,26 @@ pub fn run(
     {
         logger.warn("Cannot write the monitor heartbeat.");
     }
-    if let Some(reason) = quiet_reason(ctx, aio, logger) {
+    let quiet = quiet_reason(ctx, aio, logger);
+    if let Some(reason) = quiet.as_ref().map(Quiet::reason) {
         logger.info(&format!("The monitor stays quiet: {reason}."));
         // Maintenance stops AIO on purpose: a clock of "AIO is down" from
         // before it must not count afterwards (V-179).
         let _ = fs::remove_file(state_file(&ctx.paths, "aio-core-down"));
+    }
+    if let Some(Quiet::All(reason)) = quiet {
         // A deliberate pause is not a failure.
         record_alive(&ctx.paths, logger, ctx.now);
         return Ok(Outcome::Quiet(reason));
     }
-    let mut results = checks::collect(ctx);
+    // V-189: during maintenance only what the stopped services do not
+    // explain is checked: space, RAID, SMART, systemd, the message chain.
+    let focused = matches!(quiet, Some(Quiet::Maintenance(_)));
+    let mut results = if focused {
+        checks::collect_independent(ctx)
+    } else {
+        checks::collect(ctx)
+    };
     let first_run = first_run(ctx, logger);
     let graced = checks::apply_fresh_grace(&mut results, first_run, ctx.now);
     if graced > 0 {
@@ -213,7 +249,10 @@ pub fn run(
         evaluation.remind.len(),
         evaluation.recovered.len()
     ));
-    Ok(Outcome::Checked(evaluation))
+    Ok(match quiet {
+        Some(quiet) => Outcome::Focused(quiet.reason().to_owned(), evaluation),
+        None => Outcome::Checked(evaluation),
+    })
 }
 
 /// Everything the settings and files contribute to a run.

@@ -1123,7 +1123,7 @@ fn quiet_reasons_in_order() {
     let b = server();
     b.write("proc/uptime", "116249.21 400202.95\n");
     let quiet = |aio| match run_once(&b, NOW, aio) {
-        monitor::Outcome::Quiet(reason) => Some(reason),
+        monitor::Outcome::Quiet(reason) | monitor::Outcome::Focused(reason, _) => Some(reason),
         _ => None,
     };
     // hold
@@ -1204,23 +1204,51 @@ fn active_run_and_maintenance_grace_keep_the_monitor_quiet() {
         &format!("format = 1\nrun_id = \"r\"\nboot_id = \"unknown\"\npid = 4242\nstarted_at = {}\nphase = \"backup\"\nstatus = \"running\"\n", NOW - 600),
     );
     let outcome = run_once(&b, NOW, monitor::AioState::Other);
-    assert_eq!(
-        outcome,
-        monitor::Outcome::Quiet(
-            "a maintenance run is active (status=running, phase=backup)".to_owned()
-        )
+    assert!(
+        matches!(&outcome, monitor::Outcome::Focused(reason, _)
+            if reason == "a maintenance run is active (status=running, phase=backup)"),
+        "{outcome:?}"
     );
     assert_eq!(
         b.read("var/lib/axiom/monitor-last-run"),
         format!("last_run={NOW}\n")
     );
-    // The run ended; the monitor stays quiet for the grace period, then checks.
+    // The run ended; the services-related checks stay quiet for the grace
+    // period, then everything is checked.
     std::fs::remove_file(b.dir.path().join("var/lib/axiom/active-run")).unwrap();
     let outcome = run_once(&b, NOW, monitor::AioState::Other);
-    assert_eq!(
-        outcome,
-        monitor::Outcome::Quiet("grace period after maintenance".to_owned())
+    assert!(
+        matches!(&outcome, monitor::Outcome::Focused(reason, _)
+            if reason == "grace period after maintenance"),
+        "{outcome:?}"
     );
+}
+
+#[test]
+fn a_failure_that_maintenance_does_not_explain_is_still_checked() {
+    // V-189: an active run or AIO busy (up to 8 h) silenced every check; a
+    // degraded RAID in that time was reported by nobody. The stopped
+    // containers stay quiet, the RAID does not.
+    let b = server();
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    b.write(
+        "proc/mdstat",
+        "Personalities : [raid1]\nmd0 : active raid1 sda1[0]\n      100 blocks [2/1] [U_]\n",
+    );
+    b.write(
+        "var/lib/axiom/active-run",
+        &format!("format = 1\nrun_id = \"r\"\nboot_id = \"unknown\"\npid = 4242\nstarted_at = {}\nphase = \"backup\"\nstatus = \"running\"\n", NOW - 600),
+    );
+    b.write("proc/4242/stat", "x");
+    let outcome = run_once(&b, NOW, monitor::AioState::Other);
+    assert!(
+        matches!(outcome, monitor::Outcome::Focused(..)),
+        "{outcome:?}"
+    );
+    let state = b.read("var/lib/axiom/monitor-state.tsv");
+    assert!(state.contains("raid:mdstat"), "{state}");
+    assert!(!state.contains("container:"), "{state}");
+    assert!(!state.contains("docker:"), "{state}");
 }
 
 #[test]

@@ -236,10 +236,35 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
     jobs
 }
 
+/// The jobs that stay active while maintenance stops services on purpose
+/// (V-189): they do not depend on containers, Docker, the backup or the load
+/// of the run. Reachability (`http:`, `tls:`) is not among them: Caddy and
+/// Nextcloud are the very services a backup stops.
+const INDEPENDENT_JOBS: [&str; 8] = [
+    "systemd",
+    "storage",
+    "raid",
+    "tick",
+    "pi",
+    "disk",
+    "undelivered",
+    "health",
+];
+
+/// Like [`collect`], but only the jobs that maintenance does not explain.
+#[must_use]
+pub fn collect_independent(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
+    collect_jobs(ctx, true)
+}
+
 /// Runs all checks in parallel and returns every result, unsorted. A check
 /// that has not finished within the deadline is reported as `hang:<label>`.
 #[must_use]
 pub fn collect(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
+    collect_jobs(ctx, false)
+}
+
+fn collect_jobs(ctx: &Arc<Ctx>, independent_only: bool) -> Vec<CheckResult> {
     let mut out = Vec::new();
     if let Some(problem) = &ctx.list.problem {
         let path = crate::lists::config_file(&ctx.paths);
@@ -261,7 +286,10 @@ pub fn collect(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
     });
     let (sender, receiver) = mpsc::channel();
     let mut pending: Vec<String> = Vec::new();
-    for (index, (label, job)) in jobs(ctx).into_iter().enumerate() {
+    let chosen = jobs(ctx)
+        .into_iter()
+        .filter(|(label, _)| !independent_only || INDEPENDENT_JOBS.contains(&label.as_str()));
+    for (index, (label, job)) in chosen.enumerate() {
         pending.push(label);
         let (sender, ctx) = (sender.clone(), Arc::clone(ctx));
         std::thread::spawn(move || {
