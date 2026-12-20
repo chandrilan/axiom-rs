@@ -1019,3 +1019,77 @@ fn the_alert_for_a_reboot_that_did_not_happen_carries_the_summary_of_the_night()
         sent[0].2
     );
 }
+
+/// V-206: every way a run marker can reach boot recovery, in a healthy world
+/// and in one where a service does not come up. The rule behind the rows:
+/// no way ends with a marker that has no way back. After a healthy recovery
+/// the marker is gone, so `updates`, `apps` and `reboot` of the same night
+/// start; where recovery cannot verify the world the marker stays, the next
+/// recovery is its way back, and somebody is told: an alert, or only an info
+/// where the night already reported itself (V-185).
+#[test]
+fn every_marker_way_ends_in_a_cleared_marker_or_a_way_back_and_a_message() {
+    // (status, the night reported itself)
+    let statuses = [
+        ("running", false),
+        ("incomplete", false),
+        ("failed", true),
+        ("failed-recovered", true),
+        ("interrupted", false),
+    ];
+    for broken in [false, true] {
+        for (status, reported) in statuses {
+            for nightly in [true, false] {
+                let row = format!("broken={broken} status={status} nightly={nightly}");
+                let rig = rig();
+                healthy(&rig);
+                if broken {
+                    compose_ok(&rig, "web\n");
+                }
+                rig.record_boot(BOOT);
+                rig.bench.write(
+                    "var/lib/axiom/active-run",
+                    &format!(
+                        "format = 1\nrun_id = \"old\"\nboot_id = \"{BOOT}\"\npid = 1\nstarted_at = 1\nphase = \"backup\"\nstatus = \"{status}\"\n"
+                    ),
+                );
+                let result = rig.run(nightly);
+                let marker_left = rig.bench.paths.run_marker().exists();
+                let sent = rig.bench.notify.sent();
+                let levels: Vec<Level> = sent.iter().map(|(level, _, _)| *level).collect();
+
+                // the evidence of the old marker is always kept
+                assert!(
+                    crate::recovery::boot::interrupted_archive(&rig.bench.paths).exists(),
+                    "{row}"
+                );
+                // whether the night counts as reported depends on the old marker alone
+                assert_eq!(
+                    rig.bench.paths.run_dir().join("night-reported").exists(),
+                    reported,
+                    "{row}"
+                );
+                if broken {
+                    assert!(result.is_err(), "{row}");
+                    assert!(marker_left, "{row}: the marker is the way back");
+                    let expected = if reported { Level::Info } else { Level::Alert };
+                    assert_eq!(levels, [expected], "{row}: {sent:?}");
+                    // and the next run is held back until recovery has run again
+                    let state = RunState::new(rig.bench.paths.run_marker());
+                    let proof = rig.locks.maintenance().unwrap().unwrap();
+                    assert!(state.begin(&proof, "next", BOOT, 1, NOW).is_err(), "{row}");
+                } else {
+                    result.unwrap_or_else(|e| panic!("{row}: {}", e.message()));
+                    assert!(!marker_left, "{row}: nothing may be left behind");
+                    assert_eq!(levels, [Level::Info], "{row}: {sent:?}");
+                    let state = RunState::new(rig.bench.paths.run_marker());
+                    let proof = rig.locks.maintenance().unwrap().unwrap();
+                    assert!(
+                        state.begin(&proof, "next", BOOT, 1, NOW).is_ok(),
+                        "{row}: updates, apps and reboot of the night start"
+                    );
+                }
+            }
+        }
+    }
+}

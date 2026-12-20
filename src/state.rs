@@ -328,6 +328,53 @@ mod tests {
         }
     }
 
+    /// V-206: the other half of the marker table (the recovery side is in
+    /// `recovery::tests`): every ending leaves a status that either lets the
+    /// next run begin at once (only `failed-recovered`, with a warning) or is
+    /// refused until recovery has handled it.
+    #[test]
+    fn every_ending_leaves_a_marker_with_a_defined_way_back() {
+        let endings = [
+            (Ending::Signal, RunStatus::Interrupted, false),
+            (Ending::Success, RunStatus::Incomplete, false),
+            (
+                Ending::Failure {
+                    safe: false,
+                    exit_status: 1,
+                },
+                RunStatus::Failed,
+                false,
+            ),
+            (
+                Ending::Failure {
+                    safe: true,
+                    exit_status: 1,
+                },
+                RunStatus::FailedRecovered,
+                true,
+            ),
+        ];
+        for (ending, status, next_run_may_begin) in endings {
+            let f = fixture();
+            begin(&f, "run-a").unwrap();
+            assert_eq!(f.state.conclude("run-a", ending).unwrap(), Some(status));
+            let next = begin(&f, "run-b");
+            assert_eq!(next.is_ok(), next_run_may_begin, "{status:?}");
+            if next_run_may_begin {
+                assert!(next.unwrap().is_some(), "with a warning");
+            } else {
+                assert_eq!(next.unwrap_err().exit_code(), 1, "{status:?}");
+                // the way back: only the owner of the marker, or recovery
+                // after archiving it, gets past it
+                assert_eq!(f.state.read().unwrap().unwrap().run_id, "run-a");
+            }
+        }
+        // a run that never ended stays `running` and is refused as well
+        let f = fixture();
+        begin(&f, "run-a").unwrap();
+        assert!(begin(&f, "run-b").is_err());
+    }
+
     #[test]
     fn ending_decides_the_final_status() {
         let cases = [
