@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `feat(borgcheck)`: V-209 (Rest) — `axiom borg check` meldet auch bei Erfolg der schnellen Prüfung („AXIOM Borg check (quick) completed“, Stufe Info) und nennt in beiden Tiefen, was geprüft wurde („Depth: quick (repository structure only, no data read)“ bzw. „full (all data read and verified)“), „Errors: none“ und je Repository die Dauer.
 - `feat(nightly)`: V-172 — Bricht der Schritt `updates` am AIO-Tor ab oder ist das AIO-Repository belegt, steht in der Zeile „Containers“ des Nachtberichts „Docker updates postponed: the AIO backup is not confirmed“ bzw. „… the AIO repository is busy, backup skipped“ (neue Tatsache `docker_postponed`), auch neben einer Container-Zusammenfassung, statt nur „no summary“ oder „no report“. Die Zahl der betroffenen Container fehlt bewusst: sie steht vor den Bildprüfungen nicht fest.
 
 ## 0.5.1 (2026-12-20)

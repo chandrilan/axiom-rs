@@ -94,7 +94,8 @@ fn the_data_verification_runs_in_the_first_week_of_each_quarter() {
 }
 
 #[test]
-fn a_quick_check_of_both_repositories_is_recorded_and_stays_quiet() {
+fn a_quick_check_of_both_repositories_is_recorded_and_reported() {
+    // V-209: even the quick check says what it checked.
     let rig = rig();
     rig.run(Some(Depth::Quick)).unwrap();
     for id in REPOSITORIES {
@@ -102,7 +103,22 @@ fn a_quick_check_of_both_repositories_is_recorded_and_stays_quiet() {
         assert!(record.contains("status=ok\nmode=quick\n"), "{record}");
         assert!(record.contains("sample=off"), "{record}");
     }
-    assert!(rig.subjects().is_empty());
+    assert_eq!(
+        rig.subjects(),
+        vec![(Level::Info, "AXIOM Borg check (quick) completed".to_owned())]
+    );
+    let sent = rig.bench.notify.sent();
+    let (_, _, text) = sent.last().unwrap();
+    assert!(
+        text.starts_with("Depth: quick (repository structure only, no data read)\nErrors: none\n"),
+        "{text}"
+    );
+    for id in REPOSITORIES {
+        assert!(
+            text.contains(&format!("{id}: ok - the check found no problems in")),
+            "{text}"
+        );
+    }
 }
 
 #[test]

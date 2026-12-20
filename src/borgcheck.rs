@@ -813,11 +813,22 @@ impl<'a> BorgCheck<'a> {
                 &text,
                 None,
             );
-        } else if depth == Depth::Full {
+        } else {
+            // V-209: a success says what was checked, in both depths.
+            let (title, scope) = match depth {
+                Depth::Full => (
+                    "AXIOM Borg data verification completed",
+                    "full (all data read and verified)",
+                ),
+                Depth::Quick => (
+                    "AXIOM Borg check (quick) completed",
+                    "quick (repository structure only, no data read)",
+                ),
+            };
             env.notify.notify(
                 Level::Info,
-                "AXIOM Borg data verification completed",
-                &text,
+                title,
+                &format!("Depth: {scope}\nErrors: none\n{text}"),
                 None,
             );
         }
