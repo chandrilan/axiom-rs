@@ -121,6 +121,9 @@ pub struct Facts {
     pub compose: Option<ListFact>,
     /// Endpoint URLs checked after the updates.
     pub healthchecks: Option<ListFact>,
+    /// `[[service]]` entries of `services.toml` (V-155): with them the run
+    /// stops, saves and starts group by group.
+    pub services: Vec<crate::lists::ServiceDef>,
     /// `Err(reason)` if the settings the run needs are unusable.
     pub settings: std::result::Result<(), String>,
     /// For `apps update`: the configured ISO weekday (0 = off) and today's.
@@ -145,6 +148,7 @@ impl Facts {
             targets: None,
             compose: None,
             healthchecks: None,
+            services: Vec::new(),
             settings: Ok(()),
             weekday: None,
             timeshift: None,
@@ -325,18 +329,75 @@ fn checks(command: Command, facts: &Facts) -> Vec<Check> {
     found
 }
 
+/// The plan of `backup run`: with `[[service]]` entries the run goes group
+/// by group exactly as `Lists::groups` forms them (V-155), else all at once.
+fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
+    let mut steps = vec![
+        "take the maintenance lock and the exclusive lock of the Borg repository".to_owned(),
+        "check both mounts, the repository path and the free space of the backup disk (prune first at 97 % use)".to_owned(),
+        format!("record the running services of the managed Compose files ({})", names(compose)),
+    ];
+    if facts.services.is_empty() {
+        steps.extend([
+            format!("stop them in reverse order ({})", names(&reversed(compose))),
+            format!(
+                "borg create for the targets ({})",
+                names(entries(facts.targets.as_ref()))
+            ),
+            "restore the services in list order and wait until they run".to_owned(),
+        ]);
+    } else {
+        let lists = crate::backup::Lists {
+            targets: entries(facts.targets.as_ref()).to_vec(),
+            compose: compose.to_vec(),
+            services: facts.services.clone(),
+        };
+        let groups = lists.groups();
+        let total = groups.len();
+        for (n, group) in groups.iter().enumerate() {
+            let place = format!("group {}/{total}", n + 1);
+            if group.compose.is_empty() {
+                steps.push(format!("{place}: nothing is stopped"));
+            } else {
+                steps.push(format!(
+                    "{place}: stop in reverse order ({})",
+                    names(&reversed(&group.compose))
+                ));
+            }
+            for archive in &group.archives {
+                let left_out = if archive.excludes.is_empty() {
+                    String::new()
+                } else {
+                    format!(", without {}", archive.excludes.join(", "))
+                };
+                steps.push(format!(
+                    "{place}: borg create archive '{}' for {}{left_out}",
+                    if archive.name.is_empty() {
+                        "(whole)"
+                    } else {
+                        &archive.name
+                    },
+                    names(&archive.paths)
+                ));
+            }
+            if !group.compose.is_empty() {
+                steps.push(format!(
+                    "{place}: start in list order ({}) and wait until they run",
+                    names(&group.compose)
+                ));
+            }
+        }
+    }
+    steps.push(
+        "borg prune (30 daily, 6 monthly), compact, sync; write the freshness marker".to_owned(),
+    );
+    steps
+}
+
 fn steps(command: Command, facts: &Facts) -> Vec<String> {
     let compose = entries(facts.compose.as_ref());
     match command {
-        Command::Backup => vec![
-            "take the maintenance lock and the exclusive lock of the Borg repository".to_owned(),
-            "check both mounts, the repository path and the free space of the backup disk (prune first at 97 % use)".to_owned(),
-            format!("record the running services of the managed Compose files ({})", names(compose)),
-            format!("stop them in reverse order ({})", names(&reversed(compose))),
-            format!("borg create for the targets ({})", names(entries(facts.targets.as_ref()))),
-            "restore the services in list order and wait until they run".to_owned(),
-            "borg prune (30 daily, 6 monthly), compact, sync; write the freshness marker".to_owned(),
-        ],
+        Command::Backup => backup_steps(facts, compose),
         Command::UpdatesRun => vec![
             "take the maintenance lock; the safety gate must be green".to_owned(),
             "try the AIO daily backup (exclusive lock 'aio-borg'; a busy repository skips Docker updates)".to_owned(),
@@ -544,6 +605,50 @@ mod tests {
             "stop them in reverse order (/opt/docker/b/compose.yml, /opt/docker/a/compose.yml)"
         ));
         assert!(text.ends_with("The real run would start.\n"));
+    }
+
+    #[test]
+    fn with_services_the_backup_plan_names_the_groups_and_archives_of_the_real_run() {
+        // V-155: the rehearsal shows what the run does, group by group.
+        let service = |name: &str, compose: Option<&str>, paths: &[&str], needs: &[&str]| {
+            crate::lists::ServiceDef {
+                name: name.to_owned(),
+                compose: compose.map(str::to_owned),
+                paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+                needs: needs.iter().map(|n| (*n).to_owned()).collect(),
+            }
+        };
+        let mut facts = Facts::quiet();
+        facts.targets = Some(listed(&["/srv/a", "/srv/b", "/etc"]));
+        facts.compose = Some(listed(&["/opt/docker/a/c.yml", "/opt/docker/b/c.yml"]));
+        facts.services = vec![
+            service("a", Some("/opt/docker/a/c.yml"), &["/srv/a"], &[]),
+            service("b", Some("/opt/docker/b/c.yml"), &["/srv/b"], &["a"]),
+        ];
+        let text = build(Command::Backup, &facts).render();
+        assert!(
+            text.contains(
+                "group 1/2: stop in reverse order (/opt/docker/b/c.yml, /opt/docker/a/c.yml)"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("group 1/2: borg create archive 'a' for /srv/a"),
+            "{text}"
+        );
+        assert!(
+            text.contains("group 1/2: borg create archive 'b' for /srv/b"),
+            "{text}"
+        );
+        assert!(text.contains("group 2/2: nothing is stopped"), "{text}");
+        assert!(
+            text.contains("group 2/2: borg create archive 'rest' for /etc"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("borg create for the targets"),
+            "not the old plan: {text}"
+        );
     }
 
     #[test]

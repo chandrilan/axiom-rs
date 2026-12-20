@@ -48,6 +48,7 @@ pub(in crate::cli) fn dry_run(
         Command::Backup => {
             facts.targets = load(List::BackupTargets, true);
             facts.compose = load(List::ManagedCompose, true);
+            facts.services = lists::service_defs_of(paths).unwrap_or_default();
             facts.settings = crate::backup::Settings::from_config(&services.config)
                 .map(|_| ())
                 .map_err(|e| e.message().to_owned());
@@ -72,6 +73,7 @@ pub(in crate::cli) fn dry_run(
         Command::Nightly => {
             facts.targets = load(List::BackupTargets, true);
             facts.compose = load(List::ManagedCompose, true);
+            facts.services = lists::service_defs_of(paths).unwrap_or_default();
             facts.healthchecks = load(List::HealthcheckUrls, false);
             facts.settings = crate::backup::Settings::from_config(&services.config)
                 .map(|_| ())
