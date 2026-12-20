@@ -1,14 +1,13 @@
-# Builds and publishes a release (V-004) on GitHub's machines instead of the
-# laptop: Actions > Release > Run workflow, version without "v" (for example
-# 0.4.0). Cargo.toml and CHANGELOG.md must already say that version; the
-# script checks it, builds both musl binaries and creates the release.
-name: Release
+# Builds the release files (V-004) on a GitHub runner with zig as the C
+# compiler and linker, so the laptop needs no cross toolchain. Started by
+# hand: workflow_dispatch with the version.
+name: release
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version, for example 0.4.0"
+        description: "Version X.Y.Z (must match Cargo.toml)"
         required: true
 
 permissions:
@@ -17,12 +16,44 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Zig and cargo-zigbuild (prebuilt wheels, seconds)
-        run: pip install ziglang cargo-zigbuild
-      - name: Build and publish
+      - name: Check the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Not a version: $VERSION" >&2; exit 1; }
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          [ "$v" = "$VERSION" ] || { echo "Cargo.toml says $v" >&2; exit 1; }
+      - name: Release notes
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          awk -v v="$VERSION" '/^## /{p=($2==v)} p' CHANGELOG.md > notes.md
+          [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
+      - name: Tools
+        run: |
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          pip install ziglang cargo-zigbuild
+      - name: Lint and test
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Build
+        run: |
+          mkdir dist
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            arch="${target%%-*}"
+            cargo zigbuild --release --locked --target "$target"
+            name="axiom-${arch}"
+            cp "target/$target/release/axiom" "dist/$name"
+            (cd dist && sha256sum "$name" > "$name.sha256")
+          done
+          dist/axiom-x86_64 version
+          ls -l dist
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_SKIP_CHECK: "1"
-        run: scripts/release.sh "${{ inputs.version }}" --publish
+          VERSION: ${{ inputs.version }}
+        run: gh release create "v$VERSION" dist/* --title "AXIOM $VERSION" --notes-file notes.md
