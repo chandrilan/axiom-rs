@@ -492,18 +492,21 @@ impl<'a> Updates<'a> {
         let reason = match self.control().daily_backup(held) {
             Ok(reason) => reason,
             Err(reason) => {
+                // V-176: a failed backup must not leave Nextcloud down.
+                let restart = self.control().start_after_failed_backup(held);
+                let restart = restart.map(|text| format!(" {text}")).unwrap_or_default();
                 self.env.notify.notify(
                     Level::Alert,
                     "Nextcloud AIO backup not confirmed",
                     &format!(
-                        "{} The backup was not recorded as successful.",
+                        "{}{restart} The backup was not recorded as successful.",
                         crate::error::sentence(&reason)
                     ),
                     None,
                 );
                 return Err(RunFailure {
                     error: Error::failure(format!(
-                        "Nextcloud AIO backup could not be confirmed: {reason}"
+                        "Nextcloud AIO backup could not be confirmed: {reason}{restart}"
                     )),
                     safe: false,
                 });
