@@ -962,6 +962,59 @@ fn observing_the_restart_names_changed_containers_and_touches_nothing() {
 }
 
 #[test]
+fn a_container_that_is_gone_after_the_update_gets_its_old_image_back() {
+    // V-200: `compose up -d` removed `web` and could not create the new one
+    // (port conflict); the old revert only looked at containers that exist.
+    let rig = Rig::new();
+    let r = &rig.bench.runner;
+    let old = format!("sha256:{}", "a".repeat(64));
+    let format = "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}|{{index .Config.Labels \"org.opencontainers.image.version\"}}";
+    answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+    answer(
+        r,
+        &format!("docker inspect --format {format} web"),
+        0,
+        &format!("/web|img:1|{old}|/srv/a/compose.yml|web|a|\n"),
+    );
+    answer(
+        r,
+        &format!("docker tag {old} axiom-rollback/web:candidate"),
+        0,
+        "",
+    );
+    let env = rig.env(r.as_ref());
+    let mut rollback = rollback::Rollback::new(&env);
+    rollback.snapshot();
+    // After the update no container runs.
+    answer(r, "docker ps --format {{.Names}}", 0, "");
+    answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+    answer(
+        r,
+        "docker compose -p a -f /srv/a/compose.yml up -d --no-deps --force-recreate --pull never web",
+        0,
+        "",
+    );
+    let reverted = rollback.revert();
+    assert_eq!(reverted.done, ["web"]);
+    assert!(reverted.failed.is_empty());
+}
+
+#[test]
+fn without_an_answer_from_docker_nothing_is_reverted() {
+    let rig = Rig::new();
+    let r = &rig.bench.runner;
+    let old = format!("sha256:{}", "a".repeat(64));
+    let format = rollback_rig(&rig, &old);
+    let env = rig.env(r.as_ref());
+    let mut rollback = rollback::Rollback::new(&env);
+    rollback.snapshot();
+    let _ = format;
+    answer(r, "docker ps --format {{.Names}}", 1, "");
+    let reverted = rollback.revert();
+    assert!(reverted.done.is_empty() && reverted.failed.is_empty());
+}
+
+#[test]
 fn when_the_old_image_cannot_be_kept_the_candidate_tag_stays() {
     let rig = Rig::new();
     let old = format!("sha256:{}", "a".repeat(64));

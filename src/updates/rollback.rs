@@ -116,6 +116,12 @@ impl<'a> Rollback<'a> {
     /// One entry per running container that AXIOM does not leave to someone
     /// else (AIO manages its own containers).
     fn inspect(&self) -> Option<Vec<(String, Seen)>> {
+        self.running().filter(|found| !found.is_empty())
+    }
+
+    /// Like [`Self::inspect`], but "no container runs" is an answer (an empty
+    /// list); `None` only if Docker could not be asked (V-200).
+    fn running(&self) -> Option<Vec<(String, Seen)>> {
         let names = self.run(PS_LIMIT, &["ps", "--format", "{{.Names}}"])?;
         let names = names.combined();
         let names: Vec<&str> = names
@@ -124,7 +130,7 @@ impl<'a> Rollback<'a> {
             .filter(|n| !n.starts_with("nextcloud-aio-"))
             .collect();
         if names.is_empty() {
-            return None;
+            return Some(Vec::new());
         }
         let mut args = vec![
             "inspect",
@@ -416,8 +422,8 @@ impl<'a> Rollback<'a> {
         found
     }
 
-    /// The restart failed its checks: every container whose image changed
-    /// gets its old image back (the `candidate` tag becomes the reference
+    /// The restart failed its checks: every container whose image changed or
+    /// that is gone gets its old image back (the `candidate` tag becomes the reference
     /// again, the service is recreated without a pull). Data that a new
     /// version already migrated is not touched; that stays a decision of
     /// the operator.
@@ -426,14 +432,17 @@ impl<'a> Rollback<'a> {
         if !self.active {
             return result;
         }
-        let after: BTreeMap<String, String> = self
-            .inspect()
-            .map(|found| found.into_iter().map(|(n, s)| (n, s.id)).collect())
-            .unwrap_or_default();
+        // V-200: a container that is gone after the update (the new one could
+        // not be created) gets its old image back as well. Without an answer
+        // from Docker nothing can be judged and nothing is touched.
+        let Some(running) = self.running() else {
+            return result;
+        };
+        let after: BTreeMap<String, String> = running.into_iter().map(|(n, s)| (n, s.id)).collect();
         let changed: Vec<(String, Seen)> = self
             .before
             .iter()
-            .filter(|(name, seen)| after.get(*name).is_some_and(|id| *id != seen.id))
+            .filter(|(name, seen)| after.get(*name).is_none_or(|id| *id != seen.id))
             .map(|(n, s)| (n.clone(), s.clone()))
             .collect();
         for (name, seen) in changed {
