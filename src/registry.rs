@@ -420,6 +420,12 @@ pub const ITEMS: &[Item] = &[
         "recovery",
         "boot recovery attempts of this boot",
     ),
+    item(
+        "night-reported",
+        Run,
+        "recovery",
+        "the night this recovery archived had reported its failure itself (V-185)",
+    ),
     item("locks", Run, "lock", "lock files (directory)"),
     item(
         ".axiom.*",
