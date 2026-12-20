@@ -6,6 +6,8 @@
 - `fix(recovery)`: ein gespeicherter Wiederherstellungsplan wird nicht mehr verworfen, wenn sich die Liste der verwalteten Compose-Dateien seit dem Lauf geändert hat; bleibt eine Datei übrig, wird nur der Plan der noch verwalteten Dateien wiederhergestellt, nicht mehr verwaltete werden im Protokoll genannt (V-154).
 - `refactor`: die Werkzeuglisten der Probeläufe und der echten Befehle sind eine Liste (`dryrun::Command::tools`); `registry::LOCKS` nennt jetzt alle Sperren (`dyndns`, `previews`, `offsite-session`, Pi: `offsite-pull`, `offsite-scrub`, `offsite-disk-check`), ein Test prüft das gegen den Code (V-154).
 
+- `chore(setup)`: die Standard-Ausschlussliste des Timeshift-Schnappschusses nennt `/opt/axiom/**` nicht mehr (den Ordner gibt es seit dem Rust-Umstieg nicht mehr). Bereits angelegte Listen bleiben unverändert.
+
 ## 0.3.1 (2026-12-19)
 
 - `fix(borg)`: nach dem Umbenennen des Repository-Ordners fragte Borg „Repository was previously located at …, continue?“ und brach ohne Antwort ab (Wiederherstellung, Prüfung, Backup). AXIOM setzt jetzt `BORG_RELOCATED_REPO_ACCESS_IS_OK=yes` für seine Borg-Aufrufe; das Umbenennen ist ein dokumentierter Vorgang (V-132).

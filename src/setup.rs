@@ -399,7 +399,6 @@ pub(crate) const DEFAULT_EXCLUDES: &str = "\
 # creates this file once and never overwrites it.
 /var/log/**
 /opt/docker/**
-/opt/axiom/**
 /var/lib/axiom/**
 /srv/axiom-offsite-export/**
 /var/lib/containerd/**
