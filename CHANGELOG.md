@@ -4,6 +4,7 @@
 
 ## 0.4.3 (2026-12-20)
 
+- `feat(report)`: Der Nachtbericht nennt bei jedem von AIO aktualisierten Container die Version (`alt → neu`, aus dem Label `org.opencontainers.image.version`); hat das Image kein Label, stehen die Image-IDs davor und danach (V-173; Betreiber 2026-12-20: der Bericht muss die einzelnen Versionen zeigen).
 - `fix(monitor)`: Eine Erinnerung nennt unter „Other open problems“ kein Problem mehr, das im selben Lauf als erledigt gemeldet wird (Vorfall 2026-12-20 03:50: die Mail zählte die Immich-Container und „run duration“ als offen auf, die der Monitor im selben Lauf als wiederhergestellt sah).
 - `fix(alerts)`: Die Sicherheitsleine („a job failed without an alert“) ist abgestuft: bei `nightly`, `backup`, `aio`, `borg`, `timeshift`, `updates` und `reboot` bleibt es sofort ein Alarm, bei allen anderen ist der erste Tag eine Info und erst der zweite in Folge ein Alarm (V-166).
 - `fix(aio)`: Ein vom AIO angekündigtes Mastercontainer-Update legt keine Beweisdatei und keinen Incident mehr an, solange das Warten auf den Ersatz-Container gelingt; sie entstehen erst, wenn es danach scheitert (V-167).

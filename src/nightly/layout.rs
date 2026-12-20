@@ -213,14 +213,33 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 }
                 c.updated_any = true;
                 c.aio_updated = true;
+                // `name|new id|old label|new label|old id` (V-173); older
+                // records carry only the first two fields.
+                let mut parts = value.split('|').skip(1);
+                let new_id = parts.next().unwrap_or("").trim();
+                let (old_label, new_label) = (
+                    parts.next().unwrap_or("").trim(),
+                    parts.next().unwrap_or("").trim(),
+                );
+                let old_id = parts.next().unwrap_or("").trim();
+                let mut detail = version_change(old_label, new_label);
+                if detail.is_empty() && !old_id.is_empty() && !new_id.is_empty() {
+                    let short: String = new_id.chars().take(12).collect();
+                    detail = format!("image {old_id} → {short}");
+                }
+                let tail = if detail.is_empty() {
+                    "updated".to_owned()
+                } else {
+                    format!("· {detail}")
+                };
                 let _ = write!(
                     c.aio_html,
                     "{} <b>{}</b> {}<br/>",
                     font(GREY, "▸"),
                     font(GREEN, &escape(name)),
-                    font(GREY, "updated")
+                    font(GREY, &escape(&tail))
                 );
-                let _ = write!(c.aio_text, "\n■ {name} updated");
+                let _ = write!(c.aio_text, "\n■ {name} {tail}");
             }
             "aio_backup" => c.aio_backup_seen = true,
             "wordpress_version" => {

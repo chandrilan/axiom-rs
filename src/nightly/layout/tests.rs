@@ -269,3 +269,38 @@ fn a_failed_update_step_with_aio_updates_does_not_claim_nothing_changed() {
         built.text
     );
 }
+
+#[test]
+fn aio_updates_name_the_versions_or_else_the_image_ids() {
+    // V-173: the report must show what changed, not only that it changed.
+    let built = compose(&Input {
+        facts: "aio_update\tnextcloud-aio-apache|bbbbbbbbbbbb2222|1.2.0|1.3.0|aaaaaaaaaaaa\naio_update\tnextcloud-aio-redis|cccccccccccc3333||| dddddddddddd\naio_update\tnextcloud-aio-talk|x\n",
+        outcome: Outcome::Ok,
+        summary: "S",
+        duration_text: "took 1s",
+        failed_steps: 0,
+        note: None,
+        hostname: "",
+        stamp: "2026-12-20 03:04",
+    })
+    .unwrap();
+    assert!(
+        built
+            .text
+            .contains("■ nextcloud-aio-apache · 1.2.0 → 1.3.0"),
+        "{}",
+        built.text
+    );
+    assert!(
+        built
+            .text
+            .contains("■ nextcloud-aio-redis · image dddddddddddd → cccccccccccc"),
+        "{}",
+        built.text
+    );
+    assert!(
+        built.text.contains("■ nextcloud-aio-talk updated"),
+        "{}",
+        built.text
+    );
+}

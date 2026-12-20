@@ -37,6 +37,8 @@ fn container_pattern() -> &'static Regex {
 struct Record {
     version: Option<String>,
     images: BTreeMap<String, String>,
+    /// The `org.opencontainers.image.version` label seen last, when there is one.
+    labels: BTreeMap<String, String>,
 }
 
 fn image_pattern() -> &'static Regex {
@@ -50,6 +52,8 @@ pub(super) struct Snapshot {
     pub version: String,
     /// `(name, sha256:...)`
     pub images: Vec<(String, String)>,
+    /// `(name, label)` of the image version label, for the containers that have one.
+    pub labels: Vec<(String, String)>,
 }
 
 impl<'a> Updates<'a> {
@@ -107,6 +111,7 @@ impl<'a> Updates<'a> {
         let none = |version: String| Snapshot {
             version,
             images: Vec::new(),
+            labels: Vec::new(),
         };
         let list = self.docker_output(
             Duration::from_secs(15),
@@ -123,21 +128,34 @@ impl<'a> Updates<'a> {
         if names.is_empty() {
             return none(version);
         }
-        let mut args = vec!["inspect", "--format", "{{.Name}} {{.Image}}"];
+        let mut args = vec![
+            "inspect",
+            "--format",
+            "{{.Name}} {{.Image}} {{index .Config.Labels \"org.opencontainers.image.version\"}}",
+        ];
         args.extend(names);
         let inspected = self.docker_output(Duration::from_secs(30), &args);
         if !inspected.success() {
             return none(version);
         }
-        let images = inspected
-            .combined()
-            .lines()
-            .filter_map(|line| {
-                let (name, image) = line.split_once(' ')?;
-                Some((name.trim_start_matches('/').to_owned(), image.to_owned()))
-            })
-            .collect();
-        Snapshot { version, images }
+        let mut images = Vec::new();
+        let mut labels = Vec::new();
+        for line in inspected.combined().lines() {
+            let mut words = line.split_whitespace();
+            let (Some(name), Some(image)) = (words.next(), words.next()) else {
+                continue;
+            };
+            let name = name.trim_start_matches('/').to_owned();
+            if let Some(label) = words.next().filter(|l| *l != "<no") {
+                labels.push((name.clone(), label.to_owned()));
+            }
+            images.push((name, image.to_owned()));
+        }
+        Snapshot {
+            version,
+            images,
+            labels,
+        }
     }
 
     fn load_aio_record(&self) -> Record {
@@ -160,6 +178,9 @@ impl<'a> Updates<'a> {
                 {
                     record.images.insert(name.to_owned(), image.to_owned());
                 }
+                (Some("label"), Some(name), Some(label)) if container_pattern().is_match(name) => {
+                    record.labels.insert(name.to_owned(), label.to_owned());
+                }
                 _ => {}
             }
         }
@@ -173,6 +194,9 @@ impl<'a> Updates<'a> {
         }
         for (name, image) in &record.images {
             let _ = writeln!(text, "image\t{name}\t{image}");
+        }
+        for (name, label) in &record.labels {
+            let _ = writeln!(text, "label\t{name}\t{label}");
         }
         let file = self.env.paths.aio_record_file();
         if let Err(error) = fsutil::write_atomic(&file, text.as_bytes(), 0o600) {
@@ -205,10 +229,38 @@ impl<'a> Updates<'a> {
                     .find(|(n, _)| n == name)
                     .map(|(_, i)| i.clone())
             });
-            if previous.is_some_and(|p| &p != image) {
+            let label = now
+                .labels
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_default();
+            if let Some(old_image) = previous.as_ref().filter(|p| *p != image) {
                 let id = image.trim_start_matches("sha256:");
-                env.facts
-                    .add(env.logger, "aio_update", &format!("{name}|{id}"));
+                // Versions for the night's message (V-173): the label when the
+                // image has one, else the short image ids on both sides.
+                let old_label = record
+                    .labels
+                    .get(name)
+                    .cloned()
+                    .or_else(|| {
+                        before
+                            .labels
+                            .iter()
+                            .find(|(n, _)| n == name)
+                            .map(|(_, l)| l.clone())
+                    })
+                    .unwrap_or_default();
+                let old_id: String = old_image
+                    .trim_start_matches("sha256:")
+                    .chars()
+                    .take(12)
+                    .collect();
+                env.facts.add(
+                    env.logger,
+                    "aio_update",
+                    &format!("{name}|{id}|{old_label}|{label}|{old_id}"),
+                );
                 self.history(
                     "ctu",
                     &[
@@ -219,6 +271,9 @@ impl<'a> Updates<'a> {
                 );
             }
             record.images.insert(name.clone(), image.clone());
+            if !label.is_empty() {
+                record.labels.insert(name.clone(), label);
+            }
         }
         if version_pattern().is_match(&now.version) {
             record.version = Some(now.version.clone());

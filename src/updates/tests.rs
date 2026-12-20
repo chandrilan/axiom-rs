@@ -524,6 +524,7 @@ mod aio_record {
         aio::Snapshot {
             version: version.to_owned(),
             images: vec![(NC.to_owned(), image.to_owned())],
+            labels: Vec::new(),
         }
     }
 
