@@ -8,7 +8,6 @@ Status: `open`, `approved`, `in progress` (wird gerade umgesetzt), `later` (irge
 
 | ID | Art | Bereich | Vorschlag | Begründung | Status |
 |----|-----|---------|-----------|------------|--------|
-| V-164 | Neu | Alarme | **Zähler „unterdrückt“ auch im Nachtbericht:** Wie oft ein gleicher Alarm in den letzten 24 h unterdrückt wurde (V-157), steht heute nur in der nächsten gesendeten Meldung. Vorschlag: eine Zeile im Nachtbericht („Alarm X: 3-mal unterdrückt“), damit man Wiederholungen sieht, ohne dass es klingelt. | Rest von V-157; Klasse „Alarmmüdigkeit“. | open |
 | V-096 | Anderes Verhalten | Backup | **Backup aus Snapshot:** Dienste stoppen, Snapshot, sofort wieder starten, dann `borg create` vom Snapshot, Snapshot löschen. Setzt Btrfs voraus (docker-stacks `docs/proposals.md`, P-001). Datenbank-Volumes und `/opt/docker` müssen dafür ebenfalls auf Btrfs liegen oder während des Stopps dorthin kopiert werden. | Idee des Betreibers 2026-12-13: kürzere Ausfallzeit. | later (Betreiber 2026-12-19: Server und Datenbank-Volumes liegen auf ext4, Btrfs nur bei einer Neuinstallation; bis dahin Status quo) |
 
 

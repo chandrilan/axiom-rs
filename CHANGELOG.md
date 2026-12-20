@@ -4,6 +4,8 @@
 
 ## 0.4.0 (2026-12-20)
 
+- `feat(alerts)`: Ein unterdrückter Alarm steht mit dem Zähler („N suppressed in the last day“) im Nachtbericht (V-164).
+
 - `fix(alerts)`: Timeshift-Fehlschlag und verweigerter Offsite-Pull alarmieren erst in der zweiten Nacht in Folge (V-157).
 - `fix(backup)`: Während einer Vollprüfung des Repositorys wartet auch der Offsite-Pull des Pi, `axiom aio backup` von Hand und eine zweite `axiom borg check` ohne Alarm (V-150).
 - `feat(backup)`: `axiom backup coverage` und die wöchentliche Monitor-Prüfung `backup:coverage` nennen jeden Pfad laufender Dienste (Mounts der Container, Compose-Verzeichnisse, Einhängepunkte unter `/srv` und des RAID), der in keinem Sicherungsziel liegt; bewusst Ausgeschlossenes steht mit Begründung in `/etc/axiom/coverage-ignore.list`; die Container von Nextcloud AIO gehören zur AIO-Sicherung (V-162).

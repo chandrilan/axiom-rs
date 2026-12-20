@@ -560,7 +560,10 @@ impl<'a> Notifier<'a> {
                         "Alert \"{subject}\" was sent less than a day ago; not repeated ({count} suppressed)."
                     ));
                     if let Some(sink) = &self.nightly_sink {
-                        sink("Alert suppressed", &subject);
+                        sink(
+                            "Alert suppressed",
+                            &format!("{subject} ({count} suppressed in the last day)"),
+                        );
                     }
                     return Channel::Nightly;
                 }

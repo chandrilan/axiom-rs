@@ -441,3 +441,28 @@ BORG_REPO = "/b"
     assert_eq!(settings.room_alert, "!a:example.org");
     assert_eq!(settings.matrix_token, "tok-123456");
 }
+
+#[test]
+fn a_suppressed_alert_leaves_a_counted_line_for_the_nightly_report() {
+    // V-164
+    let f = fixture(FakeHttp::with(vec![Ok(200)]));
+    let lines = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let sink = std::sync::Arc::clone(&lines);
+    let n = notifier(&f)
+        .with_damping(f.dir.path().join("state/alert-damping"), || 1_000_000)
+        .with_nightly_sink(move |s, t| {
+            sink.lock().unwrap().push((s.to_owned(), t.to_owned()));
+        });
+    for _ in 0..3 {
+        n.notify(Level::Alert, "AXIOM offsite refused", "refused: x", None);
+    }
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(
+        lines[1],
+        (
+            "Alert suppressed".to_owned(),
+            "AXIOM offsite refused (2 suppressed in the last day)".to_owned()
+        )
+    );
+}
