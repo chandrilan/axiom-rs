@@ -19,6 +19,10 @@ const ONE: &str = "Inst curl [7.1] (7.2 Debian:12/stable [amd64])\n1 upgraded, 0
 const DOCKER: &str = "Inst docker-ce [5:1] (5:2 Docker [amd64])\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
 const REMOVAL: &str =
     "Remv old [1]\n0 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n";
+const SECURITY_AND_REMOVAL: &str = "Inst openssl [3.0.1] (3.0.2 Debian-Security:12/stable-security [amd64])\nRemv old [1]\n1 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n";
+const SECURITY_ALONE: &str = "Inst openssl [3.0.1] (3.0.2 Debian-Security:12/stable-security [amd64])\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
+const SECURITY_WITH_REMOVAL: &str = "Inst openssl [3.0.1] (3.0.2 Debian-Security:12/stable-security [amd64])\nRemv libold [1]\n1 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n";
+const INSTALL_SECURITY: &str = "apt-get -y --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install openssl";
 const DIST: &str = "apt-get -y --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade";
 
 fn healthy_system(r: &RoutedRunner) {
@@ -300,6 +304,59 @@ fn a_plan_with_removals_waits_for_the_operator() {
     assert!(text.starts_with("The plan would remove packages"), "{text}");
     assert!(!rig.calls().iter().any(|c| c == DIST));
     assert!(!rig.marker_exists());
+}
+
+#[test]
+fn a_security_package_without_removal_is_installed_although_the_plan_waits() {
+    // V-197: one removal held back every security update.
+    let rig = Rig::new();
+    simulate(&rig.bench.runner, SECURITY_AND_REMOVAL);
+    answer(
+        &rig.bench.runner,
+        "apt-get -s install openssl",
+        0,
+        SECURITY_ALONE,
+    );
+    answer(&rig.bench.runner, INSTALL_SECURITY, 0, "");
+    let _busy = rig.busy_aio();
+    rig.run().unwrap();
+    let calls = rig.calls();
+    assert!(calls.iter().any(|c| c == INSTALL_SECURITY), "{calls:?}");
+    assert!(!calls.iter().any(|c| c == DIST));
+    let sent = rig.sent();
+    let (level, title, text) = sent.last().unwrap();
+    assert_eq!(
+        (*level, title.as_str()),
+        (Level::Info, "AXIOM updates deferred")
+    );
+    assert!(
+        text.starts_with("Security update(s) installed (openssl)"),
+        "{text}"
+    );
+    assert!(!rig.marker_exists());
+}
+
+#[test]
+fn a_security_package_that_needs_a_removal_is_reported_at_once_and_not_installed() {
+    let rig = Rig::new();
+    simulate(&rig.bench.runner, SECURITY_AND_REMOVAL);
+    answer(
+        &rig.bench.runner,
+        "apt-get -s install openssl",
+        0,
+        SECURITY_WITH_REMOVAL,
+    );
+    let _busy = rig.busy_aio();
+    rig.run().unwrap();
+    assert!(!rig.calls().iter().any(|c| c == INSTALL_SECURITY));
+    let sent = rig.sent();
+    assert!(
+        sent.iter()
+            .any(|(level, title, text)| *level == Level::Alert
+                && title == "AXIOM security updates held back"
+                && text.contains("openssl")),
+        "{sent:?}"
+    );
 }
 
 #[test]

@@ -11,6 +11,9 @@ pub struct Change {
     /// `None` for a newly installed package.
     pub old: Option<String>,
     pub new: String,
+    /// The package comes from a security archive (`Debian-Security`,
+    /// `…-security`); V-197.
+    pub security: bool,
 }
 
 impl Change {
@@ -103,17 +106,26 @@ fn summary(line: &str) -> Option<(usize, usize)> {
     Some((number(1) + number(2) + number(3) + number(4), number(5)))
 }
 
-/// `[OLD] (NEW …` or `(NEW …` after the package name of an `Inst` record.
-fn versions(rest: &str) -> Option<(Option<String>, String)> {
+/// `[OLD] (NEW ORIGIN …` or `(NEW ORIGIN …` after the package name of an
+/// `Inst` record; the last value tells whether the origin is a security
+/// archive.
+fn versions(rest: &str) -> Option<(Option<String>, String, bool)> {
     static UPGRADE: OnceLock<Regex> = OnceLock::new();
     static FRESH: OnceLock<Regex> = OnceLock::new();
-    let upgrade = UPGRADE
-        .get_or_init(|| Regex::new(r"^\[([^\]]+)\][ \t]+\(([^ \t)]+)").expect("static pattern"));
-    let fresh = FRESH.get_or_init(|| Regex::new(r"^\(([^ \t)]+)").expect("static pattern"));
+    let upgrade = UPGRADE.get_or_init(|| {
+        Regex::new(r"^\[([^\]]+)\][ \t]+\(([^ \t)]+)([^)]*)").expect("static pattern")
+    });
+    let fresh = FRESH.get_or_init(|| Regex::new(r"^\(([^ \t)]+)([^)]*)").expect("static pattern"));
+    let security = |origin: &str| {
+        let origin = origin.to_ascii_lowercase();
+        origin.contains("-security") || origin.contains("debian-security")
+    };
     if let Some(c) = upgrade.captures(rest) {
-        return Some((Some(c[1].to_owned()), c[2].to_owned()));
+        return Some((Some(c[1].to_owned()), c[2].to_owned(), security(&c[3])));
     }
-    fresh.captures(rest).map(|c| (None, c[1].to_owned()))
+    fresh
+        .captures(rest)
+        .map(|c| (None, c[1].to_owned(), security(&c[2])))
 }
 
 /// Parses `apt-get -s dist-upgrade`. The caller has rejected a failed
@@ -157,11 +169,12 @@ pub fn parse_simulation(text: &str) -> Result<Plan, String> {
         if removal {
             plan.removals.push(name.clone());
             plan.removal_causes.push(removal_causes(rest));
-        } else if let Some((old, new)) = versions(rest) {
+        } else if let Some((old, new, security)) = versions(rest) {
             plan.changes.push(Change {
                 name: name.clone(),
                 old,
                 new,
+                security,
             });
         }
         if is_docker_package(&name) {
@@ -195,6 +208,17 @@ impl Plan {
                         .iter()
                         .all(|cause| self.changes.iter().any(|c| &c.name == cause))
             })
+    }
+
+    /// The packages of the plan that come from a security archive and are
+    /// no Docker package (V-197).
+    #[must_use]
+    pub fn security_names(&self) -> Vec<String> {
+        self.changes
+            .iter()
+            .filter(|c| c.security && !self.docker.contains(&c.name))
+            .map(|c| c.name.clone())
+            .collect()
     }
 
     /// The reason text of a valid simulation.
@@ -375,6 +399,15 @@ pub fn parse_needrestart(text: &str) -> Result<Restart, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn security_packages_are_told_apart_by_their_archive() {
+        let plan = parse_simulation(
+            "Inst openssl [3.0.1] (3.0.2 Debian-Security:12/stable-security [amd64])\nInst curl [7.1] (7.2 Debian:12/stable [amd64])\nInst fresh (1.0 Ubuntu:22.04/jammy-security [all])\n3 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n",
+        )
+        .unwrap();
+        assert_eq!(plan.security_names(), ["openssl", "fresh"]);
+    }
 
     const EMPTY: &str = "Reading package lists...\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n";
 

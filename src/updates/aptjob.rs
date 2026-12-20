@@ -3,7 +3,7 @@
 //! policy and the same messages as the server's run; never a restart.
 
 use super::apt::{self, Mode};
-use super::aptblock::Apt;
+use super::aptblock::{Apt, Security};
 use crate::error::{Error, Result};
 use crate::job::Env;
 use crate::lock::MaintenanceLock;
@@ -69,6 +69,47 @@ pub fn run(
             Ok(())
         }
         Mode::Deferred => {
+            // V-197: security packages that need no removal go in on their own.
+            if !plan.removals.is_empty() {
+                match block.install_security(&plan) {
+                    Security::NoneInPlan => {}
+                    Security::Held(names) => {
+                        env.notify.notify(
+                            Level::Alert,
+                            "AXIOM security updates held back",
+                            &format!(
+                                "The security update(s) {} cannot be installed without removing packages; they wait for the operator. {}",
+                                names.join(", "),
+                                policy.reason
+                            ),
+                            None,
+                        );
+                    }
+                    Security::Failed(reason) => {
+                        env.notify.notify(
+                            Level::Alert,
+                            "AXIOM apt transaction failed",
+                            &crate::error::sentence(&reason),
+                            None,
+                        );
+                        return Err(Error::failure(format!("apt transaction failed: {reason}")));
+                    }
+                    Security::Installed(changes) => {
+                        let names: Vec<String> = changes.iter().map(|c| c.name.clone()).collect();
+                        env.notify.notify(
+                            Level::Info,
+                            "AXIOM security updates installed",
+                            &format!(
+                                "{} security package(s) updated: {}. The rest of the plan waits for the operator. {}",
+                                names.len(),
+                                names.join(", "),
+                                policy.reason
+                            ),
+                            None,
+                        );
+                    }
+                }
+            }
             env.logger.warn(&policy.reason);
             let (level, text) =
                 crate::streak::level(env.paths, "apt-deferred", env.now, &policy.reason);

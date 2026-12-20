@@ -15,6 +15,18 @@ pub(super) struct Planned {
     pub plan: Result<Plan, String>,
 }
 
+/// What [`Apt::install_security`] did.
+pub(super) enum Security {
+    /// The plan has no security package.
+    NoneInPlan,
+    /// Installed; the changes of the subset.
+    Installed(Vec<apt::Change>),
+    /// The subset would remove packages or touch Docker: nothing installed.
+    Held(Vec<String>),
+    /// The installation failed.
+    Failed(String),
+}
+
 /// The calls of `apt-get`; their output may hold repository URLs or
 /// credentials and is never logged.
 pub(super) struct Apt<'a> {
@@ -107,6 +119,46 @@ impl Apt<'_> {
                 "The apt dist-upgrade{} failed with exit status {status}.",
                 if allow_removals { "" } else { " (--no-remove)" }
             ))
+        }
+    }
+
+    /// V-197: the security packages of a plan that waits for the operator
+    /// because of removals. They are simulated on their own; only a subset
+    /// without removals and without Docker packages is installed
+    /// (`--no-remove`).
+    pub(super) fn install_security(&self, plan: &Plan) -> Security {
+        let names = plan.security_names();
+        if names.is_empty() {
+            return Security::NoneInPlan;
+        }
+        let mut sim: Vec<&str> = vec!["-s", "install"];
+        sim.extend(names.iter().map(String::as_str));
+        let output = self.capture(Duration::from_mins(10), &sim, false);
+        let subset = if output.status_number() == 0 {
+            apt::parse_simulation(&output.combined()).ok()
+        } else {
+            None
+        };
+        let Some(subset) = subset.filter(|s| s.removals.is_empty() && s.docker.is_empty()) else {
+            return Security::Held(names);
+        };
+        let mut args = vec![
+            "-y",
+            "--no-remove",
+            "-o",
+            "Dpkg::Options::=--force-confdef",
+            "-o",
+            "Dpkg::Options::=--force-confold",
+            "install",
+        ];
+        args.extend(names.iter().map(String::as_str));
+        let output = self.capture(Duration::from_hours(2), &args, true);
+        match output.status_number() {
+            0 => Security::Installed(subset.changes),
+            status => Security::Failed(format!(
+                "The installation of the security packages ({}) failed with exit status {status}.",
+                names.join(", ")
+            )),
         }
     }
 

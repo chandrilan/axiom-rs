@@ -3,6 +3,7 @@
 
 use super::aio::Transaction;
 use super::apt::Mode;
+use super::aptblock::{Apt, Security};
 use super::{AioBackup, Updates, apt};
 use crate::error::{Error, Result};
 use crate::job::RunFailure;
@@ -279,7 +280,64 @@ impl Updates<'_> {
                 return Ok(());
             }
             Mode::Apply => {}
-            Mode::Deferred => return self.defer(&policy.reason),
+            Mode::Deferred => {
+                // V-197: removals the plan does not replace hold back the
+                // whole plan; the security packages that need no removal
+                // are installed on their own.
+                let Some(plan) = plan.as_ref().filter(|p| !p.removals.is_empty()) else {
+                    return self.defer(&policy.reason);
+                };
+                self.phase("apt-security");
+                let block = Apt {
+                    runner: self.env.runner,
+                    sleep: self.sleep,
+                };
+                return match block.install_security(plan) {
+                    Security::NoneInPlan => self.defer(&policy.reason),
+                    Security::Held(names) => {
+                        self.env.notify.notify(
+                            Level::Alert,
+                            "AXIOM security updates held back",
+                            &format!(
+                                "The security update(s) {} cannot be installed without removing packages; they wait for the operator. {}",
+                                names.join(", "),
+                                policy.reason
+                            ),
+                            None,
+                        );
+                        self.defer(&policy.reason)
+                    }
+                    Security::Failed(reason) => {
+                        self.apply_reason.clone_from(&reason);
+                        Err(self.fail(
+                            &format!("apt transaction failed: {reason}"),
+                            "AXIOM apt transaction failed",
+                            &crate::error::sentence(&reason),
+                            &format!("apt transaction failed: {reason}"),
+                        ))
+                    }
+                    Security::Installed(changes) => {
+                        let names: Vec<String> = changes.iter().map(|c| c.name.clone()).collect();
+                        self.changes = changes;
+                        self.record_apt_facts();
+                        let health = self.check_health();
+                        if !health.healthy {
+                            let reason = health.reason;
+                            return Err(self.fail(
+                                &format!("System health degraded after apt: {reason}"),
+                                "AXIOM system health degraded after apt",
+                                &crate::error::sentence(&reason),
+                                &format!("Post-update system health check failed: {reason}"),
+                            ));
+                        }
+                        self.defer(&format!(
+                            "Security update(s) installed ({}); the rest of the plan waits for the operator. {}",
+                            names.join(", "),
+                            policy.reason
+                        ))
+                    }
+                };
+            }
         }
 
         let mut title = "AXIOM apt updates completed";
