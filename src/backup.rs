@@ -945,6 +945,35 @@ impl<'a> Backup<'a> {
         let early = |error: Error| RunFailure { error, safe: true };
         self.check_hostname().map_err(early)?;
         self.check_repository().map_err(early)?;
+        // V-150: a full check (AXIOM's own or somebody's by hand) holds the
+        // repository; waiting for it is no failure.
+        if let Some(reason) = crate::repohold::reason(self.env.paths, &self.env.zone) {
+            self.env
+                .logger
+                .info(&format!("Backup postponed: {reason}."));
+            return Ok(());
+        }
+        if let Some(reason) = crate::repohold::foreign(
+            self.env.paths,
+            self.env.runner,
+            Path::new(self.settings.repository.trim_end_matches('/')),
+        ) {
+            self.env
+                .logger
+                .info(&format!("Backup postponed: {reason}."));
+            if let Some((level, text)) =
+                crate::repohold::foreign_notice(self.env.paths, self.env.now, &reason)
+            {
+                self.env.notify.notify(
+                    level,
+                    "AXIOM backup waits for a foreign process",
+                    &text,
+                    None,
+                );
+            }
+            return Ok(());
+        }
+        crate::repohold::clear_foreign(self.env.paths);
         let Some(_repository) = locks
             .repository(REPOSITORY_ID, Mode::Exclusive)
             .map_err(early)?

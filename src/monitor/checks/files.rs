@@ -161,10 +161,13 @@ fn marker_age(now: i64, stamp: i64) -> Option<i64> {
 /// Is the job paused by the operator (V-105)? A paused job owes no run, so
 /// what is old because of the pause is no alarm; a real failure still is.
 fn paused(ctx: &Ctx, job: &str) -> bool {
-    crate::tick::state::State::read(&crate::tick::state::State::file(&ctx.paths))
-        .job(job)
-        .paused
-        .is_some_and(|until| until > ctx.now)
+    // V-150: a running full repository check holds back the backups the
+    // same way; the time it takes is no age.
+    (job == "nightly" && crate::repohold::active(&ctx.paths).is_some())
+        || crate::tick::state::State::read(&crate::tick::state::State::file(&ctx.paths))
+            .job(job)
+            .paused
+            .is_some_and(|until| until > ctx.now)
 }
 
 /// When the last pause of the job ended (0: never). What is old counts from
@@ -173,10 +176,15 @@ fn paused(ctx: &Ctx, job: &str) -> bool {
 fn pause_end(ctx: &Ctx, job: &str) -> i64 {
     let entry =
         crate::tick::state::State::read(&crate::tick::state::State::file(&ctx.paths)).job(job);
-    entry
+    let pause = entry
         .paused
         .filter(|until| *until <= ctx.now && entry.pause_since.is_some())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    if job == "nightly" {
+        pause.max(crate::repohold::last_end(&ctx.paths))
+    } else {
+        pause
+    }
 }
 
 pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {

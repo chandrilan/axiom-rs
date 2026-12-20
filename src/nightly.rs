@@ -112,6 +112,9 @@ pub fn skipped_steps(setting: Option<&str>) -> Vec<String> {
 /// mark the night as failed (operator 2026-11-19).
 const WARN_ONLY: [&str; 1] = ["timeshift"];
 
+/// Steps that need the Borg repository (V-150).
+const POSTPONED_BY_REPOSITORY_CHECK: [&str; 4] = ["backup", "updates", "apps", "reboot"];
+
 /// The outcome of one step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepResult {
@@ -138,7 +141,9 @@ pub fn summarize(results: &[StepResult]) -> Summary {
         warned: 0,
     };
     for result in results {
-        let word = if result.status == 0 {
+        let word = if result.status == 0 && result.name.ends_with(" (postponed)") {
+            "postponed".to_owned()
+        } else if result.status == 0 {
             "ok".to_owned()
         } else if WARN_ONLY.contains(&result.name.as_str()) {
             summary.warned += 1;
@@ -335,6 +340,20 @@ impl Nightly<'_> {
             results.push(StepResult {
                 name: name.to_owned(),
                 status: 128 + signal,
+                seconds: 0,
+            });
+            return;
+        }
+        // V-150: a full repository check holds what these steps need; they
+        // wait quietly and the next night catches up.
+        if POSTPONED_BY_REPOSITORY_CHECK.contains(&name)
+            && let Some(reason) = crate::repohold::reason(self.paths, &self.zone)
+        {
+            self.logger
+                .info(&format!("Nightly step '{name}' is postponed: {reason}."));
+            results.push(StepResult {
+                name: format!("{name} (postponed)"),
+                status: 0,
                 seconds: 0,
             });
             return;

@@ -109,14 +109,24 @@ fn a_quick_check_of_both_repositories_is_recorded_and_stays_quiet() {
 fn a_completed_data_verification_is_announced() {
     let rig = rig();
     rig.run(Some(Depth::Full)).unwrap();
+    // V-150: the start is announced once, the end once; the marker is gone
+    // and the end is recorded for the monitor.
     assert_eq!(
         rig.subjects(),
-        vec![(
-            Level::Info,
-            "AXIOM Borg data verification completed".to_owned()
-        )]
+        vec![
+            (
+                Level::Info,
+                "AXIOM Borg data verification started".to_owned()
+            ),
+            (
+                Level::Info,
+                "AXIOM Borg data verification completed".to_owned()
+            )
+        ]
     );
     assert!(rig.record("aio-borg").contains("mode=full"));
+    assert!(crate::repohold::active(&rig.bench.paths).is_none());
+    assert!(crate::repohold::last_end(&rig.bench.paths) > 0);
 }
 
 #[test]

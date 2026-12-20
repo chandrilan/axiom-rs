@@ -258,6 +258,40 @@ impl<'a> BorgCheck<'a> {
         }
     }
 
+    /// Marks the full check as running and tells the info room how long it
+    /// is expected to take (the last full check's time, else a day).
+    fn announce_full(&self, id: &str) -> Option<crate::repohold::Guard<'_>> {
+        let env = self.env;
+        let last = std::fs::read_to_string(env.paths.state_dir().join(format!("borg-check-{id}")))
+            .ok()
+            .and_then(|text| {
+                let field = |key: &str| {
+                    text.lines()
+                        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+                        .map(str::to_owned)
+                };
+                (field("mode")? == "full").then_some(())?;
+                let (start, end) = (
+                    field("started_at")?.parse::<i64>().ok()?,
+                    field("finished_at")?.parse::<i64>().ok()?,
+                );
+                (end > start).then_some(end - start)
+            })
+            .unwrap_or(86_400);
+        let guard = crate::repohold::begin(env.paths, self.clock, last);
+        let until = crate::repohold::reason(env.paths, &env.zone)
+            .unwrap_or_else(|| "a full repository check is running".to_owned());
+        env.notify.notify(
+            Level::Info,
+            "AXIOM Borg data verification started",
+            &format!(
+                "Backups, updates and the offsite pull pause until it ends; the night catches up afterwards ({until})."
+            ),
+            None,
+        );
+        guard
+    }
+
     fn borg(&self, id: &str, seconds: Duration, args: &[&str]) -> Command {
         Command::new("borg", args, seconds)
             .env("BORG_REPO", self.settings.repository_for(id).unwrap_or(""))
@@ -596,6 +630,11 @@ impl<'a> BorgCheck<'a> {
             } else {
                 env.logger
                     .info(&format!("Checking {id} ({}).", depth.as_str()));
+                // V-150: a full check holds the repository for hours; the
+                // others wait quietly and the info room hears it once.
+                let _hold = (depth == Depth::Full)
+                    .then(|| self.announce_full(id))
+                    .flatten();
                 let out = self.run_watched(&self.borg(id, limit, args), depth == Depth::Full);
                 let output = out.combined();
                 if out.success() {

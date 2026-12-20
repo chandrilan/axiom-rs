@@ -159,6 +159,29 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
 }
 
 #[test]
+fn a_running_full_repository_check_postpones_the_steps_that_need_it_quietly() {
+    // V-150: no "repository in use", no failed step, no alert.
+    let rig = rig(|_, _| 0);
+    let pid = std::process::id();
+    std::fs::create_dir_all(rig.bench.paths.proc_dir().join(pid.to_string())).unwrap();
+    let now = || START;
+    let _hold = crate::repohold::begin(&rig.bench.paths, &now, 36_000).unwrap();
+    let status = rig.nightly(true).run().unwrap();
+    assert_eq!(status, Status::Ok);
+    let names: Vec<String> = rig.calls().iter().map(|c| c.join(" ")).collect();
+    assert_eq!(names, ["updates pull", "timeshift snapshot"]);
+    let sent = rig.bench.notify.sent();
+    assert!(
+        sent.iter().all(|(level, ..)| *level != Level::Alert),
+        "{sent:?}"
+    );
+    assert!(
+        sent[0].2.contains("backup (postponed)") || sent[0].2.contains("postponed"),
+        "{sent:?}"
+    );
+}
+
+#[test]
 fn steps_get_the_facts_file_and_the_run_id_and_the_file_is_gone_afterwards() {
     let rig = rig(|_, env| {
         let file = env_value(env, "AXIOM_NIGHTLY_FACTS").unwrap();

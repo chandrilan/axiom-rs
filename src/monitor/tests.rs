@@ -853,6 +853,47 @@ fn a_pause_silences_what_is_old_because_of_it_and_nothing_else() {
 }
 
 #[test]
+fn a_full_repository_check_is_no_age_for_the_backups() {
+    // V-150: the days a data verification holds the repository are not a
+    // reason to alarm, neither during it nor just after it.
+    let b = server();
+    let old = "format=1\nfinished_at=1796700000\nstatus=ok\n";
+    b.write("var/lib/axiom/last-nightly", old);
+    b.write(
+        "var/lib/axiom/last-successful-backup",
+        "format=1\ntimestamp=1796700000\n",
+    );
+    b.write(
+        "var/lib/axiom/last-successful-aio-backup",
+        "format=1\ntimestamp=1796700000\n",
+    );
+    let pid = std::process::id();
+    b.write(&format!("proc/{pid}/stat"), "x");
+    b.write(
+        "run/axiom/borg-full-check",
+        &format!("pid={pid}\nstarted=1796600000\nexpected_end=1797000000\n"),
+    );
+    let results = run_checks(&b, false);
+    for key in ["run:missed", "backup:manual-borg", "backup:aio-borg"] {
+        assert!(find(&results, key).ok, "during: {key}");
+    }
+    std::fs::remove_file(b.dir.path().join("run/axiom/borg-full-check")).unwrap();
+    b.write(
+        "var/lib/axiom/borg-hold-end",
+        &format!("ended={}\n", NOW - 600),
+    );
+    let results = run_checks(&b, false);
+    for key in ["run:missed", "backup:manual-borg", "backup:aio-borg"] {
+        assert!(find(&results, key).ok, "ten minutes after: {key}");
+    }
+    b.write(
+        "var/lib/axiom/borg-hold-end",
+        &format!("ended={}\n", NOW - 100 * 3600),
+    );
+    assert!(!find(&run_checks(&b, false), "run:missed").ok, "long after");
+}
+
+#[test]
 fn reboot_pending_with_marker_still_present() {
     let b = server();
     b.write(

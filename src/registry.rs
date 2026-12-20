@@ -115,6 +115,24 @@ pub const ITEMS: &[Item] = &[
         "nights in a row of self-resolving events (V-157)",
     ),
     item(
+        "borg-full-check",
+        Run,
+        "repohold",
+        "a full repository check is running (pid, start, expected end)",
+    ),
+    item(
+        "borg-hold-end",
+        State,
+        "repohold",
+        "when the last full repository check ended",
+    ),
+    item(
+        "borg-foreign-hold",
+        State,
+        "repohold",
+        "since when a process AXIOM did not start holds the repository",
+    ),
+    item(
         "alert-damping",
         State,
         "notify",

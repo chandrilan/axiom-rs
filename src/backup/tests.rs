@@ -771,6 +771,39 @@ fn hostname_repository_and_lock_are_checked_first() {
 }
 
 #[test]
+fn a_running_full_check_postpones_the_backup_without_a_failure_and_a_foreign_borg_waits() {
+    // V-150
+    let w = World::new();
+    let pid = std::process::id();
+    std::fs::create_dir_all(w.bench.paths.proc_dir().join(pid.to_string())).unwrap();
+    let now = || NOW;
+    let hold = crate::repohold::begin(&w.bench.paths, &now, 36_000).unwrap();
+    w.execute().unwrap();
+    assert!(
+        borg_calls(&w).is_empty(),
+        "no borg call while the check runs"
+    );
+    assert!(w.notify.sent().is_empty(), "{:?}", w.notify.sent());
+    drop(hold);
+
+    // A borg that AXIOM did not start: Borg's lock and a running process.
+    let w = World::new();
+    let repository = w.bench.paths.backup_mount().join("nextcloud-aio/borg");
+    std::fs::create_dir_all(repository.join("lock.exclusive")).unwrap();
+    w.fake.inner.route(
+        "pgrep -a -x borg",
+        Output::exited(0, "4242 borg check --verify-data /x\n", ""),
+    );
+    w.execute().unwrap();
+    let sent = w.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, Level::Info);
+    assert!(sent[0].2.contains("did not start"), "{}", sent[0].2);
+    w.execute().unwrap();
+    assert_eq!(w.notify.sent().len(), 1, "said once");
+}
+
+#[test]
 fn an_unfinished_earlier_run_blocks_the_start() {
     let w = World::new();
     w.bench.write(
