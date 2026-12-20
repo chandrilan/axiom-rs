@@ -64,6 +64,10 @@ pub struct Changed {
     /// The versions from the image label before and after (empty if unknown).
     pub old_version: String,
     pub new_version: String,
+    /// Build dates (`YYYY-MM-DD`) of the old and the new image, only looked
+    /// up when the image has no version label (V-209); empty if unknown.
+    pub old_built: String,
+    pub new_built: String,
 }
 
 /// What [`Rollback::finish`] found.
@@ -111,6 +115,36 @@ impl<'a> Rollback<'a> {
         )
         .ok()
         .filter(crate::exec::Output::success)
+    }
+
+    /// The build date of an image (`YYYY-MM-DD`), empty if Docker cannot say.
+    fn built(&self, id: &str) -> String {
+        if !valid_image_id(id) {
+            return String::new();
+        }
+        let Some(out) = self.run(
+            INSPECT_LIMIT,
+            &["image", "inspect", "--format", "{{.Created}}", id],
+        ) else {
+            return String::new();
+        };
+        let text = out.combined();
+        let day: String = text.trim().chars().take(10).collect();
+        let shaped = day.len() == 10
+            && day.char_indices().all(|(i, c)| match i {
+                4 | 7 => c == '-',
+                _ => c.is_ascii_digit(),
+            });
+        if shaped { day } else { String::new() }
+    }
+
+    /// The build dates of an image pair, asked only for containers whose
+    /// image carries no version label.
+    fn built_pair(&self, old: &Seen, new_id: &str, new_version: &str) -> (String, String) {
+        if !old.version.is_empty() && !new_version.is_empty() {
+            return (String::new(), String::new());
+        }
+        (self.built(&old.id), self.built(new_id))
     }
 
     /// One entry per running container that AXIOM does not leave to someone
@@ -312,12 +346,17 @@ impl<'a> Rollback<'a> {
             .into_iter()
             .filter_map(|(name, seen)| {
                 let before = self.before.get(&name)?;
-                (before.id != seen.id).then(|| Changed {
-                    name,
-                    reference: before.reference.clone(),
-                    id: short(&seen.id),
-                    old_version: before.version.clone(),
-                    new_version: seen.version,
+                (before.id != seen.id).then(|| {
+                    let (old_built, new_built) = self.built_pair(before, &seen.id, &seen.version);
+                    Changed {
+                        name,
+                        reference: before.reference.clone(),
+                        id: short(&seen.id),
+                        old_version: before.version.clone(),
+                        new_version: seen.version,
+                        old_built,
+                        new_built,
+                    }
                 })
             })
             .collect()
@@ -364,12 +403,15 @@ impl<'a> Rollback<'a> {
                 if self.run(TAG_LIMIT, &["tag", &seen.id, &tag]).is_some() {
                     candidate_done = true;
                     let short = |id: &str| id.get(7..19).unwrap_or(id).to_owned();
+                    let (old_built, new_built) = self.built_pair(seen, new_id, new_version);
                     found.changed.push(Changed {
                         name: name.clone(),
                         reference: seen.reference.clone(),
                         id: short(new_id),
                         old_version: seen.version.clone(),
                         new_version: new_version.clone(),
+                        old_built,
+                        new_built,
                     });
                     lines.insert(
                         name.clone(),

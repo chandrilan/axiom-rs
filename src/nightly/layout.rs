@@ -313,14 +313,25 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 }
             }
             "container_update" | "container_database" => {
-                let mut parts = value.splitn(5, '|');
+                let mut parts = value.splitn(7, '|');
                 let name = parts.next().unwrap_or("");
                 let image = parts.next().unwrap_or("");
                 let _id = parts.next();
-                let version = version_change(
+                let mut version = version_change(
                     parts.next().unwrap_or("").trim(),
                     parts.next().unwrap_or("").trim(),
                 );
+                // V-209: without a version label the build date says more
+                // than the image id
+                let old_built = parts.next().unwrap_or("").trim();
+                let new_built = parts.next().unwrap_or("").trim();
+                if version.is_empty() && is_day(new_built) {
+                    version = if is_day(old_built) && old_built != new_built {
+                        format!("built {old_built} → {new_built}")
+                    } else {
+                        format!("built {new_built}")
+                    };
+                }
                 let database = key == "container_database";
                 c.updated_any = true;
                 if database {
@@ -835,6 +846,15 @@ fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
 
 #[cfg(test)]
 mod tests;
+
+/// `YYYY-MM-DD`, as the build dates of images come.
+fn is_day(text: &str) -> bool {
+    text.len() == 10
+        && text.char_indices().all(|(i, c)| match i {
+            4 | 7 => c == '-',
+            _ => c.is_ascii_digit(),
+        })
+}
 
 /// "v1.2 → v1.3" (or just the new one) from the image labels, empty if
 /// the new version is unknown or the same as the old one.

@@ -1406,7 +1406,63 @@ mod containers_two_phase {
         let facts = rig.facts.read();
         assert!(facts.contains("container_counts\t1|1|0|1\n"), "{facts}");
         assert!(
-            facts.contains("container_update\tweb|img:1|bbbbbbbbbbbb|v1.0.0|v1.1.0\n"),
+            facts.contains("container_update\tweb|img:1|bbbbbbbbbbbb|v1.0.0|v1.1.0||\n"),
+            "{facts}"
+        );
+        assert!(
+            rig.bench
+                .read("var/lib/axiom/image-rollback.tsv")
+                .starts_with("web\timg:1\t")
+        );
+        assert!(!rig.bench.paths.image_pending_file().exists());
+    }
+
+    #[test]
+    fn an_image_without_a_version_label_is_reported_with_its_build_dates() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pending(&rig, NOW - 3600);
+        let record = rig.bench.read("var/lib/axiom/image-pending.tsv");
+        rig.bench.write("var/lib/axiom/image-pending.tsv", &record);
+        let r = &rig.bench.runner;
+        answer(r, &format!("docker compose -f {FILE} up -d"), 0, "");
+        answer(
+            r,
+            PS_ALL,
+            0,
+            &format!("web|running|Up 5 seconds (healthy)|{FILE}\n"),
+        );
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj|\n", new()),
+        );
+        answer(
+            r,
+            &format!("docker tag {} axiom-rollback/web:previous", old()),
+            0,
+            "",
+        );
+        answer(r, "docker rmi axiom-rollback/web:candidate", 0, "");
+        answer(
+            r,
+            &format!("docker image inspect --format {{{{.Created}}}} {}", old()),
+            0,
+            "2026-12-18T10:11:12.5Z\n",
+        );
+        answer(
+            r,
+            &format!("docker image inspect --format {{{{.Created}}}} {}", new()),
+            0,
+            "2026-12-20T03:00:00Z\n",
+        );
+        stage(&mut rig).unwrap();
+        let facts = rig.facts.read();
+        assert!(facts.contains("container_counts\t1|1|0|1\n"), "{facts}");
+        assert!(
+            facts.contains("container_update\tweb|img:1|bbbbbbbbbbbb|||2026-12-18|2026-12-20\n"),
             "{facts}"
         );
         assert!(

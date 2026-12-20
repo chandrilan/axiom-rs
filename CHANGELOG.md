@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `feat(updates)`: V-209 (Teil) — Container-Images ohne Versionsschild erscheinen in der Nachtmeldung mit dem Bau-Datum vorher und nachher („built 2026-12-18 → 2026-12-20“); die Tatsache `container_update` hat dafür zwei neue Felder.
 
 ## 0.5.0 (2026-12-20)
 - `feat(monitor)`: V-209 (Teil) — „Monitoring: recovered“ kommt nur noch als eigene Nachricht, wenn das Problem länger als einen Tag dauerte; kürzere Erholungen stehen als eine Zeile im nächsten Nachtbericht („Monitoring recovered since the last report: …“, Datei `monitor-recovered`). Der Nachtbericht nennt bei den Nextcloud-Apps jetzt die neue Version („calendar 5.0.1“).

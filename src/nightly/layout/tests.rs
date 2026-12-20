@@ -317,3 +317,25 @@ fn recoveries_of_the_monitor_stand_in_one_line_and_apps_with_their_version() {
     );
     assert!(text.contains("(calendar 5.0.1, deck)"), "{text}");
 }
+
+#[test]
+fn a_container_without_a_version_label_shows_the_build_dates() {
+    let text = night(
+        "container_counts\t5|3|0|0\n\
+         container_update\tvalkey|valkey/valkey:alpine|aaaaaaaaaaaa|||2026-12-18|2026-12-20\n\
+         container_update\tfresh|x/y:latest|bbbbbbbbbbbb|||2026-12-20|2026-12-20\n\
+         container_update\tlabelled|x/z:latest|cccccccccccc|1.0|1.1|2026-12-01|2026-12-20\n",
+    );
+    assert!(
+        text.contains("■ valkey · valkey/valkey:alpine · built 2026-12-18 → 2026-12-20"),
+        "{text}"
+    );
+    assert!(
+        text.contains("■ fresh · x/y:latest · built 2026-12-20"),
+        "{text}"
+    );
+    assert!(
+        text.contains("■ labelled · x/z:latest · 1.0 → 1.1"),
+        "{text}"
+    );
+}

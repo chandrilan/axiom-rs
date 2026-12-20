@@ -394,8 +394,8 @@ fn record_changed(env: &Env<'_>, changed: &[Changed]) {
             env.logger,
             "container_update",
             &format!(
-                "{}|{}|{}|{}|{}",
-                c.name, c.reference, c.id, c.old_version, c.new_version
+                "{}|{}|{}|{}|{}|{}|{}",
+                c.name, c.reference, c.id, c.old_version, c.new_version, c.old_built, c.new_built
             ),
         );
         if let Some(history) = env.history {
