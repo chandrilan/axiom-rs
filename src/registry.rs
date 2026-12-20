@@ -172,7 +172,7 @@ pub const ITEMS: &[Item] = &[
         "last-interrupted-run",
         State,
         "recovery",
-        "archived marker of the last interrupted run",
+        "old archive of an interrupted run's marker (before V-207); removed by the next recovery",
     ),
     item(
         "boot-state",

@@ -414,8 +414,8 @@ impl Recovery<'_> {
             self.env.logger.error(text);
             Error::failure("Could not preserve the unfinished run marker for recovery.")
         };
-        // V-185: the archive says "the night reported itself" only if this
-        // recovery archived that marker; an older archive proves nothing.
+        // V-185: the night reported itself only if the marker cleared here was
+        // that of a failed run; an older one proves nothing.
         let reported = self.run_file("night-reported");
         let _ = fs::remove_file(&reported);
         if let Ok(meta) = fs::symlink_metadata(&marker) {
@@ -425,17 +425,40 @@ impl Recovery<'_> {
             if marker_reported_itself(&marker) {
                 let _ = fs::write(&reported, "");
             }
-            let archive = boot::interrupted_archive(paths);
-            fs::rename(&marker, &archive)
-                .and_then(|()| {
-                    use std::os::unix::fs::PermissionsExt;
-                    fs::set_permissions(&archive, fs::Permissions::from_mode(0o600))
-                })
-                .map_err(|_| fail("Cannot archive the unfinished run marker."))?;
+            // V-207: no archive file; what the marker said goes to the log and
+            // the history, then the marker is cleared.
+            let said = fs::read_to_string(&marker)
+                .ok()
+                .and_then(|text| toml::from_str::<crate::state::Marker>(&text).ok())
+                .map_or_else(
+                    || "an unreadable marker".to_owned(),
+                    |m| {
+                        format!(
+                            "run {} ({}), phase {}, exit status {}",
+                            m.run_id,
+                            m.describe(),
+                            m.phase,
+                            m.exit_status
+                                .map_or_else(|| "none".to_owned(), |s| s.to_string())
+                        )
+                    },
+                );
+            fs::remove_file(&marker)
+                .map_err(|_| fail("Cannot clear the unfinished run marker."))?;
+            // Transition (V-207): the archive of the older format has no use.
+            let _ = fs::remove_file(boot::legacy_interrupted_archive(paths));
             self.env.logger.warn(&format!(
-                "The unfinished run marker was archived to {} for recovery.",
-                archive.display()
+                "The unfinished run marker was cleared for recovery: {said}."
             ));
+            if let Some(history) = self.env.history {
+                history.record(
+                    self.env.logger,
+                    self.env.now,
+                    "marker",
+                    None,
+                    &[("said", json!(said))],
+                );
+            }
         }
         if let Some(text) = self.state.begin(
             proof,
@@ -1051,10 +1074,5 @@ fn marker_reported_itself(file: &std::path::Path) -> bool {
     fs::read_to_string(file)
         .ok()
         .and_then(|text| toml::from_str::<crate::state::Marker>(&text).ok())
-        .is_some_and(|m| {
-            matches!(
-                m.status,
-                crate::state::RunStatus::Failed | crate::state::RunStatus::FailedRecovered
-            )
-        })
+        .is_some_and(|m| m.reported_itself())
 }

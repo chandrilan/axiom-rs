@@ -54,9 +54,9 @@ pub fn inspect_run_marker_at(paths: &crate::paths::Paths) -> RunMarkerInfo {
         Ok(Some(m)) => m,
         Err(_) => return none(RunKind::Stale, "the run marker is not a regular file"),
     };
-    let detail = format!("status={}, phase={}", marker.status.as_str(), marker.phase);
+    let detail = format!("status={}, phase={}", marker.describe(), marker.phase);
     let started = marker.started_at.max(0);
-    if marker.status == RunStatus::FailedRecovered {
+    if marker.status == RunStatus::Done {
         return RunMarkerInfo {
             kind: RunKind::None,
             detail,

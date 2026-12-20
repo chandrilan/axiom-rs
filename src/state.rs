@@ -1,8 +1,15 @@
 //! The run marker (`active-run`): proof that a changing run is unfinished.
 //!
-//! A marker is never overwritten, except one with status `failed-recovered`.
-//! It is removed only by the run that owns it, after its postconditions were
-//! verified. Anything else leaves it for recovery to inspect.
+//! A marker is never overwritten, except one with status `done` (a run that
+//! failed but verified that nothing is left to recover). It is removed only
+//! by the run that owns it, after its postconditions were verified. Anything
+//! else leaves it for recovery to inspect.
+//!
+//! Three statuses (V-207): `running`, `needs-recovery` and `done`; how a run
+//! stopped is the separate field `cause` (`incomplete`, `failed`,
+//! `interrupted`). Markers of the older format (status `incomplete`,
+//! `failed`, `failed-recovered`, `interrupted`) are read as the matching pair
+//! and written in the new format.
 
 use crate::error::{Error, Result};
 use crate::fsutil;
@@ -19,28 +26,53 @@ pub const FORMAT: u32 = 1;
 #[serde(rename_all = "kebab-case")]
 pub enum RunStatus {
     Running,
+    /// The run stopped without finishing and nothing says the world is fine:
+    /// recovery inspects it (`cause` tells how it stopped).
+    NeedsRecovery,
+    /// The run failed, but verified that nothing is left to recover; the next
+    /// run replaces the marker with a warning.
+    Done,
+}
+
+/// How a run stopped (the reason next to a status other than `running`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cause {
+    /// The process ended with status 0 without removing the marker.
     Incomplete,
+    /// The run failed with an exit status.
     Failed,
-    FailedRecovered,
+    /// HUP, INT or TERM.
     Interrupted,
 }
 
-impl RunStatus {
+impl Cause {
     /// The text used in messages.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Running => "running",
             Self::Incomplete => "incomplete",
             Self::Failed => "failed",
-            Self::FailedRecovered => "failed-recovered",
             Self::Interrupted => "interrupted",
+        }
+    }
+}
+
+impl RunStatus {
+    /// The text of the status as written in the marker.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::NeedsRecovery => "needs-recovery",
+            Self::Done => "done",
         }
     }
 }
 
 /// The content of the marker file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawMarker")]
 pub struct Marker {
     pub format: u32,
     pub run_id: String,
@@ -50,8 +82,79 @@ pub struct Marker {
     pub started_at: i64,
     pub phase: String,
     pub status: RunStatus,
+    /// How the run stopped; none while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_status: Option<i32>,
+}
+
+impl Marker {
+    /// One word for messages: `running`, or how the run stopped
+    /// (`incomplete`, `failed`, `interrupted`), `failed-recovered` for a
+    /// `done` run that failed.
+    #[must_use]
+    pub fn describe(&self) -> &'static str {
+        match (self.status, self.cause) {
+            (RunStatus::Running, _) => "running",
+            (RunStatus::Done, _) => "failed-recovered",
+            (RunStatus::NeedsRecovery, Some(cause)) => cause.as_str(),
+            (RunStatus::NeedsRecovery, None) => "needs-recovery",
+        }
+    }
+
+    /// Whether the run failed and has told so itself (an alert or a message
+    /// went out): the cause is `failed`.
+    #[must_use]
+    pub fn reported_itself(&self) -> bool {
+        self.cause == Some(Cause::Failed)
+    }
+}
+
+/// The marker as written, in either format: the status is a word, so the
+/// old statuses can be translated (V-207 transition rule).
+#[derive(Deserialize)]
+struct RawMarker {
+    format: u32,
+    run_id: String,
+    boot_id: String,
+    pid: u32,
+    started_at: i64,
+    phase: String,
+    status: String,
+    #[serde(default)]
+    cause: Option<Cause>,
+    #[serde(default)]
+    exit_status: Option<i32>,
+}
+
+impl TryFrom<RawMarker> for Marker {
+    type Error = String;
+
+    fn try_from(raw: RawMarker) -> std::result::Result<Self, String> {
+        let (status, cause) = match raw.status.as_str() {
+            "running" => (RunStatus::Running, None),
+            "needs-recovery" => (RunStatus::NeedsRecovery, raw.cause),
+            "done" => (RunStatus::Done, raw.cause),
+            // the format before V-207
+            "incomplete" => (RunStatus::NeedsRecovery, Some(Cause::Incomplete)),
+            "failed" => (RunStatus::NeedsRecovery, Some(Cause::Failed)),
+            "failed-recovered" => (RunStatus::Done, Some(Cause::Failed)),
+            "interrupted" => (RunStatus::NeedsRecovery, Some(Cause::Interrupted)),
+            other => return Err(format!("unknown run status '{other}'")),
+        };
+        Ok(Self {
+            format: raw.format,
+            run_id: raw.run_id,
+            boot_id: raw.boot_id,
+            pid: raw.pid,
+            started_at: raw.started_at,
+            phase: raw.phase,
+            status,
+            cause,
+            exit_status: raw.exit_status,
+        })
+    }
 }
 
 /// How a run ended, for [`RunState::conclude`].
@@ -117,7 +220,7 @@ impl RunState {
     ) -> Result<Option<String>> {
         let mut warning = None;
         if let Some(old) = self.read()? {
-            if old.status == RunStatus::FailedRecovered {
+            if old.status == RunStatus::Done {
                 warning = Some(
                     "The previous run failed, but its system state was verified as safe; \
                      its marker is replaced."
@@ -127,7 +230,7 @@ impl RunState {
                 return Err(Error::failure(format!(
                     "An unfinished AXIOM run exists (status={}, phase={}); recovery must \
                      inspect it before another run starts; run 'axiom boot recover'.",
-                    old.status.as_str(),
+                    old.describe(),
                     old.phase
                 )));
             }
@@ -140,6 +243,7 @@ impl RunState {
             started_at: now,
             phase: "start".to_owned(),
             status: RunStatus::Running,
+            cause: None,
             exit_status: None,
         })?;
         Ok(warning)
@@ -183,19 +287,20 @@ impl RunState {
         if marker.run_id != run_id || marker.status != RunStatus::Running {
             return Ok(None);
         }
-        let (status, exit_status) = match ending {
-            Ending::Signal => (RunStatus::Interrupted, None),
-            Ending::Success => (RunStatus::Incomplete, Some(0)),
+        let (status, cause, exit_status) = match ending {
+            Ending::Signal => (RunStatus::NeedsRecovery, Cause::Interrupted, None),
+            Ending::Success => (RunStatus::NeedsRecovery, Cause::Incomplete, Some(0)),
             Ending::Failure {
                 safe: true,
                 exit_status,
-            } => (RunStatus::FailedRecovered, Some(exit_status)),
+            } => (RunStatus::Done, Cause::Failed, Some(exit_status)),
             Ending::Failure {
                 safe: false,
                 exit_status,
-            } => (RunStatus::Failed, Some(exit_status)),
+            } => (RunStatus::NeedsRecovery, Cause::Failed, Some(exit_status)),
         };
         marker.status = status;
+        marker.cause = Some(cause);
         marker.exit_status = exit_status;
         self.write(&marker)?;
         Ok(Some(status))
@@ -335,14 +440,14 @@ mod tests {
     #[test]
     fn every_ending_leaves_a_marker_with_a_defined_way_back() {
         let endings = [
-            (Ending::Signal, RunStatus::Interrupted, false),
-            (Ending::Success, RunStatus::Incomplete, false),
+            (Ending::Signal, RunStatus::NeedsRecovery, false),
+            (Ending::Success, RunStatus::NeedsRecovery, false),
             (
                 Ending::Failure {
                     safe: false,
                     exit_status: 1,
                 },
-                RunStatus::Failed,
+                RunStatus::NeedsRecovery,
                 false,
             ),
             (
@@ -350,7 +455,7 @@ mod tests {
                     safe: true,
                     exit_status: 1,
                 },
-                RunStatus::FailedRecovered,
+                RunStatus::Done,
                 true,
             ),
         ];
@@ -378,14 +483,25 @@ mod tests {
     #[test]
     fn ending_decides_the_final_status() {
         let cases = [
-            (Ending::Signal, RunStatus::Interrupted, None),
-            (Ending::Success, RunStatus::Incomplete, Some(0)),
+            (
+                Ending::Signal,
+                RunStatus::NeedsRecovery,
+                Cause::Interrupted,
+                None,
+            ),
+            (
+                Ending::Success,
+                RunStatus::NeedsRecovery,
+                Cause::Incomplete,
+                Some(0),
+            ),
             (
                 Ending::Failure {
                     safe: false,
                     exit_status: 3,
                 },
-                RunStatus::Failed,
+                RunStatus::NeedsRecovery,
+                Cause::Failed,
                 Some(3),
             ),
             (
@@ -393,17 +509,77 @@ mod tests {
                     safe: true,
                     exit_status: 1,
                 },
-                RunStatus::FailedRecovered,
+                RunStatus::Done,
+                Cause::Failed,
                 Some(1),
             ),
         ];
-        for (ending, status, exit) in cases {
+        for (ending, status, cause, exit) in cases {
             let f = fixture();
             begin(&f, "run-a").unwrap();
             assert_eq!(f.state.conclude("run-a", ending).unwrap(), Some(status));
             let marker = f.state.read().unwrap().unwrap();
-            assert_eq!((marker.status, marker.exit_status), (status, exit));
+            assert_eq!(
+                (marker.status, marker.cause, marker.exit_status),
+                (status, Some(cause), exit)
+            );
         }
+    }
+
+    /// V-207 transition rule: a marker in the format before the change is
+    /// read as the matching pair of status and cause, and is written in the
+    /// new format by the next change.
+    #[test]
+    fn a_marker_of_the_old_format_is_read_as_status_and_cause() {
+        let old = [
+            ("running", RunStatus::Running, None, "running"),
+            (
+                "incomplete",
+                RunStatus::NeedsRecovery,
+                Some(Cause::Incomplete),
+                "incomplete",
+            ),
+            (
+                "failed",
+                RunStatus::NeedsRecovery,
+                Some(Cause::Failed),
+                "failed",
+            ),
+            (
+                "failed-recovered",
+                RunStatus::Done,
+                Some(Cause::Failed),
+                "failed-recovered",
+            ),
+            (
+                "interrupted",
+                RunStatus::NeedsRecovery,
+                Some(Cause::Interrupted),
+                "interrupted",
+            ),
+        ];
+        for (word, status, cause, described) in old {
+            let f = fixture();
+            fs::write(
+                f.state.path(),
+                format!(
+                    "format = 1\nrun_id = \"old\"\nboot_id = \"b\"\npid = 1\nstarted_at = 5\nphase = \"backup\"\nstatus = \"{word}\"\n"
+                ),
+            )
+            .unwrap();
+            let marker = f.state.read().unwrap().unwrap();
+            assert_eq!((marker.status, marker.cause), (status, cause), "{word}");
+            assert_eq!(marker.describe(), described, "{word}");
+        }
+        // the new format round-trips, and an unknown word is no marker
+        let f = fixture();
+        begin(&f, "run-a").unwrap();
+        f.state.conclude("run-a", Ending::Signal).unwrap();
+        let text = fs::read_to_string(f.state.path()).unwrap();
+        assert!(text.contains("status = \"needs-recovery\""), "{text}");
+        assert!(text.contains("cause = \"interrupted\""), "{text}");
+        fs::write(f.state.path(), text.replace("needs-recovery", "mystery")).unwrap();
+        assert_eq!(f.state.read().unwrap_err().exit_code(), 3);
     }
 
     #[test]
@@ -418,9 +594,10 @@ mod tests {
             None,
             "a concluded marker keeps its first final status"
         );
+        let marker = f.state.read().unwrap().unwrap();
         assert_eq!(
-            f.state.read().unwrap().unwrap().status,
-            RunStatus::Interrupted
+            (marker.status, marker.cause),
+            (RunStatus::NeedsRecovery, Some(Cause::Interrupted))
         );
     }
 

@@ -99,7 +99,6 @@ fn a_busy_system_shows_boot_runs_ages_incidents_and_services() {
             NOW - 90
         ),
     );
-    bench.write("var/lib/axiom/last-interrupted-run", "format = 1\nrun_id = \"r9\"\nboot_id = \"b\"\npid = 4\nstarted_at = 77\nphase = \"boot-verify\"\nstatus = \"interrupted\"\n");
     bench.write(
         "var/lib/axiom/last-successful-backup",
         &format!("format=1\ntimestamp={}\n", NOW - 3600),
@@ -129,17 +128,16 @@ fn a_busy_system_shows_boot_runs_ages_incidents_and_services() {
     );
     let out = report(&bench, true);
     let expected = format!(
-        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nplanned-reboot: marker exists\nrunning now: nothing\noffsite: no pull served yet\npi-version: not reported yet\nlast-nightly: ok, finished 90s ago\nlast-interrupted-run: archived\n  run_id=r9\n  started_at=77\n  phase=boot-verify\n  status=interrupted\nlast-successful-backup: 3600s ago\nlast-successful-aio-backup: 7200s ago\nrecent incidents:\n  incident-20261203T030000-boot.txt\n  incident-20261204T030000-boot.txt\n  incident-20261205T030000-boot.txt\n  incident-20261206T030000-boot.txt\n  incident-20261207T030000-boot.txt\naio-state: idle ("
+        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nplanned-reboot: marker exists\nrunning now: nothing\noffsite: no pull served yet\npi-version: not reported yet\nlast-nightly: ok, finished 90s ago\nactive-run: none\nlast-successful-backup: 3600s ago\nlast-successful-aio-backup: 7200s ago\nrecent incidents:\n  incident-20261203T030000-boot.txt\n  incident-20261204T030000-boot.txt\n  incident-20261205T030000-boot.txt\n  incident-20261206T030000-boot.txt\n  incident-20261207T030000-boot.txt\naio-state: idle ("
     );
     assert!(out.starts_with(&expected), "{out}");
     assert!(out.contains("\nservices running in /srv/a/compose.yml: web, db\nservices running in /srv/b/compose.yml: none\n"), "{out}");
 }
 
 #[test]
-fn an_active_run_is_shown_before_the_archive() {
+fn an_active_run_is_shown_with_its_phase_and_status() {
     let bench = Bench::new();
     bench.write("var/lib/axiom/active-run", "format = 1\nrun_id = \"r1\"\nboot_id = \"b\"\npid = 4\nstarted_at = 5\nphase = \"backup\"\nstatus = \"running\"\n");
-    bench.write("var/lib/axiom/last-interrupted-run", "format = 1\nrun_id = \"old\"\nboot_id = \"b\"\npid = 4\nstarted_at = 5\nphase = \"x\"\nstatus = \"failed\"\n");
     let out = report(&bench, false);
     assert!(
         out.contains(
@@ -190,10 +188,6 @@ fn the_report_has_the_shape_of_the_bash_report_on_the_server() {
         ),
     );
     bench.write(
-        "var/lib/axiom/last-interrupted-run",
-        "format = 1\nrun_id = \"20261125T030434-4118133\"\nboot_id = \"b\"\npid = 4\nstarted_at = 1795572275\nphase = \"restore-managed-compose\"\nstatus = \"failed\"\n",
-    );
-    bench.write(
         "var/lib/axiom/last-successful-backup",
         &format!("timestamp={}\n", NOW - 62782),
     );
@@ -216,7 +210,7 @@ fn the_report_has_the_shape_of_the_bash_report_on_the_server() {
     let out = report(&bench, false);
     assert!(out.ends_with("tick: ok, last tick 27s ago\n"), "{out}");
     let wanted = format!(
-        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nrunning now: nothing\noffsite: no pull served yet\npi-version: not reported yet\nlast-nightly: ok, finished 62054s ago\nlast-interrupted-run: archived\n  run_id=20261125T030434-4118133\n  started_at=1795572275\n  phase=restore-managed-compose\n  status=failed\nlast-successful-backup: 62782s ago\nlast-successful-aio-backup: 62173s ago\nincidents: none\n"
+        "AXIOM status\nroles: service-node\nboot-id: {BOOT}\nlast-recorded-boot: {BOOT}\nrunning now: nothing\noffsite: no pull served yet\npi-version: not reported yet\nlast-nightly: ok, finished 62054s ago\nactive-run: none\nlast-successful-backup: 62782s ago\nlast-successful-aio-backup: 62173s ago\nincidents: none\n"
     );
     assert!(out.starts_with(&wanted), "{out}");
     let lines: Vec<&str> = out.lines().collect();

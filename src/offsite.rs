@@ -315,7 +315,7 @@ impl Offsite<'_> {
         }
         match state.read() {
             Ok(None) => Ok(()),
-            Ok(Some(marker)) if marker.status == RunStatus::FailedRecovered => {
+            Ok(Some(marker)) if marker.status == RunStatus::Done => {
                 self.env.logger.warn(
                     "The last maintenance run failed, but its system state was verified as safe; the offsite transfer may continue.",
                 );
@@ -323,7 +323,7 @@ impl Offsite<'_> {
             }
             Ok(Some(marker)) => Err(busy(format!(
                 "An unfinished AXIOM run is recorded (status {}); recovery must inspect it first.",
-                marker.status.as_str()
+                marker.describe()
             ))),
             Err(_) => Err(blocked("The active-run marker is not a regular file.")),
         }

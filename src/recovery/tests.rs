@@ -750,7 +750,7 @@ fn a_marker_of_this_boot_that_is_old_means_the_reboot_did_not_happen() {
 }
 
 #[test]
-fn leftover_evidence_in_the_same_boot_starts_a_recovery_and_the_old_marker_is_archived() {
+fn leftover_evidence_in_the_same_boot_starts_a_recovery_and_the_old_marker_is_cleared() {
     let rig = rig();
     rig.record_boot(BOOT);
     rig.bench.write(
@@ -758,10 +758,19 @@ fn leftover_evidence_in_the_same_boot_starts_a_recovery_and_the_old_marker_is_ar
         "format = 1\nrun_id = \"old\"\nboot_id = \"x\"\npid = 1\nstarted_at = 5\nphase = \"stopping-services\"\nstatus = \"failed\"\n",
     );
     healthy(&rig);
+    // an archive of the format before V-207 is no longer needed (V-207)
+    rig.bench
+        .write("var/lib/axiom/last-interrupted-run", FAILED_NIGHT_MARKER);
     rig.run(false).unwrap();
-    let archive = rig.bench.read("var/lib/axiom/last-interrupted-run");
-    assert!(archive.contains("run_id = \"old\""), "{archive}");
     assert!(!rig.bench.paths.run_marker().exists());
+    assert!(
+        !rig.bench
+            .paths
+            .state_dir()
+            .join("last-interrupted-run")
+            .exists(),
+        "the old archive is removed"
+    );
     // no unplanned alert for the same boot
     assert_eq!(
         rig.sent(),
@@ -771,7 +780,7 @@ fn leftover_evidence_in_the_same_boot_starts_a_recovery_and_the_old_marker_is_ar
         rig.bench
             .log
             .text()
-            .contains("The unfinished run marker was archived to ")
+            .contains("The unfinished run marker was cleared for recovery: run old (failed), phase stopping-services, exit status none.")
     );
     let _ = RefCell::new(0);
 }
@@ -858,11 +867,11 @@ fn a_recovery_that_could_not_start_aio_is_tried_again_by_the_next_check() {
         error.message(),
         "Boot recovery finished with an unverified system state."
     );
-    // The second check recovered again (it archived the marker once more)
+    // The second check recovered again (it cleared the marker once more)
     // instead of ending with "nothing to recover", which returns Ok.
     let log = rig.bench.log.text();
     assert_eq!(
-        log.matches("The unfinished run marker was archived to ")
+        log.matches("The unfinished run marker was cleared for recovery")
             .count(),
         2,
         "{log}"
@@ -960,9 +969,8 @@ fn a_recovery_after_an_interrupted_run_stays_an_alert() {
 
 #[test]
 fn an_old_archive_does_not_turn_the_alert_into_an_info() {
-    // V-185 (a): `last-interrupted-run` is permanent. A recovery that archived
-    // nothing (only the plan file as evidence) must not read an old archive
-    // of a failed night.
+    // V-185 (a): an archive of an older version may linger. A recovery that
+    // cleared no marker must not take it for the report of a failed night.
     let rig = rig();
     rig.record_boot(OLD_BOOT);
     rig.bench
@@ -1058,9 +1066,12 @@ fn every_marker_way_ends_in_a_cleared_marker_or_a_way_back_and_a_message() {
                 let sent = rig.bench.notify.sent();
                 let levels: Vec<Level> = sent.iter().map(|(level, _, _)| *level).collect();
 
-                // the evidence of the old marker is always kept
+                // what the old marker said is in the log (V-207: no archive file)
                 assert!(
-                    crate::recovery::boot::interrupted_archive(&rig.bench.paths).exists(),
+                    rig.bench
+                        .log
+                        .text()
+                        .contains("The unfinished run marker was cleared for recovery: run old"),
                     "{row}"
                 );
                 // whether the night counts as reported depends on the old marker alone

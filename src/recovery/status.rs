@@ -64,6 +64,9 @@ impl Status<'_> {
             let _ = writeln!(out, "  started_at={}", m.started_at);
             let _ = writeln!(out, "  phase={}", m.phase);
             let _ = writeln!(out, "  status={}", m.status.as_str());
+            if let Some(cause) = m.cause {
+                let _ = writeln!(out, "  cause={}", cause.as_str());
+            }
         }
     }
 
@@ -172,14 +175,10 @@ impl Status<'_> {
             }
         }
         let active = marker_at(&paths.run_marker());
-        let archived = marker_at(&boot::interrupted_archive(paths));
         let is_file = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file());
         if is_file(&paths.run_marker()) {
             let _ = writeln!(out, "active-run: present");
             Self::marker_lines(active.as_ref(), out);
-        } else if is_file(&boot::interrupted_archive(paths)) {
-            let _ = writeln!(out, "last-interrupted-run: archived");
-            Self::marker_lines(archived.as_ref(), out);
         } else {
             let _ = writeln!(out, "active-run: none");
         }

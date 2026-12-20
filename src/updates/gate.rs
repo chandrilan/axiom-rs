@@ -74,7 +74,7 @@ fn marker_errors(env: &Env<'_>, context: &Context<'_>, errors: &mut Vec<String>)
             Err(_) | Ok(None) => {
                 errors.push("the previous maintenance run marker is unsafe".to_owned());
             }
-            Ok(Some(marker)) if marker.status != RunStatus::FailedRecovered => {
+            Ok(Some(marker)) if marker.status != RunStatus::Done => {
                 errors.push("an unfinished previous maintenance run requires recovery".to_owned());
             }
             Ok(Some(_)) => {}

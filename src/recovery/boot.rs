@@ -38,9 +38,10 @@ pub fn state_file(paths: &Paths) -> PathBuf {
     paths.state_dir().join("boot-state")
 }
 
-/// The archive of an interrupted run's marker.
+/// The archive of an interrupted run's marker that versions before V-207
+/// wrote; nothing writes it any more, the next recovery removes it.
 #[must_use]
-pub fn interrupted_archive(paths: &Paths) -> PathBuf {
+pub fn legacy_interrupted_archive(paths: &Paths) -> PathBuf {
     paths.state_dir().join("last-interrupted-run")
 }
 

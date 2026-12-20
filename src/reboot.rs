@@ -98,11 +98,13 @@ pub fn evaluate(env: &Env<'_>, state: &RunState, has_docker: bool) -> Result<Eva
     // maintenance still in progress.
     let marker = state.path();
     if std::fs::symlink_metadata(marker).is_ok_and(|m| m.file_type().is_file()) {
-        let status = state.read().ok().flatten().map(|m| m.status);
-        if status != Some(RunStatus::FailedRecovered) {
+        let found_marker = state.read().ok().flatten();
+        if found_marker.as_ref().map(|m| m.status) != Some(RunStatus::Done) {
             found.blockers.push(format!(
                 "unfinished maintenance run (status: {})",
-                status.map_or("unknown", RunStatus::as_str)
+                found_marker
+                    .as_ref()
+                    .map_or("unknown", crate::state::Marker::describe)
             ));
         }
     }
