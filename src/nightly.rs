@@ -143,6 +143,10 @@ pub struct StepResult {
     pub name: String,
     pub status: i32,
     pub seconds: u64,
+    /// V-204: how many nights in a row the step was postponed (a running
+    /// repository check); 0 when it ran. A postponed step has status 0, but
+    /// it did nothing.
+    pub postponed: u32,
 }
 
 /// The summary of the steps so far.
@@ -163,8 +167,8 @@ pub fn summarize(results: &[StepResult]) -> Summary {
         warned: 0,
     };
     for result in results {
-        let word = if result.status == 0 && result.name.ends_with(" (postponed)") {
-            "postponed".to_owned()
+        let word = if result.status == 0 && result.postponed > 0 {
+            format!("postponed (night {})", result.postponed)
         } else if result.status == 0 {
             "ok".to_owned()
         } else if WARN_ONLY.contains(&result.name.as_str()) {
@@ -345,6 +349,37 @@ impl Nightly<'_> {
         fs::symlink_metadata(self.paths.run_marker()).is_ok()
     }
 
+    /// V-204: postponed is neither done nor failed. The nights in a row are
+    /// counted; the report names them, and a backup that waits a second night
+    /// in a row is an alert (a third night for the others). Returns the count.
+    fn note_postponed(&self, name: &str, reason: &str) -> u32 {
+        let key = format!("postponed-{name}");
+        let nights = crate::streak::bump(self.paths, &key, self.now());
+        let alert_from = if name.ends_with("backup") {
+            2
+        } else {
+            crate::streak::ALERT_AFTER
+        };
+        if nights >= alert_from {
+            let (level, text) = crate::streak::level_after(
+                self.paths,
+                &key,
+                self.now(),
+                &format!(
+                    "The nightly step '{name}' was postponed again: {reason}. Nothing was done in this step."
+                ),
+                alert_from,
+            );
+            self.notify.notify(
+                level,
+                &format!("AXIOM nightly step {name} postponed"),
+                &text,
+                None,
+            );
+        }
+        nights
+    }
+
     /// One step: its exit status and duration are recorded; a failed step
     /// never ends the night.
     fn step(
@@ -366,6 +401,7 @@ impl Nightly<'_> {
                 name: name.to_owned(),
                 status: 128 + signal,
                 seconds: 0,
+                postponed: 0,
             });
             return;
         }
@@ -376,10 +412,12 @@ impl Nightly<'_> {
         {
             self.logger
                 .info(&format!("Nightly step '{name}' is postponed: {reason}."));
+            let nights = self.note_postponed(name, &reason);
             results.push(StepResult {
-                name: format!("{name} (postponed)"),
+                name: name.to_owned(),
                 status: 0,
                 seconds: 0,
+                postponed: nights,
             });
             return;
         }
@@ -417,6 +455,7 @@ impl Nightly<'_> {
             name: name.to_owned(),
             status,
             seconds,
+            postponed: 0,
         });
         self.event(
             "step",
@@ -736,7 +775,9 @@ impl Nightly<'_> {
         // V-190: "pending" needs the reboot step to have ended with 0, that
         // is a confirmed `systemctl reboot`; a failed request that left its
         // marker behind is a failed step like any other.
-        let reboot_confirmed = results.iter().any(|r| r.name == "reboot" && r.status == 0);
+        let reboot_confirmed = results
+            .iter()
+            .any(|r| r.name == "reboot" && r.status == 0 && r.postponed == 0);
         if reboot_confirmed && self.reboot_requested(reboot_from) {
             // Boot recovery reports the summary after the restart.
             status = Status::RebootPending;

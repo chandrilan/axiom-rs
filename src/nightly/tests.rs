@@ -179,10 +179,63 @@ fn a_running_full_repository_check_postpones_the_steps_that_need_it_quietly() {
         sent.iter().all(|(level, ..)| *level != Level::Alert),
         "{sent:?}"
     );
+    // V-204: its own line with the count, not an "ok"
     assert!(
-        sent[0].2.contains("backup (postponed)") || sent[0].2.contains("postponed"),
+        sent[0].2.contains("⏸ backup postponed (night 1)"),
         "{sent:?}"
     );
+    assert!(
+        sent[0].2.contains("⏸ updates postponed (night 1)"),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_backup_that_is_postponed_a_second_night_in_a_row_is_an_alert() {
+    // V-204: two nights without a backup is a risk for the data; the other
+    // steps wait until the third night.
+    let rig = rig(|_, _| 0);
+    let pid = std::process::id();
+    std::fs::create_dir_all(rig.bench.paths.proc_dir().join(pid.to_string())).unwrap();
+    let now = || START;
+    let _hold = crate::repohold::begin(&rig.bench.paths, &now, 3 * 86_400).unwrap();
+    rig.nightly(true).run().unwrap();
+    assert!(
+        rig.bench
+            .notify
+            .sent()
+            .iter()
+            .all(|(level, ..)| *level != Level::Alert),
+        "the first night is quiet"
+    );
+    rig.clock.fetch_add(86_400, Ordering::Relaxed);
+    rig.nightly(true).run().unwrap();
+    let alerts: Vec<String> = rig
+        .bench
+        .notify
+        .sent()
+        .into_iter()
+        .filter(|(level, ..)| *level == Level::Alert)
+        .map(|(_, title, _)| title)
+        .collect();
+    assert_eq!(
+        alerts,
+        [
+            "AXIOM nightly step backup postponed",
+            "AXIOM nightly step aio-backup postponed"
+        ]
+    );
+    rig.clock.fetch_add(86_400, Ordering::Relaxed);
+    rig.nightly(true).run().unwrap();
+    let third: Vec<String> = rig
+        .bench
+        .notify
+        .sent()
+        .into_iter()
+        .filter(|(level, title, _)| *level == Level::Alert && title.contains("updates"))
+        .map(|(_, title, _)| title)
+        .collect();
+    assert_eq!(third, ["AXIOM nightly step updates postponed"]);
 }
 
 #[test]
@@ -451,16 +504,19 @@ fn the_summary_marks_warnings_and_failures() {
             name: "backup".into(),
             status: 0,
             seconds: 100,
+            postponed: 0,
         },
         StepResult {
             name: "timeshift".into(),
             status: 4,
             seconds: 5,
+            postponed: 0,
         },
         StepResult {
             name: "updates".into(),
             status: 1,
             seconds: 3725,
+            postponed: 0,
         },
     ];
     let summary = summarize(&results);

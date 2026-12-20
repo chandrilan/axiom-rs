@@ -732,6 +732,7 @@ fn steps_line(summary: &str) -> Steps {
             return plain();
         };
         let word_ok = word == "ok"
+            || word.starts_with("postponed (night ")
             || (word.ends_with(')')
                 && (word.starts_with("FAILED (exit status ")
                     || word.starts_with("WARNING (exit status ")));
@@ -757,6 +758,12 @@ fn steps_line(summary: &str) -> Steps {
         let code = word.rsplit(' ').next().unwrap_or("").trim_end_matches(')');
         items.push(if word == "ok" {
             format!("{name} {duration}")
+        } else if let Some(nights) = word.strip_prefix("postponed (night ") {
+            // V-204: nothing was done, and it says how often in a row
+            format!(
+                "⏸ {name} postponed (night {})",
+                nights.trim_end_matches(')')
+            )
         } else if word.starts_with("WARNING") {
             format!("⚠ {name} warning (exit {code}) {duration}")
         } else {
