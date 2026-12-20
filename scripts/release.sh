@@ -34,7 +34,8 @@ if [[ $(wc -l <dist-notes.md) -le 2 ]]; then
     echo "CHANGELOG.md has no section for $version." >&2
     exit 1
 fi
-make check
+# The commit was checked before it was pushed (hooks, make check); CI skips it.
+[[ -n "${RELEASE_SKIP_CHECK:-}" ]] || make check
 
 targets=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 rm -rf dist

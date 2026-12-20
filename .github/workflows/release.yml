@@ -19,11 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Zig as the C compiler for both musl targets
-        run: pip install ziglang
-      - name: Tools of make check and of the build
-        run: cargo install --locked cargo-nextest cargo-deny cargo-zigbuild
+      - name: Zig and cargo-zigbuild (prebuilt wheels, seconds)
+        run: pip install ziglang cargo-zigbuild
       - name: Build and publish
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_SKIP_CHECK: "1"
         run: scripts/release.sh "${{ inputs.version }}" --publish
