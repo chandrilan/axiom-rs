@@ -2,11 +2,14 @@
 
 ## Unveröffentlicht
 
-## 0.4.3 (2026-12-20)
+## 0.4.4 (2026-12-20)
 
 - `fix(updates)`: Blockiert das AIO-Tor den Schritt `updates` oder wartet der apt-Plan, laufen die Container-Prüfung und der Bericht trotzdem: Container, die der Neustart nach der Sicherung schon mit den gezogenen Images gestartet hat, wurden bisher weder geprüft noch zurückgesetzt noch im Nachtbericht genannt (V-174; Vorfall 2026-12-20: Immich lief nach dem Neustart ungeprüft mit neuem Image, ohne Sicherung des Tages).
 - `feat(report)`: Der Nachtbericht nennt bei jedem von AIO aktualisierten Container die Version (`alt → neu`, aus dem Label `org.opencontainers.image.version`); hat das Image kein Label, stehen die Image-IDs davor und danach (V-173; Betreiber 2026-12-20: der Bericht muss die einzelnen Versionen zeigen).
 - `fix(monitor)`: Eine Erinnerung nennt unter „Other open problems“ kein Problem mehr, das im selben Lauf als erledigt gemeldet wird (Vorfall 2026-12-20 03:50: die Mail zählte die Immich-Container und „run duration“ als offen auf, die der Monitor im selben Lauf als wiederhergestellt sah).
+
+## 0.4.3 (2026-12-20)
+
 - `fix(alerts)`: Die Sicherheitsleine („a job failed without an alert“) ist abgestuft: bei `nightly`, `backup`, `aio`, `borg`, `timeshift`, `updates` und `reboot` bleibt es sofort ein Alarm, bei allen anderen ist der erste Tag eine Info und erst der zweite in Folge ein Alarm (V-166).
 - `fix(aio)`: Ein vom AIO angekündigtes Mastercontainer-Update legt keine Beweisdatei und keinen Incident mehr an, solange das Warten auf den Ersatz-Container gelingt; sie entstehen erst, wenn es danach scheitert (V-167).
 - `fix(aio)`: Scheitert der Borg-Container von AIO, nennt der Alarm seine letzten Logzeilen (ohne Pfade), zum Beispiel „Did not find borg.config file in the mastercontainer volume“ (V-168).
