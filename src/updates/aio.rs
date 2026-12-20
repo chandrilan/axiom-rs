@@ -300,6 +300,18 @@ impl<'a> Updates<'a> {
         self.announce_nextcloud(&old_version, &after.version);
     }
 
+    /// The marker of the last verified AIO backup is from today.
+    fn aio_backup_today(&self) -> bool {
+        let file = self.env.paths.aio_success_file();
+        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
+        let text = if regular {
+            std::fs::read_to_string(&file).ok()
+        } else {
+            None
+        };
+        super::freshness(text.as_deref(), (self.clock)(), &self.env.zone).today
+    }
+
     /// Runs the AIO daily backup under this maintenance run. An uncertain
     /// backup is only a warning when AIO is independently confirmed healthy
     /// and idle; a busy, stopped or unknown AIO blocks the apt work.
@@ -308,6 +320,20 @@ impl<'a> Updates<'a> {
     pub(super) fn attempt_aio_backup(&mut self, proof: &MaintenanceLock) -> u8 {
         self.aio_status = AioBackup::NotRun;
         "AIO backup has not been attempted.".clone_into(&mut self.aio_reason);
+        // V-151: the night has a step of its own for the AIO backup. What it
+        // confirmed today is used; what it did not is not repeated here, so
+        // that one hang does not stop the AIO backup and the updates alike.
+        if self.aio_backup_today() {
+            self.aio_status = AioBackup::Confirmed;
+            "The AIO backup of today was confirmed earlier (nightly step 'aio-backup')."
+                .clone_into(&mut self.aio_reason);
+            return 0;
+        }
+        if self.env.nightly_run_id.is_some() {
+            "The AIO backup step of the night did not confirm a backup today; a plan with Docker waits."
+                .clone_into(&mut self.aio_reason);
+            return 1;
+        }
         let Ok(Some(lock)) = self.locks.repository("aio-borg", Mode::Exclusive) else {
             self.aio_status = AioBackup::Blocked;
             "The AIO Borg repository is already locked; no apt operation will overlap it."

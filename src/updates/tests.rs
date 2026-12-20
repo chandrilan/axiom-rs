@@ -67,6 +67,8 @@ struct Rig {
     facts: Facts,
     clock: AtomicI64,
     lists: Lists,
+    /// Run as a step of the night (V-151).
+    nightly: std::cell::Cell<bool>,
 }
 
 impl Rig {
@@ -83,6 +85,7 @@ impl Rig {
             maintenance,
             facts: Facts::none(),
             clock: AtomicI64::new(NOW),
+            nightly: std::cell::Cell::new(false),
             lists: Lists {
                 compose: vec!["/srv/a/compose.yml".to_owned()],
                 excluded: Vec::new(),
@@ -101,7 +104,7 @@ impl Rig {
             facts: &self.facts,
             now: NOW,
             zone: TimeZone::get("Europe/Berlin").unwrap(),
-            nightly_run_id: None,
+            nightly_run_id: self.nightly.get().then(|| "nightly-1".to_owned()),
         }
     }
 
@@ -260,6 +263,40 @@ fn docker_packages_wait_without_a_confirmed_aio_backup() {
         "{text}"
     );
     assert!(!rig.calls().iter().any(|c| c == DIST));
+}
+
+#[test]
+fn the_aio_backup_of_the_nights_own_step_is_used_and_not_repeated() {
+    // V-151: confirmed earlier today, so no second backup (and no wait for
+    // the repository) in the update run.
+    let rig = Rig::new();
+    rig.bench.write(
+        "var/lib/axiom/last-successful-aio-backup",
+        &format!("format=1\ntimestamp={}\n", NOW - 100),
+    );
+    simulate(&rig.bench.runner, DOCKER);
+    let _busy = rig.busy_aio();
+    rig.run().unwrap();
+    let sent = rig.sent();
+    let (_, _, text) = sent.last().unwrap();
+    assert!(
+        text.contains("(AIO backup: confirmed, backup of today: no)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn inside_the_night_a_missing_aio_backup_is_not_attempted_again() {
+    let rig = Rig::new();
+    rig.nightly.set(true);
+    simulate(&rig.bench.runner, DOCKER);
+    rig.run().unwrap();
+    let sent = rig.sent();
+    let (_, _, text) = sent.last().unwrap();
+    assert!(
+        text.contains("(AIO backup: not-run, backup of today: no)"),
+        "{text}"
+    );
 }
 
 #[test]
