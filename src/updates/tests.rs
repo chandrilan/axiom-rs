@@ -492,6 +492,24 @@ fn aio_backup_run_reports_an_unconfirmed_backup() {
     );
 }
 
+#[test]
+fn a_failed_aio_backup_with_a_running_aio_leaves_a_safe_marker() {
+    // V-184: the step failed but AIO runs; `updates` and `reboot` must not be
+    // blocked by an unsafe marker for the rest of the night.
+    let rig = Rig::new();
+    disk(&rig.bench, 40);
+    idle_routes(&rig.bench.runner);
+    let env = rig.env(rig.bench.runner.as_ref());
+    let clock = || NOW;
+    let sleep = |_: Duration| {};
+    let has_tool = |_: &str| false;
+    let mut updates = Updates::new(
+        &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+    );
+    let failure = updates.aio_backup_run(&rig.maintenance).unwrap_err();
+    assert!(failure.safe, "{}", failure.error.message());
+}
+
 mod aio_record {
     use super::*;
     use crate::history::Query;

@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- `fix(updates)`: Scheitert der AIO-Sicherungsschritt, läuft AIO danach aber wieder (gesund oder gestartet), endet der Laufmarker als `failed-recovered` statt `failed`; `updates`, `apps` und `reboot` derselben Nacht werden nicht mehr mit „unfinished AXIOM run exists“ abgewiesen (V-184).
+- `fix(restore)`: `axiom restore files` bricht mit einer Meldung ab, wenn Borgs Antwort gekappt wurde (über 16 MiB), statt bei einer Suche in der gekappten Liste „nicht enthalten“ zu melden (V-201).
 - `fix(updates)`: Findet die Container-Prüfung nach dem Docker-Update zu einer Compose-Datei keinen Container (andere Pfadschreibweise, Symlink), meldet AXIOM das als Alarm statt es als gesund durchgehen zu lassen (V-188).
 - `fix(alerts)`: Scheitert die Recovery nach einem Nachtlauf, der selbst gescheitert war und berichtet hat, geht „AXIOM boot recovery is incomplete“ nur in den stillen Info-Raum; nach einem unterbrochenen Lauf bleibt es ein Alarm. Die Monitor-Meldung bleibt, sie meldet, was weiter ausfällt (V-183; Vorfall 2026-12-20: drei Meldungen für eine Ursache).
 

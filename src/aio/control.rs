@@ -692,6 +692,14 @@ impl<'a> Control<'a> {
         })
     }
 
+    /// V-184: whether AIO runs normally, for the verdict of the run marker
+    /// after a failed backup (a running AIO leaves nothing to recover; every
+    /// doubt counts as not running).
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        matches!(self.inspect().state, State::Idle | State::Degraded)
+    }
+
     /// V-176: a backup that failed or stayed unconfirmed must not leave AIO
     /// stopped (2026-12-20: Nextcloud was down for hours after the failed
     /// step). `None` when AIO is not stopped; otherwise the sentence for the

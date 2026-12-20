@@ -521,11 +521,15 @@ impl<'a> Updates<'a> {
                     ),
                     None,
                 );
+                // V-184: with AIO running again nothing is left to recover; an
+                // unsafe marker would block `updates` and `reboot` for the rest
+                // of the night.
+                let safe = self.control().is_running();
                 return Err(RunFailure {
                     error: Error::failure(format!(
                         "Nextcloud AIO backup could not be confirmed: {reason}{restart}"
                     )),
-                    safe: false,
+                    safe,
                 });
             }
         };

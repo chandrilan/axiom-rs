@@ -122,7 +122,13 @@ pub fn run(
         let output = runner
             .run(command)
             .map_err(|e| Error::failure(format!("borg could not be started: {e}")))?;
-        if output.success() {
+        if output.success() && output.is_truncated() {
+            // V-201: the middle of the answer is missing; a search in it
+            // would report "not found" for a file that is in the archive.
+            Err(Error::failure(
+                "The answer of borg is too long to read completely (the middle was cut); a search in it could miss files. List with borg itself and a path, e.g. 'borg list ::ARCHIVE PATH'.",
+            ))
+        } else if output.success() {
             Ok(output.stdout)
         } else {
             Err(Error::failure(format!(
@@ -494,6 +500,27 @@ mod tests {
         assert!(out.contains("etc/hosts\netc/fstab\n"), "{out}");
         assert!(out.contains("2 of 2 path(s) of a2"), "{out}");
         assert!(!out.contains("var/log"));
+    }
+
+    #[test]
+    fn a_cut_file_list_is_an_error_not_an_empty_search() {
+        // V-201: the runner keeps 16 MiB; a search in a cut list must not say
+        // that a file is not in the archive.
+        let b = Bench::new();
+        answer(&b.runner, "borg list --short --last 1", 0, "a2\n");
+        let cut = format!(
+            "etc/hosts\n{} 99 bytes in the middle dropped, the beginning and the end are kept]\nvar/x\n",
+            crate::exec::CUT_MARK
+        );
+        answer(&b.runner, "borg list --format {path}{NL} ::a2", 0, &cut);
+        let (result, out) = go(&b, &["files", "latest", "secret.txt"]);
+        let error = result.unwrap_err();
+        assert!(
+            error.message().contains("too long to read"),
+            "{}",
+            error.message()
+        );
+        assert!(!out.contains("0 of"), "{out}");
     }
 
     #[test]
