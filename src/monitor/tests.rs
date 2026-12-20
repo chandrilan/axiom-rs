@@ -2499,3 +2499,51 @@ fn the_monitor_stays_quiet_during_a_long_run_while_borg_reads() {
         "borg stands still: the monitor speaks, got {late:?}"
     );
 }
+
+#[test]
+fn a_reminder_does_not_list_a_problem_that_recovers_in_the_same_run() {
+    // 2026-12-20 03:50: the reminder of "run missed" named the Immich
+    // containers as open, although the same run reported them recovered.
+    let settings = Settings::default();
+    let bench = Bench::new();
+    let zone = berlin();
+    let reporter = |now| Reporter {
+        paths: &bench.paths,
+        notify: &bench.notify,
+        logger: &bench.logger,
+        hostname: "srv",
+        zone: &zone,
+        now,
+    };
+    let mut store = Store::default();
+    let both = [
+        CheckResult::fail_now("service:ssh", "the systemd unit is not active"),
+        CheckResult::fail_now("service:cron", "the systemd unit is not active"),
+    ];
+    let eval = store.evaluate(&both, &settings, NOW, &redact);
+    reporter(NOW).report(&mut store, &eval);
+    let later = NOW + 25 * 3600;
+    let eval = store.evaluate(
+        &[
+            CheckResult::fail_now("service:ssh", "the systemd unit is not active"),
+            CheckResult::ok("service:cron"),
+        ],
+        &settings,
+        later,
+        &redact,
+    );
+    assert_eq!(eval.remind, ["service:ssh"]);
+    assert_eq!(eval.recovered, ["service:cron"]);
+    reporter(later).report(&mut store, &eval);
+    let sent = bench.notify.sent();
+    let reminder = sent
+        .iter()
+        .find(|m| m.2.contains("Still open (reminder)"))
+        .unwrap();
+    assert!(!reminder.2.contains("service cron"), "{}", reminder.2);
+    assert!(
+        sent.iter().any(|m| m.1.contains("recovered - service:cron")
+            || m.1.contains("recovered - service cron")),
+        "{sent:?}"
+    );
+}

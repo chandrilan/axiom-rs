@@ -427,6 +427,9 @@ impl Reporter<'_> {
                 e.alerted > 0
                     && !eval.new.contains(k)
                     && !eval.remind.contains(k)
+                    // A problem that recovers in this very run is no open one
+                    // (2026-12-20: a reminder named Immich, which was up).
+                    && !eval.recovered.contains(k)
                     && k.starts_with(VERSIONS_PREFIX) == versions
                     && !CAUSES
                         .iter()

@@ -4,6 +4,7 @@
 
 ## 0.4.3 (2026-12-20)
 
+- `fix(monitor)`: Eine Erinnerung nennt unter „Other open problems“ kein Problem mehr, das im selben Lauf als erledigt gemeldet wird (Vorfall 2026-12-20 03:50: die Mail zählte die Immich-Container und „run duration“ als offen auf, die der Monitor im selben Lauf als wiederhergestellt sah).
 - `fix(alerts)`: Die Sicherheitsleine („a job failed without an alert“) ist abgestuft: bei `nightly`, `backup`, `aio`, `borg`, `timeshift`, `updates` und `reboot` bleibt es sofort ein Alarm, bei allen anderen ist der erste Tag eine Info und erst der zweite in Folge ein Alarm (V-166).
 - `fix(aio)`: Ein vom AIO angekündigtes Mastercontainer-Update legt keine Beweisdatei und keinen Incident mehr an, solange das Warten auf den Ersatz-Container gelingt; sie entstehen erst, wenn es danach scheitert (V-167).
 - `fix(aio)`: Scheitert der Borg-Container von AIO, nennt der Alarm seine letzten Logzeilen (ohne Pfade), zum Beispiel „Did not find borg.config file in the mastercontainer volume“ (V-168).
