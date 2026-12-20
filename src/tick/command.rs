@@ -688,11 +688,10 @@ impl Schedule<'_> {
             ) {
                 text(out, &format!("  {}: last slot {}", spec.name, entry.result));
             }
-            if let Some(paused) = entry.paused {
-                let when = self
-                    .pause_text(&entry)
-                    .unwrap_or_else(|| format!("paused until {}", self.stamp(paused)));
-                let _ = paused;
+            // An ended pause is no pause: "paused until <yesterday>" made
+            // the status look as if the nightly were still stopped
+            // (2026-12-20).
+            if let Some(when) = self.pause_text(&entry) {
                 text(out, &format!("  {}: {when}", spec.name));
             }
         }

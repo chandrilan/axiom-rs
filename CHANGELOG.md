@@ -2,6 +2,10 @@
 
 ## Unveröffentlicht
 
+- `fix(aio)`: Nach dem ersten AIO-Aufruf (nur Sicherung, ohne `AUTOMATIC_UPDATES`, seit V-170) startet AXIOM die Container selbst, wenn AIO sie gestoppt lässt (`START_CONTAINERS`, ohne Updates); ebenso nach einem gescheiterten AIO-Schritt. Bisher blieb Nextcloud nach der bestätigten Sicherung aus und der Nachtlauf lief ohne AIO weiter (V-176; Vorfall 2026-12-20: Nextcloud stundenlang aus, `updates`, `apps` und `reboot` verweigert).
+- `fix(recovery)`: Eine nicht verifizierte Recovery behält ihren Laufmarker, damit der nächste Prüflauf es erneut versucht; bisher löschte sie ihn und meldete danach „nothing to recover“. Ein von Hand gestartetes `axiom boot recover` bekommt ein neues Versuchsbudget (V-177; Vorfall 2026-12-20 08:03).
+- `fix(status)`: Eine abgelaufene Pause steht in `axiom status` nicht mehr als „paused until …“ (Vorfall 2026-12-20: „nightly: paused until 2026-12-19 16:40“ am Morgen danach).
+
 ## 0.4.4 (2026-12-20)
 
 - `fix(updates)`: Blockiert das AIO-Tor den Schritt `updates` oder wartet der apt-Plan, laufen die Container-Prüfung und der Bericht trotzdem: Container, die der Neustart nach der Sicherung schon mit den gezogenen Images gestartet hat, wurden bisher weder geprüft noch zurückgesetzt noch im Nachtbericht genannt (V-174; Vorfall 2026-12-20: Immich lief nach dem Neustart ungeprüft mit neuem Image, ohne Sicherung des Tages).

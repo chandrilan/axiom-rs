@@ -589,3 +589,24 @@ fn durations_are_minutes_hours_or_days() {
         assert_eq!(parse_duration(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn an_ended_pause_is_not_shown_as_a_pause() {
+    // 2026-12-20: `axiom status` kept saying "nightly: paused until
+    // 2026-12-19 16:40" the morning after.
+    let rig = rig();
+    rig.bench.write(
+        "var/lib/axiom/schedule-state",
+        &format!("format=1\nnightly|2026-12-10T03:00|1|ok|{}\n", NOW - 3600),
+    );
+    rig.bench.write(
+        "run/axiom/tick-status",
+        &format!("format=1\nlast_tick={}\nstate=ok\nmode=run\n", NOW - 5),
+    );
+    let mut out = Vec::new();
+    rig.schedule().status(&mut out).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "tick: ok, last tick 5s ago\n"
+    );
+}
