@@ -33,25 +33,6 @@ fn generation(base: &Path, n: u32) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn compress(from: &Path, to: &Path) -> io::Result<()> {
-    // Never through a symlink: the log directory is private, but a link
-    // planted there must not make root write somewhere else.
-    let mut source = OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
-        .open(from)?;
-    let target = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
-        .open(to)?;
-    let mut encoder = GzEncoder::new(target, Compression::default());
-    io::copy(&mut source, &mut encoder)?;
-    encoder.finish()?.sync_all()
-}
-
 /// Moves `.N.gz` up by one; the oldest falls out.
 fn shift(base: &Path) {
     let _ = fs::remove_file(generation(base, GENERATIONS));
@@ -64,16 +45,52 @@ fn shift(base: &Path) {
 }
 
 /// Both logs are copied and cut: processes that keep the file open (a
-/// running nightly, cron) go on writing into the same file.
+/// running nightly, cron's `>>`) go on writing into the same file. The cut
+/// follows the last read at once (V-196): what is written during the slow
+/// part (compressing, `fsync`) is taken along instead of being lost. A gap
+/// of microseconds between the last read and the cut remains; cron writes
+/// into `cron.log` from outside, so only a copy-and-cut reaches both logs.
 fn rotate_one(path: &Path) -> io::Result<()> {
+    rotate_one_with(path, &|| {})
+}
+
+/// [`rotate_one`] with a hook after the first pass (the tests write there).
+fn rotate_one_with(path: &Path, after_first_pass: &dyn Fn()) -> io::Result<()> {
     shift(path);
-    compress(path, &generation(path, 1))?;
-    OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+    // Never through a symlink: the log directory is private, but a link
+    // planted there must not make root write somewhere else.
+    let nofollow = rustix::fs::OFlags::NOFOLLOW.bits().cast_signed();
+    let mut source = OpenOptions::new()
+        .read(true)
+        .custom_flags(nofollow)
         .open(path)?;
-    Ok(())
+    let target = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(nofollow)
+        .open(generation(path, 1))?;
+    let mut encoder = GzEncoder::new(target, Compression::default());
+    // The big part, made durable before anything is cut.
+    io::copy(&mut source, &mut encoder)?;
+    encoder.flush()?;
+    encoder.get_ref().sync_data()?;
+    after_first_pass();
+    // The rest is small: read until nothing new arrives, then cut at once.
+    loop {
+        let more = io::copy(&mut source, &mut encoder)?;
+        if more == 0 {
+            OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .custom_flags(nofollow)
+                .open(path)?;
+            break;
+        }
+        encoder.flush()?;
+    }
+    encoder.finish()?.sync_all()
 }
 
 /// Rotates the logs of `paths` if the log directory is writable. Never

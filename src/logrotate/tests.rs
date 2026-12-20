@@ -103,3 +103,28 @@ fn a_missing_log_directory_is_not_an_error() {
     let bench = Bench::new();
     assert_eq!(rotate(&bench.paths, SystemTime::now()), Outcome::default());
 }
+
+#[test]
+fn lines_written_while_the_log_is_compressed_are_not_lost() {
+    // V-196: the old code copied, compressed, synced and only then cut; every
+    // line written in that time was gone.
+    let bench = Bench::new();
+    let text = big("line\n");
+    bench.write("var/log/axiom/axiom.log", &text);
+    let log = bench.paths.log_dir().join("axiom.log");
+    let writer = log.clone();
+    let late = move || {
+        let mut file = OpenOptions::new().append(true).open(&writer).unwrap();
+        file.write_all(b"late 1\nlate 2\n").unwrap();
+    };
+    shift_free_rotate(&log, &late);
+    assert_eq!(fs::metadata(&log).unwrap().len(), 0);
+    assert_eq!(
+        gunzip(&generation(&log, 1)),
+        format!("{text}late 1\nlate 2\n")
+    );
+}
+
+fn shift_free_rotate(log: &Path, hook: &dyn Fn()) {
+    rotate_one_with(log, hook).unwrap();
+}
