@@ -113,6 +113,38 @@ pub fn read_ignore(paths: &Paths) -> Result<Vec<(String, String)>> {
     Ok(out)
 }
 
+/// Adds `path  # reason` to the exclusion list (V-211), after the same checks
+/// that reading it makes; a path that is already listed stays as it is.
+///
+/// # Errors
+/// A usage error for a relative path, an empty reason or a line break; the
+/// write error otherwise.
+pub fn add_ignore(paths: &Paths, path: &str, reason: &str) -> Result<String> {
+    let (path, reason) = (path.trim().trim_end_matches('/'), reason.trim());
+    if !path.starts_with('/') || path.contains(['\n', '#']) {
+        return Err(Error::usage(format!(
+            "{path:?} is not an absolute path (no '#', no line break)."
+        )));
+    }
+    if reason.is_empty() || reason.contains('\n') {
+        return Err(Error::usage(
+            "Usage: axiom backup coverage --ignore /path \"reason\"",
+        ));
+    }
+    let listed = read_ignore(paths)?;
+    if listed.iter().any(|(p, _)| p == path) {
+        return Ok(format!("{path} is already excluded."));
+    }
+    let file = paths.config_dir().join(IGNORE_FILE);
+    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let _ = writeln!(text, "{path}  # {reason}");
+    crate::fsutil::write_atomic(&file, text.as_bytes(), 0o644)?;
+    Ok(format!("{path} is now excluded ({reason})."))
+}
+
 fn run_docker(runner: &dyn Runner, args: &[&str]) -> Result<String> {
     let output = runner
         .run(&Command::new("docker", args, Duration::from_secs(30)))
@@ -382,5 +414,25 @@ mod tests {
         let b = server("\"/opt/docker\"");
         b.route_exit("docker ps -q", 1, "");
         assert!(scan(b.runner.as_ref(), &b.paths).is_err());
+    }
+
+    #[test]
+    fn an_exclusion_is_added_once_with_its_reason_and_read_back() {
+        let b = Bench::new();
+        b.write("etc/axiom/coverage-ignore.list", "/a  # first");
+        let said = add_ignore(&b.paths, "/mnt/data-raid/", "mount point only").unwrap();
+        assert!(said.contains("now excluded"), "{said}");
+        let again = add_ignore(&b.paths, "/mnt/data-raid", "other").unwrap();
+        assert!(again.contains("already"), "{again}");
+        let listed = read_ignore(&b.paths).unwrap();
+        assert_eq!(
+            listed,
+            [
+                ("/a".to_owned(), "first".to_owned()),
+                ("/mnt/data-raid".to_owned(), "mount point only".to_owned())
+            ]
+        );
+        assert!(add_ignore(&b.paths, "relative", "x").is_err());
+        assert!(add_ignore(&b.paths, "/x", " ").is_err());
     }
 }

@@ -225,6 +225,12 @@ pub(super) fn dispatch(
         | ["previews" | "github-mirror", "run" | "status"] => {
             root_command(&words, paths, owner, debug, clock, out, err)
         }
+        ["backup", "coverage", "--ignore", path, reason] => finish(
+            err,
+            with_root_text(paths, owner, out, || {
+                crate::coverage::add_ignore(paths, path, reason)
+            }),
+        ),
         ["backup", "coverage"] => {
             let result = (|| {
                 require_root(owner)?;
@@ -989,4 +995,17 @@ fn finish(err: &mut dyn Write, result: crate::error::Result<()>) -> u8 {
         Ok(()) => 0,
         Err(error) => fail(err, &error),
     }
+}
+
+/// Runs `job` as root and prints the line it returns (no services needed).
+fn with_root_text(
+    _paths: &Paths,
+    owner: OwnerCheck,
+    out: &mut dyn Write,
+    job: impl FnOnce() -> crate::error::Result<String>,
+) -> crate::error::Result<()> {
+    require_root(owner)?;
+    let line = job()?;
+    let _ = writeln!(out, "{line}");
+    Ok(())
 }

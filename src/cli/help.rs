@@ -247,6 +247,10 @@ pub(super) const COMMANDS: &[Command] = &[
                 "coverage",
                 "List paths of running services that no backup target contains"
             ),
+            (
+                "coverage --ignore /PATH \"REASON\"",
+                "Exclude a path from that list on purpose"
+            ),
             ("check", "Check the Borg repositories; depth by date"),
             ("check --quick", "Faster check"),
             ("check --full", "Full check (takes long)"),

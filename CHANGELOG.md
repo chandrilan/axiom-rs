@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+feat(coverage): V-211 — `sudo axiom backup coverage --ignore /PFAD "Grund"` trägt den Ausschluss in `/etc/axiom/coverage-ignore.list` ein (mit denselben Prüfungen wie beim Lesen; ein schon eingetragener Pfad bleibt unverändert)
 fix(apps): V-210 — „All apps are up-to-date or no updates could be found“ gilt als leere Liste (der Schritt brach 2026-12-20 20:44 als „unknown format“ ab); ein wirklich unbekannter Text steht jetzt mit den ersten 200 Zeichen in der Meldung; ersetzt die Sonderregel „Text ohne bekannte Zeile = Formatfehler“ durch eine Liste bekannter Ausgaben. Außerdem wartet `docker compose down` bis zu 300 s je Container (vorher 120 s), das Limit des Aufrufs ist 10 min
 refactor(cli): V-208 — cli.rs ist in dispatch.rs (Befehlswege) und jobs.rs (Tabelle der Alarm-Befehle, gegen die Hilfe geprüft) geteilt; der Root-Wrapper steht einmal (with_root/finish); Verhalten unverändert. Bewusst nicht umgesetzt: eine einzige Tabelle für alle Wörter und Handler (Slice-Muster mit Zusatzprüfungen lassen sich nicht ohne Verhaltensrisiko in Daten gießen)
 feat(nightly): V-203 — der Nachtlauf wertet den Endzustand an einer Stelle aus (Marker, Wiederherstellungsliste, bestätigtes Backup und AIO-Backup); ersetzt den Sondertext „Marker bleibt liegen“ der Fehler-Meldung, eine Nacht mit Exit 0 überall aber unbestätigtem Zustand ist jetzt ein Alarm
