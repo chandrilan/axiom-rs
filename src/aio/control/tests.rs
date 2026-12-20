@@ -155,7 +155,7 @@ fn a_verified_backup_writes_the_marker() {
         "x\nDaily backup script has finished\n",
     );
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
+        .with(rig.bench.runner.as_ref(), |c, _| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got.as_deref(),
@@ -204,7 +204,7 @@ fn a_backup_confirmed_by_borg_keeps_its_marker_when_aio_stays_unhealthy() {
         trigger: BACKUP,
         switched: AtomicBool::new(false),
     };
-    let got = rig.with(&runner, |c, held| c.backup_phase(true));
+    let got = rig.with(&runner, |c, _| c.backup_phase(true));
     let reason = got.unwrap_err();
     assert!(
         reason.contains("confirmed by Borg, but AIO did not return"),
@@ -219,7 +219,7 @@ fn a_full_disk_stops_the_backup_before_it_starts() {
     healthy(&rig.bench.runner);
     disk(&rig.bench, 98);
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
+        .with(rig.bench.runner.as_ref(), |c, _| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     let mount = rig.bench.paths.backup_mount();
     assert_eq!(
@@ -250,7 +250,7 @@ fn an_error_in_the_script_output_is_not_a_backup_and_the_evidence_is_kept() {
         "error: boom\nDaily backup script has finished\n",
     );
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
+        .with(rig.bench.runner.as_ref(), |c, _| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
@@ -272,7 +272,7 @@ fn a_missing_completion_message_is_not_a_backup() {
     disk(&rig.bench, 40);
     answer(&rig.bench.runner, BACKUP, 0, "nothing\n");
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
+        .with(rig.bench.runner.as_ref(), |c, _| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
@@ -301,7 +301,7 @@ fn a_borg_container_that_finished_before_the_run_is_not_this_backup() {
         "Daily backup script has finished\n",
     );
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
+        .with(rig.bench.runner.as_ref(), |c, _| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
@@ -337,7 +337,7 @@ fn borg_errors_and_a_missing_success_line_are_not_a_backup() {
             "Daily backup script has finished\n",
         );
         let got = rig
-            .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
+            .with(rig.bench.runner.as_ref(), |c, _| c.backup_phase(true))
             .map_err(|e| crate::testing::headline(&e).to_owned());
         assert_eq!(
             got,
@@ -376,7 +376,7 @@ fn a_killed_call_is_never_retried() {
     disk(&rig.bench, 40);
     answer(&rig.bench.runner, BACKUP, 137, "partial\n");
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
+        .with(rig.bench.runner.as_ref(), |c, _| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     let reason = got.unwrap_err();
     assert!(
@@ -434,7 +434,7 @@ fn a_mastercontainer_self_update_with_aios_own_schedule_is_waited_for() {
         trigger: BACKUP,
         switched: AtomicBool::new(false),
     };
-    let got = rig.with(&runner, |c, held| c.backup_phase(true));
+    let got = rig.with(&runner, |c, _| c.backup_phase(true));
     assert!(
         got.unwrap()
             .starts_with("AIO resumed the daily backup itself")
@@ -491,7 +491,7 @@ fn with_no_own_schedule_after_a_self_update_the_script_runs_again() {
         trigger: BACKUP,
         switched: AtomicBool::new(false),
     };
-    let got = rig.with(&runner, |c, held| c.backup_phase(true));
+    let got = rig.with(&runner, |c, _| c.backup_phase(true));
     // the log route of the second attempt carries a later start time, so the run ends unconfirmed here
     assert!(got.is_err());
     let runs = after

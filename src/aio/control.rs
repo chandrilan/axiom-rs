@@ -659,8 +659,8 @@ impl<'a> Control<'a> {
 
     /// A failure after the wait for an announced update: the evidence is kept
     /// now (V-167).
-    fn late(&self, output: &str, started: i64, reason: String) -> String {
-        let note = self.keep_evidence(output, &reason, started);
+    fn late(&self, output: &str, started: i64, reason: &str) -> String {
+        let note = self.keep_evidence(output, reason, started);
         format!("{reason}{note}")
     }
 
@@ -943,6 +943,7 @@ impl<'a> Control<'a> {
     /// # Errors
     /// The reason why no confirmed backup exists.
     #[allow(clippy::too_many_lines)]
+    #[allow(clippy::needless_pass_by_value)]
     pub fn daily_backup(&self, _held: Held<'_>) -> std::result::Result<String, String> {
         // V-170: AIO's script updates the containers even after a failed
         // backup. So the first call only backs up (no `AUTOMATIC_UPDATES`);
@@ -1042,7 +1043,7 @@ impl<'a> Control<'a> {
             }
             logger.info("The AIO script announced a mastercontainer update and was interrupted; waiting up to 10 minutes for the replacement.");
             if !self.wait_for_master_replacement(&before, 60, Duration::from_secs(10), false) {
-                return Err(self.late(&text, started, format!(
+                return Err(self.late(&text, started, &format!(
                     "{verify_reason}; the announced AIO mastercontainer self-update did not produce a replacement that answers; no backup retry was started."
                 )));
             }
@@ -1060,18 +1061,18 @@ impl<'a> Control<'a> {
                         Err(reason) => Err(self.late(
                             &text,
                             started,
-                            format!("After the AIO mastercontainer self-update: {reason}"),
+                            &format!("After the AIO mastercontainer self-update: {reason}"),
                         )),
                     };
                 }
                 Some(false) => {
                     let Some(replacement) = self.master_id() else {
-                        return Err(self.late(&text, started, format!(
+                        return Err(self.late(&text, started, &format!(
                             "{verify_reason}; after the AIO mastercontainer self-update the mastercontainer ID could not be read; no backup retry was started."
                         )));
                     };
                     if !self.wait_for_master_ready(&replacement, 60, Duration::from_secs(10)) {
-                        return Err(self.late(&text, started, format!(
+                        return Err(self.late(&text, started, &format!(
                             "{verify_reason}; after the AIO mastercontainer self-update the Borg container did not stop; no backup retry was started."
                         )));
                     }
@@ -1081,7 +1082,7 @@ impl<'a> Control<'a> {
                     ));
                 }
                 None => {
-                    return Err(self.late(&text, started, format!(
+                    return Err(self.late(&text, started, &format!(
                         "{verify_reason}; after the AIO mastercontainer self-update it could not be determined whether AIO resumes the backup itself; no backup retry was started."
                     )));
                 }
