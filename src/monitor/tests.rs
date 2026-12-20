@@ -2453,3 +2453,49 @@ fn a_long_run_is_fine_while_borg_reads_and_an_alarm_when_it_stands_still() {
     b.write("proc/100/io", "rchar: 999999\nwchar: 5\n");
     assert!(duration(NOW + 2500), "reading again");
 }
+
+#[test]
+fn the_monitor_stays_quiet_during_a_long_run_while_borg_reads() {
+    // V-165: Immich is stopped on purpose while its archive is written.
+    let b = server();
+    b.write("proc/uptime", "116249.21 400202.95\n");
+    b.write("proc/4242/stat", "x");
+    b.write(
+        "var/lib/axiom/active-run",
+        &format!(
+            "format = 1\nrun_id = \"r\"\nboot_id = \"unknown\"\npid = 4242\nstarted_at = {}\nphase = \"borg-create\"\nstatus = \"running\"\n",
+            NOW - 7200
+        ),
+    );
+    let ctx = |now: i64| Ctx {
+        paths: b.paths.clone(),
+        runner: b.runner.clone(),
+        settings: Settings::default(),
+        list: MonitorList::from_config(&crate::lists::config_file(&b.paths)),
+        options: Options {
+            hostname: "srv".to_owned(),
+            long_run_limit: 3600,
+            ..Options::default()
+        },
+        zone: berlin(),
+        now,
+        started_by_tick: false,
+        deadline: std::time::Duration::from_secs(30),
+    };
+    let quiet =
+        |now: i64| monitor::quiet_reason(&ctx(now), &|| monitor::AioState::Other, &b.logger);
+    assert!(quiet(NOW).is_none(), "no borg: the limit counts");
+    b.write("proc/100/comm", "borg\n");
+    b.write("proc/100/io", "rchar: 1000\n");
+    assert!(
+        quiet(NOW).is_some(),
+        "borg reads: the services are down on purpose"
+    );
+    // The grace period after maintenance (from the call above) is not what is tested.
+    std::fs::remove_file(b.dir.path().join("var/lib/axiom/monitor-maintenance-seen")).ok();
+    let late = quiet(NOW + 2400);
+    assert!(
+        late.is_none(),
+        "borg stands still: the monitor speaks, got {late:?}"
+    );
+}

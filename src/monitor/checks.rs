@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) use disk::accept as accept_disk_values;
 pub(crate) use files::file_epoch;
+pub(crate) use files::{HARD_RUN_LIMIT, borg_is_reading};
 pub use files::{RunKind, RunMarkerInfo, inspect_run_marker, inspect_run_marker_at};
 
 /// Containers that must always run (Nextcloud AIO core).

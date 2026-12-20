@@ -924,7 +924,7 @@ pub(super) fn coverage(ctx: &Ctx) -> Vec<CheckResult> {
 }
 
 /// A run is never fine for longer than this, however much it reads (V-165).
-const HARD_RUN_LIMIT: i64 = 43_200;
+pub(crate) const HARD_RUN_LIMIT: i64 = 43_200;
 
 /// How long the read counter of `borg` may stand still before the run counts as hanging.
 const STALL_SECONDS: i64 = 30 * 60;
@@ -932,7 +932,7 @@ const STALL_SECONDS: i64 = 30 * 60;
 /// V-165: whether a `borg` process is alive and has read more since the
 /// last look (or less than `STALL_SECONDS` ago). The sample is kept in
 /// `run-progress`: `rchar=<bytes>` and `moved=<epoch of the last growth>`.
-fn borg_is_reading(ctx: &Ctx) -> bool {
+pub(crate) fn borg_is_reading(ctx: &Ctx) -> bool {
     let mut total: u64 = 0;
     let mut alive = false;
     let Ok(entries) = fs::read_dir(ctx.paths.proc_dir()) else {

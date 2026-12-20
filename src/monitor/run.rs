@@ -70,9 +70,12 @@ pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> O
     let marker = checks::inspect_run_marker(ctx);
     // A run beyond the long-run limit no longer silences the monitor, so that
     // `run:duration` can report it.
-    if marker.kind == RunKind::Active
-        && !(marker.started > 0 && ctx.now - marker.started > ctx.options.long_run_limit)
-    {
+    // V-165: unless borg is still reading (a one-off large change of the data):
+    // the services of the group being saved are stopped on purpose meanwhile.
+    let too_long = marker.started > 0
+        && ctx.now - marker.started > ctx.options.long_run_limit
+        && !(ctx.now - marker.started <= checks::HARD_RUN_LIMIT && checks::borg_is_reading(ctx));
+    if marker.kind == RunKind::Active && !too_long {
         touch_maintenance(ctx, logger);
         return Some(format!("a maintenance run is active ({})", marker.detail));
     }
