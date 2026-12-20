@@ -360,7 +360,7 @@ impl Recovery<'_> {
             "reboot-not-happened",
             Level::Alert,
             "AXIOM planned reboot did not happen",
-            "A reboot was prepared, but the server is still in the same boot. Services stopped for it are restored by boot recovery.",
+            &format!("A reboot was prepared, but the server is still in the same boot. Services stopped for it are restored by boot recovery. {details}."),
         );
         self.keep_evidence(
             boot,

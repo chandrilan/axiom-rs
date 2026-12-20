@@ -572,3 +572,65 @@ fn nightly_skip_switches_off_only_the_steps_that_may_go() {
         ]
     );
 }
+
+fn reboot_step_writing_a_marker(
+    rig: &Rig,
+    failed_steps: &'static [&'static str],
+    reboot_status: i32,
+) -> FakeSteps {
+    let paths = rig.bench.paths.clone();
+    let clock = rig.clock.clone();
+    FakeSteps {
+        calls: Mutex::default(),
+        clock: rig.clock.clone(),
+        script: Box::new(move |args, _| {
+            if args == ["reboot", "run"] {
+                std::fs::write(
+                    paths.planned_reboot_file(),
+                    format!(
+                        "format=1\nreason=kernel\ncreated_at={}\nboot_id={BOOT}\nrun_id=r1\n",
+                        clock.load(Ordering::Relaxed)
+                    ),
+                )
+                .unwrap();
+                return reboot_status;
+            }
+            i32::from(failed_steps.contains(&args[0])) * 3
+        }),
+    }
+}
+
+#[test]
+fn a_failed_step_before_the_reboot_is_an_alert_at_once() {
+    // V-190: the report travelled with the marker and the restart message is
+    // an info; a night with a failure and a reboot said "problem" nowhere.
+    let rig = rig(|_, _| 0);
+    let steps = reboot_step_writing_a_marker(&rig, &["backup"], 0);
+    let nightly = Nightly {
+        steps: &steps,
+        ..rig.nightly(false)
+    };
+    assert_eq!(nightly.run().unwrap(), Status::RebootPending);
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(
+        sent[0].1,
+        "AXIOM nightly run finished with 1 failed step(s); a reboot is pending"
+    );
+}
+
+#[test]
+fn a_reboot_step_that_failed_leaves_no_pending_night_even_with_its_marker() {
+    // V-190: `systemctl reboot` failed and the marker could not be removed.
+    let rig = rig(|_, _| 0);
+    let steps = reboot_step_writing_a_marker(&rig, &[], 1);
+    let nightly = Nightly {
+        steps: &steps,
+        ..rig.nightly(false)
+    };
+    assert_eq!(nightly.run().unwrap(), Status::Failed);
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, Level::Alert);
+}

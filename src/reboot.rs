@@ -544,7 +544,10 @@ impl<'a> Reboot<'a> {
             // services from the recorded state.
             self.managed.mark_stopped();
             self.aio_stopped = true;
-            if std::fs::remove_file(self.env.paths.planned_reboot_file()).is_err() {
+            // A marker that stays is removed by the next recovery check once
+            // it is older than the grace period; the alert says so.
+            let marker_left = std::fs::remove_file(self.env.paths.planned_reboot_file()).is_err();
+            if marker_left {
                 logger.warn(
                     "Could not remove the planned-reboot marker after a failed reboot request.",
                 );
@@ -556,7 +559,14 @@ impl<'a> Reboot<'a> {
             self.env.notify.notify(
                 Level::Alert,
                 "AXIOM reboot request failed",
-                &format!("systemctl reboot exited with status {status}. AIO and the managed services are being restored."),
+                &format!(
+                    "systemctl reboot exited with status {status}. AIO and the managed services are being restored.{}",
+                    if marker_left {
+                        " The planned-reboot marker could not be removed; the next recovery check removes it."
+                    } else {
+                        ""
+                    }
+                ),
                 None,
             );
             return Err(RunFailure {

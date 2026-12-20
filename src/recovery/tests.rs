@@ -997,3 +997,25 @@ fn the_delivered_info_does_not_swallow_a_later_alert() {
         .collect();
     assert_eq!(levels, vec![Level::Info, Level::Alert]);
 }
+
+#[test]
+fn the_alert_for_a_reboot_that_did_not_happen_carries_the_summary_of_the_night() {
+    // V-190: the summary must not stay in the incident file only.
+    let rig = rig();
+    rig.record_boot(BOOT);
+    rig.marker(
+        BOOT,
+        NOW - 700,
+        "summary=Nightly run: backup: FAILED (exit status 3), 1s\n",
+    );
+    rig.run(false).unwrap();
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(
+        sent[0]
+            .2
+            .contains("Nightly run: backup: FAILED (exit status 3)"),
+        "{}",
+        sent[0].2
+    );
+}

@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- `fix(nightly)`: Eine Nacht mit gescheiterten Schritten und anschließendem Neustart meldet die Fehlschläge sofort als Alarm („… failed step(s); a reboot is pending“), nicht nur in der Info-Meldung vor dem Neustart. `reboot-pending` setzt nur noch ein Reboot-Schritt mit Exit 0; ein gescheiterter `systemctl reboot` mit übrig gebliebenem Marker ist ein Fehlschlag, und der Alarm nennt den Marker. Der Alarm „planned reboot did not happen“ enthält die Zusammenfassung der Nacht (V-190).
 - `fix(alerts)`: Der Alarm „AXIOM boot recovery is incomplete“ wird nur dann zur Info, wenn die Recovery selbst den Marker einer gescheiterten, selbst berichtenden Nacht archiviert hat; ein altes `last-interrupted-run` zählt nicht mehr. Info und Alarm haben eigene Flags, die zugestellte Info unterdrückt einen späteren Alarm für denselben Vorfall nicht mehr (V-185).
 - `fix(updates)`: Scheitert der AIO-Sicherungsschritt, läuft AIO danach aber wieder (gesund oder gestartet), endet der Laufmarker als `failed-recovered` statt `failed`; `updates`, `apps` und `reboot` derselben Nacht werden nicht mehr mit „unfinished AXIOM run exists“ abgewiesen (V-184).
 - `fix(restore)`: `axiom restore files` bricht mit einer Meldung ab, wenn Borgs Antwort gekappt wurde (über 16 MiB), statt bei einer Suche in der gekappten Liste „nicht enthalten“ zu melden (V-201).

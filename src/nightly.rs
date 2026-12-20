@@ -693,12 +693,34 @@ impl Nightly<'_> {
             text.push_str(&note);
         }
         let status;
-        if self.reboot_requested(reboot_from) {
+        // V-190: "pending" needs the reboot step to have ended with 0, that
+        // is a confirmed `systemctl reboot`; a failed request that left its
+        // marker behind is a failed step like any other.
+        let reboot_confirmed = results.iter().any(|r| r.name == "reboot" && r.status == 0);
+        if reboot_confirmed && self.reboot_requested(reboot_from) {
             // Boot recovery reports the summary after the restart.
             status = Status::RebootPending;
             self.logger.info(&format!(
                 "Nightly run finished; a reboot is pending. {text}"
             ));
+            if summary.failed > 0 {
+                // The restart announcement is an info message; failed steps
+                // of this night are an alert now, not after the restart.
+                let title = format!(
+                    "AXIOM nightly run finished with {} failed step(s); a reboot is pending",
+                    summary.failed
+                );
+                let (body, html) = self.message(
+                    &facts_text(),
+                    Outcome::Failed,
+                    &text,
+                    &duration_text,
+                    summary.failed,
+                    None,
+                );
+                self.notify
+                    .notify(Level::Alert, &title, &body, html.as_deref());
+            }
         } else if summary.failed > 0 {
             status = Status::Failed;
             let title = format!(
