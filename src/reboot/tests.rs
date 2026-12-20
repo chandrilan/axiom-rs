@@ -29,6 +29,8 @@ struct Sim {
     reboot_status: i32,
     /// `STOP` answers with an error text instead of stopping.
     stop_fails: bool,
+    /// `START` answers with an error text and AIO stays stopped.
+    start_fails: bool,
     /// What `systemctl is-system-running` says.
     system: Mutex<String>,
     calls: Mutex<Vec<String>>,
@@ -42,6 +44,7 @@ impl Sim {
             compose_down: AtomicBool::new(false),
             reboot_status: 0,
             stop_fails: false,
+            start_fails: false,
             system: Mutex::new("running\n".to_owned()),
             calls: Mutex::new(Vec::new()),
         }
@@ -64,6 +67,7 @@ impl Runner for Sim {
                 self.aio_stopped.store(true, Ordering::SeqCst);
                 ok("stopped\n")
             }
+            START if self.start_fails => ok("Something seems to be wrong\n"),
             START => {
                 self.aio_stopped.store(false, Ordering::SeqCst);
                 ok("started\n")
@@ -365,7 +369,8 @@ fn a_failed_reboot_request_restores_everything_and_removes_the_marker() {
     sim.reboot_status = 1;
     let (result, _) = rig.run(&sim, false, true, None);
     let failure = result.unwrap_err();
-    assert!(!failure.safe);
+    // V-205: everything runs again, so nothing is left to recover
+    assert!(failure.safe);
     assert_eq!(
         failure.error.message(),
         "The reboot request failed with exit status 1."
@@ -385,13 +390,25 @@ fn a_failed_reboot_request_restores_everything_and_removes_the_marker() {
 }
 
 #[test]
+fn a_failed_reboot_request_with_a_failed_restoration_leaves_the_marker_for_recovery() {
+    // V-205: `safe` is read from the world after the restoration.
+    let (rig, base) = Rig::new(KERNEL);
+    let mut sim = Sim::new(base);
+    sim.reboot_status = 1;
+    sim.start_fails = true;
+    let (result, _) = rig.run(&sim, false, true, None);
+    let failure = result.unwrap_err();
+    assert!(!failure.safe, "AIO is still stopped");
+}
+
+#[test]
 fn a_failed_aio_stop_aborts_and_restores() {
     let (rig, base) = Rig::new(KERNEL);
     let mut sim = Sim::new(base);
     sim.stop_fails = true;
     let (result, _) = rig.run(&sim, false, true, None);
     let failure = result.unwrap_err();
-    assert!(!failure.safe);
+    assert!(failure.safe, "AIO runs again after the restoration");
     assert!(
         failure
             .error

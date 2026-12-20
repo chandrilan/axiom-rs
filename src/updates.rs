@@ -360,18 +360,36 @@ impl<'a> Updates<'a> {
 
     /// Reports a failed stage: incident and alert; the run marker stays for
     /// the recovery.
-    fn abort(&self, title: &str, detail: &str, message: &str) -> crate::job::RunFailure {
+    ///
+    /// `settled` is what the caller found out about the world (V-205): with
+    /// `true` nothing is left to recover, the marker ends as
+    /// `failed-recovered` and the later steps of the night run.
+    fn abort(
+        &self,
+        title: &str,
+        detail: &str,
+        message: &str,
+        settled: bool,
+    ) -> crate::job::RunFailure {
         self.incident(&format!("{title}: {detail}"));
-        self.env.notify.notify(
-            Level::Alert,
-            title,
-            &format!("{detail} The run marker is retained for recovery."),
-            None,
-        );
+        let marker = if settled {
+            "Nothing is left to recover."
+        } else {
+            "The run marker is retained for recovery."
+        };
+        self.env
+            .notify
+            .notify(Level::Alert, title, &format!("{detail} {marker}"), None);
         crate::job::RunFailure {
             error: crate::error::Error::failure(message),
-            safe: false,
+            safe: settled,
         }
+    }
+
+    /// Whether the world needs no recovery: AIO runs and the system is
+    /// healthy (read now, not assumed).
+    pub(super) fn world_is_settled(&self) -> bool {
+        self.control().is_running() && self.check_health().healthy
     }
 }
 

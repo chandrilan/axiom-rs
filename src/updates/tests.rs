@@ -494,6 +494,29 @@ fn an_aio_that_is_not_safe_blocks_the_apt_work() {
 }
 
 #[test]
+fn a_failed_late_stage_is_safe_only_if_the_world_is_settled() {
+    // V-205: `safe` is read from AIO and the system after the failure.
+    let rig = Rig::new();
+    let env = rig.env(rig.bench.runner.as_ref());
+    let clock = || 0;
+    let sleep = |_: Duration| {};
+    let has_tool = |_: &str| false;
+    let updates = Updates::new(
+        &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+    );
+    assert!(updates.world_is_settled(), "idle AIO, healthy system");
+    answer(
+        &rig.bench.runner,
+        "systemctl is-system-running",
+        1,
+        "degraded\n",
+    );
+    assert!(!updates.world_is_settled(), "the system is not healthy");
+    let failure = updates.abort("Title", "Detail.", "Message", updates.world_is_settled());
+    assert!(!failure.safe);
+}
+
+#[test]
 fn a_docker_transaction_that_cannot_stop_aio_changes_nothing() {
     let rig = Rig::new();
     answer(

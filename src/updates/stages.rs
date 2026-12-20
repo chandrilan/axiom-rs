@@ -176,6 +176,7 @@ impl Updates<'_> {
                 "AXIOM CrowdSec maintenance failed",
                 &crate::error::sentence(&reason),
                 &format!("CrowdSec hub maintenance failed: {reason}"),
+                self.world_is_settled(),
             ));
         }
         self.phase("image-prune");
@@ -186,6 +187,7 @@ impl Updates<'_> {
                 "AXIOM endpoint health checks failed",
                 &crate::error::sentence(&reason),
                 &format!("Post-update endpoint health checks failed: {reason}"),
+                false,
             ));
         }
         self.wordpress_check();

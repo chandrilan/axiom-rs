@@ -387,6 +387,7 @@ impl<'a> Reboot<'a> {
         out: &mut dyn Write,
     ) -> std::result::Result<(), RunFailure> {
         let outcome = self.run_inner(proof, test, out);
+        let mut restored = true;
         if self.managed.stopped() || self.aio_stopped {
             self.env.logger.warn(
                 "Attempting to restore managed services and AIO before leaving the reboot run.",
@@ -396,10 +397,20 @@ impl<'a> Reboot<'a> {
                 .as_ref()
                 .and_then(|lock| Held::new(proof, lock).ok());
             let control = self.control();
-            control.restore_all(&mut self.managed, &mut self.aio_stopped, held);
+            restored = control.restore_all(&mut self.managed, &mut self.aio_stopped, held);
         }
         self.repository = None;
-        outcome
+        // V-205: whether the failed run left something to recover is read
+        // from the world after the restoration, not set by the stage that
+        // failed: the aborts above say "restored" and have said `safe: false`.
+        outcome.map_err(|failure| {
+            if failure.safe {
+                failure
+            } else {
+                let safe = restored && self.control().is_running();
+                RunFailure { safe, ..failure }
+            }
+        })
     }
 
     #[allow(clippy::too_many_lines)]

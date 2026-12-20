@@ -365,6 +365,7 @@ impl Updates<'_> {
             "AXIOM container update rolled back",
             &format!("{} {outcome}", crate::error::sentence(&reason)),
             &format!("The container update failed its checks: {reason}. {outcome}"),
+            settled && reverted.failed.is_empty(),
         ))
     }
 

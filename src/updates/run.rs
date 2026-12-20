@@ -218,11 +218,13 @@ impl Updates<'_> {
                     failure.error.message()
                 ));
             }
+            // V-205: with AIO running again nothing is left to recover.
+            let safe = self.control().is_running();
             return Err(RunFailure {
                 error: Error::failure(
                     "AIO is not in a verified safe state; apt updates were not started.",
                 ),
-                safe: false,
+                safe,
             });
         }
         let health = self.check_health();
