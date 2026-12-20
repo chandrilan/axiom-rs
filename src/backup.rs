@@ -636,7 +636,17 @@ impl<'a> Backup<'a> {
         };
         args.push(format!("::{stamp}-{}{suffix}", self.settings.hostname));
         args.extend(group.paths.iter().cloned());
-        let output = self.borg(self.settings.create_limit, &args);
+        let env = self.env;
+        let limit = self.settings.create_limit;
+        let extra = String::new;
+        // V-171: progress and an alert when nothing moves for 30 minutes.
+        let spec = crate::progress::Spec {
+            name: "backup-create",
+            interval: crate::progress::INTERVAL,
+            stall_after: crate::progress::STALL_AFTER,
+            extra: &extra,
+        };
+        let output = crate::progress::watch(env, &spec, || self.borg(limit, &args));
         let status = status_of(&output);
         if status < 2 {
             return (status, self.parse_created(&output));

@@ -9,7 +9,7 @@
 use super::{Inspection, State, Wait, Waited, inspect};
 use crate::backup::DISK_MAX_PERCENT;
 use crate::error::{Error, Result};
-use crate::exec::{Command, LogOptions, Output, run_or_stop, tail_lines};
+use crate::exec::{Command, LogOptions, Output, Runner, run_or_stop, tail_lines};
 use crate::job::Env;
 use crate::lock::{Lock, MaintenanceLock};
 use crate::record::Evidence;
@@ -1103,7 +1103,18 @@ impl<'a> Control<'a> {
                 "/daily-backup.sh",
             ]);
             let command = Command::new("docker", &args, BACKUP_LIMIT);
-            let out = run_or_stop(self.env.runner, logger, &command, LogOptions::default());
+            // V-171: what the containers do is the sign of life of this call.
+            let runner = self.env.runner;
+            let extra = move || progress_signature(runner);
+            let spec = crate::progress::Spec {
+                name: if updates { "aio-update" } else { "aio-backup" },
+                interval: crate::progress::INTERVAL,
+                stall_after: crate::progress::STALL_AFTER,
+                extra: &extra,
+            };
+            let out = crate::progress::watch(self.env, &spec, || {
+                run_or_stop(self.env.runner, logger, &command, LogOptions::default())
+            });
             let status = out.status_number();
             let text = out.combined();
             let elapsed = (self.clock)() - started;
@@ -1266,6 +1277,33 @@ fn readable_seconds(line: &str) -> Option<u64> {
             + minutes.parse::<u64>().ok()? * 60
             + seconds.parse::<u64>().ok()?,
     )
+}
+
+/// The running containers and the last line of the mastercontainer's log
+/// (V-171); changes while AIO works and stays put when it hangs.
+fn progress_signature(runner: &dyn Runner) -> String {
+    let short = Duration::from_secs(20);
+    let names = runner
+        .run(&Command::new(
+            "docker",
+            &["ps", "--format", "{{.Names}} {{.Status}}"],
+            short,
+        ))
+        .map(|out| {
+            let mut lines: Vec<&str> = out.stdout.lines().collect();
+            lines.sort_unstable();
+            lines.join(";")
+        })
+        .unwrap_or_default();
+    let log = runner
+        .run(&Command::new(
+            "docker",
+            &["logs", "--tail", "1", MASTER],
+            short,
+        ))
+        .map(|out| format!("{}{}", out.stdout, out.stderr))
+        .unwrap_or_default();
+    format!("{names}#{}", log.trim())
 }
 
 #[cfg(test)]

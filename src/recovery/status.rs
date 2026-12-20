@@ -263,6 +263,9 @@ impl Status<'_> {
         let _ = write!(out, "{}", monitor::status(paths, &self.zone, self.now));
         self.health(out);
         self.borg_check(out);
+        for line in crate::progress::status_lines(paths, self.now) {
+            let _ = writeln!(out, "{line}");
+        }
         dyndns::status(paths, self.now, self.dyndns, out);
         crate::previews::status(paths, self.now, out);
         let _ = schedule.status(out);

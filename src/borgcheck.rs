@@ -311,7 +311,20 @@ impl<'a> BorgCheck<'a> {
 
     /// Runs `command`; for a full check an alert goes out if it still runs
     /// after `warn_after`.
-    fn run_watched(&self, command: &Command, watch: bool) -> Output {
+    fn run_watched(&self, id: &str, command: &Command, watch: bool) -> Output {
+        let name = format!("borg-check-{id}");
+        let extra = String::new;
+        let spec = crate::progress::Spec {
+            name: &name,
+            interval: crate::progress::INTERVAL,
+            stall_after: crate::progress::STALL_AFTER,
+            extra: &extra,
+        };
+        // V-171: every check shows its progress and alerts when nothing moves.
+        crate::progress::watch(self.env, &spec, || self.run_warned(command, watch))
+    }
+
+    fn run_warned(&self, command: &Command, watch: bool) -> Output {
         if !watch || self.warn_after.is_zero() {
             return self.run(command);
         }
@@ -635,7 +648,7 @@ impl<'a> BorgCheck<'a> {
                 let _hold = (depth == Depth::Full)
                     .then(|| self.announce_full(id))
                     .flatten();
-                let out = self.run_watched(&self.borg(id, limit, args), depth == Depth::Full);
+                let out = self.run_watched(id, &self.borg(id, limit, args), depth == Depth::Full);
                 let output = out.combined();
                 if out.success() {
                     outcome.verdict = Verdict::Ok;
