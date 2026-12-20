@@ -957,3 +957,43 @@ fn a_recovery_after_an_interrupted_run_stays_an_alert() {
         .map(|(l, _)| l);
     assert_eq!(level, Some(Level::Alert));
 }
+
+#[test]
+fn an_old_archive_does_not_turn_the_alert_into_an_info() {
+    // V-185 (a): `last-interrupted-run` is permanent. A recovery that archived
+    // nothing (only the plan file as evidence) must not read an old archive
+    // of a failed night.
+    let rig = rig();
+    rig.record_boot(OLD_BOOT);
+    rig.bench
+        .write("var/lib/axiom/last-interrupted-run", FAILED_NIGHT_MARKER);
+    aio_stopped_and_start_fails(&rig);
+    rig.run_as(false, true).unwrap_err();
+    let level = rig
+        .sent()
+        .into_iter()
+        .find(|(_, s)| s == "AXIOM boot recovery is incomplete")
+        .map(|(l, _)| l);
+    assert_eq!(level, Some(Level::Alert));
+}
+
+#[test]
+fn the_delivered_info_does_not_swallow_a_later_alert() {
+    // V-185 (b): attempt 1 follows a night that reported itself (info). Its
+    // own kept marker is what attempt 2 archives, so attempt 2 is an alert
+    // and must be delivered although the info went out already.
+    let rig = rig();
+    rig.record_boot(BOOT);
+    rig.bench
+        .write("var/lib/axiom/active-run", FAILED_NIGHT_MARKER);
+    aio_stopped_and_start_fails(&rig);
+    rig.run_as(false, true).unwrap_err();
+    rig.run_as(false, true).unwrap_err();
+    let levels: Vec<Level> = rig
+        .sent()
+        .into_iter()
+        .filter(|(_, s)| s == "AXIOM boot recovery is incomplete")
+        .map(|(l, _)| l)
+        .collect();
+    assert_eq!(levels, vec![Level::Info, Level::Alert]);
+}

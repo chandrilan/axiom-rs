@@ -188,6 +188,7 @@ impl Recovery<'_> {
             "recovery-attempts-boot-recovery",
             "alerted-attempts",
             "alerted-recovery-incomplete",
+            "alerted-recovery-incomplete-info",
             "alerted-docker",
             "alerted-mounts",
         ] {
@@ -413,9 +414,16 @@ impl Recovery<'_> {
             self.env.logger.error(text);
             Error::failure("Could not preserve the unfinished run marker for recovery.")
         };
+        // V-185: the archive says "the night reported itself" only if this
+        // recovery archived that marker; an older archive proves nothing.
+        let reported = self.run_file("night-reported");
+        let _ = fs::remove_file(&reported);
         if let Ok(meta) = fs::symlink_metadata(&marker) {
             if !meta.file_type().is_file() {
                 return Err(fail("The active-run marker is not a regular file."));
+            }
+            if marker_reported_itself(&marker) {
+                let _ = fs::write(&reported, "");
             }
             let archive = boot::interrupted_archive(paths);
             fs::rename(&marker, &archive)
@@ -827,18 +835,11 @@ impl Recovery<'_> {
         ok
     }
 
-    /// Whether the archived marker belongs to a run that ended with a failure
-    /// and reported it itself.
+    /// Whether the marker archived by this recovery belonged to a run that
+    /// ended with a failure and reported it itself (V-185: bound to this
+    /// recovery, not to whatever `last-interrupted-run` holds).
     fn night_already_reported(&self) -> bool {
-        fs::read_to_string(boot::interrupted_archive(self.env.paths))
-            .ok()
-            .and_then(|text| toml::from_str::<crate::state::Marker>(&text).ok())
-            .is_some_and(|m| {
-                matches!(
-                    m.status,
-                    crate::state::RunStatus::Failed | crate::state::RunStatus::FailedRecovered
-                )
-            })
+        self.run_file("night-reported").exists()
     }
 
     fn fail_incomplete(&self, boot: &Boot) -> Error {
@@ -847,13 +848,15 @@ impl Recovery<'_> {
         // V-183: a night that failed on its own has told the operator already
         // (report and alert); the recovery that follows says the same in the
         // silent info room. The monitor still raises what stays down.
-        let level = if self.night_already_reported() {
-            Level::Info
+        // V-185: one flag per level; the delivered info must not swallow the
+        // alert of a later attempt for the same incident.
+        let (level, key) = if self.night_already_reported() {
+            (Level::Info, "recovery-incomplete-info")
         } else {
-            Level::Alert
+            (Level::Alert, "recovery-incomplete")
         };
         self.alert_once(
-            "recovery-incomplete",
+            key,
             level,
             "AXIOM boot recovery is incomplete",
             "Boot recovery could not verify every service, mount or AIO state. The evidence is preserved in the state and incident files; check the server.",
@@ -1042,3 +1045,16 @@ impl Kind {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the marker at `file` is of a run that failed and reported itself.
+fn marker_reported_itself(file: &std::path::Path) -> bool {
+    fs::read_to_string(file)
+        .ok()
+        .and_then(|text| toml::from_str::<crate::state::Marker>(&text).ok())
+        .is_some_and(|m| {
+            matches!(
+                m.status,
+                crate::state::RunStatus::Failed | crate::state::RunStatus::FailedRecovered
+            )
+        })
+}
