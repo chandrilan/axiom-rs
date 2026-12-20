@@ -439,24 +439,59 @@ impl Offsite<'_> {
         Err(blocked("Timed out."))
     }
 
+    /// One directory of the export tree: real, root-owned and not too open.
+    fn export_dir_ok(&self, dir: &Path, is_srv: bool) -> std::result::Result<(), String> {
+        let meta =
+            std::fs::symlink_metadata(dir).map_err(|_| format!("{} is missing.", dir.display()))?;
+        if !meta.is_dir() {
+            return Err(format!("{} is not a real directory.", dir.display()));
+        }
+        if self.owner == OwnerCheck::Root && meta.uid() != 0 {
+            return Err(format!("{} must be owned by root.", dir.display()));
+        }
+        let loose = if is_srv { 0o022 } else { 0o077 };
+        if meta.mode() & loose != 0 {
+            return Err(format!("{} has too broad permissions.", dir.display()));
+        }
+        Ok(())
+    }
+
+    /// V-161: the mount point folder is derived from the repository folder
+    /// (renamed once: `nextcloud-aio` to `server-backup`), so AXIOM creates
+    /// it (0700) when `/srv` and the export directory themselves are fine.
+    /// Whatever else is wrong is left to `export_paths_ok`.
+    fn ensure_export_folders(&self) {
+        use std::os::unix::fs::DirBuilderExt;
+        if self.export_dir_ok(&self.env.paths.srv_dir(), true).is_err()
+            || self.export_dir_ok(&self.export(), false).is_err()
+        {
+            return;
+        }
+        for (_, folder) in self.repositories() {
+            let target = self.export().join(&folder);
+            if std::fs::symlink_metadata(&target).is_ok() {
+                continue;
+            }
+            match std::fs::DirBuilder::new().mode(0o700).create(&target) {
+                Ok(()) => self.env.logger.info(&format!(
+                    "Created the export mount point {}.",
+                    target.display()
+                )),
+                Err(err) => self.env.logger.warn(&format!(
+                    "Cannot create the export mount point {}: {err}",
+                    target.display()
+                )),
+            }
+        }
+    }
+
     fn export_paths_ok(&self) -> std::result::Result<(), String> {
         let srv = self.env.paths.srv_dir();
         let export = self.export();
-        let mut dirs = vec![srv.clone(), export.clone()];
-        dirs.extend(self.repositories().iter().map(|(_, f)| export.join(f)));
-        for dir in &dirs {
-            let meta = std::fs::symlink_metadata(dir)
-                .map_err(|_| format!("{} is missing.", dir.display()))?;
-            if !meta.is_dir() {
-                return Err(format!("{} is not a real directory.", dir.display()));
-            }
-            if self.owner == OwnerCheck::Root && meta.uid() != 0 {
-                return Err(format!("{} must be owned by root.", dir.display()));
-            }
-            let loose = if *dir == srv { 0o022 } else { 0o077 };
-            if meta.mode() & loose != 0 {
-                return Err(format!("{} has too broad permissions.", dir.display()));
-            }
+        self.export_dir_ok(&srv, true)?;
+        self.export_dir_ok(&export, false)?;
+        for (_, folder) in self.repositories() {
+            self.export_dir_ok(&export.join(folder), false)?;
         }
         Ok(())
     }
@@ -470,6 +505,7 @@ struct Session {
 
 impl Offsite<'_> {
     fn mount_exports(&self, session: &mut Session) -> std::result::Result<(), String> {
+        self.ensure_export_folders();
         self.export_paths_ok()?;
         let limit = Duration::from_mins(1);
         for (_, folder) in self.repositories() {

@@ -491,6 +491,32 @@ fn a_busy_export_mount_is_detached_lazily_with_an_alert() {
 }
 
 #[test]
+fn a_renamed_repository_folder_gets_its_export_mount_point_created() {
+    // V-161: after the rename the export folder was missing and every pull
+    // was refused.
+    let mut rig = rig();
+    rig.settings.aio_folder = "server-backup".to_owned();
+    let mount = rig.bench.paths.backup_mount().join("server-backup");
+    std::fs::create_dir_all(&mount).unwrap();
+    let created = rig.bench.paths.offsite_export_dir().join("server-backup");
+    assert!(!created.exists());
+    let _ = rig.serve();
+    assert!(created.is_dir());
+    let mode = std::fs::metadata(&created).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+}
+
+#[test]
+fn a_broken_export_directory_is_not_repaired_by_creating_folders() {
+    let mut rig = rig();
+    rig.settings.aio_folder = "server-backup".to_owned();
+    let export = rig.bench.paths.offsite_export_dir();
+    std::fs::set_permissions(&export, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = rig.serve();
+    assert!(!export.join("server-backup").exists());
+}
+
+#[test]
 fn a_mount_left_over_from_an_earlier_session_refuses_the_new_one() {
     let rig = rig();
     let target = rig.bench.paths.offsite_export_dir().join("nextcloud-aio");

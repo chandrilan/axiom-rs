@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- `fix(offsite)`: Der Export-Ordner `/srv/axiom-offsite-export/<Ordner>` wird vor der Sitzung selbst angelegt (root, 0700), wenn `/srv` und das Export-Verzeichnis in Ordnung sind; nach dem Umbenennen des Repository-Ordners verweigert der Server den Pull nicht mehr (V-161).
 - `fix(dryrun)`: `backup run --dry-run` (und `nightly --dry-run`) zeigt mit `services.toml` den Plan des echten Laufs: je Gruppe, was gestoppt wird, welche Archive mit welchen Pfaden entstehen (auch `rest` und ausgenommene Pfade) und was wieder gestartet wird, statt „alles stoppen, ein `borg create`“ (V-155).
 - `feat(nightly)`: die AIO-Sicherung ist ein eigener Nachtschritt `aio-backup` (`axiom aio backup`, zwischen `backup` und `timeshift`), damit ein Hänger dort weder die Updates noch die AXIOM-Sicherung mit anhält (V-151). `updates run` nutzt die heutige Bestätigung und wiederholt die AIO-Sicherung innerhalb des Nachtlaufs nicht (ein Docker-Plan wartet dann auf die nächste Nacht); von Hand gestartet verhält es sich wie bisher.
 - `feat(borg)`: eine laufende Vollprüfung (`--verify-data`) hält das Repository nicht mehr gegen alles andere (V-150): sie meldet Start und Ende einmal in den Info-Raum, die Nachtschritte `backup`, `updates`, `apps` und `reboot` und `backup run` warten still („postponed“, kein Fehler, kein Alarm), der Monitor zählt ihre Dauer nicht als Alter der Sicherungen. Hält ein Fremdprozess das Repository (Borg-Sperre und laufender `borg`), wartet `backup run` ebenso: Info beim ersten Mal, Erinnerung nach 6 h, Alarm nach 24 h.
