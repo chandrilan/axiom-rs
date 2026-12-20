@@ -6,6 +6,10 @@ use crate::aio::Inspection;
 use crate::aio::control::{Control, Held};
 use crate::aio::control::{PATIENT_ATTEMPTS, PATIENT_DELAY};
 use crate::exec::{Command, LogOptions, Output, run_or_stop};
+
+/// An AIO backup of at least this many seconds with almost no new data read
+/// everything again (V-182).
+const REREAD_SECONDS: u64 = 7200;
 use crate::fsutil;
 use crate::lock::{MaintenanceLock, Mode};
 use crate::notify::Level;
@@ -328,6 +332,19 @@ impl<'a> Updates<'a> {
                 crate::backup::borg_size(stats.new),
                 stats.seconds
             ));
+            if stats.seconds >= REREAD_SECONDS && stats.new.saturating_mul(50) < stats.original {
+                // V-182: hours for almost no new data means Borg read everything again
+                // (cache that no longer fits, e.g. after the repository folder was renamed).
+                env.notify.notify_both(
+                    "AIO backup read everything again",
+                    &format!(
+                        "The AIO backup took {} min for {} but only {} were new. Borg probably read the whole data again (its cache did not fit, for example after the repository folder was renamed). The next backup should be fast again; if it is not, look at docs/betrieb.md, \"Typische Störungen\".",
+                        stats.seconds / 60,
+                        crate::backup::borg_size(stats.original),
+                        crate::backup::borg_size(stats.new)
+                    ),
+                );
+            }
             env.facts.add(
                 env.logger,
                 "aio_backup_stats",

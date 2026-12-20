@@ -8,6 +8,7 @@
 - `fix(monitor)`: Ein gestoppter AIO-Kern alarmiert nach 15 Minuten, ohne Karenz und Schwelle; bisher dauerte es mit Karenz und Schwelle mehr als eine Stunde, im Vorfall 2026-12-20 gar nicht (V-179).
 - `fix(recovery)`: Der AIO-Start der Recovery braucht nur die Wartungssperre und wartet nicht mehr an der Repository-Sperre von `aio-borg`, die der `borg check` halten kann (V-180).
 - `feat(aio)`: Der zweite AIO-Aufruf (Container-Updates) läuft nur noch, wenn ein gezogenes AIO-Image neuer ist als das laufende; sonst entfällt der zweite Stopp-Start-Zyklus von Nextcloud. Bei Unklarheit läuft er wie bisher (V-181).
+- `feat(aio)`: Dauert die AIO-Sicherung mindestens zwei Stunden bei weniger als 2 % neuen Daten, meldet AXIOM „AIO backup read everything again“ (Borg hat alles neu eingelesen, etwa nach dem Umbenennen des Repository-Ordners); Runbook-Zeile in `docs/betrieb.md` (V-182).
 - `fix(status)`: Eine abgelaufene Pause steht in `axiom status` nicht mehr als „paused until …“ (Vorfall 2026-12-20: „nightly: paused until 2026-12-19 16:40“ am Morgen danach).
 
 ## 0.4.4 (2026-12-20)
