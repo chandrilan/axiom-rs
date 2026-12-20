@@ -2,9 +2,12 @@
 
 ## Unveröffentlicht
 
-## 0.4.0 (2026-12-20)
+## 0.4.1 (2026-12-20)
 
 - `fix(monitor)`: „run duration“ alarmiert nicht mehr, nur weil ein Lauf lang ist (V-165): solange ein `borg`-Prozess noch liest (sein Lesezähler wächst), gilt der Lauf als gesund; Alarm bei 30 Minuten Stillstand oder nach 12 Stunden. Die Standardgrenze ist großzügiger: Faktor 3 statt 2 und 120 statt 60 Minuten Reserve (`NIGHTLY_RUNTIME_WARN_FACTOR`, `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES`).
+
+## 0.4.0 (2026-12-20)
+
 - `feat(alerts)`: Ein unterdrückter Alarm steht mit dem Zähler („N suppressed in the last day“) im Nachtbericht (V-164).
 
 - `fix(alerts)`: Timeshift-Fehlschlag und verweigerter Offsite-Pull alarmieren erst in der zweiten Nacht in Folge (V-157).
