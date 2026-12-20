@@ -25,6 +25,9 @@ pub struct Context<'a> {
     pub run_active: bool,
     /// This run stopped managed services (the plan file is its own).
     pub services_stopped: bool,
+    /// Failed systemd units that do not block the updates
+    /// (`updates.ignore_units`, V-199).
+    pub ignored_units: &'a [String],
 }
 
 /// The result of the gate.
@@ -82,20 +85,56 @@ fn marker_errors(env: &Env<'_>, context: &Context<'_>, errors: &mut Vec<String>)
 /// The critical errors, all of them.
 fn critical_errors(env: &Env<'_>, context: &Context<'_>) -> Vec<String> {
     let mut errors = Vec::new();
-    let running = call(env, 30, "systemctl", &["is-system-running"])
-        .is_some_and(|o| o.combined().lines().any(|l| l == "running"));
-    if !running {
-        errors.push("systemd is not fully running".to_owned());
-    }
+    // The state is read whatever the exit status says: "degraded" exits 1.
+    let state = run_logged(
+        env.runner,
+        env.logger,
+        &Command::new("systemctl", &["is-system-running"], Duration::from_secs(30)),
+        LogOptions::default(),
+    )
+    .ok()
+    .and_then(|o| o.combined().lines().next().map(|l| l.trim().to_owned()));
+    // V-199: a failed unit the operator listed does not stop the updates;
+    // every other one is named in the report.
+    let mut blocking = Vec::new();
+    let mut ignored = Vec::new();
+    let mut inspected = false;
     match call(env, 60, "systemctl", &crate::failedunits::ARGS) {
         None => errors.push("failed systemd units could not be inspected".to_owned()),
         Some(o) => match crate::failedunits::parse(&o.stdout) {
             Err(_) => errors.push("failed systemd units could not be inspected".to_owned()),
-            Ok(units) if !units.is_empty() => {
-                errors.push("one or more systemd units are failed".to_owned());
+            Ok(units) => {
+                inspected = true;
+                for unit in units {
+                    if context.ignored_units.contains(&unit) {
+                        ignored.push(unit);
+                    } else {
+                        blocking.push(unit);
+                    }
+                }
             }
-            Ok(_) => {}
         },
+    }
+    if !ignored.is_empty() {
+        env.logger.warn(&format!(
+            "Tolerating the failed systemd unit(s) {} (updates.ignore_units).",
+            ignored.join(" ")
+        ));
+    }
+    // "degraded" only means that a unit failed: with every failed unit
+    // listed by the operator the state is as good as "running".
+    let degraded_by_ignored_only = inspected
+        && blocking.is_empty()
+        && !ignored.is_empty()
+        && state.as_deref() == Some("degraded");
+    if state.as_deref() != Some("running") && !degraded_by_ignored_only {
+        errors.insert(0, "systemd is not fully running".to_owned());
+    }
+    if !blocking.is_empty() {
+        errors.push(format!(
+            "one or more systemd units are failed: {}",
+            blocking.join(" ")
+        ));
     }
     // dpkg --audit can succeed while it reports unpacked or unconfigured
     // packages, so its status and its output both count.

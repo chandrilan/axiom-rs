@@ -90,6 +90,7 @@ impl Rig {
                 compose: vec!["/srv/a/compose.yml".to_owned()],
                 excluded: Vec::new(),
                 healthchecks: Vec::new(),
+                ignored_units: Vec::new(),
             },
         }
     }
@@ -174,6 +175,60 @@ fn an_unhealthy_system_stops_the_run_before_anything_is_written() {
         "Update preflight is unsafe: Critical maintenance errors: systemd is not fully running."
     );
     assert!(!rig.marker_exists());
+}
+
+fn one_failed_unit(rig: &Rig) {
+    // The state "degraded" exits with 1 whenever one unit failed.
+    answer(
+        &rig.bench.runner,
+        "systemctl is-system-running",
+        1,
+        "degraded\n",
+    );
+    answer(
+        &rig.bench.runner,
+        "systemctl --failed --output=json",
+        0,
+        &crate::testing::json_fixture("srv", "systemctl-failed-output-json.txt"),
+    );
+}
+
+#[test]
+fn a_failed_unit_stops_the_run_and_is_named() {
+    // V-199: one unimportant unit stopped every update and the report did
+    // not say which.
+    let rig = Rig::new();
+    one_failed_unit(&rig);
+    let failure = rig.run().unwrap_err();
+    assert!(failure.safe);
+    let text = failure.error.message().to_owned();
+    assert!(text.contains("axiom-fixture-fail.service"), "{text}");
+    assert!(text.contains("systemd units are failed"), "{text}");
+}
+
+#[test]
+fn a_failed_unit_from_the_operators_list_does_not_stop_the_run() {
+    let mut rig = Rig::new();
+    one_failed_unit(&rig);
+    rig.lists.ignored_units = vec!["axiom-fixture-fail.service".to_owned()];
+    simulate(&rig.bench.runner, NONE);
+    rig.run().unwrap();
+}
+
+#[test]
+fn another_failed_unit_still_stops_the_run_next_to_a_tolerated_one() {
+    let mut rig = Rig::new();
+    one_failed_unit(&rig);
+    rig.lists.ignored_units = vec!["other.timer".to_owned()];
+    let failure = rig.run().unwrap_err();
+    assert!(
+        failure
+            .error
+            .message()
+            .contains("axiom-fixture-fail.service"),
+        "{}",
+        failure.error.message()
+    );
 }
 
 #[test]

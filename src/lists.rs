@@ -737,6 +737,58 @@ pub fn update_exclusions(table: &toml::Table, shown: &str, root: &Path) -> Resul
     Ok(found)
 }
 
+/// The failed systemd units that do not stop the updates
+/// (`updates.ignore_units`, V-199). Every entry must be a unit name such as
+/// `backup-old.timer`.
+///
+/// # Errors
+/// Configuration error (exit 3) for a malformed or duplicate entry.
+pub fn update_ignored_units(table: &toml::Table, shown: &str) -> Result<Vec<String>> {
+    let found = strings(table, "updates", "ignore_units", shown)?;
+    let mut seen = HashSet::new();
+    for (i, entry) in found.iter().enumerate() {
+        let place = format!("{shown}: updates.ignore_units[{}]", i + 1);
+        let (stem, suffix) = entry.rsplit_once('.').unwrap_or(("", ""));
+        let valid = !stem.is_empty()
+            && entry.len() <= 256
+            && matches!(
+                suffix,
+                "service"
+                    | "timer"
+                    | "socket"
+                    | "mount"
+                    | "automount"
+                    | "swap"
+                    | "target"
+                    | "path"
+                    | "device"
+                    | "scope"
+                    | "slice"
+            )
+            && entry
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':'));
+        if !valid {
+            return Err(Error::config(format!(
+                "{place}: not a systemd unit name (for example \"backup-old.timer\")."
+            )));
+        }
+        if !seen.insert(entry.as_str()) {
+            return Err(Error::config(format!("{place}: duplicate entry.")));
+        }
+    }
+    Ok(found)
+}
+
+/// [`update_ignored_units`] of the installed `config.toml`.
+///
+/// # Errors
+/// See [`update_ignored_units`]; also a missing or unreadable `config.toml`.
+pub fn update_ignored_units_of(paths: &Paths) -> Result<Vec<String>> {
+    let table = read_config(paths)?;
+    update_ignored_units(&table, &config_file(paths).display().to_string())
+}
+
 /// [`update_exclusions`] of the installed `config.toml`.
 ///
 /// # Errors
@@ -1079,6 +1131,40 @@ mod tests {
         );
         b.write("etc/axiom/config.toml", "= broken");
         assert!(entries_quiet(&b.paths, List::BackupTargets, false).is_err());
+    }
+
+    #[test]
+    fn ignored_units_must_be_unit_names_without_duplicates() {
+        let ok: toml::Table = "[updates]\nignore_units = [\"backup-old.timer\", \"x@y.service\"]\n"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            update_ignored_units(&ok, "config.toml").unwrap(),
+            ["backup-old.timer", "x@y.service"]
+        );
+        for bad in ["\"nothing\"", "\"a b.service\"", "\".service\"", "1"] {
+            let table: toml::Table = format!("[updates]\nignore_units = [{bad}]\n")
+                .parse()
+                .unwrap();
+            assert!(
+                update_ignored_units(&table, "config.toml").is_err(),
+                "{bad}"
+            );
+        }
+        let twice: toml::Table = "[updates]\nignore_units = [\"a.timer\", \"a.timer\"]\n"
+            .parse()
+            .unwrap();
+        assert!(
+            update_ignored_units(&twice, "config.toml")
+                .unwrap_err()
+                .message()
+                .contains("duplicate")
+        );
+        assert!(
+            update_ignored_units(&toml::Table::new(), "config.toml")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

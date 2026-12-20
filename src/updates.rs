@@ -42,6 +42,9 @@ pub struct Lists {
     pub excluded: Vec<String>,
     /// URLs that must answer after the updates.
     pub healthchecks: Vec<String>,
+    /// Failed systemd units that do not stop the updates
+    /// (`updates.ignore_units`, V-199).
+    pub ignored_units: Vec<String>,
 }
 
 /// The kinds of update a run can do (`updates run --only|--skip`).
@@ -284,6 +287,7 @@ impl<'a> Updates<'a> {
             state: self.state,
             run_active: self.marker,
             services_stopped: self.managed.stopped(),
+            ignored_units: &self.lists.ignored_units,
         }
     }
 
