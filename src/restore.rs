@@ -229,11 +229,59 @@ pub fn run(
             fsutil::create_private_dir(to)?;
             let mut args = vec!["extract", reference.as_str()];
             args.extend(wanted.iter().copied());
-            call(&borg(EXTRACT, &args).cwd(to))?;
+            let output = runner
+                .run(&borg(EXTRACT, &args).cwd(to))
+                .map_err(|e| Error::failure(format!("borg could not be started: {e}")))?;
+            let mut restored = wanted.len();
+            if !output.success() {
+                // V-202: a failed extraction must not leave the next try
+                // with "exists already".
+                let text = output.combined();
+                let missing: Vec<&str> = text
+                    .lines()
+                    .filter_map(|l| {
+                        l.trim()
+                            .strip_prefix("Include pattern '")
+                            .and_then(|r| r.strip_suffix("' never matched."))
+                    })
+                    .collect();
+                let partial = output.status_number() == 1
+                    && !missing.is_empty()
+                    && missing.len() < wanted.len();
+                if partial {
+                    restored = wanted.len() - missing.len();
+                    let _ = writeln!(
+                        out,
+                        "Not found in {name} ({}): {}",
+                        missing.len(),
+                        missing.join(", ")
+                    );
+                } else {
+                    // Empty: nothing was written, the directory goes again.
+                    let emptied = std::fs::remove_dir(to).is_ok();
+                    let kept = if emptied {
+                        String::new()
+                    } else {
+                        format!(
+                            " {} keeps what was restored; delete it ('rm -r') or choose a new directory before the next try.",
+                            to.display()
+                        )
+                    };
+                    let why = if output.status_number() == 1 && !missing.is_empty() {
+                        format!("None of the paths is in {name}: {}.", missing.join(", "))
+                    } else {
+                        format!(
+                            "borg failed with exit status {}: {}",
+                            output.status_number(),
+                            tail_lines(&text, 5)
+                        )
+                    };
+                    return Err(Error::failure(format!("{why}{kept}")));
+                }
+            }
             let _ = writeln!(
                 out,
-                "Restored {} path(s) of {name} from {repo} into {}. Nothing existing was overwritten; check the files, then copy what you need.",
-                wanted.len(),
+                "Restored {restored} path(s) of {name} from {repo} into {}. Nothing existing was overwritten; check the files, then copy what you need.",
                 to.display()
             );
         }
@@ -543,6 +591,62 @@ mod tests {
         assert!(!std::path::Path::new(other).exists());
         let (result, _) = go(&b, &["get", "--evil", "etc", "--to", other]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_failed_get_does_not_block_the_second_try() {
+        // V-202: the target was created before `borg extract` and stayed
+        // after a failure; the next call stopped with "exists already".
+        let b = Bench::new();
+        answer(
+            &b.runner,
+            "borg extract ::a2 etc/hosts",
+            2,
+            "Repository is damaged\n",
+        );
+        let target = b.paths.root().join("back");
+        let to = target.to_str().unwrap().to_owned();
+        let (result, _) = go(&b, &["get", "a2", "etc/hosts", "--to", &to]);
+        let message = result.unwrap_err().message().to_owned();
+        assert!(message.contains("exit status 2"), "{message}");
+        assert!(!target.exists(), "an empty target is removed again");
+        answer(&b.runner, "borg extract ::a2 etc/hosts", 0, "");
+        let (result, _) = go(&b, &["get", "a2", "etc/hosts", "--to", &to]);
+        result.unwrap();
+    }
+
+    #[test]
+    fn a_partial_get_names_what_was_restored_and_what_was_not_found() {
+        let b = Bench::new();
+        answer(
+            &b.runner,
+            "borg extract ::a2 etc/hosts etc/nope",
+            1,
+            "Include pattern 'etc/nope' never matched.\n",
+        );
+        let target = b.paths.root().join("back");
+        let to = target.to_str().unwrap().to_owned();
+        let (result, out) = go(&b, &["get", "a2", "etc/hosts", "etc/nope", "--to", &to]);
+        result.unwrap();
+        assert!(out.contains("Not found in a2 (1): etc/nope"), "{out}");
+        assert!(out.contains("Restored 1 path(s)"), "{out}");
+        // Nothing found at all: an error, the empty directory goes again.
+        let other = b.paths.root().join("back2");
+        let other = other.to_str().unwrap();
+        answer(
+            &b.runner,
+            "borg extract ::a2 etc/nope",
+            1,
+            "Include pattern 'etc/nope' never matched.\n",
+        );
+        let (result, _) = go(&b, &["get", "a2", "etc/nope", "--to", other]);
+        assert!(
+            result
+                .unwrap_err()
+                .message()
+                .contains("None of the paths is in a2: etc/nope.")
+        );
+        assert!(!std::path::Path::new(other).exists());
     }
 
     #[test]

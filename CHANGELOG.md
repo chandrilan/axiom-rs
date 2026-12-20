@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- `fix(restore)`: Ein gescheitertes `restore get` entfernt ein leeres Zielverzeichnis wieder, sodass der zweite Versuch nicht mit „exists already“ abbricht; bleibt etwas darin, sagt die Meldung, dass das Verzeichnis zu löschen oder ein neues zu wählen ist. Findet Borg (Status 1) nur einen Teil der Pfade, nennt `restore get` die wiederhergestellten und die nicht gefundenen getrennt; ist keiner im Archiv, ist es ein Fehler (V-202).
 - `fix(aio)`: Die Fehlersuche im Log des AIO-Borg-Containers überspringt die Dateizeilen von `--list` (`A /…`, `M /…`, …): ein Dateiname mit „failed“ oder „could not“ macht eine erfolgreiche Sicherung nicht mehr zum Fehler und sperrt nicht mehr die Nacht (V-192). Die Statuszeile `E` (nicht lesbare Datei) und die Meldungen von Borg zählen weiter.
 - `feat(updates)`: Das Tor vor den Updates nennt die fehlgeschlagenen systemd-Units im Fehler („one or more systemd units are failed: x.service“), und `[updates] ignore_units = [...]` in `config.toml` nimmt Units aus, die die Updates nicht aufhalten sollen; ist der Zustand „degraded“ nur durch solche Units verursacht, gilt er als in Ordnung. Alle anderen Units, `unhealthy` und `restarting` bleiben kritisch (V-199).
 - `fix(updates)`: Der Rollback nach fehlgeschlagenen Prüfungen setzt auch Container zurück, die nach dem Update fehlen (das neue Image ließ sich nicht erstellen, Portkonflikt): sie werden mit dem `candidate`-Image neu erstellt. Antwortet Docker nicht, bleibt alles unberührt (V-200).
