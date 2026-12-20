@@ -34,6 +34,8 @@ mod tools;
 pub(super) use tools::*;
 mod install;
 pub(super) use install::*;
+mod switch;
+pub(super) use switch::*;
 
 /// Everything a real run needs.
 pub(super) struct Services {

@@ -85,6 +85,12 @@ pub const ITEMS: &[Item] = &[
         "monitor paused until a time (`monitor hold`)",
     ),
     item(
+        "aio-core-down",
+        State,
+        "monitor",
+        "time since an AIO core container is not running (alarm after 15 minutes)",
+    ),
+    item(
         "monitor-first-run",
         State,
         "monitor",

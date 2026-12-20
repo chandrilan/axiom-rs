@@ -4,6 +4,7 @@ use super::*;
 use crate::aio::tests::{answer, idle_routes};
 use crate::history::Query;
 use crate::lock::Locks;
+use crate::lock::Mode;
 use crate::notify::Level;
 use crate::record::Facts;
 use crate::testing::Bench;
@@ -802,19 +803,12 @@ fn a_damaged_attempt_counter_is_not_taken_for_zero() {
     }
 }
 
-#[test]
-fn a_recovery_that_could_not_start_aio_is_tried_again_by_the_next_check() {
-    // 2026-12-20 08:03: the nightly's AIO step had failed with AIO stopped.
-    // The recovery check found the marker, but the AIO start was deferred
-    // (a Borg check held the repository). The marker was removed, so the
-    // next check said "nothing to recover" and Nextcloud stayed down (V-177).
-    let rig = rig();
-    rig.record_boot(BOOT);
-    rig.bench.write(
-        "var/lib/axiom/active-run",
-        "format = 1\nrun_id = \"20261220T041141-289004\"\nboot_id = \"x\"\npid = 1\nstarted_at = 1797736301\nphase = \"aio-daily-backup\"\nstatus = \"failed\"\n",
-    );
-    healthy(&rig);
+const AIO_START: &str =
+    "docker exec --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh";
+
+/// AIO stopped (Nextcloud container exited) and a start script that fails.
+fn aio_stopped_and_start_fails(rig: &Rig) {
+    healthy(rig);
     answer(
         &rig.bench.runner,
         "docker ps -a --format json",
@@ -823,11 +817,33 @@ fn a_recovery_that_could_not_start_aio_is_tried_again_by_the_next_check() {
             "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
         ),
     );
-    let _check = rig
-        .locks
-        .repository("aio-borg", Mode::Exclusive)
-        .unwrap()
-        .unwrap();
+    answer(
+        &rig.bench.runner,
+        "docker ps --format {{.Names}}",
+        0,
+        "nextcloud-aio-mastercontainer\n",
+    );
+    answer(
+        &rig.bench.runner,
+        AIO_START,
+        0,
+        "Daily backup script has started\nERROR: could not start the containers\n",
+    );
+}
+
+const FAILED_NIGHT_MARKER: &str = "format = 1\nrun_id = \"20261220T041141-289004\"\nboot_id = \"x\"\npid = 1\nstarted_at = 1797736301\nphase = \"aio-daily-backup\"\nstatus = \"failed\"\n";
+
+#[test]
+fn a_recovery_that_could_not_start_aio_is_tried_again_by_the_next_check() {
+    // 2026-12-20 08:03: the nightly's AIO step had failed with AIO stopped.
+    // The recovery check found the marker, could not bring AIO back and
+    // removed the marker. The next check said "nothing to recover" and
+    // Nextcloud stayed down (V-177).
+    let rig = rig();
+    rig.record_boot(BOOT);
+    rig.bench
+        .write("var/lib/axiom/active-run", FAILED_NIGHT_MARKER);
+    aio_stopped_and_start_fails(&rig);
     let error = rig.run_as(false, true).unwrap_err();
     assert_eq!(
         error.message(),
@@ -850,6 +866,39 @@ fn a_recovery_that_could_not_start_aio_is_tried_again_by_the_next_check() {
             .count(),
         2,
         "{log}"
+    );
+}
+
+#[test]
+fn a_repository_check_does_not_hold_back_the_start_of_aio() {
+    // 2026-12-20: `borg-check` was running and held the AIO repository. The
+    // start of the containers does not need it (V-180).
+    let rig = rig();
+    rig.record_boot(BOOT);
+    rig.bench
+        .write("var/lib/axiom/active-run", FAILED_NIGHT_MARKER);
+    aio_stopped_and_start_fails(&rig);
+    let _check = rig
+        .locks
+        .repository("aio-borg", crate::lock::Mode::Exclusive)
+        .unwrap()
+        .unwrap();
+    rig.run_as(false, true).unwrap_err();
+    assert!(
+        rig.bench
+            .runner
+            .calls()
+            .iter()
+            .any(|c| c.display() == AIO_START),
+        "the start was requested although the repository was busy"
+    );
+    assert!(
+        !rig.bench
+            .log
+            .text()
+            .contains("The AIO Borg repository is busy"),
+        "{}",
+        rig.bench.log.text()
     );
 }
 

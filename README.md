@@ -90,7 +90,7 @@ axiom help                  # Befehlsübersicht nach Kategorien
 axiom help backup           # Detailhilfe zu einem Befehl
 ~~~
 
-`--dry-run` zeigen den Plan, ohne etwas zu ändern, für `backup run`, `updates run`, `reboot run [--test]`, `boot recover`, `apps update [--now]`, `aio backup`, `nightly`, `apt run`, `setup`, `storage pull|scrub` und `monitor run`; alle anderen Befehle kennen es nicht. Weitere Informationen enthält das [Betriebshandbuch](docs/betrieb.md).
+`--dry-run` zeigen den Plan, ohne etwas zu ändern, für `backup run`, `updates run`, `reboot run [--test]`, `boot recover`, `apps update [--now]`, `aio backup`, `nightly`, `apt run`, `setup`, `storage pull|scrub` und `monitor run`; alle anderen Befehle kennen es nicht. Von Hand ein- und ausschalten: `sudo axiom start|stop aio|services|all`. Weitere Informationen enthält das [Betriebshandbuch](docs/betrieb.md).
 
 ## 📚 Dokumentation
 

@@ -1,9 +1,13 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.4.5 (2026-12-20)
 
 - `fix(aio)`: Nach dem ersten AIO-Aufruf (nur Sicherung, ohne `AUTOMATIC_UPDATES`, seit V-170) startet AXIOM die Container selbst, wenn AIO sie gestoppt lässt (`START_CONTAINERS`, ohne Updates); ebenso nach einem gescheiterten AIO-Schritt. Bisher blieb Nextcloud nach der bestätigten Sicherung aus und der Nachtlauf lief ohne AIO weiter (V-176; Vorfall 2026-12-20: Nextcloud stundenlang aus, `updates`, `apps` und `reboot` verweigert).
 - `fix(recovery)`: Eine nicht verifizierte Recovery behält ihren Laufmarker, damit der nächste Prüflauf es erneut versucht; bisher löschte sie ihn und meldete danach „nothing to recover“. Ein von Hand gestartetes `axiom boot recover` bekommt ein neues Versuchsbudget (V-177; Vorfall 2026-12-20 08:03).
+- `feat(cli)`: `axiom start|stop aio|services|all` (auch `axiom aio start|stop`) schaltet von Hand ein und aus, unter der Wartungssperre; `stop` hält den Monitor 60 Minuten an, `start` hebt das wieder auf (V-178).
+- `fix(monitor)`: Ein gestoppter AIO-Kern alarmiert nach 15 Minuten, ohne Karenz und Schwelle; bisher dauerte es mit Karenz und Schwelle mehr als eine Stunde, im Vorfall 2026-12-20 gar nicht (V-179).
+- `fix(recovery)`: Der AIO-Start der Recovery braucht nur die Wartungssperre und wartet nicht mehr an der Repository-Sperre von `aio-borg`, die der `borg check` halten kann (V-180).
+- `feat(aio)`: Der zweite AIO-Aufruf (Container-Updates) läuft nur noch, wenn ein gezogenes AIO-Image neuer ist als das laufende; sonst entfällt der zweite Stopp-Start-Zyklus von Nextcloud. Bei Unklarheit läuft er wie bisher (V-181).
 - `fix(status)`: Eine abgelaufene Pause steht in `axiom status` nicht mehr als „paused until …“ (Vorfall 2026-12-20: „nightly: paused until 2026-12-19 16:40“ am Morgen danach).
 
 ## 0.4.4 (2026-12-20)

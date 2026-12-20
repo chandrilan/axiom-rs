@@ -8,12 +8,12 @@
 pub mod boot;
 pub mod status;
 
-use crate::aio::control::{Control, Held};
+use crate::aio::control::Control;
 use crate::aio::{self, State as AioState};
 use crate::error::{Error, Result};
 use crate::exec::{Attempt, Command, LogOptions, Output, retry, run_or_stop};
 use crate::job::Env;
-use crate::lock::{Locks, MaintenanceLock, Mode};
+use crate::lock::{Locks, MaintenanceLock};
 use crate::notify::Level;
 use crate::record::Evidence;
 use crate::services::Managed;
@@ -559,15 +559,10 @@ impl Recovery<'_> {
 
     fn start_aio(&self, proof: &MaintenanceLock) -> bool {
         let logger = self.env.logger;
-        let Ok(Some(lock)) = self.locks.repository("aio-borg", Mode::Exclusive) else {
-            logger.warn("The AIO Borg repository is busy; the AIO start was deferred.");
-            return false;
-        };
-        let Ok(held) = Held::new(proof, &lock) else {
-            return false;
-        };
+        // V-180: starting the containers does not touch the Borg repository,
+        // so a running repository check does not hold it back.
         let control = Control::new(self.env, "", self.sleep, self.clock);
-        match control.start(held) {
+        match control.start(proof) {
             Ok(_) => true,
             Err(reason) => {
                 logger.warn(&format!(

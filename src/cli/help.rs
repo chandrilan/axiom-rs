@@ -70,6 +70,8 @@ const ALIASES: &[(&str, &str)] = &[
         "backup check [--quick|--full]",
     ),
     ("aio status", "backup aio"),
+    ("start aio", "aio start"),
+    ("stop aio", "aio stop"),
     ("aio backup [--dry-run]", "backup aio run [--dry-run]"),
     ("disk-check [--boot]", "storage check [--boot]"),
 ];
@@ -307,6 +309,30 @@ pub(super) const COMMANDS: &[Command] = &[
         ],
         ["sudo axiom aio status"],
         older
+    ),
+    command!(
+        "start",
+        "SERVICES",
+        SERVER,
+        "Switch things on by hand",
+        [
+            ("aio", "Start Nextcloud AIO (without updates)"),
+            ("services", "Start the managed Compose projects"),
+            ("all", "Both; removes the monitor hold")
+        ],
+        ["sudo axiom start aio"]
+    ),
+    command!(
+        "stop",
+        "SERVICES",
+        SERVER,
+        "Switch things off by hand (holds the monitor)",
+        [
+            ("aio", "Stop Nextcloud AIO"),
+            ("services", "Stop the managed Compose projects"),
+            ("all", "Both")
+        ],
+        ["sudo axiom stop aio"]
     ),
     command!(
         "timeshift",

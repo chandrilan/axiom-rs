@@ -665,7 +665,9 @@ fn stop_rejects_an_error_in_the_script_output() {
 fn start_runs_only_from_a_confirmed_stopped_state() {
     let rig = Rig::new();
     idle_routes(&rig.bench.runner);
-    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.start(held));
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| {
+        c.start(held.maintenance())
+    });
     assert_eq!(
         got,
         Err(
@@ -701,7 +703,7 @@ fn start_runs_only_from_a_confirmed_stopped_state() {
         trigger: START,
         switched: AtomicBool::new(false),
     };
-    let got = rig.with(&runner, |c, held| c.start(held));
+    let got = rig.with(&runner, |c, held| c.start(held.maintenance()));
     assert_eq!(
         got.as_deref(),
         Ok("AIO Nextcloud is running, Apache is healthy, and maintenance has ended.")
@@ -1035,4 +1037,45 @@ fn a_failed_backup_does_not_leave_aio_stopped() {
             .iter()
             .any(|c| c.display() == START)
     );
+}
+
+const AIO_IMAGES: &str =
+    "docker ps --no-trunc --filter name=nextcloud-aio- --format {{.Names}} {{.Image}} {{.ImageID}}";
+
+fn aio_images(runner: &RoutedRunner, newest: &str) {
+    answer(
+        runner,
+        AIO_IMAGES,
+        0,
+        "nextcloud-aio-mastercontainer ghcr.io/nextcloud-releases/all-in-one:latest sha256:m\nnextcloud-aio-apache ghcr.io/nextcloud-releases/aio-apache:latest sha256:a1\nnextcloud-aio-nextcloud ghcr.io/nextcloud-releases/aio-nextcloud:latest sha256:n1\n",
+    );
+    for (image, id) in [("aio-apache", "sha256:a1"), ("aio-nextcloud", newest)] {
+        let full = format!("ghcr.io/nextcloud-releases/{image}:latest");
+        answer(runner, &format!("docker pull --quiet {full}"), 0, id);
+        answer(
+            runner,
+            &format!("docker image inspect --format {{{{.Id}}}} {full}"),
+            0,
+            &format!("{id}\n"),
+        );
+    }
+}
+
+#[test]
+fn the_update_call_is_skipped_when_no_aio_image_is_newer() {
+    // V-181: no second stop and start of Nextcloud without a reason.
+    let rig = Rig::new();
+    aio_images(&rig.bench.runner, "sha256:n1");
+    let got = rig.with(rig.bench.runner.as_ref(), |c, _| c.updates_pending());
+    assert!(!got);
+}
+
+#[test]
+fn the_update_call_runs_when_an_image_is_newer_or_nothing_is_clear() {
+    let rig = Rig::new();
+    aio_images(&rig.bench.runner, "sha256:n2");
+    assert!(rig.with(rig.bench.runner.as_ref(), |c, _| c.updates_pending()));
+    // Nothing routed: the listing fails, the old behaviour stays.
+    let rig = Rig::new();
+    assert!(rig.with(rig.bench.runner.as_ref(), |c, _| c.updates_pending()));
 }

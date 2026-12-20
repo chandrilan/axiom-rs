@@ -3,6 +3,8 @@
 
 use super::{AIO_CORE_CONTAINERS, Ctx, DEFAULT_SERVICES, LOAD_FACTOR};
 use crate::exec::{Command, Output, Status};
+use crate::fsutil;
+use crate::monitor::state::{read_epoch, state_file};
 use crate::monitor::{CheckResult, HttpEntry};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -37,6 +39,43 @@ fn lines(text: &str) -> Vec<&str> {
     text.lines().filter(|l| !l.is_empty()).collect()
 }
 
+/// A stopped AIO core container alerts after this many seconds without any
+/// running maintenance, whatever the number of monitor runs or the grace
+/// period say (V-179).
+pub(crate) const AIO_DOWN_ALERT_AFTER: i64 = 900;
+
+/// The AIO core containers that are not running (and are not stopped for a
+/// backup). The first run that sees them down records the time; the alert
+/// follows `AIO_DOWN_ALERT_AFTER` seconds later. 2026-12-20: Nextcloud was
+/// down after the night and nobody was told for a long time (V-179).
+fn aio_core_down(ctx: &Ctx, down: &[&str]) -> Vec<CheckResult> {
+    let file = state_file(&ctx.paths, "aio-core-down");
+    if down.is_empty() {
+        let _ = fs::remove_file(&file);
+        return Vec::new();
+    }
+    let since = read_epoch(&file, "since")
+        .filter(|s| *s <= ctx.now)
+        .unwrap_or_else(|| {
+            let _ = fsutil::write_atomic(&file, format!("since={}\n", ctx.now).as_bytes(), 0o600);
+            ctx.now
+        });
+    let waited = ctx.now - since;
+    down.iter()
+        .map(|name| {
+            let key = format!("container:{name}");
+            if waited >= AIO_DOWN_ALERT_AFTER {
+                CheckResult::fail_now(
+                    &key,
+                    &format!("the container is not running (for {} minutes)", waited / 60),
+                )
+            } else {
+                CheckResult::ok(&key)
+            }
+        })
+        .collect()
+}
+
 pub(super) fn docker(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     if succeeded(ctx, "docker", &["info"], 20).is_none() {
@@ -55,6 +94,7 @@ pub(super) fn docker(ctx: &Ctx) -> Vec<CheckResult> {
     };
     out.push(CheckResult::ok("docker:list"));
     let running: BTreeSet<&str> = lines(&ps.stdout).into_iter().collect();
+    let mut core_down = Vec::new();
     for name in AIO_CORE_CONTAINERS
         .iter()
         .copied()
@@ -67,11 +107,16 @@ pub(super) fn docker(ctx: &Ctx) -> Vec<CheckResult> {
         if name.starts_with("nextcloud-aio-") && running.contains("nextcloud-aio-borgbackup") {
             continue;
         }
+        if AIO_CORE_CONTAINERS.contains(&name) {
+            core_down.push(name);
+            continue;
+        }
         out.push(CheckResult::fail(
             &format!("container:{name}"),
             "the container is not running",
         ));
     }
+    out.extend(aio_core_down(ctx, &core_down));
     let Some(all) = succeeded(ctx, "docker", &["ps", "-aq"], 20) else {
         out.push(CheckResult::fail(
             "docker:container-list",

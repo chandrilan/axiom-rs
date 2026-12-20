@@ -91,11 +91,17 @@ fn container_id(text: &str) -> Option<&str> {
 /// repository lock are held.
 #[derive(Clone, Copy)]
 pub struct Held<'l> {
-    _maintenance: &'l MaintenanceLock,
+    maintenance: &'l MaintenanceLock,
     _repository: &'l Lock,
 }
 
 impl<'l> Held<'l> {
+    /// The maintenance lock behind the proof.
+    #[must_use]
+    pub fn maintenance(&self) -> &'l MaintenanceLock {
+        self.maintenance
+    }
+
     /// # Errors
     /// Fails if `repository` is not the lock of the `aio-borg` repository.
     pub fn new(maintenance: &'l MaintenanceLock, repository: &'l Lock) -> Result<Self> {
@@ -105,7 +111,7 @@ impl<'l> Held<'l> {
             ));
         }
         Ok(Self {
-            _maintenance: maintenance,
+            maintenance,
             _repository: repository,
         })
     }
@@ -315,10 +321,12 @@ impl<'a> Control<'a> {
 
     /// `START_CONTAINERS`, used only from a confirmed stopped state; success
     /// means Nextcloud runs, Apache is healthy and maintenance has ended.
+    /// Starting needs the maintenance lock only, not the AIO Borg repository:
+    /// a repository check must not keep Nextcloud down (V-180).
     ///
     /// # Errors
     /// The reason why the start was not confirmed.
-    pub fn start(&self, _held: Held<'_>) -> std::result::Result<String, String> {
+    pub fn start(&self, _proof: &MaintenanceLock) -> std::result::Result<String, String> {
         let state = self.inspect();
         if state.state != State::Stopped {
             return Err(format!(
@@ -406,7 +414,7 @@ impl<'a> Control<'a> {
             State::Idle | State::Degraded => true,
             State::Stopped => {
                 let started = match held {
-                    Some(held) => self.start(held),
+                    Some(held) => self.start(held.maintenance()),
                     None => Err("AIO start requires the AXIOM maintenance lock and exclusive aio-borg repository lock.".to_owned()),
                 };
                 match started {
@@ -677,7 +685,7 @@ impl<'a> Control<'a> {
         self.env
             .logger
             .warn("The AIO script left AIO stopped after the backup; starting it without updates.");
-        self.start(held).map(|_| ()).map_err(|reason| {
+        self.start(held.maintenance()).map(|_| ()).map_err(|reason| {
             format!(
                 "The AIO backup is confirmed by Borg, but AIO is stopped and could not be started again: {reason}"
             )
@@ -696,7 +704,7 @@ impl<'a> Control<'a> {
         self.env
             .logger
             .warn("AIO is stopped after the failed backup; starting it without updates.");
-        Some(match self.start(held) {
+        Some(match self.start(held.maintenance()) {
             Ok(_) => "AIO was started again without updates.".to_owned(),
             Err(reason) => format!(
                 "AIO is stopped and could not be started again ({}).",
@@ -1027,12 +1035,72 @@ impl<'a> Control<'a> {
         // backup. So the first call only backs up (no `AUTOMATIC_UPDATES`);
         // the updating call follows only after that backup is confirmed. The
         // second backup is small: Borg finds the data unchanged.
-        self.backup_phase(false, held)?;
+        let first = self.backup_phase(false, held)?;
+        // V-181: the updating call costs a second stop and start of Nextcloud.
+        // It only runs when an AIO image is actually newer than the running one.
+        if !self.updates_pending() {
+            return Ok(format!("{first} No AIO container update is pending."));
+        }
         self.backup_phase(true, held).map_err(|reason| {
             format!(
                 "The AIO backup is confirmed, but the following call that updates the containers failed: {reason}"
             )
         })
+    }
+
+    /// Whether a pulled AIO image differs from the running container. Anything
+    /// unclear counts as pending: then the updating call runs as before.
+    fn updates_pending(&self) -> bool {
+        let logger = self.env.logger;
+        let listing = self.docker(
+            SHORT,
+            &[
+                "ps",
+                "--no-trunc",
+                "--filter",
+                "name=nextcloud-aio-",
+                "--format",
+                "{{.Names}} {{.Image}} {{.ImageID}}",
+            ],
+        );
+        if !listing.success() {
+            logger.warn("The running AIO images could not be listed; the update call runs.");
+            return true;
+        }
+        let text = listing.combined();
+        let running: Vec<(&str, &str)> = text
+            .lines()
+            .filter_map(|line| {
+                let mut f = line.split_whitespace();
+                let (name, image, id) = (f.next()?, f.next()?, f.next()?);
+                (name != MASTER && name != BORG).then_some((image, id))
+            })
+            .collect();
+        if running.is_empty() {
+            logger.warn("No running AIO container was found; the update call runs.");
+            return true;
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for (image, id) in running {
+            if seen.contains(&image) {
+                continue;
+            }
+            seen.push(image);
+            if !self
+                .docker(Duration::from_mins(10), &["pull", "--quiet", image])
+                .success()
+            {
+                logger.warn(&format!("Pulling {image} failed; the update call runs."));
+                return true;
+            }
+            let newest = self.docker(SHORT, &["image", "inspect", "--format", "{{.Id}}", image]);
+            if !newest.success() || newest.combined().trim() != id {
+                logger.info(&format!("A newer image of {image} is pending."));
+                return true;
+            }
+        }
+        logger.info("No AIO image is newer than the running one; no update call is needed.");
+        false
     }
 
     /// One run of the AIO script, with or without its container updates.

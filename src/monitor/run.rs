@@ -163,6 +163,9 @@ pub fn run(
     }
     if let Some(reason) = quiet_reason(ctx, aio, logger) {
         logger.info(&format!("The monitor stays quiet: {reason}."));
+        // Maintenance stops AIO on purpose: a clock of "AIO is down" from
+        // before it must not count afterwards (V-179).
+        let _ = fs::remove_file(state_file(&ctx.paths, "aio-core-down"));
         // A deliberate pause is not a failure.
         record_alive(&ctx.paths, logger, ctx.now);
         return Ok(Outcome::Quiet(reason));

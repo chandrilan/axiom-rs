@@ -1,0 +1,153 @@
+//! `axiom start|stop aio|services|all` (V-178): the plainest way to switch
+//! things on and off by hand. It only calls the blocks that already exist
+//! (the AIO start and stop of `Control`, `docker compose up -d` and `down`
+//! of the managed projects) under the maintenance lock, and sets or removes
+//! the monitor hold so that a stop by hand is no alarm.
+
+use super::{
+    Clock, Error, Locks, PRODUCTION_PATH, Paths, Result, Services, check_private_dirs, with_env,
+};
+use crate::aio::control::{Control, Held};
+use crate::exec::Command;
+use crate::lists::{self, List};
+use crate::lock::Mode;
+use std::io::Write;
+use std::time::Duration;
+
+/// What a hand switch touches.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::cli) enum Target {
+    Aio,
+    Services,
+    All,
+}
+
+impl Target {
+    pub(in crate::cli) fn parse(word: &str) -> Option<Self> {
+        match word {
+            "aio" => Some(Self::Aio),
+            "services" => Some(Self::Services),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+
+    fn aio(self) -> bool {
+        self != Self::Services
+    }
+
+    fn services(self) -> bool {
+        self != Self::Aio
+    }
+}
+
+/// How long a stop by hand keeps the monitor quiet.
+const HOLD_MINUTES: &str = "60";
+
+/// `axiom start ...` and `axiom stop ...`.
+pub(in crate::cli) fn switch(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    start: bool,
+    target: Target,
+    out: &mut dyn Write,
+) -> Result<()> {
+    crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+    let locks = Locks::open(paths.lock_dir())?;
+    let proof = locks.maintenance()?.ok_or_else(|| {
+        crate::notify::note_known_failure();
+        Error::failure("Another AXIOM maintenance run is active; nothing was switched.")
+    })?;
+    check_private_dirs(paths)?;
+    let compose = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;
+    let mut lines: Vec<String> = Vec::new();
+    let mut failed = false;
+    with_env(services, paths, clock, |env| {
+        let sleep = |pause: Duration| std::thread::sleep(pause);
+        let now = || jiff::Timestamp::now().as_second();
+        let control = Control::new(env, "", &sleep, &now);
+        let projects = |verb: &[&str], files: &[String], lines: &mut Vec<String>| {
+            let mut bad = false;
+            for file in files {
+                let mut args = vec!["compose", "-f", file.as_str()];
+                args.extend(verb);
+                let ok = env
+                    .runner
+                    .run(&Command::new("docker", &args, Duration::from_mins(5)))
+                    .is_ok_and(|o| o.success());
+                lines.push(format!("{} {file}", if ok { "ok:    " } else { "FAILED:" }));
+                bad |= !ok;
+            }
+            bad
+        };
+        if start {
+            if target.services() {
+                failed |= projects(&["up", "-d"], &compose, &mut lines);
+            }
+            if target.aio() {
+                if control.inspect().state.ready() {
+                    lines.push("ok:     AIO is already running.".to_owned());
+                } else {
+                    match control.start(&proof) {
+                        Ok(text) => lines.push(format!("ok:     {text}")),
+                        Err(reason) => {
+                            failed = true;
+                            lines.push(format!("FAILED: {reason}"));
+                        }
+                    }
+                }
+            }
+        } else {
+            if target.aio() {
+                let stopped = (|| {
+                    let lock = locks
+                        .repository("aio-borg", Mode::Exclusive)
+                        .map_err(|e| e.message().to_owned())?
+                        .ok_or_else(|| {
+                            "The AIO Borg repository is busy (a backup or check runs); AIO was not stopped."
+                                .to_owned()
+                        })?;
+                    let held = Held::new(&proof, &lock).map_err(|e| e.message().to_owned())?;
+                    control.stop(held)
+                })();
+                match stopped {
+                    Ok(text) => lines.push(format!("ok:     {text}")),
+                    Err(reason) => {
+                        failed = true;
+                        lines.push(format!("FAILED: {reason}"));
+                    }
+                }
+            }
+            if target.services() {
+                let reversed: Vec<String> = compose.iter().rev().cloned().collect();
+                failed |= projects(&["down"], &reversed, &mut lines);
+            }
+        }
+    })?;
+    for line in &lines {
+        let _ = writeln!(out, "{line}");
+    }
+    if start {
+        let _ = crate::monitor::release(paths);
+    } else if let Ok(text) = crate::monitor::hold(paths, &clock.zone, clock.now, Some(HOLD_MINUTES))
+    {
+        let _ = writeln!(
+            out,
+            "{text} Start again with 'axiom start {}'.",
+            match target {
+                Target::Aio => "aio",
+                Target::Services => "services",
+                Target::All => "all",
+            }
+        );
+    }
+    if failed {
+        return Err(Error::failure(if start {
+            "Not everything could be started; see the lines above."
+        } else {
+            "Not everything could be stopped; see the lines above."
+        }));
+    }
+    Ok(())
+}

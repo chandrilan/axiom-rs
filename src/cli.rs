@@ -350,6 +350,7 @@ fn dispatch(
             }
         }
         ["aio", "status" | "backup"]
+        | ["start" | "stop", "aio" | "services" | "all"]
         | [
             "updates",
             "run" | "pull" | "simulate" | "rollback" | "check",
@@ -736,6 +737,7 @@ fn canonical_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
     match words {
         ["backup", "check", rest @ ..] => [&["borg", "check"][..], rest].concat(),
         ["backup", "aio"] | ["backup", "aio", "status"] => vec!["aio", "status"],
+        ["aio", verb @ ("start" | "stop")] => vec![*verb, "aio"],
         ["backup", "aio", "run", rest @ ..] => [&["aio", "backup"][..], rest].concat(),
         ["storage", "check", rest @ ..] => [&["disk-check"][..], rest].concat(),
         _ => words.to_vec(),
@@ -802,6 +804,12 @@ fn root_command(
         match words {
             ["aio", "status"] => ops::aio_status(&services, out),
             ["aio", "backup"] => ops::aio_backup(&services, paths, clock).map(|()| true),
+            [verb @ ("start" | "stop"), what] => {
+                let target = ops::Target::parse(what).ok_or_else(|| {
+                    crate::error::Error::usage("Usage: axiom start|stop aio|services|all")
+                })?;
+                ops::switch(&services, paths, clock, *verb == "start", target, out).map(|()| true)
+            }
             ["updates", "run", rest @ ..] => {
                 let kinds =
                     crate::updates::Kinds::parse(rest).map_err(crate::error::Error::usage)?;
@@ -866,6 +874,7 @@ fn recorded_command(words: &[&str]) -> Option<String> {
         ["updates", "run"] => "updates-run".to_owned(),
         ["reboot", "run", ..] if !words.contains(&"--test") => "reboot-run".to_owned(),
         ["aio", "backup"] => "aio-backup".to_owned(),
+        [verb @ ("start" | "stop"), what] => format!("{verb}-{what}"),
         ["apps", "update", ..] => "apps-update".to_owned(),
         ["boot", "recover"] => "boot-recover".to_owned(),
         ["timeshift", sub @ ("snapshot" | "setup"), ..] => format!("timeshift-{sub}"),
@@ -1588,6 +1597,9 @@ mod tests {
             &["updates", "rollback"],
             &["updates", "check"],
             &["aio", "backup"],
+            &["start", "aio"],
+            &["stop", "all"],
+            &["aio", "start"],
         ] {
             let (code, out, err) = run_args(args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");

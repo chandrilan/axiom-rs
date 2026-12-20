@@ -605,11 +605,32 @@ fn container_problems_are_named() {
         "docker ps --format {{.Names}}",
         crate::exec::Output::exited(0, "caddy\n", ""),
     );
+    // The first run that sees the AIO core down only starts the clock (V-179).
     let results = run_checks(&b, false);
+    assert!(find(&results, "container:nextcloud-aio-apache").ok);
+    assert!(b.dir.path().join("var/lib/axiom/aio-core-down").is_file());
+    // Fifteen minutes later, with no maintenance in between, it alerts at once.
+    let later = checks::collect(&context(&b, NOW + 900, false));
     assert_eq!(
-        detail(&results, "container:nextcloud-aio-apache"),
-        "the container is not running"
+        detail(&later, "container:nextcloud-aio-apache"),
+        "the container is not running (for 15 minutes)"
     );
+    assert_eq!(
+        find(&later, "container:nextcloud-aio-apache").threshold,
+        Some(1)
+    );
+    // Running again: the clock is reset.
+    b.runner.route(
+        "docker ps --format {{.Names}}",
+        crate::exec::Output::exited(
+            0,
+            "caddy\nnextcloud-aio-mastercontainer\nnextcloud-aio-apache\nnextcloud-aio-nextcloud\nnextcloud-aio-database\n",
+            "",
+        ),
+    );
+    let healed = checks::collect(&context(&b, NOW + 1000, false));
+    assert!(find(&healed, "container:nextcloud-aio-apache").ok);
+    assert!(!b.dir.path().join("var/lib/axiom/aio-core-down").exists());
 }
 
 #[test]
