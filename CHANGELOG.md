@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unveröffentlicht
+
+## 0.5.1 (2026-12-20)
 - `feat(updates)`: V-209 (Teil) — Container-Images ohne Versionsschild erscheinen in der Nachtmeldung mit dem Bau-Datum vorher und nachher („built 2026-12-18 → 2026-12-20“); die Tatsache `container_update` hat dafür zwei neue Felder.
 
 ## 0.5.0 (2026-12-20)
