@@ -606,6 +606,9 @@ impl Nightly<'_> {
         // Only one nightly run at a time. The probe of `Locks::is_held`
         // holds the lock shared for a moment, hence the short wait.
         let Some(lock) = self.locks.acquire("nightly", Mode::Exclusive, PROBE_WAIT)? else {
+            // A second start while the night runs is no incident: the running
+            // night does the work, so the safety net must not alert (V-159).
+            crate::notify::note_known_failure();
             return Err(Error::failure(
                 "Another nightly run is active; this run was not started.",
             ));

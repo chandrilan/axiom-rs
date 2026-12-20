@@ -4,6 +4,7 @@
 
 ## 0.4.1 (2026-12-20)
 
+- `fix(alerts)`: „a job failed without an alert“ kommt nicht mehr, wenn ein Job nur wegen eines laufenden anderen nicht startet: ein zweiter `nightly` während der Nacht und jeder durch die Wartungssperre aufgeschobene Lauf (Backup, Updates, Apps, AIO) sind keine Störung (V-159; Vorfall 2026-12-20).
 - `fix(monitor)`: Auch die Stille des Monitors endet bei einem langen Lauf nicht mehr nach der Grenze, solange `borg` noch liest (V-165): die Dienste der gerade gesicherten Gruppe stehen absichtlich, sie melden sich nicht mehr als „container is not running“, „stack“ oder „HTTP 502“ (Vorfall 2026-12-20: Immich während der Sicherung von 350–400 GB).
 - `fix(monitor)`: „run duration“ alarmiert nicht mehr, nur weil ein Lauf lang ist (V-165): solange ein `borg`-Prozess noch liest (sein Lesezähler wächst), gilt der Lauf als gesund; Alarm bei 30 Minuten Stillstand oder nach 12 Stunden. Die Standardgrenze ist großzügiger: Faktor 3 statt 2 und 120 statt 60 Minuten Reserve (`NIGHTLY_RUNTIME_WARN_FACTOR`, `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES`).
 

@@ -208,9 +208,12 @@ pub(super) fn locked_run<T>(
 ) -> Result<T> {
     use crate::state::RunState;
     let locks = Locks::open(paths.lock_dir())?;
-    let proof = locks
-        .maintenance()?
-        .ok_or_else(|| Error::failure(deferred))?;
+    let Some(proof) = locks.maintenance()? else {
+        // Deferred because another maintenance run is active: it resolves
+        // itself, so no "failed without an alert" (V-159).
+        crate::notify::note_known_failure();
+        return Err(Error::failure(deferred));
+    };
     check_private_dirs(paths)?;
     let state = RunState::new(paths.run_marker());
     match job(&proof, &locks, &state) {
