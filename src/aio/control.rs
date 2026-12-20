@@ -1035,72 +1035,14 @@ impl<'a> Control<'a> {
         // backup. So the first call only backs up (no `AUTOMATIC_UPDATES`);
         // the updating call follows only after that backup is confirmed. The
         // second backup is small: Borg finds the data unchanged.
-        let first = self.backup_phase(false, held)?;
-        // V-181: the updating call costs a second stop and start of Nextcloud.
-        // It only runs when an AIO image is actually newer than the running one.
-        if !self.updates_pending() {
-            return Ok(format!("{first} No AIO container update is pending."));
-        }
+        self.backup_phase(false, held)?;
+        // The updating call runs every night: no update may be missed (V-181 was
+        // reverted, operator 2026-12-20).
         self.backup_phase(true, held).map_err(|reason| {
             format!(
                 "The AIO backup is confirmed, but the following call that updates the containers failed: {reason}"
             )
         })
-    }
-
-    /// Whether a pulled AIO image differs from the running container. Anything
-    /// unclear counts as pending: then the updating call runs as before.
-    fn updates_pending(&self) -> bool {
-        let logger = self.env.logger;
-        let listing = self.docker(
-            SHORT,
-            &[
-                "ps",
-                "--no-trunc",
-                "--filter",
-                "name=nextcloud-aio-",
-                "--format",
-                "{{.Names}} {{.Image}} {{.ImageID}}",
-            ],
-        );
-        if !listing.success() {
-            logger.warn("The running AIO images could not be listed; the update call runs.");
-            return true;
-        }
-        let text = listing.combined();
-        let running: Vec<(&str, &str)> = text
-            .lines()
-            .filter_map(|line| {
-                let mut f = line.split_whitespace();
-                let (name, image, id) = (f.next()?, f.next()?, f.next()?);
-                (name != MASTER && name != BORG).then_some((image, id))
-            })
-            .collect();
-        if running.is_empty() {
-            logger.warn("No running AIO container was found; the update call runs.");
-            return true;
-        }
-        let mut seen: Vec<&str> = Vec::new();
-        for (image, id) in running {
-            if seen.contains(&image) {
-                continue;
-            }
-            seen.push(image);
-            if !self
-                .docker(Duration::from_mins(10), &["pull", "--quiet", image])
-                .success()
-            {
-                logger.warn(&format!("Pulling {image} failed; the update call runs."));
-                return true;
-            }
-            let newest = self.docker(SHORT, &["image", "inspect", "--format", "{{.Id}}", image]);
-            if !newest.success() || newest.combined().trim() != id {
-                logger.info(&format!("A newer image of {image} is pending."));
-                return true;
-            }
-        }
-        logger.info("No AIO image is newer than the running one; no update call is needed.");
-        false
     }
 
     /// One run of the AIO script, with or without its container updates.
