@@ -25,7 +25,8 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// How long a signalled step may take to stop and put the services back.
+/// How long a signalled step, or one that ran into its time limit, may take
+/// to stop and put the services back.
 pub const STEP_STOP_GRACE: Duration = Duration::from_mins(30);
 
 /// When a night step runs.
@@ -45,6 +46,11 @@ pub struct StepDef {
     /// The `axiom` arguments the step is started with.
     pub args: &'static [&'static str],
     pub condition: Condition,
+    /// The whole-step ceiling (V-195): after this the step gets `SIGTERM`
+    /// (and [`STEP_STOP_GRACE`] to stop), so that the later steps still run.
+    /// `None` for the backup, whose own commands carry the configured Borg
+    /// limits (`BACKUP_*_LIMIT_HOURS`, up to 72 h each).
+    pub limit: Option<Duration>,
 }
 
 /// The steps of the night in order. The run and `nightly --dry-run` read
@@ -57,16 +63,19 @@ pub const STEPS: [StepDef; 8] = [
         name: "recovery",
         args: &["boot", "recover"],
         condition: Condition::RunMarkerPresent,
+        limit: Some(Duration::from_hours(4)),
     },
     StepDef {
         name: "pull",
         args: &["updates", "pull"],
         condition: Condition::Always,
+        limit: Some(Duration::from_hours(3)),
     },
     StepDef {
         name: "backup",
         args: &["backup", "run"],
         condition: Condition::Always,
+        limit: None,
     },
     // V-151: its own step, so that a hang in the AIO backup stops neither
     // the updates nor the AXIOM backup before it.
@@ -74,26 +83,31 @@ pub const STEPS: [StepDef; 8] = [
         name: "aio-backup",
         args: &["aio", "backup"],
         condition: Condition::Always,
+        limit: Some(Duration::from_hours(8)),
     },
     StepDef {
         name: "timeshift",
         args: &["timeshift", "snapshot"],
         condition: Condition::TimeshiftEnabled,
+        limit: Some(Duration::from_hours(3)),
     },
     StepDef {
         name: "updates",
         args: &["updates", "run"],
         condition: Condition::Always,
+        limit: Some(Duration::from_hours(8)),
     },
     StepDef {
         name: "apps",
         args: &["apps", "update"],
         condition: Condition::Always,
+        limit: Some(Duration::from_hours(4)),
     },
     StepDef {
         name: "reboot",
         args: &["reboot", "run"],
         condition: Condition::Always,
+        limit: Some(Duration::from_hours(3)),
     },
 ];
 
@@ -177,8 +191,9 @@ pub fn summarize(results: &[StepResult]) -> Summary {
 /// a step ends only that step, and every step takes and releases the
 /// maintenance lock itself. Tests replace it with a double.
 pub trait Steps: Send + Sync {
-    /// Runs `axiom <args>` with the extra environment; the exit status.
-    fn run(&self, args: &[&str], env: &[(String, String)]) -> i32;
+    /// Runs `axiom <args>` with the extra environment; the exit status. After
+    /// `limit` the step is asked to stop, like on a signal (V-195).
+    fn run(&self, args: &[&str], env: &[(String, String)], limit: Option<Duration>) -> i32;
 }
 
 /// The real thing: the running binary again, with `AXIOM_NIGHTLY_STEP=1`
@@ -190,7 +205,7 @@ pub struct SystemSteps {
 }
 
 impl Steps for SystemSteps {
-    fn run(&self, args: &[&str], env: &[(String, String)]) -> i32 {
+    fn run(&self, args: &[&str], env: &[(String, String)], limit: Option<Duration>) -> i32 {
         let Ok(program) = std::env::current_exe() else {
             return 127;
         };
@@ -205,6 +220,7 @@ impl Steps for SystemSteps {
         let Ok(mut child) = command.spawn() else {
             return 127;
         };
+        let started = std::time::Instant::now();
         let mut asked = false;
         let mut deadline = None;
         let status = loop {
@@ -213,16 +229,19 @@ impl Steps for SystemSteps {
                 Ok(None) => {}
                 Err(_) => return 127,
             }
-            if let Some(signal) = crate::signals::pending() {
+            let signal = crate::signals::pending();
+            let over_limit = limit.is_some_and(|limit| started.elapsed() >= limit);
+            if signal.is_some() || over_limit {
                 if !asked {
                     asked = true;
                     // The step gets time to finish what it does (B-051).
-                    deadline = Some(std::time::Instant::now() + STEP_GRACE);
+                    deadline = Some(std::time::Instant::now() + STEP_STOP_GRACE);
                     if let Some(pid) = i32::try_from(child.id())
                         .ok()
                         .and_then(rustix::process::Pid::from_raw)
                     {
-                        let signal = rustix::process::Signal::from_named_raw(signal)
+                        let signal = signal
+                            .and_then(rustix::process::Signal::from_named_raw)
                             .unwrap_or(rustix::process::Signal::TERM);
                         let _ = rustix::process::kill_process(pid, signal);
                     }
@@ -237,9 +256,6 @@ impl Steps for SystemSteps {
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
     }
 }
-
-/// How long a step may take to end after a signal.
-const STEP_GRACE: std::time::Duration = std::time::Duration::from_mins(30);
 
 /// What the nightly run needs from the outside.
 pub struct Nightly<'a> {
@@ -338,6 +354,7 @@ impl Nightly<'_> {
         place: (usize, usize),
         args: &[&str],
         env: &[(String, String)],
+        limit: Option<Duration>,
     ) {
         if let Some(signal) = crate::signals::pending() {
             self.logger.warn(&format!(
@@ -380,8 +397,17 @@ impl Nightly<'_> {
                 self.logger.ui_epoch_ms().to_string(),
             ));
         }
-        let status = self.steps.run(args, &env);
+        let status = self.steps.run(args, &env, limit);
         let seconds = self.since(started);
+        if status != 0
+            && let Some(limit) = limit
+            && seconds >= limit.as_secs()
+        {
+            self.logger.warn(&format!(
+                "Nightly step '{name}' ran into its time limit of {} and was asked to stop; the next steps run.",
+                format_duration(limit.as_secs())
+            ));
+        }
         if status == 0 {
             live.done();
         } else {
@@ -669,10 +695,24 @@ impl Nightly<'_> {
                     format!("Nightly run: {}", summarize(&results).text),
                 ));
                 reboot_from = self.now();
-                self.step(&mut results, def.name, place(), def.args, &reboot_env);
+                self.step(
+                    &mut results,
+                    def.name,
+                    place(),
+                    def.args,
+                    &reboot_env,
+                    def.limit,
+                );
                 continue;
             }
-            self.step(&mut results, def.name, place(), def.args, &base_env);
+            self.step(
+                &mut results,
+                def.name,
+                place(),
+                def.args,
+                &base_env,
+                def.limit,
+            );
             if def.name == "timeshift"
                 && let Some(last) = results.last()
             {

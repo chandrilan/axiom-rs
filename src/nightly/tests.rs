@@ -18,12 +18,14 @@ type Call = (Vec<String>, Vec<(String, String)>);
 /// takes one second of the test clock.
 struct FakeSteps {
     calls: Mutex<Vec<Call>>,
+    limits: Mutex<Vec<Option<Duration>>>,
     script: Script,
     clock: std::sync::Arc<AtomicI64>,
 }
 
 impl Steps for FakeSteps {
-    fn run(&self, args: &[&str], env: &[(String, String)]) -> i32 {
+    fn run(&self, args: &[&str], env: &[(String, String)], limit: Option<Duration>) -> i32 {
+        self.limits.lock().unwrap().push(limit);
         self.calls
             .lock()
             .unwrap()
@@ -50,6 +52,7 @@ fn rig(script: impl Fn(&[&str], &[(String, String)]) -> i32 + Send + Sync + 'sta
     let clock = std::sync::Arc::new(AtomicI64::new(START));
     let steps = FakeSteps {
         calls: Mutex::default(),
+        limits: Mutex::default(),
         script: Box::new(script),
         clock: clock.clone(),
     };
@@ -358,6 +361,7 @@ fn a_marker_of_this_runs_reboot_step_makes_the_night_reboot_pending_without_a_me
     let clock = rig.clock.clone();
     let writer = FakeSteps {
         calls: Mutex::default(),
+        limits: Mutex::default(),
         clock: rig.clock.clone(),
         script: Box::new(move |args, _| {
             if args == ["reboot", "run"] {
@@ -582,6 +586,7 @@ fn reboot_step_writing_a_marker(
     let clock = rig.clock.clone();
     FakeSteps {
         calls: Mutex::default(),
+        limits: Mutex::default(),
         clock: rig.clock.clone(),
         script: Box::new(move |args, _| {
             if args == ["reboot", "run"] {
@@ -598,6 +603,59 @@ fn reboot_step_writing_a_marker(
             i32::from(failed_steps.contains(&args[0])) * 3
         }),
     }
+}
+
+#[test]
+fn every_step_but_the_backup_has_a_ceiling_and_the_ceiling_is_handed_to_the_step() {
+    // V-195: a step that hangs must not hold the night for days.
+    let rig = rig(|_, _| 0);
+    rig.nightly(false).run().unwrap();
+    let limits = rig.steps.limits.lock().unwrap().clone();
+    let calls = rig.calls();
+    assert_eq!(limits.len(), calls.len());
+    for (call, limit) in calls.iter().zip(&limits) {
+        match call.join(" ").as_str() {
+            "backup run" => assert_eq!(*limit, None),
+            other => assert!(
+                limit.is_some_and(|l| l >= Duration::from_hours(2) && l <= Duration::from_hours(8)),
+                "{other}: {limit:?}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn a_step_that_ran_into_its_ceiling_is_named_and_the_next_steps_still_run() {
+    let rig = rig(|_, _| 0);
+    // the double lets 8 hours pass inside `updates`
+    let clock = rig.clock.clone();
+    let steps = FakeSteps {
+        calls: Mutex::default(),
+        limits: Mutex::default(),
+        clock: rig.clock.clone(),
+        script: Box::new(move |args, _| {
+            if args[0] == "updates" {
+                clock.fetch_add(8 * 3600, Ordering::Relaxed);
+                143
+            } else {
+                0
+            }
+        }),
+    };
+    let nightly = Nightly {
+        steps: &steps,
+        ..rig.nightly(false)
+    };
+    nightly.run().unwrap();
+    let calls: Vec<String> = steps
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(args, _)| args.join(" "))
+        .collect();
+    assert!(calls.contains(&"apps update".to_owned()), "{calls:?}");
+    assert!(calls.contains(&"reboot run".to_owned()), "{calls:?}");
 }
 
 #[test]
