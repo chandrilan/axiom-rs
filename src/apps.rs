@@ -336,6 +336,8 @@ impl Apps<'_> {
             return Ok(());
         }
 
+        // V-186: not deferred this time; the weekly count starts again.
+        crate::streak::clear(self.env.paths, "apps-deferred");
         let before = match self.list_pending() {
             Ok(list) => list,
             Err(reason) => {

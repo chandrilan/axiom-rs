@@ -13,6 +13,23 @@ pub const ALERT_AFTER: u32 = 3;
 
 const FILE: &str = "streaks";
 
+/// Keys of jobs that run once a week: the gap between two runs is up to 8
+/// days (V-186), counted in runs, not in days.
+const WEEKLY: [&str; 1] = ["apps-deferred"];
+
+fn weekly(key: &str) -> bool {
+    WEEKLY.contains(&key)
+}
+
+/// Days between two occurrences that still count as "in a row".
+fn window(key: &str) -> i64 {
+    if weekly(key) { 8 } else { 1 }
+}
+
+fn unit(key: &str) -> &'static str {
+    if weekly(key) { "week" } else { "night" }
+}
+
 struct Entry {
     key: String,
     count: u32,
@@ -42,9 +59,11 @@ fn read(paths: &Paths) -> Vec<Entry> {
 pub fn bump(paths: &Paths, key: &str, now: i64) -> u32 {
     let today = now.div_euclid(86_400);
     let mut entries = read(paths);
-    entries.retain(|e| today - e.day <= 1);
+    entries.retain(|e| today - e.day <= window(&e.key));
+    // Seven days later is the next weekly run; the same day again is not.
     let count = match entries.iter_mut().find(|e| e.key == key) {
         Some(e) if e.day == today => e.count,
+        Some(e) if weekly(key) && today - e.day < 2 => e.count,
         Some(e) => {
             e.count += 1;
             e.day = today;
@@ -59,13 +78,39 @@ pub fn bump(paths: &Paths, key: &str, now: i64) -> u32 {
             1
         }
     };
+    write(paths, &entries);
+    count
+}
+
+fn write(paths: &Paths, entries: &[Entry]) {
     let mut body = String::new();
-    for e in &entries {
+    for e in entries {
         let _ = writeln!(body, "{}\t{}\t{}", e.count, e.day, e.key);
     }
     let _ = fsutil::create_private_dir(&paths.state_dir());
     let _ = fsutil::write_atomic(&paths.state_dir().join(FILE), body.as_bytes(), 0o600);
-    count
+}
+
+/// The event `key` did not happen this time: the count starts again. Needed
+/// for weekly keys, whose window is longer than the gap of a good week.
+pub fn clear(paths: &Paths, key: &str) {
+    let mut entries = read(paths);
+    let before = entries.len();
+    entries.retain(|e| e.key != key);
+    if entries.len() != before {
+        write(paths, &entries);
+    }
+}
+
+/// How many times in a row `key` has happened as of `now` (0 if it is not
+/// running any more); changes nothing.
+#[must_use]
+pub fn current(paths: &Paths, key: &str, now: i64) -> u32 {
+    let today = now.div_euclid(86_400);
+    read(paths)
+        .into_iter()
+        .find(|e| e.key == key && today - e.day <= window(key))
+        .map_or(0, |e| e.count)
 }
 
 /// The level and the text for a self-resolving event: info (the nightly
@@ -88,7 +133,7 @@ pub fn level_after(
     if nights >= alert_from {
         (
             Level::Alert,
-            format!("{text}\n\nThis is the {nights}th night in a row."),
+            format!("{text}\n\nThis is the {nights}th {} in a row.", unit(key)),
         )
     } else {
         (Level::Info, text.to_owned())
@@ -100,6 +145,30 @@ mod tests {
     use super::*;
 
     const DAY: i64 = 86_400;
+
+    #[test]
+    fn a_weekly_job_escalates_in_the_third_week_and_a_good_week_starts_again() {
+        // V-186: `apps-deferred` runs once a week; the old window of one day
+        // threw the count away every time and it never got past info.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        let t = 20_000 * DAY + 3 * 3600;
+        let key = "apps-deferred";
+        assert_eq!(level(&paths, key, t, "x").0, Level::Info);
+        assert_eq!(level(&paths, key, t + 7 * DAY, "x").0, Level::Info);
+        assert_eq!(current(&paths, key, t + 8 * DAY), 2);
+        let (third, text) = level(&paths, key, t + 14 * DAY, "x");
+        assert_eq!(third, Level::Alert);
+        assert!(text.contains("3th week in a row"), "{text}");
+        clear(&paths, key);
+        assert_eq!(current(&paths, key, t + 15 * DAY), 0);
+        assert_eq!(level(&paths, key, t + 21 * DAY, "x").0, Level::Info);
+        assert_eq!(
+            level(&paths, key, t + 40 * DAY, "x").0,
+            Level::Info,
+            "a missed month starts again"
+        );
+    }
 
     #[test]
     fn the_third_night_in_a_row_alerts_and_a_gap_starts_again() {

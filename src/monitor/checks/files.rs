@@ -281,6 +281,7 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
     }
     out.push(aio_backup(ctx, &aio_success));
     out.extend(archives_saved(ctx));
+    out.extend(apps_deferred(ctx));
     out.push(restore_mount(ctx));
     out
 }
@@ -348,6 +349,21 @@ fn restore_mount(ctx: &Ctx) -> CheckResult {
             ),
         )
     }
+}
+
+/// V-186: Nextcloud app updates deferred in several weekly runs in a row.
+/// Silent otherwise: a deferral that resolves itself is not a problem.
+fn apps_deferred(ctx: &Ctx) -> Option<CheckResult> {
+    let key = "apps:deferred";
+    let weeks = crate::streak::current(&ctx.paths, "apps-deferred", ctx.now);
+    (weeks >= crate::streak::ALERT_AFTER).then(|| {
+        CheckResult::fail(
+            key,
+            &format!(
+                "the Nextcloud app updates were deferred {weeks} weeks in a row; run 'axiom aio backup' and check 'axiom aio status'"
+            ),
+        )
+    })
 }
 
 /// V-140: every archive the configuration expects was saved recently.

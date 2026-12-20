@@ -2568,3 +2568,20 @@ fn a_reminder_does_not_list_a_problem_that_recovers_in_the_same_run() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn app_updates_deferred_for_three_weeks_are_reported_by_the_monitor() {
+    // V-186: the weekly job could never escalate through its streak.
+    let b = server();
+    assert!(
+        run_checks(&b, false)
+            .iter()
+            .all(|r| r.key != "apps:deferred")
+    );
+    let week = 7 * 86_400;
+    for n in 0..3 {
+        let _ = crate::streak::bump(&b.paths, "apps-deferred", NOW - (2 - n) * week);
+    }
+    let text = detail(&run_checks(&b, false), "apps:deferred");
+    assert!(text.contains("deferred 3 weeks in a row"), "{text}");
+}
