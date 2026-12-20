@@ -187,6 +187,12 @@ impl Updates<'_> {
             // containerd updates and the image stages. Other apt updates do
             // not depend on the backup, so the run goes on without it.
             logger.warn("The AIO Borg repository is locked; the AIO backup is skipped and Docker/containerd updates are deferred.");
+            // V-172: the nightly report names why the Docker updates are missing.
+            self.env.facts.add(
+                logger,
+                "docker_postponed",
+                "the AIO repository is busy, backup skipped",
+            );
             self.env.notify.notify(
                 Level::Info,
                 "AXIOM AIO backup skipped",
@@ -201,6 +207,12 @@ impl Updates<'_> {
                 "AIO is not in a verified safe state: {}",
                 self.aio_reason
             ));
+            // V-172: the nightly report names why the Docker updates are missing.
+            self.env.facts.add(
+                logger,
+                "docker_postponed",
+                "the AIO backup is not confirmed",
+            );
             self.env.notify.notify(
                 Level::Alert,
                 "AXIOM updates blocked by AIO state",

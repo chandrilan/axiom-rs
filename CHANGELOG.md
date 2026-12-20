@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `feat(nightly)`: V-172 — Bricht der Schritt `updates` am AIO-Tor ab oder ist das AIO-Repository belegt, steht in der Zeile „Containers“ des Nachtberichts „Docker updates postponed: the AIO backup is not confirmed“ bzw. „… the AIO repository is busy, backup skipped“ (neue Tatsache `docker_postponed`), auch neben einer Container-Zusammenfassung, statt nur „no summary“ oder „no report“. Die Zahl der betroffenen Container fehlt bewusst: sie steht vor den Bildprüfungen nicht fest.
 
 ## 0.5.1 (2026-12-20)
 - `feat(updates)`: V-209 (Teil) — Container-Images ohne Versionsschild erscheinen in der Nachtmeldung mit dem Bau-Datum vorher und nachher („built 2026-12-18 → 2026-12-20“); die Tatsache `container_update` hat dafür zwei neue Felder.

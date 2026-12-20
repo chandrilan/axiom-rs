@@ -185,6 +185,8 @@ struct Collected {
     updated_any: bool,
     /// AIO replaced containers itself (`aio_update`), whatever AXIOM's step did.
     aio_updated: bool,
+    /// Why the Docker updates were postponed (V-172); empty when they were not.
+    docker_postponed: String,
 }
 
 /// The part of `text` before the first `|` and the rest.
@@ -242,6 +244,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 let _ = write!(c.aio_text, "\n■ {name} {tail}");
             }
             "aio_backup" => c.aio_backup_seen = true,
+            "docker_postponed" if !value.is_empty() => value.clone_into(&mut c.docker_postponed),
             "wordpress_version" => {
                 let mut parts = value.splitn(3, '|');
                 let (name, old, new) = (
@@ -535,21 +538,31 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         );
     } else {
         // A failed run usually stopped before the containers were updated; say so.
-        let note = if c.aio_updated {
+        let note: String = if !c.docker_postponed.is_empty() {
+            // V-172: the reason, not "no summary".
+            format!("Docker updates postponed: {}", c.docker_postponed)
+        } else if c.aio_updated {
             // AIO changed its containers; only AXIOM's summary is missing (V-169).
-            "no summary (the update step failed; AIO updated its containers, see below)"
+            "no summary (the update step failed; AIO updated its containers, see below)".to_owned()
         } else if input.outcome == Outcome::Failed {
             "no report (an earlier step failed; the containers may not have been updated)"
+                .to_owned()
         } else {
-            "no report"
+            "no report".to_owned()
         };
         let _ = write!(
             html,
             "<b>{}</b> {}<br/>",
             font(BLUE, "Containers"),
-            font(GREY, note)
+            font(GREY, &escape(&note))
         );
         let _ = write!(text, "\n\nContainers · {note}");
+    }
+    if !c.docker_postponed.is_empty() && (c.counts.is_some() || !c.wt_text.is_empty()) {
+        // V-172: images were checked or restored, the Docker packages still wait.
+        let note = format!("Docker updates postponed: {}", c.docker_postponed);
+        let _ = write!(html, "{}<br/>", font(GREY, &escape(&note)));
+        let _ = write!(text, "\n{note}");
     }
 
     let mut footer = Footer::default();

@@ -470,7 +470,11 @@ fn a_failed_installation_keeps_the_marker_for_the_recovery() {
 
 #[test]
 fn an_aio_that_is_not_safe_blocks_the_apt_work() {
-    let rig = Rig::new();
+    let mut rig = Rig::new();
+    let file = rig.bench.dir.path().join("facts");
+    std::fs::create_dir_all(rig.bench.paths.state_dir()).unwrap();
+    std::fs::write(&file, "").unwrap();
+    rig.facts = Facts::at(file);
     simulate(&rig.bench.runner, ONE);
     // the mastercontainer does not run: AIO is unavailable and no backup is possible
     disk(&rig.bench, 40);
@@ -491,6 +495,14 @@ fn an_aio_that_is_not_safe_blocks_the_apt_work() {
             .contains(&"AXIOM updates blocked by AIO state".to_owned())
     );
     assert!(!rig.calls().iter().any(|c| c == DIST));
+    // V-172: the report can say why the Docker updates are missing.
+    assert!(
+        rig.facts
+            .read()
+            .contains("docker_postponed\tthe AIO backup is not confirmed"),
+        "{}",
+        rig.facts.read()
+    );
 }
 
 #[test]

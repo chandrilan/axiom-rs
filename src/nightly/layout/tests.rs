@@ -339,3 +339,50 @@ fn a_container_without_a_version_label_shows_the_build_dates() {
         "{text}"
     );
 }
+
+#[test]
+fn the_report_names_why_the_docker_updates_were_postponed() {
+    // V-172: not only "no summary" when the AIO gate stopped the update step.
+    let built = compose(&Input {
+        facts: "docker_postponed\tthe AIO backup is not confirmed\n",
+        outcome: Outcome::Failed,
+        summary: "S",
+        duration_text: "took 1s",
+        failed_steps: 1,
+        note: None,
+        hostname: "",
+        stamp: "2026-12-21 02:30",
+    })
+    .unwrap();
+    assert!(
+        built
+            .text
+            .contains("Containers · Docker updates postponed: the AIO backup is not confirmed"),
+        "{}",
+        built.text
+    );
+    assert!(!built.text.contains("no report"), "{}", built.text);
+}
+
+#[test]
+fn the_postponed_note_also_stands_beside_a_container_summary() {
+    let built = compose(&Input {
+        facts: "container_counts\t5|0|0|1\ndocker_postponed\tthe AIO repository is busy, backup skipped\n",
+        outcome: Outcome::Ok,
+        summary: "S",
+        duration_text: "took 1s",
+        failed_steps: 0,
+        note: None,
+        hostname: "",
+        stamp: "2026-12-21 02:30",
+    })
+    .unwrap();
+    assert!(built.text.contains("all 5 up to date"), "{}", built.text);
+    assert!(
+        built
+            .text
+            .contains("Docker updates postponed: the AIO repository is busy, backup skipped"),
+        "{}",
+        built.text
+    );
+}
