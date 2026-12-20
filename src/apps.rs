@@ -76,6 +76,13 @@ pub fn parse_pending(text: &str) -> Vec<Pending> {
         .collect()
 }
 
+/// The way occ says that nothing is pending (2026-12-20: "All apps are
+/// up-to-date or no updates could be found").
+fn is_up_to_date_line(line: &str) -> bool {
+    let line = line.trim().to_ascii_lowercase();
+    line.starts_with("all apps are up-to-date") || line.starts_with("all apps are up to date")
+}
+
 /// `a, b, c, +N more`: the first names of the list.
 #[must_use]
 pub fn names(items: &[Pending]) -> String {
@@ -119,11 +126,16 @@ impl Apps<'_> {
             let pending = parse_pending(&out.stdout);
             // Text without a single known line is a changed format (or an
             // error message), never "no updates".
-            if pending.is_empty() && out.stdout.lines().any(|l| !l.trim().is_empty()) {
-                return Err(
-                    "The list of pending Nextcloud app updates has an unknown format (occ app:update --showonly)."
-                        .to_owned(),
-                );
+            if pending.is_empty()
+                && out
+                    .stdout
+                    .lines()
+                    .any(|l| !l.trim().is_empty() && !is_up_to_date_line(l))
+            {
+                let shown: String = out.stdout.trim().chars().take(200).collect();
+                return Err(format!(
+                    "The list of pending Nextcloud app updates has an unknown format (occ app:update --showonly): {shown}"
+                ));
             }
             Ok(pending)
         } else {

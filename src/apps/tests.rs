@@ -216,6 +216,40 @@ fn a_list_of_only_blank_lines_means_no_updates() {
 }
 
 #[test]
+fn the_real_up_to_date_text_of_occ_means_no_updates() {
+    // 2026-12-20: this line stopped the step as "unknown format".
+    let rig = rig();
+    rig.seq.base.route(
+        LIST,
+        Output::exited(
+            0,
+            "All apps are up-to-date or no updates could be found\n",
+            "",
+        ),
+    );
+    rig.run(None, false).unwrap();
+    assert!(rig.sent().is_empty(), "{:?}", rig.sent());
+    assert!(!rig.calls().iter().any(|c| c == UPDATE));
+}
+
+#[test]
+fn an_unknown_list_text_is_an_error_that_shows_the_text() {
+    let rig = rig();
+    rig.seq
+        .base
+        .route(LIST, Output::exited(0, "Something new happened\n", ""));
+    let _ = rig.run(None, false);
+    let sent = rig.sent();
+    assert!(
+        sent.iter()
+            .any(|(_, _, body)| body.contains("unknown format")
+                && body.contains("Something new happened")),
+        "{sent:?}"
+    );
+    assert!(!rig.calls().iter().any(|c| c == UPDATE));
+}
+
+#[test]
 fn updated_apps_are_reported_and_become_nightly_facts() {
     let mut rig = rig();
     let file = rig.bench.dir.path().join("facts");

@@ -13,14 +13,14 @@ use std::fs;
 use std::time::Duration;
 
 const PS_LIMIT: Duration = Duration::from_secs(30);
-const COMPOSE_LIMIT: Duration = Duration::from_mins(5);
+const COMPOSE_LIMIT: Duration = Duration::from_mins(10);
 
 /// How long `docker compose down` waits per container before `SIGKILL`
 /// (V-191). Without this the Compose default of 10 s applies to every
 /// service that sets no `stop_grace_period`, and a database that needs longer
 /// to write out is killed before the backup copies its files. `down` returns
 /// as soon as the containers have stopped, so a long value costs nothing.
-const STOP_TIMEOUT: &str = "120";
+const STOP_TIMEOUT: &str = "300";
 const RESTORE_WAIT_ATTEMPTS: u32 = 6;
 const RESTORE_WAIT_DELAY: Duration = Duration::from_secs(10);
 

@@ -110,7 +110,7 @@ impl Runner for Fake {
                         let list = running.get(&file).cloned().unwrap_or_default();
                         return Ok(Output::exited(0, &list.join("\n"), "warning: stderr\n"));
                     }
-                    ["down", "--timeout", "120"] => {
+                    ["down", "--timeout", "300"] => {
                         if self.down_fails.lock().unwrap().contains(&file) {
                             return Ok(Output::exited(1, "", "cannot stop"));
                         }
@@ -345,10 +345,10 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
     // stop in reverse order (with the long stop timeout of V-191, so a
     // database is not killed after 10 s), then Borg, then restore in list order
     assert!(
-        position(&format!("-f {COMPOSE_B} down --timeout 120"))
-            < position(&format!("-f {COMPOSE_A} down --timeout 120"))
+        position(&format!("-f {COMPOSE_B} down --timeout 300"))
+            < position(&format!("-f {COMPOSE_A} down --timeout 300"))
     );
-    assert!(position(&format!("-f {COMPOSE_A} down --timeout 120")) < position("borg create"));
+    assert!(position(&format!("-f {COMPOSE_A} down --timeout 300")) < position("borg create"));
     assert!(position("borg create") < position(&format!("-f {COMPOSE_A} up -d db")));
     assert!(
         position(&format!("-f {COMPOSE_A} up -d db"))
@@ -1020,11 +1020,11 @@ fn each_group_is_stopped_saved_and_started_on_its_own_with_its_own_archive_serie
         .iter()
         .position(|c| c.starts_with("borg create"))
         .unwrap();
-    assert!(at(&format!("-f {COMPOSE_A} down --timeout 120")) < first_create);
+    assert!(at(&format!("-f {COMPOSE_A} down --timeout 300")) < first_create);
     assert!(
         calls[..first_create]
             .iter()
-            .all(|c| !c.contains(&format!("-f {COMPOSE_B} down --timeout 120")))
+            .all(|c| !c.contains(&format!("-f {COMPOSE_B} down --timeout 300")))
     );
     // With services the retention works per backup state (V-141).
     assert!(
