@@ -1,0 +1,38 @@
+# The quality gate on every push (V-198): the same `make check` as the
+# pre-push hook (rustfmt, clippy, tests, cargo deny), so a failure shows up
+# before the release and does not depend on the laptop. Documentation-only
+# pushes skip it, like the hook.
+name: check
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache of the dependencies (the compiled ones too)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-
+      - name: Tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-deny
+      - name: make check
+        run: make check
