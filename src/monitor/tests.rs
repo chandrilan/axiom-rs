@@ -2443,8 +2443,8 @@ fn an_uncovered_volume_fails_the_coverage_check_and_a_clean_week_is_not_repeated
     );
     b.route("docker ps -q", "a1\n");
     b.route(
-        "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Source}};{{end}} a1",
-        "/blog|/var/lib/docker/volumes/blog_data/_data;\n",
+        "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Type}},{{.Name}},{{.Destination}},{{.Source}};{{end}} a1",
+        "/blog|volume,blog_data,/data,/var/lib/docker/volumes/blog_data/_data;\n",
     );
     let results = run_checks(&b, false);
     let failing = find(&results, "backup:coverage");

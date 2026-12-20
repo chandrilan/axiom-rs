@@ -159,8 +159,23 @@ fn run_docker(runner: &dyn Runner, args: &[&str]) -> Result<String> {
     }
 }
 
-/// `(container, mount sources)` of the running containers.
-fn container_mounts(runner: &dyn Runner) -> Result<Vec<(String, Vec<String>)>> {
+/// One mount of a container.
+struct Mount {
+    /// The path on the host.
+    source: String,
+    /// The path inside the container.
+    destination: String,
+    /// An anonymous volume (a 64-digit hexadecimal name), created by a
+    /// `VOLUME` line of the image.
+    anonymous: bool,
+}
+
+fn is_anonymous_volume(kind: &str, name: &str) -> bool {
+    kind == "volume" && name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `(container, mounts)` of the running containers.
+fn container_mounts(runner: &dyn Runner) -> Result<Vec<(String, Vec<Mount>)>> {
     let ids = run_docker(runner, &["ps", "-q"])?;
     let ids: Vec<&str> = ids.lines().filter(|l| !l.is_empty()).collect();
     if ids.is_empty() {
@@ -169,24 +184,54 @@ fn container_mounts(runner: &dyn Runner) -> Result<Vec<(String, Vec<String>)>> {
     let mut args = vec![
         "inspect",
         "--format",
-        "{{.Name}}|{{range .Mounts}}{{.Source}};{{end}}",
+        "{{.Name}}|{{range .Mounts}}{{.Type}},{{.Name}},{{.Destination}},{{.Source}};{{end}}",
     ];
     args.extend(ids);
     let text = run_docker(runner, &args)?;
     Ok(text
         .lines()
         .filter_map(|line| {
-            let (name, sources) = line.split_once('|')?;
+            let (name, mounts) = line.split_once('|')?;
             Some((
                 name.trim_start_matches('/').to_owned(),
-                sources
+                mounts
                     .split(';')
-                    .filter(|s| s.starts_with('/'))
-                    .map(str::to_owned)
+                    .filter_map(|mount| {
+                        let mut fields = mount.splitn(4, ',');
+                        let (kind, volume, destination, source) = (
+                            fields.next()?,
+                            fields.next()?,
+                            fields.next()?,
+                            fields.next()?,
+                        );
+                        source.starts_with('/').then(|| Mount {
+                            source: source.to_owned(),
+                            destination: destination.to_owned(),
+                            anonymous: is_anonymous_volume(kind, volume),
+                        })
+                    })
                     .collect(),
             ))
         })
         .collect())
+}
+
+/// Whether the directory holds no file at all (only directories, maybe
+/// none). An unreadable directory is not empty: it is reported.
+fn has_only_directories(dir: &std::path::Path, depth: u32) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if !is_dir || depth == 0 || !has_only_directories(&entry.path(), depth - 1) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Mount points below `/srv` and the RAID, from `/proc/mounts`.
@@ -234,12 +279,31 @@ pub fn scan(runner: &dyn Runner, paths: &Paths) -> Result<Report> {
             .or_insert((kind, BTreeSet::new()));
         entry.1.insert(who);
     };
-    for (name, sources) in container_mounts(runner)? {
+    let explained = |path: &str| {
+        targets.iter().any(|t| within(path, t)) || ignore.iter().any(|(i, _)| within(path, i))
+    };
+    for (name, mounts) in container_mounts(runner)? {
         if name.starts_with(AIO_PREFIX) {
             continue;
         }
-        for source in sources {
-            add(&source, Kind::Data, format!("container {name}"));
+        for mount in &mounts {
+            // V-175: Docker creates an anonymous volume for a `VOLUME` line of
+            // the image even if the data lies in a volume below it. While it
+            // is empty and such a covered mount exists, it is no finding; the
+            // ID changes with every new container, so an exclusion would not hold.
+            let hollow = mount.anonymous
+                && has_only_directories(
+                    &paths.root().join(mount.source.trim_start_matches('/')),
+                    16,
+                )
+                && mounts.iter().any(|other| {
+                    other.destination != mount.destination
+                        && within(&other.destination, &mount.destination)
+                        && explained(&other.source)
+                });
+            if !hollow {
+                add(&mount.source, Kind::Data, format!("container {name}"));
+            }
         }
     }
     for dir in compose_directories(paths) {
@@ -334,8 +398,8 @@ mod tests {
         b.write("opt/docker/wiki/compose.yml", "services: {}\n");
         b.route("docker ps -q", "a1\nb2\n");
         b.route(
-            "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Source}};{{end}} a1 b2",
-            "/blog|/opt/docker/blog/data;/var/run/docker.sock;\n/wiki|/srv/data/wiki;/var/lib/docker/volumes/wiki_cache/_data;\n",
+            "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Type}},{{.Name}},{{.Destination}},{{.Source}};{{end}} a1 b2",
+            "/blog|bind,,/data,/opt/docker/blog/data;bind,,/var/run/docker.sock,/var/run/docker.sock;\n/wiki|bind,,/data,/srv/data/wiki;volume,wiki_cache,/cache,/var/lib/docker/volumes/wiki_cache/_data;\n",
         );
         b
     }
@@ -402,11 +466,65 @@ mod tests {
         let b = server("\"/opt/docker\", \"/srv/data\", \"/var/lib/docker/volumes\"");
         b.route("docker ps -q", "n1\n");
         b.route(
-            "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Source}};{{end}} n1",
-            "/nextcloud-aio-database|/mnt/aio/db;\n",
+            "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Type}},{{.Name}},{{.Destination}},{{.Source}};{{end}} n1",
+            "/nextcloud-aio-database|bind,,/db,/mnt/aio/db;\n",
         );
         let report = scan(b.runner.as_ref(), &b.paths).unwrap();
         assert!(report.findings.is_empty(), "{report:?}");
+    }
+
+    const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// V-175: Postgres declares `VOLUME /var/lib/postgresql`; the data lies in
+    /// a covered mount below it.
+    fn postgres(b: &Bench, anonymous_files: bool, data_source: &str) {
+        let dir = b
+            .dir
+            .path()
+            .join(format!("var/lib/docker/volumes/{HEX}/_data/18"));
+        std::fs::create_dir_all(&dir).unwrap();
+        if anonymous_files {
+            std::fs::write(dir.join("PG_VERSION"), "18").unwrap();
+        }
+        b.route("docker ps -q", "p1\n");
+        b.route(
+            "docker inspect --format {{.Name}}|{{range .Mounts}}{{.Type}},{{.Name}},{{.Destination}},{{.Source}};{{end}} p1",
+            &format!(
+                "/immich-postgres|volume,{HEX},/var/lib/postgresql,/var/lib/docker/volumes/{HEX}/_data;bind,,/var/lib/postgresql/18/docker,{data_source};\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn an_empty_anonymous_volume_above_a_covered_mount_is_no_finding() {
+        let b = server("\"/opt/docker\", \"/srv/data\"");
+        postgres(&b, false, "/srv/data/pg");
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        assert!(report.findings.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn an_anonymous_volume_with_a_file_is_still_a_finding() {
+        let b = server("\"/opt/docker\", \"/srv/data\"");
+        postgres(&b, true, "/srv/data/pg");
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        assert_eq!(
+            paths_of(&report),
+            [format!("/var/lib/docker/volumes/{HEX}/_data").as_str()]
+        );
+    }
+
+    #[test]
+    fn an_empty_anonymous_volume_is_a_finding_if_the_mount_below_it_is_not_covered_either() {
+        let b = server("\"/opt/docker\", \"/srv/data\"");
+        postgres(&b, false, "/mnt/elsewhere/pg");
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        let found = paths_of(&report);
+        assert!(found.contains(&"/mnt/elsewhere/pg"), "{found:?}");
+        assert!(
+            found.contains(&format!("/var/lib/docker/volumes/{HEX}/_data").as_str()),
+            "{found:?}"
+        );
     }
 
     #[test]
