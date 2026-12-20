@@ -139,6 +139,22 @@ AXIOM kennt nur noch ein Borg-Repository: `BORG_REPO` zeigt auf das Repository v
 
 Die `[[service]]`-Blöcke aus `config.toml` in `/etc/axiom/services.toml` ausschneiden (Rechte 0600 wie `config.toml`), danach `[backup] targets` und alle `[[compose]]` aus `config.toml` löschen: sie folgen aus den Diensten. Pfade, die bisher nur unter `targets` standen, kommen in einen Dienst ohne `compose` (z. B. `rest`). Prüfen: `sudo axiom lists validate && sudo axiom backup run --dry-run`; die Liste der Compose-Dateien im Plan zeigt die abgeleitete Startreihenfolge.
 
+## Release-Schlüssel einrichten (V-193)
+
+`axiom self-update` installiert ein Release nur, wenn dessen Ed25519-Signatur zum Schlüssel in `release-key.pub` passt, der im Binary steckt; die Prüfsumme allein beweist nur, dass die Datei vollständig ist. Solange kein Schlüssel eingebaut ist, geht nur `sudo axiom self-update --build`. Einmalige Einrichtung auf dem eigenen Rechner (der private Schlüssel verlässt ihn nur als GitHub-Geheimnis):
+
+```bash
+openssl genpkey -algorithm ed25519 -out axiom-release.pem
+# öffentlicher Schlüssel als 64 Hexzeichen in die Datei des Repos (Zeile unter den Kommentaren):
+printf '%s\n' "$(openssl pkey -in axiom-release.pem -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')" >> release-key.pub
+# privaten Schlüssel als Geheimnis der Umgebung "release" hinterlegen (Umgebung mit Pflichtprüfer anlegen):
+gh secret set AXIOM_SIGNING_KEY --env release --repo chandrilan/axiom-rs < axiom-release.pem
+shred -u axiom-release.pem
+git add release-key.pub && git commit -m "feat(selfupdate): release key" && git push origin main
+```
+
+Der Workflow `release` läuft in der Umgebung `release`; setzt man dort „Required reviewers“, kommt der Schlüssel erst nach der Freigabe zum Lauf. Das erste signierte Release wird noch von Hand oder per `--build` installiert, danach prüft jede Maschine selbst.
+
 ## Einen Sicherungsstand durchsuchen (V-139)
 
 `sudo axiom restore mount 20261218 --to /mnt/stand` hängt die Archive dieses Tages (AXIOM je Dienst und AIO) gemeinsam, schreibgeschützt und unter den ursprünglichen Pfaden ein; `latest` nimmt den jüngsten Tag. Danach wieder `sudo axiom restore umount /mnt/stand`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet.
@@ -225,6 +241,7 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 | Takt läuft nicht | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
 | Fehler in `schedule.conf` | der Takt nimmt dann alle Standards; `axiom schedule check` zeigt die Zeile |
 | Neue Version verursacht Probleme | `sudo axiom self-update --rollback` |
+| `self-update` meldet „No release key“ oder „does not match … under the release key“ | kein oder ein anderer Schlüssel im Binary als der des Release: Einrichtung unter „Release-Schlüssel einrichten“; bis dahin `sudo axiom self-update --build` |
 | Offsite-Pull bricht nach über einer Stunde ab (Pi: „Timeout, server … not responding“, Server: rrsync Status 13 etwa 14 Minuten später, kein „session closed“ in `journalctl -u ssh`) | Der Router trennt täglich kurz (am Heimanschluss gegen 05:56, mit neuer IP und neuem IPv6-Präfix) und reißt lange Netzvorgänge ab. Prüfen: Router-Ereignisse und `grep -i dyndns /var/log/axiom/axiom.log`; Sitzung läuft erst nach der TCP-Frist zu Ende. Der nächste Lauf beginnt neu (Schutz vorgeschlagen: V-114) |
 | „AXIOM updates blocked by AIO state“ mit `state: unhealthy` direkt nach dem AIO-Backup (2026-12-18: AIO ersetzte den Mastercontainer, Nextcloud war beim Prüfen noch im Hochfahren), danach „Monitoring: run missed“ | Zuerst `axiom status` und `axiom boot recover` (der unfertige Lauf-Marker blockiert den nächsten Lauf); danach `docker inspect --format '{{json .State.Health}}' nextcloud-aio-apache` und `nextcloud-aio-nextcloud`, `axiom aio status`. Ist alles wieder `healthy` und `occ status` zeigt `maintenance: false`, war es das Hochfahren; AXIOM wartet auf `unhealthy` heute nicht und startete in dieser Nacht trotzdem neu (Vorschlag: V-135). Was AIO geändert hat, zeigen die Image-IDs vor dem Lauf im Log (`grep -F <Lauf-ID> /var/log/axiom/axiom.log`) gegen `docker inspect` jetzt; seit 2026-12-18 merkt sich AXIOM Version und Images selbst (`aio-record`) und meldet ein Update beim nächsten Lauf, `updates pull` auch das einer unfertigen Nacht (umgesetzt, V-136: `aio-record`, Ereignis `wtc`) |
 | „backup aio-borg: no confirmed AIO backup for 36 h“, obwohl AIO „Daily backup successful“ meldete (2026-12-18 16:20) | Der Marker wird erst nach der Prüfung `unhealthy → idle` nach dem Backup gesetzt; brach sie ab (V-135), blieb er alt. Mit V-135 wartet AXIOM; bis dahin: `axiom status`, `docker inspect` der AIO-Container prüfen, und ob im AIO-Protokoll „Daily backup successful“ steht. Seit V-145 wird der Marker schon nach der Borg-Bestätigung gesetzt |

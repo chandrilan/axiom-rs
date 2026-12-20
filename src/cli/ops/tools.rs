@@ -150,6 +150,7 @@ pub(in crate::cli) fn self_update(
         arch: std::env::consts::ARCH.to_owned(),
         build_user: text("SELF_UPDATE_BUILD_USER"),
         source_repo: text("SELF_UPDATE_REPO").map(std::path::PathBuf::from),
+        release_key: crate::selfupdate::release_key(),
         unique: format!("{}-{nanos}", std::process::id()),
     }
     .run(mode, out)

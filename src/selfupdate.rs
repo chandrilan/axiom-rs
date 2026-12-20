@@ -2,8 +2,10 @@
 //! `/usr/local/bin/axiom` by the newest release (or by a build from the
 //! source), keeping the old one as `axiom.prev`.
 //!
-//! Nothing is replaced before the new file passed three gates: the SHA-256
-//! of the release, a self-test (`--version`, `config validate`) and a clean
+//! Nothing is replaced before the new file passed four gates: the SHA-256
+//! of the release, the Ed25519 signature of the release (V-193: the checksum
+//! comes from the same place as the file and proves nothing about who made
+//! it), a self-test (`--version`, `config validate`) and a clean
 //! swap by hard link and rename, so the target never vanishes. The command
 //! runs by hand only: the caller holds the maintenance lock and refuses
 //! while a nightly run is active.
@@ -77,6 +79,37 @@ pub struct Release {
     pub version: Version,
     pub binary: Asset,
     pub checksum: Asset,
+    /// The raw Ed25519 signature (64 bytes) over the binary.
+    pub signature: Asset,
+}
+
+/// The public key of the releases: the first line of `release-key.pub` that
+/// is no comment, 64 hex digits. `None` while no key is built in.
+#[must_use]
+pub fn release_key() -> Option<[u8; 32]> {
+    parse_release_key(include_str!("../release-key.pub"))
+}
+
+fn parse_release_key(text: &str) -> Option<[u8; 32]> {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))?;
+    if line.len() != 64 || !line.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0_u8; 32];
+    for (byte, pair) in key.iter_mut().zip(line.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(key)
+}
+
+/// Whether `signature` is the signature of `data` under `key`.
+fn signature_matches(key: &[u8; 32], data: &[u8], signature: &[u8]) -> bool {
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(data, signature)
+        .is_ok()
 }
 
 /// The file name of the binary of a release for `arch` (`x86_64`, `aarch64`).
@@ -102,7 +135,11 @@ pub fn parse_release(json: &str, arch: &str) -> Result<Release> {
         .ok_or_else(|| bad("no tag"))?;
     let version = Version::parse(tag).ok_or_else(|| bad("the tag is not a version"))?;
     let name = asset_name(arch);
-    let wanted = [name.clone(), format!("{name}.sha256")];
+    let wanted = [
+        name.clone(),
+        format!("{name}.sha256"),
+        format!("{name}.sig"),
+    ];
     let assets = value
         .get("assets")
         .and_then(|a| a.as_array())
@@ -130,6 +167,12 @@ pub fn parse_release(json: &str, arch: &str) -> Result<Release> {
             Error::failure(format!(
                 "Release {version} has no checksum file {}.",
                 wanted[1]
+            ))
+        })?,
+        signature: find(&wanted[2]).ok_or_else(|| {
+            Error::failure(format!(
+                "Release {version} has no signature file {}; it is not installed.",
+                wanted[2]
             ))
         })?,
     })
@@ -262,6 +305,9 @@ pub struct SelfUpdate<'a> {
     /// A local clone to build from (`SELF_UPDATE_REPO`, V-040): `--build`
     /// pulls it fast-forward only instead of cloning from GitHub.
     pub source_repo: Option<PathBuf>,
+    /// The public key that releases must be signed with ([`release_key`]);
+    /// without one no release is installed.
+    pub release_key: Option<[u8; 32]>,
     /// Makes the names of the temporary files unique (process and time).
     pub unique: String,
 }
@@ -392,6 +438,11 @@ impl SelfUpdate<'_> {
                 release.checksum.name
             ))
         })?;
+        let Some(key) = self.release_key else {
+            return Err(Error::failure(
+                "No release key is built into this binary (release-key.pub), so no release can be verified; nothing was installed. Use 'axiom self-update --build' or set the key (docs/betrieb.md).",
+            ));
+        };
         let binary = get(&release.binary, "application/octet-stream", MAX_BINARY)?;
         let actual = sha256_hex(&binary);
         if actual != expected {
@@ -400,8 +451,15 @@ impl SelfUpdate<'_> {
                 release.binary.name
             )));
         }
+        let signature = get(&release.signature, "application/octet-stream", MAX_TEXT)?;
+        if !signature_matches(&key, &binary, &signature) {
+            return Err(Error::failure(format!(
+                "The signature {} does not match {} under the release key; nothing was installed.",
+                release.signature.name, release.binary.name
+            )));
+        }
         self.logger.info(&format!(
-            "Downloaded axiom {} (SHA-256 verified).",
+            "Downloaded axiom {} (SHA-256 and signature verified).",
             release.version
         ));
         self.write_candidate("new", &binary)
@@ -659,6 +717,7 @@ mod tests {
             r#"{{"tag_name":"{tag}","assets":[
               {{"name":"axiom-x86_64","url":"https://api.github.com/a/1"}},
               {{"name":"axiom-x86_64.sha256","url":"https://api.github.com/a/2"}},
+              {{"name":"axiom-x86_64.sig","url":"https://api.github.com/a/4"}},
               {{"name":"axiom-aarch64","url":"https://api.github.com/a/3"}}]}}"#
         )
     }
@@ -666,6 +725,19 @@ mod tests {
     struct Setup {
         bench: Bench,
         fetch: Canned,
+        key: ring::signature::Ed25519KeyPair,
+    }
+
+    fn new_key() -> ring::signature::Ed25519KeyPair {
+        let pkcs8 =
+            ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
+                .unwrap();
+        ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap()
+    }
+
+    fn public(key: &ring::signature::Ed25519KeyPair) -> [u8; 32] {
+        use ring::signature::KeyPair as _;
+        key.public_key().as_ref().try_into().unwrap()
     }
 
     impl Setup {
@@ -675,6 +747,7 @@ mod tests {
             Self {
                 bench,
                 fetch: Canned::default(),
+                key: new_key(),
             }
         }
 
@@ -685,6 +758,8 @@ mod tests {
                 "https://api.github.com/a/2",
                 format!("{hash}  axiom-x86_64\n").as_bytes(),
             );
+            self.fetch
+                .put("https://api.github.com/a/4", self.key.sign(binary).as_ref());
         }
 
         fn update(&self, exe: &str) -> SelfUpdate<'_> {
@@ -698,6 +773,7 @@ mod tests {
                 arch: "x86_64".to_owned(),
                 build_user: None,
                 source_repo: None,
+                release_key: Some(public(&self.key)),
                 unique: "t".to_owned(),
             }
         }
@@ -870,6 +946,99 @@ mod tests {
         );
         assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
         assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "");
+    }
+
+    #[test]
+    fn a_release_signed_with_another_key_installs_nothing() {
+        // V-193: whoever controls the release can change the file and its
+        // checksum, but not sign for our key.
+        let setup = Setup::new();
+        let binary = b"new binary";
+        setup.publish("v0.2.0", binary, &sha256_hex(binary));
+        setup.fetch.put(
+            "https://api.github.com/a/4",
+            new_key().sign(binary).as_ref(),
+        );
+        let mut out = Vec::new();
+        let error = setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Update, &mut out)
+            .unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("does not match axiom-x86_64 under the release key"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "");
+    }
+
+    #[test]
+    fn a_changed_file_with_a_fitting_checksum_and_the_old_signature_installs_nothing() {
+        let setup = Setup::new();
+        setup.publish("v0.2.0", b"new binary", &sha256_hex(b"new binary"));
+        setup
+            .fetch
+            .put("https://api.github.com/a/1", b"evil binary");
+        setup.fetch.put(
+            "https://api.github.com/a/2",
+            format!("{}  axiom-x86_64\n", sha256_hex(b"evil binary")).as_bytes(),
+        );
+        let mut out = Vec::new();
+        let error = setup
+            .update("usr/local/bin/axiom")
+            .run(Mode::Update, &mut out)
+            .unwrap_err();
+        assert!(
+            error.message().contains("under the release key"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+
+    #[test]
+    fn without_a_built_in_key_no_release_is_installed() {
+        let setup = Setup::new();
+        let binary = b"new binary";
+        setup.publish("v0.2.0", binary, &sha256_hex(binary));
+        let mut out = Vec::new();
+        let update = SelfUpdate {
+            release_key: None,
+            ..setup.update("usr/local/bin/axiom")
+        };
+        let error = update.run(Mode::Update, &mut out).unwrap_err();
+        assert!(
+            error.message().contains("No release key"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+
+    #[test]
+    fn a_release_without_a_signature_file_is_refused() {
+        let json = release_json("v0.2.0").replace("axiom-x86_64.sig", "other");
+        let error = parse_release(&json, "x86_64").unwrap_err();
+        assert!(
+            error.message().contains("no signature file"),
+            "{}",
+            error.message()
+        );
+    }
+
+    #[test]
+    fn the_key_file_is_read_by_its_first_line_without_a_comment() {
+        let hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        assert_eq!(
+            parse_release_key(&format!("# comment\n\n{hex}\n")).unwrap()[..3],
+            [0x00, 0x11, 0x22]
+        );
+        assert_eq!(parse_release_key("# only a comment\n"), None);
+        assert_eq!(parse_release_key("abcd"), None);
+        assert_eq!(parse_release_key(&hex.replace('0', "g")), None);
     }
 
     #[test]

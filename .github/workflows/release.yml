@@ -15,6 +15,9 @@ permissions:
 
 jobs:
   release:
+    # V-193: the signing key is a secret of this environment; with required
+    # reviewers there, it reaches a run only after the operator allowed it.
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -61,6 +64,18 @@ jobs:
           done
           dist/axiom-x86_64 version
           ls -l dist
+      - name: Sign (Ed25519, V-193)
+        env:
+          AXIOM_SIGNING_KEY: ${{ secrets.AXIOM_SIGNING_KEY }}
+        run: |
+          [ -n "$AXIOM_SIGNING_KEY" ] || { echo "AXIOM_SIGNING_KEY is not set (docs/betrieb.md, Release-Schlüssel)" >&2; exit 1; }
+          key=$(mktemp)
+          printf '%s\n' "$AXIOM_SIGNING_KEY" > "$key"
+          for name in axiom-x86_64 axiom-aarch64; do
+            openssl pkeyutl -sign -rawin -inkey "$key" -in "dist/$name" -out "dist/$name.sig"
+            [ "$(wc -c < "dist/$name.sig")" -eq 64 ]
+          done
+          rm -f "$key"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
