@@ -144,6 +144,27 @@ fn the_output_patterns_find_what_aio_calls_an_error() {
 }
 
 #[test]
+fn file_lines_of_the_borg_log_are_no_error_indication() {
+    // V-192: names of the user's files in the `--list` lines said "failed" or
+    // "error" and turned a good backup into a failure (and, through V-184, a
+    // blocked night).
+    let list =
+        "A /srv/docs/failed upload notes.txt\nM /srv/my error log/x\nd /srv/Could not sync\n";
+    let finished = "Backup finished successfully on 2026-12-20\n";
+    assert!(!borg_log_has_error(&format!("{list}{finished}")));
+    assert!(borg_log_has_error(&format!(
+        "{list}Backup failed\n{finished}"
+    )));
+    assert!(borg_log_has_error(&format!(
+        "E /srv/x\n{finished}error: boom\n"
+    )));
+    assert!(
+        borg_log_has_error("A /srv/a.txt\nFailed to prune\n"),
+        "real messages still count"
+    );
+}
+
+#[test]
 fn a_verified_backup_writes_the_marker() {
     let rig = Rig::new();
     healthy(&rig.bench.runner);

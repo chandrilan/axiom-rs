@@ -76,6 +76,24 @@ fn borg_error_pattern() -> &'static Regex {
     })
 }
 
+fn borg_file_line() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"^[AMUdbchsfxC?-] +/").expect("a valid pattern"))
+}
+
+/// Whether the log of the AIO Borg container reports a problem. The file
+/// lines of `--list` (`A /path`, `M /path`, ...) name files of the user and
+/// say nothing about the run: a file called "failed upload.txt" is no failure
+/// (V-192). The status `E` (a file that could not be read) stays.
+#[must_use]
+pub fn borg_log_has_error(log: &str) -> bool {
+    let judged: Vec<&str> = log
+        .lines()
+        .filter(|l| !borg_file_line().is_match(l))
+        .collect();
+    borg_error_pattern().is_match(&judged.join("\n"))
+}
+
 /// Whether an output of the AIO script reports a problem.
 #[must_use]
 pub fn output_has_error(text: &str) -> bool {
@@ -877,7 +895,7 @@ impl<'a> Control<'a> {
         if !log.contains("Backup finished successfully on") {
             return Err("The Borg backup script success message is missing.".to_owned());
         }
-        if borg_error_pattern().is_match(&log) {
+        if borg_log_has_error(&log) {
             return Err("The Borg backup log contains an error indication.".to_owned());
         }
         // Borg and its log confirm the backup; that is recorded now (V-145).
