@@ -1149,3 +1149,48 @@ fn the_file_count_of_an_archive_is_read_from_the_statistics() {
     assert_eq!(count(r#","nfiles":9"#), Some(9));
     assert_eq!(count(""), None);
 }
+
+#[test]
+fn a_service_called_rest_takes_the_leftover_paths_instead_of_a_second_archive() {
+    // 2026-12-20: the GitHub mirror is added as a target at run time and no
+    // service owns it; the second archive `...-rest` was refused by Borg
+    // ("Archive already exists", status 2) and the night's backup failed.
+    let lists = Lists {
+        targets: vec![
+            "/etc".to_owned(),
+            "/var/lib/axiom".to_owned(),
+            "/mnt/data-raid/github-mirror".to_owned(),
+        ],
+        compose: Vec::new(),
+        services: vec![service("rest", None, &["/etc", "/var/lib/axiom"], &[])],
+    };
+    let names: Vec<(String, Vec<String>)> = lists
+        .groups()
+        .iter()
+        .flat_map(|g| g.archives.iter())
+        .map(|a| (a.name.clone(), a.paths.clone()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![(
+            "rest".to_owned(),
+            vec![
+                "/etc".to_owned(),
+                "/var/lib/axiom".to_owned(),
+                "/mnt/data-raid/github-mirror".to_owned()
+            ]
+        )]
+    );
+    // Without such a service the leftovers still form their own `rest`.
+    let lists = Lists {
+        services: vec![service("web", None, &["/etc"], &[])],
+        ..lists
+    };
+    let names: Vec<String> = lists
+        .groups()
+        .iter()
+        .flat_map(|g| g.archives.iter())
+        .map(|a| a.name.clone())
+        .collect();
+    assert_eq!(names, ["web", "rest"]);
+}

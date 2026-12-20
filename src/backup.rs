@@ -241,18 +241,30 @@ impl Lists {
             .cloned()
             .collect();
         if !rest.is_empty() {
-            let excludes = owned
+            let excludes: Vec<String> = owned
                 .into_iter()
                 .filter(|o| rest.iter().any(|t| o.starts_with(&format!("{t}/"))))
                 .collect();
-            groups.push(Group {
-                compose: Vec::new(),
-                archives: vec![Archive {
-                    name: "rest".to_owned(),
-                    paths: rest,
-                    excludes,
-                }],
-            });
+            // A service of the operator may be called `rest` itself; a second
+            // archive of that name would make Borg refuse it ("already
+            // exists", 2026-12-20): what no service owns joins that archive.
+            let taken = groups
+                .iter_mut()
+                .flat_map(|g| g.archives.iter_mut())
+                .find(|a| a.name == "rest");
+            if let Some(archive) = taken {
+                archive.paths.extend(rest);
+                archive.excludes.extend(excludes);
+            } else {
+                groups.push(Group {
+                    compose: Vec::new(),
+                    archives: vec![Archive {
+                        name: "rest".to_owned(),
+                        paths: rest,
+                        excludes,
+                    }],
+                });
+            }
         }
         groups
     }
