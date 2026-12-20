@@ -4,8 +4,11 @@
 
 ## 0.4.3 (2026-12-20)
 
+- `fix(alerts)`: Die Sicherheitsleine („a job failed without an alert“) ist abgestuft: bei `nightly`, `backup`, `aio`, `borg`, `timeshift`, `updates` und `reboot` bleibt es sofort ein Alarm, bei allen anderen ist der erste Tag eine Info und erst der zweite in Folge ein Alarm (V-166).
+- `fix(aio)`: Ein vom AIO angekündigtes Mastercontainer-Update legt keine Beweisdatei und keinen Incident mehr an, solange das Warten auf den Ersatz-Container gelingt; sie entstehen erst, wenn es danach scheitert (V-167).
+- `fix(aio)`: Scheitert der Borg-Container von AIO, nennt der Alarm seine letzten Logzeilen (ohne Pfade), zum Beispiel „Did not find borg.config file in the mastercontainer volume“ (V-168).
 - `fix(report)`: Der Nachtbericht nennt auch nach gescheitertem AIO-Backup die neue Nextcloud-Version, und die Zeile „Containers“ behauptet nicht mehr, die Container seien vielleicht nicht aktualisiert worden, wenn AIO sie aktualisiert hat (V-169; Vorfall 2026-12-20).
-- `fix(aio)`: Das AIO-Skript läuft nur dann mit `AUTOMATIC_UPDATES=1`, wenn die letzte bestätigte AIO-Sicherung höchstens 36 Stunden alt ist; sonst sichert es nur und AIO aktualisiert seine Container nach der nächsten bestätigten Sicherung. AIO aktualisierte sonst seine Container auch nach einer gescheiterten Sicherung (V-170; Vorfall 2026-12-20: `borg.config` fehlte seit Tagen).
+- `fix(aio)`: Der erste Aufruf des AIO-Skripts sichert nur (ohne `AUTOMATIC_UPDATES`); der Aufruf, der die Container aktualisiert, folgt erst nach bestätigter Sicherung. AIO aktualisierte sonst seine Container auch nach einer gescheiterten Sicherung (V-170; Vorfall 2026-12-20: `borg.config` fehlte). Der zweite Aufruf sichert noch einmal, kurz, weil Borg unveränderte Daten findet.
 
 ## 0.4.2 (2026-12-20)
 

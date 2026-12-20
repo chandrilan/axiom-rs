@@ -657,6 +657,33 @@ impl<'a> Control<'a> {
         self.verify_borg_result(started)
     }
 
+    /// A failure after the wait for an announced update: the evidence is kept
+    /// now (V-167).
+    fn late(&self, output: &str, started: i64, reason: String) -> String {
+        let note = self.keep_evidence(output, &reason, started);
+        format!("{reason}{note}")
+    }
+
+    /// What the Borg container said last, for the alert (V-168): up to three
+    /// lines of its log without any line that names a path.
+    fn borg_hint(&self, started: i64) -> String {
+        let Some(log) = self.borg_log(started) else {
+            return String::new();
+        };
+        let mut lines: Vec<&str> = log
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.contains('/'))
+            .collect();
+        let skip = lines.len().saturating_sub(3);
+        lines.drain(..skip);
+        if lines.is_empty() {
+            String::new()
+        } else {
+            format!(" The Borg container said: {}", lines.join(" "))
+        }
+    }
+
     /// The whole Borg log since `started` (an error far from the end must not
     /// be cut off); not logged, it may hold backup paths.
     fn borg_log(&self, started: i64) -> Option<String> {
@@ -747,8 +774,13 @@ impl<'a> Control<'a> {
                     v.to_owned()
                 }
             };
+            let hint = if code == "0" {
+                String::new()
+            } else {
+                self.borg_hint(started)
+            };
             return Err(format!(
-                "The AIO Borg container did not report a successful stopped state (running={}, exit status={}, finished={}).",
+                "The AIO Borg container did not report a successful stopped state (running={}, exit status={}, finished={}).{hint}",
                 show(&running),
                 show(&code),
                 show(&at)
@@ -903,22 +935,6 @@ impl<'a> Control<'a> {
         }
     }
 
-    /// A confirmed AIO backup of the last 36 hours exists (V-170).
-    fn recent_backup(&self) -> bool {
-        let file = self.env.paths.aio_success_file();
-        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
-        let stamp = regular
-            .then(|| std::fs::read_to_string(&file).ok())
-            .flatten()
-            .and_then(|text| {
-                text.lines()
-                    .find_map(|l| l.strip_prefix("timestamp=").map(str::to_owned))
-            })
-            .and_then(|v| v.parse::<i64>().ok());
-        let now = self.env.now;
-        stamp.is_some_and(|s| s <= now && now - s <= 36 * 3600)
-    }
-
     /// Runs the documented daily-backup interface of the mastercontainer.
     /// It may replace itself during `AUTOMATIC_UPDATES`; a retry follows only
     /// after an explicit update message, a changed container id and a ready
@@ -928,6 +944,21 @@ impl<'a> Control<'a> {
     /// The reason why no confirmed backup exists.
     #[allow(clippy::too_many_lines)]
     pub fn daily_backup(&self, _held: Held<'_>) -> std::result::Result<String, String> {
+        // V-170: AIO's script updates the containers even after a failed
+        // backup. So the first call only backs up (no `AUTOMATIC_UPDATES`);
+        // the updating call follows only after that backup is confirmed. The
+        // second backup is small: Borg finds the data unchanged.
+        self.backup_phase(false)?;
+        self.backup_phase(true).map_err(|reason| {
+            format!(
+                "The AIO backup is confirmed, but the following call that updates the containers failed: {reason}"
+            )
+        })
+    }
+
+    /// One run of the AIO script, with or without its container updates.
+    #[allow(clippy::too_many_lines)]
+    fn backup_phase(&self, updates: bool) -> std::result::Result<String, String> {
         let logger = self.env.logger;
         if let Some((_, reason)) = storage::disk_full(
             self.env.runner,
@@ -938,15 +969,6 @@ impl<'a> Control<'a> {
         }
         if !self.wait_until_idle(60, Duration::from_secs(30), 0).ready {
             return Err("AIO did not reach idle before the daily backup.".to_owned());
-        }
-        // V-170: AIO's script goes on to update the containers even when its
-        // backup failed. It may do so only while the last confirmed AIO backup
-        // is recent; otherwise this run is a backup only.
-        let updates = self.recent_backup();
-        if !updates {
-            logger.warn(
-                "The last confirmed AIO backup is older than 36 hours: this run only backs up; AIO updates its containers after the next confirmed backup.",
-            );
         }
         for attempt in 1..=ATTEMPTS {
             let Some(before) = self.master_id() else {
@@ -998,24 +1020,31 @@ impl<'a> Control<'a> {
                 }
                 Err(reason) => reason,
             };
-            let note = self.keep_evidence(
-                &text,
-                &format!("{verify_reason} (daily-backup command status: {status})"),
-                started,
-            );
+            // V-167: an interrupted call after an announced update is the
+            // expected way; the evidence is kept only if the wait fails.
+            let resumes = status != 0 && announced && attempt < ATTEMPTS;
+            let note = if resumes {
+                String::new()
+            } else {
+                self.keep_evidence(
+                    &text,
+                    &format!("{verify_reason} (daily-backup command status: {status})"),
+                    started,
+                )
+            };
             // AIO prints the update line on every automatic-update run,
             // whether or not a new mastercontainer exists; only an
             // interrupted call shows that it is being replaced.
-            if attempt == ATTEMPTS || status == 0 || !announced {
+            if !resumes {
                 return Err(format!(
                     "{verify_reason} (daily-backup command status: {status}).{note}"
                 ));
             }
             logger.info("The AIO script announced a mastercontainer update and was interrupted; waiting up to 10 minutes for the replacement.");
             if !self.wait_for_master_replacement(&before, 60, Duration::from_secs(10), false) {
-                return Err(format!(
+                return Err(self.late(&text, started, format!(
                     "{verify_reason}; the announced AIO mastercontainer self-update did not produce a replacement that answers; no backup retry was started."
-                ));
+                )));
             }
             // Who finishes the interrupted run: with AIO's own schedule on,
             // AIO resumes it at once by itself and a second call would run
@@ -1028,21 +1057,23 @@ impl<'a> Control<'a> {
                             self.record_or_warn();
                             Ok("AIO resumed the daily backup itself after its mastercontainer update; Borg exited successfully during this run, and AIO returned to idle with healthy Apache.".to_owned())
                         }
-                        Err(reason) => Err(format!(
-                            "After the AIO mastercontainer self-update: {reason}"
+                        Err(reason) => Err(self.late(
+                            &text,
+                            started,
+                            format!("After the AIO mastercontainer self-update: {reason}"),
                         )),
                     };
                 }
                 Some(false) => {
                     let Some(replacement) = self.master_id() else {
-                        return Err(format!(
+                        return Err(self.late(&text, started, format!(
                             "{verify_reason}; after the AIO mastercontainer self-update the mastercontainer ID could not be read; no backup retry was started."
-                        ));
+                        )));
                     };
                     if !self.wait_for_master_ready(&replacement, 60, Duration::from_secs(10)) {
-                        return Err(format!(
+                        return Err(self.late(&text, started, format!(
                             "{verify_reason}; after the AIO mastercontainer self-update the Borg container did not stop; no backup retry was started."
-                        ));
+                        )));
                     }
                     logger.info(&format!(
                         "AIO's own daily-backup schedule is off; running the AIO script a second time, as AIO asks after a mastercontainer update (attempt {} of {ATTEMPTS}).",
@@ -1050,9 +1081,9 @@ impl<'a> Control<'a> {
                     ));
                 }
                 None => {
-                    return Err(format!(
+                    return Err(self.late(&text, started, format!(
                         "{verify_reason}; after the AIO mastercontainer self-update it could not be determined whether AIO resumes the backup itself; no backup retry was started."
-                    ));
+                    )));
                 }
             }
         }

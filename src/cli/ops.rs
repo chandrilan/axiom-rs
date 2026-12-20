@@ -296,13 +296,58 @@ pub(super) fn unreported_failure(
     };
     let text = format!("`axiom {command}` ended with status {code} and sent no alert: {reason}");
     services.logger.error(&text);
+    let (level, text) = grade_unreported(paths, clock.now, command, &text);
     let http = UreqHttp::new();
     if let Ok(notifier) = notifier(&services, paths, &http, &crate::record::Facts::none()) {
-        notifier.notify(
-            crate::notify::Level::Alert,
-            "AXIOM: a job failed without an alert",
-            &text,
-            None,
+        notifier.notify(level, "AXIOM: a job failed without an alert", &text, None);
+    }
+}
+
+/// Jobs whose silent failure is always an alert (V-166).
+const CRITICAL_JOBS: [&str; 7] = [
+    "nightly",
+    "backup",
+    "aio",
+    "borg",
+    "timeshift",
+    "updates",
+    "reboot",
+];
+
+/// A silent failure of a critical job alerts at once; one of the others is
+/// an info the first day and an alert from the second day in a row (V-166).
+fn grade_unreported(
+    paths: &Paths,
+    now: i64,
+    command: &str,
+    text: &str,
+) -> (crate::notify::Level, String) {
+    let job = command.split_whitespace().next().unwrap_or("");
+    if CRITICAL_JOBS.contains(&job) {
+        return (crate::notify::Level::Alert, text.to_owned());
+    }
+    crate::streak::level_after(paths, &format!("silent-failure-{job}"), now, text, 2)
+}
+
+#[cfg(test)]
+mod grade_tests {
+    use super::*;
+    use crate::notify::Level;
+
+    #[test]
+    fn a_critical_job_alerts_at_once_and_the_others_on_the_second_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        let day = 86_400;
+        let t = 20_000 * day + 3 * 3600;
+        assert_eq!(
+            grade_unreported(&paths, t, "backup run", "x").0,
+            Level::Alert
+        );
+        assert_eq!(grade_unreported(&paths, t, "dyndns", "x").0, Level::Info);
+        assert_eq!(
+            grade_unreported(&paths, t + day, "dyndns", "x").0,
+            Level::Alert
         );
     }
 }

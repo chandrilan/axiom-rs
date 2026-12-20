@@ -76,14 +76,6 @@ fn disk(b: &Bench, percent: u32) {
     );
 }
 
-/// A confirmed AIO backup at `stamp`: without a recent one the script runs
-/// without `AUTOMATIC_UPDATES` (V-170).
-fn write_marker(bench: &Bench, stamp: i64) {
-    let file = bench.paths.aio_success_file();
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, format!("format=1\ntimestamp={stamp}\n")).unwrap();
-}
-
 struct Rig {
     bench: Bench,
     facts: Facts,
@@ -102,7 +94,6 @@ impl Rig {
             .repository("aio-borg", crate::lock::Mode::Exclusive)
             .unwrap()
             .unwrap();
-        write_marker(&bench, NOW - 3600);
         Self {
             bench,
             facts: Facts::none(),
@@ -164,7 +155,7 @@ fn a_verified_backup_writes_the_marker() {
         "x\nDaily backup script has finished\n",
     );
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got.as_deref(),
@@ -213,7 +204,7 @@ fn a_backup_confirmed_by_borg_keeps_its_marker_when_aio_stays_unhealthy() {
         trigger: BACKUP,
         switched: AtomicBool::new(false),
     };
-    let got = rig.with(&runner, |c, held| c.daily_backup(held));
+    let got = rig.with(&runner, |c, held| c.backup_phase(true));
     let reason = got.unwrap_err();
     assert!(
         reason.contains("confirmed by Borg, but AIO did not return"),
@@ -228,7 +219,7 @@ fn a_full_disk_stops_the_backup_before_it_starts() {
     healthy(&rig.bench.runner);
     disk(&rig.bench, 98);
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     let mount = rig.bench.paths.backup_mount();
     assert_eq!(
@@ -259,7 +250,7 @@ fn an_error_in_the_script_output_is_not_a_backup_and_the_evidence_is_kept() {
         "error: boom\nDaily backup script has finished\n",
     );
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
@@ -268,11 +259,7 @@ fn an_error_in_the_script_output_is_not_a_backup_and_the_evidence_is_kept() {
                 .to_owned()
         )
     );
-    // The marker of the earlier backup stays as it was.
-    assert_eq!(
-        std::fs::read_to_string(rig.bench.paths.aio_success_file()).unwrap(),
-        format!("format=1\ntimestamp={}\n", NOW - 3600)
-    );
+    assert!(!rig.bench.paths.aio_success_file().exists());
     let evidence = rig.bench.paths.root().join("var/lib/axiom/evidence");
     let kept = std::fs::read_dir(evidence).map_or(0, Iterator::count);
     assert_eq!(kept, 1);
@@ -285,7 +272,7 @@ fn a_missing_completion_message_is_not_a_backup() {
     disk(&rig.bench, 40);
     answer(&rig.bench.runner, BACKUP, 0, "nothing\n");
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
@@ -314,7 +301,7 @@ fn a_borg_container_that_finished_before_the_run_is_not_this_backup() {
         "Daily backup script has finished\n",
     );
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     assert_eq!(
         got,
@@ -350,7 +337,7 @@ fn borg_errors_and_a_missing_success_line_are_not_a_backup() {
             "Daily backup script has finished\n",
         );
         let got = rig
-            .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+            .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
             .map_err(|e| crate::testing::headline(&e).to_owned());
         assert_eq!(
             got,
@@ -389,7 +376,7 @@ fn a_killed_call_is_never_retried() {
     disk(&rig.bench, 40);
     answer(&rig.bench.runner, BACKUP, 137, "partial\n");
     let got = rig
-        .with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held))
+        .with(rig.bench.runner.as_ref(), |c, held| c.backup_phase(true))
         .map_err(|e| crate::testing::headline(&e).to_owned());
     let reason = got.unwrap_err();
     assert!(
@@ -447,11 +434,14 @@ fn a_mastercontainer_self_update_with_aios_own_schedule_is_waited_for() {
         trigger: BACKUP,
         switched: AtomicBool::new(false),
     };
-    let got = rig.with(&runner, |c, held| c.daily_backup(held));
+    let got = rig.with(&runner, |c, held| c.backup_phase(true));
     assert!(
         got.unwrap()
             .starts_with("AIO resumed the daily backup itself")
     );
+    // V-167: the announced update that goes well leaves no evidence/incident.
+    let evidence = rig.bench.paths.root().join("var/lib/axiom/evidence");
+    assert_eq!(std::fs::read_dir(evidence).map_or(0, Iterator::count), 0);
     // "not running" before it was ever seen running is not "finished": the
     // lock file is looked at for the whole grace period (V-068)
     let looks = after
@@ -501,7 +491,7 @@ fn with_no_own_schedule_after_a_self_update_the_script_runs_again() {
         trigger: BACKUP,
         switched: AtomicBool::new(false),
     };
-    let got = rig.with(&runner, |c, held| c.daily_backup(held));
+    let got = rig.with(&runner, |c, held| c.backup_phase(true));
     // the log route of the second attempt carries a later start time, so the run ends unconfirmed here
     assert!(got.is_err());
     let runs = after
@@ -850,23 +840,21 @@ All archives:                1.00 TB              1.00 TB            900.00 GB\n
 }
 
 #[test]
-fn without_a_recent_confirmed_backup_aio_does_not_update_its_containers() {
+fn the_containers_are_updated_only_after_a_confirmed_backup() {
     // 2026-12-20: AIO's script updated ten containers although its backup had
-    // failed for days (no borg.config): the flag is only set after a recent
-    // confirmed backup (V-170).
+    // failed (no borg.config): the first call is a backup only (V-170).
+    let backup_only = "docker exec --env DAILY_BACKUP=1 --env SEND_SUCCESS_NOTIFICATIONS=0 nextcloud-aio-mastercontainer /daily-backup.sh";
     let rig = Rig::new();
-    write_marker(&rig.bench, NOW - 37 * 3600);
     healthy(&rig.bench.runner);
     disk(&rig.bench, 40);
-    let backup_only = "docker exec --env DAILY_BACKUP=1 --env SEND_SUCCESS_NOTIFICATIONS=0 nextcloud-aio-mastercontainer /daily-backup.sh";
     answer(
         &rig.bench.runner,
         backup_only,
         0,
-        "x\nDaily backup script has finished\n",
+        "Daily backup script has started\nDid not find borg.config\n",
     );
     let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
-    assert!(got.is_ok(), "{got:?}");
+    assert!(got.is_err(), "{got:?}");
     let calls: Vec<String> = rig
         .bench
         .runner
@@ -879,4 +867,26 @@ fn without_a_recent_confirmed_backup_aio_does_not_update_its_containers() {
         !calls.iter().any(|c| c.contains("AUTOMATIC_UPDATES")),
         "{calls:?}"
     );
+}
+
+#[test]
+fn the_borg_containers_own_words_reach_the_failure() {
+    // V-168: "Did not find borg.config…" is what the operator has to read.
+    let rig = Rig::new();
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 40);
+    answer(&rig.bench.runner, BORG, 0, "false 1 2026-12-20T02:33:02Z\n");
+    answer(
+        &rig.bench.runner,
+        &format!("docker logs --since {NOW} --tail all nextcloud-aio-borgbackup"),
+        0,
+        "Performing backup...\nDid not find borg.config file in the mastercontainer volume.\nCannot create a backup as this is wrong.\n/nextcloud_aio_volumes/x\n",
+    );
+    let got = rig.with(rig.bench.runner.as_ref(), |c, _| c.verify_borg_result(NOW));
+    let message = got.unwrap_err();
+    assert!(
+        message.contains("The Borg container said: Performing backup... Did not find borg.config file in the mastercontainer volume. Cannot create a backup as this is wrong."),
+        "{message}"
+    );
+    assert!(!message.contains("nextcloud_aio_volumes"), "{message}");
 }
