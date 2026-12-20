@@ -7,8 +7,8 @@
 #
 # The files are named like `axiom --self-update` expects them:
 #   axiom-<arch> and axiom-<arch>.sha256
-# Needs: the musl targets (rustup, or on Fedora the rust-std-static-<target> packages), a linker for aarch64 (for example
-# gcc-aarch64-linux-gnu, or cargo-zigbuild with CARGO=...), and gh for --publish.
+# Needs: the musl targets (rustup, or on Fedora the rust-std-static-<target> packages), cargo-zigbuild with zig (pip install ziglang;
+# without it a musl-capable C compiler and a linker for aarch64 are needed), and gh for --publish.
 set -euo pipefail
 
 version="${1:-}"
@@ -47,8 +47,14 @@ for target in "${targets[@]}"; do
         echo "The standard library for $target is missing (Fedora: sudo dnf install rust-std-static-$target)." >&2
         exit 1
     fi
-    export "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER=${LINKER_PREFIX:-}$([[ "$arch" == aarch64 ]] && echo aarch64-linux-gnu-gcc || echo gcc)"
-    cargo build --release --locked --target "$target"
+    # The bundled SQLite is C code: it must be compiled against musl, which
+    # `cargo zigbuild` (zig as the C compiler and linker) does for both targets.
+    if cargo zigbuild --help >/dev/null 2>&1; then
+        cargo zigbuild --release --locked --target "$target"
+    else
+        export "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER=${LINKER_PREFIX:-}$([[ "$arch" == aarch64 ]] && echo aarch64-linux-gnu-gcc || echo gcc)"
+        cargo build --release --locked --target "$target"
+    fi
     name="axiom-${arch}"
     cp "target/$target/release/axiom" "dist/$name"
     (cd dist && sha256sum "$name" >"$name.sha256")
