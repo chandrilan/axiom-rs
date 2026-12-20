@@ -517,6 +517,27 @@ fn a_broken_export_directory_is_not_repaired_by_creating_folders() {
 }
 
 #[test]
+fn a_running_full_check_postpones_the_pull_without_an_alert() {
+    // V-150
+    let rig = rig();
+    let pid = std::process::id();
+    std::fs::create_dir_all(rig.bench.paths.proc_dir().join(pid.to_string())).unwrap();
+    let now = || NOW;
+    let _hold = crate::repohold::begin(&rig.bench.paths, &now, 36_000).unwrap();
+    let error = rig.serve().unwrap_err();
+    assert!(error.message().contains("postponed"), "{}", error.message());
+    assert!(rig.subjects().is_empty());
+    assert!(
+        !rig.bench
+            .runner
+            .calls()
+            .iter()
+            .any(|c| c.program == "mount"),
+        "nothing is mounted"
+    );
+}
+
+#[test]
 fn a_mount_left_over_from_an_earlier_session_refuses_the_new_one() {
     let rig = rig();
     let target = rig.bench.paths.offsite_export_dir().join("nextcloud-aio");

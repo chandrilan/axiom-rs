@@ -72,8 +72,20 @@ pub fn bump(paths: &Paths, key: &str, now: i64) -> u32 {
 /// report) the first nights, an alert from the `ALERT_AFTER`-th night on.
 #[must_use]
 pub fn level(paths: &Paths, key: &str, now: i64, text: &str) -> (Level, String) {
+    level_after(paths, key, now, text, ALERT_AFTER)
+}
+
+/// Like [`level`], with the night from which it is an alert.
+#[must_use]
+pub fn level_after(
+    paths: &Paths,
+    key: &str,
+    now: i64,
+    text: &str,
+    alert_from: u32,
+) -> (Level, String) {
     let nights = bump(paths, key, now);
-    if nights >= ALERT_AFTER {
+    if nights >= alert_from {
         (
             Level::Alert,
             format!("{text}\n\nThis is the {nights}th night in a row."),

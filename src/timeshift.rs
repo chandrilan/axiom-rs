@@ -24,7 +24,6 @@ use crate::exec::{
 };
 use crate::job::Env;
 use crate::lock::MaintenanceLock;
-use crate::notify::Level;
 use crate::paths::Paths;
 use crate::record::Evidence;
 use crate::storage;
@@ -267,12 +266,16 @@ impl Failure<'_> {
         if env.facts.active() {
             env.facts.add(env.logger, "timeshift_warning", &reason);
         } else {
-            env.notify.notify(
-                Level::Alert,
-                "AXIOM: Timeshift snapshot failed",
+            // V-157: one failed night is a line in the report; the second in a row is an alert.
+            let (urgency, text) = crate::streak::level_after(
+                env.paths,
+                "timeshift-failed",
+                env.now,
                 &format!("{} {consequence}", crate::error::sentence(&reason)),
-                None,
+                2,
             );
+            env.notify
+                .notify(urgency, "AXIOM: Timeshift snapshot failed", &text, None);
         }
         Error::failure(title)
     }

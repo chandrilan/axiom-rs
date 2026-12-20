@@ -130,6 +130,19 @@ fn a_completed_data_verification_is_announced() {
 }
 
 #[test]
+fn a_second_check_during_a_full_one_is_skipped_without_a_message() {
+    // V-150
+    let rig = rig();
+    let pid = std::process::id();
+    std::fs::create_dir_all(rig.bench.paths.proc_dir().join(pid.to_string())).unwrap();
+    let now = || 1_796_899_100;
+    let _hold = crate::repohold::begin(&rig.bench.paths, &now, 36_000).unwrap();
+    rig.run(Some(Depth::Quick)).unwrap();
+    assert!(rig.subjects().is_empty());
+    assert!(rig.record("aio-borg").is_empty());
+}
+
+#[test]
 fn the_mode_follows_the_date_when_none_is_given() {
     let rig = rig();
     rig.run(None).unwrap();

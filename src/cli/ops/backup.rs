@@ -55,6 +55,10 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
 pub(in crate::cli) fn aio_backup(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
     use crate::updates::Updates;
     crate::exec::require_tools(PRODUCTION_PATH, DryCommand::AioBackup.tools())?;
+    // V-150: a full repository check holds the AIO repository for hours.
+    if let Some(reason) = crate::repohold::reason(paths, &clock.zone) {
+        return Err(Error::failure(format!("AIO backup postponed: {reason}.")));
+    }
     let hostname = services
         .config
         .text("HOSTNAME")

@@ -645,12 +645,18 @@ impl Offsite<'_> {
             "The offsite pull was refused.",
             Some(reason),
         );
-        env.notify.notify(
-            Level::Alert,
-            "AXIOM offsite transfer refused",
-            &format!("{reason} The Pi pull was not served; no new offsite snapshot will be created for it."),
-            None,
+        // V-157: a refused pull is retried by the Pi; the second day in a row is an alert.
+        let (urgency, text) = crate::streak::level_after(
+            env.paths,
+            "offsite-refused",
+            env.now,
+            &format!(
+                "{reason} The Pi pull was not served; no new offsite snapshot will be created for it."
+            ),
+            2,
         );
+        env.notify
+            .notify(urgency, "AXIOM offsite transfer refused", &text, None);
         let mut evidence = Evidence::begin(reason, env.logger.run_id().as_str());
         evidence.add_text(
             "request",
@@ -731,6 +737,17 @@ impl Offsite<'_> {
             );
             return Err(Error::failure("Another offsite session is active."));
         };
+        // V-150: a full repository check holds the repositories for hours; the
+        // Pi pulls again later, nobody needs to be alarmed.
+        if let Some(reason) = crate::repohold::reason(env.paths, &env.zone) {
+            env.logger
+                .info(&format!("Offsite transfer postponed: {reason}."));
+            self.history(&[("st", json!("paused"))], "offg");
+            eprint_line(&format!("axiom: offsite transfer postponed: {reason}"));
+            return Err(Error::failure(format!(
+                "Offsite transfer postponed: {reason}."
+            )));
+        }
         let granted = match self.acquire() {
             Ok(granted) => granted,
             Err(refusal) => return Err(self.refuse(&refusal.reason, request)),

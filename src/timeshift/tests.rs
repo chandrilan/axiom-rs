@@ -287,7 +287,8 @@ fn every_failure_leaves_evidence_an_incident_and_an_alert() {
     );
     let sent = w.notify.sent();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].0, Level::Alert);
+    // V-157: the first night is a report line, not an alert.
+    assert_eq!(sent[0].0, crate::notify::Level::Info);
     assert_eq!(sent[0].1, "AXIOM: Timeshift snapshot failed");
     assert_eq!(
         sent[0].2,
@@ -1099,7 +1100,7 @@ fn a_crash_on_every_attempt_fails_with_the_kernel_messages_as_evidence() {
     );
     let sent = w.notify.sent();
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(sent[0].0, crate::notify::Level::Info);
     let evidence_dir = w.bench.paths.state_dir().join("evidence");
     let file = std::fs::read_dir(evidence_dir)
         .unwrap()
@@ -1238,4 +1239,21 @@ fn the_plan_of_pauses_is_read_from_seconds_and_bad_plans_count_as_unset() {
     for bad in ["", "0", "7201", "a,b", "1,2,3,4,5,6,7", "10,,20"] {
         assert_eq!(parse_pauses(bad), None, "{bad:?}");
     }
+}
+
+#[test]
+fn the_second_failed_night_in_a_row_is_an_alert() {
+    // V-157
+    let w = World::new();
+    let mut runner = FakeTimeshift::new(&w);
+    runner.create_code = 3;
+    for night in 0..2 {
+        let env = w.env(&runner, NOW + night * 86_400, berlin());
+        let _ = snapshot_pausing(&env, &w.settings, &w.lock(), |_| {}).unwrap_err();
+    }
+    let sent = w.notify.sent();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0].0, crate::notify::Level::Info);
+    assert_eq!(sent[1].0, crate::notify::Level::Alert);
+    assert!(sent[1].2.contains("2th night in a row"), "{}", sent[1].2);
 }

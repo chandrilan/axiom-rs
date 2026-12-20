@@ -768,6 +768,13 @@ impl<'a> BorgCheck<'a> {
             let stamp = jiff::Timestamp::from_second((self.clock)()).unwrap_or_default();
             Depth::for_date(env.zone.to_datetime(stamp).date())
         });
+        // V-150: a second check during a full one is no failure and no alert.
+        if let Some(reason) = crate::repohold::reason(env.paths, &env.zone) {
+            env.logger.info(&format!(
+                "Borg integrity check skipped: {reason}; it is running already."
+            ));
+            return Ok(());
+        }
         env.logger
             .info(&format!("Borg integrity check, mode: {}.", depth.as_str()));
         let (mut failed, mut deferred) = (false, false);
