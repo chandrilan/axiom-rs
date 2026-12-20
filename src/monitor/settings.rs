@@ -9,8 +9,8 @@ const RANGES: [(&str, u64, u64, u64); 8] = [
     ("MONITOR_MAINT_GRACE_MINUTES", 15, 0, 120),
     ("MISSED_RUN_HOURS", 26, 25, 168),
     ("OFFSITE_PULL_OVERDUE_SECONDS", 259_200, 43_200, 604_800),
-    ("NIGHTLY_RUNTIME_WARN_FACTOR", 2, 2, 10),
-    ("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", 60, 10, 720),
+    ("NIGHTLY_RUNTIME_WARN_FACTOR", 3, 2, 10),
+    ("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", 120, 10, 720),
     ("LOAD_MINUTES", 30, 10, 720),
 ];
 
@@ -53,8 +53,8 @@ impl Default for Settings {
             maint_grace_minutes: 15,
             missed_run_hours: 26,
             offsite_pull_overdue: 259_200,
-            runtime_factor: 2,
-            runtime_margin_minutes: 60,
+            runtime_factor: 3,
+            runtime_margin_minutes: 120,
             load_minutes: 30,
         }
     }
@@ -90,8 +90,8 @@ impl Settings {
             maint_grace_minutes: value("MONITOR_MAINT_GRACE_MINUTES"),
             missed_run_hours: value("MISSED_RUN_HOURS"),
             offsite_pull_overdue: value("OFFSITE_PULL_OVERDUE_SECONDS"),
-            runtime_factor: 2,
-            runtime_margin_minutes: 60,
+            runtime_factor: 3,
+            runtime_margin_minutes: 120,
             load_minutes: value("LOAD_MINUTES"),
         };
         settings.runtime_factor = value("NIGHTLY_RUNTIME_WARN_FACTOR");

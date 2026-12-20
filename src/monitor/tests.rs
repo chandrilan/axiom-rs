@@ -2408,3 +2408,48 @@ fn a_silent_docker_daemon_is_left_to_the_docker_check() {
     let results = run_checks(&b, false);
     assert!(find(&results, "backup:coverage").ok);
 }
+
+#[test]
+fn a_long_run_is_fine_while_borg_reads_and_an_alarm_when_it_stands_still() {
+    // V-165
+    let b = server();
+    let at = |now: i64| {
+        std::sync::Arc::new(Ctx {
+            paths: b.paths.clone(),
+            runner: b.runner.clone(),
+            settings: Settings::default(),
+            list: MonitorList::from_config(&crate::lists::config_file(&b.paths)),
+            options: Options {
+                timeshift_enabled: Some(true),
+                hostname: "srv".to_owned(),
+                long_run_limit: 3600,
+                ..Options::default()
+            },
+            zone: berlin(),
+            now,
+            started_by_tick: false,
+            deadline: std::time::Duration::from_secs(30),
+        })
+    };
+    b.write("proc/4242/stat", "x");
+    b.write(
+        "var/lib/axiom/active-run",
+        &format!(
+            "format = 1\nrun_id = \"r\"\nboot_id = \"unknown\"\npid = 4242\nstarted_at = {}\nphase = \"borg-create\"\nstatus = \"running\"\n",
+            NOW - 7200
+        ),
+    );
+    let duration = |now: i64| find(&checks::collect(&at(now)), "run:duration").ok;
+    // No borg process at all: the limit counts.
+    assert!(!duration(NOW));
+    b.write("proc/100/comm", "borg\n");
+    b.write("proc/100/io", "rchar: 1000\nwchar: 5\n");
+    assert!(duration(NOW), "borg is alive: first sight is progress");
+    assert!(
+        duration(NOW + 600),
+        "no growth for ten minutes is no stall yet"
+    );
+    assert!(!duration(NOW + 2400), "no growth for 40 minutes is a stall");
+    b.write("proc/100/io", "rchar: 999999\nwchar: 5\n");
+    assert!(duration(NOW + 2500), "reading again");
+}

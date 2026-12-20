@@ -133,6 +133,12 @@ pub const ITEMS: &[Item] = &[
         "since when a process AXIOM did not start holds the repository",
     ),
     item(
+        "run-progress",
+        State,
+        "monitor",
+        "read counter of borg during a long run (V-165): alarm only when it stands still",
+    ),
+    item(
         "coverage-checked",
         State,
         "coverage",

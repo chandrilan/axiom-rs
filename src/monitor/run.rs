@@ -238,8 +238,8 @@ pub fn prepare(
                 options.long_run_limit = crate::history::runtime_limit(
                     &history,
                     now,
-                    i64::try_from(settings.runtime_factor).unwrap_or(2),
-                    i64::try_from(settings.runtime_margin_minutes).unwrap_or(60),
+                    i64::try_from(settings.runtime_factor).unwrap_or(3),
+                    i64::try_from(settings.runtime_margin_minutes).unwrap_or(120),
                     options.long_run_limit,
                 );
             }

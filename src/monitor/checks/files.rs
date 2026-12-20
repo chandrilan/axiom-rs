@@ -99,7 +99,14 @@ pub(super) fn run_marker(ctx: &Ctx) -> Vec<CheckResult> {
             let limit = ctx.options.long_run_limit;
             let warn_at = crate::timefmt::clock_today(ctx.now, &ctx.zone, &ctx.options.warn_at)
                 .or_else(|| crate::timefmt::clock_today(ctx.now, &ctx.zone, "08:00"));
-            if info.started > 0 && ctx.now - info.started > limit {
+            if info.started > 0
+                && ctx.now - info.started > limit
+                && ctx.now - info.started <= HARD_RUN_LIMIT
+                && borg_is_reading(ctx)
+            {
+                // V-165: long, but working (a one-off large change of the data).
+                out.push(CheckResult::ok("run:duration"));
+            } else if info.started > 0 && ctx.now - info.started > limit {
                 out.push(CheckResult::fail_now(
                     "run:duration",
                     &format!(
@@ -914,4 +921,56 @@ pub(super) fn coverage(ctx: &Ctx) -> Vec<CheckResult> {
             2,
         )],
     }
+}
+
+/// A run is never fine for longer than this, however much it reads (V-165).
+const HARD_RUN_LIMIT: i64 = 43_200;
+
+/// How long the read counter of `borg` may stand still before the run counts as hanging.
+const STALL_SECONDS: i64 = 30 * 60;
+
+/// V-165: whether a `borg` process is alive and has read more since the
+/// last look (or less than `STALL_SECONDS` ago). The sample is kept in
+/// `run-progress`: `rchar=<bytes>` and `moved=<epoch of the last growth>`.
+fn borg_is_reading(ctx: &Ctx) -> bool {
+    let mut total: u64 = 0;
+    let mut alive = false;
+    let Ok(entries) = fs::read_dir(ctx.paths.proc_dir()) else {
+        return false;
+    };
+    for entry in entries.filter_map(std::result::Result::ok) {
+        let dir = entry.path();
+        let is_borg = fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim() == "borg");
+        if !is_borg {
+            continue;
+        }
+        alive = true;
+        total += fs::read_to_string(dir.join("io"))
+            .ok()
+            .and_then(|io| {
+                io.lines()
+                    .find_map(|l| {
+                        l.strip_prefix("rchar:")
+                            .map(|v| v.trim().parse::<u64>().ok())
+                    })
+                    .flatten()
+            })
+            .unwrap_or(0);
+    }
+    if !alive {
+        return false;
+    }
+    let file = state_file(&ctx.paths, "run-progress");
+    let before = read_value(&file, "rchar").and_then(|v| v.parse::<u64>().ok());
+    let moved_before = read_epoch(&file, "moved");
+    let moved = match (before, moved_before) {
+        (Some(old), Some(at)) if total <= old => at,
+        _ => ctx.now,
+    };
+    let _ = crate::fsutil::write_atomic(
+        &file,
+        format!("rchar={total}\nmoved={moved}\n").as_bytes(),
+        0o600,
+    );
+    ctx.now - moved <= STALL_SECONDS
 }
