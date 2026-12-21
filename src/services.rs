@@ -387,6 +387,7 @@ impl<'a> Managed<'a> {
             .filter(|(f, s)| !s.is_empty() && files.contains(f))
             .map(|(f, _)| f.clone())
             .collect();
+        let mut stopped = Vec::new();
         for file in todo {
             self.phase("stopping-services");
             if !self.step(&file, Step::Stopping) {
@@ -407,6 +408,14 @@ impl<'a> Managed<'a> {
             if !self.step(&file, Step::Stopped) {
                 return false;
             }
+            stopped.push(project_name(&file));
+        }
+        if !stopped.is_empty() {
+            self.env.logger.info(&format!(
+                "Stopped {} Compose project(s): {}.",
+                stopped.len(),
+                stopped.join(", ")
+            ));
         }
         true
     }
@@ -449,7 +458,9 @@ impl<'a> Managed<'a> {
         let _cleanup = crate::signals::CleanupGuard::begin();
         let logger = self.env.logger;
         let mut failed = false;
+        let mut started = Vec::new();
         for (file, names) in entries.iter().filter(|(_, s)| !s.is_empty()) {
+            started.push(project_name(file));
             // What is verified as started needs no new `up`, only a check.
             if self.step_of(file) != Step::Started {
                 let _ = self.step(file, Step::Starting);
@@ -515,6 +526,14 @@ impl<'a> Managed<'a> {
                 let _ = self.step(file, Step::Started);
             }
         }
+        if !started.is_empty() {
+            logger.info(&format!(
+                "Started {} Compose project(s): {}{}.",
+                started.len(),
+                started.join(", "),
+                if failed { " (not all verified)" } else { "" }
+            ));
+        }
         if failed {
             self.env.notify.set_matrix_stopped(true);
             if !self.plan.alerted {
@@ -567,4 +586,14 @@ impl<'a> Managed<'a> {
         }
         true
     }
+}
+
+/// The name of a Compose project for the log: the folder of its file.
+pub(crate) fn project_name(file: &str) -> String {
+    std::path::Path::new(file)
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or(file)
+        .to_owned()
 }

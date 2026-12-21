@@ -292,10 +292,15 @@ impl Logger {
     }
 
     /// A live line for an external tool (see `exec::run_logged`): shown under
-    /// the step it belongs to once it runs a little while; the result line
-    /// only stays if it took two seconds or more or failed, so quick calls
-    /// leave no trace.
-    pub fn tool(&self, title: &str) -> Step<'_> {
+    /// the step it belongs to once it runs a little while. A call that
+    /// `changes` something always leaves its result line (V-216); a reading
+    /// call only if it took two seconds or more or failed.
+    pub fn tool(&self, title: &str, changes: bool) -> Step<'_> {
+        if changes {
+            // V-216: a call that changes something always leaves its result
+            // line, on the terminal and in the log file.
+            return self.step_with(title, true, true, TOOL_DELAY);
+        }
         let mut step = self.step_with(title, false, true, TOOL_DELAY);
         step.quiet_under = Duration::from_secs(2);
         step
@@ -857,16 +862,33 @@ mod tests {
     #[test]
     fn a_quick_tool_leaves_no_trace_on_a_terminal() {
         let (logger, file, err) = styled(PRETTY, true);
-        logger.tool("docker ps").done();
+        logger.tool("docker ps", false).done();
         assert!(!err.text().contains("✔"), "{:?}", err.text());
         assert_eq!(file.text(), "");
+    }
+
+    #[test]
+    fn a_quick_tool_that_changes_something_always_leaves_its_line() {
+        let (logger, file, err) = styled(PRETTY, true);
+        logger.tool("docker compose down vaultwarden", true).done();
+        let text = err.text();
+        assert!(
+            text.contains("✔") && text.contains("docker compose down vaultwarden"),
+            "{text:?}"
+        );
+        assert!(
+            file.text()
+                .contains("docker compose down vaultwarden: done in"),
+            "{:?}",
+            file.text()
+        );
     }
 
     #[test]
     fn a_tool_runs_under_its_step_and_ending_it_keeps_the_step_visible() {
         let (logger, _, err) = styled(PRETTY, true);
         let step = logger.live("Pulling images");
-        let tool = logger.tool("docker compose pull");
+        let tool = logger.tool("docker compose pull", false);
         std::thread::sleep(std::time::Duration::from_millis(700));
         tool.done();
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -889,7 +911,7 @@ mod tests {
     fn a_quick_tool_under_a_step_never_shows() {
         let (logger, _, err) = styled(PRETTY, true);
         let step = logger.live("Backup");
-        logger.tool("docker ps").done();
+        logger.tool("docker ps", false).done();
         step.done();
         assert!(!err.text().contains("docker ps"), "{:?}", err.text());
     }

@@ -609,6 +609,172 @@ pub struct LogOptions<'a> {
     pub quiet_ok: bool,
 }
 
+/// The words of a command line that are not options with their values, in
+/// order, for the programs whose first words name what they do.
+fn words<'a>(args: &'a [String], with_value: &[&str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut skip = false;
+    for arg in args {
+        if skip {
+            skip = false;
+        } else if with_value.contains(&arg.as_str()) {
+            skip = true;
+        } else if !arg.starts_with('-') {
+            out.push(arg.as_str());
+        }
+    }
+    out
+}
+
+/// Whether the call changes something on the machine (V-216): then it is
+/// shown and logged every time, however quick. Reading calls (`ps`,
+/// `inspect`, `is-active`) are not; they stay quiet when they are fast.
+#[must_use]
+pub fn changes_state(command: &Command) -> bool {
+    let program = command
+        .program
+        .rsplit('/')
+        .next()
+        .unwrap_or(&command.program);
+    let args = &command.args;
+    match program {
+        "docker" => docker_changes(args),
+        "systemctl" => first_word_is(
+            args,
+            &[],
+            &[
+                "start",
+                "stop",
+                "restart",
+                "reload",
+                "try-restart",
+                "reboot",
+                "enable",
+                "disable",
+                "mask",
+                "unmask",
+                "daemon-reload",
+                "poweroff",
+            ],
+        ),
+        "apt-get" | "apt" => {
+            let simulated = args
+                .iter()
+                .any(|a| a == "-s" || a == "--simulate" || a == "--dry-run");
+            !simulated
+                && first_word_is(
+                    args,
+                    &["-o", "-t"],
+                    &[
+                        "update",
+                        "install",
+                        "upgrade",
+                        "dist-upgrade",
+                        "full-upgrade",
+                        "remove",
+                        "purge",
+                        "autoremove",
+                        "clean",
+                        "autoclean",
+                    ],
+                )
+        }
+        "borg" => first_word_is(
+            args,
+            &["--lock-wait", "--remote-path"],
+            &[
+                "create",
+                "prune",
+                "compact",
+                "delete",
+                "check",
+                "init",
+                "break-lock",
+            ],
+        ),
+        "rsync" | "reboot" | "shutdown" => true,
+        "cscli" => matches!(
+            words(args, &[]).as_slice(),
+            ["hub", "update" | "upgrade", ..]
+        ),
+        _ => false,
+    }
+}
+
+fn first_word_is(args: &[String], with_value: &[&str], verbs: &[&str]) -> bool {
+    words(args, with_value)
+        .first()
+        .is_some_and(|word| verbs.contains(word))
+}
+
+fn docker_changes(args: &[String]) -> bool {
+    let w = words(
+        args,
+        &[
+            "-f",
+            "-p",
+            "--file",
+            "--project-name",
+            "--env-file",
+            "-u",
+            "--user",
+            "--env",
+            "-e",
+        ],
+    );
+    match w.as_slice() {
+        ["compose", verb, ..] => matches!(
+            *verb,
+            "up" | "down"
+                | "pull"
+                | "stop"
+                | "start"
+                | "restart"
+                | "rm"
+                | "kill"
+                | "create"
+                | "run"
+                | "build"
+        ),
+        ["exec", _container, program, ..] => !matches!(*program, "true" | "cat" | "test"),
+        ["image", "prune" | "rm", ..] => true,
+        [verb, ..] => matches!(
+            *verb,
+            "pull" | "rm" | "rmi" | "stop" | "start" | "restart" | "kill" | "run" | "tag"
+        ),
+        [] => false,
+    }
+}
+
+/// The title of a call in the live display: `docker compose -f
+/// /opt/docker/x/compose.yml down --timeout 300` reads `docker compose down
+/// x`.
+fn tool_title(command: &Command) -> String {
+    let compose = command.program.rsplit('/').next() == Some("docker")
+        && command.args.first().map(String::as_str) == Some("compose");
+    if compose
+        && let Some(at) = command.args.iter().position(|a| a == "-f" || a == "--file")
+        && let Some(file) = command.args.get(at + 1)
+    {
+        let rest: Vec<&String> = command
+            .args
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 0 && *i != at && *i != at + 1)
+            .map(|(_, a)| a)
+            .collect();
+        if let Some(verb) = rest.first() {
+            let project = std::path::Path::new(file)
+                .parent()
+                .and_then(|dir| dir.file_name())
+                .and_then(|name| name.to_str())
+                .unwrap_or(file);
+            return format!("docker compose {verb} {project}");
+        }
+    }
+    command.display()
+}
+
 /// Seconds after which a successful call is mentioned at info level.
 const NOTE_AFTER: Duration = Duration::from_secs(30);
 
@@ -630,11 +796,13 @@ pub fn run_logged(
         command.timeout.as_secs(),
         command.display()
     ));
-    let mut title = command.display();
+    let mut title = tool_title(command);
     if title.chars().count() > 72 {
         title = title.chars().take(71).collect::<String>() + "…";
     }
-    let live = logger.tool(&title);
+    // V-216: what changes something is always shown, however short; only
+    // reading calls stay quiet when they are quick.
+    let live = logger.tool(&title, changes_state(command) && !options.quiet_ok);
     let output = runner.run(command);
     match &output {
         Ok(o) if o.success() || options.expected.contains(&o.code().unwrap_or(-1)) => live.done(),
@@ -997,6 +1165,85 @@ mod tests {
 
     fn sh(script: &str, secs: u64) -> Command {
         Command::new("sh", &["-c", script], Duration::from_secs(secs))
+    }
+
+    fn cmd(program: &str, args: &[&str]) -> Command {
+        Command::new(program, args, Duration::from_secs(5))
+    }
+
+    #[test]
+    fn calls_that_change_something_are_told_from_reading_ones() {
+        let changing = [
+            cmd(
+                "docker",
+                &[
+                    "compose",
+                    "-f",
+                    "/opt/docker/a/compose.yml",
+                    "down",
+                    "--timeout",
+                    "300",
+                ],
+            ),
+            cmd(
+                "docker",
+                &["compose", "-f", "/opt/docker/a/compose.yml", "up", "-d"],
+            ),
+            cmd(
+                "docker",
+                &["compose", "-f", "/opt/docker/a/compose.yml", "pull"],
+            ),
+            cmd("docker", &["image", "prune", "-f"]),
+            cmd(
+                "docker",
+                &["exec", "--env", "STOP_CONTAINERS=1", "master", "/daily.sh"],
+            ),
+            cmd("systemctl", &["restart", "crowdsec"]),
+            cmd("apt-get", &["-y", "dist-upgrade"]),
+            cmd("/usr/bin/borg", &["create", "::x", "/etc"]),
+        ];
+        for command in &changing {
+            assert!(changes_state(command), "{}", command.display());
+        }
+        let reading = [
+            cmd(
+                "docker",
+                &[
+                    "compose",
+                    "-f",
+                    "/opt/docker/a/compose.yml",
+                    "ps",
+                    "--services",
+                ],
+            ),
+            cmd("docker", &["ps", "-a", "--format", "{{.Names}}"]),
+            cmd("docker", &["inspect", "x"]),
+            cmd("docker", &["exec", "master", "true"]),
+            cmd("systemctl", &["is-active", "--quiet", "crowdsec"]),
+            cmd("apt-get", &["-s", "dist-upgrade"]),
+            cmd("borg", &["list", "::"]),
+            cmd("df", &["-P", "/"]),
+        ];
+        for command in &reading {
+            assert!(!changes_state(command), "{}", command.display());
+        }
+    }
+
+    #[test]
+    fn a_compose_call_is_titled_by_verb_and_project() {
+        let command = cmd(
+            "docker",
+            &[
+                "compose",
+                "-f",
+                "/opt/docker/matrix/compose.yml",
+                "down",
+                "--timeout",
+                "300",
+            ],
+        );
+        assert_eq!(tool_title(&command), "docker compose down matrix");
+        assert_eq!(tool_title(&cmd("df", &["-P", "/"])), "df -P /");
     }
 
     static EARLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

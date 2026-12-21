@@ -82,6 +82,9 @@ impl Updates<'_> {
     pub(super) fn record_apt_facts(&self) {
         let env = self.env;
         let run = env.comment_run_id();
+        for line in apt::log_lines(&self.changes) {
+            env.logger.info(&line);
+        }
         for change in &self.changes {
             env.facts.add(env.logger, "apt_package", &change.entry());
             if let Some(history) = env.history {

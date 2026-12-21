@@ -29,6 +29,35 @@ impl Change {
     }
 }
 
+/// Most packages named one by one in the log (V-214); the rest is counted.
+const LOG_PACKAGES: usize = 20;
+
+/// The log lines for the installed packages (V-214): a count, one line per
+/// package with old and new version, and the number of those left out.
+#[must_use]
+pub fn log_lines(changes: &[Change]) -> Vec<String> {
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!("apt: {} package(s) installed.", changes.len())];
+    for change in changes.iter().take(LOG_PACKAGES) {
+        lines.push(format!(
+            "apt: {} {} -> {}{}",
+            change.name,
+            change.old.as_deref().unwrap_or("(new)"),
+            change.new,
+            if change.security { " (security)" } else { "" }
+        ));
+    }
+    if changes.len() > LOG_PACKAGES {
+        lines.push(format!(
+            "apt: and {} more package(s).",
+            changes.len() - LOG_PACKAGES
+        ));
+    }
+    lines
+}
+
 /// What apt plans to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
@@ -398,6 +427,30 @@ pub fn parse_needrestart(text: &str) -> Result<Restart, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_log_names_each_package_and_counts_the_rest() {
+        let change = |n: usize, old: Option<&str>, security: bool| Change {
+            name: format!("pkg{n}"),
+            old: old.map(str::to_owned),
+            new: "2".to_owned(),
+            security,
+        };
+        assert!(log_lines(&[]).is_empty());
+        let few = log_lines(&[change(1, Some("1"), true), change(2, None, false)]);
+        assert_eq!(
+            few,
+            [
+                "apt: 2 package(s) installed.",
+                "apt: pkg1 1 -> 2 (security)",
+                "apt: pkg2 (new) -> 2"
+            ]
+        );
+        let many: Vec<Change> = (0..23).map(|n| change(n, Some("1"), false)).collect();
+        let lines = log_lines(&many);
+        assert_eq!(lines.len(), 1 + 20 + 1);
+        assert_eq!(lines.last().unwrap(), "apt: and 3 more package(s).");
+    }
+
     use super::*;
 
     #[test]

@@ -135,7 +135,6 @@ pub fn pull(
     let mut failed = Vec::new();
     for file in &files {
         env.logger.info(&format!("Pulling the images of {file}."));
-        let step = env.logger.live(&format!("Pulling images: {file}"));
         // A dropped connection is tried again; a refused or unknown image is
         // not (V-115).
         let out = retry_network(
@@ -149,10 +148,7 @@ pub fn pull(
             },
             || docker(env, PULL_LIMIT, &["compose", "-f", file, "pull"]),
         );
-        if out.success() {
-            step.done();
-        } else {
-            step.failed(&format!("exit status {}", out.status_number()));
+        if !out.success() {
             failed.push(format!("{file} (exit status {})", out.status_number()));
         }
     }
