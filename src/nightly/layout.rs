@@ -192,6 +192,8 @@ struct Collected {
     aio_updated: bool,
     /// Why the Docker updates were postponed (V-172); empty when they were not.
     docker_postponed: String,
+    /// Projects whose images could not be pulled, with the reason (V-220).
+    pull_failed: String,
 }
 
 /// The part of `text` before the first `|` and the rest.
@@ -250,6 +252,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
             }
             "aio_backup" => c.aio_backup_seen = true,
             "docker_postponed" if !value.is_empty() => value.clone_into(&mut c.docker_postponed),
+            "pull_failed" if !value.is_empty() => value.clone_into(&mut c.pull_failed),
             "wordpress_version" => {
                 let mut parts = value.splitn(3, '|');
                 let (name, old, new) = (
@@ -555,6 +558,9 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         let note: String = if !c.docker_postponed.is_empty() {
             // V-172: the reason, not "no summary".
             format!("Docker updates postponed: {}", c.docker_postponed)
+        } else if !c.pull_failed.is_empty() {
+            // V-220: the reason, not "an earlier step failed".
+            format!("pull failed: {}; no container was updated", c.pull_failed)
         } else if c.aio_updated {
             // AIO changed its containers; only AXIOM's summary is missing (V-169).
             "no summary (the update step failed; AIO updated its containers, see below)".to_owned()
@@ -571,6 +577,12 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             font(GREY, &escape(&note))
         );
         let _ = write!(text, "\n\nContainers · {note}");
+    }
+    if !c.pull_failed.is_empty() && (c.counts.is_some() || !c.wt_text.is_empty()) {
+        // V-221: the other projects were updated; these stayed as they were.
+        let note = format!("Not pulled, left as they were: {}", c.pull_failed);
+        let _ = write!(html, "{}<br/>", font(GREY, &escape(&note)));
+        let _ = write!(text, "\n{note}");
     }
     if !c.docker_postponed.is_empty() && (c.counts.is_some() || !c.wt_text.is_empty()) {
         // V-172: images were checked or restored, the Docker packages still wait.

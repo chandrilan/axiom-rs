@@ -97,28 +97,14 @@ jobs:
 
   publish:
     needs: [verify, build]
-    # V-193: the signing key is a secret of this environment; with required
-    # reviewers there, it reaches a run only after the operator allowed it.
+    # V-193: the signing key is a secret of this environment. A required
+    # reviewer is optional (operator 2026-12-21: GitHub offers none for a
+    # private repository of a free account; the check of V-218 is gone).
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: The environment needs a required reviewer (V-193, V-218)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # A job in an environment with required reviewers only starts after
-          # they allowed it; without one the key would reach any run. Where
-          # GitHub cannot be asked, this says so and goes on.
-          if ! out=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" 2>&1); then
-            echo "::warning::The protection of the environment 'release' could not be read ($out)."
-            exit 0
-          fi
-          if ! printf '%s' "$out" | jq -e '[.protection_rules[]? | select(.type == "required_reviewers")] | length > 0' >/dev/null; then
-            echo "::error::The environment 'release' has no required reviewer: Settings, Environments, release, Required reviewers (docs/betrieb.md, Release-Schlüssel). Nothing was signed."
-            exit 1
-          fi
       - name: Release notes
         env:
           VERSION: ${{ inputs.version }}

@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unveröffentlicht
+
+## 0.6.1 (2026-12-21)
+- `fix(updates)`: V-221 — Scheitert der Pull eines Compose-Projekts, werden die übrigen trotzdem aktualisiert; das gescheiterte bleibt auf seinem alten Stand, ein Alarm „AXIOM could not pull some images“ nennt es mit Grund. `updates pull` endet nur mit Fehler, wenn gar nichts gezogen werden konnte. Bei „unauthorized: authentication required“ und „toomanyrequests“ von Docker Hub folgt nach einer Minute ein zweiter Versuch (Vorfall 2026-12-21: `henrygd/beszel`, einmalig; der Schritt `pull` scheiterte und die Nacht blieb ohne Container-Updates).
+- `feat(nightly)`: V-220 — Die Ergebniszeile eines gescheiterten Befehls nennt den Grund (letzte Fehlerzeile der Ausgabe statt „see the output“), und der Nachtbericht nennt Projekt und Grund eines gescheiterten Pulls („pull failed: beszel (unauthorized: authentication required); no container was updated“ statt „no report (an earlier step failed …)“; bei teilweisem Erfolg „Not pulled, left as they were: …“). Neuer Fakt `pull_failed`. Nicht umgesetzt: die Ausgabe eines Befehls vor seine Ergebniszeile zu stellen (der Grund steht nun in der Ergebniszeile).
+- `ci(release)`: V-218 entfällt (Betreiber 2026-12-21): der Release-Lauf bricht ohne Pflichtprüfer nicht mehr ab; GitHub bietet ihn für ein privates Repository eines kostenlosen Kontos nicht an.
 - `feat(tick)`: V-219 — `storage-pull` läuft auf dem Pi standardmäßig alle 15 Minuten (`every 15m at :07`) statt täglich um 04:30. Der unbeaufsichtigte Pull fragt zuerst den Server und endet sofort, wenn nichts zu holen ist; ein Fehlschlag oder eine laufende Nacht wird so binnen 15 Minuten nachgeholt. Wer einen eigenen Zeitplan in `schedule.conf` hat, behält ihn.
 - `ci(release)`: V-217 — Der Release-Lauf baut x86_64 und aarch64 gleichzeitig (Matrix) statt nacheinander; geprüft wird einmal vorab (`verify`), nur der letzte Job (`publish`) läuft in der Umgebung `release` und signiert. V-218 — Dieser Job bricht vor dem Signieren ab, wenn die Umgebung keinen Pflichtprüfer hat (2026-12-21 lief 0.6.0 ohne Freigabe durch); kann GitHub nicht gefragt werden, warnt er und läuft weiter.
 

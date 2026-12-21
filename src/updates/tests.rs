@@ -1321,7 +1321,7 @@ mod containers_two_phase {
         );
         let error = pull_result(&rig).unwrap_err();
         assert!(
-            error.contains("docker compose pull failed for /srv/a/compose.yml"),
+            error.contains("docker compose pull failed for a (exit status 1)"),
             "{error}"
         );
         assert!(!rig.bench.paths.image_pending_file().exists());
@@ -1330,6 +1330,56 @@ mod containers_two_phase {
                 .iter()
                 .any(|c| c.contains("rmi") && c.contains(":previous"))
         );
+    }
+
+    /// 2026-12-21: `henrygd/beszel` answered "unauthorized" for a moment and
+    /// one project stopped the container updates of all (V-220, V-221).
+    const HUB_REFUSED: &str = "Image henrygd/beszel:latest Error unauthorized: authentication required\nError response from daemon: unauthorized: authentication required\n";
+
+    #[test]
+    fn a_hub_hiccup_is_tried_once_more_after_a_minute() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pulled_rig(&rig);
+        rig.bench.runner.route(
+            &format!("docker compose -f {FILE} pull --ignore-buildable"),
+            crate::exec::Output::exited(1, "", HUB_REFUSED),
+        );
+        let slept = std::cell::RefCell::new(Vec::new());
+        let env = rig.env(rig.bench.runner.as_ref());
+        let error =
+            containers::pull(&env, &rig.lists, NOW, &|p| slept.borrow_mut().push(p)).unwrap_err();
+        assert_eq!(*slept.borrow(), [Duration::from_mins(1)]);
+        let pulls = rig
+            .calls()
+            .iter()
+            .filter(|c| c.contains(" pull --ignore-buildable"))
+            .count();
+        assert_eq!(pulls, 2);
+        assert!(
+            error.contains("a (unauthorized: authentication required)"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn one_project_that_cannot_be_pulled_does_not_stop_the_others() {
+        const OTHER: &str = "/srv/b/compose.yml";
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned(), OTHER.to_owned()];
+        pulled_rig(&rig);
+        rig.bench.runner.route(
+            &format!("docker compose -f {FILE} pull --ignore-buildable"),
+            crate::exec::Output::exited(1, "", "Error response from daemon: pull access denied"),
+        );
+        answer(
+            &rig.bench.runner,
+            &format!("docker compose -f {OTHER} pull --ignore-buildable"),
+            0,
+            "",
+        );
+        pull_result(&rig).unwrap();
+        assert!(rig.bench.paths.image_pending_file().exists());
     }
 
     /// 2026-12-18: the update stage of the night failed at the AIO check

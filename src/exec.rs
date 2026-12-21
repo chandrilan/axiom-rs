@@ -775,6 +775,28 @@ fn tool_title(command: &Command) -> String {
     command.display()
 }
 
+/// The cause of a failed call in one short line (V-220): the last line of
+/// the output that says something, without Docker's "Error response from
+/// daemon: " prefix, at most 120 characters. `None` for a call that worked
+/// or printed nothing.
+#[must_use]
+pub fn failure_reason(output: &Output) -> Option<String> {
+    if output.success() {
+        return None;
+    }
+    let text = output.combined();
+    let line = text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    let line = line
+        .strip_prefix("Error response from daemon: ")
+        .unwrap_or(line);
+    let line = line.strip_prefix("Error ").unwrap_or(line);
+    Some(line.chars().take(120).collect())
+}
+
 /// Seconds after which a successful call is mentioned at info level.
 const NOTE_AFTER: Duration = Duration::from_secs(30);
 
@@ -806,7 +828,7 @@ pub fn run_logged(
     let output = runner.run(command);
     match &output {
         Ok(o) if o.success() || options.expected.contains(&o.code().unwrap_or(-1)) => live.done(),
-        Ok(_) => live.failed("see the output"),
+        Ok(o) => live.failed(&failure_reason(o).unwrap_or_else(|| "see the output".to_owned())),
         Err(error) if error.signal().is_some() => live.failed("stopped"),
         Err(_) => live.failed("could not run"),
     }
@@ -1596,6 +1618,22 @@ mod tests {
         );
         assert_eq!(head_tail_lines(text, 4, 4), text.trim_end());
         assert_eq!(head_tail_lines("", 2, 5), "");
+    }
+
+    #[test]
+    fn the_failure_reason_is_the_last_line_that_says_something() {
+        // The real excerpt of 2026-12-21 (V-220).
+        let out = Output::exited(
+            1,
+            "",
+            " Image henrygd/beszel:latest Error unauthorized: authentication required\nError response from daemon: unauthorized: authentication required\nError response from daemon: unauthorized: authentication required\n",
+        );
+        assert_eq!(
+            failure_reason(&out).as_deref(),
+            Some("unauthorized: authentication required")
+        );
+        assert_eq!(failure_reason(&Output::exited(1, "", "")), None);
+        assert_eq!(failure_reason(&Output::exited(0, "ok", "")), None);
     }
 
     #[test]

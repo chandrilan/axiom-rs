@@ -17,7 +17,9 @@
 
 use super::rollback::Changed;
 use super::{Lists, Updates};
-use crate::exec::{Command, LogOptions, NETWORK_PAUSES, Output, retry_network, run_or_stop};
+use crate::exec::{
+    Command, LogOptions, NETWORK_PAUSES, Output, Status, failure_reason, retry_network, run_or_stop,
+};
 use crate::job::{Env, RunFailure};
 use crate::notify::Level;
 use serde_json::Value;
@@ -26,6 +28,8 @@ use std::time::Duration;
 const PULL_LIMIT: Duration = Duration::from_mins(30);
 const UP_LIMIT: Duration = Duration::from_mins(30);
 const PS_LIMIT: Duration = Duration::from_secs(30);
+/// The pause before the one more try after a Docker Hub hiccup (V-221).
+const HUB_PAUSE: Duration = Duration::from_mins(1);
 const SETTLE_ROUNDS: u32 = 12;
 const SETTLE_DELAY: Duration = Duration::from_secs(15);
 /// A pull older than this belongs to an earlier night.
@@ -260,33 +264,46 @@ pub fn pull(
         return Ok(());
     }
     rollback.snapshot();
-    let mut failed = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let mut pulled = 0usize;
     for (file, services) in &targets {
         let mut pull = vec!["compose", "-f", file.as_str(), "pull", "--ignore-buildable"];
         pull.extend(services.iter().map(String::as_str));
         // A dropped connection is tried again; a refused or unknown image is
         // not (V-115).
-        let out = retry_network(
-            &NETWORK_PAUSES,
-            sleep,
-            |number, pause| {
-                env.logger.warn(&format!(
-                    "Pulling the images of {file} failed (attempt {number}); trying again in {}s.",
-                    pause.as_secs()
-                ));
-            },
-            || docker(env, PULL_LIMIT, &pull),
-        );
-        if !out.success() {
-            failed.push(format!("{file} (exit status {})", out.status_number()));
+        let attempt = || {
+            retry_network(
+                &NETWORK_PAUSES,
+                sleep,
+                |number, pause| {
+                    env.logger.warn(&format!(
+                        "Pulling the images of {file} failed (attempt {number}); trying again in {}s.",
+                        pause.as_secs()
+                    ));
+                },
+                || docker(env, PULL_LIMIT, &pull),
+            )
+        };
+        let mut out = attempt();
+        // V-221: Docker Hub sometimes refuses a public image for a moment
+        // ("unauthorized", rate limit; 2026-12-21, beszel): one more try.
+        if hub_hiccup(&out) {
+            env.logger.warn(&format!(
+                "Docker Hub refused the pull of {file}; trying once more in {}s.",
+                HUB_PAUSE.as_secs()
+            ));
+            sleep(HUB_PAUSE);
+            out = attempt();
+        }
+        if out.success() {
+            pulled += 1;
+        } else {
+            let reason = failure_reason(&out)
+                .unwrap_or_else(|| format!("exit status {}", out.status_number()));
+            failed.push(format!("{} ({reason})", project_label(file)));
         }
     }
-    if !failed.is_empty() {
-        return Err(format!(
-            "docker compose pull failed for {}. No container is updated tonight; the rollback images stay.",
-            failed.join(", ")
-        ));
-    }
+    report_pull_failures(env, &failed, pulled)?;
     if rollback.save_pending(now) {
         env.logger.info(&format!(
             "Pulled the images of {} project(s); the containers restart with them after the backup.",
@@ -294,6 +311,56 @@ pub fn pull(
         ));
     }
     Ok(())
+}
+
+/// V-220/V-221: names the projects that could not be pulled in the night
+/// report, in the log and as an alert. Only when nothing at all could be
+/// pulled is the night without container updates (an error); otherwise the
+/// others are updated as usual.
+fn report_pull_failures(env: &Env<'_>, failed: &[String], pulled: usize) -> Result<(), String> {
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let named = failed.join(", ");
+    env.facts
+        .add(env.logger, "pull_failed", &named.replace(['\t', '\n'], " "));
+    if pulled == 0 {
+        return Err(format!(
+            "docker compose pull failed for {named}. No container is updated tonight; the rollback images stay."
+        ));
+    }
+    env.logger.warn(&format!(
+        "Not pulled: {named}. The other {pulled} project(s) are updated; these stay on their old images."
+    ));
+    env.notify.notify(
+        Level::Alert,
+        "AXIOM could not pull some images",
+        &format!(
+            "Not pulled: {named}. The other {pulled} project(s) are updated as usual; the listed ones stay on their old images until the next night."
+        ),
+        None,
+    );
+    Ok(())
+}
+
+/// A Docker Hub answer that a second try may fix: "unauthorized" for a public
+/// image and the pull rate limit. A refused image of a private repository
+/// fails again, which costs one minute.
+fn hub_hiccup(out: &Output) -> bool {
+    if !matches!(out.status, Status::Exited(_)) || out.success() {
+        return false;
+    }
+    let text = out.combined().to_lowercase();
+    text.contains("unauthorized: authentication required") || text.contains("toomanyrequests")
+}
+
+/// The name of a Compose project for messages: the folder of its file.
+fn project_label(file: &str) -> &str {
+    std::path::Path::new(file)
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or(file)
 }
 
 /// V-215: a running project that cannot be updated is said aloud, not

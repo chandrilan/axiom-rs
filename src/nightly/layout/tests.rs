@@ -432,3 +432,50 @@ fn an_empty_duration_is_left_out_of_the_last_line() {
     .text;
     assert!(text.ends_with("debian-server · 2026-12-21 01:37"), "{text}");
 }
+
+#[test]
+fn the_report_names_the_project_and_reason_of_a_failed_pull() {
+    // V-220, 2026-12-21: `pull: FAILED (exit status 1)` named no cause.
+    let built = compose(&Input {
+        facts: "pull_failed\tbeszel (unauthorized: authentication required)\n",
+        outcome: Outcome::Failed,
+        summary: "S",
+        duration_text: "took 1s",
+        failed_steps: 1,
+        note: None,
+        hostname: "",
+        stamp: "2026-12-21 03:21",
+    })
+    .unwrap();
+    assert!(
+        built.text.contains(
+            "Containers · pull failed: beszel (unauthorized: authentication required); no container was updated"
+        ),
+        "{}",
+        built.text
+    );
+    assert!(!built.text.contains("no report"), "{}", built.text);
+}
+
+#[test]
+fn a_partial_pull_stands_beside_the_container_summary() {
+    // V-221: the other projects were updated.
+    let built = compose(&Input {
+        facts: "container_counts\t5|0|0|1\npull_failed\tbeszel (unauthorized: authentication required)\n",
+        outcome: Outcome::Ok,
+        summary: "S",
+        duration_text: "took 1s",
+        failed_steps: 0,
+        note: None,
+        hostname: "",
+        stamp: "2026-12-21 03:21",
+    })
+    .unwrap();
+    assert!(
+        built.text.contains(
+            "Not pulled, left as they were: beszel (unauthorized: authentication required)"
+        ),
+        "{}",
+        built.text
+    );
+}
