@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `feat(tick)`: V-219 — `storage-pull` läuft auf dem Pi standardmäßig alle 15 Minuten (`every 15m at :07`) statt täglich um 04:30. Der unbeaufsichtigte Pull fragt zuerst den Server und endet sofort, wenn nichts zu holen ist; ein Fehlschlag oder eine laufende Nacht wird so binnen 15 Minuten nachgeholt. Wer einen eigenen Zeitplan in `schedule.conf` hat, behält ihn.
 - `ci(release)`: V-217 — Der Release-Lauf baut x86_64 und aarch64 gleichzeitig (Matrix) statt nacheinander; geprüft wird einmal vorab (`verify`), nur der letzte Job (`publish`) läuft in der Umgebung `release` und signiert. V-218 — Dieser Job bricht vor dem Signieren ab, wenn die Umgebung keinen Pflichtprüfer hat (2026-12-21 lief 0.6.0 ohne Freigabe durch); kann GitHub nicht gefragt werden, warnt er und läuft weiter.
 
 ## 0.6.0 (2026-12-21)

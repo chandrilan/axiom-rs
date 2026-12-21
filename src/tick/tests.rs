@@ -855,7 +855,7 @@ fn the_defaults_follow_the_roles_of_the_machine() {
     use crate::roles::{Role, Roles};
     let storage = Config::defaults_for(Roles::of(&[Role::Storage]));
     assert_eq!(storage.job("nightly").expr_text, "off");
-    assert_eq!(storage.job("storage-pull").expr_text, "04:30");
+    assert_eq!(storage.job("storage-pull").expr_text, "every 15m at :07");
     assert_eq!(storage.job("storage-apt").expr_text, "06:00");
     let service = Config::defaults_for(Roles::of(&[Role::Service]));
     assert_eq!(service.job("nightly").expr_text, "03:00");
