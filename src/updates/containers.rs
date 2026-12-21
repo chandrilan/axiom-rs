@@ -178,6 +178,26 @@ pub fn observe_restart(env: &Env<'_>, now: i64) {
     }
 }
 
+/// V-212, in the backup: a group whose archive failed must not start with the
+/// image that was pulled for tonight. Before its services start again, the
+/// image references of its containers point back to the old images (the
+/// `candidate` tags), so `compose up` creates them from those. Without a
+/// pulled update nothing happens. Never fails.
+pub fn hold_old_images(env: &Env<'_>, files: &[String], now: i64) {
+    let mut rollback = super::rollback::Rollback::new(env);
+    if rollback.load_pending(now, PENDING_MAX_AGE).is_err() {
+        return;
+    }
+    let held = rollback.hold_old(files);
+    if held.is_empty() {
+        return;
+    }
+    env.logger.warn(&format!(
+        "The backup of these services failed, so they start with their old images: {}.",
+        held.join(", ")
+    ));
+}
+
 /// Phase 1: `axiom updates pull`.
 ///
 /// # Errors

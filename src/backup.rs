@@ -1067,6 +1067,14 @@ impl<'a> Backup<'a> {
                     created.extend(made);
                 }
             }
+            if critical.len() > before {
+                // V-212: no new image without a confirmed backup of the group.
+                crate::updates::containers::hold_old_images(
+                    self.env,
+                    &group.compose,
+                    (self.clock)(),
+                );
+            }
             if !self.services.start_files(&group.compose) {
                 let reason = "Borg create finished, but service restoration was incomplete.";
                 self.incident(reason);

@@ -464,6 +464,35 @@ impl<'a> Rollback<'a> {
         found
     }
 
+    /// V-212: the services of a Compose file whose backup failed start
+    /// again with the old image: the reference (`image:tag`) points to the
+    /// image of the `candidate` tag before `compose up` creates the
+    /// containers. The record of the pull must be loaded. Returns the
+    /// containers held back.
+    pub fn hold_old(&mut self, files: &[String]) -> Vec<String> {
+        let mut held = Vec::new();
+        if !self.active {
+            return held;
+        }
+        let todo: Vec<(String, String)> = self
+            .before
+            .iter()
+            .filter(|(_, seen)| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
+            .map(|(name, seen)| (name.clone(), seen.reference.clone()))
+            .collect();
+        for (name, reference) in todo {
+            let candidate = format!("{}:candidate", repository(&name));
+            if !reference.is_empty()
+                && self
+                    .run(TAG_LIMIT, &["tag", &candidate, &reference])
+                    .is_some()
+            {
+                held.push(name);
+            }
+        }
+        held
+    }
+
     /// The restart failed its checks: every container whose image changed or
     /// that is gone gets its old image back (the `candidate` tag becomes the reference
     /// again, the service is recreated without a pull). Data that a new

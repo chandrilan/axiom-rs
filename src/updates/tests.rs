@@ -1147,6 +1147,37 @@ fn a_container_that_is_gone_after_the_update_gets_its_old_image_back() {
 }
 
 #[test]
+fn a_group_whose_backup_failed_starts_with_its_old_images() {
+    // V-212: only the containers of the failed group get their reference
+    // back on the old image; others and a missing pull are left alone.
+    let rig = Rig::new();
+    let r = &rig.bench.runner;
+    let old = format!("sha256:{}", "a".repeat(64));
+    rig.bench.write(
+        "var/lib/axiom/image-pending.tsv",
+        &format!(
+            "# pulled {NOW}\nweb\timg:1\t{old}\t/srv/a/compose.yml\tweb\ta\nother\timg:2\t{old}\t/srv/b/compose.yml\tother\tb\n"
+        ),
+    );
+    answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+    let env = rig.env(r.as_ref());
+    containers::hold_old_images(&env, &["/srv/a/compose.yml".to_owned()], NOW);
+    let calls: Vec<String> = rig.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == "docker tag axiom-rollback/web:candidate img:1"),
+        "{calls:?}"
+    );
+    assert!(!calls.iter().any(|c| c.contains("other")), "{calls:?}");
+    // Without a pulled update nothing happens.
+    let quiet = Rig::new();
+    let env = quiet.env(quiet.bench.runner.as_ref());
+    containers::hold_old_images(&env, &["/srv/a/compose.yml".to_owned()], NOW);
+    assert!(quiet.calls().is_empty(), "{:?}", quiet.calls());
+}
+
+#[test]
 fn without_an_answer_from_docker_nothing_is_reverted() {
     let rig = Rig::new();
     let r = &rig.bench.runner;

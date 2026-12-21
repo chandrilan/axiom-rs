@@ -99,6 +99,11 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 - **Umgebung der Kindprozesse:** entfernt werden nur `DOCKER_*`, `COMPOSE_*` und `BORG_*` des Aufrufers; Proxy-Variablen bleiben, weil der Betreiber sie (z. B. für `curl`) setzen könnte. Was ein Befehl braucht, setzt er selbst über `Command::env`.
 - **Compose-Prüfung von Watchtower (durch V-080 entfallen):** eine Sperrliste statt einer Positivliste, weil `docker compose config` weitere Felder ergänzt (`network_mode: bridge`, `security_opt: [no-new-privileges:true]` stehen in der echten Aufnahme); beide Werte verengen nur und sind erlaubt.
 
+## 2026-12-21 Altes Image bei gescheitertem Backup (V-212)
+
+- Umgesetzt ist der Kern: eine Gruppe ohne bestätigtes Archiv startet mit dem alten Image. Das `up -d` der Update-Stufe bleibt bewusst: für gesicherte Projekte ist es ein No-op, für Projekte ohne Backup-Gruppe (V-215) der eigentliche Neustart; es zu streichen brächte Risiko ohne Gewinn.
+- Die Nacht ohne bestätigtes Backup setzt weiter alle Container zurück (V-147), damit kein Dienst ohne Sicherung auf dem neuen Image bleibt.
+
 ## 2026-12-21 Container-Updates für alle Projekte (V-215)
 
 - Die Liste der Projekte entsteht nicht aus der Konfiguration, sondern aus dem, was läuft: `docker ps` mit den Labels `config_files` und `service`. So kann keine Abdeckungslücke entstehen, wenn ein Projekt neu dazukommt; `updates.exclude` ist der einzige Ausschluss und gilt für jedes Projekt.
