@@ -99,6 +99,14 @@ Auf Server und Pi gibt es keine NVMe-Platte, die Ausgabe kann nicht aufgezeichne
 - **Umgebung der Kindprozesse:** entfernt werden nur `DOCKER_*`, `COMPOSE_*` und `BORG_*` des Aufrufers; Proxy-Variablen bleiben, weil der Betreiber sie (z. B. für `curl`) setzen könnte. Was ein Befehl braucht, setzt er selbst über `Command::env`.
 - **Compose-Prüfung von Watchtower (durch V-080 entfallen):** eine Sperrliste statt einer Positivliste, weil `docker compose config` weitere Felder ergänzt (`network_mode: bridge`, `security_opt: [no-new-privileges:true]` stehen in der echten Aufnahme); beide Werte verengen nur und sind erlaubt.
 
+## 2026-12-21 Container-Updates für alle Projekte (V-215)
+
+- Die Liste der Projekte entsteht nicht aus der Konfiguration, sondern aus dem, was läuft: `docker ps` mit den Labels `config_files` und `service`. So kann keine Abdeckungslücke entstehen, wenn ein Projekt neu dazukommt; `updates.exclude` ist der einzige Ausschluss und gilt für jedes Projekt.
+- Nicht verwaltete Projekte werden nie gestoppt und nur mit ihren **laufenden** Diensten aktualisiert (`pull`, dann `up -d --no-deps <Dienste>`): ein absichtlich gestoppter Dienst oder eine gestoppte Abhängigkeit wird nicht gestartet.
+- Gebaute Images (`signup-*:local`) bleiben unberührt: `pull --ignore-buildable` für alle Projekte.
+- Das Masterprojekt von AIO (`nextcloud-aio-mastercontainer`) wird nie angefasst; AIO aktualisiert sich selbst.
+- Nicht aktualisierbare laufende Projekte werden laut gemeldet statt still übergangen (wie V-188). Die Reihenfolge ist alphabetisch; „caddy zuletzt“ wurde bewusst nicht als Sonderfall eingebaut, weil ein Neustart nur Sekunden dauert.
+
 ## 2026-12-13 Container-Updates in zwei Stufen (V-080)
 
 - Der Pull läuft als eigener Nachtschritt `pull` vor dem Backup, der Neustart gehört zu `updates run` nach dem Backup. Der Neustart der Dienste durch das Backup (`up -d` nach `down`) nutzt die geladenen Images bereits; `updates run` startet danach alle nicht ausgeschlossenen Projekte noch einmal und prüft.

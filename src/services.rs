@@ -73,7 +73,7 @@ struct Plan {
     alerted: bool,
 }
 
-fn valid_service(name: &str) -> bool {
+pub(crate) fn valid_service(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && name
             .chars()

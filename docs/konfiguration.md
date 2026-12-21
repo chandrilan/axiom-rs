@@ -75,7 +75,7 @@ file = "/opt/docker/nextcloud/compose.yml"
 # Diensten entfallen `targets` und `[[compose]]`: sie ergeben sich aus ihnen.
 
 [updates]
-exclude = ["/opt/docker/example/compose.yml"]     # verwaltete Projekte, die das Container-Update auslässt
+exclude = ["/opt/docker/example/compose.yml"]     # Compose-Projekte (verwaltet oder nicht), die das Container-Update auslässt
 ignore_units = ["backup-old.timer"]               # fehlgeschlagene systemd-Units, die die Updates nicht aufhalten (V-199)
 
 [monitor]

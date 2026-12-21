@@ -9,6 +9,11 @@
 //! Phase 2, [`Updates::container_stage`] (in `axiom updates run`, after the
 //! backup): `docker compose up -d` for the same projects, then the containers
 //! and the endpoints are checked. A failed check puts the old images back.
+//!
+//! Besides the managed projects (V-215) every other Compose project that
+//! runs on the host is updated too, except those on `updates.exclude`: found
+//! by the labels of the running containers, only their running services,
+//! and never the AIO master container (AIO updates itself).
 
 use super::rollback::Changed;
 use super::{Lists, Updates};
@@ -36,6 +41,102 @@ pub fn updated_files(lists: &Lists) -> Vec<&String> {
         .iter()
         .filter(|file| !lists.excluded.contains(file))
         .collect()
+}
+
+/// A running Compose project the managed list does not name (V-215).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extra {
+    pub file: String,
+    /// Its running services; only these are pulled and started again.
+    pub services: Vec<String>,
+}
+
+/// What the running containers say about Compose projects outside the list.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Discovery {
+    pub extras: Vec<Extra>,
+    /// Projects that cannot be updated, with the reason (V-215, coverage).
+    pub skipped: Vec<(String, String)>,
+}
+
+pub(super) const PROJECT_FORMAT: &str = "{{.Names}}|{{.Label \"com.docker.compose.project.config_files\"}}|{{.Label \"com.docker.compose.service\"}}";
+
+/// Reads `docker ps --format PROJECT_FORMAT` (V-215): the running projects
+/// that are neither managed nor excluded. The AIO master container's
+/// project is left to AIO.
+pub(super) fn discover_text(text: &str, lists: &Lists, exists: &dyn Fn(&str) -> bool) -> Discovery {
+    let mut found = Discovery::default();
+    let mut aio: Vec<&str> = Vec::new();
+    let mut rows: Vec<(&str, &str)> = Vec::new();
+    for line in text.lines() {
+        let mut f = line.splitn(3, '|');
+        let (Some(name), Some(files), Some(service)) = (f.next(), f.next(), f.next()) else {
+            continue;
+        };
+        if files.is_empty() {
+            continue;
+        }
+        if name == "nextcloud-aio-mastercontainer" {
+            aio.push(files);
+        }
+        rows.push((files, service));
+    }
+    for (files, service) in rows {
+        if aio.contains(&files)
+            || lists.compose.iter().any(|m| m == files)
+            || lists.excluded.iter().any(|m| m == files)
+        {
+            continue;
+        }
+        let reason = if files.contains(',') {
+            Some("it uses several Compose files")
+        } else if !files.starts_with('/')
+            || !(std::path::Path::new(files)
+                .extension()
+                .is_some_and(|ext| ext == "yml" || ext == "yaml"))
+        {
+            Some("its Compose file is not an absolute .yml path")
+        } else if !exists(files) {
+            Some("its Compose file no longer exists")
+        } else if !crate::services::valid_service(service) {
+            Some("a service has an unusable name")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            if !found.skipped.iter().any(|(file, _)| file == files) {
+                found.skipped.push((files.to_owned(), reason.to_owned()));
+            }
+            continue;
+        }
+        match found.extras.iter_mut().find(|e| e.file == files) {
+            Some(extra) => {
+                if !extra.services.iter().any(|s| s == service) {
+                    extra.services.push(service.to_owned());
+                }
+            }
+            None => found.extras.push(Extra {
+                file: files.to_owned(),
+                services: vec![service.to_owned()],
+            }),
+        }
+    }
+    found.extras.sort_by(|a, b| a.file.cmp(&b.file));
+    found
+}
+
+/// The projects outside the managed list that run now; `None` if Docker could
+/// not be asked.
+fn discover(env: &Env<'_>, lists: &Lists) -> Option<Discovery> {
+    let out = docker(env, PS_LIMIT, &["ps", "--format", PROJECT_FORMAT]);
+    if !out.success() {
+        env.logger
+            .warn("docker ps failed; projects outside the managed list were not looked for.");
+        return None;
+    }
+    Some(discover_text(&out.stdout, lists, &|file| {
+        std::path::Path::new(file).is_file()
+    }))
 }
 
 fn docker(env: &Env<'_>, limit: Duration, args: &[&str]) -> Output {
@@ -88,7 +189,14 @@ pub fn pull(
     now: i64,
     sleep: &dyn Fn(Duration),
 ) -> Result<(), String> {
-    let files = updated_files(lists);
+    let mut targets: Vec<(String, Vec<String>)> = updated_files(lists)
+        .into_iter()
+        .map(|file| (file.clone(), Vec::new()))
+        .collect();
+    if let Some(found) = discover(env, lists) {
+        warn_skipped(env, &found.skipped);
+        targets.extend(found.extras.into_iter().map(|e| (e.file, e.services)));
+    }
     let mut rollback = super::rollback::Rollback::new(env);
     // A record that is still here belongs to a night that did not finish its
     // update stage (for example the AIO check failed): the restart after the
@@ -126,15 +234,16 @@ pub fn pull(
         }
     }
     rollback.clear_pending();
-    if files.is_empty() {
+    if targets.is_empty() {
         env.logger
-            .info("No managed Compose project is open for container updates; nothing is pulled.");
+            .info("No Compose project is open for container updates; nothing is pulled.");
         return Ok(());
     }
     rollback.snapshot();
     let mut failed = Vec::new();
-    for file in &files {
-        env.logger.info(&format!("Pulling the images of {file}."));
+    for (file, services) in &targets {
+        let mut pull = vec!["compose", "-f", file.as_str(), "pull", "--ignore-buildable"];
+        pull.extend(services.iter().map(String::as_str));
         // A dropped connection is tried again; a refused or unknown image is
         // not (V-115).
         let out = retry_network(
@@ -146,7 +255,7 @@ pub fn pull(
                     pause.as_secs()
                 ));
             },
-            || docker(env, PULL_LIMIT, &["compose", "-f", file, "pull"]),
+            || docker(env, PULL_LIMIT, &pull),
         );
         if !out.success() {
             failed.push(format!("{file} (exit status {})", out.status_number()));
@@ -161,10 +270,34 @@ pub fn pull(
     if rollback.save_pending(now) {
         env.logger.info(&format!(
             "Pulled the images of {} project(s); the containers restart with them after the backup.",
-            files.len()
+            targets.len()
         ));
     }
     Ok(())
+}
+
+/// V-215: a running project that cannot be updated is said aloud, not
+/// passed over; the way out is `updates.exclude` or a usable Compose file.
+fn warn_skipped(env: &Env<'_>, skipped: &[(String, String)]) {
+    if skipped.is_empty() {
+        return;
+    }
+    let list: Vec<String> = skipped
+        .iter()
+        .map(|(file, reason)| format!("{file} ({reason})"))
+        .collect();
+    let list = list.join("; ");
+    env.logger.warn(&format!(
+        "Running Compose projects that cannot be updated: {list}."
+    ));
+    env.notify.notify(
+        Level::Alert,
+        "AXIOM container update skipped projects",
+        &format!(
+            "These running Compose projects are not updated: {list}. Fix the file, or put the file on `updates.exclude` in config.toml."
+        ),
+        None,
+    );
 }
 
 /// What `docker ps` says about the containers of the updated projects.
@@ -319,9 +452,9 @@ impl Updates<'_> {
             return Ok(());
         }
         self.phase("containers-up");
-        let files = updated_files(self.lists);
+        let mut all: Vec<String> = updated_files(self.lists).into_iter().cloned().collect();
         let mut problems = Vec::new();
-        for file in &files {
+        for file in &all {
             let out = self.docker_call(UP_LIMIT, &["compose", "-f", file, "up", "-d"]);
             if !out.success() {
                 problems.push(format!(
@@ -330,6 +463,26 @@ impl Updates<'_> {
                 ));
             }
         }
+        // V-215: the other running projects; only what runs now is started
+        // again, and nothing it depends on that was stopped on purpose.
+        if let Some(found) = discover(self.env, self.lists) {
+            for extra in found.extras {
+                let mut up = vec![
+                    "compose",
+                    "-f",
+                    extra.file.as_str(),
+                    "up",
+                    "-d",
+                    "--no-deps",
+                ];
+                up.extend(extra.services.iter().map(String::as_str));
+                if !self.docker_call(UP_LIMIT, &up).success() {
+                    problems.push(format!("docker compose up -d failed for {}", extra.file));
+                }
+                all.push(extra.file);
+            }
+        }
+        let files: Vec<&String> = all.iter().collect();
         self.phase("containers-check");
         if problems.is_empty()
             && let Err(reason) = self.containers_settle(&files)
@@ -425,6 +578,75 @@ mod tests {
 
     fn files(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn lists_of(compose: &[&str], excluded: &[&str]) -> Lists {
+        Lists {
+            compose: files(compose),
+            excluded: files(excluded),
+            healthchecks: Vec::new(),
+            ignored_units: Vec::new(),
+        }
+    }
+
+    /// The running containers of the server on 2026-12-21 (names and Compose
+    /// files from `docker ps`, V-215).
+    const SERVER: &str = include_str!("../../tests/fixtures/srv/docker-ps-projects.txt");
+
+    #[test]
+    fn projects_outside_the_managed_list_are_found_by_their_labels() {
+        let managed = [
+            "/opt/docker/mariadb/compose.yml",
+            "/opt/docker/postgres/compose.yml",
+            "/opt/docker/matrix/compose.yml",
+            "/opt/docker/wordpress-alpha/compose.yml",
+            "/opt/docker/wordpress-beta/compose.yml",
+            "/opt/docker/authelia/compose.yml",
+            "/opt/docker/vaultwarden/compose.yml",
+            "/opt/docker/immich/compose.yml",
+        ];
+        let found = discover_text(SERVER, &lists_of(&managed, &[]), &|_| true);
+        let names: Vec<&str> = found.extras.iter().map(|e| e.file.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "/opt/docker/authelia/signup/compose.yml",
+                "/opt/docker/beszel/compose.yml",
+                "/opt/docker/caddy/compose.yml",
+                "/opt/docker/searxng/compose.yml",
+                "/opt/docker/website-gamma/compose.yml",
+            ]
+        );
+        // Only what runs is named; AIO's master container is left to AIO.
+        let searxng = &found.extras[3];
+        assert_eq!(searxng.services, ["searxng", "searxng-valkey"]);
+        assert!(found.skipped.is_empty());
+    }
+
+    #[test]
+    fn excluded_and_unusable_projects_are_told_apart() {
+        let text = "\
+a|/opt/a/compose.yml|a
+b|/opt/b/compose.yml|b
+c|rel/compose.yml|c
+d|/opt/d/one.yml,/opt/d/two.yml|d
+e|/opt/e/compose.yml|e
+f|/opt/f/compose.yml|bad name
+";
+        let lists = lists_of(&[], &["/opt/b/compose.yml"]);
+        let found = discover_text(text, &lists, &|file| file != "/opt/e/compose.yml");
+        let extras: Vec<&str> = found.extras.iter().map(|e| e.file.as_str()).collect();
+        assert_eq!(extras, ["/opt/a/compose.yml"]);
+        let skipped: Vec<&str> = found.skipped.iter().map(|(f, _)| f.as_str()).collect();
+        assert_eq!(
+            skipped,
+            [
+                "rel/compose.yml",
+                "/opt/d/one.yml,/opt/d/two.yml",
+                "/opt/e/compose.yml",
+                "/opt/f/compose.yml"
+            ]
+        );
     }
 
     #[test]

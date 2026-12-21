@@ -720,18 +720,12 @@ pub fn from_table(
 /// the managed list.
 pub fn update_exclusions(table: &toml::Table, shown: &str, root: &Path) -> Result<Vec<String>> {
     let found = strings(table, "updates", "exclude", shown)?;
-    let managed = from_table(table, shown, root, List::ManagedCompose, false).unwrap_or_default();
     let mut seen = HashSet::new();
     for (i, entry) in found.iter().enumerate() {
         let place = format!("{shown}: updates.exclude[{}]", i + 1);
         check_entry(Kind::Compose, entry, &place, root, false)?;
         if !seen.insert(entry.as_str()) {
             return Err(Error::config(format!("{place}: duplicate entry.")));
-        }
-        if !managed.contains(entry) {
-            return Err(Error::config(format!(
-                "{place}: not in the managed Compose list; only managed projects can be excluded."
-            )));
         }
     }
     Ok(found)
@@ -1168,32 +1162,28 @@ mod tests {
     }
 
     #[test]
-    fn the_exclusions_must_be_managed_projects() {
+    fn any_compose_project_can_be_excluded_but_only_once() {
         let table: toml::Table = r#"
 [[compose]]
 file = "/a/compose.yml"
-[[compose]]
-file = "/b/compose.yml"
 [updates]
-exclude = ["/b/compose.yml"]
+exclude = ["/b/compose.yml", "/c/compose.yml"]
 "#
         .parse()
         .unwrap();
         let root = std::path::Path::new("/");
         assert_eq!(
             update_exclusions(&table, "config.toml", root).unwrap(),
-            ["/b/compose.yml"]
+            ["/b/compose.yml", "/c/compose.yml"]
         );
-        let stranger: toml::Table = r#"
-[[compose]]
-file = "/a/compose.yml"
+        let twice: toml::Table = r#"
 [updates]
-exclude = ["/c/compose.yml"]
+exclude = ["/b/compose.yml", "/b/compose.yml"]
 "#
         .parse()
         .unwrap();
-        let error = update_exclusions(&stranger, "config.toml", root).unwrap_err();
-        assert!(error.message().contains("not in the managed Compose list"));
+        let error = update_exclusions(&twice, "config.toml", root).unwrap_err();
+        assert!(error.message().contains("duplicate"));
         let none: toml::Table = "[[compose]]\nfile = \"/a/compose.yml\"\n".parse().unwrap();
         assert!(
             update_exclusions(&none, "config.toml", root)

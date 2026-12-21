@@ -1262,7 +1262,7 @@ mod containers_two_phase {
         pulled_rig(&rig);
         answer(
             &rig.bench.runner,
-            &format!("docker compose -f {FILE} pull"),
+            &format!("docker compose -f {FILE} pull --ignore-buildable"),
             0,
             "",
         );
@@ -1284,7 +1284,7 @@ mod containers_two_phase {
         pending(&rig, NOW - 100);
         answer(
             &rig.bench.runner,
-            &format!("docker compose -f {FILE} pull"),
+            &format!("docker compose -f {FILE} pull --ignore-buildable"),
             1,
             "",
         );
@@ -1331,7 +1331,12 @@ mod containers_two_phase {
             0,
             "",
         );
-        answer(r, &format!("docker compose -f {FILE} pull"), 1, "");
+        answer(
+            r,
+            &format!("docker compose -f {FILE} pull --ignore-buildable"),
+            1,
+            "",
+        );
         assert!(pull_result(&rig).is_err());
         assert!(
             rig.calls()
@@ -1361,12 +1366,45 @@ mod containers_two_phase {
     }
 
     #[test]
+    fn a_running_project_outside_the_list_is_pulled_too() {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pulled_rig(&rig);
+        let other = rig.bench.write("opt/caddy/compose.yml", "");
+        let other = other.display().to_string();
+        answer(
+            &rig.bench.runner,
+            &format!("docker ps --format {}", containers::PROJECT_FORMAT),
+            0,
+            &format!("caddy|{other}|caddy\nweb|{FILE}|web\n"),
+        );
+        for call in [
+            format!("docker compose -f {FILE} pull --ignore-buildable"),
+            format!("docker compose -f {other} pull --ignore-buildable caddy"),
+        ] {
+            answer(&rig.bench.runner, &call, 0, "");
+        }
+        pull_result(&rig).unwrap();
+        let calls = rig.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains(&format!("-f {other} pull --ignore-buildable caddy"))),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
     fn excluded_projects_are_not_pulled() {
         let mut rig = Rig::new();
         rig.lists.compose = vec![FILE.to_owned()];
         rig.lists.excluded = vec![FILE.to_owned()];
         pull_result(&rig).unwrap();
-        assert!(rig.calls().is_empty(), "{:?}", rig.calls());
+        assert!(
+            !rig.calls().iter().any(|c| c.contains(" pull")),
+            "{:?}",
+            rig.calls()
+        );
     }
 
     #[test]
