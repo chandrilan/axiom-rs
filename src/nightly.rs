@@ -59,7 +59,7 @@ pub struct StepDef {
 /// itself requires a confirmed backup where one is needed; recovery comes
 /// first because a leftover marker would stop the backup and everything
 /// after it; Timeshift sits right before the updates so each has a way back.
-pub const STEPS: [StepDef; 8] = [
+pub const STEPS: [StepDef; 7] = [
     StepDef {
         name: "recovery",
         args: &["boot", "recover"],
@@ -96,13 +96,8 @@ pub const STEPS: [StepDef; 8] = [
         name: "updates",
         args: &["updates", "run"],
         condition: Condition::Always,
-        limit: Some(Duration::from_hours(8)),
-    },
-    StepDef {
-        name: "apps",
-        args: &["apps", "update"],
-        condition: Condition::Always,
-        limit: Some(Duration::from_hours(4)),
+        // Includes the Nextcloud app update (V-213).
+        limit: Some(Duration::from_hours(12)),
     },
     StepDef {
         name: "reboot",
@@ -115,7 +110,7 @@ pub const STEPS: [StepDef; 8] = [
 /// Steps `NIGHTLY_SKIP` may switch off (V-119 stage 2). Recovery, pull,
 /// backup and updates stay: the protections (backup before updates) are
 /// fixed.
-pub const SKIPPABLE: [&str; 3] = ["timeshift", "apps", "reboot"];
+pub const SKIPPABLE: [&str; 2] = ["timeshift", "reboot"];
 
 /// The step names of `NIGHTLY_SKIP` (comma separated) that may be skipped;
 /// anything else is ignored.
@@ -135,8 +130,7 @@ pub fn skipped_steps(setting: Option<&str>) -> Vec<String> {
 const WARN_ONLY: [&str; 1] = ["timeshift"];
 
 /// Steps that need the Borg repository (V-150).
-const POSTPONED_BY_REPOSITORY_CHECK: [&str; 5] =
-    ["backup", "aio-backup", "updates", "apps", "reboot"];
+const POSTPONED_BY_REPOSITORY_CHECK: [&str; 4] = ["backup", "aio-backup", "updates", "reboot"];
 
 /// The outcome of one step.
 #[derive(Clone, Debug, PartialEq, Eq)]

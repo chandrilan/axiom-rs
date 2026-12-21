@@ -143,6 +143,14 @@ impl Paths {
         self.state_dir().join("image-pending.tsv")
     }
 
+    /// The day of the last Nextcloud app update that ended well
+    /// (`apps-last-success`); the update is due again from the next weekday
+    /// on until it has worked (V-213).
+    #[must_use]
+    pub fn apps_success_file(&self) -> PathBuf {
+        self.state_dir().join("apps-last-success")
+    }
+
     /// `/srv`, the parent of the offsite export directory.
     #[must_use]
     pub fn srv_dir(&self) -> PathBuf {

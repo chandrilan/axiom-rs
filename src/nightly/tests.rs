@@ -142,7 +142,6 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
             "aio backup",
             "timeshift snapshot",
             "updates run",
-            "apps update",
             "reboot run"
         ]
     );
@@ -153,21 +152,19 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
         (Level::Info, "AXIOM nightly run completed")
     );
     assert!(sent[0].2.starts_with("AXIOM nightly run · all up to date"));
-    assert!(
-        sent[0].2.contains(
-            "Steps: pull 1s · backup 1s · aio-backup 1s · timeshift 1s · updates 1s · apps 1s · reboot 1s"
-        )
-    );
+    assert!(sent[0].2.contains(
+        "Steps: pull 1s · backup 1s · aio-backup 1s · timeshift 1s · updates 1s · reboot 1s"
+    ));
     let last = state::read(&rig.bench.paths).unwrap();
-    assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 7));
-    assert_eq!(last.finished_at, Some(START + 7));
+    assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 6));
+    assert_eq!(last.finished_at, Some(START + 6));
     let history = history_kinds(&rig);
-    assert_eq!(history.iter().filter(|(k, _)| k == "step").count(), 7);
+    assert_eq!(history.iter().filter(|(k, _)| k == "step").count(), 6);
     let ver = history.iter().find(|(k, _)| k == "ver").unwrap();
     assert_eq!(ver.1, format!("{{\"v\":\"{}\"}}", crate::version()));
     let run = history.iter().find(|(k, _)| k == "run").unwrap();
     assert!(
-        run.1.contains("\"st\":\"ok\"") && run.1.contains("\"n\":7"),
+        run.1.contains("\"st\":\"ok\"") && run.1.contains("\"n\":6"),
         "{run:?}"
     );
 }
@@ -278,7 +275,7 @@ fn only_the_reboot_step_gets_the_summary_so_far() {
             assert_eq!(
                 summary.as_deref(),
                 Some(
-                    "Nightly run: pull: ok, 1s; backup: ok, 1s; aio-backup: ok, 1s; updates: ok, 1s; apps: ok, 1s"
+                    "Nightly run: pull: ok, 1s; backup: ok, 1s; aio-backup: ok, 1s; updates: ok, 1s"
                 )
             );
         } else {
@@ -312,7 +309,7 @@ fn a_failed_step_does_not_stop_the_night_and_the_alert_names_the_count() {
     let rig = rig(|args, _| i32::from(args == ["updates", "run"]) * 3);
     let status = rig.nightly(false).run().unwrap();
     assert_eq!(status, Status::Failed);
-    assert_eq!(rig.calls().len(), 6, "apps and reboot still run");
+    assert_eq!(rig.calls().len(), 5, "the reboot still runs");
     let sent = rig.bench.notify.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(
@@ -618,7 +615,7 @@ fn a_maintenance_lock_that_stays_busy_means_one_message_and_no_steps() {
 fn nightly_skip_switches_off_only_the_steps_that_may_go() {
     assert_eq!(
         skipped_steps(Some("apps, reboot,backup,nonsense")),
-        ["apps", "reboot"]
+        ["reboot"]
     );
     assert!(skipped_steps(None).is_empty());
 
@@ -680,7 +677,8 @@ fn every_step_but_the_backup_has_a_ceiling_and_the_ceiling_is_handed_to_the_step
         match call.join(" ").as_str() {
             "backup run" => assert_eq!(*limit, None),
             other => assert!(
-                limit.is_some_and(|l| l >= Duration::from_hours(2) && l <= Duration::from_hours(8)),
+                limit
+                    .is_some_and(|l| l >= Duration::from_hours(2) && l <= Duration::from_hours(12)),
                 "{other}: {limit:?}"
             ),
         }
@@ -717,7 +715,6 @@ fn a_step_that_ran_into_its_ceiling_is_named_and_the_next_steps_still_run() {
         .iter()
         .map(|(args, _)| args.join(" "))
         .collect();
-    assert!(calls.contains(&"apps update".to_owned()), "{calls:?}");
     assert!(calls.contains(&"reboot run".to_owned()), "{calls:?}");
 }
 

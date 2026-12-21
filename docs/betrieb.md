@@ -18,13 +18,12 @@ Der Takt entscheidet je Minute, welche Jobs laut Zeitplan fällig sind, und star
 Dauert im Regelfall 13 bis 16 Minuten. Reihenfolge:
 
 0. Vorab: liegt ein alter Laufmarker, stellt die Recovery zuerst Dienste und AIO wieder her
-1. `pull`: Container-Images aller verwalteten Compose-Projekte (ohne die Ausschlussliste) laden, alte Images als Rückfall-Tags sichern; scheitert der Pull, bleibt alles wie es ist (kein Container-Update in dieser Nacht), das Backup läuft trotzdem
+1. `pull`: Container-Images aller laufenden Compose-Projekte (ohne `[updates] exclude`; V-215) laden, alte Images als Rückfall-Tags sichern; scheitert der Pull, bleibt alles wie es ist (kein Container-Update in dieser Nacht), das Backup läuft trotzdem
 2. `backup`: lokales Borg-Backup (je Dienst); der Neustart der Dienste danach nutzt schon die geladenen Images
 3. `timeshift`: Snapshot (nur wenn aktiv)
-4. `updates`: zuerst das Nextcloud-AIO-Tagesbackup (gehört zu diesem Schritt, nicht zu 2), dann apt, dann `docker compose up -d` für alle Projekte, Prüfung von Containern und Endpunkten, bei Fehlern Rückfall der Images (Daten nie automatisch); die Richtlinie verlangt ein bestätigtes Backup
-5. `apps`: Nextcloud-Apps (nur am festgelegten Wochentag)
-6. `reboot`: Entscheidung; wenn nötig und sicher, Neustart mit anschließender Recovery
-7. **Eine** Matrix-Nachricht mit allem Wichtigen: Container-Updates zuerst, der Rest kurz
+4. `updates`: zuerst das Nextcloud-AIO-Tagesbackup (gehört zu diesem Schritt, nicht zu 2), dann apt, dann `docker compose up -d` für alle Projekte, Prüfung von Containern und Endpunkten, bei Fehlern Rückfall der Images (Daten nie automatisch); die Richtlinie verlangt ein bestätigtes Backup; zuletzt die Nextcloud-Apps am festgelegten Wochentag (V-213): ging das Update nicht durch, wird es in jeder folgenden Nacht wiederholt, bis es geklappt hat; ein Fehlschlag ist nur eine Warnung
+5. `reboot`: Entscheidung; wenn nötig und sicher, Neustart mit anschließender Recovery
+6. **Eine** Matrix-Nachricht mit allem Wichtigen: Container-Updates zuerst, der Rest kurz
 
 Ein fehlgeschlagener Schritt bricht die Nacht nicht ab; die Zusammenfassung nennt je Schritt `ok`, `WARNING` oder `FAILED` mit Dauer.
 

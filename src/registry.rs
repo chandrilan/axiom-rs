@@ -205,6 +205,12 @@ pub const ITEMS: &[Item] = &[
         "freshness marker of the AIO backup",
     ),
     item(
+        "apps-last-success",
+        State,
+        "apps",
+        "day of the last Nextcloud app update that ended well (V-213)",
+    ),
+    item(
         "image-pending.tsv",
         State,
         "updates",

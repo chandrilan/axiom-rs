@@ -177,13 +177,16 @@ fn the_weekday_setting_falls_back_to_saturday() {
 #[test]
 fn a_wrong_weekday_or_switched_off_ends_before_lock_and_docker() {
     let rig = rig();
+    // This week's update worked today already.
+    rig.bench
+        .write("var/lib/axiom/apps-last-success", "2026-12-12\n");
     rig.run(Some(1), false).unwrap();
     rig.run(Some(0), false).unwrap();
     assert!(rig.calls().is_empty());
     assert!(rig.sent().is_empty());
     let log = rig.text.text();
     assert!(
-        log.contains("No Nextcloud app update today; it is due on weekday 1 (1 = Monday)."),
+        log.contains("No Nextcloud app update today; it is due on weekday 1 (1 = Monday), and again on the following days if it did not work."),
         "{log}"
     );
     assert!(
@@ -204,6 +207,22 @@ fn without_updates_nothing_is_sent() {
             .text()
             .contains("All Nextcloud apps are up to date.")
     );
+}
+
+#[test]
+fn an_update_that_worked_is_recorded_and_a_deferred_one_is_not() {
+    // V-213: the record decides whether the next night tries again.
+    let rig = rig();
+    rig.seq.base.route(LIST, Output::exited(0, "", ""));
+    rig.run(None, false).unwrap();
+    assert_eq!(
+        rig.bench.read("var/lib/axiom/apps-last-success"),
+        "2026-12-12\n"
+    );
+    let late = self::rig();
+    late.marker(SATURDAY - 3 * 86_400);
+    late.run(None, false).unwrap();
+    assert_eq!(late.bench.read("var/lib/axiom/apps-last-success"), "");
 }
 
 #[test]
@@ -456,4 +475,22 @@ fn now_ignores_the_weekday() {
             .text()
             .contains("All Nextcloud apps are up to date.")
     );
+}
+
+#[test]
+fn the_update_is_due_on_its_weekday_and_after_it_until_it_worked() {
+    let day = |text: &str| text.parse::<jiff::civil::Date>().unwrap();
+    // Saturday (6) 2026-12-12: due on the day, not when it worked today.
+    assert!(is_due(day("2026-12-12"), 6, None));
+    assert!(is_due(day("2026-12-12"), 6, Some(day("2026-12-05"))));
+    assert!(!is_due(day("2026-12-12"), 6, Some(day("2026-12-12"))));
+    // Sunday and Monday after a failed Saturday: still due.
+    assert!(is_due(day("2026-12-13"), 6, Some(day("2026-12-05"))));
+    assert!(is_due(day("2026-12-14"), 6, Some(day("2026-12-05"))));
+    // It worked on Sunday: not due on Monday.
+    assert!(!is_due(day("2026-12-14"), 6, Some(day("2026-12-13"))));
+    // Midweek without a failure to catch up: not due.
+    assert!(!is_due(day("2026-12-16"), 6, Some(day("2026-12-12"))));
+    // Due again the next Saturday.
+    assert!(is_due(day("2026-12-19"), 6, Some(day("2026-12-12"))));
 }

@@ -236,19 +236,36 @@ impl Apps<'_> {
         Ok(())
     }
 
-    fn today_weekday(&self) -> u8 {
+    fn today(&self) -> Option<jiff::civil::Date> {
         jiff::Timestamp::from_second((self.clock)())
             .ok()
-            .map_or(0, |t| {
-                u8::try_from(
-                    self.env
-                        .zone
-                        .to_datetime(t)
-                        .weekday()
-                        .to_monday_one_offset(),
-                )
-                .unwrap_or(0)
-            })
+            .map(|t| self.env.zone.to_datetime(t).date())
+    }
+
+    /// V-213: due on the weekday, and on every later day until an update has
+    /// ended well since that weekday (a missing record counts as "never").
+    fn due(&self, weekday: u8) -> bool {
+        let Some(today) = self.today() else {
+            return false;
+        };
+        let file = self.env.paths.apps_success_file();
+        let last = std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| text.trim().parse::<jiff::civil::Date>().ok());
+        is_due(today, weekday, last)
+    }
+
+    /// Notes the day of an update that ended well.
+    fn record_success(&self) {
+        let Some(today) = self.today() else {
+            return;
+        };
+        let file = self.env.paths.apps_success_file();
+        if let Err(e) = crate::fsutil::write_atomic(&file, format!("{today}\n").as_bytes(), 0o600) {
+            self.env.logger.warn(&format!(
+                "The day of the app update could not be recorded ({e}); the update may run again tomorrow."
+            ));
+        }
     }
 
     /// An alert leaves an incident with the facts behind it (V-116); the
@@ -299,9 +316,9 @@ impl Apps<'_> {
                 );
                 return Ok(());
             }
-            if self.today_weekday() != weekday {
+            if !self.due(weekday) {
                 logger.info(&format!(
-                    "No Nextcloud app update today; it is due on weekday {weekday} (1 = Monday)."
+                    "No Nextcloud app update today; it is due on weekday {weekday} (1 = Monday), and again on the following days if it did not work."
                 ));
                 return Ok(());
             }
@@ -363,6 +380,7 @@ impl Apps<'_> {
         };
         if before.is_empty() {
             logger.info("All Nextcloud apps are up to date.");
+            self.record_success();
             return Ok(());
         }
         logger.info(&format!(
@@ -480,8 +498,23 @@ impl Apps<'_> {
                 waited.last.state
             )));
         }
+        if remaining.is_empty() {
+            self.record_success();
+        }
         Ok(())
     }
+}
+
+/// Whether the weekly update is due (V-213): the most recent day of the
+/// weekday (today or earlier) has not yet been followed by a success.
+#[must_use]
+pub fn is_due(today: jiff::civil::Date, weekday: u8, last: Option<jiff::civil::Date>) -> bool {
+    let today_number = i64::from(today.weekday().to_monday_one_offset());
+    let back = (today_number - i64::from(weekday)).rem_euclid(7);
+    let due_day = today
+        .checked_sub(jiff::Span::new().days(back))
+        .unwrap_or(today);
+    last.is_none_or(|last| last < due_day)
 }
 
 #[cfg(test)]

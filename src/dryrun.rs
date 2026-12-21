@@ -497,12 +497,14 @@ fn nightly_steps(facts: &Facts) -> Vec<String> {
             ),
             "backup" => format!("{command}: a failure does not skip the later steps"),
             "timeshift" => format!("{command}: runs; a failure only warns"),
-            "apps" => match facts.weekday {
-                Some((0, _)) => "apps: skipped, NEXTCLOUD_APP_UPDATE_WEEKDAY=0".to_owned(),
-                Some((set, today)) if set != today => format!(
-                    "{command}: nothing happens today (ISO weekday {today}, update day {set})"
+            "updates" => match facts.weekday {
+                Some((0, _)) => format!(
+                    "{command}: runs; the Nextcloud app update is off (NEXTCLOUD_APP_UPDATE_WEEKDAY=0)"
                 ),
-                _ => format!("{command}: runs"),
+                Some((set, today)) if set != today => format!(
+                    "{command}: runs; the Nextcloud apps follow on ISO weekday {set} (today {today}), and on the days after if it did not work"
+                ),
+                _ => format!("{command}: runs, then the Nextcloud app update"),
             },
             "reboot" => format!(
                 "{command}: only with a reason; the summary is sent after the verified restart"
@@ -561,9 +563,8 @@ mod tests {
         assert!(text.contains("recovery ('boot recover'): runs first because a run marker exists"));
         assert!(text.contains("timeshift: skipped (disabled or not installed)"));
         assert!(
-            text.contains(
-                "apps ('apps update'): nothing happens today (ISO weekday 5, update day 3)"
-            )
+            text.contains("the Nextcloud apps follow on ISO weekday 3 (today 5)"),
+            "{text}"
         );
         facts.nightly_active = true;
         let report = build(Command::Nightly, &facts);

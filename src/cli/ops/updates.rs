@@ -79,7 +79,7 @@ pub(in crate::cli) fn updates_run(
         .text("HOSTNAME")
         .unwrap_or_default()
         .to_owned();
-    locked_run(
+    let ran = locked_run(
         services,
         paths,
         "Another AXIOM maintenance run is active; updates were deferred.",
@@ -97,7 +97,20 @@ pub(in crate::cli) fn updates_run(
             })
             .map_err(|error| crate::job::RunFailure { error, safe: true })?
         },
-    )
+    );
+    ran?;
+    // V-213: the Nextcloud apps follow the system updates on their weekday
+    // (and on the days after, until it worked). Their own checks and alerts
+    // stay; a failure here is a warning, not a failed update night.
+    if kinds.system
+        && let Err(error) = apps_update(services, paths, clock, false)
+    {
+        services.logger.warn(&format!(
+            "The Nextcloud app update did not finish: {}",
+            error.message()
+        ));
+    }
+    Ok(())
 }
 
 /// `axiom updates simulate` and `axiom updates rollback`.
