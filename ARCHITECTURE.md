@@ -63,10 +63,11 @@ Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwur
 | `apps` | `apps update [--now]`: wöchentliche Nextcloud-App-Updates am festgelegten Wochentag, danach täglich bis zum Erfolg (`apps-last-success`); `updates run` ruft es am Ende auf |
 | `borgcheck` | `borg check [--full\|--quick]`: Prüfung beider Borg-Repositories, danach Restore-Stichprobe |
 | `progress` | Beobachtung langer Borg-/AIO-Aufrufe (V-171): Zustand aus `/proc`, Stillstandsalarm nach 30 Minuten, Zeile in `status` |
-| `offsite` | Server-Seite der Zweitkopie: `offsite serve` (erzwungener SSH-Befehl des Pull-Benutzers, gibt `rrsync` die echte Ein- und Ausgabe) und `offsite check` |
+| `offsite` | Server-Seite der Zweitkopie: `offsite serve` (erzwungener SSH-Befehl des Pull-Benutzers, gibt `rrsync` die echte Ein- und Ausgabe; nimmt mit `axiom-result …` das Ergebnis des Pi entgegen, `last-pi-result`) und `offsite check` |
+| `nightly::report` | Der Nachtbericht wartet auf die Offsite-Kopie (V-189): Zustand `night-report`, betreut vom Monitor, vom Ergebnis des Pi und vom nächsten Nachtlauf |
 | `ui`, `egg` | Terminal-Ausgabe (V-079): Marken, Farben, Laufuhr und Live-Zeile nur auf einem farbfähigen Terminal, sonst zeilenorientiert; `egg` hält die stillen Easter Eggs (nie in Logs, Meldungen, JSON) |
 | `roles` | Rollen `service-node` und `storage-node` (V-078): Pflichtschlüssel, Standard-Jobs, Timer, `check`, `status` |
-| `pi` | Die Jobs des storage-node als Unterbefehle (`storage pull`, `storage scrub`, `storage accept`, `disk-check --boot`); gleiche Konfiguration und gleicher Meldeweg wie überall |
+| `pi` | Die Jobs des storage-node als Unterbefehle (`storage pull`, `storage scrub`, `storage accept`, `disk-check --boot`); gleiche Konfiguration und gleicher Meldeweg wie überall; `pi::message` gestaltet die Meldungen, `pi::pull` zählt Fehlschläge in `/var/lib/offsite-pull/failures` (V-188) |
 | `selfupdate` | `self-update`: Release holen, SHA-256 und Selbsttest prüfen, Datei per Hardlink und `rename` tauschen, `axiom.prev` als Rückfall |
 | `signals` | HUP, INT, TERM werden nur vermerkt; der Prozess-Läufer stoppt das laufende Programm und liefert Exit 128 + Signal |
 | `signups` | Anmeldeseite: Meldungen aus der Warteschlange, wöchentlicher Neubau (standardmäßig aus) |

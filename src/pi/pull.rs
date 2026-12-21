@@ -2,10 +2,8 @@
 //! into the `@backup` subvolume of the Btrfs disk, checks the manifest and
 //! the repositories, snapshots read-only and applies the retention rules.
 
-use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec, span};
-use crate::exec::{
-    Attempt, Command, Output, head_tail_lines, retry_growing, stopped_reason, tail_lines,
-};
+use super::{EXIT_BUSY, EXIT_RETRY, EXIT_UNDELIVERED, Pi, iec, span};
+use crate::exec::{Command, Output, head_tail_lines, stopped_reason, tail_lines};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -15,27 +13,25 @@ type Key = fn(jiff::civil::DateTime) -> String;
 const MANIFEST: &str = "OFFSITE-MANIFEST.txt";
 const MANIFEST_MAX_AGE: i64 = 43_200;
 const MONITOR_MAX_AGE: i64 = 7200;
-/// Pauses before the second to the sixth attempt of the transfer (V-114,
-/// V-115): the daily reconnect of the router needs a few minutes.
-const TRANSFER_PAUSES: [Duration; 5] = [
-    Duration::from_mins(2),
-    Duration::from_mins(5),
-    Duration::from_mins(15),
-    Duration::from_mins(30),
-    Duration::from_hours(1),
+/// The line the server prints when it pauses the session (V-120).
+const PAUSE_MARKER: &str = "offsite session paused";
+/// What `offsite serve` says when an older session still holds its lock
+/// (V-126) and when a full repository check runs (V-150): neither is a failure.
+const BUSY_MARKERS: [&str; 2] = [
+    "another offsite session is already active",
+    "offsite transfer postponed",
 ];
+/// How the server words a refusal; the reason follows.
+const REFUSED: &str = "offsite transfer refused: ";
 /// rsync statuses that mean "the connection broke" (protocol error, timeout,
 /// connection timeout, ssh status 255).
 const CONNECTION_STATUSES: [i32; 4] = [12, 30, 35, 255];
-/// What `offsite serve` says when an older session still holds its lock
-/// (V-126): not a broken connection, so it costs no attempt.
-/// The line the server prints when it pauses the session (V-120).
-const PAUSE_MARKER: &str = "offsite session paused";
-const BUSY_MARKER: &str = "another offsite session is already active";
-/// Pause before the server is asked again.
-const BUSY_PAUSE: Duration = Duration::from_mins(5);
-/// A new attempt needs at least this much of the total time left.
-const MIN_REMAINING: u64 = 600;
+/// So many failed pulls in a row are an alert (V-188). One or two are normal:
+/// the router reconnects every morning, and the next start is 15 minutes away.
+const ALERT_AFTER: u32 = 3;
+/// Seconds between two alerts while the pulls keep failing: a day, and enough
+/// more that the damping of equal alerts (24 hours) does not swallow it.
+const REMIND_AFTER: i64 = 86_400 + 600;
 const BTRFS: u64 = 600;
 /// The repository is `<aio_folder>/borg` with the folder from the manifest
 /// (V-132), by default this one.
@@ -55,17 +51,38 @@ fn fail(reason: impl Into<String>) -> Failure {
     }
 }
 
-/// What a (possibly resumed) transfer did.
-#[derive(Debug, Default)]
-struct Transfer {
-    /// Bytes and files over all attempts.
-    bytes: Option<u64>,
-    files: Option<u64>,
-    /// When the connection broke (`HH:MM (status N)`).
-    interruptions: Vec<String>,
-    attempts: u32,
+/// What one transfer did.
+#[derive(Debug, PartialEq, Eq)]
+enum Transfer {
+    Done {
+        bytes: Option<u64>,
+        files: Option<u64>,
+    },
     /// The server paused the session: nothing is wrong, the next pull goes on.
-    paused: bool,
+    Paused { bytes: Option<u64> },
+    /// The server serves someone else or checks the repository.
+    Busy,
+}
+
+/// The failed pulls in a row, kept between the starts.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Failures {
+    count: u32,
+    since: i64,
+    /// When the last alert went out; 0 if none did.
+    alerted_at: i64,
+}
+
+/// What retention left behind.
+#[derive(Debug, Default)]
+struct Retained {
+    kept: usize,
+    removed: usize,
+    foreign: usize,
+    /// How the kept snapshots spread over the rules.
+    rule: String,
+    /// What did not work.
+    problem: Option<String>,
 }
 
 /// What the manifest says.
@@ -215,6 +232,14 @@ pub fn parse_name(name: &str) -> Option<jiff::civil::DateTime> {
     let hour: i8 = time[..2].parse().ok()?;
     let minute: i8 = time[2..].parse().ok()?;
     jiff::civil::DateTime::new(date.year(), date.month(), date.day(), hour, minute, 0, 0).ok()
+}
+
+/// `2026-12-12_1001` as people read it: `2026-12-12 10:01`.
+fn snapshot_time(name: &str) -> String {
+    parse_name(name).map_or_else(
+        || name.to_owned(),
+        |d| d.strftime("%Y-%m-%d %H:%M").to_string(),
+    )
 }
 
 /// What retention does.
@@ -437,10 +462,8 @@ impl Pi<'_> {
         );
     }
 
-    /// One rsync run. After a broken connection (V-114) the transfer resumes
-    /// (`--partial`) up to five times with growing pauses, within the total
-    /// time limit; the snapshot only comes after a complete transfer.
-    #[allow(clippy::too_many_lines)]
+    /// One rsync run (V-188): it ends with the first failure, the partial
+    /// files stay (`--partial`), and the next start goes on from there.
     fn transfer(&self) -> Result<Transfer, Failure> {
         let target = format!("{}:/", self.link.target);
         let destination = format!("{}/", self.backup_dir().display());
@@ -448,129 +471,190 @@ impl Pi<'_> {
             "ssh -p {} -i {} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30",
             self.link.port, self.link.key
         );
-        let begin = (self.clock)();
-        let mut transfer = Transfer::default();
-        let mut tried = 0;
-        let mut connection_lost = false;
-        let mut waited = false;
-        let result = retry_growing(
-            &TRANSFER_PAUSES,
-            |p| (self.sleep)(p),
-            // Asked again while the server is busy, without using up an attempt.
-            |number| loop {
-                tried = number;
-                connection_lost = false;
-                let used = u64::try_from((self.clock)() - begin).unwrap_or(0);
-                let remaining = self.link.limit.saturating_sub(used);
-                if waited && number == 1 && remaining < MIN_REMAINING {
-                    return Attempt::Abort(Err(fail(format!(
-                        "the server stayed busy with an older session and the total time of {}s is used up. No snapshot was created.",
-                        self.link.limit
-                    ))));
-                }
-                if number > 1 && remaining < MIN_REMAINING {
-                    return Attempt::Abort(Err(fail(format!(
-                        "the connection kept breaking and the total time of {}s is used up after {} attempt(s). No snapshot was created.",
-                        self.link.limit,
-                        number - 1
-                    ))));
-                }
-                let limit = Duration::from_secs(remaining.max(MIN_REMAINING));
-                // At a terminal the transfer shows its progress (V-095); the
-                // result is still read from the captured statistics.
-                let live = std::io::IsTerminal::is_terminal(&std::io::stderr());
-                let timeout = format!("--timeout={}", self.link.idle);
-                let mut arguments = vec!["-a", "--partial", "--delete-after", "--stats", &timeout];
-                if live {
-                    arguments.push("--info=progress2");
-                }
-                arguments.extend(["-e", &ssh, &target, &destination]);
-                let mut command = Command::new("rsync", &arguments, limit);
-                if live {
-                    command = command.show_stdout();
-                }
-                command.kill_after = Duration::from_mins(1);
-                let out = match self.runner.run(&command) {
-                    Ok(out) => out,
-                    Err(e) => {
-                        return Attempt::Abort(Err(fail(format!(
-                            "rsync could not be started: {}",
-                            e.message()
-                        ))));
-                    }
-                };
-                let (bytes, files) = parse_stats(&out.combined());
-                transfer.bytes =
-                    bytes.map_or(transfer.bytes, |b| Some(transfer.bytes.unwrap_or(0) + b));
-                transfer.files =
-                    files.map_or(transfer.files, |f| Some(transfer.files.unwrap_or(0) + f));
-                if out.success() {
-                    return Attempt::Done(Ok(out));
-                }
-                let output = out.combined();
-                if stopped_reason(limit, &out).is_some() {
-                    return Attempt::Abort(Err(Failure {
-                        reason: format!(
-                            "the transfer was killed or exceeded {}s and was stopped. No snapshot was created.",
-                            self.link.limit
-                        ),
-                        output,
-                    }));
-                }
-                let status = out.status_number();
-                if status == 24 {
-                    return Attempt::Abort(Err(Failure {
-                    reason: "rsync reported vanished source files (status 24). The server changed during the transfer. No snapshot was created.".to_owned(),
-                    output,
-                }));
-                }
-                if output.contains(PAUSE_MARKER) {
-                    transfer.paused = true;
-                    return Attempt::Done(Ok(out));
-                }
-                if output.contains(BUSY_MARKER) {
-                    (self.say)(
-                        "offsite-pull: the server is still busy with an older session; asking again after a pause.",
-                    );
-                    waited = true;
-                    (self.sleep)(BUSY_PAUSE);
-                    continue;
-                }
-                let lost =
-                    CONNECTION_STATUSES.contains(&status) || output.contains("not responding");
-                if lost {
-                    let at = crate::timefmt::format_epoch((self.clock)(), &self.zone, "%H:%M");
-                    transfer
-                        .interruptions
-                        .push(format!("{at} (status {status})"));
-                    (self.say)(&format!(
-                        "offsite-pull: the connection broke at {at} (rsync status {status}); the transfer is resumed after a pause."
-                    ));
-                }
-                connection_lost = lost;
-                let reason = format!("rsync exit status {status}. No snapshot was created.");
-                let value = Err(Failure { reason, output });
-                return if lost {
-                    Attempt::Retry(value)
-                } else {
-                    Attempt::Abort(value)
-                };
-            },
+        let limit = Duration::from_secs(self.link.limit);
+        // At a terminal the transfer shows its progress (V-095); the
+        // result is still read from the captured statistics.
+        let live = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let timeout = format!("--timeout={}", self.link.idle);
+        let mut arguments = vec!["-a", "--partial", "--delete-after", "--stats", &timeout];
+        if live {
+            arguments.push("--info=progress2");
+        }
+        arguments.extend(["-e", &ssh, &target, &destination]);
+        let mut command = Command::new("rsync", &arguments, limit);
+        if live {
+            command = command.show_stdout();
+        }
+        command.kill_after = Duration::from_mins(1);
+        let out = self
+            .runner
+            .run(&command)
+            .map_err(|e| fail(format!("rsync could not be started: {}", e.message())))?;
+        let output = out.combined();
+        let (bytes, files) = parse_stats(&output);
+        if out.success() {
+            return Ok(Transfer::Done { bytes, files });
+        }
+        if output.contains(PAUSE_MARKER) {
+            return Ok(Transfer::Paused { bytes });
+        }
+        if BUSY_MARKERS.iter().any(|marker| output.contains(marker)) {
+            return Ok(Transfer::Busy);
+        }
+        let status = out.status_number();
+        let refused = output
+            .lines()
+            .find_map(|l| l.split_once(REFUSED).map(|(_, why)| why.trim()));
+        let reason = if stopped_reason(limit, &out).is_some() {
+            format!(
+                "the transfer was killed or exceeded {} and was stopped.",
+                span(i64::try_from(self.link.limit).unwrap_or(i64::MAX))
+            )
+        } else if let Some(why) = refused {
+            format!("the server refused the transfer. {why}")
+        } else if status == 24 {
+            "the files on the server changed during the transfer (rsync status 24).".to_owned()
+        } else if CONNECTION_STATUSES.contains(&status) || output.contains("not responding") {
+            format!("the connection broke (rsync status {status}).")
+        } else {
+            format!("rsync ended with status {status}.")
+        };
+        Err(Failure { reason, output })
+    }
+
+    fn failures_file(&self) -> PathBuf {
+        self.at("var/lib/offsite-pull/failures")
+    }
+
+    fn failures(&self) -> Failures {
+        let text = std::fs::read_to_string(self.failures_file()).unwrap_or_default();
+        let map = fields(&text);
+        let number = |key: &str| numeric(map.get(key), 12).unwrap_or(0);
+        Failures {
+            count: u32::try_from(number("count")).unwrap_or(0),
+            since: number("since"),
+            alerted_at: number("alerted_at"),
+        }
+    }
+
+    fn keep_failures(&self, failures: &Failures) {
+        let _ = crate::fsutil::create_private_dir(&self.at("var/lib/offsite-pull"));
+        let body = format!(
+            "count={}\nsince={}\nalerted_at={}\n",
+            failures.count, failures.since, failures.alerted_at
         );
-        transfer.attempts = tried;
-        match result {
-            Ok(_) => Ok(transfer),
-            Err(mut failure) => {
-                if connection_lost {
-                    failure.reason = format!(
-                        "the connection kept breaking: {} attempt(s) failed ({}). No snapshot was created.",
-                        tried,
-                        transfer.interruptions.join(", ")
-                    );
-                }
-                Err(failure)
+        if crate::fsutil::write_atomic(&self.failures_file(), body.as_bytes(), 0o600).is_err() {
+            (self.say)("offsite-pull: the number of failed pulls could not be kept.");
+        }
+    }
+
+    /// Tells the server how the pull ended (V-189): its nightly message shows
+    /// it. An older server refuses the request; the pull does not depend on it.
+    fn tell_server(&self, result: &str) {
+        let request = format!("{}{result}", crate::offsite::RESULT);
+        let _ = self.run(
+            "ssh",
+            &[
+                "-p",
+                &self.link.port,
+                "-i",
+                &self.link.key,
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=30",
+                &self.link.target,
+                &request,
+            ],
+            90,
+        );
+    }
+
+    /// A failed pull: counted, kept as evidence, told to the server; an alert
+    /// from the third in a row on, then at most once a day (V-188).
+    fn failed(&self, name: &str, started: i64, failure: &Failure) -> i32 {
+        let now = (self.clock)();
+        let mut failures = self.failures();
+        failures.count += 1;
+        if failures.count == 1 || failures.since == 0 {
+            failures.since = started;
+        }
+        let mount = self.mount().display().to_string();
+        let evidence = format!(
+            "reason: {}\nfailure: {} in a row\nsnapshot: {name}\nstarted: {started}\n\n== output\n{}\n== findmnt\n{}\n== df\n{}\n",
+            failure.reason,
+            failures.count,
+            tail_lines(&failure.output, 200),
+            self.text("findmnt", &["--", &mount], 30)
+                .unwrap_or_default(),
+            self.text("df", &["-h", "--", &mount], 30)
+                .unwrap_or_default(),
+        );
+        let evidence = self.keep_evidence("var/lib/offsite-pull", "pull", &evidence);
+        self.tell_server(&format!(
+            "status=failed count={} reason={}",
+            failures.count,
+            crate::offsite::plain_reason(&failure.reason)
+        ));
+        let when = |t: i64| crate::timefmt::format_epoch(t, &self.zone, "%Y-%m-%d %H:%M");
+        let times = if failures.count == 1 {
+            "1 pull failed".to_owned()
+        } else {
+            format!("{} pulls in a row failed", failures.count)
+        };
+        let mut message = format!(
+            "⚠️ Offsite backup FAILED\nReason: {}\nFailing: {times}, since {}\n",
+            failure.reason,
+            when(failures.since)
+        );
+        if let Some(good) = self.valid_snapshots().0.iter().rfind(|s| !s.stale) {
+            let _ = writeln!(message, "Last good copy: {}", snapshot_time(&good.name));
+        }
+        message.push_str("Next: tried again with the next start (every 15 minutes)");
+        if let Some(file) = evidence {
+            let _ = write!(message, "\nEvidence: {}", file.display());
+        }
+        (self.say)(&message);
+        let due = failures.count >= ALERT_AFTER
+            && (failures.alerted_at == 0 || now - failures.alerted_at >= REMIND_AFTER);
+        let mut code = if failures.count >= ALERT_AFTER {
+            1
+        } else {
+            EXIT_RETRY
+        };
+        if due {
+            code = self.deliver(&message, "pull-undelivered", 1);
+            if code == 1 {
+                failures.alerted_at = now;
             }
         }
+        self.keep_failures(&failures);
+        code
+    }
+
+    /// The pull works again: the count starts anew, and who was alerted hears
+    /// that it is over.
+    fn recovered(&self, name: &str) {
+        let failures = self.failures();
+        if failures.alerted_at > 0 {
+            let message = format!(
+                "{} Offsite backup works again\nNew copy: {}\nFailed before: {} pulls in a row, since {}",
+                super::message::ALL_CLEAR,
+                snapshot_time(name),
+                failures.count,
+                crate::timefmt::format_epoch(failures.since, &self.zone, "%Y-%m-%d %H:%M")
+            );
+            if !(self.send)(&message) {
+                // Stays for the next pull.
+                (self.say)("offsite-pull: the all-clear could not be delivered.");
+                self.keep_failures(&Failures {
+                    count: 0,
+                    ..failures
+                });
+                return;
+            }
+        }
+        let _ = std::fs::remove_file(self.failures_file());
     }
 
     fn complete(&self, aio_folder: &str) -> Result<(), Failure> {
@@ -590,12 +674,12 @@ impl Pi<'_> {
             };
             if !real("config", false) || !real("data", true) {
                 return Err(fail(format!(
-                    "the repository {repository} is incomplete (config or data is missing). No snapshot was created."
+                    "the repository {repository} is incomplete (config or data is missing)."
                 )));
             }
             if base.join("lock.exclusive").exists() {
                 return Err(fail(format!(
-                    "the repository {repository} contains a Borg exclusive lock (a writer was active or left a stale lock). No snapshot was created."
+                    "the repository {repository} contains a Borg exclusive lock (a writer was active or left a stale lock)."
                 )));
             }
         }
@@ -666,56 +750,43 @@ impl Pi<'_> {
         writeln!(file, "stale=yes")
     }
 
-    /// Retention; the error is the hint for the message.
-    fn retain(&self, new: &str, stale_run: bool, summary: &mut String) -> Result<usize, String> {
+    /// Applies the retention rules after the snapshot `new`.
+    fn retain(&self, new: &str, stale_run: bool) -> Retained {
         let (all, foreign) = self.valid_snapshots();
-        if foreign > 0 {
-            let _ = writeln!(
-                summary,
-                "{foreign} foreign entr{} in the snapshot directory left untouched.",
-                if foreign == 1 { "y" } else { "ies" }
-            );
-        }
-        let newest = all.iter().map(|s| s.name.as_str()).max();
-        if newest != Some(new) {
-            return Err(
+        let mut done = Retained {
+            kept: all.len(),
+            foreign,
+            ..Retained::default()
+        };
+        if all.iter().map(|s| s.name.as_str()).max() != Some(new) {
+            done.problem = Some(
                 "the new snapshot is not the newest valid one; retention was skipped.".to_owned(),
             );
+            return done;
         }
         let plan = retention_with(&all, stale_run, self.link.keep);
-        let mut removed = 0;
-        let mut failed = None;
         for name in &plan.delete {
             let path = self.snapshots_dir().join(name).display().to_string();
             if self
                 .btrfs(&["subvolume", "delete", &path])
                 .is_some_and(|o| o.success())
             {
-                removed += 1;
+                done.removed += 1;
             } else {
-                failed = Some(format!("Could not delete the old snapshot {name}."));
+                done.problem = Some(format!("the old snapshot {name} could not be deleted."));
             }
         }
-        let kept = all.len() - removed;
-        let stale_kept = all.iter().filter(|s| s.stale).count();
-        let head = if stale_run {
-            format!("{kept} snapshot(s) ({stale_kept} of them stale; the good ones are untouched)")
+        done.kept -= done.removed;
+        done.rule = if stale_run {
+            let stale = all.iter().filter(|s| s.stale).count();
+            format!("{stale} of them stale before retention")
         } else {
             format!(
-                "{kept} snapshot(s) ({}/{}/{}; rule {}/{}/{})",
-                plan.daily,
-                plan.weekly,
-                plan.monthly,
-                self.link.keep.daily,
-                self.link.keep.weekly,
-                self.link.keep.monthly
+                "{} daily, {} weekly, {} monthly",
+                plan.daily, plan.weekly, plan.monthly
             )
         };
-        summary.insert_str(0, &format!("{head}\n"));
-        if removed > 0 {
-            let _ = writeln!(summary, "Removed {removed} old snapshot(s).");
-        }
-        failed.map_or(Ok(removed), Err)
+        done
     }
 
     fn deliver(&self, message: &str, label: &str, code: i32) -> i32 {
@@ -873,30 +944,7 @@ impl Pi<'_> {
         let started = (self.clock)();
         let name = crate::timefmt::format_epoch(started, &self.zone, "%Y-%m-%d_%H%M");
         self.step(&format!("pull {name}: no other pull is running"));
-        let failed = |failure: &Failure| -> i32 {
-            let mut message = format!("⚠️ Offsite backup FAILED: {}", failure.reason);
-            if !failure.output.is_empty() {
-                let _ = write!(message, "\n{}", head_tail_lines(&failure.output, 2, 5));
-            }
-            let evidence = format!(
-                "reason: {}\nsnapshot: {name}\nstarted: {started}\n\n{message}\n\n== output\n{}\n== findmnt\n{}\n== df\n{}\n",
-                failure.reason,
-                tail_lines(&failure.output, 200),
-                self.text("findmnt", &["--", &self.mount().display().to_string()], 30)
-                    .unwrap_or_default(),
-                self.text("df", &["-h", "--", &self.mount().display().to_string()], 30)
-                    .unwrap_or_default(),
-            );
-            if let Some(file) = self.keep_evidence("var/lib/offsite-pull", "pull", &evidence) {
-                (self.say)(&format!(
-                    "offsite-pull: evidence kept in {}",
-                    file.display()
-                ));
-            }
-            let code = self.deliver(&message, "pull-undelivered", 1);
-            (self.say)(&message);
-            code
-        };
+        let failed = |failure: &Failure| self.failed(&name, started, failure);
         if let Err(failure) = self.checks(&name) {
             return failed(&failure);
         }
@@ -907,30 +955,28 @@ impl Pi<'_> {
         let _ = std::fs::remove_file(self.backup_dir().join(MANIFEST));
         self.hello();
         self.step("transfer from the server started (rsync over SSH; this takes as long as the changes need)");
-        let transferred = match self.transfer() {
-            Ok(transfer) => transfer,
+        let (bytes, files) = match self.transfer() {
+            Ok(Transfer::Done { bytes, files }) => (bytes, files),
+            Ok(Transfer::Paused { bytes }) => {
+                let done = bytes.map_or_else(String::new, |b| format!(" ({} so far)", iec(b)));
+                (self.say)(&format!(
+                    "offsite-pull: the server paused the session{done}; the transfer is continued with the next pull, no snapshot yet."
+                ));
+                return 0;
+            }
+            Ok(Transfer::Busy) => {
+                (self.say)(
+                    "offsite-pull: the server serves an older session or checks the repository; the next pull asks again.",
+                );
+                return 0;
+            }
             Err(failure) => return failed(&failure),
         };
-        if transferred.paused {
-            let done = transferred
-                .bytes
-                .map_or_else(String::new, |b| format!(" ({} so far)", iec(b)));
-            (self.say)(&format!(
-                "offsite-pull: the server paused the session{done}; the transfer is continued with the next pull, no snapshot yet."
-            ));
-            return 0;
-        }
-        self.step(&match (transferred.bytes, transferred.files) {
-            (Some(bytes), Some(files)) => format!(
-                "transfer finished: {} in {files} file(s), {} attempt(s)",
-                iec(bytes),
-                transferred.attempts
-            ),
-            _ => format!(
-                "transfer finished after {} attempt(s)",
-                transferred.attempts
-            ),
-        });
+        let amount = match (bytes, files) {
+            (Some(bytes), Some(files)) => format!("{} in {files} file(s)", iec(bytes)),
+            _ => "amount unknown".to_owned(),
+        };
+        self.step(&format!("transfer finished: {amount}"));
         let manifest_text = {
             let path = self.backup_dir().join(MANIFEST);
             std::fs::symlink_metadata(&path)
@@ -952,7 +998,7 @@ impl Pi<'_> {
         self.step("backup complete (repositories and files present)");
         if manifest.stale && self.mark_stale().is_err() {
             return failed(&fail(
-                "the stale marker could not be written to the manifest. No snapshot was created.",
+                "the stale marker could not be written to the manifest.",
             ));
         }
         if let Err(failure) = self.snapshot(&name) {
@@ -967,53 +1013,72 @@ impl Pi<'_> {
                 0o600,
             );
         }
-        let mut summary = String::new();
-        let retained = self.retain(&name, manifest.stale, &mut summary);
+        let retained = self.retain(&name, manifest.stale);
         let duration = (self.clock)() - started;
-        let mut text = format!("Snapshot {name} · {}", span(duration));
-        let (first, rest) = summary.split_once('\n').unwrap_or((&summary, ""));
-        let _ = write!(text, " · {first}\n{}\n", manifest.detail);
-        text.push_str(rest);
-        if let (Some(bytes), Some(files)) = (transferred.bytes, transferred.files) {
-            let _ = write!(text, "Transferred {} in {files} file(s)", iec(bytes));
-            if let Some(disk) = self.disk_summary() {
-                let _ = write!(text, " · {disk}");
-            }
-            text.push('\n');
+        let mut result = format!(
+            "status={} snapshot={name} seconds={duration} kept={}",
+            if manifest.stale { "stale" } else { "ok" },
+            retained.kept
+        );
+        if let Some(bytes) = bytes {
+            let _ = write!(result, " bytes={bytes}");
         }
-        let text = text.trim_end().to_owned();
-        if let Err(hint) = retained {
-            let message = format!(
-                "⚠️ Offsite backup: the snapshot {name} was created, but the retention work failed.\n{hint}\n{text}"
+        if let Some((used, total)) = self.disk_usage() {
+            let percent = (used * 100).checked_div(total).unwrap_or(0);
+            let _ = write!(result, " disk={percent}");
+        }
+        self.tell_server(&result);
+        self.recovered(&name);
+
+        let snapshot = snapshot_time(&name);
+        let mut summary = format!(
+            "✅ Offsite backup OK\nNew copy: {snapshot}, {} kept ({}), {} removed\nTransferred: {amount} in {}\n",
+            retained.kept,
+            retained.rule,
+            retained.removed,
+            span(duration)
+        );
+        if let Some(disk) = self.disk_summary() {
+            let _ = writeln!(summary, "{disk}");
+        }
+        if retained.foreign > 0 {
+            let _ = writeln!(
+                summary,
+                "Untouched: {} foreign item(s) in the snapshot directory",
+                retained.foreign
             );
-            let _ = self.keep_evidence("var/lib/offsite-pull", "retention", &message);
-            let code = self.deliver(&message, "pull-undelivered", 1);
+        }
+        summary.push_str(&manifest.detail);
+        (self.say)(&summary);
+
+        // Each of these needs the operator; the good result itself is in the
+        // nightly message of the server.
+        let mut code = 0;
+        if let Some(problem) = &retained.problem {
+            let mut message = format!(
+                "⚠️ Offsite backup OK, but old snapshots were not cleaned up\nReason: {problem}\nNew copy: {snapshot}"
+            );
+            if let Some(file) = self.keep_evidence("var/lib/offsite-pull", "retention", &message) {
+                let _ = write!(message, "\nEvidence: {}", file.display());
+            }
             (self.say)(&message);
-            return code;
+            code = self.deliver(&message, "pull-undelivered", 1);
         }
-        let mut warnings = Vec::new();
-        if !transferred.interruptions.is_empty() {
-            warnings.push(format!(
-                "the connection broke ({}); the transfer was resumed and finished with attempt {}",
-                transferred.interruptions.join(", "),
-                transferred.attempts
-            ));
+        if let Some(note) = &manifest.note {
+            let message = format!(
+                "⚠️ Offsite backup is outdated\nReason: {note}.\nNew copy: {snapshot}, marked as stale; the good ones were kept\nTo do: check the nightly run on the server (axiom status)"
+            );
+            (self.say)(&message);
+            code = code.max(self.deliver(&message, "pull-undelivered", 0));
         }
-        warnings.extend(manifest.watchdog.iter().cloned());
-        let message = if let Some(note) = &manifest.note {
-            format!(
-                "⚠️ Offsite backup STALE: {note}.\n{text}\nThe snapshot is marked stale; the good snapshots were kept. Check the nightly run on the server (axiom status)."
-            )
-        } else if !warnings.is_empty() {
-            format!(
-                "⚠️ Offsite backup OK, but {}\n{text}",
-                warnings.join("; and ")
-            )
-        } else {
-            format!("✅ Offsite backup OK\n{text}")
-        };
-        (self.say)(&message);
-        self.deliver(&message, "pull-undelivered", 0)
+        if let Some(watchdog) = &manifest.watchdog {
+            let message = format!(
+                "⚠️ The monitor of the server is silent\nReason: {watchdog}\nOffsite backup: OK, new copy {snapshot}\nTo do: check the server (axiom status)"
+            );
+            (self.say)(&message);
+            code = code.max(self.deliver(&message, "pull-undelivered", 0));
+        }
+        code
     }
 }
 

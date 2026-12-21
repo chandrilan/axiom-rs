@@ -5,6 +5,7 @@
 #![allow(clippy::must_use_candidate)]
 
 pub mod disk;
+pub mod message;
 pub mod pull;
 pub mod scrub;
 pub mod update;
@@ -128,6 +129,9 @@ pub const MOUNT: &str = "/mnt/backup";
 pub const EXIT_BUSY: i32 = 3;
 /// Exit status: the message could not be delivered.
 pub const EXIT_UNDELIVERED: i32 = 4;
+/// Exit status: the pull failed, the next start tries again, and it is too
+/// early for an alert (V-188).
+pub const EXIT_RETRY: i32 = 5;
 
 /// What a Pi command needs from the outside.
 pub struct Pi<'a> {
@@ -218,14 +222,20 @@ impl<'a> Pi<'a> {
             .is_some_and(|t| t.trim() == "btrfs")
     }
 
-    /// `used of total (percent)` of the backup disk.
-    pub fn disk_summary(&self) -> Option<String> {
+    /// Used and total bytes of the backup disk.
+    pub fn disk_usage(&self) -> Option<(u64, u64)> {
         let mount = self.mount().display().to_string();
         let text = self.text("df", &["-P", "-B1", "--", &mount], 30)?;
         let line = text.lines().last()?;
         let fields: Vec<&str> = line.split_whitespace().collect();
         let total: u64 = fields.get(1)?.parse().ok()?;
         let used: u64 = fields.get(2)?.parse().ok()?;
+        Some((used, total))
+    }
+
+    /// `used of total (percent)` of the backup disk.
+    pub fn disk_summary(&self) -> Option<String> {
+        let (used, total) = self.disk_usage()?;
         let percent = (used * 100).checked_div(total).unwrap_or(0);
         Some(format!("Disk {} of {} ({percent}%)", iec(used), iec(total)))
     }

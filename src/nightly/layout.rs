@@ -5,11 +5,11 @@
 use crate::backup::borg_size;
 use std::fmt::Write as _;
 
-const GREEN: &str = "#3fb950";
-const RED: &str = "#f85149";
-const BLUE: &str = "#58a6ff";
-const GREY: &str = "#8b949e";
-const YELLOW: &str = "#d29922";
+pub(crate) const GREEN: &str = "#3fb950";
+pub(crate) const RED: &str = "#f85149";
+pub(crate) const BLUE: &str = "#58a6ff";
+pub(crate) const GREY: &str = "#8b949e";
+pub(crate) const YELLOW: &str = "#d29922";
 
 /// AIO's own helper containers say nothing to a reader; the fact stays
 /// recorded, the message omits it.
@@ -100,7 +100,7 @@ fn snapshot_time(name: &str) -> String {
     }
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -115,7 +115,7 @@ fn escape(text: &str) -> String {
     out
 }
 
-fn font(color: &str, inner: &str) -> String {
+pub(crate) fn font(color: &str, inner: &str) -> String {
     format!("<font data-mx-color=\"{color}\">{inner}</font>")
 }
 
@@ -699,28 +699,44 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             .push(format!("Timeshift {}", snapshot_time(&c.snapshot)));
     }
 
-    if let Some((state, age)) = c.offsite.split_once('|') {
-        let hours = age.parse::<u64>().unwrap_or(0) / 3600;
+    if let Some((state, value)) = c.offsite.split_once('|') {
+        let hours = value.parse::<u64>().unwrap_or(0) / 3600;
+        // A deviation is not footer: it gets a line of its own.
+        let mut own_line = |color: &str, line: &str| {
+            let _ = write!(html, "{} <b>{}</b><br/>", font(color, "■"), escape(line));
+            let _ = write!(text, "\n\n{line}");
+        };
         match state {
+            "pulled" => footer.offsite.push(value.to_owned()),
+            "stale" => {
+                footer.offsite.push(value.to_owned());
+                own_line(YELLOW, &format!("Offsite: {STALE_COPY}"));
+            }
             "ok" => footer.copies.push(format!("Offsite ✔ {hours} h ago")),
-            // A deviation is not footer: it gets a line of its own.
-            "late" => {
-                let line = format!("Offsite: no pull for {hours} h");
-                let _ = write!(html, "{} <b>{}</b><br/>", font(YELLOW, "■"), escape(&line));
-                let _ = write!(text, "\n\n{line}");
-            }
-            _ => {
-                let line = format!("Offsite: the last session failed {hours} h ago");
-                let _ = write!(html, "{} <b>{}</b><br/>", font(RED, "■"), escape(&line));
-                let _ = write!(text, "\n\n{line}");
-            }
+            "running" => footer
+                .copies
+                .push(format!("Offsite: still running, last copy {hours} h ago")),
+            // Normal once in a while (the router reconnects every morning);
+            // the Pi tries again and alerts by itself (V-188).
+            "retry" => footer.copies.push(format!(
+                "Offsite: the last try broke off, last copy {hours} h ago"
+            )),
+            "late" => own_line(YELLOW, &format!("Offsite: no pull for {hours} h")),
+            _ => own_line(
+                RED,
+                &format!("Offsite: the last session failed {hours} h ago"),
+            ),
         }
     }
 
     let steps = steps_line(input.summary);
     let _ = write!(html, "<hr/><font data-mx-color=\"{GREY}\">");
     text.push('\n');
-    for (label, items) in [("Backup", &footer.backup), ("Copies", &footer.copies)] {
+    for (label, items) in [
+        ("Backup", &footer.backup),
+        ("Offsite", &footer.offsite),
+        ("Copies", &footer.copies),
+    ] {
         if !items.is_empty() {
             let line = format!("{label}: {}", items.join(" · "));
             let _ = write!(html, "{}<br/>", escape(&line));
@@ -750,6 +766,39 @@ struct Footer {
     backup: Vec<String>,
     /// Timeshift and the second copy, one line.
     copies: Vec<String>,
+    /// The copy the Pi fetched after this night (V-189).
+    offsite: Vec<String>,
+}
+
+const STALE_COPY: &str = "copied, but the backups of the server are older than allowed";
+
+/// The message about a copy that came after the nightly message (V-189).
+#[must_use]
+pub fn copy_message(line: &str, stale: bool, hostname: &str, stamp: &str) -> Message {
+    let meta = if hostname.is_empty() {
+        stamp.to_owned()
+    } else {
+        format!("{hostname} · {stamp}")
+    };
+    let (color, note) = if stale {
+        (YELLOW, format!("{STALE_COPY}\n"))
+    } else {
+        (GREEN, String::new())
+    };
+    let shown = if stale {
+        format!("{}<br/>", escape(STALE_COPY))
+    } else {
+        String::new()
+    };
+    Message {
+        html: format!(
+            "<h3>{} AXIOM offsite copy completed</h3>{shown}{}<br/><hr/>{}",
+            font(color, "●"),
+            escape(line),
+            font(GREY, &escape(&meta))
+        ),
+        text: format!("{note}{line}\n\n{meta}"),
+    }
 }
 
 /// The steps of the night in one short line.

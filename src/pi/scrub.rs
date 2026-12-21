@@ -184,9 +184,6 @@ impl Pi<'_> {
 
     fn scrub_failed(&self, reason: &str, output: &str) -> i32 {
         let mut message = format!("⚠️ Offsite scrub FAILED: {reason}");
-        if !output.is_empty() {
-            let _ = write!(message, "\n{}", tail_lines(output, 5));
-        }
         let mount = self.mount().display().to_string();
         let evidence = format!(
             "reason: {reason}\n\n{message}\n\n== output\n{}\n== scrub status\n{}\n== dmesg\n{}\n",
@@ -196,10 +193,8 @@ impl Pi<'_> {
             tail_lines(&self.text("dmesg", &[], 30).unwrap_or_default(), 80),
         );
         if let Some(file) = self.keep_evidence("var/lib/offsite-scrub", "scrub", &evidence) {
-            (self.say)(&format!(
-                "offsite-scrub: evidence kept in {}",
-                file.display()
-            ));
+            // The output of the tool stays in the file (V-189).
+            let _ = write!(message, "\nEvidence: {}", file.display());
         }
         let code = self.deliver_scrub(&message, 1);
         (self.say)(&message);

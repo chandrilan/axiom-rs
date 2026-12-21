@@ -194,10 +194,8 @@ fn rsync_statistics_are_read_with_thousands_separators() {
 #[derive(Clone)]
 struct Plan0 {
     rsync_exit: i32,
-    /// Statuses of the first rsync calls (then `rsync_exit`).
-    rsync_script: Vec<i32>,
-    /// That many first rsync calls are refused by a still running session.
-    busy: u32,
+    /// What the server says instead of serving.
+    refusal: Option<&'static str>,
     paused: bool,
     state: Option<&'static str>,
     manifest: Option<String>,
@@ -210,6 +208,8 @@ struct Sim {
     base: Arc<RoutedRunner>,
     root: PathBuf,
     plan: Mutex<Plan0>,
+    /// The results the server heard.
+    told: Mutex<Vec<String>>,
 }
 
 impl Sim {
@@ -224,7 +224,7 @@ impl Runner for Sim {
         match (command.program.as_str(), args.as_slice()) {
             ("rsync", _) => {
                 {
-                    let mut plan = self.plan.lock().unwrap();
+                    let plan = self.plan.lock().unwrap();
                     if plan.paused {
                         return Ok(Output::exited(
                             12,
@@ -232,23 +232,11 @@ impl Runner for Sim {
                             "axiom: offsite session paused: the repository is needed elsewhere; the transfer continues with the next pull.\n",
                         ));
                     }
-                    if plan.busy > 0 {
-                        plan.busy -= 1;
-                        return Ok(Output::exited(
-                            12,
-                            "",
-                            "axiom: offsite transfer refused: another offsite session is already active.\n",
-                        ));
+                    if let Some(text) = plan.refusal {
+                        return Ok(Output::exited(12, "", text));
                     }
                 }
-                let plan = {
-                    let mut guard = self.plan.lock().unwrap();
-                    let mut plan = guard.clone();
-                    if !guard.rsync_script.is_empty() {
-                        plan.rsync_exit = guard.rsync_script.remove(0);
-                    }
-                    plan
-                };
+                let plan = self.plan.lock().unwrap().clone();
                 let backup = self.mount().join("@backup");
                 if plan.complete {
                     {
@@ -279,6 +267,11 @@ impl Runner for Sim {
                     || Output::exited(1, "", "refused"),
                     |text| Output::exited(0, text, ""),
                 ))
+            }
+            ("ssh", args) if args.last().is_some_and(|r| r.starts_with("axiom-result ")) => {
+                let told = args.last().unwrap().to_string();
+                self.told.lock().unwrap().push(told);
+                Ok(Output::exited(0, "", ""))
             }
             ("btrfs", ["subvolume", "show", _] | ["filesystem", "sync", _]) => {
                 Ok(Output::exited(0, "", ""))
@@ -333,8 +326,7 @@ fn rig() -> Rig {
     );
     let plan = Plan0 {
         rsync_exit: 0,
-        rsync_script: Vec::new(),
-        busy: 0,
+        refusal: None,
         paused: false,
         state: None,
         manifest: Some(manifest(
@@ -351,6 +343,7 @@ fn rig() -> Rig {
             base,
             root: dir.path().to_path_buf(),
             plan: Mutex::new(plan),
+            told: Mutex::default(),
         }),
         dir,
         sent: Arc::default(),
@@ -361,6 +354,18 @@ fn rig() -> Rig {
 
 impl Rig {
     fn pull(&self) -> i32 {
+        self.pull_at(NOW + 90)
+    }
+
+    /// The single failure of this rig: kept as evidence, no message.
+    fn fails_with(&self, reason: &str) {
+        assert_eq!(self.pull(), EXIT_RETRY);
+        assert!(self.sent.lock().unwrap().is_empty(), "too early to alert");
+        let said = self.said.lock().unwrap().join("\n");
+        assert!(said.contains(reason), "{said}");
+    }
+
+    fn pull_at(&self, now: i64) -> i32 {
         let sent = self.sent.clone();
         let said = self.said.clone();
         let deliver = self.deliver;
@@ -369,7 +374,7 @@ impl Rig {
             deliver
         };
         let say = move |m: &str| said.lock().unwrap().push(m.to_owned());
-        let clock = || NOW + 90;
+        let clock = || now;
         let sleep = |_: Duration| {};
         // The manifest is checked against the clock at the end of the transfer.
         let pi = Pi {
@@ -412,25 +417,23 @@ fn a_good_pull_snapshots_prunes_and_reports_success() {
         rig.add_snapshot(&format!("2026-12-{day:02}_0430"), false);
     }
     assert_eq!(rig.pull(), 0);
+    assert_eq!(
+        rig.sim.told.lock().unwrap().as_slice(),
+        ["axiom-result status=ok snapshot=2026-12-12_1001 seconds=0 kept=9 bytes=1572864 disk=40"]
+    );
+    // Good news is a line in the nightly message of the server (V-189).
+    assert!(rig.sent.lock().unwrap().is_empty());
     let names = rig.snapshots();
     assert!(names.contains(&"2026-12-12_1001".to_owned()), "{names:?}");
     assert!(!names.contains(&"2026-12-01_0430".to_owned()), "{names:?}");
-    let sent = rig.sent.lock().unwrap().clone();
-    assert_eq!(sent.len(), 1);
-    let message = &sent[0];
-    assert!(
-        message.starts_with("✅ Offsite backup OK\nSnapshot 2026-12-12_1001 · 0 s · "),
-        "{message}"
-    );
-    assert!(
-        message.contains("Server backups: AXIOM 2026-12-12 08:00, AIO 2026-12-12 09:00"),
-        "{message}"
-    );
-    assert!(message.contains("Removed "), "{message}");
-    assert!(
-        message.contains("Transferred 1.5MB in 1204 file(s) · Disk 373GB of 932GB (40%)"),
-        "{message}"
-    );
+    let said = rig.said.lock().unwrap().join("\n");
+    for part in [
+        "✅ Offsite backup OK\nNew copy: 2026-12-12 10:01, 9 kept (",
+        "Server backups: AXIOM 2026-12-12 08:00, AIO 2026-12-12 09:00",
+        "Transferred: 1.5MB in 1204 file(s) in 0 s\nDisk 373GB of 932GB (40%)",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
 }
 
 const PROBE: &str = "ssh -p 2222 -i /home/pi/.ssh/offsite-backup -o BatchMode=yes -o ConnectTimeout=30 -o PreferredAuthentications=none -o PubkeyAuthentication=no backup-puller@example.org true";
@@ -520,15 +523,11 @@ fn a_dry_pull_names_what_is_missing() {
 fn a_failed_rsync_creates_no_snapshot_and_reports_the_reason() {
     let rig = rig();
     rig.sim.plan.lock().unwrap().rsync_exit = 23;
-    assert_eq!(rig.pull(), 1);
+    rig.fails_with("⚠️ Offsite backup FAILED\nReason: rsync ended with status 23.\nFailing: 1 pull failed, since 2026-12-12 10:01");
     assert!(rig.snapshots().is_empty());
-    let sent = rig.sent.lock().unwrap().clone();
-    assert!(
-        sent[0].starts_with(
-            "⚠️ Offsite backup FAILED: rsync exit status 23. No snapshot was created."
-        ),
-        "{}",
-        sent[0]
+    assert_eq!(
+        rig.sim.told.lock().unwrap().as_slice(),
+        ["axiom-result status=failed count=1 reason=rsync ended with status 23."]
     );
     let evidence = rig.dir.path().join("var/lib/offsite-pull/evidence");
     assert_eq!(std::fs::read_dir(evidence).unwrap().count(), 1);
@@ -538,25 +537,22 @@ fn a_failed_rsync_creates_no_snapshot_and_reports_the_reason() {
 fn vanished_source_files_have_their_own_reason() {
     let rig = rig();
     rig.sim.plan.lock().unwrap().rsync_exit = 24;
-    assert_eq!(rig.pull(), 1);
-    assert!(rig.sent.lock().unwrap()[0].contains("vanished source files (status 24)"));
+    rig.fails_with("the files on the server changed during the transfer (rsync status 24)");
 }
 
 #[test]
 fn a_transfer_without_a_manifest_is_not_accepted() {
     let rig = rig();
     rig.sim.plan.lock().unwrap().manifest = None;
-    assert_eq!(rig.pull(), 1);
+    rig.fails_with("the server sent no offsite manifest");
     assert!(rig.snapshots().is_empty());
-    assert!(rig.sent.lock().unwrap()[0].contains("the server sent no offsite manifest"));
 }
 
 #[test]
 fn an_incomplete_or_locked_repository_is_not_snapshotted() {
     let rig = rig();
     rig.sim.plan.lock().unwrap().complete = false;
-    assert_eq!(rig.pull(), 1);
-    assert!(rig.sent.lock().unwrap()[0].contains("is incomplete"));
+    rig.fails_with("is incomplete");
 
     let locked = self::rig();
     let lock = locked
@@ -566,8 +562,7 @@ fn an_incomplete_or_locked_repository_is_not_snapshotted() {
     std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
     std::fs::write(&lock, "").unwrap();
     // the simulated rsync leaves the lock file in place
-    assert_eq!(locked.pull(), 1);
-    assert!(locked.sent.lock().unwrap()[0].contains("contains a Borg exclusive lock"));
+    locked.fails_with("contains a Borg exclusive lock");
     assert!(locked.snapshots().is_empty());
 }
 
@@ -576,11 +571,7 @@ fn a_repository_missing_only_config_or_only_data_is_not_snapshotted() {
     for missing in ["config", "data"] {
         let rig = rig();
         rig.sim.plan.lock().unwrap().without = Some(missing);
-        assert_eq!(rig.pull(), 1, "{missing}");
-        assert!(
-            rig.sent.lock().unwrap()[0].contains("is incomplete"),
-            "{missing}"
-        );
+        rig.fails_with("is incomplete");
         assert!(rig.snapshots().is_empty(), "{missing}");
     }
 }
@@ -598,11 +589,14 @@ fn old_server_backups_give_a_stale_snapshot_that_keeps_the_good_ones() {
     assert_eq!(rig.pull(), 0);
     let sent = rig.sent.lock().unwrap().clone();
     assert!(
-        sent[0].starts_with("⚠️ Offsite backup STALE: the server backups are older than the limit"),
+        sent[0].starts_with(
+            "⚠️ Offsite backup is outdated\nReason: the server backups are older than the limit"
+        ),
         "{}",
         sent[0]
     );
-    assert!(sent[0].contains("The snapshot is marked stale; the good snapshots were kept."));
+    assert!(sent[0].contains("marked as stale; the good ones were kept"));
+    assert!(rig.sim.told.lock().unwrap()[0].starts_with("axiom-result status=stale "));
     assert!(rig.snapshots().contains(&"2026-12-10_0430".to_owned()));
     let manifest = std::fs::read_to_string(
         rig.dir
@@ -625,7 +619,7 @@ fn a_silent_monitor_only_adds_a_warning() {
     ));
     assert_eq!(rig.pull(), 0);
     assert!(rig.sent.lock().unwrap()[0].starts_with(
-        "⚠️ Offsite backup OK, but the AXIOM monitor on the server has never recorded a run\n"
+        "⚠️ The monitor of the server is silent\nReason: the AXIOM monitor on the server has never recorded a run\nOffsite backup: OK, new copy 2026-12-12 10:01\n"
     ));
 }
 
@@ -633,16 +627,19 @@ fn a_silent_monitor_only_adds_a_warning() {
 fn an_undeliverable_report_ends_with_status_4_and_evidence() {
     let mut rig = rig();
     rig.deliver = false;
+    rig.sim.plan.lock().unwrap().rsync_exit = 255;
+    assert_eq!(rig.pull(), EXIT_RETRY);
+    assert_eq!(rig.pull(), EXIT_RETRY);
     assert_eq!(rig.pull(), 4);
     let evidence = rig.dir.path().join("var/lib/offsite-pull/evidence");
-    let file = std::fs::read_dir(evidence)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let text = std::fs::read_to_string(file).unwrap();
-    assert!(text.contains("the report could not be delivered (result status 4)"));
+    assert!(std::fs::read_dir(evidence).unwrap().any(|file| {
+        std::fs::read_to_string(file.unwrap().path())
+            .unwrap()
+            .contains("the report could not be delivered (result status 4)")
+    }));
+    // Not delivered, so the next failure tries again.
+    assert_eq!(rig.pull(), 4);
+    assert_eq!(rig.sent.lock().unwrap().len(), 2);
 }
 
 #[test]
@@ -677,66 +674,74 @@ fn a_missing_disk_is_reported_with_the_block_devices() {
     rig.sim
         .base
         .route("lsblk", Output::exited(0, "sda 931G\n", ""));
-    assert_eq!(rig.pull(), 1);
-    assert!(rig.sent.lock().unwrap()[0].starts_with(&format!(
-        "⚠️ Offsite backup FAILED: the backup disk is not mounted at {}. sda 931G",
+    rig.fails_with(&format!(
+        "Reason: the backup disk is not mounted at {}.",
         crate::pi::MOUNT
-    )));
+    ));
 }
 
 #[test]
 fn a_second_start_within_a_minute_does_not_overwrite_a_snapshot() {
     let rig = rig();
     rig.add_snapshot("2026-12-12_1001", false);
-    assert_eq!(rig.pull(), 1);
-    assert!(rig.sent.lock().unwrap()[0].contains("already exists (second start within a minute?)"));
-}
-
-fn pull_with_sleeps(rig: &Rig, sleeps: &Mutex<Vec<Duration>>) -> i32 {
-    let sent = rig.sent.clone();
-    let send = move |m: &str| {
-        sent.lock().unwrap().push(m.to_owned());
-        true
-    };
-    let said = rig.said.clone();
-    let say = move |m: &str| said.lock().unwrap().push(m.to_owned());
-    let clock = || NOW + 90;
-    let sleep = |d: Duration| sleeps.lock().unwrap().push(d);
-    let pi = Pi {
-        mount: crate::pi::MOUNT,
-        root: rig.dir.path().to_path_buf(),
-        runner: rig.sim.as_ref(),
-        zone: TimeZone::UTC,
-        clock: &clock,
-        sleep: &sleep,
-        link: crate::pi::Link::default(),
-        send: &send,
-        say: &say,
-    };
-    pi.pull()
+    rig.fails_with("already exists (second start within a minute?)");
 }
 
 #[test]
-fn a_broken_connection_is_resumed_and_only_a_warning() {
+fn a_broken_connection_is_left_to_the_next_start_and_the_third_in_a_row_alerts() {
     let rig = rig();
-    rig.sim.plan.lock().unwrap().rsync_script = vec![255, 12];
-    let sleeps = Mutex::new(Vec::new());
-    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
-    assert_eq!(
-        *sleeps.lock().unwrap(),
-        [TRANSFER_PAUSES[0], TRANSFER_PAUSES[1]]
-    );
-    assert_eq!(
-        rig.snapshots().len(),
-        1,
-        "the snapshot exists after the resume"
-    );
+    rig.add_snapshot("2026-12-11_0430", false);
+    rig.sim.plan.lock().unwrap().rsync_exit = 12;
+    let quarter = 900;
+    let first = NOW + 90;
+    assert_eq!(rig.pull_at(first), EXIT_RETRY);
+    assert_eq!(rig.pull_at(first + quarter), EXIT_RETRY);
+    assert!(rig.sent.lock().unwrap().is_empty());
+    assert_eq!(rig.pull_at(first + 2 * quarter), 1);
     let sent = rig.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
+    let file = "\nEvidence: ";
+    let (message, evidence) = sent[0].split_once(file).unwrap();
+    assert_eq!(
+        message,
+        "⚠️ Offsite backup FAILED\nReason: the connection broke (rsync status 12).\nFailing: 3 pulls in a row failed, since 2026-12-12 10:01\nLast good copy: 2026-12-11 04:30\nNext: tried again with the next start (every 15 minutes)"
+    );
+    assert!(!evidence.contains('\n'), "no raw output: {evidence}");
+    // Reminded once a day, not every 15 minutes.
+    assert_eq!(rig.pull_at(first + 3 * quarter), 1);
+    assert_eq!(rig.sent.lock().unwrap().len(), 1);
+    assert_eq!(rig.pull_at(first + 2 * quarter + REMIND_AFTER), 1);
+    assert_eq!(rig.sent.lock().unwrap().len(), 2);
+    // Over: an all-clear, and the count starts anew.
+    rig.sim.plan.lock().unwrap().rsync_exit = 0;
+    assert_eq!(rig.pull(), 0);
+    let sent = rig.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 3);
     assert!(
-        sent[0].starts_with("⚠️ Offsite backup OK, but the connection broke (10:01 (status 255), 10:01 (status 12)); the transfer was resumed and finished with attempt 3"),
+        sent[2].starts_with(
+            "🟢 Offsite backup works again\nNew copy: 2026-12-12 10:01\nFailed before: 5 pulls in a row, since 2026-12-12 10:01"
+        ),
         "{}",
-        sent[0]
+        sent[2]
+    );
+    rig.sim.plan.lock().unwrap().rsync_exit = 12;
+    assert_eq!(rig.pull_at(first + 90 * quarter), EXIT_RETRY);
+    assert_eq!(rig.sent.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_single_drop_leaves_no_trace_after_the_next_good_pull() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().rsync_exit = 255;
+    assert_eq!(rig.pull(), EXIT_RETRY);
+    rig.sim.plan.lock().unwrap().rsync_exit = 0;
+    assert_eq!(rig.pull(), 0);
+    assert!(rig.sent.lock().unwrap().is_empty());
+    assert!(
+        !rig.dir
+            .path()
+            .join("var/lib/offsite-pull/failures")
+            .exists()
     );
 }
 
@@ -744,8 +749,7 @@ fn a_broken_connection_is_resumed_and_only_a_warning() {
 fn a_busy_server_or_nothing_new_ends_the_unattended_pull_quietly() {
     let rig = rig();
     rig.sim.plan.lock().unwrap().state = Some("busy=yes backup=1000\n");
-    let sleeps = Mutex::new(Vec::new());
-    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert_eq!(rig.pull(), 0);
     assert!(rig.snapshots().is_empty());
     assert!(
         rig.said
@@ -756,15 +760,10 @@ fn a_busy_server_or_nothing_new_ends_the_unattended_pull_quietly() {
     );
     // A pull that went through remembers the backup it fetched.
     rig.sim.plan.lock().unwrap().state = Some("busy=no backup=1000\n");
-    assert_eq!(
-        pull_with_sleeps(&rig, &sleeps),
-        0,
-        "{:?}",
-        rig.said.lock().unwrap()
-    );
+    assert_eq!(rig.pull(), 0, "{:?}", rig.said.lock().unwrap());
     assert_eq!(rig.snapshots().len(), 1);
     // The same backup again: nothing to fetch.
-    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert_eq!(rig.pull(), 0);
     assert_eq!(rig.snapshots().len(), 1);
     assert!(
         rig.said
@@ -777,7 +776,7 @@ fn a_busy_server_or_nothing_new_ends_the_unattended_pull_quietly() {
     rig.sim.plan.lock().unwrap().state = Some("busy=no backup=2000\n");
     let _ = std::fs::remove_dir_all(rig.dir.path().join("mnt/backup/@snapshots"));
     std::fs::create_dir_all(rig.dir.path().join("mnt/backup/@snapshots")).unwrap();
-    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
+    assert_eq!(rig.pull(), 0);
     assert_eq!(rig.snapshots().len(), 1);
 }
 
@@ -785,81 +784,34 @@ fn a_busy_server_or_nothing_new_ends_the_unattended_pull_quietly() {
 fn a_session_paused_by_the_server_ends_quietly_without_a_snapshot() {
     let rig = rig();
     rig.sim.plan.lock().unwrap().paused = true;
-    let sleeps = Mutex::new(Vec::new());
-    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
-    assert!(sleeps.lock().unwrap().is_empty());
+    assert_eq!(rig.pull(), 0);
     assert!(rig.snapshots().is_empty());
     assert!(rig.sent.lock().unwrap().is_empty());
 }
 
 #[test]
-fn a_server_busy_with_an_old_session_is_not_a_broken_connection() {
-    let rig = rig();
-    // More refusals than there are attempts: they must not use any up.
-    rig.sim.plan.lock().unwrap().busy = 8;
-    let sleeps = Mutex::new(Vec::new());
-    assert_eq!(pull_with_sleeps(&rig, &sleeps), 0);
-    assert_eq!(*sleeps.lock().unwrap(), [BUSY_PAUSE; 8]);
-    assert_eq!(rig.snapshots().len(), 1);
-    let sent = rig.sent.lock().unwrap().clone();
-    assert!(!sent[0].contains("broke"), "{}", sent[0]);
+fn a_server_that_is_occupied_ends_the_pull_quietly_and_counts_nothing() {
+    for text in [
+        "axiom: offsite transfer refused: another offsite session is already active.\n",
+        "axiom: offsite transfer postponed: a full repository check runs.\n",
+    ] {
+        let rig = rig();
+        rig.sim.plan.lock().unwrap().refusal = Some(text);
+        for _ in 0..4 {
+            assert_eq!(rig.pull(), 0, "{text}");
+        }
+        assert!(rig.sent.lock().unwrap().is_empty());
+        assert!(rig.sim.told.lock().unwrap().is_empty());
+        assert!(rig.snapshots().is_empty());
+    }
 }
 
 #[test]
-fn a_server_that_stays_busy_ends_with_the_time_limit() {
+fn a_refusal_names_the_reason_of_the_server() {
     let rig = rig();
-    rig.sim.plan.lock().unwrap().busy = u32::MAX;
-    let now = Mutex::new(NOW + 90);
-    let sent = rig.sent.clone();
-    let send = move |m: &str| {
-        sent.lock().unwrap().push(m.to_owned());
-        true
-    };
-    let say = |_: &str| {};
-    let clock = || *now.lock().unwrap();
-    let sleep = |d: Duration| *now.lock().unwrap() += i64::try_from(d.as_secs()).unwrap();
-    let pi = Pi {
-        mount: crate::pi::MOUNT,
-        root: rig.dir.path().to_path_buf(),
-        runner: rig.sim.as_ref(),
-        zone: TimeZone::UTC,
-        clock: &clock,
-        sleep: &sleep,
-        link: crate::pi::Link::default(),
-        send: &send,
-        say: &say,
-    };
-    assert_eq!(pi.pull(), 1);
-    assert!(rig.snapshots().is_empty());
-    let sent = rig.sent.lock().unwrap().clone();
-    assert!(sent[0].contains("stayed busy"), "{}", sent[0]);
-}
-
-#[test]
-fn a_connection_that_keeps_breaking_ends_after_all_attempts() {
-    let rig = rig();
-    rig.sim.plan.lock().unwrap().rsync_exit = 255;
-    let sleeps = Mutex::new(Vec::new());
-    assert_eq!(pull_with_sleeps(&rig, &sleeps), 1);
-    assert_eq!(sleeps.lock().unwrap().len(), TRANSFER_PAUSES.len());
-    assert!(rig.snapshots().is_empty());
-    let sent = rig.sent.lock().unwrap().clone();
-    assert!(
-        sent[0].starts_with(
-            "⚠️ Offsite backup FAILED: the connection kept breaking: 6 attempt(s) failed"
-        ),
-        "{}",
-        sent[0]
-    );
-}
-
-#[test]
-fn other_rsync_failures_are_not_repeated() {
-    let rig = rig();
-    rig.sim.plan.lock().unwrap().rsync_exit = 23;
-    let sleeps = Mutex::new(Vec::new());
-    assert_eq!(pull_with_sleeps(&rig, &sleeps), 1);
-    assert!(sleeps.lock().unwrap().is_empty());
+    rig.sim.plan.lock().unwrap().refusal =
+        Some("axiom: offsite transfer refused: No confirmed backup is recorded.\n");
+    rig.fails_with("Reason: the server refused the transfer. No confirmed backup is recorded.");
 }
 
 #[test]

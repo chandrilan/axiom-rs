@@ -61,6 +61,18 @@ pub const ITEMS: &[Item] = &[
         "result of the last offsite session served (ok or failed, how long)",
     ),
     item(
+        "last-pi-result",
+        State,
+        "offsite",
+        "how the last pull ended, as the Pi told it (V-189)",
+    ),
+    item(
+        "night-report",
+        State,
+        "nightly",
+        "the nightly message that waits for the offsite pull, or that its result is still to be told (V-189)",
+    ),
+    item(
         "pi-disk",
         State,
         "monitor",
@@ -483,6 +495,10 @@ pub const LOCKS: &[(&str, &str)] = &[
     (
         "offsite-session",
         "the offsite session of the server: who holds it, serves the Pi",
+    ),
+    (
+        "night-report",
+        "the nightly message that waits for the offsite pull is sent once",
     ),
     ("offsite-pull", "Pi: one pull at a time"),
     ("offsite-scrub", "Pi: one scrub at a time"),

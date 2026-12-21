@@ -6,6 +6,7 @@
 pub mod endstate;
 pub mod layout;
 pub mod measure;
+pub mod report;
 pub mod state;
 
 use crate::error::{Error, Result};
@@ -581,6 +582,52 @@ impl Nightly<'_> {
             .collect()
     }
 
+    fn stamp(&self) -> String {
+        timefmt::format_epoch(self.now(), &self.zone, "%Y-%m-%d %H:%M")
+    }
+
+    fn reporter(&self) -> report::Reporter<'_> {
+        report::Reporter {
+            paths: self.paths,
+            locks: self.locks,
+            notify: self.notify,
+            logger: self.logger,
+            zone: &self.zone,
+            hostname: self.hostname,
+            now: self.now(),
+        }
+    }
+
+    /// The facts of the steps and what the monitor and the version watcher
+    /// add; the state of the offsite copy comes when the message is sent.
+    fn all_facts(&self, facts: &str) -> String {
+        let facts = format!("{facts}{}", self.installed_changes());
+        let recovered = crate::monitor::digest::take(self.paths);
+        if recovered.is_empty() {
+            facts
+        } else {
+            format!("{facts}monitor_recovered\t{recovered}\n")
+        }
+    }
+
+    /// The message of a good night: it waits for the offsite copy (V-189),
+    /// or goes out at once if there is no Pi.
+    fn good_message(&self, subject: &str, facts: &str, warning: bool, text: &str, took: &str) {
+        let facts = self.all_facts(facts);
+        let kept = report::Kept {
+            subject: subject.to_owned(),
+            facts,
+            warning,
+            summary: text.to_owned(),
+            duration_text: took.to_owned(),
+            stamp: self.stamp(),
+        };
+        let reporter = self.reporter();
+        if !reporter.keep(Some(kept.clone())) {
+            reporter.send_night(&kept, self.now());
+        }
+    }
+
     /// The nightly message; the layout is cosmetic: if it fails or yields
     /// nothing, the plain summary is sent, so a layout error never costs the
     /// night's report.
@@ -593,18 +640,12 @@ impl Nightly<'_> {
         failed_steps: u32,
         note: Option<&str>,
     ) -> (String, Option<String>) {
-        let stamp = timefmt::format_epoch(self.now(), &self.zone, "%Y-%m-%d %H:%M");
+        let stamp = self.stamp();
         let facts = &match crate::offsite::night_state(self.paths, self.now()) {
             Some(state) => format!("{facts}offsite_state\t{state}\n"),
             None => facts.to_owned(),
         };
-        let facts = &format!("{facts}{}", self.installed_changes());
-        let recovered = crate::monitor::digest::take(self.paths);
-        let facts = &if recovered.is_empty() {
-            facts.clone()
-        } else {
-            format!("{facts}monitor_recovered\t{recovered}\n")
-        };
+        let facts = &self.all_facts(facts);
         let built = layout::compose(&Input {
             facts,
             outcome,
@@ -683,6 +724,8 @@ impl Nightly<'_> {
         // night stays locked as long as any step lives, even if this process
         // is killed.
         let _inherited = lock.inheritable().ok();
+        // A message that still waits goes out before the next one is written.
+        self.reporter().step(true);
         self.wait_for_maintenance()?;
         let mut results = Vec::new();
         // One message per night: the steps record facts and collect their
@@ -870,30 +913,26 @@ impl Nightly<'_> {
             // A warning is not a failed night; the alert went out when the
             // step failed, so the night's message stays in the info room.
             status = Status::Ok;
-            let (body, html) = self.message(
+            self.good_message(
+                "AXIOM nightly run completed with a warning",
                 &facts_text(),
-                Outcome::Warning,
+                true,
                 &text,
                 &duration_text,
-                0,
-                None,
-            );
-            self.notify.notify(
-                Level::Info,
-                "AXIOM nightly run completed with a warning",
-                &body,
-                html.as_deref(),
             );
         } else {
             status = Status::Ok;
-            let (body, html) =
-                self.message(&facts_text(), Outcome::Ok, &text, &duration_text, 0, None);
-            self.notify.notify(
-                Level::Info,
+            self.good_message(
                 "AXIOM nightly run completed",
-                &body,
-                html.as_deref(),
+                &facts_text(),
+                false,
+                &text,
+                &duration_text,
             );
+        }
+        if status != Status::Ok {
+            // Their messages could not wait; the copy is told when it is there.
+            let _ = self.reporter().keep(None);
         }
         if state::write(self.paths, self.now(), status.as_str(), duration, &text).is_err() {
             self.logger.warn("Could not record the nightly result.");

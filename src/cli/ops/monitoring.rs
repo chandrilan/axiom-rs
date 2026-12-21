@@ -40,6 +40,17 @@ pub(in crate::cli) fn monitor_run(
         paths.undelivered_dir(),
     );
     let locks = Locks::open(paths.lock_dir())?;
+    // V-189: first, so that no failing check keeps the nightly message back.
+    crate::nightly::report::Reporter {
+        paths,
+        locks: &locks,
+        notify: &notifier,
+        logger: &services.logger,
+        zone: &clock.zone,
+        hostname: services.config.text("HOSTNAME").unwrap_or_default(),
+        now: clock.now,
+    }
+    .step(false);
     // Without Docker there is nothing to inspect, and nothing changes.
     let aio = || {
         if crate::exec::require_tools(PRODUCTION_PATH, &["docker"]).is_err() {

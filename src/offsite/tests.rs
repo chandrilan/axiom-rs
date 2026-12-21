@@ -301,7 +301,7 @@ fn a_second_session_is_refused_quietly() {
 }
 
 #[test]
-fn a_missing_success_marker_refuses_with_an_alert_and_an_incident() {
+fn a_missing_success_marker_refuses_with_an_incident_and_an_alert_from_the_second_day_on() {
     let rig = rig();
     std::fs::remove_file(rig.bench.paths.aio_success_file()).unwrap();
     let error = rig.serve().unwrap_err();
@@ -309,10 +309,8 @@ fn a_missing_success_marker_refuses_with_an_alert_and_an_incident() {
         error.message(),
         "Offsite transfer refused: No confirmed successful aio-borg backup is recorded."
     );
-    assert_eq!(
-        rig.subjects(),
-        vec!["AXIOM offsite transfer refused".to_owned()]
-    );
+    // The Pi tells its operator after three tries; the first day is a log line.
+    assert!(rig.subjects().is_empty());
     let state = rig.bench.paths.state_dir();
     let incidents = std::fs::read_dir(&state)
         .unwrap()
@@ -458,17 +456,15 @@ fn the_upper_limit_of_a_session_is_a_pause_too() {
 }
 
 #[test]
-fn a_failed_transfer_alerts_and_still_cleans_up() {
+fn a_broken_transfer_is_left_to_the_pi_and_still_cleans_up() {
     let rig = rig();
     let export = rig.bench.paths.offsite_export_dir();
     rig.bench
         .route_exit(&format!("rrsync -ro {}", export.display()), 23, "");
     let error = rig.serve().unwrap_err();
     assert_eq!(error.message(), "rrsync ended with status 23.");
-    assert_eq!(
-        rig.subjects(),
-        vec!["AXIOM offsite session failed".to_owned()]
-    );
+    // V-188: the router reconnects every morning; the Pi tries again.
+    assert!(rig.subjects().is_empty());
     assert!(rig.bench.read("var/lib/axiom/last-offsite-pull").is_empty());
     let calls = rig.bench.runner.calls();
     assert_eq!(calls.iter().filter(|c| c.program == "umount").count(), 1);
@@ -661,5 +657,69 @@ fn the_pi_names_its_version_and_a_difference_is_worded() {
     assert!(
         rig.with(|o| o.serve(Some("someone"), Some("axiom-hello 1"), "1"))
             .is_err()
+    );
+}
+
+#[test]
+fn the_result_of_the_pi_is_kept_and_nothing_else_gets_through() {
+    let rig = rig();
+    std::fs::create_dir_all(rig.bench.paths.state_dir()).unwrap();
+    let tell = |text: &str| {
+        rig.with(|o| {
+            o.serve(
+                Some(PULL_USER),
+                Some(&format!("axiom-result {text}")),
+                "none",
+            )
+        })
+    };
+    tell("status=ok snapshot=2026-12-21_0507 seconds=60 kept=17 bytes=5 disk=40 new=1").unwrap();
+    let found = PullResult::read(&rig.bench.paths).unwrap();
+    assert!(found.arrived());
+    assert_eq!(
+        (found.at, found.seconds, found.kept),
+        (NOW, Some(60), Some(17))
+    );
+    assert_eq!((found.bytes, found.disk), (Some(5), Some(40)));
+    let reason = plain_reason("the connection broke (rsync status 12).\n<b>$x");
+    tell(&format!("status=failed count=1 reason={reason}")).unwrap();
+    let found = PullResult::read(&rig.bench.paths).unwrap();
+    assert!(!found.arrived());
+    assert!(
+        found
+            .reason
+            .starts_with("the connection broke (rsync status 12).")
+    );
+    for bad in [
+        "",
+        "status=great",
+        "seconds=1",
+        "status=ok seconds=-1",
+        "status=ok seconds=x",
+        "status=ok word",
+        "status=failed reason=a\nstatus=ok",
+        "status=failed reason=<b>",
+        &format!("status=failed reason={}", "a".repeat(700)),
+    ] {
+        assert!(tell(bad).is_err(), "{bad}");
+    }
+    assert!(rig.subjects().is_empty());
+}
+
+#[test]
+fn a_refusal_on_the_second_day_in_a_row_is_an_alert() {
+    let rig = rig();
+    std::fs::remove_file(rig.bench.paths.aio_success_file()).unwrap();
+    let _ = crate::streak::level_after(
+        &rig.bench.paths,
+        "offsite-refused",
+        NOW - 86_400,
+        "yesterday",
+        2,
+    );
+    assert!(rig.serve().is_err());
+    assert_eq!(
+        rig.subjects(),
+        vec!["AXIOM offsite transfer refused".to_owned()]
     );
 }

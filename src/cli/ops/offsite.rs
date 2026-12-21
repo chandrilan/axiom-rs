@@ -96,19 +96,26 @@ pub(in crate::cli) fn storage(
             return i32::from(error.exit_code());
         }
     };
-    let send = |message: &str| {
-        // The headline is the first line; good news goes to the info room,
-        // everything else to the alert room.
-        let (subject, text) = message.split_once('\n').unwrap_or((message, ""));
-        // Good news is no message of the Pi (V-082): the nightly message of the
-        // server says "Offsite ✔" when the pull was served.
-        if message.starts_with("✅") || message.starts_with("ℹ") {
-            eprintln_line(subject);
+    let hostname = services.config.text("HOSTNAME").unwrap_or_default();
+    // Warnings go to the alert room, an all-clear to the info room; good news
+    // is no message of the Pi, the server's nightly message says it (V-189).
+    let send = |raw: &str| {
+        let stamp = crate::timefmt::format_epoch(
+            Timestamp::now().as_second(),
+            &clock.zone,
+            "%Y-%m-%d %H:%M",
+        );
+        let Some(message) = crate::pi::message::layout(raw, hostname, &stamp) else {
+            eprintln_line(raw.lines().next().unwrap_or_default());
             return true;
-        }
-        let level = crate::notify::Level::Alert;
-        crate::notify::Notify::notify_direct(&notifier, level, subject, text, None)
-            != crate::notify::Channel::None
+        };
+        crate::notify::Notify::notify_direct(
+            &notifier,
+            message.level,
+            &message.subject,
+            &message.text,
+            Some(&message.html),
+        ) != crate::notify::Channel::None
     };
     let say = |line: &str| eprintln_line(line);
     let now = || Timestamp::now().as_second();
@@ -145,7 +152,10 @@ pub(in crate::cli) fn storage(
     };
     match command {
         "pull" if rest == ["--dry-run"] => pi.pull_dry(),
-        "pull" if rest.is_empty() => note("pull", pi.pull()),
+        "pull" if rest.is_empty() => {
+            let code = note("pull", pi.pull());
+            pull_exit(code, std::env::var_os("AXIOM_TICK_JOB").is_some())
+        }
         "pull" => {
             let _ = writeln!(err, "axiom: storage pull takes only --dry-run.");
             2
@@ -160,5 +170,34 @@ pub(in crate::cli) fn storage(
             0
         }
         _ => pi.disk_check(rest == ["--boot"]),
+    }
+}
+
+/// The exit status of a pull. It counts its failures and alerts by itself from
+/// the third in a row on (V-188), so for the schedule a failed pull is a
+/// finished job: neither the monitor (`job:storage-pull`) nor the safety net
+/// may alert earlier or a second time. `axiom status` still says "failed".
+fn pull_exit(code: i32, scheduled: bool) -> i32 {
+    match code {
+        1 | crate::pi::EXIT_RETRY if scheduled => 0,
+        crate::pi::EXIT_RETRY => {
+            crate::notify::note_known_failure();
+            1
+        }
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pull_exit;
+
+    #[test]
+    fn a_scheduled_pull_leaves_the_alert_to_its_own_count() {
+        assert_eq!(pull_exit(crate::pi::EXIT_RETRY, true), 0);
+        assert_eq!(pull_exit(1, true), 0);
+        assert_eq!(pull_exit(crate::pi::EXIT_UNDELIVERED, true), 4);
+        assert_eq!(pull_exit(crate::pi::EXIT_RETRY, false), 1);
+        assert_eq!(pull_exit(0, false), 0);
     }
 }

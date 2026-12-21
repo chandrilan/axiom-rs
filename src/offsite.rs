@@ -655,8 +655,12 @@ impl Offsite<'_> {
             ),
             2,
         );
-        env.notify
-            .notify(urgency, "AXIOM offsite transfer refused", &text, None);
+        // The Pi asks every 15 minutes and tells its result; until the second
+        // day the log is enough.
+        if urgency == Level::Alert {
+            env.notify
+                .notify(urgency, "AXIOM offsite transfer refused", &text, None);
+        }
         let mut evidence = Evidence::begin(reason, env.logger.run_id().as_str());
         evidence.add_text(
             "request",
@@ -717,6 +721,9 @@ impl Offsite<'_> {
         let request = request.unwrap_or_default();
         if let Some(version) = request.strip_prefix(HELLO) {
             return self.note_pi_version(version);
+        }
+        if let Some(result) = request.strip_prefix(RESULT) {
+            return self.note_result(result);
         }
         if !valid_request(request) {
             return Err(Error::usage(
@@ -893,34 +900,14 @@ impl Offsite<'_> {
             self.history(&[("st", json!("ok"))], "pip");
             return Ok(());
         }
-        let (message, summary, details, subject, text) = if crate::exec::stopped_reason(
-            Duration::from_secs(max),
-            out,
-        )
-        .is_some()
-        {
-            (
-                format!("The offsite session exceeded {max}s and was stopped."),
-                "The offsite session timed out.",
-                format!("Stopped after {max}s."),
-                "AXIOM offsite session timed out",
-                format!(
-                    "The transfer ran longer than {max}s and was stopped. The Pi must not accept it as a complete snapshot."
-                ),
-            )
-        } else {
-            let status = out.status_number();
-            (
-                format!("rrsync ended with status {status}."),
-                "The offsite session ended abnormally.",
-                format!("rrsync ended with status {status}."),
-                "AXIOM offsite session failed",
-                format!(
-                    "rrsync ended with status {status}. The Pi reports its own result; check the transfer there."
-                ),
-            )
-        };
-        env.logger.error(&message);
+        // The connection broke (the router reconnects every morning) or the Pi
+        // stopped: it goes on with its next pull and alerts by itself from the
+        // third failure in a row on (V-188); a Pi that stays away is an alert
+        // of the monitor. Here it is a line in the log with evidence.
+        let message = format!("rrsync ended with status {}.", out.status_number());
+        env.logger.warn(&format!(
+            "The offsite session ended early: {message} The Pi tries again."
+        ));
         record_session(
             env,
             (self.clock)(),
@@ -928,10 +915,12 @@ impl Offsite<'_> {
             out.elapsed.as_secs(),
             &message,
         );
-        // Evidence first, so that the incident file can name it (like the
-        // Timeshift one does): the request, the system state and what
-        // rrsync wrote to stderr (stdout is the data stream and stays out).
-        let mut evidence = Evidence::begin(summary, env.logger.run_id().as_str());
+        // The request, the system state and what rrsync wrote to stderr
+        // (stdout is the data stream and stays out).
+        let mut evidence = Evidence::begin(
+            "The offsite session ended early.",
+            env.logger.run_id().as_str(),
+        );
         evidence.add_text(
             "session",
             &format!(
@@ -955,17 +944,7 @@ impl Offsite<'_> {
             &crate::timeshift::kernel_excerpt_since(env, out.elapsed.as_secs() / 60 + 2),
         );
         evidence.add_system_state(env.runner, None, &[env.paths.backup_mount().as_path()]);
-        let details = match env.recorder().keep_evidence("offsite", evidence) {
-            Some(file) => format!(
-                "{details} It ran {}s.\nevidence: {}",
-                out.elapsed.as_secs(),
-                file.display()
-            ),
-            None => details,
-        };
-        env.recorder()
-            .note_incident("offsite-failed", summary, Some(&details));
-        env.notify.notify(Level::Alert, subject, &text, None);
+        let _ = env.recorder().keep_evidence("offsite", evidence);
         Err(Error::failure(message))
     }
 }
@@ -982,6 +961,142 @@ pub const STATE_REQUEST: &str = "axiom-state";
 
 /// The short request in which the Pi names its AXIOM version (V-102).
 pub const HELLO: &str = "axiom-hello ";
+
+/// The request in which the Pi tells how its pull ended (V-189).
+pub const RESULT: &str = "axiom-result ";
+
+/// A reason in the characters the result request may carry, one line.
+#[must_use]
+pub fn plain_reason(text: &str) -> String {
+    text.chars()
+        .map(|c| if reason_char(c) { c } else { ' ' })
+        .take(200)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn reason_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || " .,:()/_-".contains(c)
+}
+
+/// How a pull ended, as the Pi told it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullResult {
+    /// When the server heard of it.
+    pub at: i64,
+    /// `ok`, `stale` or `failed`.
+    pub status: String,
+    pub seconds: Option<u64>,
+    pub bytes: Option<u64>,
+    /// Snapshots on the Pi.
+    pub kept: Option<u64>,
+    /// How full the disk of the Pi is, in percent.
+    pub disk: Option<u64>,
+    pub reason: String,
+}
+
+impl PullResult {
+    /// Whether a new copy exists on the Pi.
+    #[must_use]
+    pub fn arrived(&self) -> bool {
+        self.status == "ok" || self.status == "stale"
+    }
+
+    /// Reads `status=… key=value … [reason=text to the end]`; `None` if
+    /// anything in it is not what the Pi sends.
+    #[must_use]
+    pub fn parse(text: &str, at: i64) -> Option<Self> {
+        if text.len() > 600 {
+            return None;
+        }
+        let (head, reason) = text.split_once("reason=").unwrap_or((text, ""));
+        if !reason.chars().all(reason_char) {
+            return None;
+        }
+        let mut found = Self {
+            at,
+            reason: reason.trim().to_owned(),
+            ..Self::default()
+        };
+        for word in head.split_whitespace() {
+            let (key, value) = word.split_once('=')?;
+            let number = || -> Option<Option<u64>> {
+                (value.len() <= 18)
+                    .then(|| value.parse().ok())
+                    .flatten()
+                    .map(Some)
+            };
+            match key {
+                "status" if ["ok", "stale", "failed"].contains(&value) => {
+                    value.clone_into(&mut found.status);
+                }
+                "seconds" => found.seconds = number()?,
+                "bytes" => found.bytes = number()?,
+                "kept" => found.kept = number()?,
+                "disk" => found.disk = number()?,
+                "status" => return None,
+                // A newer Pi may say more.
+                _ => {}
+            }
+        }
+        (!found.status.is_empty()).then_some(found)
+    }
+
+    fn write(&self, paths: &crate::paths::Paths) -> Result<()> {
+        let mut body = format!("format=1\nat={}\nstatus={}\n", self.at, self.status);
+        for (key, value) in [
+            ("seconds", self.seconds),
+            ("bytes", self.bytes),
+            ("kept", self.kept),
+            ("disk", self.disk),
+        ] {
+            if let Some(value) = value {
+                let _ = writeln!(body, "{key}={value}");
+            }
+        }
+        let _ = writeln!(body, "reason={}", self.reason);
+        write_atomic(&result_file(paths), body.as_bytes(), 0o600)
+    }
+
+    /// The last result the Pi told.
+    #[must_use]
+    pub fn read(paths: &crate::paths::Paths) -> Option<Self> {
+        let file = result_file(paths);
+        let value = |key: &str| crate::recovery::boot::state_value(&file, key);
+        let number = |key: &str| value(key).and_then(|v| v.parse().ok());
+        Some(Self {
+            at: value("at")?.parse().ok()?,
+            status: value("status")?,
+            seconds: number("seconds"),
+            bytes: number("bytes"),
+            kept: number("kept"),
+            disk: number("disk"),
+            reason: value("reason").unwrap_or_default(),
+        })
+    }
+}
+
+fn result_file(paths: &crate::paths::Paths) -> PathBuf {
+    paths.state_dir().join("last-pi-result")
+}
+
+/// When the last offsite session ended, whatever its result.
+#[must_use]
+pub fn session_ended(paths: &crate::paths::Paths) -> Option<i64> {
+    let file = paths.state_dir().join("last-offsite-session");
+    crate::recovery::boot::state_value(&file, "finished_at")?
+        .parse()
+        .ok()
+}
+
+/// When a pull was last served completely.
+#[must_use]
+pub fn last_served(paths: &crate::paths::Paths) -> Option<i64> {
+    crate::recovery::boot::state_value(&paths.offsite_pull_file(), "served_at")?
+        .parse()
+        .ok()
+}
 
 /// What the server knows of the Pi's version: `(version, seen_at)`.
 #[must_use]
@@ -1030,6 +1145,31 @@ pub struct Line {
 }
 
 impl Offsite<'_> {
+    /// V-189: keeps how the pull ended, and sends the message that waited
+    /// for it.
+    fn note_result(&self, text: &str) -> Result<()> {
+        let result = PullResult::parse(text, (self.clock)())
+            .ok_or_else(|| Error::usage("The result of the Pi is not a result."))?;
+        result.write(self.env.paths)?;
+        self.env.logger.info(&format!(
+            "The Pi reports its pull: {}{}{}.",
+            result.status,
+            if result.reason.is_empty() { "" } else { ", " },
+            result.reason.trim_end_matches('.')
+        ));
+        crate::nightly::report::Reporter {
+            paths: self.env.paths,
+            locks: self.locks,
+            notify: self.env.notify,
+            logger: self.env.logger,
+            zone: &self.env.zone,
+            hostname: self.hostname,
+            now: (self.clock)(),
+        }
+        .step(false);
+        Ok(())
+    }
+
     /// V-102: keeps the version the Pi names; serves no data.
     fn note_pi_version(&self, version: &str) -> Result<()> {
         let valid = !version.is_empty()
@@ -1158,8 +1298,9 @@ impl Offsite<'_> {
 mod tests;
 
 /// The state of the second copy for the nightly message (V-082): `ok|AGE`,
-/// `late|AGE` (no pull for more than 36 hours), `failed|AGE` (the last
-/// session ended badly) or nothing if no session was ever served.
+/// `late|AGE` (no pull for more than 36 hours), `retry|AGE` (the last session
+/// broke off, the last copy is AGE old), `failed|AGE` (the same, but without a
+/// fresh copy) or nothing if no session was ever served.
 #[must_use]
 pub fn night_state(paths: &crate::paths::Paths, now: i64) -> Option<String> {
     use crate::recovery::boot::state_value as value;
@@ -1171,7 +1312,11 @@ pub fn night_state(paths: &crate::paths::Paths, now: i64) -> Option<String> {
         && let Some(at) = finished
         && served.is_none_or(|ok| at >= ok)
     {
-        return Some(format!("failed|{}", (now - at).max(0)));
+        // The copy itself is still fresh: one try broke off, the next follows.
+        return Some(match served {
+            Some(ok) if now - ok <= 36 * 3600 => format!("retry|{}", (now - ok).max(0)),
+            _ => format!("failed|{}", (now - at).max(0)),
+        });
     }
     let age = (now - served?).max(0);
     Some(format!(

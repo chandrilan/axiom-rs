@@ -752,3 +752,42 @@ fn a_reboot_step_that_failed_leaves_no_pending_night_even_with_its_marker() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].0, Level::Alert);
 }
+
+#[test]
+fn a_good_night_waits_for_the_offsite_copy_and_a_failed_one_does_not() {
+    // V-189
+    let rig = rig(|_, _| 0);
+    rig.bench.write(
+        "var/lib/axiom/last-offsite-pull",
+        &format!("format=1\nserved_at={}\n", START - 80_000),
+    );
+    rig.nightly(false).run().unwrap();
+    assert!(rig.bench.notify.sent().is_empty(), "the message waits");
+    // Nobody looked after it: the next night sends it before its own.
+    for (file, key) in [
+        ("last-successful-backup", "format=1\n"),
+        ("last-successful-aio-backup", ""),
+    ] {
+        let at = rig.clock.load(Ordering::Relaxed) + 1;
+        rig.bench.write(
+            &format!("var/lib/axiom/{file}"),
+            &format!("{key}timestamp={at}\n"),
+        );
+    }
+    rig.nightly(false).run().unwrap();
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, "AXIOM nightly run completed");
+    assert!(sent[0].2.contains("Offsite ✔ 22 h ago"), "{}", sent[0].2);
+
+    let failed = self::rig(|args, _| i32::from(args == ["updates", "run"]));
+    failed.bench.write(
+        "var/lib/axiom/last-offsite-pull",
+        &format!("format=1\nserved_at={}\n", START - 80_000),
+    );
+    failed.nightly(false).run().unwrap();
+    let sent = failed.bench.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, Level::Alert);
+    assert!(failed.bench.paths.state_dir().join("night-report").exists());
+}
