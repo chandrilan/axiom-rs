@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unveröffentlicht
+- `feat(restore)`: V-225, V-222 — Einhängen ohne lange Pfadliste: das Repository wird **einmal** eingehängt (`<Ordner>.parts/repo`, ein Prozess statt einem je Archiv), darüber liegt je Tag weiterhin **ein** Baum mit den Originalpfaden; seine Quellen sind kurze Verweise `0:1:2…`. Damit entfallen die Längengrenze, die Ablehnung „too many for one tree“ und `LIBMOUNT_FORCE_MOUNT2`. Neu: `axiom restore mount --all [ORDNER]` zeigt alle Tage als `ORDNER/<JJJJMMTT>/`, `--for 2h` (oder `90m`, höchstens 72 h) hängt von selbst wieder aus. `restore umount` geht jetzt auch, während ein Schreiber schon auf das Repository wartet, und lehnt Ordner ab, an denen nichts eingehängt ist.
+- `feat(monitor)`: V-223 — Ein gelungener Handlauf desselben Befehls schließt den offenen Fehler eines Jobs (`job nightly ended with exit code 1`); ein gescheiterter Handlauf legt keinen neuen an.
 
 ## 0.6.2 (2026-12-21)
 - `fix(restore)`: `axiom restore mount` scheiterte bei zehn Archiven mit „wrong fs type, bad option, bad superblock on overlay“ (Debian 13, Kernel 6.12): das neue Mount-Interface von util-linux lässt eine Optionszeichenfolge über 256 Zeichen lautlos scheitern, `dmesg` blieb leer. AXIOM erzwingt für den Overlay-Mount den alten Aufruf (`LIBMOUNT_FORCE_MOUNT2=always`), lehnt mehr Archive, als in eine Seite Optionen passen, vorher mit klarem Text ab, und die Fehlermeldung nennt das fehlgeschlagene Programm (`mount failed …` statt `borg failed …`). Test mit den echten Archivnamen der Nacht vom 2026-12-21. Im Fehlerfall bleibt nichts eingehängt (wie zuvor).

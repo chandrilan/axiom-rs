@@ -3,7 +3,8 @@
 //! `cli::run` writes one small file per job when the tick started it
 //! (`AXIOM_TICK_JOB`): when it ended and with which exit code. The monitor
 //! reads them, so a job that fails again and again is seen even if the
-//! job itself could not send an alert. A later success replaces the entry.
+//! job itself could not send an alert. A later success replaces the entry,
+//! also one by hand (V-223); a failure by hand is seen by whoever started it.
 
 use crate::fsutil::write_atomic;
 use crate::paths::Paths;
@@ -41,6 +42,14 @@ pub fn record(paths: &Paths, job: &str, code: u8, now: i64) {
     }
     let text = format!("format=1\nwhen={now}\ncode={code}\n");
     let _ = write_atomic(&path_of(paths, job), text.as_bytes(), 0o600);
+}
+
+/// The same command succeeded by hand: an open failure of the job is repaired
+/// (V-223). A job without an open failure keeps its entry.
+pub fn clear_failure(paths: &Paths, job: &str, now: i64) {
+    if all(paths).iter().any(|r| r.job == job && r.code != 0) {
+        record(paths, job, 0, now);
+    }
 }
 
 /// All recorded runs, sorted by job name. Unreadable files are skipped.
@@ -106,6 +115,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_success_by_hand_only_closes_an_open_failure() {
+        let (_dir, paths) = paths();
+        clear_failure(&paths, "nightly", 50);
+        assert!(all(&paths).is_empty(), "nothing was open");
+        record(&paths, "nightly", 1, 100);
+        clear_failure(&paths, "nightly", 200);
+        assert_eq!((all(&paths)[0].code, all(&paths)[0].when), (0, 200));
+        clear_failure(&paths, "nightly", 300);
+        assert_eq!(all(&paths)[0].when, 200, "no failure, no change");
     }
 
     #[test]

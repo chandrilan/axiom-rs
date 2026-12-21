@@ -53,11 +53,15 @@ pub fn run(
         seen: Vec::new(),
     };
     let code = dispatch(args, paths, owner, clock, out, &mut tee);
-    if owner == OwnerCheck::Root
-        && !args.iter().any(|a| a == "--dry-run")
-        && let Some(job) = std::env::var_os("AXIOM_TICK_JOB")
-    {
-        crate::jobresult::record(paths, &job.to_string_lossy(), code, clock.now);
+    if owner == OwnerCheck::Root && !args.iter().any(|a| a == "--dry-run") {
+        if let Some(job) = std::env::var_os("AXIOM_TICK_JOB") {
+            crate::jobresult::record(paths, &job.to_string_lossy(), code, clock.now);
+        } else if code == 0
+            && std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_none()
+            && let Some(job) = repaired_job(args, paths, clock.now)
+        {
+            crate::jobresult::clear_failure(paths, job, clock.now);
+        }
     }
     if code != 0 && owner == OwnerCheck::Root {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -75,6 +79,25 @@ pub fn run(
         }
     }
     code
+}
+
+/// The job whose command was just run by hand and succeeded (V-223).
+fn repaired_job(args: &[String], paths: &Paths, started: i64) -> Option<&'static str> {
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|w| *w != "--debug")
+        .collect();
+    let spec = crate::tick::conf::SPECS
+        .iter()
+        .find(|spec| spec.command == words.as_slice())?;
+    // "Not started." at the question of the night is a success as well, but
+    // no night ran.
+    let ran = spec.name != "nightly"
+        || crate::nightly::state::read(paths)
+            .and_then(|last| last.finished_at)
+            .is_some_and(|at| at >= started);
+    ran.then_some(spec.name)
 }
 
 /// Copies what is written to the error output, so that the safety net can
@@ -122,6 +145,28 @@ mod tests {
         ] {
             assert!(needs_alert(&words, true, 3, 3), "{words:?}");
         }
+    }
+
+    #[test]
+    fn a_successful_run_by_hand_names_the_job_it_repairs() {
+        // V-223: the night of 2026-12-21 failed at 03:00, later runs by hand
+        // were fine, and the failure stayed open until the next night.
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(root.path());
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        let job = |words: &[&str]| {
+            let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            repaired_job(&args, &paths, 1000)
+        };
+        assert_eq!(job(&["borg", "check"]), Some("borg-check"));
+        assert_eq!(job(&["--debug", "dyndns", "update"]), Some("dyndns"));
+        assert_eq!(job(&["borg", "check", "--quick"]), None);
+        assert_eq!(job(&["status"]), None);
+        assert_eq!(job(&["nightly"]), None, "the question was answered with no");
+        crate::nightly::state::write(&paths, 900, "ok", 5, "x").unwrap();
+        assert_eq!(job(&["nightly"]), None, "an older night");
+        crate::nightly::state::write(&paths, 1500, "ok", 5, "x").unwrap();
+        assert_eq!(job(&["nightly"]), Some("nightly"));
     }
 
     #[test]
