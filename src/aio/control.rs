@@ -39,7 +39,6 @@ const CONTROL_LIMIT: Duration = Duration::from_mins(15);
 const ATTEMPTS: u32 = 3;
 /// How often a stopped AIO is looked at (10 s apart) before AXIOM starts it
 /// after a backup-only script call.
-const STOPPED_LOOKS: u32 = 3;
 /// How long AIO may need to start the backup it resumes after the
 /// mastercontainer update: a lock file that is "not running" before it was
 /// ever seen running does not yet mean "finished" (V-068).
@@ -686,30 +685,6 @@ impl<'a> Control<'a> {
         self.verify_borg_result(started)
     }
 
-    /// V-176: the AIO script without `AUTOMATIC_UPDATES` ends the backup with
-    /// the containers stopped (2026-12-20: Nextcloud stayed down for hours
-    /// and nothing started it again). AIO gets a short moment to start them
-    /// itself; then AXIOM starts them without updates, as AIO's own control
-    /// script does.
-    fn start_if_left_stopped(&self, held: Held<'_>) -> std::result::Result<(), String> {
-        for look in 1..=STOPPED_LOOKS {
-            if self.inspect().state != State::Stopped {
-                return Ok(());
-            }
-            if look < STOPPED_LOOKS {
-                (self.sleep)(WAIT_DELAY);
-            }
-        }
-        self.env
-            .logger
-            .warn("The AIO script left AIO stopped after the backup; starting it without updates.");
-        self.start(held.maintenance()).map(|_| ()).map_err(|reason| {
-            format!(
-                "The AIO backup is confirmed by Borg, but AIO is stopped and could not be started again: {reason}"
-            )
-        })
-    }
-
     /// V-184: whether AIO runs normally, for the verdict of the run marker
     /// after a failed backup (a running AIO leaves nothing to recover; every
     /// doubt counts as not running).
@@ -814,19 +789,6 @@ impl<'a> Control<'a> {
     /// # Errors
     /// The reason why the backup is not confirmed.
     pub fn verify_borg_result(&self, started: i64) -> std::result::Result<(), String> {
-        self.verify_borg_result_with(started, None)
-    }
-
-    /// [`Self::verify_borg_result`]; with `start_after`, a stopped AIO is
-    /// started again once Borg has confirmed the backup (V-176).
-    ///
-    /// # Errors
-    /// The reason why the backup is not confirmed.
-    pub fn verify_borg_result_with(
-        &self,
-        started: i64,
-        start_after: Option<Held<'_>>,
-    ) -> std::result::Result<(), String> {
         // The script reports completion a moment before the Borg container
         // has finished stopping.
         let mut seen = None;
@@ -903,9 +865,6 @@ impl<'a> Control<'a> {
         // backup AIO starts its containers again and may be busy or
         // `unhealthy` for a long time.
         self.record_or_warn();
-        if let Some(held) = start_after {
-            self.start_if_left_stopped(held)?;
-        }
         let waited = self.wait_until_settled(PATIENT_ATTEMPTS, PATIENT_DELAY, 0, true);
         if !waited.last.state.ready() {
             return Err(format!(
@@ -933,20 +892,6 @@ impl<'a> Control<'a> {
         output: &str,
         started: i64,
     ) -> std::result::Result<String, String> {
-        self.verify_backup_result_with(output, started, None)
-    }
-
-    /// [`Self::verify_backup_result`]; with `start_after`, AXIOM starts AIO
-    /// itself when the script left it stopped (V-176).
-    ///
-    /// # Errors
-    /// The reason why success could not be established.
-    pub fn verify_backup_result_with(
-        &self,
-        output: &str,
-        started: i64,
-        start_after: Option<Held<'_>>,
-    ) -> std::result::Result<String, String> {
         if !output.contains("Daily backup script has finished") {
             return Err("The AIO script completion message is missing.".to_owned());
         }
@@ -967,7 +912,7 @@ impl<'a> Control<'a> {
         if output_has_error(&judged) {
             return Err("The AIO script output contains an error indication.".to_owned());
         }
-        self.verify_borg_result_with(started, start_after)?;
+        self.verify_borg_result(started)?;
         Ok("The AIO script completed, Borg exited successfully during this run, and AIO returned to idle with healthy Apache.".to_owned())
     }
 
@@ -1047,33 +992,19 @@ impl<'a> Control<'a> {
         }
     }
 
-    /// Runs the documented daily-backup interface of the mastercontainer.
-    /// It may replace itself during `AUTOMATIC_UPDATES`; a retry follows only
-    /// after an explicit update message, a changed container id and a ready
+    /// Runs the documented daily-backup interface of the mastercontainer once:
+    /// backup, container updates and start in one stop-start cycle, as AIO's
+    /// own schedule does (V-181). Whether the backup happened is verified
+    /// afterwards; a failed one raises the alert and starts AIO again. It may
+    /// replace itself during `AUTOMATIC_UPDATES`; a retry follows only after
+    /// an explicit update message, a changed container id and a ready
     /// replacement.
     ///
     /// # Errors
     /// The reason why no confirmed backup exists.
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::needless_pass_by_value)]
-    pub fn daily_backup(&self, held: Held<'_>) -> std::result::Result<String, String> {
-        // V-170: AIO's script updates the containers even after a failed
-        // backup. So the first call only backs up (no `AUTOMATIC_UPDATES`);
-        // the updating call follows only after that backup is confirmed. The
-        // second backup is small: Borg finds the data unchanged.
-        self.backup_phase(false, held)?;
-        // The updating call runs every night: no update may be missed (V-181 was
-        // reverted, operator 2026-12-20).
-        self.backup_phase(true, held).map_err(|reason| {
-            format!(
-                "The AIO backup is confirmed, but the following call that updates the containers failed: {reason}"
-            )
-        })
-    }
-
-    /// One run of the AIO script, with or without its container updates.
-    #[allow(clippy::too_many_lines)]
-    fn backup_phase(&self, updates: bool, held: Held<'_>) -> std::result::Result<String, String> {
+    pub fn daily_backup(&self, _held: Held<'_>) -> std::result::Result<String, String> {
         let logger = self.env.logger;
         if let Some((_, reason)) = storage::disk_full(
             self.env.runner,
@@ -1092,22 +1023,23 @@ impl<'a> Control<'a> {
                 ));
             };
             let started = (self.clock)();
-            let mut args = vec!["exec", "--env", "DAILY_BACKUP=1"];
-            if updates {
-                args.extend(["--env", "AUTOMATIC_UPDATES=1"]);
-            }
-            args.extend([
+            let args = [
+                "exec",
+                "--env",
+                "DAILY_BACKUP=1",
+                "--env",
+                "AUTOMATIC_UPDATES=1",
                 "--env",
                 "SEND_SUCCESS_NOTIFICATIONS=0",
                 MASTER,
                 "/daily-backup.sh",
-            ]);
+            ];
             let command = Command::new("docker", &args, BACKUP_LIMIT);
             // V-171: what the containers do is the sign of life of this call.
             let runner = self.env.runner;
             let extra = move || progress_signature(runner);
             let spec = crate::progress::Spec {
-                name: if updates { "aio-update" } else { "aio-backup" },
+                name: "aio-backup",
                 interval: crate::progress::INTERVAL,
                 stall_after: crate::progress::STALL_AFTER,
                 extra: &extra,
@@ -1139,9 +1071,7 @@ impl<'a> Control<'a> {
                 ));
             }
 
-            // V-176: the script without `AUTOMATIC_UPDATES` leaves AIO stopped.
-            let start_after = (!updates).then_some(held);
-            let verify_reason = match self.verify_backup_result_with(&text, started, start_after) {
+            let verify_reason = match self.verify_backup_result(&text, started) {
                 Ok(reason) => {
                     self.record_or_warn();
                     return Ok(reason);
