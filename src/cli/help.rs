@@ -275,11 +275,11 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Extract into a directory that is new"
             ),
             (
-                "mount DAY --to NEWDIR",
-                "Mount all archives of one backup state (DAY = YYYYMMDD or latest) as one read-only tree"
+                "mount [DAY] [DIR]",
+                "Mount all archives of one backup state (DAY = YYYYMMDD or latest) as one read-only tree; DIR defaults to /mnt/axiom-stand"
             ),
             (
-                "umount DIR",
+                "umount [DIR]",
                 "Undo the mount (a mounted repository blocks the night's backup)"
             )
         ],

@@ -158,7 +158,7 @@ Der Workflow `release` läuft in der Umgebung `release`. Das erste signierte Rel
 
 ## Einen Sicherungsstand durchsuchen (V-139)
 
-`sudo axiom restore mount 20261218 --to /mnt/stand` hängt die Archive dieses Tages (AXIOM je Dienst und AIO) gemeinsam, schreibgeschützt und unter den ursprünglichen Pfaden ein; `latest` nimmt den jüngsten Tag. Danach wieder `sudo axiom restore umount /mnt/stand`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet.
+`sudo axiom restore mount [TAG] [ORDNER]` hängt die Archive eines Tages (AXIOM je Dienst und AIO) gemeinsam, schreibgeschützt und unter den ursprünglichen Pfaden ein; ohne Angaben der jüngste Tag (`latest`) unter `/mnt/axiom-stand`, z. B. `sudo axiom restore mount 20261218 /mnt/stand` (V-224; `--to ORDNER` geht weiter). Danach wieder `sudo axiom restore umount [ORDNER]`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet.
 
 ## Repository-Ordner umbenennen und Altbetrieb aufräumen (V-132, V-122)
 
@@ -186,9 +186,9 @@ Danach in der AIO-Oberfläche den Backup-Ort auf `/mnt/data-backup/server-backup
 ```bash
 # Server: prüfen und Wiederherstellung üben
 sudo axiom config validate && sudo axiom check
-sudo axiom restore mount latest --to /mnt/stand
-ls /mnt/stand | head
-sudo axiom restore umount /mnt/stand
+sudo axiom restore mount
+ls /mnt/axiom-stand | head
+sudo axiom restore umount
 ```
 
 ```bash
@@ -249,6 +249,7 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 | „AXIOM updates blocked by AIO state“ mit `state: unhealthy` direkt nach dem AIO-Backup (2026-12-18: AIO ersetzte den Mastercontainer, Nextcloud war beim Prüfen noch im Hochfahren), danach „Monitoring: run missed“ | Zuerst `axiom status` und `axiom boot recover` (der unfertige Lauf-Marker blockiert den nächsten Lauf); danach `docker inspect --format '{{json .State.Health}}' nextcloud-aio-apache` und `nextcloud-aio-nextcloud`, `axiom aio status`. Ist alles wieder `healthy` und `occ status` zeigt `maintenance: false`, war es das Hochfahren; AXIOM wartet auf `unhealthy` heute nicht und startete in dieser Nacht trotzdem neu (Vorschlag: V-135). Was AIO geändert hat, zeigen die Image-IDs vor dem Lauf im Log (`grep -F <Lauf-ID> /var/log/axiom/axiom.log`) gegen `docker inspect` jetzt; seit 2026-12-18 merkt sich AXIOM Version und Images selbst (`aio-record`) und meldet ein Update beim nächsten Lauf, `updates pull` auch das einer unfertigen Nacht (umgesetzt, V-136: `aio-record`, Ereignis `wtc`) |
 | „backup aio-borg: no confirmed AIO backup for 36 h“, obwohl AIO „Daily backup successful“ meldete (2026-12-18 16:20) | Der Marker wird erst nach der Prüfung `unhealthy → idle` nach dem Backup gesetzt; brach sie ab (V-135), blieb er alt. Mit V-135 wartet AXIOM; bis dahin: `axiom status`, `docker inspect` der AIO-Container prüfen, und ob im AIO-Protokoll „Daily backup successful“ steht. Seit V-145 wird der Marker schon nach der Borg-Bestätigung gesetzt |
 | „AXIOM app update failed … unknown format (occ app:update --showonly)“ (2026-12-20: occ sagte „All apps are up-to-date or no updates could be found“) | Die Meldung zeigt jetzt die ersten Zeichen der Ausgabe; `sudo docker exec -u www-data nextcloud-aio-nextcloud php occ app:update --all --showonly` zeigt den Text selbst. Bekannte „alles aktuell“-Texte gelten als leere Liste (V-210) |
+| „mount: … wrong fs type, bad option, bad superblock on overlay“ bei `axiom restore mount` (2026-12-21, zehn Archive, Debian 13 mit Kernel 6.12; die Meldung hieß fälschlich „borg failed“, `dmesg` blieb leer) | Das neue Mount-Interface von util-linux liefert bei einer Optionszeichenfolge über 256 Zeichen `EINVAL` ohne Kernel-Meldung. Behoben in 0.6.2: AXIOM erzwingt den alten Aufruf (`LIBMOUNT_FORCE_MOUNT2=always`), nennt das fehlgeschlagene Programm und lehnt zu viele Archive für einen Baum vorher ab. Von Hand ebenso: `sudo env LIBMOUNT_FORCE_MOUNT2=always mount …`; dann steht der Grund in `dmesg` |
 | Zustandsformat „zu neu“ | die Datei wurde von einer neueren Version geschrieben; nur `self-update`, `diagnose` und `check` laufen noch |
 | Ein langer Borg- oder AIO-Aufruf läuft „ohne dass sich etwas tut“ (2026-12-20, 19-Minuten-AIO-Aufruf) | `sudo axiom status` zeigt eine Zeile `progress <name>: running … · borg read … written …` (alle 10 Minuten neu); bewegt sich 30 Minuten nichts, kommt der Alarm „a long call shows no progress“ und der Incident `stalled-<name>`. Der Aufruf wird nicht abgebrochen. Die Zeile nennt auch, wie lange derselbe Aufruf beim letzten Mal dauerte; eine Gesamtgröße kennt keiner der beiden |
 | `backup coverage` meldet ein Volume „in no backup target“, das leer ist und bei jedem neuen Container eine neue ID hat (2026-12-20, `immich-postgres`, 8 KB) | Ein Image mit `VOLUME`-Zeile (Postgres ab 18: `/var/lib/postgresql`) legt ein anonymes Volume an, obwohl die Daten im benannten Volume darunter liegen. Seit V-175 meldet `coverage` ein solches leeres Volume nicht mehr, solange das Volume darunter gedeckt ist; enthält es eine Datei, bleibt es ein Fund (dann liegen Daten dort, die kein Backup erreicht) |

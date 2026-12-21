@@ -2,6 +2,10 @@
 
 ## Unveröffentlicht
 
+## 0.6.2 (2026-12-21)
+- `fix(restore)`: `axiom restore mount` scheiterte bei zehn Archiven mit „wrong fs type, bad option, bad superblock on overlay“ (Debian 13, Kernel 6.12): das neue Mount-Interface von util-linux lässt eine Optionszeichenfolge über 256 Zeichen lautlos scheitern, `dmesg` blieb leer. AXIOM erzwingt für den Overlay-Mount den alten Aufruf (`LIBMOUNT_FORCE_MOUNT2=always`), lehnt mehr Archive, als in eine Seite Optionen passen, vorher mit klarem Text ab, und die Fehlermeldung nennt das fehlgeschlagene Programm (`mount failed …` statt `borg failed …`). Test mit den echten Archivnamen der Nacht vom 2026-12-21. Im Fehlerfall bleibt nichts eingehängt (wie zuvor).
+- `feat(restore)`: V-224 — `axiom restore mount [TAG] [ORDNER]` und `umount [ORDNER]` wie `mount QUELLE ZIEL`: ohne Angaben der jüngste Tag unter `/mnt/axiom-stand`; ein einzelnes Wort mit `/` ist der Ordner, jedes andere der Tag; `--to ORDNER` bleibt.
+
 ## 0.6.1 (2026-12-21)
 - `fix(updates)`: V-221 — Scheitert der Pull eines Compose-Projekts, werden die übrigen trotzdem aktualisiert; das gescheiterte bleibt auf seinem alten Stand, ein Alarm „AXIOM could not pull some images“ nennt es mit Grund. `updates pull` endet nur mit Fehler, wenn gar nichts gezogen werden konnte. Bei „unauthorized: authentication required“ und „toomanyrequests“ von Docker Hub folgt nach einer Minute ein zweiter Versuch (Vorfall 2026-12-21: `henrygd/beszel`, einmalig; der Schritt `pull` scheiterte und die Nacht blieb ohne Container-Updates).
 - `feat(nightly)`: V-220 — Die Ergebniszeile eines gescheiterten Befehls nennt den Grund (letzte Fehlerzeile der Ausgabe statt „see the output“), und der Nachtbericht nennt Projekt und Grund eines gescheiterten Pulls („pull failed: beszel (unauthorized: authentication required); no container was updated“ statt „no report (an earlier step failed …)“; bei teilweisem Erfolg „Not pulled, left as they were: …“). Neuer Fakt `pull_failed`. Nicht umgesetzt: die Ausgabe eines Befehls vor seine Ergebniszeile zu stellen (der Grund steht nun in der Ergebniszeile).

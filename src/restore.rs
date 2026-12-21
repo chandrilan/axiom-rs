@@ -19,6 +19,11 @@ const EXTRACT: Duration = Duration::from_hours(6);
 /// How many archives `list` shows, how many files `files` shows.
 const ARCHIVES: &str = "20";
 const FILES_SHOWN: usize = 200;
+/// Where `mount` and `umount` work without an explicit directory (V-224).
+const DEFAULT_MOUNT: &str = "/mnt/axiom-stand";
+/// The kernel takes a page of mount options; the overlay option string stays
+/// below that (incident 2026-12-21: ten archives, silent EINVAL).
+const OVERLAY_OPTIONS_MAX: usize = 4000;
 
 /// What to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -47,7 +52,7 @@ pub enum Request<'a> {
 pub fn parse<'a>(words: &[&'a str]) -> Result<Request<'a>> {
     let usage = || {
         Error::usage(
-            "Usage: axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PATH... --to NEWDIR | mount DAY --to NEWDIR | umount DIR   (ARCHIVE or DAY may be 'latest'; DAY is YYYYMMDD)",
+            "Usage: axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PATH... --to NEWDIR | mount [DAY] [DIR] | umount [DIR]   (ARCHIVE or DAY may be 'latest'; DAY is YYYYMMDD; DIR defaults to /mnt/axiom-stand)",
         )
     };
     let (mut to, mut rest) = (None, Vec::new());
@@ -66,7 +71,10 @@ pub fn parse<'a>(words: &[&'a str]) -> Result<Request<'a>> {
             filter: "",
         },
         (["files", archive, filter], None) => Request::Files { archive, filter },
-        (["mount", state], Some(to)) => Request::Mount { state, to },
+        (["mount", args @ ..], flag) => mount_request(args, flag).ok_or_else(usage)?,
+        (["umount"], None) => Request::Umount {
+            to: Path::new(DEFAULT_MOUNT),
+        },
         (["umount", dir], None) => Request::Umount {
             to: Path::new(*dir),
         },
@@ -78,6 +86,23 @@ pub fn parse<'a>(words: &[&'a str]) -> Result<Request<'a>> {
         _ => return Err(usage()),
     };
     Ok(request)
+}
+
+/// `mount [DAY] [DIR]` as `mount SOURCE TARGET` is spelled everywhere else on
+/// Linux (V-224): a lone word that starts with `/` is the directory, any other
+/// lone word the day; `--to DIR` stays as the old spelling of the directory.
+fn mount_request<'a>(args: &[&'a str], flag: Option<&'a Path>) -> Option<Request<'a>> {
+    let (state, target) = match (args, flag) {
+        ([], flag) => ("latest", flag),
+        ([word], None) if word.starts_with('/') => ("latest", Some(Path::new(*word))),
+        ([state], flag) => (*state, flag),
+        ([state, target], None) => (*state, Some(Path::new(*target))),
+        _ => return None,
+    };
+    Some(Request::Mount {
+        state,
+        to: target.unwrap_or_else(|| Path::new(DEFAULT_MOUNT)),
+    })
 }
 
 /// A path inside an archive: relative, no `..`.
@@ -119,9 +144,15 @@ pub fn run(
             .env("BORG_PASSPHRASE", settings.passphrase_for(repo))
     };
     let call = |command: &Command| -> Result<String> {
+        // The message names the program that failed (a failed `mount` was
+        // reported as "borg failed", incident 2026-12-21).
+        let program = Path::new(&command.program).file_name().map_or_else(
+            || command.program.clone(),
+            |n| n.to_string_lossy().into_owned(),
+        );
         let output = runner
             .run(command)
-            .map_err(|e| Error::failure(format!("borg could not be started: {e}")))?;
+            .map_err(|e| Error::failure(format!("{program} could not be started: {e}")))?;
         if output.success() && output.is_truncated() {
             // V-201: the middle of the answer is missing; a search in it
             // would report "not found" for a file that is in the archive.
@@ -132,7 +163,7 @@ pub fn run(
             Ok(output.stdout)
         } else {
             Err(Error::failure(format!(
-                "borg failed with exit status {}: {}",
+                "{program} failed with exit status {}: {}",
                 output.status_number(),
                 tail_lines(&output.combined(), 5)
             )))
@@ -371,6 +402,16 @@ fn mount_state(
         return Err(Error::usage("The target must be an absolute path."));
     }
     let parts = parts_dir(to);
+    let needed: usize = archives
+        .iter()
+        .map(|archive| parts.join(archive).as_os_str().len() + 1)
+        .sum();
+    if archives.len() > 1 && needed > OVERLAY_OPTIONS_MAX {
+        return Err(Error::usage(format!(
+            "{} archives are too many for one tree: the kernel takes about {OVERLAY_OPTIONS_MAX} characters of mount options and the paths need {needed}. Choose a shorter directory.",
+            archives.len()
+        )));
+    }
     if std::fs::symlink_metadata(to).is_ok() || std::fs::symlink_metadata(&parts).is_ok() {
         return Err(Error::usage(format!(
             "{} (or its .parts directory) exists already; the mount needs new directories.",
@@ -406,11 +447,16 @@ fn mount_state(
             Command::new("mount", &["--bind", "-o", "ro", &lower[0], &target], QUICK)
         } else {
             let options = format!("ro,lowerdir={}", lower.join(":"));
+            // Debian 13 (util-linux with the new mount interface) passes an
+            // option string of more than 256 characters as EINVAL without a
+            // word in dmesg; ten archives were enough (incident 2026-12-21).
+            // The old mount(2) path takes a page and reports in dmesg.
             Command::new(
                 "mount",
                 &["-t", "overlay", "overlay", "-o", &options, &target],
                 QUICK,
             )
+            .env("LIBMOUNT_FORCE_MOUNT2", "always")
         };
         call(&command)?;
         for (name, who) in owners.iter().filter(|(_, who)| who.len() > 1) {
@@ -750,6 +796,152 @@ mod tests {
                 to: Path::new("/x")
             }
         );
-        assert!(parse(&["mount", "20261202"]).is_err());
+        assert!(parse(&["umount", "/x", "/y"]).is_err());
+    }
+
+    #[test]
+    fn mount_is_spelled_like_mount_with_the_directory_last() {
+        let default = Path::new(DEFAULT_MOUNT);
+        let day = |state, to| Request::Mount { state, to };
+        assert_eq!(parse(&["mount"]).unwrap(), day("latest", default));
+        assert_eq!(
+            parse(&["mount", "20261202"]).unwrap(),
+            day("20261202", default)
+        );
+        assert_eq!(
+            parse(&["mount", "/mnt/x"]).unwrap(),
+            day("latest", Path::new("/mnt/x"))
+        );
+        assert_eq!(
+            parse(&["mount", "20261202", "/mnt/x"]).unwrap(),
+            day("20261202", Path::new("/mnt/x"))
+        );
+        // The old spelling stays.
+        assert_eq!(
+            parse(&["mount", "20261202", "--to", "/mnt/x"]).unwrap(),
+            day("20261202", Path::new("/mnt/x"))
+        );
+        assert_eq!(parse(&["umount"]).unwrap(), Request::Umount { to: default });
+        // The directory twice, or too many words, is a usage error.
+        assert!(parse(&["mount", "20261202", "/a", "--to", "/b"]).is_err());
+        assert!(parse(&["mount", "a", "/b", "c"]).is_err());
+    }
+
+    /// The archives of the night of 2026-12-21 as `borg list --short` showed
+    /// them: ten archives of one state, the option string of the overlay
+    /// mount was long enough for the new mount interface to refuse it.
+    const INCIDENT: &str = "20261221_022945-debian-server-authelia\n20261221_022945-debian-server-immich\n20261221_022945-debian-server-mariadb\n20261221_022945-debian-server-matrix\n20261221_022945-debian-server-postgres\n20261221_022945-debian-server-rest\n20261221_022945-debian-server-vaultwarden\n20261221_022945-debian-server-wordpress-beta\n20261221_022945-debian-server-wordpress-alpha\n20261221_024302-nextcloud-aio\n";
+
+    fn incident_names() -> Vec<&'static str> {
+        INCIDENT.lines().collect()
+    }
+
+    #[test]
+    fn ten_archives_are_mounted_through_the_old_mount_call() {
+        let b = Bench::new();
+        answer(&b.runner, "borg list --short", 0, INCIDENT);
+        let target = b.paths.root().join("stand");
+        let to = target.to_str().unwrap().to_owned();
+        let parts = format!("{to}.parts");
+        let lower: Vec<String> = incident_names()
+            .iter()
+            .map(|name| format!("{parts}/{name}"))
+            .collect();
+        for name in incident_names() {
+            answer(
+                &b.runner,
+                &format!("borg mount ::{name} {parts}/{name}"),
+                0,
+                "",
+            );
+        }
+        let overlay = format!(
+            "mount -t overlay overlay -o ro,lowerdir={} {to}",
+            lower.join(":")
+        );
+        answer(&b.runner, &overlay, 0, "");
+        let (result, out) = go(&b, &["mount", "latest", &to]);
+        result.unwrap();
+        assert!(
+            out.contains("10 archive(s) of one state are mounted"),
+            "{out}"
+        );
+        // More than 256 characters: only the old mount(2) path takes that.
+        let call = b
+            .runner
+            .calls()
+            .into_iter()
+            .find(|c| c.program == "mount" && c.args.contains(&"overlay".to_owned()))
+            .unwrap();
+        assert!(call.args.iter().any(|a| a.len() > 256));
+        assert!(
+            call.env
+                .contains(&("LIBMOUNT_FORCE_MOUNT2".to_owned(), "always".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_failed_mount_names_mount_and_not_borg() {
+        let b = Bench::new();
+        answer(
+            &b.runner,
+            "borg list --short",
+            0,
+            "20261221_022945-a\n20261221_022945-b\n",
+        );
+        let target = b.paths.root().join("stand");
+        let to = target.to_str().unwrap().to_owned();
+        let parts = format!("{to}.parts");
+        for name in ["20261221_022945-a", "20261221_022945-b"] {
+            answer(
+                &b.runner,
+                &format!("borg mount ::{name} {parts}/{name}"),
+                0,
+                "",
+            );
+        }
+        answer(
+            &b.runner,
+            &format!(
+                "mount -t overlay overlay -o ro,lowerdir={parts}/20261221_022945-a:{parts}/20261221_022945-b {to}"
+            ),
+            32,
+            "mount: wrong fs type, bad option, bad superblock on overlay",
+        );
+        let (result, _) = go(&b, &["mount", "latest", &to]);
+        let message = result.unwrap_err().message().to_owned();
+        assert!(
+            message.starts_with("mount failed with exit status 32"),
+            "{message}"
+        );
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn too_many_archives_for_one_option_string_are_refused_before_anything_is_mounted() {
+        let b = Bench::new();
+        let names: Vec<String> = (0..80)
+            .map(|n| format!("20261221_022945-a-long-series-name-{n:03}"))
+            .collect();
+        answer(
+            &b.runner,
+            "borg list --short",
+            0,
+            &(names.join("\n") + "\n"),
+        );
+        let target = b.paths.root().join("stand");
+        let (result, _) = go(&b, &["mount", "latest", target.to_str().unwrap()]);
+        assert!(
+            result
+                .unwrap_err()
+                .message()
+                .contains("too many for one tree")
+        );
+        assert!(
+            !b.runner
+                .calls()
+                .iter()
+                .any(|c| c.args.first().is_some_and(|a| a == "mount"))
+        );
     }
 }
