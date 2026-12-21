@@ -1378,7 +1378,7 @@ mod containers_two_phase {
         );
         assert!(
             rig.titles()
-                .contains(&"AXIOM containers updated in a night that did not finish".to_owned())
+                .contains(&"AXIOM found containers updated after an unfinished night".to_owned())
         );
         let query = crate::history::Query {
             kind: Some("ctu".to_owned()),

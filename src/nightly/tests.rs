@@ -304,10 +304,7 @@ fn the_facts_of_the_steps_end_up_in_the_message() {
         "{text}"
     );
     assert!(text.contains("apt: 1 package (curl)"), "{text}");
-    assert!(
-        text.contains("Backup: Borg 24.00 GB (233.32 MB new)"),
-        "{text}"
-    );
+    assert!(text.contains("Backup: 24.00 GB (233.32 MB new)"), "{text}");
 }
 
 #[test]

@@ -981,7 +981,8 @@ pub fn restart_announcement(
         facts,
         outcome: Outcome::Reboot,
         summary,
-        duration_text: "restart pending",
+        // The title already says it is restarting.
+        duration_text: "",
         failed_steps: 0,
         note: Some(note),
         hostname,

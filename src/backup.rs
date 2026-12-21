@@ -779,6 +779,7 @@ impl<'a> Backup<'a> {
             "backup_bytes",
             &format!("{original}|{new}"),
         );
+        facts.add(self.env.logger, "backup_count", &created.len().to_string());
         facts.add(self.env.logger, "backup_repository", REPOSITORY_ID);
     }
 

@@ -167,6 +167,9 @@ struct Collected {
     app_names: Vec<String>,
     counts: Option<Counts>,
     db_count: u64,
+    /// `container_update` lines of the night, from the update stage and from
+    /// a night found unfinished.
+    listed: u64,
     wt_html: String,
     wt_text: String,
     apt_names: Vec<String>,
@@ -175,6 +178,8 @@ struct Collected {
     backup_size: String,
     backup_seconds: String,
     backup_bytes: String,
+    /// How many archives the night's backup made (own, without AIO).
+    backup_count: u64,
     backup_repository: String,
     aio_stats: String,
     snapshot: String,
@@ -339,6 +344,8 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 c.updated_any = true;
                 if database {
                     c.db_count += 1;
+                } else {
+                    c.listed += 1;
                 }
                 let mut line = name.to_owned();
                 if !image.is_empty() {
@@ -381,6 +388,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
             "backup_size" => value.clone_into(&mut c.backup_size),
             "backup_duration" => value.clone_into(&mut c.backup_seconds),
             "backup_bytes" => value.clone_into(&mut c.backup_bytes),
+            "backup_count" => c.backup_count = value.trim().parse().unwrap_or(0),
             "backup_repository" => value.clone_into(&mut c.backup_repository),
             "aio_backup_stats" => value.clone_into(&mut c.aio_stats),
             "offsite_state" => value.clone_into(&mut c.offsite),
@@ -451,7 +459,10 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     if !meta.is_empty() {
         meta.push_str(" · ");
     }
-    let _ = write!(meta, "{} · {}", input.stamp, input.duration_text);
+    meta.push_str(input.stamp);
+    if !input.duration_text.is_empty() {
+        let _ = write!(meta, " · {}", input.duration_text);
+    }
 
     let mut html = format!("<h3>{} AXIOM nightly run · {word}</h3>", font(accent, "●"));
     let mut text = format!("AXIOM nightly run · {word}");
@@ -473,8 +484,11 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             counts.kept,
             if counts.kept == 1 { "" } else { "s" }
         );
-        let mut line = if counts.updated > 0 {
-            format!("{} of {} updated", counts.updated, counts.scanned)
+        // The number says what the lines below list: containers found
+        // changed from an unfinished night are named there as well.
+        let updated = counts.updated.max(c.listed);
+        let mut line = if updated > 0 {
+            format!("{} of {} updated", updated, counts.scanned)
         } else if counts.failed == 0 {
             format!("all {} up to date", counts.scanned)
         } else {
@@ -486,7 +500,7 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             } else {
                 "databases"
             };
-            if counts.updated > 0 {
+            if updated > 0 {
                 let _ = write!(line, " + {} {noun}", c.db_count);
             } else {
                 line = format!("{} {noun} updated, {line}", c.db_count);
@@ -587,10 +601,8 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         } else if !c.nextcloud_new.is_empty() {
             let _ = write!(text, "\nNextcloud {} · unchanged", c.nextcloud_new);
         }
-        // What was kept safe goes to the footer (V-099).
-        if c.aio_backup_seen {
-            footer.backup.push("AIO ✔".to_owned());
-        }
+        // What was kept safe goes to the footer (V-099): the Borg line adds
+        // up every archive of the night, AIO's included.
         html.push_str(&c.aio_html);
         text.push_str(&c.aio_text);
     }
@@ -660,13 +672,13 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         );
     }
 
-    if let Some((label, big, small)) = borg_summary(&c) {
+    if let Some((big, small)) = borg_summary(&c) {
         let line = match (big.is_empty(), small.is_empty()) {
             (false, false) => format!("{big} {small}"),
             (false, true) => big,
             (true, _) => small,
         };
-        footer.backup.push(format!("{label} {line}"));
+        footer.backup.push(line);
     }
 
     if !c.snapshot.is_empty() {
@@ -809,10 +821,10 @@ fn steps_line(summary: &str) -> Steps {
     }
 }
 
-/// The one backup line of the night (V-127, V-128): label, total size and
-/// the rest. The archive of AXIOM and those of AIO are added up; names are
+/// The one backup line of the night (V-127, V-128): total size and the
+/// rest. The archive of AXIOM and those of AIO are added up; names are
 /// left out, size and time say enough.
-fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
+fn borg_summary(c: &Collected) -> Option<(String, String)> {
     let numbers =
         |text: &str| -> Option<Vec<u64>> { text.split('|').map(|n| n.parse().ok()).collect() };
     let aio = numbers(&c.aio_stats).filter(|n| n.len() == 4);
@@ -822,7 +834,7 @@ fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
         return None;
     }
     let mut seconds = c.backup_seconds.parse::<u64>().ok();
-    let mut archives = u64::from(has_own);
+    let mut archives = if has_own { c.backup_count.max(1) } else { 0 };
     let mut sizes = c
         .backup_size
         .split_once('|')
@@ -839,7 +851,6 @@ fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
     } else if c.aio_backup_seen && !c.backup_repository.is_empty() {
         note = "without the AIO archive";
     }
-    let label = "Borg";
     let big = sizes.as_ref().map_or(String::new(), |s| s.0.clone());
     let mut small = Vec::new();
     if let Some((_, new)) = &sizes {
@@ -854,7 +865,7 @@ fn borg_summary(c: &Collected) -> Option<(String, String, String)> {
     if !note.is_empty() {
         small.push(note.to_owned());
     }
-    Some((label.to_owned(), big, small.join(" · ")))
+    Some((big, small.join(" · ")))
 }
 
 #[cfg(test)]

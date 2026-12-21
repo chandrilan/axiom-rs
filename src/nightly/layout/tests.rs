@@ -159,14 +159,16 @@ fn night(facts: &str) -> String {
 #[test]
 fn the_borg_line_adds_up_the_archives_of_axiom_and_aio() {
     let text = night(
-        "aio_backup\tconfirmed\nbackup_archive\th-1\nbackup_size\t24.00 GB|200.00 MB\n\
+        "aio_backup\tconfirmed\nbackup_archive\th-1 (9 archives)\nbackup_count\t9\n\
+         backup_size\t24.00 GB|200.00 MB\n\
          backup_bytes\t24000000000|200000000\nbackup_duration\t100\n\
          backup_repository\taio-borg\naio_backup_stats\t1000000000000|500000000|755|1\n",
     );
     assert!(
-        text.contains("Backup: AIO ✔ · Borg 1.02 TB (700.00 MB new) · 14m 15s · 2 archives"),
+        text.contains("Backup: 1.02 TB (700.00 MB new) · 14m 15s · 10 archives"),
         "{text}"
     );
+    assert!(!text.contains("AIO ✔"), "{text}");
 }
 
 #[test]
@@ -385,4 +387,48 @@ fn the_postponed_note_also_stands_beside_a_container_summary() {
         "{}",
         built.text
     );
+}
+
+#[test]
+#[ignore = "rewrites the recorded cases; run by hand after a deliberate layout change"]
+fn regenerate_the_recorded_cases() {
+    let cases = fixture("cases.txt");
+    for case in cases.lines() {
+        let built = compose_case(case).unwrap();
+        let dir = format!(
+            "{}/tests/fixtures/nightly-layout",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        fs::write(format!("{dir}/{case}.text"), built.text).unwrap();
+        fs::write(format!("{dir}/{case}.html"), built.html).unwrap();
+    }
+}
+
+#[test]
+fn the_container_number_counts_what_the_lines_list() {
+    // One update of the night and two found from an unfinished night.
+    let text = night(
+        "container_counts\t30|1|0|1\n\
+         container_update\tsignup-receiver|signup-receiver:local|a|||2026-12-19|2026-12-20\n\
+         container_update\tsignup-writer|signup-writer:local|b|||2026-12-19|2026-12-20\n\
+         container_update\tvaultwarden|ghcr.io/x/vaultwarden:alpine|c|1.37.5|1.38.0||\n",
+    );
+    assert!(text.contains("3 of 30 updated"), "{text}");
+}
+
+#[test]
+fn an_empty_duration_is_left_out_of_the_last_line() {
+    let text = compose(&Input {
+        facts: "",
+        outcome: Outcome::Reboot,
+        summary: "x",
+        duration_text: "",
+        failed_steps: 0,
+        note: None,
+        hostname: "debian-server",
+        stamp: "2026-12-21 01:37",
+    })
+    .unwrap()
+    .text;
+    assert!(text.ends_with("debian-server · 2026-12-21 01:37"), "{text}");
 }

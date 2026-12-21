@@ -11,7 +11,7 @@ Nextcloud 35.0.2 → 35.0.3
 apt: 1 package (needrestart)
 Nextcloud apps: 2 apps (calendar 5.0.1, deck 1.16.0)
 
-Backup: AIO ✔ · Borg 24.00 GB (233.32 MB new) · 1m 40s
+Backup: 24.00 GB (233.32 MB new) · 1m 40s
 Steps: backup 1m 40s · updates 10m 43s · reboot 3s
 (sample)
 Also: AXIOM boot recovery completed
