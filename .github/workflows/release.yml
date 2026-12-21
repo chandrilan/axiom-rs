@@ -1,6 +1,9 @@
-# Builds the release files (V-004) on a GitHub runner with zig as the C
+# Builds the release files (V-004) on GitHub runners with zig as the C
 # compiler and linker, so the laptop needs no cross toolchain. Started by
 # hand: workflow_dispatch with the version.
+#
+# V-217: both architectures are built at the same time (matrix); only the
+# last job, which holds the signing key, runs in the environment "release".
 name: release
 
 on:
@@ -14,12 +17,45 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    # V-193: the signing key is a secret of this environment; with required
-    # reviewers there, it reaches a run only after the operator allowed it.
-    environment: release
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache of the dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-verify-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-verify-${{ runner.os }}-
+      - name: Check the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Not a version: $VERSION" >&2; exit 1; }
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          [ "$v" = "$VERSION" ] || { echo "Cargo.toml says $v" >&2; exit 1; }
+          awk -v v="$VERSION" '/^## /{p=($2==v)} p' CHANGELOG.md > notes.md
+          [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
+      - name: Lint and test
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-musl
+          - arch: aarch64
+            target: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v4
       - name: Cache of the dependencies (the compiled ones too)
@@ -29,41 +65,72 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: release-${{ runner.os }}-
+          key: release-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-${{ runner.os }}-${{ matrix.target }}-
       - name: Check the version
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Not a version: $VERSION" >&2; exit 1; }
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          [ "$v" = "$VERSION" ] || { echo "Cargo.toml says $v" >&2; exit 1; }
+          [ "$v" = "$VERSION" ] || { echo "Cargo.toml says $v, not $VERSION" >&2; exit 1; }
+      - name: Tools
+        run: |
+          rustup target add "${{ matrix.target }}"
+          pip install ziglang cargo-zigbuild
+      - name: Build
+        run: |
+          mkdir dist
+          cargo zigbuild --release --locked --target "${{ matrix.target }}"
+          name="axiom-${{ matrix.arch }}"
+          cp "target/${{ matrix.target }}/release/axiom" "dist/$name"
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          ls -l dist
+      - name: Selftest (the x86_64 file runs here)
+        if: matrix.arch == 'x86_64'
+        run: dist/axiom-x86_64 version
+      - name: Keep the files for the last job
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [verify, build]
+    # V-193: the signing key is a secret of this environment; with required
+    # reviewers there, it reaches a run only after the operator allowed it.
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: The environment needs a required reviewer (V-193, V-218)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A job in an environment with required reviewers only starts after
+          # they allowed it; without one the key would reach any run. Where
+          # GitHub cannot be asked, this says so and goes on.
+          if ! out=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" 2>&1); then
+            echo "::warning::The protection of the environment 'release' could not be read ($out)."
+            exit 0
+          fi
+          if ! printf '%s' "$out" | jq -e '[.protection_rules[]? | select(.type == "required_reviewers")] | length > 0' >/dev/null; then
+            echo "::error::The environment 'release' has no required reviewer: Settings, Environments, release, Required reviewers (docs/betrieb.md, Release-Schlüssel). Nothing was signed."
+            exit 1
+          fi
       - name: Release notes
         env:
           VERSION: ${{ inputs.version }}
         run: |
           awk -v v="$VERSION" '/^## /{p=($2==v)} p' CHANGELOG.md > notes.md
           [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
-      - name: Tools
-        run: |
-          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-          pip install ziglang cargo-zigbuild
-      - name: Lint and test
-        run: |
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --locked
-      - name: Build
-        run: |
-          mkdir dist
-          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            arch="${target%%-*}"
-            cargo zigbuild --release --locked --target "$target"
-            name="axiom-${arch}"
-            cp "target/$target/release/axiom" "dist/$name"
-            (cd dist && sha256sum "$name" > "$name.sha256")
-          done
-          dist/axiom-x86_64 version
-          ls -l dist
+      - name: The files of both builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
       - name: Sign (Ed25519, V-193)
         env:
           AXIOM_SIGNING_KEY: ${{ secrets.AXIOM_SIGNING_KEY }}
@@ -72,6 +139,7 @@ jobs:
           key=$(mktemp)
           printf '%s\n' "$AXIOM_SIGNING_KEY" > "$key"
           for name in axiom-x86_64 axiom-aarch64; do
+            [ -s "dist/$name" ] || { echo "dist/$name is missing" >&2; exit 1; }
             openssl pkeyutl -sign -rawin -inkey "$key" -in "dist/$name" -out "dist/$name.sig"
             [ "$(wc -c < "dist/$name.sig")" -eq 64 ]
           done

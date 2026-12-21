@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `ci(release)`: V-217 — Der Release-Lauf baut x86_64 und aarch64 gleichzeitig (Matrix) statt nacheinander; geprüft wird einmal vorab (`verify`), nur der letzte Job (`publish`) läuft in der Umgebung `release` und signiert. V-218 — Dieser Job bricht vor dem Signieren ab, wenn die Umgebung keinen Pflichtprüfer hat (2026-12-21 lief 0.6.0 ohne Freigabe durch); kann GitHub nicht gefragt werden, warnt er und läuft weiter.
 
 ## 0.6.0 (2026-12-21)
 - `feat(nightly)`: V-213 — Die Nextcloud-App-Updates sind kein eigener Nachtschritt mehr: `axiom updates run` ruft `apps update` am Ende auf (nur mit den System-Updates). Fällig ist es am Wochentag und an jedem Tag danach, bis ein Update gelungen ist (`/var/lib/axiom/apps-last-success`; ein fehlender Eintrag zählt als „noch nie“, also einmal beim ersten Lauf nach der Umstellung). Ein Fehlschlag ist eine Warnung im Log, die Update-Nacht gilt weiter als erfolgreich; die eigenen Meldungen der App-Updates (auch Alarm bei halb aktualisierten Apps) bleiben. Der Nachtlauf hat 7 statt 8 Schritte, `NIGHTLY_SKIP=apps` entfällt (aus schaltet `NEXTCLOUD_APP_UPDATE_WEEKDAY=0`), die Frist des Schritts `updates` steigt auf 12 h.
