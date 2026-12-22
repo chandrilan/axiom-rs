@@ -1,7 +1,7 @@
 //! `axiom storage scrub [--dry-run]`: the monthly Btrfs scrub of the
 //! backup disk and its report.
 
-use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec, span};
+use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec};
 use crate::exec::{Command, stopped_reason, tail_lines};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -308,7 +308,7 @@ impl Pi<'_> {
         let after = self
             .text("btrfs", &device_stats_args(&mount), BTRFS)
             .and_then(|t| device_errors(&t).ok());
-        let duration = span((self.clock)() - started);
+        let duration = crate::timefmt::duration((self.clock)() - started);
         let size = iec(status.scrubbed_bytes());
         let disk = self.disk_summary().unwrap_or_default();
         if hard > 0 {

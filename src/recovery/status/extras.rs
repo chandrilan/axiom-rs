@@ -7,8 +7,6 @@ use crate::paths::Paths;
 use std::fs;
 use std::io::Write;
 
-use super::super::boot::state_value;
-
 /// A lock that is held and the words for it.
 const SERVER_LOCKS: &[(&str, &str)] = &[
     ("nightly", "nightly run"),
@@ -47,17 +45,11 @@ fn with_age(dir: &std::path::Path, name: &str, what: &str, now: i64) -> String {
         .ok()
         .and_then(|locks| locks.started(name));
     match started {
-        Some(at) => format!("{what} (running for {})", span(now - at)),
+        Some(at) => format!(
+            "{what} (running for {})",
+            crate::timefmt::duration(now - at)
+        ),
         None => what.to_owned(),
-    }
-}
-
-fn span(seconds: i64) -> String {
-    let seconds = seconds.max(0);
-    match seconds {
-        0..=119 => format!("{seconds} s"),
-        120..=7199 => format!("{} min", seconds / 60),
-        _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
     }
 }
 
@@ -116,7 +108,7 @@ fn epoch(value: Option<String>) -> Option<i64> {
 
 /// The second copy as the server sees it: the last pull it served.
 pub fn offsite_server(paths: &Paths, now: i64, overdue: Option<i64>, out: &mut dyn Write) {
-    match epoch(state_value(&paths.offsite_pull_file(), "served_at")) {
+    match epoch(crate::kv::value(&paths.offsite_pull_file(), "served_at")) {
         Some(at) => {
             let late = overdue.is_some_and(|limit| now - at > limit);
             let _ = writeln!(
@@ -136,14 +128,15 @@ pub fn offsite_server(paths: &Paths, now: i64, overdue: Option<i64>, out: &mut d
 pub fn offsite_session(paths: &Paths, now: i64, out: &mut dyn Write) {
     let file = paths.state_dir().join("last-offsite-session");
     let (Some(status), Some(at)) = (
-        state_value(&file, "status"),
-        epoch(state_value(&file, "finished_at")),
+        crate::kv::value(&file, "status"),
+        epoch(crate::kv::value(&file, "finished_at")),
     ) else {
         return;
     };
-    let took = epoch(state_value(&file, "seconds"))
-        .map_or(String::new(), |s| format!(", took {}", span(s)));
-    let note = state_value(&file, "note")
+    let took = epoch(crate::kv::value(&file, "seconds")).map_or(String::new(), |s| {
+        format!(", took {}", crate::timefmt::duration(s))
+    });
+    let note = crate::kv::value(&file, "note")
         .filter(|n| !n.is_empty())
         .map_or(String::new(), |n| format!(" ({n})"));
     let _ = writeln!(
@@ -172,8 +165,8 @@ pub fn pi_version(paths: &Paths, now: i64, out: &mut dyn Write) {
 pub fn pi(paths: &Paths, mount: &str, now: i64, out: &mut dyn Write) {
     for (kind, label) in [("pull", "last pull"), ("scrub", "last scrub")] {
         let file = paths.state_dir().join(format!("last-pi-{kind}"));
-        let status = state_value(&file, "status");
-        let finished = epoch(state_value(&file, "finished_at"));
+        let status = crate::kv::value(&file, "status");
+        let finished = epoch(crate::kv::value(&file, "finished_at"));
         match (status, finished) {
             (Some(status), Some(at)) => {
                 let _ = writeln!(out, "{label}: {status}, {}", ago(now, at));
@@ -189,8 +182,8 @@ pub fn pi(paths: &Paths, mount: &str, now: i64, out: &mut dyn Write) {
     }
     let dump = paths.root().join("var/lib/offsite-disk-check/last-dump");
     match (
-        state_value(&dump, "disk"),
-        epoch(state_value(&dump, "dumped_at")),
+        crate::kv::value(&dump, "disk"),
+        epoch(crate::kv::value(&dump, "dumped_at")),
     ) {
         (Some(disk), Some(at)) => {
             let _ = writeln!(out, "backup disk: {disk} (checked {})", ago(now, at));

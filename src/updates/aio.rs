@@ -386,12 +386,7 @@ impl<'a> Updates<'a> {
     /// The marker of the last verified AIO backup is from today.
     fn aio_backup_today(&self) -> bool {
         let file = self.env.paths.aio_success_file();
-        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
-        let text = if regular {
-            std::fs::read_to_string(&file).ok()
-        } else {
-            None
-        };
+        let text = crate::kv::read(&file);
         super::freshness(text.as_deref(), (self.clock)(), &self.env.zone).today
     }
 

@@ -50,26 +50,6 @@ fn is_news(key: &str) -> bool {
     key.starts_with(VERSIONS_PREFIX) || key.starts_with("upstream:")
 }
 
-/// Reads `key=value` from a state file (regular file only).
-pub(crate) fn read_value(path: &Path, key: &str) -> Option<String> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.file_type().is_file() {
-        return None;
-    }
-    let text = fs::read_to_string(path).ok()?;
-    let prefix = format!("{key}=");
-    text.lines()
-        .find_map(|line| line.strip_prefix(prefix.as_str()).map(str::to_owned))
-}
-
-/// Reads a `key=value` that must be an epoch number.
-pub(crate) fn read_epoch(path: &Path, key: &str) -> Option<i64> {
-    let value = read_value(path, key)?;
-    (!value.is_empty() && value.len() <= 12 && value.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| value.parse().ok())
-        .flatten()
-}
-
 pub(crate) fn state_file(paths: &Paths, name: &str) -> PathBuf {
     paths.state_dir().join(name)
 }
@@ -368,16 +348,6 @@ pub struct Reporter<'a> {
     pub now: i64,
 }
 
-fn duration(seconds: i64) -> String {
-    if seconds >= 86_400 {
-        format!("{} d {} h", seconds / 86_400, seconds % 86_400 / 3600)
-    } else if seconds >= 3600 {
-        format!("{} h {} min", seconds / 3600, seconds % 3600 / 60)
-    } else {
-        format!("{} min", seconds / 60)
-    }
-}
-
 fn join_keys(keys: &[String]) -> String {
     keys.iter()
         .map(|k| k.replace(':', " "))
@@ -451,7 +421,7 @@ fn open_roots(store: &Store) -> Vec<String> {
 impl Reporter<'_> {
     fn deliver(&self, level: Level, subject: &str, body: &str) -> bool {
         let file = state_file(self.paths, "monitor-delivery-failed");
-        if let Some(last) = read_epoch(&file, "failed_at")
+        if let Some(last) = crate::kv::epoch(&file, "failed_at")
             && self.now - last < DELIVERY_RETRY
         {
             self.logger
@@ -525,7 +495,7 @@ impl Reporter<'_> {
                     "  - {}: {} (open for {})",
                     key.replace(':', " "),
                     e.detail,
-                    duration(self.now - e.first)
+                    crate::timefmt::duration(self.now - e.first)
                 );
                 if let Some(cause) = CAUSES.iter().find(|c| c.root == key.as_str())
                     && new.iter().all(|k| k.as_str() != cause.root)
@@ -646,7 +616,11 @@ impl Reporter<'_> {
                 .filter(|key| {
                     let first = store.entries.get(*key).map_or(self.now, |e| e.first);
                     self.now - first < super::digest::OWN_MESSAGE_AFTER
-                        && super::digest::add(self.paths, key, &duration(self.now - first))
+                        && super::digest::add(
+                            self.paths,
+                            key,
+                            &crate::timefmt::duration(self.now - first),
+                        )
                 })
                 .cloned()
                 .collect();
@@ -664,7 +638,7 @@ impl Reporter<'_> {
                     body,
                     "  - {} (problem lasted {})",
                     key.replace(':', " "),
-                    duration(self.now - first)
+                    crate::timefmt::duration(self.now - first)
                 );
             }
             if self.deliver(recovery_level, &subject, &body) {
@@ -717,13 +691,13 @@ pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
 pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
     let mut out = String::new();
     let (store, _) = Store::load(&state_file(paths, "monitor-state.tsv"));
-    match read_epoch(&state_file(paths, "monitor-last-run"), "last_run") {
+    match crate::kv::epoch(&state_file(paths, "monitor-last-run"), "last_run") {
         Some(t) => {
             let _ = writeln!(out, "monitor-last-run: {}s ago", now - t);
         }
         None => out.push_str("monitor-last-run: never\n"),
     }
-    match read_epoch(&state_file(paths, "monitor-hold"), "until") {
+    match crate::kv::epoch(&state_file(paths, "monitor-hold"), "until") {
         Some(t) if t > now => {
             let _ = writeln!(
                 out,
@@ -791,7 +765,7 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
     if pending > 0 {
         let _ = writeln!(out, "monitor-failing-below-threshold: {pending}");
     }
-    if let Some(t) = read_epoch(&state_file(paths, "monitor-delivery-failed"), "failed_at") {
+    if let Some(t) = crate::kv::epoch(&state_file(paths, "monitor-delivery-failed"), "failed_at") {
         let _ = writeln!(
             out,
             "monitor-delivery: failed at {}; repeating later",
@@ -851,7 +825,7 @@ const SWITCH_HOLD: i64 = 3600;
 pub fn hold_for_switch(paths: &Paths, zone: &TimeZone, now: i64) -> Result<String> {
     let file = state_file(paths, "monitor-hold");
     let until = now + SWITCH_HOLD;
-    if let Some(longer) = read_epoch(&file, "until").filter(|found| *found > until) {
+    if let Some(longer) = crate::kv::epoch(&file, "until").filter(|found| *found > until) {
         return Ok(format!(
             "Monitor alerts stay on hold until {}.",
             format_epoch(longer, zone, "%F %T")

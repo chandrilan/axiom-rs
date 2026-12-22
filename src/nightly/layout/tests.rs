@@ -51,28 +51,12 @@ fn every_recorded_case_is_built_exactly_as_recorded() {
 }
 
 #[test]
-fn durations_are_written_like_bash() {
-    for (seconds, text) in [
-        (0, "0s"),
-        (59, "59s"),
-        (60, "1m 00s"),
-        (755, "12m 35s"),
-        (3599, "59m 59s"),
-        (3600, "1h 00m 00s"),
-        (3725, "1h 02m 05s"),
-        (90_000, "25h 00m 00s"),
-    ] {
-        assert_eq!(format_duration(seconds), text);
-    }
-}
-
-#[test]
 fn a_malformed_container_count_is_a_layout_error_not_a_panic() {
     let error = compose(&Input {
         facts: "container_counts\t12|x|0|0\n",
         outcome: Outcome::Ok,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
         hostname: "h",
@@ -88,7 +72,7 @@ fn changed_containers_without_a_summary_are_never_called_no_report() {
         facts: "container_update\tsearxng|searxng/searxng:latest|abc123||\n",
         outcome: Outcome::Failed,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 1,
         note: None,
         hostname: "",
@@ -111,7 +95,7 @@ fn a_count_line_with_the_wrong_number_of_fields_counts_as_no_report() {
         facts: "container_counts\t12|1|0\n",
         outcome: Outcome::Ok,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
         hostname: "",
@@ -125,7 +109,7 @@ fn a_count_line_with_the_wrong_number_of_fields_counts_as_no_report() {
     );
     // Without a host name the last line starts with the stamp.
     assert!(
-        built.text.ends_with("\n2026-12-10 03:04 · took 1s"),
+        built.text.ends_with("\n2026-12-10 03:04 · took 1 s"),
         "{}",
         built.text
     );
@@ -146,7 +130,7 @@ fn night(facts: &str) -> String {
         facts,
         outcome: Outcome::Ok,
         summary: "7 steps ok",
-        duration_text: "20m 00s",
+        duration_text: "20 min",
         failed_steps: 0,
         note: None,
         hostname: "debian-server",
@@ -165,7 +149,7 @@ fn the_borg_line_adds_up_the_archives_of_axiom_and_aio() {
          backup_repository\taio-borg\naio_backup_stats\t1000000000000|500000000|755|1\n",
     );
     assert!(
-        text.contains("Backup: 1.02 TB (700.00 MB new) · 14m 15s · 10 archives"),
+        text.contains("Backup: 1.02 TB (700.00 MB new) · 14 min 15 s · 10 archives"),
         "{text}"
     );
     assert!(!text.contains("AIO ✔"), "{text}");
@@ -179,7 +163,7 @@ fn a_missing_aio_statistic_is_said_and_not_counted_as_zero() {
          backup_repository\taio-borg\n",
     );
     assert!(
-        text.contains("24.00 GB (200.00 MB new) · 1m 40s · without the AIO archive"),
+        text.contains("24.00 GB (200.00 MB new) · 1 min 40 s · without the AIO archive"),
         "{text}"
     );
 }
@@ -212,21 +196,21 @@ fn the_second_copy_is_one_phrase_in_the_footer_and_a_deviation_has_its_own_line(
 fn the_steps_are_one_short_line_and_odd_summaries_stay_as_they_are() {
     let steps = |summary: &str| steps_line(summary);
     assert_eq!(
-        steps("Nightly run took 12m 35s. backup: ok, 1m 40s; updates: FAILED (exit status 3), 1s; timeshift: WARNING (exit status 1), 2s").line,
-        "Steps: backup 1m 40s · ✖ updates failed (exit 3) 1s · ⚠ timeshift warning (exit 1) 2s"
+        steps("Nightly run took 12 min 35 s. backup: ok, 1 min 40 s; updates: FAILED (exit status 3), 1 s; timeshift: WARNING (exit status 1), 2 s").line,
+        "Steps: backup 1 min 40 s · ✖ updates failed (exit 3) 1 s · ⚠ timeshift warning (exit 1) 2 s"
     );
     assert_eq!(
-        steps("Nightly run: backup: ok, 1h 02m 05s").line,
-        "Steps: backup 1h 02m 05s"
+        steps("Nightly run: backup: ok, 1 h 2 min").line,
+        "Steps: backup 1 h 2 min"
     );
-    let noted = steps("Nightly run took 5s. backup: ok, 1s The Pi runs an older version.");
-    assert_eq!(noted.line, "Steps: backup 1s");
+    let noted = steps("Nightly run took 5 s. backup: ok, 1 s The Pi runs an older version.");
+    assert_eq!(noted.line, "Steps: backup 1 s");
     assert_eq!(noted.note.as_deref(), Some("The Pi runs an older version."));
     for odd in [
         "S3",
         "ok",
-        "Nightly run took 5s.",
-        "Nightly run took 5s. no steps here",
+        "Nightly run took 5 s.",
+        "Nightly run took 5 s. no steps here",
     ] {
         assert_eq!(steps(odd).line, odd);
     }
@@ -248,7 +232,7 @@ fn a_failed_update_step_with_aio_updates_does_not_claim_nothing_changed() {
         facts: "aio_update\tnextcloud-aio-apache|x\naio_update\tnextcloud-aio-nextcloud|x\nnextcloud_version\t32.0.1|32.0.2\n",
         outcome: Outcome::Failed,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 2,
         note: None,
         hostname: "",
@@ -279,7 +263,7 @@ fn aio_updates_name_the_versions_or_else_the_image_ids() {
         facts: "aio_update\tnextcloud-aio-apache|bbbbbbbbbbbb2222|1.2.0|1.3.0|aaaaaaaaaaaa\naio_update\tnextcloud-aio-redis|cccccccccccc3333||| dddddddddddd\naio_update\tnextcloud-aio-talk|x\n",
         outcome: Outcome::Ok,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
         hostname: "",
@@ -355,7 +339,7 @@ fn the_report_names_why_the_docker_updates_were_postponed() {
         facts: "docker_postponed\tthe AIO backup is not confirmed\n",
         outcome: Outcome::Failed,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 1,
         note: None,
         hostname: "",
@@ -378,7 +362,7 @@ fn the_postponed_note_also_stands_beside_a_container_summary() {
         facts: "container_counts\t5|0|0|1\ndocker_postponed\tthe AIO repository is busy, backup skipped\n",
         outcome: Outcome::Ok,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
         hostname: "",
@@ -446,7 +430,7 @@ fn the_report_names_the_project_and_reason_of_a_failed_pull() {
         facts: "pull_failed\tbeszel (unauthorized: authentication required)\n",
         outcome: Outcome::Failed,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 1,
         note: None,
         hostname: "",
@@ -470,7 +454,7 @@ fn a_partial_pull_stands_beside_the_container_summary() {
         facts: "container_counts\t5|0|0|1\npull_failed\tbeszel (unauthorized: authentication required)\n",
         outcome: Outcome::Ok,
         summary: "S",
-        duration_text: "took 1s",
+        duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
         hostname: "",

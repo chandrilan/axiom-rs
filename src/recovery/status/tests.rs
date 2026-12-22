@@ -38,7 +38,6 @@ fn report(bench: &Bench, docker: bool) -> String {
         has_docker: docker,
         dyndns: None,
         roles: crate::roles::Roles::of(&[crate::roles::Role::Service]),
-        repositories: crate::borgcheck::repository_ids(),
         mount: crate::pi::MOUNT,
         pull_overdue: Some(259_200),
     };
@@ -318,7 +317,7 @@ fn the_server_shows_how_the_last_offsite_session_ended() {
     let out = report(&bench, false);
     assert!(
         out.contains("offsite-session: failed,")
-            && out.contains("took 87 min")
+            && out.contains("took 1 h 27 min")
             && out.contains("(rrsync ended with status 12.)"),
         "{out}"
     );

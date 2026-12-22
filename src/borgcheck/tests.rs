@@ -98,11 +98,10 @@ fn a_quick_check_of_both_repositories_is_recorded_and_reported() {
     // V-209: even the quick check says what it checked.
     let rig = rig();
     rig.run(Some(Depth::Quick)).unwrap();
-    for id in REPOSITORIES {
-        let record = rig.record(id);
-        assert!(record.contains("status=ok\nmode=quick\n"), "{record}");
-        assert!(record.contains("sample=off"), "{record}");
-    }
+    let id = REPOSITORY;
+    let record = rig.record(id);
+    assert!(record.contains("status=ok\nmode=quick\n"), "{record}");
+    assert!(record.contains("sample=off"), "{record}");
     assert_eq!(
         rig.subjects(),
         vec![(Level::Info, "AXIOM Borg check (quick) completed".to_owned())]
@@ -113,12 +112,11 @@ fn a_quick_check_of_both_repositories_is_recorded_and_reported() {
         text.starts_with("Depth: quick (repository structure only, no data read)\nErrors: none\n"),
         "{text}"
     );
-    for id in REPOSITORIES {
-        assert!(
-            text.contains(&format!("{id}: ok - the check found no problems in")),
-            "{text}"
-        );
-    }
+    let id = REPOSITORY;
+    assert!(
+        text.contains(&format!("{id}: ok - the check found no problems in")),
+        "{text}"
+    );
 }
 
 #[test]
@@ -198,12 +196,11 @@ fn a_failing_borg_check_is_recorded_reported_and_does_not_stop_the_other() {
         .route_exit("borg check --repository-only", 2, "Segment 4 is corrupt\n");
     let error = rig.run(Some(Depth::Quick)).unwrap_err();
     assert!(error.to_string().contains("check failed"), "{error}");
-    for id in REPOSITORIES {
-        let record = rig.record(id);
-        assert!(record.contains("status=failed"), "{record}");
-        assert!(record.contains("exit_status=2"), "{record}");
-        assert!(record.contains("reason=borg check exited with status 2"));
-    }
+    let id = REPOSITORY;
+    let record = rig.record(id);
+    assert!(record.contains("status=failed"), "{record}");
+    assert!(record.contains("exit_status=2"), "{record}");
+    assert!(record.contains("reason=borg check exited with status 2"));
     assert_eq!(
         rig.subjects(),
         vec![(

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `refactor`: V-254 — Doppelte Bausteine gibt es je einmal: Leser für `key=value`-Dateien (`kv`), Aufbau von `job::Env`, SSH-Argumente des Pi, `is_snapshot_name`, Dauerformat; die Schleifen über das eine Repository sind weg. Sichtbar: Nachtmeldung und Fortschritt schreiben Dauern wie der Rest (`1 h 2 min`, `1 min 40 s`).
 - `docs`: V-259 — Anleitungen, Architektur und Kommentare an den Code angeglichen, erledigte Umstellungsanleitungen gestrichen, Changelog vor 0.6 auf eine Zeile je Version gekürzt.
 - `fix(backup)`: V-247 — Reste abgebrochener Archive (`….checkpoint`) der eigenen Reihen, älter als ein Tag, löscht AXIOM nach einem erfolgreichen Lauf. Borg blendet sie aus, die Aufbewahrung sah sie nie. AIOs Archive bleiben unberührt, AIO räumt selbst auf. Mit Borg 1.4 an einem echten Repository geprüft.
 - `fix(cli)`: V-256 — `updates run --dry-run` zeigt bei `--only` und `--skip` nur die gewählten Stufen; Aufbewahrung, Mounts und Wartezeiten im Plan kommen aus den Einstellungen und Konstanten des Laufs.

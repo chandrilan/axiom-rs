@@ -4,7 +4,7 @@
 use super::{AIO_CORE_CONTAINERS, Ctx, DEFAULT_SERVICES, LOAD_FACTOR};
 use crate::exec::{Command, Output, Status};
 use crate::fsutil;
-use crate::monitor::state::{read_epoch, state_file};
+use crate::monitor::state::state_file;
 use crate::monitor::{CheckResult, HttpEntry};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -60,7 +60,7 @@ fn aio_core_down(ctx: &Ctx, down: &[&str]) -> Vec<CheckResult> {
         let _ = fs::remove_file(&file);
         return Vec::new();
     }
-    let since = read_epoch(&file, "since")
+    let since = crate::kv::epoch(&file, "since")
         .filter(|s| *s <= ctx.now)
         .unwrap_or_else(|| {
             let _ = fsutil::write_atomic(&file, format!("since={}\n", ctx.now).as_bytes(), 0o600);

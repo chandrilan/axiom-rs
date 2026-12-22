@@ -27,8 +27,6 @@ const POLL: Duration = Duration::from_secs(30);
 const NOTE_EVERY: u64 = 300;
 const UMOUNT_ATTEMPTS: u32 = 5;
 const REQUEST_SHOWN: usize = 200;
-/// `(id, folder)`: source `<backup mount>/<folder>`, target `<export>/<folder>`.
-pub const REPOSITORIES: [(&str, &str); 1] = [("aio-borg", DEFAULT_AIO_FOLDER)];
 /// The folder of the AIO repository on the backup disk when the configured
 /// path does not say otherwise (V-132).
 pub const DEFAULT_AIO_FOLDER: &str = "nextcloud-aio";
@@ -126,19 +124,14 @@ pub fn read_marker(
     }
     let text = std::fs::read_to_string(file)
         .map_err(|_| blocked(format!("The {id} success marker is malformed.")))?;
-    let mut fields: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once('=') else {
-            return Err(blocked(format!("The {id} success marker is malformed.")));
-        };
-        if !["format", "timestamp", "hostname", "run_id"].contains(&key)
-            || fields.insert(key, value).is_some()
-        {
-            return Err(blocked(format!(
+    let fields = crate::kv::strict(&text, &["format", "timestamp", "hostname", "run_id"]).map_err(
+        |flaw| match flaw {
+            crate::kv::Flaw::Malformed => blocked(format!("The {id} success marker is malformed.")),
+            crate::kv::Flaw::Field => blocked(format!(
                 "The {id} success marker has an unknown or duplicate field."
-            )));
-        }
-    }
+            )),
+        },
+    )?;
     let (Some(format), Some(timestamp), Some(host), Some(run_id)) = (
         fields.get("format"),
         fields.get("timestamp"),
@@ -198,11 +191,6 @@ pub struct Offsite<'a> {
 }
 
 impl Offsite<'_> {
-    /// `(id, folder)` of the exported repositories.
-    fn repositories(&self) -> Vec<(&'static str, String)> {
-        vec![(REPOSITORIES[0].0, self.settings.aio_folder.clone())]
-    }
-
     fn export(&self) -> PathBuf {
         self.env.paths.offsite_export_dir()
     }
@@ -242,14 +230,12 @@ impl Offsite<'_> {
                 mount.display()
             )));
         }
-        for (_, folder) in self.repositories() {
-            let path = self.source(&folder);
-            if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
-                return Err(blocked(format!(
-                    "The repository directory is missing or is a symlink: {}.",
-                    path.display()
-                )));
-            }
+        let path = self.source(&self.settings.aio_folder);
+        if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            return Err(blocked(format!(
+                "The repository directory is missing or is a symlink: {}.",
+                path.display()
+            )));
         }
         Ok(())
     }
@@ -328,17 +314,12 @@ impl Offsite<'_> {
             return Err(busy("A nightly run is active."));
         }
         self.run_marker_allows()?;
-        let mut held = Vec::new();
-        for (id, _) in self.repositories() {
-            if let Ok(Some(lock)) = self.locks.repository(id, Mode::Shared) {
-                held.push(lock);
-            } else {
-                drop(held);
-                return Err(busy(format!(
-                    "Repository {id} is being written or checked."
-                )));
-            }
-        }
+        let id = crate::borgcheck::REPOSITORY;
+        let Ok(Some(held)) = self.locks.repository(id, Mode::Shared) else {
+            return Err(busy(format!(
+                "Repository {id} is being written or checked."
+            )));
+        };
         // Between the first look and the locks something may have changed.
         let again = self.check_mounts().and_then(|()| self.run_marker_allows());
         if let Err(refusal) = again {
@@ -377,7 +358,7 @@ impl Offsite<'_> {
             ));
         }
         Ok(Granted {
-            locks: held,
+            locks: vec![held],
             aio,
             manual,
             stale,
@@ -452,21 +433,20 @@ impl Offsite<'_> {
         {
             return;
         }
-        for (_, folder) in self.repositories() {
-            let target = self.export().join(&folder);
-            if std::fs::symlink_metadata(&target).is_ok() {
-                continue;
-            }
-            match std::fs::DirBuilder::new().mode(0o700).create(&target) {
-                Ok(()) => self.env.logger.info(&format!(
-                    "Created the export mount point {}.",
-                    target.display()
-                )),
-                Err(err) => self.env.logger.warn(&format!(
-                    "Cannot create the export mount point {}: {err}",
-                    target.display()
-                )),
-            }
+        let folder = &self.settings.aio_folder;
+        let target = self.export().join(folder);
+        if std::fs::symlink_metadata(&target).is_ok() {
+            return;
+        }
+        match std::fs::DirBuilder::new().mode(0o700).create(&target) {
+            Ok(()) => self.env.logger.info(&format!(
+                "Created the export mount point {}.",
+                target.display()
+            )),
+            Err(err) => self.env.logger.warn(&format!(
+                "Cannot create the export mount point {}: {err}",
+                target.display()
+            )),
         }
     }
 
@@ -475,9 +455,8 @@ impl Offsite<'_> {
         let export = self.export();
         self.export_dir_ok(&srv, true)?;
         self.export_dir_ok(&export, false)?;
-        for (_, folder) in self.repositories() {
-            self.export_dir_ok(&export.join(folder), false)?;
-        }
+        let folder = &self.settings.aio_folder;
+        self.export_dir_ok(&export.join(folder), false)?;
         Ok(())
     }
 }
@@ -493,32 +472,31 @@ impl Offsite<'_> {
         self.ensure_export_folders();
         self.export_paths_ok()?;
         let limit = Duration::from_mins(1);
-        for (_, folder) in self.repositories() {
-            let target = self.export().join(&folder);
-            let source = self.source(&folder);
-            // V-243: this session holds the exclusive lock, so a mount here is
-            // the rest of one that was killed.
-            if self.mountpoint(&target) {
-                self.release_leftover(&target);
-            }
-            if self.mountpoint(&target) {
-                return Err(format!(
-                    "{} is already mounted (left over from an earlier session) and could not be released. Unmount it manually.",
-                    target.display()
-                ));
-            }
-            let (src, dst) = (source.display().to_string(), target.display().to_string());
-            if !self.checked(&Command::new("mount", &["--bind", &src, &dst], limit)) {
-                return Err(format!("Cannot bind-mount {src}."));
-            }
-            session.mounted.push(target.clone());
-            if !self.checked(&Command::new(
-                "mount",
-                &["-o", "remount,bind,ro", &dst],
-                limit,
-            )) {
-                return Err(format!("Cannot remount {dst} read-only."));
-            }
+        let folder = &self.settings.aio_folder;
+        let target = self.export().join(folder);
+        let source = self.source(folder);
+        // V-243: this session holds the exclusive lock, so a mount here is
+        // the rest of one that was killed.
+        if self.mountpoint(&target) {
+            self.release_leftover(&target);
+        }
+        if self.mountpoint(&target) {
+            return Err(format!(
+                "{} is already mounted (left over from an earlier session) and could not be released. Unmount it manually.",
+                target.display()
+            ));
+        }
+        let (src, dst) = (source.display().to_string(), target.display().to_string());
+        if !self.checked(&Command::new("mount", &["--bind", &src, &dst], limit)) {
+            return Err(format!("Cannot bind-mount {src}."));
+        }
+        session.mounted.push(target.clone());
+        if !self.checked(&Command::new(
+            "mount",
+            &["-o", "remount,bind,ro", &dst],
+            limit,
+        )) {
+            return Err(format!("Cannot remount {dst} read-only."));
         }
         Ok(())
     }
@@ -970,7 +948,7 @@ impl Offsite<'_> {
 /// The time the monitor last ran (epoch seconds) or `none`.
 #[must_use]
 pub fn monitor_last_run(paths: &crate::paths::Paths) -> String {
-    crate::monitor::state::read_epoch(&paths.state_dir().join("monitor-last-run"), "last_run")
+    crate::kv::epoch(&paths.state_dir().join("monitor-last-run"), "last_run")
         .map_or_else(|| "none".to_owned(), |t| t.to_string())
 }
 
@@ -1081,7 +1059,7 @@ impl PullResult {
     #[must_use]
     pub fn read(paths: &crate::paths::Paths) -> Option<Self> {
         let file = result_file(paths);
-        let value = |key: &str| crate::recovery::boot::state_value(&file, key);
+        let value = |key: &str| crate::kv::value(&file, key);
         let number = |key: &str| value(key).and_then(|v| v.parse().ok());
         Some(Self {
             at: value("at")?.parse().ok()?,
@@ -1103,15 +1081,13 @@ fn result_file(paths: &crate::paths::Paths) -> PathBuf {
 #[must_use]
 pub fn session_ended(paths: &crate::paths::Paths) -> Option<i64> {
     let file = paths.state_dir().join("last-offsite-session");
-    crate::recovery::boot::state_value(&file, "finished_at")?
-        .parse()
-        .ok()
+    crate::kv::value(&file, "finished_at")?.parse().ok()
 }
 
 /// When a pull was last served completely.
 #[must_use]
 pub fn last_served(paths: &crate::paths::Paths) -> Option<i64> {
-    crate::recovery::boot::state_value(&paths.offsite_pull_file(), "served_at")?
+    crate::kv::value(&paths.offsite_pull_file(), "served_at")?
         .parse()
         .ok()
 }
@@ -1120,10 +1096,8 @@ pub fn last_served(paths: &crate::paths::Paths) -> Option<i64> {
 #[must_use]
 pub fn pi_version(paths: &crate::paths::Paths) -> Option<(String, i64)> {
     let file = paths.pi_version_file();
-    let version = crate::recovery::boot::state_value(&file, "version")?;
-    let seen = crate::recovery::boot::state_value(&file, "seen_at")?
-        .parse()
-        .ok()?;
+    let version = crate::kv::value(&file, "version")?;
+    let seen = crate::kv::value(&file, "seen_at")?.parse().ok()?;
     Some((version, seen))
 }
 
@@ -1255,21 +1229,20 @@ impl Offsite<'_> {
             ),
             Err(reason) => add("FAIL", reason),
         }
-        for (_, folder) in self.repositories() {
-            let target = self.export().join(folder);
-            if !std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) {
-                add(
-                    "FAIL",
-                    format!("the export mount point is missing: {}", target.display()),
-                );
-            } else if self.mountpoint(&target) {
-                add("note", format!("{} is still mounted", target.display()));
-            } else {
-                add(
-                    "ok",
-                    format!("the export mount point is ready: {}", target.display()),
-                );
-            }
+        let folder = &self.settings.aio_folder;
+        let target = self.export().join(folder);
+        if !std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) {
+            add(
+                "FAIL",
+                format!("the export mount point is missing: {}", target.display()),
+            );
+        } else if self.mountpoint(&target) {
+            add("note", format!("{} is still mounted", target.display()));
+        } else {
+            add(
+                "ok",
+                format!("the export mount point is ready: {}", target.display()),
+            );
         }
         match self.timeshift_excludes_export() {
             Ok(()) => add("ok", "Timeshift does not copy the export".to_owned()),
@@ -1321,11 +1294,11 @@ mod tests;
 /// fresh copy) or nothing if no session was ever served.
 #[must_use]
 pub fn night_state(paths: &crate::paths::Paths, now: i64) -> Option<String> {
-    use crate::recovery::boot::state_value as value;
-    let served = value(&paths.offsite_pull_file(), "served_at").and_then(|v| v.parse::<i64>().ok());
+    let served = crate::kv::value(&paths.offsite_pull_file(), "served_at")
+        .and_then(|v| v.parse::<i64>().ok());
     let session = paths.state_dir().join("last-offsite-session");
-    let status = value(&session, "status");
-    let finished = value(&session, "finished_at").and_then(|v| v.parse::<i64>().ok());
+    let status = crate::kv::value(&session, "status");
+    let finished = crate::kv::value(&session, "finished_at").and_then(|v| v.parse::<i64>().ok());
     if status.as_deref() == Some("failed")
         && let Some(at) = finished
         && served.is_none_or(|ok| at >= ok)

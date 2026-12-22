@@ -89,7 +89,6 @@ pub(in crate::cli) fn status(
         has_docker: has_tool("docker"),
         dyndns: Some(&settings),
         roles: services.config.roles(),
-        repositories: crate::borgcheck::repository_ids(),
         mount: services
             .config
             .text("STORAGE_MOUNT")

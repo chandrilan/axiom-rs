@@ -18,7 +18,7 @@ use crate::notify::{Level, Notify, Why};
 use crate::paths::Paths;
 use crate::{fsutil, reboot, timefmt};
 use jiff::tz::TimeZone;
-use layout::{Input, Outcome, format_duration};
+use layout::{Input, Outcome};
 use serde_json::json;
 use state::Status;
 use std::fmt::Write as _;
@@ -182,7 +182,7 @@ pub fn summarize(results: &[StepResult]) -> Summary {
             summary.text,
             "{}: {word}, {}",
             result.name,
-            format_duration(result.seconds)
+            crate::timefmt::duration(result.seconds)
         );
     }
     summary
@@ -448,7 +448,7 @@ impl Nightly<'_> {
         {
             self.logger.warn(&format!(
                 "Nightly step '{name}' ran into its time limit of {} and was asked to stop; the next steps run.",
-                format_duration(limit.as_secs())
+                crate::timefmt::duration(limit.as_secs())
             ));
         }
         if status == 0 {
@@ -844,10 +844,10 @@ impl Nightly<'_> {
 
         let summary = summarize(&results);
         let duration = self.since(started);
-        let duration_text = format!("took {}", format_duration(duration));
+        let duration_text = format!("took {}", crate::timefmt::duration(duration));
         let mut text = format!(
             "Nightly run took {}. {}",
-            format_duration(duration),
+            crate::timefmt::duration(duration),
             summary.text
         );
         if let Some(note) = crate::offsite::pi_version_note(self.paths) {
@@ -1061,8 +1061,8 @@ pub fn sample(
     layout::compose(&Input {
         facts: SAMPLE_FACTS,
         outcome: Outcome::Ok,
-        summary: "Nightly run took 12m 35s. backup: ok, 1m 40s; updates: ok, 10m 43s; reboot: ok, 3s (sample)",
-        duration_text: "took 12m 35s (sample)",
+        summary: "Nightly run took 12 min 35 s. backup: ok, 1 min 40 s; updates: ok, 10 min 43 s; reboot: ok, 3 s (sample)",
+        duration_text: "took 12 min 35 s (sample)",
         failed_steps: 0,
         note: None,
         hostname,

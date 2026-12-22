@@ -146,20 +146,10 @@ impl Apps<'_> {
     /// The marker of the last verified AIO backup is from today.
     fn backup_confirmed_today(&self) -> std::result::Result<(), String> {
         let file = self.env.paths.aio_success_file();
-        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
-        let text = if regular {
-            std::fs::read_to_string(&file).ok()
-        } else {
-            None
-        };
-        let Some(text) = text else {
+        let Some(text) = crate::kv::read(&file) else {
             return Err("No confirmed AIO backup is recorded.".to_owned());
         };
-        let stamp = text
-            .lines()
-            .find_map(|l| l.strip_prefix("timestamp="))
-            .filter(|v| (1..=12).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|v| v.parse::<i64>().ok());
+        let stamp = crate::kv::number(&text, "timestamp");
         let Some(stamp) = stamp else {
             return Err("The AIO backup marker has no readable time.".to_owned());
         };

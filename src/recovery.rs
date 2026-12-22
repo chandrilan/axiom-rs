@@ -330,10 +330,10 @@ impl Recovery<'_> {
         if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
             return Ok(());
         }
-        if boot::state_value(&file, "boot_id").as_deref() != Some(boot.id.as_str()) {
+        if crate::kv::value(&file, "boot_id").as_deref() != Some(boot.id.as_str()) {
             return Ok(());
         }
-        let Some(created) = boot::state_value(&file, "created_at")
+        let Some(created) = crate::kv::value(&file, "created_at")
             .filter(|c| !c.is_empty() && c.len() <= 12 && c.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|c| c.parse::<i64>().ok())
         else {
@@ -342,7 +342,7 @@ impl Recovery<'_> {
         if self.env.now - created < boot::REBOOT_GRACE {
             return Ok(());
         }
-        let summary = boot::state_value(&file, "summary").unwrap_or_default();
+        let summary = crate::kv::value(&file, "summary").unwrap_or_default();
         let details = format!(
             "Summary of the run before the reboot: {}",
             if summary.is_empty() {
@@ -785,11 +785,11 @@ impl Recovery<'_> {
 
     fn confirm_planned_reboot(&self) -> bool {
         let file = self.env.paths.planned_reboot_file();
-        let why = boot::state_value(&file, "reason");
+        let why = crate::kv::value(&file, "reason");
         let reason = why
             .as_ref()
             .map_or(String::new(), |r| format!(" (reason: {r})"));
-        let summary = boot::state_value(&file, "summary").map_or(String::new(), |s| {
+        let summary = crate::kv::value(&file, "summary").map_or(String::new(), |s| {
             format!(" Summary of the run before the reboot: {s}")
         });
         let from_nightly = !summary.is_empty();

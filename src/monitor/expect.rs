@@ -4,7 +4,7 @@
 //! limit; every other check stays as it is, and `monitor hold` is not
 //! involved.
 
-use super::state::{read_epoch, read_value, state_file};
+use super::state::state_file;
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::paths::Paths;
@@ -28,11 +28,11 @@ pub struct Expected {
 #[must_use]
 pub fn active(paths: &Paths, now: i64) -> Option<Expected> {
     let file = state_file(paths, FILE);
-    let until = read_epoch(&file, "until").filter(|until| *until > now)?;
+    let until = crate::kv::epoch(&file, "until").filter(|until| *until > now)?;
     Some(Expected {
         until,
-        since: read_epoch(&file, "since").unwrap_or(now),
-        reason: read_value(&file, "reason").unwrap_or_default(),
+        since: crate::kv::epoch(&file, "since").unwrap_or(now),
+        reason: crate::kv::value(&file, "reason").unwrap_or_default(),
     })
 }
 

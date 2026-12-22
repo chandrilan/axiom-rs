@@ -72,8 +72,8 @@ fn state_file(env: &Env<'_>) -> PathBuf {
     env.paths.state_dir().join("github-mirror-state")
 }
 
-fn state_value(env: &Env<'_>, key: &str) -> Option<String> {
-    crate::recovery::boot::state_value(&state_file(env), key)
+fn stored(env: &Env<'_>, key: &str) -> Option<String> {
+    crate::kv::value(&state_file(env), key)
 }
 
 /// `owner/name` of a repository, only characters GitHub allows.
@@ -249,7 +249,7 @@ impl<'a> Mirror<'a> {
         let last_success = if ok {
             now.to_string()
         } else {
-            state_value(self.env, "last_success").unwrap_or_default()
+            stored(self.env, "last_success").unwrap_or_default()
         };
         let mut body = String::new();
         let _ = write!(
@@ -290,7 +290,7 @@ impl<'a> Mirror<'a> {
 
 /// `axiom github-mirror status`.
 pub fn status(paths: &crate::paths::Paths, now: i64, out: &mut dyn std::io::Write) {
-    use crate::recovery::boot::state_value as value;
+    use crate::kv::value;
     let file = paths.state_dir().join("github-mirror-state");
     let Some(state) = value(&file, "status") else {
         let _ = writeln!(out, "No GitHub mirror run is recorded.");

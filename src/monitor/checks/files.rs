@@ -5,8 +5,9 @@ use super::{
 };
 use crate::exec::PRODUCTION_PATH;
 use crate::monitor::CheckResult;
-use crate::monitor::state::{read_epoch, read_value, state_file};
+use crate::monitor::state::state_file;
 use crate::state::{RunState, RunStatus};
+use crate::timeshift::is_snapshot_name;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -206,11 +207,11 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
     let aio_success = state_file(&ctx.paths, "last-successful-aio-backup");
     let nightly_present = fs::symlink_metadata(&nightly).is_ok_and(|m| m.file_type().is_file());
     if nightly_present {
-        let status = read_value(&nightly, "status").unwrap_or_else(|| "unknown".to_owned());
-        let finished = read_epoch(&nightly, "finished_at").unwrap_or(0);
+        let status = crate::kv::value(&nightly, "status").unwrap_or_else(|| "unknown".to_owned());
+        let finished = crate::kv::epoch(&nightly, "finished_at").unwrap_or(0);
         let reboot_marker = state_file(&ctx.paths, "planned-reboot");
         match marker_age(now, finished.max(floor))
-            .filter(|_| finished > 0 || read_epoch(&nightly, "finished_at").is_some())
+            .filter(|_| finished > 0 || crate::kv::epoch(&nightly, "finished_at").is_some())
         {
             None => out.push(CheckResult::fail_now(
                 "run:missed",
@@ -254,14 +255,14 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
         }
         out.push(backup_marker(
             ctx,
-            read_epoch(&success, "timestamp").map(|s| s.max(floor)),
+            crate::kv::epoch(&success, "timestamp").map(|s| s.max(floor)),
             "backup:manual-borg",
             "the local backup marker is dated in the future",
             "no confirmed local backup for",
             "no confirmed local backup is recorded",
             on_hold,
         ));
-    } else if let Some(stamp) = read_epoch(&success, "timestamp") {
+    } else if let Some(stamp) = crate::kv::epoch(&success, "timestamp") {
         match marker_age(now, stamp.max(floor)) {
             None => out.push(CheckResult::fail_now(
                 "run:missed",
@@ -467,11 +468,11 @@ fn backup_marker(
 fn aio_backup(ctx: &Ctx, marker: &Path) -> CheckResult {
     let key = "backup:aio-borg";
     if exists_or_link(marker) {
-        return match read_epoch(marker, "timestamp") {
+        return match crate::kv::epoch(marker, "timestamp") {
             None => CheckResult::fail_now(key, "the AIO backup marker is malformed or unreadable"),
             Some(_) => backup_marker(
                 ctx,
-                read_epoch(marker, "timestamp").map(|s| s.max(pause_end(ctx, "nightly"))),
+                crate::kv::epoch(marker, "timestamp").map(|s| s.max(pause_end(ctx, "nightly"))),
                 key,
                 "the AIO backup marker is dated in the future",
                 "no confirmed AIO backup for",
@@ -563,16 +564,6 @@ fn timeshift_enabled(ctx: &Ctx) -> bool {
     }
 }
 
-fn is_snapshot_name(name: &str) -> bool {
-    let b = name.as_bytes();
-    b.len() == 19
-        && b.iter().enumerate().all(|(i, c)| match i {
-            4 | 7 | 13 | 16 => *c == b'-',
-            10 => *c == b'_',
-            _ => c.is_ascii_digit(),
-        })
-}
-
 fn snapshot_epoch(ctx: &Ctx, name: &str) -> Option<i64> {
     let n = |range: std::ops::Range<usize>| name.get(range)?.parse::<i16>().ok();
     let date = jiff::civil::DateTime::new(
@@ -656,53 +647,48 @@ pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
 }
 
 pub(super) fn borg_results(ctx: &Ctx) -> Vec<CheckResult> {
-    let mut out = Vec::new();
-    for &id in crate::borgcheck::repository_ids() {
-        let key = format!("borgcheck:{id}");
-        let file = state_file(&ctx.paths, &format!("borg-check-{id}"));
-        let Ok(meta) = fs::symlink_metadata(&file) else {
-            out.push(CheckResult::not_yet(
-                &key,
-                "no repository check result has ever been recorded",
-            ));
-            continue;
-        };
-        if !meta.file_type().is_file() || fs::File::open(&file).is_err() {
-            out.push(CheckResult::fail_now(
-                &key,
-                "the repository check result file is unsafe or unreadable",
-            ));
-            continue;
-        }
-        let status = read_value(&file, "status").unwrap_or_else(|| "unknown".to_owned());
-        let Some(age) = read_epoch(&file, "finished_at").and_then(|f| marker_age(ctx.now, f))
-        else {
-            out.push(CheckResult::fail_now(
-                &key,
-                "the repository check result has an invalid or future timestamp",
-            ));
-            continue;
-        };
-        out.push(match status.as_str() {
-            "ok" if age > BORG_CHECK_MAX_DAYS * 86_400 => CheckResult::fail_now(
-                &key,
-                &format!("the last successful check is {} days old", age / 86_400),
-            ),
-            // V-230: the check itself reports "deferred" when it repeats.
-            "ok" | "deferred" => CheckResult::ok(&key),
-            "failed" => CheckResult::fail_now(
-                &key,
-                &format!(
-                    "the last repository check failed {} h ago; run 'axiom borg check' after fixing it",
-                    age / 3600
-                ),
-            )
-            // V-228: the check itself has alerted; the daily reminder follows.
-            .told_if(age < 86_400),
-            _ => CheckResult::fail_now(&key, "the result file of the last check is unreadable"),
-        });
+    vec![borg_result(ctx)]
+}
+
+fn borg_result(ctx: &Ctx) -> CheckResult {
+    let id = crate::borgcheck::REPOSITORY;
+    let key = format!("borgcheck:{id}");
+    let file = state_file(&ctx.paths, &format!("borg-check-{id}"));
+    let Ok(meta) = fs::symlink_metadata(&file) else {
+        return CheckResult::not_yet(&key, "no repository check result has ever been recorded");
+    };
+    if !meta.file_type().is_file() || fs::File::open(&file).is_err() {
+        return CheckResult::fail_now(
+            &key,
+            "the repository check result file is unsafe or unreadable",
+        );
     }
-    out
+    let status = crate::kv::value(&file, "status").unwrap_or_else(|| "unknown".to_owned());
+    let Some(age) = crate::kv::epoch(&file, "finished_at").and_then(|f| marker_age(ctx.now, f))
+    else {
+        return CheckResult::fail_now(
+            &key,
+            "the repository check result has an invalid or future timestamp",
+        );
+    };
+    match status.as_str() {
+        "ok" if age > BORG_CHECK_MAX_DAYS * 86_400 => CheckResult::fail_now(
+            &key,
+            &format!("the last successful check is {} days old", age / 86_400),
+        ),
+        // V-230: the check itself reports "deferred" when it repeats.
+        "ok" | "deferred" => CheckResult::ok(&key),
+        "failed" => CheckResult::fail_now(
+            &key,
+            &format!(
+                "the last repository check failed {} h ago; run 'axiom borg check' after fixing it",
+                age / 3600
+            ),
+        )
+        // V-228: the check itself has alerted; the daily reminder follows.
+        .told_if(age < 86_400),
+        _ => CheckResult::fail_now(&key, "the result file of the last check is unreadable"),
+    }
 }
 
 pub(super) fn offsite_pull(ctx: &Ctx) -> Vec<CheckResult> {
@@ -717,7 +703,7 @@ pub(super) fn offsite_pull(ctx: &Ctx) -> Vec<CheckResult> {
             "the offsite pull record is unsafe or unreadable",
         )];
     }
-    let Some(served) = read_epoch(&file, "served_at") else {
+    let Some(served) = crate::kv::epoch(&file, "served_at") else {
         return vec![CheckResult::fail_now(
             key,
             "the offsite pull record is malformed",
@@ -751,8 +737,8 @@ pub(super) fn pi(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let pull = state_file(&ctx.paths, "last-pi-pull");
     if let (Some(status), Some(finished)) = (
-        read_value(&pull, "status"),
-        read_epoch(&pull, "finished_at"),
+        crate::kv::value(&pull, "status"),
+        crate::kv::epoch(&pull, "finished_at"),
     ) {
         let age = ctx.now - finished.max(pause_end(ctx, "storage-pull"));
         let limit = i64::try_from(ctx.settings.offsite_pull_overdue).unwrap_or(i64::MAX);
@@ -820,7 +806,7 @@ pub(super) fn tools_review(ctx: &Ctx) -> Vec<CheckResult> {
             "no tool version review has ever been recorded",
         )];
     }
-    let Some(checked) = read_epoch(&file, "checked_at") else {
+    let Some(checked) = crate::kv::epoch(&file, "checked_at") else {
         return vec![CheckResult::fail_now(
             key,
             "the tool version review record is malformed or unreadable",
@@ -856,7 +842,7 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
         )];
     }
     let mut out = Vec::new();
-    let last = read_epoch(&status, "last_tick");
+    let last = crate::kv::epoch(&status, "last_tick");
     out.push(match last {
         None => CheckResult::fail_now("tick:heartbeat", "the tick status file is unreadable"),
         Some(t) if ctx.now - t > TICK_MAX_AGE => CheckResult::fail_now(
@@ -868,7 +854,7 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
         ),
         Some(_) => CheckResult::ok("tick:heartbeat"),
     });
-    let state = read_value(&status, "state").unwrap_or_default();
+    let state = crate::kv::value(&status, "state").unwrap_or_default();
     out.push(match state.as_str() {
         "ok" => CheckResult::ok("tick:state"),
         "config-invalid" => CheckResult::fail(
@@ -933,7 +919,9 @@ const COVERAGE_EVERY: i64 = 7 * 86_400;
 pub(super) fn coverage(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "backup:coverage";
     let stamp = state_file(&ctx.paths, "coverage-checked");
-    if read_epoch(&stamp, "checked").is_some_and(|t| ctx.now - t < COVERAGE_EVERY && t <= ctx.now) {
+    if crate::kv::epoch(&stamp, "checked")
+        .is_some_and(|t| ctx.now - t < COVERAGE_EVERY && t <= ctx.now)
+    {
         return vec![CheckResult::ok(key)];
     }
     // A broken list is the business of monitor:list, not of a second alarm.
@@ -998,8 +986,8 @@ pub(crate) fn borg_is_reading(ctx: &Ctx) -> bool {
         return false;
     }
     let file = state_file(&ctx.paths, "run-progress");
-    let before = read_value(&file, "rchar").and_then(|v| v.parse::<u64>().ok());
-    let moved_before = read_epoch(&file, "moved");
+    let before = crate::kv::value(&file, "rchar").and_then(|v| v.parse::<u64>().ok());
+    let moved_before = crate::kv::epoch(&file, "moved");
     let moved = match (before, moved_before) {
         (Some(old), Some(at)) if total <= old => at,
         _ => ctx.now,

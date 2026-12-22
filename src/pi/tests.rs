@@ -1,15 +1,6 @@
 use super::*;
 
 #[test]
-fn spans_use_the_two_largest_units() {
-    assert_eq!(span(45), "45 s");
-    assert_eq!(span(125), "2 min 5 s");
-    assert_eq!(span(3 * 3600 + 120), "3 h 2 min");
-    assert_eq!(span(2 * 86_400 + 5 * 3600 + 99), "2 d 5 h");
-    assert_eq!(span(-3), "0 s");
-}
-
-#[test]
 fn sizes_are_shown_like_numfmt() {
     assert_eq!(iec(512), "512B");
     assert_eq!(iec(1024), "1.0KB");

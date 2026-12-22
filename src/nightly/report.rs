@@ -11,7 +11,7 @@
 //! the arriving result of the Pi, and the start of the next night, so it is
 //! never lost with one of them.
 
-use super::layout::{self, Input, Outcome, format_duration};
+use super::layout::{self, Input, Outcome};
 use crate::error::{Error, Result};
 use crate::fsutil::write_atomic;
 use crate::lock::{Locks, Mode};
@@ -231,14 +231,14 @@ impl Reporter<'_> {
     }
 }
 
-/// `2.70 GB new · 38m 12s · 17 snapshots · disk 40% used`, as far as known.
+/// `2.70 GB new · 38 min 12 s · 17 snapshots · disk 40% used`, as far as known.
 fn pulled_line(result: &PullResult) -> String {
     let mut parts = Vec::new();
     if let Some(bytes) = result.bytes {
         parts.push(format!("{} new", crate::backup::borg_size(bytes)));
     }
     if let Some(seconds) = result.seconds {
-        parts.push(format_duration(seconds));
+        parts.push(crate::timefmt::duration(seconds));
     }
     if let Some(kept) = result.kept {
         parts.push(format!(
@@ -340,8 +340,8 @@ mod tests {
             subject: "AXIOM nightly run completed".to_owned(),
             facts: String::new(),
             warning: false,
-            summary: "Nightly run took 5s. backup: ok, 5s".to_owned(),
-            duration_text: "took 5s".to_owned(),
+            summary: "Nightly run took 5 s. backup: ok, 5 s".to_owned(),
+            duration_text: "took 5 s".to_owned(),
             stamp: "2026-12-11 14:40".to_owned(),
         }
     }
@@ -380,7 +380,7 @@ mod tests {
         assert!(
             sent[0]
                 .2
-                .contains("Offsite: 2.70 GB new · 38m 12s · 17 snapshots · disk 40% used"),
+                .contains("Offsite: 2.70 GB new · 38 min 12 s · 17 snapshots · disk 40% used"),
             "{}",
             sent[0].2
         );
@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(sent[1].1, "AXIOM offsite copy completed");
         assert_eq!(
             sent[1].2,
-            "3h 53m 20s · 1 snapshot\n\nsrv · 2026-12-11 18:50"
+            "3 h 53 min · 1 snapshot\n\nsrv · 2026-12-11 18:50"
         );
     }
 

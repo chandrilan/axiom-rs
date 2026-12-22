@@ -31,7 +31,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
 use std::time::Duration;
 
 /// Consecutive failed full runs before an alert.
@@ -116,12 +115,6 @@ struct Quick {
     full_at: i64,
 }
 
-fn read_value(text: &str, key: &str) -> Option<String> {
-    let prefix = format!("{key}=");
-    text.lines()
-        .find_map(|l| l.strip_prefix(prefix.as_str()).map(str::to_owned))
-}
-
 fn epoch(text: &str) -> Option<i64> {
     (!text.is_empty() && text.len() <= 12 && text.bytes().all(|b| b.is_ascii_digit()))
         .then(|| text.parse().ok())
@@ -129,12 +122,20 @@ fn epoch(text: &str) -> Option<i64> {
 }
 
 /// A regular file's content, `None` for a missing file or a link.
-fn regular_text(path: &Path) -> Option<String> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    meta.file_type()
-        .is_file()
-        .then(|| fs::read_to_string(path).ok())
-        .flatten()
+/// The problem counters of the state file: `fail.<check>=<runs in a row>`.
+/// An IPv6 failure is no problem any more.
+fn fails(text: &str) -> impl Iterator<Item = (&str, u32)> {
+    crate::kv::pairs(text).filter_map(|(key, value)| {
+        let name = key.strip_prefix("fail.")?;
+        let valid_name = (1..=40).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b':' || b == b'-');
+        let valid_value =
+            (1..=6).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit());
+        (valid_name && valid_value && name != "ip6")
+            .then(|| (name, value.parse().unwrap_or(u32::MAX)))
+    })
 }
 
 /// Everything one `DynDNS` run owns.
@@ -418,30 +419,11 @@ impl<'a> Dyndns<'a> {
 
     fn load_state(&mut self) {
         self.fails.clear();
-        let Some(text) = regular_text(&self.state_file()) else {
+        let Some(text) = crate::kv::read(&self.state_file()) else {
             return;
         };
-        for line in text.lines() {
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let Some(name) = key.strip_prefix("fail.") else {
-                continue;
-            };
-            let valid_name = (1..=40).contains(&name.len())
-                && name.bytes().all(|b| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b':' || b == b'-'
-                });
-            if valid_name
-                && (1..=6).contains(&value.len())
-                && value.bytes().all(|b| b.is_ascii_digit())
-            {
-                self.fails
-                    .insert(name.to_owned(), value.parse().unwrap_or(u32::MAX));
-            }
-        }
-        // An IPv6 failure is no problem any more.
-        self.fails.remove("ip6");
+        self.fails
+            .extend(fails(&text).map(|(name, count)| (name.to_owned(), count)));
     }
 
     fn save_state(&self) {
@@ -673,14 +655,21 @@ impl<'a> Dyndns<'a> {
     }
 
     fn read_quick(&self) -> Quick {
-        let Some(text) = regular_text(&self.quick_file()) else {
+        let Some(text) = crate::kv::read(&self.quick_file()) else {
             return Quick::default();
         };
         Quick {
-            ip4: read_value(&text, "ip4").unwrap_or_default(),
-            ip6: read_value(&text, "ip6").unwrap_or_default(),
-            ok: read_value(&text, "ok").is_some_and(|v| v == "1"),
-            full_at: read_value(&text, "full_at")
+            ip4: crate::kv::field(&text, "ip4")
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            ip6: crate::kv::field(&text, "ip6")
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            ok: crate::kv::field(&text, "ok")
+                .map(str::to_owned)
+                .is_some_and(|v| v == "1"),
+            full_at: crate::kv::field(&text, "full_at")
+                .map(str::to_owned)
                 .as_deref()
                 .and_then(epoch)
                 .unwrap_or(0),
@@ -781,19 +770,17 @@ pub fn status(
     out: &mut dyn Write,
 ) {
     let file = paths.state_dir().join("dyndns-state");
-    let text = regular_text(&file);
+    let text = crate::kv::read(&file);
     match text
         .as_deref()
-        .and_then(|t| read_value(t, "last_run"))
-        .as_deref()
+        .and_then(|t| crate::kv::field(t, "last_run"))
         .and_then(epoch)
     {
         Some(last) => {
             let full = (now - last) / 60;
-            let checked = regular_text(&paths.state_dir().join("dyndns-quick"))
+            let checked = crate::kv::read(&paths.state_dir().join("dyndns-quick"))
                 .as_deref()
-                .and_then(|t| read_value(t, "checked_at"))
-                .as_deref()
+                .and_then(|t| crate::kv::field(t, "checked_at"))
                 .and_then(epoch)
                 .filter(|at| *at <= now);
             if let Some(at) = checked {
@@ -806,25 +793,8 @@ pub fn status(
                 let _ = writeln!(out, "dyndns: last run {full} min ago");
             }
             let mut problems = 0;
-            for line in text.as_deref().unwrap_or_default().lines() {
-                let Some((key, value)) = line.split_once('=') else {
-                    continue;
-                };
-                let Some(name) = key.strip_prefix("fail.") else {
-                    continue;
-                };
-                if name == "ip6"
-                    || value.is_empty()
-                    || value.len() > 6
-                    || !value.bytes().all(|b| b.is_ascii_digit())
-                {
-                    continue;
-                }
-                let _ = writeln!(
-                    out,
-                    "dyndns problem: {name} ({} runs in a row)",
-                    value.parse::<u32>().unwrap_or(0)
-                );
+            for (name, count) in fails(text.as_deref().unwrap_or_default()) {
+                let _ = writeln!(out, "dyndns problem: {name} ({count} runs in a row)");
                 problems += 1;
             }
             if problems == 0 {

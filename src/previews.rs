@@ -14,7 +14,6 @@ use crate::lock::{Locks, Mode};
 use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use std::fmt::Write as _;
-use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -42,20 +41,11 @@ fn state_file(env: &Env<'_>) -> PathBuf {
 }
 
 fn read_number(text: &str, key: &str) -> u64 {
-    let prefix = format!("{key}=");
-    text.lines()
-        .find_map(|l| l.strip_prefix(prefix.as_str()))
-        .filter(|v| !v.is_empty() && v.len() <= 12 && v.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+    crate::kv::number(text, key).map_or(0, i64::unsigned_abs)
 }
 
 fn read_state(path: &std::path::Path) -> String {
-    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()) {
-        fs::read_to_string(path).unwrap_or_default()
-    } else {
-        String::new()
-    }
+    crate::kv::read(path).unwrap_or_default()
 }
 
 /// One run.
@@ -242,10 +232,7 @@ impl<'a> Previews<'a> {
 /// Read-only view for `axiom previews status` and `axiom status`.
 pub fn status(paths: &crate::paths::Paths, now: i64, out: &mut dyn Write) {
     let text = read_state(&paths.state_dir().join("previews-state"));
-    let status = text
-        .lines()
-        .find_map(|l| l.strip_prefix("status="))
-        .map(str::to_owned);
+    let status = crate::kv::field(&text, "status").map(str::to_owned);
     match status {
         Some(status) => {
             let finished = read_number(&text, "finished_at");

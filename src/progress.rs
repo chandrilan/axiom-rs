@@ -17,7 +17,6 @@ use crate::fsutil::write_atomic;
 use crate::job::Env;
 use crate::notify::{Level, Why};
 use crate::paths::Paths;
-use crate::recovery::boot;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::mpsc;
@@ -118,7 +117,7 @@ impl Tracker {
         if stalled {
             self.alerted = true;
         }
-        let mut line = format!("running {}", duration(now - self.started));
+        let mut line = format!("running {}", crate::timefmt::duration(now - self.started));
         if activity.processes > 0 {
             let _ = write!(
                 line,
@@ -133,29 +132,20 @@ impl Tracker {
             line.push_str(" · no borg process at the moment");
         }
         if quiet >= 60 {
-            let _ = write!(line, " · nothing changed for {}", duration(quiet));
+            let _ = write!(
+                line,
+                " · nothing changed for {}",
+                crate::timefmt::duration(quiet)
+            );
         }
         if let Some(typical) = self.typical {
-            let _ = write!(line, " · last time {}", duration(typical));
+            let _ = write!(line, " · last time {}", crate::timefmt::duration(typical));
         }
         Observation {
             stalled,
             newly_stalled,
             line,
         }
-    }
-}
-
-/// `1h 02m`, `5m 07s` or `42s`.
-#[must_use]
-pub fn duration(seconds: i64) -> String {
-    let s = seconds.max(0);
-    if s >= 3600 {
-        format!("{}h {:02}m", s / 3600, s % 3600 / 60)
-    } else if s >= 60 {
-        format!("{}m {:02}s", s / 60, s % 60)
-    } else {
-        format!("{s}s")
     }
 }
 
@@ -236,7 +226,7 @@ fn write_progress(paths: &Paths, name: &str, started: i64, stalled: bool, line: 
 /// `work` returns, never stops it.
 pub fn watch<T>(env: &Env<'_>, spec: &Spec<'_>, work: impl FnOnce() -> T) -> T {
     let started = now();
-    let typical = boot::state_value(&last_file(env.paths, spec.name), "seconds")
+    let typical = crate::kv::value(&last_file(env.paths, spec.name), "seconds")
         .and_then(|v| v.parse::<i64>().ok());
     let (done, wait) = mpsc::channel::<()>();
     let result = std::thread::scope(|scope| {
@@ -302,21 +292,21 @@ pub fn status_lines(paths: &Paths, now: i64) -> Vec<String> {
     files.sort();
     let mut lines = Vec::new();
     for file in files {
-        let name = boot::state_value(&file, "name").unwrap_or_default();
-        let line = boot::state_value(&file, "line").unwrap_or_default();
-        let updated = boot::state_value(&file, "updated_at")
+        let name = crate::kv::value(&file, "name").unwrap_or_default();
+        let line = crate::kv::value(&file, "line").unwrap_or_default();
+        let updated = crate::kv::value(&file, "updated_at")
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(0);
         let age = now - updated;
         let stale = if age > 3600 {
             format!(
                 " (last look {} ago, probably ended abnormally)",
-                duration(age)
+                crate::timefmt::duration(age)
             )
         } else {
             String::new()
         };
-        let stalled = if boot::state_value(&file, "stalled").as_deref() == Some("yes") {
+        let stalled = if crate::kv::value(&file, "stalled").as_deref() == Some("yes") {
             " [NO PROGRESS]"
         } else {
             ""

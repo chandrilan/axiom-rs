@@ -1,9 +1,7 @@
-//! `axiom borg check [--full|--quick]`: the weekly integrity check of both
-//! Borg repositories, with a restore sample after a successful check.
+//! `axiom borg check [--full|--quick]`: the weekly integrity check of the
+//! Borg repository, with a restore sample after a successful check.
 //!
-//! The repositories are checked one after the other, each under its own
-//! exclusive repository lock, and each result is stored separately. A check
-//! that cannot run (repository busy, AIO active, mount missing) is recorded
+//! The check holds the exclusive repository lock. A check that cannot run (repository busy, AIO active, mount missing) is recorded
 //! as `deferred`, reported and never counts as a success.
 
 use crate::aio::{State, inspect};
@@ -23,8 +21,8 @@ use std::time::Duration;
 /// Counts the weekly checks in a row that found the repository busy.
 const DEFERRED_KEY: &str = "borg-check-deferred";
 
-/// The repositories, in lexical order as the lock rules demand.
-pub const REPOSITORIES: [&str; 1] = ["aio-borg"];
+/// The lock and state name of the one repository (V-121).
+pub const REPOSITORY: &str = "aio-borg";
 /// A check waits for a busy repository or AIO as long as it takes: a backup
 /// that lasts longer must not make the check give up.
 const WAIT_ATTEMPTS: u32 = u32::MAX;
@@ -120,7 +118,7 @@ impl Settings {
     }
 
     pub(crate) fn repository_for(&self, id: &str) -> Option<&str> {
-        (id == REPOSITORIES[0]).then_some(self.repository.as_str())
+        (id == REPOSITORY).then_some(self.repository.as_str())
     }
 
     pub(crate) fn passphrase_for(&self, _id: &str) -> &str {
@@ -164,16 +162,10 @@ pub fn old_keys_warning(config: &Config) -> Option<String> {
     })
 }
 
-/// The repositories, in lock order.
-#[must_use]
-pub fn repository_ids() -> &'static [&'static str] {
-    &REPOSITORIES
-}
-
 /// The configured repository as `(id, path)`.
 #[must_use]
 pub fn configured_repositories(config: &Config) -> Vec<(&'static str, String)> {
-    vec![(REPOSITORIES[0], repository(config))]
+    vec![(REPOSITORY, repository(config))]
 }
 
 /// How one repository ended.
@@ -794,27 +786,16 @@ impl<'a> BorgCheck<'a> {
         }
         env.logger
             .info(&format!("Borg integrity check, mode: {}.", depth.as_str()));
-        let (mut failed, mut deferred) = (false, false);
-        let mut text = String::new();
-        for &id in repository_ids() {
-            let outcome = self.check_one(id, depth);
-            let _ = writeln!(
-                text,
-                "{id}: {} - {}",
-                outcome.verdict.as_str(),
-                outcome.reason
-            );
-            match outcome.verdict {
-                Verdict::Failed => failed = true,
-                Verdict::Deferred => deferred = true,
-                Verdict::Ok => {}
-                Verdict::Interrupted => {
-                    return Err(Error::interrupted(
-                        crate::signals::pending().unwrap_or(outcome.exit_status - 128),
-                    ));
-                }
-            }
+        let id = REPOSITORY;
+        let outcome = self.check_one(id, depth);
+        if outcome.verdict == Verdict::Interrupted {
+            return Err(Error::interrupted(
+                crate::signals::pending().unwrap_or(outcome.exit_status - 128),
+            ));
         }
+        let text = format!("{id}: {} - {}\n", outcome.verdict.as_str(), outcome.reason);
+        let failed = outcome.verdict == Verdict::Failed;
+        let deferred = outcome.verdict == Verdict::Deferred;
         let mode = depth.as_str();
         if !deferred {
             crate::streak::clear(env.paths, DEFERRED_KEY);

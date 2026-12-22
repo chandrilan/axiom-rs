@@ -302,26 +302,5 @@ pub fn iec(bytes: u64) -> String {
     }
 }
 
-/// `N d H h`, `N h M min`, `N min S s`, `N s`.
-#[must_use]
-pub fn span(seconds: i64) -> String {
-    let seconds = seconds.max(0);
-    let (d, h, m, s) = (
-        seconds / 86_400,
-        seconds % 86_400 / 3600,
-        seconds % 3600 / 60,
-        seconds % 60,
-    );
-    if d > 0 {
-        format!("{d} d {h} h")
-    } else if h > 0 {
-        format!("{h} h {m} min")
-    } else if m > 0 {
-        format!("{m} min {s} s")
-    } else {
-        format!("{s} s")
-    }
-}
-
 #[cfg(test)]
 mod tests;

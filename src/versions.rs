@@ -77,10 +77,7 @@ fn read_cache(paths: &Paths) -> BTreeMap<String, String> {
     if !meta.file_type().is_file() {
         return BTreeMap::new();
     }
-    fs::read_to_string(cache_path(paths))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split_once('='))
+    crate::kv::pairs(&fs::read_to_string(cache_path(paths)).unwrap_or_default())
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
 }
@@ -223,8 +220,7 @@ pub fn record_installed(
     };
     let mut state = fs::read_to_string(installed_path(paths))
         .map(|text| {
-            text.lines()
-                .filter_map(|l| l.split_once('='))
+            crate::kv::pairs(&text)
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect::<BTreeMap<_, _>>()
         })

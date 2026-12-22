@@ -7,7 +7,7 @@ use super::Ctx;
 use super::system::succeeded_text;
 use crate::exec::Command;
 use crate::monitor::CheckResult;
-use crate::monitor::state::{read_epoch, read_value, state_file};
+use crate::monitor::state::state_file;
 use crate::smartctl::Verdict;
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -44,24 +44,27 @@ impl Kept {
     fn load(ctx: &Ctx) -> Self {
         let path = state_file(&ctx.paths, FILE);
         let mut kept = Self {
-            checked_at: read_epoch(&path, "checked_at"),
-            health: read_value(&path, "health").filter(|v| !v.is_empty()),
+            checked_at: crate::kv::epoch(&path, "checked_at"),
+            health: crate::kv::value(&path, "health").filter(|v| !v.is_empty()),
             // Before V-238 the file held only a "1".
-            unreadable: read_epoch(&path, "unreadable").map(|at| if at > 1 { at } else { ctx.now }),
-            format: read_value(&path, "format").filter(|v| !v.is_empty()),
-            btrfs: read_value(&path, "btrfs").and_then(|v| v.parse().ok()),
-            btrfs_format: read_value(&path, "btrfs-format").filter(|v| !v.is_empty()),
+            unreadable: crate::kv::epoch(&path, "unreadable")
+                .map(|at| if at > 1 { at } else { ctx.now }),
+            format: crate::kv::value(&path, "format").filter(|v| !v.is_empty()),
+            btrfs: crate::kv::value(&path, "btrfs").and_then(|v| v.parse().ok()),
+            btrfs_format: crate::kv::value(&path, "btrfs-format").filter(|v| !v.is_empty()),
             ..Self::default()
         };
         for (id, _) in COUNTERS {
-            if let Some(v) = read_value(&path, &format!("c{id}")).and_then(|v| v.parse().ok()) {
+            if let Some(v) = crate::kv::value(&path, &format!("c{id}")).and_then(|v| v.parse().ok())
+            {
                 kept.now.push((id.to_owned(), v));
             }
-            if let Some(v) = read_value(&path, &format!("a{id}")).and_then(|v| v.parse().ok()) {
+            if let Some(v) = crate::kv::value(&path, &format!("a{id}")).and_then(|v| v.parse().ok())
+            {
                 kept.accepted.push((id.to_owned(), v));
             }
         }
-        if let Some(v) = read_value(&path, "abtrfs").and_then(|v| v.parse().ok()) {
+        if let Some(v) = crate::kv::value(&path, "abtrfs").and_then(|v| v.parse().ok()) {
             kept.accepted.push(("btrfs".to_owned(), v));
         }
         kept

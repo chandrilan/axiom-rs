@@ -147,11 +147,7 @@ pub fn freshness(marker: Option<&str>, now: i64, zone: &jiff::tz::TimeZone) -> F
     let Some(text) = marker else {
         return none("No confirmed successful backup is recorded.");
     };
-    let stamp = text
-        .lines()
-        .find_map(|l| l.strip_prefix("timestamp="))
-        .filter(|v| (1..=12).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|v| v.parse::<i64>().ok());
+    let stamp = crate::kv::number(text, "timestamp");
     let Some(stamp) = stamp else {
         return none("The backup success marker has no readable time.");
     };
@@ -300,13 +296,7 @@ impl<'a> Updates<'a> {
     }
 
     fn marker_text(&self) -> Option<String> {
-        let file = self.env.paths.backup_success_file();
-        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
-        if regular {
-            std::fs::read_to_string(&file).ok()
-        } else {
-            None
-        }
+        crate::kv::read(&self.env.paths.backup_success_file())
     }
 
     fn freshness(&self) -> Freshness {
@@ -447,15 +437,7 @@ pub fn check(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> {
     } else {
         line("fail", "compose", "not checked (Docker is not reachable)");
     }
-    let marker = {
-        let file = env.paths.backup_success_file();
-        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
-        if regular {
-            std::fs::read_to_string(&file).ok()
-        } else {
-            None
-        }
-    };
+    let marker = crate::kv::read(&env.paths.backup_success_file());
     let fresh = freshness(marker.as_deref(), env.now, &env.zone);
     if fresh.today {
         line("ok", "backup", "a successful backup from today is recorded");
@@ -495,15 +477,7 @@ pub fn simulate(env: &Env<'_>, out: &mut dyn Write) -> crate::error::Result<()> 
     let plan = apt::parse_simulation(&output.combined()).map_err(|reason| {
         crate::error::Error::failure(format!("apt update simulation failed: {reason}"))
     })?;
-    let marker = {
-        let file = env.paths.backup_success_file();
-        let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
-        if regular {
-            std::fs::read_to_string(&file).ok()
-        } else {
-            None
-        }
-    };
+    let marker = crate::kv::read(&env.paths.backup_success_file());
     let fresh = freshness(marker.as_deref(), env.now, &env.zone);
     let yes = |value: bool| if value { "yes" } else { "no" };
     let list = |items: &[String]| {

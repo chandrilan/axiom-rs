@@ -68,23 +68,6 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayoutError(pub String);
 
-/// `1h 02m 05s`, `3m 07s` or `42s`.
-#[must_use]
-pub fn format_duration(total: u64) -> String {
-    if total >= 3600 {
-        format!(
-            "{}h {:02}m {:02}s",
-            total / 3600,
-            total % 3600 / 60,
-            total % 60
-        )
-    } else if total >= 60 {
-        format!("{}m {:02}s", total / 60, total % 60)
-    } else {
-        format!("{total}s")
-    }
-}
-
 pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -811,8 +794,24 @@ struct Steps {
     note: Option<String>,
 }
 
-/// `Steps: backup 1m 40s · updates 10m 43s`, a failed one marked
-/// `✖ updates failed (exit 3) 1s`. The summary of the night is
+/// Splits `1 h 2 min note` into the duration and what follows it.
+fn split_duration(tail: &str) -> (&str, &str) {
+    let mut end = 0;
+    let mut words = tail.split(' ');
+    while let (Some(number), Some(unit)) = (words.next(), words.next()) {
+        if number.is_empty()
+            || !number.bytes().all(|b| b.is_ascii_digit())
+            || !matches!(unit, "d" | "h" | "min" | "s")
+        {
+            break;
+        }
+        end += usize::from(end > 0) + number.len() + 1 + unit.len();
+    }
+    tail.split_at(end)
+}
+
+/// `Steps: backup 1 min 40 s · updates 10 min 43 s`, a failed one marked
+/// `✖ updates failed (exit 3) 1 s`. The summary of the night is
 /// `Nightly run took T. name: word, duration; …` (or `Nightly run: …`);
 /// anything that does not look like that stays as it is.
 fn steps_line(summary: &str) -> Steps {
@@ -845,12 +844,8 @@ fn steps_line(summary: &str) -> Steps {
             || (word.ends_with(')')
                 && (word.starts_with("FAILED (exit status ")
                     || word.starts_with("WARNING (exit status ")));
-        let duration_len = tail.split_inclusive('s').next().map_or(0, str::len);
-        let (duration, after) = tail.split_at(duration_len);
-        let duration_ok = !duration.is_empty()
-            && duration
-                .chars()
-                .all(|ch| ch.is_ascii_digit() || ch == ' ' || matches!(ch, 'h' | 'm' | 's'));
+        let (duration, after) = split_duration(tail);
+        let duration_ok = !duration.is_empty();
         if !word_ok
             || !duration_ok
             || name.is_empty()
@@ -921,7 +916,7 @@ fn borg_summary(c: &Collected) -> Option<(String, String)> {
         small.push(format!("({new} new)"));
     }
     if let Some(seconds) = seconds {
-        small.push(format_duration(seconds));
+        small.push(crate::timefmt::duration(seconds));
     }
     if archives > 1 {
         small.push(format!("{archives} archives"));

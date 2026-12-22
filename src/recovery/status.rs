@@ -35,8 +35,6 @@ pub struct Status<'a> {
     /// The roles of this machine; a pure storage-node has no services,
     /// backup of its own or monitor to report.
     pub roles: crate::roles::Roles,
-    /// The Borg repositories of this mode (V-121).
-    pub repositories: &'static [&'static str],
     /// The mount point of the backup disk on a storage-node.
     pub mount: &'a str,
     /// `OFFSITE_PULL_OVERDUE_SECONDS`, to mark a late pull.
@@ -71,31 +69,30 @@ impl Status<'_> {
     }
 
     fn age(&self, file: &Path, key: &str) -> Option<i64> {
-        boot::state_value(file, key)
+        crate::kv::value(file, key)
             .as_deref()
             .and_then(epoch)
             .map(|t| self.now - t)
     }
 
-    /// One line per Borg repository: the last check and how long ago it ended.
+    /// The last check of the Borg repository and how long ago it ended.
     fn borg_check(&self, out: &mut dyn Write) {
-        for &id in self.repositories {
-            let file = self.paths.state_dir().join(format!("borg-check-{id}"));
-            let Some(status) = boot::state_value(&file, "status") else {
-                let _ = writeln!(out, "borg-check {id}: no result yet");
-                continue;
-            };
-            let mode = boot::state_value(&file, "mode").unwrap_or_else(|| "unknown".to_owned());
-            let finished = boot::state_value(&file, "finished_at")
-                .as_deref()
-                .and_then(epoch)
-                .unwrap_or(0);
-            let _ = writeln!(
-                out,
-                "borg-check {id}: {status} ({mode}), {} h ago",
-                (self.now - finished) / 3600
-            );
-        }
+        let id = crate::borgcheck::REPOSITORY;
+        let file = self.paths.state_dir().join(format!("borg-check-{id}"));
+        let Some(status) = crate::kv::value(&file, "status") else {
+            let _ = writeln!(out, "borg-check {id}: no result yet");
+            return;
+        };
+        let mode = crate::kv::value(&file, "mode").unwrap_or_else(|| "unknown".to_owned());
+        let finished = crate::kv::value(&file, "finished_at")
+            .as_deref()
+            .and_then(epoch)
+            .unwrap_or(0);
+        let _ = writeln!(
+            out,
+            "borg-check {id}: {status} ({mode}), {} h ago",
+            (self.now - finished) / 3600
+        );
     }
 
     /// Writes the whole report.
@@ -131,7 +128,7 @@ impl Status<'_> {
                 );
             }
         }
-        match boot::state_value(&boot::state_file(paths), "boot_id") {
+        match crate::kv::value(&boot::state_file(paths), "boot_id") {
             Some(id) => {
                 let _ = writeln!(out, "last-recorded-boot: {id}");
             }
@@ -154,8 +151,8 @@ impl Status<'_> {
         extras::offsite_session(paths, self.now, out);
         extras::pi_version(paths, self.now, out);
         let nightly = state_dir.join("last-nightly");
-        match boot::state_value(&nightly, "status") {
-            Some(status) => match boot::state_value(&nightly, "finished_at")
+        match crate::kv::value(&nightly, "status") {
+            Some(status) => match crate::kv::value(&nightly, "finished_at")
                 .as_deref()
                 .and_then(epoch)
             {

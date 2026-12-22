@@ -18,7 +18,6 @@
 
 use super::StepResult;
 use crate::paths::Paths;
-use crate::recovery::boot::state_value;
 use crate::state::{RunState, RunStatus};
 
 /// How old the AIO backup may be when its step ended well (AIO makes its own
@@ -29,13 +28,6 @@ const AIO_MAX_AGE: i64 = 26 * 3600;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
     pub text: String,
-}
-
-fn timestamp(file: &std::path::Path) -> Option<i64> {
-    let text = state_value(file, "timestamp")?;
-    (text.len() <= 12 && text.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| text.parse().ok())
-        .flatten()
 }
 
 fn step<'a>(results: &'a [StepResult], name: &str) -> Option<&'a StepResult> {
@@ -74,11 +66,14 @@ pub fn findings(
     }
     let ended_well =
         |name: &str| step(results, name).is_some_and(|r| r.status == 0 && r.postponed == 0);
-    if ended_well("backup") && timestamp(&paths.backup_success_file()).is_none_or(|t| t < started) {
+    if ended_well("backup")
+        && crate::kv::epoch(&paths.backup_success_file(), "timestamp").is_none_or(|t| t < started)
+    {
         add("The backup step ended well, but no backup of this night is confirmed.".to_owned());
     }
     if ended_well("aio-backup")
-        && timestamp(&paths.aio_success_file()).is_none_or(|t| now - t > AIO_MAX_AGE)
+        && crate::kv::epoch(&paths.aio_success_file(), "timestamp")
+            .is_none_or(|t| now - t > AIO_MAX_AGE)
     {
         add("The AIO backup step ended well, but the last confirmed AIO backup is older than a day.".to_owned());
     }

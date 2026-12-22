@@ -34,9 +34,31 @@ pub fn clock_today(now: i64, zone: &TimeZone, clock: &str) -> Option<i64> {
     Some(at.as_second())
 }
 
+/// How long something took, the one format everywhere (V-254): the two largest
+/// units, `2 d 3 h`, `1 h 2 min`, `5 min 7 s` or `42 s`; whole minutes go
+/// without seconds (`20 min`), a negative value counts as zero.
+#[must_use]
+pub fn duration(seconds: impl TryInto<i64>) -> String {
+    let s = seconds.try_into().unwrap_or(i64::MAX).max(0);
+    match s {
+        86_400.. => format!("{} d {} h", s / 86_400, s % 86_400 / 3600),
+        3600.. => format!("{} h {} min", s / 3600, s % 3600 / 60),
+        60.. if s % 60 > 0 => format!("{} min {} s", s / 60, s % 60),
+        60.. => format!("{} min", s / 60),
+        _ => format!("{s} s"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_are_short_and_name_two_units() {
+        let shown = [-3, 45, 125, 3 * 3600 + 120, 2 * 86_400 + 5 * 3600 + 99].map(duration);
+        assert_eq!(shown, ["0 s", "45 s", "2 min 5 s", "3 h 2 min", "2 d 5 h"]);
+        assert_eq!([1200, 7200].map(duration), ["20 min", "2 h 0 min"]);
+    }
 
     #[test]
     fn a_time_of_day_becomes_an_epoch_of_the_same_day() {

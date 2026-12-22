@@ -6,7 +6,7 @@
 
 use super::Ctx;
 use crate::exec::Command;
-use crate::monitor::state::{read_epoch, read_value, state_file};
+use crate::monitor::state::state_file;
 use crate::monitor::{CheckResult, UpstreamWatch};
 use std::fmt::Write as _;
 use std::fs;
@@ -58,7 +58,7 @@ fn release_tag(url: &str) -> Option<String> {
 
 /// Fetches the release file once a day into the cache.
 fn refresh(ctx: &Ctx, watch: &UpstreamWatch, cache: &std::path::Path) {
-    if read_epoch(cache, "checked_at").is_some_and(|t| ctx.now - t < DAY && t <= ctx.now) {
+    if crate::kv::epoch(cache, "checked_at").is_some_and(|t| ctx.now - t < DAY && t <= ctx.now) {
         return;
     }
     let url = format!(
@@ -85,8 +85,8 @@ fn refresh(ctx: &Ctx, watch: &UpstreamWatch, cache: &std::path::Path) {
             let (body, final_url) = o.stdout.rsplit_once(MARK)?;
             (body.len() <= MAX_BYTES).then(|| (body.to_owned(), final_url.trim().to_owned()))
         });
-    let old_ok = read_epoch(cache, "ok_at");
-    let since = read_epoch(cache, "since").unwrap_or(ctx.now);
+    let old_ok = crate::kv::epoch(cache, "ok_at");
+    let since = crate::kv::epoch(cache, "since").unwrap_or(ctx.now);
     let mut text = format!("format=1\nchecked_at={}\nsince={since}\n", ctx.now);
     let found = fetched.and_then(|(body, final_url)| {
         Some((
@@ -101,7 +101,7 @@ fn refresh(ctx: &Ctx, watch: &UpstreamWatch, cache: &std::path::Path) {
             let _ = writeln!(text, "ok_at={ok}");
         }
         for key in ["image", "tag"] {
-            if let Some(value) = read_value(cache, key) {
+            if let Some(value) = crate::kv::value(cache, key) {
                 let _ = writeln!(text, "{key}={value}");
             }
         }
@@ -125,8 +125,8 @@ fn one(ctx: &Ctx, watch: &UpstreamWatch) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let fetch_key = format!("upstream:{name}:fetch");
     // Three weeks without a success, counted from the last success or the first try.
-    let silent = read_epoch(&cache, "ok_at")
-        .or_else(|| read_epoch(&cache, "since"))
+    let silent = crate::kv::epoch(&cache, "ok_at")
+        .or_else(|| crate::kv::epoch(&cache, "since"))
         .is_some_and(|t| ctx.now - t > SILENT_LIMIT);
     out.push(if silent {
         CheckResult::fail_now(
@@ -139,7 +139,10 @@ fn one(ctx: &Ctx, watch: &UpstreamWatch) -> Vec<CheckResult> {
     } else {
         CheckResult::ok(&fetch_key)
     });
-    let (Some(image), Some(tag)) = (read_value(&cache, "image"), read_value(&cache, "tag")) else {
+    let (Some(image), Some(tag)) = (
+        crate::kv::value(&cache, "image"),
+        crate::kv::value(&cache, "tag"),
+    ) else {
         return out;
     };
     let local = fs::read_to_string(ctx.paths.root().join(watch.compose.trim_start_matches('/')))

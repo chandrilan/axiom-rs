@@ -52,7 +52,7 @@ fn the_line_shows_what_moved_and_how_long_it_took_last_time() {
     let seen = tracker.observe(1200, &activity(1_500_000_000, 100_000_000, 2, ""));
     assert_eq!(
         seen.line,
-        "running 20m 00s · borg read 500.00 MB, written 0 B (2 processes; 500.00 MB since the last look) · last time 5h 12m"
+        "running 20 min · borg read 500.00 MB, written 0 B (2 processes; 500.00 MB since the last look) · last time 5 h 12 min"
     );
 }
 
@@ -63,7 +63,7 @@ fn without_a_borg_process_the_line_says_so_and_quiet_time_is_named() {
     let seen = tracker.observe(1500, &activity(0, 0, 0, "x"));
     assert_eq!(
         seen.line,
-        "running 25m 00s · no borg process at the moment · nothing changed for 24m 00s"
+        "running 25 min · no borg process at the moment · nothing changed for 24 min"
     );
 }
 
@@ -139,13 +139,13 @@ fn status_names_a_running_watch_and_an_abandoned_one() {
     std::fs::create_dir_all(bench.paths.state_dir()).unwrap();
     write_atomic(
         &progress_file(&bench.paths, "aio-backup"),
-        b"format=1\nname=aio-backup\nstarted_at=1\nupdated_at=1000\nstalled=no\nline=running 5m 00s\n",
+        b"format=1\nname=aio-backup\nstarted_at=1\nupdated_at=1000\nstalled=no\nline=running 5 min\n",
         0o600,
     )
     .unwrap();
     write_atomic(
         &progress_file(&bench.paths, "backup"),
-        b"format=1\nname=backup\nstarted_at=1\nupdated_at=100\nstalled=yes\nline=running 3h 00m\n",
+        b"format=1\nname=backup\nstarted_at=1\nupdated_at=100\nstalled=yes\nline=running 3 h 0 min\n",
         0o600,
     )
     .unwrap();
@@ -159,8 +159,8 @@ fn status_names_a_running_watch_and_an_abandoned_one() {
     assert_eq!(
         lines,
         vec![
-            "progress aio-backup: running 5m 00s".to_owned(),
-            "progress backup: running 3h 00m [NO PROGRESS]".to_owned(),
+            "progress aio-backup: running 5 min".to_owned(),
+            "progress backup: running 3 h 0 min [NO PROGRESS]".to_owned(),
         ]
     );
     let stale = status_lines(&bench.paths, 100_000);

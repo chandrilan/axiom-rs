@@ -2,7 +2,7 @@
 //! into the `@backup` subvolume of the Btrfs disk, checks the manifest and
 //! the repositories, snapshots read-only and applies the retention rules.
 
-use super::{EXIT_BUSY, EXIT_RETRY, EXIT_UNDELIVERED, Pi, iec, span};
+use super::{EXIT_BUSY, EXIT_RETRY, EXIT_UNDELIVERED, Pi, iec};
 use crate::exec::{Command, Output, head_tail_lines, stopped_reason, tail_lines};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -101,7 +101,7 @@ pub struct Manifest {
 }
 
 fn fields(text: &str) -> BTreeMap<&str, &str> {
-    text.lines().filter_map(|l| l.split_once('=')).collect()
+    crate::kv::pairs(text).collect()
 }
 
 fn numeric(value: Option<&&str>, digits: usize) -> Option<i64> {
@@ -187,9 +187,9 @@ pub fn verify_manifest(
     if stale {
         note = Some(format!(
             "the server backups are older than the limit of {}: AXIOM {} old, AIO {} old",
-            span(limit),
-            span(created - manual),
-            span(created - aio)
+            crate::timefmt::duration(limit),
+            crate::timefmt::duration(created - manual),
+            crate::timefmt::duration(created - aio)
         ));
     }
     let shown = |t: i64| crate::timefmt::format_epoch(t, zone, "%Y-%m-%d %H:%M");
@@ -405,22 +405,7 @@ impl Pi<'_> {
     /// then the pull goes on as before.
     fn server_state(&self) -> Option<(bool, i64)> {
         let request = "axiom-state";
-        let out = self.run(
-            "ssh",
-            &[
-                "-p",
-                &self.link.port,
-                "-i",
-                &self.link.key,
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=30",
-                &self.link.target,
-                request,
-            ],
-            90,
-        )?;
+        let out = self.run("ssh", &self.ssh_args(&[&self.link.target, request]), 90)?;
         if !out.success() {
             return None;
         }
@@ -451,25 +436,24 @@ impl Pi<'_> {
     /// V-102: tells the server which AXIOM this Pi runs. An older server does
     /// not know the request and refuses it; that is no problem for the pull.
     fn hello(&self) {
-        let port = &self.link.port;
-        let key = &self.link.key;
         let request = format!("axiom-hello {}", env!("CARGO_PKG_VERSION"));
-        let _ = self.run(
-            "ssh",
-            &[
-                "-p",
-                port,
-                "-i",
-                key,
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=30",
-                &self.link.target,
-                &request,
-            ],
-            60,
-        );
+        let _ = self.run("ssh", &self.ssh_args(&[&self.link.target, &request]), 60);
+    }
+
+    /// The arguments of every `ssh` call to the server, then `rest`.
+    fn ssh_args<'b>(&'b self, rest: &[&'b str]) -> Vec<&'b str> {
+        let mut args = vec![
+            "-p",
+            &self.link.port,
+            "-i",
+            &self.link.key,
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=30",
+        ];
+        args.extend_from_slice(rest);
+        args
     }
 
     /// One rsync run (V-188): it ends with the first failure, the partial
@@ -478,8 +462,8 @@ impl Pi<'_> {
         let target = format!("{}:/", self.link.target);
         let destination = format!("{}/", self.backup_dir().display());
         let ssh = format!(
-            "ssh -p {} -i {} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30",
-            self.link.port, self.link.key
+            "ssh {}",
+            self.ssh_args(&["-o", "ServerAliveInterval=30"]).join(" ")
         );
         let limit = Duration::from_secs(self.link.limit);
         // At a terminal the transfer shows its progress (V-095); the
@@ -518,7 +502,7 @@ impl Pi<'_> {
         let reason = if stopped_reason(limit, &out).is_some() {
             format!(
                 "the transfer was killed or exceeded {} and was stopped.",
-                span(i64::try_from(self.link.limit).unwrap_or(i64::MAX))
+                crate::timefmt::duration(i64::try_from(self.link.limit).unwrap_or(i64::MAX))
             )
         } else if let Some(why) = refused {
             format!("the server refused the transfer. {why}")
@@ -562,22 +546,7 @@ impl Pi<'_> {
     /// it. An older server refuses the request; the pull does not depend on it.
     fn tell_server(&self, result: &str) {
         let request = format!("{}{result}", crate::offsite::RESULT);
-        let _ = self.run(
-            "ssh",
-            &[
-                "-p",
-                &self.link.port,
-                "-i",
-                &self.link.key,
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=30",
-                &self.link.target,
-                &request,
-            ],
-            90,
-        );
+        let _ = self.run("ssh", &self.ssh_args(&[&self.link.target, &request]), 90);
     }
 
     /// A failed pull: counted, kept as evidence, told to the server; an alert
@@ -847,25 +816,16 @@ impl Pi<'_> {
         }
         // No login and no command: the server only has to answer and refuse
         // (publickey), so no session starts and nothing is served.
-        let port = self.link.port.clone();
         let probe = Command::new(
             "ssh",
-            &[
-                "-p",
-                &port,
-                "-i",
-                &self.link.key,
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=30",
+            &self.ssh_args(&[
                 "-o",
                 "PreferredAuthentications=none",
                 "-o",
                 "PubkeyAuthentication=no",
                 &self.link.target,
                 "true",
-            ],
+            ]),
             Duration::from_mins(1),
         );
         match self.runner.run(&probe) {
@@ -1046,7 +1006,7 @@ impl Pi<'_> {
             retained.kept,
             retained.rule,
             retained.removed,
-            span(duration)
+            crate::timefmt::duration(duration)
         );
         if let Some(disk) = self.disk_summary() {
             let _ = writeln!(summary, "{disk}");

@@ -1,7 +1,7 @@
 //! One monitor run: quiet periods, checks, evaluation, report.
 
 use super::checks::{self, Ctx, RunKind};
-use super::state::{Reporter, read_epoch, record_alive, state_file};
+use super::state::{Reporter, record_alive, state_file};
 use super::{Evaluation, Store};
 use crate::error::Result;
 use crate::fsutil;
@@ -74,7 +74,7 @@ fn touch_maintenance(ctx: &Ctx, logger: &Logger) {
 #[must_use]
 pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> Option<Quiet> {
     let hold = state_file(&ctx.paths, "monitor-hold");
-    if let Some(until) = read_epoch(&hold, "until") {
+    if let Some(until) = crate::kv::epoch(&hold, "until") {
         if until > ctx.now {
             return Some(Quiet::All(format!(
                 "on hold until {}",
@@ -115,7 +115,7 @@ pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> O
             } else {
                 "restore"
             };
-            let since = read_epoch(&aio_file, "since")
+            let since = crate::kv::epoch(&aio_file, "since")
                 .filter(|s| *s <= ctx.now)
                 .unwrap_or_else(|| {
                     if fsutil::write_atomic(
@@ -153,7 +153,7 @@ pub fn quiet_reason(ctx: &Ctx, aio: &dyn Fn() -> AioState, logger: &Logger) -> O
 /// When the monitor ran for the first time (recorded once).
 fn first_run(ctx: &Ctx, logger: &Logger) -> i64 {
     let file = state_file(&ctx.paths, "monitor-first-run");
-    if let Some(since) = read_epoch(&file, "since") {
+    if let Some(since) = crate::kv::epoch(&file, "since") {
         return since.min(ctx.now);
     }
     if fsutil::write_atomic(&file, format!("since={}\n", ctx.now).as_bytes(), 0o600).is_err() {

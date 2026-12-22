@@ -2,7 +2,7 @@
 
 use super::{
     Arc, Clock, Error, Locks, Notifier, NotifySettings, PRODUCTION_PATH, Paths, Result, Services,
-    UreqHttp, Write, health, monitor, notifier,
+    UreqHttp, Write, health, monitor, with_env,
 };
 
 /// `axiom monitor run [--dry-run]`.
@@ -164,27 +164,14 @@ pub(in crate::cli) fn apt_command(
     out: &mut dyn Write,
 ) -> Result<()> {
     crate::exec::require_tools(PRODUCTION_PATH, &["apt-get"])?;
-    let http = UreqHttp::new();
-    let facts = crate::record::Facts::from_env(paths);
-    let notifier = notifier(services, paths, &http, &facts)?;
-    let history = super::open_history(&services.logger, &paths.history_db());
-    let env = crate::job::Env {
-        paths,
-        runner: services.runner.as_ref(),
-        logger: &services.logger,
-        notify: &notifier,
-        history: history.as_ref(),
-        facts: &facts,
-        now: clock.now,
-        zone: clock.zone.clone(),
-        nightly_run_id: std::env::var("AXIOM_NIGHTLY_RUN_ID").ok(),
-    };
-    let locks = Locks::open(paths.lock_dir())?;
-    let held = locks.maintenance()?.ok_or_else(|| {
-        crate::notify::note_known_failure();
-        Error::failure("Another AXIOM maintenance run is active; the apt run was not started.")
-    })?;
-    crate::updates::aptjob::run(&env, &held, dry, &|pause| std::thread::sleep(pause), out)
+    with_env(services, paths, clock, |env| {
+        let locks = Locks::open(paths.lock_dir())?;
+        let held = locks.maintenance()?.ok_or_else(|| {
+            crate::notify::note_known_failure();
+            Error::failure("Another AXIOM maintenance run is active; the apt run was not started.")
+        })?;
+        crate::updates::aptjob::run(env, &held, dry, &|pause| std::thread::sleep(pause), out)
+    })?
 }
 
 /// `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]|remove-incomplete NAME`.
@@ -219,49 +206,36 @@ pub(in crate::cli) fn timeshift_command(
         Action::Status | Action::RemoveIncomplete(_) => &[],
     };
     crate::exec::require_tools(PRODUCTION_PATH, tools)?;
-    let http = UreqHttp::new();
-    let facts = crate::record::Facts::from_env(paths);
-    let notifier = notifier(services, paths, &http, &facts)?;
-    let history = super::open_history(&services.logger, &paths.history_db());
-    let env = crate::job::Env {
-        paths,
-        runner: services.runner.as_ref(),
-        logger: &services.logger,
-        notify: &notifier,
-        history: history.as_ref(),
-        facts: &facts,
-        now: clock.now,
-        zone: clock.zone.clone(),
-        nightly_run_id: std::env::var("AXIOM_NIGHTLY_RUN_ID").ok(),
-    };
-    let settings = timeshift::Settings::from_config(&services.config, paths);
-    let locks = Locks::open(paths.lock_dir())?;
-    let lock = |what: &str| -> Result<crate::lock::MaintenanceLock> {
-        locks.maintenance()?.ok_or_else(|| {
-            Error::failure(format!(
-                "Another AXIOM maintenance run is active; {what} was not started."
-            ))
-        })
-    };
-    match action {
-        Action::Snapshot => {
-            let held = lock("the Timeshift snapshot")?;
-            timeshift::snapshot(&env, &settings, &held)
+    with_env(services, paths, clock, |env| {
+        let settings = timeshift::Settings::from_config(&services.config, paths);
+        let locks = Locks::open(paths.lock_dir())?;
+        let lock = |what: &str| -> Result<crate::lock::MaintenanceLock> {
+            locks.maintenance()?.ok_or_else(|| {
+                Error::failure(format!(
+                    "Another AXIOM maintenance run is active; {what} was not started."
+                ))
+            })
+        };
+        match action {
+            Action::Snapshot => {
+                let held = lock("the Timeshift snapshot")?;
+                timeshift::snapshot(env, &settings, &held)
+            }
+            Action::RemoveIncomplete(name) => {
+                let held = lock("the removal")?;
+                timeshift::remove_incomplete(env, &settings, &name, &held, out)
+            }
+            Action::Status => {
+                let installed = crate::exec::require_tools(PRODUCTION_PATH, &["timeshift"]).is_ok();
+                timeshift::status(env, &settings, installed, out)
+            }
+            Action::Setup(SetupMode::DryRun) => {
+                timeshift::setup(env, &settings, &SetupMode::DryRun, None, out)
+            }
+            Action::Setup(mode) => {
+                let held = lock("Timeshift setup")?;
+                timeshift::setup(env, &settings, &mode, Some(&held), out)
+            }
         }
-        Action::RemoveIncomplete(name) => {
-            let held = lock("the removal")?;
-            timeshift::remove_incomplete(&env, &settings, &name, &held, out)
-        }
-        Action::Status => {
-            let installed = crate::exec::require_tools(PRODUCTION_PATH, &["timeshift"]).is_ok();
-            timeshift::status(&env, &settings, installed, out)
-        }
-        Action::Setup(SetupMode::DryRun) => {
-            timeshift::setup(&env, &settings, &SetupMode::DryRun, None, out)
-        }
-        Action::Setup(mode) => {
-            let held = lock("Timeshift setup")?;
-            timeshift::setup(&env, &settings, &mode, Some(&held), out)
-        }
-    }
+    })?
 }

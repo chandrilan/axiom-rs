@@ -72,16 +72,12 @@ pub fn all(paths: &Paths) -> Vec<JobResult> {
                 return None;
             }
             let text = fs::read_to_string(entry.path()).ok()?;
-            let value = |key: &str| {
-                text.lines()
-                    .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-                    .map(str::to_owned)
-            };
+            let value = |key: &str| crate::kv::field(&text, key);
             Some(JobResult {
                 job,
                 when: value("when")?.parse().ok()?,
                 code: value("code")?.parse().ok()?,
-                told: value("told").as_deref() == Some("1"),
+                told: value("told") == Some("1"),
             })
         })
         .collect();

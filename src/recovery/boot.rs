@@ -45,46 +45,28 @@ pub fn legacy_interrupted_archive(paths: &Paths) -> PathBuf {
     paths.state_dir().join("last-interrupted-run")
 }
 
-/// The first line `key=value` of a regular file (no symlink).
-#[must_use]
-pub fn state_value(file: &std::path::Path, key: &str) -> Option<String> {
-    let meta = fs::symlink_metadata(file).ok()?;
-    if !meta.file_type().is_file() {
-        return None;
-    }
-    let prefix = format!("{key}=");
-    fs::read_to_string(file)
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix(&prefix).map(str::to_owned))
-}
-
 /// The marker of the planned reboot, fully parsed, or `None` if it does
 /// not hold up (several keys twice, unknown keys, empty values, …).
 fn parse_marker(paths: &Paths) -> Option<BTreeMap<String, String>> {
-    let file = paths.planned_reboot_file();
-    let meta = fs::symlink_metadata(&file).ok()?;
-    if !meta.file_type().is_file() {
+    let text = crate::kv::read(&paths.planned_reboot_file())?;
+    let known = [
+        "format",
+        "reason",
+        "created_at",
+        "boot_id",
+        "run_id",
+        "summary",
+    ];
+    let fields = crate::kv::strict(&text, &known).ok()?;
+    if fields.iter().any(|(k, v)| v.is_empty() && *k != "summary") {
         return None;
     }
-    let text = fs::read_to_string(&file).ok()?;
-    let mut fields = BTreeMap::new();
-    for line in text.lines() {
-        let (key, value) = line.split_once('=')?;
-        if value.is_empty() && key != "summary" {
-            return None;
-        }
-        if !matches!(
-            key,
-            "format" | "reason" | "created_at" | "boot_id" | "run_id" | "summary"
-        ) {
-            return None;
-        }
-        if fields.insert(key.to_owned(), value.to_owned()).is_some() {
-            return None;
-        }
-    }
-    Some(fields)
+    Some(
+        fields
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+    )
 }
 
 /// A marker is only proof of a planned reboot if it is bound to the boot
@@ -148,7 +130,7 @@ pub fn classify(env: &Env<'_>) -> Result<Boot> {
     if fs::symlink_metadata(&file).is_err() {
         return Ok(boot);
     }
-    if let Some(recorded) = state_value(&file, "boot_id") {
+    if let Some(recorded) = crate::kv::value(&file, "boot_id") {
         if recorded == boot.id {
             boot.kind = Kind::SameBoot;
             return Ok(boot);

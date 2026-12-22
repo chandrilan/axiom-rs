@@ -167,7 +167,7 @@ impl Snapshot {
 }
 
 /// A name of the form `YYYY-MM-DD_HH-MM-SS`.
-fn is_snapshot_name(name: &str) -> bool {
+pub(crate) fn is_snapshot_name(name: &str) -> bool {
     let shape = b"dddd-dd-dd_dd-dd-dd";
     name.len() == shape.len()
         && name.bytes().zip(shape).all(|(c, s)| match s {

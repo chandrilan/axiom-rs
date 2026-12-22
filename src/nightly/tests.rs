@@ -154,7 +154,7 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
     );
     assert!(sent[0].2.starts_with("AXIOM nightly run · all up to date"));
     assert!(sent[0].2.contains(
-        "Steps: pull 1s · backup 1s · aio-backup 1s · timeshift 1s · updates 1s · reboot 1s"
+        "Steps: pull 1 s · backup 1 s · aio-backup 1 s · timeshift 1 s · updates 1 s · reboot 1 s"
     ));
     let last = state::read(&rig.bench.paths).unwrap();
     assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 6));
@@ -273,7 +273,7 @@ fn only_the_reboot_step_gets_the_summary_so_far() {
             assert_eq!(
                 summary.as_deref(),
                 Some(
-                    "Nightly run: pull: ok, 1s; backup: ok, 1s; aio-backup: ok, 1s; updates: ok, 1s"
+                    "Nightly run: pull: ok, 1 s; backup: ok, 1 s; aio-backup: ok, 1 s; updates: ok, 1 s"
                 )
             );
         } else {
@@ -322,7 +322,7 @@ fn a_failed_step_does_not_stop_the_night_and_the_alert_names_the_count() {
             .2
             .starts_with("AXIOM nightly run · 1 failed step(s)")
     );
-    assert!(sent[0].2.contains("✖ updates failed (exit 3) 1s"));
+    assert!(sent[0].2.contains("✖ updates failed (exit 3) 1 s"));
     assert_eq!(state::read(&rig.bench.paths).unwrap().status, "failed");
     let warned = rig.bench.log.text();
     assert!(
@@ -376,7 +376,7 @@ fn a_failed_timeshift_step_alerts_at_once_but_the_night_stays_ok() {
         (sent[1].0, sent[1].1.as_str()),
         (Level::Info, "AXIOM nightly run completed with a warning")
     );
-    assert!(sent[1].2.contains("⚠ timeshift warning (exit 1) 1s"));
+    assert!(sent[1].2.contains("⚠ timeshift warning (exit 1) 1 s"));
     assert!(sent[1].2.contains(
         "Timeshift snapshot failed: No space left. The updates ran without a fresh way back."
     ));
@@ -540,7 +540,7 @@ fn the_summary_marks_warnings_and_failures() {
     let summary = summarize(&results);
     assert_eq!(
         summary.text,
-        "backup: ok, 1m 40s; timeshift: WARNING (exit status 4), 5s; updates: FAILED (exit status 1), 1h 02m 05s"
+        "backup: ok, 1 min 40 s; timeshift: WARNING (exit status 4), 5 s; updates: FAILED (exit status 1), 1 h 2 min"
     );
     assert_eq!((summary.failed, summary.warned), (1, 1));
     assert_eq!(summarize(&[]).text, "");
@@ -550,7 +550,7 @@ fn the_summary_marks_warnings_and_failures() {
 fn the_restart_announcement_uses_the_layout_and_falls_back_to_the_summary() {
     let (text, html) = restart_announcement(
         "apt_package\tcurl|1|2\n",
-        Some("Nightly run: backup: ok, 1s"),
+        Some("Nightly run: backup: ok, 1 s"),
         "Restarting now; AIO and the services start again after boot.",
         "debian-server",
         "2026-12-10 03:04",
@@ -583,7 +583,7 @@ fn the_sample_message_is_the_documented_one() {
     assert!(
         message
             .text
-            .ends_with("debian-server · 2026-12-10 03:04 · took 12m 35s (sample)")
+            .ends_with("debian-server · 2026-12-10 03:04 · took 12 min 35 s (sample)")
     );
 }
 

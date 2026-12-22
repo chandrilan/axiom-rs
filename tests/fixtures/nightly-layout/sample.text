@@ -11,8 +11,8 @@ Nextcloud 35.0.2 → 35.0.3
 apt: 1 package (needrestart)
 Nextcloud apps: 2 apps (calendar 5.0.1, deck 1.16.0)
 
-Backup: 24.00 GB (233.32 MB new) · 1m 40s
-Steps: backup 1m 40s · updates 10m 43s · reboot 3s
+Backup: 24.00 GB (233.32 MB new) · 1 min 40 s
+Steps: backup 1 min 40 s · updates 10 min 43 s · reboot 3 s
 (sample)
 Also: AXIOM boot recovery completed
-debian-server · 2026-12-10 03:04 · took 12m 35s (sample)
+debian-server · 2026-12-10 03:04 · took 12 min 35 s (sample)

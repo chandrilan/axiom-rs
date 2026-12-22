@@ -71,9 +71,7 @@ impl Drop for Guard<'_> {
 }
 
 fn value(text: &str, key: &str) -> Option<i64> {
-    text.lines()
-        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-        .and_then(|v| v.trim().parse().ok())
+    crate::kv::field(text, key)?.trim().parse().ok()
 }
 
 /// The running full check: the marker exists and its process lives (a

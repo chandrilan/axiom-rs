@@ -23,11 +23,10 @@ fn rig() -> Rig {
     let bench = Bench::new();
     let mount = bench.paths.backup_mount();
     let export = bench.paths.offsite_export_dir();
-    for (_, folder) in REPOSITORIES {
-        std::fs::create_dir_all(mount.join(folder)).unwrap();
-        std::fs::create_dir_all(export.join(folder)).unwrap();
-        private(&export.join(folder));
-    }
+    let folder = DEFAULT_AIO_FOLDER;
+    std::fs::create_dir_all(mount.join(folder)).unwrap();
+    std::fs::create_dir_all(export.join(folder)).unwrap();
+    private(&export.join(folder));
     private(&export);
     std::fs::set_permissions(
         bench.paths.srv_dir(),
@@ -49,18 +48,17 @@ fn rig() -> Rig {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     bench.route(&format!("mountpoint -q -- {}", mount.display()), "");
-    for (_, folder) in REPOSITORIES {
-        bench.route_exit(
-            &format!("mountpoint -q -- {}", export.join(folder).display()),
-            1,
-            "",
-        );
-        let target = export.join(folder).display().to_string();
-        let source = mount.join(folder).display().to_string();
-        bench.route(&format!("mount --bind {source} {target}"), "");
-        bench.route(&format!("mount -o remount,bind,ro {target}"), "");
-        bench.route(&format!("umount {target}"), "");
-    }
+    let folder = DEFAULT_AIO_FOLDER;
+    bench.route_exit(
+        &format!("mountpoint -q -- {}", export.join(folder).display()),
+        1,
+        "",
+    );
+    let target = export.join(folder).display().to_string();
+    let source = mount.join(folder).display().to_string();
+    bench.route(&format!("mount --bind {source} {target}"), "");
+    bench.route(&format!("mount -o remount,bind,ro {target}"), "");
+    bench.route(&format!("umount {target}"), "");
     bench.route(&format!("rrsync -ro {}", export.display()), "");
     let locks = Locks::open(bench.paths.lock_dir()).unwrap();
     Rig {
