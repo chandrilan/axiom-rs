@@ -94,3 +94,7 @@ Bewusst nicht: eine Prüfung je Pfad (`borg list` über große Archive ist teuer
 ## Fluss eines verändernden Laufs
 
 1. `Locks::maintenance()` (belegt: Lauf überspringen), 2. `RunState::begin` (alter Marker: Abbruch), 3. Phasen mit `set_phase`, Werkzeuge über `Runner`, Ereignisse in `History`, Meldungen über `Notifier`, 4. `finish` nach geprüften Nachbedingungen, sonst `conclude` beim Beenden.
+
+## Prüfung mit echten Programmen (V-274)
+
+`make check` ersetzt jedes Programm durch Antworten. Das Zusammenspiel mit Docker, Compose, Borg, rsync und echten Mounts prüft `scripts/real-tests.sh` im GitHub-Workflow „real tests“: montags und von Hand (Actions → real tests → Run workflow), nur auf dem Wegwerf-Runner. Nextcloud AIO ist nicht dabei (Platzhalter in Szenario 2, AIO-Erfolgsmarker in Szenario 7), die Pi-Seite (`storage pull`) auch nicht.
