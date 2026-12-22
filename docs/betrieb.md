@@ -114,7 +114,7 @@ Die Jobs laufen im Takt (`axiom schedule`), nicht mehr per Cron. Welche Jobs sta
 
 Ein guter Pull meldet sich nicht selbst: sein Ergebnis steht im Nachtbericht des Servers (Zeile `Offsite:`). Der Bericht wartet dafür 20 Minuten, bei laufendem Pull bis zu 3 Stunden; danach kommt das Ergebnis als eigene Meldung „AXIOM offsite copy completed“ (V-189). Warnungen des Pi stehen im Alarmraum; ein gescheiterter Pull erst ab dem dritten in Folge, dann höchstens täglich und mit Entwarnung (V-188). Server und Pi brauchen dafür dieselbe neue Version; bis dahin fehlt nur die Ergebniszeile.
 
-Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite serve` ist der erzwungene Befehl des Pull-Benutzers und nicht für den Handgebrauch. Bleibt der Pull aus, meldet der Server nach `OFFSITE_PULL_OVERDUE_SECONDS`. Nach einem Neustart des Pi muss eine Person vor Ort die Backup-Platte einschalten.
+Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite serve` ist der erzwungene Befehl des Pull-Benutzers und nicht für den Handgebrauch. Bleibt der Pull aus, meldet der Server nach `OFFSITE_PULL_OVERDUE_SECONDS`. Nach einem Neustart des Pi muss eine Person vor Ort die Backup-Platte einschalten; ein fälliger Neustart wird deshalb nicht gemeldet, nur `axiom status` auf dem Pi zeigt ihn (`restart: due`).
 
 ## Aufbewahrung der Sicherungen
 

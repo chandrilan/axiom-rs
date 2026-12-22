@@ -780,16 +780,6 @@ pub(super) fn pi(ctx: &Ctx) -> Vec<CheckResult> {
             CheckResult::ok("pi:pull")
         });
     }
-    out.push(
-        if exists_or_link(&ctx.paths.root().join("run/reboot-required")) {
-            CheckResult::fail(
-                "pi:reboot-required",
-                "a restart is due (the Pi never restarts by itself; do it with a person at hand)",
-            )
-        } else {
-            CheckResult::ok("pi:reboot-required")
-        },
-    );
     if let Some(text) = super::system::succeeded_text(ctx, "vcgencmd", &["measure_temp"], 10) {
         let degrees: Option<f64> = text
             .trim()

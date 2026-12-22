@@ -161,15 +161,11 @@ pub fn run(
                     ));
                 }
             }
-            let due = env.paths.root().join("run/reboot-required").exists();
-            let mut body = format!(
+            let body = format!(
                 "{} package(s) updated: {changes}. {}",
                 plan.changes.len(),
                 policy.reason
             );
-            if due {
-                body.push_str(" A restart is due; this machine never restarts by itself.");
-            }
             if problems.is_empty() {
                 env.notify
                     .notify(Level::Info, "AXIOM apt updates completed", &body, None);

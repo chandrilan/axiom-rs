@@ -1615,7 +1615,8 @@ fn a_storage_node_is_checked_for_what_a_pi_keeps_and_not_for_services() {
         assert!(!keys.contains(&key), "{key}: {keys:?}");
     }
     assert!(detail(&results, "pi:pull").starts_with("the last pull failed 2 h ago"));
-    assert!(detail(&results, "pi:reboot-required").contains("restart is due"));
+    // V-263: a due restart needs a person on site; it is no finding.
+    assert!(!keys.contains(&"pi:reboot-required"), "{keys:?}");
 }
 
 #[test]

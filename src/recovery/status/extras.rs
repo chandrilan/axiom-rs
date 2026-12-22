@@ -183,6 +183,10 @@ pub fn pi(paths: &Paths, mount: &str, now: i64, out: &mut dyn Write) {
             }
         }
     }
+    // V-263: only here, for whoever is on site; no message asks for it.
+    if paths.root().join("run/reboot-required").exists() {
+        let _ = writeln!(out, "restart: due, can wait until someone is on site");
+    }
     let dump = paths.root().join("var/lib/offsite-disk-check/last-dump");
     match (
         state_value(&dump, "disk"),

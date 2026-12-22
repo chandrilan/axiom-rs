@@ -294,6 +294,20 @@ fn the_pi_shows_its_jobs_disk_and_snapshots() {
 }
 
 #[test]
+fn a_due_restart_of_the_pi_shows_in_the_status_only_while_it_is_due() {
+    // V-263
+    let bench = Bench::new();
+    let show = || {
+        let mut out = Vec::new();
+        extras::pi(&bench.paths, crate::pi::MOUNT, NOW, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+    assert!(!show().contains("restart:"));
+    bench.write("run/reboot-required", "");
+    assert!(show().contains("restart: due, can wait until someone is on site"));
+}
+
+#[test]
 fn the_server_shows_how_the_last_offsite_session_ended() {
     let bench = Bench::new();
     assert!(!report(&bench, false).contains("offsite-session:"));
