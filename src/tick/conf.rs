@@ -8,7 +8,7 @@
 use crate::paths::Paths;
 use crate::roles::{Role, Roles};
 use crate::schedule::{self, Catchup, EXAMPLES, Expr};
-use crate::scripts::Definition;
+use crate::scripts::{Definition, Problem};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -101,10 +101,6 @@ pub const SPECS: [Spec; 9] = [
     },
 ];
 
-/// Jobs that moved into scripts (V-268). A line that still names one does not
-/// make the file invalid while no `[[job]]` of that name exists.
-const MOVED: [&str; 3] = ["previews", "signups", "signups-rebuild"];
-
 /// Finds a job by name.
 #[must_use]
 pub fn spec(name: &str) -> Option<&'static Spec> {
@@ -118,10 +114,12 @@ pub struct Job {
     /// The `axiom` arguments that run the job.
     pub command: Vec<String>,
     /// The expression the job has without a line in `schedule.conf`: the
-    /// default of the spec or of its `[[job]]` table, or `off` if no role of
+    /// default of the spec or of the header of the script, or `off` if no role of
     /// this machine runs it.
     pub default_expr: String,
-    pub default_catchup: &'static str,
+    pub default_catchup: String,
+    /// The file of an own script; `None` for a job of AXIOM.
+    pub script: Option<PathBuf>,
     /// True if a role of this machine runs the job by default.
     pub relevant: bool,
     /// The expression as written (lower case).
@@ -136,7 +134,7 @@ impl Job {
         name: String,
         command: Vec<String>,
         default_expr: String,
-        default_catchup: &'static str,
+        default_catchup: String,
         relevant: bool,
     ) -> Self {
         Self {
@@ -146,9 +144,10 @@ impl Job {
             expr_text: default_expr.clone(),
             expr: schedule::parse(&default_expr).expect("default schedule parses"),
             default_expr,
+            catchup_text: default_catchup.clone(),
+            catchup: Catchup::parse(&default_catchup).expect("default catch-up parses"),
             default_catchup,
-            catchup_text: default_catchup.to_owned(),
-            catchup: Catchup::parse(default_catchup).expect("default catch-up parses"),
+            script: None,
         }
     }
 
@@ -159,30 +158,42 @@ impl Job {
             spec.name.to_owned(),
             spec.command.iter().map(|w| (*w).to_owned()).collect(),
             default_expr.to_owned(),
-            spec.default_catchup,
+            spec.default_catchup.to_owned(),
             relevant,
         )
     }
 
     fn own(definition: &Definition) -> Self {
-        Self::new(
-            definition.name.clone(),
-            ["job", "run", &definition.name].map(str::to_owned).to_vec(),
-            definition.time.clone(),
-            "0",
-            true,
-        )
+        Self {
+            script: Some(definition.file.clone()),
+            ..Self::new(
+                definition.name.clone(),
+                ["script", &definition.name].map(str::to_owned).to_vec(),
+                definition.time.clone(),
+                definition.catchup.clone(),
+                true,
+            )
+        }
     }
 }
 
 /// The schedules in force, and why the file was not used, if it was not.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// The built-in jobs, then those of `config.toml`.
+    /// The built-in jobs, then the own scripts.
     pub jobs: Vec<Job>,
     pub error: Option<String>,
-    /// Why the `[[job]]` tables of `config.toml` were not used.
+    /// Why the script folders are not known (`config.toml` is bad).
     pub job_error: Option<String>,
+    /// The script folders.
+    pub folders: Vec<PathBuf>,
+    /// Scripts and folders that cannot be used.
+    pub problems: Vec<Problem>,
+    /// Lines of the file for jobs that are not there (name, line). They are
+    /// kept: a script may be missing for a moment only.
+    pub unknown: Vec<(String, String)>,
+    /// Scripts that ran or were planned and are gone.
+    pub missing: Vec<String>,
 }
 
 static LINE: LazyLock<Regex> =
@@ -204,10 +215,14 @@ impl Config {
             jobs: SPECS.iter().map(|s| Job::built_in(s, roles)).collect(),
             error: None,
             job_error: None,
+            folders: Vec::new(),
+            problems: Vec::new(),
+            unknown: Vec::new(),
+            missing: Vec::new(),
         }
     }
 
-    /// Adds the jobs of `config.toml`.
+    /// Adds the own scripts.
     #[must_use]
     pub fn with_jobs(mut self, definitions: &[Definition]) -> Self {
         self.jobs.extend(definitions.iter().map(Job::own));
@@ -220,19 +235,49 @@ impl Config {
         paths.config_dir().join("schedule.conf")
     }
 
-    /// Reads `config.toml`'s jobs and `schedule.conf`; any error in the
-    /// latter gives all defaults and `error`.
+    /// Reads the script folders and `schedule.conf`; any error in the latter
+    /// gives all defaults and `error`.
     #[must_use]
     pub fn load(paths: &Paths) -> Self {
         let roles = Roles::read(paths);
-        let (definitions, job_error) = match crate::scripts::load(paths) {
-            Ok(definitions) => (definitions, None),
-            Err(error) => (Vec::new(), Some(error.message().to_owned())),
+        let (found, job_error) = match crate::scripts::load(paths) {
+            Ok(found) => (found, None),
+            Err(error) => (
+                crate::scripts::Found::default(),
+                Some(error.message().to_owned()),
+            ),
         };
+        let known = job_error.is_none() && !found.incomplete;
         let defaults = Self {
             job_error,
-            ..Self::defaults_for(roles).with_jobs(&definitions)
+            folders: found.folders,
+            problems: found.problems,
+            ..Self::defaults_for(roles).with_jobs(&found.jobs)
         };
+        let mut config = Self::read(paths, defaults);
+        // Where a folder cannot be read, nobody knows what is missing.
+        if known {
+            let mut names = crate::scripts::ever_run(paths);
+            for (name, line) in &config.unknown {
+                if line.ends_with("= off") {
+                    names.remove(name);
+                } else {
+                    names.insert(name.clone());
+                }
+            }
+            config.missing = names
+                .into_iter()
+                .filter(|name| {
+                    config.find(name).is_none()
+                        && !found.ignored.contains(name)
+                        && !config.problems.iter().any(|p| &p.name == name)
+                })
+                .collect();
+        }
+        config
+    }
+
+    fn read(paths: &Paths, defaults: Self) -> Self {
         let file = Self::file(paths);
         let Ok(meta) = fs::symlink_metadata(&file) else {
             return defaults;
@@ -305,16 +350,14 @@ impl Config {
             let captures = LINE.captures(&line).ok_or_else(expected)?;
             let (name, mut rest) = (captures[1].to_owned(), captures[2].to_owned());
             let Some(position) = self.jobs.iter().position(|j| j.name == name) else {
-                // A moved job, or an own job whose table cannot be read.
-                if MOVED.contains(&name.as_str()) || self.job_error.is_some() {
-                    continue;
-                }
-                return Err(expected());
+                self.unknown
+                    .push((name.clone(), format!("{name} = {rest}")));
+                continue;
             };
             if !seen.insert(name.clone()) {
                 return Err(format!("line {number}: {name} appears twice"));
             }
-            let mut catchup = self.jobs[position].default_catchup.to_owned();
+            let mut catchup = self.jobs[position].default_catchup.clone();
             if let Some(c) = CATCHUP.captures(&rest) {
                 let (expr, window) = (c[1].to_owned(), c[2].to_owned());
                 rest = expr;
@@ -352,7 +395,8 @@ impl Config {
         self.find(name).expect("known job")
     }
 
-    /// The text of the file: only the lines that differ from the defaults.
+    /// The text of the file: only the lines that differ from the
+    /// defaults, and those of scripts that are not there.
     #[must_use]
     pub fn render(&self) -> String {
         let mut out = String::from(
@@ -368,6 +412,10 @@ impl Config {
             if !same_catchup {
                 let _ = write!(out, " catchup {}", job.catchup_text);
             }
+            out.push('\n');
+        }
+        for (_, line) in &self.unknown {
+            out.push_str(line);
             out.push('\n');
         }
         out

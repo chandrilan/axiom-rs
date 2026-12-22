@@ -11,6 +11,7 @@ use crate::lock::{Locks, Mode};
 use crate::log::Logger;
 use crate::paths::Paths;
 use crate::schedule::{self, Catchup, Decision, EXAMPLES, Expr};
+use crate::ui::Style;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -46,6 +47,8 @@ pub struct Schedule<'a> {
     pub owner: OwnerCheck,
     /// How long a change waits for the tick (ten seconds in production).
     pub lock_wait: Duration,
+    /// How the overview looks (own scripts are dimmed on a terminal).
+    pub style: Style,
 }
 
 fn text(out: &mut dyn Write, line: &str) {
@@ -219,6 +222,9 @@ impl Schedule<'_> {
             ["run", rest @ ..] => self.run_now(rest.first().copied().unwrap_or("")),
             ["reset", rest @ ..] => self.reset(rest),
             [job] => self.show(job, out),
+            [job, word] if word.eq_ignore_ascii_case("default") && self.is_gone(job) => {
+                self.forget(job, out)
+            }
             [job, catchup, value] if catchup.eq_ignore_ascii_case("catchup") => {
                 self.set_catchup(job, value)
             }
@@ -238,27 +244,15 @@ impl Schedule<'_> {
                 "JOB", "SCHEDULE", "NEXT", "LAST SLOT"
             ),
         );
-        for job in &config.jobs {
+        for job in config.jobs.iter().filter(|job| job.script.is_none()) {
             // A job no role of this machine runs, still at its default
             // (off), only adds noise.
             if !job.relevant && job.expr_text == job.default_expr {
                 continue;
             }
-            let entry = state.job(&job.name);
-            let next = self
-                .pause_text(&entry)
-                .unwrap_or_else(|| self.next_text(job));
-            text(
-                out,
-                &format!(
-                    "{:<15} {:<30} {:<26} {}",
-                    job.name,
-                    job.expr_text,
-                    next,
-                    self.last_text(&entry)
-                ),
-            );
+            text(out, &self.row(job, &state));
         }
+        self.scripts(&config, &state, out);
         let status = fs::read_to_string(self.paths.run_dir().join("tick-status"));
         match status {
             Ok(status) => {
@@ -282,6 +276,91 @@ impl Schedule<'_> {
         Ok(())
     }
 
+    fn row(&self, job: &Job, state: &State) -> String {
+        let entry = state.job(&job.name);
+        let next = self
+            .pause_text(&entry)
+            .unwrap_or_else(|| self.next_text(job));
+        format!(
+            "{:<15} {:<30} {:<26} {}",
+            job.name,
+            job.expr_text,
+            next,
+            self.last_text(&entry)
+        )
+    }
+
+    /// The own scripts, set apart from the jobs of AXIOM (V-304).
+    fn scripts(&self, config: &Config, state: &State, out: &mut dyn Write) {
+        let own: Vec<&Job> = config.jobs.iter().filter(|j| j.script.is_some()).collect();
+        if own.is_empty()
+            && config.problems.is_empty()
+            && config.missing.is_empty()
+            && config.job_error.is_none()
+        {
+            return;
+        }
+        let folders: Vec<String> = config
+            .folders
+            .iter()
+            .map(|folder| folder.display().to_string())
+            .collect();
+        let title = format!("--- own scripts ({}) ---", folders.join(", "));
+        text(out, "");
+        text(out, &self.style.dim(&title));
+        for job in own {
+            text(out, &self.style.dim(&self.row(job, state)));
+            if let Some(script) = &job.script
+                && let Err(error) = crate::scripts::check_script(script, self.owner)
+            {
+                text(out, &format!("  cannot start: {}", error.message()));
+            }
+        }
+        for line in Self::script_problems(config) {
+            text(out, &format!("  {line}"));
+        }
+        text(out, "");
+    }
+
+    /// What is wrong with the own scripts, one line each.
+    fn script_problems(config: &Config) -> Vec<String> {
+        let gone = config.missing.iter().map(|name| gone_text(name));
+        config
+            .job_error
+            .iter()
+            .cloned()
+            .chain(config.problems.iter().map(|p| p.text.clone()))
+            .chain(gone)
+            .collect()
+    }
+
+    /// No job has this name, but `schedule.conf` or a past run knows it.
+    fn is_gone(&self, name: &str) -> bool {
+        let config = Config::load(self.paths);
+        config.find(name).is_none()
+            && (config.unknown.iter().any(|(n, _)| n == name)
+                || crate::scripts::ever_run(self.paths).contains(name))
+    }
+
+    /// `NAME default` for a script that is gone: nothing of it is kept.
+    fn forget(&self, name: &str, out: &mut dyn Write) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut config = self.config_for_change()?;
+        if config.unknown.iter().any(|(n, _)| n == name) {
+            config.unknown.retain(|(n, _)| n != name);
+            self.write_config(&config)?;
+        }
+        let mut state = State::read(&State::file(self.paths));
+        state.set(name, JobState::default());
+        self.write_state(&state)?;
+        crate::scripts::forget(self.paths, name, self.now)?;
+        self.logger.info(&format!(
+            "The schedule and the record of {name} are removed."
+        ));
+        text(out, &format!("{name}: forgotten"));
+        Ok(())
+    }
+
     fn show(&self, name: &str, out: &mut dyn Write) -> Result<()> {
         let config = Config::load(self.paths);
         let job = Self::job_named(&config, name)?;
@@ -300,6 +379,22 @@ impl Schedule<'_> {
                 job.default_catchup
             ),
         );
+        if let Some(script) = &job.script {
+            text(out, &format!("script:     {}", script.display()));
+            if let Err(error) = crate::scripts::check_script(script, self.owner) {
+                text(
+                    out,
+                    &format!("            cannot start: {}", error.message()),
+                );
+            }
+            text(
+                out,
+                &format!(
+                    "last run:   {}",
+                    crate::scripts::last_run(self.paths, name, self.now)
+                ),
+            );
+        }
         text(out, &format!("last slot:  {}", self.last_text(&entry)));
         if let Some(pause) = self.pause_text(&entry) {
             text(out, &format!("pause:      {pause}"));
@@ -395,13 +490,9 @@ impl Schedule<'_> {
     fn set_catchup(&self, name: &str, value: &str) -> Result<()> {
         let config = Config::load(self.paths);
         let job = Self::job_named(&config, name)?;
-        let default = job.default_catchup;
+        let default = job.default_catchup.clone();
         let value = value.to_lowercase();
-        let value = if value == "default" {
-            default.to_owned()
-        } else {
-            value
-        };
+        let value = if value == "default" { default } else { value };
         let window = Catchup::parse(&value).map_err(|_| {
             Error::usage(format!(
                 "Usage: axiom schedule {name} catchup 0|<N>h|<N>d|any|default (for example 2h)."
@@ -631,6 +722,9 @@ impl Schedule<'_> {
             };
             text(out, &format!("{:<15} {reply}", job.name));
         }
+        for line in Self::script_problems(&config) {
+            text(out, &line);
+        }
         if config.error.is_some() {
             return Err(Error::config(
                 "The schedule file is invalid; the tick uses the default schedules until it is fixed.",
@@ -711,6 +805,14 @@ impl Schedule<'_> {
     }
 }
 
+/// What the operator reads about a script that is gone.
+#[must_use]
+pub fn gone_text(name: &str) -> String {
+    format!(
+        "the script {name} is gone from the script folders; if that is meant: 'sudo axiom schedule {name} default'"
+    )
+}
+
 /// `30m`, `2h`, `3d` as seconds.
 fn parse_duration(text: &str) -> Option<i64> {
     let text = text.to_lowercase();
@@ -743,7 +845,7 @@ pub fn help() -> String {
 axiom schedule                         all jobs: schedule, next run, last slot and result; tick state
 axiom schedule JOB                     one job with its next five runs and its default
 axiom schedule JOB EXPRESSION          change the schedule, e.g. axiom schedule nightly 02:30
-axiom schedule JOB default             back to the default
+axiom schedule JOB default             back to the default; forgets a script that is gone
 axiom schedule JOB off [--force]       no runs by schedule (nightly and recovery-check need --force)
 axiom schedule JOB catchup DURATION    catch-up window: 0, 2h, 1d, any or default
 axiom schedule pause JOB|all [--for DURATION] [--reason TEXT]  no runs and no alarm for what is missed, until resume (or for 30m, 2h, 3d)
@@ -758,7 +860,9 @@ Expressions (upper or lower case; several times separated by ';', e.g. 06:00; 18
   day 1,15 07:00 jan,jul   on these days of the month (1 to 28), optionally only in these months
   every 10m at :05         every N minutes (1m to 720m) or hours (every 6h at :30), counted from midnight
   off                      no runs by schedule
-Jobs: {jobs}, and the [[job]] entries of config.toml.
+Jobs: {jobs}, and your own scripts: every *.sh and *.py in the folders of [scripts] in config.toml (default /opt/scripts).
+A line in the script sets its default: # axiom: time=mon 05:00 timeout=2h when-idle (also exclusive, alert-after=3, catchup=3h).
+File names in .axiomignore in the folder are not listed.
 "
     )
 }

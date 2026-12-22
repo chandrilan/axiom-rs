@@ -391,10 +391,6 @@ fn the_configuration_file_is_read_line_by_line() {
             "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, borg-check, tools-check, storage-pull, storage-scrub, storage-apt, github-mirror",
         ),
         (
-            "backup = 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, borg-check, tools-check, storage-pull, storage-scrub, storage-apt, github-mirror",
-        ),
-        (
             "nightly = 03:00\n\nnightly = 04:00\n",
             "line 3: nightly appears twice",
         ),
@@ -883,14 +879,13 @@ fn a_storage_node_starts_the_boot_disk_report_and_no_recovery() {
     assert!(!rig.log().contains("boot recovery"));
 }
 
-/// V-268: a `[[job]]` table is a job like the others.
+/// V-304: a script with a time in its header is a job like the others.
 #[test]
-fn an_own_job_is_scheduled_paused_and_started_like_a_built_in_one() {
+fn an_own_script_is_scheduled_and_started_like_a_built_in_job() {
     let rig = rig();
-    rig.bench.write(
-        "etc/axiom/config.toml",
-        "ROLES = [\"service-node\"]\n[[job]]\nname = \"demo\"\ntime = \"every 5m\"\n",
-    );
+    rig.bench
+        .write("opt/scripts/demo.sh", "# axiom: time=every 5m\n");
+    rig.bench.write("opt/scripts/quiet.sh", "true\n");
     rig.bench.write(
         STATE_DIR,
         &state_with(&["demo|2026-12-10T02:55|1|started|"]),
@@ -899,47 +894,59 @@ fn an_own_job_is_scheduled_paused_and_started_like_a_built_in_one() {
     let call = rig
         .calls()
         .into_iter()
-        .find(|c| c.2 == ["job", "run", "demo"])
+        .find(|c| c.2 == ["script", "demo"])
         .expect("started");
     assert!(
         call.1
             .contains(&("AXIOM_TICK_JOB".to_owned(), "demo".to_owned()))
     );
     assert_eq!(rig.state().job("demo").result, "started");
+    assert!(rig.calls().iter().all(|c| c.2 != ["script", "quiet"]));
 }
 
 #[test]
-fn lines_of_moved_jobs_do_not_spoil_the_schedule_file() {
-    let text = "signups = every 1m\nsignups-rebuild = sun 05:30\nnightly = 02:30\n";
-    let config = Config::parse(text).unwrap();
+fn a_line_for_a_script_that_is_not_there_spoils_nothing_and_is_kept() {
+    let rig = rig();
+    rig.bench.write(
+        "etc/axiom/schedule.conf",
+        "demo = 04:00 catchup 3h\nold = off\nnightly = 02:30\n",
+    );
+    let config = Config::load(&rig.bench.paths);
+    assert_eq!(config.error, None);
     assert_eq!(config.job("nightly").expr_text, "02:30");
-    assert!(config.find("signups").is_none());
-    let own = crate::scripts::parse(
-        &"[[job]]\nname = \"signups\"\ntime = \"off\"\n"
-            .parse()
-            .unwrap(),
-        "config.toml",
-    )
-    .unwrap();
-    let config = Config::defaults_for(crate::roles::Roles::ALL)
-        .with_jobs(&own)
-        .apply(text)
-        .unwrap();
-    assert_eq!(config.job("signups").expr_text, "every 1m");
-    assert!(config.render().contains("signups = every 1m\n"));
+    assert_eq!(config.missing, ["demo"]);
+    let text = config.render();
+    assert!(
+        text.contains("demo = 04:00 catchup 3h\nold = off\n"),
+        "{text}"
+    );
+    // The script is back: its line counts again.
+    let script = rig
+        .bench
+        .write("opt/scripts/demo.sh", "# axiom: time=05:00 catchup=1h\n");
+    let config = Config::load(&rig.bench.paths);
+    assert_eq!(config.job("demo").expr_text, "04:00");
+    assert_eq!(config.job("demo").default_catchup, "1h");
+    assert!(config.missing.is_empty());
+    // A bad header is reported once, not also as a missing script.
+    std::fs::write(script, "# axiom: time=x\n").unwrap();
+    let config = Config::load(&rig.bench.paths);
+    assert!(config.missing.is_empty() && config.problems.len() == 1);
+    assert!(config.render().contains("demo = 04:00"));
 }
 
 #[test]
-fn a_bad_job_table_keeps_the_rest_of_the_schedule_in_force() {
+fn a_bad_folder_list_keeps_the_schedule_and_the_lines_of_the_scripts() {
     let rig = rig();
     rig.bench.write(
         "etc/axiom/config.toml",
-        "ROLES = [\"service-node\"]\n[[job]]\nname = \"demo\"\n",
+        "ROLES = [\"service-node\"]\n[scripts]\nfolders = 1\n",
     );
     rig.bench
         .write("etc/axiom/schedule.conf", "demo = 04:00\nnightly = 02:30\n");
     let config = Config::load(&rig.bench.paths);
     assert_eq!(config.error, None);
-    assert!(config.job_error.unwrap().contains("time is missing"));
-    assert_eq!(config.jobs.iter().filter(|j| j.name == "demo").count(), 0);
+    assert!(config.job_error.as_ref().unwrap().contains("folders must"));
+    assert!(config.missing.is_empty());
+    assert!(config.render().contains("demo = 04:00\n"));
 }

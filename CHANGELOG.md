@@ -2,7 +2,11 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## 0.10.0 (open)
+## 0.10.0 (2026-12-22)
+
+### Before the update
+- Own scripts: every script needs its `# axiom:` line first, 0.9.1 ignores it (`docs/configuration.md`, Own scripts). `[[job]]` tables are no longer read; after the update delete them from `config.toml`. (V-304)
+- Server: `sudo rm -f /var/lib/axiom/previews-state`. (V-306)
 
 ### New
 - **Nextcloud AIO:** `AIO_ENABLED = false` for a server without Nextcloud AIO; without the setting everything stays as it is. `axiom check` warns if switch and machine do not fit together. Update the Pi before switching it off. (V-298)
@@ -11,9 +15,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **DynDNS:** `DYNDNS_UPDATE_URL` for another provider with the dyndns2 protocol and `DYNDNS_ROUTER` for another router (or `"off"`); without them INWX and `fritz.box` as before. Messages say "the DynDNS provider" instead of "INWX". (V-297)
 
 ### Changed
+- **Schedule:** Your own scripts are found instead of entered: every `*.sh` and `*.py` in the folders of `[scripts]` (default `/opt/scripts`) is in `axiom schedule`, below the jobs of AXIOM. A line `# axiom: time=mon 05:00 timeout=2h` in the script sets its defaults and plans it; changes stay in `schedule.conf`. `.axiomignore` hides files. `[[job]]` and `axiom job` are gone. The monitor reports scripts with a bad header or that are gone (`script:NAME`). (V-304)
 - **Configuration:** An error in a TOML file names the line, and a key that is there twice its name and both lines; never a value. (V-295)
 
 ### Fixed
+- **Schedule:** A line in `schedule.conf` for a job that does not exist no longer switches the whole file off, and a change no longer drops the lines of own jobs that cannot be read at the moment. (V-304)
 - **Checks:** `axiom check` no longer warns about `upstream-*`, a file of AXIOM's own, and for leftovers of removed features it names the command that deletes them. (V-294)
 
 ### Docs
@@ -22,6 +28,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **File names:** `docs/betrieb.md` is now `docs/operations.md`, `docs/konfiguration.md` is now `docs/configuration.md`. (V-300)
 
 ### Internal
+- **Commands:** The old command names of 0.8 and the leftovers of the jobs that became scripts are removed. (V-306)
 - **CI:** `check` also runs for pull requests, such as Dependabot's security updates. (V-301)
 - **CI:** The workflow `secrets` runs `gitleaks` over the whole history at every push. (V-291)
 - **Tests:** "real tests" run a killed backup, the recovery and the offsite pull once with `AIO_ENABLED = false`. (V-299)

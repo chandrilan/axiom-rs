@@ -330,11 +330,12 @@ fn collect_jobs(ctx: &Arc<Ctx>, independent_only: bool) -> Vec<CheckResult> {
     out
 }
 
-/// Keys of checks whose set is not fixed (the findings of `health`): one
+/// Keys of checks whose set is not fixed (the findings of `health`, the own
+/// scripts): one
 /// that failed before and is gone now has ended, so it gets a passing result
 /// and the recovery is announced like any other.
 /// Each is `(key prefix, name of the job that reports them)`.
-pub const DYNAMIC_PREFIXES: [(&str, &str); 1] = [("health:", "health")];
+pub const DYNAMIC_PREFIXES: [(&str, &str); 2] = [("health:", "health"), ("script:", "tick")];
 
 /// Adds a passing result for every tracked key of a dynamic domain that this
 /// run no longer reports.

@@ -54,7 +54,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 
 - **Own tick instead of a systemd timer per job:** AXIOM decides about catching up, deferral and daylight saving time. Jobs run in a `systemd-run --scope` (V-046): a scope runs the program itself, so the inherited job lock stays open; a transient service would not get the file descriptor. `TICK_SYSTEMD_SCOPE = false` switches it off.
 - **Repeated hour (V-074):** the second pass carries the suffix `#2` in the slot text, so that `every 1h` runs in both; daily and weekly jobs compare only the local time and run once.
-- **Own jobs instead of built-in special cases (V-268):** one script per task in `/opt/scripts` (owned by root), table `[[job]]`. `exclusive` holds the maintenance lock, `alert_after` sets the number of failures before the alert.
+- **Own scripts instead of built-in special cases (V-268, V-304):** every `*.sh` and `*.py` in the script folders is a job; its defaults stand in its `# axiom:` header, so script and schedule cannot drift apart, and only what the operator changes is in `schedule.conf`. A script with a time is on without a further step (operator 2026-12-22): whoever can write into the folder is root anyway. `exclusive` holds the maintenance lock, `alert-after` sets the number of failures before the alert.
 
 ## Backup
 

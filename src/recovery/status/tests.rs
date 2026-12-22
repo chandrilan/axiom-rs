@@ -28,6 +28,7 @@ fn report(bench: &Bench, docker: bool) -> String {
         now: NOW,
         owner: OwnerCheck::Ignore,
         lock_wait: Duration::from_millis(10),
+        style: crate::ui::Style::PLAIN,
     };
     let status = Status {
         paths: &bench.paths,

@@ -83,7 +83,7 @@ impl Paths {
         self.join("etc/axiom/versions.d")
     }
 
-    /// The operator's own scripts (V-268).
+    /// The default folder of the operator's own scripts (V-268).
     #[must_use]
     pub fn scripts_dir(&self) -> PathBuf {
         self.join("opt/scripts")

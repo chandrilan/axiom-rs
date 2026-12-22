@@ -14,7 +14,7 @@ const JOBS: &[(&str, &[&str])] = &[
     ("github-mirror", &[]),
     ("timeshift", &[]),
     ("storage", &[]),
-    ("job", &["run"]),
+    ("script", &[]),
     ("aio", &["backup"]),
     ("reboot", &["run"]),
     ("monitor", &["run"]),

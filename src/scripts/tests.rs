@@ -1,4 +1,4 @@
-//! Tests of the own jobs (V-268), with the script's process replayed.
+//! Tests of the own scripts (V-268, V-304), with the script's process replayed.
 
 use super::*;
 use crate::exec::RoutedRunner;
@@ -14,6 +14,7 @@ struct Rig {
     runner: RoutedRunner,
     locks: Locks,
     call: String,
+    script: PathBuf,
 }
 
 impl Rig {
@@ -21,15 +22,20 @@ impl Rig {
         let bench = Bench::new();
         let script = bench.write("opt/scripts/demo.sh", "true\n");
         fs::set_permissions(bench.paths.scripts_dir(), fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(script, fs::Permissions::from_mode(0o644)).unwrap();
-        let call = format!("/bin/bash {}", file(&bench.paths, "demo").display());
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+        let call = format!("/bin/bash {}", script.display());
         let locks = Locks::open(bench.paths.lock_dir()).unwrap();
         Self {
             bench,
             runner: RoutedRunner::new(),
             locks,
             call,
+            script,
         }
+    }
+
+    fn demo(&self) -> Definition {
+        definition(self.script.clone())
     }
 
     fn exits(&self, code: i32, text: &str) {
@@ -59,9 +65,11 @@ impl Rig {
     }
 }
 
-fn demo() -> Definition {
+fn definition(file: PathBuf) -> Definition {
     Definition {
         name: "demo".to_owned(),
+        file,
+        catchup: "0".to_owned(),
         time: "every 5m".to_owned(),
         timeout: DEFAULT_TIMEOUT,
         when_idle: false,
@@ -77,75 +85,140 @@ fn by_tick() -> Tick {
     }
 }
 
-fn parsed(text: &str) -> Result<Vec<Definition>> {
-    parse(&text.parse().unwrap(), "config.toml")
+fn parsed(text: &str) -> std::result::Result<Definition, String> {
+    header("demo", Path::new("/s/demo.sh"), text)
 }
 
 #[test]
-fn a_table_gives_a_job_with_its_defaults() {
-    assert_eq!(
-        parsed("[[job]]\nname = \"demo\"\ntime = \"Every 5m\"\n").unwrap(),
-        [demo()]
-    );
-    let job = &parsed(
-        "[[job]]\nname = \"a-2\"\ntime = \"sun 05:30\"\ntimeout = \"90s\"\nwhen_idle = true\nexclusive = true\nalert_after = 3\n",
+fn a_header_gives_the_defaults_of_a_script() {
+    let plain = definition(PathBuf::from("/s/demo.sh"));
+    assert_eq!(parsed("time=Every 5m").unwrap(), plain);
+    assert_eq!(parsed("").unwrap().time, "off");
+    let job = parsed(
+        " time=mon,thu 05:00; 18:00 timeout=90s when-idle exclusive alert-after=3 catchup=3h",
     )
-    .unwrap()[0];
+    .unwrap();
+    assert_eq!(job.time, "mon,thu 05:00; 18:00");
     assert_eq!(job.timeout, Duration::from_secs(90));
+    assert_eq!(job.catchup, "3h");
     assert!(job.when_idle && job.exclusive && job.alert_after == 3);
 }
 
 #[test]
-fn a_bad_table_is_named() {
+fn a_bad_header_is_named() {
     for (text, expected) in [
-        ("job = 1", "list of [[job]]"),
-        ("[[job]]\nname = \"Demo\"\ntime = \"off\"", "name must be"),
-        (
-            "[[job]]\nname = \"nightly\"\ntime = \"off\"",
-            "taken by AXIOM",
-        ),
-        ("[[job]]\nname = \"all\"\ntime = \"off\"", "taken by AXIOM"),
-        ("[[job]]\nname = \"a\"", "time is missing"),
-        ("[[job]]\nname = \"a\"\ntime = \"often\"", "time: expected"),
-        (
-            "[[job]]\nname = \"a\"\ntime = \"off\"\ntimeout = \"2d\"",
-            "timeout must be",
-        ),
-        (
-            "[[job]]\nname = \"a\"\ntime = \"off\"\nwhen_idle = 1",
-            "when_idle must be",
-        ),
-        (
-            "[[job]]\nname = \"a\"\ntime = \"off\"\nalert_after = 0",
-            "alert_after must be",
-        ),
-        (
-            "[[job]]\nname = \"a\"\ntime = \"off\"\ncommand = \"x\"",
-            "unknown key command",
-        ),
-        (
-            "[[job]]\nname = \"a\"\ntime = \"off\"\n[[job]]\nname = \"a\"\ntime = \"off\"",
-            "duplicate name",
-        ),
+        ("mon 05:00", "unknown word 'mon'"),
+        ("time=often", "time: expected"),
+        ("time=05:00 when-idel", "time: expected"),
+        ("when-idle 05:00", "unknown word '05:00'"),
+        ("when-idle=yes", "unknown option 'when-idle'"),
+        ("timeout=2d", "timeout must be"),
+        ("alert-after=0", "alert-after must be"),
+        ("catchup=soon", "catchup must be"),
+        ("command=x", "unknown option 'command'"),
+        ("time=off time=05:00", "time is there twice"),
     ] {
         let error = parsed(text).unwrap_err();
-        assert!(
-            error.message().contains(expected),
-            "{text}: {}",
-            error.message()
-        );
+        assert!(error.contains(expected), "{text}: {error}");
     }
+}
+
+fn names(found: &Found) -> Vec<&str> {
+    found.jobs.iter().map(|job| job.name.as_str()).collect()
+}
+
+#[test]
+fn a_folder_lists_its_scripts_but_no_libraries_and_no_ignored_files() {
+    let bench = Bench::new();
+    assert_eq!(load(&bench.paths).unwrap().jobs, []);
+    for (file, text) in [
+        (
+            "b.sh",
+            "#!/bin/bash\n# About it.\n# axiom: time=mon 05:00\n",
+        ),
+        ("a.py", "#!/usr/bin/env python3\n# axiom: time=every 1h\n"),
+        ("plain.sh", "true\n"),
+        ("test.sh", "# axiom: broken\n"),
+        ("README.md", "# axiom: time=05:00\n"),
+        ("lib/helper.sh", "# axiom: time=05:00\n"),
+        ("my_lib.sh", "true\n"),
+        (".axiomignore", "# not for the schedule\n\ntest.sh\n"),
+    ] {
+        bench.write(&format!("opt/scripts/{file}"), text);
+    }
+    let found = load(&bench.paths).unwrap();
+    assert_eq!(names(&found), ["a", "b", "plain"]);
+    assert_eq!(found.jobs[1].time, "mon 05:00");
+    assert_eq!(found.jobs[2].time, "off");
+    assert!(found.ignored.contains("test"));
+    // A bad name without a time is only a hint.
+    assert_eq!(found.problems.len(), 1);
+    assert!(found.problems[0].name == "my_lib" && !found.problems[0].alert);
+}
+
+#[test]
+fn what_cannot_be_a_job_is_a_problem_and_the_rest_goes_on() {
+    let bench = Bench::new();
+    let header = "# axiom: time=05:00\n";
+    for file in ["good.sh", "nightly.sh", "check.sh", "two.sh", "two.py"] {
+        bench.write(&format!("opt/scripts/{file}"), header);
+    }
+    bench.write("opt/scripts/bad.sh", "# axiom: time=sometimes\n");
+    let found = load(&bench.paths).unwrap();
+    assert_eq!(names(&found), ["good"]);
+    let mut bad: Vec<&str> = found.problems.iter().map(|p| p.name.as_str()).collect();
+    bad.sort_unstable();
+    assert_eq!(bad, ["bad", "check", "nightly", "two"]);
+    assert!(found.problems.iter().all(|p| p.alert));
+}
+
+#[test]
+fn the_folders_come_from_the_configuration() {
+    let bench = Bench::new();
+    let one = bench.write("one/a.sh", "# axiom: time=05:00\n");
+    bench.write("two/b.sh", "true\n");
+    let root = one.parent().unwrap().parent().unwrap().to_owned();
+    let config = |folders: &str| {
+        bench.write(
+            "etc/axiom/config.toml",
+            &format!("[scripts]\nfolders = [{folders}]\n"),
+        );
+        load(&bench.paths)
+    };
+    let path = |name: &str| format!("\"{}\"", root.join(name).display());
+    let found = config(&format!("{}, {}", path("one"), path("two"))).unwrap();
+    assert_eq!(names(&found), ["a", "b"]);
+    assert!(found.problems.is_empty() && !found.incomplete);
+    let found = config(&format!("{}, {}", path("one"), path("gone"))).unwrap();
+    assert_eq!(names(&found), ["a"]);
+    assert!(found.incomplete && found.problems[0].alert);
+    for (folders, expected) in [
+        ("1", "absolute paths"),
+        ("\"scripts\"", "absolute paths"),
+        ("\"/a/../b\"", "absolute paths"),
+        ("\"/a\", \"/a\"", "there twice"),
+    ] {
+        let error = config(folders).unwrap_err();
+        assert!(error.message().contains(expected), "{}", error.message());
+    }
+}
+
+#[test]
+fn a_python_script_runs_with_python_in_its_folder() {
+    let rig = Rig::new();
+    let script = rig.bench.write("opt/scripts/demo.py", "pass\n");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+    let call = format!("/usr/bin/python3 {}", script.display());
+    crate::aio::tests::answer(&rig.runner, &call, 0, "");
+    assert!(rig.run(&definition(script), &by_tick()));
+    assert_eq!(rig.runner.calls().len(), 1);
 }
 
 #[test]
 fn a_script_others_may_write_is_never_started() {
     let rig = Rig::new();
-    fs::set_permissions(
-        file(&rig.bench.paths, "demo"),
-        fs::Permissions::from_mode(0o666),
-    )
-    .unwrap();
-    assert!(!rig.run(&demo(), &by_tick()));
+    fs::set_permissions(&rig.script, fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(!rig.run(&rig.demo(), &by_tick()));
     assert!(rig.runner.calls().is_empty());
     assert_eq!(rig.subjects(), ["AXIOM job demo is failing"]);
 }
@@ -155,7 +228,7 @@ fn a_failure_alerts_once_after_the_threshold_and_says_when_it_is_over() {
     let rig = Rig::new();
     let job = Definition {
         alert_after: 3,
-        ..demo()
+        ..rig.demo()
     };
     rig.exits(1, "broken\n");
     for _ in 0..5 {
@@ -169,9 +242,9 @@ fn a_failure_alerts_once_after_the_threshold_and_says_when_it_is_over() {
 
     let rig2 = Rig::new();
     rig2.exits(1, "broken\n");
-    assert!(!rig2.run(&demo(), &by_tick()));
+    assert!(!rig2.run(&rig2.demo(), &by_tick()));
     rig2.exits(0, "");
-    assert!(rig2.run(&demo(), &by_tick()));
+    assert!(rig2.run(&rig2.demo(), &by_tick()));
     assert_eq!(
         rig2.subjects(),
         ["AXIOM job demo is failing", "AXIOM job demo recovered"]
@@ -182,7 +255,7 @@ fn a_failure_alerts_once_after_the_threshold_and_says_when_it_is_over() {
 fn exit_75_defers_without_counting_a_failure() {
     let rig = Rig::new();
     rig.exits(LATER, "");
-    assert!(rig.run(&demo(), &by_tick()));
+    assert!(rig.run(&rig.demo(), &by_tick()));
     assert!(defer::pending(&rig.bench.paths, "demo").is_some());
     assert!(rig.subjects().is_empty());
     assert_eq!(last_run(&rig.bench.paths, "demo", NOW), "none yet");
@@ -193,7 +266,7 @@ fn a_job_that_waits_does_not_start_during_maintenance() {
     let rig = Rig::new();
     let job = Definition {
         when_idle: true,
-        ..demo()
+        ..rig.demo()
     };
     let held = rig.locks.maintenance().unwrap().unwrap();
     assert!(rig.run(&job, &by_tick()));

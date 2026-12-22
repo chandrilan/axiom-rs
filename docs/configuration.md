@@ -193,7 +193,7 @@ paths = ["/etc/axiom"]
 
 ## Schedule
 
-The defaults are in the code; `schedule.conf` holds only deviations. A file with an error is ignored as a whole and all defaults apply, because a typo must never stop the backup.
+The defaults are in the code; `schedule.conf` holds only deviations. A file with an error is ignored as a whole and all defaults apply, because a typo must never stop the backup. A line for a job that does not exist is reported and kept, it spoils nothing.
 
 | Job | Default | Catch-up window |
 |-----|---------|-----------------|
@@ -203,7 +203,7 @@ The defaults are in the code; `schedule.conf` holds only deviations. A file with
 | `github-mirror` | hourly (:17) | – |
 | `borg-check` | Sundays 06:00 | 24 h |
 | `tools-check` | 1st of Jan, Apr, Jul, Oct 07:00 | any |
-| own jobs ([below](#own-jobs-job-and-optscripts)) | `time` of the table | – |
+| own scripts ([below](#own-scripts)) | from the header of the script | from the header, else – |
 
 ```sh
 axiom schedule                            # all jobs: schedule, next run, last slot and result
@@ -213,7 +213,7 @@ axiom schedule nightly default            # back to the default
 axiom schedule nightly catchup 3h         # catch-up window (0, 2h, 1d, any, default)
 axiom schedule pause borg-check --for 3d --reason "Import"   # without --for until resume
 axiom schedule resume borg-check
-axiom schedule run previews               # own job; start now, as the tick would
+axiom schedule run previews               # start now, as the tick would (here an own script)
 axiom schedule check                      # check the file and show what the tick would do now
 ```
 
@@ -221,24 +221,44 @@ axiom schedule check                      # check the file and show what the tic
 
 Expressions: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 07:00 jan,jul`, `day last 03:00`, `every 10m at :05`, `every 6h at :30`, `off`. Several times are separated by `;`. The catch-up window says how late a missed run is still made up.
 
-## Own jobs (`[[job]]` and `/opt/scripts`)
+## Own scripts
 
-A task is a file `/opt/scripts/NAME.sh` plus a table in `config.toml` (below the plain keys):
+AXIOM runs your own scripts like its built-in jobs. Every `*.sh` (run with `bash`) and `*.py` (run with `python3`) directly in a script folder is a job, called like the file without its ending. `axiom schedule` lists them below its own jobs. The folders are in `config.toml`; without the table it is `/opt/scripts`:
 
 ```toml
-[[job]]
-name = "previews"          # file name without .sh; a-z, 0-9, -
-time = "every 5m"          # expressions as above; `axiom schedule` changes them
-timeout = "1h"             # e.g. 90s, 30m, 2h; at most 24h; default 1h
-when_idle = true           # waits while maintenance runs or is unfinished
-exclusive = false          # like when_idle, and keeps maintenance out while the script runs
-alert_after = 3            # failures in a row before an alert; default 1
+[scripts]
+folders = ["/opt/scripts", "/opt/more-scripts"]
 ```
 
-- AXIOM starts the script with `bash` as root in `/opt/scripts`, with `AXIOM_JOB=NAME`. Folder and file must belong to root and be writable by no one else.
-- Exit **0**: good. **75**: "not now", the tick tries again every minute, nothing counts as failure. Anything else: failure; after `alert_after` in a row one alert, after the next success an all-clear. The output goes to the log.
-- Pause, catch-up, monitor (`job:NAME`, `schedule:NAME`) and `axiom status` work as for built-in jobs. `axiom job list` shows whether each script can start; `sudo axiom job run NAME` runs it in the terminal.
+**Defaults** stand in a comment within the first 20 lines of the script. A script with a time is planned as soon as it lies in the folder; one without is listed as `off`.
+
+```sh
+#!/usr/bin/env bash
+# axiom: time=mon 05:00 timeout=2h when-idle
+```
+
+| Option | Meaning | Default |
+|--------|---------|---------|
+| `time=` | expressions as above | `off` |
+| `catchup=` | how late a missed run is made up: `0`, `3h`, `1d`, `any` | `0` |
+| `timeout=` | the script is stopped after this time: `90s`, `30m`, `2h`; at most `24h` | `1h` |
+| `alert-after=` | failures in a row before an alert, 1 to 1000 | `1` |
+| `when-idle` | waits while maintenance runs or is unfinished | no |
+| `exclusive` | like `when-idle`, and keeps maintenance out while the script runs | no |
+
+**Changes** of time and catch-up (`axiom schedule NAME "sun 04:00"`, `off`, `default`) go into `schedule.conf`; AXIOM never writes into a script. The other options are changed in the header.
+
+**Not a job:** subfolders (libraries belong there), other endings, and the file names in `.axiomignore` in the folder, one per line, `#` for comments.
+
+Rules for a script:
+
+- The name is 1 to 32 of `a-z`, `0-9` and `-`, a letter first, no name of a built-in job and no word of `axiom schedule` (`all`, `check`, `help`, `pause`, `reset`, `resume`, `run`, `show`). Two scripts with one name do not start.
+- Folder and file belong to root and are writable by no one else; no symbolic links. The script runs as root in its folder, with `AXIOM_JOB=NAME`; the executable bit is not needed.
+- Exit **0**: good. **75**: "not now", the tick tries again every minute, nothing counts as failure. Anything else: failure; after `alert-after` in a row one alert, after the next success an all-clear. The output goes to the log.
+- It ends by itself and asks nothing: there is no terminal.
 - Own messages: `axiom notify send info|both|alert "Subject" "Text"` (`both` = Matrix and mail). Secrets are redacted, control characters removed.
+
+The monitor reports a bad header, a folder that cannot be read and a script that ran or was changed and is gone (`script:NAME`). If it is gone on purpose: `sudo axiom schedule NAME default`.
 
 ## One shared Borg repository
 

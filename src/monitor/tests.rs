@@ -966,6 +966,15 @@ fn tick_problems_and_missing_status() {
             .starts_with("the slot 2026-12-10T03:00 of nightly was missed")
     );
     assert!(find(&results, "schedule:dyndns").ok);
+    assert!(results.iter().all(|r| !r.key.starts_with("script:")));
+    // V-304: a script that should run and cannot.
+    b.write("opt/scripts/bad.sh", "# axiom: time=x\n");
+    b.write("opt/scripts/my_lib.sh", "true\n");
+    b.write("var/lib/axiom/script-state-gone", "format=1\nstatus=ok\n");
+    let results = run_checks(&b, false);
+    assert!(detail(&results, "script:bad").contains("bad '# axiom:' line"));
+    assert!(detail(&results, "script:gone").contains("is gone"));
+    assert!(results.iter().all(|r| r.key != "script:my_lib"));
     std::fs::remove_file(b.dir.path().join("run/axiom/tick-status")).unwrap();
     let results = run_checks(&b, false);
     assert!(detail(&results, "tick:heartbeat").starts_with("the tick has not run since the boot"));

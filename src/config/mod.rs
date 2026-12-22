@@ -324,10 +324,10 @@ fn dyndns_hosts(
     hosts
 }
 
-/// The tables of `config.toml` that hold the lists (`backup`, `compose`,
+/// The tables of `config.toml` that hold the lists (`scripts`, `backup`, `compose`,
 /// `service`, `healthcheck`, `monitor`, `updates`).
 const LIST_TABLES: [&str; 7] = [
-    "job",
+    "scripts",
     "backup",
     "healthcheck",
     "compose",

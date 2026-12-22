@@ -43,15 +43,6 @@ pub(super) fn dispatch(
         let _ = write!(out, "{text}");
         return 0;
     }
-    // V-255: an old name only says where the command is now.
-    if let Some(new) = moved(&words) {
-        let _ = writeln!(
-            err,
-            "axiom: ERROR: 'axiom {}' is now 'axiom {new}'.",
-            words.join(" ")
-        );
-        return 2;
-    }
     let roles = crate::roles::Roles::read(paths);
     // The Pi has no AIO and no containers: there `updates` is apt alone.
     let pi_only = roles.has(crate::roles::Role::Storage) && !roles.has(crate::roles::Role::Service);
@@ -66,7 +57,6 @@ pub(super) fn dispatch(
     if let [name] = words.as_slice()
         && let Some(sub) = match *name {
             "aio" | "dyndns" | "github-mirror" | "timeshift" => Some("status"),
-            "job" => Some("list"),
             "reboot" => Some("evaluate"),
             "updates" => Some(if pi_only { "simulate" } else { "check" }),
             _ => None,
@@ -219,8 +209,7 @@ pub(super) fn dispatch(
         | ["dyndns", "update" | "status"]
         | ["dyndns", "update", "--force"]
         | ["github-mirror", "run" | "status"]
-        | ["job", "list"]
-        | ["job", "run", _] => root_command(&words, paths, owner, debug, clock, out, err),
+        | ["script", _] => root_command(&words, paths, owner, debug, clock, out, err),
         ["backup", "coverage", "--ignore", path, reason] => finish(
             err,
             with_root_text(paths, owner, out, || {
@@ -484,7 +473,12 @@ pub(super) fn dispatch(
             let result = (|| {
                 require_root(owner)?;
                 let target: &mut dyn Write = if json { &mut buffer } else { out };
-                ops::schedule(paths, owner, debug, clock, rest, target)
+                let style = if json {
+                    crate::ui::Style::PLAIN
+                } else {
+                    crate::ui::Style::stdout()
+                };
+                ops::schedule(paths, owner, debug, clock, rest, style, target)
             })();
             match result {
                 Ok(()) => {
@@ -572,38 +566,6 @@ pub(super) fn dispatch(
             2
         }
     }
-}
-
-/// Where an old name of a command is now (V-255); kept for one release.
-pub(super) fn moved(words: &[&str]) -> Option<String> {
-    let with = |new: &str, rest: &[&str]| {
-        let mut all = vec![new];
-        all.extend_from_slice(rest);
-        all.join(" ")
-    };
-    Some(match words {
-        ["borg"] => "backup check".to_owned(),
-        ["borg", "check", rest @ ..] => with("backup check", rest),
-        ["backup", "aio"] | ["backup", "aio", "status"] => "aio status".to_owned(),
-        ["backup", "aio", "run", rest @ ..] => with("aio backup", rest),
-        ["aio", verb @ ("start" | "stop")] => format!("{verb} aio"),
-        ["storage", "accept"] => "health accept".to_owned(),
-        ["storage", "check", rest @ ..] => with("disk-check", rest),
-        ["lists", ..] => "check --config".to_owned(),
-        ["tools"] | ["tools", "status"] => "versions tools".to_owned(),
-        ["tools", "check"] => "versions tools check".to_owned(),
-        ["upgrade-notes", rest @ ..] => with("versions notes", rest),
-        ["state"] | ["state", "show"] => "status --state".to_owned(),
-        ["state", "show", "--json"] => "status --state --json".to_owned(),
-        ["apt"] => "updates run --only system --dry-run".to_owned(),
-        ["apt", "run", rest @ ..] => with("updates run --only system", rest),
-        ["updates", "rollback"] => "updates history".to_owned(),
-        ["previews"] | ["previews", "status"] => "job list".to_owned(),
-        ["previews", "run"] => "job run previews".to_owned(),
-        ["signups", "notify"] => "job run signups".to_owned(),
-        ["signups", "rebuild"] => "job run signups-rebuild".to_owned(),
-        _ => return None,
-    })
 }
 
 /// `updates` on a machine without the server role: the apt block alone.
@@ -740,8 +702,7 @@ pub(super) fn root_command(
                 ops::updates_run(&services, paths, clock, kinds).map(|()| true)
             }
             ["updates", "pull"] => ops::updates_pull(&services, paths, clock).map(|()| true),
-            ["job", "list"] => crate::scripts::list(paths, clock.now, owner, out).map(|()| true),
-            ["job", "run", name] => ops::job_run(&services, paths, clock, owner, name),
+            ["script", name] => ops::script_run(&services, paths, clock, owner, name),
             ["github-mirror", "run"] => ops::github_mirror_run(&services, paths, clock),
             ["github-mirror", "status"] => {
                 crate::github_mirror::status(paths, clock.now, out);

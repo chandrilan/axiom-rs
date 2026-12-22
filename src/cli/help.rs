@@ -372,18 +372,6 @@ pub(super) const COMMANDS: &[Command] = &[
         []
     ),
     command!(
-        "job",
-        "SERVICES",
-        BOTH,
-        "Own scripts in /opt/scripts",
-        [
-            ("", "Same as 'job list'"),
-            ("list", "The jobs with their last run"),
-            ("run NAME", "Run a job now, in this terminal")
-        ],
-        ["sudo axiom job run previews"]
-    ),
-    command!(
         "dyndns",
         "SERVICES",
         SERVER,
@@ -542,6 +530,15 @@ pub(super) const COMMANDS: &[Command] = &[
             ("", "Start the jobs that are due"),
             ("--dry-run", "Only show them")
         ],
+        [],
+        internal
+    ),
+    command!(
+        "script",
+        "INTERNAL",
+        BOTH,
+        "Entry point of the tick for an own script",
+        [("NAME", "Run the script now, in this terminal")],
         [],
         internal
     ),

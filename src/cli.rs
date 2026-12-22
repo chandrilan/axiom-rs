@@ -364,39 +364,6 @@ mod tests {
     }
 
     #[test]
-    fn an_old_name_only_says_where_the_command_is_now() {
-        for (old, new) in [
-            (&["borg", "check", "--quick"][..], "backup check --quick"),
-            (&["backup", "aio"], "aio status"),
-            (
-                &["backup", "aio", "run", "--dry-run"],
-                "aio backup --dry-run",
-            ),
-            (&["aio", "start"], "start aio"),
-            (&["storage", "accept"], "health accept"),
-            (&["storage", "check", "--boot"], "disk-check --boot"),
-            (&["lists", "validate", "--syntax-only"], "check --config"),
-            (&["tools", "check"], "versions tools check"),
-            (&["upgrade-notes", "mas"], "versions notes mas"),
-            (&["state", "show", "--json"], "status --state --json"),
-            (&["apt", "run"], "updates run --only system"),
-            (&["updates", "rollback"], "updates history"),
-        ] {
-            let (code, out, err) = run_args(old);
-            assert_eq!((code, out.as_str()), (2, ""), "{old:?}");
-            assert_eq!(
-                err,
-                format!(
-                    "axiom: ERROR: 'axiom {}' is now 'axiom {new}'.\n",
-                    old.join(" ")
-                )
-            );
-        }
-        assert_eq!(moved(&["backup", "run"]), None);
-        assert_eq!(moved(&["aio", "backup"]), None);
-    }
-
-    #[test]
     fn debug_never_changes_what_a_command_of_the_help_does() {
         // V-251: these three act without any installation; all others stop at
         // the missing configuration or only show something.
@@ -476,7 +443,6 @@ mod tests {
                     }
                     seen += 1;
                     let at = format!("{}: axiom {}", file.display(), words.join(" "));
-                    assert_eq!(moved(&words), None, "{at}");
                     let command = help::find(name).unwrap_or_else(|| panic!("{at}"));
                     let Some(word) = words.get(1) else { continue };
                     // `schedule` takes job names; `offsite serve` is listed apart.
@@ -523,7 +489,7 @@ mod tests {
     fn a_wrong_subcommand_shows_the_page_of_its_command() {
         for command in help::COMMANDS {
             // These take free words or have messages of their own.
-            if ["schedule", "tick"].contains(&command.name) {
+            if ["schedule", "tick", "script"].contains(&command.name) {
                 continue;
             }
             let (code, _, err) = run_args(&[command.name, "frobnicate"]);
@@ -789,8 +755,7 @@ mod tests {
             &["dyndns", "update"],
             &["dyndns", "update", "--force"],
             &["dyndns", "status"],
-            &["job", "run", "demo"],
-            &["job", "list"],
+            &["script", "demo"],
             &["github-mirror", "run"],
             &["github-mirror", "status"],
         ] {

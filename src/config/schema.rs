@@ -134,7 +134,7 @@ const fn service_secret(key: &'static str) -> Setting {
 /// The only supported value of `CONFIG_VERSION`.
 pub const CONFIG_VERSION: i64 = 1;
 
-/// All known settings (the Bash schema plus the two signup settings).
+/// All known settings.
 pub const SCHEMA: &[Setting] = &[
     local("CONFIG_VERSION", true, Type::Integer),
     local("ROLES", true, Type::Roles),

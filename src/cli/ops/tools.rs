@@ -174,8 +174,8 @@ pub(in crate::cli) fn self_update(
     .run(mode, out)
 }
 
-/// `axiom job run NAME`: the script of one `[[job]]` table (V-268).
-pub(in crate::cli) fn job_run(
+/// `axiom script NAME`: one own script (V-268), started by the tick.
+pub(in crate::cli) fn script_run(
     services: &Services,
     paths: &Paths,
     clock: &Clock,
@@ -183,11 +183,12 @@ pub(in crate::cli) fn job_run(
     name: &str,
 ) -> Result<bool> {
     let job = crate::scripts::load(paths)?
+        .jobs
         .into_iter()
         .find(|job| job.name == name)
         .ok_or_else(|| {
             Error::usage(format!(
-                "No [[job]] named '{name}' in config.toml; see 'axiom job list'."
+                "No usable script named '{name}'; see 'axiom schedule'."
             ))
         })?;
     let locks = Locks::open(paths.lock_dir())?;
@@ -233,7 +234,7 @@ pub(in crate::cli) fn notify_send(
     let channel = with_env(services, paths, clock, |env| match level {
         "both" => env.notify.notify_both(&subject, &text),
         "alert" => env.notify.notify(
-            Level::Alert(Why::ActionNeeded("axiom job list")),
+            Level::Alert(Why::ActionNeeded("axiom schedule")),
             &subject,
             &text,
             None,
@@ -267,7 +268,15 @@ pub(in crate::cli) fn diagnose(
         buffer.extend_from_slice(crate::tools::status(&paths.state_dir(), clock.now).as_bytes());
     });
     let schedule_text = text_of(&mut |buffer| {
-        let _ = schedule(paths, owner, false, clock, &[], buffer);
+        let _ = schedule(
+            paths,
+            owner,
+            false,
+            clock,
+            &[],
+            crate::ui::Style::PLAIN,
+            buffer,
+        );
     });
     let timeshift_text = text_of(&mut |buffer| {
         let _ = timeshift_command(services, paths, clock, &["status"], buffer);

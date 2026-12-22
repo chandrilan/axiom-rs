@@ -348,7 +348,7 @@ pub const ITEMS: &[Item] = &[
         "script-state-*",
         State,
         "scripts",
-        "result and failure count of an own job (one file per job, V-268)",
+        "result and failure count of an own script (one file per script, V-268)",
     ),
     item(
         "github-mirror-state",
@@ -525,7 +525,7 @@ pub const LOCKS: &[(&str, &str)] = &[
     ),
     ("monitor", "one monitor run at a time"),
     ("dyndns", "one DynDNS run at a time"),
-    ("script-<name>", "one run of an own job at a time"),
+    ("script-<name>", "one run of an own script at a time"),
     (
         "offsite-session",
         "the offsite session of the server: who holds it, serves the Pi",
@@ -541,7 +541,7 @@ pub const LOCKS: &[(&str, &str)] = &[
 
 /// State files of features that are gone: nothing reads them any more, so
 /// `axiom check` names the command that removes them (V-294).
-const LEFTOVERS: &[&str] = &["previews-state", "versions"];
+const LEFTOVERS: &[&str] = &["versions"];
 
 fn matches(pattern: &str, name: &str) -> bool {
     pattern

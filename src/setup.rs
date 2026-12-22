@@ -548,6 +548,12 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
     if let Some(error) = schedule.job_error {
         report.errors.push(error);
     }
+    let gone = schedule.missing.iter();
+    report.warnings.extend(
+        (schedule.problems.iter().map(|p| p.text.clone()))
+            .chain(gone.map(|name| crate::tick::command::gone_text(name)))
+            .map(|text| format!("{text}.")),
+    );
     if let Some(error) = schedule.error {
         report.errors.push(format!(
             "{}: {error}",

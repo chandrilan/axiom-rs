@@ -10,7 +10,7 @@ Paths under `/mnt/…`, host names and dates in this document are examples; your
 systemd timers  axiom-tick.timer    (every minute)  ──►  axiom tick  ──►  starts due jobs
                 axiom-monitor.timer (every 10 min)  ──►  axiom monitor run (read only)
 
-Jobs of the tick: nightly · recovery-check · dyndns · borg-check · tools-check · github-mirror · your own from /opt/scripts
+Jobs of the tick: nightly · recovery-check · dyndns · borg-check · tools-check · github-mirror · your own scripts
 ```
 
 Every minute the tick decides which jobs are due and starts them in their own `systemd-run --scope`. Every job holds locks: never two changing runs at once. If the maintenance lock is taken, a run is skipped or deferred, and the tick repeats it later.
@@ -290,6 +290,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | Symptom | Look at / do |
 |---------|--------------|
 | The monitor is silent although something is broken | `axiom monitor status`: is there a `hold`? `axiom monitor release` |
+| The monitor reports `script:<name>` | An own script has a bad `# axiom:` line, a name that cannot be used or is gone; the message says which. Gone on purpose: `sudo axiom schedule <name> default` ([rules](configuration.md#own-scripts)) |
 | The monitor reports `job:<name>` | The job ended with an error the last time (`job-result-<name>` in the state directory); `axiom history` and the incidents show the reason; the next success clears it |
 | A single error in a container log right after the nightly restart | Usually a service it needs was not up yet. A single error does not alert, it is in the nightly report |
 | `axiom monitor log-sample` says "cannot read the log" | The message contains Docker's own error text |

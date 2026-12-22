@@ -886,6 +886,19 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
     });
     let text = fs::read_to_string(&schedule).unwrap_or_default();
     let jobs = crate::tick::conf::Config::load(&ctx.paths);
+    // V-304: a script that should run and cannot; gone from here is repaired.
+    for problem in jobs.problems.iter().filter(|p| p.alert) {
+        out.push(CheckResult::fail(
+            &format!("script:{}", problem.name),
+            &problem.text,
+        ));
+    }
+    for name in &jobs.missing {
+        out.push(CheckResult::fail(
+            &format!("script:{name}"),
+            &crate::tick::command::gone_text(name),
+        ));
+    }
     for line in text.lines() {
         let f: Vec<&str> = line.split('|').collect();
         let job = f.first().copied().unwrap_or("");

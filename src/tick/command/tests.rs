@@ -77,6 +77,7 @@ impl Rig {
             now: NOW,
             owner: OwnerCheck::Ignore,
             lock_wait: Duration::from_millis(100),
+            style: Style::PLAIN,
         }
     }
 
@@ -562,11 +563,11 @@ fn the_help_is_the_documented_text() {
     let out = rig.ok(&["help"]);
     assert!(out.starts_with("axiom schedule                         all jobs: schedule, next run"));
     assert!(
-        out.ends_with(
-            "Jobs: nightly, recovery-check, dyndns, borg-check, tools-check, storage-pull, storage-scrub, storage-apt, github-mirror, and the [[job]] entries of config.toml.\n"
+        out.contains(
+            "Jobs: nightly, recovery-check, dyndns, borg-check, tools-check, storage-pull, storage-scrub, storage-apt, github-mirror, and your own scripts: "
         )
     );
-    assert_eq!(out.lines().count(), 19);
+    assert_eq!(out.lines().count(), 21);
 }
 
 #[test]
@@ -598,4 +599,47 @@ fn an_ended_pause_is_not_shown_as_a_pause() {
         String::from_utf8(out).unwrap(),
         "tick: ok, last tick 5s ago\n"
     );
+}
+
+/// V-304: scripts are listed below the jobs of AXIOM, whether planned or not.
+#[test]
+fn own_scripts_stand_apart_and_a_missing_one_can_be_forgotten() {
+    let rig = rig();
+    let demo = rig
+        .bench
+        .write("opt/scripts/demo.sh", "# axiom: time=mon 05:00\n");
+    let plain = rig.bench.write("opt/scripts/plain.py", "pass\n");
+    for (file, mode) in [
+        (demo.parent().unwrap(), 0o755),
+        (&demo, 0o644),
+        (&plain, 0o666),
+    ] {
+        fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let out = rig.ok(&[]);
+    let title = out.find("--- own scripts (").expect("title");
+    assert!(out.find("github-mirror").unwrap() < title, "{out}");
+    let own = &out[title..];
+    assert!(own.contains("\ndemo            mon 05:00 "), "{out}");
+    assert!(own.contains("\nplain           off "), "{out}");
+    assert_eq!(own.matches("cannot start").count(), 1, "{out}");
+    assert!(own.contains("\ntick: "), "{out}");
+
+    // Changed, then gone: the line survives other changes until `default`.
+    rig.ok(&["demo", "sun", "04:00"]);
+    fs::remove_file(&demo).unwrap();
+    rig.bench
+        .write("var/lib/axiom/script-state-demo", "format=1\nstatus=ok\n");
+    rig.ok(&["nightly", "02:30"]);
+    let file = Config::file(&rig.bench.paths);
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("demo = sun 04:00")
+    );
+    assert!(rig.ok(&[]).contains("the script demo is gone"));
+    rig.ok(&["demo", "default"]);
+    assert!(!fs::read_to_string(&file).unwrap().contains("demo"));
+    assert!(!rig.ok(&[]).contains("demo"));
+    assert_eq!(rig.err(&["demo", "default"]).exit_code(), 2);
 }

@@ -35,6 +35,7 @@ pub(in crate::cli) fn schedule(
     debug: bool,
     clock: &Clock,
     words: &[&str],
+    style: crate::ui::Style,
     out: &mut dyn Write,
 ) -> Result<()> {
     use crate::tick::{SystemSpawner, command::LOCK_WAIT, command::Schedule};
@@ -51,6 +52,7 @@ pub(in crate::cli) fn schedule(
         now: clock.now,
         owner,
         lock_wait: LOCK_WAIT,
+        style,
     }
     .command(words, out)
 }
@@ -78,6 +80,7 @@ pub(in crate::cli) fn status(
         now: clock.now,
         owner,
         lock_wait: LOCK_WAIT,
+        style: crate::ui::Style::PLAIN,
     };
     let settings = crate::dyndns::Settings::from_config(&services.config);
     let report = Status {

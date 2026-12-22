@@ -47,7 +47,7 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 | `services` | Managed Compose services: record the plan, stop in reverse order, restore (repetition, wait, alert), check for quiescence; shared by `backup` and `updates` |
 | `coverage` | `backup coverage`: which mounted paths of the running containers no backup target covers, `--ignore` with a reason |
 | `restore` | `restore list\|files\|get\|mount\|umount`: reading access to the archives, one tree per day |
-| `scripts` | Your own jobs: read `[[job]]`, check and start the script from `/opt/scripts` (`job run`, `job list`), 75 as deferral, failure counter with alert and all-clear |
+| `scripts` | Your own scripts: find them in the folders of `[scripts]`, read the `# axiom:` header and `.axiomignore`, check and start one (`script NAME`, called by the tick), 75 as deferral, failure counter with alert and all-clear |
 | `defer` | Deferral for the tick: file `defer-<job>` in the run directory (`mark`, `clear`) |
 | `jobresult`, `streak` | Result of the last run per job (`job-result-<name>`); counts failures in a row, so that an alert comes only when something repeats |
 | `dyndns` | `dyndns update [--force]`, `dyndns status`: quick check (router over UPnP, by default a FRITZ!Box, and local IPv6) with the file `dyndns-quick`, full run (address services, update per host (dyndns2, by default INWX), counter per problem in `dyndns-state`, alert at the third failure in a row, all-clear); `dyndns::addr` (address check), `dyndns::actions` (Caddy `remote_ip` file and LiveKit node address, with restore); the dependent actions wait during maintenance or while AIO is `busy`/`restore` |
