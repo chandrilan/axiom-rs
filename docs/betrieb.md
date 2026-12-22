@@ -232,6 +232,8 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 
 | Symptom | Nachsehen / tun |
 |---------|-----------------|
+| Ein abstürzendes neues Image gilt nach dem Update als gesund und bleibt (GitHub-Test 2026-12-22) | Behoben mit V-274: direkt nach `compose up` steht ein solcher Container auf `running\|Up Less than a second`; erst ab 10 s Laufzeit (oder `healthy`) gilt er als gesund. Von Hand: `axiom updates history` |
+| „Offsite transfer refused: … has too broad permissions“ bei jedem Pull nach einer hart beendeten Sitzung (GitHub-Test 2026-12-22) | Behoben mit V-274: der liegengebliebene Mount wird gelöst, bevor die Ordnerrechte geprüft werden. Ältere Version: `sudo umount /srv/axiom-offsite-export/<Ordner>` |
 | Nextcloud-Papierkorb: „Failed to remove item from trashbin“, Ordner bleiben hängen (2026-12-22, Gruppenordner) | Dateien darin gehören nicht `www-data` (2026-12-22: `plan.py` aus docker-stacks hatte als root entpackt, dort seit 2026-12-22 behoben); `occ files:scan` ändert daran nichts. Prüfen: `sudo docker exec nextcloud-aio-nextcloud find /mnt/ncdata ! -user www-data`; nur diese übergeben (`… ! -user www-data -exec chown www-data:www-data {} +`, kein `chown -R` über alles: neue ctime, Borg liest alles neu), dann erneut löschen |
 | Dienste nach der Nacht nicht oben | `axiom status`, dann `axiom boot recover`; Vorfall und Beweise im Zustandsverzeichnis |
 | „Wartungssperre belegt“ | `axiom status` zeigt den Lauf; nicht von Hand in `/run/axiom/locks` eingreifen |

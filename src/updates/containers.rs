@@ -452,6 +452,27 @@ pub(super) struct Verdict {
     pub unjudged: Vec<String>,
 }
 
+/// A container that runs for less than this has not shown that it stays up:
+/// right after `compose up` a crashing one reads "running" (V-274). It must be
+/// shorter than [`SETTLE_DELAY`].
+const MIN_UPTIME_SECONDS: u32 = 10;
+
+/// Whether the status of `docker ps` says "started a moment ago" and no health
+/// check has vouched for the container yet.
+fn just_started(state: &str, status: &str) -> bool {
+    let Some(up) = status.strip_prefix("Up ") else {
+        return false;
+    };
+    if state != "running" || status.contains("(healthy)") {
+        return false;
+    }
+    up.starts_with("Less than a second")
+        || up
+            .split_once(" second")
+            .and_then(|(number, _)| number.parse::<u32>().ok())
+            .is_some_and(|seconds| seconds < MIN_UPTIME_SECONDS)
+}
+
 /// Judges `docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}|{{.Label ..}}'`
 /// for the containers whose Compose file is one of `files`.
 pub(super) fn judge(text: &str, files: &[&String]) -> Verdict {
@@ -482,7 +503,10 @@ pub(super) fn judge(text: &str, files: &[&String]) -> Verdict {
         if matches!(state, "restarting" | "dead") || exited_badly || status.contains("(unhealthy)")
         {
             verdict.bad.push(name.to_owned());
-        } else if status.contains("(health: starting)") || state == "created" {
+        } else if status.contains("(health: starting)")
+            || state == "created"
+            || just_started(state, status)
+        {
             verdict.starting.push(name.to_owned());
         }
     }
@@ -735,6 +759,23 @@ mod tests {
     /// The running containers of the server on 2026-12-21 (names and Compose
     /// files from `docker ps`, V-215).
     const SERVER: &str = include_str!("../../tests/fixtures/srv/docker-ps-projects.txt");
+
+    /// Real `docker ps` lines of a container that exits at once, right after
+    /// `compose up -d` started it again (V-274).
+    #[test]
+    fn a_container_that_just_started_is_not_judged_healthy_yet() {
+        let file = "/opt/docker/web/compose.yml".to_owned();
+        let starting = |status: &str| {
+            let line = format!("web|running|{status}|{file}\n");
+            !judge(&line, &[&file]).starting.is_empty()
+        };
+        assert!(starting("Up Less than a second"));
+        assert!(starting("Up 1 second"));
+        assert!(starting("Up 9 seconds"));
+        assert!(!starting("Up 10 seconds"));
+        assert!(!starting("Up About a minute"));
+        assert!(!starting("Up 3 seconds (healthy)"));
+    }
 
     #[test]
     fn projects_outside_the_managed_list_are_found_by_their_labels() {

@@ -1612,7 +1612,7 @@ mod containers_two_phase {
                     self.0,
                     PS_ALL,
                     0,
-                    &format!("web|running|Up 2 seconds|{FILE}\n"),
+                    &format!("web|running|Up 15 seconds|{FILE}\n"),
                 );
                 answer(
                     self.0,
