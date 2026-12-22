@@ -132,6 +132,38 @@ Der Server ist weg (Brand, Diebstahl, alle Platten defekt), nur der Pi lebt. Die
 7. `sudo axiom restore umount`, die Compose-Projekte in der Reihenfolge aus `services.toml` starten, `sudo axiom check`, dann `sudo axiom setup --enable-timers`.
 8. Erst nach einer guten Nacht auf dem Pi `sudo axiom schedule resume storage-pull`.
 
+## Nur die Systemplatte ist defekt (Vorschlag V-270, nie geprobt)
+
+Server und Daten- und Backup-Platten leben, nur die Platte mit `/` ist tot. Aus dem Code, der Ausschlussliste (`timeshift-excludes.list`) und dem Quelltext von Timeshift (`master`, nicht die Version des Servers) abgeleitet.
+
+**Voraussetzung, vorher prüfen:** Die Snapshots liegen **nicht** auf der Systemplatte (`sudo axiom timeshift status`, `lsblk -f`). Sonst sind sie mit ihr verloren; dann Debian neu installieren und weiter ab Schritt 2 unter „Totalverlust“, ohne das Repository zu kopieren.
+
+**Was Timeshift enthält** (Modus rsync): das System, also u. a. `/etc`, `/usr`, `/boot`, `/var` und `/opt`, jeweils ohne die folgenden Ausnahmen. Stand ist der Snapshot der letzten Nacht (nach der Sicherung, vor den Updates).
+
+| Fehlt im Snapshot | Grund | Woher |
+|-------------------|-------|-------|
+| `/opt/docker` | AXIOM-Liste | Borg |
+| `/var/lib/docker` (auch alle Volumes) | Standard von Timeshift | Images neu ziehen; Volumes nur aus Borg, wenn sie in `services.toml` stehen; Nextcloud über AIO |
+| `/var/lib/containerd` | AXIOM-Liste | Images neu ziehen |
+| `/root`, `/home/*` (Inhalte) | Standard von Timeshift, außer `timeshift.json` schließt sie ein | Borg, wenn Sicherungsziel (ein Borg-Schlüssel in `/root/.config/borg` fehlt dann auch: siehe „Totalverlust“) |
+| `/var/lib/axiom` (Zustand, Verlauf) | AXIOM-Liste | Borg, wenn Sicherungsziel; sonst verloren |
+| `/var/log`, `/var/lib/crowdsec/data`, `/var/lib/smartmontools`, `/var/lib/apt/lists`, Caches, `/swapfile` | beide Listen | nicht nötig oder neu erzeugt (CrowdSec-Daten nur aus Borg, wenn Ziel) |
+| `/mnt`, `/media`, `/srv/axiom-offsite-export` | beide Listen | liegt auf anderen Platten oder entsteht neu |
+
+Borg enthält nur die Sicherungsziele aus `services.toml` bzw. `[backup] targets`. Immer ausgenommen sind `/opt/docker/*/log`, `/opt/docker/caddy/not-cs-log`, `/home/backup-puller/backup` und die tldr-Caches.
+
+**Reihenfolge:**
+
+1. Von einem Live-Stick starten (z. B. Linux Mint, Timeshift dort nicht älter als auf dem Server), im selben Modus wie der Server (UEFI oder BIOS).
+2. Neue Platte partitionieren und formatieren wie die alte (bei UEFI mit EFI-Partition); das macht Timeshift nicht. Die übrigen Platten nicht anfassen.
+3. In Timeshift das Gerät mit den Snapshots wählen, den jüngsten Snapshot, als Ziel die neue Platte: `/`, gegebenenfalls `/boot` und `/boot/efi`, GRUB auf die neue Platte.
+4. Vor dem Neustart im Ziel prüfen: `/etc/fstab` und `/etc/crypttab` (neue UUIDs, Einträge der Datenplatten noch da, Swap). Timeshift installiert GRUB neu, erzeugt aber außer bei Fedora kein neues Initramfs: im `chroot` `update-initramfs -u -k all` und `update-grub` ausführen. Dort auch `systemctl disable axiom-tick.timer axiom-monitor.timer`, damit AXIOM nicht auf halbem Stand läuft.
+5. Vom neuen System starten. Docker ist leer, `/var/lib/axiom` fehlt: `sudo axiom setup` (ohne `--enable-timers`).
+6. `sudo axiom restore mount`, `/opt/docker` und alles Weitere aus der Tabelle mit `cp -a` zurückkopieren, solange kein Dienst läuft. Danach `sudo axiom restore umount`.
+7. Compose-Projekte in der Reihenfolge aus `services.toml` starten, Nextcloud in der AIO-Oberfläche aus dem vorhandenen Backup wiederherstellen. Dann `sudo axiom check` und `sudo axiom setup --enable-timers`.
+
+**Nie geprobt** (im Repo ist keine Probe festgehalten): das Zurückspielen eines Snapshots überhaupt, erst recht vom Live-Stick auf eine leere Platte; der Start davon (GRUB, UEFI, Initramfs); das Zurückkopieren ganzer Dienste aus Borg; die Wiederherstellung von AIO auf leerem Docker. Automatisch geprüft wird nur eine Stichprobe einzelner Dateien aus Borg.
+
 ## Der Raspberry Pi
 
 Der Pi (Zweitkopie bei Dritten) ist nur über Tor erreichbar und startet nie von selbst neu. Seine Jobs:
