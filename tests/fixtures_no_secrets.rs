@@ -35,7 +35,7 @@ fn walk(dir: &Path, found: &mut Vec<String>) {
 
 #[test]
 fn the_shape_of_the_incident_is_found() {
-    let real = r#"{"Env":["SECRET_STORAGE_KEY=w4k9Qm2x","SMTP_PASSWORD=[REDACTED]"]}"#;
+    let real = r#"{"Env":["SECRET_STORAGE_KEY=not-a-real-key","SMTP_PASSWORD=[REDACTED]"]}"#;
     assert_eq!(leaks(real), ["SECRET_STORAGE_KEY"]);
 }
 
