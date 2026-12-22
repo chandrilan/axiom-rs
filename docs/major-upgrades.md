@@ -81,7 +81,7 @@ Authelia hält sich an SemVer, nimmt aber Beta-Funktionen (OpenID Connect) aus; 
 
 - **FRITZ!Box**: Ein FRITZ!OS-Update kann die SOAP-Antworten ändern (DynDNS liest die WAN-Adresse darüber); danach `axiom dyndns status`.
 - **INWX-API, IP-Dienste**: Schnittstellenänderungen oder Abschaltungen zeigen sich als DynDNS-Fehler; Anbieterhinweise (Mail) lesen.
-- **Mail-Anbieter** (geplanter Wechsel von GMX): SMTP-Ziel, Anmeldeverfahren und Ersatzkette der Meldungen (Matrix → Mail → Datei) mit einer Testmeldung prüfen.
+- **Mail-Anbieter** (geplanter Wechsel): SMTP-Ziel, Anmeldeverfahren und Ersatzkette der Meldungen (Matrix → Mail → Datei) mit einer Testmeldung prüfen.
 - **GitHub**: Deploy-Keys und Release-Download des Selbstupdates; Zugriff nach Änderungen der Anmeldeverfahren probieren.
 
 ## Raspberry Pi

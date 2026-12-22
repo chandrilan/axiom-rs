@@ -1,17 +1,17 @@
 $ sh -c ls -l /dev/disk/by-id/ | grep -E " (ata|nvme|usb)-"
-lrwxrwxrwx 1 root root  9  9. Dez 03:21 ata-SAMSUNG_MZNTY128HDHP-00000_SERIAL0001 -> ../../sda
-lrwxrwxrwx 1 root root 10  9. Dez 03:21 ata-SAMSUNG_MZNTY128HDHP-00000_SERIAL0001-part1 -> ../../sda1
-lrwxrwxrwx 1 root root 10  9. Dez 03:21 ata-SAMSUNG_MZNTY128HDHP-00000_SERIAL0001-part2 -> ../../sda2
+lrwxrwxrwx 1 root root  9  9. Dez 03:21 ata-EXAMPLE_SSD128-00000000000_SERIAL0001 -> ../../sda
+lrwxrwxrwx 1 root root 10  9. Dez 03:21 ata-EXAMPLE_SSD128-00000000000_SERIAL0001-part1 -> ../../sda1
+lrwxrwxrwx 1 root root 10  9. Dez 03:21 ata-EXAMPLE_SSD128-00000000000_SERIAL0001-part2 -> ../../sda2
 lrwxrwxrwx 1 root root  9  9. Dez 03:21 ata-ST2000DM008-2UB102_SERIAL0002 -> ../../sdd
 lrwxrwxrwx 1 root root 10  9. Dez 03:21 ata-ST2000DM008-2UB102_SERIAL0002-part1 -> ../../sdd1
 lrwxrwxrwx 1 root root  9  9. Dez 03:21 ata-ST4000DM004-2U9104_SERIAL0003 -> ../../sdc
 lrwxrwxrwx 1 root root 10  9. Dez 03:21 ata-ST4000DM004-2U9104_SERIAL0003-part1 -> ../../sdc1
-lrwxrwxrwx 1 root root  9  9. Dez 03:21 ata-TOSHIBA_MQ04UBD200_SERIAL0004 -> ../../sdb
-lrwxrwxrwx 1 root root 10  9. Dez 03:21 ata-TOSHIBA_MQ04UBD200_SERIAL0004-part1 -> ../../sdb1
+lrwxrwxrwx 1 root root  9  9. Dez 03:21 ata-EXAMPLE_HDD2000000_SERIAL0004 -> ../../sdb
+lrwxrwxrwx 1 root root 10  9. Dez 03:21 ata-EXAMPLE_HDD2000000_SERIAL0004-part1 -> ../../sdb1
 lrwxrwxrwx 1 root root  9  9. Dez 03:21 usb-IB-377U3_USB3.0_Device_SERIAL0005-0:0 -> ../../sdc
 lrwxrwxrwx 1 root root 10  9. Dez 03:21 usb-IB-377U3_USB3.0_Device_SERIAL0005-0:0-part1 -> ../../sdc1
 lrwxrwxrwx 1 root root  9  9. Dez 03:21 usb-ST2000DM_008-2UB102_SERIAL0006-0:0 -> ../../sdd
 lrwxrwxrwx 1 root root 10  9. Dez 03:21 usb-ST2000DM_008-2UB102_SERIAL0006-0:0-part1 -> ../../sdd1
-lrwxrwxrwx 1 root root  9  9. Dez 03:21 usb-TOSHIBA_EXTERNAL_USB_SERIAL0007-0:0 -> ../../sdb
-lrwxrwxrwx 1 root root 10  9. Dez 03:21 usb-TOSHIBA_EXTERNAL_USB_SERIAL0007-0:0-part1 -> ../../sdb1
+lrwxrwxrwx 1 root root  9  9. Dez 03:21 usb-EXAMPLE_EXTERNAL_USB_SERIAL0007-0:0 -> ../../sdb
+lrwxrwxrwx 1 root root 10  9. Dez 03:21 usb-EXAMPLE_EXTERNAL_USB_SERIAL0007-0:0-part1 -> ../../sdb1
 [exit 0]

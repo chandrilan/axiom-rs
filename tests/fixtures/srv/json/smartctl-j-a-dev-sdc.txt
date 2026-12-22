@@ -39,7 +39,7 @@
     "type": "sat",
     "protocol": "ATA"
   },
-  "model_family": "Seagate BarraCuda 3.5 (SMR)",
+  "model_family": "Example Drive 3.5 (SMR)",
   "model_name": "ST4000DM004-2U9104",
   "serial_number": "REDACTED",
   "wwn": {

@@ -76,14 +76,14 @@ fn server(bench: &Bench) -> std::collections::HashMap<&'static str, String> {
     let by_id = bench.dir.path().join("dev/disk/by-id");
     std::fs::create_dir_all(&by_id).unwrap();
     for (name, target) in [
-        ("ata-SAMSUNG_MZNTY128HDHP-00000_SERIAL0001", "../../sda"),
+        ("ata-EXAMPLE_SSD128-00000000000_SERIAL0001", "../../sda"),
         (
-            "ata-SAMSUNG_MZNTY128HDHP-00000_SERIAL0001-part1",
+            "ata-EXAMPLE_SSD128-00000000000_SERIAL0001-part1",
             "../../sda1",
         ),
         ("ata-ST2000DM008-2UB102_SERIAL0002", "../../sdd"),
         ("ata-ST4000DM004-2U9104_SERIAL0003", "../../sdc"),
-        ("ata-TOSHIBA_MQ04UBD200_SERIAL0004", "../../sdb"),
+        ("ata-EXAMPLE_HDD2000000_SERIAL0004", "../../sdb"),
         ("usb-IB-377U3_USB3.0_Device_SERIAL0005-0:0", "../../sdc"),
     ] {
         std::os::unix::fs::symlink(target, by_id.join(name)).unwrap();
@@ -159,7 +159,7 @@ fn lsblk_lists_only_disks_and_reads_rota_in_every_spelling() {
     let _ = run(&env(&bench, NOW));
     let events = archive(&bench, "smart");
     assert_eq!(events.len(), 2, "sr0 and loop0 are no disks");
-    assert_eq!(events[0]["dev"], "SAMSUNG_MZNTY128HDHP-00000-0001");
+    assert_eq!(events[0]["dev"], "EXAMPLE_SSD128-00000000000-0001");
 }
 
 #[test]
@@ -197,12 +197,12 @@ fn a_healthy_server_is_quiet_and_leaves_one_smart_event_per_disk() {
     assert_eq!(events.len(), 4);
     assert_eq!(
         events[0],
-        json!({"dev": "SAMSUNG_MZNTY128HDHP-00000-0001", "tc": 36, "rs": 0, "pc": 0, "h": 14288})
+        json!({"dev": "EXAMPLE_SSD128-00000000000-0001", "tc": 36, "rs": 0, "pc": 0, "h": 14288})
             .as_object()
             .unwrap()
             .clone()
     );
-    assert_eq!(events[1]["dev"], "TOSHIBA_MQ04UBD200-0004");
+    assert_eq!(events[1]["dev"], "EXAMPLE_HDD2000000-0004");
     assert_eq!(events[1]["rs"], 1);
     assert_eq!(events[1]["tc"], 23);
     // The model of a disk with ata and usb links comes from the ata link.
@@ -210,10 +210,10 @@ fn a_healthy_server_is_quiet_and_leaves_one_smart_event_per_disk() {
     // The first sight is the baseline, pending and uncorrectable start at 0.
     let baseline = bench.read("var/lib/axiom/smart-baseline.tsv");
     assert!(
-        baseline.contains("TOSHIBA_MQ04UBD200-0004\t5\t1\n"),
+        baseline.contains("EXAMPLE_HDD2000000-0004\t5\t1\n"),
         "{baseline}"
     );
-    assert!(baseline.contains("TOSHIBA_MQ04UBD200-0004\t197\t0\n"));
+    assert!(baseline.contains("EXAMPLE_HDD2000000-0004\t197\t0\n"));
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     journal(&bench, SINCE_DEFAULT, "", "");
     assert_eq!(run(&env(&bench, NOW)), 0);
 
-    // Pending sectors appear on the Toshiba disk.
+    // Pending sectors appear on the Example disk.
     let sdb = with_attribute(&all["sdb"], 197, None, Some(8));
     bench.route("smartctl -j -H -A /dev/sdb", &sdb);
     let next = NOW + 86_400;
@@ -232,7 +232,7 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     assert_eq!(
         open(&bench),
         [
-            "critical smart:TOSHIBA_MQ04UBD200-0004:pending: Attribute 197 of TOSHIBA_MQ04UBD200-0004 (/dev/sdb) rose from 0 to 8."
+            "critical smart:EXAMPLE_HDD2000000-0004:pending: Attribute 197 of EXAMPLE_HDD2000000-0004 (/dev/sdb) rose from 0 to 8."
         ]
     );
     let hlth = archive(&bench, "hlth");
@@ -245,7 +245,7 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     assert_eq!(open(&bench).len(), 1);
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
-        state.starts_with("smart:TOSHIBA_MQ04UBD200-0004:pending\tcritical\t"),
+        state.starts_with("smart:EXAMPLE_HDD2000000-0004:pending\tcritical\t"),
         "{state}"
     );
     assert!(state.contains("\t2\tAttribute 197"), "seen twice: {state}");
@@ -267,7 +267,7 @@ fn a_growing_counter_alerts_once_and_is_closed_when_accepted() {
     assert!(
         bench
             .read("var/lib/axiom/smart-baseline.tsv")
-            .contains("TOSHIBA_MQ04UBD200-0004\t197\t8\n")
+            .contains("EXAMPLE_HDD2000000-0004\t197\t8\n")
     );
 }
 
@@ -279,14 +279,14 @@ fn a_reallocated_sector_on_the_first_sight_is_not_an_alarm_but_growth_is() {
     assert_eq!(
         run(&env(&bench, NOW)),
         0,
-        "the Toshiba disk has 1 from the start"
+        "the Example disk has 1 from the start"
     );
     let grown = with_attribute(&all["sdb"], 5, None, Some(4));
     bench.route("smartctl -j -H -A /dev/sdb", &grown);
     journal(&bench, NOW, "", "");
     assert_eq!(run(&env(&bench, NOW + 86_400)), 1);
     assert!(
-        open(&bench)[0].starts_with("warning smart:TOSHIBA_MQ04UBD200-0004:reallocated: "),
+        open(&bench)[0].starts_with("warning smart:EXAMPLE_HDD2000000-0004:reallocated: "),
         "{:?}",
         open(&bench)
     );
@@ -353,7 +353,7 @@ fn ssd_wear_below_the_limits_alerts() {
     assert_eq!(
         open(&bench),
         [
-            "critical smart:SAMSUNG_MZNTY128HDHP-00000-0001:wear: SAMSUNG_MZNTY128HDHP-00000-0001 has 9 % of its life left."
+            "critical smart:EXAMPLE_SSD128-00000000000-0001:wear: EXAMPLE_SSD128-00000000000-0001 has 9 % of its life left."
         ]
     );
 }
@@ -383,7 +383,7 @@ fn an_unreadable_disk_is_unchecked_not_healthy_and_keeps_its_other_findings() {
     assert_eq!(run(&env(&bench, NOW)), 0, "a notice is not an alert");
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
-        state.contains("smart:TOSHIBA_MQ04UBD200-0004:unchecked\tnotice\t"),
+        state.contains("smart:EXAMPLE_HDD2000000-0004:unchecked\tnotice\t"),
         "{state}"
     );
     assert!(state.contains("(smartctl status 2); the disk is NOT confirmed healthy."));
@@ -425,7 +425,7 @@ fn smartctl_output_in_an_unknown_format_is_a_warning_not_a_quiet_pass() {
     assert_eq!(run(&env(&bench, NOW)), 1);
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
-        state.contains("smart:TOSHIBA_MQ04UBD200-0004:format\twarning\t"),
+        state.contains("smart:EXAMPLE_HDD2000000-0004:format\twarning\t"),
         "{state}"
     );
     assert!(state.contains("unknown format (not JSON"), "{state}");
@@ -929,7 +929,7 @@ fn an_nvme_disk_is_judged_by_its_health_log_and_its_temperature() {
     let _ = run(&env(&bench, NOW));
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
-        state.contains("smart:TOSHIBA_MQ04UBD200-0004:temperature\tcritical\t"),
+        state.contains("smart:EXAMPLE_HDD2000000-0004:temperature\tcritical\t"),
         "{state}"
     );
     assert!(!state.contains("kernel:unchecked"), "{state}");
@@ -940,7 +940,7 @@ fn an_nvme_disk_is_judged_by_its_health_log_and_its_temperature() {
     let state = bench.read("var/lib/axiom/health-state.tsv");
     for key in ["status", "spare", "wear", "media-errors"] {
         assert!(
-            state.contains(&format!("smart:TOSHIBA_MQ04UBD200-0004:{key}\t")),
+            state.contains(&format!("smart:EXAMPLE_HDD2000000-0004:{key}\t")),
             "{key}: {state}"
         );
     }
@@ -957,11 +957,11 @@ fn the_failing_exit_bit_counts_even_without_a_table() {
     let _ = run(&env(&bench, NOW));
     let state = bench.read("var/lib/axiom/health-state.tsv");
     assert!(
-        state.contains("smart:TOSHIBA_MQ04UBD200-0004:status\tcritical\t"),
+        state.contains("smart:EXAMPLE_HDD2000000-0004:status\tcritical\t"),
         "{state}"
     );
     assert!(
-        state.contains("smart:TOSHIBA_MQ04UBD200-0004:unchecked\t"),
+        state.contains("smart:EXAMPLE_HDD2000000-0004:unchecked\t"),
         "{state}"
     );
 }

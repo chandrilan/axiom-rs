@@ -1,15 +1,15 @@
 $ sudo sh -c cd /var/lib/axiom; for f in health-state.tsv smart-baseline.tsv health-kernel-cursor monitor-hold monitor-maintenance-seen monitor-aio-quiet-since monitor-delivery-failed; do echo "== $f"; cat "$f" 2>&1; done; echo "== heartbeat"; cat /run/axiom/monitor-heartbeat 2>&1; echo "== undelivered"; ls -la /var/lib/axiom/undelivered 2>&1 | head
 == health-state.tsv
 == smart-baseline.tsv
-SAMSUNG_MZNTY128HDHP-00000	5	0
-SAMSUNG_MZNTY128HDHP-00000	187	0
-SAMSUNG_MZNTY128HDHP-00000	184	0
-SAMSUNG_MZNTY128HDHP-00000	199	0
-TOSHIBA_MQ04UBD200	5	1
-TOSHIBA_MQ04UBD200	196	1
-TOSHIBA_MQ04UBD200	199	0
-TOSHIBA_MQ04UBD200	197	0
-TOSHIBA_MQ04UBD200	198	0
+EXAMPLE_SSD128-00000000000	5	0
+EXAMPLE_SSD128-00000000000	187	0
+EXAMPLE_SSD128-00000000000	184	0
+EXAMPLE_SSD128-00000000000	199	0
+EXAMPLE_HDD2000000	5	1
+EXAMPLE_HDD2000000	196	1
+EXAMPLE_HDD2000000	199	0
+EXAMPLE_HDD2000000	197	0
+EXAMPLE_HDD2000000	198	0
 ST4000DM004-2U9104	5	0
 ST4000DM004-2U9104	187	0
 ST4000DM004-2U9104	184	0

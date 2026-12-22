@@ -39,8 +39,8 @@
     "type": "sat",
     "protocol": "ATA"
   },
-  "model_family": "Toshiba 2.5\" HDD MQ04UBD...",
-  "model_name": "TOSHIBA MQ04UBD200",
+  "model_family": "Example 2.5\" HDD HDD2000...",
+  "model_name": "EXAMPLE HDD2000000",
   "serial_number": "REDACTED",
   "wwn": {
     "naa": 0,

@@ -33,8 +33,8 @@
     "type": "sat",
     "protocol": "ATA"
   },
-  "model_family": "Samsung based SSDs",
-  "model_name": "SAMSUNG MZNTY128HDHP-00000",
+  "model_family": "Example based SSDs",
+  "model_name": "EXAMPLE SSD128-00000000000",
   "serial_number": "REDACTED",
   "wwn": {
     "naa": 5,

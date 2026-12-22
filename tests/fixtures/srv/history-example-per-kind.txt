@@ -15,7 +15,7 @@ $ sudo sh -c cd /var/lib/axiom/history; cat *.jsonl | jq -sc "group_by(.k)[] | .
 {"t":1796696536,"k":"rbt","why":"kernel","st":"ok"}
 {"t":1796523282,"k":"repo","n":"aio-borg","b":987139381987}
 {"t":1796350497,"k":"run","run":"20261204T030001-817556","st":"ok","d":896,"n":5}
-{"t":1796467140,"k":"smart","dev":"SAMSUNG_MZNTY128HDHP-00000","tc":37,"rs":0,"pc":0,"h":14130}
+{"t":1796467140,"k":"smart","dev":"EXAMPLE_SSD128-00000000000","tc":37,"rs":0,"pc":0,"h":14130}
 {"t":1796349837,"k":"step","run":"20261204T030001-817556","s":"backup","st":0,"d":236}
 {"t":1796523278,"k":"upd","st":"ok","apt":0,"ctr":0}
 {"t":1796522402,"k":"ver","c":"445aa83","v":"v1.8.0"}

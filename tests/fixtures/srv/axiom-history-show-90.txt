@@ -20,8 +20,8 @@ $ sh -c sudo ./axiom history show --days 90 | head -150
 2026-12-05 04:37  pi-pull   ok
 2026-12-05 11:34  kern r=unknown n=20
 2026-12-05 11:34  command   borg-check by user1
-2026-12-05 11:39  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=37 rs=0 pc=0 h=14130
-2026-12-05 11:39  smart dev=TOSHIBA_MQ04UBD200 tc=24 rs=1 pc=0 h=12371
+2026-12-05 11:39  smart dev=EXAMPLE_SSD128-00000000000 tc=37 rs=0 pc=0 h=14130
+2026-12-05 11:39  smart dev=EXAMPLE_HDD2000000 tc=24 rs=1 pc=0 h=12371
 2026-12-05 11:39  smart dev=ST4000DM004-2U9104 tc=38 rs=0 pc=0 h=10912
 2026-12-05 11:39  smart dev=ST2000DM008-2UB102 tc=33 rs=0 pc=0 h=12047
 2026-12-05 11:40  command   borg-check by user1
@@ -50,8 +50,8 @@ $ sh -c sudo ./axiom history show --days 90 | head -150
 2026-12-06 03:14  mnt p=raid u=1208001671168 f=659681263616
 2026-12-06 03:14  repo n=aio-borg b=987139381987
 2026-12-06 03:14  repo n=manual-borg b=40968537750
-2026-12-06 03:14  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=39 rs=0 pc=0 h=14145
-2026-12-06 03:14  smart dev=TOSHIBA_MQ04UBD200 tc=25 rs=1 pc=0 h=12387
+2026-12-06 03:14  smart dev=EXAMPLE_SSD128-00000000000 tc=39 rs=0 pc=0 h=14145
+2026-12-06 03:14  smart dev=EXAMPLE_HDD2000000 tc=25 rs=1 pc=0 h=12387
 2026-12-06 03:14  smart dev=ST4000DM004-2U9104 tc=38 rs=0 pc=0 h=10927
 2026-12-06 03:14  smart dev=ST2000DM008-2UB102 tc=39 rs=0 pc=0 h=12062
 2026-12-06 03:14  kern r=unknown n=1
@@ -86,8 +86,8 @@ $ sh -c sudo ./axiom history show --days 90 | head -150
 2026-12-07 03:16  mnt p=raid u=1208032522240 f=659650412544
 2026-12-07 03:16  repo n=aio-borg b=985552205172
 2026-12-07 03:16  repo n=manual-borg b=41037393176
-2026-12-07 03:16  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=40 rs=0 pc=0 h=14169
-2026-12-07 03:16  smart dev=TOSHIBA_MQ04UBD200 tc=25 rs=1 pc=0 h=12411
+2026-12-07 03:16  smart dev=EXAMPLE_SSD128-00000000000 tc=40 rs=0 pc=0 h=14169
+2026-12-07 03:16  smart dev=EXAMPLE_HDD2000000 tc=25 rs=1 pc=0 h=12411
 2026-12-07 03:16  smart dev=ST4000DM004-2U9104 tc=39 rs=0 pc=0 h=10951
 2026-12-07 03:16  smart dev=ST2000DM008-2UB102 tc=38 rs=0 pc=0 h=12086
 2026-12-07 04:30  offg st=ok age=5170
@@ -121,8 +121,8 @@ $ sh -c sudo ./axiom history show --days 90 | head -150
 2026-12-08 03:18  mnt p=root u=54207959040 f=64296955904
 2026-12-08 03:18  mnt p=raid u=1207965913088 f=659717021696
 2026-12-08 03:18  repo n=aio-borg b=0
-2026-12-08 03:18  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=42 rs=0 pc=0 h=14193
-2026-12-08 03:18  smart dev=TOSHIBA_MQ04UBD200 tc=25 rs=1 pc=0 h=12435
+2026-12-08 03:18  smart dev=EXAMPLE_SSD128-00000000000 tc=42 rs=0 pc=0 h=14193
+2026-12-08 03:18  smart dev=EXAMPLE_HDD2000000 tc=25 rs=1 pc=0 h=12435
 2026-12-08 03:18  smart dev=ST4000DM004-2U9104 tc=39 rs=0 pc=0 h=10975
 2026-12-08 03:18  smart dev=ST2000DM008-2UB102 tc=39 rs=0 pc=0 h=12110
 2026-12-08 03:22  rbt why=kernel st=ok

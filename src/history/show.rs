@@ -439,7 +439,7 @@ mod tests {
             "smart",
             None,
             &[
-                ("dev", json!("SAMSUNG_MZNTY128HDHP-00000")),
+                ("dev", json!("EXAMPLE_SSD128-00000000000")),
                 ("tc", json!(37)),
                 ("rs", json!(0)),
                 ("pc", json!(0)),
@@ -555,7 +555,7 @@ mod tests {
 2026-12-05 04:37  pi-pull   ok
 2026-12-05 11:34  kern r=unknown n=20
 2026-12-05 11:34  command   borg-check by user1
-2026-12-05 11:39  smart dev=SAMSUNG_MZNTY128HDHP-00000 tc=37 rs=0 pc=0 h=14130
+2026-12-05 11:39  smart dev=EXAMPLE_SSD128-00000000000 tc=37 rs=0 pc=0 h=14130
 2026-12-05 13:20  borgcheck aio-borg ok (quick) after 5996s, restore sample ok
 2026-12-05 13:26  borgcheck manual-borg ok (quick) after 339s
 2026-12-06 01:30  ip st=changed h=srv

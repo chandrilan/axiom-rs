@@ -31,8 +31,8 @@ $ sudo sh -c cd /var/lib/axiom/history; f=$(ls -t *.jsonl 2>/dev/null | head -1)
 {"t":1796868971,"k":"mnt","p":"raid","u":1207995297792,"f":659687636992}
 {"t":1796868971,"k":"repo","n":"aio-borg","b":985984279032}
 {"t":1796868972,"k":"repo","n":"manual-borg","b":42170603607}
-{"t":1796868972,"k":"smart","dev":"SAMSUNG_MZNTY128HDHP-00000","tc":41,"rs":0,"pc":0,"h":14241}
-{"t":1796868975,"k":"smart","dev":"TOSHIBA_MQ04UBD200","tc":26,"rs":1,"pc":0,"h":12483}
+{"t":1796868972,"k":"smart","dev":"EXAMPLE_SSD128-00000000000","tc":41,"rs":0,"pc":0,"h":14241}
+{"t":1796868975,"k":"smart","dev":"EXAMPLE_HDD2000000","tc":26,"rs":1,"pc":0,"h":12483}
 {"t":1796868975,"k":"smart","dev":"ST4000DM004-2U9104","tc":39,"rs":0,"pc":0,"h":11023}
 {"t":1796868979,"k":"smart","dev":"ST2000DM008-2UB102","tc":39,"rs":0,"pc":0,"h":12158}
 {"t":1796868980,"k":"kern","r":"unknown","n":20}
