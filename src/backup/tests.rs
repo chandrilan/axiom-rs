@@ -179,7 +179,17 @@ impl Runner for Fake {
                     code = 2;
                 }
                 if sub == "list" {
-                    return Ok(Output::exited(code, &self.listing.lock().unwrap(), ""));
+                    // Like Borg: checkpoint archives are listed only on request.
+                    let all = args.iter().any(|a| a == "--consider-checkpoints");
+                    let mut listing = self.listing.lock().unwrap().clone();
+                    if !all {
+                        let kept: Vec<&str> = listing
+                            .lines()
+                            .filter(|l| !l.contains(".checkpoint"))
+                            .collect();
+                        listing = kept.join("\n");
+                    }
+                    return Ok(Output::exited(code, &listing, ""));
                 }
                 let out = if sub == "create" && code < 2 {
                     STATS
@@ -363,7 +373,8 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
     );
     // the backup states are pruned as units (V-141), then compacted
     assert_eq!(borg[2], "borg list --short");
-    assert_eq!(borg[3], "borg compact");
+    assert_eq!(borg[3], "borg list --short --consider-checkpoints");
+    assert_eq!(borg[4], "borg compact");
     assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
     assert_eq!(w.fake.running_of(COMPOSE_B), ["synapse", "nginx"]);
     assert!(
@@ -1199,4 +1210,42 @@ fn a_service_called_rest_takes_the_leftover_paths_instead_of_a_second_archive() 
         .map(|a| a.name.clone())
         .collect();
     assert_eq!(names, ["web", "rest"]);
+}
+
+#[test]
+fn old_checkpoints_of_the_own_series_are_removed_after_a_good_run() {
+    // V-247: names as Borg 1.4 leaves them after SIGINT and SIGKILL. The run
+    // is at 2026-12-10 02:04 UTC.
+    let w = World::new();
+    *w.fake.listing.lock().unwrap() = [
+        "20261208_030000-srv-db.checkpoint",
+        "20261208_030000-srv.checkpoint.1",
+        // younger than a day: it may still be resumed
+        "20261209_030000-srv-db.checkpoint",
+        // not ours
+        "20261201_020000-nextcloud-aio.checkpoint",
+        "20261201_030000-other-db.checkpoint",
+    ]
+    .join("\n");
+    w.execute().unwrap();
+    let deleted: Vec<String> = borg_calls(&w)
+        .into_iter()
+        .filter(|c| c.starts_with("borg delete"))
+        .collect();
+    assert_eq!(
+        deleted,
+        [
+            "borg delete --list ::20261208_030000-srv-db.checkpoint",
+            "borg delete --list ::20261208_030000-srv.checkpoint.1",
+        ]
+    );
+}
+
+#[test]
+fn a_failed_run_keeps_its_checkpoints() {
+    let w = World::new();
+    *w.fake.listing.lock().unwrap() = "20261201_030000-srv.checkpoint\n".to_owned();
+    w.fake.borg_status("create", 2);
+    assert!(w.execute().is_err());
+    assert!(!borg_calls(&w).iter().any(|c| c.starts_with("borg delete")));
 }

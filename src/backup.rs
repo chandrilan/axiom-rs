@@ -827,12 +827,55 @@ impl<'a> Backup<'a> {
 
     fn housekeeping(&mut self) -> (i32, i32, i32) {
         self.phase("borg-prune");
-        let prune = self.prune_states();
+        let mut prune = self.prune_states();
+        if prune == 0 {
+            prune = self.remove_checkpoints();
+        }
         self.phase("borg-compact");
         let compact = status_of(&self.borg_words(self.settings.compact_limit, &["compact"]));
         self.phase("final-sync");
         let sync = self.sync(SYNC_LIMIT);
         (prune, compact, sync)
+    }
+
+    /// Deletes what interrupted runs left behind (V-247): `….checkpoint`
+    /// archives of this host's series that are older than a day. Borg hides
+    /// them, so the retention never sees them; only after a successful run,
+    /// else a checkpoint may be the progress of a first large backup. Returns
+    /// the worst status of the list and delete calls.
+    fn remove_checkpoints(&mut self) -> i32 {
+        let listed = self.borg_words(
+            self.settings.prune_limit,
+            &["list", "--short", "--consider-checkpoints"],
+        );
+        let status = status_of(&listed);
+        if status >= 2 {
+            return status;
+        }
+        // The stamps of the archive names are UTC.
+        let cutoff = crate::timefmt::format_epoch(
+            (self.clock)() - 86_400,
+            &jiff::tz::TimeZone::UTC,
+            "%Y%m%d_%H%M%S",
+        );
+        let old: Vec<String> = listed
+            .stdout
+            .lines()
+            .map(str::trim)
+            .filter(|name| {
+                retention::checkpoint_base(name)
+                    .and_then(|base| retention::stamp_of(base, &self.settings.hostname))
+                    .is_some_and(|stamp| stamp < cutoff)
+            })
+            .map(str::to_owned)
+            .collect();
+        let mut worst = status;
+        for name in old {
+            let target = format!("::{name}");
+            let out = self.borg_words(self.settings.prune_limit, &["delete", "--list", &target]);
+            worst = worst.max(status_of(&out));
+        }
+        worst
     }
 
     /// The archives of one run are

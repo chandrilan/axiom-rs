@@ -29,6 +29,17 @@ pub fn series_of(archive: &str, host: &str) -> Option<(String, String)> {
     Some((stamp, suffix.to_owned()))
 }
 
+/// The archive an interrupted `borg create` was writing, if `name` is its
+/// leftover: `<name>.checkpoint` or `<name>.checkpoint.<n>` (Borg's rule).
+#[must_use]
+pub fn checkpoint_base(name: &str) -> Option<&str> {
+    let (base, rest) = name.rsplit_once(".checkpoint")?;
+    let numbered = rest
+        .strip_prefix('.')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    (rest.is_empty() || numbered).then_some(base)
+}
+
 fn new_stamp(archive: &str, host: &str) -> Option<String> {
     let stamp = archive.get(..15)?;
     let shape = stamp.bytes().enumerate().all(|(i, b)| match i {
@@ -108,6 +119,20 @@ pub fn keep(series: &[Vec<String>], daily: usize, monthly: usize) -> Vec<BTreeSe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_borgs_checkpoint_names_are_leftovers() {
+        assert_eq!(checkpoint_base("a-srv.checkpoint"), Some("a-srv"));
+        assert_eq!(checkpoint_base("a-srv.checkpoint.2"), Some("a-srv"));
+        for other in [
+            "a-srv",
+            "a-srv.checkpoints",
+            "a.checkpoint-x",
+            "a.checkpoint.",
+        ] {
+            assert_eq!(checkpoint_base(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn the_series_is_the_service_of_an_archive() {

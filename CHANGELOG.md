@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `fix(backup)`: V-247 — Reste abgebrochener Archive (`….checkpoint`) der eigenen Reihen, älter als ein Tag, löscht AXIOM nach einem erfolgreichen Lauf. Borg blendet sie aus, die Aufbewahrung sah sie nie. AIOs Archive bleiben unberührt, AIO räumt selbst auf. Mit Borg 1.4 an einem echten Repository geprüft.
 - `fix(cli)`: V-256 — `updates run --dry-run` zeigt bei `--only` und `--skip` nur die gewählten Stufen; Aufbewahrung, Mounts und Wartezeiten im Plan kommen aus den Einstellungen und Konstanten des Laufs.
 - `fix(cli)`: V-257 — `start` und `stop` lehnen ab, solange der Nachtlauf läuft. `stop` verkürzt eine längere Monitorpause nicht, `start` hebt nur die Pause von `stop` auf.
 - `fix(restore)`: V-258 — `restore files ARCHIVE TEXT` sucht in Borg, statt die ganze Liste zu laden; die Suche geht damit auch in großen Archiven.
