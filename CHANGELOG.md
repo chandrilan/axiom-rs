@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht
+- `fix(monitor)`: V-238 — Eine sterbende Backup-Platte am Pi wird gemeldet. `smartctl` endet dann mit Status 8, und AXIOM verwarf die Ausgabe samt „FAILED“. Server und Pi lesen den Status jetzt mit derselben Funktion. Neu ist `pi:smart-read`: SMART ist seit einem Tag nicht lesbar.
+- `fix(monitor)`: V-239 — Nicht zugestellte Meldungen vermehren sich nicht mehr. Fielen alle Meldewege aus, verdoppelte jeder Monitorlauf die Dateien in `undelivered/`; nach etwa einer Stunde brach der Monitor am Zeitlimit ab, bevor er seinen Zustand gesichert hatte. Das Nachsenden läuft jetzt zuletzt, endet beim ersten Fehlschlag und sendet Gleiches einmal.
+- `fix(notify)`: V-242 — Scheitert Matrix, geht ein Alarm an Mail und ntfy (falls eingerichtet) statt nur an Mail. Ein Job gilt nur noch als gemeldet, wenn die Meldung ankam. Auf dem Pi nennt die Erinnerung des Monitors die zurückgehaltenen Alarme.
+- `fix(monitor)`: V-245 — Ist Docker aus, stehen Container, Stacks, Endpunkte und Logs wirklich unter dieser einen Ursache; die Liste enthielt Schlüssel, die keine Prüfung erzeugt.
+- `fix(cli)`: V-246 — `--debug` ändert nicht mehr, welcher Befehl läuft (`axiom --debug storage pull` prüfte die Platte, statt zu ziehen).
+
 ## 0.8.0 (2026-12-22)
 - `feat(restore)`: `axiom restore mount --all` benennt die Tagesordner lesbar: `2026-08-31` statt `20260831`. Als `TAG` gehen beide Schreibweisen.
 - `fix(check)`: Auf einer Maschine nur mit der Rolle `storage-node` (Pi) scheitert `axiom check` nicht mehr an fehlenden `backup.targets`.

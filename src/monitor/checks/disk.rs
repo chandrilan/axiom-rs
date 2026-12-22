@@ -5,9 +5,12 @@
 
 use super::Ctx;
 use super::system::succeeded_text;
+use crate::exec::Command;
 use crate::monitor::CheckResult;
 use crate::monitor::state::{read_epoch, read_value, state_file};
+use crate::smartctl::Verdict;
 use std::fmt::Write as _;
+use std::time::Duration;
 
 /// SMART is read once a day (a little less, so the hourly run never skips it).
 const SMART_EVERY: i64 = 82_800;
@@ -26,7 +29,8 @@ const COUNTERS: [(&str, &str); 5] = [
 struct Kept {
     checked_at: Option<i64>,
     health: Option<String>,
-    unreadable: bool,
+    /// Since when SMART gives no answer (V-238).
+    unreadable: Option<i64>,
     format: Option<String>,
     /// Current readings: counter id, value.
     now: Vec<(String, u64)>,
@@ -42,7 +46,8 @@ impl Kept {
         let mut kept = Self {
             checked_at: read_epoch(&path, "checked_at"),
             health: read_value(&path, "health").filter(|v| !v.is_empty()),
-            unreadable: read_value(&path, "unreadable").is_some(),
+            // Before V-238 the file held only a "1".
+            unreadable: read_epoch(&path, "unreadable").map(|at| if at > 1 { at } else { ctx.now }),
             format: read_value(&path, "format").filter(|v| !v.is_empty()),
             btrfs: read_value(&path, "btrfs").and_then(|v| v.parse().ok()),
             btrfs_format: read_value(&path, "btrfs-format").filter(|v| !v.is_empty()),
@@ -73,8 +78,8 @@ impl Kept {
         if let Some(h) = &self.health {
             put("health", h);
         }
-        if self.unreadable {
-            put("unreadable", "1");
+        if let Some(since) = self.unreadable {
+            put("unreadable", &since.to_string());
         }
         if let Some(f) = &self.format {
             put("format", f);
@@ -151,20 +156,41 @@ fn read_smart(ctx: &Ctx, mount: &str, kept: &mut Kept) {
             succeeded_text(ctx, "lsblk", &["-no", "PKNAME", &source], 30)
                 .map(|p| format!("/dev/{}", p.trim()))
         });
-    let text = device
-        .as_deref()
-        .and_then(|d| succeeded_text(ctx, "smartctl", &["-j", "-H", "-A", "-d", "sat", d], 60))
-        .filter(|t| !t.trim().is_empty());
+    // The exit status is a verdict on the disk, not on the call (V-238).
+    let answer = device.as_deref().and_then(|d| {
+        let command = Command::new(
+            "smartctl",
+            &["-j", "-H", "-A", "-d", "sat", d],
+            Duration::from_mins(1),
+        );
+        let out = ctx.runner.run(&command).ok()?;
+        out.code().map(|code| (code, out.stdout))
+    });
+    let verdict = answer
+        .as_ref()
+        .and_then(|(code, _)| crate::smartctl::verdict(*code));
+    let failing = match verdict {
+        Some(Verdict::Failing) => Some("FAILED"),
+        Some(Verdict::Prefail) => Some("PREFAIL (an attribute is at or below its threshold)"),
+        _ => None,
+    };
+    let since = kept.unreadable.unwrap_or(ctx.now);
     kept.format = None;
-    kept.unreadable = false;
+    kept.unreadable = None;
+    let text = answer
+        .map(|(_, text)| text)
+        .filter(|text| !text.trim().is_empty());
     match text.as_deref().map(crate::pi::disk::parse_smart) {
-        None => kept.unreadable = true,
+        None => kept.unreadable = Some(since),
         Some(Err(reason)) => kept.format = Some(reason),
+        Some(Ok((None, counters))) if counters.is_empty() => kept.unreadable = Some(since),
         Some(Ok((health, counters))) => {
-            kept.unreadable = health.is_none() && counters.is_empty();
             kept.health = health;
             kept.now = counters;
         }
+    }
+    if let Some(word) = failing {
+        kept.health = Some(word.to_owned());
     }
 }
 
@@ -196,6 +222,14 @@ fn results(kept: &Kept) -> Vec<CheckResult> {
             ),
         ),
         _ => CheckResult::ok("pi:smart"),
+    });
+    // One reading that fails is no news; the second, a day later, is.
+    out.push(match (kept.unreadable, kept.checked_at) {
+        (Some(since), Some(at)) if at - since >= SMART_EVERY => CheckResult::fail(
+            "pi:smart-read",
+            "SMART of the backup disk cannot be read since a day or longer; the disk is NOT confirmed healthy (try 'smartctl -H -A -d sat' on it)",
+        ),
+        _ => CheckResult::ok("pi:smart-read"),
     });
     out.push(if let Some(reason) = &kept.format {
         CheckResult::fail(

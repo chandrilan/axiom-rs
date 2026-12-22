@@ -286,7 +286,8 @@ pub(super) fn bootstrap(paths: &Paths, debug: bool, clock: &Clock) -> Result<(Lo
 
 /// The safety net of `cli::run` (V-116): a command ended with `code` and
 /// sent no alert; this one says so. Without a usable configuration nothing
-/// can be sent, then the line stays in the log and the answer is `false`.
+/// can be sent, then the line stays in the log. The answer says whether
+/// somebody received it (V-242).
 pub(super) fn unreported_failure(
     paths: &Paths,
     owner: OwnerCheck,
@@ -310,8 +311,8 @@ pub(super) fn unreported_failure(
     let Ok(notifier) = notifier(&services, paths, &http, &crate::record::Facts::none()) else {
         return false;
     };
-    notifier.notify(level, "AXIOM: a job failed without an alert", &text, None);
-    true
+    notifier.notify(level, "AXIOM: a job failed without an alert", &text, None)
+        != crate::notify::Channel::None
 }
 
 /// What helps with a failure nobody explained.

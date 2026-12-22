@@ -5,6 +5,7 @@
 use crate::log::Logger;
 use crate::notify::{Channel, Level, Notify, Why};
 use crate::paths::Paths;
+use std::fmt::Write as _;
 use std::fs;
 
 /// The kept messages: file name and content, oldest names first.
@@ -37,10 +38,24 @@ fn parse(text: &str) -> Option<(Level, String, String)> {
     Some((level, subject.to_owned(), body.trim_end().to_owned()))
 }
 
-/// Sends every kept message again; a delivered one is removed. Returns how
-/// many are still undelivered.
+/// Marks a message that goes out later than it was written.
+const LATE: &str = "(late) ";
+
+/// Equal messages, sent as one.
+struct Group {
+    level: Level,
+    subject: String,
+    body: String,
+    files: Vec<String>,
+}
+
+/// Sends the kept messages again, alerts first, equal ones once; what was
+/// delivered is removed. Ends at the first failure (V-239): the channels are
+/// down, and every further attempt would only cost time. Returns how many
+/// files are still there.
 pub fn resend(paths: &Paths, notify: &dyn Notify, logger: &Logger) -> usize {
     let mut left = 0;
+    let mut groups: Vec<Group> = Vec::new();
     for (name, text) in kept(paths) {
         let Some((level, subject, body)) = parse(&text) else {
             logger.warn(&format!(
@@ -49,13 +64,52 @@ pub fn resend(paths: &Paths, notify: &dyn Notify, logger: &Logger) -> usize {
             left += 1;
             continue;
         };
-        let channel = notify.notify(level, &format!("(late) {subject}"), &body, None);
-        if channel == Channel::None {
-            left += 1;
-        } else if fs::remove_file(paths.undelivered_dir().join(&name)).is_err() {
-            logger.warn(&format!(
-                "The kept message {name} was sent but cannot be removed."
-            ));
+        // Before V-239 every failed attempt added another "(late)".
+        let subject = subject.trim_start_matches(LATE).to_owned();
+        // The monitor repeats its own alert with a new time until it is
+        // delivered: the newest says it all.
+        let newest = subject.starts_with("Monitoring:");
+        match groups
+            .iter_mut()
+            .find(|g| g.level == level && g.subject == subject && (newest || g.body == body))
+        {
+            Some(group) => {
+                group.body = body;
+                group.files.push(name);
+            }
+            None => groups.push(Group {
+                level,
+                subject,
+                body,
+                files: vec![name],
+            }),
+        }
+    }
+    groups.sort_by_key(|g| !g.level.is_alert());
+    let mut down = false;
+    for group in groups {
+        if !down {
+            let mut body = group.body;
+            if group.files.len() > 1 {
+                let _ = write!(
+                    body,
+                    "\n\n(This message was kept {} times.)",
+                    group.files.len()
+                );
+            }
+            let subject = format!("{LATE}{}", group.subject);
+            down = notify.send_again(group.level, &subject, &body) == Channel::None;
+        }
+        if down {
+            left += group.files.len();
+            continue;
+        }
+        for name in group.files {
+            if fs::remove_file(paths.undelivered_dir().join(&name)).is_err() {
+                logger.warn(&format!(
+                    "The kept message {name} was sent but cannot be removed."
+                ));
+            }
         }
     }
     left

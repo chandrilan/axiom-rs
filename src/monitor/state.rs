@@ -1,6 +1,7 @@
 //! The state machine: failure counters, thresholds, reminders, recovery and
 //! delivery of the messages; plus `status`, `hold` and `release`.
 
+use super::checks::{logs, system};
 use super::{CheckResult, Settings};
 use crate::error::{Error, Result};
 use crate::fsutil;
@@ -28,11 +29,12 @@ const FLAP_WINDOW: i64 = 6 * 3600;
 /// reminded of every day (V-227).
 fn at_risk(key: &str, detail: &str) -> bool {
     const PREFIXES: [&str; 4] = ["mount:", "raid:", "disk:", "backup:"];
-    const KEYS: [&str; 6] = [
+    const KEYS: [&str; 7] = [
         "run:missed",
         "offsite:pull",
         "pi:pull",
         "pi:smart",
+        "pi:smart-read",
         "pi:smart-counters",
         "pi:btrfs",
     ];
@@ -399,7 +401,13 @@ struct Cause {
 const CAUSES: [Cause; 2] = [
     Cause {
         root: "docker:daemon",
-        follow: &["docker:", "stacks:", "http:", "logs:"],
+        follow: &[
+            "docker:",
+            system::CONTAINER,
+            system::STACK,
+            system::HTTP,
+            logs::LOG,
+        ],
     },
     Cause {
         root: "run:missed",
@@ -524,6 +532,17 @@ impl Reporter<'_> {
                 {
                     consequences(&mut body, cause);
                 }
+            }
+        }
+        // V-242: without a nightly report nobody else names what was held back.
+        let roles = crate::roles::Roles::read(self.paths);
+        if !remind.is_empty()
+            && roles.has(crate::roles::Role::Storage)
+            && !roles.has(crate::roles::Role::Service)
+        {
+            let held = crate::notify::take_suppressed(self.paths);
+            if !held.is_empty() {
+                let _ = writeln!(body, "\nAlerts not repeated: {held}");
             }
         }
         let others: Vec<_> = entries

@@ -19,6 +19,8 @@ use std::time::Duration;
 /// Containers the sample looks at when none are configured.
 pub const DEFAULT_CONTAINERS: [&str; 3] =
     ["authelia", "matrix-auth-service", "matrix-lk-jwt-service"];
+/// What the keys of this check begin with.
+pub(crate) const LOG: &str = "log:";
 const WINDOW: &str = "24h";
 const MAX_LINES: &str = "5000";
 
@@ -110,7 +112,7 @@ pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
         .log_containers
         .iter()
         .map(|name| {
-            let key = format!("log:{name}");
+            let key = format!("{LOG}{name}");
             let Some(log) = log_of(ctx.runner.as_ref(), name, WINDOW, Duration::from_mins(1))
             else {
                 // Not readable is not "no errors": a missing container, a

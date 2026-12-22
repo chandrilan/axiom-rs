@@ -17,8 +17,8 @@ pub(super) fn dispatch(
     err: &mut dyn Write,
 ) -> u8 {
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
-    // `--debug` must come first; it only affects diagnostics, which the
-    // commands available so far do not produce.
+    // `--debug` must come first. It adds diagnostics and never changes what
+    // runs: from here on only `words` counts, never `args` (V-246).
     let debug = words.first() == Some(&"--debug");
     if debug {
         words.remove(0);
@@ -285,7 +285,7 @@ pub(super) fn dispatch(
         }
         ["offsite"] | ["offsite", "serve" | "check"] => {
             // Bare `offsite` is the read-only rehearsal, as the help says.
-            let serve = args.get(1).map(String::as_str) == Some("serve");
+            let serve = words.get(1) == Some(&"serve");
             let result = (|| {
                 require_root(owner)?;
                 // The gate belongs to the machine that owns the repositories.
@@ -401,7 +401,7 @@ pub(super) fn dispatch(
             }),
         ),
         ["status"] | ["status", "--json"] => {
-            let json = args.len() == 2;
+            let json = words.len() == 2;
             let mut buffer = Vec::new();
             let result = (|| {
                 require_root(owner)?;
@@ -431,21 +431,17 @@ pub(super) fn dispatch(
                 return 2;
             }
             // `storage <job> [flags]` or `disk-check [flags]`.
-            let (command, rest) = if args[0] == "storage" {
-                (args[1].as_str(), &args[2..])
+            let (command, rest) = if words[0] == "storage" {
+                (words[1], &words[2..])
             } else {
-                ("disk-check", &args[1..])
+                ("disk-check", &words[1..])
             };
-            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
-            let code = ops::storage(paths, clock, owner, debug, command, &rest, err);
+            let code = ops::storage(paths, clock, owner, debug, command, rest, err);
             u8::try_from(code).unwrap_or(1)
         }
         ["state"] | ["state", "show"] | ["state", "show", "--json"] => match require_root(owner) {
             Ok(()) => {
-                let text = crate::stateview::show(
-                    paths,
-                    args.last().map(String::as_str) == Some("--json"),
-                );
+                let text = crate::stateview::show(paths, words.last() == Some(&"--json"));
                 let _ = out.write_all(text.as_bytes());
                 0
             }
@@ -557,7 +553,7 @@ pub(super) fn dispatch(
         _ => {
             // One line that names the word and the way on, not the whole
             // overview with the error at its far end (V-099).
-            let named = args
+            let named = words
                 .iter()
                 .find(|a| !a.starts_with("--"))
                 .map_or_else(String::new, |word| format!(" '{word}'"));

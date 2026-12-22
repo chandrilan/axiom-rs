@@ -47,6 +47,34 @@ pub struct Report {
     pub message: Option<String>,
 }
 
+/// What the exit status of `smartctl` says about the disk itself. The status
+/// is a bit field: a failing disk ends with 8 although the output is
+/// complete, so it must never be read as "the call failed" (V-238).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Bit 3: the disk says that it is failing.
+    Failing,
+    /// Bit 4: a prefailure attribute is at or below its threshold.
+    Prefail,
+    /// Bit 7: the self-test log has errors.
+    SelfTest,
+    /// Bit 6: the error log has entries.
+    ErrorLog,
+}
+
+/// The most serious verdict in an exit status, if there is one.
+#[must_use]
+pub fn verdict(status: i32) -> Option<Verdict> {
+    [
+        (8, Verdict::Failing),
+        (16, Verdict::Prefail),
+        (128, Verdict::SelfTest),
+        (64, Verdict::ErrorLog),
+    ]
+    .into_iter()
+    .find_map(|(bit, verdict)| (status & bit != 0).then_some(verdict))
+}
+
 fn leading_number(text: &str) -> i64 {
     let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().unwrap_or(0)

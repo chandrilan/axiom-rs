@@ -4,7 +4,7 @@
 use super::{Run, Severity};
 use crate::exec::{Command, Output, Status};
 use crate::fsutil;
-use crate::smartctl::{self, Attributes};
+use crate::smartctl::{self, Attributes, Verdict};
 use regex::Regex;
 use serde_json::Value;
 use std::path::Path;
@@ -145,31 +145,30 @@ struct Disk<'a> {
 
 fn report_exit_bits(run: &mut Run, disk: &Disk, status: i32) {
     let (model, device) = (disk.model, disk.device);
-    if status & 8 != 0 {
-        run.report(
-            &format!("smart:{model}:status"),
+    let (key, severity, text) = match smartctl::verdict(status) {
+        None => return,
+        Some(Verdict::Failing) => (
+            "status",
             Severity::Critical,
-            &format!("SMART reports that {model} ({device}) is failing."),
-        );
-    } else if status & 16 != 0 {
-        run.report(
-            &format!("smart:{model}:status"),
+            format!("SMART reports that {model} ({device}) is failing."),
+        ),
+        Some(Verdict::Prefail) => (
+            "status",
             Severity::Critical,
-            &format!("A prefailure attribute of {model} ({device}) is at or below its threshold."),
-        );
-    } else if status & 128 != 0 {
-        run.report(
-            &format!("smart:{model}:selftest"),
+            format!("A prefailure attribute of {model} ({device}) is at or below its threshold."),
+        ),
+        Some(Verdict::SelfTest) => (
+            "selftest",
             Severity::Warning,
-            &format!("The self-test log of {model} ({device}) has errors."),
-        );
-    } else if status & 64 != 0 {
-        run.report(
-            &format!("smart:{model}:errorlog"),
+            format!("The self-test log of {model} ({device}) has errors."),
+        ),
+        Some(Verdict::ErrorLog) => (
+            "errorlog",
             Severity::Notice,
-            &format!("The SMART error log of {model} ({device}) has entries."),
-        );
-    }
+            format!("The SMART error log of {model} ({device}) has entries."),
+        ),
+    };
+    run.report(&format!("smart:{model}:{key}"), severity, &text);
 }
 
 /// Counters that must not grow. Baseline: the first sight (the disk may

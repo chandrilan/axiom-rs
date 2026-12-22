@@ -21,6 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 /// `cli::run` looks whether a failed job said anything.
 static ALERTS_SENT: AtomicU32 = AtomicU32::new(0);
 
+/// Of these, the ones no channel accepted: they wait in `undelivered/`.
+static ALERTS_LOST: AtomicU32 = AtomicU32::new(0);
+
 /// Failures this process ended with that are already alerted: the job's own
 /// state says it is failing since an earlier run (V-159).
 static KNOWN_FAILURES: AtomicU32 = AtomicU32::new(0);
@@ -43,6 +46,13 @@ pub fn note_known_failure() {
 #[must_use]
 pub fn reports_made() -> u32 {
     alerts_sent().saturating_add(KNOWN_FAILURES.load(Ordering::Relaxed))
+}
+
+/// Like [`reports_made`], but only what somebody received (V-242): the
+/// monitor stays silent about a failure only if it was really told.
+#[must_use]
+pub fn reports_received() -> u32 {
+    reports_made().saturating_sub(ALERTS_LOST.load(Ordering::Relaxed))
 }
 use std::time::Duration;
 
@@ -270,6 +280,12 @@ pub trait Notify: Send + Sync {
     /// failed): messages then go by e-mail only.
     fn set_matrix_stopped(&self, _stopped: bool) {}
 
+    /// Sends a message that was kept as undelivered once more. A failure
+    /// leaves nothing behind: the message is on file already (V-239).
+    fn send_again(&self, level: Level, subject: &str, text: &str) -> Channel {
+        self.notify(level, subject, text, None)
+    }
+
     /// Announces on both channels at once, even during the nightly run.
     /// Tests record it as an info message.
     fn notify_both(&self, subject: &str, text: &str) -> Channel {
@@ -297,6 +313,10 @@ impl Notify for Notifier<'_> {
 
     fn set_matrix_stopped(&self, stopped: bool) {
         Notifier::set_matrix_stopped(self, stopped);
+    }
+
+    fn send_again(&self, level: Level, subject: &str, text: &str) -> Channel {
+        Notifier::send_again(self, level, subject, text)
     }
 
     fn notify_both(&self, subject: &str, text: &str) -> Channel {
@@ -441,7 +461,16 @@ impl Damping {
             let count = entry.suppressed;
             self.write(&entries);
             let list = self.file.with_file_name(SUPPRESSED_FILE);
-            let mut held = std::fs::read_to_string(&list).unwrap_or_default();
+            let held = std::fs::read_to_string(&list).unwrap_or_default();
+            // The newest only: nobody may read the list for a long time.
+            let skip = held.lines().count().saturating_sub(SUPPRESSED_LINES - 1);
+            let mut held: String = held
+                .lines()
+                .skip(skip)
+                .fold(String::new(), |mut all, line| {
+                    let _ = writeln!(all, "{line}");
+                    all
+                });
             let _ = writeln!(held, "{subject}");
             let _ = fsutil::write_atomic(&list, held.as_bytes(), 0o600);
             return DampingAnswer::Suppress(count);
@@ -499,6 +528,7 @@ const DAMPING_WINDOW_DATA: i64 = 20 * 3600;
 const DAMPING_FORGET: i64 = 14 * 24 * 3600;
 /// Beside the damping file: subjects held back since the last nightly report.
 const SUPPRESSED_FILE: &str = "alert-suppressed";
+const SUPPRESSED_LINES: usize = 200;
 
 /// How long the same alert stays quiet; `None`: never.
 fn damping_window(why: Why, subject: &str) -> Option<i64> {
@@ -739,6 +769,12 @@ impl<'a> Notifier<'a> {
         }
         let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let channel = self.send_everywhere(level, &subject, &text, html.as_deref(), number);
+        if channel == Channel::None {
+            self.keep_undelivered(level, &subject, &text, number);
+            if level.is_alert() {
+                ALERTS_LOST.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         // Only an alert somebody received starts the silence.
         if channel != Channel::None
             && let (Some(damping), Some(key)) = (&self.damping, damped_key)
@@ -748,6 +784,18 @@ impl<'a> Notifier<'a> {
         self.note(level, &subject, channel)
     }
 
+    /// See [`Notify::send_again`]. No damping, no nightly report: the text
+    /// was meant to go out long ago.
+    fn send_again(&self, level: Level, subject: &str, text: &str) -> Channel {
+        let _cleanup = crate::signals::CleanupGuard::begin();
+        let subject = self.clean_subject(subject);
+        let text = self.logger.redactor().apply(text);
+        let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let channel = self.send_everywhere(level, &subject, &text, None, number);
+        self.note(level, &subject, channel)
+    }
+
+    /// Every channel in turn; `None` if none accepted the message.
     fn send_everywhere(
         &self,
         level: Level,
@@ -765,16 +813,18 @@ impl<'a> Notifier<'a> {
         } else {
             format!("{text}\n\n{MAIL_FOOTER}")
         };
-        if self.send_mail(level, subject, &body) {
-            return Channel::Mail;
+        let mail = self.send_mail(level, subject, &body);
+        // V-194, V-242: `mail` only says that the local mail server took the
+        // message, and that hangs on the same server as Matrix. An alert goes
+        // to the independent push stage as well; twice is better than never.
+        let push = level.is_alert() && self.send_push(subject, text);
+        if mail {
+            Channel::Mail
+        } else if push {
+            Channel::Push
+        } else {
+            Channel::None
         }
-        // V-194: Matrix and mail hang on the same server; an alert that
-        // neither carried goes to the independent push stage.
-        if level.is_alert() && self.send_push(subject, text) {
-            return Channel::Push;
-        }
-        self.keep_undelivered(level, subject, text, number);
-        Channel::None
     }
 
     fn send_push(&self, subject: &str, text: &str) -> bool {

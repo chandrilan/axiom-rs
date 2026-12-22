@@ -221,7 +221,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         }
         let entry = entry.clone();
         jobs.push((
-            format!("http:{}", entry.name),
+            format!("{}{}", system::HTTP, entry.name),
             Box::new(move |c: &Ctx| vec![system::http(c, &entry)]),
         ));
     }

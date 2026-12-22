@@ -1536,7 +1536,7 @@ fn the_consequences_of_a_docker_failure_stand_below_their_cause() {
     let mut store = Store::default();
     let down = [
         CheckResult::fail_now("docker:daemon", "the Docker daemon does not answer"),
-        CheckResult::fail_now("stacks:caddy", "no service running"),
+        CheckResult::fail_now("stack:caddy", "no service running"),
         CheckResult::fail_now("http:cloud", "no answer"),
         CheckResult::fail_now("disk:/", "95% used"),
     ];
@@ -1557,16 +1557,16 @@ fn the_consequences_of_a_docker_failure_stand_below_their_cause() {
         "{}",
         sent[0].1
     );
-    assert!(!sent[0].1.contains("stacks"), "{}", sent[0].1);
+    assert!(!sent[0].1.contains("stack"), "{}", sent[0].1);
     assert!(
         sent[0]
             .2
-            .contains("Consequences of the same cause (docker daemon): stacks caddy, http cloud"),
+            .contains("Consequences of the same cause (docker daemon): stack caddy, http cloud"),
         "{}",
         sent[0].2
     );
     assert!(
-        !sent[0].2.contains("  - stacks caddy"),
+        !sent[0].2.contains("  - stack caddy"),
         "no entry of its own: {}",
         sent[0].2
     );
@@ -1578,7 +1578,7 @@ fn without_a_failing_root_cause_nothing_is_bundled() {
     let bench = Bench::new();
     let zone = berlin();
     let mut store = Store::default();
-    let down = [CheckResult::fail_now("stacks:caddy", "no service running")];
+    let down = [CheckResult::fail_now("stack:caddy", "no service running")];
     let eval = store.evaluate(&down, &settings, NOW, &redact);
     Reporter {
         paths: &bench.paths,
@@ -1589,7 +1589,7 @@ fn without_a_failing_root_cause_nothing_is_bundled() {
         now: NOW,
     }
     .report(&mut store, &eval);
-    assert!(bench.notify.sent()[0].2.contains("  - stacks caddy:"));
+    assert!(bench.notify.sent()[0].2.contains("  - stack caddy:"));
 }
 
 #[test]
@@ -2861,4 +2861,220 @@ fn the_nightly_report_names_what_is_open_but_not_what_the_night_settles() {
         monitor::open_summary(&b.paths, &berlin()),
         "container x (since 10.12.)"
     );
+}
+
+#[test]
+fn every_follow_up_of_docker_uses_the_key_its_check_produces() {
+    // V-245: the list named "stacks:" and "logs:", which no check produces.
+    let settings = Settings::default();
+    let bench = Bench::new();
+    let zone = berlin();
+    let mut store = Store::default();
+    let mut down = vec![CheckResult::fail_now("docker:daemon", "no answer")];
+    for prefix in [
+        checks::system::CONTAINER,
+        checks::system::STACK,
+        checks::system::HTTP,
+        checks::logs::LOG,
+    ] {
+        down.push(CheckResult::fail_now(&format!("{prefix}x"), "gone"));
+    }
+    let eval = store.evaluate(&down, &settings, NOW, &redact);
+    Reporter {
+        paths: &bench.paths,
+        notify: &bench.notify,
+        logger: &bench.logger,
+        hostname: "srv",
+        zone: &zone,
+        now: NOW,
+    }
+    .report(&mut store, &eval);
+    let sent = bench.notify.sent();
+    assert_eq!(sent[0].1, "Monitoring: docker daemon", "{}", sent[0].2);
+}
+
+/// The Pi's disk with `code` as the exit status of `smartctl`.
+fn smart_of(code: i32, passed: bool) -> Bench {
+    let (b, _) = pi_with_disk();
+    let mut text = crate::testing::json_fixture("pi", "smartctl-j-h-a-d-sat-dev-sda.txt");
+    if !passed {
+        text = text
+            .replace("\"passed\": true", "\"passed\": false")
+            .replace("\"passed\":true", "\"passed\":false");
+    }
+    b.runner.route(
+        "smartctl -j -H -A -d sat /dev/sda",
+        crate::exec::Output::exited(code, &text, ""),
+    );
+    b
+}
+
+#[test]
+fn a_failing_backup_disk_alarms_although_smartctl_ends_with_a_status() {
+    // V-238: smartctl ends with 8 when the disk is failing; the output was
+    // thrown away and the check said "ok".
+    let r = pi_results(&smart_of(8, false), NOW);
+    assert!(detail(&r, "pi:smart").contains("FAILED"));
+    let r = pi_results(&smart_of(16, true), NOW);
+    assert!(detail(&r, "pi:smart").contains("threshold"));
+    // Entries in the error log say nothing about the health.
+    let r = pi_results(&smart_of(64, true), NOW);
+    assert!(find(&r, "pi:smart").ok && find(&r, "pi:smart-read").ok);
+}
+
+#[test]
+fn smart_that_cannot_be_read_is_reported_from_the_second_day_on() {
+    let (b, _) = pi_with_disk();
+    b.runner.route(
+        "smartctl -j -H -A -d sat /dev/sda",
+        crate::exec::Output::exited(2, "", "open failed"),
+    );
+    assert!(find(&pi_results(&b, NOW), "pi:smart-read").ok, "first day");
+    let r = pi_results(&b, NOW + 90_000);
+    assert!(detail(&r, "pi:smart-read").contains("NOT confirmed healthy"));
+}
+
+mod undelivered {
+    use super::*;
+    use crate::notify::{Channel, Http, Notifier, Settings as NotifySettings};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    struct Net(AtomicBool);
+    impl Http for Net {
+        fn put_json(&self, _: &str, _: &str, _: &str) -> std::result::Result<u16, String> {
+            if self.0.load(Ordering::Relaxed) {
+                Ok(200)
+            } else {
+                Err("connection refused".to_owned())
+            }
+        }
+        fn post_text(&self, _: &str, _: &str, _: &str) -> std::result::Result<u16, String> {
+            Err("connection refused".to_owned())
+        }
+    }
+
+    #[test]
+    fn a_dead_channel_neither_multiplies_messages_nor_costs_much_time() {
+        // V-239, with the real notifier: every run doubled the files, and
+        // soon the pauses took longer than the unit may run.
+        let b = server();
+        let dir = b.paths.undelivered_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 1..=3 {
+            std::fs::write(
+                dir.join(format!("run0-{n}.txt")),
+                "ALERT: (late) (late) Backup failed\n\nthe disk is full\n",
+            )
+            .unwrap();
+        }
+        std::fs::write(dir.join("run0-4.txt"), "INFO: Hello\n\nworld\n").unwrap();
+        let net = Net(AtomicBool::new(false));
+        let slept = std::sync::Arc::new(AtomicU64::new(0));
+        let total = slept.clone();
+        let notifier = Notifier::new(
+            NotifySettings {
+                hostname: "pi".to_owned(),
+                email: String::new(),
+                matrix_url: "https://matrix.example.org".to_owned(),
+                room_info: "!i:example.org".to_owned(),
+                room_alert: "!a:example.org".to_owned(),
+                room_versions: String::new(),
+                matrix_token: "token-123".to_owned(),
+                ntfy_url: String::new(),
+                ntfy_token: String::new(),
+            },
+            &net,
+            b.runner.as_ref(),
+            &b.logger,
+            dir.clone(),
+        )
+        .with_sleep(move |pause| {
+            total.fetch_add(pause.as_secs(), Ordering::Relaxed);
+        });
+        let files = || std::fs::read_dir(&dir).unwrap().count();
+        for run in 1..=8 {
+            let left = crate::monitor::undelivered::resend(&b.paths, &notifier, &b.logger);
+            assert_eq!((left, files()), (4, 4), "run {run}");
+        }
+        assert!(slept.load(Ordering::Relaxed) <= 80, "one attempt per run");
+        net.0.store(true, Ordering::Relaxed);
+        assert_eq!(
+            crate::monitor::undelivered::resend(&b.paths, &notifier, &b.logger),
+            0
+        );
+        assert_eq!(files(), 0);
+        // A new alert of its own is still kept once.
+        net.0.store(false, Ordering::Relaxed);
+        assert_eq!(
+            notifier.notify(Level::Info, "New", "text", None),
+            Channel::None
+        );
+        assert_eq!(files(), 1);
+    }
+
+    #[test]
+    fn equal_messages_go_out_once_and_alerts_come_first() {
+        let b = server();
+        let dir = b.paths.undelivered_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in [
+            ("a.txt", "INFO: Hello\n\nworld\n"),
+            ("b.txt", "ALERT: Backup failed\n\nfull\n"),
+            ("c.txt", "ALERT: (late) Backup failed\n\nfull\n"),
+            ("d.txt", "ALERT: Monitoring: disk /\n\nat 10:00\n"),
+            ("e.txt", "ALERT: Monitoring: disk /\n\nat 11:00\n"),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        assert_eq!(
+            crate::monitor::undelivered::resend(&b.paths, &b.notify, &b.logger),
+            0
+        );
+        let sent = b.notify.sent();
+        let subjects: Vec<_> = sent.iter().map(|m| m.1.as_str()).collect();
+        assert_eq!(
+            subjects,
+            [
+                "(late) Backup failed",
+                "(late) Monitoring: disk /",
+                "(late) Hello"
+            ]
+        );
+        assert!(sent[0].2.contains("kept 2 times"));
+        assert!(sent[1].2.starts_with("at 11:00"), "{}", sent[1].2);
+    }
+}
+
+#[test]
+fn a_reminder_of_the_pi_names_the_alerts_that_were_held_back() {
+    // V-242: the server names them in the nightly report, the Pi has none.
+    let settings = Settings::default();
+    for (roles, named) in [("storage-node", true), ("service-node", false)] {
+        let b = Bench::new();
+        b.write("etc/axiom/config.toml", &format!("ROLES = [\"{roles}\"]\n"));
+        b.write("var/lib/axiom/alert-suppressed", "AXIOM apt failed\n");
+        let zone = berlin();
+        let mut store = Store::default();
+        let down = [CheckResult::fail_now("disk:/", "95% used")];
+        for now in [NOW, NOW + 90_000] {
+            let eval = store.evaluate(&down, &settings, now, &redact);
+            Reporter {
+                paths: &b.paths,
+                notify: &b.notify,
+                logger: &b.logger,
+                hostname: "pi",
+                zone: &zone,
+                now,
+            }
+            .report(&mut store, &eval);
+        }
+        let sent = b.notify.sent();
+        assert!(!sent[0].2.contains("not repeated"), "no reminder yet");
+        assert_eq!(
+            sent[1].2.contains("Alerts not repeated: AXIOM apt failed"),
+            named,
+            "{roles}: {}",
+            sent[1].2
+        );
+    }
 }

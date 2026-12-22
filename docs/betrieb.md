@@ -55,7 +55,7 @@ Fehlgeschlagene verändernde Läufe legen **Vorfälle** (`incident-*.txt` im Zus
 
 ## Meldungen
 
-Matrix (direkt per HTTP) → E-Mail → Datei in `undelivered/`. Zwei Räume: Info und Alarm. Der Monitor meldet erst ab einer Schwelle in Folge (`MONITOR_THRESHOLD`). Erinnert wird nur, wenn Daten gefährdet sind, alles zusammen höchstens einmal je `MONITOR_REMIND_HOURS`; das Übrige steht als „Still open“ im Nachtbericht (Pi: wöchentliche Erinnerung). Flattert eine Prüfung, kommt ein Alarm, den Rest zählt der Nachtbericht; eine Entwarnung kommt nur nach mehr als einem Tag einzeln. Alarme aus dem Nachtlauf stehen gesammelt oben im Nachtbericht; sofort kommt nur, was nicht warten kann (Dienst startet nicht, Backup-Platte voll, Aufruf steht still). `axiom notify history 30d` zeigt, was wie oft kam.
+Matrix (direkt per HTTP) → E-Mail → Datei in `undelivered/`; ein Alarm, den Matrix nicht annimmt, geht zusätzlich an ntfy (`NTFY_URL`, freiwillig). Was in `undelivered/` liegt, sendet der Monitor nach, sobald ein Weg wieder geht. Zwei Räume: Info und Alarm. Der Monitor meldet erst ab einer Schwelle in Folge (`MONITOR_THRESHOLD`). Erinnert wird nur, wenn Daten gefährdet sind, alles zusammen höchstens einmal je `MONITOR_REMIND_HOURS`; das Übrige steht als „Still open“ im Nachtbericht (Pi: wöchentliche Erinnerung). Flattert eine Prüfung, kommt ein Alarm, den Rest zählt der Nachtbericht; eine Entwarnung kommt nur nach mehr als einem Tag einzeln. Alarme aus dem Nachtlauf stehen gesammelt oben im Nachtbericht; sofort kommt nur, was nicht warten kann (Dienst startet nicht, Backup-Platte voll, Aufruf steht still). `axiom notify history 30d` zeigt, was wie oft kam.
 
 ```sh
 axiom notify test info "Hallo"     # Zustellung prüfen

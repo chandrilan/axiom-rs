@@ -11,6 +11,12 @@ use std::fmt::Write as _;
 use std::fs;
 use std::time::Duration;
 
+/// What the keys of these checks begin with; the grouping by cause in
+/// `monitor::state` reads the same names (V-245).
+pub(crate) const CONTAINER: &str = "container:";
+pub(crate) const STACK: &str = "stack:";
+pub(crate) const HTTP: &str = "http:";
+
 const INSPECT_FORMAT: &str = "{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}";
 
 fn secs(n: u64) -> Duration {
@@ -63,7 +69,7 @@ fn aio_core_down(ctx: &Ctx, down: &[&str]) -> Vec<CheckResult> {
     let waited = ctx.now - since;
     down.iter()
         .map(|name| {
-            let key = format!("container:{name}");
+            let key = format!("{CONTAINER}{name}");
             if waited >= AIO_DOWN_ALERT_AFTER {
                 CheckResult::fail_now(
                     &key,
@@ -112,7 +118,7 @@ pub(super) fn docker(ctx: &Ctx) -> Vec<CheckResult> {
             continue;
         }
         out.push(CheckResult::fail(
-            &format!("container:{name}"),
+            &format!("{CONTAINER}{name}"),
             "the container is not running",
         ));
     }
@@ -166,7 +172,7 @@ fn container_states(ctx: &Ctx, details: &str, expected: usize) -> Vec<CheckResul
         {
             continue;
         }
-        let key = format!("container:{name}");
+        let key = format!("{CONTAINER}{name}");
         match status {
             "restarting" => out.push(CheckResult::fail(&key, "restart loop")),
             "running" if health == "unhealthy" => out.push(CheckResult::fail(
@@ -215,7 +221,7 @@ pub(super) fn stacks(ctx: &Ctx) -> Vec<CheckResult> {
             .parent()
             .and_then(|p| p.file_name())
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        let key = format!("stack:{name}");
+        let key = format!("{STACK}{name}");
         let path = ctx.paths.root().join(file.trim_start_matches('/'));
         if !path.is_file() {
             out.push(CheckResult::fail(
@@ -613,7 +619,7 @@ pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
 }
 
 pub(super) fn http(ctx: &Ctx, entry: &HttpEntry) -> CheckResult {
-    let key = format!("http:{}", entry.name);
+    let key = format!("{HTTP}{}", entry.name);
     let command = Command::new(
         "curl",
         &[

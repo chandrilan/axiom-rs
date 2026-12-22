@@ -48,12 +48,13 @@ pub fn run(
     err: &mut dyn Write,
 ) -> u8 {
     let alerts_before = crate::notify::reports_made();
+    let received_before = crate::notify::reports_received();
     let mut tee = Tee {
         inner: err,
         seen: Vec::new(),
     };
     let code = dispatch(args, paths, owner, clock, out, &mut tee);
-    let mut told = crate::notify::reports_made() > alerts_before;
+    let mut told = crate::notify::reports_received() > received_before;
     if code != 0 && owner == OwnerCheck::Root {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let unattended = std::env::var_os("SUDO_USER").is_none()
@@ -125,6 +126,61 @@ impl Write for Tee<'_> {
 mod tests {
     use super::dispatch::*;
     use super::*;
+
+    #[test]
+    fn debug_never_changes_which_command_runs() {
+        // V-246: `--debug storage pull` ran the disk check, and
+        // `--debug status --json` answered with text.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        let put = |name: &str, text: &str| {
+            let file = paths.config_dir().join(name);
+            std::fs::create_dir_all(paths.config_dir()).unwrap();
+            std::fs::write(&file, text).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        put(
+            "config.toml",
+            "CONFIG_VERSION = 1\nROLES = [\"service-node\", \"storage-node\"]\nHOSTNAME = \"h\"\nMATRIX_URL = \"https://127.0.0.1:1\"\nMATRIX_ROOM_INFO = \"!a:b\"\nMATRIX_ROOM_ALERT = \"!a:b\"\nEMAIL_ADDRESS = \"a@b.de\"\nBORG_REPO = \"/none/borg\"\nSTORAGE_MOUNT = \"/none/disk\"\n",
+        );
+        put(
+            "secrets.toml",
+            "MATRIX_TOKEN = \"token-123\"\nBORG_PASSPHRASE = \"passphrase-1\"\n",
+        );
+        let run = |words: &[&str]| {
+            let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            let clock = Clock {
+                now: 1_796_000_000,
+                zone: jiff::tz::TimeZone::UTC,
+            };
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = dispatch(
+                &args,
+                &paths,
+                OwnerCheck::Ignore,
+                &clock,
+                &mut out,
+                &mut err,
+            );
+            (code, String::from_utf8_lossy(&out).into_owned())
+        };
+        for words in [
+            &["status", "--json"][..],
+            &["state", "show", "--json"],
+            &["storage", "pull", "--dry-run"],
+            &["disk-check"],
+        ] {
+            let plain = run(words);
+            let debug = run(&[&["--debug"], words].concat());
+            assert_eq!(plain.0, debug.0, "{words:?}");
+            assert_eq!(
+                plain.1.starts_with('{'),
+                debug.1.starts_with('{'),
+                "{words:?}"
+            );
+        }
+    }
 
     #[test]
     fn the_safety_net_alerts_only_for_unattended_silent_job_failures() {
