@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `fix(status)`: V-266 — Zeitangaben liegen nie in der Zukunft; eine DynDNS-Prüfung, die während `axiom status` lief, zählt als gerade eben statt als Ausfall seit dem letzten vollen Lauf.
 - `feat(github-mirror)`: V-265 — Überschriebene oder gelöschte Branches und Tags bleiben im Mirror unter `refs/axiom/previous/<Zeit>/…` und werden gemeldet; gemergte und dann gelöschte Branches nicht.
 - `ci`: `check` und die Prüfung im Release liefen auf dem Runner aus dem Plattenplatz (mitgeschleppter `target`-Cache). Cache ohne `restore-keys`, ohne Debug-Informationen.
 - `ci`: V-277 — Die GitHub-Actions auf die aktuellen Versionen gehoben (Node 24).

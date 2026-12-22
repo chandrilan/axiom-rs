@@ -72,7 +72,7 @@ impl Status<'_> {
         crate::kv::value(file, key)
             .as_deref()
             .and_then(epoch)
-            .map(|t| self.now - t)
+            .map(|t| (self.now - t).max(0))
     }
 
     /// The last check of the Borg repository and how long ago it ended.
@@ -91,7 +91,7 @@ impl Status<'_> {
         let _ = writeln!(
             out,
             "borg-check {id}: {status} ({mode}), {} h ago",
-            (self.now - finished) / 3600
+            (self.now - finished).max(0) / 3600
         );
     }
 
@@ -160,7 +160,7 @@ impl Status<'_> {
                     let _ = writeln!(
                         out,
                         "last-nightly: {status}, finished {}s ago",
-                        self.now - at
+                        (self.now - at).max(0)
                     );
                 }
                 None => {

@@ -266,7 +266,7 @@ impl Schedule<'_> {
                     let value = line.split_once('=').map_or("", |(_, v)| v);
                     if line.starts_with("last_tick=") {
                         let last: i64 = value.parse().unwrap_or(0);
-                        let _ = write!(out, "tick: last run {}s ago", self.now - last);
+                        let _ = write!(out, "tick: last run {}s ago", (self.now - last).max(0));
                     } else if line.starts_with("state=") {
                         let _ = write!(out, ", state {value}");
                     } else if line.starts_with("mode=") {
@@ -666,7 +666,7 @@ impl Schedule<'_> {
         let valid =
             !last.is_empty() && last.len() <= 12 && last.bytes().all(|b| b.is_ascii_digit());
         if valid {
-            let ago = self.now - last.parse::<i64>().unwrap_or(0);
+            let ago = (self.now - last.parse::<i64>().unwrap_or(0)).max(0);
             let word = if word.is_empty() { "unknown" } else { &word };
             text(out, &format!("tick: {word}, last tick {ago}s ago"));
         } else {

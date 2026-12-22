@@ -777,17 +777,17 @@ pub fn status(
         .and_then(epoch)
     {
         Some(last) => {
-            let full = (now - last) / 60;
+            // V-266: a run that finished while `status` was working is "now".
+            let full = (now - last).max(0) / 60;
             let checked = crate::kv::read(&paths.state_dir().join("dyndns-quick"))
                 .as_deref()
                 .and_then(|t| crate::kv::field(t, "checked_at"))
-                .and_then(epoch)
-                .filter(|at| *at <= now);
+                .and_then(epoch);
             if let Some(at) = checked {
                 let _ = writeln!(
                     out,
                     "dyndns: last check {} min ago, last full run {full} min ago",
-                    (now - at) / 60
+                    (now - at).max(0) / 60
                 );
             } else {
                 let _ = writeln!(out, "dyndns: last run {full} min ago");
