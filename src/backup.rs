@@ -94,21 +94,18 @@ impl Settings {
                 .map(str::to_owned)
                 .ok_or_else(|| Error::config(format!("{key} is not set.")))
         };
-        let keep = |key: &str, default: u32, low: u32, high: u32| -> Result<u32> {
-            let Some(found) = config.integer(key) else {
-                return Ok(default);
-            };
-            u32::try_from(found)
-                .ok()
-                .filter(|v| (low..=high).contains(v))
-                .ok_or_else(|| Error::config(format!("{key} must be between {low} and {high}.")))
+        let keep = |key: &str, default: u32| -> Result<u32> {
+            Ok(config
+                .ranged(key)?
+                .and_then(|found| u32::try_from(found).ok())
+                .unwrap_or(default))
         };
         Ok(Self {
-            keep_daily: keep("BACKUP_KEEP_DAILY", KEEP_DAILY, 1, 365)?,
-            keep_monthly: keep("BACKUP_KEEP_MONTHLY", KEEP_MONTHLY, 0, 120)?,
-            create_limit: hours(keep("BACKUP_CREATE_LIMIT_HOURS", CREATE_HOURS, 1, 72)?),
-            prune_limit: hours(keep("BACKUP_PRUNE_LIMIT_HOURS", PRUNE_HOURS, 1, 24)?),
-            compact_limit: hours(keep("BACKUP_COMPACT_LIMIT_HOURS", COMPACT_HOURS, 1, 24)?),
+            keep_daily: keep("BACKUP_KEEP_DAILY", KEEP_DAILY)?,
+            keep_monthly: keep("BACKUP_KEEP_MONTHLY", KEEP_MONTHLY)?,
+            create_limit: hours(keep("BACKUP_CREATE_LIMIT_HOURS", CREATE_HOURS)?),
+            prune_limit: hours(keep("BACKUP_PRUNE_LIMIT_HOURS", PRUNE_HOURS)?),
+            compact_limit: hours(keep("BACKUP_COMPACT_LIMIT_HOURS", COMPACT_HOURS)?),
             hostname: need("HOSTNAME")?,
             repository: need("BORG_REPO")?,
             passphrase: need("BORG_PASSPHRASE")?,

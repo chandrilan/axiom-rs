@@ -229,6 +229,7 @@ pub fn pull(
     // record goes; else the update would stay unnamed and without a way back
     // (2026-12-18).
     if rollback.load_pending(now, PENDING_MAX_AGE).is_ok() {
+        put_back_unjudged(env, &mut rollback);
         let done = rollback.finish(now);
         if !done.changed.is_empty() {
             record_changed(env, &done.changed);
@@ -263,10 +264,19 @@ pub fn pull(
             .info("No Compose project is open for container updates; nothing is pulled.");
         return Ok(());
     }
-    rollback.snapshot();
+    let without = rollback
+        .snapshot()
+        .map_err(|why| format!("{why}. Without a way back no container is updated tonight."))?;
     let mut failed: Vec<String> = Vec::new();
     let mut pulled = 0usize;
     for (file, services) in &targets {
+        if without.contains(file) {
+            failed.push(format!(
+                "{} (the running image could not be kept as a way back)",
+                project_label(file)
+            ));
+            continue;
+        }
         let mut pull = vec!["compose", "-f", file.as_str(), "pull", "--ignore-buildable"];
         pull.extend(services.iter().map(String::as_str));
         // A dropped connection is tried again; a refused or unknown image is
@@ -311,6 +321,43 @@ pub fn pull(
         ));
     }
     Ok(())
+}
+
+/// V-237: the images of a night that ended before anyone judged them. If a
+/// container of these projects is broken now, the old images come back.
+fn put_back_unjudged(env: &Env<'_>, rollback: &mut super::rollback::Rollback) {
+    let files = rollback.files();
+    let out = docker(env, PS_LIMIT, &["ps", "-a", "--format", &ps_format()]);
+    if !out.success() {
+        return;
+    }
+    let bad = judge(&out.stdout, &files.iter().collect::<Vec<_>>()).bad;
+    if bad.is_empty() {
+        return;
+    }
+    let reverted = rollback.revert();
+    let text = format!(
+        "These containers are not healthy, and the night before ended before their new images were checked: {}. Put back the old image of: {}. Could not put back: {}.",
+        bad.join(" "),
+        or_none(&reverted.done),
+        or_none(&reverted.failed)
+    );
+    env.logger.warn(&text);
+    env.notify.notify(
+        Level::Alert(if reverted.failed.is_empty() {
+            Why::ActionNeeded("docker compose ls")
+        } else {
+            Why::ServiceDown
+        }),
+        "AXIOM put back images of an unfinished night",
+        &text,
+        None,
+    );
+}
+
+/// The format of `docker ps` that [`judge`] reads.
+fn ps_format() -> String {
+    format!("{{{{.Names}}}}|{{{{.State}}}}|{{{{.Status}}}}|{{{{.Label \"{CONFIG_FILES}\"}}}}")
 }
 
 /// V-220/V-221: names the projects that could not be pulled in the night
@@ -475,9 +522,7 @@ impl Updates<'_> {
     /// Containers of the updated projects, in rounds: recreated containers
     /// need time before they answer.
     fn containers_settle(&self, files: &[&String]) -> Result<(), String> {
-        let format = format!(
-            "{{{{.Names}}}}|{{{{.State}}}}|{{{{.Status}}}}|{{{{.Label \"{CONFIG_FILES}\"}}}}"
-        );
+        let format = ps_format();
         let mut last = Verdict::default();
         for round in 1..=SETTLE_ROUNDS {
             let out = self.docker_call(PS_LIMIT, &["ps", "-a", "--format", &format]);

@@ -6,6 +6,11 @@
 - `fix(notify)`: V-242 — Scheitert Matrix, geht ein Alarm an Mail und ntfy (falls eingerichtet) statt nur an Mail. Ein Job gilt nur noch als gemeldet, wenn die Meldung ankam. Auf dem Pi nennt die Erinnerung des Monitors die zurückgehaltenen Alarme.
 - `fix(monitor)`: V-245 — Ist Docker aus, stehen Container, Stacks, Endpunkte und Logs wirklich unter dieser einen Ursache; die Liste enthielt Schlüssel, die keine Prüfung erzeugt.
 - `fix(cli)`: V-246 — `--debug` ändert nicht mehr, welcher Befehl läuft (`axiom --debug storage pull` prüfte die Platte, statt zu ziehen).
+- `fix(updates)`: V-237 — Ein defektes neues Image kommt zurück, auch wenn die Vorprüfung rot ist. Bisher endete der Lauf an dem hängenden Container, bevor der Rollback an der Reihe war, und die nächste Nacht zog dasselbe Image wieder. Jetzt werden die schon gestarteten Images zuerst beurteilt; danach laufen die apt-Updates weiter, der Lauf gilt trotzdem als gescheitert. Lief die Update-Stufe gar nicht, setzt der nächste `updates pull` defekte Images zurück.
+- `fix(updates)`: V-241 — Kein neues Image ohne Weg zurück: Ein verschwundener Container kostet nicht mehr den Rückweg aller anderen, und ein Projekt, dessen laufendes Image sich nicht festhalten lässt, wird in dieser Nacht nicht gezogen (steht im Nachtbericht).
+- `fix(offsite)`: V-243 — Ein Export-Mount, den eine hart beendete Sitzung zurückließ, wird unter der Sitzungssperre gelöst, statt jeden weiteren Pull abzulehnen.
+- `fix(recovery)`: V-244 — Bricht die Boot-Wiederherstellung ab, weil Docker oder ein Mount fehlt, bleibt der Laufmarker stehen und die nächste Prüfung versucht es wieder.
+- `fix(config)`: V-260 — `config validate` und `check` nennen Zahlen außerhalb ihres Bereichs; bisher fiel das erst nachts im Lauf auf. Alle Bereiche stehen im Schema. Der Monitor läuft wie bisher mit dem Standardwert weiter.
 
 ## 0.8.0 (2026-12-22)
 - `feat(restore)`: `axiom restore mount --all` benennt die Tagesordner lesbar: `2026-08-31` statt `20260831`. Als `TAG` gehen beide Schreibweisen.

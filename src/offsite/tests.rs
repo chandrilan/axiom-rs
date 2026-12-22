@@ -92,11 +92,24 @@ impl Rig {
     }
 
     fn with<R>(&self, job: impl FnOnce(&Offsite<'_>) -> R) -> R {
-        let env = self.env();
+        self.with_env(&self.env(), job)
+    }
+
+    fn with_runner<R>(
+        &self,
+        runner: &dyn crate::exec::Runner,
+        job: impl FnOnce(&Offsite<'_>) -> R,
+    ) -> R {
+        let mut env = self.env();
+        env.runner = runner;
+        self.with_env(&env, job)
+    }
+
+    fn with_env<R>(&self, env: &Env<'_>, job: impl FnOnce(&Offsite<'_>) -> R) -> R {
         let sleep = |_: Duration| {};
         let clock = || NOW;
         let offsite = Offsite {
-            env: &env,
+            env,
             locks: &self.locks,
             settings: self.settings.clone(),
             hostname: "srv",
@@ -205,7 +218,7 @@ fn the_limits_have_defaults_and_ranges() {
     .unwrap_err();
     assert_eq!(
         too_long.message(),
-        "OFFSITE_WAIT_SECONDS must not exceed 7000."
+        "OFFSITE_WAIT_SECONDS must be between 0 and 7000."
     );
     let too_short = Settings::from_config(
         &config("OFFSITE_MAX_AGE_SECONDS = 10"),
@@ -533,20 +546,60 @@ fn a_running_full_check_postpones_the_pull_without_an_alert() {
     );
 }
 
+/// The export mount of a killed session; `umount` works if `free`.
+struct Leftover<'a> {
+    inner: &'a crate::exec::RoutedRunner,
+    probe: String,
+    free: bool,
+    mounted: std::sync::atomic::AtomicBool,
+}
+impl crate::exec::Runner for Leftover<'_> {
+    fn run(&self, command: &crate::exec::Command) -> Result<crate::exec::Output> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let line = command.display();
+        if line == self.probe {
+            let code = i32::from(!self.mounted.load(Relaxed));
+            return Ok(crate::exec::Output::exited(code, "", ""));
+        }
+        if line.starts_with("umount -- ") {
+            let _ = self.inner.run(command);
+            if self.free {
+                self.mounted.store(false, Relaxed);
+            }
+            return Ok(crate::exec::Output::exited(i32::from(!self.free), "", ""));
+        }
+        self.inner.run(command)
+    }
+}
+
 #[test]
-fn a_mount_left_over_from_an_earlier_session_refuses_the_new_one() {
-    let rig = rig();
-    let target = rig.bench.paths.offsite_export_dir().join("nextcloud-aio");
-    rig.bench
-        .route(&format!("mountpoint -q -- {}", target.display()), "");
-    let error = rig.serve().unwrap_err();
-    assert!(
-        error.message().contains("is already mounted"),
-        "{}",
-        error.message()
-    );
-    let calls = rig.bench.runner.calls();
-    assert!(calls.iter().all(|c| c.program != "mount"));
+fn a_mount_left_over_from_a_killed_session_is_released() {
+    // V-243: it refused every later pull until somebody unmounted it.
+    for free in [true, false] {
+        let rig = rig();
+        let target = rig.bench.paths.offsite_export_dir().join("nextcloud-aio");
+        let world = Leftover {
+            inner: rig.bench.runner.as_ref(),
+            probe: format!("mountpoint -q -- {}", target.display()),
+            free,
+            mounted: true.into(),
+        };
+        let result = rig.with_runner(&world, |o| {
+            o.serve(Some(PULL_USER), Some(REQUEST), "1797000000")
+        });
+        let calls = rig.bench.runner.calls();
+        let mounts = calls.iter().filter(|c| c.program == "mount").count();
+        if free {
+            assert!(mounts > 0, "the session goes on");
+            assert!(rig.bench.log.text().contains("was released"));
+        } else {
+            assert!(
+                result.unwrap_err().message().contains("already mounted"),
+                "nothing is mounted over it"
+            );
+            assert_eq!(mounts, 0);
+        }
+    }
 }
 
 #[test]

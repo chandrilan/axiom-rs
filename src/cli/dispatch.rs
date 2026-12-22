@@ -981,6 +981,16 @@ pub(super) fn config_validate(
                     "axiom: WARN: Unknown setting {key} is ignored; remove the line if it is obsolete."
                 );
             }
+            let bad = config.out_of_range();
+            if !bad.is_empty() {
+                let _ = writeln!(
+                    err,
+                    "axiom: ERROR: Configuration is invalid ({} problem(s)):\n  {}",
+                    bad.len(),
+                    bad.join("\n  ")
+                );
+                return 3;
+            }
             let _ = writeln!(out, "The configuration is valid.");
             0
         }

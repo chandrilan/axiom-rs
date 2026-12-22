@@ -2,16 +2,16 @@
 
 use crate::config::Config;
 
-/// (key, default, min, max)
-const RANGES: [(&str, u64, u64, u64); 8] = [
-    ("MONITOR_THRESHOLD", 2, 1, 6),
-    ("MONITOR_REMIND_HOURS", 24, 0, 168),
-    ("MONITOR_MAINT_GRACE_MINUTES", 15, 0, 120),
-    ("MISSED_RUN_HOURS", 26, 25, 168),
-    ("OFFSITE_PULL_OVERDUE_SECONDS", 259_200, 43_200, 604_800),
-    ("NIGHTLY_RUNTIME_WARN_FACTOR", 3, 2, 10),
-    ("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", 120, 10, 720),
-    ("LOAD_MINUTES", 30, 10, 720),
+/// (key, default); the ranges stand in the schema (V-260).
+const DEFAULTS: [(&str, u64); 8] = [
+    ("MONITOR_THRESHOLD", 2),
+    ("MONITOR_REMIND_HOURS", 24),
+    ("MONITOR_MAINT_GRACE_MINUTES", 15),
+    ("MISSED_RUN_HOURS", 26),
+    ("OFFSITE_PULL_OVERDUE_SECONDS", 259_200),
+    ("NIGHTLY_RUNTIME_WARN_FACTOR", 3),
+    ("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", 120),
+    ("LOAD_MINUTES", 30),
 ];
 
 /// A setting outside its allowed range.
@@ -70,9 +70,10 @@ impl Settings {
     pub fn from_config(config: &Config) -> (Self, Vec<OutOfRange>) {
         let mut bad = Vec::new();
         let mut value = |key: &str| {
-            let Some((_, default, min, max)) = RANGES.iter().find(|r| r.0 == key).copied() else {
+            let Some((_, default)) = DEFAULTS.iter().find(|r| r.0 == key).copied() else {
                 return 0;
             };
+            let (min, max) = crate::config::range(key);
             match config.integer(key) {
                 Some(v) if (min..=max).contains(&v) => v,
                 Some(v) => {

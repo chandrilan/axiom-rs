@@ -777,6 +777,35 @@ mod tests {
     }
 
     #[test]
+    fn config_validate_names_a_number_outside_its_range() {
+        // V-260: it said "valid", and the backup failed at night.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        for (name, text) in [
+            (
+                "config.toml",
+                "CONFIG_VERSION = 1\nROLES = [\"storage-node\"]\nHOSTNAME = \"h\"\nMATRIX_URL = \"https://m\"\nMATRIX_ROOM_INFO = \"!a:b\"\nMATRIX_ROOM_ALERT = \"!a:b\"\nPULL_KEEP_DAILY = 999\n",
+            ),
+            ("secrets.toml", "MATRIX_TOKEN = \"token-123\"\n"),
+        ] {
+            let file = paths.config_dir().join(name);
+            std::fs::write(&file, text).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = config_validate(&paths, OwnerCheck::Ignore, &mut out, &mut err);
+        assert_eq!(code, 3);
+        let err = String::from_utf8_lossy(&err);
+        assert!(
+            err.contains("PULL_KEEP_DAILY must be between 1 and 365."),
+            "{err}"
+        );
+        assert!(out.is_empty());
+    }
+
+    #[test]
     fn config_validate_without_an_installation_exits_with_3() {
         let (code, _, err) = run_args(&["config", "validate"]);
         assert_eq!(code, 3);

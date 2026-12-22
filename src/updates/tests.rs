@@ -988,7 +988,7 @@ fn the_candidate_tag_stays_when_the_state_after_the_update_is_unknown() {
     answer(r, "docker rmi axiom-rollback/web:candidate", 0, "");
     let env = rig.env(rig.bench.runner.as_ref());
     let mut rollback = rollback::Rollback::new(&env);
-    rollback.snapshot();
+    rollback.snapshot().unwrap();
     // After the update Docker cannot be asked: nothing may be deleted.
     answer(r, "docker ps --format {{.Names}}", 1, "");
     rollback.finish(NOW);
@@ -1024,7 +1024,7 @@ fn the_candidate_tag_goes_when_the_image_did_not_change() {
     let format = rollback_rig(&rig, &old);
     let env = rig.env(rig.bench.runner.as_ref());
     let mut rollback = rollback::Rollback::new(&env);
-    rollback.snapshot();
+    rollback.snapshot().unwrap();
     answer(
         &rig.bench.runner,
         &format!("docker inspect --format {format} web"),
@@ -1049,7 +1049,7 @@ fn a_changed_image_keeps_the_old_one_as_previous_and_is_recorded() {
     let r = &rig.bench.runner;
     let env = rig.env(r.as_ref());
     let mut rollback = rollback::Rollback::new(&env);
-    rollback.snapshot();
+    rollback.snapshot().unwrap();
     answer(
         r,
         &format!("docker inspect --format {format} web"),
@@ -1083,7 +1083,7 @@ fn observing_the_restart_names_changed_containers_and_touches_nothing() {
     let r = &rig.bench.runner;
     let env = rig.env(r.as_ref());
     let mut rollback = rollback::Rollback::new(&env);
-    rollback.snapshot();
+    rollback.snapshot().unwrap();
     assert!(rollback.save_pending(NOW));
     let calls_before = rig.calls().len();
     answer(
@@ -1139,7 +1139,7 @@ fn a_container_that_is_gone_after_the_update_gets_its_old_image_back() {
     );
     let env = rig.env(r.as_ref());
     let mut rollback = rollback::Rollback::new(&env);
-    rollback.snapshot();
+    rollback.snapshot().unwrap();
     // After the update no container runs.
     answer(r, "docker ps --format {{.Names}}", 0, "");
     answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
@@ -1193,7 +1193,7 @@ fn without_an_answer_from_docker_nothing_is_reverted() {
     let format = rollback_rig(&rig, &old);
     let env = rig.env(r.as_ref());
     let mut rollback = rollback::Rollback::new(&env);
-    rollback.snapshot();
+    rollback.snapshot().unwrap();
     let _ = format;
     answer(r, "docker ps --format {{.Names}}", 1, "");
     let reverted = rollback.revert();
@@ -1209,7 +1209,7 @@ fn when_the_old_image_cannot_be_kept_the_candidate_tag_stays() {
     let r = &rig.bench.runner;
     let env = rig.env(r.as_ref());
     let mut rollback = rollback::Rollback::new(&env);
-    rollback.snapshot();
+    rollback.snapshot().unwrap();
     answer(
         r,
         &format!("docker inspect --format {format} web"),
@@ -1610,6 +1610,218 @@ mod containers_two_phase {
                 .starts_with("web\timg:1\t")
         );
         assert!(!rig.bench.paths.image_pending_file().exists());
+    }
+
+    /// The world after the backup: `web` runs the image of tonight's pull.
+    /// While it is broken it hangs in a restart; the old image heals it.
+    fn broken_after_the_backup() -> Rig {
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pending(&rig, NOW - 3600);
+        simulate(&rig.bench.runner, NONE);
+        disk(&rig.bench, 40);
+        rig.bench.write(
+            "var/lib/axiom/last-successful-backup",
+            &format!("format=1\ntimestamp={NOW}\nhostname=h\nrun_id=r\n"),
+        );
+        let r = &rig.bench.runner;
+        answer(r, RESTARTING, 0, "web\n");
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
+        );
+        answer(
+            r,
+            PS_ALL,
+            0,
+            &format!("web|restarting|Restarting (1) 2 seconds ago|{FILE}\n"),
+        );
+        answer(r, &format!("docker compose -f {FILE} up -d"), 0, "");
+        answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+        answer(r, RECREATE, 0, "");
+        rig
+    }
+
+    const RESTARTING: &str = "docker ps --filter status=restarting --format {{.Names}}";
+    const RECREATE: &str = "docker compose -p proj -f /srv/a/compose.yml up -d --no-deps --force-recreate --pull never web";
+
+    /// A runner whose world is healthy once the old image runs again.
+    struct Healing<'a>(&'a crate::exec::RoutedRunner);
+    impl crate::exec::Runner for Healing<'_> {
+        fn run(&self, command: &crate::exec::Command) -> crate::error::Result<crate::exec::Output> {
+            let out = self.0.run(command);
+            if command.display() == RECREATE {
+                answer(self.0, RESTARTING, 0, "");
+                answer(
+                    self.0,
+                    PS_ALL,
+                    0,
+                    &format!("web|running|Up 2 seconds|{FILE}\n"),
+                );
+                answer(
+                    self.0,
+                    INSPECT,
+                    0,
+                    &format!("/web|img:1|{}|{FILE}|web|proj\n", old()),
+                );
+            }
+            out
+        }
+    }
+
+    /// V-237: the whole run, not the stage alone. The preflight saw a
+    /// container that hangs in a restart and ended the night before the check
+    /// that puts the old image back.
+    #[test]
+    fn a_broken_new_image_is_put_back_although_the_preflight_is_red() {
+        let rig = broken_after_the_backup();
+        let healing = Healing(&rig.bench.runner);
+        let env = rig.env(&healing);
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        let mut updates = Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        );
+        let failure = updates.run(&rig.maintenance).unwrap_err();
+        assert!(
+            failure.error.message().contains("Rolled back: web."),
+            "{}",
+            failure.error.message()
+        );
+        assert!(failure.safe, "everything is healthy again");
+        assert!(
+            rig.titles()
+                .contains(&"AXIOM container update rolled back".to_owned())
+        );
+        assert!(!rig.bench.paths.image_pending_file().exists());
+        assert!(
+            rig.calls().iter().any(|c| c.contains("apt-get update")),
+            "the apt work goes on: {:#?}",
+            rig.calls()
+        );
+    }
+
+    #[test]
+    fn a_red_preflight_without_a_pull_on_record_changes_nothing() {
+        let rig = broken_after_the_backup();
+        std::fs::remove_file(rig.bench.paths.image_pending_file()).unwrap();
+        let failure = rig.run().unwrap_err();
+        assert!(
+            failure
+                .error
+                .message()
+                .starts_with("Update preflight is unsafe"),
+            "{}",
+            failure.error.message()
+        );
+        assert!(!rig.calls().iter().any(|c| c.contains(" up -d")));
+    }
+
+    #[test]
+    fn the_next_pull_puts_back_what_nobody_judged() {
+        // V-237: the update step of the night never ran.
+        let rig = broken_after_the_backup();
+        let r = &rig.bench.runner;
+        answer(
+            r,
+            &format!("docker tag {} axiom-rollback/web:previous", old()),
+            0,
+            "",
+        );
+        answer(
+            r,
+            &format!("docker tag {} axiom-rollback/web:candidate", new()),
+            0,
+            "",
+        );
+        answer(
+            r,
+            &format!("docker compose -f {FILE} pull --ignore-buildable"),
+            0,
+            "",
+        );
+        pull_result(&rig).unwrap();
+        assert!(rig.calls().iter().any(|c| c == RECREATE));
+        assert!(
+            rig.titles()
+                .contains(&"AXIOM put back images of an unfinished night".to_owned())
+        );
+    }
+
+    /// `INSPECT` for `names`.
+    fn inspect(names: &str) -> String {
+        format!("{} {names}", INSPECT.strip_suffix(" web").unwrap())
+    }
+
+    #[test]
+    fn a_container_that_vanishes_does_not_cost_the_others_their_way_back() {
+        // V-241: one missing name failed the whole inspect, and everything
+        // was updated without a way back.
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pulled_rig(&rig);
+        let r = &rig.bench.runner;
+        let gone = "Error: No such object: gone\n";
+        answer(r, &inspect("web gone"), 1, gone);
+        answer(r, &inspect("gone"), 1, gone);
+        let pull = format!("docker compose -f {FILE} pull --ignore-buildable");
+        answer(r, &pull, 0, "");
+        // Listed, but gone a moment later.
+        let listing = Vanishing(r, std::cell::Cell::new(0).into());
+        let env = rig.env(&listing);
+        containers::pull(&env, &rig.lists, NOW, &|_| {}).unwrap();
+        let record = rig.bench.read("var/lib/axiom/image-pending.tsv");
+        assert!(record.contains("web\timg:1"), "{record}");
+    }
+
+    /// Lists `gone` once.
+    struct Vanishing<'a>(
+        &'a crate::exec::RoutedRunner,
+        std::sync::Mutex<std::cell::Cell<u32>>,
+    );
+    impl crate::exec::Runner for Vanishing<'_> {
+        fn run(&self, command: &crate::exec::Command) -> crate::error::Result<crate::exec::Output> {
+            if command.display() == "docker ps --format {{.Names}}" {
+                let seen = self.1.lock().unwrap();
+                seen.set(seen.get() + 1);
+                let names = if seen.get() == 1 {
+                    "web\ngone\n"
+                } else {
+                    "web\n"
+                };
+                answer(self.0, "docker ps --format {{.Names}}", 0, names);
+            }
+            self.0.run(command)
+        }
+    }
+
+    #[test]
+    fn without_a_way_back_nothing_is_pulled() {
+        // The image cannot be tagged: this project keeps its image.
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pulled_rig(&rig);
+        let r = &rig.bench.runner;
+        answer(
+            r,
+            &format!("docker tag {} axiom-rollback/web:candidate", old()),
+            1,
+            "",
+        );
+        let error = pull_result(&rig).unwrap_err();
+        assert!(error.contains("could not be kept as a way back"), "{error}");
+        // The container runs, but Docker does not describe it.
+        let mut rig = Rig::new();
+        rig.lists.compose = vec![FILE.to_owned()];
+        pulled_rig(&rig);
+        answer(&rig.bench.runner, INSPECT, 1, "");
+        let error = pull_result(&rig).unwrap_err();
+        assert!(error.contains("Without a way back"), "{error}");
+        assert!(!rig.calls().iter().any(|c| c.contains(" pull ")));
     }
 
     #[test]

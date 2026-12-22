@@ -588,8 +588,40 @@ fn a_boot_without_docker_stops_after_the_wait() {
             "AXIOM boot recovery failed: Docker is not functional"
         ]
     );
-    assert!(!rig.bench.paths.run_marker().exists());
+    assert!(
+        rig.bench.paths.run_marker().exists(),
+        "nothing was verified (V-244)"
+    );
     assert!(rig.boot_state().contains(OLD_BOOT), "the old record stays");
+}
+
+#[test]
+fn a_recovery_that_docker_or_a_mount_stopped_is_tried_again_in_the_same_boot() {
+    // V-244: the marker went although nothing was started, and the next
+    // check said "nothing to recover".
+    for docker in [1, 0] {
+        let rig = rig();
+        rig.record_boot(BOOT);
+        rig.bench
+            .write("var/lib/axiom/active-run", FAILED_NIGHT_MARKER);
+        answer(&rig.bench.runner, "docker info", docker, "");
+        for mount in [rig.bench.paths.raid_mount(), rig.bench.paths.backup_mount()] {
+            answer(
+                &rig.bench.runner,
+                &format!("mountpoint -q -- {}", mount.display()),
+                1,
+                "",
+            );
+        }
+        for attempt in 1..=2 {
+            let error = rig.run_as(false, true).unwrap_err();
+            assert!(
+                error.message().starts_with("Boot recovery stopped"),
+                "attempt {attempt}: {}",
+                error.message()
+            );
+        }
+    }
 }
 
 #[test]

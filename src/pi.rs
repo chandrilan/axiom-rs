@@ -93,32 +93,22 @@ impl Link {
         if link.port.parse::<u16>().is_err() {
             return Err(Error::config("OFFSITE_PORT must be a port number."));
         }
-        let ranged = |key: &str, low: u64, high: u64| -> crate::error::Result<Option<u64>> {
-            match config.integer(key) {
-                None => Ok(None),
-                Some(v) if (low..=high).contains(&v) => Ok(Some(v)),
-                Some(_) => Err(Error::config(format!(
-                    "{key} must be between {low} and {high}."
-                ))),
-            }
-        };
-        if let Some(hours) = ranged("PULL_LIMIT_HOURS", 1, 72)? {
+        if let Some(hours) = config.ranged("PULL_LIMIT_HOURS")? {
             link.limit = hours * 3600;
         }
-        if let Some(minutes) = ranged("PULL_IDLE_MINUTES", 1, 60)? {
+        if let Some(minutes) = config.ranged("PULL_IDLE_MINUTES")? {
             link.idle = (minutes * 60).to_string();
         }
-        let count =
-            |key: &str, low: u64, high: u64, into: &mut usize| -> crate::error::Result<()> {
-                if let Some(v) = ranged(key, low, high)? {
-                    *into = usize::try_from(v).unwrap_or(*into);
-                }
-                Ok(())
-            };
-        count("PULL_KEEP_DAILY", 1, 365, &mut link.keep.daily)?;
-        count("PULL_KEEP_WEEKLY", 0, 104, &mut link.keep.weekly)?;
-        count("PULL_KEEP_MONTHLY", 0, 120, &mut link.keep.monthly)?;
-        count("PULL_KEEP_STALE", 1, 30, &mut link.keep.stale)?;
+        let count = |key: &str, into: &mut usize| -> crate::error::Result<()> {
+            if let Some(v) = config.ranged(key)? {
+                *into = usize::try_from(v).unwrap_or(*into);
+            }
+            Ok(())
+        };
+        count("PULL_KEEP_DAILY", &mut link.keep.daily)?;
+        count("PULL_KEEP_WEEKLY", &mut link.keep.weekly)?;
+        count("PULL_KEEP_MONTHLY", &mut link.keep.monthly)?;
+        count("PULL_KEEP_STALE", &mut link.keep.stale)?;
         Ok(link)
     }
 }

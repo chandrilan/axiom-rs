@@ -8,7 +8,7 @@
 mod schema;
 mod validate;
 
-pub use schema::{CONFIG_VERSION, Kind, SCHEMA, Scope, Setting, Type, find};
+pub use schema::{CONFIG_VERSION, Kind, RANGES, SCHEMA, Scope, Setting, Type, find, range};
 
 use crate::error::{Error, Result};
 use crate::fsutil::{self, OwnerCheck};
@@ -159,6 +159,32 @@ impl Config {
             Some(Value::Integer(n)) => Some(*n),
             _ => None,
         }
+    }
+
+    /// An integer setting inside its range (V-260), if set.
+    ///
+    /// # Errors
+    /// Configuration error (exit 3) naming the range.
+    pub fn ranged(&self, key: &str) -> Result<Option<u64>> {
+        let (low, high) = range(key);
+        match self.integer(key) {
+            Some(value) if !(low..=high).contains(&value) => Err(Error::config(format!(
+                "{key} must be between {low} and {high}."
+            ))),
+            found => Ok(found),
+        }
+    }
+
+    /// Every number outside its range, as `config validate` and `check` say
+    /// it. Loading does not fail over them: the monitor must keep running
+    /// with its defaults.
+    #[must_use]
+    pub fn out_of_range(&self) -> Vec<String> {
+        RANGES
+            .iter()
+            .filter_map(|(key, _, _)| self.ranged(key).err())
+            .map(|error| error.message().to_owned())
+            .collect()
     }
 
     /// A yes/no setting, if set.

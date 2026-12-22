@@ -517,19 +517,6 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
                 report.errors.push(error.message().to_owned());
             }
         }
-        let (_, bad) = crate::monitor::Settings::from_config(config);
-        for item in &bad {
-            report
-                .warnings
-                .push(crate::monitor::Settings::warning(item));
-        }
-        if let Some(day) = config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY")
-            && day > 7
-        {
-            report.warnings.push(format!(
-                "NEXTCLOUD_APP_UPDATE_WEEKDAY must be 0 to 7 (got {day}); 6 is used."
-            ));
-        }
         if timeshift_wanted && !paths.timeshift_conf().is_file() {
             report.warnings.push(format!(
                 "Timeshift is enabled but {} does not exist; run 'axiom timeshift setup'.",
@@ -537,6 +524,7 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
             ));
         }
     }
+    report.errors.extend(config.out_of_range());
     let schedule = crate::tick::conf::Config::load(paths);
     if let Some(error) = schedule.error {
         report.errors.push(format!(

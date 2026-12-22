@@ -522,7 +522,8 @@ impl Recovery<'_> {
             "Docker did not respond in time after the boot. No data-dependent services were started. Inspect the incident files and Docker on the server.",
         );
         self.keep_evidence(boot, reason, None);
-        self.finish_marker();
+        // V-244: nothing was verified, so the marker stays as the evidence
+        // for the next check (see `run`, V-177).
         Err(Error::failure(
             "Boot recovery stopped: Docker is not functional.",
         ))
@@ -563,7 +564,8 @@ impl Recovery<'_> {
             "A required filesystem is not mounted. No data-dependent services were started. See the incident files on the server.",
         );
         self.keep_evidence(boot, reason, Some(&details));
-        self.finish_marker();
+        // V-244: nothing was verified, so the marker stays as the evidence
+        // for the next check (see `run`, V-177).
         Err(Error::failure(
             "Boot recovery stopped: a required filesystem is not mounted.",
         ))

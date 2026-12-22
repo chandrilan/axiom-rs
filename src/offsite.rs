@@ -47,27 +47,12 @@ impl Settings {
     /// # Errors
     /// A value is outside its range (exit 3).
     pub fn from_config(config: &Config, paths: &crate::paths::Paths) -> Result<Self> {
-        let value = |key: &str, default: u64, low: u64, high: u64| -> Result<u64> {
-            let Some(found) = config.integer(key) else {
-                return Ok(default);
-            };
-            if low == 0 && found > high {
-                return Err(Error::config(format!("{key} must not exceed {high}.")));
-            }
-            if found < low || found > high {
-                return Err(Error::config(format!(
-                    "{key} must be between {low} and {high}."
-                )));
-            }
-            Ok(found)
-        };
+        let value =
+            |key: &str, default: u64| -> Result<u64> { Ok(config.ranged(key)?.unwrap_or(default)) };
         Ok(Self {
-            // The limits stay inside what the Pi accepts (idle timeout 7200 s,
-            // transfer limit 72000 s): a larger value could only end in a
-            // timeout on the Pi.
-            wait: value("OFFSITE_WAIT_SECONDS", 5400, 0, 7_000)?,
-            max_age: value("OFFSITE_MAX_AGE_SECONDS", 129_600, 3600, 604_800)?,
-            max_session: value("OFFSITE_MAX_SESSION_SECONDS", 28_800, 600, 72_000)?,
+            wait: value("OFFSITE_WAIT_SECONDS", 5400)?,
+            max_age: value("OFFSITE_MAX_AGE_SECONDS", 129_600)?,
+            max_session: value("OFFSITE_MAX_SESSION_SECONDS", 28_800)?,
             aio_folder: crate::borgcheck::aio_folder(config, paths),
         })
     }
@@ -511,9 +496,14 @@ impl Offsite<'_> {
         for (_, folder) in self.repositories() {
             let target = self.export().join(&folder);
             let source = self.source(&folder);
+            // V-243: this session holds the exclusive lock, so a mount here is
+            // the rest of one that was killed.
+            if self.mountpoint(&target) {
+                self.release_leftover(&target);
+            }
             if self.mountpoint(&target) {
                 return Err(format!(
-                    "{} is already mounted (left over from an earlier session?). Unmount it manually.",
+                    "{} is already mounted (left over from an earlier session) and could not be released. Unmount it manually.",
                     target.display()
                 ));
             }
@@ -531,6 +521,24 @@ impl Offsite<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Lets go of the export mount of a session that ended without cleaning
+    /// up; without this every later pull was refused until somebody came.
+    fn release_leftover(&self, target: &Path) {
+        let shown = target.display().to_string();
+        if self.checked(&Command::new(
+            "umount",
+            &["--", &shown],
+            Duration::from_mins(1),
+        )) {
+            let text =
+                format!("an export mount left over from a killed session was released: {shown}");
+            self.env.logger.warn(&text);
+            self.env
+                .recorder()
+                .note_incident("offsite-stale-mount", &text, None);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1254,7 +1262,7 @@ impl Offsite<'_> {
                     format!("the export mount point is missing: {}", target.display()),
                 );
             } else if self.mountpoint(&target) {
-                add("FAIL", format!("{} is already mounted", target.display()));
+                add("note", format!("{} is still mounted", target.display()));
             } else {
                 add(
                     "ok",

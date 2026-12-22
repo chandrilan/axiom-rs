@@ -90,37 +90,34 @@ pub fn parse_pauses(text: &str) -> Option<Vec<Duration>> {
 }
 
 impl Settings {
-    /// Reads the settings; an invalid value counts as unset, one above 999
-    /// as 999.
+    /// Reads the settings; a value below its range counts as unset, one above
+    /// as the largest: a typing error must never remove more snapshots than
+    /// meant (`config validate` names both, V-260).
     #[must_use]
     pub fn from_config(config: &Config, paths: &Paths) -> Self {
-        let capped = |value: u64| u32::try_from(value.min(999)).unwrap_or(999);
+        let number = |key: &str| config.ranged(key).ok().flatten();
+        let count = |key: &str| {
+            let (low, high) = crate::config::range(key);
+            config
+                .integer(key)
+                .filter(|v| *v >= low)
+                .and_then(|v| u32::try_from(v.min(high)).ok())
+        };
         Self {
             enabled: config.flag("TIMESHIFT_ENABLED"),
-            keep_daily: config
-                .integer("TIMESHIFT_KEEP_DAILY")
-                .filter(|v| *v >= 1)
-                .map_or(KEEP_DAILY_DEFAULT, capped),
-            keep_weekly: config
-                .integer("TIMESHIFT_KEEP_WEEKLY")
-                .map_or(KEEP_WEEKLY_DEFAULT, capped),
+            keep_daily: count("TIMESHIFT_KEEP_DAILY").unwrap_or(KEEP_DAILY_DEFAULT),
+            keep_weekly: count("TIMESHIFT_KEEP_WEEKLY").unwrap_or(KEEP_WEEKLY_DEFAULT),
             snapshot_dir: config.text("TIMESHIFT_SNAPSHOT_DIR").map_or_else(
                 || paths.backup_mount().join("timeshift/snapshots"),
                 PathBuf::from,
             ),
-            min_free_gib: config
-                .integer("TIMESHIFT_MIN_FREE_GIB")
-                .filter(|v| *v <= 999_999)
-                .unwrap_or(MIN_FREE_GIB_DEFAULT),
+            min_free_gib: number("TIMESHIFT_MIN_FREE_GIB").unwrap_or(MIN_FREE_GIB_DEFAULT),
             retry_pauses: config
                 .text("TIMESHIFT_RETRY_PAUSES")
                 .and_then(parse_pauses)
                 .unwrap_or_else(|| CREATE_PAUSES.to_vec()),
             create_limit: Duration::from_mins(
-                config
-                    .integer("TIMESHIFT_CREATE_LIMIT_MINUTES")
-                    .filter(|v| (5..=360).contains(v))
-                    .unwrap_or(CREATE_LIMIT_MINUTES),
+                number("TIMESHIFT_CREATE_LIMIT_MINUTES").unwrap_or(CREATE_LIMIT_MINUTES),
             ),
         }
     }

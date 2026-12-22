@@ -1,7 +1,8 @@
 //! The settings schema: which key lives in which file and what type it has.
 //!
-//! Ranges (min/max) are not part of the schema; the modules that use a
-//! setting check them (as in the Bash version).
+//! The ranges of the numbers stand here as well ([`RANGES`], V-260): the
+//! modules that use a setting read them from here, so that `config validate`
+//! says by day what would otherwise stop the backup at night.
 
 /// The file a setting belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +207,53 @@ pub const SCHEMA: &[Setting] = &[
     secret("GITHUB_TOKEN", false),
 ];
 
+/// The smallest and the largest value of every number (key, low, high).
+pub const RANGES: &[(&str, u64, u64)] = &[
+    ("BACKUP_KEEP_DAILY", 1, 365),
+    ("BACKUP_KEEP_MONTHLY", 0, 120),
+    ("BACKUP_CREATE_LIMIT_HOURS", 1, 72),
+    ("BACKUP_PRUNE_LIMIT_HOURS", 1, 24),
+    ("BACKUP_COMPACT_LIMIT_HOURS", 1, 24),
+    // The limits stay inside what the Pi accepts (idle timeout 7200 s,
+    // transfer limit 72000 s): a larger value could only end in a timeout.
+    ("OFFSITE_WAIT_SECONDS", 0, 7_000),
+    ("OFFSITE_MAX_AGE_SECONDS", 3_600, 604_800),
+    ("OFFSITE_MAX_SESSION_SECONDS", 600, 72_000),
+    ("OFFSITE_PULL_OVERDUE_SECONDS", 43_200, 604_800),
+    ("NIGHTLY_RUNTIME_WARN_FACTOR", 2, 10),
+    ("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", 10, 720),
+    ("NEXTCLOUD_APP_UPDATE_WEEKDAY", 0, 7),
+    ("MONITOR_THRESHOLD", 1, 6),
+    ("MONITOR_REMIND_HOURS", 0, 168),
+    ("MONITOR_MAINT_GRACE_MINUTES", 0, 120),
+    ("MISSED_RUN_HOURS", 25, 168),
+    ("MONITOR_BACKUP_MAX_HOURS", 6, 720),
+    ("MONITOR_TLS_MIN_DAYS", 1, 60),
+    ("MONITOR_MEMORY_MIN_MB", 50, 8_192),
+    ("MONITOR_INODE_PERCENT", 50, 99),
+    ("LOAD_MINUTES", 10, 720),
+    ("TIMESHIFT_MIN_FREE_GIB", 0, 999_999),
+    ("TIMESHIFT_KEEP_DAILY", 1, 999),
+    ("TIMESHIFT_KEEP_WEEKLY", 0, 999),
+    ("TIMESHIFT_CREATE_LIMIT_MINUTES", 5, 360),
+    ("PULL_LIMIT_HOURS", 1, 72),
+    ("PULL_IDLE_MINUTES", 1, 60),
+    ("PULL_KEEP_DAILY", 1, 365),
+    ("PULL_KEEP_WEEKLY", 0, 104),
+    ("PULL_KEEP_MONTHLY", 0, 120),
+    ("PULL_KEEP_STALE", 1, 30),
+];
+
+/// The range of a number; everything for a key without one (a test keeps
+/// the list complete).
+#[must_use]
+pub fn range(key: &str) -> (u64, u64) {
+    RANGES
+        .iter()
+        .find(|(name, _, _)| *name == key)
+        .map_or((0, u64::MAX), |(_, low, high)| (*low, *high))
+}
+
 /// Looks up a setting by key.
 #[must_use]
 pub fn find(key: &str) -> Option<&'static Setting> {
@@ -277,5 +325,26 @@ mod tests {
             service_only,
             ["EMAIL_ADDRESS", "BORG_REPO", "BORG_PASSPHRASE"]
         );
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn every_number_has_a_range_and_every_range_a_number() {
+        for setting in SCHEMA {
+            let number = setting.ty == Type::Integer && setting.key != "CONFIG_VERSION";
+            assert_eq!(
+                RANGES.iter().filter(|r| r.0 == setting.key).count(),
+                usize::from(number),
+                "{}",
+                setting.key
+            );
+        }
+        for (key, low, high) in RANGES {
+            assert!(find(key).is_some() && low < high, "{key}");
+        }
     }
 }

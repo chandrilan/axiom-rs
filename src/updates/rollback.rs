@@ -171,11 +171,32 @@ impl<'a> Rollback<'a> {
             "--format",
             "{{.Name}}|{{.Config.Image}}|{{.Image}}|{{index .Config.Labels \"com.docker.compose.project.config_files\"}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.project\"}}|{{index .Config.Labels \"org.opencontainers.image.version\"}}",
         ];
-        args.extend(names);
-        let out = self.run(INSPECT_LIMIT, &args)?;
-        Some(
+        let base = args.len();
+        args.extend(&names);
+        // One container that vanished since the listing fails the whole call:
+        // then each is asked on its own, and only the vanished one is missing
+        // (V-241). One that still runs but cannot be read is no answer.
+        let text = if let Some(out) = self.run(INSPECT_LIMIT, &args) {
             out.combined()
-                .lines()
+        } else {
+            let mut text = String::new();
+            for name in &names {
+                args.truncate(base);
+                args.push(name);
+                if let Some(out) = self.run(INSPECT_LIMIT, &args) {
+                    text.push_str(&out.combined());
+                    text.push('\n');
+                } else {
+                    let now = self.run(PS_LIMIT, &["ps", "--format", "{{.Names}}"])?;
+                    if now.combined().lines().any(|n| n == *name) {
+                        return None;
+                    }
+                }
+            }
+            text
+        };
+        Some(
+            text.lines()
                 .filter_map(|line| {
                     let mut fields = line.splitn(7, '|');
                     let name = fields.next()?.trim_start_matches('/').to_owned();
@@ -194,29 +215,46 @@ impl<'a> Rollback<'a> {
     }
 
     /// Before the pull: remembers every container's image and holds it under
-    /// the tag `candidate`. Never fails.
-    pub fn snapshot(&mut self) {
+    /// the tag `candidate`. Returns the Compose files with a container whose
+    /// image could not be held: without a way back they are not pulled
+    /// (V-241).
+    ///
+    /// # Errors
+    /// Docker could not be asked; nothing is held.
+    pub fn snapshot(&mut self) -> std::result::Result<Vec<String>, String> {
         self.before.clear();
         self.active = false;
-        let Some(found) = self.inspect() else {
-            self.env.logger.warn(
-                "Update rollback: the containers could not be recorded; no rollback tags this night.",
-            );
-            return;
-        };
+        let found = self
+            .running()
+            .ok_or("the images of the running containers could not be recorded")?;
+        let mut without = Vec::new();
         for (name, seen) in found {
-            if !valid_image_id(&seen.id) {
+            let tag = format!("{}:candidate", repository(&name));
+            if valid_image_id(&seen.id) && self.run(TAG_LIMIT, &["tag", &seen.id, &tag]).is_some() {
+                self.before.insert(name, seen);
                 continue;
             }
-            let tag = format!("{}:candidate", repository(&name));
-            if self.run(TAG_LIMIT, &["tag", &seen.id, &tag]).is_none() {
-                self.env.logger.warn(&format!(
-                    "Update rollback: could not tag the image of {name}."
-                ));
-            }
-            self.before.insert(name, seen);
+            self.env.logger.warn(&format!(
+                "Update rollback: could not tag the image of {name}."
+            ));
+            without.extend(seen.files.split(',').map(str::to_owned));
         }
         self.active = true;
+        Ok(without)
+    }
+
+    /// The Compose files of the recorded containers.
+    pub fn files(&self) -> Vec<String> {
+        let mut files: Vec<String> = self
+            .before
+            .values()
+            .flat_map(|seen| seen.files.split(','))
+            .filter(|file| file.starts_with('/'))
+            .map(str::to_owned)
+            .collect();
+        files.sort();
+        files.dedup();
+        files
     }
 
     fn read_lines(&self) -> BTreeMap<String, String> {

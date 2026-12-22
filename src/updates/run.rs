@@ -10,6 +10,7 @@ use crate::job::RunFailure;
 use crate::lock::MaintenanceLock;
 use crate::notify::{Level, Why};
 use serde_json::Value;
+use std::time::Duration;
 
 impl Updates<'_> {
     /// `axiom updates run`.
@@ -160,8 +161,71 @@ impl Updates<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
+    /// The stages of the run, after the images that the backup has already
+    /// started were judged. A rollback does not stop the apt work, but the
+    /// run ends as failed.
     fn run_inner(&mut self, proof: &MaintenanceLock) -> std::result::Result<(), RunFailure> {
+        let rolled_back = self.settle_started_images(proof)?;
+        self.run_stages(proof)?;
+        rolled_back.map_or(Ok(()), Err)
+    }
+
+    /// V-237: the restart after the backup already runs the images of
+    /// tonight's pull. If one of them is broken, the system is unhealthy and
+    /// the preflight would end the run before the check that puts the old
+    /// image back. So with a pull on record an unhealthy system is first
+    /// looked at from that side; the preflight judges what is left.
+    ///
+    /// `Ok(Some(_))`: images were put back and everything is healthy again.
+    fn settle_started_images(
+        &mut self,
+        proof: &MaintenanceLock,
+    ) -> std::result::Result<Option<RunFailure>, RunFailure> {
+        let on_record = |path: std::path::PathBuf| std::fs::symlink_metadata(path).is_ok();
+        if !self.kinds.containers
+            || !on_record(self.env.paths.image_pending_file())
+            // Services that wait for their restoration are the recovery's.
+            || on_record(self.env.paths.backup_services_file())
+            || self.check_health().healthy
+            || !self
+                .command(Duration::from_secs(30), "docker", &["info"])
+                .success()
+            || self.begin_marker(proof).is_err()
+        {
+            return Ok(None);
+        }
+        self.env.logger.warn(
+            "The system is not healthy after the restart with the pulled images; they are checked first.",
+        );
+        match self.image_stages() {
+            Ok(()) => {
+                self.finish_marker();
+                Ok(None)
+            }
+            Err(failure) if failure.safe => {
+                self.finish_marker();
+                Ok(Some(failure))
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
+    /// V-174, V-237: the run ends early, but the restart after the backup may
+    /// already run the pulled images. They are checked and reported, or put
+    /// back, whatever stopped the run.
+    fn settle_images_before_ending(&mut self, why: &str) {
+        if self.kinds.containers
+            && let Err(failure) = self.image_stages()
+        {
+            self.env.logger.warn(&format!(
+                "The container check after {why} failed: {}",
+                failure.error.message()
+            ));
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn run_stages(&mut self, proof: &MaintenanceLock) -> std::result::Result<(), RunFailure> {
         let logger = self.env.logger;
         let early = |message: String| RunFailure {
             error: Error::failure(message),
@@ -227,17 +291,7 @@ impl Updates<'_> {
                 &self.aio_reason,
                 None,
             );
-            // V-174: the restart after the backup may already run the pulled
-            // images. They are checked and reported, or put back without a
-            // backup of today, although the apt work does not start.
-            if self.kinds.containers
-                && let Err(failure) = self.image_stages()
-            {
-                logger.warn(&format!(
-                    "The container check after the blocked AIO gate failed: {}",
-                    failure.error.message()
-                ));
-            }
+            self.settle_images_before_ending("the blocked AIO gate");
             // V-205: with AIO running again nothing is left to recover.
             let safe = self.control().is_running();
             return Err(RunFailure {
@@ -249,6 +303,7 @@ impl Updates<'_> {
         }
         let health = self.check_health();
         if !health.healthy {
+            self.settle_images_before_ending("the AIO backup");
             return Err(RunFailure {
                 error: Error::failure(format!(
                     "System health changed during AIO backup: {}",
@@ -267,6 +322,7 @@ impl Updates<'_> {
                 (true, Err(why)) => why.clone(),
                 _ => planned.refresh_reason,
             };
+            self.settle_images_before_ending("the failed apt refresh");
             self.finish_marker();
             self.incident(&format!("apt refresh or simulation failed: {reason}"));
             self.env.notify.notify(

@@ -75,20 +75,18 @@ impl Limits {
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
         let mut limits = Self::default();
-        let pick = |key: &str, low: u64, high: u64| {
-            config.integer(key).filter(|v| (low..=high).contains(v))
-        };
+        let pick = |key: &str| config.ranged(key).ok().flatten();
         let signed = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
-        if let Some(v) = pick("MONITOR_BACKUP_MAX_HOURS", 6, 720) {
+        if let Some(v) = pick("MONITOR_BACKUP_MAX_HOURS") {
             limits.backup_max_hours = signed(v);
         }
-        if let Some(v) = pick("MONITOR_TLS_MIN_DAYS", 1, 60) {
+        if let Some(v) = pick("MONITOR_TLS_MIN_DAYS") {
             limits.tls_min_days = signed(v);
         }
-        if let Some(v) = pick("MONITOR_MEMORY_MIN_MB", 50, 8192) {
+        if let Some(v) = pick("MONITOR_MEMORY_MIN_MB") {
             limits.memory_min_mb = v;
         }
-        if let Some(v) = pick("MONITOR_INODE_PERCENT", 50, 99) {
+        if let Some(v) = pick("MONITOR_INODE_PERCENT") {
             limits.inode_percent = v;
         }
         limits
