@@ -2863,3 +2863,75 @@ fn container_logs_with_errors_or_unreadable_are_findings() {
     assert!(find(&results, "log:quiet").ok);
     assert!(detail(&results, "log:gone").contains("cannot be read"));
 }
+
+#[test]
+fn upstream_reports_a_differing_image_once_a_day() {
+    let b = server();
+    let config = b.read("etc/axiom/config.toml");
+    b.write(
+        "etc/axiom/config.toml",
+        &format!(
+            "{config}\n[[monitor.upstream]]\nname = \"immich\"\nrepo = \"immich-app/immich\"\nasset = \"docker-compose.yml\"\ncompose = \"/opt/immich.yml\"\nservice = \"database\"\n"
+        ),
+    );
+    b.write(
+        "opt/immich.yml",
+        "services:\n  database:\n    image: ghcr.io/immich-app/postgres:14-old # pinned\n  server:\n    image: ghcr.io/immich-app/immich-server:v3\n",
+    );
+    let theirs = "services:\n  server:\n    image: x:v4\n  database:\n    image: ghcr.io/immich-app/postgres:14-new@sha256:abc\n";
+    let curl = "curl -fsSL --max-time 30 --max-filesize 1048576 -w @@axiom-url@@%{url_effective} https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml";
+    b.runner.route(
+        curl,
+        crate::exec::Output::exited(
+            0,
+            &format!("{theirs}@@axiom-url@@https://github.com/immich-app/immich/releases/download/v4.0.0/docker-compose.yml"),
+            "",
+        ),
+    );
+    let results = run_checks(&b, false);
+    assert!(detail(&results, "upstream:immich:image").contains(
+        "ours ghcr.io/immich-app/postgres:14-old, theirs ghcr.io/immich-app/postgres:14-new"
+    ));
+    assert!(find(&results, "upstream:immich:fetch").ok);
+    // The second run of the day does not fetch again.
+    let before = b
+        .runner
+        .calls()
+        .iter()
+        .filter(|c| c.program == "curl" && c.display().contains("latest/download"))
+        .count();
+    run_checks(&b, false);
+    let after = b
+        .runner
+        .calls()
+        .iter()
+        .filter(|c| c.program == "curl" && c.display().contains("latest/download"))
+        .count();
+    assert_eq!(before, after);
+    // Our file follows upstream: quiet.
+    b.write(
+        "opt/immich.yml",
+        "services:\n  database:\n    image: ghcr.io/immich-app/postgres:14-new\n",
+    );
+    let results = run_checks(&b, false);
+    assert!(find(&results, "upstream:immich:image").ok);
+}
+
+#[test]
+fn a_failed_fetch_is_silent_for_three_weeks() {
+    let b = server();
+    let config = b.read("etc/axiom/config.toml");
+    b.write(
+        "etc/axiom/config.toml",
+        &format!(
+            "{config}\n[[monitor.upstream]]\nname = \"immich\"\nrepo = \"immich-app/immich\"\nasset = \"docker-compose.yml\"\ncompose = \"/opt/immich.yml\"\nservice = \"database\"\n"
+        ),
+    );
+    // No route for curl: the fetch fails.
+    assert!(find(&run_checks(&b, false), "upstream:immich:fetch").ok);
+    let later = context(&b, NOW + 22 * 86_400, false);
+    let results = checks::collect(&later);
+    assert!(
+        detail(&results, "upstream:immich:fetch").contains("could not be fetched for three weeks")
+    );
+}

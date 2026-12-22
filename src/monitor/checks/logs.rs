@@ -92,18 +92,29 @@ pub fn findings(log: &str, ignore: &[Regex]) -> Vec<(String, usize, String)> {
     list
 }
 
-fn log_of(runner: &dyn Runner, name: &str, since: &str, limit: Duration) -> Option<String> {
+/// `docker logs --since` knows hours, minutes and seconds, but no days.
+fn docker_since(since: &str) -> String {
+    since
+        .strip_suffix('d')
+        .and_then(|days| days.parse::<u64>().ok())
+        .map_or_else(|| since.to_owned(), |days| format!("{}h", days * 24))
+}
+
+/// The log, or what Docker said instead.
+fn log_of(runner: &dyn Runner, name: &str, since: &str, limit: Duration) -> Result<String, String> {
+    let since = docker_since(since);
     let command = Command::new(
         "docker",
-        &["logs", "--since", since, "--tail", MAX_LINES, name],
+        &["logs", "--since", &since, "--tail", MAX_LINES, name],
         limit,
     );
-    let out = runner
-        .run(&command)
-        .ok()
-        .filter(crate::exec::Output::success)?;
+    let out = runner.run(&command).map_err(|e| e.message().to_owned())?;
+    if !out.success() {
+        let said = out.stderr.lines().next().unwrap_or("no error text");
+        return Err(said.to_owned());
+    }
     // Docker writes the container's stderr to stderr.
-    Some(format!("{}\n{}", out.stdout, out.stderr))
+    Ok(format!("{}\n{}", out.stdout, out.stderr))
 }
 
 /// One result per configured container.
@@ -113,7 +124,7 @@ pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
         .iter()
         .map(|name| {
             let key = format!("{LOG}{name}");
-            let Some(log) = log_of(ctx.runner.as_ref(), name, WINDOW, Duration::from_mins(1))
+            let Ok(log) = log_of(ctx.runner.as_ref(), name, WINDOW, Duration::from_mins(1))
             else {
                 // Not readable is not "no errors": a missing container, a
                 // timeout or a Docker problem shows up as a finding.
@@ -145,12 +156,12 @@ pub fn sample(runner: &dyn Runner, containers: &[String], since: &str) -> String
     let mut text = String::new();
     for name in containers {
         let _ = writeln!(text, "== {name} (since {since})");
-        let Some(log) = log_of(runner, name, since, Duration::from_mins(5)) else {
-            let _ = writeln!(
-                text,
-                "   cannot read the log (container missing or not running)\n"
-            );
-            continue;
+        let log = match log_of(runner, name, since, Duration::from_mins(5)) {
+            Ok(log) => log,
+            Err(said) => {
+                let _ = writeln!(text, "   cannot read the log: {said}\n");
+                continue;
+            }
         };
         let found = findings(&log, &[]);
         if found.is_empty() {
@@ -208,14 +219,36 @@ mod tests {
     fn the_sample_groups_and_names_the_ignore_list() {
         let runner = crate::exec::RoutedRunner::new();
         runner.route(
-            "docker logs --since 7d --tail 5000 authelia",
+            "docker logs --since 168h --tail 5000 authelia",
             crate::exec::Output::exited(0, AUTHELIA, ""),
         );
         let text = sample(&runner, &["authelia".to_owned(), "gone".to_owned()], "7d");
         assert!(text.contains("== authelia (since 7d)"));
         assert!(text.contains("     2x  "));
-        assert!(text.contains("== gone (since 7d)\n   cannot read the log"));
+        assert!(text.contains("== gone (since 7d)\n   cannot read the log: "));
         assert!(text.contains("log_ignore"));
+    }
+
+    /// Server 2026-12-22: `log-sample 7d`, the default, read nothing, because
+    /// Docker refuses days; the double of the tests had accepted them.
+    #[test]
+    fn days_reach_docker_as_hours_and_its_refusal_is_shown() {
+        assert_eq!(docker_since("7d"), "168h");
+        assert_eq!(docker_since("24h"), "24h");
+        let runner = crate::exec::RoutedRunner::new();
+        runner.route(
+            "docker logs --since 168h --tail 5000 authelia",
+            crate::exec::Output::exited(
+                1,
+                "",
+                "invalid value for \"since\": failed to parse value as time or duration: \"7d\"\n",
+            ),
+        );
+        let text = sample(&runner, &["authelia".to_owned()], "7d");
+        assert!(
+            text.contains("cannot read the log: invalid value for"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -47,7 +47,7 @@ fn at_risk(key: &str, detail: &str) -> bool {
 /// News rather than faults (V-229): a changed text is a new release and is
 /// told once.
 fn is_news(key: &str) -> bool {
-    key.starts_with(VERSIONS_PREFIX)
+    key.starts_with(VERSIONS_PREFIX) || key.starts_with("upstream:")
 }
 
 pub(crate) fn state_file(paths: &Paths, name: &str) -> PathBuf {

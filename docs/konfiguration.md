@@ -78,7 +78,8 @@ ignore_units = ["backup-old.timer"]               # fehlgeschlagene systemd-Unit
 
 [monitor]
 containers = ["caddy"]                            # weitere Schlüssel: services, ignore_container,
-                                                  # log_containers, log_ignore, [[monitor.http]]
+                                                  # log_containers, log_ignore, [[monitor.upstream]],
+                                                  # [[monitor.http]]
 ```
 
 Ein unbekannter Schlüssel, ein Doppelter oder eine leere Pflichtliste ist ein Fehler mit Pfad und Index. Die Prüfung der Container-Logs ist aus, bis `[monitor] log_containers` Container nennt; sie meldet Fehler- und Warnzeilen der letzten 24 Stunden, `log_ignore` (reguläre Ausdrücke) nimmt Bekanntes aus. `axiom monitor log-sample 7d` zeigt vorher, was die Logs wirklich enthalten.
@@ -163,6 +164,19 @@ alert_after = 3            # Fehlschläge in Folge bis zum Alarm; Standard 1
 `BORG_REPO` ist das Repository von AIO (`<Backup-Mount>/<Ordner>/borg`, z. B. `/mnt/data-backup/server-backup/borg`); AXIOM schreibt seine Archive dorthin. Es gibt kein zweites Repository mehr (V-122), `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` sind entfallen.
 
 - In der AIO-Oberfläche stehen auch die `<hostname>-*`-Archive: für eine Nextcloud-Wiederherstellung nur `*-nextcloud-aio` wählen.
+
+## Upstream-Prüfung (`[[monitor.upstream]]`)
+
+```toml
+[[monitor.upstream]]
+name = "immich"
+repo = "immich-app/immich"          # GitHub, Release-Datei `releases/latest/download/ASSET`
+asset = "docker-compose.yml"
+compose = "/opt/docker/immich/compose.yml"
+service = "database"                # dessen image: wird verglichen
+```
+
+Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende `image:`-Zeile (neue Versionen der Software selbst meldet `versions.d`). Abruffehler schweigen, nach drei Wochen ohne Erfolg warnt `upstream:NAME:fetch`.
 
 ## Versionsüberwachung (`/etc/axiom/versions.d`)
 

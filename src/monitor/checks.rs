@@ -6,6 +6,7 @@ mod disk;
 mod files;
 pub mod logs;
 pub(crate) mod system;
+pub(crate) mod upstream;
 mod versions;
 
 use super::{CheckResult, MonitorList, Settings};
@@ -202,6 +203,9 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("jobs".into(), Box::new(files::job_results)),
         ("health".into(), Box::new(files::health)),
     ];
+    if !ctx.list.upstream.is_empty() {
+        jobs.push(("upstream".into(), Box::new(upstream::upstream)));
+    }
     if ctx.paths.versions_dir().is_dir() {
         jobs.push(("versions".into(), Box::new(versions::versions)));
     }

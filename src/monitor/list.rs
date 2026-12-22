@@ -16,6 +16,20 @@ pub struct HttpEntry {
     pub pattern: Option<Regex>,
 }
 
+/// One `[[monitor.upstream]]` entry (V-093): a project whose release file
+/// is compared with ours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpstreamWatch {
+    pub name: String,
+    /// `owner/name` on GitHub.
+    pub repo: String,
+    /// The release file, e.g. `docker-compose.yml`.
+    pub asset: String,
+    /// Our compose file and the service whose `image:` is compared.
+    pub compose: String,
+    pub service: String,
+}
+
 /// The parsed list; `problem` holds the last problem found (valid entries
 /// stay in use).
 #[derive(Clone, Debug, Default)]
@@ -29,7 +43,49 @@ pub struct MonitorList {
     pub log_containers: Vec<String>,
     /// Log lines (after the fingerprint is taken) that are known and quiet.
     pub log_ignore: Vec<Regex>,
+    /// Upstream release files to compare (V-093).
+    pub upstream: Vec<UpstreamWatch>,
     pub problem: Option<String>,
+}
+
+/// Reads one `[[monitor.upstream]]` table.
+fn read_upstream(item: &toml::Value) -> Result<UpstreamWatch, &'static str> {
+    let table = item.as_table().ok_or("invalid entry")?;
+    if table.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "name" | "repo" | "asset" | "compose" | "service"
+        )
+    }) {
+        return Err("unknown key");
+    }
+    let text = |key: &str| table.get(key).and_then(toml::Value::as_str);
+    let name = text("name")
+        .filter(|n| name_ok(n, true, "_.-", 40))
+        .ok_or("name is missing or invalid")?;
+    let repo = text("repo")
+        .filter(|r| {
+            r.split_once('/').is_some_and(|(owner, project)| {
+                name_ok(owner, true, "_.-", 39) && name_ok(project, true, "_.-", 100)
+            })
+        })
+        .ok_or("repo must look like owner/name")?;
+    let asset = text("asset")
+        .filter(|a| name_ok(a, true, "_.-", 100))
+        .ok_or("asset is missing or invalid")?;
+    let compose = text("compose")
+        .filter(|c| c.starts_with('/') && !c.contains(".."))
+        .ok_or("compose must be an absolute path")?;
+    let service = text("service")
+        .filter(|s| name_ok(s, true, "_.-", 100))
+        .ok_or("service is missing or invalid")?;
+    Ok(UpstreamWatch {
+        name: name.to_owned(),
+        repo: repo.to_owned(),
+        asset: asset.to_owned(),
+        compose: compose.to_owned(),
+        service: service.to_owned(),
+    })
 }
 
 fn name_ok(name: &str, first_alnum: bool, extra: &str, max: usize) -> bool {
@@ -121,6 +177,7 @@ impl MonitorList {
             }
         }
         self.read_log_settings(monitor);
+        self.read_upstream(monitor);
         match monitor.get("http") {
             None => {}
             Some(toml::Value::Array(items)) => {
@@ -144,9 +201,29 @@ impl MonitorList {
                     | "http"
                     | "log_containers"
                     | "log_ignore"
+                    | "upstream"
             )
         }) {
             self.problem = Some(format!("monitor.{key}: unknown key"));
+        }
+    }
+
+    fn read_upstream(&mut self, monitor: &toml::Table) {
+        let Some(value) = monitor.get("upstream") else {
+            return;
+        };
+        let Some(items) = value.as_array() else {
+            self.problem =
+                Some("monitor.upstream must be a list of [[monitor.upstream]] tables".to_owned());
+            return;
+        };
+        for (n, item) in items.iter().enumerate() {
+            match read_upstream(item) {
+                Ok(watch) => self.upstream.push(watch),
+                Err(message) => {
+                    self.problem = Some(format!("monitor.upstream[{}]: {message}", n + 1));
+                }
+            }
         }
     }
 

@@ -4,7 +4,8 @@
 - `ci`: V-277 — Die GitHub-Actions auf die aktuellen Versionen gehoben (Node 24).
 - `feat!`: V-268 — Eigene Jobs: `[[job]]` in `config.toml` und `/opt/scripts/NAME.sh`, `axiom job list|run`, `axiom notify send`. `previews`, `signups` und `signups-rebuild` sind keine Teile von AXIOM mehr, sondern Skripte; `axiom previews …`, `axiom signups …`, `SIGNUPS_COMPOSE_FILE` und `SIGNUPS_NOTIFY_DIR` entfallen. **Nach dem Update** `/opt/scripts` einrichten und die drei `[[job]]`-Tabellen eintragen, sonst laufen Vorschaubilder, Meldungen und Neubau der Anmeldeseite nicht.
 - `fix(cli)`: V-255 — Drei Meldungen nannten Befehle, die es nicht (mehr) gibt (`updates rollback`, `storage check`, `updates --dry-run`). Ein Test prüft jetzt jeden in Meldungen genannten Befehl gegen die Hilfe.
-- `refactor!`: V-269 — Unbenutzte Monitor-Prüfungen gestrichen: Upstream-Vergleich (`[[monitor.upstream]]`) und Regeln je Prüfung (`[[monitor.check]]`). Stehen die Schlüssel noch in `config.toml`, meldet AXIOM sie als unbekannt.
+- `refactor!`: V-269 — Die Regeln je Prüfung (`[[monitor.check]]`) sind gestrichen. Steht der Schlüssel noch in `config.toml`, meldet AXIOM ihn als unbekannt.
+- `fix(monitor)`: `monitor log-sample` las mit Tagesangaben (auch dem Standard `7d`) nichts, weil Docker keine Tage kennt; die Fehlermeldung von Docker wird jetzt gezeigt.
 - `fix(updates)`: V-274 — Ein abstürzendes neues Image gilt nicht mehr als gesund, nur weil `docker ps` es direkt nach dem Start als laufend zeigt; ohne Healthcheck zählt ein Container erst ab 10 s Laufzeit.
 - `fix(offsite)`: V-274 — Nach einer hart beendeten Sitzung wird der liegengebliebene Export-Mount wirklich gelöst. Die Rechteprüfung davor sah durch den Mount den Repository-Ordner und lehnte jeden weiteren Pull ab.
 - `test`: V-274 — Szenarien mit echtem Docker, Borg, rsync und echten Mounts als GitHub-Workflow „real tests“ (wöchentlich und von Hand).

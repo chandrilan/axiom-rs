@@ -223,7 +223,7 @@ pub fn running(runner: &dyn Runner, paths: &Paths, component: &Component) -> Opt
 }
 
 /// The `image:` of a service in a compose text (without digest and quotes).
-fn service_image(text: &str, service: &str) -> Option<String> {
+pub(crate) fn service_image(text: &str, service: &str) -> Option<String> {
     let mut inside = false;
     let mut in_services = false;
     for line in text.lines() {
