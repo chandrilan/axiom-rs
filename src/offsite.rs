@@ -456,7 +456,12 @@ impl Offsite<'_> {
         self.export_dir_ok(&srv, true)?;
         self.export_dir_ok(&export, false)?;
         let folder = &self.settings.aio_folder;
-        self.export_dir_ok(&export.join(folder), false)?;
+        let target = export.join(folder);
+        // A mounted target shows the permissions of the repository folder;
+        // its own are judged once it is free. Above it, the export is private.
+        if !self.mountpoint(&target) {
+            self.export_dir_ok(&target, false)?;
+        }
         Ok(())
     }
 }
@@ -479,6 +484,7 @@ impl Offsite<'_> {
         // the rest of one that was killed.
         if self.mountpoint(&target) {
             self.release_leftover(&target);
+            self.export_paths_ok()?;
         }
         if self.mountpoint(&target) {
             return Err(format!(

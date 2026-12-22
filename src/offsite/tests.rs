@@ -550,6 +550,8 @@ struct Leftover<'a> {
     probe: String,
     free: bool,
     mounted: std::sync::atomic::AtomicBool,
+    /// The mount point itself, private again once nothing is mounted on it.
+    target: std::path::PathBuf,
 }
 impl crate::exec::Runner for Leftover<'_> {
     fn run(&self, command: &crate::exec::Command) -> Result<crate::exec::Output> {
@@ -563,6 +565,7 @@ impl crate::exec::Runner for Leftover<'_> {
             let _ = self.inner.run(command);
             if self.free {
                 self.mounted.store(false, Relaxed);
+                private(&self.target);
             }
             return Ok(crate::exec::Output::exited(i32::from(!self.free), "", ""));
         }
@@ -576,7 +579,12 @@ fn a_mount_left_over_from_a_killed_session_is_released() {
     for free in [true, false] {
         let rig = rig();
         let target = rig.bench.paths.offsite_export_dir().join("nextcloud-aio");
+        // While mounted, the target shows the permissions of the repository
+        // folder (real run on a GitHub runner, V-274).
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
         let world = Leftover {
+            target: target.clone(),
             inner: rig.bench.runner.as_ref(),
             probe: format!("mountpoint -q -- {}", target.display()),
             free,
