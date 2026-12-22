@@ -112,6 +112,10 @@ pub(super) fn notifier<'a>(
     )
     .with_damping(paths.state_dir().join("alert-damping"), || {
         jiff::Timestamp::now().as_second()
+    })
+    .with_journal({
+        let database = paths.history_db();
+        move |level, subject, channel| crate::sent::record(&database, level, subject, channel)
     });
     if !facts.active() {
         return Ok(notifier);
@@ -279,7 +283,7 @@ pub(super) fn bootstrap(paths: &Paths, debug: bool, clock: &Clock) -> Result<(Lo
 
 /// The safety net of `cli::run` (V-116): a command ended with `code` and
 /// sent no alert; this one says so. Without a usable configuration nothing
-/// can be sent, then the line stays in the log.
+/// can be sent, then the line stays in the log and the answer is `false`.
 pub(super) fn unreported_failure(
     paths: &Paths,
     owner: OwnerCheck,
@@ -287,22 +291,24 @@ pub(super) fn unreported_failure(
     command: &str,
     code: u8,
     stderr: &str,
-) {
+) -> bool {
     let reason = stderr
         .lines()
         .rev()
         .find_map(|line| line.strip_prefix("axiom: ERROR: "))
         .unwrap_or("no error text");
     let Ok(services) = services(paths, owner, false, clock) else {
-        return;
+        return false;
     };
     let text = format!("`axiom {command}` ended with status {code} and sent no alert: {reason}");
     services.logger.error(&text);
     let (level, text) = grade_unreported(paths, clock.now, command, &text);
     let http = UreqHttp::new();
-    if let Ok(notifier) = notifier(&services, paths, &http, &crate::record::Facts::none()) {
-        notifier.notify(level, "AXIOM: a job failed without an alert", &text, None);
-    }
+    let Ok(notifier) = notifier(&services, paths, &http, &crate::record::Facts::none()) else {
+        return false;
+    };
+    notifier.notify(level, "AXIOM: a job failed without an alert", &text, None);
+    true
 }
 
 /// Jobs whose silent failure is always an alert (V-166).

@@ -278,6 +278,12 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
             "monitor_recovered" if !value.is_empty() => c.hints.push(format!(
                 "Monitoring recovered since the last report: {value}"
             )),
+            "monitor_open" if !value.is_empty() => {
+                c.hints.push(format!("Still open: {value}"));
+            }
+            "alerts_suppressed" if !value.is_empty() => {
+                c.hints.push(format!("Alerts not repeated: {value}"));
+            }
             "installed_version" => {
                 let mut parts = value.splitn(3, '|');
                 if let (Some(name), Some(old), Some(new)) =

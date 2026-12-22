@@ -332,14 +332,19 @@ fn report_pull_failures(env: &Env<'_>, failed: &[String], pulled: usize) -> Resu
     env.logger.warn(&format!(
         "Not pulled: {named}. The other {pulled} project(s) are updated; these stay on their old images."
     ));
-    env.notify.notify(
-        Level::Alert,
-        "AXIOM could not pull some images",
+    // V-230: the next night pulls again; the report of this one names it.
+    let (level, text) = crate::streak::level(
+        env.paths,
+        "pull-failed",
+        env.now,
         &format!(
             "Not pulled: {named}. The other {pulled} project(s) are updated as usual; the listed ones stay on their old images until the next night."
         ),
-        None,
     );
+    if level == Level::Alert || !env.facts.active() {
+        env.notify
+            .notify(level, "AXIOM could not pull some images", &text, None);
+    }
     Ok(())
 }
 

@@ -383,7 +383,7 @@ fn a_failed_timeshift_step_alerts_at_once_but_the_night_stays_ok() {
 }
 
 #[test]
-fn a_failed_cleanup_with_a_snapshot_says_so_and_without_reason_names_the_log() {
+fn a_failed_cleanup_with_a_snapshot_alerts_on_the_third_night_and_without_reason_names_the_log() {
     let rig = rig(|args, env| {
         if args == ["timeshift", "snapshot"] {
             append_fact(env, "timeshift_snapshot", "2026-12-10_03-00-01");
@@ -392,13 +392,26 @@ fn a_failed_cleanup_with_a_snapshot_says_so_and_without_reason_names_the_log() {
         0
     });
     rig.nightly(true).run().unwrap();
-    let sent = rig.bench.notify.sent();
-    assert_eq!(sent[0].1, "AXIOM Timeshift cleanup failed");
+    let title = "AXIOM Timeshift cleanup failed";
+    assert!(rig.bench.notify.sent().iter().all(|m| m.1 != title));
+    let file = rig.bench.paths.state_dir().join("streaks");
+    let line = std::fs::read_to_string(&file).unwrap();
+    let day: i64 = line.split('\t').nth(1).unwrap().parse().unwrap();
+    std::fs::write(&file, format!("2\t{}\ttimeshift-cleanup\n", day - 1)).unwrap();
+    rig.nightly(true).run().unwrap();
+    let sent: Vec<_> = rig
+        .bench
+        .notify
+        .sent()
+        .into_iter()
+        .filter(|m| m.1 == title)
+        .collect();
+    assert_eq!(sent.len(), 1);
     let log = rig.bench.paths.log_file().display().to_string();
     assert_eq!(
         sent[0].2,
         format!(
-            "exit status 2, see {log}. The snapshot 2026-12-10_03-00-01 of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status')."
+            "exit status 2, see {log}. The snapshot 2026-12-10_03-00-01 of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').\n\nThis is the 3th night in a row."
         )
     );
 }

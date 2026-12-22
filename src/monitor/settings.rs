@@ -29,8 +29,11 @@ pub struct OutOfRange {
 pub struct Settings {
     /// Consecutive failures before an alert.
     pub threshold: u32,
-    /// Hours between reminders; 0 = none.
+    /// Hours between reminders of problems that endanger data; 0 = none.
     pub remind_hours: u64,
+    /// The same for all other problems. 0 where a nightly report lists them;
+    /// a machine without one is reminded weekly (V-227).
+    pub rest_remind_hours: u64,
     /// Minutes of silence after maintenance ended.
     pub maint_grace_minutes: u64,
     /// Hours without a successful nightly run before an alert.
@@ -50,6 +53,7 @@ impl Default for Settings {
         Self {
             threshold: 2,
             remind_hours: 24,
+            rest_remind_hours: 0,
             maint_grace_minutes: 15,
             missed_run_hours: 26,
             offsite_pull_overdue: 259_200,
@@ -87,6 +91,7 @@ impl Settings {
         let mut settings = Self {
             threshold: u32::try_from(value("MONITOR_THRESHOLD")).unwrap_or(2),
             remind_hours: value("MONITOR_REMIND_HOURS"),
+            rest_remind_hours: 0,
             maint_grace_minutes: value("MONITOR_MAINT_GRACE_MINUTES"),
             missed_run_hours: value("MISSED_RUN_HOURS"),
             offsite_pull_overdue: value("OFFSITE_PULL_OVERDUE_SECONDS"),

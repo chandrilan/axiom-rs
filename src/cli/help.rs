@@ -521,15 +521,19 @@ pub(super) const COMMANDS: &[Command] = &[
         "notify",
         "SCHEDULE AND ALERTS",
         BOTH,
-        "Test the messages",
+        "Test and count the messages",
         [
             ("test [info|alert] [TEXT]", "Send a test message"),
             (
                 "nightly-sample",
                 "Send the nightly message with example data"
-            )
+            ),
+            ("history [DAYS]", "What was sent how often (7d)")
         ],
-        ["sudo axiom notify test alert \"Hello\""]
+        [
+            "sudo axiom notify test alert \"Hello\"",
+            "sudo axiom notify history 30d"
+        ]
     ),
     command!(
         "setup",

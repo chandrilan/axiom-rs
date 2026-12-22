@@ -63,12 +63,12 @@ pub enum Level {
     /// Goes to the alert room, never collected.
     Alert,
     /// Goes to the room of the version watcher (`MATRIX_ROOM_VERSIONS`;
-    /// the alert room if none is set), never collected.
+    /// the info room if none is set, V-229), never collected.
     Versions,
 }
 
 impl Level {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Info => "INFO",
             Self::Alert => "ALERT",
@@ -203,7 +203,7 @@ pub struct Settings {
     pub matrix_url: String,
     pub room_info: String,
     pub room_alert: String,
-    /// Empty: the version findings go to the alert room.
+    /// Empty: the version findings go to the info room.
     pub room_versions: String,
     pub matrix_token: String,
     /// Empty: no independent last stage (V-194).
@@ -357,9 +357,10 @@ impl Notify for RecordingNotify {
 
 type Sleep = Box<dyn Fn(Duration) + Send + Sync>;
 type NightlySink = Box<dyn Fn(&str, &str) + Send + Sync>;
+type Journal = Box<dyn Fn(Level, &str, Channel) + Send + Sync>;
 
 enum DampingAnswer {
-    /// Sent less than a day ago; this many repeats so far.
+    /// Sent not long ago; this many repeats so far.
     Suppress(u64),
     /// Goes out now; `suppressed` repeats happened since the last one.
     Send { key: String, suppressed: u64 },
@@ -407,17 +408,21 @@ impl Damping {
         let _ = fsutil::write_atomic(&self.file, body.as_bytes(), 0o600);
     }
 
-    fn check(&self, subject: &str, text: &str) -> DampingAnswer {
+    fn check(&self, window: i64, subject: &str, text: &str) -> DampingAnswer {
         let key = Self::key(subject, text);
         let now = (self.now)();
         let mut entries = self.read();
         entries.retain(|e| now - e.sent < DAMPING_FORGET);
         if let Some(entry) = entries.iter_mut().find(|e| e.key == key)
-            && now - entry.sent < DAMPING_WINDOW
+            && now - entry.sent < window
         {
             entry.suppressed += 1;
             let count = entry.suppressed;
             self.write(&entries);
+            let list = self.file.with_file_name(SUPPRESSED_FILE);
+            let mut held = std::fs::read_to_string(&list).unwrap_or_default();
+            let _ = writeln!(held, "{subject}");
+            let _ = fsutil::write_atomic(&list, held.as_bytes(), 0o600);
             return DampingAnswer::Suppress(count);
         }
         let suppressed = entries
@@ -459,13 +464,71 @@ pub struct Notifier<'a> {
     matrix_stopped: AtomicBool,
     nightly_sink: Option<NightlySink>,
     damping: Option<Damping>,
+    journal: Option<Journal>,
 }
 
-/// V-157: the same alert (subject and first line) is sent once in this time;
-/// what repeats meanwhile is only counted.
-const DAMPING_WINDOW: i64 = 24 * 3600;
+/// V-157, V-231: the same alert (subject and first line) is sent once in this
+/// time; what repeats meanwhile is a line in the nightly report.
+const DAMPING_WINDOW: i64 = 7 * 24 * 3600;
+/// Alerts about data and restarts repeat daily; a little less than a day, so
+/// that the same step of the next night is never just too early.
+const DAMPING_WINDOW_DATA: i64 = 20 * 3600;
 /// An entry nobody repeated for this long is forgotten.
-const DAMPING_FORGET: i64 = 7 * 24 * 3600;
+const DAMPING_FORGET: i64 = 14 * 24 * 3600;
+/// Beside the damping file: subjects held back since the last nightly report.
+const SUPPRESSED_FILE: &str = "alert-suppressed";
+
+/// How long the same alert stays quiet; `None`: never.
+fn damping_window(subject: &str) -> Option<i64> {
+    const ALWAYS: [&str; 2] = ["AXIOM nightly run", "AXIOM test message"];
+    const DAILY: [&str; 9] = [
+        "AXIOM backup",
+        "AXIOM Borg",
+        "AXIOM boot recovery",
+        "AXIOM detected an unplanned reboot",
+        "AXIOM storage forecast",
+        "AXIOM could not restore",
+        "AXIOM: the nightly run did not run",
+        "Nextcloud AIO backup",
+        "Offsite",
+    ];
+    let any = |list: &[&str]| list.iter().any(|p| subject.starts_with(p));
+    if any(&ALWAYS) {
+        None
+    } else if any(&DAILY) {
+        Some(DAMPING_WINDOW_DATA)
+    } else {
+        Some(DAMPING_WINDOW)
+    }
+}
+
+/// The alerts held back since the last call, as `a, b (3 times)`; the file is
+/// gone afterwards.
+#[must_use]
+pub fn take_suppressed(paths: &crate::paths::Paths) -> String {
+    let file = paths.state_dir().join(SUPPRESSED_FILE);
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return String::new();
+    };
+    let _ = std::fs::remove_file(&file);
+    let mut seen: Vec<(&str, u32)> = Vec::new();
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        match seen.iter_mut().find(|(s, _)| *s == line) {
+            Some(item) => item.1 += 1,
+            None => seen.push((line, 1)),
+        }
+    }
+    seen.iter()
+        .map(|(subject, times)| {
+            if *times == 1 {
+                (*subject).to_owned()
+            } else {
+                format!("{subject} ({times} times)")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 struct Damping {
     file: PathBuf,
@@ -502,10 +565,31 @@ impl<'a> Notifier<'a> {
             matrix_stopped: AtomicBool::new(false),
             nightly_sink: None,
             damping: None,
+            journal: None,
         }
     }
 
-    /// Alerts with the same subject and first line go out once a day;
+    /// `journal` hears of every delivered message (V-232).
+    #[must_use]
+    pub fn with_journal(
+        mut self,
+        journal: impl Fn(Level, &str, Channel) + Send + Sync + 'static,
+    ) -> Self {
+        self.journal = Some(Box::new(journal));
+        self
+    }
+
+    fn note(&self, level: Level, subject: &str, channel: Channel) -> Channel {
+        if channel != Channel::None
+            && let Some(journal) = &self.journal
+        {
+            journal(level, subject, channel);
+        }
+        channel
+    }
+
+    /// Alerts with the same subject and first line go out once a week, those
+    /// about data once a day;
     /// `file` keeps the count between runs, `now` is the clock (V-157).
     #[must_use]
     pub fn with_damping(
@@ -594,25 +678,20 @@ impl<'a> Notifier<'a> {
         if level == Level::Alert
             && !subject.starts_with("Monitoring:")
             && let Some(damping) = &self.damping
+            && let Some(window) = damping_window(&subject)
         {
-            match damping.check(&subject, &text) {
+            match damping.check(window, &subject, &text) {
                 DampingAnswer::Suppress(count) => {
                     self.logger.info(&format!(
-                        "Alert \"{subject}\" was sent less than a day ago; not repeated ({count} suppressed)."
+                        "Alert \"{subject}\" was sent a short time ago; not repeated ({count} suppressed), the nightly report names it."
                     ));
-                    if let Some(sink) = &self.nightly_sink {
-                        sink(
-                            "Alert suppressed",
-                            &format!("{subject} ({count} suppressed in the last day)"),
-                        );
-                    }
                     return Channel::Nightly;
                 }
                 DampingAnswer::Send { key, suppressed } => {
                     if suppressed > 0 {
                         let _ = write!(
                             text,
-                            "\n\n(The same alert was suppressed {suppressed} times in the last day.)"
+                            "\n\n(The same alert was suppressed {suppressed} times since it was last sent.)"
                         );
                     }
                     damped_key = Some(key);
@@ -621,13 +700,13 @@ impl<'a> Notifier<'a> {
         }
         let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let channel = self.send_everywhere(level, &subject, &text, html.as_deref(), number);
-        // Only an alert somebody received starts the day of silence.
+        // Only an alert somebody received starts the silence.
         if channel != Channel::None
             && let (Some(damping), Some(key)) = (&self.damping, damped_key)
         {
             damping.sent(&key);
         }
-        channel
+        self.note(level, &subject, channel)
     }
 
     fn send_everywhere(
@@ -697,7 +776,7 @@ impl<'a> Notifier<'a> {
             self.logger
                 .warn("The announcement could not be delivered by e-mail.");
         }
-        match (matrix, mail) {
+        let channel = match (matrix, mail) {
             (true, true) => Channel::Both,
             (true, false) => Channel::Matrix,
             (false, true) => Channel::Mail,
@@ -705,7 +784,8 @@ impl<'a> Notifier<'a> {
                 self.keep_undelivered(Level::Info, &subject, &text, number);
                 Channel::None
             }
-        }
+        };
+        self.note(Level::Info, &subject, channel)
     }
 
     fn clean_subject(&self, subject: &str) -> String {
@@ -731,7 +811,7 @@ impl<'a> Notifier<'a> {
         let room = match level {
             Level::Info => &self.settings.room_info,
             Level::Alert => &self.settings.room_alert,
-            Level::Versions if self.settings.room_versions.is_empty() => &self.settings.room_alert,
+            Level::Versions if self.settings.room_versions.is_empty() => &self.settings.room_info,
             Level::Versions => &self.settings.room_versions,
         };
         // The same transaction id on every attempt: a lost reply must not

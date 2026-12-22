@@ -127,7 +127,7 @@ fn new_repositories_are_cloned_and_known_ones_updated_without_the_token_in_the_c
 }
 
 #[test]
-fn a_failing_repository_does_not_stop_the_others_and_alerts_once() {
+fn a_failing_repository_does_not_stop_the_others_and_alerts_on_the_third_day() {
     let mut rig = Rig::new();
     rig.script.broken = vec!["chandrilan/axiom-rs.git"];
     assert!(!rig.run(&pages(&[TWO])));
@@ -137,26 +137,28 @@ fn a_failing_repository_does_not_stop_the_others_and_alerts_once() {
         rig.state()
             .contains("1 of 2 repositories failed: chandrilan/axiom-rs")
     );
-    assert_eq!(rig.bench.notify.sent().len(), 1);
+    assert!(rig.bench.notify.sent().is_empty(), "V-230: not at once");
+    let file = rig.bench.paths.state_dir().join("streaks");
+    let line = std::fs::read_to_string(&file).unwrap();
+    let mut fields = line.split('\t');
+    let day: i64 = fields.nth(1).unwrap().parse().unwrap();
+    std::fs::write(&file, format!("2\t{}\tgithub-mirror\n", day - 1)).unwrap();
     assert!(!rig.run(&pages(&[TWO])));
-    assert_eq!(rig.bench.notify.sent().len(), 1, "no second alert");
+    assert_eq!(rig.bench.notify.sent().len(), 1, "third day");
+    rig.script.broken.clear();
+    assert!(rig.run(&pages(&[TWO])));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
 }
 
 #[test]
 fn a_repeated_failure_is_known_to_the_safety_net() {
-    // V-159: the second failing run exits 1 without an alert of its own;
-    // the safety net of `cli::run` must see it as already reported.
+    // V-159, V-230: a failing run below the threshold exits 1 without an alert
+    // of its own; the safety net of `cli::run` must see it as already reported.
     let mut rig = Rig::new();
     rig.script.broken = vec!["chandrilan/axiom-rs.git"];
     let start = crate::notify::reports_made();
     assert!(!rig.run(&pages(&[TWO])));
-    assert_eq!(
-        crate::notify::reports_made(),
-        start,
-        "first: own alert only"
-    );
-    assert!(!rig.run(&pages(&[TWO])));
-    assert_eq!(crate::notify::reports_made(), start + 1, "second: known");
+    assert!(crate::notify::reports_made() > start);
 }
 
 #[test]

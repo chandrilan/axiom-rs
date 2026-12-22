@@ -106,7 +106,7 @@ impl Updates<'_> {
     }
 
     /// Warnings (cleanup problems) turn an informational completion into an
-    /// alert, because nobody reads a quiet info room for problems.
+    /// alert when they repeat three nights in a row (V-230).
     fn report_completion(&self, title: &str, body: &str) {
         let state = if self.warnings.is_empty() {
             "ok"
@@ -124,12 +124,15 @@ impl Updates<'_> {
         if self.warnings.is_empty() {
             self.env.notify.notify(Level::Info, title, body, None);
         } else {
-            self.env.notify.notify(
-                Level::Alert,
-                &format!("{title} with warnings"),
+            let (level, text) = crate::streak::level(
+                self.env.paths,
+                "updates-warnings",
+                self.env.now,
                 &format!("{body} Warnings: {}", self.warnings.join(" ")),
-                None,
             );
+            self.env
+                .notify
+                .notify(level, &format!("{title} with warnings"), &text, None);
         }
     }
 

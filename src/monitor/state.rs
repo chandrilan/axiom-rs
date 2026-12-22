@@ -20,6 +20,33 @@ const DELIVERY_RETRY: i64 = 3600;
 const FORGET_AFTER: i64 = 604_800;
 /// Longest `hold`, in minutes.
 const HOLD_MAX_MINUTES: u64 = 1440;
+/// V-226: a check that fails again within this time after its recovery is
+/// still the same problem and sends no second alert.
+const FLAP_WINDOW: i64 = 6 * 3600;
+
+/// Checks whose failure means that data is in danger: only these are
+/// reminded of every day (V-227).
+fn at_risk(key: &str, detail: &str) -> bool {
+    const PREFIXES: [&str; 4] = ["mount:", "raid:", "disk:", "backup:"];
+    const KEYS: [&str; 6] = [
+        "run:missed",
+        "offsite:pull",
+        "pi:pull",
+        "pi:smart",
+        "pi:smart-counters",
+        "pi:btrfs",
+    ];
+    PREFIXES.iter().any(|p| key.starts_with(p))
+        || KEYS.contains(&key)
+        || (key.starts_with("health:") && detail.starts_with("critical:"))
+        || (key.starts_with("borgcheck:") && detail.contains("failed"))
+}
+
+/// News rather than faults (V-229): a changed text is a new release and is
+/// told once.
+fn is_news(key: &str) -> bool {
+    key.starts_with(VERSIONS_PREFIX) || key.starts_with("upstream:")
+}
 
 /// Reads `key=value` from a state file (regular file only).
 pub(crate) fn read_value(path: &Path, key: &str) -> Option<String> {
@@ -52,9 +79,21 @@ pub struct Entry {
     pub first: i64,
     /// Time of the delivered alert; 0 = not yet alerted.
     pub alerted: i64,
+    /// Time of the monitor's last message; 0 with `alerted` set: whoever
+    /// failed has reported it, the monitor said nothing (V-228).
     pub last_alert: i64,
     pub last_seen: i64,
     pub detail: String,
+    /// Since when the check passes again; 0 = it does not (V-226).
+    pub recovered: i64,
+}
+
+impl Entry {
+    /// Reported and not over.
+    #[must_use]
+    pub fn open(&self) -> bool {
+        self.alerted > 0 && self.recovered == 0
+    }
 }
 
 /// The keys an evaluation found.
@@ -94,7 +133,7 @@ impl Store {
         }
         let text = fs::read_to_string(path)?;
         for line in text.lines().filter(|l| !l.is_empty()) {
-            let fields: Vec<&str> = line.splitn(7, '\t').collect();
+            let fields: Vec<&str> = line.splitn(8, '\t').collect();
             let numbers: Option<Vec<i64>> = fields
                 .iter()
                 .skip(1)
@@ -116,6 +155,7 @@ impl Store {
                             last_alert: n[3],
                             last_seen: n[4],
                             detail: fields.get(6).copied().unwrap_or("").to_owned(),
+                            recovered: fields.get(7).and_then(|f| f.parse().ok()).unwrap_or(0),
                         },
                     );
                 }
@@ -132,11 +172,15 @@ impl Store {
     pub fn save(&self, path: &Path) -> Result<()> {
         let mut text = String::new();
         for (key, e) in &self.entries {
-            let _ = writeln!(
+            let _ = write!(
                 text,
                 "{key}\t{}\t{}\t{}\t{}\t{}\t{}",
                 e.count, e.first, e.alerted, e.last_alert, e.last_seen, e.detail
             );
+            if e.recovered > 0 {
+                let _ = write!(text, "\t{}", e.recovered);
+            }
+            text.push('\n');
         }
         fsutil::write_atomic(path, text.as_bytes(), 0o600)
             .map_err(|e| Error::failure(format!("Cannot write the monitor state file: {e}")))
@@ -146,6 +190,17 @@ impl Store {
     #[must_use]
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
+    }
+
+    /// The problem is over: it is remembered for [`FLAP_WINDOW`], so that a
+    /// check that flaps does not alert every time (V-226).
+    fn close(&mut self, key: &str, now: i64) {
+        if is_news(key) {
+            self.entries.remove(key);
+        } else if let Some(e) = self.entries.get_mut(key) {
+            e.recovered = now;
+            e.count = 0;
+        }
     }
 
     /// Turns `results` into new, repeated and recovered problems.
@@ -172,6 +227,8 @@ impl Store {
     ) -> Evaluation {
         let mut out = Evaluation::default();
         let mut seen = BTreeSet::new();
+        // Open problems without a rule of their own: (key, at risk, due).
+        let mut open: Vec<(String, bool, bool)> = Vec::new();
         for result in results {
             if result.key.is_empty() || result.key.contains('\t') {
                 continue;
@@ -184,12 +241,21 @@ impl Store {
             }
             seen.insert(result.key.clone());
             if result.ok {
-                if self.entries.get(&result.key).is_some_and(|e| e.alerted > 0) {
-                    out.recovered.push(result.key.clone());
-                } else {
-                    self.entries.remove(&result.key);
+                match self.entries.get_mut(&result.key) {
+                    Some(e) if e.open() => out.recovered.push(result.key.clone()),
+                    Some(e) if e.recovered > 0 && now - e.recovered < FLAP_WINDOW => e.count = 0,
+                    _ => {
+                        self.entries.remove(&result.key);
+                    }
                 }
                 continue;
+            }
+            let detail = redact(&result.detail);
+            if let Some(e) = self.entries.get(&result.key)
+                && ((e.recovered > 0 && now - e.recovered >= FLAP_WINDOW)
+                    || (is_news(&result.key) && e.detail != detail))
+            {
+                self.entries.remove(&result.key);
             }
             let entry = self.entries.entry(result.key.clone()).or_insert(Entry {
                 count: 0,
@@ -198,30 +264,56 @@ impl Store {
                 last_alert: 0,
                 last_seen: now,
                 detail: String::new(),
+                recovered: 0,
             });
             entry.count += 1;
             if entry.count == 1 {
                 entry.first = now;
             }
             entry.last_seen = now;
-            entry.detail = redact(&result.detail);
+            entry.detail = detail;
             let threshold = u64::from(
                 rule.and_then(|r| r.threshold)
                     .or(result.threshold)
                     .unwrap_or(settings.threshold),
             );
-            let remind_hours = rule
-                .and_then(|r| r.remind_hours)
-                .unwrap_or(settings.remind_hours);
-            if entry.count >= threshold {
+            if entry.count < threshold {
+                continue;
+            }
+            entry.recovered = 0;
+            if result.told {
                 if entry.alerted == 0 {
-                    out.new.push(result.key.clone());
-                } else if remind_hours > 0
-                    && now - entry.last_alert
-                        >= i64::try_from(remind_hours * 3600).unwrap_or(i64::MAX)
-                {
-                    out.remind.push(result.key.clone());
+                    entry.alerted = now;
                 }
+                continue;
+            }
+            if entry.last_alert == 0 {
+                out.new.push(result.key.clone());
+                continue;
+            }
+            let own = rule.and_then(|r| r.remind_hours);
+            let risk = at_risk(&result.key, &entry.detail);
+            let hours = own.unwrap_or(if risk {
+                settings.remind_hours
+            } else {
+                settings.rest_remind_hours
+            });
+            let due = hours > 0
+                && now - entry.last_alert >= i64::try_from(hours * 3600).unwrap_or(i64::MAX);
+            if own.is_none() {
+                open.push((result.key.clone(), risk, due));
+            } else if due {
+                out.remind.push(result.key.clone());
+            }
+        }
+        // V-227: one reminder for all of a class, not one clock per problem.
+        for class in [true, false] {
+            if open.iter().any(|(_, risk, due)| *risk == class && *due) {
+                out.remind.extend(
+                    open.iter()
+                        .filter(|(_, risk, _)| *risk == class)
+                        .map(|(key, _, _)| key.clone()),
+                );
             }
         }
         self.entries
@@ -330,7 +422,7 @@ fn open_roots(store: &Store) -> Vec<String> {
     store
         .entries
         .iter()
-        .filter(|(k, e)| e.alerted > 0 && CAUSES.iter().any(|c| c.root == k.as_str()))
+        .filter(|(k, e)| e.open() && CAUSES.iter().any(|c| c.root == k.as_str()))
         .map(|(k, _)| k.clone())
         .collect()
 }
@@ -424,7 +516,7 @@ impl Reporter<'_> {
         let others: Vec<_> = entries
             .iter()
             .filter(|(k, e)| {
-                e.alerted > 0
+                e.open()
                     && !eval.new.contains(k)
                     && !eval.remind.contains(k)
                     // A problem that recovers in this very run is no open one
@@ -433,7 +525,7 @@ impl Reporter<'_> {
                     && k.starts_with(VERSIONS_PREFIX) == versions
                     && !CAUSES
                         .iter()
-                        .any(|c| c.follows(k) && entries.get(c.root).is_some_and(|r| r.alerted > 0))
+                        .any(|c| c.follows(k) && entries.get(c.root).is_some_and(Entry::open))
             })
             .collect();
         if !others.is_empty() {
@@ -527,7 +619,7 @@ impl Reporter<'_> {
                 .cloned()
                 .collect();
             for key in &quiet {
-                store.entries.remove(key);
+                store.close(key, self.now);
             }
             eval.recovered.retain(|k| !quiet.contains(k));
         }
@@ -545,7 +637,7 @@ impl Reporter<'_> {
             }
             if self.deliver(recovery_level, &subject, &body) {
                 for key in &eval.recovered {
-                    store.entries.remove(key);
+                    store.close(key, self.now);
                 }
             } else {
                 self.logger.warn(
@@ -554,6 +646,38 @@ impl Reporter<'_> {
             }
         }
     }
+}
+
+/// The open problems for the nightly report (V-227), as
+/// `container x (since 20.12.), ...`; empty if there are none. What the night
+/// itself settles or reports (`run:`, `backup:`, `job:nightly`) is left out:
+/// the monitor has not looked at it since.
+#[must_use]
+pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
+    const SHOWN: usize = 12;
+    let (store, _) = Store::load(&state_file(paths, "monitor-state.tsv"));
+    let items: Vec<String> = store
+        .entries
+        .iter()
+        .filter(|(k, e)| {
+            e.open()
+                && !k.starts_with("run:")
+                && !k.starts_with("backup:")
+                && k.as_str() != "job:nightly"
+        })
+        .map(|(k, e)| {
+            format!(
+                "{} (since {})",
+                k.replace(':', " "),
+                format_epoch(e.first, zone, "%d.%m.")
+            )
+        })
+        .collect();
+    let mut text = items[..items.len().min(SHOWN)].join(", ");
+    if items.len() > SHOWN {
+        let _ = write!(text, " and {} more", items.len() - SHOWN);
+    }
+    text
 }
 
 /// The text of `axiom monitor status` (read-only).
@@ -578,12 +702,9 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
         _ => out.push_str("monitor-hold: none\n"),
     }
     out.push_str(&super::expect::status_line(paths, zone, now));
-    let open: Vec<_> = store
-        .entries
-        .iter()
-        .filter(|(_, e)| e.alerted > 0)
-        .collect();
-    let pending = store.entries.len() - open.len();
+    let open: Vec<_> = store.entries.iter().filter(|(_, e)| e.open()).collect();
+    let pending = store.entries.values().filter(|e| e.alerted == 0).count();
+    let watched = store.entries.values().filter(|e| e.recovered > 0).count();
     if open.is_empty() {
         out.push_str("monitor-open-problems: none\n");
     } else {
@@ -631,6 +752,9 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
         for line in lines {
             let _ = writeln!(out, "{line}");
         }
+    }
+    if watched > 0 {
+        let _ = writeln!(out, "monitor-recovered-lately: {watched}");
     }
     if pending > 0 {
         let _ = writeln!(out, "monitor-failing-below-threshold: {pending}");

@@ -51,6 +51,7 @@ pub mod restore;
 pub mod roles;
 pub mod schedule;
 pub mod selfupdate;
+pub mod sent;
 pub mod services;
 pub mod setup;
 pub mod signals;

@@ -29,6 +29,7 @@ Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwur
 | `state` | Laufmarker `active-run` (TOML): wird nie überschrieben, nur der Besitzer ändert oder löscht ihn; `begin` verlangt den Beweis `MaintenanceLock` |
 | `history` | SQLite (WAL, `busy_timeout`), Ereignisse als Zeile mit JSON; Schreiben ist Beiwerk und warnt höchstens einmal; Schnappschuss per `VACUUM INTO` |
 | `notify` | Matrix direkt per HTTP (`Http`-Schnittstelle, `UreqHttp` echt), dann E-Mail (`mail`), dann Datei in `undelivered/`; Sammeln für die Nachtmeldung über eine Senke |
+| `sent` | Verlauf der zugestellten Meldungen (Ereignis `msg`: Stufe, Betreff, Kanal) und die Auswertung `axiom notify history` (V-232) |
 | `schedule` | Zeitplan-Ausdrücke, Slots (Sommerzeit-fest), Nachholfenster, `decide` (reine Funktion je Job) |
 | `cli` | Argumente, Hilfe, Version, `config validate`, `health`, `history show`, `monitor`; `Clock` (Zeit und Zone als Parameter); `cli::ops` baut die echten Dienste (Log, Meldungen, Prozessaufruf); die Befehle liegen in `cli/ops/` je Gruppe (monitoring, backup, updates, system, nightly, offsite, tools, install) |
 | `registry` | Verzeichnis aller Zustands-, Lauf- und Logdateien und Sperren mit Besitzer; ein Test findet Dateinamen im Quelltext, die dort fehlen; `check` meldet unbekannte Dateien |

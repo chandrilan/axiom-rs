@@ -224,7 +224,10 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
                             "the last nightly run ended with status {status} {} h ago; no successful run since",
                             age / 3600
                         ),
-                    ));
+                    )
+                    // V-228: the report of that night was the alert, until
+                    // the next night is overdue as well.
+                    .told_if(status == "failed" && age <= limit_seconds));
                 } else if status == "reboot-pending"
                     && age > REBOOT_PENDING_GRACE
                     && exists_or_link(&reboot_marker)
@@ -308,6 +311,7 @@ pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
                         (ctx.now - r.when).max(0) / 3600
                     ),
                 )
+                .told_if(r.told)
             }
         })
         .collect()
@@ -659,18 +663,17 @@ pub(super) fn borg_results(ctx: &Ctx) -> Vec<CheckResult> {
                 &key,
                 &format!("the last successful check is {} days old", age / 86_400),
             ),
-            "ok" => CheckResult::ok(&key),
+            // V-230: the check itself reports "deferred" when it repeats.
+            "ok" | "deferred" => CheckResult::ok(&key),
             "failed" => CheckResult::fail_now(
                 &key,
                 &format!(
                     "the last repository check failed {} h ago; run 'axiom borg check' after fixing it",
                     age / 3600
                 ),
-            ),
-            "deferred" => CheckResult::fail_now(
-                &key,
-                "the last scheduled check was deferred (repository busy)",
-            ),
+            )
+            // V-228: the check itself has alerted; the daily reminder follows.
+            .told_if(age < 86_400),
             _ => CheckResult::fail_now(&key, "the result file of the last check is unreadable"),
         });
     }
@@ -736,6 +739,9 @@ pub(super) fn pi(ctx: &Ctx) -> Vec<CheckResult> {
                     age / 3600
                 ),
             )
+            // The pull alerts from the third failure on and reminds daily
+            // (V-188); one that stopped running is overdue below.
+            .told_if(age <= limit)
         } else if age > limit && !paused(ctx, "storage-pull") {
             CheckResult::fail_now(
                 "pi:pull",

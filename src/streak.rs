@@ -15,7 +15,7 @@ const FILE: &str = "streaks";
 
 /// Keys of jobs that run once a week: the gap between two runs is up to 8
 /// days (V-186), counted in runs, not in days.
-const WEEKLY: [&str; 1] = ["apps-deferred"];
+const WEEKLY: [&str; 2] = ["apps-deferred", "borg-check-deferred"];
 
 fn weekly(key: &str) -> bool {
     WEEKLY.contains(&key)

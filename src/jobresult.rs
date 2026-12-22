@@ -20,6 +20,8 @@ pub struct JobResult {
     pub job: String,
     pub when: i64,
     pub code: u8,
+    /// The run (or the safety net) has reported the failure (V-228).
+    pub told: bool,
 }
 
 fn valid_name(job: &str) -> bool {
@@ -36,11 +38,14 @@ fn path_of(paths: &Paths, job: &str) -> PathBuf {
 
 /// Records the end of a job. Best effort: a failure here never changes the
 /// job's own result.
-pub fn record(paths: &Paths, job: &str, code: u8, now: i64) {
+pub fn record(paths: &Paths, job: &str, code: u8, told: bool, now: i64) {
     if !valid_name(job) {
         return;
     }
-    let text = format!("format=1\nwhen={now}\ncode={code}\n");
+    let text = format!(
+        "format=1\nwhen={now}\ncode={code}\ntold={}\n",
+        u8::from(told)
+    );
     let _ = write_atomic(&path_of(paths, job), text.as_bytes(), 0o600);
 }
 
@@ -48,7 +53,7 @@ pub fn record(paths: &Paths, job: &str, code: u8, now: i64) {
 /// (V-223). A job without an open failure keeps its entry.
 pub fn clear_failure(paths: &Paths, job: &str, now: i64) {
     if all(paths).iter().any(|r| r.job == job && r.code != 0) {
-        record(paths, job, 0, now);
+        record(paths, job, 0, false, now);
     }
 }
 
@@ -76,6 +81,7 @@ pub fn all(paths: &Paths) -> Vec<JobResult> {
                 job,
                 when: value("when")?.parse().ok()?,
                 code: value("code")?.parse().ok()?,
+                told: value("told").as_deref() == Some("1"),
             })
         })
         .collect();
@@ -97,21 +103,23 @@ mod tests {
     #[test]
     fn a_later_run_replaces_the_earlier_one() {
         let (_dir, paths) = paths();
-        record(&paths, "backup", 1, 100);
-        record(&paths, "dyndns", 0, 150);
-        record(&paths, "backup", 0, 200);
+        record(&paths, "backup", 1, false, 100);
+        record(&paths, "dyndns", 0, false, 150);
+        record(&paths, "backup", 0, false, 200);
         assert_eq!(
             all(&paths),
             vec![
                 JobResult {
                     job: "backup".into(),
                     when: 200,
-                    code: 0
+                    code: 0,
+                    told: false,
                 },
                 JobResult {
                     job: "dyndns".into(),
                     when: 150,
-                    code: 0
+                    code: 0,
+                    told: false,
                 },
             ]
         );
@@ -122,7 +130,7 @@ mod tests {
         let (_dir, paths) = paths();
         clear_failure(&paths, "nightly", 50);
         assert!(all(&paths).is_empty(), "nothing was open");
-        record(&paths, "nightly", 1, 100);
+        record(&paths, "nightly", 1, false, 100);
         clear_failure(&paths, "nightly", 200);
         assert_eq!((all(&paths)[0].code, all(&paths)[0].when), (0, 200));
         clear_failure(&paths, "nightly", 300);
@@ -132,8 +140,8 @@ mod tests {
     #[test]
     fn odd_job_names_and_broken_files_are_ignored() {
         let (_dir, paths) = paths();
-        record(&paths, "../evil", 1, 1);
-        record(&paths, "", 1, 1);
+        record(&paths, "../evil", 1, false, 1);
+        record(&paths, "", 1, false, 1);
         fs::write(paths.state_dir().join("job-result-broken"), "when=x\n").unwrap();
         assert!(all(&paths).is_empty());
         assert_eq!(fs::read_dir(paths.state_dir()).unwrap().count(), 1);

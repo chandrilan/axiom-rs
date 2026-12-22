@@ -368,6 +368,23 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
+        ["notify", "history", rest @ ..] => {
+            let days = match rest {
+                [] => Some(7),
+                [word] => crate::sent::days(word),
+                _ => None,
+            };
+            let Some(days) = days else {
+                return wrong_usage(err, "notify", &words[1..]);
+            };
+            let result = crate::history::History::open(&paths.history_db())
+                .and_then(|history| crate::sent::report(&history, &clock.zone, clock.now, days))
+                .and_then(|text| Ok(write!(out, "{text}")?));
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
         ["notify", "nightly-sample"] => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {

@@ -246,7 +246,6 @@ impl<'a> Mirror<'a> {
     fn finish(&self, names: &[String], reason: &str) -> bool {
         let now = self.env.now;
         let ok = reason.is_empty();
-        let was_failing = state_value(self.env, "status").as_deref() == Some("failed");
         let last_success = if ok {
             now.to_string()
         } else {
@@ -261,13 +260,18 @@ impl<'a> Mirror<'a> {
             reason.replace('\n', " ")
         );
         let _ = fsutil::write_atomic(&state_file(self.env), body.as_bytes(), 0o600);
-        if !ok && !was_failing {
-            self.env
-                .notify
-                .notify(Level::Alert, "AXIOM GitHub mirror failed", reason, None);
-        } else if !ok {
-            // Alerted by an earlier run; the safety net must not repeat it.
-            crate::notify::note_known_failure();
+        if ok {
+            crate::streak::clear(self.env.paths, "github-mirror");
+        } else {
+            // V-230: GitHub is reachable again tomorrow; the third day alerts.
+            let (level, text) = crate::streak::level(self.env.paths, "github-mirror", now, reason);
+            if level == Level::Alert {
+                self.env
+                    .notify
+                    .notify(level, "AXIOM GitHub mirror failed", &text, None);
+            } else {
+                crate::notify::note_known_failure();
+            }
         }
         if !ok {
             self.env

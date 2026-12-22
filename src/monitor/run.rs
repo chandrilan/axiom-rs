@@ -272,10 +272,13 @@ pub fn prepare(
     now: i64,
     started_by_tick: bool,
 ) -> Prepared {
-    let (settings, bad) = super::Settings::from_config(config);
+    let (mut settings, bad) = super::Settings::from_config(config);
     let mut warnings: Vec<String> = bad.iter().map(super::Settings::warning).collect();
     let list = super::MonitorList::from_config(&crate::lists::config_file(paths));
     let mut options = super::checks::Options::from_config(config);
+    if !options.has_services() {
+        settings.rest_remind_hours = 7 * 24;
+    }
     let database = paths.history_db();
     match std::fs::symlink_metadata(&database) {
         Ok(meta) if meta.file_type().is_file() => match crate::history::History::open(&database) {

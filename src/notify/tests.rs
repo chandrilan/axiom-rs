@@ -347,7 +347,7 @@ fn nightly_collects_info_but_alerts_go_out_immediately() {
 }
 
 #[test]
-fn the_same_alert_goes_out_once_a_day_and_the_next_one_tells_the_count() {
+fn the_same_alert_goes_out_once_a_week_and_the_next_one_tells_the_count() {
     // V-157 (4): "offsite transfer refused" came six times in two hours.
     let f = fixture(FakeHttp::with(vec![Ok(200), Ok(200), Ok(200)]));
     let clock = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(1_000_000));
@@ -379,8 +379,8 @@ fn the_same_alert_goes_out_once_a_day_and_the_next_one_tells_the_count() {
         ),
         Channel::Matrix
     );
-    // A day later the alert comes again and says how often it was held back.
-    clock.store(1_000_000 + 25 * 3600, Ordering::Relaxed);
+    // A week later the alert comes again and says how often it was held back.
+    clock.store(1_000_000 + 169 * 3600, Ordering::Relaxed);
     assert_eq!(
         n.notify(Level::Alert, "AXIOM offsite refused", text, None),
         Channel::Matrix
@@ -511,25 +511,56 @@ BORG_REPO = "/b"
 
 #[test]
 fn a_suppressed_alert_leaves_a_counted_line_for_the_nightly_report() {
-    // V-164
+    // V-164, V-231: also what was held back outside the night.
     let f = fixture(FakeHttp::with(vec![Ok(200)]));
-    let lines = std::sync::Arc::new(Mutex::new(Vec::new()));
-    let sink = std::sync::Arc::clone(&lines);
-    let n = notifier(&f)
-        .with_damping(f.dir.path().join("state/alert-damping"), || 1_000_000)
-        .with_nightly_sink(move |s, t| {
-            sink.lock().unwrap().push((s.to_owned(), t.to_owned()));
-        });
+    let paths = crate::paths::Paths::with_root(f.dir.path());
+    let n = notifier(&f).with_damping(paths.state_dir().join("alert-damping"), || 1_000_000);
     for _ in 0..3 {
         n.notify(Level::Alert, "AXIOM offsite refused", "refused: x", None);
     }
-    let lines = lines.lock().unwrap();
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(take_suppressed(&paths), "AXIOM offsite refused (2 times)");
+    assert_eq!(take_suppressed(&paths), "", "told once");
+}
+
+#[test]
+fn a_failed_night_is_never_held_back_and_an_alert_about_data_comes_daily() {
+    // V-231
     assert_eq!(
-        lines[1],
-        (
-            "Alert suppressed".to_owned(),
-            "AXIOM offsite refused (2 suppressed in the last day)".to_owned()
-        )
+        damping_window("AXIOM nightly run finished with 1 failed step(s)"),
+        None
     );
+    for daily in [
+        "AXIOM detected an unplanned reboot",
+        "AXIOM Borg backup failed",
+        "Offsite backup FAILED",
+        "Nextcloud AIO backup not confirmed",
+    ] {
+        assert!(damping_window(daily).unwrap() < 86_400, "{daily}");
+    }
+    assert_eq!(
+        damping_window("AXIOM app update failed"),
+        Some(DAMPING_WINDOW)
+    );
+}
+
+#[test]
+fn a_delivered_message_is_noted_and_a_lost_one_is_not() {
+    // V-232
+    let f = fixture(FakeHttp::with(vec![Ok(200)]));
+    let noted = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let sink = std::sync::Arc::clone(&noted);
+    let n = notifier(&f).with_journal(move |level, subject, channel| {
+        sink.lock()
+            .unwrap()
+            .push((level, subject.to_owned(), channel));
+    });
+    n.notify(Level::Alert, "Broken", "x", None);
+    assert_eq!(
+        *noted.lock().unwrap(),
+        [(Level::Alert, "Broken".to_owned(), Channel::Matrix)]
+    );
+    f.runner.push(Output::exited(1, "", "no mail"));
+    n.set_matrix_stopped(true);
+    assert_eq!(n.notify(Level::Alert, "Lost", "x", None), Channel::None);
+    assert_eq!(noted.lock().unwrap().len(), 1);
 }

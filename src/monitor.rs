@@ -20,7 +20,9 @@ pub use list::{HttpEntry, MonitorList, UpstreamWatch, VersionSource, VersionWatc
 pub use rules::{CheckRule, rule_for};
 pub use run::{AioState, DryRun, Outcome, Prepared, Quiet, dry_run, prepare, quiet_reason, run};
 pub use settings::{OutOfRange, Settings};
-pub use state::{Entry, Evaluation, Reporter, Store, hold, record_alive, release, status};
+pub use state::{
+    Entry, Evaluation, Reporter, Store, hold, open_summary, record_alive, release, status,
+};
 
 /// Result of one check.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +39,9 @@ pub struct CheckResult {
     /// check result): normal on a fresh installation until the first run
     /// (V-101).
     pub never_ran: bool,
+    /// Whoever failed has sent the alert already (V-228): the problem is
+    /// tracked and shown, but the monitor sends nothing.
+    pub told: bool,
 }
 
 impl CheckResult {
@@ -74,6 +79,12 @@ impl CheckResult {
         }
     }
 
+    /// Marks a failure as already reported elsewhere if `told` (V-228).
+    #[must_use]
+    pub fn told_if(self, told: bool) -> Self {
+        Self { told, ..self }
+    }
+
     fn new(key: &str, ok: bool, detail: &str, threshold: Option<u32>) -> Self {
         let key: String = key
             .chars()
@@ -90,6 +101,7 @@ impl CheckResult {
             detail,
             threshold,
             never_ran: false,
+            told: false,
         }
     }
 }

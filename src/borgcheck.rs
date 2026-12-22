@@ -20,6 +20,9 @@ use std::fmt::Write as _;
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// Counts the weekly checks in a row that found the repository busy.
+const DEFERRED_KEY: &str = "borg-check-deferred";
+
 /// The repositories, in lexical order as the lock rules demand.
 pub const REPOSITORIES: [&str; 1] = ["aio-borg"];
 /// A check waits for a busy repository or AIO as long as it takes: a backup
@@ -337,7 +340,8 @@ impl<'a> BorgCheck<'a> {
                 if wait.recv_timeout(warn_after) == Err(mpsc::RecvTimeoutError::Timeout) {
                     let hours = warn_after.as_secs() / 3600;
                     notify.notify(
-                        Level::Alert,
+                        // Nothing to do (V-230); a standstill alerts (V-171).
+                        Level::Info,
                         "AXIOM: borg is taking very long",
                         &format!("It has been running for more than {hours} hours; the time limit is {} hours. Nothing needs to be done unless it ends in an error.", limit / 3600),
                         None,
@@ -812,6 +816,9 @@ impl<'a> BorgCheck<'a> {
             }
         }
         let mode = depth.as_str();
+        if !deferred {
+            crate::streak::clear(env.paths, DEFERRED_KEY);
+        }
         if failed {
             env.notify.notify(
                 Level::Alert,
@@ -820,8 +827,14 @@ impl<'a> BorgCheck<'a> {
                 None,
             );
         } else if deferred {
+            // V-230: a busy repository is free again next time.
+            let (level, text) =
+                crate::streak::level_after(env.paths, DEFERRED_KEY, env.now, &text, 2);
+            if level == Level::Info {
+                crate::notify::note_known_failure();
+            }
             env.notify.notify(
-                Level::Alert,
+                level,
                 &format!("AXIOM Borg check ({mode}) could not run completely"),
                 &text,
                 None,

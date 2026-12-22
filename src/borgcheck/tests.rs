@@ -177,13 +177,15 @@ fn an_unmounted_backup_volume_defers_both_checks() {
     let record = rig.record("aio-borg");
     assert!(record.contains("status=deferred"), "{record}");
     assert!(record.contains("reason=the backup file system is not mounted"));
-    assert_eq!(
-        rig.subjects(),
-        vec![(
-            Level::Alert,
-            "AXIOM Borg check (quick) could not run completely".to_owned()
-        )]
-    );
+    // V-230: once is an info, the second week in a row an alert.
+    let title = "AXIOM Borg check (quick) could not run completely".to_owned();
+    assert_eq!(rig.subjects(), vec![(Level::Info, title.clone())]);
+    let file = rig.bench.paths.state_dir().join("streaks");
+    let line = std::fs::read_to_string(&file).unwrap();
+    let day: i64 = line.split('\t').nth(1).unwrap().parse().unwrap();
+    std::fs::write(&file, format!("1\t{}\t{DEFERRED_KEY}\n", day - 7)).unwrap();
+    rig.run(Some(Depth::Quick)).unwrap_err();
+    assert_eq!(rig.subjects().last().unwrap(), &(Level::Alert, title));
 }
 
 #[test]

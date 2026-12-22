@@ -53,16 +53,7 @@ pub fn run(
         seen: Vec::new(),
     };
     let code = dispatch(args, paths, owner, clock, out, &mut tee);
-    if owner == OwnerCheck::Root && !args.iter().any(|a| a == "--dry-run") {
-        if let Some(job) = std::env::var_os("AXIOM_TICK_JOB") {
-            crate::jobresult::record(paths, &job.to_string_lossy(), code, clock.now);
-        } else if code == 0
-            && std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_none()
-            && let Some(job) = repaired_job(args, paths, clock.now)
-        {
-            crate::jobresult::clear_failure(paths, job, clock.now);
-        }
-    }
+    let mut told = crate::notify::reports_made() > alerts_before;
     if code != 0 && owner == OwnerCheck::Root {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let unattended = std::env::var_os("SUDO_USER").is_none()
@@ -75,7 +66,17 @@ pub fn run(
             crate::notify::reports_made(),
         ) {
             let text = String::from_utf8_lossy(&tee.seen).into_owned();
-            ops::unreported_failure(paths, owner, clock, &words.join(" "), code, &text);
+            told = ops::unreported_failure(paths, owner, clock, &words.join(" "), code, &text);
+        }
+    }
+    if owner == OwnerCheck::Root && !args.iter().any(|a| a == "--dry-run") {
+        if let Some(job) = std::env::var_os("AXIOM_TICK_JOB") {
+            crate::jobresult::record(paths, &job.to_string_lossy(), code, told, clock.now);
+        } else if code == 0
+            && std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_none()
+            && let Some(job) = repaired_job(args, paths, clock.now)
+        {
+            crate::jobresult::clear_failure(paths, job, clock.now);
         }
     }
     code

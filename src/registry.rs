@@ -172,7 +172,13 @@ pub const ITEMS: &[Item] = &[
         "alert-damping",
         State,
         "notify",
-        "alerts sent in the last day (V-157): the same alert is sent once a day",
+        "alerts sent lately (V-157, V-231): the same alert is sent once a week, one about data once a day",
+    ),
+    item(
+        "alert-suppressed",
+        State,
+        "notify",
+        "alerts held back since the last nightly report, which names them (V-231)",
     ),
     item(
         "format",

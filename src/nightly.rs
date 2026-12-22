@@ -505,14 +505,21 @@ impl Nightly<'_> {
                 str::to_owned,
             );
         if let Some(snapshot) = last_fact(facts, "timeshift_snapshot").filter(|s| !s.is_empty()) {
-            self.notify.notify(
-                Level::Alert,
-                "AXIOM Timeshift cleanup failed",
+            // V-230: the way back exists; the report names the warning, the
+            // third night in a row is an alert.
+            let (level, text) = crate::streak::level(
+                self.paths,
+                "timeshift-cleanup",
+                self.now(),
                 &format!(
-                    "{} The snapshot {snapshot} of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').", crate::error::sentence(&reason)
+                    "{} The snapshot {snapshot} of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').",
+                    crate::error::sentence(&reason)
                 ),
-                None,
             );
+            if level == Level::Alert {
+                self.notify
+                    .notify(level, "AXIOM Timeshift cleanup failed", &text, None);
+            }
         } else {
             self.notify.notify(
                 Level::Alert,
@@ -601,13 +608,26 @@ impl Nightly<'_> {
     /// The facts of the steps and what the monitor and the version watcher
     /// add; the state of the offsite copy comes when the message is sent.
     fn all_facts(&self, facts: &str) -> String {
-        let facts = format!("{facts}{}", self.installed_changes());
-        let recovered = crate::monitor::digest::take(self.paths);
-        if recovered.is_empty() {
-            facts
-        } else {
-            format!("{facts}monitor_recovered\t{recovered}\n")
+        let mut facts = format!("{facts}{}", self.installed_changes());
+        for (fact, value) in [
+            (
+                "monitor_recovered",
+                crate::monitor::digest::take(self.paths),
+            ),
+            (
+                "monitor_open",
+                crate::monitor::open_summary(self.paths, &self.zone),
+            ),
+            (
+                "alerts_suppressed",
+                crate::notify::take_suppressed(self.paths),
+            ),
+        ] {
+            if !value.is_empty() {
+                let _ = writeln!(facts, "{fact}\t{value}");
+            }
         }
+        facts
     }
 
     /// The message of a good night: it waits for the offsite copy (V-189),

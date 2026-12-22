@@ -116,7 +116,7 @@ fn reminder_after_the_remind_period_and_recovery() {
     };
     let mut store = Store::default();
     let down = [CheckResult::fail_now(
-        "service:ssh",
+        "mount:/srv",
         "the systemd unit is not active",
     )];
     let eval = store.evaluate(&down, &settings, NOW, &redact);
@@ -124,9 +124,9 @@ fn reminder_after_the_remind_period_and_recovery() {
     let sent = bench.notify.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, Level::Alert);
-    assert_eq!(sent[0].1, "Monitoring: service ssh");
+    assert_eq!(sent[0].1, "Monitoring: mount /srv");
     assert!(sent[0].2.contains(
-        "New problems:\n  - service ssh: the systemd unit is not active (since 10.12. 11:38)"
+        "New problems:\n  - mount /srv: the systemd unit is not active (since 10.12. 11:38)"
     ));
     assert!(
         sent[0]
@@ -138,29 +138,30 @@ fn reminder_after_the_remind_period_and_recovery() {
     assert!(eval.remind.is_empty());
     let later = NOW + 25 * 3600;
     let eval = store.evaluate(&down, &settings, later, &redact);
-    assert_eq!(eval.remind, ["service:ssh"]);
+    assert_eq!(eval.remind, ["mount:/srv"]);
     reporter(later).report(&mut store, &eval);
     let sent = bench.notify.sent();
     assert!(sent[1].2.contains(
-        "Still open (reminder):\n  - service ssh: the systemd unit is not active (open for 1 d 1 h)"
+        "Still open (reminder):\n  - mount /srv: the systemd unit is not active (open for 1 d 1 h)"
     ));
     // Recovery.
     let eval = store.evaluate(
-        &[CheckResult::ok("service:ssh")],
+        &[CheckResult::ok("mount:/srv")],
         &settings,
         later + 60,
         &redact,
     );
-    assert_eq!(eval.recovered, ["service:ssh"]);
+    assert_eq!(eval.recovered, ["mount:/srv"]);
     reporter(later + 60).report(&mut store, &eval);
     let sent = bench.notify.sent();
     assert_eq!(sent[2].0, Level::Info);
-    assert_eq!(sent[2].1, "Monitoring: recovered - service ssh");
+    assert_eq!(sent[2].1, "Monitoring: recovered - mount /srv");
     assert_eq!(
         sent[2].2,
-        "Host: srv\n  - service ssh (problem lasted 1 d 1 h)\n"
+        "Host: srv\n  - mount /srv (problem lasted 1 d 1 h)\n"
     );
-    assert!(store.entries().is_empty());
+    // V-226: remembered for a while, but no longer open.
+    assert!(!store.entries()["mount:/srv"].open());
 }
 
 #[test]
@@ -1116,7 +1117,11 @@ fn run_alerts_after_two_failing_runs_then_recovers() {
     // report names it.
     let sent = b.notify.sent();
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(b.read("var/lib/axiom/monitor-state.tsv"), "");
+    assert!(
+        b.read("var/lib/axiom/monitor-state.tsv")
+            .ends_with(&format!("\t{}\n", NOW + 600)),
+        "remembered as recovered (V-226)"
+    );
     let digest = monitor::digest::take(&b.paths);
     assert!(digest.starts_with("service cron ("), "{digest}");
 }
@@ -2174,8 +2179,8 @@ fn a_job_that_failed_the_last_time_is_reported_until_it_succeeds() {
     let b = server();
     let results = run_checks(&b, false);
     assert!(results.iter().all(|r| !r.key.starts_with("job:")));
-    crate::jobresult::record(&b.paths, "dyndns", 1, NOW - 7200);
-    crate::jobresult::record(&b.paths, "previews", 0, NOW - 60);
+    crate::jobresult::record(&b.paths, "dyndns", 1, false, NOW - 7200);
+    crate::jobresult::record(&b.paths, "previews", 0, false, NOW - 60);
     let results = run_checks(&b, false);
     let text = detail(&results, "job:dyndns");
     assert!(
@@ -2183,7 +2188,7 @@ fn a_job_that_failed_the_last_time_is_reported_until_it_succeeds() {
         "{text}"
     );
     assert!(find(&results, "job:previews").ok);
-    crate::jobresult::record(&b.paths, "dyndns", 0, NOW - 10);
+    crate::jobresult::record(&b.paths, "dyndns", 0, false, NOW - 10);
     assert!(find(&run_checks(&b, false), "job:dyndns").ok);
 }
 
@@ -2265,7 +2270,8 @@ fn a_rule_gives_one_check_its_own_threshold_and_reminder() {
     assert_eq!(step(&mut store, NOW + 3 * 3600).remind, ["disk:root"]);
     assert_eq!(
         step(&mut store, NOW + 30 * 3600).remind,
-        ["disk:root", "docker:daemon"]
+        ["disk:root"],
+        "docker:daemon endangers no data and is not reminded of (V-227)"
     );
 }
 
@@ -2597,7 +2603,7 @@ fn a_reminder_does_not_list_a_problem_that_recovers_in_the_same_run() {
     };
     let mut store = Store::default();
     let both = [
-        CheckResult::fail_now("service:ssh", "the systemd unit is not active"),
+        CheckResult::fail_now("mount:/srv", "the systemd unit is not active"),
         CheckResult::fail_now("service:cron", "the systemd unit is not active"),
     ];
     let eval = store.evaluate(&both, &settings, NOW, &redact);
@@ -2605,14 +2611,14 @@ fn a_reminder_does_not_list_a_problem_that_recovers_in_the_same_run() {
     let later = NOW + 25 * 3600;
     let eval = store.evaluate(
         &[
-            CheckResult::fail_now("service:ssh", "the systemd unit is not active"),
+            CheckResult::fail_now("mount:/srv", "the systemd unit is not active"),
             CheckResult::ok("service:cron"),
         ],
         &settings,
         later,
         &redact,
     );
-    assert_eq!(eval.remind, ["service:ssh"]);
+    assert_eq!(eval.remind, ["mount:/srv"]);
     assert_eq!(eval.recovered, ["service:cron"]);
     reporter(later).report(&mut store, &eval);
     let sent = bench.notify.sent();
@@ -2643,4 +2649,182 @@ fn app_updates_deferred_for_three_weeks_are_reported_by_the_monitor() {
     }
     let text = detail(&run_checks(&b, false), "apps:deferred");
     assert!(text.contains("deferred 3 weeks in a row"), "{text}");
+}
+
+// --- fewer alerts (V-226 to V-229) ----------------------------------------
+
+/// One monitor run over `results` with the settings `settings`.
+fn cycle(b: &Bench, store: &mut Store, settings: &Settings, results: &[CheckResult], now: i64) {
+    let eval = store.evaluate(results, settings, now, &redact);
+    Reporter {
+        paths: &b.paths,
+        notify: &b.notify,
+        logger: &b.logger,
+        hostname: "srv",
+        zone: &berlin(),
+        now,
+    }
+    .report(store, &eval);
+}
+
+#[test]
+fn a_flapping_check_alerts_once_and_the_report_counts_it() {
+    // V-226: 20 minutes bad, 10 minutes good gave 48 alerts a day.
+    let b = Bench::new();
+    let mut store = Store::default();
+    let settings = Settings::default();
+    for i in 0..144 {
+        let result = if i % 3 == 2 {
+            CheckResult::ok("container:x")
+        } else {
+            fail("container:x")
+        };
+        cycle(&b, &mut store, &settings, &[result], NOW + i * 600);
+        // The state survives the end of the process.
+        let file = b.paths.state_dir().join("monitor-state.tsv");
+        crate::fsutil::create_private_dir(&b.paths.state_dir()).unwrap();
+        store.save(&file).unwrap();
+        store = Store::load(&file).0;
+    }
+    assert_eq!(b.notify.sent().len(), 1, "{:?}", b.notify.sent());
+    let digest = monitor::digest::take(&b.paths);
+    assert_eq!(digest, "container x (48 times, last 20 min)");
+    // Good for longer than the window: the next failure is a new problem.
+    let later = NOW + 144 * 600 + 7 * 3600;
+    let good = [CheckResult::ok("container:x")];
+    cycle(&b, &mut store, &settings, &good, later);
+    assert!(store.entries().is_empty());
+    for step in 1..3 {
+        cycle(
+            &b,
+            &mut store,
+            &settings,
+            &[fail("container:x")],
+            later + step * 600,
+        );
+    }
+    assert_eq!(b.notify.sent().len(), 2);
+}
+
+#[test]
+fn reminders_come_together_once_a_day_and_only_for_what_endangers_data() {
+    // V-227: five open problems gave 35 messages a week.
+    let b = Bench::new();
+    let mut store = Store::default();
+    let settings = Settings::default();
+    let keys = ["mount:/a", "container:b", "disk:/c", "http:d", "raid:e"];
+    let week = |store: &mut Store, settings: &Settings, b: &Bench| {
+        for i in 0..144 * 7 {
+            let results: Vec<CheckResult> = (0_i64..)
+                .zip(keys)
+                .map(|(n, key)| {
+                    if i >= 12 * n {
+                        CheckResult::fail_now(key, "broken")
+                    } else {
+                        CheckResult::ok(key)
+                    }
+                })
+                .collect();
+            cycle(b, store, settings, &results, NOW + i * 600);
+        }
+    };
+    week(&mut store, &settings, &b);
+    let sent = b.notify.sent();
+    let reminders: Vec<_> = sent.iter().skip(5).collect();
+    assert_eq!(reminders.len(), 6, "one a day: {sent:?}");
+    assert!(
+        reminders
+            .iter()
+            .all(|m| m.1 == "Monitoring: mount /a, disk /c, raid e"),
+        "{reminders:?}"
+    );
+    // A machine without a nightly report hears weekly of the rest.
+    let pi = Bench::new();
+    let weekly = Settings {
+        rest_remind_hours: 5 * 24,
+        ..Settings::default()
+    };
+    week(&mut Store::default(), &weekly, &pi);
+    let rest = |m: &&(Level, String, String)| m.1 == "Monitoring: container b, http d";
+    assert_eq!(pi.notify.sent().iter().filter(rest).count(), 1);
+}
+
+#[test]
+fn a_failure_somebody_reported_is_open_without_a_message_until_it_is_overdue() {
+    // V-228
+    let b = Bench::new();
+    let mut store = Store::default();
+    let settings = Settings::default();
+    let night = |told| {
+        [
+            CheckResult::fail_now("run:missed", "status failed").told_if(told),
+            fail("job:nightly").told_if(true),
+        ]
+    };
+    for i in 0..150 {
+        cycle(&b, &mut store, &settings, &night(true), NOW + i * 600);
+    }
+    assert!(b.notify.sent().is_empty(), "{:?}", b.notify.sent());
+    assert!(store.entries().values().all(monitor::Entry::open));
+    cycle(&b, &mut store, &settings, &night(false), NOW + 157 * 600);
+    let sent = b.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, "Monitoring: run missed");
+    cycle(&b, &mut store, &settings, &night(false), NOW + 158 * 600);
+    assert_eq!(b.notify.sent().len(), 1);
+}
+
+#[test]
+fn a_failed_night_is_told_by_its_report_only_while_the_next_one_is_not_overdue() {
+    let b = server();
+    let night = |age: i64| {
+        b.write(
+            "var/lib/axiom/last-nightly",
+            &format!("format=1\nfinished_at={}\nstatus=failed\n", NOW - age),
+        );
+        find(&run_checks(&b, false), "run:missed").clone()
+    };
+    let fresh = night(3600);
+    assert!(!fresh.ok && fresh.told);
+    let old = night(27 * 3600);
+    assert!(!old.ok && !old.told);
+    crate::jobresult::record(&b.paths, "dyndns", 1, true, NOW - 60);
+    assert!(find(&run_checks(&b, false), "job:dyndns").told);
+}
+
+#[test]
+fn a_release_is_told_once_and_the_next_one_again() {
+    // V-229
+    let b = Bench::new();
+    let mut store = Store::default();
+    let settings = Settings::default();
+    let out = |version: &str| [CheckResult::fail_now("versions:x:update", version)];
+    for i in 0..144 * 7 {
+        cycle(&b, &mut store, &settings, &out("1.1 is out"), NOW + i * 600);
+    }
+    assert_eq!(b.notify.sent().len(), 1);
+    let later = NOW + 8 * 86_400;
+    cycle(&b, &mut store, &settings, &out("1.2 is out"), later);
+    cycle(&b, &mut store, &settings, &out("1.2 is out"), later + 600);
+    assert_eq!(b.notify.sent().len(), 2);
+}
+
+#[test]
+fn the_nightly_report_names_what_is_open_but_not_what_the_night_settles() {
+    let b = Bench::new();
+    let mut store = Store::default();
+    let results = [
+        CheckResult::fail_now("container:x", "broken"),
+        CheckResult::fail_now("backup:archives", "old"),
+        CheckResult::fail_now("job:nightly", "failed"),
+    ];
+    cycle(&b, &mut store, &Settings::default(), &results, NOW);
+    crate::fsutil::create_private_dir(&b.paths.state_dir()).unwrap();
+    store
+        .save(&b.paths.state_dir().join("monitor-state.tsv"))
+        .unwrap();
+    assert_eq!(
+        monitor::open_summary(&b.paths, &berlin()),
+        "container x (since 10.12.)"
+    );
 }

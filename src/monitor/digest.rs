@@ -29,14 +29,28 @@ pub fn take(paths: &Paths) -> String {
         return String::new();
     };
     let _ = std::fs::remove_file(&file);
-    let mut seen: Vec<String> = Vec::new();
+    // One item per check, however often it came and went (V-226).
+    let mut seen: Vec<(String, u32, &str)> = Vec::new();
     for line in text.lines() {
         if let Some((key, lasted)) = line.split_once('\t') {
-            let item = format!("{} ({lasted})", key.replace(':', " "));
-            if !seen.contains(&item) {
-                seen.push(item);
+            let key = key.replace(':', " ");
+            match seen.iter_mut().find(|(k, ..)| *k == key) {
+                Some(item) => {
+                    item.1 += 1;
+                    item.2 = lasted;
+                }
+                None => seen.push((key, 1, lasted)),
             }
         }
     }
-    seen.join(", ")
+    seen.iter()
+        .map(|(key, times, lasted)| {
+            if *times == 1 {
+                format!("{key} ({lasted})")
+            } else {
+                format!("{key} ({times} times, last {lasted})")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
