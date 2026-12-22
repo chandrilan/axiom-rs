@@ -854,6 +854,12 @@ impl Nightly<'_> {
             text.push(' ');
             text.push_str(&note);
         }
+        if let Some(note) =
+            crate::monitor::checks::logs::single_errors_note(self.paths, (self.clock)())
+        {
+            text.push(' ');
+            text.push_str(&note);
+        }
         let status;
         // V-190: "pending" needs the reboot step to have ended with 0, that
         // is a confirmed `systemctl reboot`; a failed request that left its

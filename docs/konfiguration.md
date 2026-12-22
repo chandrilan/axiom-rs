@@ -82,7 +82,7 @@ containers = ["caddy"]                            # weitere Schlüssel: services
                                                   # [[monitor.http]]
 ```
 
-Ein unbekannter Schlüssel, ein Doppelter oder eine leere Pflichtliste ist ein Fehler mit Pfad und Index. Die Prüfung der Container-Logs ist aus, bis `[monitor] log_containers` Container nennt; sie meldet Fehler- und Warnzeilen der letzten 24 Stunden, `log_ignore` (reguläre Ausdrücke) nimmt Bekanntes aus. `axiom monitor log-sample 7d` zeigt vorher, was die Logs wirklich enthalten.
+Ein unbekannter Schlüssel, ein Doppelter oder eine leere Pflichtliste ist ein Fehler mit Pfad und Index. Die Prüfung der Container-Logs ist aus, bis `[monitor] log_containers` Container nennt; sie sieht die Fehlerzeilen der letzten 24 Stunden an (Warnungen nie): `FATAL`, `CRITICAL` und ein Fehler, der fünfmal vorkommt, werden sofort gemeldet, ein einzelner Fehler steht im Nachtbericht (V-288), `log_ignore` (reguläre Ausdrücke) nimmt Bekanntes aus. `axiom monitor log-sample 7d` zeigt vorher, was die Logs wirklich enthalten.
 
 ## Dienste (`services.toml`)
 

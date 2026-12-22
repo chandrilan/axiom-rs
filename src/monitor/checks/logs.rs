@@ -1,15 +1,16 @@
-//! Error and warning lines in container logs (V-034).
+//! Errors in container logs (V-034, V-288).
 //!
 //! Off until `[monitor] log_containers` names containers. A check looks at
-//! the last 24 hours, drops the lines that `log_ignore` knows and fails with
-//! the count and the first line; the monitor's state machine then reports
-//! once, reminds after a while and announces the recovery when the lines
-//! have aged out. `axiom monitor log-sample` shows what a log really holds,
-//! so the ignore list is built from facts before anything is reported.
+//! the last 24 hours, drops warnings and the lines that `log_ignore` knows.
+//! It fails at once for `FATAL`, `CRITICAL` or `PANIC` and for an error that
+//! came [`REPEATS`] times. A single error rings no bell: it is noted and the
+//! night report names it. `axiom monitor log-sample` shows what a log holds.
 
 use super::Ctx;
 use crate::exec::{Command, Runner};
 use crate::monitor::CheckResult;
+use crate::monitor::state::state_file;
+use crate::paths::Paths;
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -23,19 +24,23 @@ pub const DEFAULT_CONTAINERS: [&str; 3] =
 pub(crate) const LOG: &str = "log:";
 const WINDOW: &str = "24h";
 const MAX_LINES: &str = "5000";
-/// V-287: what a service writes while it starts is no finding; others it
-/// waits for may not be up yet (the nightly restart).
-const START_SECONDS: i64 = 120;
+/// V-288: from this many equal errors in the window on, it is a finding.
+const REPEATS: usize = 5;
+/// The state file of the single errors: `first seen, container, line`.
+const SINGLES: &str = "log-errors";
+const DAY: i64 = 86_400;
+/// Longest part of a line that the night report quotes.
+const QUOTE: usize = 160;
 
 fn level() -> &'static Regex {
     static LEVEL: OnceLock<Regex> = OnceLock::new();
     LEVEL.get_or_init(|| {
-        Regex::new(r#"(?i:\blevel=(error|warn|warning|fatal)\b|"level"\s*:\s*"(error|warn|warning|fatal)")|\b(ERROR|WARN|WARNING|FATAL)\b"#)
+        Regex::new(r#"(?i:\blevel=(error|fatal|critical|panic)\b|"level"\s*:\s*"(error|fatal|critical|panic)")|\b(ERROR|FATAL|CRITICAL|PANIC)\b"#)
             .expect("static pattern")
     })
 }
 
-/// Whether a log line is an error or a warning.
+/// Whether a log line is an error; warnings are not (V-288).
 #[must_use]
 pub fn is_problem(line: &str) -> bool {
     level().is_match(line)
@@ -120,39 +125,78 @@ fn log_of(runner: &dyn Runner, name: &str, since: &str, limit: Duration) -> Resu
     Ok(format!("{}\n{}", out.stdout, out.stderr))
 }
 
-/// The log without the lines of the first two minutes after the container's
-/// last start. If Docker does not tell them, the log stays as it is.
-fn without_start(runner: &dyn Runner, name: &str, log: &str) -> String {
-    let limit = Duration::from_secs(30);
-    let ask = |args: &[&str]| {
-        runner
-            .run(&Command::new("docker", args, limit))
-            .ok()
-            .filter(crate::exec::Output::success)
-    };
-    let started = ask(&["inspect", "--format", "{{.State.StartedAt}}", name])
-        .and_then(|out| out.stdout.trim().parse::<jiff::Timestamp>().ok());
-    let Some(started) = started else {
-        return log.to_owned();
-    };
-    let Ok(end) = jiff::Timestamp::from_second(started.as_second() + START_SECONDS) else {
-        return log.to_owned();
-    };
-    let (from, until) = (started.to_string(), end.to_string());
-    let Some(first) = ask(&["logs", "--since", &from, "--until", &until, name]) else {
-        return log.to_owned();
-    };
-    let start: std::collections::BTreeSet<&str> =
-        first.stdout.lines().chain(first.stderr.lines()).collect();
-    log.lines()
-        .filter(|line| !start.contains(line))
-        .collect::<Vec<_>>()
-        .join("\n")
+/// Whether a line is so bad that one is enough.
+fn is_fatal(line: &str) -> bool {
+    static FATAL: OnceLock<Regex> = OnceLock::new();
+    FATAL
+        .get_or_init(|| {
+            Regex::new(r#"(?i:\blevel=(fatal|critical|panic)\b|"level"\s*:\s*"(fatal|critical|panic)")|\b(FATAL|CRITICAL|PANIC)\b"#)
+                .expect("static pattern")
+        })
+        .is_match(line)
+}
+
+/// The noted single errors of the last day: `(first seen, container, line)`.
+fn singles(paths: &Paths, now: i64) -> Vec<(i64, String, String)> {
+    std::fs::read_to_string(state_file(paths, SINGLES))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.splitn(3, '\t');
+            let seen: i64 = f.next()?.parse().ok()?;
+            Some((seen, f.next()?.to_owned(), f.next()?.to_owned()))
+        })
+        .filter(|(seen, _, _)| now - seen < DAY)
+        .collect()
+}
+
+/// Adds the new single errors; an error already noted keeps its time.
+fn note(paths: &Paths, now: i64, new: &[(String, String)]) {
+    let mut list = singles(paths, now);
+    for (name, line) in new {
+        let print = fingerprint(line);
+        if !list
+            .iter()
+            .any(|(_, n, l)| n == name && fingerprint(l) == print)
+        {
+            list.push((now, name.clone(), line.replace('\t', " ")));
+        }
+    }
+    let mut data = String::new();
+    for (seen, name, line) in list {
+        let _ = writeln!(data, "{seen}\t{name}\t{line}");
+    }
+    let _ = crate::fsutil::write_atomic(&state_file(paths, SINGLES), data.as_bytes(), 0o600);
+}
+
+/// V-288: the sentence of the night report about single errors.
+#[must_use]
+pub(crate) fn single_errors_note(paths: &Paths, now: i64) -> Option<String> {
+    let mut per: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    for (_, name, line) in singles(paths, now) {
+        let entry = per
+            .entry(name)
+            .or_insert_with(|| (0, line.chars().take(QUOTE).collect()));
+        entry.0 += 1;
+    }
+    if per.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = per
+        .into_iter()
+        .map(|(name, (count, line))| format!("{name} {count} (e.g. {line})"))
+        .collect();
+    Some(format!(
+        "Single log errors of the last day: {}. All: axiom monitor log-sample 24h.",
+        parts.join("; ")
+    ))
 }
 
 /// One result per configured container.
 pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
-    ctx.list
+    let mut single = Vec::new();
+    let results = ctx
+        .list
         .log_containers
         .iter()
         .map(|name| {
@@ -166,24 +210,27 @@ pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
                     "the container log cannot be read (container missing, Docker problem or timeout)",
                 );
             };
-            let mut found = findings(&log, &ctx.list.log_ignore);
-            if !found.is_empty() {
-                let later = without_start(ctx.runner.as_ref(), name, &log);
-                found = findings(&later, &ctx.list.log_ignore);
-            }
-            let total: usize = found.iter().map(|(_, count, _)| count).sum();
-            match found.first() {
+            let (serious, rare): (Vec<_>, Vec<_>) = findings(&log, &ctx.list.log_ignore)
+                .into_iter()
+                .partition(|(_, count, first)| *count >= REPEATS || is_fatal(first));
+            single.extend(rare.into_iter().map(|(_, _, first)| (name.clone(), first)));
+            let total: usize = serious.iter().map(|(_, count, _)| count).sum();
+            match serious.first() {
                 None => CheckResult::ok(&key),
                 Some((_, _, first)) => CheckResult::fail_now(
                     &key,
                     &format!(
-                        "{total} error/warning line(s) in {} kind(s) within {WINDOW}; first: {first}",
-                        found.len()
+                        "{total} error line(s) in {} kind(s) within {WINDOW}; first: {first}",
+                        serious.len()
                     ),
                 ),
             }
         })
-        .collect()
+        .collect();
+    if !ctx.list.log_containers.is_empty() {
+        note(&ctx.paths, ctx.now, &single);
+    }
+    results
 }
 
 /// `axiom monitor log-sample [SINCE]`: what the logs hold, grouped, so the
@@ -202,7 +249,7 @@ pub fn sample(runner: &dyn Runner, containers: &[String], since: &str) -> String
         };
         let found = findings(&log, &[]);
         if found.is_empty() {
-            let _ = writeln!(text, "   no error or warning lines\n");
+            let _ = writeln!(text, "   no error lines\n");
             continue;
         }
         for (print, count, _) in found.iter().take(40) {
@@ -228,8 +275,9 @@ mod tests {
     #[test]
     fn levels_of_different_loggers_are_recognised() {
         assert!(is_problem("time=\"x\" level=error msg=\"boom\""));
-        assert!(is_problem("2026-12-12T03:00:00Z  WARN mas::x: something"));
-        assert!(is_problem("{\"level\":\"warning\",\"msg\":\"x\"}"));
+        assert!(is_problem("2026-12-12T03:00:00Z  ERROR mas::x: something"));
+        assert!(is_problem("{\"level\":\"critical\",\"msg\":\"x\"}"));
+        assert!(!is_problem("2026-12-12T03:00:00Z  WARN mas::x: something"));
         assert!(!is_problem("time=\"x\" level=info msg=\"no errors here\""));
         assert!(!is_problem(
             "level=info msg=\"Warning: cache cold\" error=none"
@@ -239,17 +287,15 @@ mod tests {
     #[test]
     fn the_same_problem_has_the_same_fingerprint() {
         let found = findings(AUTHELIA, &[]);
-        assert_eq!(found.len(), 2);
+        assert_eq!(found.len(), 1, "the warning does not count");
         assert_eq!(found[0].1, 2);
         assert!(found[0].0.contains("request N"));
     }
 
     #[test]
     fn an_ignore_pattern_silences_a_known_problem() {
-        let ignore = vec![Regex::new("slow").unwrap()];
-        let found = findings(AUTHELIA, &ignore);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].0.contains("Error occurred during request"));
+        let ignore = vec![Regex::new("during request").unwrap()];
+        assert!(findings(AUTHELIA, &ignore).is_empty());
     }
 
     #[test]
@@ -288,26 +334,20 @@ mod tests {
         );
     }
 
-    /// Server 2026-12-22: Matrix Auth asked for Authelia while both were
-    /// starting after the backup.
     #[test]
-    fn lines_of_the_start_are_no_finding() {
-        let warmup = "2026-12-22T02:11:34.566323+00:00 ERROR mas_handlers::upstream_oauth2::cache:193 metadata-cache-warmup-5 - Failed to fetch provider metadata";
-        let runner = crate::exec::RoutedRunner::new();
-        runner.route(
-            "docker inspect --format {{.State.StartedAt}} matrix-auth-service",
-            crate::exec::Output::exited(0, "2026-12-22T02:11:30.5Z\n", ""),
-        );
-        runner.route(
-            "docker logs --since 2026-12-22T02:11:30.5Z --until 2026-12-22T02:13:30Z matrix-auth-service",
-            crate::exec::Output::exited(0, &format!("{warmup}\n"), ""),
-        );
-        let log = format!("{warmup}\nERROR later\n");
-        assert_eq!(
-            without_start(&runner, "matrix-auth-service", &log),
-            "ERROR later"
-        );
-        assert_eq!(without_start(&runner, "unknown", &log), log);
+    fn a_single_error_is_noted_for_the_night_and_a_day_later_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        assert_eq!(single_errors_note(&paths, 100), None);
+        let line = "ERROR user 123 was not found".to_owned();
+        note(&paths, 100, &[("authelia".to_owned(), line.clone())]);
+        note(&paths, 200, &[("authelia".to_owned(), line)]);
+        let text = single_errors_note(&paths, 200).unwrap();
+        assert!(text.contains("authelia 1 (e.g. ERROR user 123"), "{text}");
+        assert_eq!(single_errors_note(&paths, 100 + DAY), None);
+        assert!(is_fatal("2026 FATAL: role does not exist"));
+        assert!(!is_fatal("level=error msg=x"));
     }
 
     #[test]

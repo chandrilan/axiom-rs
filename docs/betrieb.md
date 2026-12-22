@@ -235,7 +235,7 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 | Symptom | Nachsehen / tun |
 |---------|-----------------|
 | Nachtbericht „The Pi runs AXIOM …, update the older one“, obwohl beide aktuell sind (2026-12-22) | Bis 0.8.1 meldete der Pi seine Version nur beim Ziehen. Ab 0.9.0 bei jedem Start, also alle 15 Minuten |
-| `log matrix-auth-service: … Failed to fetch provider metadata` kurz nach dem nächtlichen Neustart (2026-12-22) | Authelia war noch nicht oben. Ab 0.9.0 zählen die ersten zwei Minuten nach einem Start nicht |
+| `log matrix-auth-service: … Failed to fetch provider metadata` kurz nach dem nächtlichen Neustart (2026-12-22) | Authelia war noch nicht oben. Ein einzelner Fehler klingelt nicht mehr, er steht im Nachtbericht (V-288) |
 | `[[monitor.upstream]]` meldet nie etwas, im `--dry-run` steht nur `upstream:NAME:fetch`, kein `…:image` (2026-12-22) | Bis 0.8.1 las AXIOM die Release-Nummer aus der Zieladresse, die GitHub nicht mehr liefert. Behoben danach |
 | „Element Web: 2 is out“ (2026-12-22) | Release eines Teilprojekts (`module/banner/v2.2.0`), keine neue Version. Behoben nach 0.8.1; `axiom monitor hold` hilft nicht, die Meldung kommt einmal |
 | `monitor log-sample` meldet bei jedem Container „cannot read the log“ (2026-12-22) | Bis 0.8.1: Docker kennt keine Tage. Mit `sudo axiom monitor log-sample 168h` statt `7d` aufrufen; behoben danach. Die Meldung nennt jetzt Dockers eigenen Fehlertext |

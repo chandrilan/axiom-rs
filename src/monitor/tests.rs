@@ -2841,7 +2841,7 @@ fn container_logs_with_errors_or_unreadable_are_findings() {
     let b = server();
     b.runner.route(
         "docker logs --since 24h --tail 5000 noisy",
-        crate::exec::Output::exited(0, "time=\"x\" level=error msg=\"boom\"\n", ""),
+        crate::exec::Output::exited(0, &"time=\"x\" level=error msg=\"boom\"\n".repeat(5), ""),
     );
     b.runner.route(
         "docker logs --since 24h --tail 5000 quiet",
@@ -2856,10 +2856,7 @@ fn container_logs_with_errors_or_unreadable_are_findings() {
     list.log_containers = vec!["noisy".to_owned(), "quiet".to_owned(), "gone".to_owned()];
     let results = checks::logs::logs(&ctx);
     assert_eq!(results.len(), 3);
-    assert!(
-        detail(&results, "log:noisy")
-            .starts_with("1 error/warning line(s) in 1 kind(s) within 24h")
-    );
+    assert!(detail(&results, "log:noisy").starts_with("5 error line(s) in 1 kind(s) within 24h"));
     assert!(find(&results, "log:quiet").ok);
     assert!(detail(&results, "log:gone").contains("cannot be read"));
 }

@@ -375,6 +375,12 @@ pub const ITEMS: &[Item] = &[
         "result and end of the last scrub of this Pi",
     ),
     item(
+        "log-errors",
+        State,
+        "monitor",
+        "single errors of the container logs of the last day, for the night report",
+    ),
+    item(
         "pi-version",
         State,
         "offsite",

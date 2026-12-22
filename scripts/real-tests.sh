@@ -338,7 +338,7 @@ asset = "docker-compose.yml"
 compose = "$WORK/immich.yml"
 service = "database"
 TOML
-# V-287: an error written at the start only.
+# V-288: one single error.
 docker run -d --name noisy local/busybox sh -c 'echo "ERROR not ready yet"; trap exit TERM; while :; do sleep 1; done' >/dev/null
 mkdir -p /etc/axiom/versions.d
 cp "$(dirname "$0")"/../src/versions/examples/*.toml /etc/axiom/versions.d/
@@ -347,7 +347,8 @@ check "log-sample reads the log" no grep -q "cannot read the log" "$WORK/sample.
 run monitor9 axiom monitor run
 run status9 axiom monitor status
 check "the log check reads the log" no grep -q "container log cannot be read" "$WORK/status9.log" || show status9
-check "an error of the start is no finding" no grep -q "log noisy" "$WORK/status9.log" || show status9
+check "a single error is no finding" no grep -q "log noisy" "$WORK/status9.log" || show status9
+check "but it is noted for the night" grep -q noisy /var/lib/axiom/log-errors
 check "the release file of Immich was compared" \
   grep -q '^image=ghcr.io/immich-app/postgres:' /var/lib/axiom/upstream-immich || show monitor9
 for name in debian element-web immich livekit postgres synapse; do
