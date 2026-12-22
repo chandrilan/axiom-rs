@@ -17,13 +17,15 @@ const AIO_HELPERS: [&str; 2] = ["nextcloud-aio-borgbackup", "nextcloud-aio-watch
 
 /// Message titles that have a section of their own; all other titles are
 /// listed under "Also:".
-const KNOWN_TITLES: [&str; 6] = [
+const KNOWN_TITLES: [&str; 7] = [
     "AXIOM backup completed",
     "AXIOM container update report",
     "AXIOM apt updates completed",
     "AXIOM update checks completed",
     "AXIOM Docker updates completed",
     "AXIOM Nextcloud apps updated",
+    // The "Backup" line and the step "aio-backup" already say this.
+    "Nextcloud AIO backup completed",
 ];
 
 /// How the night went, for the headline.
@@ -80,23 +82,6 @@ pub fn format_duration(total: u64) -> String {
         format!("{}m {:02}s", total / 60, total % 60)
     } else {
         format!("{total}s")
-    }
-}
-
-/// The time of a snapshot as people read it: `2026-12-10_03-04-23` becomes
-/// `2026-12-10 03:04`; any other name stays as it is (V-099: no internal names).
-fn snapshot_time(name: &str) -> String {
-    let b = name.as_bytes();
-    let shape = b.len() == 19
-        && name.bytes().enumerate().all(|(i, c)| match i {
-            4 | 7 | 13 | 16 => c == b'-',
-            10 => c == b'_',
-            _ => c.is_ascii_digit(),
-        });
-    if shape {
-        format!("{} {}:{}", &name[..10], &name[11..13], &name[14..16])
-    } else {
-        name.to_owned()
     }
 }
 
@@ -717,12 +702,6 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         footer.backup.push(line);
     }
 
-    if !c.snapshot.is_empty() {
-        footer
-            .copies
-            .push(format!("Timeshift {}", snapshot_time(&c.snapshot)));
-    }
-
     if let Some((state, value)) = c.offsite.split_once('|') {
         let hours = value.parse::<u64>().unwrap_or(0) / 3600;
         // A deviation is not footer: it gets a line of its own.
@@ -788,7 +767,7 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
 struct Footer {
     /// AIO and Borg, one line.
     backup: Vec<String>,
-    /// Timeshift and the second copy, one line.
+    /// The second copy, one line.
     copies: Vec<String>,
     /// The copy the Pi fetched after this night (V-189).
     offsite: Vec<String>,

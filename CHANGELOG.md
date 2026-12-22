@@ -12,6 +12,7 @@
 - `refactor`: V-252 — Toter Code entfernt (Logik für Units fremder Rollen, ungenutzte Pi-Funktionen, der Einstellungstyp `uuid`); `disk-check` gibt es nur noch mit `--boot`, und ein unbeaufsichtigt gescheiterter Start-Bericht alarmiert wieder.
 - `chore(release)`: V-249 — Releases macht nur noch der GitHub-Workflow (`--publish` entfällt), und er führt `make check` aus.
 - `chore`: V-250 — Mutationsprüfung entfernt (Workflow, `reports/`, `make mutants`).
+- `feat(nightly)`: Nachtbericht gekürzt (Betreiber 2026-12-22): Die Zeile „Copies: Timeshift <Zeit>“ und „Also: Nextcloud AIO backup completed“ entfallen. Fehler von Timeshift und AIO stehen weiter in eigenen Zeilen.
 - `feat(monitor)`: V-028 — Totmannschalter: Mit `HEARTBEAT_URL` ruft jeder Monitorlauf eine Adresse bei einem Dienst außerhalb auf (z. B. healthchecks.io), der sich meldet, wenn die Aufrufe ausbleiben. So fällt auch ein Server ohne Strom oder Netz auf. Ohne die Einstellung passiert nichts. Anleitung in `docs/betrieb.md`.
 - `docs`: V-240 — Anleitung für den Totalverlust des Servers in `docs/betrieb.md`. `axiom check` erinnert, bis `RECOVERY_KIT_CHECKED` mit Datum bestätigt, dass Passphrase und Zugänge außerhalb des Servers liegen, und danach jährlich.
 
