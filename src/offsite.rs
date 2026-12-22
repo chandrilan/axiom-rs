@@ -549,13 +549,14 @@ impl Offsite<'_> {
         monitor_last_run: &str,
     ) -> std::result::Result<(), String> {
         let text = format!(
-            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nshared_repository=yes\naio_folder={}\nmax_age_seconds={}\naio_backup_timestamp={}\naio_backup_run_id={}\nmanual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
+            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nshared_repository=yes\naio_folder={}\nmax_age_seconds={}\nmax_session_seconds={}\naio_backup_timestamp={}\naio_backup_run_id={}\nmanual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
             self.env.logger.run_id().as_str(),
             (self.clock)(),
             self.hostname,
             if granted.stale { "yes" } else { "no" },
             self.settings.aio_folder,
             self.settings.max_age,
+            self.settings.max_session,
             granted.aio.timestamp,
             granted.aio.run_id,
             granted.manual.timestamp,

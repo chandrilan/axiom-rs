@@ -25,14 +25,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::time::Duration;
 
-const DOCKER_ATTEMPTS: u32 = 30;
-const DOCKER_DELAY: Duration = Duration::from_secs(10);
-const VERIFY_ATTEMPTS: u32 = 12;
-const VERIFY_DELAY: Duration = Duration::from_mins(1);
+pub(crate) const DOCKER_ATTEMPTS: u32 = 30;
+pub(crate) const DOCKER_DELAY: Duration = Duration::from_secs(10);
+pub(crate) const VERIFY_ATTEMPTS: u32 = 12;
+pub(crate) const VERIFY_DELAY: Duration = Duration::from_mins(1);
 
 /// The services to start: Compose file and, if recorded, the service names.
 type Plan = Vec<(String, Option<Vec<String>>)>;
-const MAX_ATTEMPTS: u32 = 3;
+pub(crate) const MAX_ATTEMPTS: u32 = 3;
 
 /// What the attempt counter of this boot allows.
 enum Budget {

@@ -256,10 +256,17 @@ pub fn run(
         Request::Files { archive, filter } => {
             let name = resolve(archive)?;
             let reference = format!("::{name}");
-            let listed = call(&borg(
-                QUICK * 3,
-                &["list", "--format", "{path}{NL}", &reference],
-            ))?;
+            // V-258: borg searches, so that a large archive does not send its
+            // whole list. `re:` takes the text literally once it is escaped.
+            let pattern_include = format!("+ re:{}", regex::escape(filter));
+            let mut args = vec!["list", "--format", "{path}{NL}"];
+            if !filter.is_empty() {
+                args.extend(["--pattern"]);
+                args.push(&pattern_include);
+                args.extend(["--pattern", "- re:"]);
+            }
+            args.push(&reference);
+            let listed = call(&borg(QUICK * 3, &args))?;
             let found: Vec<&str> = listed.lines().filter(|l| l.contains(filter)).collect();
             for line in found.iter().take(FILES_SHOWN) {
                 let _ = writeln!(out, "{line}");
@@ -751,7 +758,7 @@ mod tests {
         answer(&b.runner, "borg list --short --last 1", 0, "a1\na2\n");
         answer(
             &b.runner,
-            "borg list --format {path}{NL} ::a2",
+            "borg list --format {path}{NL} --pattern + re:etc/ --pattern - re: ::a2",
             0,
             "etc/hosts\netc/fstab\nvar/log/x\n",
         );
@@ -775,7 +782,12 @@ mod tests {
             "etc/hosts\n{} 99 bytes in the middle dropped, the beginning and the end are kept]\nvar/x\n",
             crate::exec::CUT_MARK
         );
-        answer(&b.runner, "borg list --format {path}{NL} ::a2", 0, &cut);
+        answer(
+            &b.runner,
+            r"borg list --format {path}{NL} --pattern + re:secret\.txt --pattern - re: ::a2",
+            0,
+            &cut,
+        );
         let (result, out) = go(&b, &["files", "latest", "secret.txt"]);
         let error = result.unwrap_err();
         assert!(

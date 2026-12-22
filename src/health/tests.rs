@@ -932,7 +932,7 @@ fn an_nvme_disk_is_judged_by_its_health_log_and_its_temperature() {
         state.contains("smart:TOSHIBA_MQ04UBD200-0004:temperature\tcritical\t"),
         "{state}"
     );
-    assert!(!state.contains("unchecked"), "{state}");
+    assert!(!state.contains("kernel:unchecked"), "{state}");
 
     // Warnings of the disk, a used-up life and growing media errors.
     bench.route_exit("smartctl -j -H -A /dev/sdb", 0, &nvme_json(4, 5, 95, 3, 30));
@@ -963,5 +963,61 @@ fn the_failing_exit_bit_counts_even_without_a_table() {
     assert!(
         state.contains("smart:TOSHIBA_MQ04UBD200-0004:unchecked\t"),
         "{state}"
+    );
+}
+
+#[test]
+fn an_old_cursor_reads_only_the_last_three_days() {
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    bench.write(
+        "var/lib/axiom/health-kernel-cursor",
+        &format!("{}\n", NOW - 30 * 86_400),
+    );
+    journal(&bench, NOW - 3 * 86_400, "", "");
+    assert_eq!(run(&env(&bench, NOW)), 0);
+    assert_eq!(
+        bench.read("var/lib/axiom/health-kernel-cursor"),
+        format!("{NOW}\n")
+    );
+}
+
+#[test]
+fn a_cut_journal_is_judged_at_both_ends_and_the_cursor_moves_on() {
+    // V-261: the broken lines at the cut must not make the whole log
+    // unreadable, else the period grows every night.
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    let head = journal_json("2026-12-10T02:00:01+0100 srv kernel: ata2: hard resetting link\n");
+    let tail = journal_json(
+        "2026-12-10T02:10:00+0100 srv kernel: usb 2-1: USB disconnect, device number 3\n",
+    );
+    let cut = format!(
+        "{head}{{\"MESSAGE\":\"broken\n{} 99 bytes in the middle dropped, the beginning and the end are kept]\nken\"}}\n{tail}",
+        crate::exec::CUT_MARK
+    );
+    bench.route(
+        &format!("journalctl -k -b all -p warning --since @{SINCE_DEFAULT} --no-pager -o json"),
+        &cut,
+    );
+    bench.route(
+        &format!("journalctl -k -b all -p info --since @{SINCE_DEFAULT} --no-pager -o json"),
+        "",
+    );
+    assert_eq!(run(&env(&bench, NOW)), 2);
+    let found = open(&bench).join("\n");
+    for kind in ["kernel:ata-reset", "kernel:usb-reset"] {
+        assert!(found.contains(kind), "{kind}: {found}");
+    }
+    let state = bench.read("var/lib/axiom/health-state.tsv");
+    assert!(state.contains("kernel:truncated\tnotice\t"), "{state}");
+    assert!(!state.contains("kernel:unchecked"), "{state}");
+    assert_eq!(
+        bench.read("var/lib/axiom/health-kernel-cursor"),
+        format!("{NOW}\n")
     );
 }

@@ -3067,3 +3067,31 @@ fn a_reminder_of_the_pi_names_the_alerts_that_were_held_back() {
         );
     }
 }
+
+#[test]
+fn stop_keeps_a_longer_hold_and_start_lifts_only_its_own() {
+    // V-257
+    let bench = Bench::new();
+    let zone = berlin();
+    let held = || monitor::status(&bench.paths, &zone, NOW);
+    // start without a hold says nothing
+    assert_eq!(monitor::release_switch(&bench.paths), None);
+    // stop, start: the hold of stop is gone
+    monitor::hold_for_switch(&bench.paths, &zone, NOW).unwrap();
+    assert!(held().contains("monitor-hold: until 2026-12-10 12:38:20\n"));
+    assert_eq!(monitor::release_switch(&bench.paths), None);
+    assert!(held().contains("monitor-hold: none\n"));
+    // a longer hold set by hand is neither shortened nor lifted
+    monitor::hold(&bench.paths, &zone, NOW, Some("480")).unwrap();
+    let said = monitor::hold_for_switch(&bench.paths, &zone, NOW).unwrap();
+    assert_eq!(
+        said,
+        "Monitor alerts stay on hold until 2026-12-10 19:38:20."
+    );
+    assert!(
+        monitor::release_switch(&bench.paths)
+            .unwrap()
+            .contains("stays")
+    );
+    assert!(held().contains("monitor-hold: until 2026-12-10 19:38:20\n"));
+}

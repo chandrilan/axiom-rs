@@ -41,9 +41,6 @@ impl Target {
     }
 }
 
-/// How long a stop by hand keeps the monitor quiet.
-const HOLD_MINUTES: &str = "60";
-
 /// `axiom start ...` and `axiom stop ...`.
 pub(in crate::cli) fn switch(
     services: &Services,
@@ -59,6 +56,13 @@ pub(in crate::cli) fn switch(
         crate::notify::note_known_failure();
         Error::failure("Another AXIOM maintenance run is active; nothing was switched.")
     })?;
+    // V-257: between two steps of the night the maintenance lock is free.
+    if locks.is_held("nightly") {
+        crate::notify::note_known_failure();
+        return Err(Error::failure(
+            "The nightly run is active; nothing was switched. Try again when it has ended.",
+        ));
+    }
     check_private_dirs(paths)?;
     let compose = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;
     let mut lines: Vec<String> = Vec::new();
@@ -128,10 +132,24 @@ pub(in crate::cli) fn switch(
     for line in &lines {
         let _ = writeln!(out, "{line}");
     }
+    hold_or_release(paths, clock, start, target, out);
+    if failed {
+        return Err(Error::failure(if start {
+            "Not everything could be started; see the lines above."
+        } else {
+            "Not everything could be stopped; see the lines above."
+        }));
+    }
+    Ok(())
+}
+
+/// The monitor hold that belongs to a switch by hand (V-257).
+fn hold_or_release(paths: &Paths, clock: &Clock, start: bool, target: Target, out: &mut dyn Write) {
     if start {
-        let _ = crate::monitor::release(paths);
-    } else if let Ok(text) = crate::monitor::hold(paths, &clock.zone, clock.now, Some(HOLD_MINUTES))
-    {
+        if let Some(text) = crate::monitor::release_switch(paths) {
+            let _ = writeln!(out, "{text}");
+        }
+    } else if let Ok(text) = crate::monitor::hold_for_switch(paths, &clock.zone, clock.now) {
         let _ = writeln!(
             out,
             "{text} Start again with 'axiom start {}'.",
@@ -142,12 +160,4 @@ pub(in crate::cli) fn switch(
             }
         );
     }
-    if failed {
-        return Err(Error::failure(if start {
-            "Not everything could be started; see the lines above."
-        } else {
-            "Not everything could be stopped; see the lines above."
-        }));
-    }
-    Ok(())
 }

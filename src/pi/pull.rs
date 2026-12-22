@@ -11,7 +11,11 @@ use std::time::Duration;
 
 type Key = fn(jiff::civil::DateTime) -> String;
 const MANIFEST: &str = "OFFSITE-MANIFEST.txt";
+/// The least age a manifest may have when the transfer is judged; a longer
+/// session limit of the server raises it (V-248).
 const MANIFEST_MAX_AGE: i64 = 43_200;
+/// What the transfer may take beyond the session limit of the server.
+const MANIFEST_SLACK: i64 = 3600;
 const MONITOR_MAX_AGE: i64 = 7200;
 /// The line the server prints when it pauses the session (V-120).
 const PAUSE_MARKER: &str = "offsite session paused";
@@ -139,6 +143,11 @@ pub fn verify_manifest(
             Some(numeric(Some(v), 7).ok_or_else(|| fail("the offsite manifest is malformed."))?)
         }
     };
+    // Servers before V-248 do not say their session limit.
+    let max_session = match map.get("max_session_seconds") {
+        None => 0,
+        Some(v) => numeric(Some(v), 7).ok_or_else(|| fail("the offsite manifest is malformed."))?,
+    };
     let stale_field = map.get("stale").copied().unwrap_or("");
     let shared_field = map.get("shared_repository").copied().unwrap_or("");
     let aio_folder = map.get("aio_folder").copied().unwrap_or(DEFAULT_AIO_FOLDER);
@@ -163,7 +172,8 @@ pub fn verify_manifest(
         return Err(fail("the offsite manifest is malformed."));
     };
     let age = now - created;
-    if !(-600..=MANIFEST_MAX_AGE).contains(&age) {
+    let oldest = MANIFEST_MAX_AGE.max(max_session + MANIFEST_SLACK);
+    if !(-600..=oldest).contains(&age) {
         return Err(fail(format!(
             "the offsite manifest is not from this transfer (age {age}s)."
         )));

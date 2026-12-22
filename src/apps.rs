@@ -23,8 +23,8 @@ pub const DEFAULT_WEEKDAY: u8 = 6;
 const LIST_SECONDS: u64 = 300;
 const UPDATE_SECONDS: u64 = 3600;
 const UPGRADE_SECONDS: u64 = 1800;
-const WAIT_ATTEMPTS: u32 = 20;
-const WAIT_DELAY: Duration = Duration::from_secs(30);
+pub(crate) const WAIT_ATTEMPTS: u32 = 20;
+pub(crate) const WAIT_DELAY: Duration = Duration::from_secs(30);
 const NAMES_SHOWN: usize = 8;
 const CONTAINER: &str = "nextcloud-aio-nextcloud";
 

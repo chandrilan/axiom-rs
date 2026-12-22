@@ -22,7 +22,8 @@ pub use rules::{CheckRule, rule_for};
 pub use run::{AioState, DryRun, Outcome, Prepared, Quiet, dry_run, prepare, quiet_reason, run};
 pub use settings::{OutOfRange, Settings};
 pub use state::{
-    Entry, Evaluation, Reporter, Store, hold, open_summary, record_alive, release, status,
+    Entry, Evaluation, Reporter, Store, hold, hold_for_switch, open_summary, record_alive, release,
+    release_switch, status,
 };
 
 /// Result of one check.

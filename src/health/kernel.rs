@@ -2,7 +2,7 @@
 //! rules; one archive event per rule with the count (never the text).
 
 use super::{Run, Severity};
-use crate::exec::{Command, Output, Status};
+use crate::exec::{CUT_MARK, Command, Output, Status};
 use crate::timefmt::format_epoch;
 use regex::{Regex, RegexBuilder};
 use serde_json::Value;
@@ -15,6 +15,9 @@ const JOURNAL_TIMEOUT: Duration = Duration::from_mins(1);
 const FIRST_LINE_CHARS: usize = 160;
 /// Without a usable cursor the last 26 hours are read.
 const DEFAULT_LOOKBACK: i64 = 26 * 3600;
+/// The furthest back the journal is read, however old the cursor is: an ever
+/// growing period would never fit the output limit again (V-261).
+const MAX_LOOKBACK: i64 = 3 * 24 * 3600;
 
 fn rule(pattern: &str) -> Regex {
     RegexBuilder::new(pattern)
@@ -128,6 +131,20 @@ fn text_of(output: &Output) -> Option<&str> {
     }
 }
 
+/// The readable parts of an output: everything, or, if it was longer than the
+/// runner keeps, the beginning and the end without the two lines that the cut
+/// broke (V-261). `true`: a part is missing.
+fn parts_of(output: &Output) -> Option<(Vec<&str>, bool)> {
+    let text = text_of(output)?;
+    let Some((head, rest)) = text.split_once(&format!("\n{CUT_MARK} ")) else {
+        return Some((vec![text], false));
+    };
+    let head = head.rsplit_once('\n').map_or("", |(whole, _)| whole);
+    // The rest of the mark, then the line that lost its beginning.
+    let tail = rest.splitn(3, '\n').nth(2).unwrap_or("");
+    Some((vec![head, tail], true))
+}
+
 /// One report line per journal entry of `journalctl -o json`, in the form
 /// `<time> <host> <identifier>: <message>`.
 fn entry_lines(text: &str, zone: &jiff::tz::TimeZone) -> Result<Vec<String>, String> {
@@ -177,7 +194,7 @@ fn entry_lines(text: &str, zone: &jiff::tz::TimeZone) -> Result<Vec<String>, Str
 /// related info lines, without firewall noise; sorted, unique, the last
 /// [`MAX_LINES`]. An `Err` carries the sentence for the finding if the
 /// journal cannot be run or read.
-fn journal(run: &Run, since: i64) -> Result<Vec<String>, String> {
+fn journal(run: &Run, since: i64) -> Result<(Vec<String>, bool), String> {
     let since = format!("@{since}");
     let base = |priority: &str| {
         Command::new(
@@ -206,30 +223,30 @@ fn journal(run: &Run, since: i64) -> Result<Vec<String>, String> {
             "The kernel log has an unknown format ({reason}): it is NOT confirmed free of disk errors; update AXIOM or systemd."
         )
     };
-    let warnings = run
-        .env
-        .runner
-        .run(&base("warning"))
-        .map_err(|_| unreadable())?;
-    let text = text_of(&warnings).ok_or_else(unreadable)?;
-    let mut lines = entry_lines(text, &run.env.zone).map_err(unknown)?;
-    let info = run
-        .env
-        .runner
-        .run(&base("info"))
-        .map_err(|_| unreadable())?;
-    let text = text_of(&info).ok_or_else(unreadable)?;
-    lines.extend(
-        entry_lines(text, &run.env.zone)
-            .map_err(unknown)?
-            .into_iter()
-            .filter(|line| DISK_INFO.is_match(line)),
-    );
+    let mut lines = Vec::new();
+    let mut cut = false;
+    for priority in ["warning", "info"] {
+        let output = run
+            .env
+            .runner
+            .run(&base(priority))
+            .map_err(|_| unreadable())?;
+        let (parts, missing) = parts_of(&output).ok_or_else(unreadable)?;
+        cut |= missing;
+        for part in parts {
+            let found = entry_lines(part, &run.env.zone).map_err(unknown)?;
+            lines.extend(
+                found
+                    .into_iter()
+                    .filter(|line| priority == "warning" || DISK_INFO.is_match(line)),
+            );
+        }
+    }
     lines.retain(|line| !line.contains("[UFW BLOCK]"));
     lines.sort_unstable();
     lines.dedup();
     let start = lines.len().saturating_sub(MAX_LINES);
-    Ok(lines.split_off(start))
+    Ok((lines.split_off(start), cut))
 }
 
 fn read_cursor(run: &Run) -> i64 {
@@ -248,9 +265,9 @@ fn read_cursor(run: &Run) -> i64 {
 
 pub(super) fn run(run: &mut Run) {
     let now = run.env.now;
-    let since = read_cursor(run);
-    let lines = match journal(run, since) {
-        Ok(lines) => lines,
+    let since = read_cursor(run).max(now - MAX_LOOKBACK);
+    let (lines, cut) = match journal(run, since) {
+        Ok(found) => found,
         Err(sentence) => {
             // Not readable: the cursor stays, the finding stays open until a
             // night where the log could be read.
@@ -295,6 +312,15 @@ pub(super) fn run(run: &mut Run) {
                 ),
             );
         }
+    }
+    if cut {
+        run.report(
+            "kernel:truncated",
+            Severity::Notice,
+            &format!(
+                "The kernel log since {since_text} is too long to read completely: only its beginning and end were checked for disk errors. Look with 'journalctl -k -b all --since \"{since_text}\"'."
+            ),
+        );
     }
     run.domain_ran("kernel");
     super::write_private(&run.env.paths.health_kernel_cursor(), &format!("{now}\n"));

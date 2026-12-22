@@ -73,7 +73,7 @@ pub(in crate::cli) fn updates_run(
     kinds: crate::updates::Kinds,
 ) -> Result<()> {
     use crate::updates::Updates;
-    crate::exec::require_tools(PRODUCTION_PATH, DryCommand::UpdatesRun.tools())?;
+    crate::exec::require_tools(PRODUCTION_PATH, DryCommand::UpdatesRun { kinds }.tools())?;
     let hostname = services
         .config
         .text("HOSTNAME")

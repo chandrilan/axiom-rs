@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unveröffentlicht
+- `fix(cli)`: V-256 — `updates run --dry-run` zeigt bei `--only` und `--skip` nur die gewählten Stufen; Aufbewahrung, Mounts und Wartezeiten im Plan kommen aus den Einstellungen und Konstanten des Laufs.
+- `fix(cli)`: V-257 — `start` und `stop` lehnen ab, solange der Nachtlauf läuft. `stop` verkürzt eine längere Monitorpause nicht, `start` hebt nur die Pause von `stop` auf.
+- `fix(restore)`: V-258 — `restore files ARCHIVE TEXT` sucht in Borg, statt die ganze Liste zu laden; die Suche geht damit auch in großen Archiven.
+- `fix(health)`: V-261 — Ein sehr langes Kernel-Protokoll sperrt die Auswertung nicht mehr aus: höchstens drei Tage zurück, bei Überlänge werden Anfang und Ende geprüft und die Lücke gemeldet (`kernel:truncated`).
+- `fix(offsite)`: V-248 — Das Manifest nennt die Sitzungsgrenze des Servers; der Pi erlaubt ein Alter bis zu dieser Grenze plus 1 h (mindestens 12 h wie bisher).
 - `refactor!`: V-253 — Die einmaligen Übernahmen aus der Bash-Version sind entfernt: `config migrate`, `history import`, das `*.list`- und `monitor.list`-Format, der Schlüssel `database` und die Suche nach alten Cron-Zeilen. Wer sie braucht, nimmt 0.7.0. **Vor dem Update prüfen:** `grep -n '^database' /etc/axiom/config.toml` darf nichts finden; sonst vorher `axiom config sync` mit der alten Version.
 - `refactor`: V-252 — Toter Code entfernt (Logik für Units fremder Rollen, ungenutzte Pi-Funktionen, der Einstellungstyp `uuid`); `disk-check` gibt es nur noch mit `--boot`, und ein unbeaufsichtigt gescheiterter Start-Bericht alarmiert wieder.
 - `chore(release)`: V-249 — Releases macht nur noch der GitHub-Workflow (`--publish` entfällt), und er führt `make check` aus.

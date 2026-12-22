@@ -42,6 +42,13 @@ pub(in crate::cli) fn dry_run(
             .is_some(),
     );
     facts.nightly_active = locks.is_held("nightly");
+    if let Ok(settings) = crate::backup::Settings::from_config(&services.config) {
+        facts.keep = (settings.keep_daily, settings.keep_monthly);
+    }
+    facts.mounts = (
+        paths.raid_mount().display().to_string(),
+        paths.backup_mount().display().to_string(),
+    );
     let marker = inspect_run_marker_at(paths);
     facts.marker = (marker.kind, marker.detail);
     match command {
@@ -53,7 +60,7 @@ pub(in crate::cli) fn dry_run(
                 .map(|_| ())
                 .map_err(|e| e.message().to_owned());
         }
-        Command::UpdatesRun => {
+        Command::UpdatesRun { .. } => {
             facts.compose = load(List::ManagedCompose, true);
             facts.healthchecks = load(List::HealthcheckUrls, false);
         }

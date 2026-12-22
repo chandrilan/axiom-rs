@@ -97,7 +97,7 @@ axiom schedule resume all
 axiom monitor release
 ```
 
-Verändernde Befehle (`backup run`, `updates run`, `reboot run`, `aio backup`, `start`, `stop`, `timeshift snapshot`, …) halten die Wartungssperre. Läuft gerade etwas, antworten sie mit „Lauf übersprungen“, statt sich einzumischen.
+Verändernde Befehle (`backup run`, `updates run`, `reboot run`, `aio backup`, `start`, `stop`, `timeshift snapshot`, …) halten die Wartungssperre. Läuft gerade etwas, antworten sie mit „Lauf übersprungen“, statt sich einzumischen. `start` und `stop` lehnen außerdem ab, solange der Nachtlauf läuft. `stop` hält den Monitor 60 Minuten an (eine längere Pause bleibt länger), `start` hebt nur diese Pause wieder auf.
 
 ## Backups prüfen
 

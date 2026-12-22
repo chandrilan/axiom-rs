@@ -838,6 +838,54 @@ pub fn hold(paths: &Paths, zone: &TimeZone, now: i64, minutes: Option<&str>) -> 
     ))
 }
 
+/// The line that marks a hold set by `axiom stop` (V-257).
+const BY_SWITCH: &str = "by=stop\n";
+
+/// How long a stop by hand keeps the monitor quiet, in seconds.
+const SWITCH_HOLD: i64 = 3600;
+
+/// The hold of `axiom stop`: one hour, but a longer hold stays as it is.
+///
+/// # Errors
+/// The file cannot be written.
+pub fn hold_for_switch(paths: &Paths, zone: &TimeZone, now: i64) -> Result<String> {
+    let file = state_file(paths, "monitor-hold");
+    let until = now + SWITCH_HOLD;
+    if let Some(longer) = read_epoch(&file, "until").filter(|found| *found > until) {
+        return Ok(format!(
+            "Monitor alerts stay on hold until {}.",
+            format_epoch(longer, zone, "%F %T")
+        ));
+    }
+    fsutil::create_private_dir(&paths.state_dir())?;
+    fsutil::write_atomic(
+        &file,
+        format!("until={until}\n{BY_SWITCH}").as_bytes(),
+        0o600,
+    )
+    .map_err(|_| Error::failure("Cannot write the hold file."))?;
+    Ok(format!(
+        "Monitor alerts are on hold until {}.",
+        format_epoch(until, zone, "%F %T")
+    ))
+}
+
+/// `axiom start` removes the hold of `axiom stop` and no other; returns what
+/// to say about it.
+#[must_use]
+pub fn release_switch(paths: &Paths) -> Option<String> {
+    let file = state_file(paths, "monitor-hold");
+    let text = fs::read_to_string(&file).ok()?;
+    if text.ends_with(BY_SWITCH) {
+        release(paths).err().map(|e| e.message().to_owned())
+    } else {
+        Some(
+            "The monitor hold was not set by 'axiom stop' and stays ('axiom monitor release')."
+                .to_owned(),
+        )
+    }
+}
+
 /// Removes the hold.
 ///
 /// # Errors

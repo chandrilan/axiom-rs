@@ -278,7 +278,7 @@ fn the_manifest_carries_the_gate_result() {
         "{text}"
     );
     assert!(
-        text.contains("gate=passed\nstale=no\nshared_repository=yes\naio_folder=nextcloud-aio\nmax_age_seconds=129600\n"),
+        text.contains("gate=passed\nstale=no\nshared_repository=yes\naio_folder=nextcloud-aio\nmax_age_seconds=129600\nmax_session_seconds=28800\n"),
         "{text}"
     );
     assert!(text.contains("aio_backup_run_id=A1\n"), "{text}");

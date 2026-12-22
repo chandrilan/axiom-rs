@@ -609,7 +609,9 @@ pub(super) fn dry_run_command(words: &[&str]) -> Option<crate::dryrun::Command> 
     use crate::dryrun::Command;
     match words {
         ["backup", "run"] => Some(Command::Backup),
-        ["updates", "run", ..] => Some(Command::UpdatesRun),
+        ["updates", "run", rest @ ..] => crate::updates::Kinds::parse(rest)
+            .ok()
+            .map(|kinds| Command::UpdatesRun { kinds }),
         ["reboot", "run"] => Some(Command::RebootRun { test: false }),
         ["reboot", "run", "--test"] => Some(Command::RebootRun { test: true }),
         ["boot", "recover"] => Some(Command::BootRecover),

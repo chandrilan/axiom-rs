@@ -851,3 +851,20 @@ fn a_pull_says_each_step_while_it_runs() {
         "{said}"
     );
 }
+
+#[test]
+fn the_age_limit_of_the_manifest_follows_the_session_limit_of_the_server() {
+    // V-248: a session limit above 12 h must not fail a long transfer.
+    let accepts = |age: i64, extra: &str| {
+        let text = manifest(NOW - age, NOW - age, NOW - age, extra);
+        verify_manifest(Some(&text), NOW, &TimeZone::UTC).is_ok()
+    };
+    assert!(accepts(50_000, "max_session_seconds=72000\n"));
+    assert!(accepts(75_000, "max_session_seconds=72000\n"));
+    assert!(!accepts(76_000, "max_session_seconds=72000\n"));
+    // A short limit, or an older server without the field: 12 h as before.
+    assert!(accepts(43_000, "max_session_seconds=600\n"));
+    assert!(!accepts(50_000, "max_session_seconds=600\n"));
+    assert!(!accepts(50_000, ""));
+    assert!(!accepts(60, "max_session_seconds=x\n"));
+}

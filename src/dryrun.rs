@@ -15,8 +15,8 @@ use std::io::Write;
 pub enum Command {
     /// `axiom backup run`.
     Backup,
-    /// `axiom updates run`.
-    UpdatesRun,
+    /// `axiom updates run [--only|--skip KINDS]`.
+    UpdatesRun { kinds: crate::updates::Kinds },
     /// `axiom reboot run [--test]`.
     RebootRun { test: bool },
     /// `axiom boot recover`.
@@ -37,7 +37,7 @@ impl Command {
     pub fn tools(self) -> &'static [&'static str] {
         match self {
             Self::Backup => &["borg", "docker", "mountpoint", "df", "hostname", "sync"],
-            Self::UpdatesRun => &["apt-get", "systemctl", "docker", "curl"],
+            Self::UpdatesRun { .. } => &["apt-get", "systemctl", "docker", "curl"],
             Self::RebootRun { .. } => &["docker", "needrestart", "systemctl"],
             Self::BootRecover => &["docker", "mountpoint", "timeout"],
             Self::AppsUpdate { .. } => &["docker", "timeout"],
@@ -63,7 +63,11 @@ impl Command {
     pub fn display(self) -> String {
         match self {
             Self::Backup => "backup run".to_owned(),
-            Self::UpdatesRun => "updates run".to_owned(),
+            Self::UpdatesRun { kinds } => match (kinds.system, kinds.containers) {
+                (true, false) => "updates run --only system".to_owned(),
+                (false, true) => "updates run --only containers".to_owned(),
+                _ => "updates run".to_owned(),
+            },
             Self::RebootRun { test: false } => "reboot run".to_owned(),
             Self::RebootRun { test: true } => "reboot run --test".to_owned(),
             Self::BootRecover => "boot recover".to_owned(),
@@ -79,7 +83,7 @@ impl Command {
     fn marker_blocks(self) -> bool {
         matches!(
             self,
-            Self::Backup | Self::UpdatesRun | Self::RebootRun { .. } | Self::AioBackup
+            Self::Backup | Self::UpdatesRun { .. } | Self::RebootRun { .. } | Self::AioBackup
         )
     }
 
@@ -87,8 +91,9 @@ impl Command {
     fn needs_aio_borg(self) -> bool {
         matches!(
             self,
-            Self::UpdatesRun
-                | Self::RebootRun { .. }
+            Self::UpdatesRun {
+                kinds: crate::updates::Kinds { system: true, .. }
+            } | Self::RebootRun { .. }
                 | Self::AppsUpdate { .. }
                 | Self::AioBackup
                 | Self::Nightly
@@ -132,6 +137,10 @@ pub struct Facts {
     pub timeshift: Option<bool>,
     /// For `nightly`: the steps `NIGHTLY_SKIP` switches off.
     pub skip: Vec<String>,
+    /// The retention of the backup: daily and monthly states kept.
+    pub keep: (u32, u32),
+    /// The mount points of the RAID and of the backup disk.
+    pub mounts: (String, String),
 }
 
 impl Facts {
@@ -153,6 +162,8 @@ impl Facts {
             weekday: None,
             timeshift: None,
             skip: Vec::new(),
+            keep: (crate::backup::KEEP_DAILY, crate::backup::KEEP_MONTHLY),
+            mounts: ("/mnt/data-raid".to_owned(), "/mnt/data-backup".to_owned()),
         }
     }
 }
@@ -334,8 +345,14 @@ fn checks(command: Command, facts: &Facts) -> Vec<Check> {
 fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
     let mut steps = vec![
         "take the maintenance lock and the exclusive lock of the Borg repository".to_owned(),
-        "check both mounts, the repository path and the free space of the backup disk (prune first at 97 % use)".to_owned(),
-        format!("record the running services of the managed Compose files ({})", names(compose)),
+        format!(
+            "check both mounts, the repository path and the free space of the backup disk (prune first at {} % use)",
+            crate::backup::DISK_MAX_PERCENT
+        ),
+        format!(
+            "record the running services of the managed Compose files ({})",
+            names(compose)
+        ),
     ];
     if facts.services.is_empty() {
         steps.extend([
@@ -388,9 +405,10 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
             }
         }
     }
-    steps.push(
-        "borg prune (30 daily, 6 monthly), compact, sync; write the freshness marker".to_owned(),
-    );
+    let (daily, monthly) = facts.keep;
+    steps.push(format!(
+        "borg prune ({daily} daily, {monthly} monthly), compact, sync; write the freshness marker"
+    ));
     steps
 }
 
@@ -398,19 +416,7 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
     let compose = entries(facts.compose.as_ref());
     match command {
         Command::Backup => backup_steps(facts, compose),
-        Command::UpdatesRun => vec![
-            "take the maintenance lock; the safety gate must be green".to_owned(),
-            "try the AIO daily backup (exclusive lock 'aio-borg'; a busy repository skips Docker updates)".to_owned(),
-            "apt-get update and a simulated dist-upgrade; removals are allowed only for packages that the same plan replaces (V-089)".to_owned(),
-            "Docker and containerd updates only with a confirmed AIO backup and a local backup today".to_owned(),
-            "apt dist-upgrade, autoremove, clean".to_owned(),
-            "restart the containers with the images pulled before the backup (docker compose up -d), check containers and endpoints, roll the images back on a failure, finish the rollback records".to_owned(),
-            format!(
-                "final stages: CrowdSec hub, image care, {} endpoint(s), WordPress",
-                entries(facts.healthchecks.as_ref()).len()
-            ),
-            "wait until Nextcloud AIO is idle; record the 'upd' event".to_owned(),
-        ],
+        Command::UpdatesRun { kinds } => update_steps(kinds, facts),
         Command::RebootRun { test } => vec![
                 "read the reboot reasons (needrestart) and the critical errors that block a reboot".to_owned(),
                 if test {
@@ -425,16 +431,30 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
                 "write the 'planned-reboot' marker and run 'systemctl reboot'; boot recovery starts everything again".to_owned(),
             ],
         Command::BootRecover => vec![
-            "at most 3 attempts per boot; then one alert and stop".to_owned(),
+            format!(
+                "at most {} attempts per boot; then one alert and stop",
+                crate::recovery::MAX_ATTEMPTS
+            ),
             "archive the old run marker, classify the boot (first start, planned or unplanned reboot)".to_owned(),
-            "wait for Docker (30 times 10 s)".to_owned(),
-            "check /mnt/data-raid and /mnt/data-backup; nothing is ever mounted automatically".to_owned(),
+            format!(
+                "wait for Docker ({} times {} s)",
+                crate::recovery::DOCKER_ATTEMPTS,
+                crate::recovery::DOCKER_DELAY.as_secs()
+            ),
+            format!(
+                "check {} and {}; nothing is ever mounted automatically",
+                facts.mounts.0, facts.mounts.1
+            ),
             format!(
                 "start the recorded service plan, or all managed services ({})",
                 names(compose)
             ),
             "make sure AIO runs; never act on an unverified state".to_owned(),
-            "verify mounts, AIO and services (12 times 60 s); record the boot".to_owned(),
+            format!(
+                "verify mounts, AIO and services ({} times {} s); record the boot",
+                crate::recovery::VERIFY_ATTEMPTS,
+                crate::recovery::VERIFY_DELAY.as_secs()
+            ),
         ],
         Command::AppsUpdate { now } => {
             let mut plan = Vec::new();
@@ -450,7 +470,11 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
             plan.extend([
                 "take the maintenance lock and the exclusive lock 'aio-borg'".to_owned(),
                 "the AIO backup of today must exist (marker 'last-successful-aio-backup'), else an alert and stop".to_owned(),
-                "wait until AIO is idle (20 times 30 s)".to_owned(),
+                format!(
+                    "wait until AIO is idle ({} times {} s)",
+                    crate::apps::WAIT_ATTEMPTS,
+                    crate::apps::WAIT_DELAY.as_secs()
+                ),
                 "occ app:update --all --showonly; only apps with a new version count".to_owned(),
                 "occ app:update --all, then occ status; end maintenance mode and upgrade if needed".to_owned(),
                 "report the apps that are no longer listed as updated".to_owned(),
@@ -460,11 +484,37 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
         Command::Nightly => nightly_steps(facts),
         Command::AioBackup => vec![
             "take the maintenance lock and the exclusive lock 'aio-borg'".to_owned(),
-            "run /daily-backup.sh in the AIO master container (AIO may update itself; up to 3 attempts)".to_owned(),
+            format!(
+                "run /daily-backup.sh in the AIO master container (AIO may update itself; up to {} attempts)",
+                crate::aio::control::ATTEMPTS
+            ),
             "verify the script output, the Borg container and the Borg log, and the return to idle".to_owned(),
             "write the marker 'last-successful-aio-backup'; record the 'aio' event".to_owned(),
         ],
     }
+}
+
+/// The plan of `updates run`: only the stages the selected kinds have.
+fn update_steps(kinds: crate::updates::Kinds, facts: &Facts) -> Vec<String> {
+    let mut steps = vec!["take the maintenance lock; the safety gate must be green".to_owned()];
+    if kinds.system {
+        steps.extend([
+            "try the AIO daily backup (exclusive lock 'aio-borg'; a busy repository skips Docker updates)".to_owned(),
+            "apt-get update and a simulated dist-upgrade; removals are allowed only for packages that the same plan replaces (V-089)".to_owned(),
+            "Docker and containerd updates only with a confirmed AIO backup and a local backup today".to_owned(),
+            "apt dist-upgrade, autoremove, clean".to_owned(),
+        ]);
+    }
+    if kinds.containers {
+        steps.push("restart the containers with the images pulled before the backup (docker compose up -d), check containers and endpoints, roll the images back on a failure, finish the rollback records".to_owned());
+    }
+    let hub = if kinds.system { "CrowdSec hub, " } else { "" };
+    steps.push(format!(
+        "final stages: {hub}image care, {} endpoint(s), WordPress",
+        entries(facts.healthchecks.as_ref()).len()
+    ));
+    steps.push("wait until Nextcloud AIO is idle; record the 'upd' event".to_owned());
+    steps
 }
 
 /// The steps of a night in the order the run takes them, with the skipped
@@ -531,10 +581,11 @@ mod tests {
     #[test]
     fn the_nightly_plan_needs_every_tool_of_its_steps() {
         use super::Command::{AppsUpdate, Backup, Nightly, RebootRun, UpdatesRun};
+        let all = crate::updates::Kinds::ALL;
         let nightly = Nightly.tools();
         for step in [
             Backup,
-            UpdatesRun,
+            UpdatesRun { kinds: all },
             RebootRun { test: false },
             AppsUpdate { now: false },
         ] {
@@ -545,6 +596,38 @@ mod tests {
     }
 
     use super::*;
+
+    fn updates(kinds: crate::updates::Kinds) -> Command {
+        Command::UpdatesRun { kinds }
+    }
+
+    #[test]
+    fn the_update_plan_follows_only_and_skip() {
+        // V-256: `--only containers` must not show apt and AIO.
+        let facts = Facts::quiet();
+        let plan = |words: &[&str]| {
+            let kinds = crate::updates::Kinds::parse(words).unwrap();
+            build(updates(kinds), &facts).render()
+        };
+        let containers = plan(&["--only", "containers"]);
+        assert!(containers.starts_with("Dry run of 'axiom updates run --only containers'"));
+        for absent in ["apt", "AIO daily backup", "CrowdSec"] {
+            let steps = containers.split("Plan:").nth(1).unwrap_or_default();
+            assert!(!steps.contains(absent), "{absent}: {containers}");
+        }
+        assert!(containers.contains("docker compose up -d"));
+        let system = plan(&["--skip", "containers"]);
+        assert!(system.contains("apt dist-upgrade") && system.contains("CrowdSec"));
+        assert!(!system.contains("docker compose up -d"), "{system}");
+    }
+
+    #[test]
+    fn the_numbers_of_the_backup_plan_come_from_the_settings() {
+        let mut facts = Facts::quiet();
+        facts.keep = (14, 3);
+        let text = build(Command::Backup, &facts).render();
+        assert!(text.contains("borg prune (14 daily, 3 monthly)"), "{text}");
+    }
 
     #[allow(clippy::unnecessary_wraps)]
     fn listed(items: &[&str]) -> ListFact {
@@ -676,7 +759,7 @@ mod tests {
         facts.compose = Some(listed(&["/opt/docker/a/compose.yml"]));
         assert!(build(Command::BootRecover, &facts).passed());
         assert!(build(Command::AppsUpdate { now: true }, &facts).passed());
-        assert!(!build(Command::UpdatesRun, &facts).passed());
+        assert!(!build(updates(crate::updates::Kinds::ALL), &facts).passed());
     }
 
     #[test]

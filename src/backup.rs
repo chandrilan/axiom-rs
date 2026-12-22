@@ -35,8 +35,8 @@ const AIO_ARCHIVE_NAMES: [&str; 3] = [
     "additional-host-mounts",
 ];
 /// Defaults of `BACKUP_KEEP_DAILY` and `BACKUP_KEEP_MONTHLY`.
-const KEEP_DAILY: u32 = 30;
-const KEEP_MONTHLY: u32 = 6;
+pub(crate) const KEEP_DAILY: u32 = 30;
+pub(crate) const KEEP_MONTHLY: u32 = 6;
 /// Retention on a disk that is still full after the normal prune.
 const EMERGENCY_KEEP_DAILY: u32 = 15;
 const EMERGENCY_KEEP_MONTHLY: u32 = 3;
