@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unveröffentlicht
+- `fix(updates)`: V-282 — Ein Container mit neuem Image, den Docker schon dreimal neu gestartet hat, gilt als defekt und geht zurück, auch wenn er gerade läuft.
+- `test`: V-278, V-281 — „real tests“ prüfen auch den Offsite-Pull von der Pi-Seite (Btrfs, `sshd`, Abbruch mittendrin) und die Fragen an echte Programme und Dienste (`log-sample 7d`, Upstream-Vergleich, Versionsquellen, Kernel-Log).
 
 **Vor dem Update:** `grep -n '^database' /etc/axiom/config.toml` darf nichts finden. `/opt/scripts` und die `[[job]]`-Tabellen für `previews` und `signups` bereithalten (V-268).
 

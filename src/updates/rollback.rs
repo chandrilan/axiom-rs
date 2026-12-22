@@ -531,6 +531,35 @@ impl<'a> Rollback<'a> {
         held
     }
 
+    /// V-282: containers with a new image that Docker has restarted at least
+    /// `at_least` times since it created them. They crash after a while, so
+    /// they may look healthy at the moment they are judged.
+    pub fn restarting(&self, at_least: u32) -> Vec<String> {
+        if !self.active {
+            return Vec::new();
+        }
+        let Some(running) = self.running() else {
+            return Vec::new();
+        };
+        running
+            .into_iter()
+            .filter(|(name, now)| {
+                self.before
+                    .get(name)
+                    .is_some_and(|before| before.id != now.id)
+            })
+            .filter(|(name, _)| {
+                self.run(
+                    PS_LIMIT,
+                    &["inspect", "--format", "{{.RestartCount}}", name],
+                )
+                .and_then(|out| out.combined().trim().parse::<u32>().ok())
+                .is_some_and(|count| count >= at_least)
+            })
+            .map(|(name, _)| name)
+            .collect()
+    }
+
     /// The restart failed its checks: every container whose image changed or
     /// that is gone gets its old image back (the `candidate` tag becomes the reference
     /// again, the service is recreated without a pull). Data that a new

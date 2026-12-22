@@ -503,6 +503,11 @@ pub(super) struct Verdict {
 /// shorter than [`SETTLE_DELAY`].
 const MIN_UPTIME_SECONDS: u32 = 10;
 
+/// V-282: a new image that Docker restarted this often does not work, even
+/// while it happens to run. Fewer restarts stay allowed: a service may wait
+/// for its database at the start.
+const RESTART_LIMIT: u32 = 3;
+
 /// Whether the status of `docker ps` says "started a moment ago" and no health
 /// check has vouched for the container yet.
 fn just_started(state: &str, status: &str) -> bool {
@@ -621,6 +626,21 @@ impl Updates<'_> {
         ))
     }
 
+    /// Whether the restarted containers work: settled, the URLs answer, and
+    /// Docker did not restart a new image again and again (V-282).
+    fn judge_restart(&self, files: &[&String]) -> Result<(), String> {
+        self.containers_settle(files)?;
+        self.healthchecks()?;
+        let looping = self.rollback.restarting(RESTART_LIMIT);
+        if looping.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "These containers with a new image were restarted {RESTART_LIMIT} times or more: {}",
+            looping.join(" ")
+        ))
+    }
+
     /// Phase 2: the restart with the pulled images, the checks and, if they
     /// fail, the rollback of the images.
     pub(super) fn container_stage(&mut self) -> Result<(), RunFailure> {
@@ -693,12 +713,7 @@ impl Updates<'_> {
         let files: Vec<&String> = all.iter().collect();
         self.phase("containers-check");
         if problems.is_empty()
-            && let Err(reason) = self.containers_settle(&files)
-        {
-            problems.push(reason);
-        }
-        if problems.is_empty()
-            && let Err(reason) = self.healthchecks()
+            && let Err(reason) = self.judge_restart(&files)
         {
             problems.push(reason);
         }

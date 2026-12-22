@@ -29,7 +29,7 @@ jobs:
       - name: Programs
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq borgbackup rsync
+          sudo apt-get install -y -qq borgbackup rsync btrfs-progs openssh-server
           docker compose version && borg --version && rsync --version | head -n 1
       - name: Build
         run: cargo build --release --locked

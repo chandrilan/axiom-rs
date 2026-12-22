@@ -10,6 +10,8 @@
 # containers that answer AXIOM's questions about AIO (boot recovery requires
 # AIO), and scenario 7 writes AIO's success marker by hand.
 #
+# Scenario 8 also needs sshd, btrfs-progs and tc.
+#
 # Usage: AXIOM_REAL_TESTS=throwaway-machine scripts/real-tests.sh PATH_TO_AXIOM
 set -uo pipefail
 
@@ -193,6 +195,19 @@ check "the update run ends as failed" no run update3b axiom updates run --only c
 check "the old image runs again" runs || show update3b 60
 check "and it is the old version" is "$(version)" one
 
+# 3c: later than the ten seconds of 3b; only Docker's restart counter shows it
+# (V-282).
+say "3c. A new image that crashes after a while is put back"
+build late '["sh","-c","sleep 15; exit 1"]'
+check "the pull succeeds" run pull3c axiom updates pull || show pull3c
+check "the backup of the night succeeds" run backup3c axiom backup run || show backup3c
+sleep 90
+systemctl reset-failed
+printf '  restarts so far: %s\n' "$(docker inspect -f '{{.RestartCount}}' web)"
+check "the update run ends as failed" no run update3c axiom updates run --only containers
+check "the old image runs again" runs || show update3c 60
+check "and it is the old version" is "$(version)" one
+
 say "4. A new image that works stays"
 build three "$good"
 check "the pull succeeds" run pull4 axiom updates pull || show pull4
@@ -261,6 +276,80 @@ pull > "$WORK/pull.log" 2>&1; status=$?
 check "the next pull succeeds" is "$status" 0 || show pull
 check "nothing stays exported" no exported
 check "the copy is a sound repository" run check7 borg check "$WORK/pi/server-backup/borg" || show check7
+# --- 8 ------------------------------------------------------------------------
+say "8. The pull from the side of the Pi (Btrfs, sshd), broken off once"
+truncate -s 2G "$WORK/pi.img" && mkfs.btrfs -q "$WORK/pi.img"
+mkdir -p /mnt/backup && mount -o loop "$WORK/pi.img" /mnt/backup
+btrfs subvolume create /mnt/backup/@backup >/dev/null && mkdir /mnt/backup/@snapshots
+ssh-keygen -q -t ed25519 -N '' -f "$WORK/key"
+install -d -m 0700 /root/.ssh
+printf 'command="SUDO_USER=backup-puller /usr/local/bin/axiom offsite serve",restrict %s\n' \
+  "$(cat "$WORK/key.pub")" >> /root/.ssh/authorized_keys
+chmod 600 /root/.ssh/authorized_keys
+systemctl start ssh
+ssh-keyscan -t ed25519 127.0.0.1 >> /root/.ssh/known_hosts 2>/dev/null
+sed -i -e 's/^ROLES = .*/ROLES = ["service-node", "storage-node"]/' \
+  -e "/^BORG_REPO/a OFFSITE_TARGET = \"root@127.0.0.1\"\nOFFSITE_PORT = \"22\"\nOFFSITE_KEY = \"$WORK/key\"\nPULL_KEEP_DAILY = 1\nPULL_KEEP_WEEKLY = 0\nPULL_KEEP_MONTHLY = 0" \
+  /etc/axiom/config.toml
+check "the configuration is valid with both roles" run validate8 axiom config validate || show validate8
+snapshots() { find /mnt/backup/@snapshots -mindepth 1 -maxdepth 1 -printf '%f\n' | sort; }
+count() { snapshots | wc -l; }
+check "the first pull succeeds" run pi1 axiom storage pull || show pi1 80
+check "it leaves one snapshot" is "$(count)" 1
+first=$(snapshots)
+check "which is read-only" is "$(btrfs property get -ts "/mnt/backup/@snapshots/$first" ro)" ro=true
+check "its repository is sound" run check8 borg check /mnt/backup/@backup/server-backup/borg || show check8
+sleep 61 # snapshot names are to the minute
+head -c 100M /dev/urandom > "$STACK/data/more.bin"
+check "the server backs up again" run backup8 axiom backup run || show backup8
+tc qdisc add dev lo root tbf rate 40mbit burst 64kb latency 400ms
+axiom storage pull > "$WORK/pi2.log" 2>&1 & pid=$!
+for _ in $(seq 300); do pgrep -f 'rsync --server --sender' >/dev/null && break; sleep 0.1; done
+sleep 5
+pkill -KILL -f 'rsync --server --sender'
+wait "$pid"; status=$?
+tc qdisc del dev lo root
+check "the broken pull does not report success" no is "$status" 0 || show pi2
+check "and makes no snapshot" is "$(snapshots)" "$first"
+check "the next pull succeeds" run pi3 axiom storage pull || show pi3 80
+check "the older snapshot of the day is removed" is "$(count)" 1
+check "and a newer one is kept" no is "$(snapshots)" "$first"
+check "its repository is sound" run check8b borg check /mnt/backup/@backup/server-backup/borg || show check8b
+
+# --- 9 ------------------------------------------------------------------------
+# V-281: what AXIOM asks of other programs and services, against the real ones.
+# A stand-in of the tests accepts any argument; Docker refused "--since 7d".
+say "9. Questions to real programs and services"
+printf 'services:\n  database:\n    image: ghcr.io/immich-app/postgres:0-old\n' > "$WORK/immich.yml"
+cat >> /etc/axiom/config.toml <<TOML
+
+[monitor]
+log_containers = ["web"]
+
+[[monitor.upstream]]
+name = "immich"
+repo = "immich-app/immich"
+asset = "docker-compose.yml"
+compose = "$WORK/immich.yml"
+service = "database"
+TOML
+mkdir -p /etc/axiom/versions.d
+cp "$(dirname "$0")"/../src/versions/examples/*.toml /etc/axiom/versions.d/
+run sample axiom monitor log-sample 7d
+check "log-sample reads the log" no grep -q "cannot read the log" "$WORK/sample.log" || show sample
+run monitor9 axiom monitor run
+run status9 axiom monitor status
+check "the log check reads the log" no grep -q "container log cannot be read" "$WORK/status9.log" || show status9
+check "the release file of Immich was compared" \
+  grep -q '^image=ghcr.io/immich-app/postgres:' /var/lib/axiom/upstream-immich || show monitor9
+for name in debian element-web immich livekit postgres synapse; do
+  check "the newest version of $name was found" \
+    grep -Eq "^latest\.$name(/[^=]*)?=" /var/lib/axiom/versions-cache
+done
+cat /var/lib/axiom/versions-cache | grep '^latest\.' | sed 's/^/        /'
+run health9 axiom check
+check "the kernel log was read" no grep -q "kernel log could not be read" "$WORK/health9.log" || show health9
+
 if [[ $failed -gt 0 ]]; then
   say "$failed check(s) failed; the end of every log"
   for log in "$WORK"/*.log; do printf -- '--- %s\n' "$(basename "$log")"; tail -n 25 "$log"; done

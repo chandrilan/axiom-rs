@@ -1070,6 +1070,34 @@ fn observing_the_restart_names_changed_containers_and_touches_nothing() {
 }
 
 #[test]
+fn a_new_image_that_docker_keeps_restarting_is_named() {
+    let rig = Rig::new();
+    let old = format!("sha256:{}", "a".repeat(64));
+    let new = format!("sha256:{}", "b".repeat(64));
+    let format = rollback_rig(&rig, &old);
+    let r = &rig.bench.runner;
+    let env = rig.env(r.as_ref());
+    let mut rollback = rollback::Rollback::new(&env);
+    rollback.snapshot().unwrap();
+    let count = |n: &str| {
+        answer(r, "docker inspect --format {{.RestartCount}} web", 0, n);
+    };
+    // The same image: restarts are not the update's fault.
+    count("7\n");
+    assert!(rollback.restarting(3).is_empty());
+    answer(
+        r,
+        &format!("docker inspect --format {format} web"),
+        0,
+        &format!("/web|img:1|{new}|||\n"),
+    );
+    count("2\n");
+    assert!(rollback.restarting(3).is_empty());
+    count("3\n");
+    assert_eq!(rollback.restarting(3), ["web"]);
+}
+
+#[test]
 fn a_container_that_is_gone_after_the_update_gets_its_old_image_back() {
     // V-200: `compose up -d` removed `web` and could not create the new one
     // (port conflict); the old revert only looked at containers that exist.
