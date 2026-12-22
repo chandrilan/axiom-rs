@@ -81,9 +81,10 @@ fn sync_creates_both_files_private_and_reports_open_settings() {
     assert!(text.contains("config.toml: created."));
     assert!(text.contains("Configuration files synchronized. Existing content was preserved."));
     assert!(
-        text.contains("Required settings that still need a value: ROLES, HOSTNAME, EMAIL_ADDRESS"),
+        text.contains("Required settings that still need a value: ROLES, HOSTNAME, BORG_REPO"),
         "{text}"
     );
+    assert!(text.contains("Messages: no message channel: set NTFY_URL"));
     // second run changes nothing
     let before = read(&b, "config.toml");
     config_sync(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();

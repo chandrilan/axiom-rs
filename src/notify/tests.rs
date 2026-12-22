@@ -11,6 +11,7 @@ struct FakeHttp {
     replies: Mutex<VecDeque<std::result::Result<u16, String>>>,
     requests: Mutex<Vec<(String, String, String)>>,
     pushes: Mutex<Vec<(String, String, String)>>,
+    priorities: Mutex<Vec<String>>,
     push_reply: Mutex<Option<std::result::Result<u16, String>>>,
 }
 
@@ -20,6 +21,7 @@ impl FakeHttp {
             replies: Mutex::new(replies.into()),
             requests: Mutex::default(),
             pushes: Mutex::default(),
+            priorities: Mutex::default(),
             push_reply: Mutex::default(),
         }
     }
@@ -38,7 +40,14 @@ impl Http for FakeHttp {
             .unwrap_or(Err("no reply scripted".to_owned()))
     }
 
-    fn post_text(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String> {
+    fn post_text(
+        &self,
+        url: &str,
+        bearer: &str,
+        priority: &str,
+        body: &str,
+    ) -> std::result::Result<u16, String> {
+        self.priorities.lock().unwrap().push(priority.to_owned());
         self.pushes
             .lock()
             .unwrap()
@@ -683,4 +692,74 @@ fn an_alert_goes_to_mail_and_push_and_only_what_arrived_counts_as_told() {
         Channel::None
     );
     assert!(lost() > lost_before);
+}
+
+/// Without Matrix (V-302): `email` and `ntfy` say which channels are set up.
+fn without_matrix(f: &Fixture, email: bool, ntfy: bool) -> Notifier<'_> {
+    let mut settings = settings();
+    settings.matrix_url = String::new();
+    settings.room_info = String::new();
+    settings.room_alert = String::new();
+    settings.matrix_token = String::new();
+    if !email {
+        settings.email = String::new();
+    }
+    if ntfy {
+        settings.ntfy_url = "https://ntfy.example.org/axiom".to_owned();
+    }
+    Notifier::new(
+        settings,
+        &f.http,
+        &f.runner,
+        &f.logger,
+        f.dir.path().join("undelivered"),
+    )
+}
+
+#[test]
+fn ntfy_alone_carries_every_message_and_only_alerts_are_loud() {
+    let f = fixture(FakeHttp::default());
+    *f.http.push_reply.lock().unwrap() = Some(Ok(200));
+    let n = without_matrix(&f, false, true);
+    assert_eq!(n.first_channel(), Channel::Push);
+    assert_eq!(n.notify(Level::Info, "Night", "ok", None), Channel::Push);
+    assert_eq!(n.notify(Level::Versions, "New", "2.0", None), Channel::Push);
+    let alert = Level::Alert(Why::DataAtRisk);
+    assert_eq!(n.notify(alert, "Disk full", "x", None), Channel::Push);
+    assert_eq!(n.notify_both("Announcement", "x"), Channel::Push);
+    assert_eq!(
+        *f.http.priorities.lock().unwrap(),
+        ["default", "default", "high", "default"]
+    );
+    assert!(f.http.requests.lock().unwrap().is_empty());
+    assert!(f.runner.calls().is_empty());
+    assert_eq!(f.stderr.text(), "", "nothing that is not set up may warn");
+}
+
+#[test]
+fn mail_alone_is_no_fallback_and_says_nothing_about_matrix() {
+    let f = fixture(FakeHttp::default());
+    f.runner.push(Output::exited(0, "", ""));
+    f.runner.push(Output::exited(0, "", ""));
+    let n = without_matrix(&f, true, false);
+    assert_eq!(n.first_channel(), Channel::Mail);
+    assert_eq!(n.notify(Level::Info, "Night", "ok", None), Channel::Mail);
+    assert_eq!(n.notify_both("Announcement", "x"), Channel::Mail);
+    let stdin = String::from_utf8(f.runner.calls()[0].stdin.clone().unwrap()).unwrap();
+    assert_eq!(stdin, "ok", "no footer about Matrix");
+    assert_eq!(f.stderr.text(), "");
+}
+
+#[test]
+fn without_matrix_ntfy_steps_in_when_the_mail_fails() {
+    let f = fixture(FakeHttp::default());
+    *f.http.push_reply.lock().unwrap() = Some(Ok(200));
+    f.runner.push(Output::exited(0, "", ""));
+    f.runner.push(Output::exited(1, "", ""));
+    f.runner.push(Output::exited(0, "", ""));
+    let n = without_matrix(&f, true, true);
+    assert_eq!(n.notify(Level::Info, "Night", "ok", None), Channel::Mail);
+    assert!(f.http.pushes.lock().unwrap().is_empty(), "mail was enough");
+    assert_eq!(n.notify(Level::Info, "Night", "ok", None), Channel::Push);
+    assert_eq!(n.notify_both("Announcement", "x"), Channel::Both);
 }

@@ -23,9 +23,30 @@
 
 ---
 
+## 🌅 What you get in the morning
+
+Example with invented data:
+
+~~~text
+AXIOM nightly run · 2 container update(s)
+
+Containers · 2 of 9 updated
+■ immich · ghcr.io/immich-app/immich-server:release
+■ vaultwarden · vaultwarden/server:alpine
+0 failed · 2 old images kept
+apt: 2 packages (curl, openssl)
+
+Backup: 412.80 GB (1.24 GB new) · 4 min 12 s
+Offsite: 1.26 GB new · 14m 10s · 17 snapshots · disk 40% used
+Steps: backup 4 min 12 s · updates 5 min 20 s · reboot 3 s
+myserver · 2026-11-02 03:10 · took 9 min 41 s
+~~~
+
+In Matrix the same message has colours and bold text.
+
 ## 🧭 What it is about
 
-A home server with Docker, Nextcloud AIO and Matrix needs constant care: backups must exist and be restorable, updates should arrive without outages, and faults must not go unnoticed. AXIOM does this automatically and reports the result in one message.
+A home server with Docker needs constant care: backups must exist and be restorable, updates should arrive without outages, and faults must not go unnoticed. AXIOM does this automatically and reports the result in one message.
 
 ## 🛠️ What AXIOM does
 
@@ -39,7 +60,7 @@ A home server with Docker, Nextcloud AIO and Matrix needs constant care: backups
 | ⏱️ **Scheduling** | Own scheduler with catch-up windows, pauses and deferral; one systemd timer starts it every minute |
 | 📊 **Monitoring** | Services, containers, endpoints, systemd failures every ten minutes; SMART, RAID, kernel log; alerts only for new or worse incidents |
 | 🩹 **Recovery** | After every boot or aborted run, brings back Docker, mounts, AIO and services |
-| 🔔 **Messages** | Matrix, then mail, then a file; secrets are removed from every message |
+| 🔔 **Messages** | Matrix, mail or ntfy, and a file if nothing works; secrets are removed from every message |
 | 🌐 **DynDNS** | INWX or another dyndns2 provider, IPv4 and IPv6 independently |
 | 🗄️ **History** | Events and measurements in SQLite with a storage forecast |
 
@@ -52,6 +73,9 @@ A machine can have both.
 
 ## 📏 Requirements and limits
 
+> [!NOTE]
+> **A private hobby project, without support.** It is published as it is, for reading, learning and copying. Nobody promises answers, fixes, new features or compatible updates. Issues are welcome, but may stay unanswered. Use it at your own risk.
+
 AXIOM was built for **one** installation and is not generalized for arbitrary servers.
 
 | Area | State |
@@ -59,7 +83,8 @@ AXIOM was built for **one** installation and is not generalized for arbitrary se
 | System | Debian-like with apt and systemd, x86_64 or aarch64, root |
 | Services | Docker Compose; backup with Borg |
 | Nextcloud | AIO is supported and expected; without Nextcloud set `AIO_ENABLED = false` |
-| Messages | Matrix is required; mail and ntfy are fallbacks only |
+| Disks | mounted at `/mnt/data-backup` (backup) and `/mnt/data-raid` (data); both paths are fixed, see the [smallest configuration](docs/configuration.md#smallest-configuration) |
+| Messages | at least one of Matrix, mail and ntfy |
 | DynDNS | providers with the dyndns2 protocol (default INWX) |
 | Off site | Raspberry Pi with a Btrfs disk that pulls over SSH |
 | Snapshots | Timeshift (optional) |
@@ -74,7 +99,7 @@ On the server, as root:
 install -m 0755 axiom-x86_64 /usr/local/bin/axiom   # release binary, see docs/installation.md
 
 axiom setup --role service-node   # or storage-node (Pi): directories, configuration, systemd units
-$EDITOR /etc/axiom/config.toml /etc/axiom/secrets.toml
+$EDITOR /etc/axiom/config.toml /etc/axiom/secrets.toml   # to copy: docs/configuration.md, "Smallest configuration"
 axiom check                       # check installation and configuration
 axiom setup --enable-timers       # start scheduler and monitor
 axiom status
@@ -117,4 +142,4 @@ You need rustup (version in `rust-toolchain.toml`), `cargo-nextest` and `cargo-d
 
 ## ⚖️ License
 
-[GPL-3.0-or-later](LICENSE). No warranty: AXIOM runs as root, restarts services and machines and deletes old backups. Read first and try with `--dry-run`.
+[GPL-3.0-or-later](LICENSE). No warranty and no support: AXIOM runs as root, restarts services and machines and deletes old backups. Read first and try with `--dry-run`.

@@ -893,3 +893,29 @@ fn without_aio_the_night_has_no_aio_step() {
     let sent = rig.bench.notify.sent();
     assert!(!sent[0].2.contains("aio"), "{sent:?}");
 }
+
+#[test]
+fn the_example_in_the_readme_is_what_axiom_writes() {
+    // V-302: invented data, real layout.
+    let message = layout::compose(&layout::Input {
+        facts: "container_counts\t9|2|0|2\n\
+            container_update\timmich|ghcr.io/immich-app/immich-server:release|1a2b3c4d5e6f\n\
+            container_update\tvaultwarden|vaultwarden/server:alpine|2b3c4d5e6f70\n\
+            apt_package\tcurl|8.14.1-2|8.14.1-2+deb13u1\n\
+            apt_package\topenssl|3.5.1-1|3.5.1-1+deb13u1\n\
+            backup_archive\tmyserver-2026-11-02_03-00\n\
+            backup_size\t412.80 GB|1.24 GB\n\
+            backup_duration\t252\n\
+            offsite_state\tpulled|1.26 GB new · 14m 10s · 17 snapshots · disk 40% used\n",
+        outcome: Outcome::Ok,
+        summary: "Nightly run took 9 min 41 s. backup: ok, 4 min 12 s; updates: ok, 5 min 20 s; reboot: ok, 3 s",
+        duration_text: "took 9 min 41 s",
+        failed_steps: 0,
+        note: None,
+        hostname: "myserver",
+        stamp: "2026-11-02 03:10",
+    })
+    .unwrap();
+    let readme = include_str!("../../README.md");
+    assert!(readme.contains(&message.text), "{}", message.text);
+}

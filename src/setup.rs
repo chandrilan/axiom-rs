@@ -230,6 +230,7 @@ fn sync_with_role(
     }
     fsutil::check_not_writable_by_others(&dir, owner)?;
     let mut open = Vec::new();
+    let mut filled = Vec::new();
     let mut roles = Roles::ALL;
     for kind in [Kind::Local, Kind::Secret] {
         let file = dir.join(file_name(kind));
@@ -274,6 +275,13 @@ fn sync_with_role(
             roles = roles_in(&text);
         }
         open.extend(required_open(kind, &text, roles));
+        filled.extend(
+            text.parse::<toml::Table>()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, value)| value.as_str() != Some(""))
+                .map(|(key, _)| key),
+        );
     }
     if roles.has(Role::Service) {
         // V-093: the examples of the version watcher; local files win.
@@ -287,6 +295,10 @@ fn sync_with_role(
             "Required settings that still need a value: {}",
             open.join(", ")
         ));
+    }
+    // V-302: which channel is the operator's choice, but one there must be.
+    for problem in crate::config::missing_channel(|key| filled.iter().any(|k| k == key)) {
+        logger.warn(&format!("Messages: {problem}"));
     }
     Ok(())
 }

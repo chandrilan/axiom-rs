@@ -477,7 +477,7 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             (
                 "send info|both|alert SUBJECT [TEXT]",
-                "Send a message (for own scripts; both = Matrix and e-mail)"
+                "Send a message (for own scripts; both = e-mail too)"
             ),
             ("history [DAYS]", "What was sent how often (7d)")
         ],

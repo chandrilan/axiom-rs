@@ -135,12 +135,13 @@ pub const SCHEMA: &[Setting] = &[
     local("CONFIG_VERSION", true, Type::Integer),
     local("ROLES", true, Type::Roles),
     local("HOSTNAME", true, Type::Hostname),
-    service("EMAIL_ADDRESS", Type::Email),
+    // At least one message channel must be set up: `missing_channel` (V-302).
+    local("EMAIL_ADDRESS", false, Type::Email),
     service_opt("ADMIN_USER", Type::Username),
     service_opt("CADDY_EXTRA_CONF", Type::Path),
-    local("MATRIX_URL", true, Type::Url),
-    local("MATRIX_ROOM_INFO", true, Type::MatrixRoom),
-    local("MATRIX_ROOM_ALERT", true, Type::MatrixRoom),
+    local("MATRIX_URL", false, Type::Url),
+    local("MATRIX_ROOM_INFO", false, Type::MatrixRoom),
+    local("MATRIX_ROOM_ALERT", false, Type::MatrixRoom),
     service_opt("MATRIX_ROOM_VERSIONS", Type::MatrixRoom),
     local("NTFY_URL", false, Type::Url),
     local("HEARTBEAT_URL", false, Type::Url),
@@ -161,7 +162,7 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("OFFSITE_MAX_SESSION_SECONDS", Type::Integer),
     service("BORG_REPO", Type::Path),
     service_secret("BORG_PASSPHRASE"),
-    secret("MATRIX_TOKEN", true),
+    secret("MATRIX_TOKEN", false),
     secret("NTFY_TOKEN", false),
     service_opt("LIVEKIT_ENV_FILE", Type::Path),
     service_opt("LIVEKIT_COMPOSE_FILE", Type::Path),
@@ -252,6 +253,35 @@ pub fn range(key: &str) -> (u64, u64) {
         .map_or((0, u64::MAX), |(_, low, high)| (*low, *high))
 }
 
+/// The settings Matrix needs: all of them or none.
+const MATRIX: [&str; 4] = [
+    "MATRIX_URL",
+    "MATRIX_ROOM_INFO",
+    "MATRIX_ROOM_ALERT",
+    "MATRIX_TOKEN",
+];
+
+/// What is missing for a message channel (V-302): Matrix, mail or ntfy must
+/// be set up, and Matrix completely or not at all. `is_set` says whether a
+/// setting has a value.
+#[must_use]
+pub fn missing_channel(is_set: impl Fn(&str) -> bool) -> Vec<String> {
+    let open: Vec<&str> = MATRIX.into_iter().filter(|key| !is_set(key)).collect();
+    if open.len() < MATRIX.len() {
+        return open
+            .iter()
+            .map(|key| format!("{key}: is required as soon as another Matrix setting is set"))
+            .collect();
+    }
+    if is_set("EMAIL_ADDRESS") || is_set("NTFY_URL") {
+        return Vec::new();
+    }
+    vec![format!(
+        "no message channel: set NTFY_URL, EMAIL_ADDRESS or Matrix ({})",
+        MATRIX.join(", ")
+    )]
+}
+
 /// Looks up a setting by key.
 #[must_use]
 pub fn find(key: &str) -> Option<&'static Setting> {
@@ -305,13 +335,8 @@ mod tests {
                 "CONFIG_VERSION",
                 "ROLES",
                 "HOSTNAME",
-                "EMAIL_ADDRESS",
-                "MATRIX_URL",
-                "MATRIX_ROOM_INFO",
-                "MATRIX_ROOM_ALERT",
                 "BORG_REPO",
                 "BORG_PASSPHRASE",
-                "MATRIX_TOKEN",
                 "OFFSITE_TARGET",
             ]
         );
@@ -320,10 +345,7 @@ mod tests {
             .filter(|s| s.service_only() && s.required)
             .map(|s| s.key)
             .collect();
-        assert_eq!(
-            service_only,
-            ["EMAIL_ADDRESS", "BORG_REPO", "BORG_PASSPHRASE"]
-        );
+        assert_eq!(service_only, ["BORG_REPO", "BORG_PASSPHRASE"]);
     }
 }
 

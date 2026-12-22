@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 - **Nextcloud AIO:** `AIO_ENABLED = false` for a server without Nextcloud AIO; without the setting everything stays as it is. `axiom check` warns if switch and machine do not fit together. Update the Pi before switching it off. (V-298)
+- **Messages:** Matrix is no longer required. One of Matrix, mail (`EMAIL_ADDRESS`) and ntfy (`NTFY_URL`) is enough; without Matrix ntfy also carries info messages. With Matrix the delivery stays as it is. (V-302)
 - **DynDNS:** `DYNDNS_UPDATE_URL` for another provider with the dyndns2 protocol and `DYNDNS_ROUTER` for another router (or `"off"`); without them INWX and `fritz.box` as before. Messages say "the DynDNS provider" instead of "INWX". (V-297)
 
 ### Changed
@@ -15,6 +16,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Checks:** `axiom check` no longer warns about `upstream-*`, a file of AXIOM's own, and for leftovers of removed features it names the command that deletes them. (V-294)
 
 ### Docs
+- **README and configuration:** an example of the nightly message, the smallest configuration to copy, and the note that there is no support. (V-302)
 - **All documents** are in English and no longer describe one particular installation; `DECISIONS.md` contains only the decisions in force. (V-296)
 - **File names:** `docs/betrieb.md` is now `docs/operations.md`, `docs/konfiguration.md` is now `docs/configuration.md`. (V-300)
 

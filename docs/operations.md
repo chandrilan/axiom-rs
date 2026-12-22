@@ -57,7 +57,7 @@ Failed changing runs leave **incidents** (`incident-*.txt` in the state director
 
 ## Messages
 
-Matrix (directly over HTTP) → mail → file in `undelivered/`; an alert that Matrix does not accept also goes to ntfy (`NTFY_URL`, optional). The monitor resends what lies in `undelivered/` as soon as a way works again. There are two rooms: info and alert.
+Matrix (directly over HTTP) → mail → file in `undelivered/`; an alert that Matrix does not accept also goes to ntfy (`NTFY_URL`, optional). Without Matrix: mail, then ntfy ([message channels](configuration.md#message-channels)). The monitor resends what lies in `undelivered/` as soon as a way works again. In Matrix there are two rooms: info and alert.
 
 - The monitor reports only after a number of failures in a row (`MONITOR_THRESHOLD`).
 - It reminds only when data is at risk, all in one message at most once per `MONITOR_REMIND_HOURS`; the rest appears as "Still open" in the nightly report (Pi: a weekly reminder).

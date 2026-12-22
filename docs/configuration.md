@@ -17,6 +17,46 @@ axiom config sync      # add new keys; existing content stays byte for byte
 axiom check --config   # syntax, permissions, types, ranges (names only, never values) and the lists with their paths
 ```
 
+## Smallest configuration
+
+One server, one service, no Pi, no Nextcloud AIO, messages by ntfy. `/etc/axiom/config.toml`:
+
+```toml
+CONFIG_VERSION = 1
+ROLES = ["service-node"]
+HOSTNAME = "myserver"                                  # exactly what `hostname` prints
+AIO_ENABLED = false
+BORG_REPO = "/mnt/data-backup/server-backup/borg"      # always /mnt/data-backup/<folder>/borg
+NTFY_URL = "https://ntfy.sh/choose-a-long-random-name" # whoever knows the name can read along
+
+[backup]
+targets = ["/opt/docker/vaultwarden", "/etc"]
+
+[[compose]]
+file = "/opt/docker/vaultwarden/compose.yml"
+```
+
+`/etc/axiom/secrets.toml`:
+
+```toml
+BORG_PASSPHRASE = "a long passphrase of your own"      # keep a copy outside the server
+```
+
+Two paths are fixed, and both must be mount points, otherwise the backup refuses to run: `/mnt/data-backup` (the backup disk) and `/mnt/data-raid` (the data disk; it need not be a RAID). Without a separate data disk, mount any folder there, with this line in `/etc/fstab`:
+
+```text
+/srv/data  /mnt/data-raid  none  bind  0  0
+```
+
+Create the repository once, with the same passphrase, then check:
+
+```sh
+sudo borg init --encryption=repokey /mnt/data-backup/server-backup/borg
+sudo axiom check
+sudo axiom notify test info "Hello"
+sudo axiom nightly --dry-run      # changes nothing
+```
+
 ## Required settings
 
 | Key | Meaning |
@@ -24,13 +64,26 @@ axiom check --config   # syntax, permissions, types, ranges (names only, never v
 | `CONFIG_VERSION` | format version, currently `1` |
 | `ROLES` | roles of the machine, a list: `["service-node"]`, `["storage-node"]` or both. No default; `config sync` writes `ROLES = []` until you fill it in (or use `axiom setup --role …`). Only the settings of the chosen roles are created |
 | `HOSTNAME` | name of the machine |
-| `MATRIX_URL`, `MATRIX_ROOM_INFO`, `MATRIX_ROOM_ALERT` | Matrix server and the two rooms (info, alert); on the Pi both may be the same room |
-| `MATRIX_TOKEN` (secret) | access token of the reporting account |
-| `EMAIL_ADDRESS` | `service-node` only: sender and recipient of the mail fallback |
+| a message channel | Matrix, mail or ntfy, see [Message channels](#message-channels) |
 | `BORG_REPO`, `BORG_PASSPHRASE` (secret) | `service-node` only: local Borg repository and its passphrase |
 | `OFFSITE_TARGET` | `storage-node` only: account and server the Pi pulls the backup from (`user@server`) |
 
 **Roles:** `service-node` runs services, maintenance, monitor and backup of the machine (nightly run, DynDNS, Borg check …). `storage-node` keeps the second copy and checks the disks (`storage-pull`, `storage-scrub`, `disk-check`). The role decides which keys are required, which jobs run by default, which timers exist and what `axiom check` and `axiom status` show; it never changes how a job works.
+
+## Message channels
+
+At least one must be set up; two that do not depend on each other are better.
+
+| Channel | Keys |
+|---------|------|
+| Matrix | `MATRIX_URL`, `MATRIX_ROOM_INFO`, `MATRIX_ROOM_ALERT` (server and the two rooms; both may be the same room) and `MATRIX_TOKEN` (secret, access token of the reporting account): all four or none |
+| Mail | `EMAIL_ADDRESS`: recipient; needs a working `mail` command on the machine |
+| ntfy | `NTFY_URL`: full address of a topic, best on a service outside the server; `NTFY_TOKEN` (secret, optional) |
+
+- **With Matrix**, everything goes there; mail steps in when Matrix fails. An alert that Matrix does not accept also goes to ntfy; info messages never do.
+- **Without Matrix**, mail comes first and ntfy carries what the mail does not. Alerts go to both. With ntfy alone, everything goes there: alerts with high priority, the rest with the default one. ntfy shows plain text and turns messages above its size limit (4 KB on ntfy.sh) into an attachment.
+
+`axiom notify test alert "Hello"` tries it out.
 
 ## DynDNS
 
@@ -63,7 +116,7 @@ Empty or missing means default. Ranges are checked by `axiom check --config`.
 
 | Group | Keys (default; range) |
 |-------|-----------------------|
-| Messages | `MATRIX_ROOM_VERSIONS` (room for the version watcher; default: the info room). `NTFY_URL` (full address of an ntfy topic on a service outside the server) and `NTFY_TOKEN` (secret, optional): an alert Matrix does not accept also goes there, in addition to mail; info messages never. `HEARTBEAT_URL` (address of a dead man's switch, default off): every monitor run calls it, see [operations.md](operations.md#setting-up-a-dead-mans-switch) |
+| Messages | `MATRIX_ROOM_VERSIONS` (room for the version watcher; default: the info room). `HEARTBEAT_URL` (address of a dead man's switch, default off): every monitor run calls it, see [operations.md](operations.md#setting-up-a-dead-mans-switch) |
 | Emergency | `RECOVERY_KIT_CHECKED` (date `YYYY-MM-DD`, `service-node` only): when you last checked that everything needed after a total loss exists outside the server; if missing or older than a year, `axiom check` reminds you |
 | Storage | `STORAGE_MOUNT` (`/mnt/backup`): mount point of the data disk for `storage pull`, `storage scrub` and the disk check |
 | Link to the server (Pi) | `OFFSITE_PORT` (22), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): total time of one pull, `PULL_IDLE_MINUTES` (15; 1–60): how long rsync may receive nothing; `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): snapshots kept; `PULL_KEEP_STALE` (3; 1–30): stale ones kept |

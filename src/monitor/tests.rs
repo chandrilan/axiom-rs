@@ -2673,7 +2673,13 @@ mod undelivered {
                 Err("connection refused".to_owned())
             }
         }
-        fn post_text(&self, _: &str, _: &str, _: &str) -> std::result::Result<u16, String> {
+        fn post_text(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> std::result::Result<u16, String> {
             Err("connection refused".to_owned())
         }
 

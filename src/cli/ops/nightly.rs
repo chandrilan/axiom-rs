@@ -230,7 +230,7 @@ pub(in crate::cli) fn nightly_sample(
     paths: &Paths,
     clock: &Clock,
 ) -> Result<()> {
-    use crate::notify::{Channel, Level};
+    use crate::notify::Level;
     let hostname = services
         .config
         .text("HOSTNAME")
@@ -247,14 +247,17 @@ pub(in crate::cli) fn nightly_sample(
         &message.text,
         Some(&message.html),
     );
-    if channel == Channel::Matrix {
-        services
-            .logger
-            .info("Sample nightly message delivered via Matrix.");
+    let expected = notifier.first_channel();
+    if channel == expected {
+        services.logger.info(&format!(
+            "Sample nightly message delivered via {}.",
+            expected.title()
+        ));
         Ok(())
     } else {
         Err(Error::failure(format!(
-            "The sample nightly message was not delivered via Matrix (channel: {}).",
+            "The sample nightly message was not delivered via {} (channel: {}).",
+            expected.title(),
             channel.as_str()
         )))
     }

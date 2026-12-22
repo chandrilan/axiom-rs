@@ -44,7 +44,7 @@ mod tests {
         fn put_json(&self, _: &str, _: &str, _: &str) -> Result<u16, String> {
             unreachable!()
         }
-        fn post_text(&self, _: &str, _: &str, _: &str) -> Result<u16, String> {
+        fn post_text(&self, _: &str, _: &str, _: &str, _: &str) -> Result<u16, String> {
             unreachable!()
         }
         fn get(&self, url: &str) -> Result<u16, String> {

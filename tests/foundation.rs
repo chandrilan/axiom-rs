@@ -19,7 +19,7 @@ impl Http for MatrixDown {
         Err("connection refused".to_owned())
     }
 
-    fn post_text(&self, _: &str, _: &str, _: &str) -> Result<u16, String> {
+    fn post_text(&self, _: &str, _: &str, _: &str, _: &str) -> Result<u16, String> {
         Err("connection refused".to_owned())
     }
 

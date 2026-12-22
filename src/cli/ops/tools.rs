@@ -348,7 +348,7 @@ pub(in crate::cli) fn diagnose(
 }
 
 /// `axiom notify test [info|alert] [TEXT]`: a test message through the
-/// real channels. Only Matrix counts as success.
+/// real channels. Only the first one that is set up counts as success.
 pub(in crate::cli) fn notify_test(
     services: &Services,
     paths: &Paths,
@@ -368,20 +368,24 @@ pub(in crate::cli) fn notify_test(
     let http = UreqHttp::new();
     let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
     let channel = notifier.notify(level, "AXIOM test message", text, None);
+    let first = notifier.first_channel();
     match channel {
-        Channel::Matrix | Channel::Both => {
-            services.logger.info("Test message delivered via Matrix.");
+        channel if channel == first => {
+            services
+                .logger
+                .info(&format!("Test message delivered via {}.", first.title()));
             Ok(())
         }
+        Channel::Push if first == Channel::Mail => Err(Error::failure(
+            "E-mail delivery failed; the test message went out by push instead.",
+        )),
         Channel::Mail => Err(Error::failure(
             "Matrix delivery failed; the test message was sent by e-mail instead.",
         )),
         Channel::Push => Err(Error::failure(
             "Matrix and e-mail delivery failed; the test message went out by push instead.",
         )),
-        Channel::Nightly | Channel::None => {
-            Err(Error::failure("The test message could not be delivered."))
-        }
+        _ => Err(Error::failure("The test message could not be delivered.")),
     }
 }
 

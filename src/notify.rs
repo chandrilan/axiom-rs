@@ -1,4 +1,6 @@
 //! Notifications: Matrix first, then e-mail, then a file as last resort.
+//! Without Matrix (V-302) e-mail is the first channel, and ntfy carries every
+//! message that e-mail does not.
 //!
 //! Sending never fails: the result is the [`Channel`] that carried the
 //! message. The Matrix API is called directly over HTTP
@@ -111,7 +113,8 @@ impl Level {
 pub enum Channel {
     Matrix,
     Mail,
-    /// The independent last stage (ntfy, V-194): Matrix and mail both failed.
+    /// ntfy: the independent last stage (V-194), or the only channel that is
+    /// set up (V-302).
     Push,
     /// Both channels accepted it (`notify_both`).
     Both,
@@ -135,6 +138,17 @@ impl Channel {
             Self::None => "none",
         }
     }
+
+    /// The channel in a sentence of `notify test` and `nightly-sample`.
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Matrix => "Matrix",
+            Self::Mail => "e-mail",
+            Self::Push => "ntfy",
+            other => other.as_str(),
+        }
+    }
 }
 
 /// HTTP access, replaceable in tests.
@@ -146,12 +160,19 @@ pub trait Http: Send + Sync {
     /// Returns the transport error (no connection, timeout, TLS failure).
     fn put_json(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String>;
 
-    /// `POST`s `body` as plain text with high priority (an ntfy topic) and
-    /// returns the HTTP status code. `bearer` may be empty (no token).
+    /// `POST`s `body` as plain text to an ntfy topic with its `priority`
+    /// (`high`, `default`) and returns the HTTP status code. `bearer` may be
+    /// empty (no token).
     ///
     /// # Errors
     /// Returns the transport error (no connection, timeout, TLS failure).
-    fn post_text(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String>;
+    fn post_text(
+        &self,
+        url: &str,
+        bearer: &str,
+        priority: &str,
+        body: &str,
+    ) -> std::result::Result<u16, String>;
 
     /// `GET`s `url` and returns the HTTP status code (the sign of life for an
     /// outside service, V-028).
@@ -215,11 +236,17 @@ impl Http for UreqHttp {
             .map_err(|err| err.to_string())
     }
 
-    fn post_text(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String> {
+    fn post_text(
+        &self,
+        url: &str,
+        bearer: &str,
+        priority: &str,
+        body: &str,
+    ) -> std::result::Result<u16, String> {
         let mut request = self
             .agent
             .post(url)
-            .header("Priority", "high")
+            .header("Priority", priority)
             .header("Content-Type", "text/plain; charset=utf-8");
         if !bearer.is_empty() {
             request = request.header("Authorization", &format!("Bearer {bearer}"));
@@ -243,14 +270,16 @@ impl Http for UreqHttp {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub hostname: String,
+    /// Empty: no e-mail.
     pub email: String,
+    /// Empty: no Matrix (V-302); then the rooms and the token are empty too.
     pub matrix_url: String,
     pub room_info: String,
     pub room_alert: String,
     /// Empty: the version findings go to the info room.
     pub room_versions: String,
     pub matrix_token: String,
-    /// Empty: no independent last stage (V-194).
+    /// Empty: no ntfy (V-194).
     pub ntfy_url: String,
     pub ntfy_token: String,
 }
@@ -267,21 +296,37 @@ impl Settings {
                 .map(str::to_owned)
                 .ok_or_else(|| Error::config(format!("{key} is not set")))
         };
+        // `Config::load` made sure that one channel is complete.
+        let channel = |key: &str| config.text(key).unwrap_or_default().to_owned();
         Ok(Self {
             hostname: get("HOSTNAME")?,
-            // Only a service-node needs it; without it there is no mail channel.
-            email: config.text("EMAIL_ADDRESS").unwrap_or_default().to_owned(),
-            matrix_url: get("MATRIX_URL")?,
-            room_info: get("MATRIX_ROOM_INFO")?,
-            room_alert: get("MATRIX_ROOM_ALERT")?,
+            email: channel("EMAIL_ADDRESS"),
+            matrix_url: channel("MATRIX_URL"),
+            room_info: channel("MATRIX_ROOM_INFO"),
+            room_alert: channel("MATRIX_ROOM_ALERT"),
             room_versions: config
                 .text("MATRIX_ROOM_VERSIONS")
                 .unwrap_or_default()
                 .to_owned(),
-            matrix_token: get("MATRIX_TOKEN")?,
-            ntfy_url: config.text("NTFY_URL").unwrap_or_default().to_owned(),
-            ntfy_token: config.text("NTFY_TOKEN").unwrap_or_default().to_owned(),
+            matrix_token: channel("MATRIX_TOKEN"),
+            ntfy_url: channel("NTFY_URL"),
+            ntfy_token: channel("NTFY_TOKEN"),
         })
+    }
+
+    fn has_matrix(&self) -> bool {
+        !self.matrix_url.is_empty()
+    }
+
+    /// The channel a message takes while everything works.
+    fn first_channel(&self) -> Channel {
+        if self.has_matrix() {
+            Channel::Matrix
+        } else if self.email.is_empty() {
+            Channel::Push
+        } else {
+            Channel::Mail
+        }
     }
 }
 
@@ -692,6 +737,12 @@ impl<'a> Notifier<'a> {
         self.matrix_stopped.store(stopped, Ordering::Relaxed);
     }
 
+    /// The channel a message takes while everything works (V-302).
+    #[must_use]
+    pub fn first_channel(&self) -> Channel {
+        self.settings.first_channel()
+    }
+
     /// Sends a message: Matrix, else e-mail, else a file. Never fails.
     pub fn notify(&self, level: Level, subject: &str, text: &str, html: Option<&str>) -> Channel {
         // A message about an interruption must still go out.
@@ -818,7 +869,9 @@ impl<'a> Notifier<'a> {
         html: Option<&str>,
         number: u32,
     ) -> Channel {
-        let matrix_stopped = self.matrix_stopped.load(Ordering::Relaxed);
+        let matrix = self.settings.has_matrix();
+        // Without Matrix nothing failed that the mail would have to explain.
+        let matrix_stopped = !matrix || self.matrix_stopped.load(Ordering::Relaxed);
         if !matrix_stopped && self.send_matrix(level, subject, text, html, number) {
             return Channel::Matrix;
         }
@@ -831,7 +884,8 @@ impl<'a> Notifier<'a> {
         // V-194, V-242: `mail` only says that the local mail server took the
         // message, and that hangs on the same server as Matrix. An alert goes
         // to the independent push stage as well; twice is better than never.
-        let push = level.is_alert() && self.send_push(subject, text);
+        // Without Matrix it also carries what the mail did not (V-302).
+        let push = (level.is_alert() || (!matrix && !mail)) && self.send_push(level, subject, text);
         if mail {
             Channel::Mail
         } else if push {
@@ -841,13 +895,15 @@ impl<'a> Notifier<'a> {
         }
     }
 
-    fn send_push(&self, subject: &str, text: &str) -> bool {
+    fn send_push(&self, level: Level, subject: &str, text: &str) -> bool {
         let url = &self.settings.ntfy_url;
         if url.is_empty() {
             return false;
         }
         let body = format!("[axiom {}] {subject}\n\n{text}", self.settings.hostname);
-        match self.http.post_text(url, &self.settings.ntfy_token, &body) {
+        let priority = if level.is_alert() { "high" } else { "default" };
+        let token = &self.settings.ntfy_token;
+        match self.http.post_text(url, token, priority, &body) {
             Ok(status) if (200..300).contains(&status) => true,
             Ok(status) => {
                 self.logger.warn(&format!(
@@ -863,25 +919,31 @@ impl<'a> Notifier<'a> {
         }
     }
 
-    /// Announces on both channels at once (Matrix info room and e-mail),
-    /// even during the nightly run. Succeeds if at least one accepts.
+    /// Announces on both channels at once (Matrix info room and e-mail;
+    /// without Matrix ntfy and e-mail), even during the nightly run. Succeeds
+    /// if at least one accepts.
     pub fn notify_both(&self, subject: &str, text: &str) -> Channel {
         let subject = self.clean_subject(subject);
         let text = self.logger.redactor().apply(text);
         let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
-        let matrix = self.send_matrix(Level::Info, &subject, &text, None, number);
-        if !matrix {
-            self.logger
-                .warn("The announcement could not be delivered via Matrix.");
-        }
+        let (first, other) = if self.settings.has_matrix() {
+            let sent = self.send_matrix(Level::Info, &subject, &text, None, number);
+            if !sent {
+                self.logger
+                    .warn("The announcement could not be delivered via Matrix.");
+            }
+            (sent, Channel::Matrix)
+        } else {
+            (self.send_push(Level::Info, &subject, &text), Channel::Push)
+        };
         let mail = self.send_mail(Level::Info, &subject, &text);
-        if !mail {
+        if !mail && !self.settings.email.is_empty() {
             self.logger
                 .warn("The announcement could not be delivered by e-mail.");
         }
-        let channel = match (matrix, mail) {
+        let channel = match (first, mail) {
             (true, true) => Channel::Both,
-            (true, false) => Channel::Matrix,
+            (true, false) => other,
             (false, true) => Channel::Mail,
             (false, false) => {
                 self.keep_undelivered(Level::Info, &subject, &text, number);

@@ -28,10 +28,10 @@ axiom --version
 axiom setup                  # /etc/axiom, /var/lib/axiom, /var/log/axiom, systemd units
 ```
 
-Then fill in the two files in `/etc/axiom/` (see [configuration.md](configuration.md)):
+Then fill in the two files in `/etc/axiom/` (to copy: the [smallest configuration](configuration.md#smallest-configuration)):
 
 - `config.toml`: settings and lists
-- `secrets.toml`: secrets (`BORG_PASSPHRASE`, `MATRIX_TOKEN`, …), mode 0600
+- `secrets.toml`: secrets (`BORG_PASSPHRASE`, …), mode 0600
 
 ```sh
 axiom check --config         # configuration (syntax, permissions, values) and lists (targets, Compose files, URLs)
@@ -46,7 +46,7 @@ The tick and the monitor are two systemd timers (every minute and every 10 minut
 
 ## Raspberry Pi
 
-The same binary for `aarch64`, used the same way: `axiom setup`, `config.toml` with `ROLES = ["storage-node"]` and `OFFSITE_TARGET`, `secrets.toml` with the Matrix token, then `axiom setup --enable-timers`. The tick starts `storage-pull` (every 15 minutes), `storage-scrub` (on the 1st at 06:00) and `storage-apt` (06:00, apt updates without reboot; switch `unattended-upgrades` off afterwards: `sudo systemctl disable --now apt-daily-upgrade.timer`). After a reboot, `disk-check --boot` reports the last state before it. The monitor also watches the backup disk; there is no nightly run on the Pi. It needs no open ports and never reboots on its own.
+The same binary for `aarch64`, used the same way: `axiom setup`, `config.toml` with `ROLES = ["storage-node"]` and `OFFSITE_TARGET`, a [message channel](configuration.md#message-channels), then `axiom setup --enable-timers`. The tick starts `storage-pull` (every 15 minutes), `storage-scrub` (on the 1st at 06:00) and `storage-apt` (06:00, apt updates without reboot; switch `unattended-upgrades` off afterwards: `sudo systemctl disable --now apt-daily-upgrade.timer`). After a reboot, `disk-check --boot` reports the last state before it. The monitor also watches the backup disk; there is no nightly run on the Pi. It needs no open ports and never reboots on its own.
 
 ## Updating
 

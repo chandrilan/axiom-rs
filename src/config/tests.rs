@@ -47,7 +47,7 @@ MONITOR_THRESHOLD = "three"
     assert_eq!(err.exit_code(), 3);
     let text = err.to_string();
     assert!(
-        text.contains("Configuration is invalid (11 problem(s))"),
+        text.contains("Configuration is invalid (10 problem(s))"),
         "{text}"
     );
     assert!(text.contains("HOSTNAME: has an invalid format"));
@@ -221,16 +221,41 @@ OFFSITE_TARGET = "puller@server.example.org"
     let config = Config::from_tables(&table(local), &table(secret)).unwrap();
     assert!(config.roles().has(crate::roles::Role::Storage));
     assert!(!config.roles().has(crate::roles::Role::Service));
-    // The same machine as a service-node would lack three settings.
+    // The same machine as a service-node would lack two settings.
     let both = local.replace("[\"storage-node\"]", "[\"service-node\", \"storage-node\"]");
     let err = Config::from_tables(&table(&both), &table(secret)).unwrap_err();
     let text = err.to_string();
-    for key in ["EMAIL_ADDRESS", "BORG_REPO", "BORG_PASSPHRASE"] {
+    for key in ["BORG_REPO", "BORG_PASSPHRASE"] {
         assert!(
             text.contains(&format!("{key}: is required but empty")),
             "{text}"
         );
     }
+}
+
+#[test]
+fn one_message_channel_is_enough_and_matrix_needs_all_its_settings() {
+    // V-302.
+    let load = |channel: &str, token: &str| {
+        let local = format!(
+            "CONFIG_VERSION = 1\nROLES = [\"service-node\"]\nHOSTNAME = \"srv\"\nBORG_REPO = \"/b\"\n{channel}"
+        );
+        let secret = format!("BORG_PASSPHRASE = \"passphrase-1\"\n{token}");
+        Config::from_tables(&table(&local), &table(&secret))
+            .map_or_else(|err| err.to_string(), |_| String::new())
+    };
+    assert_eq!(load("NTFY_URL = \"https://ntfy.example.org/t\"", ""), "");
+    assert_eq!(load("EMAIL_ADDRESS = \"me@example.org\"", ""), "");
+    // What `axiom setup` writes: every key, all empty.
+    let none = load("MATRIX_URL = \"\"\nNTFY_URL = \"\"", "MATRIX_TOKEN = \"\"");
+    assert!(
+        none.contains("(1 problem(s))") && none.contains("no message channel"),
+        "{none}"
+    );
+    let mail = "EMAIL_ADDRESS = \"me@example.org\"\nMATRIX_URL = \"https://m.example.org\"";
+    let half = load(mail, "MATRIX_TOKEN = \"syt_abcdef123456\"");
+    assert!(half.contains("(2 problem(s))"), "{half}");
+    assert!(half.contains("MATRIX_ROOM_INFO: is required") && half.contains("MATRIX_ROOM_ALERT"));
 }
 
 #[test]
@@ -272,4 +297,22 @@ fn aio_is_on_unless_it_is_switched_off() {
     assert!(with(""));
     assert!(with("AIO_ENABLED = true"));
     assert!(!with("AIO_ENABLED = false"));
+}
+
+#[test]
+fn the_smallest_configuration_of_the_docs_is_valid() {
+    // V-302: what people copy must load.
+    let docs = include_str!("../../docs/configuration.md");
+    let part = docs
+        .split("\n## Smallest configuration")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .unwrap();
+    let blocks: Vec<&str> = part
+        .split("```toml\n")
+        .skip(1)
+        .filter_map(|block| block.split("```").next())
+        .collect();
+    let config = Config::from_tables(&table(blocks[0]), &table(blocks[1])).unwrap();
+    assert!(config.unknown_keys().is_empty() && !config.aio_enabled());
 }

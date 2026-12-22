@@ -9,7 +9,9 @@ pub mod parse;
 mod schema;
 mod validate;
 
-pub use schema::{CONFIG_VERSION, Kind, RANGES, SCHEMA, Scope, Setting, Type, find, range};
+pub use schema::{
+    CONFIG_VERSION, Kind, RANGES, SCHEMA, Scope, Setting, Type, find, missing_channel, range,
+};
 
 use crate::error::{Error, Result};
 use crate::fsutil::{self, OwnerCheck};
@@ -121,6 +123,10 @@ impl Config {
                 Err(reason) => problems.push(format!("{}: {reason}", setting.key)),
             }
         }
+        problems.extend(missing_channel(|key| {
+            let raw = local.get(key).or_else(|| secret.get(key));
+            raw.is_some_and(|raw| raw.as_str() != Some(""))
+        }));
         for setting in SCHEMA.iter().filter(|s| s.kind == Kind::Secret) {
             // A secret under six characters is never hidden in logs (V-041).
             if let Some(Value::Text(text)) = config.values.get(setting.key)
