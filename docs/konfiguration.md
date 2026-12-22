@@ -78,10 +78,10 @@ ignore_units = ["backup-old.timer"]               # fehlgeschlagene systemd-Unit
 
 [monitor]
 containers = ["caddy"]                            # weitere Schlüssel: services, ignore_container,
-                                                  # [[monitor.http]]
+                                                  # log_containers, log_ignore, [[monitor.http]]
 ```
 
-Ein unbekannter Schlüssel, ein Doppelter oder eine leere Pflichtliste ist ein Fehler mit Pfad und Index.
+Ein unbekannter Schlüssel, ein Doppelter oder eine leere Pflichtliste ist ein Fehler mit Pfad und Index. Die Prüfung der Container-Logs ist aus, bis `[monitor] log_containers` Container nennt; sie meldet Fehler- und Warnzeilen der letzten 24 Stunden, `log_ignore` (reguläre Ausdrücke) nimmt Bekanntes aus. `axiom monitor log-sample 7d` zeigt vorher, was die Logs wirklich enthalten.
 
 ## Dienste (`services.toml`)
 

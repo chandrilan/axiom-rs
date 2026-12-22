@@ -148,6 +148,20 @@ fn check_lists(
     }
 }
 
+/// `axiom monitor log-sample`: the grouped error and warning lines of the
+/// watched logs (see `monitor::checks::logs`).
+pub(in crate::cli) fn log_sample(paths: &Paths, since: &str) -> String {
+    use crate::monitor::checks::logs;
+    let list = crate::monitor::MonitorList::from_config(&crate::lists::config_file(paths));
+    let containers: Vec<String> = if list.log_containers.is_empty() {
+        logs::DEFAULT_CONTAINERS.map(str::to_owned).to_vec()
+    } else {
+        list.log_containers
+    };
+    let runner = SystemRunner::with_path(PRODUCTION_PATH);
+    logs::sample(&runner, &containers, since)
+}
+
 #[cfg(test)]
 mod tests {
     use super::check_lists;

@@ -24,6 +24,11 @@ pub struct MonitorList {
     pub containers: Vec<String>,
     pub services: Vec<String>,
     pub ignore_containers: Option<Regex>,
+    /// Containers whose log is searched for errors and warnings (V-034).
+    /// Empty: the log check is off.
+    pub log_containers: Vec<String>,
+    /// Log lines (after the fingerprint is taken) that are known and quiet.
+    pub log_ignore: Vec<Regex>,
     pub problem: Option<String>,
 }
 
@@ -115,6 +120,7 @@ impl MonitorList {
                     Some("monitor.ignore_container: invalid ignore-container entry".to_owned());
             }
         }
+        self.read_log_settings(monitor);
         match monitor.get("http") {
             None => {}
             Some(toml::Value::Array(items)) => {
@@ -132,10 +138,65 @@ impl MonitorList {
         if let Some(key) = monitor.keys().find(|k| {
             !matches!(
                 k.as_str(),
-                "containers" | "services" | "ignore_container" | "http"
+                "containers"
+                    | "services"
+                    | "ignore_container"
+                    | "http"
+                    | "log_containers"
+                    | "log_ignore"
             )
         }) {
             self.problem = Some(format!("monitor.{key}: unknown key"));
+        }
+    }
+
+    fn read_log_settings(&mut self, monitor: &toml::Table) {
+        let strings = |key: &str| -> Result<Vec<String>, String> {
+            match monitor.get(key) {
+                None => Ok(Vec::new()),
+                Some(toml::Value::Array(items)) => items
+                    .iter()
+                    .enumerate()
+                    .map(|(n, item)| {
+                        item.as_str()
+                            .filter(|v| !v.is_empty())
+                            .map(str::to_owned)
+                            .ok_or_else(|| format!("monitor.{key}[{}]: invalid entry", n + 1))
+                    })
+                    .collect(),
+                Some(_) => Err(format!("monitor.{key} must be an array of strings")),
+            }
+        };
+        match strings("log_containers") {
+            Ok(names) => {
+                for (n, name) in names.iter().enumerate() {
+                    if name_ok(name, true, "_.-", 255) {
+                        self.log_containers.push(name.clone());
+                    } else {
+                        self.problem = Some(format!(
+                            "monitor.log_containers[{}]: invalid container entry",
+                            n + 1
+                        ));
+                    }
+                }
+            }
+            Err(message) => self.problem = Some(message),
+        }
+        match strings("log_ignore") {
+            Ok(patterns) => {
+                for (n, pattern) in patterns.iter().enumerate() {
+                    match Regex::new(pattern) {
+                        Ok(re) => self.log_ignore.push(re),
+                        Err(_) => {
+                            self.problem = Some(format!(
+                                "monitor.log_ignore[{}]: invalid regular expression",
+                                n + 1
+                            ));
+                        }
+                    }
+                }
+            }
+            Err(message) => self.problem = Some(message),
         }
     }
 

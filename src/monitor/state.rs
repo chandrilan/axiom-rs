@@ -1,7 +1,7 @@
 //! The state machine: failure counters, thresholds, reminders, recovery and
 //! delivery of the messages; plus `status`, `hold` and `release`.
 
-use super::checks::system;
+use super::checks::{logs, system};
 use super::{CheckResult, Settings};
 use crate::error::{Error, Result};
 use crate::fsutil;
@@ -342,7 +342,13 @@ struct Cause {
 const CAUSES: [Cause; 2] = [
     Cause {
         root: "docker:daemon",
-        follow: &["docker:", system::CONTAINER, system::STACK, system::HTTP],
+        follow: &[
+            "docker:",
+            system::CONTAINER,
+            system::STACK,
+            system::HTTP,
+            logs::LOG,
+        ],
     },
     Cause {
         root: "run:missed",

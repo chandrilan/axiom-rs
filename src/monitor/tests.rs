@@ -2835,3 +2835,31 @@ fn stop_keeps_a_longer_hold_and_start_lifts_only_its_own() {
     );
     assert!(held().contains("monitor-hold: until 2026-12-10 19:38:20\n"));
 }
+
+#[test]
+fn container_logs_with_errors_or_unreadable_are_findings() {
+    let b = server();
+    b.runner.route(
+        "docker logs --since 24h --tail 5000 noisy",
+        crate::exec::Output::exited(0, "time=\"x\" level=error msg=\"boom\"\n", ""),
+    );
+    b.runner.route(
+        "docker logs --since 24h --tail 5000 quiet",
+        crate::exec::Output::exited(0, "level=info msg=\"fine\"\n", ""),
+    );
+    b.runner.route(
+        "docker logs --since 24h --tail 5000 gone",
+        crate::exec::Output::exited(1, "", "No such container"),
+    );
+    let mut ctx = context(&b, NOW, false);
+    let list = &mut std::sync::Arc::get_mut(&mut ctx).unwrap().list;
+    list.log_containers = vec!["noisy".to_owned(), "quiet".to_owned(), "gone".to_owned()];
+    let results = checks::logs::logs(&ctx);
+    assert_eq!(results.len(), 3);
+    assert!(
+        detail(&results, "log:noisy")
+            .starts_with("1 error/warning line(s) in 1 kind(s) within 24h")
+    );
+    assert!(find(&results, "log:quiet").ok);
+    assert!(detail(&results, "log:gone").contains("cannot be read"));
+}

@@ -456,7 +456,8 @@ pub(super) const COMMANDS: &[Command] = &[
                 "expect-load DURATION|off [--reason TEXT]",
                 "Wanted high load (an import): alarm only above twice the limit"
             ),
-            ("run [--dry-run]", "Run all checks now")
+            ("run [--dry-run]", "Run all checks now"),
+            ("log-sample [SINCE]", "Errors of the watched logs (24h, 7d)")
         ],
         [
             "sudo axiom monitor hold 120",

@@ -4,6 +4,7 @@
 
 mod disk;
 mod files;
+pub mod logs;
 pub(crate) mod system;
 mod versions;
 
@@ -203,6 +204,9 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
     ];
     if ctx.paths.versions_dir().is_dir() {
         jobs.push(("versions".into(), Box::new(versions::versions)));
+    }
+    if !ctx.list.log_containers.is_empty() {
+        jobs.push(("logs".into(), Box::new(logs::logs)));
     }
     let mut hosts: Vec<String> = Vec::new();
     for entry in &ctx.list.http {
