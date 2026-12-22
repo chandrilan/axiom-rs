@@ -66,7 +66,7 @@ fn the_help_lists_the_night_the_tick_and_the_recovery() {
 #[test]
 fn the_new_commands_are_listed_in_the_help() {
     for (command, line) in [
-        ("state", "state show [--json]"),
+        ("status", "status --state [--json]"),
         ("status", "status --json"),
         ("storage", "storage scrub --dry-run"),
         ("disk-check", "disk-check --boot"),

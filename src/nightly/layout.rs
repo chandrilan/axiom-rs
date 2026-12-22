@@ -410,7 +410,7 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         let major = |v: &str| v.split('.').next().map(str::to_owned);
         if major(&c.nextcloud_old) != major(&c.nextcloud_new) {
             c.hints.push(format!(
-                "Nextcloud {} → {} (major jump; 'axiom upgrade-notes nextcloud')",
+                "Nextcloud {} → {} (major jump; 'axiom versions notes nextcloud')",
                 c.nextcloud_old, c.nextcloud_new
             ));
         }

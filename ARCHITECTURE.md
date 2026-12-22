@@ -32,7 +32,7 @@ Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwur
 | `notify` | Matrix direkt per HTTP (`Http`-Schnittstelle, `UreqHttp` echt), dann E-Mail (`mail`), dann Datei in `undelivered/`; ein Alarm, den Matrix nicht annimmt, geht zusätzlich an ntfy (`NTFY_URL`); ein Alarm trägt seinen Grund (`Why`, V-235), der Dämpfung und Weg bestimmt; Sammeln für die Nachtmeldung über zwei Senken (Info in die Fakten, Alarme in `nightly::alerts`, V-234) |
 | `sent` | Verlauf der zugestellten Meldungen (Ereignis `msg`: Stufe, Betreff, Kanal) und die Auswertung `axiom notify history` (V-232) |
 | `schedule` | Zeitplan-Ausdrücke, Slots (Sommerzeit-fest), Nachholfenster, `decide` (reine Funktion je Job) |
-| `cli` | Argumente, Hilfe, Version, `config validate`, `health`, `history show`, `monitor`; `Clock` (Zeit und Zone als Parameter); `cli::ops` baut die echten Dienste (Log, Meldungen, Prozessaufruf); die Befehle liegen in `cli/ops/` je Gruppe (monitoring, backup, updates, system, nightly, offsite, tools, install) |
+| `cli` | Argumente, Hilfe, Version, `check --config`, `health`, `history show`, `monitor`; `Clock` (Zeit und Zone als Parameter); `cli::ops` baut die echten Dienste (Log, Meldungen, Prozessaufruf); die Befehle liegen in `cli/ops/` je Gruppe (monitoring, backup, updates, system, nightly, offsite, tools, install) |
 | `registry` | Verzeichnis aller Zustands-, Lauf- und Logdateien und Sperren mit Besitzer; ein Test findet Dateinamen im Quelltext, die dort fehlen; `check` meldet unbekannte Dateien |
 | `health` | Gesundheitsprüfung: SMART, RAID, Kernel-Log in einem Zustandsmodell (`health-state.tsv`), Alarm nur bei neu oder verschärft; Anzeige |
 | `monitor` | Überwachung: `checks` (alle Prüfungen, Ergebnisse je Schlüssel `<Bereich>:<Ding>`, parallel, nur lesend), `state` (Zähler, Schwelle, Erinnerung, Entwarnung, Zustellung, `status`/`hold`/`release`), `run` (Ruhezeiten, Sperre, Lauf, Trockenlauf), `list` (`[monitor]` aus `config.toml`), `settings`; die AIO-Abfrage kommt als `AioState` von außen (ein Aufruf, der erst bei Bedarf läuft) |
@@ -59,22 +59,22 @@ Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwur
 | `logrotate` | Rotation von `axiom.log` und `cron.log` (2 MiB, 30 gzip-Stände, 30 Tage), vor jedem Befehl |
 | `diagnose` | `diagnose [--print]`: geschwärzter Export (erst schwärzen, dann kürzen) |
 | `stateformat` | Formatnummer des Zustandsverzeichnisses; ein neuerer Stand wird verweigert (V-030) |
-| `upgrade_notes` | `upgrade-notes [Bereich]`: die Listen aus `docs/major-upgrades.md`, eingebettet |
+| `upgrade_notes` | `versions notes [Bereich]`: die Listen aus `docs/major-upgrades.md`, eingebettet |
 | `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
 | `apps` | `apps update [--now]`: wöchentliche Nextcloud-App-Updates am festgelegten Wochentag, danach täglich bis zum Erfolg (`apps-last-success`); `updates run` ruft es am Ende auf |
-| `borgcheck` | `borg check [--full\|--quick]`: Prüfung des Borg-Repositorys, danach Restore-Stichprobe |
+| `borgcheck` | `backup check [--full\|--quick]`: Prüfung des Borg-Repositorys, danach Restore-Stichprobe |
 | `progress` | Beobachtung langer Borg-/AIO-Aufrufe (V-171): Zustand aus `/proc`, Stillstandsalarm nach 30 Minuten, Zeile in `status` |
 | `offsite` | Server-Seite der Zweitkopie: `offsite serve` (erzwungener SSH-Befehl des Pull-Benutzers, gibt `rrsync` die echte Ein- und Ausgabe; nimmt mit `axiom-result …` das Ergebnis des Pi entgegen, `last-pi-result`) und `offsite check` |
 | `nightly::report` | Der Nachtbericht wartet auf die Offsite-Kopie (V-189): Zustand `night-report`, betreut vom Monitor, vom Ergebnis des Pi und vom nächsten Nachtlauf |
 | `ui`, `egg` | Terminal-Ausgabe (V-079): Marken, Farben, Laufuhr und Live-Zeile nur auf einem farbfähigen Terminal, sonst zeilenorientiert; `egg` hält die stillen Easter Eggs (nie in Logs, Meldungen, JSON) |
 | `roles` | Rollen `service-node` und `storage-node` (V-078): Pflichtschlüssel, Standard-Jobs, Timer, `check`, `status` |
-| `pi` | Die Jobs des storage-node als Unterbefehle (`storage pull`, `storage scrub`, `storage accept`, `disk-check --boot`); gleiche Konfiguration und gleicher Meldeweg wie überall; `pi::message` gestaltet die Meldungen, `pi::pull` zählt Fehlschläge in `/var/lib/offsite-pull/failures` (V-188) |
+| `pi` | Die Jobs des storage-node als Unterbefehle (`storage pull`, `storage scrub`, `disk-check --boot`); gleiche Konfiguration und gleicher Meldeweg wie überall; `pi::message` gestaltet die Meldungen, `pi::pull` zählt Fehlschläge in `/var/lib/offsite-pull/failures` (V-188) |
 | `selfupdate` | `self-update`: Release holen, SHA-256 und Selbsttest prüfen, Datei per Hardlink und `rename` tauschen, `axiom.prev` als Rückfall |
 | `signals` | HUP, INT, TERM werden nur vermerkt; der Prozess-Läufer stoppt das laufende Programm und liefert Exit 128 + Signal |
 | `signups` | Anmeldeseite: Meldungen aus der Warteschlange, wöchentlicher Neubau (standardmäßig aus) |
-| `tools` | `tools check`/`status`: Versionen der Kernwerkzeuge, SMART-Daemon |
+| `tools` | `versions tools [check]`: Versionen der Kernwerkzeuge, SMART-Daemon |
 | `dryrun` | Pläne für `--dry-run`: sammelt Tatsachen, bewertet sie, ändert nichts |
-| `stateview` | `state show [--json]`: alle Zustandsdateien lesbar anzeigen |
+| `stateview` | `status --state [--json]`: alle Zustandsdateien lesbar anzeigen |
 | `smartctl`, `dockerps`, `failedunits` | Parser für `smartctl -j`, `docker ps --format json`, `systemctl --failed`; unbekanntes Format ist ein Fehler, nie stilles „gesund“ |
 | `plain`, `banner` | einfache Zahlenprüfung; die Krabbe bei `--version` auf einem Terminal |
 

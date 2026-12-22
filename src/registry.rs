@@ -76,7 +76,7 @@ pub const ITEMS: &[Item] = &[
         "pi-disk",
         State,
         "monitor",
-        "last SMART and Btrfs readings of the backup disk and the accepted values (`storage accept`)",
+        "last SMART and Btrfs readings of the backup disk and the accepted values (`health accept`)",
     ),
     item(
         "versions-cache",

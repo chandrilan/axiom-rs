@@ -1,4 +1,4 @@
-//! `axiom tools check` and `axiom tools status`: the quarterly review of the
+//! `axiom tools check` and `axiom versions tools`: the quarterly review of the
 //! external core tools and the check of the SMART daemon.
 //!
 //! AXIOM only records and reports; it never upgrades anything.
@@ -283,7 +283,7 @@ impl Tools<'_> {
                 None,
             );
             env.notify.notify(
-                Level::Alert(Why::ActionNeeded("axiom tools status")),
+                Level::Alert(Why::ActionNeeded("axiom versions tools")),
                 "AXIOM tool check found a problem",
                 &format!("{problems}{}", raised.note()),
                 None,

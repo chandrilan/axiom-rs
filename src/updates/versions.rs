@@ -13,7 +13,7 @@ impl Updates<'_> {
         for jump in versions::night_jumps(self.env.runner, self.env.paths, &components) {
             let kind = if jump.major { "major" } else { "minor" };
             let notes = if crate::upgrade_notes::has(&jump.id) {
-                format!("; 'axiom upgrade-notes {}'", jump.id)
+                format!("; 'axiom versions notes {}'", jump.id)
             } else {
                 String::new()
             };

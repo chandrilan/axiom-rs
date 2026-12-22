@@ -105,7 +105,7 @@ pub(in crate::cli) fn restore(
     )
 }
 
-/// `axiom borg check [--full|--quick]`.
+/// `axiom backup check [--full|--quick]`.
 pub(in crate::cli) fn borg_check(
     services: &Services,
     paths: &Paths,

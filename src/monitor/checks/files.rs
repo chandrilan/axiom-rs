@@ -681,7 +681,7 @@ fn borg_result(ctx: &Ctx) -> CheckResult {
         "failed" => CheckResult::fail_now(
             &key,
             &format!(
-                "the last repository check failed {} h ago; run 'axiom borg check' after fixing it",
+                "the last repository check failed {} h ago; run 'axiom backup check' after fixing it",
                 age / 3600
             ),
         )

@@ -262,7 +262,7 @@ fn results(kept: &Kept) -> Vec<CheckResult> {
         CheckResult::fail_now(
             "pi:smart-counters",
             &format!(
-                "SMART counters of the backup disk rose: {}; check the disk and its cable (accept the new values with \"axiom storage accept\")",
+                "SMART counters of the backup disk rose: {}; check the disk and its cable (accept the new values with \"axiom health accept\")",
                 rises.join(", ")
             ),
         )
@@ -277,7 +277,7 @@ fn results(kept: &Kept) -> Vec<CheckResult> {
         (Some(sum), Some(before), None) if sum > before => CheckResult::fail_now(
             "pi:btrfs",
             &format!(
-                "the Btrfs error counters of the backup disk rose from {before} to {sum} (accept the new value with \"axiom storage accept\")"
+                "the Btrfs error counters of the backup disk rose from {before} to {sum} (accept the new value with \"axiom health accept\")"
             ),
         ),
         _ => CheckResult::ok("pi:btrfs"),
@@ -304,7 +304,7 @@ fn write_dump(ctx: &Ctx, mounted: bool) {
     let _ = crate::fsutil::write_atomic(&dir.join("last-dump"), body.as_bytes(), 0o600);
 }
 
-/// `axiom storage accept`: the readings of today are the accepted values.
+/// `axiom health accept`: the readings of today are the accepted values.
 pub(crate) fn accept(paths: &crate::paths::Paths) {
     let path = state_file(paths, FILE);
     let Ok(text) = std::fs::read_to_string(&path) else {

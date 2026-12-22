@@ -25,22 +25,12 @@ pub(super) struct Command {
     kind: Kind,
 }
 
-impl Command {
-    /// True for an older name that `help --all` lists under its new form.
-    #[cfg(test)]
-    pub(super) fn is_older(&self) -> bool {
-        self.kind == Kind::Older
-    }
-}
-
 /// Where a command shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Normal,
     /// Started by timers, jobs and SSH (`help --all`).
     Internal,
-    /// An older name that still works; shown under `help --all` only.
-    Older,
 }
 
 macro_rules! command {
@@ -59,22 +49,7 @@ macro_rules! command {
     };
     (@kind) => { Kind::Normal };
     (@kind internal) => { Kind::Internal };
-    (@kind older) => { Kind::Older };
 }
-
-/// The older names of the commands that were regrouped (V-091); they keep
-/// working, `help --all` names them.
-const ALIASES: &[(&str, &str)] = &[
-    (
-        "borg check [--quick|--full]",
-        "backup check [--quick|--full]",
-    ),
-    ("aio status", "backup aio"),
-    ("start aio", "aio start"),
-    ("stop aio", "aio stop"),
-    ("aio backup [--dry-run]", "backup aio run [--dry-run]"),
-    ("disk-check --boot", "storage check --boot"),
-];
 
 /// The groups in the order of the overview.
 const GROUPS: [&str; 7] = [
@@ -95,6 +70,7 @@ pub(super) const COMMANDS: &[Command] = &[
         "State of everything at a glance",
         [
             ("", "Boot, runs, backups, incidents, services, schedules"),
+            ("--state [--json]", "All state files, readable"),
             ("--json", "The same as JSON")
         ],
         ["sudo axiom status"]
@@ -104,8 +80,14 @@ pub(super) const COMMANDS: &[Command] = &[
         "LOOK (changes nothing unless said)",
         BOTH,
         "Is everything installed and configured?",
-        [("", "Tools, settings, lists, directories, systemd units")],
-        ["sudo axiom check"]
+        [
+            ("", "Tools, settings, lists, directories, systemd units"),
+            (
+                "--config",
+                "Only the configuration (syntax, rights, values) and the lists"
+            )
+        ],
+        ["sudo axiom check", "sudo axiom check --config"]
     ),
     command!(
         "health",
@@ -140,17 +122,6 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom history show --days 2"]
     ),
     command!(
-        "state",
-        "LOOK (changes nothing unless said)",
-        BOTH,
-        "All state files, readable",
-        [
-            ("", "Show them (same as 'state show')"),
-            ("show [--json]", "Show them, optionally as JSON")
-        ],
-        []
-    ),
-    command!(
         "diagnose",
         "LOOK (changes nothing unless said)",
         BOTH,
@@ -178,21 +149,33 @@ pub(super) const COMMANDS: &[Command] = &[
     command!(
         "updates",
         "NIGHTLY RUN AND UPDATES",
-        SERVER,
-        "apt, Docker and container updates",
+        BOTH,
+        "apt and containers (the Pi: apt only)",
         [
-            ("", "Same as 'updates check'"),
-            ("check", "Check the preconditions; changes nothing"),
+            (
+                "",
+                "Same as 'updates check'; on the Pi as 'updates simulate'"
+            ),
+            ("check", "Server: check the preconditions; changes nothing"),
             ("simulate", "Show the apt changes; installs nothing"),
-            ("pull", "Pull container images; containers keep running"),
+            (
+                "pull",
+                "Server: pull container images; containers keep running"
+            ),
             (
                 "run [--dry-run]",
-                "Apply the allowed updates and restart containers"
+                "Apply the allowed updates; on the server restart containers"
             ),
-            ("run --only|--skip KINDS", "KINDS: system,containers"),
-            ("rollback", "Show the old images kept for a way back")
+            (
+                "run --only|--skip KINDS",
+                "KINDS: system,containers (the Pi has system only)"
+            ),
+            (
+                "history",
+                "Server: the old images kept for a way back (shows only)"
+            )
         ],
-        ["sudo axiom updates run --only containers"]
+        ["sudo axiom updates run --only system"]
     ),
     command!(
         "apps",
@@ -208,18 +191,6 @@ pub(super) const COMMANDS: &[Command] = &[
             ("update --dry-run", "Show what would happen")
         ],
         ["sudo axiom apps update --now"]
-    ),
-    command!(
-        "apt",
-        "NIGHTLY RUN AND UPDATES",
-        BOTH,
-        "System packages (apt) on their own",
-        [
-            ("", "Same as 'apt run --dry-run'"),
-            ("run", "Install the apt updates; never restarts"),
-            ("run --dry-run", "Show the plan and the decision")
-        ],
-        ["sudo axiom apt run --dry-run"]
     ),
     command!(
         "reboot",
@@ -250,11 +221,9 @@ pub(super) const COMMANDS: &[Command] = &[
                 "coverage --ignore /PATH \"REASON\"",
                 "Exclude a path from that list on purpose"
             ),
-            ("check", "Check the Borg repositories; depth by date"),
+            ("check", "Check the Borg repository; depth by date"),
             ("check --quick", "Faster check"),
-            ("check --full", "Full check (takes long)"),
-            ("aio", "State of Nextcloud AIO (same as 'aio status')"),
-            ("aio run [--dry-run]", "Run and verify the AIO daily backup")
+            ("check --full", "Full check (takes long)")
         ],
         ["sudo axiom backup run --dry-run"]
     ),
@@ -292,19 +261,6 @@ pub(super) const COMMANDS: &[Command] = &[
         ]
     ),
     command!(
-        "borg",
-        "BACKUP AND SNAPSHOTS",
-        SERVER,
-        "Check the Borg repositories",
-        [
-            ("check", "Check both; depth by date"),
-            ("check --quick", "Faster check"),
-            ("check --full", "Full check (takes long)")
-        ],
-        ["sudo axiom borg check --quick"],
-        older
-    ),
-    command!(
         "aio",
         "BACKUP AND SNAPSHOTS",
         SERVER,
@@ -314,8 +270,7 @@ pub(super) const COMMANDS: &[Command] = &[
             ("status", "State of AIO (exit 1 unless ready)"),
             ("backup [--dry-run]", "Run and verify the AIO daily backup")
         ],
-        ["sudo axiom aio status"],
-        older
+        ["sudo axiom aio status"]
     ),
     command!(
         "start",
@@ -380,23 +335,18 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Check disk, key and server and show the retention plan; transfers nothing"
             ),
             ("scrub", "Btrfs scrub of the backup disk"),
-            ("scrub --dry-run", "Show what the scrub would do"),
-            (
-                "accept",
-                "Same as 'health accept' on the Pi (the older name)"
-            ),
-            ("check --boot", "The report after a restart")
+            ("scrub --dry-run", "Show what the scrub would do")
         ],
         ["sudo axiom storage pull"]
     ),
     command!(
         "disk-check",
-        "SECOND COPY (offsite)",
+        "INTERNAL",
         BOTH,
-        "The report after a restart (the watch over the disk runs in the monitor)",
+        "Report after a restart (by the tick)",
         [("--boot", "The report after a restart")],
-        ["sudo axiom disk-check --boot"],
-        older
+        [],
+        internal
     ),
     command!(
         "offsite",
@@ -447,18 +397,6 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom dyndns update"]
     ),
     command!(
-        "tools",
-        "SERVICES",
-        SERVER,
-        "Versions of the core tools",
-        [
-            ("", "Same as 'tools status'"),
-            ("status", "Show the recorded versions"),
-            ("check", "Record versions, report changes, check smartd")
-        ],
-        []
-    ),
-    command!(
         "schedule",
         "SCHEDULE AND ALERTS",
         BOTH,
@@ -472,6 +410,10 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Pause until resume (or for a time)"
             ),
             ("resume JOB|all", "End a pause"),
+            (
+                "reset JOB|all",
+                "Forget the record of a job; it counts again from its next slot"
+            ),
             ("run JOB", "Start a job now"),
             ("check", "Check the file; show what would run")
         ],
@@ -484,12 +426,18 @@ pub(super) const COMMANDS: &[Command] = &[
         "versions",
         "SCHEDULE AND ALERTS",
         BOTH,
-        "Watched software: running and newest version",
+        "Watched software, tools, upgrade notes",
         [
             ("", "The table (newest versions come from a daily cache)"),
-            ("--refresh", "Fetch the newest versions now first")
+            ("--refresh", "Fetch the newest versions now first"),
+            ("tools", "Server: the recorded versions of the core tools"),
+            (
+                "tools check",
+                "Server: record them, report changes, check smartd"
+            ),
+            ("notes [AREA]", "Checklists for major upgrades")
         ],
-        ["sudo axiom versions"]
+        ["sudo axiom versions", "axiom versions notes debian"]
     ),
     command!(
         "monitor",
@@ -555,22 +503,10 @@ pub(super) const COMMANDS: &[Command] = &[
         BOTH,
         "Configuration files",
         [
-            ("", "Same as 'config validate'"),
-            ("validate", "Check syntax, rights and values"),
+            ("", "Same as 'check --config'"),
             ("sync", "Add missing settings")
         ],
-        ["sudo axiom config validate"]
-    ),
-    command!(
-        "lists",
-        "SETUP AND MAINTENANCE",
-        BOTH,
-        "Lists of targets, projects and URLs",
-        [
-            ("", "Same as 'lists validate'"),
-            ("validate [--syntax-only]", "Check the lists")
-        ],
-        []
+        ["sudo axiom config sync"]
     ),
     command!(
         "self-update",
@@ -584,14 +520,6 @@ pub(super) const COMMANDS: &[Command] = &[
             ("--rollback", "Back to the previous version")
         ],
         ["sudo axiom self-update --check"]
-    ),
-    command!(
-        "upgrade-notes",
-        "SETUP AND MAINTENANCE",
-        BOTH,
-        "Checklists for major upgrades",
-        [("", "List the areas"), ("AREA", "Show one checklist")],
-        []
     ),
     command!(
         "version",
@@ -739,11 +667,6 @@ fn listing(internal: bool, roles: crate::roles::Roles) -> String {
         for command in COMMANDS.iter().filter(|c| c.kind == Kind::Internal) {
             section(&mut out, command);
         }
-        // The same listing as everything above: nothing is left out.
-        out.push_str("\n\nOTHER FORMS (older names stay valid)\n");
-        for (old, new) in ALIASES {
-            row(&mut out, 4, old, &format!("same as: {new}"));
-        }
         row(
             &mut out,
             4,
@@ -764,7 +687,7 @@ pub(super) fn overview(roles: crate::roles::Roles) -> String {
 }
 
 /// Every command, also those of the other machine, the internal ones and
-/// the older names.
+/// the SSH command of the Pi.
 pub(super) fn all() -> String {
     listing(true, crate::roles::Roles::ALL)
 }

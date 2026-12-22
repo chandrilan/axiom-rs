@@ -319,15 +319,7 @@ pub(super) fn unreported_failure(
 const UNREPORTED: crate::notify::Why = crate::notify::Why::ActionNeeded("axiom status");
 
 /// Jobs whose silent failure is always an alert (V-166).
-const CRITICAL_JOBS: [&str; 7] = [
-    "nightly",
-    "backup",
-    "aio",
-    "borg",
-    "timeshift",
-    "updates",
-    "reboot",
-];
+const CRITICAL_JOBS: [&str; 6] = ["nightly", "backup", "aio", "timeshift", "updates", "reboot"];
 
 /// A silent failure of a critical job alerts at once; one of the others is
 /// an info the first day and an alert from the second day in a row (V-166).

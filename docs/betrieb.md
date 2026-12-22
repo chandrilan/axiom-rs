@@ -43,12 +43,12 @@ Wird der Lauf unterbrochen (Signal, Absturz, Stromausfall), bleibt der Laufmarke
 | Wie geht es allem? | `axiom status` (`--json` für Maschinen) |
 | Was ist passiert? | `axiom history show --days 1` (Filter: `--month`, `--kind`, `--grep`) |
 | Wie groß ist das Archiv? | `axiom history status` |
-| Welche Zustandsdateien gibt es? | `axiom state show` |
+| Welche Zustandsdateien gibt es? | `axiom status --state` |
 | Was meldet die Gesundheitsprüfung? | `axiom health` (offene Befunde); gemeldet werden sie vom Monitor als `health:<Schlüssel>` mit Erinnerung und Entwarnung, `axiom health accept` nimmt die heutigen Werte an (auf dem Pi auch die der Backup-Platte) |
 | Wann laufen die Jobs? | `axiom schedule` |
 | Läuft der Monitor? | `axiom monitor status` |
 | Welche Updates stehen an? | `axiom updates simulate`, `axiom updates check` |
-| Welche alten Images liegen als Rückfall bereit? | `axiom updates rollback` |
+| Welche alten Images liegen als Rückfall bereit? | `axiom updates history` |
 | Logs | `/var/log/axiom/axiom.log`, `cron.log` (rotiert ab 2 MiB, 30 Stände, 30 Tage) |
 | Etwas Merkwürdiges, das man weitergeben will | `axiom diagnose` (geschwärzter Export) |
 
@@ -72,7 +72,7 @@ Ein Server ohne Strom oder Netz kann sich nicht melden. Deshalb ruft jeder Monit
 1. Konto anlegen, mit einer E-Mail-Adresse, die **nicht** auf dem eigenen Server liegt.
 2. Einen Check anlegen: Period 10 Minuten, Grace 30 Minuten (ein Neustart soll nicht alarmieren).
 3. Die angezeigte „Ping URL“ in `/etc/axiom/config.toml` eintragen: `HEARTBEAT_URL = "https://…"`.
-4. `sudo axiom config validate && sudo axiom monitor run`; danach steht der Check beim Dienst auf „up“.
+4. `sudo axiom check --config && sudo axiom monitor run`; danach steht der Check beim Dienst auf „up“.
 
 Die Adresse nicht weitergeben: Wer sie kennt, kann das Lebenszeichen vortäuschen. Eine Wartung oder `monitor hold` unterbricht die Aufrufe nicht; ein geplantes längeres Ausschalten beim Dienst pausieren.
 
@@ -103,9 +103,9 @@ Verändernde Befehle (`backup run`, `updates run`, `reboot run`, `aio backup`, `
 ## Backups prüfen
 
 ```sh
-axiom borg check               # das Repository, nach Datum (Standard)
-axiom borg check --quick       # schneller
-axiom borg check --full        # volle Prüfung
+axiom backup check               # das Repository, nach Datum (Standard)
+axiom backup check --quick       # schneller
+axiom backup check --full        # volle Prüfung
 ```
 
 Der wöchentliche Lauf (`borg-check`, sonntags 06:00) enthält eine Restore-Stichprobe aus dem ganzen Archiv (`BORG_RESTORE_SAMPLE`). Eine **vollständige Wiederherstellung** von Hand zu üben, bleibt Aufgabe des Betreibers (halbjährlich). Das Repository auf dem Pi ist eine Kopie desselben Repositorys und hat dieselbe Passphrase (`BORG_PASSPHRASE`); auf dem Pi selbst liegt sie nicht.
@@ -171,12 +171,12 @@ Der Pi (Zweitkopie bei Dritten) ist nur über Tor erreichbar und startet nie von
 | Befehl | Zweck |
 |--------|-------|
 | `axiom storage pull` (Job `storage-pull`) | zieht die Sicherung vom Server (mit Snapshot); unbeaufsichtigt fragt er zuerst den Server („läuft ein Lauf? gibt es eine neuere Sicherung?“) und beendet sich sofort, wenn es nichts zu holen gibt; seit V-219 läuft er standardmäßig alle 15 Minuten (`every 15m at :07`); `axiom schedule storage-pull 04:30` stellt den alten Tagesslot wieder ein |
-| `axiom apt run [--dry-run]` (Job `storage-apt`) | apt-Updates ohne Neustart; Entfernungen nur für Pakete, die derselbe Plan ersetzt |
+| `axiom updates run [--dry-run]` auf dem Pi (Job `storage-apt`) | apt-Updates ohne Neustart; Entfernungen nur für Pakete, die derselbe Plan ersetzt |
 | `axiom storage scrub [--dry-run]` (Job `storage-scrub`) | Btrfs-Scrub, Auswertung der Gerätezähler |
-| `axiom storage accept` | übernimmt die SMART- und Btrfs-Werte von heute als angenommen (nach einer geprüften Warnung) |
+| `axiom health accept` | übernimmt die SMART- und Btrfs-Werte von heute als angenommen (nach einer geprüften Warnung) |
 | `axiom disk-check --boot` | die Meldung nach einem Neustart mit dem letzten Zustand davor |
 
-Die Jobs laufen im Takt (`axiom schedule`), nicht mehr per Cron. Welche Jobs standardmäßig laufen, hängt von der Rolle ab: ein Job einer fremden Rolle steht auf `off` und lässt sich mit `axiom schedule <job> <zeit>` einschalten. Die Platte des Pi (SMART einmal täglich, Btrfs-Zähler, Einhängung) überwacht der Monitor (`monitor run`, Schlüssel `pi:smart`, `pi:smart-counters`, `pi:btrfs`); steigende Zähler melden mit Erinnerung, bis sie mit `axiom storage accept` angenommen sind (V-085).
+Die Jobs laufen im Takt (`axiom schedule`), nicht mehr per Cron. Welche Jobs standardmäßig laufen, hängt von der Rolle ab: ein Job einer fremden Rolle steht auf `off` und lässt sich mit `axiom schedule <job> <zeit>` einschalten. Die Platte des Pi (SMART einmal täglich, Btrfs-Zähler, Einhängung) überwacht der Monitor (`monitor run`, Schlüssel `pi:smart`, `pi:smart-counters`, `pi:btrfs`); steigende Zähler melden mit Erinnerung, bis sie mit `axiom health accept` angenommen sind (V-085).
 
 Ein guter Pull meldet sich nicht selbst: sein Ergebnis steht im Nachtbericht des Servers (Zeile `Offsite:`). Der Bericht wartet dafür 20 Minuten, bei laufendem Pull bis zu 3 Stunden; danach kommt das Ergebnis als eigene Meldung „AXIOM offsite copy completed“ (V-189). Warnungen des Pi stehen im Alarmraum; ein gescheiterter Pull erst ab dem dritten in Folge, dann höchstens täglich und mit Entwarnung (V-188). Server und Pi brauchen dafür dieselbe neue Version; bis dahin fehlt nur die Ergebniszeile.
 
@@ -235,7 +235,7 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 | Nextcloud-Papierkorb: „Failed to remove item from trashbin“, Ordner bleiben hängen (2026-12-22, Gruppenordner) | Dateien darin gehören nicht `www-data` (2026-12-22: `plan.py` aus docker-stacks hatte als root entpackt, dort seit 2026-12-22 behoben); `occ files:scan` ändert daran nichts. Prüfen: `sudo docker exec nextcloud-aio-nextcloud find /mnt/ncdata ! -user www-data`; nur diese übergeben (`… ! -user www-data -exec chown www-data:www-data {} +`, kein `chown -R` über alles: neue ctime, Borg liest alles neu), dann erneut löschen |
 | Dienste nach der Nacht nicht oben | `axiom status`, dann `axiom boot recover`; Vorfall und Beweise im Zustandsverzeichnis |
 | „Wartungssperre belegt“ | `axiom status` zeigt den Lauf; nicht von Hand in `/run/axiom/locks` eingreifen |
-| Nach Strg+C oder `systemctl stop` steht „Status 127“, „could not run“ oder ein Vorfall | Behoben mit V-158: ein Abbruch endet als `interrupted` (Exit 128 plus Signal), ohne Vorfall und ohne Alarm; `axiom borg check` behält dabei sein früheres Ergebnis. Steht trotzdem ein Vorfall nach einem Abbruch, ist es ein Fehler: Auszug als Fixture melden |
+| Nach Strg+C oder `systemctl stop` steht „Status 127“, „could not run“ oder ein Vorfall | Behoben mit V-158: ein Abbruch endet als `interrupted` (Exit 128 plus Signal), ohne Vorfall und ohne Alarm; `axiom backup check` behält dabei sein früheres Ergebnis. Steht trotzdem ein Vorfall nach einem Abbruch, ist es ein Fehler: Auszug als Fixture melden |
 | „AXIOM: a job failed without an alert“ mit „Another nightly run is active; this run was not started.“ (2026-12-20, zweiter Start während der Nacht) | Seit 0.4.1 keine Meldung mehr: ein Job, der nur wegen eines laufenden anderen nicht startet (Nachtsperre, Wartungssperre), zählt als bekannter Fehlschlag (`note_known_failure`); kommt die Meldung mit anderem Text, ist es ein echter stiller Fehlschlag |
 | „Borg create failed with critical exit status 2 for rest“, Beweisdatei: „Archive …-rest already exists“ (2026-12-20, 0.3.1; Dienst `rest` plus Spiegel-Ziel) | Seit 0.4.1 hängt AXIOM die Pfade ohne Dienst an das Archiv eines Dienstes `rest` an; bei anderen Namen: Archivnamen eines Laufs müssen eindeutig sein, `sudo axiom backup run --dry-run` zeigt die Archive je Gruppe |
 | AIO-Sicherung scheitert mit „Did not find borg.config file in the mastercontainer volume“ (Borg-Container Exit 1; 2026-12-20) | AIO ließ dann trotzdem die Container-Updates laufen; seit 0.4.3 sichert der erste Aufruf nur, die Updates folgen erst nach bestätigter Sicherung. `borg.config` ist die Kopie der Repo-Datei `config` unter `/mnt/docker-aio-config/data/` im Mastercontainer; ohne sie verweigert AIO jede Sicherung |
@@ -249,7 +249,7 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 | „offsite transfer refused: /srv/axiom-offsite-export/<Ordner> is missing“, der Pi meldet rsync-Status 12 (2026-12-19, nach dem Umbenennen des Repository-Ordners) | AXIOM legt den Ordner seit V-161 vor der Sitzung selbst an (root, 0700), solange `/srv` und `/srv/axiom-offsite-export` in Ordnung sind; bleibt die Meldung, nennt sie den eigentlichen Mangel (Eigentümer, Rechte, Datei statt Ordner) |
 | Sieben offene Probleme in `axiom status` nach einer Pause oder einem ausgefallenen Nachtlauf (2026-12-20) | Eine Ursache: `run missed`; die Folgen (`backup manual-borg`, `aio-borg`, `timeshift`, `archives`, `borgcheck`) stehen in `axiom monitor status` darunter und melden sich nicht einzeln. Ein gewollter Aufschub: `sudo axiom schedule pause nightly --for 2d --reason "…"`; das Alter der Sicherungen zählt dann ab dem Ende der Pause |
 | „a job failed without an alert … no error text“ stündlich (GitHub-Spiegel, 2026-12-19) | Behoben mit V-159: ein schon gemeldeter Fehler wird von der Sicherheitsleine nicht wiederholt; der Grund steht in `axiom github-mirror status` |
-| Sicherung, Updates und Pull „pausieren“, `AXIOM Borg data verification started` im Info-Raum (V-150) | Eine Vollprüfung läuft (bis 72 h); `axiom borg check` zeigt sie, der Nachtbericht nennt die Schritte „postponed“. Es ist nichts zu tun; nach dem Ende holt der nächste Nachtlauf auf. Hängt sie, nennt der Alarm „borg is taking very long“ die Grenze |
+| Sicherung, Updates und Pull „pausieren“, `AXIOM Borg data verification started` im Info-Raum (V-150) | Eine Vollprüfung läuft (bis 72 h); `axiom backup check` zeigt sie, der Nachtbericht nennt die Schritte „postponed“. Es ist nichts zu tun; nach dem Ende holt der nächste Nachtlauf auf. Hängt sie, nennt der Alarm „borg is taking very long“ die Grenze |
 | `AXIOM backup waits for a foreign process` (V-150) | Ein von Hand gestartetes `borg` hält das Repository (Prozess steht in der Meldung); AXIOM wartet, erinnert nach 6 h und alarmiert nach 24 h. Beenden oder fertig werden lassen; AXIOM greift nicht in fremde Prozesse ein |
 | Monitor meldet `job:<name>` | Der vom Takt gestartete Job endete beim letzten Lauf mit Fehlercode (Datei `job-result-<name>` im Zustandsverzeichnis); `axiom history` und der Vorfallsordner zeigen den Grund; der nächste erfolgreiche Lauf löscht die Meldung |
 | Monitor still, obwohl etwas kaputt ist | `axiom monitor status`: steht ein `hold`? `axiom monitor release` |
@@ -269,4 +269,4 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 
 ## Große Versionssprünge
 
-`axiom upgrade-notes` zeigt Checklisten für Debian, Nextcloud und andere Dienste (Quelle: [major-upgrades.md](major-upgrades.md)). Die Nachtmeldung weist auf Major-Sprünge von Nextcloud hin und auf Sprünge jeder Software in `/etc/axiom/versions.d`, die seit der letzten Nacht installiert wurden (bei `notify = "major"` nur Major, sonst auch Minor; V-262); das ist ein Hinweis, kein Alarm.
+`axiom versions notes` zeigt Checklisten für Debian, Nextcloud und andere Dienste (Quelle: [major-upgrades.md](major-upgrades.md)). Die Nachtmeldung weist auf Major-Sprünge von Nextcloud hin und auf Sprünge jeder Software in `/etc/axiom/versions.d`, die seit der letzten Nacht installiert wurden (bei `notify = "major"` nur Major, sonst auch Minor; V-262); das ist ein Hinweis, kein Alarm.

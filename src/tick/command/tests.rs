@@ -188,7 +188,7 @@ fn one_job_shows_its_five_next_runs() {
     let out = rig.ok(&["borg-check"]);
     assert_eq!(
         out,
-        "job:        borg-check (runs \"axiom borg check\")\nschedule:   sun 06:00\ncatchup:    24h\ndefault:    sun 06:00 (catchup 24h)\nlast slot:  none\nnext runs:  2026-12-13 (Sun) 06:00\n            2026-12-20 (Sun) 06:00\n            2026-12-27 (Sun) 06:00\n            2027-01-03 (Sun) 06:00\n            2027-01-10 (Sun) 06:00\n"
+        "job:        borg-check (runs \"axiom backup check\")\nschedule:   sun 06:00\ncatchup:    24h\ndefault:    sun 06:00 (catchup 24h)\nlast slot:  none\nnext runs:  2026-12-13 (Sun) 06:00\n            2026-12-20 (Sun) 06:00\n            2026-12-27 (Sun) 06:00\n            2027-01-03 (Sun) 06:00\n            2027-01-10 (Sun) 06:00\n"
     );
     let out = rig.ok(&["nightly"]);
     assert!(
@@ -409,7 +409,7 @@ fn run_starts_the_job_like_the_tick_and_records_it() {
     rig.ok(&["run", "borg-check"]);
     assert_eq!(
         *rig.spawner.0.lock().unwrap(),
-        vec![vec!["borg".to_owned(), "check".to_owned()]]
+        vec![vec!["backup".to_owned(), "check".to_owned()]]
     );
     let state = State::read(&State::file(&rig.bench.paths)).job("borg-check");
     assert_eq!(state.result, "started-by-hand");

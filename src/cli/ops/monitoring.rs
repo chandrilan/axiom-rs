@@ -101,7 +101,7 @@ pub(in crate::cli) fn health_run(
     if accept {
         health::accept(&env, out).map_err(|e| Error::failure(e.to_string()))?;
         // One command for both machines (V-133): the Pi also takes over the
-        // readings of its backup disk, which `storage accept` did alone.
+        // readings of its backup disk, which the old `storage accept` did alone.
         if services.config.roles().has(crate::roles::Role::Storage) {
             crate::monitor::checks::accept_disk_values(paths);
             let _ = writeln!(

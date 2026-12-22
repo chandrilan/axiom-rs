@@ -65,14 +65,14 @@ pub const SPECS: [Spec; 12] = [
         name: "borg-check",
         default_expr: "sun 06:00",
         default_catchup: "24h",
-        command: &["borg", "check"],
+        command: &["backup", "check"],
         roles: SERVICE,
     },
     Spec {
         name: "tools-check",
         default_expr: "day 1 07:00 jan,apr,jul,oct",
         default_catchup: "any",
-        command: &["tools", "check"],
+        command: &["versions", "tools", "check"],
         roles: SERVICE,
     },
     Spec {
@@ -109,7 +109,7 @@ pub const SPECS: [Spec; 12] = [
         name: "storage-apt",
         default_expr: "06:00",
         default_catchup: "6h",
-        command: &["apt", "run"],
+        command: &["updates", "run", "--only", "system"],
         roles: STORAGE,
     },
     Spec {

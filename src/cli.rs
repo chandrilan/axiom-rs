@@ -167,7 +167,7 @@ mod tests {
         };
         for words in [
             &["status", "--json"][..],
-            &["state", "show", "--json"],
+            &["status", "--state", "--json"],
             &["storage", "pull", "--dry-run"],
             &["disk-check", "--boot"],
         ] {
@@ -215,9 +215,9 @@ mod tests {
             let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
             repaired_job(&args, &paths, 1000)
         };
-        assert_eq!(job(&["borg", "check"]), Some("borg-check"));
+        assert_eq!(job(&["backup", "check"]), Some("borg-check"));
         assert_eq!(job(&["--debug", "dyndns", "update"]), Some("dyndns"));
-        assert_eq!(job(&["borg", "check", "--quick"]), None);
+        assert_eq!(job(&["backup", "check", "--quick"]), None);
         assert_eq!(job(&["status"]), None);
         assert_eq!(job(&["nightly"]), None, "the question was answered with no");
         crate::nightly::state::write(&paths, 900, "ok", 5, "x").unwrap();
@@ -327,7 +327,7 @@ mod tests {
         assert!(all.lines().all(|l| l.len() <= 80), "{all}");
         for command in help::COMMANDS {
             assert!(
-                command.is_older() || all.contains(&format!("\n  {}", command.name)),
+                all.contains(&format!("\n  {}", command.name)),
                 "{}",
                 command.name
             );
@@ -358,29 +358,86 @@ mod tests {
     }
 
     #[test]
-    fn the_regrouped_forms_run_as_the_older_names() {
-        let words = |w: &[&'static str]| canonical_words(w);
-        assert_eq!(
-            words(&["backup", "check", "--quick"]),
-            ["borg", "check", "--quick"]
-        );
-        assert_eq!(words(&["backup", "aio"]), ["aio", "status"]);
-        assert_eq!(
-            words(&["backup", "aio", "run", "--dry-run"]),
-            ["aio", "backup", "--dry-run"]
-        );
-        assert_eq!(
-            words(&["storage", "check", "--boot"]),
-            ["disk-check", "--boot"]
-        );
-        assert_eq!(words(&["backup", "run"]), ["backup", "run"]);
+    fn an_old_name_only_says_where_the_command_is_now() {
+        for (old, new) in [
+            (&["borg", "check", "--quick"][..], "backup check --quick"),
+            (&["backup", "aio"], "aio status"),
+            (
+                &["backup", "aio", "run", "--dry-run"],
+                "aio backup --dry-run",
+            ),
+            (&["aio", "start"], "start aio"),
+            (&["storage", "accept"], "health accept"),
+            (&["storage", "check", "--boot"], "disk-check --boot"),
+            (&["lists", "validate", "--syntax-only"], "check --config"),
+            (&["tools", "check"], "versions tools check"),
+            (&["upgrade-notes", "mas"], "versions notes mas"),
+            (&["state", "show", "--json"], "status --state --json"),
+            (&["apt", "run"], "updates run --only system"),
+            (&["updates", "rollback"], "updates history"),
+        ] {
+            let (code, out, err) = run_args(old);
+            assert_eq!((code, out.as_str()), (2, ""), "{old:?}");
+            assert_eq!(
+                err,
+                format!(
+                    "axiom: ERROR: 'axiom {}' is now 'axiom {new}'.\n",
+                    old.join(" ")
+                )
+            );
+        }
+        assert_eq!(moved(&["backup", "run"]), None);
+        assert_eq!(moved(&["aio", "backup"]), None);
+    }
+
+    #[test]
+    fn debug_never_changes_what_a_command_of_the_help_does() {
+        // V-251: these three act without any installation; all others stop at
+        // the missing configuration or only show something.
+        let acting = ["setup", "self-update", "diagnose"];
+        for command in help::COMMANDS {
+            if acting.contains(&command.name) {
+                continue;
+            }
+            let plain = run_args(&[command.name]);
+            let debug = run_args(&["--debug", command.name]);
+            assert_eq!(
+                plain.0, debug.0,
+                "{}: {} {}",
+                command.name, plain.2, debug.2
+            );
+        }
+    }
+
+    #[test]
+    fn the_pi_updates_apt_alone_under_the_same_name() {
+        let storage = "ROLES = [\"storage-node\"]\n";
+        for words in [&["updates", "history"][..], &["updates", "pull"]] {
+            let (code, _, err) = run_args_with(words, storage);
+            assert_eq!(code, 2, "{words:?}: {err}");
+            assert!(
+                err.contains("'updates run' and 'updates simulate'"),
+                "{err}"
+            );
+        }
+        let (code, _, err) = run_args_with(&["updates", "run", "--only", "containers"], storage);
+        assert_eq!(code, 2);
+        assert!(err.contains("no containers"), "{err}");
+        let (code, _, err) = run_args_with(&["versions", "tools", "check"], storage);
+        assert_eq!(code, 2);
+        assert!(err.contains("command of the server"), "{err}");
+    }
+
+    #[test]
+    fn self_update_still_gets_an_answer_to_config_validate() {
+        let (code, _, err) = run_args(&["config", "validate"]);
+        assert!(err.contains("is now 'check --config'"), "{err}");
+        assert_ne!(code, 2, "{err}");
     }
 
     #[test]
     fn a_bare_group_answers_without_an_error() {
-        for name in [
-            "apps", "backup", "borg", "boot", "notify", "signups", "storage",
-        ] {
+        for name in ["apps", "backup", "boot", "notify", "signups", "storage"] {
             let (code, out, err) = run_args(&[name]);
             assert_eq!((code, err.as_str()), (0, ""), "{name}");
             assert!(
@@ -394,7 +451,7 @@ mod tests {
     fn a_wrong_subcommand_shows_the_page_of_its_command() {
         for command in help::COMMANDS {
             // These take free words or have messages of their own.
-            if ["schedule", "upgrade-notes", "tick"].contains(&command.name) {
+            if ["schedule", "tick"].contains(&command.name) {
                 continue;
             }
             let (code, _, err) = run_args(&[command.name, "frobnicate"]);
@@ -644,12 +701,11 @@ mod tests {
         for args in [
             &["updates", "run"][..],
             &["updates", "simulate"],
-            &["updates", "rollback"],
+            &["updates", "history"],
             &["updates", "check"],
             &["aio", "backup"],
             &["start", "aio"],
             &["stop", "all"],
-            &["aio", "start"],
         ] {
             let (code, out, err) = run_args(args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");
@@ -741,11 +797,11 @@ mod tests {
     }
 
     #[test]
-    fn notify_test_and_lists_validate_check_their_words_and_need_an_installation() {
+    fn notify_test_and_check_config_check_their_words_and_need_an_installation() {
         for words in [
             &["notify", "test", "info", "a", "b"][..],
             &["notify", "test", "x", "y"],
-            &["lists", "validate", "--all"],
+            &["check", "--all"],
         ] {
             let (code, _, _) = run_args(words);
             assert_eq!(code, 2, "{words:?}");
@@ -753,8 +809,7 @@ mod tests {
         for words in [
             &["notify", "test"][..],
             &["notify", "test", "alert", "hello"],
-            &["lists", "validate"],
-            &["lists", "validate", "--syntax-only"],
+            &["check", "--config"],
         ] {
             let (code, out, err) = run_args(words);
             assert_eq!((code, out.as_str()), (3, ""), "{words:?}: {err}");

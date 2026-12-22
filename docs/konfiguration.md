@@ -14,8 +14,7 @@ Zahlen sind TOML-Ganzzahlen, Ja/Nein-Werte sind TOML-Booleans, ein leerer Text z
 ```sh
 axiom setup            # legt fehlende Verzeichnisse und Dateien an
 axiom config sync      # ergänzt neue Schlüssel; vorhandener Inhalt bleibt byte-genau
-axiom config validate  # Syntax, Rechte, Typen, Wertebereiche (nennt nur Namen, nie Werte)
-axiom lists validate   # Listen: Syntax und Existenz der Pfade
+axiom check --config   # Syntax, Rechte, Typen, Wertebereiche (nennt nur Namen, nie Werte) und die Listen samt Pfaden
 ```
 
 ## Pflichteinstellungen
@@ -34,7 +33,7 @@ axiom lists validate   # Listen: Syntax und Existenz der Pfade
 
 ## Optionale Einstellungen
 
-Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom config validate`.
+Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom check --config`.
 
 | Gruppe | Schlüssel (Standard; Bereich) |
 |--------|-------------------------------|
@@ -126,7 +125,7 @@ paths = ["/etc/axiom"]
 - **Sicherungsziele und Startreihenfolge folgen aus den Diensten.** `[backup] targets` und `[[compose]]` dürfen dann nicht mehr in `config.toml` stehen (bei `services.toml` ein Fehler mit dem Namen des Schlüssels). Gestartet wird so, dass ein Dienst nach denen kommt, die er braucht (`needs`: die Datenbank vor Nextcloud), gestoppt in umgekehrter Reihenfolge; sonst gilt die Reihenfolge der Datei.
 - Dienste, die über `needs` zusammenhängen, werden gemeinsam gestoppt und nacheinander gesichert; jeder behält sein Archiv `<datum>_<zeit>-<host>-<name>` (UTC wie bei AIO). Ein Fehler bei einem Dienst stoppt die anderen nicht; er wird trotzdem wieder gestartet.
 - Jede Compose-Datei und jeder Pfad gehört zu genau einem Dienst. Pfade, die zu keinem Dienst gehören, gehören in einen Dienst ohne `compose` (z. B. `rest`): so steht jedes Ziel in der Definition und die Vollständigkeitsprüfung (`backup:archives`) kennt es.
-- Wer `[backup] targets` und `[[compose]]` selbst schreibt, behält deren Reihenfolge; `axiom lists validate` prüft dann, dass beides zu den Diensten passt.
+- Wer `[backup] targets` und `[[compose]]` selbst schreibt, behält deren Reihenfolge; `axiom check --config` prüft dann, dass beides zu den Diensten passt.
 
 ## Zeitplan
 
@@ -180,7 +179,7 @@ Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende 
 
 ## Versionsüberwachung (`/etc/axiom/versions.d`)
 
-Je Software eine TOML-Datei; `axiom config sync` legt Beispiele für Immich, Synapse, Element Web, LiveKit, PostgreSQL, Debian, Authelia, MAS und lk-jwt an, wenn sie fehlen, und überschreibt nie eine abweichende Datei (sie wird nur genannt). `axiom lists validate` prüft die Dateien, `axiom versions` zeigt Name, laufende und neueste Version, Schema und Stand.
+Je Software eine TOML-Datei; `axiom config sync` legt Beispiele für Immich, Synapse, Element Web, LiveKit, PostgreSQL, Debian, Authelia, MAS und lk-jwt an, wenn sie fehlen, und überschreibt nie eine abweichende Datei (sie wird nur genannt). `axiom check --config` prüft die Dateien, `axiom versions` zeigt Name, laufende und neueste Version, Schema und Stand.
 
 ```toml
 title = "Synapse"

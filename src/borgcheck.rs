@@ -1,4 +1,4 @@
-//! `axiom borg check [--full|--quick]`: the weekly integrity check of the
+//! `axiom backup check [--full|--quick]`: the weekly integrity check of the
 //! Borg repository, with a restore sample after a successful check.
 //!
 //! The check holds the exclusive repository lock. A check that cannot run (repository busy, AIO active, mount missing) is recorded

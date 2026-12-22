@@ -156,7 +156,7 @@ fn a_required_tool_that_is_missing_is_an_alert_and_a_failure() {
             crate::testing::headline(&alert.2)
         ),
         (
-            Level::Alert(crate::notify::Why::ActionNeeded("axiom tools status")),
+            Level::Alert(crate::notify::Why::ActionNeeded("axiom versions tools")),
             "AXIOM tool check found a problem",
             "required tool needrestart is not usable (missing)\n"
         )

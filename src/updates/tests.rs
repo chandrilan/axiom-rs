@@ -901,7 +901,7 @@ mod version_hints {
         inspect(&rig, "4.40.0");
         let text = hints(&mut rig);
         assert!(
-            text.contains("version_hint\tAuthelia 4.39.1 → 4.40.0 (minor jump; 'axiom upgrade-notes authelia')"),
+            text.contains("version_hint\tAuthelia 4.39.1 → 4.40.0 (minor jump; 'axiom versions notes authelia')"),
             "{text}"
         );
         assert_eq!(hints(&mut rig), "");
@@ -910,7 +910,7 @@ mod version_hints {
         rig.bench.write("etc/os-release", "VERSION_ID=\"14\"\n");
         let text = hints(&mut rig);
         assert!(
-            text.contains("Debian 13 → 14 (major jump; 'axiom upgrade-notes debian')"),
+            text.contains("Debian 13 → 14 (major jump; 'axiom versions notes debian')"),
             "{text}"
         );
         // The monitor's own record keeps what the night knows.

@@ -34,8 +34,7 @@ Danach die beiden Dateien in `/etc/axiom/` ausfüllen (siehe [konfiguration.md](
 - `secrets.toml`: Geheimnisse (`BORG_PASSPHRASE`, `MATRIX_TOKEN`, …), Rechte 0600
 
 ```sh
-axiom config validate        # Syntax, Rechte, Werte
-axiom lists validate         # Backup-Ziele, Compose-Dateien, URLs
+axiom check --config         # Konfiguration (Syntax, Rechte, Werte) und Listen (Ziele, Compose-Dateien, URLs)
 axiom check                  # ist alles an seinem Platz? (ändert nichts)
 axiom nightly --dry-run      # was würde der Nachtlauf tun?
 
@@ -57,7 +56,7 @@ sudo axiom self-update         # holt das Release, prüft SHA-256, Selbsttest, a
 axiom self-update --rollback   # zurück zur vorigen Datei (axiom.prev)
 ```
 
-`self-update` läuft nur von Hand, hält die Wartungssperre und verweigert den Dienst, solange ein Nachtlauf aktiv ist. Das alte Programm bleibt als `axiom.prev` liegen. Als Anmeldung nimmt es `GITHUB_TOKEN` aus `secrets.toml` oder, wenn dort nichts steht, den Token von `gh auth token`. Bevor etwas ersetzt wird, müssen drei Dinge stimmen: die Prüfsumme des Releases, `--version` nennt die Version des Releases und `config validate` besteht mit der vorhandenen Konfiguration.
+`self-update` läuft nur von Hand, hält die Wartungssperre und verweigert den Dienst, solange ein Nachtlauf aktiv ist. Das alte Programm bleibt als `axiom.prev` liegen. Als Anmeldung nimmt es `GITHUB_TOKEN` aus `secrets.toml` oder, wenn dort nichts steht, den Token von `gh auth token`. Bevor etwas ersetzt wird, müssen drei Dinge stimmen: die Prüfsumme des Releases, `--version` nennt die Version des Releases und `check --config` besteht (aufgerufen als `config validate`, das dafür erhalten bleibt) mit der vorhandenen Konfiguration.
 
 Ersatzweg ohne Release: `axiom self-update --build` baut aus dem Quelltext (`SELF_UPDATE_REPO` und `SELF_UPDATE_BUILD_USER` in der Konfiguration, Rust unter einem normalen Benutzer).
 

@@ -1,4 +1,4 @@
-//! `axiom upgrade-notes [AREA]` (V-009): the short checklists of
+//! `axiom versions notes [AREA]` (V-009): the short checklists of
 //! `docs/major-upgrades.md`, embedded in the binary. Prints text only; it
 //! runs nothing and changes nothing.
 
@@ -30,7 +30,7 @@ pub fn text(area: Option<&str>) -> Result<String, String> {
     let names = || AREAS.map(|(name, _)| name).join(", ");
     let Some(area) = area else {
         return Ok(format!(
-            "Areas: {}\nShow one with 'axiom upgrade-notes AREA'.\n",
+            "Areas: {}\nShow one with 'axiom versions notes AREA'.\n",
             names()
         ));
     };

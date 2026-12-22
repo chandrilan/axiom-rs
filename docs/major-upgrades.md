@@ -1,6 +1,6 @@
 # Major-Upgrades: was man als Admin kurz gegenprüft
 
-Bewusst kurz: nur die Stellen, an denen ein Major-Wechsel erfahrungsgemäß etwas ändert und AXIOM oder der Betrieb betroffen sein kann. Kein Pflichtprogramm, keine Automatik. Der Befehl `axiom upgrade-notes [Bereich]` gibt diese Listen aus (in die Binärdatei eingebettet). AXIOM-Parser scheitern bei unbekannter Ausgabe laut (Grundsatz Phase D), ein stilles Weiterlaufen mit falschen Werten ist nicht vorgesehen.
+Bewusst kurz: nur die Stellen, an denen ein Major-Wechsel erfahrungsgemäß etwas ändert und AXIOM oder der Betrieb betroffen sein kann. Kein Pflichtprogramm, keine Automatik. Der Befehl `axiom versions notes [Bereich]` gibt diese Listen aus (in die Binärdatei eingebettet). AXIOM-Parser scheitern bei unbekannter Ausgabe laut (Grundsatz Phase D), ein stilles Weiterlaufen mit falschen Werten ist nicht vorgesehen.
 
 ## Nextcloud AIO (Nextcloud-Major oder AIO-Major)
 
@@ -28,7 +28,7 @@ Vorher
 
 Nachher
 - Konfigurationsdateien: `.dpkg-dist`/`.dpkg-new` unter `/etc` prüfen (der Nachtlauf behält bei Rückfragen die alte Datei).
-- `axiom tools check` lesen: neue Versionen von borg, docker, compose, needrestart, rsync, btrfs, smartctl, cscli.
+- `axiom versions tools check` lesen: neue Versionen von borg, docker, compose, needrestart, rsync, btrfs, smartctl, cscli.
 - `axiom health run`: RAID, SMART, `smartd` aktiv, Mounts, Docker-Dienst.
 - Ein Probelauf `axiom updates` ohne Ausführung (Simulation): erkennt der Parser die neue `apt`-Ausgabe?
 - Fixtures: lesende Aufnahme der Fremdprogramme neu laufen lassen und mit `tests/fixtures/srv` vergleichen; Abweichungen sind neue Parser-Tests.
@@ -46,7 +46,7 @@ Nachher
 | cscli (CrowdSec) | Hub-Aufrufe (`hub update`, `hub upgrade`) und Dienstneustart |
 | needrestart | Ausgabe von `needrestart -b -r l` (Reboot-Entscheidung) |
 
-Nach dem Wechsel: `axiom tools check` lesen, dann den betroffenen Bereich einmal gezielt anstoßen (`--dry-run` wo vorhanden).
+Nach dem Wechsel: `axiom versions tools check` lesen, dann den betroffenen Bereich einmal gezielt anstoßen (`--dry-run` wo vorhanden).
 
 ## Docker-Images der Stacks (schwebende `:latest`-Tags)
 
@@ -63,19 +63,19 @@ Authelia hält sich an SemVer, nimmt aber Beta-Funktionen (OpenID Connect) aus; 
 - Release Notes der neuen Minor-Version lesen, Abschnitt „Breaking changes“.
 - `authelia config validate` im Container (`docker exec authelia authelia config validate`).
 - Je ein Anmeldetest über Authelia: Beszel, Nextcloud, Matrix, WordPress.
-- Rückweg bei Problemen: `axiom updates rollback` zeigt die alten Images.
+- Rückweg bei Problemen: `axiom updates history` zeigt die alten Images.
 
 ## MAS (Matrix Authentication Service, Minor-Sprung)
 
 - Release Notes lesen; MAS benennt gelegentlich Konfigurationsschlüssel um.
 - Anmeldung an Matrix (Cinny) und eine Testmeldung auslösen: `axiom notify test`.
-- Rückweg: `axiom updates rollback`.
+- Rückweg: `axiom updates history`.
 
 ## lk-jwt (LiveKit-JWT-Dienst, Minor-Sprung)
 
 - Release Notes lesen.
 - Einen Anruf in Element Call/Cinny starten und prüfen, dass er zustande kommt.
-- Rückweg: `axiom updates rollback`.
+- Rückweg: `axiom updates history`.
 
 ## Externe Dienste und Zugänge
 
@@ -86,7 +86,7 @@ Authelia hält sich an SemVer, nimmt aber Beta-Funktionen (OpenID Connect) aus; 
 
 ## Raspberry Pi
 
-- Pi-OS-Release (Debian-Basis) wie beim Server: Release Notes, Werkzeugliste (`axiom tools check` auf dem Pi), Offsite-Lauf einmal beobachten.
+- Pi-OS-Release (Debian-Basis) wie beim Server: Release Notes, Werkzeugliste (`axiom versions tools check` auf dem Pi), Offsite-Lauf einmal beobachten.
 - `rsync`/`rrsync`, `btrfs` und `borg` auf Server und Pi müssen zueinander passen (siehe Werkzeug-Major).
 - Firmware oder Bootloader des Pi: danach Neustart und `offsite-pi`-Disk-Check.
 

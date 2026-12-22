@@ -123,7 +123,7 @@ pub fn run(
                 "apt-deferred",
                 env.now,
                 &policy.reason,
-                Why::ActionNeeded("axiom apt"),
+                Why::ActionNeeded("axiom updates run --only system"),
             );
             env.notify
                 .notify(level, "AXIOM apt updates deferred", &text, None);
@@ -136,7 +136,7 @@ pub fn run(
                 "apt-deferred",
                 env.now,
                 reason,
-                Why::ActionNeeded("axiom apt"),
+                Why::ActionNeeded("axiom updates run --only system"),
             );
             env.notify
                 .notify(level, "AXIOM apt updates deferred", &text, None);

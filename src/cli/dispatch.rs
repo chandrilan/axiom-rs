@@ -43,12 +43,21 @@ pub(super) fn dispatch(
         let _ = write!(out, "{text}");
         return 0;
     }
-    // V-091: the regrouped forms (`backup check|aio`, `storage check`) run as
-    // the older names, which the rest of the code knows.
-    let mut words = canonical_words(&words);
+    // V-255: an old name only says where the command is now.
+    if let Some(new) = moved(&words) {
+        let _ = writeln!(
+            err,
+            "axiom: ERROR: 'axiom {}' is now 'axiom {new}'.",
+            words.join(" ")
+        );
+        return 2;
+    }
+    let roles = crate::roles::Roles::read(paths);
+    // The Pi has no AIO and no containers: there `updates` is apt alone.
+    let pi_only = roles.has(crate::roles::Role::Storage) && !roles.has(crate::roles::Role::Service);
     // V-086: a command of the other machine says so instead of running.
     if let Some(first) = words.first()
-        && let Some(text) = help::refusal(first, crate::roles::Roles::read(paths))
+        && let Some(text) = help::refusal(first, roles)
     {
         let _ = writeln!(err, "axiom: ERROR: {text}");
         return 2;
@@ -56,19 +65,16 @@ pub(super) fn dispatch(
     // A bare command with a read-only answer gives it.
     if let [name] = words.as_slice()
         && let Some(sub) = match *name {
-            "aio" | "dyndns" | "previews" | "github-mirror" | "tools" | "timeshift" => {
-                Some("status")
-            }
+            "aio" | "dyndns" | "previews" | "github-mirror" | "timeshift" => Some("status"),
             "reboot" => Some("evaluate"),
-            "updates" => Some("check"),
-            "config" | "lists" => Some("validate"),
+            "updates" => Some(if pi_only { "simulate" } else { "check" }),
             _ => None,
         }
     {
         words.push(sub);
     }
-    if words == ["apt"] {
-        words = vec!["apt", "run", "--dry-run"];
+    if words == ["config"] {
+        words = vec!["check", "--config"];
     }
     if !matches!(
         words.as_slice(),
@@ -96,6 +102,9 @@ pub(super) fn dispatch(
         );
         record_command(&words, paths, owner, clock);
     }
+    if pi_only && words.first() == Some(&"updates") {
+        return pi_updates(&words, paths, owner, debug, clock, out, err);
+    }
     match words.as_slice() {
         [] | ["help" | "--help" | "-h"] => {
             let _ = write!(out, "{}", help::overview(crate::roles::Roles::read(paths)));
@@ -117,7 +126,7 @@ pub(super) fn dispatch(
                 2
             }
         }
-        ["upgrade-notes", rest @ ..] if rest.len() <= 1 => {
+        ["versions", "notes", rest @ ..] if rest.len() <= 1 => {
             match crate::upgrade_notes::text(rest.first().copied()) {
                 Ok(text) => {
                     let _ = write!(out, "{text}");
@@ -200,7 +209,12 @@ pub(super) fn dispatch(
                 ops::check(services, paths, out)
             }),
         ),
-        ["config", "validate"] => config_validate(paths, owner, out, err),
+        ["check", "--config"] => check_config(paths, owner, debug, clock, out, err),
+        // `self-update` asks the new program this, also a much older one does.
+        ["config", "validate"] => {
+            let _ = writeln!(err, "axiom: 'config validate' is now 'check --config'.");
+            config_validate(paths, owner, out, err)
+        }
         ["health", sub @ ("run" | "accept")] => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {
@@ -209,10 +223,7 @@ pub(super) fn dispatch(
         ),
         ["aio", "status" | "backup"]
         | ["start" | "stop", "aio" | "services" | "all"]
-        | [
-            "updates",
-            "run" | "pull" | "simulate" | "rollback" | "check",
-        ]
+        | ["updates", "run" | "pull" | "simulate" | "history" | "check"]
         | ["updates", "run", "--only" | "--skip", _]
         | ["reboot", "evaluate" | "run"]
         | ["reboot", "run", "--test"]
@@ -262,7 +273,7 @@ pub(super) fn dispatch(
                 ops::restore(services, paths, rest, out)
             }),
         ),
-        ["borg", "check", rest @ ..] if rest.len() <= 1 => {
+        ["backup", "check", rest @ ..] if rest.len() <= 1 => {
             let depth = match rest {
                 [] => Ok(None),
                 ["--full"] => Ok(Some(crate::borgcheck::Depth::Full)),
@@ -270,7 +281,7 @@ pub(super) fn dispatch(
                 [other, ..] => Err(*other),
             };
             match depth {
-                Err(other) => wrong_usage(err, "borg", &["check", other]),
+                Err(other) => wrong_usage(err, "backup", &["check", other]),
                 Ok(depth) => finish(
                     err,
                     with_root(paths, owner, debug, clock, |services| {
@@ -298,13 +309,20 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["tools", "check"] => finish(
+        ["versions", "tools", ..] if pi_only => {
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: 'versions tools' is a command of the server; this machine has the role {roles}."
+            );
+            2
+        }
+        ["versions", "tools", "check"] => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {
                 ops::tools_check(services, paths, clock)
             }),
         ),
-        ["tools", "status"] => match require_root(owner) {
+        ["versions", "tools"] => match require_root(owner) {
             Ok(()) => {
                 let _ = write!(
                     out,
@@ -357,16 +375,6 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["lists", "validate", rest @ ..] if rest.is_empty() || rest == ["--syntax-only"] => {
-            let result = (|| {
-                let services = ops::services(paths, owner, debug, clock)?;
-                ops::lists_validate(&services, paths, owner, !rest.is_empty())
-            })();
-            match result {
-                Ok(()) => 0,
-                Err(error) => fail(err, &error),
-            }
-        }
         ["notify", "history", rest @ ..] => {
             let days = match rest {
                 [] => Some(7),
@@ -396,6 +404,19 @@ pub(super) fn dispatch(
                 ops::boot_recover(services, paths, clock)
             }),
         ),
+        ["status", flags @ ..] if flags.contains(&"--state") => {
+            if !flags.iter().all(|f| matches!(*f, "--state" | "--json")) {
+                return wrong_usage(err, "status", flags);
+            }
+            match require_root(owner) {
+                Ok(()) => {
+                    let text = crate::stateview::show(paths, flags.contains(&"--json"));
+                    let _ = out.write_all(text.as_bytes());
+                    0
+                }
+                Err(error) => fail(err, &error),
+            }
+        }
         ["status"] | ["status", "--json"] => {
             let json = words.len() == 2;
             let mut buffer = Vec::new();
@@ -418,7 +439,7 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["storage", "pull" | "scrub" | "accept"]
+        ["storage", "pull" | "scrub"]
         | ["storage", "pull" | "scrub", "--dry-run"]
         | ["disk-check", "--boot"] => {
             if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
@@ -434,14 +455,6 @@ pub(super) fn dispatch(
             let code = ops::storage(paths, clock, owner, debug, command, rest, err);
             u8::try_from(code).unwrap_or(1)
         }
-        ["state"] | ["state", "show"] | ["state", "show", "--json"] => match require_root(owner) {
-            Ok(()) => {
-                let text = crate::stateview::show(paths, words.last() == Some(&"--json"));
-                let _ = out.write_all(text.as_bytes());
-                0
-            }
-            Err(error) => fail(err, &error),
-        },
         ["tick", rest @ ..] => {
             if !matches!(rest, [] | ["--dry-run"]) {
                 let _ = writeln!(
@@ -476,18 +489,6 @@ pub(super) fn dispatch(
                 }
                 Err(error) => fail(err, &error),
             }
-        }
-        ["apt", rest @ ..] if !matches!(rest, ["run"] | ["run", "--dry-run"]) => {
-            wrong_usage(err, "apt", rest)
-        }
-        ["apt", rest @ ..] => {
-            let dry = rest.len() == 2;
-            finish(
-                err,
-                with_root(paths, owner, debug, clock, |services| {
-                    ops::apt_command(services, paths, clock, dry, out)
-                }),
-            )
         }
         ["versions", rest @ ..] if !matches!(rest, [] | ["--refresh"]) => {
             wrong_usage(err, "versions", rest)
@@ -566,16 +567,92 @@ pub(super) fn dispatch(
     }
 }
 
-/// The regrouped commands (V-091) as the forms the dispatch knows.
-pub(super) fn canonical_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
-    match words {
-        ["backup", "check", rest @ ..] => [&["borg", "check"][..], rest].concat(),
-        ["backup", "aio"] | ["backup", "aio", "status"] => vec!["aio", "status"],
-        ["aio", verb @ ("start" | "stop")] => vec![*verb, "aio"],
-        ["backup", "aio", "run", rest @ ..] => [&["aio", "backup"][..], rest].concat(),
-        ["storage", "check", rest @ ..] => [&["disk-check"][..], rest].concat(),
-        _ => words.to_vec(),
+/// Where an old name of a command is now (V-255); kept for one release.
+pub(super) fn moved(words: &[&str]) -> Option<String> {
+    let with = |new: &str, rest: &[&str]| {
+        let mut all = vec![new];
+        all.extend_from_slice(rest);
+        all.join(" ")
+    };
+    Some(match words {
+        ["borg"] => "backup check".to_owned(),
+        ["borg", "check", rest @ ..] => with("backup check", rest),
+        ["backup", "aio"] | ["backup", "aio", "status"] => "aio status".to_owned(),
+        ["backup", "aio", "run", rest @ ..] => with("aio backup", rest),
+        ["aio", verb @ ("start" | "stop")] => format!("{verb} aio"),
+        ["storage", "accept"] => "health accept".to_owned(),
+        ["storage", "check", rest @ ..] => with("disk-check", rest),
+        ["lists", ..] => "check --config".to_owned(),
+        ["tools"] | ["tools", "status"] => "versions tools".to_owned(),
+        ["tools", "check"] => "versions tools check".to_owned(),
+        ["upgrade-notes", rest @ ..] => with("versions notes", rest),
+        ["state"] | ["state", "show"] => "status --state".to_owned(),
+        ["state", "show", "--json"] => "status --state --json".to_owned(),
+        ["apt"] => "updates run --only system --dry-run".to_owned(),
+        ["apt", "run", rest @ ..] => with("updates run --only system", rest),
+        ["updates", "rollback"] => "updates history".to_owned(),
+        _ => return None,
+    })
+}
+
+/// `updates` on a machine without the server role: the apt block alone.
+fn pi_updates(
+    words: &[&str],
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let dry = match words {
+        ["updates", "simulate"] => true,
+        ["updates", "run", rest @ ..] => {
+            let dry = rest.last() == Some(&"--dry-run");
+            let kinds = &rest[..rest.len() - usize::from(dry)];
+            match crate::updates::Kinds::parse(kinds) {
+                Ok(kinds) if kinds.system => dry,
+                Ok(_) => {
+                    let _ = writeln!(err, "axiom: ERROR: This machine has no containers.");
+                    return 2;
+                }
+                Err(usage) => return wrong_usage(err, "updates", &[usage.as_str()]),
+            }
+        }
+        _ => {
+            let _ = writeln!(
+                err,
+                "axiom: ERROR: On this machine there are only 'updates run' and 'updates simulate'."
+            );
+            return 2;
+        }
+    };
+    finish(
+        err,
+        with_root(paths, owner, debug, clock, |services| {
+            ops::apt_command(services, paths, clock, dry, out)
+        }),
+    )
+}
+
+/// `check --config`: the configuration and the lists (V-255).
+fn check_config(
+    paths: &Paths,
+    owner: OwnerCheck,
+    debug: bool,
+    clock: &Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let code = config_validate(paths, owner, out, err);
+    if code != 0 {
+        return code;
     }
+    finish(
+        err,
+        ops::services(paths, owner, debug, clock)
+            .and_then(|services| ops::lists_validate(&services, paths, owner, false)),
+    )
 }
 
 /// The page of the command, then what was wrong.
@@ -623,7 +700,7 @@ pub(super) fn dry_run_command(words: &[&str]) -> Option<crate::dryrun::Command> 
     }
 }
 
-/// `aio status|backup` and `updates run|simulate|rollback`: the commands
+/// `aio status|backup` and `updates run|simulate|history`: the commands
 /// that need root and the production services.
 pub(super) fn root_command(
     words: &[&str],
@@ -678,6 +755,7 @@ pub(super) fn root_command(
                 ops::reboot_run(&services, paths, clock, true, out).map(|()| true)
             }
             ["updates", sub] => {
+                let sub = if *sub == "history" { "rollback" } else { sub };
                 ops::updates_read_only(&services, paths, clock, sub, out).map(|()| true)
             }
             _ => Ok(true),
@@ -715,7 +793,7 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["boot", "recover"] => "boot-recover".to_owned(),
         ["timeshift", sub @ ("snapshot" | "setup"), ..] => format!("timeshift-{sub}"),
         ["config", "sync"] => "config-sync".to_owned(),
-        ["borg", "check", ..] => "borg-check".to_owned(),
+        ["backup", "check", ..] => "borg-check".to_owned(),
         ["schedule", sub @ ("pause" | "resume" | "run" | "reset"), ..] => {
             format!("schedule-{sub}")
         }
