@@ -1,5 +1,4 @@
-//! `axiom setup`, `axiom config sync` and `axiom check`
-//!.
+//! `axiom setup`, `axiom config sync` and `axiom check`.
 
 use crate::config::{CONFIG_VERSION, Config, Kind, SCHEMA};
 use crate::error::{Error, Result};

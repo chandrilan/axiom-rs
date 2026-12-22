@@ -1,4 +1,4 @@
-//! `axiom offsite-pi scrub [--dry-run]`: the monthly Btrfs scrub of the
+//! `axiom storage scrub [--dry-run]`: the monthly Btrfs scrub of the
 //! backup disk and its report.
 
 use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec, span};

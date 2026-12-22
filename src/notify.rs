@@ -1,5 +1,4 @@
-//! Notifications: Matrix first, then e-mail, then a file as last resort
-//!.
+//! Notifications: Matrix first, then e-mail, then a file as last resort.
 //!
 //! Sending never fails: the result is the [`Channel`] that carried the
 //! message. The Matrix API is called directly over HTTP

@@ -2,9 +2,9 @@
 //! the daily backup of the mastercontainer, with the verification that the
 //! backup really finished.
 //!
-//! Everything here changes AIO, so every call needs proof of the two locks
-//! that keep other AXIOM jobs away: the maintenance lock and the exclusive
-//! lock of the `aio-borg` repository.
+//! Everything here changes AIO, so every call needs proof of the maintenance
+//! lock that keeps other AXIOM jobs away. Stop and backup also need the
+//! exclusive lock of the `aio-borg` repository; start does not (V-180).
 
 use super::{Inspection, State, Wait, Waited, inspect};
 use crate::backup::DISK_MAX_PERCENT;

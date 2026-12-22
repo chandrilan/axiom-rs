@@ -1,8 +1,7 @@
 //! Logging in the documented line format, with secret redaction.
 //!
 //! File line: `<ISO time with zone> <LEVEL, 5 wide> [<run id>] <text>`;
-//! multi-line text becomes several lines. Rotation is not part of the
-//! foundation (it belongs to the core functions, phase C).
+//! multi-line text becomes several lines. Rotation: see [`crate::logrotate`].
 
 use crate::redact::Redactor;
 use crate::ui::{self, Style};

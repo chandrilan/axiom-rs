@@ -1,5 +1,4 @@
-//! Health of the server: SMART, RAID and kernel log in ONE state model
-//!
+//! Health of the server: SMART, RAID and kernel log in ONE state model.
 //!
 //! Severity `notice < warning < critical`; a finding has a key
 //! `<domain>:<thing>`. Only a new or escalated finding of severity warning

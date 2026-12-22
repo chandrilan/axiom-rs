@@ -47,7 +47,7 @@ Takt und Monitor sind zwei systemd-Timer (jede Minute bzw. alle 10 Minuten). All
 
 ## Raspberry Pi
 
-Gleiche Datei, Architektur `aarch64`, gleiche Bedienung wie auf dem Server (V-078): `axiom setup`, `config.toml` mit `ROLES = ["storage-node"]`, `secrets.toml` mit dem Matrix-Token (Meldeweg wie am Server, die alte `/etc/offsite-backup.env` entfällt), `axiom setup --enable-timers`. Der Takt startet `storage-pull` (alle 15 Minuten, V-219), `storage-scrub` (am 1. um 06:00), `storage-apt` (06:00, apt-Updates ohne Neustart; `unattended-upgrades` danach abschalten: `sudo systemctl disable --now apt-daily-upgrade.timer`) und `disk-check` (stündlich um :07); den Start nach dem Neustart übernimmt `disk-check --boot` im Takt. Der Pi hat nur den Takt-Timer (kein Monitor, kein Nachtlauf). Er ist nur über Tor erreichbar (SSH-Alias `tor-pi`), startet nie von selbst neu und braucht keine offenen Ports.
+Gleiche Datei, Architektur `aarch64`, gleiche Bedienung wie auf dem Server (V-078): `axiom setup`, `config.toml` mit `ROLES = ["storage-node"]`, `secrets.toml` mit dem Matrix-Token (Meldeweg wie am Server), `axiom setup --enable-timers`. Der Takt startet `storage-pull` (alle 15 Minuten, V-219), `storage-scrub` (am 1. um 06:00) und `storage-apt` (06:00, apt-Updates ohne Neustart; `unattended-upgrades` danach abschalten: `sudo systemctl disable --now apt-daily-upgrade.timer`); nach einem Neustart meldet er mit `disk-check --boot` den letzten Zustand davor. Takt- und Monitor-Timer laufen wie am Server, der Monitor überwacht auch die Backup-Platte; einen Nachtlauf hat der Pi nicht. Er ist nur über Tor erreichbar (SSH-Alias `tor-pi`), startet nie von selbst neu und braucht keine offenen Ports.
 
 ## Aktualisieren
 

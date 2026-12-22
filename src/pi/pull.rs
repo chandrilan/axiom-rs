@@ -1,4 +1,4 @@
-//! `axiom offsite-pi pull`: pulls the exported repositories from the server
+//! `axiom storage pull`: pulls the exported repository from the server
 //! into the `@backup` subvolume of the Btrfs disk, checks the manifest and
 //! the repositories, snapshots read-only and applies the retention rules.
 

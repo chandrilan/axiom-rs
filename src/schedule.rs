@@ -1,10 +1,9 @@
-//! Schedule expressions, slots and the tick decision
-//!.
+//! Schedule expressions, slots and the tick decision.
 //!
 //! Everything here is pure: expressions are parsed, slots are computed from
 //! a time zone and a clock value, and [`decide`] turns the facts about one
 //! job into one [`Decision`]. Reading and writing the schedule files and
-//! starting jobs belong to the tick itself (phase C).
+//! starting jobs belong to the tick itself.
 
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;

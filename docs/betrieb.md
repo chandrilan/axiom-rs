@@ -20,10 +20,11 @@ Dauert im Regelfall 13 bis 16 Minuten. Reihenfolge:
 0. Vorab: liegt ein alter Laufmarker, stellt die Recovery zuerst Dienste und AIO wieder her
 1. `pull`: Container-Images aller laufenden Compose-Projekte (ohne `[updates] exclude`; V-215) laden, alte Images als Rückfall-Tags sichern; scheitert der Pull, bleibt alles wie es ist (kein Container-Update in dieser Nacht), das Backup läuft trotzdem
 2. `backup`: lokales Borg-Backup (je Dienst); der Neustart der Dienste danach nutzt schon die geladenen Images
-3. `timeshift`: Snapshot (nur wenn aktiv)
-4. `updates`: zuerst das Nextcloud-AIO-Tagesbackup (gehört zu diesem Schritt, nicht zu 2), dann apt, dann `docker compose up -d` für alle Projekte, Prüfung von Containern und Endpunkten, bei Fehlern Rückfall der Images (Daten nie automatisch); die Richtlinie verlangt ein bestätigtes Backup; zuletzt die Nextcloud-Apps am festgelegten Wochentag (V-213): ging das Update nicht durch, wird es in jeder folgenden Nacht wiederholt, bis es geklappt hat; ein Fehlschlag ist nur eine Warnung
-5. `reboot`: Entscheidung; wenn nötig und sicher, Neustart mit anschließender Recovery
-6. **Eine** Matrix-Nachricht mit allem Wichtigen: Container-Updates zuerst, der Rest kurz
+3. `aio-backup`: das Nextcloud-AIO-Tagesbackup, ein eigener Schritt (V-151)
+4. `timeshift`: Snapshot (nur wenn aktiv)
+5. `updates`: apt, dann `docker compose up -d` für alle Projekte, Prüfung von Containern und Endpunkten, bei Fehlern Rückfall der Images (Daten nie automatisch); die Richtlinie verlangt ein bestätigtes Backup; zuletzt die Nextcloud-Apps am festgelegten Wochentag (V-213): ging das Update nicht durch, wird es in jeder folgenden Nacht wiederholt, bis es geklappt hat; ein Fehlschlag ist nur eine Warnung
+6. `reboot`: Entscheidung; wenn nötig und sicher, Neustart mit anschließender Recovery
+7. **Eine** Matrix-Nachricht mit allem Wichtigen: Container-Updates zuerst, der Rest kurz
 
 Ein fehlgeschlagener Schritt bricht die Nacht nicht ab; die Zusammenfassung nennt je Schritt `ok`, `WARNING` oder `FAILED` mit Dauer.
 
@@ -167,11 +168,7 @@ sudo axiom check
 
 ## Ein Repository (V-121, V-122)
 
-AXIOM kennt nur noch ein Borg-Repository: `BORG_REPO` zeigt auf das Repository von AIO (`<Backup-Mount>/<Ordner>/borg`), AXIOM und AIO schreiben dort hinein. `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` gibt es nicht mehr (`axiom check` nennt sie, solange sie in der Konfiguration stehen). Den alten Ordner `manual-borg` räumt man einmal auf (nach dem Update auf Server und Pi, nach einer Wiederherstellungsprobe, Befehle unter „Repository-Ordner umbenennen“ ganz unten).
-
-## Dienste in `services.toml` umziehen (V-134, V-140)
-
-Die `[[service]]`-Blöcke aus `config.toml` in `/etc/axiom/services.toml` ausschneiden (Rechte 0600 wie `config.toml`), danach `[backup] targets` und alle `[[compose]]` aus `config.toml` löschen: sie folgen aus den Diensten. Pfade, die bisher nur unter `targets` standen, kommen in einen Dienst ohne `compose` (z. B. `rest`). Prüfen: `sudo axiom lists validate && sudo axiom backup run --dry-run`; die Liste der Compose-Dateien im Plan zeigt die abgeleitete Startreihenfolge.
+AXIOM kennt nur noch ein Borg-Repository: `BORG_REPO` zeigt auf das Repository von AIO (`<Backup-Mount>/<Ordner>/borg`), AXIOM und AIO schreiben dort hinein. `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` gibt es nicht mehr (`axiom check` nennt sie, solange sie in der Konfiguration stehen).
 
 ## Release-Schlüssel einrichten (V-193)
 
@@ -196,60 +193,6 @@ Der Workflow `release` läuft in der Umgebung `release`. Das erste signierte Rel
 `sudo axiom restore mount [TAG] [ORDNER]` hängt die Archive eines Tages (AXIOM je Dienst und AIO) als einen Baum ein, schreibgeschützt und unter den ursprünglichen Pfaden; ohne Angaben der jüngste Tag (`latest`) unter `/mnt/axiom-stand`, z. B. `sudo axiom restore mount 2026-12-18 /mnt/stand` (V-224; `--to ORDNER` geht weiter). `sudo axiom restore mount --all` zeigt alle Tage auf einmal, je Tag ein Baum `/mnt/axiom-stand/<JJJJ-MM-TT>/` (V-222). Jedes Archiv einzeln liegt unter `<ORDNER>.parts/repo/<Archiv>`; später entstandene Archive erscheinen erst nach neuem Einhängen.
 
 Danach wieder `sudo axiom restore umount [ORDNER]`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet. `--for 2h` hängt von selbst aus; ist dann noch ein Programm im Baum, bleibt er eingehängt. Der Monitor alarmiert zwei Stunden vor dem Nachtlauf oder nach 24 h (`backup:restore-mount`).
-
-## Repository-Ordner umbenennen und Altbetrieb aufräumen (V-132, V-122)
-
-Der Ordner über `borg` (heute `nextcloud-aio`) kann neutral heißen, z. B. `server-backup`. Reihenfolge: zuerst die neue Version auf beide Maschinen, dann auf dem Server umbenennen, in der AIO-Oberfläche den Backup-Ort neu setzen, zuletzt auf dem Pi. Jeder Block für sich, die Ausgabe an AXIOM zurück.
-
-```bash
-# Server und Pi: neue Version holen (nach dem Release)
-sudo axiom self-update
-axiom version
-```
-
-```bash
-# Server: kein Lauf aktiv, Ordner umbenennen, Konfiguration anpassen, alte Schlüssel streichen
-sudo axiom status
-sudo axiom schedule pause storage-pull --reason "Ordner umbenennen"
-sudo mv /mnt/data-backup/nextcloud-aio /mnt/data-backup/server-backup
-sudo install -d -m 0700 -o root -g root /srv/axiom-offsite-export/server-backup
-sudo sed -i 's#/mnt/data-backup/nextcloud-aio/borg#/mnt/data-backup/server-backup/borg#' /etc/axiom/config.toml
-sudo sed -i '/^AIO_BORG_REPO/d; /^AIO_BORG_PASSPHRASE/d' /etc/axiom/config.toml /etc/axiom/secrets.toml
-sudo grep -E '^(BORG_REPO|AIO_BORG)' /etc/axiom/config.toml
-```
-
-Danach in der AIO-Oberfläche den Backup-Ort auf `/mnt/data-backup/server-backup` setzen und „reset backup location“ drücken. Dann:
-
-```bash
-# Server: prüfen und Wiederherstellung üben
-sudo axiom config validate && sudo axiom check
-sudo axiom restore mount
-ls /mnt/axiom-stand | head
-sudo axiom restore umount
-```
-
-```bash
-# Pi: Ordner im Sicherungsvolume einmal umbenennen, bevor der nächste Zug läuft
-sudo mv /mnt/backup/@backup/nextcloud-aio /mnt/backup/@backup/server-backup
-sudo axiom storage pull --dry-run
-sudo axiom schedule resume storage-pull
-```
-
-Erst wenn der nächste Nachtlauf und ein Pull ohne Fehler durch sind, den alten Ordner `manual-borg` entfernen (er wird nicht mehr geprüft und nicht mehr übertragen):
-
-```bash
-# Server: der neue Weg trägt (zeigt BORG_REPO nicht auf manual-borg?), dann alten Ordner entfernen
-sudo grep '^BORG_REPO' /etc/axiom/config.toml
-sudo axiom status
-sudo rm -rf /mnt/data-backup/manual-borg
-sudo rmdir /srv/axiom-offsite-export/manual-borg 2>/dev/null; true
-```
-
-```bash
-# Pi: alten Ordner im Sicherungsvolume entfernen (alte Snapshots laufen mit ihrer Aufbewahrung ab)
-sudo rm -rf /mnt/backup/@backup/manual-borg
-sudo axiom storage pull --dry-run
-```
 
 ## Typische Störungen
 

@@ -1,5 +1,4 @@
-//! `axiom history show`: the archive as readable text, oldest first
-//!.
+//! `axiom history show`: the archive as readable text, oldest first.
 
 use super::{Event, History, Query};
 use crate::error::{Error, Result};
