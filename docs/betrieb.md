@@ -136,7 +136,7 @@ Der Server ist weg (Brand, Diebstahl, alle Platten defekt), nur der Pi lebt. Die
 
 Server und Daten- und Backup-Platten leben, nur die Platte mit `/` ist tot. Aus dem Code, der Ausschlussliste (`timeshift-excludes.list`) und dem Quelltext von Timeshift (`master`, nicht die Version des Servers) abgeleitet.
 
-**Voraussetzung, vorher prüfen:** Die Snapshots liegen **nicht** auf der Systemplatte (`sudo axiom timeshift status`, `lsblk -f`). Sonst sind sie mit ihr verloren; dann Debian neu installieren und weiter ab Schritt 2 unter „Totalverlust“, ohne das Repository zu kopieren.
+**Stand des Servers (2026-12-22):** UEFI; Systemplatte mit EFI-Partition (512 MB, vfat) und `/` (ext4), ohne eigenes `/boot` und ohne Verschlüsselung. Die Snapshots (Timeshift 24.06.6, rsync) liegen mit dem Borg-Repository auf der Backup-Platte (`/mnt/data-backup`), also nicht auf der Systemplatte; Daten liegen auf dem RAID. `/root` und `/home` fehlen im Snapshot und kommen aus Borg (Sicherungsziele in `services.toml`).
 
 **Was Timeshift enthält** (Modus rsync): das System, also u. a. `/etc`, `/usr`, `/boot`, `/var` und `/opt`, jeweils ohne die folgenden Ausnahmen. Stand ist der Snapshot der letzten Nacht (nach der Sicherung, vor den Updates).
 
@@ -145,7 +145,7 @@ Server und Daten- und Backup-Platten leben, nur die Platte mit `/` ist tot. Aus 
 | `/opt/docker` | AXIOM-Liste | Borg |
 | `/var/lib/docker` (auch alle Volumes) | Standard von Timeshift | Images neu ziehen; Volumes nur aus Borg, wenn sie in `services.toml` stehen; Nextcloud über AIO |
 | `/var/lib/containerd` | AXIOM-Liste | Images neu ziehen |
-| `/root`, `/home/*` (Inhalte) | Standard von Timeshift, außer `timeshift.json` schließt sie ein | Borg, wenn Sicherungsziel (ein Borg-Schlüssel in `/root/.config/borg` fehlt dann auch: siehe „Totalverlust“) |
+| `/root`, `/home/*` (Inhalte) | Standard von Timeshift, außer `timeshift.json` schließt sie ein (tut sie nicht) | Borg, wenn Sicherungsziel (ein Borg-Schlüssel in `/root/.config/borg` fehlt dann auch: siehe „Totalverlust“) |
 | `/var/lib/axiom` (Zustand, Verlauf) | AXIOM-Liste | Borg, wenn Sicherungsziel; sonst verloren |
 | `/var/log`, `/var/lib/crowdsec/data`, `/var/lib/smartmontools`, `/var/lib/apt/lists`, Caches, `/swapfile` | beide Listen | nicht nötig oder neu erzeugt (CrowdSec-Daten nur aus Borg, wenn Ziel) |
 | `/mnt`, `/media`, `/srv/axiom-offsite-export` | beide Listen | liegt auf anderen Platten oder entsteht neu |
@@ -155,9 +155,9 @@ Borg enthält nur die Sicherungsziele aus `services.toml` bzw. `[backup] targets
 **Reihenfolge:**
 
 1. Von einem Live-Stick starten (z. B. Linux Mint, Timeshift dort nicht älter als auf dem Server), im selben Modus wie der Server (UEFI oder BIOS).
-2. Neue Platte partitionieren und formatieren wie die alte (bei UEFI mit EFI-Partition); das macht Timeshift nicht. Die übrigen Platten nicht anfassen.
+2. Neue Platte partitionieren und formatieren wie die alte (GPT: EFI 512 MB vfat, Rest ext4); das macht Timeshift nicht. Die übrigen Platten nicht anfassen.
 3. In Timeshift das Gerät mit den Snapshots wählen, den jüngsten Snapshot, als Ziel die neue Platte: `/`, gegebenenfalls `/boot` und `/boot/efi`, GRUB auf die neue Platte.
-4. Vor dem Neustart im Ziel prüfen: `/etc/fstab` und `/etc/crypttab` (neue UUIDs, Einträge der Datenplatten noch da, Swap). Timeshift installiert GRUB neu, erzeugt aber außer bei Fedora kein neues Initramfs: im `chroot` `update-initramfs -u -k all` und `update-grub` ausführen. Dort auch `systemctl disable axiom-tick.timer axiom-monitor.timer`, damit AXIOM nicht auf halbem Stand läuft.
+4. Vor dem Neustart im Ziel prüfen: `/etc/fstab` und `/etc/crypttab` (neue UUIDs, Einträge der Datenplatten noch da, Swap). Timeshift installiert GRUB neu, erzeugt aber außer bei Fedora kein neues Initramfs: Die Swap-Datei fehlt im Snapshot: `/swapfile` neu anlegen (`fallocate`, `chmod 600`, `mkswap`). Dann im `chroot` `update-initramfs -u -k all` und `update-grub` ausführen. Dort auch `systemctl disable axiom-tick.timer axiom-monitor.timer`, damit AXIOM nicht auf halbem Stand läuft.
 5. Vom neuen System starten. Docker ist leer, `/var/lib/axiom` fehlt: `sudo axiom setup` (ohne `--enable-timers`).
 6. `sudo axiom restore mount`, `/opt/docker` und alles Weitere aus der Tabelle mit `cp -a` zurückkopieren, solange kein Dienst läuft. Danach `sudo axiom restore umount`.
 7. Compose-Projekte in der Reihenfolge aus `services.toml` starten, Nextcloud in der AIO-Oberfläche aus dem vorhandenen Backup wiederherstellen. Dann `sudo axiom check` und `sudo axiom setup --enable-timers`.
