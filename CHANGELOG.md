@@ -6,9 +6,21 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 - **Nextcloud AIO:** `AIO_ENABLED = false` for a server without Nextcloud AIO; without the setting everything stays as it is. `axiom check` warns if switch and machine do not fit together. Update the Pi before switching it off. (V-298)
+- **DynDNS:** `DYNDNS_UPDATE_URL` for another provider with the dyndns2 protocol and `DYNDNS_ROUTER` for another router (or `"off"`); without them INWX and `fritz.box` as before. Messages say "the DynDNS provider" instead of "INWX". (V-297)
+
+### Changed
+- **Configuration:** An error in a TOML file names the line, and a key that is there twice its name and both lines; never a value. (V-295)
+
+### Fixed
+- **Checks:** `axiom check` no longer warns about `upstream-*`, a file of AXIOM's own, and for leftovers of removed features it names the command that deletes them. (V-294)
 
 ### Docs
 - **All documents** are in English and no longer describe one particular installation; `DECISIONS.md` contains only the decisions in force. (V-296)
+- **File names:** `docs/betrieb.md` is now `docs/operations.md`, `docs/konfiguration.md` is now `docs/configuration.md`. (V-300)
+
+### Internal
+- **CI:** The workflow `secrets` runs `gitleaks` over the whole history at every push. (V-291)
+- **Tests:** "real tests" run a killed backup, the recovery and the offsite pull once with `AIO_ENABLED = false`. (V-299)
 
 ## 0.9.1 (2026-12-22)
 
@@ -36,7 +48,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Monitor:** The monitor also checks everything in `[healthcheck] urls` (reachable, status below 400 as in the updates, certificate). `[[monitor.http]]` is only needed for other codes or patterns. (V-273)
 - **GitHub mirror:** Overwritten or deleted branches and tags stay in the mirror under `refs/axiom/previous/<time>/…` and are reported; branches deleted after a merge are not. (V-265)
 - **Nightly run:** Shorter nightly report: the lines "Copies: Timeshift <time>" and "Also: Nextcloud AIO backup completed" are gone. Errors of Timeshift and AIO still have lines of their own.
-- **Monitor:** Dead man's switch: with `HEARTBEAT_URL` every monitor run calls an address at a service outside (e.g. healthchecks.io), which reports when the calls stop. This also reveals a server without power or network. Without the setting nothing happens. Instructions in `docs/betrieb.md`. (V-028)
+- **Monitor:** Dead man's switch: with `HEARTBEAT_URL` every monitor run calls an address at a service outside (e.g. healthchecks.io), which reports when the calls stop. This also reveals a server without power or network. Without the setting nothing happens. Instructions in `docs/operations.md`. (V-028)
 
 ### Changed
 - **Updates:** The old image of an update stays as a way back for 14 days, then it is deleted. (V-284)
@@ -67,7 +79,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Docs
 - **Operation:** Instructions, architecture and comments brought in line with the code, finished migration instructions removed, changelog before 0.6 shortened to one line per version. (V-259)
-- **Operation:** Instructions for the total loss of the server in `docs/betrieb.md`. `axiom check` reminds until `RECOVERY_KIT_CHECKED` confirms with a date that passphrase and accounts are kept outside the server, and yearly after that. (V-240)
+- **Operation:** Instructions for the total loss of the server in `docs/operations.md`. `axiom check` reminds until `RECOVERY_KIT_CHECKED` confirms with a date that passphrase and accounts are kept outside the server, and yearly after that. (V-240)
 
 ### Internal
 - **Tests:** "real tests" also check the offsite pull from the side of the Pi (Btrfs, `sshd`, abort in the middle) and the questions to real programs and services (`log-sample 7d`, upstream comparison, version sources, kernel log). (V-278, V-281)

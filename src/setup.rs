@@ -41,9 +41,9 @@ const LISTS_TEMPLATE: &str = r#"
 # codes = [200]
 # pattern = ""
 #
-# [[dyndns]]                 # INWX; the password goes into secrets.toml under
+# [[dyndns]]                 # the password goes into secrets.toml under
 # name = "home"              # [dyndns] as `home = "..."`
-# user = "inwx-user"
+# user = "dyndns-user"
 # hostname = "home.example.org"
 "#;
 
@@ -93,9 +93,8 @@ pub fn synced_for(
     roles: Roles,
 ) -> Result<(String, Vec<String>)> {
     let table = match existing {
-        Some(text) => text
-            .parse::<toml::Table>()
-            .map_err(|e| Error::config(format!("{}: {}", file_name(kind), e.message())))?,
+        Some(text) => crate::config::parse::table(text)
+            .map_err(|e| Error::config(format!("{}: {e}", file_name(kind))))?,
         None => toml::Table::new(),
     };
     let missing: Vec<&str> = SCHEMA
@@ -432,7 +431,7 @@ const SERVICE_USEFUL: [&str; 3] = ["smartctl", "needrestart", "timeshift"];
 /// and is reminded after a year. `None`: confirmed.
 #[must_use]
 pub fn recovery_kit_warning(confirmed: Option<&str>, today: jiff::civil::Date) -> Option<String> {
-    const HOW: &str = "see 'Total loss of the server' in docs/betrieb.md, then set RECOVERY_KIT_CHECKED = \"YYYY-MM-DD\" in config.toml";
+    const HOW: &str = "see 'Total loss of the server' in docs/operations.md, then set RECOVERY_KIT_CHECKED = \"YYYY-MM-DD\" in config.toml";
     let Some(text) = confirmed.filter(|t| !t.is_empty()) else {
         return Some(format!(
             "Nobody has confirmed that the Borg passphrase and the access to the Pi are kept outside this server; {HOW}."
@@ -462,12 +461,22 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
                 .push(format!("{} is missing; run 'axiom setup'.", dir.display()));
         }
     }
-    let strange = crate::registry::unknown_in_state_dir(paths);
+    let (strange, leftovers) = crate::registry::unknown_in_state_dir(paths);
     if !strange.is_empty() {
         report.warnings.push(format!(
             "unknown files in {}: {} (not in the registry of kept files).",
             paths.state_dir().display(),
             strange.join(", ")
+        ));
+    }
+    if !leftovers.is_empty() {
+        let files: Vec<String> = leftovers
+            .iter()
+            .map(|name| paths.state_dir().join(name).display().to_string())
+            .collect();
+        report.warnings.push(format!(
+            "files of removed features are left over; remove them: sudo rm {}",
+            files.join(" ")
         ));
     }
     let units = crate::units::missing(paths, config.roles());

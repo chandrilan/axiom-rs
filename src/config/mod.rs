@@ -5,6 +5,7 @@
 //! integers, `yesno` settings are TOML booleans, everything else is a string.
 //! An optional setting may be absent or an empty string; both mean "unset".
 
+pub mod parse;
 mod schema;
 mod validate;
 
@@ -427,8 +428,7 @@ fn read_table(path: &Path, owner: OwnerCheck) -> Result<toml::Table> {
     }
     let text = fs::read_to_string(path)
         .map_err(|err| Error::config(format!("cannot read {}: {err}", path.display())))?;
-    text.parse::<toml::Table>()
-        .map_err(|err| Error::config(format!("{}: {}", path.display(), err.message())))
+    parse::table(&text).map_err(|err| Error::config(format!("{}: {err}", path.display())))
 }
 
 #[cfg(test)]

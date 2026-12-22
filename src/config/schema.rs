@@ -21,6 +21,8 @@ pub enum Type {
     Path,
     MatrixRoom,
     Url,
+    /// An address that gets credentials: https only.
+    HttpsUrl,
     Username,
     /// A non-negative TOML integer.
     Integer,
@@ -182,6 +184,8 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("TIMESHIFT_RETRY_PAUSES", Type::String),
     service_opt("TIMESHIFT_CREATE_LIMIT_MINUTES", Type::Integer),
     service_opt("TIMESHIFT_KEEP_WEEKLY", Type::Integer),
+    service_opt("DYNDNS_UPDATE_URL", Type::HttpsUrl),
+    service_opt("DYNDNS_ROUTER", Type::Hostname),
     service_opt("GITHUB_MIRROR_DIR", Type::Path),
     service_opt("GITHUB_MIRROR_MOUNT", Type::Path),
     service_opt("GITHUB_TOKEN_FILE", Type::Path),

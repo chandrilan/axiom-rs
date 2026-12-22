@@ -299,7 +299,7 @@ pub fn retention_warning(runner: &dyn Runner, need_days: u32) -> Option<String> 
     let kept = keep_within_days(&env).unwrap_or(0);
     (kept < need_days).then(|| {
         format!(
-            "The AIO mastercontainer keeps all archives only for {kept} days (BORG_RETENTION_POLICY), AXIOM's rule needs {need_days}: AIO would delete archives before AXIOM may. Set BORG_APPEND_ONLY=true on the mastercontainer: AIO then only adds archives and AXIOM alone prunes (docs/betrieb.md, 'Retention of the backups')."
+            "The AIO mastercontainer keeps all archives only for {kept} days (BORG_RETENTION_POLICY), AXIOM's rule needs {need_days}: AIO would delete archives before AXIOM may. Set BORG_APPEND_ONLY=true on the mastercontainer: AIO then only adds archives and AXIOM alone prunes (docs/operations.md, 'Retention of the backups')."
         )
     })
 }

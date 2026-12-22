@@ -115,7 +115,7 @@ pub fn known_values(config: &Config, extra: &[String]) -> Vec<String> {
             Type::Hostname | Type::Email | Type::MatrixRoom | Type::Username => {
                 known.push(value.to_owned());
             }
-            Type::Url => {
+            Type::Url | Type::HttpsUrl => {
                 known.push(value.to_owned());
                 let rest = value.split_once("://").map_or(value, |(_, rest)| rest);
                 let host = rest.split(['/', ':']).next().unwrap_or("");
@@ -144,7 +144,7 @@ const fn type_word(ty: Type) -> &'static str {
         Type::Email => "email",
         Type::Path => "path",
         Type::MatrixRoom => "matrix-room",
-        Type::Url => "url",
+        Type::Url | Type::HttpsUrl => "url",
         Type::Username => "username",
         Type::Integer => "integer",
         Type::YesNo => "yesno",

@@ -128,7 +128,7 @@ jobs:
         env:
           AXIOM_SIGNING_KEY: ${{ secrets.AXIOM_SIGNING_KEY }}
         run: |
-          [ -n "$AXIOM_SIGNING_KEY" ] || { echo "AXIOM_SIGNING_KEY is not set (docs/betrieb.md, Setting up the release key)" >&2; exit 1; }
+          [ -n "$AXIOM_SIGNING_KEY" ] || { echo "AXIOM_SIGNING_KEY is not set (docs/operations.md, Setting up the release key)" >&2; exit 1; }
           key=$(mktemp)
           printf '%s\n' "$AXIOM_SIGNING_KEY" > "$key"
           for name in axiom-x86_64 axiom-aarch64; do

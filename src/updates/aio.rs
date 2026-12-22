@@ -338,7 +338,7 @@ impl<'a> Updates<'a> {
                 env.notify.notify_both(
                     "AIO backup read everything again",
                     &format!(
-                        "The AIO backup took {} min for {} but only {} were new. Borg probably read the whole data again (its cache did not fit, for example after the repository folder was renamed). The next backup should be fast again; if it is not, look at docs/betrieb.md, \"Common problems\".",
+                        "The AIO backup took {} min for {} but only {} were new. Borg probably read the whole data again (its cache did not fit, for example after the repository folder was renamed). The next backup should be fast again; if it is not, look at docs/operations.md, \"Common problems\".",
                         stats.seconds / 60,
                         crate::backup::borg_size(stats.original),
                         crate::backup::borg_size(stats.new)

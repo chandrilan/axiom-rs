@@ -91,6 +91,12 @@ pub const ITEMS: &[Item] = &[
         "last known installed version of each watched software and the day of the last record",
     ),
     item(
+        "upstream-*",
+        State,
+        "monitor",
+        "last release file and image of each `[[monitor.upstream]]` entry (V-093)",
+    ),
+    item(
         "monitor-hold",
         State,
         "monitor",
@@ -533,6 +539,10 @@ pub const LOCKS: &[(&str, &str)] = &[
     ("offsite-disk-check", "Pi: one disk check at a time"),
 ];
 
+/// State files of features that are gone: nothing reads them any more, so
+/// `axiom check` names the command that removes them (V-294).
+const LEFTOVERS: &[&str] = &["previews-state", "versions"];
+
 fn matches(pattern: &str, name: &str) -> bool {
     pattern
         .strip_suffix('*')
@@ -547,9 +557,10 @@ pub fn known(place: Place, name: &str) -> bool {
         .any(|item| item.place == place && matches(item.name, name))
 }
 
-/// Names in the state directory that no entry describes.
+/// Names in the state directory that no entry describes: files that AXIOM
+/// never wrote, and leftovers of removed features.
 #[must_use]
-pub fn unknown_in_state_dir(paths: &Paths) -> Vec<String> {
+pub fn unknown_in_state_dir(paths: &Paths) -> (Vec<String>, Vec<String>) {
     let dir: PathBuf = paths.state_dir();
     let mut found: Vec<String> = std::fs::read_dir(dir)
         .into_iter()
@@ -560,6 +571,8 @@ pub fn unknown_in_state_dir(paths: &Paths) -> Vec<String> {
         .collect();
     found.sort();
     found
+        .into_iter()
+        .partition(|name| !LEFTOVERS.contains(&name.as_str()))
 }
 
 #[cfg(test)]
@@ -573,7 +586,7 @@ mod tests {
     fn every_state_and_run_name_in_the_code_is_listed() {
         let mut missing = Vec::new();
         let state = regex::Regex::new(
-            r#"(?:state_dir\(\)\s*\.join|state_file\([^,()]+,)\s*\(?(?:format!\()?"([a-z][a-z0-9._-]*)["{]"#,
+            r#"(?:state_dir\(\)\s*\.join|state_file\([^,()]+,)\s*\(?&?(?:format!\()?"([a-z][a-z0-9._-]*)["{]"#,
         )
         .unwrap();
         let run = regex::Regex::new(r#"run_file\("([a-z][a-z0-9._-]*)"\)"#).unwrap();
@@ -651,6 +664,13 @@ mod tests {
     }
 
     #[test]
+    fn no_leftover_is_a_file_that_is_still_kept() {
+        for name in LEFTOVERS {
+            assert!(!known(State, name), "{name}");
+        }
+    }
+
+    #[test]
     fn families_and_unknown_files_are_told_apart() {
         assert!(known(State, "incident-20261210T020401-x.txt"));
         assert!(known(Run, "defer-previews"));
@@ -661,6 +681,11 @@ mod tests {
         fs::create_dir_all(paths.state_dir()).unwrap();
         fs::write(paths.state_dir().join("history.db"), "").unwrap();
         fs::write(paths.state_dir().join("mystery"), "").unwrap();
-        assert_eq!(unknown_in_state_dir(&paths), ["mystery"]);
+        for name in ["versions", "upstream-immich"] {
+            fs::write(paths.state_dir().join(name), "").unwrap();
+        }
+        let (strange, leftovers) = unknown_in_state_dir(&paths);
+        assert_eq!(strange, ["mystery"]);
+        assert_eq!(leftovers, ["versions"]);
     }
 }

@@ -40,7 +40,7 @@ A home server with Docker, Nextcloud AIO and Matrix needs constant care: backups
 | 📊 **Monitoring** | Services, containers, endpoints, systemd failures every ten minutes; SMART, RAID, kernel log; alerts only for new or worse incidents |
 | 🩹 **Recovery** | After every boot or aborted run, brings back Docker, mounts, AIO and services |
 | 🔔 **Messages** | Matrix, then mail, then a file; secrets are removed from every message |
-| 🌐 **DynDNS** | INWX, IPv4 and IPv6 independently |
+| 🌐 **DynDNS** | INWX or another dyndns2 provider, IPv4 and IPv6 independently |
 | 🗄️ **History** | Events and measurements in SQLite with a storage forecast |
 
 ## 🧩 Roles
@@ -60,7 +60,7 @@ AXIOM was built for **one** installation and is not generalized for arbitrary se
 | Services | Docker Compose; backup with Borg |
 | Nextcloud | AIO is supported and expected; without Nextcloud set `AIO_ENABLED = false` |
 | Messages | Matrix is required; mail and ntfy are fallbacks only |
-| DynDNS | INWX only |
+| DynDNS | providers with the dyndns2 protocol (default INWX) |
 | Off site | Raspberry Pi with a Btrfs disk that pulls over SSH |
 | Snapshots | Timeshift (optional) |
 | Updating AXIOM | `self-update` accepts only signed releases of this repository; [forks](docs/installation.md#forks) need their own key |
@@ -98,8 +98,8 @@ axiom help backup           # details of one command
 | Document | Content |
 |----------|---------|
 | [docs/installation.md](docs/installation.md) | installation, updates, rollback, forks |
-| [docs/konfiguration.md](docs/konfiguration.md) | configuration, lists and schedule |
-| [docs/betrieb.md](docs/betrieb.md) | operations manual: nightly run, messages, troubleshooting, Pi |
+| [docs/configuration.md](docs/configuration.md) | configuration, lists and schedule |
+| [docs/operations.md](docs/operations.md) | operations manual: nightly run, messages, troubleshooting, Pi |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | code structure |
 | [DECISIONS.md](DECISIONS.md) | decisions in force and their reasons |
 | [CHANGELOG.md](CHANGELOG.md) | changes per version |

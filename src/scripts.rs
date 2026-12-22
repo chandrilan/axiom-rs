@@ -379,7 +379,7 @@ pub fn list(paths: &Paths, now: i64, owner: OwnerCheck, out: &mut dyn Write) -> 
     if jobs.is_empty() {
         writeln!(
             out,
-            "No own jobs: add [[job]] tables to config.toml (see docs/konfiguration.md)."
+            "No own jobs: add [[job]] tables to config.toml (see docs/configuration.md)."
         )?;
     }
     for job in jobs {

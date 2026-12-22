@@ -1,4 +1,4 @@
 # Public key of the releases (Ed25519, 64 hex characters, one line).
 # While there is none here, `axiom self-update` installs no release
-# (only `--build` works); setup: docs/betrieb.md, "Setting up the release key".
+# (only `--build` works); setup: docs/operations.md, "Setting up the release key".
 d358e36e53e8bd9347ab8754c6d3573a7f8a47574f4e0e44730006d7160cdc21

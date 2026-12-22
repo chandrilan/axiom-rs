@@ -141,9 +141,8 @@ pub fn read_config(paths: &Paths) -> Result<toml::Table> {
         Ok(meta) if meta.file_type().is_file() => {
             let text = fs::read_to_string(&file)
                 .map_err(|e| Error::config(format!("{}: {e}", file.display())))?;
-            let parsed = text
-                .parse::<toml::Table>()
-                .map_err(|e| Error::config(format!("{}: {}", file.display(), e.message())))?;
+            let parsed = crate::config::parse::table(&text)
+                .map_err(|e| Error::config(format!("{}: {e}", file.display())))?;
             Some((file.display().to_string(), parsed))
         }
         Ok(_) => {
@@ -316,8 +315,8 @@ pub(crate) fn read_plain_config(paths: &Paths) -> Result<toml::Table> {
             file.display()
         ))
     })?;
-    text.parse::<toml::Table>()
-        .map_err(|e| Error::config(format!("{}: {}", file.display(), e.message())))
+    crate::config::parse::table(&text)
+        .map_err(|e| Error::config(format!("{}: {e}", file.display())))
 }
 
 fn strings(table: &toml::Table, section: &str, key: &str, shown: &str) -> Result<Vec<String>> {

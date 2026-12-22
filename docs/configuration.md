@@ -34,13 +34,13 @@ axiom check --config   # syntax, permissions, types, ranges (names only, never v
 
 ## DynDNS
 
-One entry per INWX host in `config.toml`; the password goes under the same name into `secrets.toml`. The first entry confirms the dependent actions (Caddy, LiveKit). The name (a–z, 0–9, `-`) appears in messages and history.
+One entry per host in `config.toml`; the password goes under the same name into `secrets.toml`. The first entry confirms the dependent actions (Caddy, LiveKit). The name (a–z, 0–9, `-`) appears in messages and history.
 
 ```toml
 # config.toml
 [[dyndns]]
 name = "home"
-user = "inwx-user"
+user = "dyndns-user"
 hostname = "home.example.org"
 ```
 
@@ -50,13 +50,20 @@ hostname = "home.example.org"
 home = "password"
 ```
 
+Two optional keys of `config.toml` fit it to other surroundings; without them AXIOM uses INWX and a FRITZ!Box:
+
+| Key | Meaning |
+|-----|---------|
+| `DYNDNS_UPDATE_URL` | update address of the provider without parameters, `https` only (default `https://dyndns.inwx.com/nic/update`). Any provider with the dyndns2 protocol works: AXIOM appends `hostname`, `myip` and `myipv6` and expects `good` or `nochg` |
+| `DYNDNS_ROUTER` | name or IPv4 address of the router that tells the public IPv4 address over UPnP (default `fritz.box`). `"off"` asks no router; then an address service on the internet is asked at every run |
+
 ## Optional settings
 
 Empty or missing means default. Ranges are checked by `axiom check --config`.
 
 | Group | Keys (default; range) |
 |-------|-----------------------|
-| Messages | `MATRIX_ROOM_VERSIONS` (room for the version watcher; default: the info room). `NTFY_URL` (full address of an ntfy topic on a service outside the server) and `NTFY_TOKEN` (secret, optional): an alert Matrix does not accept also goes there, in addition to mail; info messages never. `HEARTBEAT_URL` (address of a dead man's switch, default off): every monitor run calls it, see [betrieb.md](betrieb.md#setting-up-a-dead-mans-switch) |
+| Messages | `MATRIX_ROOM_VERSIONS` (room for the version watcher; default: the info room). `NTFY_URL` (full address of an ntfy topic on a service outside the server) and `NTFY_TOKEN` (secret, optional): an alert Matrix does not accept also goes there, in addition to mail; info messages never. `HEARTBEAT_URL` (address of a dead man's switch, default off): every monitor run calls it, see [operations.md](operations.md#setting-up-a-dead-mans-switch) |
 | Emergency | `RECOVERY_KIT_CHECKED` (date `YYYY-MM-DD`, `service-node` only): when you last checked that everything needed after a total loss exists outside the server; if missing or older than a year, `axiom check` reminds you |
 | Storage | `STORAGE_MOUNT` (`/mnt/backup`): mount point of the data disk for `storage pull`, `storage scrub` and the disk check |
 | Link to the server (Pi) | `OFFSITE_PORT` (22), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): total time of one pull, `PULL_IDLE_MINUTES` (15; 1–60): how long rsync may receive nothing; `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): snapshots kept; `PULL_KEEP_STALE` (3; 1–30): stale ones kept |

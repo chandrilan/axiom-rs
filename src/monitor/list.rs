@@ -113,12 +113,12 @@ impl MonitorList {
             ));
             return list;
         };
-        match text.parse::<toml::Table>() {
+        match crate::config::parse::table(&text) {
             Ok(table) => {
                 list.read_table(&table);
                 list.add_healthcheck_urls(&table);
             }
-            Err(error) => list.problem = Some(format!("not valid TOML: {}", error.message())),
+            Err(error) => list.problem = Some(format!("not valid TOML: {error}")),
         }
         list
     }

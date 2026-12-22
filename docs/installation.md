@@ -28,7 +28,7 @@ axiom --version
 axiom setup                  # /etc/axiom, /var/lib/axiom, /var/log/axiom, systemd units
 ```
 
-Then fill in the two files in `/etc/axiom/` (see [konfiguration.md](konfiguration.md)):
+Then fill in the two files in `/etc/axiom/` (see [configuration.md](configuration.md)):
 
 - `config.toml`: settings and lists
 - `secrets.toml`: secrets (`BORG_PASSPHRASE`, `MATRIX_TOKEN`, …), mode 0600
@@ -69,4 +69,4 @@ Raise the version in `Cargo.toml` and `CHANGELOG.md`, commit and push, then star
 `self-update` only accepts releases of the repository and key built into the binary. In a fork:
 
 1. change `repository!` in `src/selfupdate.rs`,
-2. create your own signing key, put the public part into `release-key.pub` and the private part into the secret `AXIOM_SIGNING_KEY` of the environment `release` (steps in [betrieb.md](betrieb.md#setting-up-the-release-key)).
+2. create your own signing key, put the public part into `release-key.pub` and the private part into the secret `AXIOM_SIGNING_KEY` of the environment `release` (steps in [operations.md](operations.md#setting-up-the-release-key)).

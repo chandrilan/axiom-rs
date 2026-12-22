@@ -367,7 +367,7 @@ fn a_problem_is_alerted_at_the_third_run_in_a_row_and_its_end_is_reported() {
 }
 
 #[test]
-fn inwx_errors_are_named() {
+fn provider_errors_are_named() {
     let rig = Rig::new();
     let net = Net::new();
     net.on("--config -", 0, "badauth\n");
@@ -384,7 +384,7 @@ fn inwx_errors_are_named() {
     let alert = &sent.last().unwrap().2;
     assert!(
         alert.contains(
-            "INWX rejected the update for home: empty answer (failed in 3 runs in a row)\n"
+            "the DynDNS provider rejected the update for home: empty answer (failed in 3 runs in a row)\n"
         ),
         "{alert}"
     );
@@ -434,7 +434,7 @@ fn bad_configuration_is_reported() {
     assert_eq!(error.exit_code(), 3);
     assert_eq!(
         error.message(),
-        "No INWX host is configured ([[dyndns]] in config.toml, [dyndns] in secrets.toml)."
+        "No DynDNS host is configured ([[dyndns]] in config.toml, [dyndns] in secrets.toml)."
     );
 }
 
@@ -761,4 +761,40 @@ fn without_aio_its_state_blocks_no_action() {
     assert_eq!(blocked().as_deref(), Some("Nextcloud AIO reports busy"));
     rig.bench.without_aio();
     assert_eq!(blocked(), None);
+}
+
+#[test]
+fn another_provider_and_no_router() {
+    let mut rig = Rig::new();
+    rig.settings.update_url = "https://dyn.example.org/nic/update".to_owned();
+    rig.settings.router = "off".to_owned();
+    let net = Net::new();
+    assert!(rig.run(&net, NOW, true, false).unwrap());
+    assert_eq!(net.count(FRITZ), 0, "no router is asked");
+    let sent = net.stdin.lock().unwrap().join("");
+    assert!(sent.contains("url = \"https://dyn.example.org/nic/update?hostname=home.example.org"));
+    assert!(!sent.contains("inwx"));
+}
+
+#[test]
+fn without_a_router_an_unchanged_address_needs_no_full_run() {
+    let mut rig = Rig::new();
+    rig.settings.router = "off".to_owned();
+    let net = Net::new();
+    assert!(rig.run(&net, NOW, true, false).unwrap());
+    let sent = net.count("--config -");
+    assert!(rig.run(&net, NOW + 60, true, false).unwrap());
+    assert_eq!(net.count("--config -"), sent, "nothing changed");
+    net.on("ipv4.icanhazip.com", 0, "93.184.216.35\n");
+    let _ = rig.run(&net, NOW + 120, true, false);
+    assert!(net.count("--config -") > sent, "a new address is sent");
+}
+
+#[test]
+fn another_router_is_asked_under_its_name() {
+    let mut rig = Rig::new();
+    rig.settings.router = "192.0.2.1".to_owned();
+    let net = Net::new();
+    let _ = rig.run(&net, NOW, false, false);
+    assert_eq!(net.count("http://192.0.2.1:49000/igdupnp"), 1);
 }

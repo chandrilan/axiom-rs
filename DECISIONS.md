@@ -9,7 +9,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **One command table (V-090):** `COMMANDS` in `src/cli/help.rs` is the only source for name, role, overview and `help`. The dispatch stays a handwritten `match`, because the arguments have different types; a test keeps the two together.
 - **One list of files (V-044):** `registry::ITEMS` is the only description of all state files; a test searches the source for file names that are missing there.
 - **Same way for every role:** server and Pi use the same commands, configuration, status and message paths. A special path for one role needs a reason.
-- **Public repository (V-290 to V-292):** no personal values in the code, licence GPL-3.0-or-later (passed-on versions stay free). `tests/fixtures_no_secrets.rs` checks recordings of real machines.
+- **Public repository (V-290 to V-292):** no personal values in the code, licence GPL-3.0-or-later (passed-on versions stay free). `tests/fixtures_no_secrets.rs` checks recordings of real machines; the workflow `secrets` runs `gitleaks` over the whole history at every push, also for documentation (V-291).
 
 ## Dependencies
 
@@ -36,6 +36,8 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **Services (V-134):** `services.toml` is the only definition of a service; backup targets, start order and expected archives follow from it.
 - **Roles (V-078):** `ROLES` is mandatory and has no default. The schedule reads the roles tolerantly: with a broken file all roles count, so that never less runs than necessary.
 - **Nextcloud AIO is optional (V-298):** `AIO_ENABLED = false` is an explicit switch, default on. AXIOM does not guess from a missing container, because a missing master container on a server with AIO is an error. Off is a state of its own (`State::Off`), not a special case per caller. The offsite manifest then says `aio=off`; with AIO on it is unchanged, so older versions on the Pi keep reading it.
+
+- **DynDNS without fixed names (V-297):** `DYNDNS_UPDATE_URL` and `DYNDNS_ROUTER`, defaults INWX and `fritz.box`. The router is switched off with the word `off`, not with an empty value: empty means the default everywhere, and `config sync` writes empty values.
 
 ## Processes, locks and state
 

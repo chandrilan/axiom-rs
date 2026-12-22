@@ -1,5 +1,5 @@
 //! `axiom dyndns update [--force]` and `axiom dyndns status`: the `DynDNS`
-//! update of the configured INWX hosts. A cheap check of the local addresses runs
+//! update of the configured hosts. A cheap check of the local addresses runs
 //! first ([`Dyndns::update`]); the full run follows only when needed.
 //!
 //! * Every configured host is updated. IPv4 and IPv6 are independent: a
@@ -9,7 +9,7 @@
 //!   authentication and answer errors are failures and never count as an
 //!   address change.
 //! * The dependent actions (Caddy `remote_ip` file, `LiveKit` node IP) run
-//!   only when INWX confirmed the first host in this run. A deferred or
+//!   only when the provider confirmed the first host in this run. A deferred or
 //!   failed action repeats by itself after the waiting time.
 //! * Credentials reach curl on standard input, never as arguments.
 
@@ -51,14 +51,18 @@ const IPV6_URLS: [&str; 3] = [
     "https://api6.ipify.org",
     "https://v6.ident.me",
 ];
+/// Default of `DYNDNS_UPDATE_URL`; any provider with the dyndns2 protocol works.
 const UPDATE_URL: &str = "https://dyndns.inwx.com/nic/update";
-/// `UPnP`: the public IPv4 address of the router.
-const FRITZ_URL: &str = "http://fritz.box:49000/igdupnp/control/WANIPConn1";
-const FRITZ_BODY: &str = r#"<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:GetExternalIPAddress xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1"/></s:Body></s:Envelope>"#;
+/// Default of `DYNDNS_ROUTER`.
+const ROUTER: &str = "fritz.box";
+/// `DYNDNS_ROUTER`: ask no router. A word, because an empty value means the
+/// default, and `config sync` writes empty values.
+const NO_ROUTER: &str = "off";
+const UPNP_BODY: &str = r#"<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:GetExternalIPAddress xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1"/></s:Body></s:Envelope>"#;
 /// Curl failures of an unreachable service: no event on their own.
 const CURL_EXPECTED: [i32; 7] = [6, 7, 22, 28, 35, 52, 56];
 
-/// One INWX host; empty fields are unset.
+/// One host; empty fields are unset.
 #[derive(Clone, Debug, Default)]
 pub struct Host {
     pub id: String,
@@ -74,6 +78,10 @@ pub struct Settings {
     pub hosts: Vec<Host>,
     /// The server's own host name (`HOSTNAME`).
     pub own_hostname: String,
+    /// `DYNDNS_UPDATE_URL`; empty: the default.
+    pub update_url: String,
+    /// `DYNDNS_ROUTER`; empty: the default.
+    pub router: String,
     pub caddy_file: String,
     pub livekit_env: String,
     pub livekit_compose: String,
@@ -95,15 +103,35 @@ impl Settings {
                 })
                 .collect(),
             own_hostname: text("HOSTNAME"),
+            update_url: text("DYNDNS_UPDATE_URL"),
+            router: text("DYNDNS_ROUTER"),
             caddy_file: text("CADDY_EXTRA_CONF"),
             livekit_env: text("LIVEKIT_ENV_FILE"),
             livekit_compose: text("LIVEKIT_COMPOSE_FILE"),
         }
     }
+
+    fn update_url(&self) -> &str {
+        if self.update_url.is_empty() {
+            UPDATE_URL
+        } else {
+            &self.update_url
+        }
+    }
+
+    /// `UPnP` address that tells the public IPv4 address, if a router is asked.
+    fn router_url(&self) -> Option<String> {
+        let router = match self.router.as_str() {
+            NO_ROUTER => return None,
+            "" => ROUTER,
+            other => other,
+        };
+        Some(format!("http://{router}:49000/igdupnp/control/WANIPConn1"))
+    }
 }
 
-/// The result of one INWX update.
-enum Inwx {
+/// The result of one update.
+enum Update {
     NotConfigured,
     Confirmed(&'static str),
     Failed(String),
@@ -286,9 +314,13 @@ impl<'a> Dyndns<'a> {
         }
     }
 
-    /// The public IPv4 address as the FRITZ!Box reports it by `UPnP`; empty if
-    /// unknown. An unreachable box is no event: this runs every minute.
+    /// The public IPv4 address as the router reports it by `UPnP`; empty if
+    /// unknown. An unreachable router is no event: this runs every minute.
+    /// Without a router the first address service that answers is asked.
     fn quick_ipv4(&self) -> String {
+        let Some(url) = self.settings.router_url() else {
+            return self.fetch_ip(4).unwrap_or_default();
+        };
         let command = Command::new(
             "curl",
             &[
@@ -298,13 +330,13 @@ impl<'a> Dyndns<'a> {
                 "3",
                 "--max-time",
                 "5",
-                FRITZ_URL,
+                &url,
                 "-H",
                 "Content-Type: text/xml; charset=\"utf-8\"",
                 "-H",
                 "SoapAction: urn:schemas-upnp-org:service:WANIPConnection:1#GetExternalIPAddress",
                 "-d",
-                FRITZ_BODY,
+                UPNP_BODY,
             ],
             Duration::from_secs(15),
         );
@@ -324,32 +356,34 @@ impl<'a> Dyndns<'a> {
         }
     }
 
-    // --- INWX ------------------------------------------------------------
+    // --- the provider ------------------------------------------------------------
 
-    fn inwx_update(&self, host: &Host) -> Inwx {
+    fn send_update(&self, host: &Host) -> Update {
         let id = &host.id;
         if host.user.is_empty() && host.password.is_empty() && host.hostname.is_empty() {
-            return Inwx::NotConfigured;
+            return Update::NotConfigured;
         }
         if host.user.is_empty() || host.password.is_empty() || host.hostname.is_empty() {
-            return Inwx::Failed(format!(
-                "the INWX settings of {id} are incomplete (user, password and hostname are needed)"
+            return Update::Failed(format!(
+                "the DynDNS settings of {id} are incomplete (user, password and hostname are needed)"
             ));
         }
         let credentials = format!("{}{}", host.user, host.password);
         if credentials.contains('\n') || credentials.contains('\r') {
-            return Inwx::Failed(format!("the INWX credentials of {id} contain a line break"));
+            return Update::Failed(format!(
+                "the DynDNS credentials of {id} contain a line break"
+            ));
         }
         if !host
             .hostname
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
         {
-            return Inwx::Failed(format!(
-                "the INWX hostname of {id} has characters that a host name does not have"
+            return Update::Failed(format!(
+                "the DynDNS hostname of {id} has characters that a host name does not have"
             ));
         }
-        let mut url = format!("{UPDATE_URL}?hostname={}", host.hostname);
+        let mut url = format!("{}?hostname={}", self.settings.update_url(), host.hostname);
         if !self.ipv4.is_empty() {
             url.push_str("&myip=");
             url.push_str(&self.ipv4);
@@ -380,8 +414,8 @@ impl<'a> Dyndns<'a> {
         // Not logged: the command line and the answer may carry credentials.
         let output = crate::exec::or_stop(self.env.runner.run(&command));
         if !output.success() {
-            return Inwx::Failed(format!(
-                "the INWX request for {id} failed (curl status {})",
+            return Update::Failed(format!(
+                "the DynDNS request for {id} failed (curl status {})",
                 output.status_number()
             ));
         }
@@ -405,10 +439,10 @@ impl<'a> Dyndns<'a> {
             .collect();
         let response = self.env.logger.redactor().apply(&first);
         match response.split(' ').next().unwrap_or_default() {
-            "good" => Inwx::Confirmed("good"),
-            "nochg" => Inwx::Confirmed("nochg"),
-            _ => Inwx::Failed(format!(
-                "INWX rejected the update for {id}: {}",
+            "good" => Update::Confirmed("good"),
+            "nochg" => Update::Confirmed("nochg"),
+            _ => Update::Failed(format!(
+                "the DynDNS provider rejected the update for {id}: {}",
                 if response.is_empty() {
                     "empty answer"
                 } else {
@@ -555,7 +589,7 @@ impl<'a> Dyndns<'a> {
             .all(|h| h.user.is_empty() && h.password.is_empty() && h.hostname.is_empty())
         {
             return Err(Error::config(
-                "No INWX host is configured ([[dyndns]] in config.toml, [dyndns] in secrets.toml).",
+                "No DynDNS host is configured ([[dyndns]] in config.toml, [dyndns] in secrets.toml).",
             ));
         }
         self.ran = true;
@@ -579,9 +613,9 @@ impl<'a> Dyndns<'a> {
         if !self.ipv4.is_empty() || !self.ipv6.is_empty() {
             let mut first_ok = false;
             for (index, host) in self.settings.hosts.iter().enumerate() {
-                match self.inwx_update(host) {
-                    Inwx::Confirmed(word) => {
-                        let detail = format!("INWX answered {word} for {}", host.id);
+                match self.send_update(host) {
+                    Update::Confirmed(word) => {
+                        let detail = format!("the DynDNS provider answered {word} for {}", host.id);
                         if word == "good" {
                             changed = true;
                             if let Some(history) = self.env.history {
@@ -597,14 +631,15 @@ impl<'a> Dyndns<'a> {
                         } else {
                             self.env.logger.debug(&crate::error::sentence(&detail));
                         }
+                        // The key keeps its old name: counters and history use it.
                         self.seen.insert(format!("inwx-{}", host.id), true);
                         first_ok |= index == 0;
                     }
-                    Inwx::Failed(detail) => {
+                    Update::Failed(detail) => {
                         let key = format!("inwx-{}", host.id);
                         self.fail(&key, &detail);
                     }
-                    Inwx::NotConfigured => self
+                    Update::NotConfigured => self
                         .env
                         .logger
                         .debug(&format!("Host {} is not configured.", host.id)),

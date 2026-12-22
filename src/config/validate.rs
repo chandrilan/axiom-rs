@@ -19,6 +19,12 @@ pub fn check_text(ty: Type, value: &str) -> Result<(), &'static str> {
             value.starts_with('!') && !value.chars().any(|c| c.is_whitespace() || c.is_control())
         }
         Type::Url => is_http_url(value),
+        // Goes into a curl configuration, and "?hostname=…" is appended.
+        Type::HttpsUrl => {
+            value.starts_with("https://")
+                && is_http_url(value)
+                && !value.contains(['"', '\\', '?', '#', '@'])
+        }
         Type::Username => is_username(value),
         Type::String | Type::Secret => true,
         Type::Integer | Type::YesNo | Type::Roles => return Err("has the wrong TOML type"),
@@ -109,6 +115,10 @@ mod tests {
         assert!(check_text(Type::Url, "ftp://example.org").is_err());
         assert!(check_text(Type::Url, "https://").is_err());
         assert!(check_text(Type::Url, "https:///path").is_err());
+        assert!(check_text(Type::HttpsUrl, "https://dyn.example.org/nic/update").is_ok());
+        assert!(check_text(Type::HttpsUrl, "http://dyn.example.org/nic/update").is_err());
+        assert!(check_text(Type::HttpsUrl, "https://dyn.example.org/up?a=b").is_err());
+        assert!(check_text(Type::HttpsUrl, "https://dyn.example.org/\"x").is_err());
     }
 
     #[test]

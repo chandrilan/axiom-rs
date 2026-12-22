@@ -1,0 +1,9 @@
+# gitleaks over the whole history (V-291): the default rules, and the invented
+# values of the tests as exceptions. Never list a real secret here: change it
+# at its service instead.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "invented Matrix token in src/config/tests.rs"
+regexes = ['''syt_abcdef123456''']

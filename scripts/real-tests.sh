@@ -10,6 +10,8 @@
 # containers that answer AXIOM's questions about AIO (AIO_ENABLED is
 # on, as on a server with AIO), and scenario 7 writes AIO's success marker by hand.
 #
+# Scenario 10 runs with AIO_ENABLED = false.
+#
 # Scenario 8 also needs sshd, btrfs-progs and tc.
 #
 # Usage: AXIOM_REAL_TESTS=throwaway-machine scripts/real-tests.sh PATH_TO_AXIOM
@@ -360,6 +362,36 @@ check "no excerpt is a menu" no grep -qiE '^excerpt\..*(skip to content|navigati
 grep '^excerpt\.' /var/lib/axiom/versions-cache | cut -c1-200 | sed 's/^/        /'
 run health9 axiom check
 check "the kernel log was read" no grep -q "kernel log could not be read" "$WORK/health9.log" || show health9
+
+# --- 10 -----------------------------------------------------------------------
+# V-299: no container of AIO, no marker of AIO; nothing may wait for them.
+say "10. A server without Nextcloud AIO"
+sed -i '/^BORG_REPO/a AIO_ENABLED = false' /etc/axiom/config.toml
+rm -f /var/lib/axiom/last-successful-aio-backup
+check "the configuration is valid" run validate10 axiom check --config || show validate10
+head -c 600M /dev/urandom > "$STACK/data/big.bin"
+start=$(size)
+axiom backup run > "$WORK/killed10.log" 2>&1 & pid=$!
+for _ in $(seq 1200); do
+  (($(size) > start + 30000000)) && break
+  sleep 0.05
+done
+pkill -STOP -f 'borg.* create '
+kill -KILL "$pid"; pkill -KILL -f 'borg.* create '; wait "$pid" 2>/dev/null
+rm -f "$STACK/data/big.bin"
+check "the service was stopped for the backup" no is "$(state)" running
+began=$SECONDS
+check "the recovery succeeds" run recover10 axiom boot recover || show recover10
+check "and does not wait for AIO" test $((SECONDS - began)) -lt 180
+check "the service runs again" runs
+check "no run marker is left" no test -e /var/lib/axiom/active-run
+sleep 61 # snapshot names are to the minute
+head -c 5M /dev/urandom > "$STACK/data/without-aio.bin"
+check "the next backup succeeds" run backup10 axiom backup run || show backup10
+newest=$(snapshots | tail -1)
+check "the pull succeeds with only the local backup" run pi10 axiom storage pull || show pi10 80
+check "and leaves a new snapshot" no is "$(snapshots | tail -1)" "$newest"
+check "its repository is sound" run check10 borg check /mnt/backup/@backup/server-backup/borg || show check10
 
 if [[ $failed -gt 0 ]]; then
   say "$failed check(s) failed; the end of every log"
