@@ -190,8 +190,6 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("GITHUB_MIRROR_DIR", Type::Path),
     service_opt("GITHUB_MIRROR_MOUNT", Type::Path),
     service_opt("GITHUB_TOKEN_FILE", Type::Path),
-    service_opt("SIGNUPS_COMPOSE_FILE", Type::Path),
-    service_opt("SIGNUPS_NOTIFY_DIR", Type::Path),
     local("SELF_UPDATE_BUILD_USER", false, Type::Username),
     local("SELF_UPDATE_REPO", false, Type::Path),
     local("TICK_SYSTEMD_SCOPE", false, Type::YesNo),

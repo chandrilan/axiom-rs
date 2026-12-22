@@ -72,34 +72,40 @@ pub fn run(
     }
     if owner == OwnerCheck::Root && !args.iter().any(|a| a == "--dry-run") {
         if let Some(job) = std::env::var_os("AXIOM_TICK_JOB") {
-            crate::jobresult::record(paths, &job.to_string_lossy(), code, told, clock.now);
+            let job = job.to_string_lossy();
+            // A deferred run has no result yet.
+            if code != 0 || crate::defer::pending(paths, &job).is_none() {
+                crate::jobresult::record(paths, &job, code, told, clock.now);
+            }
         } else if code == 0
             && std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_none()
             && let Some(job) = repaired_job(args, paths, clock.now)
         {
-            crate::jobresult::clear_failure(paths, job, clock.now);
+            crate::jobresult::clear_failure(paths, &job, clock.now);
         }
     }
     code
 }
 
 /// The job whose command was just run by hand and succeeded (V-223).
-fn repaired_job(args: &[String], paths: &Paths, started: i64) -> Option<&'static str> {
+fn repaired_job(args: &[String], paths: &Paths, started: i64) -> Option<String> {
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
         .filter(|w| *w != "--debug")
         .collect();
-    let spec = crate::tick::conf::SPECS
-        .iter()
-        .find(|spec| spec.command == words.as_slice())?;
+    let name = crate::tick::conf::Config::load(paths)
+        .jobs
+        .into_iter()
+        .find(|job| job.command == words)?
+        .name;
     // "Not started." at the question of the night is a success as well, but
     // no night ran.
-    let ran = spec.name != "nightly"
+    let ran = name != "nightly"
         || crate::nightly::state::read(paths)
             .and_then(|last| last.finished_at)
             .is_some_and(|at| at >= started);
-    ran.then_some(spec.name)
+    ran.then_some(name)
 }
 
 /// Copies what is written to the error output, so that the safety net can
@@ -215,15 +221,15 @@ mod tests {
             let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
             repaired_job(&args, &paths, 1000)
         };
-        assert_eq!(job(&["backup", "check"]), Some("borg-check"));
-        assert_eq!(job(&["--debug", "dyndns", "update"]), Some("dyndns"));
+        assert_eq!(job(&["backup", "check"]), Some("borg-check".into()));
+        assert_eq!(job(&["--debug", "dyndns", "update"]), Some("dyndns".into()));
         assert_eq!(job(&["backup", "check", "--quick"]), None);
         assert_eq!(job(&["status"]), None);
         assert_eq!(job(&["nightly"]), None, "the question was answered with no");
         crate::nightly::state::write(&paths, 900, "ok", 5, "x").unwrap();
         assert_eq!(job(&["nightly"]), None, "an older night");
         crate::nightly::state::write(&paths, 1500, "ok", 5, "x").unwrap();
-        assert_eq!(job(&["nightly"]), Some("nightly"));
+        assert_eq!(job(&["nightly"]), Some("nightly".into()));
     }
 
     #[test]
@@ -437,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_bare_group_answers_without_an_error() {
-        for name in ["apps", "backup", "boot", "notify", "signups", "storage"] {
+        for name in ["apps", "backup", "boot", "notify", "storage"] {
             let (code, out, err) = run_args(&[name]);
             assert_eq!((code, err.as_str()), (0, ""), "{name}");
             assert!(
@@ -717,8 +723,8 @@ mod tests {
             &["dyndns", "update"],
             &["dyndns", "update", "--force"],
             &["dyndns", "status"],
-            &["previews", "run"],
-            &["previews", "status"],
+            &["job", "run", "demo"],
+            &["job", "list"],
             &["github-mirror", "run"],
             &["github-mirror", "status"],
         ] {
@@ -768,19 +774,6 @@ mod tests {
         let (code, _, err) = run_args(&["self-update", "--rollback"]);
         assert_eq!(code, 1, "{err}");
         assert!(err.contains("nothing to go back to"), "{err}");
-    }
-
-    #[test]
-    fn signups_takes_exactly_notify_or_rebuild_and_needs_an_installation() {
-        for words in [&["signups", "other"][..], &["signups", "notify", "now"]] {
-            let (code, _, err) = run_args(words);
-            assert_eq!(code, 2, "{words:?}");
-            assert!(err.contains("Usage: axiom signups ..."), "{err}");
-        }
-        for sub in ["notify", "rebuild"] {
-            let (code, out, err) = run_args(&["signups", sub]);
-            assert_eq!((code, out.as_str()), (3, ""), "{sub}: {err}");
-        }
     }
 
     #[test]

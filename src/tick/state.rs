@@ -88,7 +88,7 @@ impl State {
             let mut fields = line.splitn(7, '|');
             let job = fields.next().unwrap_or("");
             let slot = fields.next().unwrap_or("");
-            if super::conf::spec(job).is_none() || !(slot.is_empty() || is_slot_text(slot)) {
+            if !crate::scripts::valid_name(job) || !(slot.is_empty() || is_slot_text(slot)) {
                 continue;
             }
             let entry = state.0.entry(job.to_owned()).or_default();
@@ -124,14 +124,20 @@ impl State {
     /// Fails if the file cannot be written.
     pub fn write(&self, file: &Path) -> Result<()> {
         let mut text = String::from("format=1\n");
-        for spec in &SPECS {
-            let Some(job) = self.0.get(spec.name).filter(|j| !j.is_empty()) else {
+        // The built-in jobs in the order of the tick, then the own jobs.
+        let own = self
+            .0
+            .keys()
+            .map(String::as_str)
+            .filter(|name| super::conf::spec(name).is_none());
+        for name in SPECS.iter().map(|s| s.name).chain(own) {
+            let Some(job) = self.0.get(name).filter(|j| !j.is_empty()) else {
                 continue;
             };
             let _ = writeln!(
                 text,
                 "{}|{}|{}|{}|{}|{}|{}",
-                spec.name,
+                name,
                 job.slot.as_deref().unwrap_or(""),
                 job.start.map_or(String::new(), |n| n.to_string()),
                 job.result,

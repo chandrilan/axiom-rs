@@ -384,15 +384,15 @@ fn the_configuration_file_is_read_line_by_line() {
     );
     assert_eq!(config.job("dyndns").expr_text, "every 10m");
     assert_eq!(config.job("borg-check").expr, schedule::Expr::Off);
-    assert_eq!(config.job("previews").expr_text, "every 5m");
+    assert_eq!(config.job("recovery-check").expr_text, "every 10m at :03");
     for (text, error) in [
         (
             "nightly 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, github-mirror",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, borg-check, tools-check, storage-pull, storage-scrub, storage-apt, github-mirror",
         ),
         (
             "backup = 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, github-mirror",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, borg-check, tools-check, storage-pull, storage-scrub, storage-apt, github-mirror",
         ),
         (
             "nightly = 03:00\n\nnightly = 04:00\n",
@@ -442,12 +442,12 @@ fn the_state_file_round_trips_and_skips_what_does_not_fit() {
     let rig = rig();
     let file = rig.bench.write(
         STATE_DIR,
-        "format=1\nnightly|2026-12-09T03:00|1796785200|started|\nbogus|2026-12-09T03:00|1|x|\ndyndns|not-a-slot|1|x|\nprevious|||missed|1796900000\nborg-check||12345678901234|reset|\n",
+        "format=1\nnightly|2026-12-09T03:00|1796785200|started|\nNot_a_job|2026-12-09T03:00|1|x|\ndyndns|not-a-slot|1|x|\nPrevious|||missed|1796900000\nborg-check||12345678901234|reset|\n",
     );
     let state = State::read(&file);
     assert_eq!(state.job("dyndns"), JobState::default());
-    let previews = state.job("previews");
-    assert_eq!(previews, JobState::default());
+    let dyndns = state.job("dyndns");
+    assert_eq!(dyndns, JobState::default());
     assert_eq!(
         state.job("borg-check").start,
         None,
@@ -478,23 +478,23 @@ fn a_deferred_job_is_started_again_every_minute_for_half_an_hour() {
     let rig = rig();
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["previews|2026-12-10T03:00|1796871600|started|"]),
+        &state_with(&["dyndns|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-previews",
+        "run/axiom/defer-dyndns",
         &format!("{}\n", at("2026-12-10T03:00:05Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
     let calls: Vec<_> = rig
         .calls()
         .into_iter()
-        .filter(|c| c.1[0].1 == "previews")
+        .filter(|c| c.1[0].1 == "dyndns")
         .collect();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1.len(), 1, "a retry is not a new slot");
-    let previews = rig.state().job("previews");
-    assert_eq!(previews.result, "retried");
-    assert_eq!(previews.start, Some(at("2026-12-10T03:01:10Z")));
+    let dyndns = rig.state().job("dyndns");
+    assert_eq!(dyndns.result, "retried");
+    assert_eq!(dyndns.start, Some(at("2026-12-10T03:01:10Z")));
 }
 
 #[test]
@@ -502,29 +502,29 @@ fn a_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
     let rig = rig();
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["previews|2026-12-10T03:00|1796871600|started|"]),
+        &state_with(&["dyndns|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-previews",
+        "run/axiom/defer-dyndns",
         &format!("{}\n", at("2026-12-10T04:00:00Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
-    assert_eq!(rig.bench.read("run/axiom/defer-previews"), "");
-    assert!(rig.calls().iter().all(|c| c.1[0].1 != "previews"));
+    assert_eq!(rig.bench.read("run/axiom/defer-dyndns"), "");
+    assert!(rig.calls().iter().all(|c| c.1[0].1 != "dyndns"));
 
     rig.bench.write(
-        "run/axiom/defer-previews",
+        "run/axiom/defer-dyndns",
         &format!("{}\n", at("2026-12-10T03:01:00Z")),
     );
     let _held = rig
         .locks
-        .acquire("job-previews", Mode_::Exclusive, Duration::ZERO)
+        .acquire("job-dyndns", Mode_::Exclusive, Duration::ZERO)
         .unwrap()
         .unwrap();
     rig.run("2026-12-10T03:01:30Z", Mode::Run).unwrap();
-    assert!(rig.calls().iter().all(|c| c.1[0].1 != "previews"));
+    assert!(rig.calls().iter().all(|c| c.1[0].1 != "dyndns"));
     assert!(
-        !rig.bench.read("run/axiom/defer-previews").is_empty(),
+        !rig.bench.read("run/axiom/defer-dyndns").is_empty(),
         "kept for later"
     );
 }
@@ -534,15 +534,15 @@ fn a_deferred_job_is_started_again_however_long_it_has_waited() {
     let rig = rig();
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["previews|2026-12-10T03:00|1796871600|started|"]),
+        &state_with(&["dyndns|2026-12-10T03:00|1796871600|started|"]),
     );
     // Deferred ten hours ago (a long backup): still retried.
     rig.bench.write(
-        "run/axiom/defer-previews",
+        "run/axiom/defer-dyndns",
         &format!("{}\n", at("2026-12-09T17:00:00Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
-    assert!(rig.calls().iter().any(|c| c.1[0].1 == "previews"));
+    assert!(rig.calls().iter().any(|c| c.1[0].1 == "dyndns"));
 }
 
 #[test]
@@ -551,18 +551,17 @@ fn a_retry_that_cannot_start_is_logged() {
     rig.spawner.fail = true;
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["previews|2026-12-10T03:00|1796871600|started|"]),
+        &state_with(&["dyndns|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-previews",
+        "run/axiom/defer-dyndns",
         &format!("{}\n", at("2026-12-10T03:00:05Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
-    assert_eq!(rig.state().job("previews").result, "start-failed");
+    assert_eq!(rig.state().job("dyndns").result, "start-failed");
     assert!(
-        rig.log().contains(
-            "Could not start previews again after its deferral: job lock or fork failed."
-        )
+        rig.log()
+            .contains("Could not start dyndns again after its deferral: job lock or fork failed.")
     );
 }
 
@@ -882,4 +881,65 @@ fn a_storage_node_starts_the_boot_disk_report_and_no_recovery() {
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert!(format!("{:?}", calls[0]).contains("disk-check"));
     assert!(!rig.log().contains("boot recovery"));
+}
+
+/// V-268: a `[[job]]` table is a job like the others.
+#[test]
+fn an_own_job_is_scheduled_paused_and_started_like_a_built_in_one() {
+    let rig = rig();
+    rig.bench.write(
+        "etc/axiom/config.toml",
+        "ROLES = [\"service-node\"]\n[[job]]\nname = \"demo\"\ntime = \"every 5m\"\n",
+    );
+    rig.bench.write(
+        STATE_DIR,
+        &state_with(&["demo|2026-12-10T02:55|1|started|"]),
+    );
+    rig.run("2026-12-10T03:00:10Z", Mode::Run).unwrap();
+    let call = rig
+        .calls()
+        .into_iter()
+        .find(|c| c.2 == ["job", "run", "demo"])
+        .expect("started");
+    assert!(
+        call.1
+            .contains(&("AXIOM_TICK_JOB".to_owned(), "demo".to_owned()))
+    );
+    assert_eq!(rig.state().job("demo").result, "started");
+}
+
+#[test]
+fn lines_of_moved_jobs_do_not_spoil_the_schedule_file() {
+    let text = "signups = every 1m\nsignups-rebuild = sun 05:30\nnightly = 02:30\n";
+    let config = Config::parse(text).unwrap();
+    assert_eq!(config.job("nightly").expr_text, "02:30");
+    assert!(config.find("signups").is_none());
+    let own = crate::scripts::parse(
+        &"[[job]]\nname = \"signups\"\ntime = \"off\"\n"
+            .parse()
+            .unwrap(),
+        "config.toml",
+    )
+    .unwrap();
+    let config = Config::defaults_for(crate::roles::Roles::ALL)
+        .with_jobs(&own)
+        .apply(text)
+        .unwrap();
+    assert_eq!(config.job("signups").expr_text, "every 1m");
+    assert!(config.render().contains("signups = every 1m\n"));
+}
+
+#[test]
+fn a_bad_job_table_keeps_the_rest_of_the_schedule_in_force() {
+    let rig = rig();
+    rig.bench.write(
+        "etc/axiom/config.toml",
+        "ROLES = [\"service-node\"]\n[[job]]\nname = \"demo\"\n",
+    );
+    rig.bench
+        .write("etc/axiom/schedule.conf", "demo = 04:00\nnightly = 02:30\n");
+    let config = Config::load(&rig.bench.paths);
+    assert_eq!(config.error, None);
+    assert!(config.job_error.unwrap().contains("time is missing"));
+    assert_eq!(config.jobs.iter().filter(|j| j.name == "demo").count(), 0);
 }

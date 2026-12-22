@@ -65,7 +65,8 @@ pub(super) fn dispatch(
     // A bare command with a read-only answer gives it.
     if let [name] = words.as_slice()
         && let Some(sub) = match *name {
-            "aio" | "dyndns" | "previews" | "github-mirror" | "timeshift" => Some("status"),
+            "aio" | "dyndns" | "github-mirror" | "timeshift" => Some("status"),
+            "job" => Some("list"),
             "reboot" => Some("evaluate"),
             "updates" => Some(if pi_only { "simulate" } else { "check" }),
             _ => None,
@@ -174,18 +175,6 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["signups", sub @ ("notify" | "rebuild")] => {
-            let result = (|| {
-                require_root(owner)?;
-                let services = ops::services(paths, owner, debug, clock)?;
-                ops::signups(&services, paths, clock, *sub == "rebuild")
-            })();
-            match result {
-                Ok(true) => 0,
-                Ok(false) => 1,
-                Err(error) => fail(err, &error),
-            }
-        }
         ["diagnose", rest @ ..] if rest.is_empty() || rest == ["--print"] => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {
@@ -229,9 +218,9 @@ pub(super) fn dispatch(
         | ["reboot", "run", "--test"]
         | ["dyndns", "update" | "status"]
         | ["dyndns", "update", "--force"]
-        | ["previews" | "github-mirror", "run" | "status"] => {
-            root_command(&words, paths, owner, debug, clock, out, err)
-        }
+        | ["github-mirror", "run" | "status"]
+        | ["job", "list"]
+        | ["job", "run", _] => root_command(&words, paths, owner, debug, clock, out, err),
         ["backup", "coverage", "--ignore", path, reason] => finish(
             err,
             with_root_text(paths, owner, out, || {
@@ -369,6 +358,24 @@ pub(super) fn dispatch(
             let result = (|| {
                 let services = ops::services(paths, owner, debug, clock)?;
                 ops::notify_test(&services, paths, level, text)
+            })();
+            match result {
+                Ok(()) => 0,
+                Err(error) => fail(err, &error),
+            }
+        }
+        [
+            "notify",
+            "send",
+            level @ ("info" | "both" | "alert"),
+            subject,
+            text @ ..,
+        ] if text.len() <= 1 => {
+            let result = (|| {
+                require_root(owner)?;
+                let services = ops::services(paths, owner, debug, clock)?;
+                let text = text.first().copied().unwrap_or("");
+                ops::notify_send(&services, paths, clock, level, subject, text)
             })();
             match result {
                 Ok(()) => 0,
@@ -591,6 +598,10 @@ pub(super) fn moved(words: &[&str]) -> Option<String> {
         ["apt"] => "updates run --only system --dry-run".to_owned(),
         ["apt", "run", rest @ ..] => with("updates run --only system", rest),
         ["updates", "rollback"] => "updates history".to_owned(),
+        ["previews"] | ["previews", "status"] => "job list".to_owned(),
+        ["previews", "run"] => "job run previews".to_owned(),
+        ["signups", "notify"] => "job run signups".to_owned(),
+        ["signups", "rebuild"] => "job run signups-rebuild".to_owned(),
         _ => return None,
     })
 }
@@ -729,11 +740,8 @@ pub(super) fn root_command(
                 ops::updates_run(&services, paths, clock, kinds).map(|()| true)
             }
             ["updates", "pull"] => ops::updates_pull(&services, paths, clock).map(|()| true),
-            ["previews", "run"] => ops::previews_run(&services, paths, clock),
-            ["previews", "status"] => {
-                crate::previews::status(paths, clock.now, out);
-                Ok(true)
-            }
+            ["job", "list"] => crate::scripts::list(paths, clock.now, owner, out).map(|()| true),
+            ["job", "run", name] => ops::job_run(&services, paths, clock, owner, name),
             ["github-mirror", "run"] => ops::github_mirror_run(&services, paths, clock),
             ["github-mirror", "status"] => {
                 crate::github_mirror::status(paths, clock.now, out);

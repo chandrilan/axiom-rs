@@ -302,7 +302,7 @@ fn startup_order(defs: &[toml::Table]) -> Vec<String> {
     files
 }
 
-fn read_plain_config(paths: &Paths) -> Result<toml::Table> {
+pub(crate) fn read_plain_config(paths: &Paths) -> Result<toml::Table> {
     let file = config_file(paths);
     let regular = fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
     let text = if regular {

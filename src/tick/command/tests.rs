@@ -119,29 +119,21 @@ fn the_overview_lists_all_jobs_with_their_next_run() {
         "dyndns          every 5m                       in 5 min                   none"
     );
     assert_eq!(
-        lines[5],
+        lines[4],
         "borg-check      sun 06:00                      2026-12-13 (Sun) 06:00     none"
     );
     assert_eq!(
-        lines[6],
+        lines[5],
         "tools-check     day 1 07:00 jan,apr,jul,oct    2027-01-01 (Fri) 07:00     none"
     );
     assert_eq!(
-        lines[7],
-        "signups         off                            never (off)                none"
-    );
-    assert_eq!(
-        lines[8],
-        "signups-rebuild off                            never (off)                none"
-    );
-    assert_eq!(
-        lines[9],
+        lines[6],
         "github-mirror   every 1h at :17                in 47 min                  none"
     );
     assert!(
-        lines[10].starts_with("tick: no run recorded since the boot"),
+        lines[7].starts_with("tick: no run recorded since the boot"),
         "{}",
-        lines[10]
+        lines[7]
     );
 }
 
@@ -477,11 +469,8 @@ fn check_shows_what_the_tick_would_do() {
         "nightly         slot 2026-12-10T03:00 would be recorded as missed (27000s late)\n\
          recovery-check  slot 2026-12-10T10:23 would be recorded as missed (420s late)\n\
          dyndns          nothing due (last slot 2026-12-10T10:30)\n\
-         previews        first sight: counts from slot 2026-12-10T10:30, starts nothing now\n\
          borg-check      nothing due (last slot 2026-12-06T06:00)\n\
          tools-check     first sight: counts from slot 2026-10-01T07:00, starts nothing now\n\
-         signups         off\n\
-         signups-rebuild off\n\
          github-mirror   first sight: counts from slot 2026-12-10T10:17, starts nothing now\n"
     );
     assert!(
@@ -574,7 +563,7 @@ fn the_help_is_the_documented_text() {
     assert!(out.starts_with("axiom schedule                         all jobs: schedule, next run"));
     assert!(
         out.ends_with(
-            "Jobs: nightly, recovery-check, dyndns, previews, borg-check, tools-check, signups, signups-rebuild, storage-pull, storage-scrub, storage-apt, github-mirror.\n"
+            "Jobs: nightly, recovery-check, dyndns, borg-check, tools-check, storage-pull, storage-scrub, storage-apt, github-mirror, and the [[job]] entries of config.toml.\n"
         )
     );
     assert_eq!(out.lines().count(), 19);

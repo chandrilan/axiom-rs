@@ -372,16 +372,16 @@ pub(super) const COMMANDS: &[Command] = &[
         []
     ),
     command!(
-        "previews",
+        "job",
         "SERVICES",
-        SERVER,
-        "Nextcloud previews",
+        BOTH,
+        "Own scripts in /opt/scripts",
         [
-            ("", "Same as 'previews status'"),
-            ("status", "Show the last run"),
-            ("run", "Generate previews now")
+            ("", "Same as 'job list'"),
+            ("list", "The jobs with their last run"),
+            ("run NAME", "Run a job now, in this terminal")
         ],
-        []
+        ["sudo axiom job run previews"]
     ),
     command!(
         "dyndns",
@@ -474,6 +474,10 @@ pub(super) const COMMANDS: &[Command] = &[
                 "nightly-sample",
                 "Send the nightly message with example data"
             ),
+            (
+                "send info|both|alert SUBJECT [TEXT]",
+                "Send a message (for own scripts; both = Matrix and e-mail)"
+            ),
             ("history [DAYS]", "What was sent how often (7d)")
         ],
         [
@@ -549,18 +553,6 @@ pub(super) const COMMANDS: &[Command] = &[
             "recover [--dry-run]",
             "Recover Docker, mounts, AIO and services"
         )],
-        [],
-        internal
-    ),
-    command!(
-        "signups",
-        "INTERNAL",
-        SERVER,
-        "Sign-up page jobs (off by default)",
-        [
-            ("notify", "Report notices"),
-            ("rebuild", "Rebuild the stack")
-        ],
         [],
         internal
     ),

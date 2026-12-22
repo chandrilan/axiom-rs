@@ -264,7 +264,7 @@ impl Status<'_> {
             let _ = writeln!(out, "{line}");
         }
         dyndns::status(paths, self.now, self.dyndns, out);
-        crate::previews::status(paths, self.now, out);
+        crate::scripts::status(paths, self.now, out);
         let _ = schedule.status(out);
     }
 }

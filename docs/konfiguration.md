@@ -53,7 +53,6 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom check --config`.
 | Selbstupdate | `GITHUB_TOKEN` (Geheimnis), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
 | Takt | `TICK_SYSTEMD_SCOPE` (an; Jobs laufen in einem eigenen `systemd-run --scope`) |
 | GitHub-Mirror (V-144) | `GITHUB_MIRROR_DIR` (`/mnt/data-raid/github-mirror`), `GITHUB_MIRROR_MOUNT` (`/mnt/data-raid`; muss ein Mount sein, sonst läuft nichts), `GITHUB_TOKEN_FILE` (`/etc/axiom/github-token`, `chmod 600`, Fine-grained Token mit Contents: Read und Metadata: Read) |
-| Anmeldeseite | `SIGNUPS_COMPOSE_FILE`, `SIGNUPS_NOTIFY_DIR` (standardmäßig aus) |
 
 ## Listen in `config.toml`
 
@@ -119,11 +118,10 @@ Standard aus dem Code; `schedule.conf` enthält nur Abweichungen. Eine Datei mit
 | `nightly` | 03:00 | 2 h |
 | `recovery-check` | alle 10 Minuten (:03) | – |
 | `dyndns` | alle 5 Minuten | – |
-| `previews` | alle 5 Minuten | – |
 | `github-mirror` | stündlich (:17) | – |
 | `borg-check` | sonntags 06:00 | 24 h |
 | `tools-check` | am 1. von Jan, Apr, Jul, Okt 07:00 | beliebig |
-| `signups`, `signups-rebuild` | aus | – |
+| eigene Jobs ([unten](#eigene-jobs-job-und-optscripts)) | `time` der Tabelle | – |
 
 ```sh
 axiom schedule                            # alle Jobs: Zeitplan, nächster Lauf, letzter Slot und Ergebnis
@@ -133,13 +131,32 @@ axiom schedule nightly default            # zurück zum Standard
 axiom schedule nightly catchup 3h         # Nachholfenster (0, 2h, 1d, any, default)
 axiom schedule pause borg-check --for 3d --reason "Import"   # ohne --for bis resume; Pause erscheint in schedule und status
 axiom schedule resume borg-check
-axiom schedule run previews               # jetzt starten, wie der Takt es täte
+axiom schedule run previews               # eigener Job; jetzt starten, wie der Takt es täte
 axiom schedule check                      # Datei prüfen und zeigen, was der Takt jetzt täte
 ```
 
 `axiom schedule JOB off` schaltet einen Job ab; `nightly` und `recovery-check` brauchen dafür `--force`. `axiom schedule help` zeigt alles.
 
 Ausdrücke: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 07:00 jan,jul`, `day last 03:00`, `every 10m at :05`, `every 6h at :30`, `off`. Mehrere Zeiten werden mit `;` getrennt (`06:00; 18:00`). Das Nachholfenster sagt, wie spät ein verpasster Lauf noch nachgeholt wird (z. B. nach einem Neustart um 03:00).
+
+## Eigene Jobs (`[[job]]` und `/opt/scripts`)
+
+Eine Aufgabe ist eine Datei `/opt/scripts/NAME.sh` und eine Tabelle in `config.toml` (ganz unten, nach den anderen Tabellen oder dazwischen, nie vor den einfachen Schlüsseln):
+
+```toml
+[[job]]
+name = "previews"          # Dateiname ohne .sh; a-z, 0-9, -
+time = "every 5m"          # Ausdrücke wie oben; `axiom schedule` und schedule.conf ändern sie
+timeout = "1h"             # z. B. 90s, 30m, 2h; höchstens 24h; Standard 1h
+when_idle = true           # wartet, solange eine Wartung läuft oder unfertig ist
+exclusive = false          # wie when_idle, und hält die Wartung draußen, solange das Skript läuft
+alert_after = 3            # Fehlschläge in Folge bis zum Alarm; Standard 1
+```
+
+- AXIOM startet das Skript mit `bash` als root im Ordner `/opt/scripts`, mit `AXIOM_JOB=NAME`. Ordner und Datei müssen root gehören und dürfen für niemanden sonst schreibbar sein.
+- Endet es mit **0**: gut. Mit **75**: „jetzt nicht“, der Takt versucht es jede Minute wieder, nichts zählt als Fehler. Mit allem anderen: Fehlschlag; nach `alert_after` in Folge ein Alarm (einmal), nach dem nächsten Erfolg eine Entwarnung. Die Ausgabe steht im Log.
+- Pause, Nachholen, Monitor (`job:NAME`, `schedule:NAME`) und `axiom status` wie bei den festen Jobs. `axiom job list` zeigt, ob jedes Skript startbar ist; `sudo axiom job run NAME` startet es im Terminal.
+- Eigene Meldungen: `axiom notify send info|both|alert "Betreff" "Text"` (`both` = Matrix und Mail). Geheimnisse werden geschwärzt, Steuerzeichen entfernt.
 
 ## Ein gemeinsames Borg-Repository (V-121)
 

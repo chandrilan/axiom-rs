@@ -332,7 +332,12 @@ pub const ITEMS: &[Item] = &[
     ),
     item("dyndns-state", State, "dyndns", "last addresses sent"),
     item("dyndns-quick", State, "dyndns", "quick-check cache"),
-    item("previews-state", State, "previews", "preview run counters"),
+    item(
+        "script-state-*",
+        State,
+        "scripts",
+        "result and failure count of an own job (one file per job, V-268)",
+    ),
     item(
         "github-mirror-state",
         State,
@@ -501,9 +506,8 @@ pub const LOCKS: &[(&str, &str)] = &[
         "exclusive: the Borg repository (backup, borg check, updates, reboot, AIO backup, apps)",
     ),
     ("monitor", "one monitor run at a time"),
-    ("signups", "one signups job at a time"),
     ("dyndns", "one DynDNS run at a time"),
-    ("previews", "one previews run at a time"),
+    ("script-<name>", "one run of an own job at a time"),
     (
         "offsite-session",
         "the offsite session of the server: who holds it, serves the Pi",

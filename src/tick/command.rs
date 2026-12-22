@@ -2,7 +2,7 @@
 //! is checked before it is written, logged with its old and new value and
 //! made under `tick.lock`, so the tick never reads a half-written file.
 
-use super::conf::{self, Config, JOB_LIST, Job, SPECS};
+use super::conf::{Config, Job, SPECS};
 use super::state::{JobState, PAUSE_FOREVER, State};
 use super::{Judge, Spawner, Tick};
 use crate::error::{Error, Result};
@@ -188,14 +188,12 @@ impl Schedule<'_> {
 
     /// The job, or the usage error with the job list.
     fn job_named<'c>(config: &'c Config, name: &str) -> Result<&'c Job> {
-        conf::spec(name).map_or_else(
-            || {
-                Err(Error::usage(format!(
-                    "Unknown job '{name}'. Jobs: {JOB_LIST}. Example: axiom schedule nightly 02:30"
-                )))
-            },
-            |spec| Ok(config.job(spec.name)),
-        )
+        config.find(name).ok_or_else(|| {
+            Error::usage(format!(
+                "Unknown job '{name}'. Jobs: {}. Example: axiom schedule nightly 02:30",
+                config.job_list()
+            ))
+        })
     }
 
     /// Dispatches the words after `axiom schedule`. `--force` is taken out
@@ -240,14 +238,13 @@ impl Schedule<'_> {
                 "JOB", "SCHEDULE", "NEXT", "LAST SLOT"
             ),
         );
-        for spec in &SPECS {
-            let job = config.job(spec.name);
+        for job in &config.jobs {
             // A job no role of this machine runs, still at its default
             // (off), only adds noise.
             if !job.relevant && job.expr_text == job.default_expr {
                 continue;
             }
-            let entry = state.job(spec.name);
+            let entry = state.job(&job.name);
             let next = self
                 .pause_text(&entry)
                 .unwrap_or_else(|| self.next_text(job));
@@ -255,7 +252,7 @@ impl Schedule<'_> {
                 out,
                 &format!(
                     "{:<15} {:<30} {:<26} {}",
-                    spec.name,
+                    job.name,
                     job.expr_text,
                     next,
                     self.last_text(&entry)
@@ -289,18 +286,18 @@ impl Schedule<'_> {
         let config = Config::load(self.paths);
         let job = Self::job_named(&config, name)?;
         let config = self.config_for_show();
-        let job = config.job(job.spec.name);
+        let job = config.job(&job.name);
         let entry = State::read(&State::file(self.paths)).job(name);
         text(
             out,
             &format!(
                 "job:        {} (runs \"axiom {}\")\nschedule:   {}\ncatchup:    {}\ndefault:    {} (catchup {})",
                 name,
-                job.spec.command.join(" "),
+                job.command.join(" "),
                 job.expr_text,
                 job.catchup_text,
                 job.default_expr,
-                job.spec.default_catchup
+                job.default_catchup
             ),
         );
         text(out, &format!("last slot:  {}", self.last_text(&entry)));
@@ -328,7 +325,7 @@ impl Schedule<'_> {
         let config = Config::load(self.paths);
         let job = Self::job_named(&config, name)?;
         let expression = if expression.eq_ignore_ascii_case("default") {
-            job.default_expr.to_owned()
+            job.default_expr.clone()
         } else {
             expression.to_lowercase()
         };
@@ -351,7 +348,7 @@ impl Schedule<'_> {
         let job = config
             .jobs
             .iter_mut()
-            .find(|j| j.spec.name == name)
+            .find(|j| j.name == name)
             .expect("known job");
         let old = std::mem::replace(&mut job.expr_text, expression.clone());
         let old_expr = std::mem::replace(&mut job.expr, parsed);
@@ -368,7 +365,7 @@ impl Schedule<'_> {
             if let Err(error) = self.write_state(&state) {
                 // The new schedule must not be active with the old state
                 // (it could start an unexpected run at once): put it back.
-                if let Some(job) = config.jobs.iter_mut().find(|j| j.spec.name == name) {
+                if let Some(job) = config.jobs.iter_mut().find(|j| j.name == name) {
                     job.expr_text.clone_from(&old);
                     job.expr = old_expr;
                 }
@@ -398,10 +395,10 @@ impl Schedule<'_> {
     fn set_catchup(&self, name: &str, value: &str) -> Result<()> {
         let config = Config::load(self.paths);
         let job = Self::job_named(&config, name)?;
-        let spec = job.spec;
+        let default = job.default_catchup;
         let value = value.to_lowercase();
         let value = if value == "default" {
-            spec.default_catchup.to_owned()
+            default.to_owned()
         } else {
             value
         };
@@ -415,7 +412,7 @@ impl Schedule<'_> {
         let job = config
             .jobs
             .iter_mut()
-            .find(|j| j.spec.name == name)
+            .find(|j| j.name == name)
             .expect("known job");
         let old = std::mem::replace(&mut job.catchup_text, value.clone());
         job.catchup = window;
@@ -427,15 +424,12 @@ impl Schedule<'_> {
     }
 
     /// The jobs a `pause`, `resume` or `reset` names.
-    fn targets(target: &str) -> Result<Vec<&'static str>> {
+    fn targets(&self, target: &str) -> Result<Vec<String>> {
+        let config = Config::load(self.paths);
         if target == "all" {
-            return Ok(SPECS.iter().map(|s| s.name).collect());
+            return Ok(config.jobs.iter().map(|j| j.name.clone()).collect());
         }
-        conf::spec(target).map(|s| vec![s.name]).ok_or_else(|| {
-            Error::usage(format!(
-                "Unknown job '{target}'. Jobs: {JOB_LIST}. Example: axiom schedule nightly 02:30"
-            ))
-        })
+        Self::job_named(&config, target).map(|j| vec![j.name.clone()])
     }
 
     /// `pause JOB|all [--for DURATION] [--reason TEXT]`; without a duration
@@ -468,7 +462,7 @@ impl Schedule<'_> {
             }
         }
         let target = target.ok_or_else(usage)?;
-        let jobs = Self::targets(target)?;
+        let jobs = self.targets(target)?;
         let until = match duration {
             None => PAUSE_FOREVER,
             Some(text) => self.now + parse_duration(text).ok_or_else(usage)?,
@@ -496,7 +490,7 @@ impl Schedule<'_> {
 
     fn resume(&self, args: &[&str]) -> Result<()> {
         let target = args.first().copied().unwrap_or("");
-        let jobs = Self::targets(target)?;
+        let jobs = self.targets(target)?;
         let _lock = self.lock()?;
         let mut state = State::read(&State::file(self.paths));
         for job in &jobs {
@@ -515,7 +509,7 @@ impl Schedule<'_> {
 
     fn reset(&self, args: &[&str]) -> Result<()> {
         let target = args.first().copied().unwrap_or("");
-        let jobs = Self::targets(target)?;
+        let jobs = self.targets(target)?;
         let _lock = self.lock()?;
         let mut state = State::read(&State::file(self.paths));
         for job in &jobs {
@@ -530,7 +524,7 @@ impl Schedule<'_> {
 
     fn run_now(&self, name: &str) -> Result<()> {
         let probe = Config::load(self.paths);
-        let spec = Self::job_named(&probe, name)?.spec;
+        Self::job_named(&probe, name)?;
         let _lock = self.lock()?;
         if self.locks.is_held(&format!("job-{name}")) {
             return Err(Error::failure(format!(
@@ -554,7 +548,7 @@ impl Schedule<'_> {
             zone: self.zone.clone(),
             now: self.now,
         };
-        let job = config.job(spec.name);
+        let job = config.job(name);
         if !tick.start_by_hand(job) {
             return Err(Error::failure(format!("Could not start {name}.")));
         }
@@ -602,12 +596,11 @@ impl Schedule<'_> {
             zone: &self.zone,
             now: self.now,
         };
-        for spec in &SPECS {
-            let job = config.job(spec.name);
+        for job in &config.jobs {
             if !job.relevant && job.expr_text == job.default_expr {
                 continue;
             }
-            let entry = state.job(spec.name);
+            let entry = state.job(&job.name);
             let verdict = judge.verdict(job, &entry);
             let slot = verdict.slot.as_ref().map_or("", |s| s.text.as_str());
             let reply = match &verdict.decision {
@@ -625,7 +618,7 @@ impl Schedule<'_> {
                 ),
                 Decision::ClockBackwards => format!(
                     "the clock is behind its last start: nothing starts until it has caught up ('axiom schedule reset {}' starts anew)",
-                    spec.name
+                    job.name
                 ),
                 Decision::Paused => format!("slot {slot} is paused"),
                 Decision::Missed { late, .. } => {
@@ -636,7 +629,7 @@ impl Schedule<'_> {
                 }
                 Decision::Due => format!("would start now (slot {slot})"),
             };
-            text(out, &format!("{:<15} {reply}", spec.name));
+            text(out, &format!("{:<15} {reply}", job.name));
         }
         if config.error.is_some() {
             return Err(Error::config(
@@ -680,19 +673,19 @@ impl Schedule<'_> {
             text(out, "tick: no tick recorded since the boot");
         }
         let state = State::read(&state_file);
-        for spec in &SPECS {
-            let entry = state.job(spec.name);
+        for job in &Config::load(self.paths).jobs {
+            let entry = state.job(&job.name);
             if matches!(
                 entry.result.as_str(),
                 "missed" | "start-failed" | "clock-reset"
             ) {
-                text(out, &format!("  {}: last slot {}", spec.name, entry.result));
+                text(out, &format!("  {}: last slot {}", job.name, entry.result));
             }
             // An ended pause is no pause: "paused until <yesterday>" made
             // the status look as if the nightly were still stopped
             // (2026-12-20).
             if let Some(when) = self.pause_text(&entry) {
-                text(out, &format!("  {}: {when}", spec.name));
+                text(out, &format!("  {}: {when}", job.name));
             }
         }
         Ok(())
@@ -744,6 +737,7 @@ fn parse_duration(text: &str) -> Option<i64> {
 /// The text of `axiom schedule help`.
 #[must_use]
 pub fn help() -> String {
+    let jobs = SPECS.map(|s| s.name).join(", ");
     format!(
         "\
 axiom schedule                         all jobs: schedule, next run, last slot and result; tick state
@@ -764,7 +758,7 @@ Expressions (upper or lower case; several times separated by ';', e.g. 06:00; 18
   day 1,15 07:00 jan,jul   on these days of the month (1 to 28), optionally only in these months
   every 10m at :05         every N minutes (1m to 720m) or hours (every 6h at :30), counted from midnight
   off                      no runs by schedule
-Jobs: {JOB_LIST}.
+Jobs: {jobs}, and the [[job]] entries of config.toml.
 "
     )
 }

@@ -220,7 +220,7 @@ impl Judge<'_> {
             last_start: state.start.unwrap_or(0),
             pause_until: state.paused.unwrap_or(0),
         });
-        let busy = slot.is_some() && self.locks.is_held(&format!("job-{}", job.spec.name));
+        let busy = slot.is_some() && self.locks.is_held(&format!("job-{}", job.name));
         let decision = schedule::decide(&Facts {
             entry: entry.as_ref(),
             slot: slot.as_ref(),
@@ -401,7 +401,7 @@ impl Tick<'_> {
             return false;
         };
         let Ok(Some(lock)) = self.locks.acquire(
-            &format!("job-{}", job.spec.name),
+            &format!("job-{}", job.name),
             Mode_::Exclusive,
             Duration::ZERO,
         ) else {
@@ -410,15 +410,16 @@ impl Tick<'_> {
         let Ok(held) = lock.inheritable() else {
             return false;
         };
-        let mut env = vec![("AXIOM_TICK_JOB", job.spec.name)];
+        let mut env = vec![("AXIOM_TICK_JOB", job.name.as_str())];
         if new_slot {
             env.push(("AXIOM_TICK_NEW_SLOT", "1"));
         }
-        self.spawner.spawn(exe, &env, job.spec.command, Some(held))
+        let command: Vec<&str> = job.command.iter().map(String::as_str).collect();
+        self.spawner.spawn(exe, &env, &command, Some(held))
     }
 
     fn evaluate(&self, mode: Mode, job: &Job, state: &mut State, cycle: &mut Cycle) {
-        let name = job.spec.name;
+        let name = job.name.as_str();
         let mut entry = state.job(name);
         let judge = Judge {
             locks: self.locks,
@@ -565,7 +566,7 @@ impl Tick<'_> {
 
     /// Starts a deferred job again, as long as the deferral is recent.
     fn retry(&self, mode: Mode, job: &Job, entry: &mut JobState, cycle: &mut Cycle) {
-        let name = job.spec.name;
+        let name = job.name.as_str();
         let Some(stamp) = defer::pending(self.paths, name) else {
             return;
         };

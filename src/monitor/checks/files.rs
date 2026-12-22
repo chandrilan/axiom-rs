@@ -879,18 +879,26 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
         ),
     });
     let text = fs::read_to_string(&schedule).unwrap_or_default();
+    let jobs = crate::tick::conf::Config::load(&ctx.paths);
     for line in text.lines() {
         let f: Vec<&str> = line.split('|').collect();
         let job = f.first().copied().unwrap_or("");
         let valid = !job.is_empty()
             && job.len() <= 32
             && job.starts_with(|c: char| c.is_ascii_lowercase())
-            && job.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+            && job
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         if !valid {
             continue;
         }
         let slot = f.get(1).copied().unwrap_or("");
         let key = format!("schedule:{job}");
+        // A job that no longer exists cannot be late.
+        if jobs.find(job).is_none() && jobs.job_error.is_none() {
+            out.push(CheckResult::ok(&key));
+            continue;
+        }
         out.push(match f.get(3).copied().unwrap_or("") {
             "missed" if paused(ctx, job) => CheckResult::ok(&key),
             "missed" => CheckResult::fail(

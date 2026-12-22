@@ -8,7 +8,7 @@ Für den Alltag mit AXIOM: was nachts passiert, wo man nachsieht und was bei St�
 systemd-Timer  axiom-tick.timer   (jede Minute)   ──►  axiom tick  ──►  startet fällige Jobs
                axiom-monitor.timer (alle 10 Min.) ──►  axiom monitor run (nur lesend)
 
-Jobs des Takts: nightly · recovery-check · dyndns · previews · borg-check · tools-check · github-mirror
+Jobs des Takts: nightly · recovery-check · dyndns · borg-check · tools-check · github-mirror · eigene aus /opt/scripts
 ```
 
 Der Takt entscheidet je Minute, welche Jobs laut Zeitplan fällig sind, und startet sie in einem eigenen `systemd-run --scope`. Jeder Job hält Sperren: nie zwei verändernde Läufe gleichzeitig. Ist die Wartungssperre belegt, wird ein Lauf übersprungen oder zurückgestellt und vom Takt später wiederholt.
@@ -119,7 +119,7 @@ Der Server ist weg (Brand, Diebstahl, alle Platten defekt), nur der Pi lebt. Die
 - die Borg-Passphrase (`BORG_PASSPHRASE`, dieselbe wie in der AIO-Oberfläche)
 - der Borg-Schlüssel: `sudo borg config /mnt/data-backup/server-backup/borg key | head -c 20` zeigt auf dem Server, ob er im Repository liegt (`repokey`, Normalfall: es erscheint Text). Ist die Ausgabe leer, liegt er nur in `/root/.config/borg/keys` und muss mit `borg key export` gesichert werden.
 - der Zugang zum Pi: SSH-Schlüssel, Onion-Adresse und Port (`tor-pi` aus der SSH-Konfiguration des Laptops) oder der Standort der Platte
-- Zugänge zu GitHub (Repos `axiom-rs` und `docker-stacks`), zum Domain-Anbieter und zum Mail-Konto
+- Zugänge zu GitHub (Repos `axiom-rs`, `docker-stacks` und `scripts`, das nach `/opt/scripts` geklont wird), zum Domain-Anbieter und zum Mail-Konto
 
 **Reihenfolge:**
 

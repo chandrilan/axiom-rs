@@ -1,9 +1,9 @@
-//! Dry runs, self-update, signups, diagnose, notify test, list validation.
+//! Dry runs, self-update, own jobs, diagnose, notify test, list validation.
 
 use super::{
     Clock, Config, Error, Locks, OwnerCheck, PRODUCTION_PATH, Paths, Redactor, Result, Services,
-    SystemRunner, Timestamp, UreqHttp, Write, check_private_dirs, has_tool, logger, notifier,
-    schedule, status, timeshift_command, with_env,
+    SystemRunner, UreqHttp, Write, check_private_dirs, has_tool, logger, notifier, schedule,
+    status, timeshift_command, with_env,
 };
 
 pub(in crate::cli) fn eprintln_line(line: &str) {
@@ -163,36 +163,76 @@ pub(in crate::cli) fn self_update(
     .run(mode, out)
 }
 
-/// `axiom signups notify` and `axiom signups rebuild`. Both are jobs of the
-/// tick, off until the operator sets a schedule.
-pub(in crate::cli) fn signups(
+/// `axiom job run NAME`: the script of one `[[job]]` table (V-268).
+pub(in crate::cli) fn job_run(
     services: &Services,
     paths: &Paths,
     clock: &Clock,
-    rebuild: bool,
+    owner: OwnerCheck,
+    name: &str,
 ) -> Result<bool> {
+    let job = crate::scripts::load(paths)?
+        .into_iter()
+        .find(|job| job.name == name)
+        .ok_or_else(|| {
+            Error::usage(format!(
+                "No [[job]] named '{name}' in config.toml; see 'axiom job list'."
+            ))
+        })?;
     let locks = Locks::open(paths.lock_dir())?;
-    let setting = |key: &str| services.config.text(key).map(str::to_owned);
-    if rebuild {
-        crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
-        let tick = crate::signups::Tick {
-            job: std::env::var("AXIOM_TICK_JOB")
-                .ok()
-                .filter(|j| !j.is_empty()),
-            new_slot: std::env::var("AXIOM_TICK_NEW_SLOT").is_ok_and(|v| v == "1"),
-        };
-        let compose = setting("SIGNUPS_COMPOSE_FILE");
-        with_env(services, paths, clock, |env| {
-            let now = || Timestamp::now().as_second();
-            crate::signups::rebuild(env, &locks, compose.as_deref(), &tick, &now)
-        })?
-    } else {
-        let directory = setting("SIGNUPS_NOTIFY_DIR");
-        with_env(services, paths, clock, |env| {
-            crate::signups::notify(env, &locks, directory.as_deref())
-        })??;
-        Ok(true)
+    check_private_dirs(paths)?;
+    let tick = crate::scripts::Tick {
+        job: std::env::var("AXIOM_TICK_JOB")
+            .ok()
+            .filter(|j| !j.is_empty()),
+        new_slot: std::env::var("AXIOM_TICK_NEW_SLOT").is_ok_and(|v| v == "1"),
+    };
+    with_env(services, paths, clock, |env| {
+        crate::scripts::run(env, &locks, &job, &tick, owner)
+    })?
+}
+
+/// Text from a script may come from anywhere (a sign-up form): no control or
+/// format characters but line breaks, and no more than `limit` characters.
+fn plain_text(text: &str, limit: usize) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' => c,
+            '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => ' ',
+            _ if c.is_control() => ' ',
+            _ => c,
+        })
+        .take(limit)
+        .collect()
+}
+
+/// `axiom notify send info|both|alert SUBJECT [TEXT]`: how own scripts
+/// report; secrets are redacted like everywhere.
+pub(in crate::cli) fn notify_send(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    level: &str,
+    subject: &str,
+    text: &str,
+) -> Result<()> {
+    use crate::notify::{Channel, Level, Why};
+    let subject = plain_text(subject, 200).replace('\n', " ");
+    let text = plain_text(text, 4000);
+    let channel = with_env(services, paths, clock, |env| match level {
+        "both" => env.notify.notify_both(&subject, &text),
+        "alert" => env.notify.notify(
+            Level::Alert(Why::ActionNeeded("axiom job list")),
+            &subject,
+            &text,
+            None,
+        ),
+        _ => env.notify.notify(Level::Info, &subject, &text, None),
+    })?;
+    if channel == Channel::None {
+        return Err(Error::failure("The message could not be delivered."));
     }
+    Ok(())
 }
 
 /// `axiom diagnose [--print]`: the redacted export (see `crate::diagnose`).

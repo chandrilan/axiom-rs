@@ -517,6 +517,9 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
     }
     report.errors.extend(config.out_of_range());
     let schedule = crate::tick::conf::Config::load(paths);
+    if let Some(error) = schedule.job_error {
+        report.errors.push(error);
+    }
     if let Some(error) = schedule.error {
         report.errors.push(format!(
             "{}: {error}",

@@ -24,8 +24,6 @@ const SERVER_LOCKS: &[(&str, &str)] = &[
     ),
     ("monitor", "monitor run"),
     ("dyndns", "DynDNS update"),
-    ("previews", "previews run"),
-    ("signups", "signups job"),
 ];
 
 /// The locks of the jobs on the Pi (`/run`).

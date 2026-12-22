@@ -220,7 +220,8 @@ impl Config {
 
 /// The tables of `config.toml` that hold the lists (`backup`, `compose`,
 /// `service`, `healthcheck`, `monitor`, `updates`).
-const LIST_TABLES: [&str; 6] = [
+const LIST_TABLES: [&str; 7] = [
+    "job",
     "backup",
     "healthcheck",
     "compose",

@@ -1,4 +1,4 @@
-//! Reboot, `DynDNS` and previews.
+//! Reboot, `DynDNS` and the GitHub mirror.
 
 use super::{
     Clock, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, Write, check_private_dirs,
@@ -84,26 +84,6 @@ pub(in crate::cli) fn dyndns_status(
 ) {
     let settings = crate::dyndns::Settings::from_config(&services.config);
     crate::dyndns::status(paths, clock.now, Some(&settings), out);
-}
-
-/// `axiom previews run`.
-pub(in crate::cli) fn previews_run(
-    services: &Services,
-    paths: &Paths,
-    clock: &Clock,
-) -> Result<bool> {
-    let locks = Locks::open(paths.lock_dir())?;
-    check_private_dirs(paths)?;
-    let tick = crate::previews::Tick {
-        job: std::env::var("AXIOM_TICK_JOB")
-            .ok()
-            .filter(|j| !j.is_empty()),
-        new_slot: std::env::var("AXIOM_TICK_NEW_SLOT").is_ok_and(|v| v == "1"),
-    };
-    with_env(services, paths, clock, |env| {
-        let now = || Timestamp::now().as_second();
-        crate::previews::Previews::new(env, &locks, has_tool("docker"), tick, &now).run()
-    })?
 }
 
 /// `axiom github-mirror run`.

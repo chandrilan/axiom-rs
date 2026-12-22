@@ -46,6 +46,12 @@ impl Paths {
         self.join("etc/axiom/versions.d")
     }
 
+    /// The operator's own scripts (V-268).
+    #[must_use]
+    pub fn scripts_dir(&self) -> PathBuf {
+        self.join("opt/scripts")
+    }
+
     /// Durable state (`/var/lib/axiom`).
     #[must_use]
     pub fn state_dir(&self) -> PathBuf {

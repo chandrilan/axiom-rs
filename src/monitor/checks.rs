@@ -256,7 +256,11 @@ pub fn collect(ctx: &Arc<Ctx>) -> Vec<CheckResult> {
 
 fn collect_jobs(ctx: &Arc<Ctx>, independent_only: bool) -> Vec<CheckResult> {
     let mut out = Vec::new();
-    if let Some(problem) = &ctx.list.problem {
+    let problem = ctx.list.problem.clone().or_else(|| {
+        let error = crate::scripts::load(&ctx.paths).err()?;
+        Some(error.message().to_owned())
+    });
+    if let Some(problem) = problem {
         let path = crate::lists::config_file(&ctx.paths);
         out.push(CheckResult::fail_now(
             "monitor:list",
