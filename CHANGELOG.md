@@ -19,6 +19,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **File names:** `docs/betrieb.md` is now `docs/operations.md`, `docs/konfiguration.md` is now `docs/configuration.md`. (V-300)
 
 ### Internal
+- **CI:** `check` also runs for pull requests, such as Dependabot's security updates. (V-301)
 - **CI:** The workflow `secrets` runs `gitleaks` over the whole history at every push. (V-291)
 - **Tests:** "real tests" run a killed backup, the recovery and the offsite pull once with `AIO_ENABLED = false`. (V-299)
 

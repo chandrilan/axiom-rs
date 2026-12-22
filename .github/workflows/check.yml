@@ -1,4 +1,4 @@
-# The quality gate on every push (V-198): the same `make check` as the
+# The quality gate on every push and pull request (V-198, V-301): the same `make check` as the
 # pre-push hook (rustfmt, clippy, tests, cargo deny), so a failure shows up
 # before the release and does not depend on the laptop. Documentation-only
 # pushes skip it, like the hook.
@@ -10,6 +10,10 @@ on:
     paths-ignore:
       - "docs/**"
       - "*.md"
+  # Dependabot's security updates (V-301). Not pull_request_target: code of a
+  # pull request must see neither secrets nor a token that can write.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 env:
