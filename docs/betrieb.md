@@ -119,7 +119,7 @@ Der Server ist weg (Brand, Diebstahl, alle Platten defekt), nur der Pi lebt. Die
 - die Borg-Passphrase (`BORG_PASSPHRASE`, dieselbe wie in der AIO-Oberfläche)
 - der Borg-Schlüssel: `sudo borg config /mnt/data-backup/server-backup/borg key | head -c 20` zeigt auf dem Server, ob er im Repository liegt (`repokey`, Normalfall: es erscheint Text). Ist die Ausgabe leer, liegt er nur in `/root/.config/borg/keys` und muss mit `borg key export` gesichert werden.
 - der Zugang zum Pi: SSH-Schlüssel, Onion-Adresse und Port (`tor-pi` aus der SSH-Konfiguration des Laptops) oder der Standort der Platte
-- Zugänge zu GitHub (Repos `axiom-rs`, `docker-stacks` und `scripts`, das nach `/opt/scripts` geklont wird), zum Domain-Anbieter und zum Mail-Konto
+- Zugänge zu GitHub (Repos `axiom-rs`, `docker-stacks` und `server-scripts`, das nach `/opt/scripts` geklont wird), zum Domain-Anbieter und zum Mail-Konto
 
 **Reihenfolge:**
 
