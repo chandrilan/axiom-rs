@@ -232,6 +232,8 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 
 | Symptom | Nachsehen / tun |
 |---------|-----------------|
+| `[[monitor.upstream]]` meldet nie etwas, im `--dry-run` steht nur `upstream:NAME:fetch`, kein `…:image` (2026-12-22) | Bis 0.8.1 las AXIOM die Release-Nummer aus der Zieladresse, die GitHub nicht mehr liefert. Behoben danach |
+| „Element Web: 2 is out“ (2026-12-22) | Release eines Teilprojekts (`module/banner/v2.2.0`), keine neue Version. Behoben nach 0.8.1; `axiom monitor hold` hilft nicht, die Meldung kommt einmal |
 | `monitor log-sample` meldet bei jedem Container „cannot read the log“ (2026-12-22) | Bis 0.8.1: Docker kennt keine Tage. Mit `sudo axiom monitor log-sample 168h` statt `7d` aufrufen; behoben danach. Die Meldung nennt jetzt Dockers eigenen Fehlertext |
 | Ein abstürzendes neues Image gilt nach dem Update als gesund und bleibt (GitHub-Test 2026-12-22) | Behoben mit V-274: direkt nach `compose up` steht ein solcher Container auf `running\|Up Less than a second`; erst ab 10 s Laufzeit (oder `healthy`) gilt er als gesund. Von Hand: `axiom updates history` |
 | „Offsite transfer refused: … has too broad permissions“ bei jedem Pull nach einer hart beendeten Sitzung (GitHub-Test 2026-12-22) | Behoben mit V-274: der liegengebliebene Mount wird gelöst, bevor die Ordnerrechte geprüft werden. Ältere Version: `sudo umount /srv/axiom-offsite-export/<Ordner>` |

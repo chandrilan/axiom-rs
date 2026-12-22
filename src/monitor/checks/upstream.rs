@@ -17,19 +17,6 @@ const DAY: i64 = 86_400;
 const SILENT_LIMIT: i64 = 21 * DAY;
 /// Size limit of a fetched file.
 const MAX_BYTES: usize = 1 << 20;
-const MARK: &str = "@@axiom-url@@";
-
-/// The release tag in the final URL `.../download/<tag>/<asset>`.
-fn release_tag(url: &str) -> Option<String> {
-    let (_, rest) = url.split_once("/releases/download/")?;
-    let tag = rest.split('/').next()?;
-    (!tag.is_empty()
-        && tag.len() <= 40
-        && tag
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')))
-    .then(|| tag.to_owned())
-}
 
 /// Fetches the release file once a day into the cache.
 fn refresh(ctx: &Ctx, watch: &UpstreamWatch, cache: &std::path::Path) {
@@ -40,15 +27,12 @@ fn refresh(ctx: &Ctx, watch: &UpstreamWatch, cache: &std::path::Path) {
         "https://github.com/{}/releases/latest/download/{}",
         watch.repo, watch.asset
     );
-    let format = format!("{MARK}%{{url_effective}}");
     let args = [
         "-fsSL",
         "--max-time",
         "30",
         "--max-filesize",
         "1048576",
-        "-w",
-        &format,
         &url,
     ];
     let fetched = ctx
@@ -56,29 +40,22 @@ fn refresh(ctx: &Ctx, watch: &UpstreamWatch, cache: &std::path::Path) {
         .run(&Command::new("curl", &args, Duration::from_secs(40)))
         .ok()
         .filter(crate::exec::Output::success)
-        .and_then(|o| {
-            let (body, final_url) = o.stdout.rsplit_once(MARK)?;
-            (body.len() <= MAX_BYTES).then(|| (body.to_owned(), final_url.trim().to_owned()))
-        });
+        .map(|o| o.stdout)
+        .filter(|body| body.len() <= MAX_BYTES);
     let old_ok = crate::kv::epoch(cache, "ok_at");
     let since = crate::kv::epoch(cache, "since").unwrap_or(ctx.now);
     let mut text = format!("format=1\nchecked_at={}\nsince={since}\n", ctx.now);
-    let found = fetched.and_then(|(body, final_url)| {
-        Some((
-            service_image(&body, &watch.service)?,
-            release_tag(&final_url)?,
-        ))
-    });
-    if let Some((image, tag)) = found {
-        let _ = write!(text, "ok_at={}\nimage={image}\ntag={tag}\n", ctx.now);
+    // The tag of the release is not asked for: GitHub redirects the file to
+    // an address without it (server, 2026-12-22: nothing was ever compared).
+    let found = fetched.and_then(|body| service_image(&body, &watch.service));
+    if let Some(image) = found {
+        let _ = write!(text, "ok_at={}\nimage={image}\n", ctx.now);
     } else {
         if let Some(ok) = old_ok {
             let _ = writeln!(text, "ok_at={ok}");
         }
-        for key in ["image", "tag"] {
-            if let Some(value) = crate::kv::value(cache, key) {
-                let _ = writeln!(text, "{key}={value}");
-            }
+        if let Some(image) = crate::kv::value(cache, "image") {
+            let _ = writeln!(text, "image={image}");
         }
     }
     let _ = crate::fsutil::write_atomic(cache, text.as_bytes(), 0o600);
@@ -114,10 +91,7 @@ fn one(ctx: &Ctx, watch: &UpstreamWatch) -> Vec<CheckResult> {
     } else {
         CheckResult::ok(&fetch_key)
     });
-    let (Some(image), Some(tag)) = (
-        crate::kv::value(&cache, "image"),
-        crate::kv::value(&cache, "tag"),
-    ) else {
+    let Some(image) = crate::kv::value(&cache, "image") else {
         return out;
     };
     let local = fs::read_to_string(ctx.paths.root().join(watch.compose.trim_start_matches('/')))
@@ -129,7 +103,7 @@ fn one(ctx: &Ctx, watch: &UpstreamWatch) -> Vec<CheckResult> {
         Some(ours) => CheckResult::fail_now(
             &key,
             &format!(
-                "the image of {} differs from release {tag} of {}: ours {ours}, theirs {image} (https://github.com/{}/releases/tag/{tag})",
+                "the image of {} differs from the latest release of {}: ours {ours}, theirs {image} (https://github.com/{}/releases/latest)",
                 watch.service, watch.repo, watch.repo
             ),
         ),

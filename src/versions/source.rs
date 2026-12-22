@@ -103,7 +103,13 @@ fn atom_versions(body: &str, pattern: Option<&Regex>) -> Vec<Version> {
     } else {
         tags
     };
-    tags.into_iter().filter_map(|t| parse(t, pattern)).collect()
+    // A tag like `module/banner/v2.2.0` is the release of a part, not of the
+    // product; read as a version it was "2" (Element Web, 2026-12-22). A
+    // pattern can still ask for such tags.
+    tags.into_iter()
+        .filter(|t| pattern.is_some() || !(t.contains('/') || t.contains("%2F")))
+        .filter_map(|t| parse(t, pattern))
+        .collect()
 }
 
 fn registry_versions(body: &str, pattern: Option<&Regex>) -> Vec<Version> {
@@ -285,6 +291,14 @@ mod tests {
             running(b.runner.as_ref(), &b.paths, &os).unwrap().numbers,
             [13]
         );
+    }
+
+    #[test]
+    fn the_release_of_a_part_is_not_the_product() {
+        let feed = r#"<link rel="alternate" href="https://github.com/element-hq/element-web/releases/tag/module%2Fbanner%2Fv2.2.0"/>
+<link rel="alternate" href="https://github.com/element-hq/element-web/releases/tag/v1.12.38"/>"#;
+        let found = atom_versions(feed, None);
+        assert_eq!(found.len(), 1, "{found:?}");
     }
 
     #[test]

@@ -2879,15 +2879,9 @@ fn upstream_reports_a_differing_image_once_a_day() {
         "services:\n  database:\n    image: ghcr.io/immich-app/postgres:14-old # pinned\n  server:\n    image: ghcr.io/immich-app/immich-server:v3\n",
     );
     let theirs = "services:\n  server:\n    image: x:v4\n  database:\n    image: ghcr.io/immich-app/postgres:14-new@sha256:abc\n";
-    let curl = "curl -fsSL --max-time 30 --max-filesize 1048576 -w @@axiom-url@@%{url_effective} https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml";
-    b.runner.route(
-        curl,
-        crate::exec::Output::exited(
-            0,
-            &format!("{theirs}@@axiom-url@@https://github.com/immich-app/immich/releases/download/v4.0.0/docker-compose.yml"),
-            "",
-        ),
-    );
+    let curl = "curl -fsSL --max-time 30 --max-filesize 1048576 https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml";
+    b.runner
+        .route(curl, crate::exec::Output::exited(0, theirs, ""));
     let results = run_checks(&b, false);
     assert!(detail(&results, "upstream:immich:image").contains(
         "ours ghcr.io/immich-app/postgres:14-old, theirs ghcr.io/immich-app/postgres:14-new"
