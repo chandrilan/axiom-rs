@@ -2,7 +2,7 @@
 
 Jede Version hat dieselben Abschnitte: „Vor dem Update“ (was zu tun ist), „Neu“, „Geändert“ (verhält sich anders), „Behoben“, „Doku“, „Intern“. Ein Eintrag ist eine Zeile: Bereich, was sich ändert, Vorschlagsnummer.
 
-## Unveröffentlicht
+## 0.9.0 (2026-12-22)
 
 ### Vor dem Update
 - Vorher: `grep -n '^database' /etc/axiom/config.toml` darf nichts finden. `/opt/scripts` und die `[[job]]`-Tabellen für `previews` und `signups` bereithalten (V-268).
