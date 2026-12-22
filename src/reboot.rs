@@ -11,7 +11,7 @@ use crate::exec::{Command, LogOptions, run_logged, run_or_stop};
 use crate::fsutil;
 use crate::job::{Env, RunFailure};
 use crate::lock::{Lock, Locks, MaintenanceLock, Mode};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use crate::services::Managed;
 use crate::state::{RunState, RunStatus};
@@ -280,7 +280,7 @@ impl<'a> Reboot<'a> {
             "stopped for the reboot",
         );
         self.env.notify.notify(
-            Level::Alert,
+            Level::Alert(Why::ActionNeeded("axiom reboot evaluate")),
             "AXIOM planned reboot aborted",
             &format!("{detail} AIO and the managed services are restored; no reboot took place."),
             None,
@@ -310,7 +310,7 @@ impl<'a> Reboot<'a> {
                 "unknown",
             );
             self.env.notify.notify(
-                Level::Alert,
+                Level::Info,
                 "AXIOM previous planned reboot did not happen",
                 "A planned reboot was prepared earlier, but the server did not restart. A new reboot is being prepared.",
                 None,
@@ -450,7 +450,7 @@ impl<'a> Reboot<'a> {
                 "unknown",
             );
             self.env.notify.notify(
-                Level::Alert,
+                Level::Alert(Why::ActionNeeded("axiom reboot evaluate")),
                 "AXIOM reboot blocked",
                 &format!(
                     "A reboot is required ({reasons}), but critical errors prevent it: {blockers}"
@@ -475,6 +475,7 @@ impl<'a> Reboot<'a> {
                     &format!(
                         "The AIO Borg repository is busy; the required reboot ({reasons}) was not prepared and is retried at the next run."
                     ),
+                    Why::ActionNeeded("axiom reboot evaluate"),
                 );
                 self.env
                     .notify
@@ -570,7 +571,7 @@ impl<'a> Reboot<'a> {
                 "stopped for the reboot",
             );
             self.env.notify.notify(
-                Level::Alert,
+                Level::Alert(Why::ActionNeeded("systemctl reboot")),
                 "AXIOM reboot request failed",
                 &format!(
                     "systemctl reboot exited with status {status}. AIO and the managed services are being restored.{}",

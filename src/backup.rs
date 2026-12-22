@@ -12,7 +12,7 @@ use crate::exec::{Command, LogOptions, Output, run_logged, run_or_stop, tail_lin
 use crate::fsutil;
 use crate::job::Env;
 use crate::lock::{Locks, MaintenanceLock, Mode};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use crate::services::Managed;
 use crate::state::{Ending, RunState};
@@ -584,7 +584,7 @@ impl<'a> Backup<'a> {
         self.safe.set(true);
         self.incident("A managed service could not be stopped safely; Borg was not started.");
         self.env.notify.notify(
-            Level::Alert,
+            Level::Alert(Why::DataAtRisk),
             "AXIOM backup aborted",
             "A managed service could not be stopped safely. Borg was not started.",
             None,
@@ -679,7 +679,7 @@ impl<'a> Backup<'a> {
             "borg create failed with critical exit status {status}{which}; prune and compact were not run."
         ));
         self.env.notify.notify(
-            Level::Alert,
+            Level::Alert(Why::DataAtRisk),
             "AXIOM Borg backup failed",
             &format!(
                 "borg create exited with status {status}{which}. Prune and compact were not run; updates are not part of this package."
@@ -1025,8 +1025,9 @@ impl<'a> Backup<'a> {
                 let _ = self.state.finish(self.run_id());
                 let reason = format!("Backup not started: {report}. No services were stopped.");
                 self.incident(&reason);
-                self.env.notify.notify(
-                    Level::Alert,
+                // V-234: said at once, also at night.
+                self.env.notify.notify_direct(
+                    Level::Alert(Why::DataAtRisk),
                     "AXIOM backup not started: backup disk full",
                     &format!("{} No services were stopped and no archive was created. Free space on the backup disk; the AIO backup is held back as well.", crate::error::sentence(&report)),
                     None,
@@ -1040,7 +1041,7 @@ impl<'a> Backup<'a> {
                     "The backup disk was full: {report}. The backup continues."
                 ));
                 self.env.notify.notify(
-                    Level::Alert,
+                    Level::Alert(Why::ActionNeeded("axiom storage check")),
                     "AXIOM backup disk was full: space freed",
                     &format!(
                         "{} The backup continues. Check what fills the backup disk.",
@@ -1122,6 +1123,7 @@ impl<'a> Backup<'a> {
                     "{} The backup archive was created, but review the Borg output.",
                     crate::error::sentence(&result)
                 ),
+                Why::ActionNeeded("axiom backup check --quick"),
             );
             self.env
                 .notify

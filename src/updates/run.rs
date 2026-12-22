@@ -8,7 +8,7 @@ use super::{AioBackup, Updates, apt};
 use crate::error::{Error, Result};
 use crate::job::RunFailure;
 use crate::lock::MaintenanceLock;
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use serde_json::Value;
 
 impl Updates<'_> {
@@ -66,7 +66,7 @@ impl Updates<'_> {
     fn fail(&self, incident: &str, title: &str, detail: &str, message: &str) -> RunFailure {
         self.incident(incident);
         self.env.notify.notify(
-            Level::Alert,
+            Level::Alert(Why::ActionNeeded("axiom status")),
             title,
             &format!("{detail} The run marker is retained for recovery."),
             None,
@@ -129,6 +129,7 @@ impl Updates<'_> {
                 "updates-warnings",
                 self.env.now,
                 &format!("{body} Warnings: {}", self.warnings.join(" ")),
+                Why::ActionNeeded("axiom status"),
             );
             self.env
                 .notify
@@ -150,6 +151,7 @@ impl Updates<'_> {
             "updates-deferred",
             self.env.now,
             &format!("{reason} {}", self.crowdsec_reason),
+            Why::ActionNeeded("axiom updates --dry-run"),
         );
         self.env
             .notify
@@ -220,7 +222,7 @@ impl Updates<'_> {
                 "the AIO backup is not confirmed",
             );
             self.env.notify.notify(
-                Level::Alert,
+                Level::Alert(Why::ActionNeeded("axiom aio status")),
                 "AXIOM updates blocked by AIO state",
                 &self.aio_reason,
                 None,
@@ -268,7 +270,7 @@ impl Updates<'_> {
             self.finish_marker();
             self.incident(&format!("apt refresh or simulation failed: {reason}"));
             self.env.notify.notify(
-                Level::Alert,
+                Level::Alert(Why::ActionNeeded("apt-get update")),
                 "AXIOM apt refresh failed",
                 &format!("{reason} No package installation was attempted."),
                 None,
@@ -316,7 +318,7 @@ impl Updates<'_> {
                     Security::NoneInPlan => self.defer(&policy.reason),
                     Security::Held(names) => {
                         self.env.notify.notify(
-                            Level::Alert,
+                            Level::Alert(Why::ActionNeeded("apt list --upgradable")),
                             "AXIOM security updates held back",
                             &format!(
                                 "The security update(s) {} cannot be installed without removing packages; they wait for the operator. {}",

@@ -121,6 +121,9 @@ pub(super) fn notifier<'a>(
         return Ok(notifier);
     }
     let facts = facts.clone();
+    let state = paths.clone();
+    let notifier = notifier
+        .with_alert_sink(move |subject, text| crate::nightly::alerts::add(&state, subject, text));
     let redactor = services.logger.redactor().clone();
     Ok(notifier.with_nightly_sink(move |subject, text| {
         let line = if text.is_empty() {
@@ -311,6 +314,9 @@ pub(super) fn unreported_failure(
     true
 }
 
+/// What helps with a failure nobody explained.
+const UNREPORTED: crate::notify::Why = crate::notify::Why::ActionNeeded("axiom status");
+
 /// Jobs whose silent failure is always an alert (V-166).
 const CRITICAL_JOBS: [&str; 7] = [
     "nightly",
@@ -332,9 +338,16 @@ fn grade_unreported(
 ) -> (crate::notify::Level, String) {
     let job = command.split_whitespace().next().unwrap_or("");
     if CRITICAL_JOBS.contains(&job) {
-        return (crate::notify::Level::Alert, text.to_owned());
+        return (crate::notify::Level::Alert(UNREPORTED), text.to_owned());
     }
-    crate::streak::level_after(paths, &format!("silent-failure-{job}"), now, text, 2)
+    crate::streak::level_after(
+        paths,
+        &format!("silent-failure-{job}"),
+        now,
+        text,
+        2,
+        UNREPORTED,
+    )
 }
 
 #[cfg(test)]
@@ -350,12 +363,12 @@ mod grade_tests {
         let t = 20_000 * day + 3 * 3600;
         assert_eq!(
             grade_unreported(&paths, t, "backup run", "x").0,
-            Level::Alert
+            Level::Alert(UNREPORTED)
         );
         assert_eq!(grade_unreported(&paths, t, "dyndns", "x").0, Level::Info);
         assert_eq!(
             grade_unreported(&paths, t + day, "dyndns", "x").0,
-            Level::Alert
+            Level::Alert(UNREPORTED)
         );
     }
 }

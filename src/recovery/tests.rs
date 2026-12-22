@@ -187,7 +187,7 @@ fn an_unplanned_reboot_is_alerted_recovered_and_recorded() {
         rig.sent(),
         [
             (
-                Level::Alert,
+                Level::Alert(crate::notify::Why::ServiceDown),
                 "AXIOM detected an unplanned reboot".to_owned()
             ),
             (Level::Info, "AXIOM boot recovery completed".to_owned()),
@@ -729,7 +729,7 @@ fn a_marker_of_this_boot_that_is_old_means_the_reboot_did_not_happen() {
     assert_eq!(
         rig.sent(),
         [(
-            Level::Alert,
+            Level::Alert(crate::notify::Why::ActionNeeded("axiom reboot evaluate")),
             "AXIOM planned reboot did not happen".to_owned()
         )]
     );
@@ -964,7 +964,7 @@ fn a_recovery_after_an_interrupted_run_stays_an_alert() {
         .into_iter()
         .find(|(_, s)| s == "AXIOM boot recovery is incomplete")
         .map(|(l, _)| l);
-    assert_eq!(level, Some(Level::Alert));
+    assert_eq!(level, Some(Level::Alert(crate::notify::Why::ServiceDown)));
 }
 
 #[test]
@@ -982,7 +982,7 @@ fn an_old_archive_does_not_turn_the_alert_into_an_info() {
         .into_iter()
         .find(|(_, s)| s == "AXIOM boot recovery is incomplete")
         .map(|(l, _)| l);
-    assert_eq!(level, Some(Level::Alert));
+    assert_eq!(level, Some(Level::Alert(crate::notify::Why::ServiceDown)));
 }
 
 #[test]
@@ -1003,7 +1003,10 @@ fn the_delivered_info_does_not_swallow_a_later_alert() {
         .filter(|(_, s)| s == "AXIOM boot recovery is incomplete")
         .map(|(l, _)| l)
         .collect();
-    assert_eq!(levels, vec![Level::Info, Level::Alert]);
+    assert_eq!(
+        levels,
+        vec![Level::Info, Level::Alert(crate::notify::Why::ServiceDown)]
+    );
 }
 
 #[test]
@@ -1083,7 +1086,11 @@ fn every_marker_way_ends_in_a_cleared_marker_or_a_way_back_and_a_message() {
                 if broken {
                     assert!(result.is_err(), "{row}");
                     assert!(marker_left, "{row}: the marker is the way back");
-                    let expected = if reported { Level::Info } else { Level::Alert };
+                    let expected = if reported {
+                        Level::Info
+                    } else {
+                        Level::Alert(crate::notify::Why::ServiceDown)
+                    };
                     assert_eq!(levels, [expected], "{row}: {sent:?}");
                     // and the next run is held back until recovery has run again
                     let state = RunState::new(rig.bench.paths.run_marker());
@@ -1103,4 +1110,24 @@ fn every_marker_way_ends_in_a_cleared_marker_or_a_way_back_and_a_message() {
             }
         }
     }
+}
+
+#[test]
+fn a_night_that_broke_off_is_told_by_the_recovery_but_not_by_its_own_step() {
+    // V-234
+    let rig = rig();
+    rig.record_boot(BOOT);
+    assert!(crate::nightly::alerts::add(
+        &rig.bench.paths,
+        "AXIOM Borg backup failed",
+        "status 2"
+    ));
+    rig.run(true).unwrap();
+    assert!(rig.bench.notify.sent().is_empty());
+    rig.run(false).unwrap();
+    rig.run(false).unwrap();
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].1, "AXIOM nightly run broke off before its report");
+    assert!(sent[0].2.contains("- AXIOM Borg backup failed: status 2"));
 }

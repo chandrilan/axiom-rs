@@ -12,7 +12,7 @@ use crate::exec::{Command, LogOptions, Output, run_or_stop};
 const REREAD_SECONDS: u64 = 7200;
 use crate::fsutil;
 use crate::lock::{MaintenanceLock, Mode};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -294,7 +294,7 @@ impl<'a> Updates<'a> {
         }
         if !version_pattern().is_match(new) {
             self.env.notify.notify(
-                Level::Alert,
+                Level::Info,
                 "Nextcloud version not confirmed after the AIO run",
                 &format!("Before the run: {old}. Afterwards occ status gave no version. Check: axiom aio status"),
                 None,
@@ -472,7 +472,7 @@ impl<'a> Updates<'a> {
             "{reason} AIO is nevertheless confirmed healthy/idle; a plan with Docker waits for a confirmed backup."
         );
         self.env.notify.notify(
-            Level::Alert,
+            Level::Alert(Why::DataAtRisk),
             "Nextcloud AIO backup not confirmed",
             &self.aio_reason,
             None,
@@ -513,7 +513,7 @@ impl<'a> Updates<'a> {
                 let restart = self.control().start_after_failed_backup(held);
                 let restart = restart.map(|text| format!(" {text}")).unwrap_or_default();
                 self.env.notify.notify(
-                    Level::Alert,
+                    Level::Alert(Why::DataAtRisk),
                     "Nextcloud AIO backup not confirmed",
                     &format!(
                         "{}{restart} The backup was not recorded as successful.",

@@ -185,7 +185,10 @@ fn an_unmounted_backup_volume_defers_both_checks() {
     let day: i64 = line.split('\t').nth(1).unwrap().parse().unwrap();
     std::fs::write(&file, format!("1\t{}\t{DEFERRED_KEY}\n", day - 7)).unwrap();
     rig.run(Some(Depth::Quick)).unwrap_err();
-    assert_eq!(rig.subjects().last().unwrap(), &(Level::Alert, title));
+    assert_eq!(
+        rig.subjects().last().unwrap(),
+        &(Level::Alert(crate::notify::Why::DataAtRisk), title)
+    );
 }
 
 #[test]
@@ -204,7 +207,7 @@ fn a_failing_borg_check_is_recorded_reported_and_does_not_stop_the_other() {
     assert_eq!(
         rig.subjects(),
         vec![(
-            Level::Alert,
+            Level::Alert(crate::notify::Why::DataAtRisk),
             "AXIOM Borg check (quick) found a problem".to_owned()
         )]
     );

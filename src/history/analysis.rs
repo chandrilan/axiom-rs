@@ -6,7 +6,7 @@
 
 use super::show::previous_utc_month_start;
 use super::{History, Query};
-use crate::notify::{Level, Notify};
+use crate::notify::{Level, Notify, Why};
 use serde_json::Value;
 
 /// Nightly runs considered for the run time limit.
@@ -128,7 +128,7 @@ pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_mon
         let subject = format!("AXIOM storage forecast: {label}");
         if days < 14 {
             notify.notify(
-                Level::Alert,
+                Level::Alert(Why::ActionNeeded("axiom history show --days 30")),
                 &subject,
                 &format!(
                     "At the current growth, {label} is full in about {days} days. Free space or extend it before then."
@@ -277,7 +277,12 @@ mod tests {
         storage_forecast(&history, &notify, NOW, false);
         let sent = notify.sent();
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].0, Level::Alert);
+        assert_eq!(
+            sent[0].0,
+            Level::Alert(crate::notify::Why::ActionNeeded(
+                "axiom history show --days 30"
+            ))
+        );
         assert_eq!(sent[0].1, "AXIOM storage forecast: the system disk");
         assert_eq!(
             sent[0].2,

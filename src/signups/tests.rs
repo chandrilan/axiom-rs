@@ -338,7 +338,10 @@ fn a_failing_build_alerts_and_does_not_start_the_stack() {
     assert_eq!(rig.runner.calls().len(), 1);
     let sent = rig.bench.notify.sent();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(
+        sent[0].0,
+        Level::Alert(crate::notify::Why::ActionNeeded("axiom signups rebuild"))
+    );
     assert_eq!(sent[0].1, "AXIOM sign-up rebuild failed");
     assert_eq!(
         crate::testing::headline(&sent[0].2),

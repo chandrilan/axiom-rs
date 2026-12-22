@@ -7,7 +7,7 @@ use super::aptblock::{Apt, Security};
 use crate::error::{Error, Result};
 use crate::job::Env;
 use crate::lock::MaintenanceLock;
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use std::io::Write;
 
 /// Plans, decides and (without `dry`) installs.
@@ -35,12 +35,19 @@ pub fn run(
                 _ => planned.refresh_reason,
             };
             if !dry {
-                env.notify.notify(
-                    Level::Alert,
-                    "AXIOM apt refresh failed",
+                // V-235: the mirror or the line is back tomorrow.
+                let (level, text) = crate::streak::level(
+                    env.paths,
+                    "apt-refresh",
+                    env.now,
                     &format!("{reason} No package installation was attempted."),
-                    None,
+                    Why::ActionNeeded("apt-get update"),
                 );
+                if !level.is_alert() {
+                    crate::notify::note_known_failure();
+                }
+                env.notify
+                    .notify(level, "AXIOM apt refresh failed", &text, None);
             }
             return Err(Error::failure(format!(
                 "apt refresh or simulation failed: {reason}"
@@ -75,7 +82,7 @@ pub fn run(
                     Security::NoneInPlan => {}
                     Security::Held(names) => {
                         env.notify.notify(
-                            Level::Alert,
+                            Level::Alert(Why::ActionNeeded("apt list --upgradable")),
                             "AXIOM security updates held back",
                             &format!(
                                 "The security update(s) {} cannot be installed without removing packages; they wait for the operator. {}",
@@ -87,7 +94,7 @@ pub fn run(
                     }
                     Security::Failed(reason) => {
                         env.notify.notify(
-                            Level::Alert,
+                            Level::Alert(Why::ActionNeeded("dpkg --audit")),
                             "AXIOM apt transaction failed",
                             &crate::error::sentence(&reason),
                             None,
@@ -111,15 +118,26 @@ pub fn run(
                 }
             }
             env.logger.warn(&policy.reason);
-            let (level, text) =
-                crate::streak::level(env.paths, "apt-deferred", env.now, &policy.reason);
+            let (level, text) = crate::streak::level(
+                env.paths,
+                "apt-deferred",
+                env.now,
+                &policy.reason,
+                Why::ActionNeeded("axiom apt"),
+            );
             env.notify
                 .notify(level, "AXIOM apt updates deferred", &text, None);
             Ok(())
         }
         Mode::Apply if policy.docker => {
             let reason = "The plan contains Docker/containerd packages; they need the procedure of the server, so nothing is installed here.";
-            let (level, text) = crate::streak::level(env.paths, "apt-deferred", env.now, reason);
+            let (level, text) = crate::streak::level(
+                env.paths,
+                "apt-deferred",
+                env.now,
+                reason,
+                Why::ActionNeeded("axiom apt"),
+            );
             env.notify
                 .notify(level, "AXIOM apt updates deferred", &text, None);
             Ok(())
@@ -127,7 +145,7 @@ pub fn run(
         Mode::Apply => {
             if let Err(reason) = block.apply(policy.removals) {
                 env.notify.notify(
-                    Level::Alert,
+                    Level::Alert(Why::ActionNeeded("dpkg --audit")),
                     "AXIOM apt transaction failed",
                     &crate::error::sentence(&reason),
                     None,
@@ -161,6 +179,7 @@ pub fn run(
                     "apt-warnings",
                     env.now,
                     &format!("{body} Warnings: {}", problems.join(" ")),
+                    Why::ActionNeeded("dpkg --audit"),
                 );
                 env.notify.notify(
                     level,

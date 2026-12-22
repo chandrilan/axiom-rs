@@ -42,6 +42,9 @@ pub struct CheckResult {
     /// Whoever failed has sent the alert already (V-228): the problem is
     /// tracked and shown, but the monitor sends nothing.
     pub told: bool,
+    /// Seconds the failure may last before it is an alert (V-233); until
+    /// then it is only shown.
+    pub quiet_for: i64,
 }
 
 impl CheckResult {
@@ -85,6 +88,15 @@ impl CheckResult {
         Self { told, ..self }
     }
 
+    /// Says nothing for the first `seconds` of the failure (V-233).
+    #[must_use]
+    pub fn quiet_for(self, seconds: i64) -> Self {
+        Self {
+            quiet_for: seconds,
+            ..self
+        }
+    }
+
     fn new(key: &str, ok: bool, detail: &str, threshold: Option<u32>) -> Self {
         let key: String = key
             .chars()
@@ -102,6 +114,7 @@ impl CheckResult {
             threshold,
             never_ran: false,
             told: false,
+            quiet_for: 0,
         }
     }
 }

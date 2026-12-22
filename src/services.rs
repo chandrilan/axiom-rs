@@ -5,7 +5,7 @@ use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, Output, run_or_stop};
 use crate::fsutil;
 use crate::job::Env;
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::state::RunState;
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -540,7 +540,7 @@ impl<'a> Managed<'a> {
                 // Only a delivered alert counts (V-116): else the next try
                 // says it again.
                 let channel = self.env.notify.notify(
-                    Level::Alert,
+                    Level::Alert(Why::ServiceDown),
                     "AXIOM could not restore managed services",
                     "At least one previously running Compose service could not be restarted or verified. Check the local run marker and restore service availability.",
                     None,

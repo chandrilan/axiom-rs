@@ -12,7 +12,7 @@ use crate::error::Result;
 use crate::exec::{Command, LogOptions, run_or_stop};
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
@@ -340,7 +340,7 @@ pub fn rebuild(
             .recorder()
             .raise("signups", &reason, Some(evidence), None);
         env.notify.notify(
-            Level::Alert,
+            Level::Alert(Why::ActionNeeded("axiom signups rebuild")),
             "AXIOM sign-up rebuild failed",
             &format!(
                 "{reason}. The running containers were not replaced if the build failed; check the log.{}",

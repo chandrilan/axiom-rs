@@ -4,7 +4,7 @@
 //! becomes an alert, because then the standing still is the problem.
 
 use crate::fsutil;
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::paths::Paths;
 use std::fmt::Write as _;
 
@@ -15,7 +15,7 @@ const FILE: &str = "streaks";
 
 /// Keys of jobs that run once a week: the gap between two runs is up to 8
 /// days (V-186), counted in runs, not in days.
-const WEEKLY: [&str; 2] = ["apps-deferred", "borg-check-deferred"];
+const WEEKLY: [&str; 3] = ["apps-deferred", "apps-partly", "borg-check-deferred"];
 
 fn weekly(key: &str) -> bool {
     WEEKLY.contains(&key)
@@ -113,11 +113,23 @@ pub fn current(paths: &Paths, key: &str, now: i64) -> u32 {
         .map_or(0, |e| e.count)
 }
 
+/// `1st`, `2nd`, `3rd`, `4th`, `11th` ... (V-236).
+fn ordinal(n: u32) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
 /// The level and the text for a self-resolving event: info (the nightly
 /// report) the first nights, an alert from the `ALERT_AFTER`-th night on.
 #[must_use]
-pub fn level(paths: &Paths, key: &str, now: i64, text: &str) -> (Level, String) {
-    level_after(paths, key, now, text, ALERT_AFTER)
+pub fn level(paths: &Paths, key: &str, now: i64, text: &str, why: Why) -> (Level, String) {
+    level_after(paths, key, now, text, ALERT_AFTER, why)
 }
 
 /// Like [`level`], with the night from which it is an alert.
@@ -128,12 +140,17 @@ pub fn level_after(
     now: i64,
     text: &str,
     alert_from: u32,
+    why: Why,
 ) -> (Level, String) {
     let nights = bump(paths, key, now);
     if nights >= alert_from {
         (
-            Level::Alert,
-            format!("{text}\n\nThis is the {nights}th {} in a row.", unit(key)),
+            Level::Alert(why),
+            format!(
+                "{text}\n\nThis is the {} {} in a row.",
+                ordinal(nights),
+                unit(key)
+            ),
         )
     } else {
         (Level::Info, text.to_owned())
@@ -147,6 +164,15 @@ mod tests {
     const DAY: i64 = 86_400;
 
     #[test]
+    fn ordinals_are_english() {
+        let all = [1, 2, 3, 4, 11, 12, 13, 21, 22, 103, 111].map(ordinal);
+        assert_eq!(
+            all.join(" "),
+            "1st 2nd 3rd 4th 11th 12th 13th 21st 22nd 103rd 111th"
+        );
+    }
+
+    #[test]
     fn a_weekly_job_escalates_in_the_third_week_and_a_good_week_starts_again() {
         // V-186: `apps-deferred` runs once a week; the old window of one day
         // threw the count away every time and it never got past info.
@@ -154,17 +180,23 @@ mod tests {
         let paths = Paths::with_root(dir.path());
         let t = 20_000 * DAY + 3 * 3600;
         let key = "apps-deferred";
-        assert_eq!(level(&paths, key, t, "x").0, Level::Info);
-        assert_eq!(level(&paths, key, t + 7 * DAY, "x").0, Level::Info);
+        assert_eq!(level(&paths, key, t, "x", Why::DataAtRisk).0, Level::Info);
+        assert_eq!(
+            level(&paths, key, t + 7 * DAY, "x", Why::DataAtRisk).0,
+            Level::Info
+        );
         assert_eq!(current(&paths, key, t + 8 * DAY), 2);
-        let (third, text) = level(&paths, key, t + 14 * DAY, "x");
-        assert_eq!(third, Level::Alert);
-        assert!(text.contains("3th week in a row"), "{text}");
+        let (third, text) = level(&paths, key, t + 14 * DAY, "x", Why::DataAtRisk);
+        assert_eq!(third, Level::Alert(crate::notify::Why::DataAtRisk));
+        assert!(text.contains("3rd week in a row"), "{text}");
         clear(&paths, key);
         assert_eq!(current(&paths, key, t + 15 * DAY), 0);
-        assert_eq!(level(&paths, key, t + 21 * DAY, "x").0, Level::Info);
         assert_eq!(
-            level(&paths, key, t + 40 * DAY, "x").0,
+            level(&paths, key, t + 21 * DAY, "x", Why::DataAtRisk).0,
+            Level::Info
+        );
+        assert_eq!(
+            level(&paths, key, t + 40 * DAY, "x", Why::DataAtRisk).0,
             Level::Info,
             "a missed month starts again"
         );
@@ -175,19 +207,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::with_root(dir.path());
         let t = 20_000 * DAY + 3 * 3600;
-        assert_eq!(level(&paths, "updates", t, "x").0, Level::Info);
         assert_eq!(
-            level(&paths, "updates", t + 600, "x").0,
+            level(&paths, "updates", t, "x", Why::DataAtRisk).0,
+            Level::Info
+        );
+        assert_eq!(
+            level(&paths, "updates", t + 600, "x", Why::DataAtRisk).0,
             Level::Info,
             "same day"
         );
-        assert_eq!(level(&paths, "updates", t + DAY, "x").0, Level::Info);
-        let (level3, text) = level(&paths, "updates", t + 2 * DAY, "x");
-        assert_eq!(level3, Level::Alert);
-        assert!(text.contains("3th night in a row"), "{text}");
-        assert_eq!(level(&paths, "other", t + 2 * DAY, "x").0, Level::Info);
         assert_eq!(
-            level(&paths, "updates", t + 4 * DAY, "x").0,
+            level(&paths, "updates", t + DAY, "x", Why::DataAtRisk).0,
+            Level::Info
+        );
+        let (level3, text) = level(&paths, "updates", t + 2 * DAY, "x", Why::DataAtRisk);
+        assert_eq!(level3, Level::Alert(crate::notify::Why::DataAtRisk));
+        assert!(text.contains("3rd night in a row"), "{text}");
+        assert_eq!(
+            level(&paths, "other", t + 2 * DAY, "x", Why::DataAtRisk).0,
+            Level::Info
+        );
+        assert_eq!(
+            level(&paths, "updates", t + 4 * DAY, "x", Why::DataAtRisk).0,
             Level::Info,
             "gap"
         );

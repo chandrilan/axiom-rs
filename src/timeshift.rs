@@ -273,6 +273,7 @@ impl Failure<'_> {
                 env.now,
                 &format!("{} {consequence}", crate::error::sentence(&reason)),
                 2,
+                crate::notify::Why::DataAtRisk,
             );
             env.notify
                 .notify(urgency, "AXIOM: Timeshift snapshot failed", &text, None);

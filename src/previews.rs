@@ -11,7 +11,7 @@ use crate::exec::{Command, LogOptions, run_or_stop};
 use crate::fsutil;
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use std::fmt::Write as _;
 use std::fs;
@@ -224,7 +224,7 @@ impl<'a> Previews<'a> {
             // Only a delivered alert counts (V-116): else the next run says
             // it again.
             let channel = self.env.notify.notify(
-                Level::Alert,
+                Level::Alert(Why::ActionNeeded("axiom previews status")),
                 "AXIOM preview generation keeps failing",
                 &text,
                 None,

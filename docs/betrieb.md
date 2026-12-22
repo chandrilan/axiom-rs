@@ -55,7 +55,7 @@ Fehlgeschlagene verändernde Läufe legen **Vorfälle** (`incident-*.txt` im Zus
 
 ## Meldungen
 
-Matrix (direkt per HTTP) → E-Mail → Datei in `undelivered/`. Zwei Räume: Info und Alarm. Der Monitor meldet erst ab einer Schwelle in Folge (`MONITOR_THRESHOLD`). Erinnert wird nur, wenn Daten gefährdet sind, alles zusammen höchstens einmal je `MONITOR_REMIND_HOURS`; das Übrige steht als „Still open“ im Nachtbericht (Pi: wöchentliche Erinnerung). Flattert eine Prüfung, kommt ein Alarm, den Rest zählt der Nachtbericht; eine Entwarnung kommt nur nach mehr als einem Tag einzeln. `axiom notify history 30d` zeigt, was wie oft kam.
+Matrix (direkt per HTTP) → E-Mail → Datei in `undelivered/`. Zwei Räume: Info und Alarm. Der Monitor meldet erst ab einer Schwelle in Folge (`MONITOR_THRESHOLD`). Erinnert wird nur, wenn Daten gefährdet sind, alles zusammen höchstens einmal je `MONITOR_REMIND_HOURS`; das Übrige steht als „Still open“ im Nachtbericht (Pi: wöchentliche Erinnerung). Flattert eine Prüfung, kommt ein Alarm, den Rest zählt der Nachtbericht; eine Entwarnung kommt nur nach mehr als einem Tag einzeln. Alarme aus dem Nachtlauf stehen gesammelt oben im Nachtbericht; sofort kommt nur, was nicht warten kann (Dienst startet nicht, Backup-Platte voll, Aufruf steht still). `axiom notify history 30d` zeigt, was wie oft kam.
 
 ```sh
 axiom notify test info "Hallo"     # Zustellung prüfen
@@ -162,7 +162,7 @@ Der Workflow `release` läuft in der Umgebung `release`. Das erste signierte Rel
 
 `sudo axiom restore mount [TAG] [ORDNER]` hängt die Archive eines Tages (AXIOM je Dienst und AIO) als einen Baum ein, schreibgeschützt und unter den ursprünglichen Pfaden; ohne Angaben der jüngste Tag (`latest`) unter `/mnt/axiom-stand`, z. B. `sudo axiom restore mount 2026-12-18 /mnt/stand` (V-224; `--to ORDNER` geht weiter). `sudo axiom restore mount --all` zeigt alle Tage auf einmal, je Tag ein Baum `/mnt/axiom-stand/<JJJJ-MM-TT>/` (V-222). Jedes Archiv einzeln liegt unter `<ORDNER>.parts/repo/<Archiv>`; später entstandene Archive erscheinen erst nach neuem Einhängen.
 
-Danach wieder `sudo axiom restore umount [ORDNER]`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet. `--for 2h` hängt von selbst aus; ist dann noch ein Programm im Baum, bleibt er eingehängt und der Monitor meldet es (`backup:restore-mount`).
+Danach wieder `sudo axiom restore umount [ORDNER]`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet. `--for 2h` hängt von selbst aus; ist dann noch ein Programm im Baum, bleibt er eingehängt. Der Monitor alarmiert zwei Stunden vor dem Nachtlauf oder nach 24 h (`backup:restore-mount`).
 
 ## Repository-Ordner umbenennen und Altbetrieb aufräumen (V-132, V-122)
 

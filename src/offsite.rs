@@ -11,7 +11,7 @@ use crate::exec::{Command, LogOptions, run_logged};
 use crate::fsutil::{OwnerCheck, write_atomic};
 use crate::job::Env;
 use crate::lock::{Lock, Locks, Mode};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use crate::state::{RunState, RunStatus};
 use serde_json::json;
@@ -616,7 +616,7 @@ impl Offsite<'_> {
                     "Could not unmount {shown} after the offsite session."
                 ));
                 env.notify.notify(
-                    Level::Alert,
+                    Level::Alert(Why::ActionNeeded("axiom offsite check")),
                     "AXIOM offsite cleanup incomplete",
                     &format!(
                         "A bind mount or the manifest of an offsite session could not be removed. Check {}.",
@@ -654,10 +654,11 @@ impl Offsite<'_> {
                 "{reason} The Pi pull was not served; no new offsite snapshot will be created for it."
             ),
             2,
+            Why::DataAtRisk,
         );
         // The Pi asks every 15 minutes and tells its result; until the second
         // day the log is enough.
-        if urgency == Level::Alert {
+        if urgency.is_alert() {
             env.notify
                 .notify(urgency, "AXIOM offsite transfer refused", &text, None);
         }
@@ -860,12 +861,20 @@ impl Offsite<'_> {
                     "The offsite session could not be started.",
                     Some(&message),
                 );
-                env.notify.notify(
-                    Level::Alert,
-                    "AXIOM offsite session failed",
+                // V-235: the Pi asks again in 15 minutes.
+                let (level, text) = crate::streak::level_after(
+                    env.paths,
+                    "offsite-session",
+                    env.now,
                     &format!("{message} The Pi cannot receive a snapshot."),
-                    None,
+                    2,
+                    Why::DataAtRisk,
                 );
+                if !level.is_alert() {
+                    crate::notify::note_known_failure();
+                }
+                env.notify
+                    .notify(level, "AXIOM offsite session failed", &text, None);
                 return Err(Error::failure(message));
             }
         };
