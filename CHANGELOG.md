@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `feat(backup)`: V-276 — Nach Backup und `boot recover` prüft AXIOM einmal wie nach einem Update, ob die Container oben bleiben, und meldet die, die in einer Absturzschleife hängen oder `unhealthy` sind.
 - `feat(monitor)`: V-273 — Der Monitor prüft auch alles aus `[healthcheck] urls` (Erreichbarkeit, Status unter 400 wie bei den Updates, Zertifikat). `[[monitor.http]]` braucht es nur noch für eigene Codes oder Muster.
 - `fix(monitor)`: Der Upstream-Vergleich hat nie verglichen: GitHub leitet die Release-Datei auf eine Adresse ohne Versionsnummer um. Die Nummer wird nicht mehr gebraucht.
 - `fix(versions)`: Tags von Teilprojekten (`module/banner/v2.2.0`) gelten ohne `pattern` nicht mehr als neue Version des Programms („Element Web: 2 is out“).

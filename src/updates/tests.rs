@@ -2024,3 +2024,50 @@ mod apt_job {
         assert_eq!(sent.last().unwrap().1, "AXIOM apt updates deferred");
     }
 }
+
+fn env_of<'a>(bench: &'a crate::testing::Bench, facts: &'a crate::record::Facts) -> Env<'a> {
+    Env {
+        paths: &bench.paths,
+        runner: &bench.runner,
+        logger: &bench.logger,
+        notify: &bench.notify,
+        history: None,
+        facts,
+        now: NOW,
+        zone: TimeZone::UTC,
+        nightly_run_id: None,
+    }
+}
+
+/// V-276: a service in a restart loop counts as "running" for Compose; a
+/// container that exited before stays out of the judgement.
+#[test]
+fn a_service_that_does_not_stay_up_after_the_start_is_reported() {
+    let bench = crate::testing::Bench::new();
+    let files = vec!["/opt/a/compose.yml".to_owned()];
+    let line = |state: &str, status: &str| {
+        format!(
+            "web|{state}|{status}|/opt/a/compose.yml\nold|exited|Exited (1) 2 days ago|/opt/a/compose.yml\n"
+        )
+    };
+    let ps = "docker ps -a --format {{.Names}}|{{.State}}|{{.Status}}|{{.Label \"com.docker.compose.project.config_files\"}}";
+    let facts = crate::record::Facts::none();
+    let slept = std::cell::Cell::new(0);
+    let sleep = |_: std::time::Duration| slept.set(slept.get() + 1);
+
+    bench.route(ps, &line("running", "Up 2 minutes"));
+    super::containers::report_not_staying_up(&env_of(&bench, &facts), &files, &sleep);
+    assert!(bench.notify.sent().is_empty());
+
+    let bench = crate::testing::Bench::new();
+    bench.route(ps, &line("restarting", "Restarting (1) 3 seconds ago"));
+    super::containers::report_not_staying_up(&env_of(&bench, &facts), &files, &sleep);
+    let sent = bench.notify.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].2.contains("web") && !sent[0].2.contains("old"),
+        "{}",
+        sent[0].2
+    );
+    assert!(slept.get() > 0);
+}

@@ -1147,6 +1147,7 @@ impl<'a> Backup<'a> {
             "create={create}, prune={prune}, compact={compact}, sync={sync}, final-sync={final_sync}, services=restored, freshness-marker={}; duration={seconds}s",
             i32::from(marker == 0)
         );
+        self.services.report_not_staying_up();
         if create == 1 || prune != 0 || compact != 0 || sync != 0 || final_sync != 0 || marker != 0
         {
             self.env

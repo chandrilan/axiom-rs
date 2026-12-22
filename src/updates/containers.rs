@@ -360,6 +360,52 @@ fn ps_format() -> String {
     format!("{{{{.Names}}}}|{{{{.State}}}}|{{{{.Status}}}}|{{{{.Label \"{CONFIG_FILES}\"}}}}")
 }
 
+/// V-276: "compose ps says running" includes a restart loop. Once everything
+/// is started again, the containers are judged like after an update, and one
+/// message names those that do not stay up. It only reports.
+pub(crate) fn report_not_staying_up(env: &Env<'_>, files: &[String], sleep: &dyn Fn(Duration)) {
+    let files: Vec<&String> = files.iter().collect();
+    if files.is_empty() {
+        return;
+    }
+    let format = ps_format();
+    let mut names = Vec::new();
+    for round in 1..=SETTLE_ROUNDS {
+        let out = docker(env, PS_LIMIT, &["ps", "-a", "--format", &format]);
+        if !out.success() {
+            env.logger
+                .warn("docker ps failed; whether the services stay up was not checked.");
+            return;
+        }
+        // Exited containers may have been stopped before; a service that
+        // should run and does not has failed the restore already.
+        let running: String = out
+            .stdout
+            .lines()
+            .filter(|l| l.split('|').nth(1) != Some("exited"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let verdict = judge(&running, &files);
+        if verdict.bad.is_empty() && verdict.starting.is_empty() {
+            return;
+        }
+        names = verdict.bad;
+        names.extend(verdict.starting);
+        if round < SETTLE_ROUNDS {
+            sleep(SETTLE_DELAY);
+        }
+    }
+    let list = names.join(" ");
+    env.logger
+        .warn(&format!("These containers do not stay up: {list}"));
+    env.notify.notify(
+        Level::Alert(Why::ServiceDown),
+        "AXIOM a service does not stay up",
+        &format!("Started again, but not healthy: {list}. Look at 'docker logs'."),
+        None,
+    );
+}
+
 /// V-220/V-221: names the projects that could not be pulled in the night
 /// report, in the log and as an alert. Only when nothing at all could be
 /// pulled is the night without container updates (an error); otherwise the

@@ -1025,6 +1025,7 @@ impl Recovery<'_> {
         );
 
         if healthy && verified {
+            managed.report_not_staying_up();
             let committed = self.commit(&boot, source);
             self.finish_marker();
             if committed {

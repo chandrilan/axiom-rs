@@ -107,6 +107,11 @@ impl<'a> Managed<'a> {
         }
     }
 
+    /// V-276: after all starts, whether the services also stay up.
+    pub fn report_not_staying_up(&self) {
+        crate::updates::containers::report_not_staying_up(self.env, self.files, self.sleep);
+    }
+
     /// Loads the plan file an earlier run left behind (boot recovery) and
     /// takes it as stopped. `false` if the file is missing or unreadable
     /// (broken lines, unknown step, invalid or repeated names).
