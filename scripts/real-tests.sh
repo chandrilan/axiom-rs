@@ -329,7 +329,7 @@ printf 'services:\n  database:\n    image: ghcr.io/immich-app/postgres:0-old\n' 
 cat >> /etc/axiom/config.toml <<TOML
 
 [monitor]
-log_containers = ["web"]
+log_containers = ["web", "noisy"]
 
 [[monitor.upstream]]
 name = "immich"
@@ -338,6 +338,8 @@ asset = "docker-compose.yml"
 compose = "$WORK/immich.yml"
 service = "database"
 TOML
+# V-287: an error written at the start only.
+docker run -d --name noisy local/busybox sh -c 'echo "ERROR not ready yet"; trap exit TERM; while :; do sleep 1; done' >/dev/null
 mkdir -p /etc/axiom/versions.d
 cp "$(dirname "$0")"/../src/versions/examples/*.toml /etc/axiom/versions.d/
 run sample axiom monitor log-sample 7d
@@ -345,6 +347,7 @@ check "log-sample reads the log" no grep -q "cannot read the log" "$WORK/sample.
 run monitor9 axiom monitor run
 run status9 axiom monitor status
 check "the log check reads the log" no grep -q "container log cannot be read" "$WORK/status9.log" || show status9
+check "an error of the start is no finding" no grep -q "log noisy" "$WORK/status9.log" || show status9
 check "the release file of Immich was compared" \
   grep -q '^image=ghcr.io/immich-app/postgres:' /var/lib/axiom/upstream-immich || show monitor9
 for name in debian element-web immich livekit postgres synapse; do
@@ -352,6 +355,8 @@ for name in debian element-web immich livekit postgres synapse; do
     grep -Eq "^latest\.$name(/[^=]*)?=" /var/lib/axiom/versions-cache
 done
 cat /var/lib/axiom/versions-cache | grep '^latest\.' | sed 's/^/        /'
+check "no excerpt is a menu" no grep -qiE '^excerpt\..*(skip to content|navigation menu|sign in)' /var/lib/axiom/versions-cache
+grep '^excerpt\.' /var/lib/axiom/versions-cache | cut -c1-200 | sed 's/^/        /'
 run health9 axiom check
 check "the kernel log was read" no grep -q "kernel log could not be read" "$WORK/health9.log" || show health9
 

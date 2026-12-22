@@ -1070,6 +1070,33 @@ fn observing_the_restart_names_changed_containers_and_touches_nothing() {
 }
 
 #[test]
+fn old_rollback_images_are_removed_after_two_weeks() {
+    let rig = Rig::new();
+    let day = |ago: i64| {
+        jiff::Timestamp::from_second(NOW - ago * 86_400)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .strftime("%Y-%m-%d")
+            .to_string()
+    };
+    rig.bench.write(
+        "var/lib/axiom/image-rollback.tsv",
+        &format!(
+            "old\timg:1\ta\tb\t{}\t\t\t\nfresh\timg:2\ta\tb\t{}\t\t\t\n",
+            day(20),
+            day(5)
+        ),
+    );
+    let r = &rig.bench.runner;
+    answer(r, "docker rmi axiom-rollback/old:previous", 0, "");
+    let env = rig.env(r.as_ref());
+    rollback::Rollback::new(&env).expire(NOW);
+    let record = rig.bench.read("var/lib/axiom/image-rollback.tsv");
+    assert!(record.starts_with("fresh\t"), "{record}");
+    assert!(!record.contains("old\t"), "{record}");
+}
+
+#[test]
 fn a_new_image_that_docker_keeps_restarting_is_named() {
     let rig = Rig::new();
     let old = format!("sha256:{}", "a".repeat(64));

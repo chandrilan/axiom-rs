@@ -121,9 +121,10 @@ impl Updates<'_> {
         Ok(())
     }
 
-    /// Removes only dangling images; tagged images, stopped containers and
-    /// volumes stay.
+    /// Removes old rollback images (V-284) and dangling images; other tagged
+    /// images, stopped containers and volumes stay.
     fn prune_images(&mut self) {
+        self.rollback.expire((self.clock)());
         let output = self.command(Duration::from_mins(10), "docker", &["image", "prune", "-f"]);
         if !output.success() {
             let reason = "docker image prune failed.";

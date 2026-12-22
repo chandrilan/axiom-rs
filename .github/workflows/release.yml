@@ -43,7 +43,7 @@ jobs:
           printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Not a version: $VERSION" >&2; exit 1; }
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           [ "$v" = "$VERSION" ] || { echo "Cargo.toml says $v" >&2; exit 1; }
-          awk -v v="$VERSION" '/^## /{p=($2==v)} p' CHANGELOG.md > notes.md
+          awk -v v="$VERSION" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
           [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
       - name: Tools
         uses: taiki-e/install-action@v2
@@ -116,7 +116,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          awk -v v="$VERSION" '/^## /{p=($2==v)} p' CHANGELOG.md > notes.md
+          awk -v v="$VERSION" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
           [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
       - name: The files of both builds
         uses: actions/download-artifact@v8

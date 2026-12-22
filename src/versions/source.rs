@@ -35,11 +35,39 @@ fn curl(runner: &dyn Runner, extra: &[&str], url: &str) -> Option<String> {
     (out.stdout.len() <= MAX_BYTES).then_some(out.stdout)
 }
 
+const FRAMES: [(&str, &str); 4] = [
+    ("<nav", "</nav>"),
+    ("<header", "</header>"),
+    ("<footer", "</footer>"),
+    ("<aside", "</aside>"),
+];
+
+/// The part of a page that holds the text (V-283): the release notes of
+/// GitHub, else the usual containers of a main text, else everything.
+fn content_of(page: &str) -> &str {
+    let lower = page.to_ascii_lowercase();
+    [
+        "markdown-body",
+        "<main",
+        "<article",
+        "id=\"pgcontentwrap\"",
+        "id=\"content\"",
+    ]
+    .iter()
+    .find_map(|mark| {
+        let at = lower.find(mark)?;
+        // From the start of the tag that carries the mark.
+        lower[..=at].rfind('<').map(|start| &page[start..])
+    })
+    .unwrap_or(page)
+}
+
 /// A few words of the release notes page at `url`: the text without tags
 /// and scripts, whitespace folded, cut at `limit` characters (V-093). `None`
 /// if the page cannot be read or has no text.
 pub fn excerpt(runner: &dyn Runner, url: &str, limit: usize) -> Option<String> {
     let page = curl(runner, &[], url)?;
+    let page = content_of(&page);
     let mut text = String::new();
     let (mut in_tag, mut skip_until) = (false, None::<&str>);
     let lower = page.to_ascii_lowercase();
@@ -60,6 +88,16 @@ pub fn excerpt(runner: &dyn Runner, url: &str, limit: usize) -> Option<String> {
         }
         if !in_tag && rest.starts_with("<style") {
             skip_until = Some("</style>");
+            continue;
+        }
+        // V-283: menus and page frames are not the notes.
+        if !in_tag
+            && let Some(end) = FRAMES
+                .iter()
+                .find(|(open, _)| rest.starts_with(open))
+                .map(|(_, end)| *end)
+        {
+            skip_until = Some(end);
             continue;
         }
         let c = page[i..].chars().next()?;
@@ -290,6 +328,20 @@ mod tests {
         assert_eq!(
             running(b.runner.as_ref(), &b.paths, &os).unwrap().numbers,
             [13]
+        );
+    }
+
+    #[test]
+    fn the_excerpt_starts_at_the_text_and_not_at_the_menu() {
+        let runner = crate::exec::RoutedRunner::new();
+        let page = "<html><body><header>Sign in</header><nav>Skip to content Products</nav><main><nav>Releases</nav><div class=\"markdown-body my-3\"><p>Fixes a bug.</p></div></main><footer>Terms</footer></body></html>";
+        runner.route(
+            "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 https://x.example/notes",
+            crate::exec::Output::exited(0, page, ""),
+        );
+        assert_eq!(
+            excerpt(&runner, "https://x.example/notes", 100).as_deref(),
+            Some("Fixes a bug.")
         );
     }
 

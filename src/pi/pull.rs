@@ -896,7 +896,11 @@ impl Pi<'_> {
         // An unattended start asks first and ends at once when there is
         // nothing to do (V-125); at a terminal the pull always runs.
         let mut served_backup = 0;
-        if let Some((busy, backup)) = self.server_state() {
+        let state = self.server_state();
+        // V-286: the version is told at every start, not only when something
+        // is fetched, so the night message does not name yesterday's.
+        self.hello();
+        if let Some((busy, backup)) = state {
             served_backup = backup;
             if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
                 if busy {
@@ -923,7 +927,6 @@ impl Pi<'_> {
             self.mount().display()
         ));
         let _ = std::fs::remove_file(self.backup_dir().join(MANIFEST));
-        self.hello();
         self.step("transfer from the server started (rsync over SSH; this takes as long as the changes need)");
         let (bytes, files) = match self.transfer() {
             Ok(Transfer::Done { bytes, files }) => (bytes, files),

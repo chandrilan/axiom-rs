@@ -48,7 +48,7 @@ Wird der Lauf unterbrochen (Signal, Absturz, Stromausfall), bleibt der Laufmarke
 | Wann laufen die Jobs? | `axiom schedule` |
 | Läuft der Monitor? | `axiom monitor status` |
 | Welche Updates stehen an? | `axiom updates simulate`, `axiom updates check` |
-| Welche alten Images liegen als Rückfall bereit? | `axiom updates history` |
+| Welche alten Images liegen als Rückfall bereit (je Container das vorige, 14 Tage lang)? | `axiom updates history` |
 | Logs | `/var/log/axiom/axiom.log`, `cron.log` (rotiert ab 2 MiB, 30 Stände, 30 Tage) |
 | Etwas Merkwürdiges, das man weitergeben will | `axiom diagnose` (geschwärzter Export) |
 
@@ -134,7 +134,7 @@ Der Server ist weg (Brand, Diebstahl, alle Platten defekt), nur der Pi lebt. Die
 7. `sudo axiom restore umount`, die Compose-Projekte in der Reihenfolge aus `services.toml` starten, `sudo axiom check`, dann `sudo axiom setup --enable-timers`.
 8. Erst nach einer guten Nacht auf dem Pi `sudo axiom schedule resume storage-pull`.
 
-## Nur die Systemplatte ist defekt (Vorschlag V-270, nie geprobt)
+## Nur die Systemplatte ist defekt (V-270, nie geprobt)
 
 Server und Daten- und Backup-Platten leben, nur die Platte mit `/` ist tot. Aus dem Code, der Ausschlussliste (`timeshift-excludes.list`) und dem Quelltext von Timeshift (`master`, nicht die Version des Servers) abgeleitet.
 
@@ -234,6 +234,8 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 
 | Symptom | Nachsehen / tun |
 |---------|-----------------|
+| Nachtbericht „The Pi runs AXIOM …, update the older one“, obwohl beide aktuell sind (2026-12-22) | Bis 0.8.1 meldete der Pi seine Version nur beim Ziehen. Ab 0.9.0 bei jedem Start, also alle 15 Minuten |
+| `log matrix-auth-service: … Failed to fetch provider metadata` kurz nach dem nächtlichen Neustart (2026-12-22) | Authelia war noch nicht oben. Ab 0.9.0 zählen die ersten zwei Minuten nach einem Start nicht |
 | `[[monitor.upstream]]` meldet nie etwas, im `--dry-run` steht nur `upstream:NAME:fetch`, kein `…:image` (2026-12-22) | Bis 0.8.1 las AXIOM die Release-Nummer aus der Zieladresse, die GitHub nicht mehr liefert. Behoben danach |
 | „Element Web: 2 is out“ (2026-12-22) | Release eines Teilprojekts (`module/banner/v2.2.0`), keine neue Version. Behoben nach 0.8.1; `axiom monitor hold` hilft nicht, die Meldung kommt einmal |
 | `monitor log-sample` meldet bei jedem Container „cannot read the log“ (2026-12-22) | Bis 0.8.1: Docker kennt keine Tage. Mit `sudo axiom monitor log-sample 168h` statt `7d` aufrufen; behoben danach. Die Meldung nennt jetzt Dockers eigenen Fehlertext |

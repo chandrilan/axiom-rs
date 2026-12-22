@@ -23,6 +23,9 @@ pub const DEFAULT_CONTAINERS: [&str; 3] =
 pub(crate) const LOG: &str = "log:";
 const WINDOW: &str = "24h";
 const MAX_LINES: &str = "5000";
+/// V-287: what a service writes while it starts is no finding; others it
+/// waits for may not be up yet (the nightly restart).
+const START_SECONDS: i64 = 120;
 
 fn level() -> &'static Regex {
     static LEVEL: OnceLock<Regex> = OnceLock::new();
@@ -117,6 +120,36 @@ fn log_of(runner: &dyn Runner, name: &str, since: &str, limit: Duration) -> Resu
     Ok(format!("{}\n{}", out.stdout, out.stderr))
 }
 
+/// The log without the lines of the first two minutes after the container's
+/// last start. If Docker does not tell them, the log stays as it is.
+fn without_start(runner: &dyn Runner, name: &str, log: &str) -> String {
+    let limit = Duration::from_secs(30);
+    let ask = |args: &[&str]| {
+        runner
+            .run(&Command::new("docker", args, limit))
+            .ok()
+            .filter(crate::exec::Output::success)
+    };
+    let started = ask(&["inspect", "--format", "{{.State.StartedAt}}", name])
+        .and_then(|out| out.stdout.trim().parse::<jiff::Timestamp>().ok());
+    let Some(started) = started else {
+        return log.to_owned();
+    };
+    let Ok(end) = jiff::Timestamp::from_second(started.as_second() + START_SECONDS) else {
+        return log.to_owned();
+    };
+    let (from, until) = (started.to_string(), end.to_string());
+    let Some(first) = ask(&["logs", "--since", &from, "--until", &until, name]) else {
+        return log.to_owned();
+    };
+    let start: std::collections::BTreeSet<&str> =
+        first.stdout.lines().chain(first.stderr.lines()).collect();
+    log.lines()
+        .filter(|line| !start.contains(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// One result per configured container.
 pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
     ctx.list
@@ -133,7 +166,11 @@ pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
                     "the container log cannot be read (container missing, Docker problem or timeout)",
                 );
             };
-            let found = findings(&log, &ctx.list.log_ignore);
+            let mut found = findings(&log, &ctx.list.log_ignore);
+            if !found.is_empty() {
+                let later = without_start(ctx.runner.as_ref(), name, &log);
+                found = findings(&later, &ctx.list.log_ignore);
+            }
             let total: usize = found.iter().map(|(_, count, _)| count).sum();
             match found.first() {
                 None => CheckResult::ok(&key),
@@ -249,6 +286,28 @@ mod tests {
             text.contains("cannot read the log: invalid value for"),
             "{text}"
         );
+    }
+
+    /// Server 2026-12-22: Matrix Auth asked for Authelia while both were
+    /// starting after the backup.
+    #[test]
+    fn lines_of_the_start_are_no_finding() {
+        let warmup = "2026-12-22T02:11:34.566323+00:00 ERROR mas_handlers::upstream_oauth2::cache:193 metadata-cache-warmup-5 - Failed to fetch provider metadata";
+        let runner = crate::exec::RoutedRunner::new();
+        runner.route(
+            "docker inspect --format {{.State.StartedAt}} matrix-auth-service",
+            crate::exec::Output::exited(0, "2026-12-22T02:11:30.5Z\n", ""),
+        );
+        runner.route(
+            "docker logs --since 2026-12-22T02:11:30.5Z --until 2026-12-22T02:13:30Z matrix-auth-service",
+            crate::exec::Output::exited(0, &format!("{warmup}\n"), ""),
+        );
+        let log = format!("{warmup}\nERROR later\n");
+        assert_eq!(
+            without_start(&runner, "matrix-auth-service", &log),
+            "ERROR later"
+        );
+        assert_eq!(without_start(&runner, "unknown", &log), log);
     }
 
     #[test]

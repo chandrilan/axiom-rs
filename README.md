@@ -94,6 +94,8 @@ axiom help backup           # Detailhilfe zu einem Befehl
 
 ## 📚 Dokumentation
 
+Wer AXIOM verstehen will, liest in dieser Reihenfolge: diese Seite (was es tut), [docs/betrieb.md](docs/betrieb.md) (der Nachtlauf und wie die Teile zusammenhängen), [ARCHITECTURE.md](ARCHITECTURE.md) (wie der Code aufgebaut ist) und [DECISIONS.md](DECISIONS.md) (warum es so ist).
+
 | Dokument | Inhalt |
 |----------|--------|
 | [docs/installation.md](docs/installation.md) | Erstinstallation, Updates und Rollback |

@@ -23,6 +23,9 @@ const INSPECT_LIMIT: Duration = Duration::from_secs(30);
 const TAG_LIMIT: Duration = Duration::from_secs(15);
 const REVERT_LIMIT: Duration = Duration::from_mins(10);
 
+/// How long the old image of an update is kept (V-284).
+const KEEP_PREVIOUS: i64 = 14 * 86_400;
+
 /// A container as recorded before the image stages.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Seen {
@@ -529,6 +532,47 @@ impl<'a> Rollback<'a> {
             }
         }
         held
+    }
+
+    /// V-284: the old image of an update is kept two weeks, then its tag
+    /// and its line go; the prune that follows removes the image.
+    pub fn expire(&self, now: i64) {
+        let cutoff = Timestamp::from_second(now - KEEP_PREVIOUS)
+            .unwrap_or(Timestamp::UNIX_EPOCH)
+            .to_zoned_datetime(self.env.zone.clone())
+            .strftime("%Y-%m-%d")
+            .to_string();
+        let mut lines = self.read_lines();
+        let before = lines.len();
+        lines.retain(|name, line| {
+            let old = line
+                .split('\t')
+                .nth(4)
+                .is_some_and(|day| day.len() == 10 && day < cutoff.as_str());
+            if !old {
+                return true;
+            }
+            let tag = format!("{}:previous", repository(name));
+            // A tag that cannot be removed keeps its line: next night again.
+            self.run(TAG_LIMIT, &["rmi", &tag]).is_none()
+        });
+        if lines.len() == before {
+            return;
+        }
+        let data: String = lines.values().fold(String::new(), |mut acc, l| {
+            acc.push_str(l);
+            acc.push('\n');
+            acc
+        });
+        if let Err(e) = fsutil::write_atomic(
+            &self.env.paths.image_rollback_file(),
+            data.as_bytes(),
+            0o600,
+        ) {
+            self.env
+                .logger
+                .warn(&format!("The rollback record could not be written ({e})."));
+        }
     }
 
     /// V-282: containers with a new image that Docker has restarted at least
