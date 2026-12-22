@@ -191,6 +191,9 @@ check "with space again the backup succeeds" run backup5 axiom backup run || sho
 
 # --- 6 ------------------------------------------------------------------------
 say "6. Docker is down"
+# The monitor stays quiet for ten minutes after a boot; a runner is younger.
+up=$(cut -d. -f1 /proc/uptime)
+if ((up < 610)); then echo "  wait  $((610 - up)) s for the end of the boot grace"; sleep $((610 - up)); fi
 systemctl stop docker.socket docker
 sleep 2
 : > "$WORK/matrix.log"
