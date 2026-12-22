@@ -183,6 +183,16 @@ check "the old image runs again" runs || show update 60
 check "and it is the old version" is "$(version)" one
 check "one alert says so" said "AXIOM container update rolled back"
 
+# 3b: not at once, but after a few seconds; the update run follows at once, so
+# the container still reads "running" at the first look.
+say "3b. A new image that crashes after a few seconds is put back"
+build slow '["sh","-c","sleep 5; exit 1"]'
+check "the pull succeeds" run pull3b axiom updates pull || show pull3b
+check "the backup of the night succeeds" run backup3b axiom backup run || show backup3b
+check "the update run ends as failed" no run update3b axiom updates run --only containers
+check "the old image runs again" runs || show update3b 60
+check "and it is the old version" is "$(version)" one
+
 say "4. A new image that works stays"
 build three "$good"
 check "the pull succeeds" run pull4 axiom updates pull || show pull4
