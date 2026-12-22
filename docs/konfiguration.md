@@ -61,7 +61,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom check --config`.
 targets = ["/opt/docker", "/home", "/etc"]       # absolute Pfade, keine Doppelten
 
 [healthcheck]
-urls = ["https://example.org/status"]
+urls = ["https://example.org/status"]            # prüft nach Updates und laufend der Monitor (V-273)
 
 [[compose]]                                       # Reihenfolge = Startreihenfolge
 file = "/opt/docker/caddy/compose.yml"

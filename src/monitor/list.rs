@@ -114,7 +114,10 @@ impl MonitorList {
             return list;
         };
         match text.parse::<toml::Table>() {
-            Ok(table) => list.read_table(&table),
+            Ok(table) => {
+                list.read_table(&table);
+                list.add_healthcheck_urls(&table);
+            }
             Err(error) => list.problem = Some(format!("not valid TOML: {}", error.message())),
         }
         list
@@ -205,6 +208,48 @@ impl MonitorList {
             )
         }) {
             self.problem = Some(format!("monitor.{key}: unknown key"));
+        }
+    }
+
+    /// V-273: what `healthcheck.urls` names is watched too, so there is one
+    /// list of endpoints. `[[monitor.http]]` with the same URL wins (its own
+    /// codes and pattern). A broken `healthcheck` table is reported where the
+    /// lists are read.
+    fn add_healthcheck_urls(&mut self, table: &toml::Table) {
+        let urls = table
+            .get("healthcheck")
+            .and_then(|h| h.get("urls"))
+            .and_then(toml::Value::as_array);
+        for url in urls.into_iter().flatten().filter_map(toml::Value::as_str) {
+            let Some((_, rest)) = url.split_once("://") else {
+                continue;
+            };
+            if self.http.iter().any(|e| e.url == url) {
+                continue;
+            }
+            let host: String = rest
+                .split(['/', ':', '?', '#'])
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
+                .take(44)
+                .collect();
+            if host.is_empty() {
+                continue;
+            }
+            let mut name = host.clone();
+            let mut n = 1;
+            while self.http.iter().any(|e| e.name == name) {
+                n += 1;
+                name = format!("{host}-{n}");
+            }
+            self.http.push(HttpEntry {
+                name,
+                url: url.to_owned(),
+                codes: Vec::new(),
+                pattern: None,
+            });
         }
     }
 

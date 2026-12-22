@@ -33,6 +33,8 @@ const LISTS_TEMPLATE: &str = r#"
 # services = ["crowdsec"]
 # ignore_container = "^nextcloud-aio-memories$"
 #
+# Endpoints of [healthcheck] urls are watched already; an entry here is only
+# needed for other codes or a pattern.
 # [[monitor.http]]
 # name = "Matrix"
 # url = "https://matrix.example.org/_matrix/client/versions"

@@ -658,7 +658,13 @@ pub(super) fn http(ctx: &Ctx, entry: &HttpEntry) -> CheckResult {
         .rsplit_once('\n')
         .unwrap_or(("", output.stdout.as_str()));
     let code = code.trim();
-    if !entry.codes.iter().any(|c| c == code) {
+    // No codes: an endpoint of `healthcheck.urls`, judged like `curl -f`.
+    let expected = if entry.codes.is_empty() {
+        code.parse::<u16>().is_ok_and(|n| (100..400).contains(&n))
+    } else {
+        entry.codes.iter().any(|c| c == code)
+    };
+    if !expected {
         return CheckResult::fail(
             &key,
             &format!(

@@ -2929,3 +2929,20 @@ fn a_failed_fetch_is_silent_for_three_weeks() {
         detail(&results, "upstream:immich:fetch").contains("could not be fetched for three weeks")
     );
 }
+
+#[test]
+fn healthcheck_urls_are_watched_without_a_second_entry() {
+    // V-273: Vaultwarden stood in healthcheck.urls only and was not watched.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    std::fs::write(
+        &file,
+        "[healthcheck]\nurls = [\"https://vault.example/alive\", \"https://m.example/v\", \"https://vault.example/b\"]\n\
+         [[monitor.http]]\nname = \"Matrix\"\nurl = \"https://m.example/v\"\n",
+    )
+    .unwrap();
+    let list = super::MonitorList::from_config(&file);
+    let names: Vec<&str> = list.http.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["Matrix", "vault.example", "vault.example-2"]);
+    assert!(list.problem.is_none());
+}
