@@ -276,6 +276,7 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 | Zustandsformat „zu neu“ | die Datei wurde von einer neueren Version geschrieben; nur `self-update`, `diagnose` und `check` laufen noch |
 | Ein langer Borg- oder AIO-Aufruf läuft „ohne dass sich etwas tut“ (2026-12-20, 19-Minuten-AIO-Aufruf) | `sudo axiom status` zeigt eine Zeile `progress <name>: running … · borg read … written …` (alle 10 Minuten neu); bewegt sich 30 Minuten nichts, kommt der Alarm „a long call shows no progress“ und der Incident `stalled-<name>`. Der Aufruf wird nicht abgebrochen. Die Zeile nennt auch, wie lange derselbe Aufruf beim letzten Mal dauerte; eine Gesamtgröße kennt keiner der beiden |
 | `backup coverage` meldet ein Volume „in no backup target“, das leer ist und bei jedem neuen Container eine neue ID hat (2026-12-20, `immich-postgres`, 8 KB) | Ein Image mit `VOLUME`-Zeile (Postgres ab 18: `/var/lib/postgresql`) legt ein anonymes Volume an, obwohl die Daten im benannten Volume darunter liegen. Seit V-175 meldet `coverage` ein solches leeres Volume nicht mehr, solange das Volume darunter gedeckt ist; enthält es eine Datei, bleibt es ein Fund (dann liegen Daten dort, die kein Backup erreicht) |
+| `config.toml: duplicate key` nach dem Eintragen eines Werts (2026-12-22) | Der Schlüssel steht schon leer (`""`) in der Datei: die leere Zeile entfernen oder dort ausfüllen |
 
 ## Große Versionssprünge
 
