@@ -225,11 +225,8 @@ pub fn run(
         logger.warn("The monitor state contains a malformed line; it is ignored.");
     }
     checks::close_vanished(&mut results, store.entries().keys().cloned());
-    super::rules::drop_disabled(&mut results, &ctx.list.rules);
     let redactor = logger.redactor();
-    let evaluation = store.evaluate_with(&results, &ctx.settings, &ctx.list.rules, ctx.now, &|t| {
-        redactor.apply(t)
-    });
+    let evaluation = store.evaluate(&results, &ctx.settings, ctx.now, &|t| redactor.apply(t));
     Reporter {
         paths: &ctx.paths,
         notify,
@@ -335,22 +332,7 @@ pub struct DryRun {
 #[must_use]
 pub fn dry_run(prepared: &Prepared) -> DryRun {
     DryRun {
-        lines: {
-            let mut results = checks::collect(&prepared.ctx);
-            let rules = &prepared.ctx.list.rules;
-            let off = results
-                .iter()
-                .filter(|r| !super::rules::is_enabled(rules, &r.key))
-                .count();
-            super::rules::drop_disabled(&mut results, rules);
-            let mut lines = checks::dry_run_lines(&results);
-            if off > 0 {
-                lines.push(format!(
-                    "{off} check(s) are switched off by [[monitor.check]]."
-                ));
-            }
-            lines
-        },
+        lines: checks::dry_run_lines(&checks::collect(&prepared.ctx)),
         warnings: prepared.warnings.clone(),
     }
 }

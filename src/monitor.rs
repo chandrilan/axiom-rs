@@ -11,14 +11,12 @@ pub mod checks;
 pub mod digest;
 pub mod expect;
 mod list;
-mod rules;
 mod run;
 mod settings;
 pub(crate) mod state;
 mod undelivered;
 
-pub use list::{HttpEntry, MonitorList, UpstreamWatch};
-pub use rules::{CheckRule, rule_for};
+pub use list::{HttpEntry, MonitorList};
 pub use run::{AioState, DryRun, Outcome, Prepared, Quiet, dry_run, prepare, quiet_reason, run};
 pub use settings::{OutOfRange, Settings};
 pub use state::{

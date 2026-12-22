@@ -79,27 +79,10 @@ ignore_units = ["backup-old.timer"]               # fehlgeschlagene systemd-Unit
 
 [monitor]
 containers = ["caddy"]                            # weitere Schlüssel: services, ignore_container,
-                                                  # log_containers, log_ignore, [[monitor.http]]
+                                                  # [[monitor.http]]
 ```
 
-Ein unbekannter Schlüssel, ein Doppelter oder eine leere Pflichtliste ist ein Fehler mit Pfad und Index. Die Prüfung der Log-Dateien der Container ist aus, bis `[monitor] log_containers` Container nennt; `axiom monitor log-sample` zeigt vorher, was die Logs wirklich enthalten.
-
-## Monitor-Prüfungen einzeln einstellen (`[[monitor.check]]`)
-
-Jede Prüfung des Monitors hat einen Schlüssel `<Bereich>:<Sache>` (`axiom monitor run --dry-run` listet sie). Eine Regel nennt einen ganzen Bereich (`backup` gilt für jeden Schlüssel `backup:…`) oder genau einen Schlüssel (`backup:archives`); gilt mehr als eine, gewinnt die genauere.
-
-```toml
-[[monitor.check]]
-check = "pi"                 # ganzer Bereich
-enabled = false              # Prüfung aus: kein Zustand, keine Meldung, keine Entwarnung
-
-[[monitor.check]]
-check = "disk:root"
-threshold = 3                # Fehlschläge in Folge bis zur Meldung (1–6); ersetzt auch feste Werte der Prüfung
-remind_hours = 12            # Stunden bis zur Erinnerung (0–168, 0 = keine)
-```
-
-Ohne Regel gelten `MONITOR_THRESHOLD` und `MONITOR_REMIND_HOURS`. Eine Regel ohne `enabled = false`, `threshold` und `remind_hours` ist ein Fehler (sie bewirkte nichts), ebenso doppelte Namen. Die Prüfungen des Monitors selbst (`monitor:…`, `hang:…`) lassen sich nicht abschalten oder ändern: ein Monitor, der sich selbst stummschaltet, kann das nicht melden. Der Prüflauf selbst läuft weiter; die Regel verwirft nur das Ergebnis, `monitor run --dry-run` zählt die abgeschalteten.
+Ein unbekannter Schlüssel, ein Doppelter oder eine leere Pflichtliste ist ein Fehler mit Pfad und Index.
 
 ## Dienste (`services.toml`)
 
@@ -163,19 +146,6 @@ Ausdrücke: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 0
 `BORG_REPO` ist das Repository von AIO (`<Backup-Mount>/<Ordner>/borg`, z. B. `/mnt/data-backup/server-backup/borg`); AXIOM schreibt seine Archive dorthin. Es gibt kein zweites Repository mehr (V-122), `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` sind entfallen.
 
 - In der AIO-Oberfläche stehen auch die `<hostname>-*`-Archive: für eine Nextcloud-Wiederherstellung nur `*-nextcloud-aio` wählen.
-
-## Upstream-Prüfung (`[[monitor.upstream]]`)
-
-```toml
-[[monitor.upstream]]
-name = "immich"
-repo = "immich-app/immich"          # GitHub, Release-Datei `releases/latest/download/ASSET`
-asset = "docker-compose.yml"
-compose = "/opt/docker/immich/compose.yml"
-service = "database"                # dessen image: wird verglichen
-```
-
-Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende `image:`-Zeile (neue Versionen der Software selbst meldet `versions.d`). Abruffehler schweigen, nach drei Wochen ohne Erfolg warnt `upstream:NAME:fetch`.
 
 ## Versionsüberwachung (`/etc/axiom/versions.d`)
 

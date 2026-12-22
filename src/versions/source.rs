@@ -212,7 +212,7 @@ pub fn running(runner: &dyn Runner, paths: &Paths, component: &Component) -> Opt
         Running::Compose { file, service } => {
             let text =
                 std::fs::read_to_string(paths.root().join(file.trim_start_matches('/'))).ok()?;
-            let image = crate::monitor::checks::upstream::service_image(&text, service)?;
+            let image = service_image(&text, service)?;
             parse(image_tag(&image)?, pattern)
         }
         Running::Command {
@@ -220,6 +220,31 @@ pub fn running(runner: &dyn Runner, paths: &Paths, component: &Component) -> Opt
             args,
         } => parse(&program(runner, name, args)?, pattern),
     }
+}
+
+/// The `image:` of a service in a compose text (without digest and quotes).
+fn service_image(text: &str, service: &str) -> Option<String> {
+    let mut inside = false;
+    let mut in_services = false;
+    for line in text.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() || trimmed.trim_start().starts_with('#') {
+            continue;
+        }
+        let indent = trimmed.len() - trimmed.trim_start().len();
+        if indent == 0 {
+            in_services = trimmed.starts_with("services:");
+            inside = false;
+        } else if in_services && indent <= 4 && trimmed.trim_start().ends_with(':') {
+            inside = trimmed.trim_start().trim_end_matches(':') == service;
+        } else if inside && let Some(value) = trimmed.trim_start().strip_prefix("image:") {
+            let value = value.split('#').next().unwrap_or("").trim();
+            let value = value.trim_matches(|c| c == '"' || c == '\'');
+            let value = value.split('@').next().unwrap_or("");
+            return (!value.is_empty()).then(|| value.to_owned());
+        }
+    }
+    None
 }
 
 #[cfg(test)]

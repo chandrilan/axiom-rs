@@ -1435,34 +1435,6 @@ fn an_unreadable_mdstat_is_a_finding_but_a_missing_one_is_not() {
 }
 
 #[test]
-fn container_logs_with_errors_or_unreadable_are_findings() {
-    let b = server();
-    b.runner.route(
-        "docker logs --since 24h --tail 5000 noisy",
-        crate::exec::Output::exited(0, "time=\"x\" level=error msg=\"boom\"\n", ""),
-    );
-    b.runner.route(
-        "docker logs --since 24h --tail 5000 quiet",
-        crate::exec::Output::exited(0, "level=info msg=\"fine\"\n", ""),
-    );
-    b.runner.route(
-        "docker logs --since 24h --tail 5000 gone",
-        crate::exec::Output::exited(1, "", "No such container"),
-    );
-    let mut ctx = context(&b, NOW, false);
-    let list = &mut std::sync::Arc::get_mut(&mut ctx).unwrap().list;
-    list.log_containers = vec!["noisy".to_owned(), "quiet".to_owned(), "gone".to_owned()];
-    let results = checks::logs::logs(&ctx);
-    assert_eq!(results.len(), 3);
-    assert!(
-        detail(&results, "log:noisy")
-            .starts_with("1 error/warning line(s) in 1 kind(s) within 24h")
-    );
-    assert!(find(&results, "log:quiet").ok);
-    assert!(detail(&results, "log:gone").contains("cannot be read"));
-}
-
-#[test]
 fn never_ran_passes_only_in_the_first_days_after_the_installation() {
     let mut results = vec![
         CheckResult::not_yet(
@@ -1608,78 +1580,6 @@ fn load_needs_its_minutes_and_a_marked_phase_doubles_the_limit() {
     b.write("proc/meminfo", "MemAvailable: 4000000 kB\n");
     assert!(find(&run_checks(&b, false), "res:load").ok, "load alone");
     assert!(super::expect::set(&b.paths, &zone, NOW, "100d", "").is_err());
-}
-
-#[test]
-fn upstream_reports_a_differing_image_once_a_day() {
-    let b = server();
-    let config = b.read("etc/axiom/config.toml");
-    b.write(
-        "etc/axiom/config.toml",
-        &format!(
-            "{config}\n[[monitor.upstream]]\nname = \"immich\"\nrepo = \"immich-app/immich\"\nasset = \"docker-compose.yml\"\ncompose = \"/opt/immich.yml\"\nservice = \"database\"\n"
-        ),
-    );
-    b.write(
-        "opt/immich.yml",
-        "services:\n  database:\n    image: ghcr.io/immich-app/postgres:14-old # pinned\n  server:\n    image: ghcr.io/immich-app/immich-server:v3\n",
-    );
-    let theirs = "services:\n  server:\n    image: x:v4\n  database:\n    image: ghcr.io/immich-app/postgres:14-new@sha256:abc\n";
-    let curl = "curl -fsSL --max-time 30 --max-filesize 1048576 -w @@axiom-url@@%{url_effective} https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml";
-    b.runner.route(
-        curl,
-        crate::exec::Output::exited(
-            0,
-            &format!("{theirs}@@axiom-url@@https://github.com/immich-app/immich/releases/download/v4.0.0/docker-compose.yml"),
-            "",
-        ),
-    );
-    let results = run_checks(&b, false);
-    assert!(detail(&results, "upstream:immich:image").contains(
-        "ours ghcr.io/immich-app/postgres:14-old, theirs ghcr.io/immich-app/postgres:14-new"
-    ));
-    assert!(find(&results, "upstream:immich:fetch").ok);
-    // The second run of the day does not fetch again.
-    let before = b
-        .runner
-        .calls()
-        .iter()
-        .filter(|c| c.program == "curl" && c.display().contains("latest/download"))
-        .count();
-    run_checks(&b, false);
-    let after = b
-        .runner
-        .calls()
-        .iter()
-        .filter(|c| c.program == "curl" && c.display().contains("latest/download"))
-        .count();
-    assert_eq!(before, after);
-    // Our file follows upstream: quiet.
-    b.write(
-        "opt/immich.yml",
-        "services:\n  database:\n    image: ghcr.io/immich-app/postgres:14-new\n",
-    );
-    let results = run_checks(&b, false);
-    assert!(find(&results, "upstream:immich:image").ok);
-}
-
-#[test]
-fn a_failed_fetch_is_silent_for_three_weeks() {
-    let b = server();
-    let config = b.read("etc/axiom/config.toml");
-    b.write(
-        "etc/axiom/config.toml",
-        &format!(
-            "{config}\n[[monitor.upstream]]\nname = \"immich\"\nrepo = \"immich-app/immich\"\nasset = \"docker-compose.yml\"\ncompose = \"/opt/immich.yml\"\nservice = \"database\"\n"
-        ),
-    );
-    // No route for curl: the fetch fails.
-    assert!(find(&run_checks(&b, false), "upstream:immich:fetch").ok);
-    let later = context(&b, NOW + 22 * 86_400, false);
-    let results = checks::collect(&later);
-    assert!(
-        detail(&results, "upstream:immich:fetch").contains("could not be fetched for three weeks")
-    );
 }
 
 #[test]
@@ -2207,137 +2107,6 @@ fn the_limits_default_to_the_constants_and_ignore_values_out_of_range() {
     );
 }
 
-// --- rules per check (V-119, stage 2) --------------------------------------
-
-fn rule(
-    check: &str,
-    enabled: bool,
-    threshold: Option<u32>,
-    remind: Option<u64>,
-) -> super::CheckRule {
-    super::CheckRule {
-        check: check.to_owned(),
-        enabled,
-        threshold,
-        remind_hours: remind,
-    }
-}
-
-#[test]
-fn a_rule_gives_one_check_its_own_threshold_and_reminder() {
-    let settings = Settings::default();
-    let bench = Bench::new();
-    let zone = berlin();
-    let rules = [
-        rule("disk", true, Some(4), Some(2)),
-        rule("disk:usb", true, None, Some(0)),
-    ];
-    let results = [fail("disk:root"), fail("disk:usb"), fail("docker:daemon")];
-    let mut store = Store::default();
-    let step = |store: &mut Store, at: i64| {
-        let eval = store.evaluate_with(&results, &settings, &rules, at, &redact);
-        Reporter {
-            paths: &bench.paths,
-            notify: &bench.notify,
-            logger: &bench.logger,
-            hostname: "srv",
-            zone: &zone,
-            now: at,
-        }
-        .report(store, &eval);
-        eval
-    };
-    // The default threshold is 2; `disk:root` has its own (4); `disk:usb`
-    // matches the longer name and takes the threshold of its domain's check
-    // result (the default), because its rule sets none.
-    assert!(step(&mut store, NOW).new.is_empty());
-    assert_eq!(
-        step(&mut store, NOW + 300).new,
-        ["disk:usb", "docker:daemon"]
-    );
-    assert!(step(&mut store, NOW + 600).new.is_empty());
-    assert_eq!(step(&mut store, NOW + 900).new, ["disk:root"]);
-    // After 3 h: `disk:root` reminds (2 h), `disk:usb` never, the rest not yet (24 h).
-    assert_eq!(step(&mut store, NOW + 3 * 3600).remind, ["disk:root"]);
-    assert_eq!(
-        step(&mut store, NOW + 30 * 3600).remind,
-        ["disk:root"],
-        "docker:daemon endangers no data and is not reminded of (V-227)"
-    );
-}
-
-#[test]
-fn a_switched_off_check_has_no_state_and_no_message() {
-    let settings = Settings::default();
-    let rules = [
-        rule("backup", false, None, None),
-        rule("backup:age", true, Some(1), None),
-    ];
-    let mut store = Store::default();
-    let results = [fail("backup:archives"), fail("backup:age")];
-    let eval = store.evaluate_with(&results, &settings, &rules, NOW, &redact);
-    assert_eq!(
-        eval.new,
-        ["backup:age"],
-        "the specific rule switches it back on"
-    );
-    assert!(!store.entries().contains_key("backup:archives"));
-    // A check that was failing before it was switched off leaves no state.
-    let mut store = Store::default();
-    store.evaluate(&[fail("backup:archives")], &settings, NOW, &redact);
-    assert!(store.entries().contains_key("backup:archives"));
-    let eval = store.evaluate_with(
-        &[fail("backup:archives")],
-        &settings,
-        &rules,
-        NOW + 60,
-        &redact,
-    );
-    assert_eq!(eval, super::Evaluation::default());
-    assert!(!store.entries().contains_key("backup:archives"));
-}
-
-#[test]
-fn monitor_check_tables_are_read_checked_and_applied() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    std::fs::write(
-        &path,
-        "[[monitor.check]]\ncheck = \"pi\"\nenabled = false\n\n[[monitor.check]]\ncheck = \"disk:root\"\nthreshold = 3\nremind_hours = 12\n",
-    )
-    .unwrap();
-    let list = MonitorList::from_config(&path);
-    assert_eq!(list.problem, None);
-    assert_eq!(list.rules.len(), 2);
-    assert_eq!(list.rules[1].threshold, Some(3));
-    for (text, problem) in [
-        (
-            "[[monitor.check]]\ncheck = \"disk\"",
-            "monitor.check[1]: sets nothing",
-        ),
-        (
-            "[[monitor.check]]\ncheck = \"monitor:timer\"\nenabled = false",
-            "monitor.check[1]: the checks of the monitor itself",
-        ),
-        (
-            "[[monitor.check]]\ncheck = \"disk\"\nthreshold = 9",
-            "monitor.check[1]: threshold must be 1 to 6",
-        ),
-        (
-            "[[monitor.check]]\ncheck = \"disk\"\nthreshold = 2\n[[monitor.check]]\ncheck = \"disk\"\nenabled = false",
-            "monitor.check[2]: disk is listed twice",
-        ),
-        (
-            "[monitor]\ncheck = \"disk\"",
-            "monitor.check must be a list",
-        ),
-    ] {
-        std::fs::write(&path, text).unwrap();
-        let found = MonitorList::from_config(&path).problem.unwrap_or_default();
-        assert!(found.starts_with(problem), "{text}: {found}");
-    }
-}
-
 // --- the findings of `health` as checks (V-133) -------------------------------
 
 #[test]
@@ -2822,7 +2591,7 @@ fn the_nightly_report_names_what_is_open_but_not_what_the_night_settles() {
 
 #[test]
 fn every_follow_up_of_docker_uses_the_key_its_check_produces() {
-    // V-245: the list named "stacks:" and "logs:", which no check produces.
+    // V-245: the list named "stacks:", which no check produces.
     let settings = Settings::default();
     let bench = Bench::new();
     let zone = berlin();
@@ -2832,7 +2601,6 @@ fn every_follow_up_of_docker_uses_the_key_its_check_produces() {
         checks::system::CONTAINER,
         checks::system::STACK,
         checks::system::HTTP,
-        checks::logs::LOG,
     ] {
         down.push(CheckResult::fail_now(&format!("{prefix}x"), "gone"));
     }

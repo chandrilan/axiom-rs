@@ -940,8 +940,8 @@ pub(super) fn monitor_command(
 ) -> u8 {
     if !matches!(
         args,
-        [] | ["status" | "release" | "hold" | "run" | "log-sample"]
-            | ["hold" | "log-sample" | "expect-load", _]
+        [] | ["status" | "release" | "hold" | "run"]
+            | ["hold" | "expect-load", _]
             | ["expect-load", _, "--reason", _]
             | ["run", "--dry-run"]
     ) {
@@ -982,21 +982,6 @@ pub(super) fn monitor_command(
                 require_root(owner)?;
                 let services = ops::services(paths, owner, debug, clock)?;
                 ops::monitor_run(&services, paths, clock, args.len() == 2, out)?;
-            }
-            ["log-sample"] | ["log-sample", _] => {
-                require_root(owner)?;
-                let since = args.get(1).copied().unwrap_or("7d");
-                if !(since.is_ascii()
-                    && since.ends_with(['s', 'm', 'h', 'd'])
-                    && since.len() >= 2
-                    && crate::plain::positive(&since[..since.len() - 1], 5).is_some())
-                {
-                    return Err(crate::error::Error::usage(
-                        "Usage: axiom monitor log-sample [SINCE]  (SINCE like 24h or 7d)",
-                    ));
-                }
-                crate::exec::require_tools(crate::exec::PRODUCTION_PATH, &["docker"])?;
-                let _ = write!(out, "{}", ops::log_sample(paths, since));
             }
             _ => {}
         }

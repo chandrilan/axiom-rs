@@ -1,7 +1,7 @@
 //! The state machine: failure counters, thresholds, reminders, recovery and
 //! delivery of the messages; plus `status`, `hold` and `release`.
 
-use super::checks::{logs, system};
+use super::checks::system;
 use super::{CheckResult, Settings};
 use crate::error::{Error, Result};
 use crate::fsutil;
@@ -47,7 +47,7 @@ fn at_risk(key: &str, detail: &str) -> bool {
 /// News rather than faults (V-229): a changed text is a new release and is
 /// told once.
 fn is_news(key: &str) -> bool {
-    key.starts_with(VERSIONS_PREFIX) || key.starts_with("upstream:")
+    key.starts_with(VERSIONS_PREFIX)
 }
 
 pub(crate) fn state_file(paths: &Paths, name: &str) -> PathBuf {
@@ -193,32 +193,12 @@ impl Store {
         now: i64,
         redact: &dyn Fn(&str) -> String,
     ) -> Evaluation {
-        self.evaluate_with(results, settings, &[], now, redact)
-    }
-
-    /// Like [`Store::evaluate`], with the per-check rules of `config.toml`
-    /// (V-119): a switched-off check is dropped with its state, the others
-    /// may bring their own threshold and reminder interval.
-    pub fn evaluate_with(
-        &mut self,
-        results: &[CheckResult],
-        settings: &Settings,
-        rules: &[super::CheckRule],
-        now: i64,
-        redact: &dyn Fn(&str) -> String,
-    ) -> Evaluation {
         let mut out = Evaluation::default();
         let mut seen = BTreeSet::new();
-        // Open problems without a rule of their own: (key, at risk, due).
+        // Open problems: (key, at risk, due).
         let mut open: Vec<(String, bool, bool)> = Vec::new();
         for result in results {
             if result.key.is_empty() || result.key.contains('\t') {
-                continue;
-            }
-            let rule = super::rule_for(rules, &result.key);
-            if rule.is_some_and(|r| !r.enabled) {
-                // Off: no state and no recovery message for a silenced check.
-                self.entries.remove(&result.key);
                 continue;
             }
             seen.insert(result.key.clone());
@@ -254,11 +234,7 @@ impl Store {
             }
             entry.last_seen = now;
             entry.detail = detail;
-            let threshold = u64::from(
-                rule.and_then(|r| r.threshold)
-                    .or(result.threshold)
-                    .unwrap_or(settings.threshold),
-            );
+            let threshold = u64::from(result.threshold.unwrap_or(settings.threshold));
             if entry.count < threshold {
                 continue;
             }
@@ -273,20 +249,15 @@ impl Store {
                 out.new.push(result.key.clone());
                 continue;
             }
-            let own = rule.and_then(|r| r.remind_hours);
             let risk = at_risk(&result.key, &entry.detail);
-            let hours = own.unwrap_or(if risk {
+            let hours = if risk {
                 settings.remind_hours
             } else {
                 settings.rest_remind_hours
-            });
+            };
             let due = hours > 0
                 && now - entry.last_alert >= i64::try_from(hours * 3600).unwrap_or(i64::MAX);
-            if own.is_none() {
-                open.push((result.key.clone(), risk, due));
-            } else if due {
-                out.remind.push(result.key.clone());
-            }
+            open.push((result.key.clone(), risk, due));
         }
         // V-227: one reminder for all of a class, not one clock per problem.
         for class in [true, false] {
@@ -371,13 +342,7 @@ struct Cause {
 const CAUSES: [Cause; 2] = [
     Cause {
         root: "docker:daemon",
-        follow: &[
-            "docker:",
-            system::CONTAINER,
-            system::STACK,
-            system::HTTP,
-            logs::LOG,
-        ],
+        follow: &["docker:", system::CONTAINER, system::STACK, system::HTTP],
     },
     Cause {
         root: "run:missed",
