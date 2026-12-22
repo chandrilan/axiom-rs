@@ -74,10 +74,22 @@ PY
 python3 "$WORK/matrix.py" "$WORK/matrix.log" & matrix=$!
 trap 'kill $matrix 2>/dev/null' EXIT
 
-docker run -d --name registry -p 127.0.0.1:5000:5000 --restart always public.ecr.aws/docker/library/registry:2 >/dev/null || exit 1
+# fetch IMAGE NAME: from public.ecr.aws, which refuses anonymous pulls for a
+# moment at times; afterwards only the local name is used.
+fetch() {
+  local try
+  for try in 1 2 3 4 5 6 7 8; do
+    docker pull -q "public.ecr.aws/docker/library/$1" >/dev/null && break
+    sleep $((try * 15))
+  done
+  docker tag "public.ecr.aws/docker/library/$1" "$2"
+}
+fetch registry:2 local/registry || exit 1
+fetch busybox:stable local/busybox || exit 1
+docker run -d --name registry -p 127.0.0.1:5000:5000 --restart always local/registry >/dev/null || exit 1
 # build VERSION COMMAND: an image that answers with its version.
 build() {
-  printf 'FROM public.ecr.aws/docker/library/busybox:stable\nRUN echo %s > /version\nCMD %s\n' "$1" "$2" |
+  printf 'FROM local/busybox\nRUN echo %s > /version\nCMD %s\n' "$1" "$2" |
     docker build -q -t "$IMAGE" - >/dev/null && docker push -q "$IMAGE" >/dev/null
 }
 good='["sh","-c","trap exit TERM; while :; do sleep 1; done"]'
@@ -130,7 +142,7 @@ say "2. The backup is killed in the middle (power cut)"
 # aio NAME SCRIPT [ARGS...]: a container that AXIOM takes for a part of AIO.
 aio() {
   local name=$1 script=$2; shift 2
-  docker run -d --name "nextcloud-aio-$name" "$@" public.ecr.aws/docker/library/busybox:stable \
+  docker run -d --name "nextcloud-aio-$name" "$@" local/busybox \
     sh -c "$script; trap exit TERM; while :; do sleep 1; done" >/dev/null || exit 1
 }
 aio mastercontainer 'mkdir -p /mnt/docker-aio-config/data && echo "{\"wasStartButtonClicked\": 1}" > /mnt/docker-aio-config/data/configuration.json'
