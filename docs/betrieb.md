@@ -224,6 +224,7 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 
 | Symptom | Nachsehen / tun |
 |---------|-----------------|
+| Nextcloud-Papierkorb: „Failed to remove item from trashbin“, Ordner bleiben hängen (2026-12-22, Gruppenordner) | Dateien darin gehören nicht `www-data` (z. B. als root hineinkopiert); `occ files:scan` ändert daran nichts. Prüfen: `sudo docker exec nextcloud-aio-nextcloud find /mnt/ncdata ! -user www-data`; die betroffenen Ordner mit `chown -R www-data:www-data` (im selben Container) übergeben, dann erneut löschen |
 | Dienste nach der Nacht nicht oben | `axiom status`, dann `axiom boot recover`; Vorfall und Beweise im Zustandsverzeichnis |
 | „Wartungssperre belegt“ | `axiom status` zeigt den Lauf; nicht von Hand in `/run/axiom/locks` eingreifen |
 | Nach Strg+C oder `systemctl stop` steht „Status 127“, „could not run“ oder ein Vorfall | Behoben mit V-158: ein Abbruch endet als `interrupted` (Exit 128 plus Signal), ohne Vorfall und ohne Alarm; `axiom borg check` behält dabei sein früheres Ergebnis. Steht trotzdem ein Vorfall nach einem Abbruch, ist es ein Fehler: Auszug als Fixture melden |
