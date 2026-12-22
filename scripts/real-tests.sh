@@ -251,9 +251,13 @@ EXPORT=/srv/axiom-offsite-export
 head -c 30M /dev/urandom > "$STACK/data/offsite.bin"
 check "the backup succeeds" run backup7 axiom backup run || show backup7
 install -d -m 0700 "$EXPORT"
-printf 'format=1\ntimestamp=%s\nhostname=%s\nrun_id=stand-in\n' "$(date +%s)" "$(hostname)" \
-  > /var/lib/axiom/last-successful-aio-backup
-chmod 600 /var/lib/axiom/last-successful-aio-backup
+# aio_marker: AIO's success marker, written by hand (no AIO here).
+aio_marker() {
+  printf 'format=1\ntimestamp=%s\nhostname=%s\nrun_id=stand-in\n' "$(date +%s)" "$(hostname)" \
+    > /var/lib/axiom/last-successful-aio-backup
+  chmod 600 /var/lib/axiom/last-successful-aio-backup
+}
+aio_marker
 # Instead of sshd: what the forced command of the Pi's key would run.
 cat > "$WORK/remote-shell" <<'SH'
 #!/bin/sh
@@ -302,6 +306,7 @@ check "its repository is sound" run check8 borg check /mnt/backup/@backup/server
 sleep 61 # snapshot names are to the minute
 head -c 100M /dev/urandom > "$STACK/data/more.bin"
 check "the server backs up again" run backup8 axiom backup run || show backup8
+aio_marker # the Pi fetches only what is newer than its last pull
 tc qdisc add dev lo root tbf rate 40mbit burst 64kb latency 400ms
 axiom storage pull > "$WORK/pi2.log" 2>&1 & pid=$!
 for _ in $(seq 300); do pgrep -f 'rsync --server --sender' >/dev/null && break; sleep 0.1; done
