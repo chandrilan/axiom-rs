@@ -2,10 +2,13 @@
 
 Jede Version hat dieselben Abschnitte: „Vor dem Update“ (was zu tun ist), „Neu“, „Geändert“ (verhält sich anders), „Behoben“, „Doku“, „Intern“. Ein Eintrag ist eine Zeile: Bereich, was sich ändert, Vorschlagsnummer.
 
-## Unveröffentlicht
+## 0.9.1 (2026-12-22)
 
 ### Geändert
 - **Monitor:** Die Log-Prüfung meldet keine Warnungen mehr. Sofort gemeldet werden `FATAL`, `CRITICAL` und ein Fehler, der fünfmal am Tag kommt; ein einzelner Fehler steht im Nachtbericht. Die Zwei-Minuten-Regel nach einem Start (V-287) entfällt. (V-288)
+
+### Behoben
+- **Monitor:** Gleiche Fehler mit wechselnden Speicheradressen oder Abfragen zählen als dieselbe Art. (V-288)
 
 ## 0.9.0 (2026-12-22)
 

@@ -62,6 +62,9 @@ pub fn fingerprint(line: &str) -> String {
                 r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?",
                 "",
             ),
+            // Addresses and query strings differ from request to request.
+            (r"\b0x[0-9a-fA-F]+\b", "H"),
+            (r#"\?[^ '"]+"#, "?Q"),
             (r"\b[0-9a-fA-F]{12,}\b", "H"),
             (r"\b\d+\b", "N"),
             (r"\s+", " "),
@@ -348,6 +351,20 @@ mod tests {
         assert_eq!(single_errors_note(&paths, 100 + DAY), None);
         assert!(is_fatal("2026 FATAL: role does not exist"));
         assert!(!is_fatal("level=error msg=x"));
+    }
+
+    /// Server 2026-12-22: the same failed request counted as new every time.
+    #[test]
+    fn requests_of_the_same_kind_count_together() {
+        let line = |address: &str, since: &str| {
+            format!(
+                "2026-12-22 16:45:51,289 - synapse.http.server - 148 - ERROR - GET-4309 - Failed handle request via 'SyncRestServlet': <XForwardedForRequest at {address} method='GET' uri='/_matrix/client/v3/sync?since={since}'>"
+            )
+        };
+        assert_eq!(
+            fingerprint(&line("0x7f17fedb7b10", "s13799_87257")),
+            fingerprint(&line("0x7f17f3752fd0", "s13800_87260"))
+        );
     }
 
     #[test]
