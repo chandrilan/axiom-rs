@@ -197,6 +197,27 @@ fn right_after_the_boot_the_run_is_skipped() {
     assert!(net.calls().is_empty());
 }
 
+/// V-266, seen 2026-12-22: a check during `axiom status` lies after the clock
+/// of the status and was dropped for the full run of 20 hours before.
+#[test]
+fn a_check_that_ran_while_the_status_worked_counts_as_now() {
+    let rig = Rig::new();
+    let full = NOW - 1217 * 60;
+    rig.bench
+        .write("var/lib/axiom/dyndns-state", &format!("last_run={full}\n"));
+    rig.bench.write(
+        "var/lib/axiom/dyndns-quick",
+        &format!("checked_at={}\n", NOW + 3),
+    );
+    let mut out = Vec::new();
+    status(&rig.bench.paths, NOW, None, &mut out);
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .starts_with("dyndns: last check 0 min ago, last full run 1217 min ago\n")
+    );
+}
+
 #[test]
 fn a_changed_address_updates_both_hosts_and_remembers_the_result() {
     let rig = Rig::new();

@@ -1,8 +1,12 @@
 # Changelog
 
 ## Unveröffentlicht
+<<<<<<< HEAD
 - `fix(monitor)`: Der Upstream-Vergleich hat nie verglichen: GitHub leitet die Release-Datei auf eine Adresse ohne Versionsnummer um. Die Nummer wird nicht mehr gebraucht.
 - `fix(versions)`: Tags von Teilprojekten (`module/banner/v2.2.0`) gelten ohne `pattern` nicht mehr als neue Version des Programms („Element Web: 2 is out“).
+=======
+- `fix(status)`: V-266 — Zeitangaben liegen nie in der Zukunft; eine DynDNS-Prüfung, die während `axiom status` lief, zählt als gerade eben statt als Ausfall seit dem letzten vollen Lauf.
+>>>>>>> origin/main
 - `feat(github-mirror)`: V-265 — Überschriebene oder gelöschte Branches und Tags bleiben im Mirror unter `refs/axiom/previous/<Zeit>/…` und werden gemeldet; gemergte und dann gelöschte Branches nicht.
 - `ci`: `check` und die Prüfung im Release liefen auf dem Runner aus dem Plattenplatz (mitgeschleppter `target`-Cache). Cache ohne `restore-keys`, ohne Debug-Informationen.
 - `ci`: V-277 — Die GitHub-Actions auf die aktuellen Versionen gehoben (Node 24).
