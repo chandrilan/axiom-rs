@@ -157,6 +157,12 @@ pub const ITEMS: &[Item] = &[
         "read counter of borg during a long run (V-165): alarm only when it stands still",
     ),
     item(
+        "progress-*",
+        State,
+        "progress",
+        "a long Borg or AIO call: its progress while it runs, and how long it took last time (V-171)",
+    ),
+    item(
         "coverage-checked",
         State,
         "coverage",
@@ -545,7 +551,7 @@ mod tests {
     fn every_state_and_run_name_in_the_code_is_listed() {
         let mut missing = Vec::new();
         let state = regex::Regex::new(
-            r#"(?:state_dir\(\)\s*\.join|state_file\([^,()]+,)\s*\(?"([a-z][a-z0-9._-]*)""#,
+            r#"(?:state_dir\(\)\s*\.join|state_file\([^,()]+,)\s*\(?(?:format!\()?"([a-z][a-z0-9._-]*)["{]"#,
         )
         .unwrap();
         let run = regex::Regex::new(r#"run_file\("([a-z][a-z0-9._-]*)"\)"#).unwrap();
@@ -568,7 +574,12 @@ mod tests {
             let text = fs::read_to_string(&path).unwrap();
             let text = text.split("#[cfg(test)]").next().unwrap_or("");
             for caps in state.captures_iter(text) {
-                if !known(State, &caps[1]) {
+                // `format!("last-pi-{kind}")`: its names may be listed one by one.
+                let listed = caps[1].ends_with('-')
+                    && ITEMS
+                        .iter()
+                        .any(|i| i.place == State && i.name.starts_with(&caps[1]));
+                if !listed && !known(State, &caps[1]) {
                     missing.push(format!("{name}: state {}", &caps[1]));
                 }
             }

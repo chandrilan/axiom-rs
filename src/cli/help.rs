@@ -276,11 +276,11 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             (
                 "mount [DAY] [DIR] [--for 2h]",
-                "Mount all archives of one backup state (DAY = YYYYMMDD or latest) as one read-only tree; DIR defaults to /mnt/axiom-stand; --for ends the mount by itself (90m, 2h)"
+                "Mount all archives of one backup state (DAY = YYYY-MM-DD or latest) as one read-only tree; DIR defaults to /mnt/axiom-stand; --for ends the mount by itself (90m, 2h)"
             ),
             (
                 "mount --all [DIR] [--for 2h]",
-                "The same for every day: one tree DIR/YYYYMMDD each"
+                "The same for every day: one tree DIR/YYYY-MM-DD each"
             ),
             (
                 "umount [DIR]",

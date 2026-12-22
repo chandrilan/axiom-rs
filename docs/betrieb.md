@@ -160,7 +160,7 @@ Der Workflow `release` läuft in der Umgebung `release`. Das erste signierte Rel
 
 ## Einen Sicherungsstand durchsuchen (V-139)
 
-`sudo axiom restore mount [TAG] [ORDNER]` hängt die Archive eines Tages (AXIOM je Dienst und AIO) als einen Baum ein, schreibgeschützt und unter den ursprünglichen Pfaden; ohne Angaben der jüngste Tag (`latest`) unter `/mnt/axiom-stand`, z. B. `sudo axiom restore mount 20261218 /mnt/stand` (V-224; `--to ORDNER` geht weiter). `sudo axiom restore mount --all` zeigt alle Tage auf einmal, je Tag ein Baum `/mnt/axiom-stand/<JJJJMMTT>/` (V-222). Jedes Archiv einzeln liegt unter `<ORDNER>.parts/repo/<Archiv>`; später entstandene Archive erscheinen erst nach neuem Einhängen.
+`sudo axiom restore mount [TAG] [ORDNER]` hängt die Archive eines Tages (AXIOM je Dienst und AIO) als einen Baum ein, schreibgeschützt und unter den ursprünglichen Pfaden; ohne Angaben der jüngste Tag (`latest`) unter `/mnt/axiom-stand`, z. B. `sudo axiom restore mount 2026-12-18 /mnt/stand` (V-224; `--to ORDNER` geht weiter). `sudo axiom restore mount --all` zeigt alle Tage auf einmal, je Tag ein Baum `/mnt/axiom-stand/<JJJJ-MM-TT>/` (V-222). Jedes Archiv einzeln liegt unter `<ORDNER>.parts/repo/<Archiv>`; später entstandene Archive erscheinen erst nach neuem Einhängen.
 
 Danach wieder `sudo axiom restore umount [ORDNER]`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet. `--for 2h` hängt von selbst aus; ist dann noch ein Programm im Baum, bleibt er eingehängt und der Monitor meldet es (`backup:restore-mount`).
 

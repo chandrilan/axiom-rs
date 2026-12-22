@@ -52,9 +52,9 @@ pub enum Request<'a> {
 /// Which backup states `mount` shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Days<'a> {
-    /// One day (`YYYYMMDD` or `latest`): the directory is its tree.
+    /// One day (`YYYY-MM-DD`, `YYYYMMDD` or `latest`): the directory is its tree.
     One(&'a str),
-    /// Every day: one tree `<directory>/<YYYYMMDD>` each.
+    /// Every day: one tree `<directory>/<YYYY-MM-DD>` each.
     All,
 }
 
@@ -65,7 +65,7 @@ pub enum Days<'a> {
 pub fn parse<'a>(words: &[&'a str]) -> Result<Request<'a>> {
     let usage = || {
         Error::usage(
-            "Usage: axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PATH... --to NEWDIR | mount [DAY|--all] [DIR] [--for 2h] | umount [DIR]   (ARCHIVE or DAY may be 'latest'; DAY is YYYYMMDD; DIR defaults to /mnt/axiom-stand)",
+            "Usage: axiom restore list | files ARCHIVE [TEXT] | get ARCHIVE PATH... --to NEWDIR | mount [DAY|--all] [DIR] [--for 2h] | umount [DIR]   (ARCHIVE or DAY may be 'latest'; DAY is YYYY-MM-DD; DIR defaults to /mnt/axiom-stand)",
         )
     };
     let (mut to, mut rest) = (None, Vec::new());
@@ -288,7 +288,7 @@ pub fn run(
                 }
                 Days::All => all_days(&listed)
                     .into_iter()
-                    .map(|day| Ok((to.join(&day), state_archives(&listed, &day)?)))
+                    .map(|day| Ok((to.join(day_folder(&day)), state_archives(&listed, &day)?)))
                     .collect::<Result<_>>()?,
             };
             if trees.is_empty() {
@@ -424,7 +424,7 @@ fn state_archives(listed: &str, state: &str) -> Result<Vec<String>> {
     }
     .ok_or_else(|| {
         Error::usage(
-            "The state is a day: YYYYMMDD (or 'latest'); 'axiom restore list' shows the archives.",
+            "The state is a day: YYYY-MM-DD (or 'latest'); 'axiom restore list' shows the archives.",
         )
     })?;
     let mut last: std::collections::BTreeMap<&str, (&str, &str)> =
@@ -455,6 +455,14 @@ fn all_days(listed: &str) -> Vec<String> {
         .filter_map(|n| split_name(n).map(|(day, _, _)| day))
         .collect();
     days.into_iter().collect()
+}
+
+/// `20260831` as people read it: `2026-08-31`; it sorts by date all the same.
+fn day_folder(day: &str) -> String {
+    match (day.get(..4), day.get(4..6), day.get(6..)) {
+        (Some(year), Some(month), Some(rest)) => format!("{year}-{month}-{rest}"),
+        _ => day.to_owned(),
+    }
 }
 
 fn parts_dir(to: &Path) -> std::path::PathBuf {
@@ -948,10 +956,10 @@ mod tests {
         let unit = hold_unit(&target);
         for line in [
             format!("borg mount :: {to}.parts/repo"),
-            format!("mount -t overlay overlay -o ro,lowerdir=0:1 {to}/20261201"),
-            format!("mount -t overlay overlay -o ro,lowerdir=0:1:2 {to}/20261202"),
+            format!("mount -t overlay overlay -o ro,lowerdir=0:1 {to}/2026-12-01"),
+            format!("mount -t overlay overlay -o ro,lowerdir=0:1:2 {to}/2026-12-02"),
             format!(
-                "mount --bind -o ro {to}.parts/repo/20261203_020000-nextcloud-aio {to}/20261203"
+                "mount --bind -o ro {to}.parts/repo/20261203_020000-nextcloud-aio {to}/2026-12-03"
             ),
             format!(
                 "systemd-run --quiet --collect --unit={unit} --on-active=7200s /usr/local/bin/axiom restore umount {to}"

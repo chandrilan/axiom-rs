@@ -128,7 +128,7 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     }
     // V-091: `check` is the one place for the state of the installation, the
     // lists and the version files included.
-    let lists = crate::lists::validate(paths, &services.logger, true, true);
+    let lists = check_lists(paths, &services.logger, services.config.roles());
     let mut errors = report.errors.clone();
     if let Err(error) = lists {
         errors.push(error.message().to_owned());
@@ -145,6 +145,20 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     }
 }
 
+/// The lists describe services and their backup: a machine that only stores
+/// the second copy has none, and that is no error.
+fn check_lists(
+    paths: &Paths,
+    logger: &crate::log::Logger,
+    roles: crate::roles::Roles,
+) -> Result<()> {
+    if roles.has(crate::roles::Role::Service) {
+        crate::lists::validate(paths, logger, true, true)
+    } else {
+        Ok(())
+    }
+}
+
 /// `axiom monitor log-sample`: the grouped error and warning lines of the
 /// watched logs (see `monitor::checks::logs`).
 pub(in crate::cli) fn log_sample(paths: &Paths, since: &str) -> String {
@@ -157,4 +171,20 @@ pub(in crate::cli) fn log_sample(paths: &Paths, since: &str) -> String {
     };
     let runner = SystemRunner::with_path(PRODUCTION_PATH);
     logs::sample(&runner, &containers, since)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_lists;
+    use crate::roles::{Role, Roles};
+    use crate::testing::Bench;
+
+    #[test]
+    fn a_storage_node_needs_no_lists() {
+        let b = Bench::new();
+        let check = |roles: Roles| check_lists(&b.paths, &b.logger, roles);
+        assert!(check(Roles::of(&[Role::Storage])).is_ok());
+        assert!(check(Roles::of(&[Role::Service])).is_err());
+        assert!(check(Roles::ALL).is_err());
+    }
 }

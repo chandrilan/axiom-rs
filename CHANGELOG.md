@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht
+- `feat(restore)`: `axiom restore mount --all` benennt die Tagesordner lesbar: `2026-08-31` statt `20260831`. Als `TAG` gehen beide Schreibweisen.
+- `fix(check)`: Auf einer Maschine nur mit der Rolle `storage-node` (Pi) scheitert `axiom check` nicht mehr an fehlenden `backup.targets`.
+- `fix(check)`: `progress-*` (Fortschritt langer Borg- und AIO-Aufrufe) gilt nicht mehr als unbekannte Datei; der Test der Dateiliste erkennt jetzt auch zusammengesetzte Namen.
+
 ## 0.7.0 (2026-12-21)
 - `feat(nightly)`: V-189 — Nachtbericht und Offsite-Kopie in einer Meldung: Nach einer guten Nacht wartet der Bericht auf den Pi (20 Minuten, damit seine 15-Minuten-Abfrage sicher hineinfällt; läuft der Pull dann oder ist er gerade abgebrochen, länger, höchstens 3 Stunden) und bekommt die Zeile `Offsite: 2.70 GB new · 38m 12s · 17 snapshots · disk 40% used`. Dauert der Pull länger oder konnte der Bericht nicht warten (gescheiterte Nacht, Neustart), folgt eine eigene kurze Meldung „AXIOM offsite copy completed“. Der Pi teilt sein Ergebnis dafür über eine neue SSH-Anfrage (`axiom-result …`) mit. Ohne Pi (kein Pull in 7 Tagen) wartet nichts.
 - `feat(pi)`: V-189 — Warnungen und Fehler des Pi gehen formatiert wie der Nachtbericht in den zentralen Alarmraum (Überschrift, „Reason / Failing / Last good copy / Next“, Fußzeile); Rohausgaben von rsync, findmnt und df stehen nur noch in der Beweisdatei, deren Pfad die Meldung nennt.
