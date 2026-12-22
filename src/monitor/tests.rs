@@ -2987,3 +2987,22 @@ fn without_aio_nothing_of_it_is_checked() {
     assert!(!b.dir.path().join("var/lib/axiom/aio-core-down").exists());
     assert!(results.iter().any(|r| r.key == "backup:manual-borg"));
 }
+
+#[test]
+fn without_a_data_disk_nothing_asks_for_one() {
+    // V-303.
+    let mut b = server();
+    let text = std::fs::read_to_string(b.paths.config_dir().join("config.toml"));
+    b.write(
+        "etc/axiom/config.toml",
+        &format!("DATA_MOUNT = \"off\"\n{}", text.unwrap_or_default()),
+    );
+    b.paths = b.paths.clone().with_configured_mounts();
+    let results = run_checks(&b, false);
+    assert!(
+        !results.iter().any(|r| r.key.contains("data-raid")),
+        "{results:#?}"
+    );
+    assert!(find(&results, "mount:/mnt/data-backup").ok);
+    assert!(find(&results, "disk:/mnt/data-backup").ok);
+}

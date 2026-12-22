@@ -143,6 +143,7 @@ const fn type_word(ty: Type) -> &'static str {
         Type::Hostname => "hostname",
         Type::Email => "email",
         Type::Path => "path",
+        Type::Mount | Type::MountOrOff => "mount",
         Type::MatrixRoom => "matrix-room",
         Type::Url | Type::HttpsUrl => "url",
         Type::Username => "username",

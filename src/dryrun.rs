@@ -142,7 +142,7 @@ pub struct Facts {
     /// The retention of the backup: daily and monthly states kept.
     pub keep: (u32, u32),
     /// The mount points of the RAID and of the backup disk.
-    pub mounts: (String, String),
+    pub mounts: Vec<String>,
 }
 
 impl Facts {
@@ -166,7 +166,7 @@ impl Facts {
             aio: true,
             skip: Vec::new(),
             keep: (crate::backup::KEEP_DAILY, crate::backup::KEEP_MONTHLY),
-            mounts: ("/mnt/data-raid".to_owned(), "/mnt/data-backup".to_owned()),
+            mounts: vec!["/mnt/data-raid".to_owned(), "/mnt/data-backup".to_owned()],
         }
     }
 }
@@ -449,8 +449,8 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
                 crate::recovery::DOCKER_DELAY.as_secs()
             ),
             format!(
-                "check {} and {}; nothing is ever mounted automatically",
-                facts.mounts.0, facts.mounts.1
+                "check {}; nothing is ever mounted automatically",
+                facts.mounts.join(" and ")
             ),
             format!(
                 "start the recorded service plan, or all managed services ({})",

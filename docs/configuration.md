@@ -26,7 +26,9 @@ CONFIG_VERSION = 1
 ROLES = ["service-node"]
 HOSTNAME = "myserver"                                  # exactly what `hostname` prints
 AIO_ENABLED = false
-BORG_REPO = "/mnt/data-backup/server-backup/borg"      # always /mnt/data-backup/<folder>/borg
+BACKUP_MOUNT = "/mnt/backup"                           # mount point of the backup disk
+DATA_MOUNT = "off"                                     # no separate data disk
+BORG_REPO = "/mnt/backup/server-backup/borg"           # always <BACKUP_MOUNT>/<folder>/borg
 NTFY_URL = "https://ntfy.sh/choose-a-long-random-name" # whoever knows the name can read along
 
 [backup]
@@ -42,16 +44,12 @@ file = "/opt/docker/vaultwarden/compose.yml"
 BORG_PASSPHRASE = "a long passphrase of your own"      # keep a copy outside the server
 ```
 
-Two paths are fixed, and both must be mount points, otherwise the backup refuses to run: `/mnt/data-backup` (the backup disk) and `/mnt/data-raid` (the data disk; it need not be a RAID). Without a separate data disk, mount any folder there, with this line in `/etc/fstab`:
-
-```text
-/srv/data  /mnt/data-raid  none  bind  0  0
-```
+The backup disk must be mounted at `BACKUP_MOUNT`, otherwise the backup refuses to run: it must never fill the system disk by mistake.
 
 Create the repository once, with the same passphrase, then check:
 
 ```sh
-sudo borg init --encryption=repokey /mnt/data-backup/server-backup/borg
+sudo borg init --encryption=repokey --make-parent-dirs /mnt/backup/server-backup/borg
 sudo axiom check
 sudo axiom notify test info "Hello"
 sudo axiom nightly --dry-run      # changes nothing
@@ -118,6 +116,7 @@ Empty or missing means default. Ranges are checked by `axiom check --config`.
 |-------|-----------------------|
 | Messages | `MATRIX_ROOM_VERSIONS` (room for the version watcher; default: the info room). `HEARTBEAT_URL` (address of a dead man's switch, default off): every monitor run calls it, see [operations.md](operations.md#setting-up-a-dead-mans-switch) |
 | Emergency | `RECOVERY_KIT_CHECKED` (date `YYYY-MM-DD`, `service-node` only): when you last checked that everything needed after a total loss exists outside the server; if missing or older than a year, `axiom check` reminds you |
+| Disks of the server | `BACKUP_MOUNT` (`/mnt/data-backup`): mount point of the backup disk, `DATA_MOUNT` (`/mnt/data-raid`): mount point of the data disk, `"off"` if there is none. The backup and the recovery after a boot run only if they are mounted, the monitor watches both |
 | Storage | `STORAGE_MOUNT` (`/mnt/backup`): mount point of the data disk for `storage pull`, `storage scrub` and the disk check |
 | Link to the server (Pi) | `OFFSITE_PORT` (22), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): total time of one pull, `PULL_IDLE_MINUTES` (15; 1–60): how long rsync may receive nothing; `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): snapshots kept; `PULL_KEEP_STALE` (3; 1–30): stale ones kept |
 | Borg time limits | `BACKUP_CREATE_LIMIT_HOURS` (6; 1–72), `BACKUP_PRUNE_LIMIT_HOURS` (2; 1–24), `BACKUP_COMPACT_LIMIT_HOURS` (6; 1–24): longest run of `borg create`, pruning and `compact` |
@@ -128,11 +127,11 @@ Empty or missing means default. Ranges are checked by `axiom check --config`.
 | Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = off; only for problems that endanger data), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120; a stopped AIO core without a run always alerts after 15 minutes), `LOAD_MINUTES` (30; 10–720): how long the load must exceed the limit; `axiom monitor expect-load 3w --reason "Import"` allows twice the limit for that time |
 | Borg | `BORG_RESTORE_SAMPLE` (yes) |
 | Nextcloud AIO | `AIO_ENABLED` (yes), see [Without Nextcloud AIO](#without-nextcloud-aio) |
-| Timeshift | `TIMESHIFT_ENABLED` (empty: yes if `/etc/timeshift/timeshift.json` exists), `TIMESHIFT_SNAPSHOT_DIR` (`/mnt/data-backup/timeshift/snapshots`), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360), `TIMESHIFT_KEEP_DAILY` (3, at least 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: seconds before the 2nd, 3rd, 4th try of `timeshift --create`, at most six values from 1 to 7200) |
+| Timeshift | `TIMESHIFT_ENABLED` (empty: yes if `/etc/timeshift/timeshift.json` exists), `TIMESHIFT_SNAPSHOT_DIR` (`timeshift/snapshots` on the backup disk), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360), `TIMESHIFT_KEEP_DAILY` (3, at least 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: seconds before the 2nd, 3rd, 4th try of `timeshift --create`, at most six values from 1 to 7200) |
 | DynDNS and services | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, the hosts in `[[dyndns]]` (see [DynDNS](#dyndns)) |
 | Self-update | `GITHUB_TOKEN` (secret), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
 | Tick | `TICK_SYSTEMD_SCOPE` (on; jobs run in their own `systemd-run --scope`) |
-| GitHub mirror | `GITHUB_MIRROR_DIR` (`/mnt/data-raid/github-mirror`), `GITHUB_MIRROR_MOUNT` (`/mnt/data-raid`; must be a mount, otherwise nothing runs), `GITHUB_TOKEN_FILE` (`/etc/axiom/github-token`, `chmod 600`, fine-grained token with Contents: Read and Metadata: Read) |
+| GitHub mirror | `GITHUB_MIRROR_DIR` (`github-mirror` on the data disk), `GITHUB_MIRROR_MOUNT` (`DATA_MOUNT`; must be a mount, otherwise nothing runs), `GITHUB_TOKEN_FILE` (`/etc/axiom/github-token`, `chmod 600`, fine-grained token with Contents: Read and Metadata: Read) |
 
 The paths under `/mnt/…` are defaults; set your own.
 

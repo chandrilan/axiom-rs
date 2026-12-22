@@ -12,6 +12,7 @@ mod validate;
 pub use schema::{
     CONFIG_VERSION, Kind, RANGES, SCHEMA, Scope, Setting, Type, find, missing_channel, range,
 };
+pub use validate::check_text;
 
 use crate::error::{Error, Result};
 use crate::fsutil::{self, OwnerCheck};

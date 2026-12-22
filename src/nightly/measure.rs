@@ -34,11 +34,11 @@ fn parse_df(text: &str) -> Option<(u64, u64)> {
 /// `raid`). A disk that is not mounted would show the numbers of the file
 /// system below it and distort the forecast, so it is left out.
 pub fn record(runner: &dyn Runner, history: &History, logger: &Logger, paths: &Paths, now: i64) {
-    let entries = [
+    let mut entries = vec![
         ("root", Path::new("/").to_path_buf()),
         ("backup", paths.backup_mount()),
-        ("raid", paths.raid_mount()),
     ];
+    entries.extend(paths.data_mount().map(|data| ("raid", data)));
     for (name, path) in entries {
         if name != "root" && !is_mount(runner, &path) {
             continue;
@@ -123,7 +123,7 @@ mod tests {
     fn only_mounted_disks_are_recorded() {
         let bench = Bench::new();
         let backup = bench.paths.backup_mount().display().to_string();
-        let raid = bench.paths.raid_mount().display().to_string();
+        let raid = bench.paths.data_mount().unwrap().display().to_string();
         bench.route("df -P -B1 -- /", "h 1 400 600 40% /\n");
         bench.route(&format!("mountpoint -q -- {backup}"), "");
         bench.route(&format!("df -P -B1 -- {backup}"), "h 1 10 20 33% /b\n");

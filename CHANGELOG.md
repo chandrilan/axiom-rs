@@ -7,6 +7,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 - **Nextcloud AIO:** `AIO_ENABLED = false` for a server without Nextcloud AIO; without the setting everything stays as it is. `axiom check` warns if switch and machine do not fit together. Update the Pi before switching it off. (V-298)
 - **Messages:** Matrix is no longer required. One of Matrix, mail (`EMAIL_ADDRESS`) and ntfy (`NTFY_URL`) is enough; without Matrix ntfy also carries info messages. With Matrix the delivery stays as it is. (V-302)
+- **Disks:** The mount points are settings: `BACKUP_MOUNT` and `DATA_MOUNT` (`"off"` without a data disk). Without them `/mnt/data-backup` and `/mnt/data-raid` as before. (V-303)
 - **DynDNS:** `DYNDNS_UPDATE_URL` for another provider with the dyndns2 protocol and `DYNDNS_ROUTER` for another router (or `"off"`); without them INWX and `fritz.box` as before. Messages say "the DynDNS provider" instead of "INWX". (V-297)
 
 ### Changed

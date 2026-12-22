@@ -235,7 +235,7 @@ impl World {
     fn new() -> Self {
         let bench = Bench::new();
         let mount = bench.paths.backup_mount();
-        let raid = bench.paths.raid_mount();
+        let raid = bench.paths.data_mount().unwrap();
         for dir in [&mount, &raid] {
             bench.route(&format!("mountpoint -q -- {}", dir.display()), "");
         }
@@ -1249,4 +1249,31 @@ fn a_failed_run_keeps_its_checkpoints() {
     w.fake.borg_status("create", 2);
     assert!(w.execute().is_err());
     assert!(!borg_calls(&w).iter().any(|c| c.starts_with("borg delete")));
+}
+
+#[test]
+fn a_missing_data_disk_stops_the_backup_unless_it_is_switched_off() {
+    // V-303.
+    let w = World::new();
+    w.bench.runner.route(
+        &format!("mountpoint -q -- {}", data_of(&w).display()),
+        Output::exited(1, "", ""),
+    );
+    assert!(w.execute().is_err());
+    assert!(borg_calls(&w).is_empty());
+
+    let mut w = World::new();
+    w.bench.runner.route(
+        &format!("mountpoint -q -- {}", data_of(&w).display()),
+        Output::exited(1, "", ""),
+    );
+    w.bench
+        .write("etc/axiom/config.toml", "DATA_MOUNT = \"off\"\n");
+    w.bench.paths = w.bench.paths.clone().with_configured_mounts();
+    w.execute().unwrap();
+    assert!(!borg_calls(&w).is_empty());
+}
+
+fn data_of(w: &World) -> std::path::PathBuf {
+    w.bench.paths.data_mount().unwrap()
 }

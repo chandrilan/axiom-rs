@@ -11,6 +11,8 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **Same way for every role:** server and Pi use the same commands, configuration, status and message paths. A special path for one role needs a reason.
 - **Public repository (V-290 to V-292):** no personal values in the code, licence GPL-3.0-or-later (passed-on versions stay free). `tests/fixtures_no_secrets.rs` checks recordings of real machines; the workflow `secrets` runs `gitleaks` over the whole history at every push, also for documentation (V-291).
 
+- **Usable elsewhere, without extra special cases (V-302, V-303):** one message channel out of Matrix, mail and ntfy must be complete; the mount points are settings, read once at the start in `Paths`, so that all parts of a run see the same ones. A backup disk that is not mounted always stops the backup: it must never fill the system disk.
+
 ## Dependencies
 
 | Crate | Purpose |

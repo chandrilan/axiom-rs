@@ -38,7 +38,7 @@ fn main() -> ExitCode {
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let code = axiom::cli::run(
         &args,
-        &Paths::system(),
+        &Paths::system().with_configured_mounts(),
         OwnerCheck::Root,
         &axiom::cli::Clock::system(),
         &mut axiom::ui::Decorate::new(stdout, axiom::ui::Style::stdout()),

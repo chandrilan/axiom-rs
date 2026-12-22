@@ -120,7 +120,7 @@ pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_mon
     for (name, label) in [
         ("root", "the system disk"),
         ("backup", "the backup disk"),
-        ("raid", "the RAID"),
+        ("raid", "the data disk"),
     ] {
         let Some(days) = storage_days(history, now, name) else {
             continue;

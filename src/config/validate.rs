@@ -15,6 +15,8 @@ pub fn check_text(ty: Type, value: &str) -> Result<(), &'static str> {
         Type::Hostname => is_hostname(value),
         Type::Email => is_email(value),
         Type::Path => value.starts_with('/') && !value.chars().any(char::is_control),
+        Type::Mount => is_mount_point(value),
+        Type::MountOrOff => value == "off" || is_mount_point(value),
         Type::MatrixRoom => {
             value.starts_with('!') && !value.chars().any(|c| c.is_whitespace() || c.is_control())
         }
@@ -34,6 +36,15 @@ pub fn check_text(ty: Type, value: &str) -> Result<(), &'static str> {
     } else {
         Err("has an invalid format")
     }
+}
+
+/// An absolute, normalized path without whitespace; not `/` itself, which is
+/// always mounted and so would prove nothing.
+fn is_mount_point(value: &str) -> bool {
+    value.strip_prefix('/').is_some_and(|rest| {
+        rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
+            && !rest.chars().any(|c| c.is_whitespace() || c.is_control())
+    })
 }
 
 fn is_hostname(value: &str) -> bool {
@@ -99,6 +110,17 @@ mod tests {
     fn paths_must_be_absolute() {
         assert!(check_text(Type::Path, "/mnt/data").is_ok());
         assert!(check_text(Type::Path, "mnt/data").is_err());
+    }
+
+    #[test]
+    fn mount_points_are_normalized_and_only_the_data_disk_can_be_off() {
+        assert!(check_text(Type::Mount, "/mnt/data-backup").is_ok());
+        for bad in ["/", "/mnt/", "/mnt//x", "/mnt/../x", "/a b", "mnt", "off"] {
+            assert!(check_text(Type::Mount, bad).is_err(), "{bad}");
+        }
+        assert!(check_text(Type::MountOrOff, "off").is_ok());
+        assert!(check_text(Type::MountOrOff, "/srv/data").is_ok());
+        assert!(check_text(Type::MountOrOff, "/").is_err());
     }
 
     #[test]

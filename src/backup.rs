@@ -530,9 +530,8 @@ impl<'a> Backup<'a> {
 
     fn check_repository(&self) -> Result<()> {
         let mount = self.mount();
-        let raid = self.env.paths.raid_mount();
-        for path in [&mount, &raid] {
-            storage::require_mountpoint(self.env.runner, path).map_err(Error::failure)?;
+        for path in self.env.paths.required_mounts() {
+            storage::require_mountpoint(self.env.runner, &path).map_err(Error::failure)?;
         }
         let repository = self.settings.repository.trim_end_matches('/');
         // `<mount>/<folder>/borg`: the folder is the one AIO uses (V-132).

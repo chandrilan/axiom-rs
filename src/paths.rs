@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub struct Paths {
     root: PathBuf,
+    /// Relative to the root, as is `data`.
+    backup: PathBuf,
+    /// `None`: there is no separate data disk (`DATA_MOUNT = "off"`).
+    data: Option<PathBuf>,
 }
 
 impl Paths {
@@ -21,7 +25,40 @@ impl Paths {
     /// A layout below `root` (tests, dry runs).
     #[must_use]
     pub fn with_root(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            backup: PathBuf::from("mnt/data-backup"),
+            data: Some(PathBuf::from("mnt/data-raid")),
+        }
+    }
+
+    /// The same layout with the mount points of `config.toml` (V-303). Read
+    /// once at the start, so that every part of a run sees the same ones. A
+    /// file or value that is not usable changes nothing here: loading the
+    /// configuration reports it and stops the run.
+    #[must_use]
+    pub fn with_configured_mounts(mut self) -> Self {
+        use crate::config::{self, Type};
+        let text = std::fs::read_to_string(self.config_dir().join("config.toml"));
+        let table = text
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .unwrap_or_default();
+        let value = |key: &str, ty: Type| {
+            table
+                .get(key)
+                .and_then(toml::Value::as_str)
+                .filter(|v| !v.is_empty() && config::check_text(ty, v).is_ok())
+        };
+        if let Some(mount) = value("BACKUP_MOUNT", Type::Mount) {
+            self.backup = PathBuf::from(mount.trim_start_matches('/'));
+        }
+        match value("DATA_MOUNT", Type::MountOrOff) {
+            Some("off") => self.data = None,
+            Some(mount) => self.data = Some(PathBuf::from(mount.trim_start_matches('/'))),
+            None => {}
+        }
+        self
     }
 
     fn join(&self, relative: &str) -> PathBuf {
@@ -67,13 +104,22 @@ impl Paths {
     /// Mount point of the backup disk.
     #[must_use]
     pub fn backup_mount(&self) -> PathBuf {
-        self.join("mnt/data-backup")
+        self.root.join(&self.backup)
     }
 
-    /// Mount point of the RAID.
+    /// Mount point of the data disk (`DATA_MOUNT`), if there is one.
     #[must_use]
-    pub fn raid_mount(&self) -> PathBuf {
-        self.join("mnt/data-raid")
+    pub fn data_mount(&self) -> Option<PathBuf> {
+        self.data.as_ref().map(|data| self.root.join(data))
+    }
+
+    /// The file systems that must be mounted before anything touches data.
+    #[must_use]
+    pub fn required_mounts(&self) -> Vec<PathBuf> {
+        self.data_mount()
+            .into_iter()
+            .chain([self.backup_mount()])
+            .collect()
     }
 
     /// The Timeshift configuration (`/etc/timeshift/timeshift.json`).
@@ -267,6 +313,41 @@ mod tests {
         assert_eq!(paths.log_dir(), Path::new("/var/log/axiom"));
         assert_eq!(paths.run_dir(), Path::new("/run/axiom"));
         assert_eq!(paths.lock_dir(), Path::new("/run/axiom/locks"));
+    }
+
+    #[test]
+    fn the_mount_points_come_from_the_configuration() {
+        // V-303.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("etc/axiom")).unwrap();
+        let read = |text: &str| {
+            std::fs::write(root.join("etc/axiom/config.toml"), text).unwrap();
+            let paths = Paths::with_root(root).with_configured_mounts();
+            (paths.backup_mount(), paths.data_mount())
+        };
+        let default = (
+            root.join("mnt/data-backup"),
+            Some(root.join("mnt/data-raid")),
+        );
+        assert_eq!(read(""), default);
+        assert_eq!(read("BACKUP_MOUNT = \"\"\nDATA_MOUNT = \"\""), default);
+        // Not usable: `Config::load` stops such a run.
+        for bad in ["= broken", "BACKUP_MOUNT = \"/\"\nDATA_MOUNT = \"../x\""] {
+            assert_eq!(read(bad), default, "{bad}");
+        }
+        assert_eq!(
+            read("BACKUP_MOUNT = \"/srv/backup\"\nDATA_MOUNT = \"/srv/data\""),
+            (root.join("srv/backup"), Some(root.join("srv/data")))
+        );
+        assert_eq!(read("DATA_MOUNT = \"off\""), (default.0.clone(), None));
+        let off = Paths::with_root(root).with_configured_mounts();
+        assert_eq!(off.required_mounts(), [root.join("mnt/data-backup")]);
+        // The layout itself stays as it was without a file.
+        assert_eq!(
+            Paths::system().backup_mount(),
+            Path::new("/mnt/data-backup")
+        );
     }
 
     #[test]

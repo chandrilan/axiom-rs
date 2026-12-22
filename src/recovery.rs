@@ -532,10 +532,10 @@ impl Recovery<'_> {
         ))
     }
 
-    /// Both data filesystems must be mounted. Never mounts anything.
+    /// The data filesystems must be mounted. Never mounts anything.
     fn check_mounts(&self) -> bool {
         let mut missing = false;
-        for mount in [self.env.paths.raid_mount(), self.env.paths.backup_mount()] {
+        for mount in self.env.paths.required_mounts() {
             let shown = mount.display().to_string();
             let command = Command::new("mountpoint", &["-q", "--", &shown], STORAGE_PROBE);
             let mounted = self.env.runner.run(&command).is_ok_and(|out| out.success());

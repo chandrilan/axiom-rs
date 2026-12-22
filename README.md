@@ -83,7 +83,7 @@ AXIOM was built for **one** installation and is not generalized for arbitrary se
 | System | Debian-like with apt and systemd, x86_64 or aarch64, root |
 | Services | Docker Compose; backup with Borg |
 | Nextcloud | AIO is supported and expected; without Nextcloud set `AIO_ENABLED = false` |
-| Disks | mounted at `/mnt/data-backup` (backup) and `/mnt/data-raid` (data); both paths are fixed, see the [smallest configuration](docs/configuration.md#smallest-configuration) |
+| Disks | a separate, mounted backup disk; a data disk is optional |
 | Messages | at least one of Matrix, mail and ntfy |
 | DynDNS | providers with the dyndns2 protocol (default INWX) |
 | Off site | Raspberry Pi with a Btrfs disk that pulls over SSH |

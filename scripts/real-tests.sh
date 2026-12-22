@@ -10,7 +10,8 @@
 # containers that answer AXIOM's questions about AIO (AIO_ENABLED is
 # on, as on a server with AIO), and scenario 7 writes AIO's success marker by hand.
 #
-# Scenario 10 runs with AIO_ENABLED = false.
+# Scenario 10 runs with AIO_ENABLED = false, another place for the backup disk
+# and no data disk.
 #
 # Scenario 8 also needs sshd, btrfs-progs and tc.
 #
@@ -365,8 +366,12 @@ check "the kernel log was read" no grep -q "kernel log could not be read" "$WORK
 
 # --- 10 -----------------------------------------------------------------------
 # V-299: no container of AIO, no marker of AIO; nothing may wait for them.
-say "10. A server without Nextcloud AIO"
-sed -i '/^BORG_REPO/a AIO_ENABLED = false' /etc/axiom/config.toml
+say "10. A server without Nextcloud AIO and without a data disk"
+check "both disks can be unmounted" umount /mnt/data-raid /mnt/data-backup
+mkdir -p /srv/backup-disk && mount -o loop "$WORK/backup.img" /srv/backup-disk
+REPO=/srv/backup-disk/server-backup/borg
+sed -i -e "s|^BORG_REPO = .*|BORG_REPO = \"$REPO\"|" \
+  -e '/^BORG_REPO/a AIO_ENABLED = false\nBACKUP_MOUNT = "/srv/backup-disk"\nDATA_MOUNT = "off"' /etc/axiom/config.toml
 rm -f /var/lib/axiom/last-successful-aio-backup
 check "the configuration is valid" run validate10 axiom check --config || show validate10
 head -c 600M /dev/urandom > "$STACK/data/big.bin"

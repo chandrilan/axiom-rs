@@ -9,7 +9,7 @@ Instructions for AI agents working on this repository. AXIOM maintains a home se
 5. Code, identifiers, CLI text, comments, file names, status words and documentation in English.
 6. No `unsafe` (forbidden), no new dependency without a short entry in `DECISIONS.md`.
 7. Docs stay slim: `README.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `CHANGELOG.md`, this file, `docs/`. No other process documents.
-8. The status column of `docs/proposals.md` is the only progress record: keep it current in the same commit as any progress.
+8. The status column of `docs/proposals.md` is the only progress record: keep it current in the same commit as any progress. An implemented proposal is deleted from the list at once, in the commit that implements it.
 9. A real incident (not an idea) ends in code, not in a report: a test with the real excerpt (anonymized) as fixture, a proposal for the *class* of the failure instead of the single case (network drop, crashed or hung tool, half-finished state after an abort, silent connection loss, clashing runs, disk/USB dropout, the alert channel itself failing), and one line in `docs/operations.md` under "Common problems". No new kind of document. The proposal also names which existing special rule or switch the fix can make obsolete; a new special case replaces an old one where possible instead of being added.
 10. Keep a session going for as long as it serves one coherent task. Do not start a new session solely because of message count, context usage, or compaction.
 11. Start a new session when beginning an independent task and the existing conversation context no longer provides a significant advantage.

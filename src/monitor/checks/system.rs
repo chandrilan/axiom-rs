@@ -330,17 +330,15 @@ pub(crate) fn df_has_no_inodes(text: &str) -> bool {
 
 pub(super) fn storage(ctx: &Ctx) -> Vec<CheckResult> {
     let backup = ctx.paths.backup_mount();
-    let raid = ctx.paths.raid_mount();
     let root = ctx.paths.root().to_string_lossy().into_owned();
-    let mut out = mounts(ctx, &[&backup, &raid]);
-    out.extend(space(
-        ctx,
-        &[
-            (root, 90),
-            (raid.to_string_lossy().into_owned(), 90),
-            (backup.to_string_lossy().into_owned(), 92),
-        ],
-    ));
+    let data = ctx.paths.data_mount();
+    let mut points = vec![backup.as_path()];
+    points.extend(data.as_deref());
+    let mut out = mounts(ctx, &points);
+    let mut limits = vec![(root, 90)];
+    limits.extend(data.map(|data| (data.to_string_lossy().into_owned(), 90)));
+    limits.push((backup.to_string_lossy().into_owned(), 92));
+    out.extend(space(ctx, &limits));
     out
 }
 

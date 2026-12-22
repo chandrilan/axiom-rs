@@ -9,7 +9,7 @@ use crate::monitor::state::state_file;
 use crate::state::{RunState, RunStatus};
 use crate::timeshift::is_snapshot_name;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 /// State of the run marker.
@@ -593,7 +593,11 @@ pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
         .options
         .timeshift_snapshot_dir
         .clone()
-        .unwrap_or_else(|| PathBuf::from("/mnt/data-backup/timeshift/snapshots"));
+        .unwrap_or_else(|| {
+            let dir = ctx.paths.backup_mount().join("timeshift/snapshots");
+            let inside = dir.strip_prefix(ctx.paths.root()).unwrap_or(&dir);
+            Path::new("/").join(inside)
+        });
     let shown = dir.display().to_string();
     let dir = ctx.paths.root().join(dir.strip_prefix("/").unwrap_or(&dir));
     if !dir.is_dir() {

@@ -21,7 +21,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const DEFAULT_DIR: &str = "/mnt/data-raid/github-mirror";
 const DEFAULT_MOUNT: &str = "/mnt/data-raid";
 const DEFAULT_TOKEN: &str = "/etc/axiom/github-token";
 const API: &str = "https://api.github.com/user/repos?affiliation=owner&per_page=100";
@@ -60,9 +59,14 @@ impl Settings {
                     .unwrap_or(default),
             )
         };
+        // On the data disk unless told otherwise (V-303).
+        let data = config
+            .text("DATA_MOUNT")
+            .filter(|v| !v.is_empty() && *v != "off")
+            .unwrap_or(DEFAULT_MOUNT);
         Self {
-            dir: path("GITHUB_MIRROR_DIR", DEFAULT_DIR),
-            mount: path("GITHUB_MIRROR_MOUNT", DEFAULT_MOUNT),
+            dir: path("GITHUB_MIRROR_DIR", &format!("{data}/github-mirror")),
+            mount: path("GITHUB_MIRROR_MOUNT", data),
             token_file: path("GITHUB_TOKEN_FILE", DEFAULT_TOKEN),
         }
     }

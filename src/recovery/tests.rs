@@ -39,7 +39,7 @@ fn rig() -> Rig {
 }
 
 fn mounts_ok(rig: &Rig) {
-    for mount in [rig.bench.paths.raid_mount(), rig.bench.paths.backup_mount()] {
+    for mount in rig.bench.paths.required_mounts() {
         rig.bench
             .route(&format!("mountpoint -q -- {}", mount.display()), "");
     }
@@ -606,7 +606,7 @@ fn a_recovery_that_docker_or_a_mount_stopped_is_tried_again_in_the_same_boot() {
         rig.bench
             .write("var/lib/axiom/active-run", FAILED_NIGHT_MARKER);
         answer(&rig.bench.runner, "docker info", docker, "");
-        for mount in [rig.bench.paths.raid_mount(), rig.bench.paths.backup_mount()] {
+        for mount in rig.bench.paths.required_mounts() {
             answer(
                 &rig.bench.runner,
                 &format!("mountpoint -q -- {}", mount.display()),
@@ -633,7 +633,7 @@ fn a_missing_mount_stops_before_anything_is_started() {
     rig.bench.route(
         &format!(
             "mountpoint -q -- {}",
-            rig.bench.paths.raid_mount().display()
+            rig.bench.paths.data_mount().unwrap().display()
         ),
         "",
     );
