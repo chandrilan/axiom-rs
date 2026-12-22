@@ -1,8 +1,8 @@
 //! `axiom dyndns update [--force]` and `axiom dyndns status`: the `DynDNS`
-//! update of both INWX hosts. A cheap check of the local addresses runs
+//! update of the configured INWX hosts. A cheap check of the local addresses runs
 //! first ([`Dyndns::update`]); the full run follows only when needed.
 //!
-//! * Both configured hosts are updated. IPv4 and IPv6 are independent: a
+//! * Every configured host is updated. IPv4 and IPv6 are independent: a
 //!   family that cannot be determined is left out of the request. A missing
 //!   IPv6 is no problem; a missing IPv4 is.
 //! * Only a validated public address is ever sent. Network, API,
@@ -61,7 +61,7 @@ const CURL_EXPECTED: [i32; 7] = [6, 7, 22, 28, 35, 52, 56];
 /// One INWX host; empty fields are unset.
 #[derive(Clone, Debug, Default)]
 pub struct Host {
-    pub id: &'static str,
+    pub id: String,
     pub user: String,
     pub password: String,
     pub hostname: String,
@@ -83,14 +83,17 @@ impl Settings {
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
         let text = |key: &str| config.text(key).unwrap_or_default().to_owned();
-        let host = |id: &'static str, upper: &str| Host {
-            id,
-            user: text(&format!("USER_{upper}")),
-            password: text(&format!("PASSWORD_{upper}")),
-            hostname: text(&format!("HOSTNAME_{upper}")),
-        };
         Self {
-            hosts: vec![host("home", "HOME"), host("beta", "BETA")],
+            hosts: config
+                .dyndns()
+                .iter()
+                .map(|host| Host {
+                    id: host.name.clone(),
+                    user: host.user.clone(),
+                    password: host.password.clone(),
+                    hostname: host.hostname.clone(),
+                })
+                .collect(),
             own_hostname: text("HOSTNAME"),
             caddy_file: text("CADDY_EXTRA_CONF"),
             livekit_env: text("LIVEKIT_ENV_FILE"),
@@ -324,7 +327,7 @@ impl<'a> Dyndns<'a> {
     // --- INWX ------------------------------------------------------------
 
     fn inwx_update(&self, host: &Host) -> Inwx {
-        let id = host.id;
+        let id = &host.id;
         if host.user.is_empty() && host.password.is_empty() && host.hostname.is_empty() {
             return Inwx::NotConfigured;
         }
@@ -552,7 +555,7 @@ impl<'a> Dyndns<'a> {
             .all(|h| h.user.is_empty() && h.password.is_empty() && h.hostname.is_empty())
         {
             return Err(Error::config(
-                "No INWX host is configured (USER_*, PASSWORD_* and HOSTNAME_*).",
+                "No INWX host is configured ([[dyndns]] in config.toml, [dyndns] in secrets.toml).",
             ));
         }
         self.ran = true;

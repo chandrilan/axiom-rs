@@ -47,7 +47,7 @@ MONITOR_THRESHOLD = "three"
     assert_eq!(err.exit_code(), 3);
     let text = err.to_string();
     assert!(
-        text.contains("Configuration is invalid (10 problem(s))"),
+        text.contains("Configuration is invalid (11 problem(s))"),
         "{text}"
     );
     assert!(text.contains("HOSTNAME: has an invalid format"));
@@ -215,6 +215,7 @@ HOSTNAME = "pi.example.org"
 MATRIX_URL = "https://matrix.example.org"
 MATRIX_ROOM_INFO = "!info:example.org"
 MATRIX_ROOM_ALERT = "!alert:example.org"
+OFFSITE_TARGET = "puller@server.example.org"
 "#;
     let secret = "MATRIX_TOKEN = \"syt_abcdef123456\"\n";
     let config = Config::from_tables(&table(local), &table(secret)).unwrap();
@@ -230,4 +231,31 @@ MATRIX_ROOM_ALERT = "!alert:example.org"
             "{text}"
         );
     }
+}
+
+#[test]
+fn dyndns_entries_take_their_password_from_the_secrets() {
+    let local: toml::Table = r#"
+CONFIG_VERSION = 1
+ROLES = ["storage-node"]
+HOSTNAME = "pi.example.org"
+MATRIX_URL = "https://matrix.example.org"
+MATRIX_ROOM_INFO = "!AbCd:matrix.example.org"
+MATRIX_ROOM_ALERT = "!AbCd:matrix.example.org"
+OFFSITE_TARGET = "puller@server.example.org"
+
+[[dyndns]]
+name = "home"
+user = "u"
+hostname = "home.example.org"
+"#
+    .parse()
+    .unwrap();
+    let secret: toml::Table =
+        "MATRIX_TOKEN = \"syt_abcdef123456\"\n[dyndns]\nhome = \"secret-pw\"\n"
+            .parse()
+            .unwrap();
+    let config = Config::from_tables(&local, &secret).unwrap();
+    assert_eq!(config.dyndns()[0].password, "secret-pw");
+    assert!(config.unknown_keys().is_empty());
 }

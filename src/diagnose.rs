@@ -127,6 +127,13 @@ pub fn known_values(config: &Config, extra: &[String]) -> Vec<String> {
             _ => {}
         }
     }
+    for host in config.dyndns() {
+        for value in [&host.user, &host.hostname] {
+            if value.chars().count() >= 3 {
+                known.push(value.clone());
+            }
+        }
+    }
     known.extend(extra.iter().filter(|v| v.chars().count() >= 5).cloned());
     known
 }

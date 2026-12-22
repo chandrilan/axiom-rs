@@ -78,7 +78,6 @@ fn only_configured_identity_values_of_three_or_more_characters_are_known() {
             "MATRIX_URL",
             Value::Text("https://matrix.example.org:8448/x".to_owned()),
         ),
-        ("USER_HOME", Value::Text("inwxuser".to_owned())),
         ("ADMIN_USER", Value::Text("al".to_owned())),
         (
             "CADDY_EXTRA_CONF",
@@ -91,7 +90,6 @@ fn only_configured_identity_values_of_three_or_more_characters_are_known() {
     assert!(known.contains(&"me@example.org".to_owned()));
     assert!(known.contains(&"https://matrix.example.org:8448/x".to_owned()));
     assert!(known.contains(&"matrix.example.org".to_owned()));
-    assert!(known.contains(&"inwxuser".to_owned()));
     assert!(known.contains(&"short".to_owned()));
     for not in ["al", "/etc/caddy/extra", "secret-token-value", "tiny"] {
         assert!(!known.contains(&not.to_owned()), "{not}");

@@ -98,9 +98,9 @@ struct Rig {
     settings: Settings,
 }
 
-fn host(id: &'static str, user: &str, password: &str, hostname: &str) -> Host {
+fn host(id: &str, user: &str, password: &str, hostname: &str) -> Host {
     Host {
-        id,
+        id: id.to_owned(),
         user: user.to_owned(),
         password: password.to_owned(),
         hostname: hostname.to_owned(),
@@ -433,7 +433,7 @@ fn bad_configuration_is_reported() {
     assert_eq!(error.exit_code(), 3);
     assert_eq!(
         error.message(),
-        "No INWX host is configured (USER_*, PASSWORD_* and HOSTNAME_*)."
+        "No INWX host is configured ([[dyndns]] in config.toml, [dyndns] in secrets.toml)."
     );
 }
 

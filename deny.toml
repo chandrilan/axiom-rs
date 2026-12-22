@@ -20,7 +20,7 @@ allow = [
 ]
 
 [licenses.private]
-# The crate itself is unpublished and has no open-source licence.
+# The crate itself (GPL-3.0-or-later) is not published to a registry.
 ignore = true
 
 [bans]

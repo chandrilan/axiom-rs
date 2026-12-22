@@ -62,6 +62,22 @@ AXIOM kennt zwei Rollen, die eine Maschine auch gemeinsam übernehmen kann:
 - 🖥️ **`service-node`**: der Server. Er führt nachts die Wartung aus, überwacht sich im Zehn-Minuten-Takt und hält die Borg-Repositories.
 - 🥧 **`storage-node`**: der Raspberry Pi am Offsite-Standort. Er holt die verschlüsselten Backups per SSH ab, prüft die Datenträger und führt Dateisystem-Scrubs aus. Seine Administration läuft ausschließlich über Tor; er startet nie von selbst neu.
 
+## 📏 Voraussetzungen und Grenzen
+
+AXIOM ist für **eine** Installation gebaut und nicht für beliebige Server verallgemeinert.
+
+| Bereich | Stand |
+|---------|-------|
+| System | Debian-artig mit apt und systemd, x86_64 oder aarch64, root |
+| Dienste | Docker Compose; Sicherung mit Borg |
+| Nextcloud | AIO wird vorausgesetzt: ohne AIO wartet die Wiederherstellung nach dem Start und gilt als unbestätigt |
+| Meldungen | Matrix ist Pflicht; Mail und ntfy sind nur Rückfallebenen |
+| DynDNS | nur INWX |
+| Offsite | Raspberry Pi mit Btrfs-Platte, der die Sicherung per SSH abholt |
+| Snapshots | Timeshift (optional) |
+| Updates von AXIOM | `self-update` nimmt nur signierte Releases dieses Repositories; ein Fork braucht eigenen Schlüssel und Code-Anpassung |
+| Sprache | Programmausgaben Englisch, Dokumentation Deutsch |
+
 ## 🚀 Schnellstart
 
 Auf dem Server als root:
@@ -117,8 +133,6 @@ make release VERSION=0.1.4   # Release-Artefakte zur Probe lokal nach dist/ baue
 
 Erforderlich sind rustup (Toolchain-Version siehe rust-toolchain.toml), cargo-nextest und cargo-deny (Installation über cargo install --locked cargo-nextest cargo-deny). Die Entwicklungsrichtlinien für das Repository sind in [CLAUDE.md](CLAUDE.md) dokumentiert.
 
----
+## ⚖️ Lizenz
 
-## 🔗 Zusammenspiel mit docker-stacks
-
-Die Docker-Compose-Stacks und ihre Dienstkonfiguration liegen im separaten Repository [`chandrilan/docker-stacks`](https://github.com/chandrilan/docker-stacks). Wenn eine AXIOM-Aufgabe konkrete Stacks, Compose-Dateien oder deren Logs betrifft, dort die maßgebliche Konfiguration nachsehen und Änderungen bei Bedarf repoübergreifend abstimmen.
+[GPL-3.0-or-later](LICENSE). Ohne Gewähr: AXIOM läuft als root, startet Dienste und Maschinen neu und löscht alte Sicherungsstände. Vor dem Einsatz lesen und zuerst mit `--dry-run` probieren.

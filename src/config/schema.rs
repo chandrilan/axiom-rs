@@ -106,6 +106,11 @@ const fn service_opt(key: &'static str, ty: Type) -> Setting {
     setting(key, Kind::Local, false, Scope::Service, ty)
 }
 
+/// A required setting only the storage-node role needs.
+const fn storage(key: &'static str, ty: Type) -> Setting {
+    setting(key, Kind::Local, true, Scope::Storage, ty)
+}
+
 /// An optional setting only the storage-node role has.
 const fn storage_opt(key: &'static str, ty: Type) -> Setting {
     setting(key, Kind::Local, false, Scope::Storage, ty)
@@ -120,11 +125,6 @@ const fn service_secret(key: &'static str) -> Setting {
     setting(key, Kind::Secret, true, Scope::Service, Type::Secret)
 }
 
-/// An optional secret only the service-node role has.
-const fn service_secret_opt(key: &'static str) -> Setting {
-    setting(key, Kind::Secret, false, Scope::Service, Type::Secret)
-}
-
 /// The only supported value of `CONFIG_VERSION`.
 pub const CONFIG_VERSION: i64 = 1;
 
@@ -136,10 +136,6 @@ pub const SCHEMA: &[Setting] = &[
     service("EMAIL_ADDRESS", Type::Email),
     service_opt("ADMIN_USER", Type::Username),
     service_opt("CADDY_EXTRA_CONF", Type::Path),
-    service_opt("USER_HOME", Type::String),
-    service_opt("HOSTNAME_HOME", Type::Hostname),
-    service_opt("USER_BETA", Type::String),
-    service_opt("HOSTNAME_BETA", Type::Hostname),
     local("MATRIX_URL", true, Type::Url),
     local("MATRIX_ROOM_INFO", true, Type::MatrixRoom),
     local("MATRIX_ROOM_ALERT", true, Type::MatrixRoom),
@@ -165,8 +161,6 @@ pub const SCHEMA: &[Setting] = &[
     service_secret("BORG_PASSPHRASE"),
     secret("MATRIX_TOKEN", true),
     secret("NTFY_TOKEN", false),
-    service_secret_opt("PASSWORD_HOME"),
-    service_secret_opt("PASSWORD_BETA"),
     service_opt("LIVEKIT_ENV_FILE", Type::Path),
     service_opt("LIVEKIT_COMPOSE_FILE", Type::Path),
     local("MONITOR_THRESHOLD", false, Type::Integer),
@@ -194,7 +188,7 @@ pub const SCHEMA: &[Setting] = &[
     local("SELF_UPDATE_REPO", false, Type::Path),
     local("TICK_SYSTEMD_SCOPE", false, Type::YesNo),
     storage_opt("STORAGE_MOUNT", Type::Path),
-    storage_opt("OFFSITE_TARGET", Type::String),
+    storage("OFFSITE_TARGET", Type::String),
     storage_opt("OFFSITE_PORT", Type::String),
     storage_opt("OFFSITE_KEY", Type::Path),
     storage_opt("PULL_LIMIT_HOURS", Type::Integer),
@@ -313,6 +307,7 @@ mod tests {
                 "BORG_REPO",
                 "BORG_PASSPHRASE",
                 "MATRIX_TOKEN",
+                "OFFSITE_TARGET",
             ]
         );
         let service_only: Vec<_> = SCHEMA

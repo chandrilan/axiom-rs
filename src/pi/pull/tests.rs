@@ -384,7 +384,7 @@ impl Rig {
             zone: TimeZone::UTC,
             clock: &clock,
             sleep: &sleep,
-            link: crate::pi::Link::default(),
+            link: link(),
             send: &send,
             say: &say,
         };
@@ -456,7 +456,7 @@ impl Rig {
             zone: TimeZone::UTC,
             clock: &clock,
             sleep: &sleep,
-            link: crate::pi::Link::default(),
+            link: link(),
             send: &send,
             say: &say,
         };
@@ -867,4 +867,13 @@ fn the_age_limit_of_the_manifest_follows_the_session_limit_of_the_server() {
     assert!(!accepts(50_000, "max_session_seconds=600\n"));
     assert!(!accepts(50_000, ""));
     assert!(!accepts(60, "max_session_seconds=x\n"));
+}
+
+/// The link of a configured Pi.
+fn link() -> crate::pi::Link {
+    crate::pi::Link {
+        target: "backup-puller@example.org".to_owned(),
+        port: "2222".to_owned(),
+        ..crate::pi::Link::default()
+    }
 }

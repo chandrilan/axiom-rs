@@ -55,8 +55,8 @@ pub struct Link {
 impl Default for Link {
     fn default() -> Self {
         Self {
-            target: "backup-puller@example.org".to_owned(),
-            port: "2222".to_owned(),
+            target: String::new(),
+            port: "22".to_owned(),
             key: "/home/pi/.ssh/offsite-backup".to_owned(),
             limit: 72_000,
             idle: "900".to_owned(),

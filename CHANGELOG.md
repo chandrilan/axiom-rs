@@ -4,7 +4,13 @@ Jede Version hat dieselben Abschnitte: „Vor dem Update“ (was zu tun ist), �
 
 ## 0.9.1 (2026-12-22)
 
+### Vor dem Update
+- Server: die `[[dyndns]]`-Einträge in `config.toml` und die Tabelle `[dyndns]` in `secrets.toml` eintragen; die Schlüssel `USER_*`, `HOSTNAME_*` und `PASSWORD_*` der zwei Hosts entfallen (V-290).
+- Pi: `OFFSITE_TARGET` und `OFFSITE_PORT` in `config.toml` eintragen, sie haben keine persönliche Vorgabe mehr (V-290).
+
 ### Geändert
+- **Konfiguration:** DynDNS-Hosts sind eine Liste; `OFFSITE_TARGET` ist auf dem Pi Pflicht, `OFFSITE_PORT` steht ohne Angabe auf 22. (V-290)
+- **Lizenz:** GPL-3.0-or-later. (V-292)
 - **Monitor:** Die Log-Prüfung meldet keine Warnungen mehr. Sofort gemeldet werden `FATAL`, `CRITICAL` und ein Fehler, der fünfmal am Tag kommt; ein einzelner Fehler steht im Nachtbericht. Die Zwei-Minuten-Regel nach einem Start (V-287) entfällt. (V-288)
 
 ### Behoben

@@ -900,7 +900,7 @@ mod tests {
         for (name, text) in [
             (
                 "config.toml",
-                "CONFIG_VERSION = 1\nROLES = [\"storage-node\"]\nHOSTNAME = \"h\"\nMATRIX_URL = \"https://m\"\nMATRIX_ROOM_INFO = \"!a:b\"\nMATRIX_ROOM_ALERT = \"!a:b\"\nPULL_KEEP_DAILY = 999\n",
+                "CONFIG_VERSION = 1\nROLES = [\"storage-node\"]\nHOSTNAME = \"h\"\nMATRIX_URL = \"https://m\"\nMATRIX_ROOM_INFO = \"!a:b\"\nMATRIX_ROOM_ALERT = \"!a:b\"\nPULL_KEEP_DAILY = 999\nOFFSITE_TARGET = \"a@b\"\n",
             ),
             ("secrets.toml", "MATRIX_TOKEN = \"token-123\"\n"),
         ] {

@@ -28,8 +28,27 @@ axiom check --config   # Syntax, Rechte, Typen, Wertebereiche (nennt nur Namen, 
 | `MATRIX_TOKEN` (Geheimnis) | Zugangstoken des Meldekontos |
 | `EMAIL_ADDRESS` | nur `service-node`: Absender und Empfänger der Mail-Rückfallebene (ohne sie gibt es keine Mail) |
 | `BORG_REPO`, `BORG_PASSPHRASE` (Geheimnis) | nur `service-node`: lokales Borg-Repository und seine Passphrase |
+| `OFFSITE_TARGET` | nur `storage-node`: Konto und Server, von dem der Pi die Sicherung holt (`benutzer@server`) |
 
 **Rollen:** `service-node` führt Dienste, Wartung, Monitor und Sicherung der Maschine aus (Nachtlauf, DynDNS, Borg-Prüfung …). `storage-node` hält die Zweitkopie und prüft die Platten (`storage-pull`, `storage-scrub`, `disk-check`). Die Rolle bestimmt, welche Pflichtschlüssel gelten, welche Jobs standardmäßig laufen, welche Timer es gibt und was `axiom check` und `axiom status` zeigen; sie ändert nie, wie ein Job arbeitet.
+
+## DynDNS
+
+Ein Eintrag je INWX-Host in `config.toml`; das Passwort steht unter demselben Namen in `secrets.toml`. Der erste Eintrag bestätigt die Folgeaktionen (Caddy, LiveKit). Der Name (a–z, 0–9, `-`) erscheint in Meldungen und Historie.
+
+```toml
+# config.toml
+[[dyndns]]
+name = "home"
+user = "inwx-benutzer"
+hostname = "home.example.org"
+```
+
+```toml
+# secrets.toml (am Ende der Datei)
+[dyndns]
+home = "passwort"
+```
 
 ## Optionale Einstellungen
 
@@ -40,7 +59,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom check --config`.
 | Meldungen | `MATRIX_ROOM_VERSIONS` (Raum für die Meldungen der Versionsüberwachung; ohne Angabe der Info-Raum), `NTFY_URL` (volle Adresse eines ntfy-Themas auf einem Dienst außerhalb des Servers; ohne Angabe gibt es keine dritte Stufe) und `NTFY_TOKEN` (Geheimnis, optional): ein Alarm, den Matrix nicht annimmt, geht zusätzlich zur Mail dorthin (V-194, V-242); Infomeldungen nie. `HEARTBEAT_URL` (Adresse eines Totmannschalters, V-028; ohne Angabe aus): jeder Monitorlauf ruft sie auf, siehe [betrieb.md](betrieb.md#totmannschalter-einrichten-v-028) |
 | Notfall | `RECOVERY_KIT_CHECKED` (Datum `JJJJ-MM-TT`, nur `service-node`): wann zuletzt geprüft wurde, dass alles für einen Totalverlust außerhalb des Servers liegt; ohne Angabe oder nach einem Jahr erinnert `axiom check` (V-240) |
 | Speicher | `STORAGE_MOUNT` (`/mnt/backup`): Einhängepunkt der Datenplatte für `storage pull`, `storage scrub` und die Plattenprüfung des Monitors |
-| Verbindung zum Server (Pi) | `OFFSITE_TARGET` (`backup-puller@example.org`), `OFFSITE_PORT` (`2222`), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): Gesamtzeit eines Abrufs, `PULL_IDLE_MINUTES` (15; 1–60): so lange darf rsync ohne Daten bleiben (V-119); `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): so viele Tage, Wochen und Monate Schnappschüsse bleiben; `PULL_KEEP_STALE` (3; 1–30): so viele veraltete |
+| Verbindung zum Server (Pi) | `OFFSITE_TARGET` (`benutzer@server`, auf dem Pi Pflicht), `OFFSITE_PORT` (22), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): Gesamtzeit eines Abrufs, `PULL_IDLE_MINUTES` (15; 1–60): so lange darf rsync ohne Daten bleiben (V-119); `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): so viele Tage, Wochen und Monate Schnappschüsse bleiben; `PULL_KEEP_STALE` (3; 1–30): so viele veraltete |
 | Zeitgrenzen Borg | `BACKUP_CREATE_LIMIT_HOURS` (6; 1–72), `BACKUP_PRUNE_LIMIT_HOURS` (2; 1–24), `BACKUP_COMPACT_LIMIT_HOURS` (6; 1–24): so lange darf `borg create`, das Aufräumen und `compact` höchstens laufen (V-119) | 
 | Aufbewahrung | `BACKUP_KEEP_DAILY` (30; 1–365) und `BACKUP_KEEP_MONTHLY` (6; 0–120): Tage und Monate, für die je der letzte Sicherungsstand bleibt; die Notfall-Aufbewahrung ist nie länger | 
 | Offsite | `OFFSITE_WAIT_SECONDS` (5400; bis 7000), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–72000; ihr Erreichen ist eine Pause, kein Fehler) |
@@ -49,7 +68,7 @@ Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom check --config`.
 | Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = aus; nur für Probleme, die Daten gefährden), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120; ein gestoppter AIO-Kern ohne Lauf alarmiert fest nach 15 Minuten), `LOAD_MINUTES` (30; 10–720): so lange muss die Last über der Grenze liegen, bevor sie alarmiert; `axiom monitor expect-load 3w --reason "Import"` erlaubt für diese Zeit die doppelte Grenze |
 | Borg und AIO | `BORG_RESTORE_SAMPLE` (ja); `BORG_REPO` ist das Repository von AIO (V-122) |
 | Timeshift | `TIMESHIFT_ENABLED` (leer: ja, wenn `/etc/timeshift/timeshift.json` existiert), `TIMESHIFT_SNAPSHOT_DIR` (`/mnt/data-backup/timeshift/snapshots`), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360: so lange darf `timeshift --create` laufen), `TIMESHIFT_KEEP_DAILY` (3, mindestens 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: Sekunden vor dem 2., 3., 4. Versuch von `timeshift --create`, höchstens sechs Werte von 1 bis 7200) |
-| DynDNS und Dienste | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, die Zugänge `USER_*`, `HOSTNAME_*`, `PASSWORD_*` (Geheimnis) |
+| DynDNS und Dienste | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, die Hosts in `[[dyndns]]` (siehe [DynDNS](#dyndns)) |
 | Selbstupdate | `GITHUB_TOKEN` (Geheimnis), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
 | Takt | `TICK_SYSTEMD_SCOPE` (an; Jobs laufen in einem eigenen `systemd-run --scope`) |
 | GitHub-Mirror (V-144) | `GITHUB_MIRROR_DIR` (`/mnt/data-raid/github-mirror`), `GITHUB_MIRROR_MOUNT` (`/mnt/data-raid`; muss ein Mount sein, sonst läuft nichts), `GITHUB_TOKEN_FILE` (`/etc/axiom/github-token`, `chmod 600`, Fine-grained Token mit Contents: Read und Metadata: Read) |
