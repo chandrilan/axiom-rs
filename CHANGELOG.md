@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unveröffentlicht
+
+**Vor dem Update:** `grep -n '^database' /etc/axiom/config.toml` darf nichts finden. `/opt/scripts` und die `[[job]]`-Tabellen für `previews` und `signups` bereithalten (V-268).
+
+**Nach dem Update:** `sudo axiom config sync`, die `[[job]]`-Tabellen eintragen, `sudo axiom check`. Befehle haben neue Namen (V-255).
+
 - `feat(health)`: V-264 — Wöchentlich (bei offenem Befund jede Nacht) sucht AXIOM im Nextcloud-Datenverzeichnis nach Dateien, die nicht `www-data` gehören, und meldet Anzahl, die obersten Pfade und den `chown`-Befehl. Geändert wird nichts.
 - `feat(backup)`: V-276 — Nach Backup und `boot recover` prüft AXIOM einmal wie nach einem Update, ob die Container oben bleiben, und meldet die, die in einer Absturzschleife hängen oder `unhealthy` sind.
 - `feat(monitor)`: V-273 — Der Monitor prüft auch alles aus `[healthcheck] urls` (Erreichbarkeit, Status unter 400 wie bei den Updates, Zertifikat). `[[monitor.http]]` braucht es nur noch für eigene Codes oder Muster.
@@ -18,7 +23,7 @@
 - `fix(offsite)`: V-274 — Nach einer hart beendeten Sitzung wird der liegengebliebene Export-Mount wirklich gelöst. Die Rechteprüfung davor sah durch den Mount den Repository-Ordner und lehnte jeden weiteren Pull ab.
 - `test`: V-274 — Szenarien mit echtem Docker, Borg, rsync und echten Mounts als GitHub-Workflow „real tests“ (wöchentlich und von Hand).
 - `refactor!`: V-255 — Befehle nach Sache geordnet, auf Server und Pi gleich: `borg check` → `backup check`; `backup aio` → `aio status`/`aio backup`; `aio start|stop` → `start|stop aio`; `storage accept` → `health accept`; `config validate`, `lists validate` → `check --config`; `tools`, `upgrade-notes` → `versions tools|notes`; `state show` → `status --state`; `apt run` → `updates run --only system` (auf dem Pi auch kurz `updates run`); `updates rollback` → `updates history`. Die alten Namen nennen eine Version lang nur noch den neuen Namen und tun nichts.
-- `refactor!`: V-262 — Eine Versionsüberwachung statt zwei: Die Sprung-Hinweise der Nacht kommen aus `/etc/axiom/versions.d`; `[[monitor.version]]` und der Zustand `versions` entfallen (steht der Abschnitt noch in `config.toml`, nennt `axiom config validate` ihn als unbekannt). Neu mitgeliefert: `authelia.toml`, `mas.toml`, `lk-jwt.toml`. **Nach dem Update einmal `sudo axiom config sync`** auf dem Server, sonst fehlen deren Hinweise. Die erste Nacht merkt sich nur den Stand.
+- `refactor!`: V-262 — Eine Versionsüberwachung statt zwei: Die Sprung-Hinweise der Nacht kommen aus `/etc/axiom/versions.d`; `[[monitor.version]]` und der Zustand `versions` entfallen (steht der Abschnitt noch in `config.toml`, nennt `axiom check --config` ihn als unbekannt). Neu mitgeliefert: `authelia.toml`, `mas.toml`, `lk-jwt.toml`. **Nach dem Update einmal `sudo axiom config sync`** auf dem Server, sonst fehlen deren Hinweise. Die erste Nacht merkt sich nur den Stand.
 - `refactor`: V-254 — Doppelte Bausteine gibt es je einmal: Leser für `key=value`-Dateien (`kv`), Aufbau von `job::Env`, SSH-Argumente des Pi, `is_snapshot_name`, Dauerformat; die Schleifen über das eine Repository sind weg. Sichtbar: Nachtmeldung und Fortschritt schreiben Dauern wie der Rest (`1 h 2 min`, `1 min 40 s`).
 - `docs`: V-259 — Anleitungen, Architektur und Kommentare an den Code angeglichen, erledigte Umstellungsanleitungen gestrichen, Changelog vor 0.6 auf eine Zeile je Version gekürzt.
 - `fix(backup)`: V-247 — Reste abgebrochener Archive (`….checkpoint`) der eigenen Reihen, älter als ein Tag, löscht AXIOM nach einem erfolgreichen Lauf. Borg blendet sie aus, die Aufbewahrung sah sie nie. AIOs Archive bleiben unberührt, AIO räumt selbst auf. Mit Borg 1.4 an einem echten Repository geprüft.
