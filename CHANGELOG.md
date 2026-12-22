@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `fix(cli)`: V-255 — Drei Meldungen nannten Befehle, die es nicht (mehr) gibt (`updates rollback`, `storage check`, `updates --dry-run`). Ein Test prüft jetzt jeden in Meldungen genannten Befehl gegen die Hilfe.
 - `refactor!`: V-269 — Unbenutzte Monitor-Prüfungen gestrichen: Container-Logs (`monitor.log_containers`, `log_ignore`, `monitor log-sample`), Upstream-Vergleich (`[[monitor.upstream]]`) und Regeln je Prüfung (`[[monitor.check]]`). Stehen die Schlüssel noch in `config.toml`, meldet AXIOM sie als unbekannt.
 - `fix(updates)`: V-274 — Ein abstürzendes neues Image gilt nicht mehr als gesund, nur weil `docker ps` es direkt nach dem Start als laufend zeigt; ohne Healthcheck zählt ein Container erst ab 10 s Laufzeit.
 - `fix(offsite)`: V-274 — Nach einer hart beendeten Sitzung wird der liegengebliebene Export-Mount wirklich gelöst. Die Rechteprüfung davor sah durch den Mount den Repository-Ordner und lehnte jeden weiteren Pull ab.

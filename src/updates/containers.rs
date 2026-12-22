@@ -252,7 +252,7 @@ pub fn pull(
                 Level::Info,
                 "AXIOM found containers updated after an unfinished night",
                 &format!(
-                    "The update stage of the night before did not finish. These containers run a different image than last recorded and are named in tonight's report: {text}. Their old images are kept for a way back (`axiom updates rollback` lists them)."
+                    "The update stage of the night before did not finish. These containers run a different image than last recorded and are named in tonight's report: {text}. Their old images are kept for a way back (`axiom updates history` lists them)."
                 ),
                 None,
             );

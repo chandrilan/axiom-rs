@@ -1,4 +1,4 @@
-//! `axiom apt run` (V-089): the apt block on its own, for a machine that
+//! `axiom updates run` on the Pi (V-089): the apt block on its own, for a machine that
 //! has no AIO and no containers (the storage-node). The same plan, the same
 //! policy and the same messages as the server's run; never a restart.
 

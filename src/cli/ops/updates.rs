@@ -113,7 +113,7 @@ pub(in crate::cli) fn updates_run(
     Ok(())
 }
 
-/// `axiom updates simulate` and `axiom updates rollback`.
+/// `axiom updates simulate` and `axiom updates history`.
 pub(in crate::cli) fn updates_read_only(
     services: &Services,
     paths: &Paths,
@@ -169,7 +169,7 @@ pub(in crate::cli) fn apps_update(
     })?
 }
 
-/// `axiom tools check`.
+/// `axiom versions tools check`.
 pub(in crate::cli) fn tools_check(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
     fsutil::create_private_dir(&paths.state_dir())?;
     with_env(services, paths, clock, |env| {

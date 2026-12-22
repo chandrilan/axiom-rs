@@ -1,7 +1,7 @@
 //! The update rollback: before the pull of the container updates every
 //! container's image is recorded and held under a tag; after the restart the
 //! old image of each changed container stays tagged
-//! `axiom-rollback/<container>:previous`, and `axiom updates rollback` shows
+//! `axiom-rollback/<container>:previous`, and `axiom updates history` shows
 //! the commands that put it back. The record travels between the two phases
 //! in `image-pending.tsv`. When the checks after the restart fail,
 //! [`Rollback::revert`] puts the old images back by itself. The image can go
@@ -635,7 +635,7 @@ pub fn missing_old_images(env: &Env<'_>) -> Vec<String> {
         .collect()
 }
 
-/// `axiom updates rollback`: the containers with a kept old image and the
+/// `axiom updates history`: the containers with a kept old image and the
 /// commands that put it back. Changes nothing.
 ///
 /// # Errors

@@ -152,7 +152,7 @@ impl Updates<'_> {
             "updates-deferred",
             self.env.now,
             &format!("{reason} {}", self.crowdsec_reason),
-            Why::ActionNeeded("axiom updates --dry-run"),
+            Why::ActionNeeded("axiom updates run --dry-run"),
         );
         self.env
             .notify
