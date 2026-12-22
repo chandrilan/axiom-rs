@@ -398,7 +398,7 @@ pub const ITEMS: &[Item] = &[
         "history",
         State,
         "history",
-        "the Bash archive (directory), read once by 'history import' and then kept",
+        "the Bash archive (directory); nothing reads it any more, it may be deleted",
     ),
     item(
         "borg-check-*",

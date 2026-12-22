@@ -361,36 +361,6 @@ fn a_prepared_installation_passes_the_check() {
 }
 
 #[test]
-fn the_obsolete_database_flag_is_warned_about_and_sync_removes_it() {
-    let b = Bench::new();
-    let (logger, _) = chatty_logger();
-    let locks = Locks::open(b.paths.lock_dir()).unwrap();
-    for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
-        fs::create_dir_all(dir).unwrap();
-    }
-    let config = valid_config(&b);
-    b.write(
-        "etc/axiom/config.toml",
-        "[[compose]]\nfile = \"/srv/c.yml\"\ndatabase = true\n",
-    );
-    fs::set_permissions(
-        b.paths.config_dir().join("config.toml"),
-        fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
-    let report = check(&b.paths, &config, &|_| false);
-    assert!(
-        report.warnings.iter().any(|w| w.contains("'database = …'")),
-        "{:?}",
-        report.warnings
-    );
-    config_sync(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
-    let text = read(&b, "config.toml");
-    assert!(!text.contains("database"), "{text}");
-    assert!(text.contains("file = \"/srv/c.yml\""));
-}
-
-#[test]
 fn missing_systemd_units_are_a_warning() {
     let b = Bench::new();
     for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {

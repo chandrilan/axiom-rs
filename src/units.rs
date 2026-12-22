@@ -87,70 +87,6 @@ pub fn files(_roles: Roles) -> Vec<(&'static str, String)> {
     files
 }
 
-/// The names of the AXIOM units that belong to no role of this machine but
-/// to a role of another one (V-087): a leftover of an earlier setup.
-#[must_use]
-pub fn foreign(roles: Roles) -> Vec<&'static str> {
-    let own: Vec<&str> = files(roles).iter().map(|(name, _)| *name).collect();
-    files(Roles::ALL)
-        .into_iter()
-        .map(|(name, _)| name)
-        .filter(|name| !own.contains(name))
-        .collect()
-}
-
-/// The foreign units whose file is still there (for `axiom check`).
-#[must_use]
-pub fn foreign_present(paths: &Paths, roles: Roles) -> Vec<&'static str> {
-    let dir = directory(paths);
-    foreign(roles)
-        .into_iter()
-        .filter(|name| dir.join(name).exists())
-        .collect()
-}
-
-fn is_timer(name: &str) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext == "timer")
-}
-
-/// Stops, disables and deletes the units of other roles (V-087): timers
-/// first, so that they cannot start the service again. Returns the names
-/// that were removed.
-///
-/// # Errors
-/// A file cannot be removed.
-pub fn remove_foreign(
-    paths: &Paths,
-    runner: &dyn Runner,
-    logger: &Logger,
-    roles: Roles,
-) -> Result<Vec<&'static str>> {
-    let dir = directory(paths);
-    let mut gone = Vec::new();
-    let mut names = foreign_present(paths, roles);
-    names.sort_by_key(|name| !is_timer(name));
-    for name in names {
-        for action in ["stop", "disable"] {
-            let command = Command::new("systemctl", &[action, name], Duration::from_mins(1));
-            // A unit that is not loaded is no problem: the file goes anyway.
-            let _ = run_logged(runner, logger, &command, LogOptions::default());
-        }
-        fs::remove_file(dir.join(name))?;
-        logger.info(&format!(
-            "{}: removed (belongs to no role of this machine).",
-            dir.join(name).display()
-        ));
-        gone.push(name);
-    }
-    if !gone.is_empty() {
-        let command = Command::new("systemctl", &["daemon-reload"], Duration::from_mins(1));
-        let _ = run_logged(runner, logger, &command, LogOptions::default());
-    }
-    Ok(gone)
-}
-
 fn directory(paths: &Paths) -> std::path::PathBuf {
     paths.root().join("etc/systemd/system")
 }
@@ -187,11 +123,9 @@ pub fn missing(paths: &Paths, roles: Roles) -> Vec<&'static str> {
         .collect()
 }
 
-/// Warnings about the switch from cron to the timers (V-047): a timer that
-/// is not enabled, or an AXIOM line that is still in a crontab (both would
-/// mean no run at all, or two runs at once).
+/// A warning for every timer that is not enabled (V-047): no run at all.
 #[must_use]
-pub fn switch_warnings(paths: &Paths, runner: &dyn Runner, roles: Roles) -> Vec<String> {
+pub fn timer_warnings(runner: &dyn Runner, roles: Roles) -> Vec<String> {
     let mut found = Vec::new();
     for timer in timers(roles) {
         let command = Command::new("systemctl", &["is-enabled", timer], Duration::from_secs(20));
@@ -201,28 +135,6 @@ pub fn switch_warnings(paths: &Paths, runner: &dyn Runner, roles: Roles) -> Vec<
         if !enabled {
             found.push(format!(
                 "{timer} is not enabled; run 'axiom setup --enable-timers'."
-            ));
-        }
-    }
-    let mut crontabs = vec![paths.root().join("var/spool/cron/crontabs/root")];
-    if let Ok(entries) = fs::read_dir(paths.cron_dir()) {
-        crontabs.extend(entries.flatten().map(|e| e.path()));
-    }
-    for file in crontabs {
-        let Ok(text) = fs::read_to_string(&file) else {
-            continue;
-        };
-        let live = text.lines().any(|line| {
-            let line = line.trim();
-            !line.starts_with('#')
-                && [" tick", " monitor run", " boot recover"]
-                    .iter()
-                    .any(|word| line.contains(&format!("axiom{word}")))
-        });
-        if live {
-            found.push(format!(
-                "{} still runs AXIOM; remove those lines when the timers are enabled (no double operation).",
-                file.display()
             ));
         }
     }
@@ -252,30 +164,10 @@ pub fn enable(runner: &dyn Runner, logger: &Logger, roles: Roles) -> Result<()> 
         step(&["enable", "--now", timer])?;
     }
     logger.info(&format!(
-        "The timers {} are enabled and started. Remove the AXIOM lines from the root crontab now.",
+        "The timers {} are enabled and started.",
         timers.join(" and ")
     ));
     Ok(())
-}
-
-#[cfg(test)]
-mod foreign_tests {
-    use super::*;
-    use crate::testing::Bench;
-
-    #[test]
-    fn every_role_has_the_same_units_so_nothing_is_foreign_since_v_085() {
-        use crate::roles::Role;
-        let b = Bench::new();
-        write(&b.paths, &b.logger, Roles::ALL).unwrap();
-        let storage = Roles::of(&[Role::Storage]);
-        assert!(foreign(storage).is_empty());
-        assert!(foreign_present(&b.paths, storage).is_empty());
-        let removed = remove_foreign(&b.paths, b.runner.as_ref(), &b.logger, storage).unwrap();
-        assert!(removed.is_empty());
-        assert!(missing(&b.paths, storage).is_empty(), "own units stay");
-        assert!(timers(storage).contains(&"axiom-monitor.timer"));
-    }
 }
 
 #[cfg(test)]
@@ -330,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_is_checked_for_missing_timers_and_old_cron_lines() {
+    fn a_timer_that_is_not_enabled_is_warned_about() {
         let b = Bench::new();
         b.runner.route(
             "systemctl is-enabled axiom-tick.timer",
@@ -340,19 +232,9 @@ mod tests {
             "systemctl is-enabled axiom-monitor.timer",
             Output::exited(1, "disabled\n", ""),
         );
-        b.write(
-            "var/spool/cron/crontabs/root",
-            "# axiom tick\n* * * * * /opt/axiom/axiom tick\n",
-        );
-        let found = switch_warnings(&b.paths, b.runner.as_ref(), Roles::ALL);
-        assert_eq!(found.len(), 2, "{found:?}");
+        let found = timer_warnings(b.runner.as_ref(), Roles::ALL);
+        assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].starts_with("axiom-monitor.timer is not enabled"));
-        assert!(found[1].contains("still runs AXIOM"));
-        b.write("var/spool/cron/crontabs/root", "# axiom tick\n");
-        assert_eq!(
-            switch_warnings(&b.paths, b.runner.as_ref(), Roles::ALL).len(),
-            1
-        );
     }
 
     #[test]

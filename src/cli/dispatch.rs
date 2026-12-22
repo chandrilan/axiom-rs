@@ -194,10 +194,6 @@ pub(super) fn dispatch(
             Ok(()) => 0,
             Err(error) => fail(err, &error),
         },
-        ["config", "migrate"] => match ops::config_migrate(paths, owner, debug, clock) {
-            Ok(()) => 0,
-            Err(error) => fail(err, &error),
-        },
         ["check"] => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {
@@ -424,13 +420,12 @@ pub(super) fn dispatch(
         }
         ["storage", "pull" | "scrub" | "accept"]
         | ["storage", "pull" | "scrub", "--dry-run"]
-        | ["disk-check"]
         | ["disk-check", "--boot"] => {
             if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
                 let _ = writeln!(err, "axiom: ERROR: This operation must be run as root.");
                 return 2;
             }
-            // `storage <job> [flags]` or `disk-check [flags]`.
+            // `storage <job> [flags]` or `disk-check --boot`.
             let (command, rest) = if words[0] == "storage" {
                 (words[1], &words[2..])
             } else {
@@ -532,8 +527,6 @@ pub(super) fn dispatch(
         },
         ["monitor", rest @ ..] => monitor_command(rest, paths, owner, clock, debug, out, err),
         ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
-        ["history", "import"] => history_import(None, paths, owner, out, err),
-        ["history", "import", dir] => history_import(Some(dir), paths, owner, out, err),
         ["history"] | ["history", "status"] => history_status(paths, owner, clock, out, err),
         // The job names of `axiom schedule` are no commands; say what is meant.
         [job @ ("storage-pull" | "storage-scrub")] => {
@@ -824,38 +817,6 @@ pub(super) fn history_status(
     let result = (|| {
         require_root(owner)?;
         crate::history::status(&paths.history_db(), &clock.zone, out)
-    })();
-    match result {
-        Ok(()) => 0,
-        Err(error) => fail(err, &error),
-    }
-}
-
-pub(super) fn history_import(
-    dir: Option<&str>,
-    paths: &Paths,
-    owner: OwnerCheck,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> u8 {
-    let result = (|| {
-        require_root(owner)?;
-        let dir = dir.map_or_else(
-            || paths.state_dir().join("history"),
-            std::path::PathBuf::from,
-        );
-        let history = crate::history::History::open(&paths.history_db())?;
-        let done = crate::history::import_dir(&history, &dir)?;
-        let _ = writeln!(
-            out,
-            "Imported {} event(s) from {} file(s) of {} ({} already there, {} unreadable line(s) skipped).",
-            done.added,
-            done.files,
-            dir.display(),
-            done.present,
-            done.bad
-        );
-        Ok(())
     })();
     match result {
         Ok(()) => 0,

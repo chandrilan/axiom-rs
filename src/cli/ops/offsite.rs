@@ -169,7 +169,7 @@ pub(in crate::cli) fn storage(
             );
             0
         }
-        _ => pi.disk_check(rest == ["--boot"]),
+        _ => pi.boot_report(),
     }
 }
 

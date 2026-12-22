@@ -9,14 +9,13 @@ Alles liegt in `/etc/axiom/` (root, Rechte 0700 bzw. 0600, keine Symlinks):
 | `schedule.conf` | geänderte Zeitpläne (nur Abweichungen vom Standard) |
 | `timeshift-excludes.list` | Ausschlussmuster für Timeshift; `axiom setup` legt sie mit Standardwerten an, falls sie fehlt, und überschreibt sie nie |
 
-Die Schlüsselnamen sind dieselben wie in der Bash-Version (`HOSTNAME`, `MATRIX_TOKEN` …). Zahlen sind TOML-Ganzzahlen, Ja/Nein-Werte sind TOML-Booleans, ein leerer Text zählt wie „nicht gesetzt“.
+Zahlen sind TOML-Ganzzahlen, Ja/Nein-Werte sind TOML-Booleans, ein leerer Text zählt wie „nicht gesetzt“.
 
 ```sh
 axiom setup            # legt fehlende Verzeichnisse und Dateien an
 axiom config sync      # ergänzt neue Schlüssel; vorhandener Inhalt bleibt byte-genau
 axiom config validate  # Syntax, Rechte, Typen, Wertebereiche (nennt nur Namen, nie Werte)
 axiom lists validate   # Listen: Syntax und Existenz der Pfade
-axiom config migrate   # einmalig: alte .conf/.list-Dateien der Bash-Version nach TOML
 ```
 
 ## Pflichteinstellungen

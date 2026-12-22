@@ -73,7 +73,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("start aio", "aio start"),
     ("stop aio", "aio stop"),
     ("aio backup [--dry-run]", "backup aio run [--dry-run]"),
-    ("disk-check [--boot]", "storage check [--boot]"),
+    ("disk-check --boot", "storage check --boot"),
 ];
 
 /// The groups in the order of the overview.
@@ -135,8 +135,7 @@ pub(super) const COMMANDS: &[Command] = &[
             (
                 "show [--kind KIND] [--grep TEXT]",
                 "Filter events by kind (several with commas; 'updates' = pkg,ctu) or text"
-            ),
-            ("import [DIR]", "Import the old Bash archive (repeatable)")
+            )
         ],
         ["sudo axiom history show --days 2"]
     ),
@@ -396,7 +395,7 @@ pub(super) const COMMANDS: &[Command] = &[
         BOTH,
         "The report after a restart (the watch over the disk runs in the monitor)",
         [("--boot", "The report after a restart")],
-        ["sudo axiom disk-check"],
+        ["sudo axiom disk-check --boot"],
         older
     ),
     command!(
@@ -558,8 +557,7 @@ pub(super) const COMMANDS: &[Command] = &[
         [
             ("", "Same as 'config validate'"),
             ("validate", "Check syntax, rights and values"),
-            ("sync", "Add missing settings"),
-            ("migrate", "Convert the old files to TOML (once)")
+            ("sync", "Add missing settings")
         ],
         ["sudo axiom config validate"]
     ),

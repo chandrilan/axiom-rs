@@ -2,12 +2,13 @@
 //! one table instead of a second copy of the command words in a match.
 
 /// Commands of one word that are jobs.
-const BARE_JOBS: &[&str] = &["nightly", "disk-check"];
+const BARE_JOBS: &[&str] = &["nightly"];
 
 /// Commands that are jobs: the first word and the second words that make it
 /// one (empty: every second word does).
 const JOBS: &[(&str, &[&str])] = &[
     ("backup", &[]),
+    ("disk-check", &["--boot"]),
     ("dyndns", &[]),
     ("health", &[]),
     ("previews", &[]),

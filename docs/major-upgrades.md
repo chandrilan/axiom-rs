@@ -98,5 +98,5 @@ Kein Major-Wechsel, aber derselbe Anlass: Debian-Release, Nextcloud-Major und di
 
 - Rust-Toolchain und Abhängigkeiten: `cargo deny` meldet bekannte Lücken; Edition und Toolchain nur bewusst anheben (`rust-toolchain.toml`).
 - `self-update`: vorheriges Binary bleibt als Rückfall; nach einem Update einen Lesebefehl (`axiom status`) ausführen, bevor der nächste Nachtlauf kommt.
-- Zustands- und Konfigurationsformate (SQLite-Schema, TOML): Änderungen immer mit Migration und Sicherungskopie des Alten (wie bei `config migrate`).
+- Zustands- und Konfigurationsformate (SQLite-Schema, TOML): Änderungen immer mit Migration und Sicherungskopie des Alten.
 

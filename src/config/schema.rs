@@ -19,7 +19,6 @@ pub enum Type {
     Hostname,
     Email,
     Path,
-    Uuid,
     MatrixRoom,
     Url,
     Username,

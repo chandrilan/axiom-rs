@@ -1,4 +1,4 @@
-//! `axiom offsite-pi disk-check [--boot]`: hourly watch over the backup disk
+//! `axiom disk-check --boot`: the report after a restart of the Pi
 //! (present, SMART, Btrfs counters) and the message after a restart.
 
 use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi};
@@ -72,13 +72,7 @@ impl Pi<'_> {
     /// The message after a start (the hourly watch lives in the monitor, V-085).
     /// A network that is not up yet is waited for a few minutes.
     #[must_use]
-    pub fn disk_check(&self, boot: bool) -> i32 {
-        if !boot {
-            (self.say)(
-                "offsite-disk-check: the watch over the backup disk runs inside the monitor now (axiom monitor run).",
-            );
-            return 2;
-        }
+    pub fn boot_report(&self) -> i32 {
         let _ = crate::fsutil::create_private_dir(&self.at(STATE));
         let mut lock = self.lock("offsite-disk-check").ok().flatten();
         let mut waited = 0;

@@ -15,7 +15,6 @@ pub fn check_text(ty: Type, value: &str) -> Result<(), &'static str> {
         Type::Hostname => is_hostname(value),
         Type::Email => is_email(value),
         Type::Path => value.starts_with('/') && !value.chars().any(char::is_control),
-        Type::Uuid => is_uuid(value),
         Type::MatrixRoom => {
             value.starts_with('!') && !value.chars().any(|c| c.is_whitespace() || c.is_control())
         }
@@ -50,16 +49,6 @@ fn is_email(value: &str) -> bool {
     !local.is_empty()
         && !local.chars().any(|c| c.is_whitespace() || c == '@')
         && is_hostname(domain)
-}
-
-fn is_uuid(value: &str) -> bool {
-    let groups: Vec<&str> = value.split('-').collect();
-    let lengths = [8, 4, 4, 4, 12];
-    groups.len() == 5
-        && groups
-            .iter()
-            .zip(lengths)
-            .all(|(g, n)| g.len() == n && g.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 fn is_http_url(value: &str) -> bool {
@@ -127,12 +116,6 @@ mod tests {
         assert!(check_text(Type::Username, "admin_1").is_ok());
         assert!(check_text(Type::Username, "Admin").is_err());
         assert!(check_text(Type::Username, "1admin").is_err());
-    }
-
-    #[test]
-    fn uuids() {
-        assert!(check_text(Type::Uuid, "123e4567-e89b-12d3-a456-426614174000").is_ok());
-        assert!(check_text(Type::Uuid, "123e4567").is_err());
     }
 
     #[test]

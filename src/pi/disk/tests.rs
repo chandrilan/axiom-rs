@@ -64,7 +64,7 @@ fn rig() -> Rig {
 }
 
 impl Rig {
-    fn run(&self, boot: bool) -> i32 {
+    fn run(&self) -> i32 {
         let (sent, deliver, now) = (self.sent.clone(), self.deliver.clone(), self.now.clone());
         let send = move |m: &str| {
             sent.lock().unwrap().push(m.to_owned());
@@ -84,7 +84,7 @@ impl Rig {
             send: &send,
             say: &say,
         }
-        .disk_check(boot)
+        .boot_report()
     }
 
     fn messages(&self) -> Vec<String> {
@@ -122,13 +122,13 @@ fn smartctl_output_is_read_for_health_and_the_five_counters() {
 #[test]
 fn the_boot_message_carries_the_last_dump_or_says_there_is_none() {
     let rig = rig();
-    assert_eq!(rig.run(true), 0);
+    assert_eq!(rig.run(), 0);
     assert!(
         rig.messages()[0]
             .starts_with("ℹ️ The Pi started. There is no dump from before the restart")
     );
     rig.write_dump();
-    assert_eq!(rig.run(true), 0);
+    assert_eq!(rig.run(), 0);
     let message = rig.messages()[1].clone();
     assert!(
         message.starts_with(
@@ -143,13 +143,6 @@ fn the_boot_message_carries_the_last_dump_or_says_there_is_none() {
 fn an_undelivered_boot_message_is_tried_again_and_then_reported() {
     let rig = rig();
     rig.deliver.store(false, Ordering::SeqCst);
-    assert_eq!(rig.run(true), 4);
+    assert_eq!(rig.run(), 4);
     assert_eq!(rig.messages().len(), 10);
-}
-
-#[test]
-fn the_hourly_call_without_a_flag_points_to_the_monitor() {
-    let rig = rig();
-    assert_eq!(rig.run(false), 2);
-    assert!(rig.messages().is_empty());
 }

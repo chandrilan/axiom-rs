@@ -169,7 +169,7 @@ mod tests {
             &["status", "--json"][..],
             &["state", "show", "--json"],
             &["storage", "pull", "--dry-run"],
-            &["disk-check"],
+            &["disk-check", "--boot"],
         ] {
             let plain = run(words);
             let debug = run(&[&["--debug"], words].concat());
@@ -195,7 +195,7 @@ mod tests {
         for words in [
             vec!["nightly"],
             vec!["storage", "pull"],
-            vec!["disk-check"],
+            vec!["disk-check", "--boot"],
             vec!["monitor", "run"],
             vec!["updates", "run"],
             vec!["dyndns", "update"],

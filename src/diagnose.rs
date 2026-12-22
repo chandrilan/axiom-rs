@@ -112,7 +112,7 @@ pub fn known_values(config: &Config, extra: &[String]) -> Vec<String> {
             continue;
         };
         match setting.ty {
-            Type::Hostname | Type::Email | Type::MatrixRoom | Type::Uuid | Type::Username => {
+            Type::Hostname | Type::Email | Type::MatrixRoom | Type::Username => {
                 known.push(value.to_owned());
             }
             Type::Url => {
@@ -136,7 +136,6 @@ const fn type_word(ty: Type) -> &'static str {
         Type::Hostname => "hostname",
         Type::Email => "email",
         Type::Path => "path",
-        Type::Uuid => "uuid",
         Type::MatrixRoom => "matrix-room",
         Type::Url => "url",
         Type::Username => "username",

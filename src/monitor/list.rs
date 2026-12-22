@@ -1,6 +1,5 @@
 //! The monitor lists (V-026): extra HTTP checks, containers and services to
-//! watch, from the `[monitor]` tables of `config.toml`. The old `monitor.list`
-//! line format is only read by `config migrate` ([`MonitorList::load`]).
+//! watch, from the `[monitor]` tables of `config.toml`.
 
 use regex::Regex;
 use std::fs;
@@ -209,29 +208,6 @@ fn name_ok(name: &str, first_alnum: bool, extra: &str, max: usize) -> bool {
 }
 
 impl MonitorList {
-    /// Loads the list; a missing or unsafe file is a `problem`.
-    #[must_use]
-    pub fn load(path: &Path) -> Self {
-        let mut list = Self::default();
-        match fs::symlink_metadata(path) {
-            Err(_) => {
-                list.problem = Some(format!("{} is missing", path.display()));
-                return list;
-            }
-            Ok(meta) if !meta.file_type().is_file() => {
-                list.problem = Some(format!("{} is not a regular file", path.display()));
-                return list;
-            }
-            Ok(_) => {}
-        }
-        let Ok(text) = fs::read_to_string(path) else {
-            list.problem = Some(format!("{} is not a regular file", path.display()));
-            return list;
-        };
-        list.parse(&text);
-        list
-    }
-
     /// Reads the `[monitor]` tables of `config.toml`: `containers`,
     /// `services`, `ignore_container` and `[[monitor.http]]` (`name`, `url`,
     /// optional `codes` (integers) and `pattern`). A missing `[monitor]`
@@ -488,48 +464,6 @@ impl MonitorList {
             return Some("invalid http entry");
         }
         self.add_http(text("name"), text("url"), &codes, text("pattern"))
-    }
-
-    fn parse(&mut self, text: &str) {
-        for (index, line) in text.lines().enumerate() {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let number = index + 1;
-            let mut parts = line.splitn(5, '|');
-            let kind = parts.next().unwrap_or("");
-            let name = parts.next().unwrap_or("");
-            let url = parts.next().unwrap_or("");
-            let codes = parts.next().unwrap_or("");
-            let pattern = parts.next().unwrap_or("");
-            let problem = match kind {
-                "http" => self.add_http(name, url, codes, pattern),
-                "container" if name_ok(name, true, "_.-", 255) && url.is_empty() => {
-                    self.containers.push(name.to_owned());
-                    None
-                }
-                "container" => Some("invalid container entry"),
-                "service" if name_ok(name, false, "_.@:-", 255) && url.is_empty() => {
-                    self.services.push(name.to_owned());
-                    None
-                }
-                "service" => Some("invalid service entry"),
-                "ignore-container" if !name.is_empty() && url.is_empty() => {
-                    match Regex::new(name) {
-                        Ok(re) => {
-                            self.ignore_containers = Some(re);
-                            None
-                        }
-                        Err(_) => Some("invalid regular expression"),
-                    }
-                }
-                "ignore-container" => Some("invalid ignore-container entry"),
-                _ => Some("unknown entry type"),
-            };
-            if let Some(problem) = problem {
-                self.problem = Some(format!("line {number}: {problem}"));
-            }
-        }
     }
 
     fn add_http(

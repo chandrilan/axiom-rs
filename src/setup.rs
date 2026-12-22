@@ -252,16 +252,6 @@ fn sync_with_role(
         if let (Kind::Local, Some(chosen)) = (kind, role) {
             text = with_roles(&text, chosen)?;
         }
-        // V-094: the flag `database = …` of the [[compose]] tables does nothing any more.
-        if kind == Kind::Local
-            && let Some(clean) = crate::lists::without_database_flags(&text)
-        {
-            text = clean;
-            logger.info(&format!(
-                "{}: removed the obsolete 'database' lines of the [[compose]] tables.",
-                file.display()
-            ));
-        }
         if existing.as_deref() != Some(text.as_str()) {
             fsutil::write_atomic(&file, text.as_bytes(), 0o600)?;
             if existing.is_none() {
@@ -454,26 +444,6 @@ pub fn recovery_kit_warning(confirmed: Option<&str>, today: jiff::civil::Date) -
     }
 }
 
-/// Obsolete lines in `config.toml` and units of other roles (V-094, V-087).
-fn leftovers(paths: &Paths, config: &Config, report: &mut Report) {
-    let obsolete = std::fs::read_to_string(crate::lists::config_file(paths))
-        .ok()
-        .and_then(|text| text.parse::<toml::Table>().ok())
-        .map_or(0, |table| crate::lists::obsolete_database_flags(&table));
-    if obsolete > 0 {
-        report.warnings.push(format!(
-            "config.toml: {obsolete} [[compose]] table(s) still have 'database = …'; the flag does nothing any more, 'axiom config sync' removes it."
-        ));
-    }
-    let foreign = crate::units::foreign_present(paths, config.roles());
-    if !foreign.is_empty() {
-        report.warnings.push(format!(
-            "systemd units of another role are still installed: {}; run 'axiom setup' to remove them.",
-            foreign.join(", ")
-        ));
-    }
-}
-
 /// `axiom check`: everything that must be in place before the first run;
 /// changes nothing. `tool_missing` answers whether a program is absent.
 #[must_use]
@@ -501,7 +471,6 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
             units.join(", ")
         ));
     }
-    leftovers(paths, config, &mut report);
     let roles = config.roles();
     let mut needed: Vec<&str> = Vec::new();
     if roles.has(Role::Service) {

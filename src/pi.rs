@@ -8,13 +8,11 @@ pub mod disk;
 pub mod message;
 pub mod pull;
 pub mod scrub;
-pub mod update;
 
 use crate::exec::{Command, Runner};
 use crate::lock::{Lock, Locks, Mode};
 use crate::redact::Redactor;
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// How many snapshots of the Pi are kept (`PULL_KEEP_*`, V-119).
@@ -322,66 +320,6 @@ pub fn span(seconds: i64) -> String {
         format!("{m} min {s} s")
     } else {
         format!("{s} s")
-    }
-}
-
-/// Reads `/etc/offsite-backup.env`: a regular file owned by root without
-/// group or world access. Returns the settings or the hint text for exit 2.
-///
-/// # Errors
-/// The hint to print (`offsite-<x>: …`).
-pub fn read_env(
-    file: &Path,
-    who: &str,
-    check_owner: bool,
-) -> Result<BTreeMap<String, String>, String> {
-    use std::os::unix::fs::MetadataExt;
-    let shown = file.display();
-    let meta = std::fs::symlink_metadata(file)
-        .map_err(|_| format!("offsite-{who}: {shown} is missing."))?;
-    if !meta.file_type().is_file() {
-        return Err(format!("offsite-{who}: {shown} must be a regular file."));
-    }
-    if check_owner && meta.uid() != 0 {
-        return Err(format!("offsite-{who}: {shown} must be owned by uid 0."));
-    }
-    if meta.mode() & 0o077 != 0 {
-        return Err(format!(
-            "offsite-{who}: {shown} must not be accessible by group or others (use mode 0600)."
-        ));
-    }
-    let text = std::fs::read_to_string(file)
-        .map_err(|_| format!("offsite-{who}: {shown} cannot be read."))?;
-    let mut found = BTreeMap::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let line = line.strip_prefix("export ").unwrap_or(line);
-        if let Some((key, value)) = line.split_once('=') {
-            let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-                .unwrap_or(value);
-            found.insert(key.trim().to_owned(), value.to_owned());
-        }
-    }
-    Ok(found)
-}
-
-/// A sender that calls `shoutrrr send`.
-pub fn shoutrrr_sender<'a>(runner: &'a dyn Runner, url: &'a str) -> impl Fn(&str) -> bool + 'a {
-    move |message: &str| {
-        runner
-            .run(&Command::new(
-                "shoutrrr",
-                &["send", "--url", url, "--message", message],
-                Duration::from_mins(1),
-            ))
-            .is_ok_and(|o| o.success())
     }
 }
 

@@ -1,8 +1,6 @@
 //! The versioned lists: backup targets, managed Compose files and
 //! health-check URLs. They live in `config.toml` (V-026): `backup.targets`,
-//! `healthcheck.urls` and `[[compose]]` tables with `file`. The old `*.list`
-//! format is only read by `config migrate`. The flag `database = true` of
-//! earlier versions is still read and ignored (V-094).
+//! `healthcheck.urls` and `[[compose]]` tables with `file`.
 
 use crate::error::{Error, Result};
 use crate::log::Logger;
@@ -32,7 +30,7 @@ impl Kind {
     }
 }
 
-/// The three lists with their file names.
+/// The three lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum List {
     BackupTargets,
@@ -47,16 +45,6 @@ impl List {
         Self::ManagedCompose,
         Self::HealthcheckUrls,
     ];
-
-    /// File name inside the configuration directory.
-    #[must_use]
-    pub fn file_name(self) -> &'static str {
-        match self {
-            Self::BackupTargets => "backup-targets.list",
-            Self::ManagedCompose => "managed-compose.list",
-            Self::HealthcheckUrls => "healthcheck-urls.list",
-        }
-    }
 
     pub(crate) fn kind(self) -> Kind {
         match self {
@@ -128,40 +116,6 @@ fn check_entry(kind: Kind, line: &str, place: &str, root: &Path, check_paths: bo
         }
     }
     Ok(())
-}
-
-/// Reads and checks one list in the old line format (`*.list`; kept for
-/// `config migrate`). With `check_paths`, every path entry must exist below
-/// `root` (Compose entries as regular files).
-///
-/// # Errors
-/// Configuration error (exit 3) with the Bash wording of the first problem.
-pub fn load(root: &Path, file: &Path, kind: Kind, check_paths: bool) -> Result<Vec<String>> {
-    let shown = file.display();
-    let bad = |text: String| Error::config(text);
-    let regular = fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_file());
-    if !regular {
-        return Err(bad(format!("{shown} is missing or is not a regular file.")));
-    }
-    let text = fs::read_to_string(file)
-        .map_err(|_| bad(format!("{shown} is missing or is not a regular file.")))?;
-    let mut entries = Vec::new();
-    let mut seen = HashSet::new();
-    for (index, line) in text.lines().enumerate() {
-        let number = index + 1;
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        check_entry(kind, line, &format!("{shown}:{number}"), root, check_paths)?;
-        if !seen.insert(line.to_owned()) {
-            return Err(bad(format!("{shown}:{number}: duplicate entry.")));
-        }
-        entries.push(line.to_owned());
-    }
-    if entries.is_empty() {
-        return Err(bad(format!("{shown} contains no entries.")));
-    }
-    Ok(entries)
 }
 
 /// The file that holds the lists (V-026).
@@ -393,9 +347,7 @@ fn strings(table: &toml::Table, section: &str, key: &str, shown: &str) -> Result
         .collect()
 }
 
-/// The `file` of every `[[compose]]` entry. `database` is an obsolete key
-/// (V-094): it is accepted, its value must still be true or false, and it
-/// does nothing; [`obsolete_database_flags`] counts it for a warning.
+/// The `file` of every `[[compose]]` entry.
 fn compose_entries(table: &toml::Table, shown: &str) -> Result<Vec<String>> {
     let Some(value) = table.get("compose") else {
         return Ok(Vec::new());
@@ -411,21 +363,13 @@ fn compose_entries(table: &toml::Table, shown: &str) -> Result<Vec<String>> {
         let item = item
             .as_table()
             .ok_or_else(|| Error::config(format!("{place}: must be a table.")))?;
-        if let Some(key) = item
-            .keys()
-            .find(|k| !matches!(k.as_str(), "file" | "database"))
-        {
+        if let Some(key) = item.keys().find(|k| k.as_str() != "file") {
             return Err(Error::config(format!("{place}: unknown key {key}.")));
         }
         let file = item
             .get("file")
             .and_then(toml::Value::as_str)
             .ok_or_else(|| Error::config(format!("{place}: file must be a string.")))?;
-        if let Some(flag) = item.get("database") {
-            flag.as_bool().ok_or_else(|| {
-                Error::config(format!("{place}: database must be true or false."))
-            })?;
-        }
         out.push(file.to_owned());
     }
     Ok(out)
@@ -593,54 +537,6 @@ pub fn service_defs_of(paths: &Paths) -> Result<Vec<ServiceDef>> {
     )
 }
 
-/// How many `[[compose]]` entries still carry the obsolete `database` key.
-#[must_use]
-pub fn obsolete_database_flags(table: &toml::Table) -> usize {
-    table
-        .get("compose")
-        .and_then(toml::Value::as_array)
-        .map_or(0, |items| {
-            items
-                .iter()
-                .filter(|item| item.as_table().is_some_and(|t| t.contains_key("database")))
-                .count()
-        })
-}
-
-/// The text without the obsolete lines `database = true|false` (V-094), or
-/// `None` if there are none or removing them would change anything else.
-#[must_use]
-pub fn without_database_flags(text: &str) -> Option<String> {
-    let is_flag = |line: &str| {
-        let code = line.split('#').next().unwrap_or("").trim();
-        code.strip_prefix("database")
-            .map(str::trim_start)
-            .and_then(|rest| rest.strip_prefix('='))
-            .is_some_and(|value| matches!(value.trim(), "true" | "false"))
-    };
-    let kept: Vec<&str> = text.lines().filter(|line| !is_flag(line)).collect();
-    if kept.len() == text.lines().count() {
-        return None;
-    }
-    let mut out = kept.join("\n");
-    out.push('\n');
-    let before = text.parse::<toml::Table>().ok()?;
-    let after = out.parse::<toml::Table>().ok()?;
-    // Only the key `database` in `[[compose]]` may be gone.
-    let mut expected = before;
-    if let Some(items) = expected
-        .get_mut("compose")
-        .and_then(toml::Value::as_array_mut)
-    {
-        for item in items {
-            if let Some(table) = item.as_table_mut() {
-                table.remove("database");
-            }
-        }
-    }
-    (expected == after).then_some(out)
-}
-
 /// The entries of one list from the parsed `config.toml` (`shown` names the
 /// file in messages).
 ///
@@ -799,7 +695,7 @@ pub fn update_exclusions_of(paths: &Paths) -> Result<Vec<String>> {
 /// The entries of one list, with the success message of Bash.
 ///
 /// # Errors
-/// See [`load`].
+/// See [`from_table`].
 pub fn entries(
     paths: &Paths,
     logger: &Logger,
@@ -822,7 +718,7 @@ pub fn entries(
 /// Like [`entries`], without the success message (dry runs).
 ///
 /// # Errors
-/// See [`load`].
+/// See [`from_table`].
 pub fn entries_quiet(paths: &Paths, list: List, check_paths: bool) -> Result<Vec<String>> {
     let table = read_config(paths)?;
     from_table(
@@ -877,89 +773,49 @@ mod tests {
         b.write(&format!("etc/axiom/{name}"), text);
     }
 
-    fn load_with(b: &Bench, text: &str, kind: Kind, check: bool) -> Result<Vec<String>> {
-        write_list(b, "x.list", text);
-        load(
-            b.paths.root(),
-            &b.paths.config_dir().join("x.list"),
-            kind,
-            check,
-        )
+    fn check(b: &Bench, entry: &str, kind: Kind, paths: bool) -> Result<()> {
+        check_entry(kind, entry, "here", b.paths.root(), paths)
     }
 
     #[test]
-    fn comments_and_blank_lines_are_skipped_and_entries_kept_in_order() {
+    fn every_syntax_problem_of_a_path_is_named() {
         let b = Bench::new();
-        let found = load_with(&b, "# c\n\n/b\n/a\n", Kind::Backup, false).unwrap();
-        assert_eq!(found, ["/b", "/a"]);
-    }
-
-    #[test]
-    fn every_syntax_problem_names_file_and_line() {
-        let b = Bench::new();
-        let file = b.paths.config_dir().join("x.list");
-        let cases = [
-            (
-                "relative\n",
-                "expected an absolute path without whitespace.",
-            ),
-            ("/a b\n", "expected an absolute path without whitespace."),
-            ("/a/\n", "path is not normalized."),
-            ("/a//b\n", "path is not normalized."),
-            ("/a/./b\n", "path is not normalized."),
-            ("/a/..\n", "path is not normalized."),
-            ("/a\n/a\n", "duplicate entry."),
-        ];
-        for (text, message) in cases {
-            let line = if text.matches('\n').count() == 2 {
-                2
-            } else {
-                1
-            };
-            let err = load_with(&b, text, Kind::Backup, false).unwrap_err();
-            assert_eq!(
-                err.message(),
-                format!("{}:{line}: {message}", file.display())
-            );
+        for (entry, message) in [
+            ("relative", "expected an absolute path without whitespace."),
+            ("/a b", "expected an absolute path without whitespace."),
+            ("/a/", "path is not normalized."),
+            ("/a//b", "path is not normalized."),
+            ("/a/./b", "path is not normalized."),
+            ("/a/..", "path is not normalized."),
+        ] {
+            let err = check(&b, entry, Kind::Backup, false).unwrap_err();
+            assert_eq!(err.message(), format!("here: {message}"), "{entry}");
             assert_eq!(err.exit_code(), 3);
         }
-        let err = load_with(&b, "# only\n", Kind::Backup, false).unwrap_err();
-        assert_eq!(
-            err.message(),
-            format!("{} contains no entries.", file.display())
-        );
-        let err = load_with(&b, "/a/b.txt\n", Kind::Compose, false).unwrap_err();
-        assert!(
-            err.message()
-                .ends_with("Compose entries must end in .yml or .yaml.")
-        );
     }
 
     #[test]
     fn existence_is_checked_only_on_request() {
         let b = Bench::new();
-        assert!(load_with(&b, "/opt/x/compose.yml\n", Kind::Compose, false).is_ok());
-        let err = load_with(&b, "/opt/x/compose.yml\n", Kind::Compose, true).unwrap_err();
+        assert!(check(&b, "/opt/x/compose.yml", Kind::Compose, false).is_ok());
+        let err = check(&b, "/opt/x/compose.yml", Kind::Compose, true).unwrap_err();
         assert!(
             err.message()
                 .ends_with("Compose file does not exist or is not a regular file.")
         );
         b.write("opt/x/compose.yml", "");
-        assert!(load_with(&b, "/opt/x/compose.yml\n", Kind::Compose, true).is_ok());
-        let err = load_with(&b, "/srv/data\n", Kind::Backup, true).unwrap_err();
+        assert!(check(&b, "/opt/x/compose.yml", Kind::Compose, true).is_ok());
+        let err = check(&b, "/srv/data", Kind::Backup, true).unwrap_err();
         assert!(err.message().ends_with("referenced path does not exist."));
         std::fs::create_dir_all(b.paths.root().join("srv/data")).unwrap();
-        assert!(load_with(&b, "/srv/data\n", Kind::Backup, true).is_ok());
+        assert!(check(&b, "/srv/data", Kind::Backup, true).is_ok());
     }
 
     #[test]
     fn urls_need_http_a_host_and_no_credentials() {
         let b = Bench::new();
         for ok in ["http://a/b", "https://a.b:8448/x?y=1#z", "https://h"] {
-            assert!(
-                load_with(&b, &format!("{ok}\n"), Kind::Url, true).is_ok(),
-                "{ok}"
-            );
+            assert!(check(&b, ok, Kind::Url, true).is_ok(), "{ok}");
         }
         for bad in [
             "ftp://a",
@@ -969,7 +825,7 @@ mod tests {
             "https://h/?x@y",
             "h/x",
         ] {
-            let err = load_with(&b, &format!("{bad}\n"), Kind::Url, false).unwrap_err();
+            let err = check(&b, bad, Kind::Url, false).unwrap_err();
             assert!(
                 err.message()
                     .ends_with("expected an http(s) URL without whitespace or credentials."),
@@ -978,21 +834,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_missing_file_or_a_symlink_is_refused() {
-        let b = Bench::new();
-        let file = b.paths.config_dir().join("x.list");
-        let err = load(b.paths.root(), &file, Kind::Backup, false).unwrap_err();
-        assert_eq!(
-            err.message(),
-            format!("{} is missing or is not a regular file.", file.display())
-        );
-        write_list(&b, "real.list", "/a\n");
-        std::os::unix::fs::symlink(b.paths.config_dir().join("real.list"), &file).unwrap();
-        assert!(load(b.paths.root(), &file, Kind::Backup, false).is_err());
-    }
-
-    const TOML_LISTS: &str = "[backup]\ntargets = [\"/srv\"]\n\n[healthcheck]\nurls = [\"https://h/x\"]\n\n[[compose]]\nfile = \"/opt/a/compose.yml\"\ndatabase = true\n\n[[compose]]\nfile = \"/opt/b/compose.yml\"\n";
+    const TOML_LISTS: &str = "[backup]\ntargets = [\"/srv\"]\n\n[healthcheck]\nurls = [\"https://h/x\"]\n\n[[compose]]\nfile = \"/opt/a/compose.yml\"\n\n[[compose]]\nfile = \"/opt/b/compose.yml\"\n";
 
     #[test]
     fn validate_reports_each_list_the_way_bash_does() {
@@ -1014,38 +856,6 @@ mod tests {
         b.write("opt/b/compose.yml", "");
         assert!(validate(&b.paths, &b.logger, true, false).is_ok());
         assert!(validate(&b.paths, &b.logger, true, true).is_err());
-    }
-
-    #[test]
-    fn the_obsolete_database_flag_is_read_and_ignored() {
-        let b = Bench::new();
-        b.write("etc/axiom/config.toml", TOML_LISTS);
-        assert_eq!(
-            entries_quiet(&b.paths, List::ManagedCompose, false).unwrap(),
-            ["/opt/a/compose.yml", "/opt/b/compose.yml"]
-        );
-        let table: toml::Table = TOML_LISTS.parse().unwrap();
-        assert_eq!(obsolete_database_flags(&table), 1);
-    }
-
-    #[test]
-    fn the_obsolete_flag_lines_are_removed_and_nothing_else() {
-        let text = "[[compose]]\nfile = \"/a/c.yml\"\ndatabase = true   # old\n\n[[compose]]\nfile = \"/b/c.yml\"\ndatabase=false\n";
-        let clean = without_database_flags(text).unwrap();
-        assert_eq!(
-            clean,
-            "[[compose]]\nfile = \"/a/c.yml\"\n\n[[compose]]\nfile = \"/b/c.yml\"\n"
-        );
-        assert_eq!(
-            without_database_flags(&clean),
-            None,
-            "nothing left to remove"
-        );
-        assert_eq!(
-            without_database_flags("database = true\n"),
-            None,
-            "a top-level key is not the flag"
-        );
     }
 
     #[test]
@@ -1092,11 +902,6 @@ mod tests {
                 "[[compose]]\nfile = \"/a/b.yml\"\nx = 1",
                 List::ManagedCompose,
                 "compose[1]: unknown key x.",
-            ),
-            (
-                "[[compose]]\nfile = \"/a/b.yml\"\ndatabase = \"yes\"",
-                List::ManagedCompose,
-                "compose[1]: database must be true or false.",
             ),
             (
                 "[[compose]]\nfile = \"/a/b.yml\"\n[[compose]]\nfile = \"/a/b.yml\"",

@@ -1,4 +1,4 @@
-//! Setup, config sync and migrate, installation check.
+//! Setup, config sync, installation check.
 
 use super::{
     Clock, Error, OwnerCheck, PRODUCTION_PATH, Paths, Result, Services, SystemRunner, Write,
@@ -25,14 +25,10 @@ pub(in crate::cli) fn setup(
     });
     crate::setup::setup(paths, &logger, &locks, owner, role)?;
     let roles = crate::roles::Roles::read(paths);
-    if enable_timers || !crate::units::foreign_present(paths, roles).is_empty() {
+    if enable_timers {
         crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
-        // V-087: units of other roles go before the own ones start.
-        crate::units::remove_foreign(paths, &runner, &logger, roles)?;
-        if enable_timers {
-            crate::units::enable(&runner, &logger, roles)?;
-        }
+        crate::units::enable(&runner, &logger, roles)?;
     }
     Ok(())
 }
@@ -75,23 +71,6 @@ pub(in crate::cli) fn config_sync(
     crate::setup::config_sync(paths, &logger, &locks, owner)
 }
 
-/// `axiom config migrate`.
-pub(in crate::cli) fn config_migrate(
-    paths: &Paths,
-    owner: OwnerCheck,
-    debug: bool,
-    clock: &Clock,
-) -> Result<()> {
-    crate::cli::require_root(owner)?;
-    let (logger, locks) = bootstrap(paths, debug, clock)?;
-    let Some(_maintenance) = locks.maintenance()? else {
-        return Err(Error::failure(
-            "Another maintenance run is active; try again later.",
-        ));
-    };
-    crate::migrate::run(paths, &logger)
-}
-
 /// `axiom check`: prints every problem; failure if there is an error.
 pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Write) -> Result<()> {
     let missing = |tool: &str| crate::exec::require_tools(PRODUCTION_PATH, &[tool]).is_err();
@@ -101,7 +80,7 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     }
     if crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"]).is_ok() {
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
-        for warning in crate::units::switch_warnings(paths, &runner, services.config.roles()) {
+        for warning in crate::units::timer_warnings(&runner, services.config.roles()) {
             services.logger.warn(&warning);
         }
     }

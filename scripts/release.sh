@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
-# Builds the release files (V-004) and, with --publish, creates the GitHub
-# release. Run it by hand on the laptop, never on the server:
+# Builds the release files (V-004) locally, as a rehearsal. Run it by hand on
+# the laptop, never on the server:
 #
 #   scripts/release.sh 0.4.0              # build and checksum into dist/
-#   scripts/release.sh 0.4.0 --publish    # ... and create the GitHub release
+#
+# A release is made by the GitHub workflow "release" only: it signs the files
+# (V-193), and `self-update` takes no unsigned release (V-249).
 #
 # The files are named like `axiom --self-update` expects them:
 #   axiom-<arch> and axiom-<arch>.sha256
 # Needs: the musl targets (rustup, or on Fedora the rust-std-static-<target> packages), cargo-zigbuild with zig (pip install ziglang;
-# without it a musl-capable C compiler and a linker for aarch64 are needed), and gh for --publish.
+# without it a musl-capable C compiler and a linker for aarch64 are needed).
 set -euo pipefail
 
 version="${1:-}"
-publish="${2:-}"
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ -n "$publish" && "$publish" != "--publish" ]]; then
-    echo "Usage: scripts/release.sh X.Y.Z [--publish]" >&2
+if [[ $# -ne 1 ]] || [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Usage: scripts/release.sh X.Y.Z" >&2
     exit 2
 fi
 cd "$(dirname "$0")/.."
@@ -26,12 +27,6 @@ if [[ "$cargo_version" != "$version" ]]; then
 fi
 if [[ -n "$(git status --porcelain)" ]]; then
     echo "The working tree is not clean." >&2
-    exit 1
-fi
-awk -v v="$version" '/^## /{p=($2==v)} p' CHANGELOG.md >dist-notes.md
-if [[ $(wc -l <dist-notes.md) -le 2 ]]; then
-    rm -f dist-notes.md
-    echo "CHANGELOG.md has no section for $version." >&2
     exit 1
 fi
 # The commit was checked before it was pushed (hooks, make check); CI skips it.
@@ -64,11 +59,3 @@ done
 # The x86_64 file must run here: the same selftest the update runs.
 dist/axiom-x86_64 version
 ls -l dist
-
-if [[ -n "$publish" ]]; then
-    gh release create "v$version" dist/* --title "AXIOM $version" --notes-file dist-notes.md
-    rm -f dist-notes.md
-    echo "Release v$version created."
-else
-    echo "Built. Publish with: scripts/release.sh $version --publish"
-fi

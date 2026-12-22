@@ -33,8 +33,6 @@ Danach die beiden Dateien in `/etc/axiom/` ausfüllen (siehe [konfiguration.md](
 - `config.toml`: Einstellungen und Listen
 - `secrets.toml`: Geheimnisse (`BORG_PASSPHRASE`, `MATRIX_TOKEN`, …), Rechte 0600
 
-Kommt man von der Bash-Version, übernimmt `axiom config migrate` die alten `.conf`- und `.list`-Dateien einmalig (alles oder nichts, die alten Dateien wandern nach `pre-toml/`), und `axiom history import` das alte JSONL-Archiv (wiederholbar).
-
 ```sh
 axiom config validate        # Syntax, Rechte, Werte
 axiom lists validate         # Backup-Ziele, Compose-Dateien, URLs
@@ -45,7 +43,7 @@ axiom setup --role service-node --enable-timers  # Rolle wählen (am Terminal fr
 axiom status
 ```
 
-Takt und Monitor sind zwei systemd-Timer (jede Minute bzw. alle 10 Minuten). Alles Weitere, auch der Nachtlauf, hängt am Takt. Alte Cron-Zeilen der Bash-Version dürfen nicht nebenher laufen; `axiom check` meldet sie.
+Takt und Monitor sind zwei systemd-Timer (jede Minute bzw. alle 10 Minuten). Alles Weitere, auch der Nachtlauf, hängt am Takt.
 
 ## Raspberry Pi
 
@@ -63,16 +61,6 @@ axiom self-update --rollback   # zurück zur vorigen Datei (axiom.prev)
 
 Ersatzweg ohne Release: `axiom self-update --build` baut aus dem Quelltext (`SELF_UPDATE_REPO` und `SELF_UPDATE_BUILD_USER` in der Konfiguration, Rust unter einem normalen Benutzer).
 
-## Ein Release veröffentlichen (Laptop)
+## Ein Release veröffentlichen
 
-```sh
-# Version in Cargo.toml und CHANGELOG.md erhöhen, committen, dann:
-make release VERSION=0.1.4              # baut dist/ für beide Ziele
-make release VERSION=0.1.4 PUBLISH=1    # ... und erstellt das GitHub-Release
-```
-
-`scripts/release.sh` bricht ab, wenn der Arbeitsbaum nicht sauber ist, die Version in `Cargo.toml` nicht passt oder der Changelog keinen Abschnitt für diese Version hat; der Release-Text kommt aus diesem Abschnitt. Vor dem Bauen läuft `make check`. Tags und Releases setzt der Betreiber selbst.
-
-## Zurück zur Bash-Version
-
-Die Bash-Version bleibt im Repo `axiom-bash` (Tag und Historie). Der Rückweg: Timer deaktivieren, die alten Cron-Zeilen wieder einschalten, `/usr/local/bin/axiom` auf den Bash-Einstieg zurücklegen. Den Zustand vorher sichern; das Format der Zustandsdateien ist ein anderes.
+Version in `Cargo.toml` und `CHANGELOG.md` erhöhen, committen und pushen, dann auf GitHub unter Actions den Workflow **release** mit dieser Version starten. Er ist der einzige Weg: Er führt `make check` aus, baut beide Architekturen, signiert sie (ohne Signatur lehnt `self-update` ein Release ab, siehe `docs/betrieb.md`) und legt das Release an; der Release-Text kommt aus dem Changelog-Abschnitt. Tags und Releases löst der Betreiber selbst aus. `make release VERSION=X.Y.Z` baut nur zur Probe nach `dist/`.

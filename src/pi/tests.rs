@@ -18,31 +18,6 @@ fn sizes_are_shown_like_numfmt() {
 }
 
 #[test]
-fn the_environment_file_must_be_private() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("offsite-backup.env");
-    std::fs::write(
-        &file,
-        "# c\nSHOUTRRR_URL=\"matrix://x\"\nexport OTHER='1'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(
-        read_env(&file, "pull", false).unwrap_err(),
-        format!(
-            "offsite-pull: {} must not be accessible by group or others (use mode 0600).",
-            file.display()
-        )
-    );
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let env = read_env(&file, "pull", false).unwrap();
-    assert_eq!(env["SHOUTRRR_URL"], "matrix://x");
-    assert_eq!(env["OTHER"], "1");
-    assert!(read_env(&dir.path().join("none"), "scrub", false).is_err());
-}
-
-#[test]
 fn evidence_prunes_the_oldest_by_time_and_never_the_new_file() {
     use std::cell::Cell;
     let dir = tempfile::tempdir().unwrap();

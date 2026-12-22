@@ -8,6 +8,7 @@ use crate::monitor;
 use crate::notify::Level;
 use crate::testing::{Bench, fixture, section};
 use jiff::tz::TimeZone;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 const NOW: i64 = 1_796_899_100;
@@ -25,50 +26,6 @@ fn fail(key: &str) -> CheckResult {
 }
 
 // --- list and settings ---------------------------------------------------
-
-#[test]
-fn list_parses_entries_and_reports_the_last_problem() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("monitor.list");
-    std::fs::write(
-        &path,
-        "# comment\n\nhttp|Web|https://a.example/x|200 301|ok.*\ncontainer|db\nservice|crowdsec\nignore-container|^tmp-\nhttp|Bad|ftp://x\nbogus|x\n",
-    )
-    .unwrap();
-    let list = MonitorList::load(&path);
-    assert_eq!(list.http.len(), 1);
-    assert_eq!(list.http[0].codes, ["200", "301"]);
-    assert_eq!(list.containers, ["db"]);
-    assert_eq!(list.services, ["crowdsec"]);
-    assert!(list.ignore_containers.unwrap().is_match("tmp-1"));
-    assert_eq!(list.problem.as_deref(), Some("line 8: unknown entry type"));
-}
-
-#[test]
-fn list_rejects_invalid_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("monitor.list");
-    for (line, problem) in [
-        ("http|n|https://a|20", "invalid http entry"),
-        ("http|n|https://a|200|(", "invalid regular expression"),
-        ("container|-x", "invalid container entry"),
-        ("service|a b", "invalid service entry"),
-        ("ignore-container|", "invalid ignore-container entry"),
-    ] {
-        std::fs::write(&path, format!("{line}\n")).unwrap();
-        let list = MonitorList::load(&path);
-        assert_eq!(list.problem, Some(format!("line 1: {problem}")), "{line}");
-    }
-}
-
-#[test]
-fn missing_list_is_a_problem() {
-    let list = MonitorList::load(std::path::Path::new("/nonexistent/monitor.list"));
-    assert_eq!(
-        list.problem.as_deref(),
-        Some("/nonexistent/monitor.list is missing")
-    );
-}
 
 // --- state machine -------------------------------------------------------
 
@@ -412,14 +369,42 @@ fn server() -> Bench {
         );
     }
     let managed: Vec<String> = list.lines().map(str::to_owned).collect();
-    let legacy_dir = tempfile::tempdir().unwrap();
-    let legacy = legacy_dir.path().join("monitor.list");
-    std::fs::write(&legacy, fixture("monitor-list")).unwrap();
-    let config = format!(
-        "{}\n{}",
-        crate::migrate::render_lists(&[], &managed, &[]),
-        crate::migrate::render_monitor(&MonitorList::load(&legacy))
+    let mut config = String::from(
+        "[monitor]\nservices = [\"smartmontools\"]\nignore_container = \"nextcloud-aio-memories\"\n",
     );
+    for (name, url, pattern) in [
+        (
+            "Matrix",
+            "https://matrix.example.org/_matrix/client/versions",
+            "",
+        ),
+        (
+            "Matrix-Auth",
+            "https://matrix-auth.example.org/.well-known/openid-configuration",
+            "",
+        ),
+        (
+            "Matrix-RTC",
+            "https://matrix-rtc.example.org/livekit/jwt/healthz",
+            "",
+        ),
+        (
+            "Nextcloud",
+            "https://cloud.example.org/status.php",
+            "\"maintenance\":false",
+        ),
+    ] {
+        let _ = write!(
+            config,
+            "\n[[monitor.http]]\nname = \"{name}\"\nurl = \"{url}\"\ncodes = [200]\n"
+        );
+        if !pattern.is_empty() {
+            let _ = writeln!(config, "pattern = '{pattern}'");
+        }
+    }
+    for file in &managed {
+        let _ = write!(config, "\n[[compose]]\nfile = \"{file}\"\n");
+    }
     b.write("etc/axiom/config.toml", &config);
     // programs
     b.route("docker info", "ok\n");

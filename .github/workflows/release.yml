@@ -40,10 +40,12 @@ jobs:
           [ "$v" = "$VERSION" ] || { echo "Cargo.toml says $v" >&2; exit 1; }
           awk -v v="$VERSION" '/^## /{p=($2==v)} p' CHANGELOG.md > notes.md
           [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
-      - name: Lint and test
-        run: |
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --locked
+      - name: Tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-deny
+      - name: make check
+        run: make check
 
   build:
     runs-on: ubuntu-latest

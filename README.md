@@ -110,9 +110,7 @@ axiom help backup           # Detailhilfe zu einem Befehl
 ~~~sh
 make hooks     # einmalig: Pre-Push-Hook installieren
 make check     # fmt, clippy, nextest und cargo deny ausführen
-make mutants BASE=<Commit>   # optional: Mutationstests nur für den seit BASE geänderten Code (kein Release-Schritt)
-make mutants-all   # optional, einmal über Nacht: alle Mutanten (Stunden)
-make release VERSION=0.1.4   # Release-Artefakte in dist/ erstellen (PUBLISH=1 veröffentlicht das GitHub-Release)
+make release VERSION=0.1.4   # Release-Artefakte zur Probe lokal nach dist/ bauen
 ~~~
 
 Erforderlich sind rustup (Toolchain-Version siehe rust-toolchain.toml), cargo-nextest und cargo-deny (Installation über cargo install --locked cargo-nextest cargo-deny). Die Entwicklungsrichtlinien für das Repository sind in [CLAUDE.md](CLAUDE.md) dokumentiert.
