@@ -33,7 +33,7 @@ const SERVICE: &[Role] = &[Role::Service];
 const STORAGE: &[Role] = &[Role::Storage];
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 9] = [
+pub const SPECS: [Spec; 8] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -91,13 +91,6 @@ pub const SPECS: [Spec; 9] = [
         default_catchup: "6h",
         command: &["updates", "run", "--only", "system"],
         roles: STORAGE,
-    },
-    Spec {
-        name: "github-mirror",
-        default_expr: "every 1h at :17",
-        default_catchup: "0",
-        command: &["github-mirror", "run"],
-        roles: SERVICE,
     },
 ];
 

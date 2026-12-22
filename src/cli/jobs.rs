@@ -11,7 +11,6 @@ const JOBS: &[(&str, &[&str])] = &[
     ("disk-check", &["--boot"]),
     ("dyndns", &[]),
     ("health", &[]),
-    ("github-mirror", &[]),
     ("timeshift", &[]),
     ("storage", &[]),
     ("script", &[]),
@@ -27,7 +26,6 @@ const JOBS: &[(&str, &[&str])] = &[
 /// Read-only or setup forms of a job that stay silent when they fail.
 const QUIET: &[&[&str]] = &[
     &["dyndns", "status"],
-    &["github-mirror", "status"],
     &["versions", "tools"],
     &["timeshift", "status"],
     &["timeshift", "setup"],

@@ -131,7 +131,6 @@ Empty or missing means default. Ranges are checked by `axiom check --config`.
 | DynDNS and services | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, the hosts in `[[dyndns]]` (see [DynDNS](#dyndns)) |
 | Self-update | `GITHUB_TOKEN` (secret), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
 | Tick | `TICK_SYSTEMD_SCOPE` (on; jobs run in their own `systemd-run --scope`) |
-| GitHub mirror | `GITHUB_MIRROR_DIR` (`github-mirror` on the data disk), `GITHUB_MIRROR_MOUNT` (`DATA_MOUNT`; must be a mount, otherwise nothing runs), `GITHUB_TOKEN_FILE` (`/etc/axiom/github-token`, `chmod 600`, fine-grained token with Contents: Read and Metadata: Read) |
 
 The paths under `/mnt/…` are defaults; set your own.
 
@@ -200,7 +199,6 @@ The defaults are in the code; `schedule.conf` holds only deviations. A file with
 | `nightly` | 03:00 | 2 h |
 | `recovery-check` | every 10 minutes (:03) | – |
 | `dyndns` | every 5 minutes | – |
-| `github-mirror` | hourly (:17) | – |
 | `borg-check` | Sundays 06:00 | 24 h |
 | `tools-check` | 1st of Jan, Apr, Jul, Oct 07:00 | any |
 | own scripts ([below](#own-scripts)) | from the header of the script | from the header, else – |

@@ -6,9 +6,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Before the update
 - Coming from 0.9.1: the steps of 0.10.0 below apply.
+- GitHub mirror: it is no longer part of AXIOM. To keep it, put a script of your own in its place (a clone with `git clone --mirror` per repository) **and enter its folder as a backup target or in a service**; AXIOM no longer adds it by itself. Then delete `GITHUB_MIRROR_DIR`, `GITHUB_MIRROR_MOUNT` and `GITHUB_TOKEN_FILE` from `config.toml` and `/var/lib/axiom/github-mirror-state`. (V-307)
 
 ### Changed
 - **Schedule:** `axiom schedule` lists scripts in one block per folder below a line with its path. (V-304)
+- **GitHub mirror:** `axiom github-mirror`, its job and its settings are gone; a script of a few lines does the same. (V-307)
 
 ### Fixed
 - **Checks:** `axiom check` names an unknown setting once instead of twice.

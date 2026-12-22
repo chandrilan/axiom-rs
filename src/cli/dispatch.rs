@@ -56,7 +56,7 @@ pub(super) fn dispatch(
     // A bare command with a read-only answer gives it.
     if let [name] = words.as_slice()
         && let Some(sub) = match *name {
-            "aio" | "dyndns" | "github-mirror" | "timeshift" => Some("status"),
+            "aio" | "dyndns" | "timeshift" => Some("status"),
             "reboot" => Some("evaluate"),
             "updates" => Some(if pi_only { "simulate" } else { "check" }),
             _ => None,
@@ -208,7 +208,6 @@ pub(super) fn dispatch(
         | ["reboot", "run", "--test"]
         | ["dyndns", "update" | "status"]
         | ["dyndns", "update", "--force"]
-        | ["github-mirror", "run" | "status"]
         | ["script", _] => root_command(&words, paths, owner, debug, clock, out, err),
         ["backup", "coverage", "--ignore", path, reason] => finish(
             err,
@@ -703,11 +702,6 @@ pub(super) fn root_command(
             }
             ["updates", "pull"] => ops::updates_pull(&services, paths, clock).map(|()| true),
             ["script", name] => ops::script_run(&services, paths, clock, owner, name),
-            ["github-mirror", "run"] => ops::github_mirror_run(&services, paths, clock),
-            ["github-mirror", "status"] => {
-                crate::github_mirror::status(paths, clock.now, out);
-                Ok(true)
-            }
             ["dyndns", "update"] => ops::dyndns_update(&services, paths, clock, false),
             ["dyndns", "update", "--force"] => ops::dyndns_update(&services, paths, clock, true),
             ["dyndns", "status"] => {

@@ -10,7 +10,7 @@ Paths under `/mnt/…`, host names and dates in this document are examples; your
 systemd timers  axiom-tick.timer    (every minute)  ──►  axiom tick  ──►  starts due jobs
                 axiom-monitor.timer (every 10 min)  ──►  axiom monitor run (read only)
 
-Jobs of the tick: nightly · recovery-check · dyndns · borg-check · tools-check · github-mirror · your own scripts
+Jobs of the tick: nightly · recovery-check · dyndns · borg-check · tools-check · your own scripts
 ```
 
 Every minute the tick decides which jobs are due and starts them in their own `systemd-run --scope`. Every job holds locks: never two changing runs at once. If the maintenance lock is taken, a run is skipped or deferred, and the tick repeats it later.
@@ -115,8 +115,6 @@ axiom backup check --full        # full check
 ```
 
 The weekly run (`borg-check`, Sundays 06:00) includes a restore sample from the whole archive (`BORG_RESTORE_SAMPLE`). Practising a **complete restore** by hand remains your job (every six months). The repository on the Pi is a copy of the same repository with the same passphrase (`BORG_PASSPHRASE`); the passphrase itself is not on the Pi.
-
-**GitHub mirror:** if history is overwritten on GitHub or an unmerged branch is deleted, the old state stays in the mirror under `refs/axiom/previous/<time>/…`, and a message names repository and ref. To look at it: `git -C <GITHUB_MIRROR_DIR>/OWNER/REPO.git for-each-ref refs/axiom`.
 
 ## Total loss of the server
 

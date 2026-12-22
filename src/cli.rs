@@ -756,8 +756,6 @@ mod tests {
             &["dyndns", "update", "--force"],
             &["dyndns", "status"],
             &["script", "demo"],
-            &["github-mirror", "run"],
-            &["github-mirror", "status"],
         ] {
             let (code, out, err) = run_args(args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");

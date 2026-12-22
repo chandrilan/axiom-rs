@@ -1,4 +1,4 @@
-//! Reboot, `DynDNS` and the GitHub mirror.
+//! Reboot and `DynDNS`.
 
 use super::{
     Clock, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, Write, check_private_dirs,
@@ -84,30 +84,4 @@ pub(in crate::cli) fn dyndns_status(
 ) {
     let settings = crate::dyndns::Settings::from_config(&services.config);
     crate::dyndns::status(paths, clock.now, Some(&settings), out);
-}
-
-/// `axiom github-mirror run`.
-pub(in crate::cli) fn github_mirror_run(
-    services: &Services,
-    paths: &Paths,
-    clock: &Clock,
-) -> Result<bool> {
-    check_private_dirs(paths)?;
-    // The mirror directory is a backup target (V-152): while a maintenance
-    // run (nightly backup, updates) holds the lock, the mirror waits for the
-    // next hour instead of changing files under `borg create`.
-    let locks = Locks::open(paths.lock_dir())?;
-    let Some(_maintenance) = locks.maintenance()? else {
-        eprintln!("GitHub mirror skipped: a maintenance run is active; it runs again next hour.");
-        return Ok(true);
-    };
-    let settings = crate::github_mirror::Settings::from_config(&services.config);
-    let token = std::fs::read_to_string(&settings.token_file)
-        .ok()
-        .map(|t| t.trim().to_owned())
-        .filter(|t| !t.is_empty());
-    let fetch = crate::selfupdate::GithubFetch::new(token);
-    with_env(services, paths, clock, |env| {
-        crate::github_mirror::Mirror::new(env, &settings, &fetch).run()
-    })?
 }

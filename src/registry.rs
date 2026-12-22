@@ -351,12 +351,6 @@ pub const ITEMS: &[Item] = &[
         "result and failure count of an own script (one file per script, V-268)",
     ),
     item(
-        "github-mirror-state",
-        State,
-        "github-mirror",
-        "result of the last GitHub mirror run",
-    ),
-    item(
         "tool-versions",
         State,
         "tools",

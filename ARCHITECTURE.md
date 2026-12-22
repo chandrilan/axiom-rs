@@ -68,7 +68,6 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 | `borgcheck` | `backup check [--full\|--quick]`: check of the Borg repository, then a restore sample |
 | `progress` | Watches long Borg and AIO calls: state from `/proc`, alert after 30 minutes without progress, line in `status` |
 | `offsite` | Server side of the second copy: `offsite serve` (forced SSH command of the pull user, gives `rrsync` the real input and output; takes the result of the Pi with `axiom-result …`, `last-pi-result`) and `offsite check` |
-| `github_mirror` | `github-mirror`: bare copies of the GitHub repositories; overwritten or deleted refs stay under `refs/axiom/previous/` |
 | `ui`, `egg` | Terminal output: marks, colours, clock and live line only on a colour terminal, otherwise line by line; `egg` holds the silent Easter eggs (never in logs, messages, JSON) |
 | `roles` | Roles `service-node` and `storage-node`: mandatory keys, default jobs, timers, `check`, `status` |
 | `pi` | The jobs of the storage node as subcommands (`storage pull`, `storage scrub`, `disk-check --boot`); same configuration and same message channels as everywhere; `pi::message` formats the messages, `pi::pull` counts failures in `/var/lib/offsite-pull/failures` |
