@@ -94,6 +94,7 @@ impl Rig {
             now: NOW,
             zone: TimeZone::get("Europe/Berlin").unwrap(),
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         Mirror::new(&env, &self.settings, fetch).run().unwrap()
     }

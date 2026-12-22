@@ -8,8 +8,8 @@
 pub mod boot;
 pub mod status;
 
+use crate::aio::State as AioState;
 use crate::aio::control::Control;
-use crate::aio::{self, State as AioState};
 use crate::error::{Error, Result};
 use crate::exec::{Attempt, Command, LogOptions, Output, retry, run_or_stop};
 use crate::job::Env;
@@ -480,7 +480,10 @@ impl Recovery<'_> {
                 "unplanned-reboot",
                 Level::Alert(Why::ServiceDown),
                 "AXIOM detected an unplanned reboot",
-                "The server restarted without a planned reboot marker. Boot recovery verifies Docker, the data mounts, AIO and the managed services.",
+                &format!(
+                    "The server restarted without a planned reboot marker. Boot recovery verifies Docker, the data mounts{} the managed services.",
+                    self.env.and_aio()
+                ),
             );
             self.keep_evidence(boot, &reason, None);
         }
@@ -622,9 +625,12 @@ impl Recovery<'_> {
     /// Brings AIO into a verified running state, never issuing a control
     /// request from an unverified state.
     fn ensure_aio_running(&self, proof: &MaintenanceLock) -> bool {
+        if !self.env.aio {
+            return true;
+        }
         let logger = self.env.logger;
         let wait = self.waiting();
-        let inspect = || aio::inspect(self.env.runner, logger);
+        let inspect = || self.env.inspect_aio();
         let mut found = inspect();
         if found.state == AioState::Unavailable {
             logger.warn("Waiting for the AIO mastercontainer to start.");
@@ -667,7 +673,7 @@ impl Recovery<'_> {
             found = inspect();
         }
         match found.state {
-            AioState::Idle => true,
+            AioState::Idle | AioState::Off => true,
             AioState::Degraded => {
                 logger.warn(&format!(
                     "AIO is running in a degraded state: {}",
@@ -758,9 +764,9 @@ impl Recovery<'_> {
         if !self.check_mounts() {
             return false;
         }
-        let found = aio::inspect(self.env.runner, self.env.logger);
+        let found = self.env.inspect_aio();
         match found.state {
-            AioState::Idle => {}
+            AioState::Idle | AioState::Off => {}
             AioState::Degraded => self.env.logger.warn(&format!(
                 "AIO state after boot recovery: degraded ({}).",
                 found.reason
@@ -812,7 +818,8 @@ impl Recovery<'_> {
             );
         }
         let text = format!(
-            "The server restarted as planned{reason}. Docker, mounts, AIO and managed services were verified.{summary}"
+            "The server restarted as planned{reason}. Docker, mounts{} managed services were verified.{summary}",
+            self.env.and_aio()
         );
         if from_nightly {
             if !self.settle_nightly() {
@@ -884,7 +891,11 @@ impl Recovery<'_> {
             key,
             level,
             "AXIOM boot recovery is incomplete",
-            "Boot recovery could not verify every service, mount or AIO state. The evidence is preserved in the state and incident files; check the server.",
+            if self.env.aio {
+                "Boot recovery could not verify every service, mount or AIO state. The evidence is preserved in the state and incident files; check the server."
+            } else {
+                "Boot recovery could not verify every service or mount. The evidence is preserved in the state and incident files; check the server."
+            },
         );
         self.keep_evidence(boot, reason, None);
         Error::failure(reason)
@@ -1034,7 +1045,10 @@ impl Recovery<'_> {
                     self.env.notify.notify(
                         Level::Info,
                         "AXIOM boot recovery completed",
-                        "Docker, the data mounts, AIO and the managed services are verified after the boot.",
+                        &format!(
+                            "Docker, the data mounts{} the managed services are verified after the boot.",
+                            self.env.and_aio()
+                        ),
                         None,
                     );
                 }

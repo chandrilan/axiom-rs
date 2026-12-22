@@ -89,6 +89,7 @@ impl Rig {
             locks: &self.locks,
             hostname: "debian-server",
             timeshift,
+            aio: self.bench.aio(),
             skip: &[],
             maintenance_wait: Duration::from_millis(50),
             zone: TimeZone::UTC,
@@ -870,4 +871,25 @@ fn what_a_broken_off_night_collected_is_told_by_the_next_one() {
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert_eq!(sent[0].1, "AXIOM nightly run broke off before its report");
     assert_eq!(sent[1].0, Level::Info);
+}
+
+#[test]
+fn without_aio_the_night_has_no_aio_step() {
+    // V-298
+    let rig = rig(|_, _| 0);
+    rig.bench.without_aio();
+    assert_eq!(rig.nightly(true).run().unwrap(), Status::Ok);
+    let names: Vec<String> = rig.calls().iter().map(|c| c.join(" ")).collect();
+    assert_eq!(
+        names,
+        [
+            "updates pull",
+            "backup run",
+            "timeshift snapshot",
+            "updates run",
+            "reboot run"
+        ]
+    );
+    let sent = rig.bench.notify.sent();
+    assert!(!sent[0].2.contains("aio"), "{sent:?}");
 }

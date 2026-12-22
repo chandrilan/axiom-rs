@@ -148,6 +148,7 @@ impl Rig {
             now: NOW,
             zone: TimeZone::get("Europe/Berlin").unwrap(),
             nightly_run_id: None,
+            aio: self.bench.aio(),
         }
     }
 
@@ -516,5 +517,46 @@ fn inside_a_nightly_run_the_announcement_carries_the_night_report_in_the_layout(
             .contains("Restarting now; AIO and the services start again after boot."),
         "{}",
         sent[0].2
+    );
+}
+
+#[test]
+fn without_aio_only_the_managed_services_stop_for_the_reboot() {
+    // V-298
+    let (rig, base) = Rig::new(KERNEL);
+    rig.bench.without_aio();
+    let sim = Sim::new(base);
+    let (result, shown) = rig.run(&sim, false, true, None);
+    result.unwrap();
+    assert!(shown.contains("Reboot blocked: no"), "{shown}");
+    let calls = sim.calls();
+    assert!(calls.contains(&format!("docker compose -f {COMPOSE} down --timeout 300")));
+    assert!(calls.contains(&"systemctl reboot".to_owned()));
+    assert!(
+        !calls.iter().any(|c| c.contains("nextcloud-aio")),
+        "{calls:?}"
+    );
+    assert_eq!(
+        rig.bench.notify.sent()[0].2,
+        "Restarting now; the services start again after boot."
+    );
+}
+
+#[test]
+fn without_aio_a_failed_reboot_request_restores_the_services() {
+    let (rig, base) = Rig::new(KERNEL);
+    rig.bench.without_aio();
+    let mut sim = Sim::new(base);
+    sim.reboot_status = 1;
+    let (result, _) = rig.run(&sim, false, true, None);
+    assert!(result.unwrap_err().safe, "nothing is left to recover");
+    let calls = sim.calls();
+    assert!(calls.iter().any(|c| c.contains(" up -d")), "{calls:?}");
+    assert!(!calls.iter().any(|c| c.contains("nextcloud-aio")));
+    let (_, title, text) = rig.bench.notify.sent().pop().unwrap();
+    assert_eq!(title, "AXIOM reboot request failed");
+    assert!(
+        text.contains("The managed services are being restored."),
+        "{text}"
     );
 }

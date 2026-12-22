@@ -23,7 +23,8 @@ pub(crate) use files::file_epoch;
 pub(crate) use files::{HARD_RUN_LIMIT, borg_is_reading};
 pub use files::{RunKind, RunMarkerInfo, inspect_run_marker, inspect_run_marker_at};
 
-/// Containers that must always run (Nextcloud AIO core).
+/// Containers that must always run (Nextcloud AIO core), unless AIO is
+/// switched off.
 pub(crate) const AIO_CORE_CONTAINERS: [&str; 4] = [
     "nextcloud-aio-mastercontainer",
     "nextcloud-aio-apache",
@@ -113,6 +114,9 @@ pub struct Options {
     pub roles: crate::roles::Roles,
     /// `STORAGE_MOUNT`: the backup disk of a storage-node.
     pub storage_mount: Option<PathBuf>,
+    /// `AIO_ENABLED = false` (V-298): no AIO containers, no AIO backup and
+    /// no Nextcloud apps to watch.
+    pub without_aio: bool,
 }
 
 impl Options {
@@ -145,6 +149,7 @@ impl Options {
                 .to_owned(),
             roles: config.roles(),
             storage_mount: config.text("STORAGE_MOUNT").map(PathBuf::from),
+            without_aio: !config.aio_enabled(),
         }
     }
 }

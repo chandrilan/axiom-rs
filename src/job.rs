@@ -28,9 +28,31 @@ pub struct Env<'a> {
     pub zone: TimeZone,
     /// The id of the nightly run (`AXIOM_NIGHTLY_RUN_ID`), if one runs.
     pub nightly_run_id: Option<String>,
+    /// `AIO_ENABLED` (V-298): without Nextcloud AIO every AIO step is left
+    /// out and nothing waits for it.
+    pub aio: bool,
 }
 
 impl Env<'_> {
+    /// The state of Nextcloud AIO; [`State::Off`](crate::aio::State::Off)
+    /// without a look when this machine has none.
+    #[must_use]
+    pub fn inspect_aio(&self) -> crate::aio::Inspection {
+        crate::aio::inspect_if(self.aio, self.runner, self.logger)
+    }
+
+    /// "AIO and " at the start of a list in a message, nothing without AIO.
+    #[must_use]
+    pub fn aio_and(&self) -> &'static str {
+        if self.aio { "AIO and " } else { "" }
+    }
+
+    /// The end of a list in a message: ", AIO and", or " and" without AIO.
+    #[must_use]
+    pub fn and_aio(&self) -> &'static str {
+        if self.aio { ", AIO and" } else { " and" }
+    }
+
     /// The writer of incident and evidence files.
     #[must_use]
     pub fn recorder(&self) -> Recorder<'_> {

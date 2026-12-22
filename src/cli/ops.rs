@@ -157,6 +157,7 @@ pub(super) fn with_env<R>(
         now: clock.now,
         zone: clock.zone.clone(),
         nightly_run_id: std::env::var("AXIOM_NIGHTLY_RUN_ID").ok(),
+        aio: services.config.aio_enabled(),
     };
     Ok(job(&env))
 }

@@ -115,6 +115,7 @@ impl Rig {
             now: NOW,
             zone: TimeZone::get("Europe/Berlin").unwrap(),
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         let clock = || self.clock.fetch_add(10, Ordering::SeqCst);
         let sleep = |_: Duration| {};
@@ -776,6 +777,7 @@ fn wait_with(
         now: NOW,
         zone: TimeZone::get("Europe/Berlin").unwrap(),
         nightly_run_id: None,
+        aio: rig.bench.aio(),
     };
     let reads = AtomicI64::new(0);
     let clock = || clock(reads.fetch_add(1, Ordering::SeqCst));
@@ -989,4 +991,32 @@ fn a_failed_backup_does_not_leave_aio_stopped() {
             .iter()
             .any(|c| c.display() == START)
     );
+}
+
+/// Panics on any call: with AIO switched off nothing asks Docker (V-298).
+struct NoCalls;
+
+impl Runner for NoCalls {
+    fn run(&self, command: &Command) -> crate::error::Result<Output> {
+        panic!("unexpected call: {}", command.display());
+    }
+}
+
+#[test]
+fn without_aio_nothing_is_asked_stopped_started_or_waited_for() {
+    let rig = Rig::new();
+    rig.bench.without_aio();
+    rig.with(&NoCalls, |control, held| {
+        assert_eq!(control.inspect().state, State::Off);
+        assert!(control.is_running(), "nothing is left to recover");
+        assert!(control.wait_until_idle(3, Duration::ZERO, 0).ready);
+        assert!(control.stop(held).is_ok());
+        assert!(control.start(held.maintenance()).is_ok());
+        assert!(control.restore_aio(None).0, "no lock is needed either");
+        assert_eq!(control.start_after_failed_backup(held), None);
+        // A backup that did not happen is never a confirmed one.
+        assert_eq!(control.daily_backup(held).unwrap_err(), SWITCHED_OFF);
+    });
+    assert!(!rig.bench.paths.aio_success_file().exists());
+    assert!(rig.bench.notify.sent().is_empty());
 }

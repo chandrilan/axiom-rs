@@ -57,6 +57,7 @@ impl Rig {
             now: NOW,
             zone: TimeZone::UTC,
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         let sleep = |_: Duration| {};
         let clock = || NOW;
@@ -375,6 +376,7 @@ fn files_command_for_tests(rig: &Rig, reference: &str) -> String {
         now: NOW,
         zone: TimeZone::UTC,
         nightly_run_id: None,
+        aio: rig.bench.aio(),
     };
     let sleep = |_: Duration| {};
     let clock = || NOW;
@@ -456,4 +458,15 @@ fn leftover_keys_of_the_old_operation_are_named() {
     assert!(warning.contains("AIO_BORG_REPO"), "{warning}");
     let new = Config::with_values(vec![("BORG_REPO", text("/srv/borg"))]);
     assert_eq!(old_keys_warning(&new), None);
+}
+
+#[test]
+fn without_aio_the_check_does_not_wait_for_it() {
+    // V-298: the same machine answers "busy", nobody asks.
+    let rig = rig();
+    rig.bench.without_aio();
+    rig.bench
+        .route(OCC_STATUS, "maintenance: true\nneedsDbUpgrade: false\n");
+    rig.run(Some(Depth::Quick)).unwrap();
+    assert!(rig.record(REPOSITORY).contains("status=ok"));
 }

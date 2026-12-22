@@ -259,3 +259,17 @@ hostname = "home.example.org"
     assert_eq!(config.dyndns()[0].password, "secret-pw");
     assert!(config.unknown_keys().is_empty());
 }
+
+#[test]
+fn aio_is_on_unless_it_is_switched_off() {
+    // V-298: an existing configuration without the key changes nothing.
+    let with = |line: &str| {
+        let local = format!("{LOCAL}\n{line}\n");
+        Config::from_tables(&table(&local), &table(SECRET))
+            .unwrap()
+            .aio_enabled()
+    };
+    assert!(with(""));
+    assert!(with("AIO_ENABLED = true"));
+    assert!(!with("AIO_ENABLED = false"));
+}

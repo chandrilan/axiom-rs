@@ -40,6 +40,8 @@ pub enum Condition {
     RunMarkerPresent,
     /// Timeshift is enabled and installed.
     TimeshiftEnabled,
+    /// Nextcloud AIO runs on this machine (`AIO_ENABLED`, V-298).
+    AioEnabled,
 }
 
 /// One step of the night.
@@ -85,7 +87,7 @@ pub const STEPS: [StepDef; 7] = [
     StepDef {
         name: "aio-backup",
         args: &["aio", "backup"],
-        condition: Condition::Always,
+        condition: Condition::AioEnabled,
         limit: Some(Duration::from_hours(8)),
     },
     StepDef {
@@ -272,6 +274,8 @@ pub struct Nightly<'a> {
     pub hostname: &'a str,
     /// Whether the Timeshift step runs.
     pub timeshift: bool,
+    /// Whether the AIO backup step runs.
+    pub aio: bool,
     /// Steps switched off by `NIGHTLY_SKIP`.
     pub skip: &'a [String],
     /// How long the night waits for a maintenance run that holds the
@@ -494,6 +498,7 @@ impl Nightly<'_> {
             Condition::Always => true,
             Condition::RunMarkerPresent => self.marker_exists(),
             Condition::TimeshiftEnabled => self.timeshift,
+            Condition::AioEnabled => self.aio,
         }
     }
 

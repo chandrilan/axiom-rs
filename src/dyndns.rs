@@ -521,7 +521,7 @@ impl<'a> Dyndns<'a> {
             RunKind::None => {}
         }
         if self.has_docker {
-            let state = crate::aio::inspect(self.env.runner, self.env.logger).state;
+            let state = self.env.inspect_aio().state;
             if matches!(state, State::Busy | State::Restore) {
                 return Some(format!("Nextcloud AIO reports {state}"));
             }

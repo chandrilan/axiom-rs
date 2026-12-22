@@ -6,7 +6,7 @@
 //! lock that keeps other AXIOM jobs away. Stop and backup also need the
 //! exclusive lock of the `aio-borg` repository; start does not (V-180).
 
-use super::{Inspection, State, Wait, Waited, inspect};
+use super::{Inspection, SWITCHED_OFF, State, Wait, Waited};
 use crate::backup::DISK_MAX_PERCENT;
 use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, Output, Runner, run_or_stop, tail_lines};
@@ -205,7 +205,7 @@ impl<'a> Control<'a> {
     /// One inspection of AIO.
     #[must_use]
     pub fn inspect(&self) -> Inspection {
-        inspect(self.env.runner, self.env.logger)
+        self.env.inspect_aio()
     }
 
     /// Waits for an idle AIO (see [`Wait::until_idle`]).
@@ -224,6 +224,12 @@ impl<'a> Control<'a> {
         stopped_allowed: u32,
         patient: bool,
     ) -> Waited {
+        if !self.env.aio {
+            return Waited {
+                ready: true,
+                last: self.inspect(),
+            };
+        }
         let elapsed = || self.started.elapsed();
         let wait = Wait {
             runner: self.env.runner,
@@ -291,6 +297,9 @@ impl<'a> Control<'a> {
     /// The reason why the stop was not confirmed.
     pub fn stop(&self, _held: Held<'_>) -> std::result::Result<String, String> {
         let state = self.inspect();
+        if state.state == State::Off {
+            return Ok(SWITCHED_OFF.to_owned());
+        }
         if state.state == State::Stopped {
             return if self.services_stopped() {
                 Ok("AIO service containers were already stopped; only the mastercontainer remains running.".to_owned())
@@ -345,6 +354,9 @@ impl<'a> Control<'a> {
     /// The reason why the start was not confirmed.
     pub fn start(&self, _proof: &MaintenanceLock) -> std::result::Result<String, String> {
         let state = self.inspect();
+        if state.state == State::Off {
+            return Ok(SWITCHED_OFF.to_owned());
+        }
         if state.state != State::Stopped {
             return Err(format!(
                 "AIO is not in a confirmed stopped state (state: {}); start was not requested.",
@@ -380,14 +392,15 @@ impl<'a> Control<'a> {
         managed: &Managed<'_>,
     ) -> (Inspection, std::result::Result<(), String>) {
         let state = self.inspect();
-        if state.state != State::Stopped {
+        let off = state.state == State::Off;
+        if !off && state.state != State::Stopped {
             let reason = format!(
                 "AIO service state is {}, not confirmed stopped.",
                 state.state
             );
             return (state, Err(reason));
         }
-        if !self.services_stopped() {
+        if !off && !self.services_stopped() {
             return (
                 state,
                 Err("At least one AIO service container is still running or could not be inspected."
@@ -428,7 +441,7 @@ impl<'a> Control<'a> {
             state = self.inspect();
         }
         let ok = match state.state {
-            State::Idle | State::Degraded => true,
+            State::Idle | State::Degraded | State::Off => true,
             State::Stopped => {
                 let started = match held {
                     Some(held) => self.start(held.maintenance()),
@@ -691,7 +704,7 @@ impl<'a> Control<'a> {
     /// doubt counts as not running).
     #[must_use]
     pub fn is_running(&self) -> bool {
-        matches!(self.inspect().state, State::Idle | State::Degraded)
+        self.inspect().state.ready()
     }
 
     /// V-176: a backup that failed or stayed unconfirmed must not leave AIO
@@ -1006,6 +1019,9 @@ impl<'a> Control<'a> {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::needless_pass_by_value)]
     pub fn daily_backup(&self, _held: Held<'_>) -> std::result::Result<String, String> {
+        if !self.env.aio {
+            return Err(SWITCHED_OFF.to_owned());
+        }
         let logger = self.env.logger;
         if let Some((_, reason)) = storage::disk_full(
             self.env.runner,

@@ -36,6 +36,7 @@ fn report(bench: &Bench, docker: bool) -> String {
         now: NOW,
         zone: TimeZone::UTC,
         has_docker: docker,
+        aio: bench.aio(),
         dyndns: None,
         roles: crate::roles::Roles::of(&[crate::roles::Role::Service]),
         mount: crate::pi::MOUNT,
@@ -347,4 +348,18 @@ fn open_health_findings_stand_in_the_status() {
     );
     let out = report(&bench, false);
     assert!(out.contains("health: 1 open finding(s)"), "{out}");
+}
+
+#[test]
+fn without_aio_the_status_says_so_and_names_no_aio_backup() {
+    // V-298
+    let bench = Bench::new();
+    bench.without_aio();
+    let text = report(&bench, true);
+    assert!(
+        text.contains("aio-state: off (Nextcloud AIO is switched off (AIO_ENABLED = false).)\n"),
+        "{text}"
+    );
+    assert!(!text.contains("last-successful-aio-backup"), "{text}");
+    assert!(text.contains("last-successful-backup: none"), "{text}");
 }

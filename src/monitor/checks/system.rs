@@ -101,7 +101,12 @@ pub(super) fn docker(ctx: &Ctx) -> Vec<CheckResult> {
     out.push(CheckResult::ok("docker:list"));
     let running: BTreeSet<&str> = lines(&ps.stdout).into_iter().collect();
     let mut core_down = Vec::new();
-    for name in AIO_CORE_CONTAINERS
+    let core: &[&str] = if ctx.options.without_aio {
+        &[]
+    } else {
+        &AIO_CORE_CONTAINERS
+    };
+    for name in core
         .iter()
         .copied()
         .chain(ctx.list.containers.iter().map(String::as_str))
@@ -113,7 +118,7 @@ pub(super) fn docker(ctx: &Ctx) -> Vec<CheckResult> {
         if name.starts_with("nextcloud-aio-") && running.contains("nextcloud-aio-borgbackup") {
             continue;
         }
-        if AIO_CORE_CONTAINERS.contains(&name) {
+        if core.contains(&name) {
             core_down.push(name);
             continue;
         }

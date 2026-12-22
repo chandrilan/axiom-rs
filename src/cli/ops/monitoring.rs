@@ -53,12 +53,18 @@ pub(in crate::cli) fn monitor_run(
     .step(false);
     // Without Docker there is nothing to inspect, and nothing changes.
     let aio = || {
-        if crate::exec::require_tools(PRODUCTION_PATH, &["docker"]).is_err() {
+        if services.config.aio_enabled()
+            && crate::exec::require_tools(PRODUCTION_PATH, &["docker"]).is_err()
+        {
             return monitor::AioState::Unknown;
         }
-        crate::aio::inspect(services.runner.as_ref(), &services.logger)
-            .state
-            .for_monitor()
+        crate::aio::inspect_if(
+            services.config.aio_enabled(),
+            services.runner.as_ref(),
+            &services.logger,
+        )
+        .state
+        .for_monitor()
     };
     let result = monitor::run(&prepared.ctx, &locks, &notifier, &services.logger, &aio);
     monitor::alive::call(
@@ -73,8 +79,11 @@ pub(in crate::cli) fn monitor_run(
 /// `axiom aio status`: prints the state and the reason; the answer says
 /// whether AIO is ready for maintenance.
 pub(in crate::cli) fn aio_status(services: &Services, out: &mut dyn Write) -> Result<bool> {
-    crate::exec::require_tools(PRODUCTION_PATH, &crate::aio::INSPECT_TOOLS)?;
-    let found = crate::aio::inspect(services.runner.as_ref(), &services.logger);
+    let enabled = services.config.aio_enabled();
+    if enabled {
+        crate::exec::require_tools(PRODUCTION_PATH, &crate::aio::INSPECT_TOOLS)?;
+    }
+    let found = crate::aio::inspect_if(enabled, services.runner.as_ref(), &services.logger);
     let _ = writeln!(out, "AIO state: {}", found.state);
     let _ = writeln!(out, "{}", found.reason);
     Ok(found.state.ready())

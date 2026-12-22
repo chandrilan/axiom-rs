@@ -398,6 +398,11 @@ impl<'a> Updates<'a> {
     pub(super) fn attempt_aio_backup(&mut self, proof: &MaintenanceLock) -> u8 {
         self.aio_status = AioBackup::NotRun;
         "AIO backup has not been attempted.".clone_into(&mut self.aio_reason);
+        if !self.env.aio {
+            self.aio_status = AioBackup::Off;
+            crate::aio::SWITCHED_OFF.clone_into(&mut self.aio_reason);
+            return 0;
+        }
         // V-151: the night has a step of its own for the AIO backup. What it
         // confirmed today is used; what it did not is not repeated here, so
         // that one hang does not stop the AIO backup and the updates alike.
@@ -487,6 +492,9 @@ impl<'a> Updates<'a> {
         use crate::error::Error;
         use crate::job::RunFailure;
         let early = |error: Error| RunFailure { error, safe: true };
+        if !self.env.aio {
+            return Err(early(Error::config(crate::aio::SWITCHED_OFF)));
+        }
         let lock = match self.locks.repository("aio-borg", Mode::Exclusive) {
             Ok(Some(lock)) => lock,
             Ok(None) => {
@@ -583,7 +591,7 @@ impl<'a> Updates<'a> {
             Err(Transaction::Failed)
         };
         self.phase("docker-stop");
-        self.aio_stopped = true;
+        self.aio_stopped = self.env.aio;
         let stopped = match self.docker_lock.as_ref().map(|lock| Held::new(proof, lock)) {
             Some(Ok(held)) => self.control().stop(held),
             _ => Err("AIO stop requires the AXIOM maintenance lock and exclusive aio-borg repository lock.".to_owned()),

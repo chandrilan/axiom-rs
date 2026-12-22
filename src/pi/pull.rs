@@ -111,10 +111,22 @@ fn numeric(value: Option<&&str>, digits: usize) -> Option<i64> {
         .flatten()
 }
 
+/// The time of the AIO backup: `Some(None)` from a server without Nextcloud
+/// AIO, which says so (`aio=off`, V-298); `None` if it is missing.
+#[allow(clippy::option_option)]
+fn aio_time(map: &BTreeMap<&str, &str>) -> Option<Option<i64>> {
+    if map.get("aio") == Some(&"off") {
+        Some(None)
+    } else {
+        numeric(map.get("aio_backup_timestamp"), 12).map(Some)
+    }
+}
+
 /// Judges the manifest of the transfer.
 ///
 /// # Errors
 /// The reason the transfer must not be accepted.
+#[allow(clippy::too_many_lines)]
 pub fn verify_manifest(
     text: Option<&str>,
     now: i64,
@@ -135,7 +147,7 @@ pub fn verify_manifest(
                 .all(|c| c.is_ascii_alphanumeric() || "T._-".contains(c))
     });
     let created = numeric(map.get("created_at"), 12);
-    let aio = numeric(map.get("aio_backup_timestamp"), 12);
+    let aio = aio_time(&map);
     let manual = numeric(map.get("manual_backup_timestamp"), 12);
     let max_age = match map.get("max_age_seconds") {
         None => None,
@@ -181,22 +193,25 @@ pub fn verify_manifest(
     let limit = max_age.unwrap_or(129_600);
     let mut stale = stale_field == "yes";
     let mut note = None;
-    if created - manual > limit || created - aio > limit {
+    if created - manual > limit || aio.is_some_and(|t| created - t > limit) {
         stale = true;
     }
     if stale {
         note = Some(format!(
-            "the server backups are older than the limit of {}: AXIOM {} old, AIO {} old",
+            "the server backups are older than the limit of {}: AXIOM {} old{}",
             crate::timefmt::duration(limit),
             crate::timefmt::duration(created - manual),
-            crate::timefmt::duration(created - aio)
+            aio.map_or_else(String::new, |t| format!(
+                ", AIO {} old",
+                crate::timefmt::duration(created - t)
+            ))
         ));
     }
     let shown = |t: i64| crate::timefmt::format_epoch(t, zone, "%Y-%m-%d %H:%M");
     let detail = format!(
-        "Server backups: AXIOM {}, AIO {}",
+        "Server backups: AXIOM {}{}",
         shown(manual),
-        shown(aio)
+        aio.map_or_else(String::new, |t| format!(", AIO {}", shown(t)))
     );
     let watchdog = match map.get("monitor_last_run").copied() {
         Some("none") => Some("the AXIOM monitor on the server has never recorded a run".to_owned()),

@@ -51,6 +51,7 @@ impl Rig {
             now: NOW,
             zone: TimeZone::UTC,
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         let missing = self.missing.clone();
         let has = move |name: &str| !missing.contains(&name);

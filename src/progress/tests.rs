@@ -114,6 +114,7 @@ fn a_watch_returns_the_result_and_leaves_no_progress_file_but_the_last_duration(
         now: 0,
         zone: TimeZone::UTC,
         nightly_run_id: None,
+        aio: bench.aio(),
     };
     let extra = || String::new();
     let spec = Spec {

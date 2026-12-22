@@ -1069,7 +1069,11 @@ impl<'a> Backup<'a> {
                 self.env.notify.notify_direct(
                     Level::Alert(Why::DataAtRisk),
                     "AXIOM backup not started: backup disk full",
-                    &format!("{} No services were stopped and no archive was created. Free space on the backup disk; the AIO backup is held back as well.", crate::error::sentence(&report)),
+                    &format!(
+                        "{} No services were stopped and no archive was created. Free space on the backup disk{}.",
+                        crate::error::sentence(&report),
+                        if self.env.aio { "; the AIO backup is held back as well" } else { "" }
+                    ),
                     None,
                 );
                 return Err(early(Error::failure(format!(

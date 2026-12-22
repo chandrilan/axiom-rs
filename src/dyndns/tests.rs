@@ -139,6 +139,7 @@ impl Rig {
             now,
             zone: TimeZone::get("Europe/Berlin").unwrap(),
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         let sleep = |_: Duration| {};
         Dyndns::new(&env, &self.settings, &self.locks, &sleep, docker).update(force)
@@ -727,4 +728,37 @@ fn a_host_name_with_odd_characters_never_reaches_the_request() {
         "the odd host name must not be sent"
     );
     assert!(rig.state("dyndns-state").contains("fail.inwx-"));
+}
+
+#[test]
+fn without_aio_its_state_blocks_no_action() {
+    // V-298: the same machine reports a restore, nobody asks.
+    let rig = Rig::new();
+    let net = Net::new();
+    let facts = Facts::none();
+    let sleep = |_: Duration| {};
+    let blocked = || {
+        let env = Env {
+            paths: &rig.bench.paths,
+            runner: &net,
+            logger: &rig.bench.logger,
+            notify: &rig.bench.notify,
+            history: None,
+            facts: &facts,
+            now: NOW,
+            zone: TimeZone::UTC,
+            nightly_run_id: None,
+            aio: rig.bench.aio(),
+        };
+        Dyndns::new(&env, &rig.settings, &rig.locks, &sleep, true).actions_blocked()
+    };
+    crate::aio::tests::answer(
+        &net.base,
+        "docker ps --filter health=starting --format {{.Names}}",
+        0,
+        "nextcloud-aio-nextcloud\n",
+    );
+    assert_eq!(blocked().as_deref(), Some("Nextcloud AIO reports busy"));
+    rig.bench.without_aio();
+    assert_eq!(blocked(), None);
 }

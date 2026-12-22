@@ -25,8 +25,18 @@ pub(in crate::cli) fn dry_run(
     let load = |list, check_paths| {
         Some(lists::entries_quiet(paths, list, check_paths).map_err(|e| e.message().to_owned()))
     };
+    let aio = services.config.aio_enabled();
+    if !aio
+        && matches!(
+            command,
+            Command::AioBackup | Command::AppsUpdate { now: true }
+        )
+    {
+        return Err(Error::config(crate::aio::SWITCHED_OFF));
+    }
     let locks = Locks::open(paths.lock_dir())?;
     let mut facts = Facts::quiet();
+    facts.aio = aio;
     facts.missing_tools = command
         .tools()
         .iter()

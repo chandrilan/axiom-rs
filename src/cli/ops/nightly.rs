@@ -87,6 +87,7 @@ pub(in crate::cli) fn status(
         now: clock.now,
         zone: clock.zone.clone(),
         has_docker: has_tool("docker"),
+        aio: services.config.aio_enabled(),
         dyndns: Some(&settings),
         roles: services.config.roles(),
         mount: services
@@ -212,6 +213,7 @@ pub(in crate::cli) fn nightly_run(
         locks: &locks,
         hostname: &hostname,
         timeshift,
+        aio: services.config.aio_enabled(),
         skip: &skip,
         maintenance_wait: latest_start_wait(&services.config, clock),
         zone: clock.zone.clone(),

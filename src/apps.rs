@@ -292,6 +292,14 @@ impl Apps<'_> {
     #[allow(clippy::too_many_lines)]
     pub fn run(&self, now_flag: bool) -> Result<()> {
         let logger = self.env.logger;
+        // V-298: the apps belong to the Nextcloud of AIO.
+        if !self.env.aio {
+            if now_flag {
+                return Err(Error::config(crate::aio::SWITCHED_OFF));
+            }
+            logger.debug("No Nextcloud app update: AIO is switched off.");
+            return Ok(());
+        }
         let (weekday, valid) = weekday(self.weekday_setting);
         if !valid {
             logger.warn(&format!(

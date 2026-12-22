@@ -58,7 +58,7 @@ AXIOM was built for **one** installation and is not generalized for arbitrary se
 |------|-------|
 | System | Debian-like with apt and systemd, x86_64 or aarch64, root |
 | Services | Docker Compose; backup with Borg |
-| Nextcloud | **AIO is required**: without it, recovery after boot waits and counts as unconfirmed |
+| Nextcloud | AIO is supported and expected; without Nextcloud set `AIO_ENABLED = false` |
 | Messages | Matrix is required; mail and ntfy are fallbacks only |
 | DynDNS | INWX only |
 | Off site | Raspberry Pi with a Btrfs disk that pulls over SSH |

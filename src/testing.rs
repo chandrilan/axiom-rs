@@ -26,6 +26,8 @@ pub struct Bench {
     #[allow(dead_code)]
     pub log: Buffer,
     pub history: History,
+    /// `AIO_ENABLED` of the environments built on this bench.
+    pub aio: std::sync::atomic::AtomicBool,
 }
 
 impl Bench {
@@ -50,7 +52,17 @@ impl Bench {
             logger,
             log,
             history,
+            aio: std::sync::atomic::AtomicBool::new(true),
         }
+    }
+
+    /// `AIO_ENABLED = false` (V-298).
+    pub fn without_aio(&self) {
+        self.aio.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn aio(&self) -> bool {
+        self.aio.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Writes `content` to `relative` below the root (parents are created).

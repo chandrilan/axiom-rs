@@ -30,6 +30,8 @@ pub struct Status<'a> {
     pub zone: TimeZone,
     /// Whether Docker is installed.
     pub has_docker: bool,
+    /// `AIO_ENABLED` (V-298).
+    pub aio: bool,
     /// The `DynDNS` settings, if the configuration was loaded.
     pub dyndns: Option<&'a dyndns::Settings>,
     /// The roles of this machine; a pure storage-node has no services,
@@ -188,6 +190,7 @@ impl Status<'_> {
             }
         }
         match self.age(&paths.aio_success_file(), "timestamp") {
+            _ if !self.aio => {}
             Some(age) => {
                 let _ = writeln!(out, "last-successful-aio-backup: {age}s ago");
             }
@@ -214,8 +217,8 @@ impl Status<'_> {
                 let _ = writeln!(out, "  {name}");
             }
         }
-        if self.has_docker {
-            let found = aio::inspect(self.runner, self.logger);
+        if self.has_docker || !self.aio {
+            let found = aio::inspect_if(self.aio, self.runner, self.logger);
             let _ = writeln!(out, "aio-state: {} ({})", found.state, found.reason);
         } else {
             let _ = writeln!(out, "aio-state: unknown (docker is not installed)");

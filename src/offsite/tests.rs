@@ -86,6 +86,7 @@ impl Rig {
             now: NOW,
             zone: TimeZone::UTC,
             nightly_run_id: None,
+            aio: self.bench.aio(),
         }
     }
 
@@ -782,4 +783,40 @@ fn a_refusal_on_the_second_day_in_a_row_is_an_alert() {
         rig.subjects(),
         vec!["AXIOM offsite transfer refused".to_owned()]
     );
+}
+
+#[test]
+fn without_aio_the_local_backup_alone_opens_the_gate() {
+    // V-298
+    let rig = rig();
+    std::fs::remove_file(rig.bench.paths.aio_success_file()).unwrap();
+    assert!(rig.with(|o| o.try_acquire().is_err()), "AIO is expected");
+    rig.bench.without_aio();
+    let text = rig.with(|o| {
+        let granted = o.try_acquire().ok().unwrap();
+        assert_eq!((granted.age, granted.stale), (3600, false));
+        let mut session = Session {
+            mounted: Vec::new(),
+            manifest: None,
+        };
+        o.write_manifest(&mut session, &granted, "1797000000")
+            .unwrap();
+        std::fs::read_to_string(session.manifest.clone().unwrap()).unwrap()
+    });
+    assert!(
+        text.contains("\naio=off\nmanual_backup_timestamp="),
+        "{text}"
+    );
+    assert!(!text.contains("aio_backup_"), "{text}");
+    // The other side takes exactly this manifest.
+    let judged = crate::pi::pull::verify_manifest(Some(&text), NOW, &TimeZone::UTC).unwrap();
+    assert!(!judged.stale && !judged.detail.contains("AIO"));
+    let state = rig.with(|o| o.state_answer(Some(PULL_USER), Some(STATE_REQUEST)));
+    assert_eq!(state.unwrap(), format!("busy=no backup={}", NOW - 3600));
+    let mut out = Vec::new();
+    rig.with(|o| o.check(true, &mut out)).unwrap();
+    assert!(!String::from_utf8(out).unwrap().contains("aio-borg"));
+
+    std::fs::remove_file(rig.bench.paths.backup_success_file()).unwrap();
+    assert!(rig.with(|o| o.try_acquire().is_err()), "the gate stays");
 }

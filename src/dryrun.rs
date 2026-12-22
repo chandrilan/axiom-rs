@@ -135,6 +135,8 @@ pub struct Facts {
     pub weekday: Option<(u8, u8)>,
     /// For `nightly`: whether the Timeshift step is part of the night.
     pub timeshift: Option<bool>,
+    /// `AIO_ENABLED` (V-298).
+    pub aio: bool,
     /// For `nightly`: the steps `NIGHTLY_SKIP` switches off.
     pub skip: Vec<String>,
     /// The retention of the backup: daily and monthly states kept.
@@ -161,6 +163,7 @@ impl Facts {
             settings: Ok(()),
             weekday: None,
             timeshift: None,
+            aio: true,
             skip: Vec::new(),
             keep: (crate::backup::KEEP_DAILY, crate::backup::KEEP_MONTHLY),
             mounts: ("/mnt/data-raid".to_owned(), "/mnt/data-backup".to_owned()),
@@ -426,7 +429,11 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
                 },
                 "take the exclusive lock 'aio-borg' (busy: alert and retry next run)".to_owned(),
                 "announce the restart before anything stops".to_owned(),
-                "stop AIO, then the managed services".to_owned(),
+                if facts.aio {
+                    "stop AIO, then the managed services".to_owned()
+                } else {
+                    "stop the managed services".to_owned()
+                },
                 format!("managed services stopped in reverse order ({})", names(&reversed(compose))),
                 "write the 'planned-reboot' marker and run 'systemctl reboot'; boot recovery starts everything again".to_owned(),
             ],
@@ -449,14 +456,22 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
                 "start the recorded service plan, or all managed services ({})",
                 names(compose)
             ),
-            "make sure AIO runs; never act on an unverified state".to_owned(),
+            if facts.aio {
+                "make sure AIO runs; never act on an unverified state".to_owned()
+            } else {
+                "Nextcloud AIO: skipped (AIO_ENABLED = false)".to_owned()
+            },
             format!(
-                "verify mounts, AIO and services ({} times {} s); record the boot",
+                "verify mounts{} services ({} times {} s); record the boot",
+                if facts.aio { ", AIO and" } else { " and" },
                 crate::recovery::VERIFY_ATTEMPTS,
                 crate::recovery::VERIFY_DELAY.as_secs()
             ),
         ],
         Command::AppsUpdate { now } => {
+            if !facts.aio {
+                return vec!["AIO_ENABLED = false: there is no Nextcloud of AIO, nothing happens".to_owned()];
+            }
             let mut plan = Vec::new();
             match (now, facts.weekday) {
                 (false, Some((0, _))) => plan.push(
@@ -497,11 +512,19 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
 /// The plan of `updates run`: only the stages the selected kinds have.
 fn update_steps(kinds: crate::updates::Kinds, facts: &Facts) -> Vec<String> {
     let mut steps = vec!["take the maintenance lock; the safety gate must be green".to_owned()];
+    if kinds.system && facts.aio {
+        steps.push(
+            "try the AIO daily backup (exclusive lock 'aio-borg'; a busy repository skips Docker updates)".to_owned(),
+        );
+    }
     if kinds.system {
         steps.extend([
-            "try the AIO daily backup (exclusive lock 'aio-borg'; a busy repository skips Docker updates)".to_owned(),
             "apt-get update and a simulated dist-upgrade; removals are allowed only for packages that the same plan replaces (V-089)".to_owned(),
-            "Docker and containerd updates only with a confirmed AIO backup and a local backup today".to_owned(),
+            if facts.aio {
+                "Docker and containerd updates only with a confirmed AIO backup and a local backup today".to_owned()
+            } else {
+                "Docker and containerd updates only with a local backup today".to_owned()
+            },
             "apt dist-upgrade, autoremove, clean".to_owned(),
         ]);
     }
@@ -513,7 +536,11 @@ fn update_steps(kinds: crate::updates::Kinds, facts: &Facts) -> Vec<String> {
         "final stages: {hub}image care, {} endpoint(s), WordPress",
         entries(facts.healthchecks.as_ref()).len()
     ));
-    steps.push("wait until Nextcloud AIO is idle; record the 'upd' event".to_owned());
+    steps.push(if facts.aio {
+        "wait until Nextcloud AIO is idle; record the 'upd' event".to_owned()
+    } else {
+        "record the 'upd' event".to_owned()
+    });
     steps
 }
 
@@ -534,6 +561,7 @@ fn nightly_steps(facts: &Facts) -> Vec<String> {
             Condition::TimeshiftEnabled if facts.timeshift != Some(true) => {
                 Some("disabled or not installed".to_owned())
             }
+            Condition::AioEnabled if !facts.aio => Some("AIO_ENABLED = false".to_owned()),
             _ => None,
         };
         if let Some(reason) = skipped {
@@ -548,6 +576,7 @@ fn nightly_steps(facts: &Facts) -> Vec<String> {
             "backup" => format!("{command}: a failure does not skip the later steps"),
             "timeshift" => format!("{command}: runs; a failure only warns"),
             "updates" => match facts.weekday {
+                _ if !facts.aio => format!("{command}: runs"),
                 Some((0, _)) => format!(
                     "{command}: runs; the Nextcloud app update is off (NEXTCLOUD_APP_UPDATE_WEEKDAY=0)"
                 ),
@@ -798,5 +827,28 @@ mod tests {
                 .render()
                 .contains("--test: a reboot without a reason is forced")
         );
+    }
+
+    #[test]
+    fn without_aio_no_plan_promises_an_aio_step() {
+        // V-298
+        let mut facts = Facts::quiet();
+        facts.aio = false;
+        facts.weekday = Some((6, 6));
+        let text = |command| build(command, &facts).render();
+        let night = text(Command::Nightly);
+        assert!(
+            night.contains("aio-backup: skipped (AIO_ENABLED = false)"),
+            "{night}"
+        );
+        assert!(!night.contains("Nextcloud app update"), "{night}");
+        let updates = text(updates(crate::updates::Kinds::ALL));
+        assert!(
+            updates.contains("only with a local backup today")
+                && !updates.contains("AIO daily backup"),
+            "{updates}"
+        );
+        assert!(!text(Command::RebootRun { test: false }).contains("stop AIO"));
+        assert!(text(Command::BootRecover).contains("verify mounts and services"));
     }
 }

@@ -166,6 +166,7 @@ pub const SCHEMA: &[Setting] = &[
     local("MONITOR_THRESHOLD", false, Type::Integer),
     local("MONITOR_REMIND_HOURS", false, Type::Integer),
     local("MONITOR_MAINT_GRACE_MINUTES", false, Type::Integer),
+    service_opt("AIO_ENABLED", Type::YesNo),
     service_opt("NEXTCLOUD_APP_UPDATE_WEEKDAY", Type::Integer),
     local("MISSED_RUN_HOURS", false, Type::Integer),
     local("MONITOR_BACKUP_MAX_HOURS", false, Type::Integer),

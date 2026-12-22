@@ -55,6 +55,9 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
 /// `axiom aio backup`.
 pub(in crate::cli) fn aio_backup(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
     use crate::updates::Updates;
+    if !services.config.aio_enabled() {
+        return Err(Error::config(crate::aio::SWITCHED_OFF));
+    }
     crate::exec::require_tools(PRODUCTION_PATH, DryCommand::AioBackup.tools())?;
     // V-150: a full repository check holds the AIO repository for hours.
     if let Some(reason) = crate::repohold::reason(paths, &clock.zone) {

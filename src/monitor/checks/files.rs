@@ -283,9 +283,11 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
             "no confirmed successful backup run is recorded",
         ));
     }
-    out.push(aio_backup(ctx, &aio_success));
+    if !ctx.options.without_aio {
+        out.push(aio_backup(ctx, &aio_success));
+        out.extend(apps_deferred(ctx));
+    }
     out.extend(archives_saved(ctx));
-    out.extend(apps_deferred(ctx));
     out.push(restore_mount(ctx));
     out
 }

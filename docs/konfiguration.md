@@ -66,7 +66,8 @@ Empty or missing means default. Ranges are checked by `axiom check --config`.
 | Nightly run | `NIGHTLY_SKIP` (empty; steps to leave out, comma separated: `timeshift`, `reboot`; backup, update and recovery cannot be switched off), `NIGHTLY_LATEST_START` (05:00; after this the run no longer waits for another maintenance run), `NIGHTLY_WARN_AT` (08:00; a run started before that and still active is reported by the monitor; there is no hard stop), `NIGHTLY_RUNTIME_WARN_FACTOR` (3; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (120; 10–720): beyond this the monitor alerts, unless `borg` is still reading (then only after 30 minutes of standstill or 12 hours), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Monday … 7, 0 = off) |
 | Monitor limits | `MONITOR_BACKUP_MAX_HOURS` (36; 6–720): maximum age of the backup, `MONITOR_TLS_MIN_DAYS` (14; 1–60): remaining certificate days, `MONITOR_MEMORY_MIN_MB` (300; 50–8192): free memory, `MONITOR_INODE_PERCENT` (90; 50–99): inode use; a value outside the range counts as not set |
 | Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = off; only for problems that endanger data), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120; a stopped AIO core without a run always alerts after 15 minutes), `LOAD_MINUTES` (30; 10–720): how long the load must exceed the limit; `axiom monitor expect-load 3w --reason "Import"` allows twice the limit for that time |
-| Borg and AIO | `BORG_RESTORE_SAMPLE` (yes); `BORG_REPO` is the repository of AIO |
+| Borg | `BORG_RESTORE_SAMPLE` (yes) |
+| Nextcloud AIO | `AIO_ENABLED` (yes), see [Without Nextcloud AIO](#without-nextcloud-aio) |
 | Timeshift | `TIMESHIFT_ENABLED` (empty: yes if `/etc/timeshift/timeshift.json` exists), `TIMESHIFT_SNAPSHOT_DIR` (`/mnt/data-backup/timeshift/snapshots`), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360), `TIMESHIFT_KEEP_DAILY` (3, at least 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: seconds before the 2nd, 3rd, 4th try of `timeshift --create`, at most six values from 1 to 7200) |
 | DynDNS and services | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, the hosts in `[[dyndns]]` (see [DynDNS](#dyndns)) |
 | Self-update | `GITHUB_TOKEN` (secret), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
@@ -185,6 +186,16 @@ alert_after = 3            # failures in a row before an alert; default 1
 `BORG_REPO` is the repository of AIO (`<backup mount>/<folder>/borg`); AXIOM writes its archives into it.
 
 - The AIO interface also lists the `<hostname>-*` archives: for a Nextcloud restore choose only `*-nextcloud-aio`.
+
+## Without Nextcloud AIO
+
+`AIO_ENABLED = false` in `config.toml` is for a server that does not run Nextcloud AIO. AXIOM then neither asks nor waits for it:
+
+- the AIO backup step of the night and the Nextcloud app updates are left out; `aio backup`, `start aio` and `stop aio` refuse, `start all` and `stop all` mean the services;
+- Docker updates and the offsite copy need only AXIOM's own backup;
+- recovery, reboot, Borg check and DynDNS go on without a look at AIO, and the monitor does not watch its containers and its backup.
+
+`BORG_REPO` keeps its form `<backup mount>/<folder>/borg`. `axiom check` warns if the switch and the machine contradict each other. The Pi must run a version that knows the switch before it is turned off.
 
 ## Upstream check (`[[monitor.upstream]]`)
 

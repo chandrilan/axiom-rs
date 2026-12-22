@@ -121,6 +121,7 @@ impl Rig {
             now: self.now,
             zone: TimeZone::UTC,
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         let sleep = |_: Duration| {};
         let clock = || self.now;
@@ -493,4 +494,15 @@ fn the_update_is_due_on_its_weekday_and_after_it_until_it_worked() {
     assert!(!is_due(day("2026-12-16"), 6, Some(day("2026-12-12"))));
     // Due again the next Saturday.
     assert!(is_due(day("2026-12-19"), 6, Some(day("2026-12-12"))));
+}
+
+#[test]
+fn without_aio_there_are_no_apps_to_update() {
+    // V-298: quiet at the end of the update run, an error by hand.
+    let rig = rig();
+    rig.bench.without_aio();
+    rig.run(None, false).unwrap();
+    let error = rig.run(None, true).unwrap_err();
+    assert_eq!(error.message(), crate::aio::SWITCHED_OFF);
+    assert!(rig.bench.notify.sent().is_empty());
 }

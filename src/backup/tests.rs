@@ -290,6 +290,7 @@ impl World {
             now: NOW,
             zone: TimeZone::get("Europe/Berlin").unwrap(),
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         let clock = || {
             let mut now = self.clock.lock().unwrap();

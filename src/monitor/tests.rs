@@ -2943,3 +2943,41 @@ fn healthcheck_urls_are_watched_without_a_second_entry() {
     assert_eq!(names, ["Matrix", "vault.example", "vault.example-2"]);
     assert!(list.problem.is_none());
 }
+
+#[test]
+fn without_aio_nothing_of_it_is_checked() {
+    // V-298
+    let b = server();
+    let with = context(&b, NOW, false);
+    assert!(
+        checks::collect(&with)
+            .iter()
+            .any(|r| r.key == "backup:aio-borg")
+    );
+    b.runner.route(
+        "docker ps --format {{.Names}}",
+        crate::exec::Output::exited(0, "caddy\n", ""),
+    );
+    std::fs::remove_file(b.paths.aio_success_file()).ok();
+    let ctx = std::sync::Arc::new(Ctx {
+        paths: b.paths.clone(),
+        runner: b.runner.clone(),
+        settings: Settings::default(),
+        list: MonitorList::from_config(&crate::lists::config_file(&b.paths)),
+        options: Options {
+            without_aio: true,
+            ..with.options.clone()
+        },
+        zone: berlin(),
+        now: NOW,
+        started_by_tick: false,
+        deadline: std::time::Duration::from_secs(30),
+    });
+    let results = checks::collect(&ctx);
+    assert!(
+        !results.iter().any(|r| r.key == "backup:aio-borg"),
+        "{results:?}"
+    );
+    assert!(!b.dir.path().join("var/lib/axiom/aio-core-down").exists());
+    assert!(results.iter().any(|r| r.key == "backup:manual-borg"));
+}

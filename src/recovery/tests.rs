@@ -96,6 +96,7 @@ impl Rig {
             now: NOW,
             zone: TimeZone::UTC,
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         let state = RunState::new(self.bench.paths.run_marker());
         let clock = || NOW;
@@ -1162,4 +1163,31 @@ fn a_night_that_broke_off_is_told_by_the_recovery_but_not_by_its_own_step() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].1, "AXIOM nightly run broke off before its report");
     assert!(sent[0].2.contains("- AXIOM Borg backup failed: status 2"));
+}
+
+#[test]
+fn without_aio_the_recovery_is_verified_and_does_not_wait_for_it() {
+    // V-298: before, the recovery waited minutes for the mastercontainer,
+    // kept the run marker and blocked the maintenance (V-275).
+    let rig = rig();
+    rig.bench.without_aio();
+    rig.record_boot(OLD_BOOT);
+    rig.bench.route("docker info", "Server: ...\n");
+    mounts_ok(&rig);
+    compose_ok(&rig, "web\ndb\n");
+    rig.run(false).unwrap();
+    assert_eq!(rig.sleeps.get(), 0);
+    assert!(!rig.bench.paths.run_marker().exists());
+    let sent = rig.bench.notify.sent();
+    let (_, title, text) = sent.last().unwrap();
+    assert_eq!(title, "AXIOM boot recovery completed");
+    assert_eq!(
+        text,
+        "Docker, the data mounts and the managed services are verified after the boot."
+    );
+    let calls = rig.bench.runner.calls();
+    assert!(
+        !calls.iter().any(|c| c.display().contains("nextcloud-aio")),
+        "{calls:?}"
+    );
 }

@@ -32,8 +32,13 @@ impl Target {
         }
     }
 
-    fn aio(self) -> bool {
-        self != Self::Services
+    /// Whether AIO is part of the switch: with `AIO_ENABLED = false` `all`
+    /// leaves it out and `aio` alone is an error (V-298).
+    fn with_aio(self, enabled: bool) -> Result<bool> {
+        if self == Self::Aio && !enabled {
+            return Err(Error::config(crate::aio::SWITCHED_OFF));
+        }
+        Ok(enabled && self != Self::Services)
     }
 
     fn services(self) -> bool {
@@ -50,6 +55,8 @@ pub(in crate::cli) fn switch(
     target: Target,
     out: &mut dyn Write,
 ) -> Result<()> {
+    // V-298: `all` means the services where AIO is switched off.
+    let aio = target.with_aio(services.config.aio_enabled())?;
     crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
     let locks = Locks::open(paths.lock_dir())?;
     let proof = locks.maintenance()?.ok_or_else(|| {
@@ -89,7 +96,7 @@ pub(in crate::cli) fn switch(
             if target.services() {
                 failed |= projects(&["up", "-d"], &compose, &mut lines);
             }
-            if target.aio() {
+            if aio {
                 if control.inspect().state.ready() {
                     lines.push("ok:     AIO is already running.".to_owned());
                 } else {
@@ -103,7 +110,7 @@ pub(in crate::cli) fn switch(
                 }
             }
         } else {
-            if target.aio() {
+            if aio {
                 let stopped = (|| {
                     let lock = locks
                         .repository("aio-borg", Mode::Exclusive)
@@ -159,5 +166,21 @@ fn hold_or_release(paths: &Paths, clock: &Clock, start: bool, target: Target, ou
                 Target::All => "all",
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Target;
+
+    #[test]
+    fn without_aio_all_means_the_services_and_aio_alone_is_an_error() {
+        // V-298
+        assert!(Target::All.with_aio(true).unwrap());
+        assert!(Target::Aio.with_aio(true).unwrap());
+        assert!(!Target::Services.with_aio(true).unwrap());
+        assert!(!Target::All.with_aio(false).unwrap());
+        assert!(!Target::Services.with_aio(false).unwrap());
+        assert_eq!(Target::Aio.with_aio(false).unwrap_err().exit_code(), 3);
     }
 }

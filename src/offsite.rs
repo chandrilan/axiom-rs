@@ -88,7 +88,8 @@ fn busy(reason: impl Into<String>) -> Refusal {
 /// What a granted gate holds until the session ends.
 pub struct Granted {
     pub locks: Vec<Lock>,
-    pub aio: Confirmed,
+    /// `None` where AIO is switched off: the local backup alone counts.
+    pub aio: Option<Confirmed>,
     pub manual: Confirmed,
     pub stale: bool,
     pub age: i64,
@@ -327,13 +328,19 @@ impl Offsite<'_> {
             return Err(refusal);
         }
         let now = (self.clock)();
-        let aio = read_marker(
-            &self.env.paths.aio_success_file(),
-            "aio-borg",
-            self.hostname,
-            now,
-            self.owner,
-        );
+        let aio = self
+            .env
+            .aio
+            .then(|| {
+                read_marker(
+                    &self.env.paths.aio_success_file(),
+                    "aio-borg",
+                    self.hostname,
+                    now,
+                    self.owner,
+                )
+            })
+            .transpose();
         let manual = read_marker(
             &self.env.paths.backup_success_file(),
             "axiom-backup",
@@ -348,7 +355,10 @@ impl Offsite<'_> {
                 return Err(refusal);
             }
         };
-        let age = now - aio.timestamp.min(manual.timestamp);
+        let oldest = aio
+            .as_ref()
+            .map_or(manual.timestamp, |a| a.timestamp.min(manual.timestamp));
+        let age = now - oldest;
         let limit = i64::try_from(self.settings.max_age).unwrap_or(i64::MAX);
         let stale = age > limit;
         let mut notes = Vec::new();
@@ -532,8 +542,18 @@ impl Offsite<'_> {
         granted: &Granted,
         monitor_last_run: &str,
     ) -> std::result::Result<(), String> {
+        // V-298: without AIO there is no time to compare.
+        let aio = granted.aio.as_ref().map_or_else(
+            || "aio=off\n".to_owned(),
+            |a| {
+                format!(
+                    "aio_backup_timestamp={}\naio_backup_run_id={}\n",
+                    a.timestamp, a.run_id
+                )
+            },
+        );
         let text = format!(
-            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nshared_repository=yes\naio_folder={}\nmax_age_seconds={}\nmax_session_seconds={}\naio_backup_timestamp={}\naio_backup_run_id={}\nmanual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
+            "format=1\nsession_id={}\ncreated_at={}\nhostname={}\ngate=passed\nstale={}\nshared_repository=yes\naio_folder={}\nmax_age_seconds={}\nmax_session_seconds={}\n{aio}manual_backup_timestamp={}\nmanual_backup_run_id={}\nmonitor_last_run={monitor_last_run}\n",
             self.env.logger.run_id().as_str(),
             (self.clock)(),
             self.hostname,
@@ -541,8 +561,6 @@ impl Offsite<'_> {
             self.settings.aio_folder,
             self.settings.max_age,
             self.settings.max_session,
-            granted.aio.timestamp,
-            granted.aio.run_id,
             granted.manual.timestamp,
             granted.manual.run_id,
         );
@@ -688,7 +706,11 @@ impl Offsite<'_> {
             read_marker(&file, id, self.hostname, now, self.owner)
                 .map_or(0, |marker| marker.timestamp)
         };
-        let backup = stamp(self.env.paths.aio_success_file(), "aio-borg");
+        let backup = if self.env.aio {
+            stamp(self.env.paths.aio_success_file(), "aio-borg")
+        } else {
+            stamp(self.env.paths.backup_success_file(), "axiom-backup")
+        };
         Some(format!(
             "busy={} backup={backup}",
             if busy { "yes" } else { "no" }
@@ -1188,6 +1210,7 @@ impl Offsite<'_> {
     ///
     /// # Errors
     /// The number of problems, when there are any.
+    #[allow(clippy::too_many_lines)]
     pub fn check(&self, has_rrsync: bool, out: &mut dyn std::io::Write) -> Result<()> {
         let mut lines: Vec<Line> = Vec::new();
         let mut add = |level: &'static str, text: String| lines.push(Line { level, text });
@@ -1206,7 +1229,10 @@ impl Offsite<'_> {
         for (id, file) in [
             ("aio-borg", self.env.paths.aio_success_file()),
             ("axiom-backup", self.env.paths.backup_success_file()),
-        ] {
+        ]
+        .into_iter()
+        .filter(|(id, _)| self.env.aio || *id != "aio-borg")
+        {
             match read_marker(&file, id, self.hostname, now, self.owner) {
                 Ok(marker) => {
                     let age = now - marker.timestamp;

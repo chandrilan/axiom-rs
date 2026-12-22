@@ -4,7 +4,7 @@
 //! The check holds the exclusive repository lock. A check that cannot run (repository busy, AIO active, mount missing) is recorded
 //! as `deferred`, reported and never counts as a success.
 
-use crate::aio::{State, inspect};
+use crate::aio::State;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, Output, run_or_stop, stopped_reason, tail_lines};
@@ -364,7 +364,7 @@ impl<'a> BorgCheck<'a> {
     fn wait_for_aio(&self) -> std::result::Result<(), String> {
         let mut last_note: Option<i64> = None;
         for attempt in 1..=self.attempts {
-            let found = inspect(self.env.runner, self.env.logger);
+            let found = self.env.inspect_aio();
             match found.state {
                 State::Busy | State::Unknown => {
                     let now = (self.clock)();

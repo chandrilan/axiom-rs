@@ -106,6 +106,8 @@ impl Kinds {
 /// How far the AIO backup of this run got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AioBackup {
+    /// This machine has no AIO (V-298); the local backup alone decides.
+    Off,
     NotRun,
     /// The AIO Borg repository was busy.
     Blocked,
@@ -120,6 +122,7 @@ impl AioBackup {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Off => "off",
             Self::NotRun => "not-run",
             Self::Blocked => "blocked",
             Self::Confirmed => "confirmed",
@@ -311,8 +314,10 @@ impl<'a> Updates<'a> {
         self.freshness().today
     }
 
+    /// Nothing of AIO stands in the way of a Docker update: its backup is
+    /// confirmed, or there is no AIO.
     fn aio_confirmed(&self) -> bool {
-        self.aio_status == AioBackup::Confirmed
+        matches!(self.aio_status, AioBackup::Confirmed | AioBackup::Off)
     }
 
     fn add_warning(&mut self, text: &str) {

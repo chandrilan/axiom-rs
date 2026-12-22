@@ -88,11 +88,16 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
         && crate::exec::require_tools(PRODUCTION_PATH, &["docker"]).is_ok()
     {
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
+        if let Some(warning) = crate::aio::switch_warning(&runner, services.config.aio_enabled()) {
+            services.logger.warn(&warning);
+        }
         let settings = crate::backup::Settings::from_config(&services.config);
         if let Ok(settings) = settings {
             let need = settings.keep_monthly.max(1) * 31;
             let need = need.max(settings.keep_daily);
-            if let Some(warning) = crate::aio::retention_warning(&runner, need) {
+            if services.config.aio_enabled()
+                && let Some(warning) = crate::aio::retention_warning(&runner, need)
+            {
                 services.logger.warn(&warning);
             }
         }

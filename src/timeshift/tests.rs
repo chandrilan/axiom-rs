@@ -64,6 +64,7 @@ impl World {
             now,
             zone,
             nightly_run_id: Some("20261210T030001-1".to_owned()),
+            aio: self.bench.aio(),
         }
     }
 

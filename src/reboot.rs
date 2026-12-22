@@ -114,9 +114,9 @@ pub fn evaluate(env: &Env<'_>, state: &RunState, has_docker: bool) -> Result<Eva
             .push("managed services were not restored (service state file exists)".to_owned());
     }
     if has_docker {
-        let aio = crate::aio::inspect(env.runner, env.logger);
+        let aio = env.inspect_aio();
         match aio.state {
-            State::Idle => {}
+            State::Idle | State::Off => {}
             State::Stopped | State::Unavailable => found.blockers.push(format!(
                 "AIO services are not running (state: {})",
                 aio.state
@@ -282,7 +282,10 @@ impl<'a> Reboot<'a> {
         self.env.notify.notify(
             Level::Alert(Why::ActionNeeded("axiom reboot evaluate")),
             "AXIOM planned reboot aborted",
-            &format!("{detail} AIO and the managed services are restored; no reboot took place."),
+            &format!(
+                "{detail} {} managed services are restored; no reboot took place.",
+                if self.env.aio { "AIO and the" } else { "The" }
+            ),
             None,
         );
         RunFailure {
@@ -347,7 +350,10 @@ impl<'a> Reboot<'a> {
     /// The message before the restart: the Matrix server runs on this host,
     /// so a message after the stop could only go out by e-mail.
     fn announce(&self) {
-        const NOTE: &str = "Restarting now; AIO and the services start again after boot.";
+        let note = format!(
+            "Restarting now; {}the services start again after boot.",
+            self.env.aio_and()
+        );
         let subject = "AXIOM is restarting the server";
         if self.env.facts.active() {
             // The facts file lies below /run and is gone after the restart, so
@@ -357,7 +363,7 @@ impl<'a> Reboot<'a> {
             let (text, html) = crate::nightly::restart_announcement(
                 &self.env.facts.read(),
                 self.summary.as_deref(),
-                NOTE,
+                &note,
                 self.hostname.as_deref().unwrap_or(""),
                 &stamp,
             );
@@ -366,7 +372,7 @@ impl<'a> Reboot<'a> {
                 .notify_direct(Level::Info, subject, &text, html.as_deref());
             return;
         }
-        let mut text = NOTE.to_owned();
+        let mut text = note;
         if let Some(summary) = self.summary.as_deref().filter(|s| !s.is_empty()) {
             text.push_str("\n\n");
             text.push_str(summary);
@@ -509,7 +515,7 @@ impl<'a> Reboot<'a> {
         self.phase("reboot-aio-stop");
         // Set before the stop so a partially failed stop is restored by the
         // exit hook.
-        self.aio_stopped = true;
+        self.aio_stopped = self.env.aio;
         let stopped = match self.repository.as_ref().map(|lock| Held::new(proof, lock)) {
             Some(Ok(held)) => self.control().stop(held),
             _ => Err("AIO stop requires the AXIOM maintenance lock and exclusive aio-borg repository lock.".to_owned()),
@@ -557,7 +563,7 @@ impl<'a> Reboot<'a> {
             // No reboot: the exit hook restores AIO and the managed
             // services from the recorded state.
             self.managed.mark_stopped();
-            self.aio_stopped = true;
+            self.aio_stopped = self.env.aio;
             // A marker that stays is removed by the next recovery check once
             // it is older than the grace period; the alert says so.
             let marker_left = std::fs::remove_file(self.env.paths.planned_reboot_file()).is_err();
@@ -574,7 +580,8 @@ impl<'a> Reboot<'a> {
                 Level::Alert(Why::ActionNeeded("systemctl reboot")),
                 "AXIOM reboot request failed",
                 &format!(
-                    "systemctl reboot exited with status {status}. AIO and the managed services are being restored.{}",
+                    "systemctl reboot exited with status {status}. {} managed services are being restored.{}",
+                    if self.env.aio { "AIO and the" } else { "The" },
                     if marker_left {
                         " The planned-reboot marker could not be removed; the next recovery check removes it."
                     } else {

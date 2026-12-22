@@ -877,3 +877,21 @@ fn link() -> crate::pi::Link {
         ..crate::pi::Link::default()
     }
 }
+
+#[test]
+fn a_server_without_aio_sends_no_time_of_it() {
+    // V-298: only the explicit `aio=off` replaces the time.
+    let text = |created: i64, manual: i64| {
+        manifest(created, 0, manual, "")
+            .replace("aio_backup_timestamp=0\naio_backup_run_id=A\n", "aio=off\n")
+    };
+    let judge = |text: &str| verify_manifest(Some(text), NOW, &TimeZone::UTC);
+    let good = judge(&text(NOW - 60, NOW - 3600)).unwrap();
+    assert!(!good.stale);
+    assert_eq!(good.detail, "Server backups: AXIOM 2026-12-12 09:00");
+    let old = judge(&text(NOW - 60, NOW - 200_000)).unwrap();
+    assert!(old.stale);
+    assert!(!old.note.unwrap().contains("AIO"));
+    let missing = text(NOW - 60, NOW - 3600).replace("aio=off\n", "");
+    assert!(judge(&missing).is_err());
+}

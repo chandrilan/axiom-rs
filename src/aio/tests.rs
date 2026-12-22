@@ -601,3 +601,19 @@ fn a_stingy_policy_of_the_master_container_is_warned_about_a_generous_one_is_not
     assert!(inspect("BORG_APPEND_ONLY=true\n").is_none());
     assert!(inspect("BORG_APPEND_ONLY=false\n").is_some());
 }
+
+#[test]
+fn check_names_a_switch_that_contradicts_the_machine() {
+    // V-298
+    const NAMES: &str = "docker ps -a --format {{.Names}}";
+    let r = RoutedRunner::new();
+    assert_eq!(switch_warning(&r, true), None, "Docker gives no answer");
+    answer(&r, NAMES, 0, "caddy\nnextcloud-aio-mastercontainer\n");
+    assert_eq!(switch_warning(&r, true), None);
+    let off = switch_warning(&r, false).unwrap();
+    assert!(off.starts_with("AIO_ENABLED is false, but"), "{off}");
+    answer(&r, NAMES, 0, "caddy\n");
+    assert_eq!(switch_warning(&r, false), None);
+    let on = switch_warning(&r, true).unwrap();
+    assert!(on.contains("set AIO_ENABLED = false"), "{on}");
+}

@@ -7,8 +7,8 @@
 # and rsync (with rrsync). .github/workflows/real-tests.yml runs it.
 #
 # Nextcloud AIO is left out. Two places stand in for it: scenario 2 runs small
-# containers that answer AXIOM's questions about AIO (boot recovery requires
-# AIO), and scenario 7 writes AIO's success marker by hand.
+# containers that answer AXIOM's questions about AIO (AIO_ENABLED is
+# on, as on a server with AIO), and scenario 7 writes AIO's success marker by hand.
 #
 # Scenario 8 also needs sshd, btrfs-progs and tc.
 #

@@ -18,6 +18,8 @@ pub(crate) mod tests;
 const MASTER: &str = "nextcloud-aio-mastercontainer";
 const CONFIG_JSON: &str = "/mnt/docker-aio-config/data/configuration.json";
 const BACKUP_MARKER: &str = "/mnt/docker-aio-config/data/daily_backup_running";
+/// The reason of [`State::Off`], and of a command that needs AIO.
+pub const SWITCHED_OFF: &str = "Nextcloud AIO is switched off (AIO_ENABLED = false).";
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
 const OCC_LIMIT: Duration = Duration::from_secs(30);
 
@@ -37,6 +39,8 @@ pub enum State {
     Unhealthy,
     Degraded,
     Idle,
+    /// `AIO_ENABLED = false`: this machine has no AIO (V-298).
+    Off,
 }
 
 impl State {
@@ -53,13 +57,15 @@ impl State {
             Self::Unhealthy => "unhealthy",
             Self::Degraded => "degraded",
             Self::Idle => "idle",
+            Self::Off => "off",
         }
     }
 
-    /// Maintenance may proceed: idle, or degraded in a non-core container.
+    /// Maintenance may proceed: idle, degraded in a non-core container, or
+    /// no AIO on this machine.
     #[must_use]
     pub fn ready(self) -> bool {
-        matches!(self, Self::Idle | Self::Degraded)
+        matches!(self, Self::Idle | Self::Degraded | Self::Off)
     }
 }
 
@@ -507,6 +513,39 @@ pub fn inspect(runner: &dyn Runner, logger: &Logger) -> Inspection {
     result
 }
 
+/// As [`inspect`], but without a single call where AIO is switched off.
+#[must_use]
+pub fn inspect_if(enabled: bool, runner: &dyn Runner, logger: &Logger) -> Inspection {
+    if enabled {
+        inspect(runner, logger)
+    } else {
+        verdict(State::Off, SWITCHED_OFF)
+    }
+}
+
+/// For `axiom check`: the switch and the machine contradict each other.
+/// Nothing if Docker gives no answer.
+#[must_use]
+pub fn switch_warning(runner: &dyn Runner, enabled: bool) -> Option<String> {
+    let Probe::Ok(names) = probe(
+        runner,
+        PROBE_LIMIT,
+        &["ps", "-a", "--format", "{{.Names}}"],
+        false,
+    ) else {
+        return None;
+    };
+    match (enabled, names.lines().any(|name| name == MASTER)) {
+        (true, false) => Some(format!(
+            "There is no container {MASTER}, but AXIOM expects Nextcloud AIO. Without AIO on this server set AIO_ENABLED = false; otherwise the updates, the reboot and the offsite copy wait for it."
+        )),
+        (false, true) => Some(format!(
+            "AIO_ENABLED is false, but the container {MASTER} exists: AXIOM neither backs up, stops nor watches Nextcloud AIO. Remove the container or set AIO_ENABLED = true."
+        )),
+        _ => None,
+    }
+}
+
 impl State {
     /// How the monitor treats this state.
     #[must_use]
@@ -596,6 +635,8 @@ impl Wait<'_> {
         for attempt in 1..=attempts {
             last = inspect(self.runner, self.logger);
             match last.state {
+                // `inspect` never answers `Off`; nothing to wait for either way.
+                State::Off => return Ok(Waited { ready: true, last }),
                 State::Idle => {
                     self.logger
                         .debug(&format!("AIO became idle after {attempt} inspection(s)."));

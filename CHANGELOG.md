@@ -2,6 +2,11 @@
 
 Jede Version hat dieselben Abschnitte: „Vor dem Update“ (was zu tun ist), „Neu“, „Geändert“ (verhält sich anders), „Behoben“, „Doku“, „Intern“. Ein Eintrag ist eine Zeile: Bereich, was sich ändert, Vorschlagsnummer.
 
+## 0.10.0 (offen)
+
+### Neu
+- **Nextcloud AIO:** `AIO_ENABLED = false` für einen Server ohne Nextcloud AIO; ohne die Einstellung bleibt alles, wie es ist. `axiom check` warnt, wenn Schalter und Maschine nicht zusammenpassen. Vor dem Ausschalten den Pi aktualisieren. (V-298)
+
 ## 0.9.1 (2026-12-22)
 
 ### Vor dem Update

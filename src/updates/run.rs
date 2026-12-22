@@ -427,11 +427,15 @@ impl Updates<'_> {
             let today = self.backup_today();
             if !self.aio_confirmed() || !today {
                 let yes = |value: bool| if value { "yes" } else { "no" };
-                return self.defer(&format!(
-                    "The plan contains Docker/containerd packages, which need a confirmed AIO backup and a confirmed backup from today (AIO backup: {}, backup of today: {}); all updates wait for the next run.",
-                    self.aio_status.as_str(),
-                    yes(today)
-                ));
+                return self.defer(&if self.env.aio {
+                    format!(
+                        "The plan contains Docker/containerd packages, which need a confirmed AIO backup and a confirmed backup from today (AIO backup: {}, backup of today: {}); all updates wait for the next run.",
+                        self.aio_status.as_str(),
+                        yes(today)
+                    )
+                } else {
+                    "The plan contains Docker/containerd packages, which need a confirmed backup from today (there is none); all updates wait for the next run.".to_owned()
+                });
             }
             self.phase("docker-maintenance-preflight");
             match self.docker_transaction(proof) {
@@ -502,18 +506,27 @@ impl Updates<'_> {
             ));
         }
         self.finish_marker();
+        let aio = if self.env.aio {
+            format!(
+                "AIO backup: {} ({}). ",
+                self.aio_status.as_str(),
+                self.aio_reason
+            )
+        } else {
+            String::new()
+        };
         self.report_completion(
             title,
             &format!(
-                "AIO backup: {} ({}). {} {} {}",
-                self.aio_status.as_str(),
-                self.aio_reason,
-                self.apply_reason,
-                policy.reason,
-                self.crowdsec_reason
+                "{aio}{} {} {}",
+                self.apply_reason, policy.reason, self.crowdsec_reason
             ),
         );
-        logger.info("Authorized apt updates completed; systemd and AIO health were verified.");
+        logger.info(if self.env.aio {
+            "Authorized apt updates completed; systemd and AIO health were verified."
+        } else {
+            "Authorized apt updates completed; systemd health was verified."
+        });
         Ok(())
     }
 }

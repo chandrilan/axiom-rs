@@ -48,6 +48,7 @@ impl Rig {
             now: NOW,
             zone: TimeZone::get("Europe/Berlin").unwrap(),
             nightly_run_id: None,
+            aio: self.bench.aio(),
         };
         run(&env, &self.locks, job, tick, OwnerCheck::Ignore).unwrap()
     }

@@ -219,6 +219,13 @@ impl Config {
         }
     }
 
+    /// `AIO_ENABLED` (V-298): whether this machine runs Nextcloud AIO; yes
+    /// unless switched off.
+    #[must_use]
+    pub fn aio_enabled(&self) -> bool {
+        self.flag("AIO_ENABLED") != Some(false)
+    }
+
     /// The roles of this machine (empty if `ROLES` is missing, which only a
     /// test configuration can be: a real one is rejected by `load`).
     #[must_use]
