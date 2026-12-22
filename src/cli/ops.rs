@@ -359,9 +359,9 @@ mod grade_tests {
             grade_unreported(&paths, t, "backup run", "x").0,
             Level::Alert(UNREPORTED)
         );
-        assert_eq!(grade_unreported(&paths, t, "dyndns", "x").0, Level::Info);
+        assert_eq!(grade_unreported(&paths, t, "probe", "x").0, Level::Info);
         assert_eq!(
-            grade_unreported(&paths, t + day, "dyndns", "x").0,
+            grade_unreported(&paths, t + day, "probe", "x").0,
             Level::Alert(UNREPORTED)
         );
     }

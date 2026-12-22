@@ -79,10 +79,6 @@ fn only_configured_identity_values_of_three_or_more_characters_are_known() {
             Value::Text("https://matrix.example.org:8448/x".to_owned()),
         ),
         ("ADMIN_USER", Value::Text("al".to_owned())),
-        (
-            "CADDY_EXTRA_CONF",
-            Value::Text("/etc/caddy/extra".to_owned()),
-        ),
         ("MATRIX_TOKEN", Value::Text("secret-token-value".to_owned())),
     ]);
     let known = known_values(&config, &["short".to_owned(), "tiny".to_owned()]);

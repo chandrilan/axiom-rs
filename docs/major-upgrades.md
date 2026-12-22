@@ -79,8 +79,6 @@ Authelia follows SemVer but excludes beta features (OpenID Connect); breaking ch
 
 ## External services and accounts
 
-- **FRITZ!Box**: a FRITZ!OS update can change the SOAP answers (DynDNS reads the WAN address from them); afterwards `axiom dyndns status`.
-- **INWX and the address services**: changed or discontinued interfaces show up as DynDNS errors; read the provider's mails.
 - **Mail provider**: after a change, check SMTP target, login and the chain of message channels (Matrix, mail, file) with a test message.
 - **GitHub**: deploy keys and the release download of `self-update`; try them after changes of the login.
 

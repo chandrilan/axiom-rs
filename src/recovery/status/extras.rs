@@ -23,7 +23,6 @@ const SERVER_LOCKS: &[(&str, &str)] = &[
         "offsite session (the Pi fetches the backup)",
     ),
     ("monitor", "monitor run"),
-    ("dyndns", "DynDNS update"),
 ];
 
 /// The locks of the jobs on the Pi (`/run`).

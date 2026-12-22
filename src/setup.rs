@@ -40,11 +40,6 @@ const LISTS_TEMPLATE: &str = r#"
 # url = "https://matrix.example.org/_matrix/client/versions"
 # codes = [200]
 # pattern = ""
-#
-# [[dyndns]]                 # the password goes into secrets.toml under
-# name = "home"              # [dyndns] as `home = "..."`
-# user = "dyndns-user"
-# hostname = "home.example.org"
 "#;
 
 fn header(kind: Kind) -> &'static str {

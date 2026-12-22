@@ -82,7 +82,6 @@ pub(in crate::cli) fn status(
         lock_wait: LOCK_WAIT,
         style: crate::ui::Style::PLAIN,
     };
-    let settings = crate::dyndns::Settings::from_config(&services.config);
     let report = Status {
         paths,
         runner: services.runner.as_ref(),
@@ -91,7 +90,6 @@ pub(in crate::cli) fn status(
         zone: clock.zone.clone(),
         has_docker: has_tool("docker"),
         aio: services.config.aio_enabled(),
-        dyndns: Some(&settings),
         roles: services.config.roles(),
         mount: services
             .config

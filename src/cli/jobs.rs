@@ -9,7 +9,6 @@ const BARE_JOBS: &[&str] = &["nightly"];
 const JOBS: &[(&str, &[&str])] = &[
     ("backup", &[]),
     ("disk-check", &["--boot"]),
-    ("dyndns", &[]),
     ("health", &[]),
     ("timeshift", &[]),
     ("storage", &[]),
@@ -23,11 +22,7 @@ const JOBS: &[(&str, &[&str])] = &[
 ];
 
 /// Read-only or setup forms of a job that stay silent when they fail.
-const QUIET: &[&[&str]] = &[
-    &["dyndns", "status"],
-    &["timeshift", "status"],
-    &["timeshift", "setup"],
-];
+const QUIET: &[&[&str]] = &[&["timeshift", "status"], &["timeshift", "setup"]];
 
 /// The first words of the table, for the check against the help.
 #[cfg(test)]

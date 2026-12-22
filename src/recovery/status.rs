@@ -3,7 +3,6 @@
 //! reported, never an error.
 
 use crate::aio;
-use crate::dyndns;
 use crate::exec::{Command, Runner};
 use crate::lists::List;
 use crate::log::Logger;
@@ -32,8 +31,6 @@ pub struct Status<'a> {
     pub has_docker: bool,
     /// `AIO_ENABLED` (V-298).
     pub aio: bool,
-    /// The `DynDNS` settings, if the configuration was loaded.
-    pub dyndns: Option<&'a dyndns::Settings>,
     /// The roles of this machine; a pure storage-node has no services,
     /// backup of its own or monitor to report.
     pub roles: crate::roles::Roles,
@@ -266,7 +263,6 @@ impl Status<'_> {
         for line in crate::progress::status_lines(paths, self.now) {
             let _ = writeln!(out, "{line}");
         }
-        dyndns::status(paths, self.now, self.dyndns, out);
         crate::scripts::status(paths, self.now, out);
         let _ = schedule.status(out);
     }

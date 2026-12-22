@@ -25,8 +25,6 @@ pub enum Type {
     MountOrOff,
     MatrixRoom,
     Url,
-    /// An address that gets credentials: https only.
-    HttpsUrl,
     Username,
     /// A non-negative TOML integer.
     Integer,
@@ -142,7 +140,6 @@ pub const SCHEMA: &[Setting] = &[
     // At least one message channel must be set up: `missing_channel` (V-302).
     local("EMAIL_ADDRESS", false, Type::Email),
     service_opt("ADMIN_USER", Type::Username),
-    service_opt("CADDY_EXTRA_CONF", Type::Path),
     local("MATRIX_URL", false, Type::Url),
     local("MATRIX_ROOM_INFO", false, Type::MatrixRoom),
     local("MATRIX_ROOM_ALERT", false, Type::MatrixRoom),
@@ -170,8 +167,6 @@ pub const SCHEMA: &[Setting] = &[
     service_secret("BORG_PASSPHRASE"),
     secret("MATRIX_TOKEN", false),
     secret("NTFY_TOKEN", false),
-    service_opt("LIVEKIT_ENV_FILE", Type::Path),
-    service_opt("LIVEKIT_COMPOSE_FILE", Type::Path),
     local("MONITOR_THRESHOLD", false, Type::Integer),
     local("MONITOR_REMIND_HOURS", false, Type::Integer),
     local("MONITOR_MAINT_GRACE_MINUTES", false, Type::Integer),
@@ -191,8 +186,6 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("TIMESHIFT_RETRY_PAUSES", Type::String),
     service_opt("TIMESHIFT_CREATE_LIMIT_MINUTES", Type::Integer),
     service_opt("TIMESHIFT_KEEP_WEEKLY", Type::Integer),
-    service_opt("DYNDNS_UPDATE_URL", Type::HttpsUrl),
-    service_opt("DYNDNS_ROUTER", Type::Hostname),
     local("SELF_UPDATE_BUILD_USER", false, Type::Username),
     local("SELF_UPDATE_REPO", false, Type::Path),
     local("TICK_SYSTEMD_SCOPE", false, Type::YesNo),

@@ -115,7 +115,7 @@ pub fn known_values(config: &Config, extra: &[String]) -> Vec<String> {
             Type::Hostname | Type::Email | Type::MatrixRoom | Type::Username => {
                 known.push(value.to_owned());
             }
-            Type::Url | Type::HttpsUrl => {
+            Type::Url => {
                 known.push(value.to_owned());
                 let rest = value.split_once("://").map_or(value, |(_, rest)| rest);
                 let host = rest.split(['/', ':']).next().unwrap_or("");
@@ -125,13 +125,6 @@ pub fn known_values(config: &Config, extra: &[String]) -> Vec<String> {
             }
             Type::String if setting.key.starts_with("USER_") => known.push(value.to_owned()),
             _ => {}
-        }
-    }
-    for host in config.dyndns() {
-        for value in [&host.user, &host.hostname] {
-            if value.chars().count() >= 3 {
-                known.push(value.clone());
-            }
         }
     }
     known.extend(extra.iter().filter(|v| v.chars().count() >= 5).cloned());
@@ -145,7 +138,7 @@ const fn type_word(ty: Type) -> &'static str {
         Type::Path => "path",
         Type::Mount | Type::MountOrOff => "mount",
         Type::MatrixRoom => "matrix-room",
-        Type::Url | Type::HttpsUrl => "url",
+        Type::Url => "url",
         Type::Username => "username",
         Type::Integer => "integer",
         Type::YesNo => "yesno",

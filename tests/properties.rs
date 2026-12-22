@@ -1,36 +1,11 @@
 //! Property tests (V-029) for the pure cores: any input, never a panic, and
 //! the rules that must hold for every input.
 
-use axiom::dyndns::addr::{valid_ipv4, valid_ipv6};
 use axiom::redact::Redactor;
 use axiom::schedule::{Catchup, Decision, Entry, Facts, Slot, decide};
 use proptest::prelude::*;
 
 proptest! {
-    #[test]
-    fn an_accepted_ipv4_is_a_public_address(value in "[0-9.]{0,20}") {
-        if valid_ipv4(&value) {
-            let parsed: std::net::Ipv4Addr = value.parse().expect("accepted text parses");
-            prop_assert!(!parsed.is_loopback() && !parsed.is_private() && !parsed.is_link_local());
-            prop_assert!(!parsed.is_unspecified() && !parsed.is_multicast());
-            prop_assert_eq!(parsed.to_string(), value);
-        }
-    }
-
-    #[test]
-    fn an_accepted_ipv6_is_a_global_unicast_address(value in "[0-9a-fA-F:]{0,45}") {
-        if valid_ipv6(&value) {
-            let parsed: std::net::Ipv6Addr = value.parse().expect("accepted text parses");
-            prop_assert!((0x2000..=0x3fff).contains(&parsed.segments()[0]));
-        }
-    }
-
-    #[test]
-    fn the_validators_never_panic(value in any::<String>()) {
-        let _ = valid_ipv4(&value);
-        let _ = valid_ipv6(&value);
-    }
-
     #[test]
     fn no_registered_secret_survives_redaction(
         secret in "[A-Za-z0-9]{6,24}",

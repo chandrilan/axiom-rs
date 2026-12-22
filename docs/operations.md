@@ -10,7 +10,7 @@ Paths under `/mnt/…`, host names and dates in this document are examples; your
 systemd timers  axiom-tick.timer    (every minute)  ──►  axiom tick  ──►  starts due jobs
                 axiom-monitor.timer (every 10 min)  ──►  axiom monitor run (read only)
 
-Jobs of the tick: nightly · recovery-check · dyndns · borg-check · your own scripts
+Jobs of the tick: nightly · recovery-check · borg-check · your own scripts
 ```
 
 Every minute the tick decides which jobs are due and starts them in their own `systemd-run --scope`. Every job holds locks: never two changing runs at once. If the maintenance lock is taken, a run is skipped or deferred, and the tick repeats it later.
@@ -279,7 +279,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
-| A pull breaks off after a long time (Pi: "Timeout, server … not responding") | Many routers disconnect briefly once a day and cut long transfers. Nothing to do: the next start continues after at most 15 minutes, only the third failure in a row is reported. If it happens often: `/var/lib/offsite-pull/evidence` on the Pi, the router's log, `grep -i dyndns /var/log/axiom/axiom.log` on the server |
+| A pull breaks off after a long time (Pi: "Timeout, server … not responding") | Many routers disconnect briefly once a day and cut long transfers. Nothing to do: the next start continues after at most 15 minutes, only the third failure in a row is reported. If it happens often: `/var/lib/offsite-pull/evidence` on the Pi, the router's log |
 | "Offsite transfer refused: … is missing" or "has too broad permissions" | AXIOM creates missing export directories and releases mounts left over from a killed session by itself; if the message stays, it names the real fault (owner, mode, file instead of directory). By hand: `sudo umount /srv/axiom-offsite-export/<directory>` |
 | Nightly report "The Pi runs AXIOM …, update the older one" | Update the older machine; the Pi names its version at every start, so the hint is gone after 15 minutes |
 

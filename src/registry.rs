@@ -342,8 +342,6 @@ pub const ITEMS: &[Item] = &[
         "tick",
         "the same for `tick --dry-run`",
     ),
-    item("dyndns-state", State, "dyndns", "last addresses sent"),
-    item("dyndns-quick", State, "dyndns", "quick-check cache"),
     item(
         "script-state-*",
         State,
@@ -506,7 +504,6 @@ pub const LOCKS: &[(&str, &str)] = &[
         "exclusive: the Borg repository (backup, borg check, updates, reboot, AIO backup, apps)",
     ),
     ("monitor", "one monitor run at a time"),
-    ("dyndns", "one DynDNS run at a time"),
     ("script-<name>", "one run of an own script at a time"),
     (
         "offsite-session",

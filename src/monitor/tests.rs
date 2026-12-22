@@ -944,7 +944,7 @@ fn tick_problems_and_missing_status() {
     );
     b.write(
         "var/lib/axiom/schedule-state",
-        "format=1\nnightly|2026-12-10T03:00|1796868001|missed|\ndyndns|2026-12-10T11:38|1796899081|started|\n",
+        "format=1\nnightly|2026-12-10T03:00|1796868001|missed|\nborg-check|2026-12-10T11:38|1796899081|started|\n",
     );
     let results = run_checks(&b, false);
     assert_eq!(
@@ -959,7 +959,7 @@ fn tick_problems_and_missing_status() {
         detail(&results, "schedule:nightly")
             .starts_with("the slot 2026-12-10T03:00 of nightly was missed")
     );
-    assert!(find(&results, "schedule:dyndns").ok);
+    assert!(find(&results, "schedule:borg-check").ok);
     assert!(results.iter().all(|r| !r.key.starts_with("script:")));
     // V-304: a script that should run and cannot.
     b.write("opt/scripts/bad.sh", "# axiom: time=x\n");
@@ -2068,17 +2068,17 @@ fn a_job_that_failed_the_last_time_is_reported_until_it_succeeds() {
     let b = server();
     let results = run_checks(&b, false);
     assert!(results.iter().all(|r| !r.key.starts_with("job:")));
-    crate::jobresult::record(&b.paths, "dyndns", 1, false, NOW - 7200);
+    crate::jobresult::record(&b.paths, "borg-check", 1, false, NOW - 7200);
     crate::jobresult::record(&b.paths, "previews", 0, false, NOW - 60);
     let results = run_checks(&b, false);
-    let text = detail(&results, "job:dyndns");
+    let text = detail(&results, "job:borg-check");
     assert!(
         text.contains("exit code 1") && text.contains("2 h ago"),
         "{text}"
     );
     assert!(find(&results, "job:previews").ok);
-    crate::jobresult::record(&b.paths, "dyndns", 0, false, NOW - 10);
-    assert!(find(&run_checks(&b, false), "job:dyndns").ok);
+    crate::jobresult::record(&b.paths, "borg-check", 0, false, NOW - 10);
+    assert!(find(&run_checks(&b, false), "job:borg-check").ok);
 }
 
 #[test]
@@ -2546,8 +2546,8 @@ fn a_failed_night_is_told_by_its_report_only_while_the_next_one_is_not_overdue()
     assert!(!fresh.ok && fresh.told);
     let old = night(27 * 3600);
     assert!(!old.ok && !old.told);
-    crate::jobresult::record(&b.paths, "dyndns", 1, true, NOW - 60);
-    assert!(find(&run_checks(&b, false), "job:dyndns").told);
+    crate::jobresult::record(&b.paths, "borg-check", 1, true, NOW - 60);
+    assert!(find(&run_checks(&b, false), "job:borg-check").told);
 }
 
 #[test]

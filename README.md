@@ -61,7 +61,6 @@ A home server with Docker needs constant care: backups must exist and be restora
 | 📊 **Monitoring** | Services, containers, endpoints, systemd failures every ten minutes; SMART, RAID, kernel log; alerts only for new or worse incidents |
 | 🩹 **Recovery** | After every boot or aborted run, brings back Docker, mounts, AIO and services |
 | 🔔 **Messages** | Matrix, mail or ntfy, and a file if nothing works; secrets are removed from every message |
-| 🌐 **DynDNS** | INWX or another dyndns2 provider, IPv4 and IPv6 independently |
 | 🗄️ **History** | Events and measurements in SQLite with a storage forecast |
 
 ## 🧩 Roles
@@ -85,7 +84,6 @@ AXIOM was built for **one** installation and is not generalized for arbitrary se
 | Nextcloud | AIO is supported and expected; without Nextcloud set `AIO_ENABLED = false` |
 | Disks | a separate, mounted backup disk; a data disk is optional |
 | Messages | at least one of Matrix, mail and ntfy |
-| DynDNS | providers with the dyndns2 protocol (default INWX) |
 | Off site | Raspberry Pi with a Btrfs disk that pulls over SSH |
 | Snapshots | Timeshift (optional) |
 | Updating AXIOM | `self-update` accepts only signed releases of this repository; [forks](docs/installation.md#forks) need their own key |

@@ -100,7 +100,7 @@ mod tests {
     fn a_later_run_replaces_the_earlier_one() {
         let (_dir, paths) = paths();
         record(&paths, "backup", 1, false, 100);
-        record(&paths, "dyndns", 0, false, 150);
+        record(&paths, "probe", 0, false, 150);
         record(&paths, "backup", 0, false, 200);
         assert_eq!(
             all(&paths),
@@ -112,7 +112,7 @@ mod tests {
                     told: false,
                 },
                 JobResult {
-                    job: "dyndns".into(),
+                    job: "probe".into(),
                     when: 150,
                     code: 0,
                     told: false,

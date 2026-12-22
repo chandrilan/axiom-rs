@@ -32,21 +32,10 @@ pub enum Value {
     List(Vec<String>),
 }
 
-/// One `[[dyndns]]` entry of `config.toml` with its password from the
-/// `[dyndns]` table of `secrets.toml`; empty fields are unset.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DyndnsHost {
-    pub name: String,
-    pub user: String,
-    pub hostname: String,
-    pub password: String,
-}
-
 /// The loaded and validated configuration.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
     values: BTreeMap<String, Value>,
-    dyndns: Vec<DyndnsHost>,
     unknown: Vec<(Kind, String)>,
 }
 
@@ -72,9 +61,6 @@ impl Config {
         let local = read_table(&dir.join("config.toml"), owner)?;
         let secret = read_table(&dir.join("secrets.toml"), owner)?;
         let config = Self::from_tables(&local, &secret)?;
-        for host in &config.dyndns {
-            redactor.register(&host.password);
-        }
         for (key, value) in &config.values {
             if find(key).is_some_and(|s| s.kind == Kind::Secret)
                 && let Value::Text(text) = value
@@ -97,7 +83,6 @@ impl Config {
                 match find(key) {
                     // The list tables of `config.toml` are not settings.
                     None if kind == Kind::Local && LIST_TABLES.contains(&key.as_str()) => {}
-                    None if key == "dyndns" => {}
                     None => config.unknown.push((kind, key.clone())),
                     Some(setting) if setting.kind != kind => problems.push(format!(
                         "{key}: belongs in {}, not in {}",
@@ -145,7 +130,6 @@ impl Config {
         {
             problems.push(format!("CONFIG_VERSION: expected {CONFIG_VERSION}"));
         }
-        config.dyndns = dyndns_hosts(local, secret, &mut problems);
         if problems.is_empty() {
             Ok(config)
         } else {
@@ -163,15 +147,8 @@ impl Config {
     pub(crate) fn with_values(pairs: Vec<(&str, Value)>) -> Self {
         Self {
             values: pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
-            dyndns: Vec::new(),
             unknown: Vec::new(),
         }
-    }
-
-    /// The `DynDNS` hosts in the order of the file.
-    #[must_use]
-    pub fn dyndns(&self) -> &[DyndnsHost] {
-        &self.dyndns
     }
 
     /// A text setting, if set.
@@ -254,74 +231,6 @@ impl Config {
     pub fn unknown_keys(&self) -> &[(Kind, String)] {
         &self.unknown
     }
-}
-
-/// Reads `[[dyndns]]` and the passwords of `[dyndns]`.
-fn dyndns_hosts(
-    local: &toml::Table,
-    secret: &toml::Table,
-    problems: &mut Vec<String>,
-) -> Vec<DyndnsHost> {
-    let empty = toml::Table::new();
-    let passwords = match secret.get("dyndns") {
-        None => &empty,
-        Some(toml::Value::Table(table)) => table,
-        Some(_) => {
-            problems.push("dyndns: must be a table in secrets.toml".to_owned());
-            &empty
-        }
-    };
-    let entries = match local.get("dyndns") {
-        None => &[][..],
-        Some(toml::Value::Array(entries)) => entries,
-        Some(_) => {
-            problems.push("dyndns: must be written as [[dyndns]] entries".to_owned());
-            &[][..]
-        }
-    };
-    let mut hosts: Vec<DyndnsHost> = Vec::new();
-    for entry in entries {
-        let text = |key: &str| {
-            let value = entry.get(key).and_then(toml::Value::as_str);
-            value.unwrap_or_default().to_owned()
-        };
-        let name = text("name");
-        let word = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
-        if !(1..=20).contains(&name.len()) || !name.bytes().all(word) {
-            problems.push("dyndns: every entry needs a name of a-z, 0-9 and '-'".to_owned());
-            continue;
-        }
-        if hosts.iter().any(|h| h.name == name) {
-            problems.push(format!("dyndns {name}: listed twice"));
-            continue;
-        }
-        let host = DyndnsHost {
-            user: text("user"),
-            hostname: text("hostname"),
-            password: passwords
-                .get(&name)
-                .and_then(toml::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            name,
-        };
-        if !host.hostname.is_empty()
-            && let Err(reason) = validate::check_text(Type::Hostname, &host.hostname)
-        {
-            problems.push(format!("dyndns {}: hostname {reason}", host.name));
-        }
-        if !host.password.is_empty()
-            && host.password.chars().count() < crate::redact::MIN_SECRET_LEN
-        {
-            problems.push(format!(
-                "dyndns {}: the password needs at least {} characters",
-                host.name,
-                crate::redact::MIN_SECRET_LEN
-            ));
-        }
-        hosts.push(host);
-    }
-    hosts
 }
 
 /// The tables of `config.toml` that hold the lists (`scripts`, `backup`, `compose`,

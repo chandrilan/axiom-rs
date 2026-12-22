@@ -11,7 +11,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-292 | New | Repository | **Publish:** history without secrets, names, domain and real installation data; fixtures with invented names; licence GPL-3.0-or-later; README for strangers; delete old branches; issues and Dependabot security updates on (operator 2026-12-22, before: off, interactions limited). | Operator 2026-12-22. | in progress (open, all by the operator: old commits deleted by GitHub support, no answer yet; then the switch to public) |
-| V-308 | Removal | DynDNS | **DynDNS becomes a script** (about 120 lines instead of 1400, plus 800 lines of tests): router, then an address service for IPv4, `ip` for IPv6; send only on a change, to every host; write the Caddy `remote_ip` file, validate, reload, put it back on a failure; set the LiveKit node IP and recreate it, not during maintenance (`when-idle`). Alert, all-clear, repetition and time limit come from the script runner. Simpler: one failure counter for the whole script instead of one per host and action. Way: the script first runs beside the job without sending anything and is compared, then it replaces the job; the removal comes last. | Operator 2026-12-22; it has nothing to do with backup and updates and is tied to provider and router. | open |
 
 ## Later
 

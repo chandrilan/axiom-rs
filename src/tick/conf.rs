@@ -33,7 +33,7 @@ const SERVICE: &[Role] = &[Role::Service];
 const STORAGE: &[Role] = &[Role::Storage];
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 7] = [
+pub const SPECS: [Spec; 6] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -46,13 +46,6 @@ pub const SPECS: [Spec; 7] = [
         default_expr: "every 10m at :03",
         default_catchup: "0",
         command: &["boot", "recover"],
-        roles: SERVICE,
-    },
-    Spec {
-        name: "dyndns",
-        default_expr: "every 5m",
-        default_catchup: "0",
-        command: &["dyndns", "update"],
         roles: SERVICE,
     },
     Spec {

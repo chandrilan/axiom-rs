@@ -360,19 +360,6 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom offsite check"]
     ),
     command!(
-        "dyndns",
-        "SERVICES",
-        SERVER,
-        "DynDNS",
-        [
-            ("", "Same as 'dyndns status'"),
-            ("status", "Show the last run and open problems"),
-            ("update", "Check the addresses, update on a change"),
-            ("update --force", "Update even without a change")
-        ],
-        ["sudo axiom dyndns update"]
-    ),
-    command!(
         "schedule",
         "SCHEDULE AND ALERTS",
         BOTH,

@@ -1,8 +1,8 @@
-//! Reboot and `DynDNS`.
+//! Reboot.
 
 use super::{
-    Clock, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, Write, check_private_dirs,
-    has_tool, locked_run, with_env,
+    Clock, PRODUCTION_PATH, Paths, Result, Services, Timestamp, Write, has_tool, locked_run,
+    with_env,
 };
 use crate::dryrun::Command as DryCommand;
 
@@ -56,32 +56,4 @@ pub(in crate::cli) fn reboot_run(
             .map_err(|error| crate::job::RunFailure { error, safe: true })?
         },
     )
-}
-
-/// `axiom dyndns update [--force]`.
-pub(in crate::cli) fn dyndns_update(
-    services: &Services,
-    paths: &Paths,
-    clock: &Clock,
-    force: bool,
-) -> Result<bool> {
-    crate::exec::require_tools(PRODUCTION_PATH, &["curl"])?;
-    check_private_dirs(paths)?;
-    let settings = crate::dyndns::Settings::from_config(&services.config);
-    let locks = Locks::open(paths.lock_dir())?;
-    with_env(services, paths, clock, |env| {
-        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
-        crate::dyndns::Dyndns::new(env, &settings, &locks, &sleep, has_tool("docker")).update(force)
-    })?
-}
-
-/// `axiom dyndns status`.
-pub(in crate::cli) fn dyndns_status(
-    services: &Services,
-    paths: &Paths,
-    clock: &Clock,
-    out: &mut dyn Write,
-) {
-    let settings = crate::dyndns::Settings::from_config(&services.config);
-    crate::dyndns::status(paths, clock.now, Some(&settings), out);
 }

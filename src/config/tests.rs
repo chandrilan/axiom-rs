@@ -259,33 +259,6 @@ fn one_message_channel_is_enough_and_matrix_needs_all_its_settings() {
 }
 
 #[test]
-fn dyndns_entries_take_their_password_from_the_secrets() {
-    let local: toml::Table = r#"
-CONFIG_VERSION = 1
-ROLES = ["storage-node"]
-HOSTNAME = "pi.example.org"
-MATRIX_URL = "https://matrix.example.org"
-MATRIX_ROOM_INFO = "!AbCd:matrix.example.org"
-MATRIX_ROOM_ALERT = "!AbCd:matrix.example.org"
-OFFSITE_TARGET = "puller@server.example.org"
-
-[[dyndns]]
-name = "home"
-user = "u"
-hostname = "home.example.org"
-"#
-    .parse()
-    .unwrap();
-    let secret: toml::Table =
-        "MATRIX_TOKEN = \"syt_abcdef123456\"\n[dyndns]\nhome = \"secret-pw\"\n"
-            .parse()
-            .unwrap();
-    let config = Config::from_tables(&local, &secret).unwrap();
-    assert_eq!(config.dyndns()[0].password, "secret-pw");
-    assert!(config.unknown_keys().is_empty());
-}
-
-#[test]
 fn aio_is_on_unless_it_is_switched_off() {
     // V-298: an existing configuration without the key changes nothing.
     let with = |line: &str| {

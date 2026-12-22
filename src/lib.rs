@@ -16,7 +16,6 @@ pub mod defer;
 pub mod diagnose;
 pub mod dockerps;
 pub mod dryrun;
-pub mod dyndns;
 pub mod egg;
 pub mod error;
 pub mod exec;

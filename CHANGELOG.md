@@ -6,12 +6,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Before the update
 - Coming from 0.9.1: the steps of 0.10.0 below apply.
-- GitHub mirror: it is no longer part of AXIOM. To keep it, put a script of your own in its place (a clone with `git clone --mirror` per repository) **and enter its folder as a backup target or in a service**; AXIOM no longer adds it by itself. Then delete `GITHUB_MIRROR_DIR`, `GITHUB_MIRROR_MOUNT` and `GITHUB_TOKEN_FILE` from `config.toml` and `/var/lib/axiom/github-mirror-state`. (V-307)
+- **DynDNS** is no longer part of AXIOM: have a script or a tool such as `ddclient` ready before the update, otherwise the address is no longer renewed. Then delete `[[dyndns]]`, `DYNDNS_UPDATE_URL`, `DYNDNS_ROUTER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE` and `LIVEKIT_COMPOSE_FILE` from `config.toml`, `[dyndns]` from `secrets.toml` and `/var/lib/axiom/dyndns-state` and `dyndns-quick`. (V-308)
+- **GitHub mirror** is no longer part of AXIOM: to keep it, use a script of your own (`git clone --mirror` per repository) **and enter its folder as a backup target or in a service**; AXIOM no longer adds it by itself. Then delete `GITHUB_MIRROR_DIR`, `GITHUB_MIRROR_MOUNT` and `GITHUB_TOKEN_FILE` from `config.toml` and `/var/lib/axiom/github-mirror-state`. (V-307)
 - Server: `sudo rm -f /var/lib/axiom/tool-versions /var/lib/axiom/tool-changes.log`. (V-309)
 
 ### Changed
 - **Schedule:** `axiom schedule` lists scripts in one block per folder below a line with its path. (V-304)
-- **GitHub mirror:** `axiom github-mirror`, its job and its settings are gone; a script of a few lines does the same. (V-307)
+- **DynDNS:** `axiom dyndns`, its job and its settings are gone. (V-308)
+- **GitHub mirror:** `axiom github-mirror`, its job and its settings are gone. (V-307)
 - **Tools:** The quarterly job `tools-check` and `axiom versions tools` are gone, with the check `tools:review` of the monitor. That smartd runs is checked with `[monitor] services = ["smartmontools"]`. (V-309)
 
 ### Fixed

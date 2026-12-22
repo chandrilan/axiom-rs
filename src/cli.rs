@@ -204,7 +204,7 @@ mod tests {
             vec!["disk-check", "--boot"],
             vec!["monitor", "run"],
             vec!["updates", "run"],
-            vec!["dyndns", "update"],
+            vec!["backup", "check"],
         ] {
             assert!(needs_alert(&words, true, 3, 3), "{words:?}");
         }
@@ -222,7 +222,10 @@ mod tests {
             repaired_job(&args, &paths, 1000)
         };
         assert_eq!(job(&["backup", "check"]), Some("borg-check".into()));
-        assert_eq!(job(&["--debug", "dyndns", "update"]), Some("dyndns".into()));
+        assert_eq!(
+            job(&["--debug", "backup", "check"]),
+            Some("borg-check".into())
+        );
         assert_eq!(job(&["backup", "check", "--quick"]), None);
         assert_eq!(job(&["status"]), None);
         assert_eq!(job(&["nightly"]), None, "the question was answered with no");
@@ -749,9 +752,6 @@ mod tests {
             &["reboot", "evaluate"][..],
             &["reboot", "run"],
             &["reboot", "run", "--test"],
-            &["dyndns", "update"],
-            &["dyndns", "update", "--force"],
-            &["dyndns", "status"],
             &["script", "demo"],
         ] {
             let (code, out, err) = run_args(args);

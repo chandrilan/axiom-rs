@@ -38,7 +38,6 @@ fn report(bench: &Bench, docker: bool) -> String {
         zone: TimeZone::UTC,
         has_docker: docker,
         aio: bench.aio(),
-        dyndns: None,
         roles: crate::roles::Roles::of(&[crate::roles::Role::Service]),
         mount: crate::pi::MOUNT,
         pull_overdue: Some(259_200),

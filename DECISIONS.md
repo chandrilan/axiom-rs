@@ -39,7 +39,6 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **Roles (V-078):** `ROLES` is mandatory and has no default. The schedule reads the roles tolerantly: with a broken file all roles count, so that never less runs than necessary.
 - **Nextcloud AIO is optional (V-298):** `AIO_ENABLED = false` is an explicit switch, default on. AXIOM does not guess from a missing container, because a missing master container on a server with AIO is an error. Off is a state of its own (`State::Off`), not a special case per caller. The offsite manifest then says `aio=off`; with AIO on it is unchanged, so older versions on the Pi keep reading it.
 
-- **DynDNS without fixed names (V-297):** `DYNDNS_UPDATE_URL` and `DYNDNS_ROUTER`, defaults INWX and `fritz.box`. The router is switched off with the word `off`, not with an empty value: empty means the default everywhere, and `config sync` writes empty values.
 
 ## Processes, locks and state
 
@@ -54,6 +53,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 
 - **Own tick instead of a systemd timer per job:** AXIOM decides about catching up, deferral and daylight saving time. Jobs run in a `systemd-run --scope` (V-046): a scope runs the program itself, so the inherited job lock stays open; a transient service would not get the file descriptor. `TICK_SYSTEMD_SCOPE = false` switches it off.
 - **Repeated hour (V-074):** the second pass carries the suffix `#2` in the slot text, so that `every 1h` runs in both; daily and weekly jobs compare only the local time and run once.
+- **What stays in AXIOM (V-307 to V-309):** backup, updates, reboot, recovery, offsite and monitoring, which depend on each other, and what needs careful parsing or redaction (`versions`, `diagnose`). DynDNS, the GitHub mirror and the tool review have left: a small script does each of them, and the script runner gives it alert, all-clear, time limit and deferral.
 - **Own scripts instead of built-in special cases (V-268, V-304):** every `*.sh` and `*.py` in the script folders is a job; its defaults stand in its `# axiom:` header, so script and schedule cannot drift apart, and only what the operator changes is in `schedule.conf`. A script with a time is on without a further step (operator 2026-12-22): whoever can write into the folder is root anyway. `exclusive` holds the maintenance lock, `alert-after` sets the number of failures before the alert.
 
 ## Backup

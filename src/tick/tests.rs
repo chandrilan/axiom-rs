@@ -60,6 +60,8 @@ fn rig() -> Rig {
         "etc/axiom/config.toml",
         "ROLES = [\"service-node\", \"storage-node\"]\n",
     );
+    // A job of every five minutes.
+    bench.write("opt/scripts/probe.sh", "# axiom: time=every 5m\n");
     // The boot is known already; the boot-recovery tests remove the marker.
     bench.write("run/axiom/tick-boot", "1\n");
     let log = Buffer::default();
@@ -374,7 +376,7 @@ fn an_invalid_schedule_file_means_all_defaults_and_is_reported_once() {
 #[test]
 fn the_configuration_file_is_read_line_by_line() {
     let config = Config::parse(
-        "# comment\nNightly = 02:30   catchup 1d  # trailing\ndyndns = every 10m\nborg-check = OFF\n",
+        "# comment\nNightly = 02:30   catchup 1d  # trailing\nrecovery-check = every 10m\nborg-check = OFF\n",
     )
     .unwrap();
     let nightly = config.job("nightly");
@@ -382,13 +384,12 @@ fn the_configuration_file_is_read_line_by_line() {
         (nightly.expr_text.as_str(), nightly.catchup_text.as_str()),
         ("02:30", "1d")
     );
-    assert_eq!(config.job("dyndns").expr_text, "every 10m");
+    assert_eq!(config.job("recovery-check").expr_text, "every 10m");
     assert_eq!(config.job("borg-check").expr, schedule::Expr::Off);
-    assert_eq!(config.job("recovery-check").expr_text, "every 10m at :03");
     for (text, error) in [
         (
             "nightly 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, dyndns, borg-check, storage-pull, storage-scrub, storage-apt",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, borg-check, storage-pull, storage-scrub, storage-apt",
         ),
         (
             "nightly = 03:00\n\nnightly = 04:00\n",
@@ -408,7 +409,7 @@ fn the_configuration_file_is_read_line_by_line() {
     );
     assert_eq!(
         config.render(),
-        "# AXIOM schedule, written by 'axiom schedule'. Jobs not listed use their defaults.\nnightly = 02:30 catchup 1d\ndyndns = every 10m\nborg-check = off\n"
+        "# AXIOM schedule, written by 'axiom schedule'. Jobs not listed use their defaults.\nnightly = 02:30 catchup 1d\nrecovery-check = every 10m\nborg-check = off\n"
     );
 }
 
@@ -438,12 +439,12 @@ fn the_state_file_round_trips_and_skips_what_does_not_fit() {
     let rig = rig();
     let file = rig.bench.write(
         STATE_DIR,
-        "format=1\nnightly|2026-12-09T03:00|1796785200|started|\nNot_a_job|2026-12-09T03:00|1|x|\ndyndns|not-a-slot|1|x|\nPrevious|||missed|1796900000\nborg-check||12345678901234|reset|\n",
+        "format=1\nnightly|2026-12-09T03:00|1796785200|started|\nNot_a_job|2026-12-09T03:00|1|x|\nprobe|not-a-slot|1|x|\nPrevious|||missed|1796900000\nborg-check||12345678901234|reset|\n",
     );
     let state = State::read(&file);
-    assert_eq!(state.job("dyndns"), JobState::default());
-    let dyndns = state.job("dyndns");
-    assert_eq!(dyndns, JobState::default());
+    assert_eq!(state.job("probe"), JobState::default());
+    let probe = state.job("probe");
+    assert_eq!(probe, JobState::default());
     assert_eq!(
         state.job("borg-check").start,
         None,
@@ -474,23 +475,23 @@ fn a_deferred_job_is_started_again_every_minute_for_half_an_hour() {
     let rig = rig();
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["dyndns|2026-12-10T03:00|1796871600|started|"]),
+        &state_with(&["probe|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-dyndns",
+        "run/axiom/defer-probe",
         &format!("{}\n", at("2026-12-10T03:00:05Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
     let calls: Vec<_> = rig
         .calls()
         .into_iter()
-        .filter(|c| c.1[0].1 == "dyndns")
+        .filter(|c| c.1[0].1 == "probe")
         .collect();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1.len(), 1, "a retry is not a new slot");
-    let dyndns = rig.state().job("dyndns");
-    assert_eq!(dyndns.result, "retried");
-    assert_eq!(dyndns.start, Some(at("2026-12-10T03:01:10Z")));
+    let probe = rig.state().job("probe");
+    assert_eq!(probe.result, "retried");
+    assert_eq!(probe.start, Some(at("2026-12-10T03:01:10Z")));
 }
 
 #[test]
@@ -498,29 +499,29 @@ fn a_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
     let rig = rig();
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["dyndns|2026-12-10T03:00|1796871600|started|"]),
+        &state_with(&["probe|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-dyndns",
+        "run/axiom/defer-probe",
         &format!("{}\n", at("2026-12-10T04:00:00Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
-    assert_eq!(rig.bench.read("run/axiom/defer-dyndns"), "");
-    assert!(rig.calls().iter().all(|c| c.1[0].1 != "dyndns"));
+    assert_eq!(rig.bench.read("run/axiom/defer-probe"), "");
+    assert!(rig.calls().iter().all(|c| c.1[0].1 != "probe"));
 
     rig.bench.write(
-        "run/axiom/defer-dyndns",
+        "run/axiom/defer-probe",
         &format!("{}\n", at("2026-12-10T03:01:00Z")),
     );
     let _held = rig
         .locks
-        .acquire("job-dyndns", Mode_::Exclusive, Duration::ZERO)
+        .acquire("job-probe", Mode_::Exclusive, Duration::ZERO)
         .unwrap()
         .unwrap();
     rig.run("2026-12-10T03:01:30Z", Mode::Run).unwrap();
-    assert!(rig.calls().iter().all(|c| c.1[0].1 != "dyndns"));
+    assert!(rig.calls().iter().all(|c| c.1[0].1 != "probe"));
     assert!(
-        !rig.bench.read("run/axiom/defer-dyndns").is_empty(),
+        !rig.bench.read("run/axiom/defer-probe").is_empty(),
         "kept for later"
     );
 }
@@ -530,15 +531,15 @@ fn a_deferred_job_is_started_again_however_long_it_has_waited() {
     let rig = rig();
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["dyndns|2026-12-10T03:00|1796871600|started|"]),
+        &state_with(&["probe|2026-12-10T03:00|1796871600|started|"]),
     );
     // Deferred ten hours ago (a long backup): still retried.
     rig.bench.write(
-        "run/axiom/defer-dyndns",
+        "run/axiom/defer-probe",
         &format!("{}\n", at("2026-12-09T17:00:00Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
-    assert!(rig.calls().iter().any(|c| c.1[0].1 == "dyndns"));
+    assert!(rig.calls().iter().any(|c| c.1[0].1 == "probe"));
 }
 
 #[test]
@@ -547,17 +548,17 @@ fn a_retry_that_cannot_start_is_logged() {
     rig.spawner.fail = true;
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["dyndns|2026-12-10T03:00|1796871600|started|"]),
+        &state_with(&["probe|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-dyndns",
+        "run/axiom/defer-probe",
         &format!("{}\n", at("2026-12-10T03:00:05Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
-    assert_eq!(rig.state().job("dyndns").result, "start-failed");
+    assert_eq!(rig.state().job("probe").result, "start-failed");
     assert!(
         rig.log()
-            .contains("Could not start dyndns again after its deferral: job lock or fork failed.")
+            .contains("Could not start probe again after its deferral: job lock or fork failed.")
     );
 }
 
@@ -807,7 +808,7 @@ fn every_jobs_keep_running_in_the_repeated_hour_of_the_autumn_change() {
     // 2026-10-25: 02:55 CEST (00:55Z) was the last slot of the first pass.
     rig.bench.write(
         STATE_DIR,
-        &state_with(&["dyndns|2026-10-25T02:55|1792889705|started|"]),
+        &state_with(&["probe|2026-10-25T02:55|1792889705|started|"]),
     );
     for now in [
         "2026-10-25T01:00:10Z", // 02:00 CET
@@ -817,12 +818,12 @@ fn every_jobs_keep_running_in_the_repeated_hour_of_the_autumn_change() {
         tick.zone = berlin.clone();
         tick.run(Mode::Run, &|| 3).unwrap();
     }
-    let started = rig.calls().iter().filter(|c| c.1[0].1 == "dyndns").count();
+    let started = rig.calls().iter().filter(|c| c.1[0].1 == "probe").count();
     assert_eq!(started, 2, "{}", rig.log());
-    let dyndns = rig.state().job("dyndns");
-    assert_eq!(dyndns.slot.as_deref(), Some("2026-10-25T02:05#2"));
-    assert_eq!(dyndns.result, "started");
-    assert!(!rig.log().contains("job dyndns missed"), "{}", rig.log());
+    let probe = rig.state().job("probe");
+    assert_eq!(probe.slot.as_deref(), Some("2026-10-25T02:05#2"));
+    assert_eq!(probe.result, "started");
+    assert!(!rig.log().contains("job probe missed"), "{}", rig.log());
 }
 
 #[test]

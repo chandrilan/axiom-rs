@@ -66,7 +66,7 @@ sudo axiom nightly --dry-run      # changes nothing
 | `BORG_REPO`, `BORG_PASSPHRASE` (secret) | `service-node` only: local Borg repository and its passphrase |
 | `OFFSITE_TARGET` | `storage-node` only: account and server the Pi pulls the backup from (`user@server`) |
 
-**Roles:** `service-node` runs services, maintenance, monitor and backup of the machine (nightly run, DynDNS, Borg check …). `storage-node` keeps the second copy and checks the disks (`storage-pull`, `storage-scrub`, `disk-check`). The role decides which keys are required, which jobs run by default, which timers exist and what `axiom check` and `axiom status` show; it never changes how a job works.
+**Roles:** `service-node` runs services, maintenance, monitor and backup of the machine (nightly run, Borg check …). `storage-node` keeps the second copy and checks the disks (`storage-pull`, `storage-scrub`, `disk-check`). The role decides which keys are required, which jobs run by default, which timers exist and what `axiom check` and `axiom status` show; it never changes how a job works.
 
 ## Message channels
 
@@ -82,31 +82,6 @@ At least one must be set up; two that do not depend on each other are better.
 - **Without Matrix**, mail comes first and ntfy carries what the mail does not. Alerts go to both. With ntfy alone, everything goes there: alerts with high priority, the rest with the default one. ntfy shows plain text and turns messages above its size limit (4 KB on ntfy.sh) into an attachment.
 
 `axiom notify test alert "Hello"` tries it out.
-
-## DynDNS
-
-One entry per host in `config.toml`; the password goes under the same name into `secrets.toml`. The first entry confirms the dependent actions (Caddy, LiveKit). The name (a–z, 0–9, `-`) appears in messages and history.
-
-```toml
-# config.toml
-[[dyndns]]
-name = "home"
-user = "dyndns-user"
-hostname = "home.example.org"
-```
-
-```toml
-# secrets.toml (at the end of the file)
-[dyndns]
-home = "password"
-```
-
-Two optional keys of `config.toml` fit it to other surroundings; without them AXIOM uses INWX and a FRITZ!Box:
-
-| Key | Meaning |
-|-----|---------|
-| `DYNDNS_UPDATE_URL` | update address of the provider without parameters, `https` only (default `https://dyndns.inwx.com/nic/update`). Any provider with the dyndns2 protocol works: AXIOM appends `hostname`, `myip` and `myipv6` and expects `good` or `nochg` |
-| `DYNDNS_ROUTER` | name or IPv4 address of the router that tells the public IPv4 address over UPnP (default `fritz.box`). `"off"` asks no router; then an address service on the internet is asked at every run |
 
 ## Optional settings
 
@@ -128,7 +103,7 @@ Empty or missing means default. Ranges are checked by `axiom check --config`.
 | Borg | `BORG_RESTORE_SAMPLE` (yes) |
 | Nextcloud AIO | `AIO_ENABLED` (yes), see [Without Nextcloud AIO](#without-nextcloud-aio) |
 | Timeshift | `TIMESHIFT_ENABLED` (empty: yes if `/etc/timeshift/timeshift.json` exists), `TIMESHIFT_SNAPSHOT_DIR` (`timeshift/snapshots` on the backup disk), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360), `TIMESHIFT_KEEP_DAILY` (3, at least 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: seconds before the 2nd, 3rd, 4th try of `timeshift --create`, at most six values from 1 to 7200) |
-| DynDNS and services | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, the hosts in `[[dyndns]]` (see [DynDNS](#dyndns)) |
+| Services | `ADMIN_USER` |
 | Self-update | `GITHUB_TOKEN` (secret), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
 | Tick | `TICK_SYSTEMD_SCOPE` (on; jobs run in their own `systemd-run --scope`) |
 
@@ -198,7 +173,6 @@ The defaults are in the code; `schedule.conf` holds only deviations. A file with
 |-----|---------|-----------------|
 | `nightly` | 03:00 | 2 h |
 | `recovery-check` | every 10 minutes (:03) | – |
-| `dyndns` | every 5 minutes | – |
 | `borg-check` | Sundays 06:00 | 24 h |
 | own scripts ([below](#own-scripts)) | from the header of the script | from the header, else – |
 
@@ -269,7 +243,7 @@ The monitor reports a bad header, a folder that cannot be read and a script that
 
 - the AIO backup step of the night and the Nextcloud app updates are left out; `aio backup`, `start aio` and `stop aio` refuse, `start all` and `stop all` mean the services;
 - Docker updates and the offsite copy need only AXIOM's own backup;
-- recovery, reboot, Borg check and DynDNS go on without a look at AIO, and the monitor does not watch its containers and its backup.
+- recovery, reboot and Borg check go on without a look at AIO, and the monitor does not watch its containers and its backup.
 
 `BORG_REPO` keeps its form `<backup mount>/<folder>/borg`. `axiom check` warns if the switch and the machine contradict each other. The Pi must run a version that knows the switch before it is turned off.
 

@@ -117,16 +117,12 @@ fn the_overview_lists_all_jobs_with_their_next_run() {
     );
     assert_eq!(
         lines[3],
-        "dyndns          every 5m                       in 5 min                   none"
-    );
-    assert_eq!(
-        lines[4],
         "borg-check      sun 06:00                      2026-12-13 (Sun) 06:00     none"
     );
     assert!(
-        lines[5].starts_with("tick: no run recorded since the boot"),
+        lines[4].starts_with("tick: no run recorded since the boot"),
         "{}",
-        lines[5]
+        lines[4]
     );
 }
 
@@ -136,7 +132,7 @@ fn the_overview_shows_the_last_slot_pauses_and_the_tick_status() {
     rig.bench.write(
         "var/lib/axiom/schedule-state",
         &format!(
-            "format=1\nnightly|2026-12-10T03:00|{}|started|\ndyndns|2026-12-10T10:25|{}|missed|{}\n",
+            "format=1\nnightly|2026-12-10T03:00|{}|started|\nborg-check|2026-12-10T10:25|{}|missed|{}\n",
             NOW - 27_000,
             NOW - 300,
             NOW + 3_600
@@ -152,7 +148,7 @@ fn the_overview_shows_the_last_slot_pauses_and_the_tick_status() {
         "{out}"
     );
     assert!(
-        out.contains("dyndns          every 5m                       paused until 2026-12-10 11:30 2026-12-10T10:25 missed, started 2026-12-10 10:25\n"),
+        out.contains("borg-check      sun 06:00                      paused until 2026-12-10 11:30 2026-12-10T10:25 missed, started 2026-12-10 10:25\n"),
         "{out}"
     );
     assert!(
@@ -256,7 +252,7 @@ fn guarded_jobs_need_force_to_go_off() {
         rig.err(&["nightly", "off"]).message(),
         "Taking nightly off the schedule means no backup, no Timeshift snapshot, no updates and no reboot. Add --force if that is really wanted."
     );
-    rig.ok(&["dyndns", "off"]);
+    rig.ok(&["borg-check", "off"]);
     let out = rig.ok(&["nightly", "off", "--force"]);
     assert_eq!(out, "nightly: off; next run never (off)\n");
     assert!(rig.log.text().contains(
@@ -314,7 +310,7 @@ fn a_broken_file_is_never_overwritten_by_a_change() {
     let rig = rig();
     rig.bench
         .write("etc/axiom/schedule.conf", "nightly = noon\n");
-    let error = rig.err(&["dyndns", "every 10m"]);
+    let error = rig.err(&["borg-check", "every 10m"]);
     assert_eq!(error.exit_code(), 3);
     assert!(
         error.message().contains("is invalid (line 1: "),
@@ -330,16 +326,23 @@ fn a_broken_file_is_never_overwritten_by_a_change() {
 #[test]
 fn pause_resume_and_reset_change_the_state() {
     let rig = rig();
-    rig.ok(&["pause", "dyndns", "--for", "2h", "--reason", "import | big"]);
+    rig.ok(&[
+        "pause",
+        "borg-check",
+        "--for",
+        "2h",
+        "--reason",
+        "import | big",
+    ]);
     let state = State::read(&State::file(&rig.bench.paths));
-    let job = state.job("dyndns");
+    let job = state.job("borg-check");
     assert_eq!(job.paused, Some(NOW + 7200));
     assert_eq!(job.pause_since, Some(NOW));
     assert_eq!(job.pause_reason, "import   big");
     assert!(
         rig.log
             .text()
-            .contains("Paused dyndns until 2026-12-10 12:30; nothing is made up afterwards.")
+            .contains("Paused borg-check until 2026-12-10 12:30; nothing is made up afterwards.")
     );
     // Without a duration the pause lasts until `resume`, however long.
     rig.ok(&["pause", "all", "--reason", "import"]);
@@ -373,9 +376,9 @@ fn a_pause_has_no_limit_and_a_wrong_form_shows_the_usage() {
     rig.ok(&["pause", "nightly", "--for", "30d"]);
     rig.ok(&["pause", "nightly", "2d"]);
     for bad in [
-        &["pause", "dyndns", "--for", "soon"][..],
-        &["pause", "dyndns", "--for"],
-        &["pause", "dyndns", "--what"],
+        &["pause", "borg-check", "--for", "soon"][..],
+        &["pause", "borg-check", "--for"],
+        &["pause", "borg-check", "--what"],
         &["pause"],
     ] {
         assert!(
@@ -448,7 +451,7 @@ fn check_shows_what_the_tick_would_do() {
     rig.bench.write(
         "var/lib/axiom/schedule-state",
         &format!(
-            "format=1\nnightly|2026-12-09T03:00|{}|started|\nrecovery-check|2026-12-10T10:13|{}|started|\ndyndns|2026-12-10T10:30|{}|started|\nborg-check|2026-12-06T06:00|{}|started|{}\n",
+            "format=1\nnightly|2026-12-09T03:00|{}|started|\nrecovery-check|2026-12-10T10:13|{}|started|\nborg-check|2026-12-10T10:30|{}|started|\nborg-check|2026-12-06T06:00|{}|started|{}\n",
             NOW - 100_000,
             NOW - 1000,
             NOW - 10,
@@ -461,7 +464,6 @@ fn check_shows_what_the_tick_would_do() {
         out,
         "nightly         slot 2026-12-10T03:00 would be recorded as missed (27000s late)\n\
          recovery-check  slot 2026-12-10T10:23 would be recorded as missed (420s late)\n\
-         dyndns          nothing due (last slot 2026-12-10T10:30)\n\
          borg-check      nothing due (last slot 2026-12-06T06:00)\n"
     );
     assert!(
@@ -500,7 +502,7 @@ fn the_status_lines_report_the_tick_and_problems_only() {
     assert!(out.is_empty(), "nothing before the tick ran");
     rig.bench.write(
         "var/lib/axiom/schedule-state",
-        &format!("format=1\nnightly|2026-12-10T03:00|1|missed|\ndyndns|2026-12-10T10:25|1|started|{}\nborg-check||||\n", NOW + 600),
+        &format!("format=1\nnightly|2026-12-10T03:00|1|missed|\nrecovery-check|2026-12-10T10:25|1|started|{}\nborg-check||||\n", NOW + 600),
     );
     rig.bench.write(
         "run/axiom/tick-status",
@@ -513,7 +515,7 @@ fn the_status_lines_report_the_tick_and_problems_only() {
     rig.schedule().status(&mut out).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "tick: overrun, last tick 61s ago\n  nightly: last slot missed\n  dyndns: paused until 2026-12-10 10:40\n"
+        "tick: overrun, last tick 61s ago\n  nightly: last slot missed\n  recovery-check: paused until 2026-12-10 10:40\n"
     );
     std::fs::remove_file(rig.bench.dir.path().join("run/axiom/tick-status")).unwrap();
     let mut out = Vec::new();
@@ -554,7 +556,7 @@ fn the_help_is_the_documented_text() {
     assert!(out.starts_with("axiom schedule                         all jobs: schedule, next run"));
     assert!(
         out.contains(
-            "Jobs: nightly, recovery-check, dyndns, borg-check, storage-pull, storage-scrub, storage-apt, and your own scripts: "
+            "Jobs: nightly, recovery-check, borg-check, storage-pull, storage-scrub, storage-apt, and your own scripts: "
         )
     );
     assert_eq!(out.lines().count(), 21);
