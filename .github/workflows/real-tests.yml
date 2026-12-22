@@ -1,0 +1,37 @@
+# Scenarios with the real programs (V-274): Docker, Compose, Borg, rsync and
+# mounts on a throwaway GitHub runner. Weekly and by hand, not on every push:
+# `make check` stays the gate, this finds what stand-ins cannot show.
+name: real tests
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "43 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  scenarios:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache of the dependencies (the compiled ones too)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: real-tests-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: real-tests-${{ runner.os }}-
+      - name: Programs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq borgbackup rsync
+          docker compose version && borg --version && rsync --version | head -n 1
+      - name: Build
+        run: cargo build --release --locked
+      - name: Scenarios
+        run: sudo AXIOM_REAL_TESTS=throwaway-machine scripts/real-tests.sh target/release/axiom
