@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.8.0 (2026-12-22)
 - `feat(restore)`: `axiom restore mount --all` benennt die Tagesordner lesbar: `2026-08-31` statt `20260831`. Als `TAG` gehen beide Schreibweisen.
 - `fix(check)`: Auf einer Maschine nur mit der Rolle `storage-node` (Pi) scheitert `axiom check` nicht mehr an fehlenden `backup.targets`.
 - `fix(check)`: `progress-*` (Fortschritt langer Borg- und AIO-Aufrufe) gilt nicht mehr als unbekannte Datei; der Test der Dateiliste erkennt jetzt auch zusammengesetzte Namen.
