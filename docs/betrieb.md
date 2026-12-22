@@ -110,6 +110,8 @@ axiom backup check --full        # volle Prüfung
 
 Der wöchentliche Lauf (`borg-check`, sonntags 06:00) enthält eine Restore-Stichprobe aus dem ganzen Archiv (`BORG_RESTORE_SAMPLE`). Eine **vollständige Wiederherstellung** von Hand zu üben, bleibt Aufgabe des Betreibers (halbjährlich). Das Repository auf dem Pi ist eine Kopie desselben Repositorys und hat dieselbe Passphrase (`BORG_PASSPHRASE`); auf dem Pi selbst liegt sie nicht.
 
+**GitHub-Mirror (V-265):** Wird auf GitHub Historie überschrieben oder ein nicht gemergter Branch gelöscht, bleibt der alte Stand im Mirror unter `refs/axiom/previous/<Zeit>/…`, und eine Meldung nennt Repo und Ref. Ansehen: `git -C /mnt/data-raid/github-mirror/OWNER/REPO.git for-each-ref refs/axiom`.
+
 ## Totalverlust des Servers (V-240)
 
 Der Server ist weg (Brand, Diebstahl, alle Platten defekt), nur der Pi lebt. Die Schritte sind aus dem Aufbau abgeleitet und noch nicht als Ganzes geprobt; vor allem Schritt 6 bitte einmal üben.

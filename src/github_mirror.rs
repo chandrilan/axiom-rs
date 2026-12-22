@@ -15,7 +15,7 @@ use crate::error::Result;
 use crate::exec::{Command, LogOptions, run_logged};
 use crate::fsutil;
 use crate::job::Env;
-use crate::notify::Why;
+use crate::notify::{Level, Why};
 use crate::selfupdate::Fetch;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -183,8 +183,9 @@ impl<'a> Mirror<'a> {
             Err(reason) => return Ok(self.finish(&[], &reason)),
         };
         let mut failed = Vec::new();
+        let mut lost = Vec::new();
         for name in &names {
-            if let Err(reason) = self.mirror(name) {
+            if let Err(reason) = self.mirror(name, &mut lost) {
                 logger.warn(&format!("GitHub mirror of {name} failed: {reason}"));
                 failed.push(name.clone());
             }
@@ -194,6 +195,7 @@ impl<'a> Mirror<'a> {
             names.len(),
             failed.len()
         ));
+        self.tell_lost(&lost);
         let total = names.len();
         let reason = if failed.is_empty() {
             String::new()
@@ -207,7 +209,24 @@ impl<'a> Mirror<'a> {
         Ok(self.finish(&names, &reason))
     }
 
-    fn mirror(&self, name: &str) -> std::result::Result<(), String> {
+    /// V-265: says which history was rewritten or removed on GitHub.
+    fn tell_lost(&self, lost: &[String]) {
+        if lost.is_empty() {
+            return;
+        }
+        self.env.notify.notify(
+            Level::Info,
+            "AXIOM GitHub mirror kept rewritten refs",
+            &format!(
+                "Rewritten or deleted on GitHub: {}. The old state stays under refs/axiom/previous/ in the mirror.",
+                crate::ui::name_list(lost, 10)
+            ),
+            None,
+        );
+    }
+
+    /// Clones or updates one mirror; `lost` collects refs that were kept.
+    fn mirror(&self, name: &str, lost: &mut Vec<String>) -> std::result::Result<(), String> {
         let path = self.settings.dir.join(format!("{name}.git"));
         let helper = format!(
             "!f() {{ echo username=x-access-token; echo password=$(cat '{}'); }}; f",
@@ -217,8 +236,21 @@ impl<'a> Mirror<'a> {
         let shown = path.display().to_string();
         let url = format!("https://github.com/{name}.git");
         let base = ["-c", "credential.helper=", "-c", helper_arg.as_str()];
-        let tail: Vec<&str> = if path.is_dir() {
-            vec!["-C", &shown, "remote", "update", "--prune"]
+        let existing = path.is_dir();
+        // No automatic gc: it must not drop old objects before they are kept.
+        let tail: Vec<&str> = if existing {
+            previous::remember(self.env.runner, &path)?;
+            vec![
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
+                "-C",
+                &shown,
+                "remote",
+                "update",
+                "--prune",
+            ]
         } else {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -235,6 +267,17 @@ impl<'a> Mirror<'a> {
             LogOptions::default(),
         )
         .map_err(|e| e.message().to_owned())?;
+        if existing {
+            // Also after a failed update: it may have changed some refs.
+            let stamp =
+                crate::timefmt::format_epoch(self.env.now, &self.env.zone, "%Y-%m-%dT%H%M%S");
+            let kept = previous::keep_lost(self.env.runner, &path, &stamp)?;
+            lost.extend(kept.into_iter().map(|r| format!("{name} {r}")));
+            let gc = Command::new("git", &["-C", &shown, "gc", "--auto", "--quiet"], GIT_LIMIT);
+            if let Err(e) = self.env.runner.run(&gc) {
+                self.env.logger.warn(e.message());
+            }
+        }
         if output.success() {
             Ok(())
         } else {
@@ -316,5 +359,6 @@ pub fn status(paths: &crate::paths::Paths, now: i64, out: &mut dyn std::io::Writ
     }
 }
 
+mod previous;
 #[cfg(test)]
 mod tests;

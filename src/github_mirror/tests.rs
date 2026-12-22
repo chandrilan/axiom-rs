@@ -117,9 +117,15 @@ fn new_repositories_are_cloned_and_known_ones_updated_without_the_token_in_the_c
     std::fs::create_dir_all(&known).unwrap();
     assert!(rig.run(&pages(&[TWO])));
     let calls = rig.git_calls();
-    assert_eq!(calls.len(), 2, "{calls:?}");
-    assert!(calls[0].contains("remote update --prune"), "{calls:?}");
-    assert!(calls[1].contains("clone --mirror --quiet https://github.com/chandrilan/syncline.git"));
+    let network: Vec<&String> = calls
+        .iter()
+        .filter(|c| c.contains("remote update") || c.contains("clone"))
+        .collect();
+    assert_eq!(network.len(), 2, "{calls:?}");
+    assert!(network[0].contains("remote update --prune"), "{calls:?}");
+    assert!(
+        network[1].contains("clone --mirror --quiet https://github.com/chandrilan/syncline.git")
+    );
     assert!(calls.iter().all(|c| !c.contains("ghp_secret")), "{calls:?}");
     assert!(rig.state().contains("status=ok"));
     assert!(rig.state().contains("repositories=2"));
@@ -131,7 +137,7 @@ fn a_failing_repository_does_not_stop_the_others_and_alerts_on_the_third_day() {
     let mut rig = Rig::new();
     rig.script.broken = vec!["chandrilan/axiom-rs.git"];
     assert!(!rig.run(&pages(&[TWO])));
-    assert_eq!(rig.git_calls().len(), 2);
+    assert!(rig.git_calls().iter().any(|c| c.contains("syncline")));
     assert!(rig.state().contains("status=failed"));
     assert!(
         rig.state()
@@ -213,4 +219,76 @@ fn the_mirror_folder_joins_the_backup_unless_a_target_covers_it() {
         Value::Text("/nonexistent/mirror".to_owned()),
     )]);
     assert_eq!(extra_backup_target(&missing, &[]), None);
+}
+
+/// V-265 with the real git: a merged and deleted branch is nothing lost, a
+/// force push and a deleted unmerged branch stay.
+#[test]
+fn rewritten_and_deleted_history_stays_in_the_mirror() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = crate::exec::SystemRunner::default();
+    let git = |repo: &str, args: &[&str]| {
+        let at = dir.path().join(repo).display().to_string();
+        let mut all = vec![
+            "-C",
+            at.as_str(),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ];
+        all.extend_from_slice(args);
+        let out = runner
+            .run(&Command::new(
+                "git",
+                &all,
+                std::time::Duration::from_mins(1),
+            ))
+            .unwrap();
+        assert!(out.success(), "{args:?}: {}", out.stderr);
+        out.stdout.trim().to_owned()
+    };
+    std::fs::create_dir(dir.path().join("work")).unwrap();
+    git("work", &["init", "-q"]);
+    let commit = |text: &str| git("work", &["commit", "-q", "--allow-empty", "-m", text]);
+    commit("first");
+    git("work", &["branch", "merged"]);
+    git("work", &["checkout", "-q", "-b", "dropped"]);
+    commit("only here");
+    let dropped = git("work", &["rev-parse", "HEAD"]);
+    git("work", &["checkout", "-q", "main"]);
+    commit("second");
+    let rewritten = git("work", &["rev-parse", "HEAD"]);
+    git("", &["clone", "-q", "--mirror", "work", "mirror.git"]);
+    let mirror = dir.path().join("mirror.git");
+
+    git("work", &["reset", "-q", "--hard", "HEAD~1"]);
+    commit("second, again");
+    git("work", &["branch", "-D", "merged", "dropped"]);
+    previous::remember(&runner, &mirror).unwrap();
+    git("mirror.git", &["remote", "update", "--prune"]);
+    let lost = previous::keep_lost(&runner, &mirror, "s1").unwrap();
+    assert_eq!(lost, ["heads/dropped", "heads/main"]);
+    let kept = |name: &str| {
+        git(
+            "mirror.git",
+            &["rev-parse", &format!("refs/axiom/previous/s1/heads/{name}")],
+        )
+    };
+    assert_eq!(kept("dropped"), dropped);
+    assert_eq!(kept("main"), rewritten);
+
+    // The next prune leaves them alone.
+    previous::remember(&runner, &mirror).unwrap();
+    git("mirror.git", &["remote", "update", "--prune"]);
+    assert!(
+        previous::keep_lost(&runner, &mirror, "s2")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(kept("main"), rewritten);
 }
