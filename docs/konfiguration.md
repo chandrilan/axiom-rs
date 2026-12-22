@@ -1,118 +1,120 @@
-# Konfiguration
+# Configuration
 
-Alles liegt in `/etc/axiom/` (root, Rechte 0700 bzw. 0600, keine Symlinks):
+Everything lives in `/etc/axiom/` (root, mode 0700 and 0600, no symlinks):
 
-| Datei | Inhalt |
-|-------|--------|
-| `config.toml` | Einstellungen und die Listen (Backup-Ziele, Compose-Projekte, URLs, Monitor) |
-| `secrets.toml` | Geheimnisse; wird nie in Logs oder Meldungen gezeigt |
-| `schedule.conf` | geänderte Zeitpläne (nur Abweichungen vom Standard) |
-| `timeshift-excludes.list` | Ausschlussmuster für Timeshift; `axiom setup` legt sie mit Standardwerten an, falls sie fehlt, und überschreibt sie nie |
+| File | Content |
+|------|---------|
+| `config.toml` | settings and lists (backup targets, Compose projects, URLs, monitor) |
+| `secrets.toml` | secrets; never shown in logs or messages |
+| `schedule.conf` | changed schedules (only deviations from the default) |
+| `timeshift-excludes.list` | exclude patterns for Timeshift; `axiom setup` creates it with defaults if missing and never overwrites it |
 
-Zahlen sind TOML-Ganzzahlen, Ja/Nein-Werte sind TOML-Booleans, ein leerer Text zählt wie „nicht gesetzt“.
+Numbers are TOML integers, yes/no values are TOML booleans, an empty string counts as "not set".
 
 ```sh
-axiom setup            # legt fehlende Verzeichnisse und Dateien an
-axiom config sync      # ergänzt neue Schlüssel; vorhandener Inhalt bleibt byte-genau
-axiom check --config   # Syntax, Rechte, Typen, Wertebereiche (nennt nur Namen, nie Werte) und die Listen samt Pfaden
+axiom setup            # create missing directories and files
+axiom config sync      # add new keys; existing content stays byte for byte
+axiom check --config   # syntax, permissions, types, ranges (names only, never values) and the lists with their paths
 ```
 
-## Pflichteinstellungen
+## Required settings
 
-| Schlüssel | Bedeutung |
-|-----------|-----------|
-| `CONFIG_VERSION` | Formatversion, derzeit `1` |
-| `ROLES` | Rollen der Maschine (V-078), Liste: `["service-node"]`, `["storage-node"]` oder beide. Pflicht ohne Standard; `config sync` legt `ROLES = []` an, bis du die Rolle einträgst (oder `axiom setup --role …`); je Rolle werden nur die passenden Einstellungen angelegt (V-081) |
-| `HOSTNAME` | Name der Maschine |
-| `MATRIX_URL`, `MATRIX_ROOM_INFO`, `MATRIX_ROOM_ALERT` | Matrix-Server und die zwei Räume (Info, Alarm); auf dem Pi dürfen beide derselbe Raum sein |
-| `MATRIX_TOKEN` (Geheimnis) | Zugangstoken des Meldekontos |
-| `EMAIL_ADDRESS` | nur `service-node`: Absender und Empfänger der Mail-Rückfallebene (ohne sie gibt es keine Mail) |
-| `BORG_REPO`, `BORG_PASSPHRASE` (Geheimnis) | nur `service-node`: lokales Borg-Repository und seine Passphrase |
-| `OFFSITE_TARGET` | nur `storage-node`: Konto und Server, von dem der Pi die Sicherung holt (`benutzer@server`) |
+| Key | Meaning |
+|-----|---------|
+| `CONFIG_VERSION` | format version, currently `1` |
+| `ROLES` | roles of the machine, a list: `["service-node"]`, `["storage-node"]` or both. No default; `config sync` writes `ROLES = []` until you fill it in (or use `axiom setup --role …`). Only the settings of the chosen roles are created |
+| `HOSTNAME` | name of the machine |
+| `MATRIX_URL`, `MATRIX_ROOM_INFO`, `MATRIX_ROOM_ALERT` | Matrix server and the two rooms (info, alert); on the Pi both may be the same room |
+| `MATRIX_TOKEN` (secret) | access token of the reporting account |
+| `EMAIL_ADDRESS` | `service-node` only: sender and recipient of the mail fallback |
+| `BORG_REPO`, `BORG_PASSPHRASE` (secret) | `service-node` only: local Borg repository and its passphrase |
+| `OFFSITE_TARGET` | `storage-node` only: account and server the Pi pulls the backup from (`user@server`) |
 
-**Rollen:** `service-node` führt Dienste, Wartung, Monitor und Sicherung der Maschine aus (Nachtlauf, DynDNS, Borg-Prüfung …). `storage-node` hält die Zweitkopie und prüft die Platten (`storage-pull`, `storage-scrub`, `disk-check`). Die Rolle bestimmt, welche Pflichtschlüssel gelten, welche Jobs standardmäßig laufen, welche Timer es gibt und was `axiom check` und `axiom status` zeigen; sie ändert nie, wie ein Job arbeitet.
+**Roles:** `service-node` runs services, maintenance, monitor and backup of the machine (nightly run, DynDNS, Borg check …). `storage-node` keeps the second copy and checks the disks (`storage-pull`, `storage-scrub`, `disk-check`). The role decides which keys are required, which jobs run by default, which timers exist and what `axiom check` and `axiom status` show; it never changes how a job works.
 
 ## DynDNS
 
-Ein Eintrag je INWX-Host in `config.toml`; das Passwort steht unter demselben Namen in `secrets.toml`. Der erste Eintrag bestätigt die Folgeaktionen (Caddy, LiveKit). Der Name (a–z, 0–9, `-`) erscheint in Meldungen und Historie.
+One entry per INWX host in `config.toml`; the password goes under the same name into `secrets.toml`. The first entry confirms the dependent actions (Caddy, LiveKit). The name (a–z, 0–9, `-`) appears in messages and history.
 
 ```toml
 # config.toml
 [[dyndns]]
 name = "home"
-user = "inwx-benutzer"
+user = "inwx-user"
 hostname = "home.example.org"
 ```
 
 ```toml
-# secrets.toml (am Ende der Datei)
+# secrets.toml (at the end of the file)
 [dyndns]
-home = "passwort"
+home = "password"
 ```
 
-## Optionale Einstellungen
+## Optional settings
 
-Leer oder fehlend heißt Standard. Wertebereiche prüft `axiom check --config`.
+Empty or missing means default. Ranges are checked by `axiom check --config`.
 
-| Gruppe | Schlüssel (Standard; Bereich) |
-|--------|-------------------------------|
-| Meldungen | `MATRIX_ROOM_VERSIONS` (Raum für die Meldungen der Versionsüberwachung; ohne Angabe der Info-Raum), `NTFY_URL` (volle Adresse eines ntfy-Themas auf einem Dienst außerhalb des Servers; ohne Angabe gibt es keine dritte Stufe) und `NTFY_TOKEN` (Geheimnis, optional): ein Alarm, den Matrix nicht annimmt, geht zusätzlich zur Mail dorthin (V-194, V-242); Infomeldungen nie. `HEARTBEAT_URL` (Adresse eines Totmannschalters, V-028; ohne Angabe aus): jeder Monitorlauf ruft sie auf, siehe [betrieb.md](betrieb.md#totmannschalter-einrichten-v-028) |
-| Notfall | `RECOVERY_KIT_CHECKED` (Datum `JJJJ-MM-TT`, nur `service-node`): wann zuletzt geprüft wurde, dass alles für einen Totalverlust außerhalb des Servers liegt; ohne Angabe oder nach einem Jahr erinnert `axiom check` (V-240) |
-| Speicher | `STORAGE_MOUNT` (`/mnt/backup`): Einhängepunkt der Datenplatte für `storage pull`, `storage scrub` und die Plattenprüfung des Monitors |
-| Verbindung zum Server (Pi) | `OFFSITE_TARGET` (`benutzer@server`, auf dem Pi Pflicht), `OFFSITE_PORT` (22), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): Gesamtzeit eines Abrufs, `PULL_IDLE_MINUTES` (15; 1–60): so lange darf rsync ohne Daten bleiben (V-119); `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): so viele Tage, Wochen und Monate Schnappschüsse bleiben; `PULL_KEEP_STALE` (3; 1–30): so viele veraltete |
-| Zeitgrenzen Borg | `BACKUP_CREATE_LIMIT_HOURS` (6; 1–72), `BACKUP_PRUNE_LIMIT_HOURS` (2; 1–24), `BACKUP_COMPACT_LIMIT_HOURS` (6; 1–24): so lange darf `borg create`, das Aufräumen und `compact` höchstens laufen (V-119) | 
-| Aufbewahrung | `BACKUP_KEEP_DAILY` (30; 1–365) und `BACKUP_KEEP_MONTHLY` (6; 0–120): Tage und Monate, für die je der letzte Sicherungsstand bleibt; die Notfall-Aufbewahrung ist nie länger | 
-| Offsite | `OFFSITE_WAIT_SECONDS` (5400; bis 7000), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–72000; ihr Erreichen ist eine Pause, kein Fehler) |
-| Nachtlauf | `NIGHTLY_SKIP` (leer; Schritte, die der Nachtlauf auslässt, durch Komma getrennt: `timeshift`, `reboot`; Sicherung, Aktualisierung und Wiederherstellung lassen sich nicht abschalten; V-119), `NIGHTLY_LATEST_START` (05:00; Uhrzeit, ab der der Nachtlauf nicht mehr auf einen Wartungslauf wartet), `NIGHTLY_WARN_AT` (08:00; läuft ein davor gestarteter Lauf dann noch, meldet der Monitor es; ein hartes Ende gibt es nicht), `NIGHTLY_RUNTIME_WARN_FACTOR` (3; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (120; 10–720); überschreitet ein Lauf die Grenze, aber `borg` liest noch (Lesezähler wächst), alarmiert der Monitor nicht, erst bei Stillstand von 30 Minuten oder nach 12 Stunden (V-165), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Montag … 7, 0 = aus) |
-| Monitor-Grenzen | `MONITOR_BACKUP_MAX_HOURS` (36; 6–720): höchstes Alter der Sicherung, `MONITOR_TLS_MIN_DAYS` (14; 1–60): Restlaufzeit der Zertifikate, `MONITOR_MEMORY_MIN_MB` (300; 50–8192): freier Speicher, `MONITOR_INODE_PERCENT` (90; 50–99): Inode-Belegung (V-119); ein Wert außerhalb gilt als nicht gesetzt |
-| Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = aus; nur für Probleme, die Daten gefährden), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120; ein gestoppter AIO-Kern ohne Lauf alarmiert fest nach 15 Minuten), `LOAD_MINUTES` (30; 10–720): so lange muss die Last über der Grenze liegen, bevor sie alarmiert; `axiom monitor expect-load 3w --reason "Import"` erlaubt für diese Zeit die doppelte Grenze |
-| Borg und AIO | `BORG_RESTORE_SAMPLE` (ja); `BORG_REPO` ist das Repository von AIO (V-122) |
-| Timeshift | `TIMESHIFT_ENABLED` (leer: ja, wenn `/etc/timeshift/timeshift.json` existiert), `TIMESHIFT_SNAPSHOT_DIR` (`/mnt/data-backup/timeshift/snapshots`), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360: so lange darf `timeshift --create` laufen), `TIMESHIFT_KEEP_DAILY` (3, mindestens 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: Sekunden vor dem 2., 3., 4. Versuch von `timeshift --create`, höchstens sechs Werte von 1 bis 7200) |
-| DynDNS und Dienste | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, die Hosts in `[[dyndns]]` (siehe [DynDNS](#dyndns)) |
-| Selbstupdate | `GITHUB_TOKEN` (Geheimnis), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
-| Takt | `TICK_SYSTEMD_SCOPE` (an; Jobs laufen in einem eigenen `systemd-run --scope`) |
-| GitHub-Mirror (V-144) | `GITHUB_MIRROR_DIR` (`/mnt/data-raid/github-mirror`), `GITHUB_MIRROR_MOUNT` (`/mnt/data-raid`; muss ein Mount sein, sonst läuft nichts), `GITHUB_TOKEN_FILE` (`/etc/axiom/github-token`, `chmod 600`, Fine-grained Token mit Contents: Read und Metadata: Read) |
+| Group | Keys (default; range) |
+|-------|-----------------------|
+| Messages | `MATRIX_ROOM_VERSIONS` (room for the version watcher; default: the info room). `NTFY_URL` (full address of an ntfy topic on a service outside the server) and `NTFY_TOKEN` (secret, optional): an alert Matrix does not accept also goes there, in addition to mail; info messages never. `HEARTBEAT_URL` (address of a dead man's switch, default off): every monitor run calls it, see [betrieb.md](betrieb.md#totmannschalter-einrichten-v-028) |
+| Emergency | `RECOVERY_KIT_CHECKED` (date `YYYY-MM-DD`, `service-node` only): when you last checked that everything needed after a total loss exists outside the server; if missing or older than a year, `axiom check` reminds you |
+| Storage | `STORAGE_MOUNT` (`/mnt/backup`): mount point of the data disk for `storage pull`, `storage scrub` and the disk check |
+| Link to the server (Pi) | `OFFSITE_PORT` (22), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): total time of one pull, `PULL_IDLE_MINUTES` (15; 1–60): how long rsync may receive nothing; `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): snapshots kept; `PULL_KEEP_STALE` (3; 1–30): stale ones kept |
+| Borg time limits | `BACKUP_CREATE_LIMIT_HOURS` (6; 1–72), `BACKUP_PRUNE_LIMIT_HOURS` (2; 1–24), `BACKUP_COMPACT_LIMIT_HOURS` (6; 1–24): longest run of `borg create`, pruning and `compact` |
+| Retention | `BACKUP_KEEP_DAILY` (30; 1–365), `BACKUP_KEEP_MONTHLY` (6; 0–120): days and months for which the last backup is kept; the emergency retention is never longer |
+| Offsite | `OFFSITE_WAIT_SECONDS` (5400; up to 7000), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–72000; reaching it is a pause, not an error) |
+| Nightly run | `NIGHTLY_SKIP` (empty; steps to leave out, comma separated: `timeshift`, `reboot`; backup, update and recovery cannot be switched off), `NIGHTLY_LATEST_START` (05:00; after this the run no longer waits for another maintenance run), `NIGHTLY_WARN_AT` (08:00; a run started before that and still active is reported by the monitor; there is no hard stop), `NIGHTLY_RUNTIME_WARN_FACTOR` (3; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (120; 10–720): beyond this the monitor alerts, unless `borg` is still reading (then only after 30 minutes of standstill or 12 hours), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Monday … 7, 0 = off) |
+| Monitor limits | `MONITOR_BACKUP_MAX_HOURS` (36; 6–720): maximum age of the backup, `MONITOR_TLS_MIN_DAYS` (14; 1–60): remaining certificate days, `MONITOR_MEMORY_MIN_MB` (300; 50–8192): free memory, `MONITOR_INODE_PERCENT` (90; 50–99): inode use; a value outside the range counts as not set |
+| Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = off; only for problems that endanger data), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120; a stopped AIO core without a run always alerts after 15 minutes), `LOAD_MINUTES` (30; 10–720): how long the load must exceed the limit; `axiom monitor expect-load 3w --reason "Import"` allows twice the limit for that time |
+| Borg and AIO | `BORG_RESTORE_SAMPLE` (yes); `BORG_REPO` is the repository of AIO |
+| Timeshift | `TIMESHIFT_ENABLED` (empty: yes if `/etc/timeshift/timeshift.json` exists), `TIMESHIFT_SNAPSHOT_DIR` (`/mnt/data-backup/timeshift/snapshots`), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360), `TIMESHIFT_KEEP_DAILY` (3, at least 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: seconds before the 2nd, 3rd, 4th try of `timeshift --create`, at most six values from 1 to 7200) |
+| DynDNS and services | `ADMIN_USER`, `CADDY_EXTRA_CONF`, `LIVEKIT_ENV_FILE`, `LIVEKIT_COMPOSE_FILE`, the hosts in `[[dyndns]]` (see [DynDNS](#dyndns)) |
+| Self-update | `GITHUB_TOKEN` (secret), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
+| Tick | `TICK_SYSTEMD_SCOPE` (on; jobs run in their own `systemd-run --scope`) |
+| GitHub mirror | `GITHUB_MIRROR_DIR` (`/mnt/data-raid/github-mirror`), `GITHUB_MIRROR_MOUNT` (`/mnt/data-raid`; must be a mount, otherwise nothing runs), `GITHUB_TOKEN_FILE` (`/etc/axiom/github-token`, `chmod 600`, fine-grained token with Contents: Read and Metadata: Read) |
 
-## Listen in `config.toml`
+The paths under `/mnt/…` are defaults; set your own.
+
+## Lists in `config.toml`
 
 ```toml
 [backup]
-targets = ["/opt/docker", "/home", "/etc"]       # absolute Pfade, keine Doppelten
+targets = ["/opt/docker", "/home", "/etc"]       # absolute paths, no duplicates
 
 [healthcheck]
-urls = ["https://example.org/status"]            # prüft nach Updates und laufend der Monitor (V-273)
+urls = ["https://example.org/status"]            # checked after updates and continuously by the monitor
 
-[[compose]]                                       # Reihenfolge = Startreihenfolge
+[[compose]]                                       # order = start order
 file = "/opt/docker/caddy/compose.yml"
 
 [[compose]]
 file = "/opt/docker/nextcloud/compose.yml"
 
-# Dienste (V-123 A, V-134, V-140): siehe den Abschnitt „Dienste“ unten. Mit
-# Diensten entfallen `targets` und `[[compose]]`: sie ergeben sich aus ihnen.
+# Services: see "Services" below. With services, `targets` and `[[compose]]`
+# are dropped: they follow from the services.
 
 [updates]
-exclude = ["/opt/docker/example/compose.yml"]     # Compose-Projekte (verwaltet oder nicht), die das Container-Update auslässt
-ignore_units = ["backup-old.timer"]               # fehlgeschlagene systemd-Units, die die Updates nicht aufhalten (V-199)
+exclude = ["/opt/docker/example/compose.yml"]     # Compose projects (managed or not) the container update leaves alone
+ignore_units = ["backup-old.timer"]               # failed systemd units that do not stop the updates
 
 [monitor]
-containers = ["caddy"]                            # weitere Schlüssel: services, ignore_container,
+containers = ["caddy"]                            # more keys: services, ignore_container,
                                                   # log_containers, log_ignore, [[monitor.upstream]],
                                                   # [[monitor.http]]
 ```
 
-Ein unbekannter Schlüssel, ein Doppelter oder eine leere Pflichtliste ist ein Fehler mit Pfad und Index. Die Prüfung der Container-Logs ist aus, bis `[monitor] log_containers` Container nennt; sie sieht die Fehlerzeilen der letzten 24 Stunden an (Warnungen nie): `FATAL`, `CRITICAL` und ein Fehler, der fünfmal vorkommt, werden sofort gemeldet, ein einzelner Fehler steht im Nachtbericht (V-288), `log_ignore` (reguläre Ausdrücke) nimmt Bekanntes aus. `axiom monitor log-sample 7d` zeigt vorher, was die Logs wirklich enthalten.
+An unknown key, a duplicate or an empty required list is an error with path and index. The log check is off until `[monitor] log_containers` names containers. It looks at the error lines of the last 24 hours (never warnings): `FATAL`, `CRITICAL` and an error that occurs five times are reported at once, a single error goes into the nightly report; `log_ignore` (regular expressions) excludes known ones. `axiom monitor log-sample 7d` shows beforehand what the logs really contain.
 
-## Dienste (`services.toml`)
+## Services (`services.toml`)
 
-Ohne Dienste wird alles gemeinsam gestoppt und in einem Archiv gesichert (so bleibt ein alter Aufbau gültig, mit `[backup] targets` und `[[compose]]`). Mit Diensten gibt es **eine** Definition: sie steht in `/etc/axiom/services.toml` (oder, wer keine zweite Datei will, als `[[service]]` in `config.toml`) und enthält nur `[[service]]`-Tabellen.
+Without services everything is stopped together and saved into one archive (with `[backup] targets` and `[[compose]]`). With services there is **one** definition, in `/etc/axiom/services.toml` (or as `[[service]]` in `config.toml`), containing only `[[service]]` tables.
 
 ```toml
 [[service]]
-name = "nextcloud"                                # 1-40 Zeichen: Buchstaben, Ziffern, . _ -
-compose = "/opt/docker/nextcloud/compose.yml"     # fehlt bei Diensten ohne Compose-Projekt
-paths = ["/opt/docker/nextcloud"]                 # was gesichert wird, solange der Dienst steht
-needs = ["db"]                                    # braucht den Dienst db
+name = "nextcloud"                                # 1-40 characters: letters, digits, . _ -
+compose = "/opt/docker/nextcloud/compose.yml"     # absent for services without a Compose project
+paths = ["/opt/docker/nextcloud"]                 # what is saved while the service is stopped
+needs = ["db"]                                    # needs the service db
 
 [[service]]
 name = "db"
@@ -120,98 +122,98 @@ compose = "/opt/docker/db/compose.yml"
 paths = ["/opt/docker/db", "/var/lib/db"]
 
 [[service]]
-name = "etc"                                      # nur Pfade: wird nicht gestoppt, nur gesichert
+name = "etc"                                      # paths only: not stopped, only saved
 paths = ["/etc/axiom"]
 ```
 
-- **Sicherungsziele und Startreihenfolge folgen aus den Diensten.** `[backup] targets` und `[[compose]]` dürfen dann nicht mehr in `config.toml` stehen (bei `services.toml` ein Fehler mit dem Namen des Schlüssels). Gestartet wird so, dass ein Dienst nach denen kommt, die er braucht (`needs`: die Datenbank vor Nextcloud), gestoppt in umgekehrter Reihenfolge; sonst gilt die Reihenfolge der Datei.
-- Dienste, die über `needs` zusammenhängen, werden gemeinsam gestoppt und nacheinander gesichert; jeder behält sein Archiv `<datum>_<zeit>-<host>-<name>` (UTC wie bei AIO). Ein Fehler bei einem Dienst stoppt die anderen nicht; er wird trotzdem wieder gestartet.
-- Jede Compose-Datei und jeder Pfad gehört zu genau einem Dienst. Pfade, die zu keinem Dienst gehören, gehören in einen Dienst ohne `compose` (z. B. `rest`): so steht jedes Ziel in der Definition und die Vollständigkeitsprüfung (`backup:archives`) kennt es.
-- Wer `[backup] targets` und `[[compose]]` selbst schreibt, behält deren Reihenfolge; `axiom check --config` prüft dann, dass beides zu den Diensten passt.
+- **Backup targets and start order follow from the services.** `[backup] targets` and `[[compose]]` must then be absent from `config.toml`. A service starts after the ones it `needs` and stops in reverse order; otherwise the order of the file applies.
+- Services connected by `needs` are stopped together and saved one after the other; each keeps its own archive `<date>_<time>-<host>-<name>` (UTC, as AIO). A failure in one does not stop the others; it is still restarted.
+- Every Compose file and path belongs to exactly one service. Paths that belong to no service go into one without `compose` (for example `rest`), so the completeness check (`backup:archives`) knows every target.
+- If you keep writing `[backup] targets` and `[[compose]]` yourself, `axiom check --config` verifies that both match the services.
 
-## Zeitplan
+## Schedule
 
-Standard aus dem Code; `schedule.conf` enthält nur Abweichungen. Eine Datei mit einem Fehler wird ganz ignoriert und es gelten alle Standards, denn ein Tippfehler darf die Sicherung nie stoppen.
+The defaults are in the code; `schedule.conf` holds only deviations. A file with an error is ignored as a whole and all defaults apply, because a typo must never stop the backup.
 
-| Job | Standard | Nachholfenster |
-|-----|----------|----------------|
+| Job | Default | Catch-up window |
+|-----|---------|-----------------|
 | `nightly` | 03:00 | 2 h |
-| `recovery-check` | alle 10 Minuten (:03) | – |
-| `dyndns` | alle 5 Minuten | – |
-| `github-mirror` | stündlich (:17) | – |
-| `borg-check` | sonntags 06:00 | 24 h |
-| `tools-check` | am 1. von Jan, Apr, Jul, Okt 07:00 | beliebig |
-| eigene Jobs ([unten](#eigene-jobs-job-und-optscripts)) | `time` der Tabelle | – |
+| `recovery-check` | every 10 minutes (:03) | – |
+| `dyndns` | every 5 minutes | – |
+| `github-mirror` | hourly (:17) | – |
+| `borg-check` | Sundays 06:00 | 24 h |
+| `tools-check` | 1st of Jan, Apr, Jul, Oct 07:00 | any |
+| own jobs ([below](#own-jobs-job-and-optscripts)) | `time` of the table | – |
 
 ```sh
-axiom schedule                            # alle Jobs: Zeitplan, nächster Lauf, letzter Slot und Ergebnis
-axiom schedule nightly                    # ein Job mit seinen nächsten fünf Läufen
-axiom schedule nightly 02:30              # Zeitplan ändern
-axiom schedule nightly default            # zurück zum Standard
-axiom schedule nightly catchup 3h         # Nachholfenster (0, 2h, 1d, any, default)
-axiom schedule pause borg-check --for 3d --reason "Import"   # ohne --for bis resume; Pause erscheint in schedule und status
+axiom schedule                            # all jobs: schedule, next run, last slot and result
+axiom schedule nightly                    # one job with its next five runs
+axiom schedule nightly 02:30              # change the schedule
+axiom schedule nightly default            # back to the default
+axiom schedule nightly catchup 3h         # catch-up window (0, 2h, 1d, any, default)
+axiom schedule pause borg-check --for 3d --reason "Import"   # without --for until resume
 axiom schedule resume borg-check
-axiom schedule run previews               # eigener Job; jetzt starten, wie der Takt es täte
-axiom schedule check                      # Datei prüfen und zeigen, was der Takt jetzt täte
+axiom schedule run previews               # own job; start now, as the tick would
+axiom schedule check                      # check the file and show what the tick would do now
 ```
 
-`axiom schedule JOB off` schaltet einen Job ab; `nightly` und `recovery-check` brauchen dafür `--force`. `axiom schedule help` zeigt alles.
+`axiom schedule JOB off` disables a job; `nightly` and `recovery-check` need `--force`. `axiom schedule help` shows everything.
 
-Ausdrücke: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 07:00 jan,jul`, `day last 03:00`, `every 10m at :05`, `every 6h at :30`, `off`. Mehrere Zeiten werden mit `;` getrennt (`06:00; 18:00`). Das Nachholfenster sagt, wie spät ein verpasster Lauf noch nachgeholt wird (z. B. nach einem Neustart um 03:00).
+Expressions: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 07:00 jan,jul`, `day last 03:00`, `every 10m at :05`, `every 6h at :30`, `off`. Several times are separated by `;`. The catch-up window says how late a missed run is still made up.
 
-## Eigene Jobs (`[[job]]` und `/opt/scripts`)
+## Own jobs (`[[job]]` and `/opt/scripts`)
 
-Eine Aufgabe ist eine Datei `/opt/scripts/NAME.sh` und eine Tabelle in `config.toml` (ganz unten, nach den anderen Tabellen oder dazwischen, nie vor den einfachen Schlüsseln):
+A task is a file `/opt/scripts/NAME.sh` plus a table in `config.toml` (below the plain keys):
 
 ```toml
 [[job]]
-name = "previews"          # Dateiname ohne .sh; a-z, 0-9, -
-time = "every 5m"          # Ausdrücke wie oben; `axiom schedule` und schedule.conf ändern sie
-timeout = "1h"             # z. B. 90s, 30m, 2h; höchstens 24h; Standard 1h
-when_idle = true           # wartet, solange eine Wartung läuft oder unfertig ist
-exclusive = false          # wie when_idle, und hält die Wartung draußen, solange das Skript läuft
-alert_after = 3            # Fehlschläge in Folge bis zum Alarm; Standard 1
+name = "previews"          # file name without .sh; a-z, 0-9, -
+time = "every 5m"          # expressions as above; `axiom schedule` changes them
+timeout = "1h"             # e.g. 90s, 30m, 2h; at most 24h; default 1h
+when_idle = true           # waits while maintenance runs or is unfinished
+exclusive = false          # like when_idle, and keeps maintenance out while the script runs
+alert_after = 3            # failures in a row before an alert; default 1
 ```
 
-- AXIOM startet das Skript mit `bash` als root im Ordner `/opt/scripts`, mit `AXIOM_JOB=NAME`. Ordner und Datei müssen root gehören und dürfen für niemanden sonst schreibbar sein.
-- Endet es mit **0**: gut. Mit **75**: „jetzt nicht“, der Takt versucht es jede Minute wieder, nichts zählt als Fehler. Mit allem anderen: Fehlschlag; nach `alert_after` in Folge ein Alarm (einmal), nach dem nächsten Erfolg eine Entwarnung. Die Ausgabe steht im Log.
-- Pause, Nachholen, Monitor (`job:NAME`, `schedule:NAME`) und `axiom status` wie bei den festen Jobs. `axiom job list` zeigt, ob jedes Skript startbar ist; `sudo axiom job run NAME` startet es im Terminal.
-- Eigene Meldungen: `axiom notify send info|both|alert "Betreff" "Text"` (`both` = Matrix und Mail). Geheimnisse werden geschwärzt, Steuerzeichen entfernt.
+- AXIOM starts the script with `bash` as root in `/opt/scripts`, with `AXIOM_JOB=NAME`. Folder and file must belong to root and be writable by no one else.
+- Exit **0**: good. **75**: "not now", the tick tries again every minute, nothing counts as failure. Anything else: failure; after `alert_after` in a row one alert, after the next success an all-clear. The output goes to the log.
+- Pause, catch-up, monitor (`job:NAME`, `schedule:NAME`) and `axiom status` work as for built-in jobs. `axiom job list` shows whether each script can start; `sudo axiom job run NAME` runs it in the terminal.
+- Own messages: `axiom notify send info|both|alert "Subject" "Text"` (`both` = Matrix and mail). Secrets are redacted, control characters removed.
 
-## Ein gemeinsames Borg-Repository (V-121)
+## One shared Borg repository
 
-`BORG_REPO` ist das Repository von AIO (`<Backup-Mount>/<Ordner>/borg`, z. B. `/mnt/data-backup/server-backup/borg`); AXIOM schreibt seine Archive dorthin. Es gibt kein zweites Repository mehr (V-122), `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` sind entfallen.
+`BORG_REPO` is the repository of AIO (`<backup mount>/<folder>/borg`); AXIOM writes its archives into it.
 
-- In der AIO-Oberfläche stehen auch die `<hostname>-*`-Archive: für eine Nextcloud-Wiederherstellung nur `*-nextcloud-aio` wählen.
+- The AIO interface also lists the `<hostname>-*` archives: for a Nextcloud restore choose only `*-nextcloud-aio`.
 
-## Upstream-Prüfung (`[[monitor.upstream]]`)
+## Upstream check (`[[monitor.upstream]]`)
 
 ```toml
 [[monitor.upstream]]
 name = "immich"
-repo = "immich-app/immich"          # GitHub, Release-Datei `releases/latest/download/ASSET`
+repo = "immich-app/immich"          # GitHub, release file `releases/latest/download/ASSET`
 asset = "docker-compose.yml"
 compose = "/opt/docker/immich/compose.yml"
-service = "database"                # dessen image: wird verglichen
+service = "database"                # its image: is compared
 ```
 
-Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende `image:`-Zeile (neue Versionen der Software selbst meldet `versions.d`). Abruffehler schweigen, nach drei Wochen ohne Erfolg warnt `upstream:NAME:fetch`.
+The monitor fetches the file once a day and reports a differing `image:` line (new versions of the software itself are reported by `versions.d`). Fetch errors are silent; after three weeks without success `upstream:NAME:fetch` warns.
 
-## Versionsüberwachung (`/etc/axiom/versions.d`)
+## Version watcher (`/etc/axiom/versions.d`)
 
-Je Software eine TOML-Datei; `axiom config sync` legt Beispiele für Immich, Synapse, Element Web, LiveKit, PostgreSQL, Debian, Authelia, MAS und lk-jwt an, wenn sie fehlen, und überschreibt nie eine abweichende Datei (sie wird nur genannt). `axiom check --config` prüft die Dateien, `axiom versions` zeigt Name, laufende und neueste Version, Schema und Stand.
+One TOML file per program; `axiom config sync` creates examples for Immich, Synapse, Element Web, LiveKit, PostgreSQL, Debian, Authelia, MAS and lk-jwt if missing and never overwrites a differing file. `axiom check --config` checks the files, `axiom versions` shows name, running and latest version, scheme and state.
 
 ```toml
 title = "Synapse"
 
-[[component]]          # mehrere Teile: je ein [[component]] mit `name`
-notify = "minor"       # major | minor | patch | any (Standard: major)
-pattern = '...'        # optional: Regex, Gruppe 1 ist der Versionstext
+[[component]]          # several parts: one [[component]] each, with `name`
+notify = "minor"       # major | minor | patch | any (default: major)
+pattern = '...'        # optional: regex, group 1 is the version text
 notes = "https://github.com/element-hq/synapse/releases/tag/{latest}"
 latest = { from = "atom", url = "https://github.com/element-hq/synapse/releases.atom" }
 running = { from = "container", container = "synapse" }
 ```
 
-Quellen der neuesten Version (`latest.from`): `github-release` (`repo`), `atom` (`url`), `registry` (`image`, Docker Hub; nur reine Zahlen-Tags, sonst `pattern`), `url` (`url` und `pattern`), `command` (`program`, `args`). Quellen der laufenden Version (`running.from`): `container` (`container`, optional `label`; sonst der Tag des Images), `log` (`container`; `pattern` mit Gruppe 1 = Version, die neueste passende Zeile der letzten 500 Logzeilen zählt), `os-release` (`VERSION_ID` aus `/etc/os-release`), `compose` (`file`, `service`), `command`. Vorabversionen (rc, beta, alpha, pre, dev …) zählen nie als neueste Version.
+Sources of the latest version (`latest.from`): `github-release` (`repo`), `atom` (`url`), `registry` (`image`, Docker Hub; plain number tags only, otherwise `pattern`), `url` (`url` and `pattern`), `command` (`program`, `args`). Sources of the running version (`running.from`): `container` (`container`, optional `label`; otherwise the image tag), `log` (`container`; `pattern` with group 1 = version, the newest match in the last 500 lines), `os-release`, `compose` (`file`, `service`), `command`. Pre-releases (rc, beta, alpha, pre, dev …) never count as latest.
 
-Die Befunde gehen in den Matrix-Raum `MATRIX_ROOM_VERSIONS` (optional; ohne Angabe in den Info-Raum), getrennt von den übrigen Meldungen des Monitors. Die neuesten Versionen werden einmal täglich geholt, die Befunde (`versions:NAME:update`) bei jedem Monitorlauf aus Cache und laufender Version neu abgeleitet; neue Befunde eines Laufs gehen in einer Meldung hinaus, jede Version einmal; danach stehen sie im Nachtbericht. Abruffehler schweigen, nach drei Wochen ohne Erfolg meldet `versions:NAME:fetch`. Eine neue neueste Version steht zusätzlich als Ereignis `version_found` im Verlauf.
+Findings go to `MATRIX_ROOM_VERSIONS` (optional; otherwise the info room). The latest versions are fetched once a day, findings (`versions:NAME:update`) are derived on every monitor run; each version is reported once and then appears in the nightly report. Fetch errors are silent; after three weeks without success `versions:NAME:fetch` reports. A new latest version is also recorded as `version_found` in the history.

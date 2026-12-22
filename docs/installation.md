@@ -1,17 +1,17 @@
 # Installation
 
-AXIOM ist eine einzige statische Datei ohne Laufzeitabhängigkeiten (kein `jq`, kein Python, keine Rust-Toolchain auf dem Server). Sie liegt als GitHub-Release bereit:
+AXIOM is a single static binary without runtime dependencies (no `jq`, no Python, no Rust toolchain on the server). Each GitHub release contains:
 
-| Datei | Für |
-|-------|-----|
-| `axiom-x86_64` und `axiom-x86_64.sha256` | Server (Debian, x86_64) |
-| `axiom-aarch64` und `axiom-aarch64.sha256` | Raspberry Pi |
+| File | For |
+|------|-----|
+| `axiom-x86_64`, `.sha256`, `.sig` | server (Debian-like, x86_64) |
+| `axiom-aarch64`, `.sha256`, `.sig` | Raspberry Pi |
 
-Das Repo ist privat. Ein Release lädt man darum mit angemeldetem `gh` herunter (Laptop), nicht per anonymem `curl`.
+Read [what AXIOM expects](../README.md#-requirements-and-limits) first.
 
-## Erstinstallation
+## First installation
 
-Auf dem Laptop:
+On any machine with `gh`:
 
 ```sh
 gh release download --repo chandrilan/axiom-rs --pattern 'axiom-x86_64*'
@@ -19,47 +19,54 @@ sha256sum -c axiom-x86_64.sha256
 scp axiom-x86_64 server:/tmp/axiom
 ```
 
-Auf dem Server (als root):
+On the server, as root:
 
 ```sh
 install -m 0755 /tmp/axiom /usr/local/bin/axiom
 axiom --version
 
-axiom setup                  # /etc/axiom, /var/lib/axiom, /var/log/axiom, systemd-Units
+axiom setup                  # /etc/axiom, /var/lib/axiom, /var/log/axiom, systemd units
 ```
 
-Danach die beiden Dateien in `/etc/axiom/` ausfüllen (siehe [konfiguration.md](konfiguration.md)):
+Then fill in the two files in `/etc/axiom/` (see [konfiguration.md](konfiguration.md)):
 
-- `config.toml`: Einstellungen und Listen
-- `secrets.toml`: Geheimnisse (`BORG_PASSPHRASE`, `MATRIX_TOKEN`, …), Rechte 0600
+- `config.toml`: settings and lists
+- `secrets.toml`: secrets (`BORG_PASSPHRASE`, `MATRIX_TOKEN`, …), mode 0600
 
 ```sh
-axiom check --config         # Konfiguration (Syntax, Rechte, Werte) und Listen (Ziele, Compose-Dateien, URLs)
-axiom check                  # ist alles an seinem Platz? (ändert nichts)
-axiom nightly --dry-run      # was würde der Nachtlauf tun?
+axiom check --config         # configuration (syntax, permissions, values) and lists (targets, Compose files, URLs)
+axiom check                  # is everything in place? (changes nothing)
+axiom nightly --dry-run      # what would the nightly run do?
 
-axiom setup --role service-node --enable-timers  # Rolle wählen (am Terminal fragt setup), startet die Timer
+axiom setup --role service-node --enable-timers  # choose the role (setup asks on a terminal), start the timers
 axiom status
 ```
 
-Takt und Monitor sind zwei systemd-Timer (jede Minute bzw. alle 10 Minuten). Alles Weitere, auch der Nachtlauf, hängt am Takt.
+The tick and the monitor are two systemd timers (every minute and every 10 minutes). Everything else, including the nightly run, hangs off the tick.
 
 ## Raspberry Pi
 
-Gleiche Datei, Architektur `aarch64`, gleiche Bedienung wie auf dem Server (V-078): `axiom setup`, `config.toml` mit `ROLES = ["storage-node"]`, `secrets.toml` mit dem Matrix-Token (Meldeweg wie am Server), `axiom setup --enable-timers`. Der Takt startet `storage-pull` (alle 15 Minuten, V-219), `storage-scrub` (am 1. um 06:00) und `storage-apt` (06:00, apt-Updates ohne Neustart; `unattended-upgrades` danach abschalten: `sudo systemctl disable --now apt-daily-upgrade.timer`); nach einem Neustart meldet er mit `disk-check --boot` den letzten Zustand davor. Takt- und Monitor-Timer laufen wie am Server, der Monitor überwacht auch die Backup-Platte; einen Nachtlauf hat der Pi nicht. Er ist nur über Tor erreichbar (SSH-Alias `tor-pi`), startet nie von selbst neu und braucht keine offenen Ports.
+The same binary for `aarch64`, used the same way: `axiom setup`, `config.toml` with `ROLES = ["storage-node"]` and `OFFSITE_TARGET`, `secrets.toml` with the Matrix token, then `axiom setup --enable-timers`. The tick starts `storage-pull` (every 15 minutes), `storage-scrub` (on the 1st at 06:00) and `storage-apt` (06:00, apt updates without reboot; switch `unattended-upgrades` off afterwards: `sudo systemctl disable --now apt-daily-upgrade.timer`). After a reboot, `disk-check --boot` reports the last state before it. The monitor also watches the backup disk; there is no nightly run on the Pi. It needs no open ports and never reboots on its own.
 
-## Aktualisieren
+## Updating
 
 ```sh
-axiom self-update --check      # gibt es etwas Neueres?
-sudo axiom self-update         # holt das Release, prüft SHA-256, Selbsttest, atomarer Tausch
-axiom self-update --rollback   # zurück zur vorigen Datei (axiom.prev)
+axiom self-update --check      # is there something newer?
+sudo axiom self-update         # fetch the release, verify signature and SHA-256, self test, atomic swap
+axiom self-update --rollback   # back to the previous binary (axiom.prev)
 ```
 
-`self-update` läuft nur von Hand, hält die Wartungssperre und verweigert den Dienst, solange ein Nachtlauf aktiv ist. Das alte Programm bleibt als `axiom.prev` liegen. Als Anmeldung nimmt es `GITHUB_TOKEN` aus `secrets.toml` oder, wenn dort nichts steht, den Token von `gh auth token`. Bevor etwas ersetzt wird, müssen drei Dinge stimmen: die Prüfsumme des Releases, `--version` nennt die Version des Releases und `check --config` besteht (aufgerufen als `config validate`, das dafür erhalten bleibt) mit der vorhandenen Konfiguration.
+`self-update` runs only by hand, holds the maintenance lock and refuses while a nightly run is active. It logs in with `GITHUB_TOKEN` from `secrets.toml` or, if that is empty, with the token of `gh auth token`. Before anything is replaced, the signature and checksum of the release must match, `--version` must name the version of the release and the new binary must accept the existing configuration.
 
-Ersatzweg ohne Release: `axiom self-update --build` baut aus dem Quelltext (`SELF_UPDATE_REPO` und `SELF_UPDATE_BUILD_USER` in der Konfiguration, Rust unter einem normalen Benutzer).
+Without a release: `axiom self-update --build` builds from source (`SELF_UPDATE_REPO` and `SELF_UPDATE_BUILD_USER` in the configuration, Rust under a normal user).
 
-## Ein Release veröffentlichen
+## Publishing a release
 
-Version in `Cargo.toml` und `CHANGELOG.md` erhöhen, committen und pushen, dann auf GitHub unter Actions den Workflow **release** mit dieser Version starten. Er ist der einzige Weg: Er führt `make check` aus, baut beide Architekturen, signiert sie (ohne Signatur lehnt `self-update` ein Release ab, siehe `docs/betrieb.md`) und legt das Release an; der Release-Text kommt aus dem Changelog-Abschnitt. Tags und Releases löst der Betreiber selbst aus. `make release VERSION=X.Y.Z` baut nur zur Probe nach `dist/`.
+Raise the version in `Cargo.toml` and `CHANGELOG.md`, commit and push, then start the **release** workflow under Actions with that version. It runs `make check`, builds both architectures, signs them and creates the release with the changelog section as its text. `make release VERSION=X.Y.Z` only builds a trial into `dist/`.
+
+## Forks
+
+`self-update` only accepts releases of the repository and key built into the binary. In a fork:
+
+1. change `repository!` in `src/selfupdate.rs`,
+2. create your own signing key, put the public part into `release-key.pub` and the private part into the secret `AXIOM_SIGNING_KEY` of the environment `release` (steps in [betrieb.md](betrieb.md)).

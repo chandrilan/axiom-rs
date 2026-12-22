@@ -25,10 +25,17 @@ use std::time::Duration;
 /// The system installation, below the root of the paths.
 const TARGET: &str = "usr/local/bin/axiom";
 const PREVIOUS: &str = "usr/local/bin/axiom.prev";
-/// GitHub repository of the releases (`owner/name`).
-pub const REPOSITORY: &str = "chandrilan/axiom-rs";
+/// The GitHub repository (`owner/name`). A fork changes this line and
+/// `release-key.pub`, nothing else.
+macro_rules! repository {
+    () => {
+        "chandrilan/axiom-rs"
+    };
+}
+/// GitHub repository of the releases.
+pub const REPOSITORY: &str = repository!();
 /// Clone address of the source for `--build` (the deploy key of the host).
-pub const CLONE_URL: &str = "git@github.com:chandrilan/axiom-rs.git";
+pub const CLONE_URL: &str = concat!("git@github.com:", repository!(), ".git");
 /// Where the build as the unprivileged user happens (root-owned parent).
 const BUILD_DIR: &str = "var/cache/axiom-build";
 /// Larger downloads are refused.

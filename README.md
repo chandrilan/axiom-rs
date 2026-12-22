@@ -7,132 +7,114 @@
 
 <p align="center">
   <b>Automated eXecution of Infrastructure Operations &amp; Maintenance</b><br>
-  Wartung für einen Heimserver und seinen Offsite-Pi, die man nicht mehr beaufsichtigen muss:<br>
-  sichern, aktualisieren, neu starten, überwachen – und danach eine ruhige, verständliche Meldung.
+  Maintenance for a home server and its off-site Raspberry Pi that you no longer have to babysit:<br>
+  back up, update, reboot, monitor, and then one calm, readable message.
 </p>
 
 <p align="center">
-  💾 Sicherung vor jedem Update · ⏪ automatischer Rückfall bei fehlgeschlagenen Container-Updates<br>
-  🏝️ zweite Kopie an einem anderen Standort, vom Pi abgeholt und verschlüsselt · ✅ Backups per Stichproben-Restore geprüft<br>
-  🩹 selbsttätige Wiederherstellung nach Neustart oder Abbruch · 🔔 eine zusammengefasste Meldung statt vieler Einzelwarnungen
+  💾 backup before every update · ⏪ automatic rollback of failed container updates<br>
+  🏝️ second copy at another site, pulled by the Pi · ✅ backups verified by sample restores<br>
+  🩹 self-recovery after a reboot or an aborted run · 🔔 one summary instead of many alerts
 </p>
 
 <p align="center">
-  🦀 Rust · 📦 eine Binärdatei für x86_64 und aarch64 · ⚡ ohne Interpreter und Laufzeitumgebung
+  🦀 Rust · 📦 one binary for x86_64 and aarch64 · ⚡ no interpreter, no runtime
 </p>
 
 ---
 
-## 🧭 Worum es geht
+## 🧭 What it is about
 
-Ein Heimserver mit Docker, Nextcloud AIO und Matrix erfordert laufende Wartung: Sicherungen müssen erstellt und auf Wiederherstellbarkeit geprüft werden, Updates sollen ohne Ausfall eingespielt werden, Störungen müssen zuverlässig auffallen. AXIOM führt diese Aufgaben automatisch aus und fasst das Ergebnis in einer verständlichen Meldung zusammen, statt jede Einzelwarnung getrennt zu versenden.
+A home server with Docker, Nextcloud AIO and Matrix needs constant care: backups must exist and be restorable, updates should arrive without outages, and faults must not go unnoticed. AXIOM does this automatically and reports the result in one message.
 
-## 🛠️ Was AXIOM tut
+## 🛠️ What AXIOM does
 
-### 💾 Sichern und wiederherstellen
+| Area | Description |
+|------|-------------|
+| 🌙 **Nightly run** | At 03:00: backup, Timeshift, updates, Nextcloud apps, reboot decision and one report in the morning |
+| 📦 **Backup** | Borg backups per service (stopped meanwhile, then started in order), the Nextcloud AIO daily backup, repository checks with sample restores |
+| ♻️ **Restore** | `axiom restore` puts single files or folders from an archive into a new folder; existing files stay untouched |
+| 🏝️ **Off-site Pi** | Second copy at another site, pulled over SSH, with scrubs and disk monitoring |
+| ⬆️ **Updates** | apt by policy; containers in two stages (pull before the backup, restart after it, rollback on failure); reboots only when needed and safe |
+| ⏱️ **Scheduling** | Own scheduler with catch-up windows, pauses and deferral; one systemd timer starts it every minute |
+| 📊 **Monitoring** | Services, containers, endpoints, systemd failures every ten minutes; SMART, RAID, kernel log; alerts only for new or worse incidents |
+| 🩹 **Recovery** | After every boot or aborted run, brings back Docker, mounts, AIO and services |
+| 🔔 **Messages** | Matrix, then mail, then a file; secrets are removed from every message |
+| 🌐 **DynDNS** | INWX, IPv4 and IPv6 independently |
+| 🗄️ **History** | Events and measurements in SQLite with a storage forecast |
 
-| Bereich | Beschreibung |
-|---------|--------------|
-| 🌙 **Nachtlauf** | Täglich um 03:00 Uhr: Backup, Timeshift, Updates, Nextcloud-Apps, Neustartentscheidung und ein konsolidierter Bericht am Morgen |
-| 📦 **Backup** | Borg-Backups der Dienste (sie werden währenddessen angehalten und danach in der richtigen Reihenfolge gestartet), das Tagesbackup von Nextcloud AIO sowie Integritätsprüfung beider Repositories mit stichprobenartigem Restore-Test |
-| ♻️ **Wiederherstellung** | `axiom restore` stellt einzelne Dateien oder Verzeichnisse aus einem Archiv in einem neuen Verzeichnis bereit; vorhandene Dateien bleiben unangetastet |
-| 🏝️ **Offsite-Pi** | Zweite Kopie der Backups an einem anderen Standort: Abruf per SSH, Scrub und Datenträgerüberwachung auf dem Raspberry Pi |
+## 🧩 Roles
 
-### 🔄 Aktuell halten
+- 🖥️ **`service-node`**: the server. Runs the nightly maintenance, monitors itself and holds the Borg repository.
+- 🥧 **`storage-node`**: the Raspberry Pi off site. Pulls the backups over SSH, checks the disks and scrubs. It never reboots on its own.
 
-| Bereich | Beschreibung |
-|---------|--------------|
-| ⬆️ **Updates** | apt-Updates nach Richtlinie; Docker-Container zweistufig (Pull vor dem Backup, Neustart danach, Rückfall der Images bei Fehlern); Neustarts nur bei Bedarf und wenn alle Sicherheitsbedingungen erfüllt sind |
-| ⏱️ **Zeitsteuerung** | Eigener Scheduler mit Nachholfenster, Pausen und Zurückstellung; ein systemd-Timer startet ihn jede Minute |
+A machine can have both.
 
-### 👁️ Beobachten und melden
+## 📏 Requirements and limits
 
-| Bereich | Beschreibung |
-|---------|--------------|
-| 📊 **Monitoring** | Dienste, Container, Endpunkte und systemd-Fehler alle zehn Minuten; Systemdiagnose (SMART, RAID, Kernel-Logs); Alarm nur bei neuen oder verschärften Vorfällen |
-| 🩹 **Recovery** | Stellt nach jedem Start oder einem abgebrochenen Lauf Docker, Mounts, AIO und Dienste wieder her |
-| 🔔 **Benachrichtigungen** | Matrix direkt per HTTP, danach E-Mail, zuletzt eine Datei; sensible Angaben werden aus jeder Nachricht entfernt |
-| 🌐 **DynDNS** | IPv4 und IPv6 unabhängig voneinander, mit minütlicher Schnellprüfung |
-| 🗄️ **Archiv** | Ereignisse und Messwerte in SQLite, dazu eine Prognose des Speicherbedarfs |
+AXIOM was built for **one** installation and is not generalized for arbitrary servers.
 
-## 🧩 Rollen
-
-AXIOM kennt zwei Rollen, die eine Maschine auch gemeinsam übernehmen kann:
-
-- 🖥️ **`service-node`**: der Server. Er führt nachts die Wartung aus, überwacht sich im Zehn-Minuten-Takt und hält die Borg-Repositories.
-- 🥧 **`storage-node`**: der Raspberry Pi am Offsite-Standort. Er holt die verschlüsselten Backups per SSH ab, prüft die Datenträger und führt Dateisystem-Scrubs aus. Seine Administration läuft ausschließlich über Tor; er startet nie von selbst neu.
-
-## 📏 Voraussetzungen und Grenzen
-
-AXIOM ist für **eine** Installation gebaut und nicht für beliebige Server verallgemeinert.
-
-| Bereich | Stand |
-|---------|-------|
-| System | Debian-artig mit apt und systemd, x86_64 oder aarch64, root |
-| Dienste | Docker Compose; Sicherung mit Borg |
-| Nextcloud | AIO wird vorausgesetzt: ohne AIO wartet die Wiederherstellung nach dem Start und gilt als unbestätigt |
-| Meldungen | Matrix ist Pflicht; Mail und ntfy sind nur Rückfallebenen |
-| DynDNS | nur INWX |
-| Offsite | Raspberry Pi mit Btrfs-Platte, der die Sicherung per SSH abholt |
+| Area | State |
+|------|-------|
+| System | Debian-like with apt and systemd, x86_64 or aarch64, root |
+| Services | Docker Compose; backup with Borg |
+| Nextcloud | **AIO is required**: without it, recovery after boot waits and counts as unconfirmed |
+| Messages | Matrix is required; mail and ntfy are fallbacks only |
+| DynDNS | INWX only |
+| Off site | Raspberry Pi with a Btrfs disk that pulls over SSH |
 | Snapshots | Timeshift (optional) |
-| Updates von AXIOM | `self-update` nimmt nur signierte Releases dieses Repositories; ein Fork braucht eigenen Schlüssel und Code-Anpassung |
-| Sprache | Programmausgaben Englisch, Dokumentation Deutsch |
+| Updating AXIOM | `self-update` accepts only signed releases of this repository; [forks](docs/installation.md#forks) need their own key |
+| Language | program output is English; parts of the documentation are still German |
 
-## 🚀 Schnellstart
+## 🚀 Quick start
 
-Auf dem Server als root:
+On the server, as root:
 
 ~~~sh
-# Erstinstallation: Release-Binärdatei auf den Server übertragen (siehe docs/installation.md)
-install -m 0755 axiom-x86_64 /usr/local/bin/axiom
+install -m 0755 axiom-x86_64 /usr/local/bin/axiom   # release binary, see docs/installation.md
 
-axiom setup --role service-node   # oder storage-node (Pi): Verzeichnisse, Konfiguration, systemd-Units
+axiom setup --role service-node   # or storage-node (Pi): directories, configuration, systemd units
 $EDITOR /etc/axiom/config.toml /etc/axiom/secrets.toml
-axiom check                 # Installations- und Konfigurationsprüfung
-axiom setup --enable-timers # Scheduler und Monitoring aktivieren
-axiom status                # Systemstatus anzeigen
+axiom check                       # check installation and configuration
+axiom setup --enable-timers       # start scheduler and monitor
+axiom status
 ~~~
 
-Ausführliche Anleitung: [docs/installation.md](docs/installation.md).
-
-## 📟 Regelmäßiger Betrieb
+## 📟 Daily use
 
 ~~~sh
-axiom status                # Boot-Status, Ausführungsläufe, Backups, Vorfälle, AIO, Dienste und Zeitpläne
-axiom history show --days 1 # Ereignisse der letzten 24 Stunden anzeigen
-axiom nightly --dry-run     # geplante Aktionen des Nachtlaufs anzeigen
-axiom schedule              # Job-Zeitpläne anzeigen
-axiom help                  # Befehlsübersicht nach Kategorien
-axiom help backup           # Detailhilfe zu einem Befehl
+axiom status                # boot state, runs, backups, incidents, AIO, services and schedules
+axiom history show --days 1 # events of the last 24 hours
+axiom nightly --dry-run     # what the nightly run would do
+axiom schedule              # job schedules
+axiom help                  # commands by category
+axiom help backup           # details of one command
 ~~~
 
-`--dry-run` zeigen den Plan, ohne etwas zu ändern, für `backup run`, `updates run`, `reboot run [--test]`, `boot recover`, `apps update [--now]`, `aio backup`, `nightly`, `setup`, `storage pull|scrub` und `monitor run`; alle anderen Befehle kennen es nicht. Von Hand ein- und ausschalten: `sudo axiom start|stop aio|services|all`. Weitere Informationen enthält das [Betriebshandbuch](docs/betrieb.md).
+`--dry-run` shows the plan without changing anything for `backup run`, `updates run`, `reboot run [--test]`, `boot recover`, `apps update [--now]`, `aio backup`, `nightly`, `setup`, `storage pull|scrub` and `monitor run`. Start and stop by hand: `sudo axiom start|stop aio|services|all`.
 
-## 📚 Dokumentation
+## 📚 Documentation
 
-Wer AXIOM verstehen will, liest in dieser Reihenfolge: diese Seite (was es tut), [docs/betrieb.md](docs/betrieb.md) (der Nachtlauf und wie die Teile zusammenhängen), [ARCHITECTURE.md](ARCHITECTURE.md) (wie der Code aufgebaut ist) und [DECISIONS.md](DECISIONS.md) (warum es so ist).
+| Document | Content |
+|----------|---------|
+| [docs/installation.md](docs/installation.md) | installation, updates, rollback, forks |
+| [docs/konfiguration.md](docs/konfiguration.md) | configuration, lists and schedule |
+| [docs/betrieb.md](docs/betrieb.md) (German) | operations manual: nightly run, messages, troubleshooting, Pi |
+| [ARCHITECTURE.md](ARCHITECTURE.md) (German) | code structure |
+| [DECISIONS.md](DECISIONS.md) (German) | decisions and their reasons |
+| [CHANGELOG.md](CHANGELOG.md) (German) | changes per version |
+| [docs/major-upgrades.md](docs/major-upgrades.md) (German) | checklists for major upgrades |
+| [docs/proposals.md](docs/proposals.md) (German) | open proposals |
 
-| Dokument | Inhalt |
-|----------|--------|
-| [docs/installation.md](docs/installation.md) | Erstinstallation, Updates und Rollback |
-| [docs/konfiguration.md](docs/konfiguration.md) | config.toml, secrets.toml, Listen und Zeitplanung |
-| [docs/betrieb.md](docs/betrieb.md) | Zeitplanung, Nachtlauf, Benachrichtigungen, Fehlerbehebung und Offsite-Pi |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Softwarearchitektur und Code-Struktur |
-| [DECISIONS.md](DECISIONS.md) | Architektur- und Implementierungsentscheidungen mit Begründung |
-| [CHANGELOG.md](CHANGELOG.md) | Änderungen nach Version |
-| [docs/major-upgrades.md](docs/major-upgrades.md) | Checklisten für größere Versions-Upgrades |
-| [docs/proposals.md](docs/proposals.md) | Liste geplanter Erweiterungen und Vorschläge |
-
-## 🧪 Entwicklung
+## 🧪 Development
 
 ~~~sh
-make hooks     # einmalig: Pre-Push-Hook installieren
-make check     # fmt, clippy, nextest und cargo deny ausführen
-make release VERSION=0.1.4   # Release-Artefakte zur Probe lokal nach dist/ bauen
+make hooks     # once: install the pre-push hook
+make check     # fmt, clippy, nextest and cargo deny
 ~~~
 
-Erforderlich sind rustup (Toolchain-Version siehe rust-toolchain.toml), cargo-nextest und cargo-deny (Installation über cargo install --locked cargo-nextest cargo-deny). Die Entwicklungsrichtlinien für das Repository sind in [CLAUDE.md](CLAUDE.md) dokumentiert.
+You need rustup (version in `rust-toolchain.toml`), `cargo-nextest` and `cargo-deny`.
 
-## ⚖️ Lizenz
+## ⚖️ License
 
-[GPL-3.0-or-later](LICENSE). Ohne Gewähr: AXIOM läuft als root, startet Dienste und Maschinen neu und löscht alte Sicherungsstände. Vor dem Einsatz lesen und zuerst mit `--dry-run` probieren.
+[GPL-3.0-or-later](LICENSE). No warranty: AXIOM runs as root, restarts services and machines and deletes old backups. Read first and try with `--dry-run`.
