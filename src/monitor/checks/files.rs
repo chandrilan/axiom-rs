@@ -1,8 +1,6 @@
 //! Checks that read the marker files of the other AXIOM parts.
 
-use super::{
-    BORG_CHECK_MAX_DAYS, Ctx, REBOOT_PENDING_GRACE, STALE_RUN_SECONDS, TICK_MAX_AGE, TOOLS_MAX_DAYS,
-};
+use super::{BORG_CHECK_MAX_DAYS, Ctx, REBOOT_PENDING_GRACE, STALE_RUN_SECONDS, TICK_MAX_AGE};
 use crate::exec::PRODUCTION_PATH;
 use crate::monitor::CheckResult;
 use crate::monitor::state::state_file;
@@ -801,38 +799,6 @@ pub(super) fn undelivered(ctx: &Ctx) -> Vec<CheckResult> {
             None => CheckResult::ok("notify:undelivered"),
         },
     ]
-}
-
-pub(super) fn tools_review(ctx: &Ctx) -> Vec<CheckResult> {
-    let key = "tools:review";
-    let file = state_file(&ctx.paths, "tool-versions");
-    if !exists_or_link(&file) {
-        return vec![CheckResult::not_yet(
-            key,
-            "no tool version review has ever been recorded",
-        )];
-    }
-    let Some(checked) = crate::kv::epoch(&file, "checked_at") else {
-        return vec![CheckResult::fail_now(
-            key,
-            "the tool version review record is malformed or unreadable",
-        )];
-    };
-    if checked > ctx.now {
-        return vec![CheckResult::fail_now(
-            key,
-            "the tool version review timestamp is in the future",
-        )];
-    }
-    let age = (ctx.now - checked) / 86_400;
-    vec![if age > TOOLS_MAX_DAYS {
-        CheckResult::fail_now(
-            key,
-            &format!("the quarterly tool version review is {age} days old"),
-        )
-    } else {
-        CheckResult::ok(key)
-    }]
 }
 
 pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {

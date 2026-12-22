@@ -396,9 +396,6 @@ mod tests {
         let (code, _, err) = run_args_with(&["updates", "run", "--only", "containers"], storage);
         assert_eq!(code, 2);
         assert!(err.contains("no containers"), "{err}");
-        let (code, _, err) = run_args_with(&["versions", "tools", "check"], storage);
-        assert_eq!(code, 2);
-        assert!(err.contains("command of the server"), "{err}");
     }
 
     #[test]

@@ -402,15 +402,10 @@ pub(super) const COMMANDS: &[Command] = &[
         "versions",
         "SCHEDULE AND ALERTS",
         BOTH,
-        "Watched software, tools, upgrade notes",
+        "Watched software, upgrade notes",
         [
             ("", "The table (newest versions come from a daily cache)"),
             ("--refresh", "Fetch the newest versions now first"),
-            ("tools", "Server: the recorded versions of the core tools"),
-            (
-                "tools check",
-                "Server: record them, report changes, check smartd"
-            ),
             ("notes [AREA]", "Checklists for major upgrades")
         ],
         ["sudo axiom versions", "axiom versions notes debian"]

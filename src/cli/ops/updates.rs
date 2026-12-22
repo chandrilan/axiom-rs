@@ -1,8 +1,8 @@
-//! Update runs: images, apps, tool versions.
+//! Update runs: images, apps.
 
 use super::{
     Clock, Locks, PRODUCTION_PATH, Paths, Result, Services, Timestamp, Write, check_private_dirs,
-    fsutil, has_tool, locked_run, with_env,
+    has_tool, locked_run, with_env,
 };
 use crate::dryrun::Command as DryCommand;
 
@@ -166,17 +166,5 @@ pub(in crate::cli) fn apps_update(
             preflight: &preflight,
         }
         .run(now_flag)
-    })?
-}
-
-/// `axiom versions tools check`.
-pub(in crate::cli) fn tools_check(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
-    fsutil::create_private_dir(&paths.state_dir())?;
-    with_env(services, paths, clock, |env| {
-        crate::tools::Tools {
-            env,
-            has_tool: &has_tool,
-        }
-        .check()
     })?
 }

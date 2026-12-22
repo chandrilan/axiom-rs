@@ -200,7 +200,6 @@ The defaults are in the code; `schedule.conf` holds only deviations. A file with
 | `recovery-check` | every 10 minutes (:03) | – |
 | `dyndns` | every 5 minutes | – |
 | `borg-check` | Sundays 06:00 | 24 h |
-| `tools-check` | 1st of Jan, Apr, Jul, Oct 07:00 | any |
 | own scripts ([below](#own-scripts)) | from the header of the script | from the header, else – |
 
 ```sh

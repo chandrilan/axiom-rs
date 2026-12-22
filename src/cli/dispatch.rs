@@ -286,30 +286,6 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["versions", "tools", ..] if pi_only => {
-            let _ = writeln!(
-                err,
-                "axiom: ERROR: 'versions tools' is a command of the server; this machine has the role {roles}."
-            );
-            2
-        }
-        ["versions", "tools", "check"] => finish(
-            err,
-            with_root(paths, owner, debug, clock, |services| {
-                ops::tools_check(services, paths, clock)
-            }),
-        ),
-        ["versions", "tools"] => match require_root(owner) {
-            Ok(()) => {
-                let _ = write!(
-                    out,
-                    "{}",
-                    crate::tools::status(&paths.state_dir(), clock.now)
-                );
-                0
-            }
-            Err(error) => fail(err, &error),
-        },
         ["nightly"] => {
             let result = (|| {
                 require_root(owner)?;

@@ -351,18 +351,6 @@ pub const ITEMS: &[Item] = &[
         "result and failure count of an own script (one file per script, V-268)",
     ),
     item(
-        "tool-versions",
-        State,
-        "tools",
-        "tool versions of the last check",
-    ),
-    item(
-        "tool-changes.log",
-        State,
-        "tools",
-        "changes between two tool checks",
-    ),
-    item(
         "last-pi-pull",
         State,
         "offsite",

@@ -10,7 +10,7 @@ Paths under `/mnt/…`, host names and dates in this document are examples; your
 systemd timers  axiom-tick.timer    (every minute)  ──►  axiom tick  ──►  starts due jobs
                 axiom-monitor.timer (every 10 min)  ──►  axiom monitor run (read only)
 
-Jobs of the tick: nightly · recovery-check · dyndns · borg-check · tools-check · your own scripts
+Jobs of the tick: nightly · recovery-check · dyndns · borg-check · your own scripts
 ```
 
 Every minute the tick decides which jobs are due and starts them in their own `systemd-run --scope`. Every job holds locks: never two changing runs at once. If the maintenance lock is taken, a run is skipped or deferred, and the tick repeats it later.

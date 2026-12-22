@@ -33,7 +33,7 @@ const SERVICE: &[Role] = &[Role::Service];
 const STORAGE: &[Role] = &[Role::Storage];
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 8] = [
+pub const SPECS: [Spec; 7] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -60,13 +60,6 @@ pub const SPECS: [Spec; 8] = [
         default_expr: "sun 06:00",
         default_catchup: "24h",
         command: &["backup", "check"],
-        roles: SERVICE,
-    },
-    Spec {
-        name: "tools-check",
-        default_expr: "day 1 07:00 jan,apr,jul,oct",
-        default_catchup: "any",
-        command: &["versions", "tools", "check"],
         roles: SERVICE,
     },
     Spec {

@@ -17,7 +17,6 @@ const JOBS: &[(&str, &[&str])] = &[
     ("aio", &["backup"]),
     ("reboot", &["run"]),
     ("monitor", &["run"]),
-    ("versions", &["tools"]),
     ("boot", &["recover"]),
     ("apps", &["update"]),
     ("updates", &["run", "pull"]),
@@ -26,7 +25,6 @@ const JOBS: &[(&str, &[&str])] = &[
 /// Read-only or setup forms of a job that stay silent when they fail.
 const QUIET: &[&[&str]] = &[
     &["dyndns", "status"],
-    &["versions", "tools"],
     &["timeshift", "status"],
     &["timeshift", "setup"],
 ];

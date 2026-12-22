@@ -63,7 +63,6 @@ pub mod streak;
 pub mod tick;
 pub mod timefmt;
 pub mod timeshift;
-pub mod tools;
 pub mod ui;
 pub mod units;
 pub mod updates;

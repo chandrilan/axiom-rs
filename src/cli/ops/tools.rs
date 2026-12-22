@@ -265,7 +265,6 @@ pub(in crate::cli) fn diagnose(
     };
     let status = text_of(&mut |buffer| {
         let _ = status(services, paths, owner, clock, buffer);
-        buffer.extend_from_slice(crate::tools::status(&paths.state_dir(), clock.now).as_bytes());
     });
     let schedule_text = text_of(&mut |buffer| {
         let _ = schedule(

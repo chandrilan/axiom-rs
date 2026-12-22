@@ -73,7 +73,6 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 | `pi` | The jobs of the storage node as subcommands (`storage pull`, `storage scrub`, `disk-check --boot`); same configuration and same message channels as everywhere; `pi::message` formats the messages, `pi::pull` counts failures in `/var/lib/offsite-pull/failures` |
 | `selfupdate` | `self-update`: fetch the release, check signature, SHA-256 and self-test, swap the file with a hard link and `rename`, `axiom.prev` as the way back |
 | `signals` | HUP, INT, TERM are only noted; the process runner stops the running program and returns exit 128 + signal |
-| `tools` | `versions tools [check]`: versions of the core tools, SMART daemon |
 | `versions` | `versions …`: the version watcher (`/etc/axiom/versions.d`), sources and jumps installed since the last night |
 | `dryrun` | Plans for `--dry-run`: collects facts, evaluates them, changes nothing |
 | `stateview` | `status --state [--json]`: shows all state files in readable form |

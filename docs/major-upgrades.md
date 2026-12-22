@@ -28,7 +28,7 @@ Before
 
 After
 - Configuration files: check `.dpkg-dist`/`.dpkg-new` under `/etc` (the nightly run keeps the old file when asked).
-- Read `axiom versions tools check`: new versions of borg, docker, compose, needrestart, rsync, btrfs, smartctl, cscli.
+- Look at the new versions of borg, docker, compose, needrestart, rsync, btrfs, smartctl, cscli.
 - `axiom health run`: RAID, SMART, `smartd` active, mounts, Docker service.
 - `axiom updates simulate`: does the parser understand the new `apt` output?
 - Fixtures: record the read-only output of the tools again and compare it with `tests/fixtures/srv`; differences are new parser tests.
@@ -46,7 +46,7 @@ After
 | cscli (CrowdSec) | hub calls (`hub update`, `hub upgrade`) and the restart of the service |
 | needrestart | output of `needrestart -b -r l` (reboot decision) |
 
-After the change: read `axiom versions tools check`, then run the affected area once on purpose (`--dry-run` where it exists).
+After the change: run the affected area once on purpose (`--dry-run` where it exists).
 
 ## Docker images of the stacks (floating `:latest` tags)
 
@@ -86,7 +86,7 @@ Authelia follows SemVer but excludes beta features (OpenID Connect); breaking ch
 
 ## Raspberry Pi
 
-- Pi OS release (based on Debian) like the server: release notes, tool list (`axiom versions tools check` on the Pi), watch one offsite run.
+- Pi OS release (based on Debian) like the server: release notes, versions of the tools, watch one offsite run.
 - `rsync`/`rrsync`, `btrfs` and `borg` on server and Pi must fit together (see "Tool major").
 - Firmware or bootloader of the Pi: restart afterwards and `axiom disk-check --boot`.
 

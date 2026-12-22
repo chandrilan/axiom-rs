@@ -36,7 +36,6 @@ pub(crate) const DEFAULT_SERVICES: [&str; 3] = ["docker", "cron", "ssh"];
 
 pub(crate) const TLS_MIN_DAYS: i64 = 14;
 pub(crate) const BACKUP_MAX_HOURS: i64 = 36;
-pub(crate) const TOOLS_MAX_DAYS: i64 = 100;
 pub(crate) const BORG_CHECK_MAX_DAYS: i64 = 9;
 pub(crate) const REBOOT_PENDING_GRACE: i64 = 3600;
 pub(crate) const STALE_RUN_SECONDS: i64 = 1800;
@@ -200,7 +199,6 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("backups".into(), Box::new(files::backups)),
         ("coverage".into(), Box::new(files::coverage)),
         ("borg-results".into(), Box::new(files::borg_results)),
-        ("tools-review".into(), Box::new(files::tools_review)),
         ("undelivered".into(), Box::new(files::undelivered)),
         ("tick".into(), Box::new(files::tick)),
         ("offsite-pull".into(), Box::new(files::offsite_pull)),

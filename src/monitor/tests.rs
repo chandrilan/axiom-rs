@@ -333,7 +333,6 @@ fn server() -> Bench {
         "last-successful-backup",
         "last-successful-aio-backup",
         "last-offsite-pull",
-        "tool-versions",
         "borg-check-aio-borg",
         "borg-check-manual-borg",
         "schedule-state",
@@ -536,8 +535,8 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
         .filter(|k| k.contains(':'))
         .collect();
     let mut expected = expected;
-    // The second repository is gone (V-122).
-    expected.retain(|k| *k != "borgcheck:manual-borg");
+    // The second repository (V-122) and the tool review (V-309) are gone.
+    expected.retain(|k| *k != "borgcheck:manual-borg" && *k != "tools:review");
     expected.sort_unstable();
     assert_eq!(keys, expected);
 }
@@ -918,14 +917,13 @@ fn reboot_pending_with_marker_still_present() {
 }
 
 #[test]
-fn borg_check_offsite_and_tools_problems() {
+fn borg_check_and_offsite_problems() {
     let b = server();
     b.write(
         "var/lib/axiom/borg-check-aio-borg",
         "status=failed\nfinished_at=1796890000\n",
     );
     b.write("var/lib/axiom/last-offsite-pull", "served_at=1796000000\n");
-    b.write("var/lib/axiom/tool-versions", "checked_at=1780000000\n");
     let results = run_checks(&b, false);
     assert!(
         detail(&results, "borgcheck:aio-borg")
@@ -934,10 +932,6 @@ fn borg_check_offsite_and_tools_problems() {
     assert!(
         detail(&results, "offsite:pull")
             .starts_with("the Pi has not pulled for 249 h (limit 72 h)")
-    );
-    assert_eq!(
-        detail(&results, "tools:review"),
-        "the quarterly tool version review is 195 days old"
     );
 }
 
@@ -1457,7 +1451,7 @@ fn never_ran_passes_only_in_the_first_days_after_the_installation() {
     assert!(results[0].ok && results[0].detail.is_empty());
     assert!(!results[1].ok, "a real problem is never graced");
 
-    let mut later = vec![CheckResult::not_yet("tools:review", "never recorded")];
+    let mut later = vec![CheckResult::not_yet("borgcheck:x", "never recorded")];
     assert_eq!(
         checks::apply_fresh_grace(&mut later, NOW, NOW + checks::FRESH_GRACE),
         0,
@@ -1544,12 +1538,7 @@ fn a_storage_node_is_checked_for_what_a_pi_keeps_and_not_for_services() {
     b.write("run/reboot-required", "");
     let results = checks::collect(&std::sync::Arc::new(ctx));
     let keys: Vec<&str> = results.iter().map(|r| r.key.as_str()).collect();
-    for key in [
-        "docker:daemon",
-        "offsite:pull",
-        "backup:manual",
-        "tools:review",
-    ] {
+    for key in ["docker:daemon", "offsite:pull", "backup:manual"] {
         assert!(!keys.contains(&key), "{key}: {keys:?}");
     }
     assert!(detail(&results, "pi:pull").starts_with("the last pull failed 2 h ago"));
