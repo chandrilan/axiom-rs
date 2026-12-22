@@ -4,13 +4,14 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-307.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-308.
 
 ## Active
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-292 | New | Repository | **Publish:** history without secrets, names, domain and real installation data; fixtures with invented names; licence GPL-3.0-or-later; README for strangers; delete old branches; issues and Dependabot security updates on (operator 2026-12-22, before: off, interactions limited). | Operator 2026-12-22. | in progress (open, all by the operator: old commits deleted by GitHub support, no answer yet; then the switch to public) |
+| V-307 | Removal | GitHub mirror | **The GitHub mirror becomes a script** in the operator's script folder (about 30 lines: list the repositories, `git fetch` each into a bare repository); `github-mirror` with its command, settings and state leaves AXIOM. Kept in a simpler way: no `--prune`, so deleted branches stay, and a reflog that never expires, so overwritten history stays; the script refuses to run without the mount and fails if one repository fails. Lost: the message that names overwritten or deleted refs. The folder is entered as a normal backup target, the existing mirror stays in use. Order: script and backup target first, then the removal. | Operator 2026-12-22: it only has to pull everything once an hour; about 480 lines and 300 lines of tests fewer. | open |
 
 ## Later
 

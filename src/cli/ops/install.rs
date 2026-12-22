@@ -115,11 +115,6 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     {
         services.logger.warn(&warning);
     }
-    for (_, key) in services.config.unknown_keys() {
-        services.logger.warn(&format!(
-            "Unknown setting {key} is ignored; remove the line if it is obsolete."
-        ));
-    }
     // V-091: `check` is the one place for the state of the installation, the
     // lists and the version files included.
     let lists = check_lists(paths, &services.logger, services.config.roles());

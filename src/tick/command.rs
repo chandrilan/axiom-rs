@@ -24,6 +24,8 @@ use std::time::Duration;
 
 /// How long a change waits for the tick.
 pub const LOCK_WAIT: Duration = Duration::from_secs(10);
+/// Width of the line above the scripts of a folder.
+const TITLE_WIDTH: usize = 90;
 /// What the jobs that protect the server would lose.
 fn guarded(job: &str) -> Option<&'static str> {
     match job {
@@ -308,7 +310,8 @@ impl Schedule<'_> {
                 continue;
             }
             text(out, "");
-            let title = format!("SCRIPTS IN {}", folder.display());
+            let title = format!("── Scripts · {} ", folder.display());
+            let title = format!("{title:─<TITLE_WIDTH$}");
             text(out, &self.style.dim(&title));
             for job in jobs {
                 text(out, &self.style.dim(&self.row(job, state)));

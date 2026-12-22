@@ -8,7 +8,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - Coming from 0.9.1: the steps of 0.10.0 below apply.
 
 ### Changed
-- **Schedule:** `axiom schedule` lists scripts in one block per folder, titled `SCRIPTS IN /opt/scripts`. (V-304)
+- **Schedule:** `axiom schedule` lists scripts in one block per folder below a line with its path. (V-304)
+
+### Fixed
+- **Checks:** `axiom check` names an unknown setting once instead of twice.
 
 ## 0.10.0 (2026-12-22)
 
