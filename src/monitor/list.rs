@@ -16,30 +16,6 @@ pub struct HttpEntry {
     pub pattern: Option<Regex>,
 }
 
-/// Where a watched version is read from (V-048).
-#[derive(Clone, Debug)]
-pub enum VersionSource {
-    /// A label of the container's image.
-    Label { container: String, label: String },
-    /// Group 1 of a pattern over the container's recent log.
-    Log { container: String, pattern: Regex },
-    /// The output of a program, whole or group 1 of the pattern.
-    Command {
-        program: String,
-        args: Vec<String>,
-        pattern: Option<Regex>,
-    },
-}
-
-/// One `[[monitor.version]]` entry.
-#[derive(Clone, Debug)]
-pub struct VersionWatch {
-    pub name: String,
-    /// `true`: report major jumps only; `false`: minor and major.
-    pub major_only: bool,
-    pub source: VersionSource,
-}
-
 /// One `[[monitor.upstream]]` entry (V-093): a project whose release file
 /// is compared with ours.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,95 +43,11 @@ pub struct MonitorList {
     pub log_containers: Vec<String>,
     /// Log lines (after the fingerprint is taken) that are known and quiet.
     pub log_ignore: Vec<Regex>,
-    /// Version sources added to the built-in ones (V-048).
-    pub versions: Vec<VersionWatch>,
     /// Upstream release files to compare (V-093).
     pub upstream: Vec<UpstreamWatch>,
     /// `[[monitor.check]]`: switches and limits per check (V-119).
     pub rules: Vec<super::rules::CheckRule>,
     pub problem: Option<String>,
-}
-
-/// Reads one `[[monitor.version]]` table.
-fn read_version(item: &toml::Value) -> Result<VersionWatch, &'static str> {
-    let table = item.as_table().ok_or("invalid entry")?;
-    if table.keys().any(|k| {
-        !matches!(
-            k.as_str(),
-            "name" | "reach" | "container" | "label" | "log_pattern" | "command" | "pattern"
-        )
-    }) {
-        return Err("unknown key");
-    }
-    let text = |key: &str| table.get(key).and_then(toml::Value::as_str);
-    let name = text("name")
-        .filter(|n| name_ok(n, true, "_.-", 40))
-        .ok_or("name is missing or invalid")?
-        .to_owned();
-    let major_only = match text("reach") {
-        Some("major") => true,
-        Some("minor") => false,
-        _ => return Err("reach must be \"major\" or \"minor\""),
-    };
-    let container = || {
-        text("container")
-            .filter(|c| name_ok(c, true, "_.-", 255))
-            .map(str::to_owned)
-            .ok_or("container is missing or invalid")
-    };
-    let pattern = |key: &str| {
-        text(key)
-            .map(|p| Regex::new(p).map_err(|_| "invalid regular expression"))
-            .transpose()
-    };
-    let sources = ["label", "log_pattern", "command"]
-        .iter()
-        .filter(|k| table.contains_key(**k))
-        .count();
-    if sources != 1 {
-        return Err("exactly one of label, log_pattern or command is needed");
-    }
-    let source = if let Some(label) = text("label") {
-        if label.is_empty() {
-            return Err("label is empty");
-        }
-        VersionSource::Label {
-            container: container()?,
-            label: label.to_owned(),
-        }
-    } else if table.contains_key("log_pattern") {
-        let found = pattern("log_pattern")?.ok_or("invalid log_pattern")?;
-        if found.captures_len() < 2 {
-            return Err("log_pattern needs a group for the version");
-        }
-        VersionSource::Log {
-            container: container()?,
-            pattern: found,
-        }
-    } else {
-        let words: Vec<String> = table
-            .get("command")
-            .and_then(toml::Value::as_array)
-            .ok_or("command must be an array of strings")?
-            .iter()
-            .map(|v| v.as_str().map(str::to_owned))
-            .collect::<Option<_>>()
-            .ok_or("command must be an array of strings")?;
-        let (program, args) = words.split_first().ok_or("command is empty")?;
-        if !program.starts_with('/') {
-            return Err("the program of command must be an absolute path");
-        }
-        VersionSource::Command {
-            program: program.clone(),
-            args: args.to_vec(),
-            pattern: pattern("pattern")?,
-        }
-    };
-    Ok(VersionWatch {
-        name,
-        major_only,
-        source,
-    })
 }
 
 /// Reads one `[[monitor.upstream]]` table.
@@ -287,7 +179,6 @@ impl MonitorList {
             }
         }
         self.read_log_settings(monitor);
-        self.read_versions(monitor);
         self.read_upstream(monitor);
         self.read_rules(monitor);
         match monitor.get("http") {
@@ -313,7 +204,6 @@ impl MonitorList {
                     | "http"
                     | "log_containers"
                     | "log_ignore"
-                    | "version"
                     | "upstream"
                     | "check"
             )
@@ -360,29 +250,6 @@ impl MonitorList {
                 Ok(watch) => self.upstream.push(watch),
                 Err(message) => {
                     self.problem = Some(format!("monitor.upstream[{}]: {message}", n + 1));
-                }
-            }
-        }
-    }
-
-    fn read_versions(&mut self, monitor: &toml::Table) {
-        if let Some(value) = monitor.get("version") {
-            match value.as_array() {
-                Some(items) => {
-                    for (n, item) in items.iter().enumerate() {
-                        match read_version(item) {
-                            Ok(watch) => self.versions.push(watch),
-                            Err(message) => {
-                                self.problem =
-                                    Some(format!("monitor.version[{}]: {message}", n + 1));
-                            }
-                        }
-                    }
-                }
-                None => {
-                    self.problem = Some(
-                        "monitor.version must be a list of [[monitor.version]] tables".to_owned(),
-                    );
                 }
             }
         }

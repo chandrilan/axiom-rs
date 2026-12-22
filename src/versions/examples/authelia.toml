@@ -1,0 +1,9 @@
+# Authelia: report every new minor version; the night says when one was installed.
+title = "Authelia"
+
+[[component]]
+notify = "minor"
+notes = "https://github.com/authelia/authelia/releases"
+latest = { from = "github-release", repo = "authelia/authelia" }
+# The image is often shown by id only, so the version comes from its label.
+running = { from = "container", container = "authelia", label = "org.opencontainers.image.version" }

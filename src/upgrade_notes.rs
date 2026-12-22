@@ -16,6 +16,12 @@ const AREAS: [(&str, &str); 8] = [
     ("services", "Externe Dienste"),
 ];
 
+/// Whether there is a checklist called `area`.
+#[must_use]
+pub fn has(area: &str) -> bool {
+    AREAS.iter().any(|(name, _)| *name == area)
+}
+
 /// The text of one area, or the list of areas for `None`.
 ///
 /// # Errors

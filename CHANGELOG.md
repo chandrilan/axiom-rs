@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `refactor!`: V-262 — Eine Versionsüberwachung statt zwei: Die Sprung-Hinweise der Nacht kommen aus `/etc/axiom/versions.d`; `[[monitor.version]]` und der Zustand `versions` entfallen (steht der Abschnitt noch in `config.toml`, nennt `axiom config validate` ihn als unbekannt). Neu mitgeliefert: `authelia.toml`, `mas.toml`, `lk-jwt.toml`. **Nach dem Update einmal `sudo axiom config sync`** auf dem Server, sonst fehlen deren Hinweise. Die erste Nacht merkt sich nur den Stand.
 - `refactor`: V-254 — Doppelte Bausteine gibt es je einmal: Leser für `key=value`-Dateien (`kv`), Aufbau von `job::Env`, SSH-Argumente des Pi, `is_snapshot_name`, Dauerformat; die Schleifen über das eine Repository sind weg. Sichtbar: Nachtmeldung und Fortschritt schreiben Dauern wie der Rest (`1 h 2 min`, `1 min 40 s`).
 - `docs`: V-259 — Anleitungen, Architektur und Kommentare an den Code angeglichen, erledigte Umstellungsanleitungen gestrichen, Changelog vor 0.6 auf eine Zeile je Version gekürzt.
 - `fix(backup)`: V-247 — Reste abgebrochener Archive (`….checkpoint`) der eigenen Reihen, älter als ein Tag, löscht AXIOM nach einem erfolgreichen Lauf. Borg blendet sie aus, die Aufbewahrung sah sie nie. AIOs Archive bleiben unberührt, AIO räumt selbst auf. Mit Borg 1.4 an einem echten Repository geprüft.

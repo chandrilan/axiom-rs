@@ -180,7 +180,7 @@ Der Monitor holt die Datei einmal täglich (`curl`) und meldet eine abweichende 
 
 ## Versionsüberwachung (`/etc/axiom/versions.d`)
 
-Je Software eine TOML-Datei; `axiom config sync` legt Beispiele für Immich, Synapse, Element Web, LiveKit und PostgreSQL an, wenn sie fehlen, und überschreibt nie eine abweichende Datei (sie wird nur genannt). `axiom lists validate` prüft die Dateien, `axiom versions` zeigt Name, laufende und neueste Version, Schema und Stand.
+Je Software eine TOML-Datei; `axiom config sync` legt Beispiele für Immich, Synapse, Element Web, LiveKit, PostgreSQL, Debian, Authelia, MAS und lk-jwt an, wenn sie fehlen, und überschreibt nie eine abweichende Datei (sie wird nur genannt). `axiom lists validate` prüft die Dateien, `axiom versions` zeigt Name, laufende und neueste Version, Schema und Stand.
 
 ```toml
 title = "Synapse"

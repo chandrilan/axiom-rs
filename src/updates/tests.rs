@@ -863,12 +863,10 @@ mod check_command {
 mod version_hints {
     use super::*;
 
-    fn inspect(rig: &Rig, container: &str, version: &str) {
+    fn inspect(rig: &Rig, version: &str) {
         answer(
             &rig.bench.runner,
-            &format!(
-                "docker inspect --type container -f {{{{index .Config.Labels \"org.opencontainers.image.version\"}}}} {container}"
-            ),
+            "docker inspect --type container --format {{index .Config.Labels \"org.opencontainers.image.version\"}} authelia",
             0,
             &format!("{version}\n"),
         );
@@ -891,78 +889,33 @@ mod version_hints {
     }
 
     #[test]
-    fn the_first_run_only_records_and_a_minor_jump_is_told_once() {
+    fn the_first_night_only_records_and_a_jump_is_told_once() {
         let mut rig = Rig::new();
+        crate::versions::install_examples(&rig.bench.paths).unwrap();
         rig.bench.write("etc/os-release", "VERSION_ID=\"13\"\n");
-        inspect(&rig, "authelia", "4.39.1");
+        inspect(&rig, "4.39.1");
         assert_eq!(hints(&mut rig), "");
-        assert_eq!(rig.bench.read("var/lib/axiom/versions").lines().count(), 2);
 
         // A patch update is silent; a minor jump gives one hint.
-        let mut rig2 = rig;
-        rig2.bench.runner = Bench::new().runner;
-        inspect(&rig2, "authelia", "4.40.0");
-        let text = hints(&mut rig2);
+        rig.bench.runner = Bench::new().runner;
+        inspect(&rig, "4.40.0");
+        let text = hints(&mut rig);
         assert!(
             text.contains("version_hint\tAuthelia 4.39.1 → 4.40.0 (minor jump; 'axiom upgrade-notes authelia')"),
             "{text}"
         );
-        // The jump is recorded: the next run is silent again.
-        assert_eq!(hints(&mut rig2), "");
-    }
+        assert_eq!(hints(&mut rig), "");
 
-    #[test]
-    fn a_debian_release_jump_is_a_major_hint() {
-        let mut rig = Rig::new();
-        rig.bench.write("etc/os-release", "VERSION_ID=\"12\"\n");
-        let _ = hints(&mut rig);
-        rig.bench.write("etc/os-release", "VERSION_ID=\"13\"\n");
+        // Debian is watched for major versions only.
+        rig.bench.write("etc/os-release", "VERSION_ID=\"14\"\n");
         let text = hints(&mut rig);
         assert!(
-            text.contains("Debian 12 → 13 (major jump; 'axiom upgrade-notes debian')"),
+            text.contains("Debian 13 → 14 (major jump; 'axiom upgrade-notes debian')"),
             "{text}"
         );
-    }
-
-    #[test]
-    fn configured_sources_are_read_from_the_log_and_from_a_command() {
-        let mut rig = Rig::new();
-        rig.bench.write(
-            "etc/axiom/config.toml",
-            r#"[[monitor.version]]
-name = "Caddy"
-reach = "major"
-container = "caddy"
-log_pattern = 'Caddy v(\d+\.\d+\.\d+)'
-
-[[monitor.version]]
-name = "Tool"
-reach = "minor"
-command = ["/usr/bin/tool", "--version"]
-pattern = 'tool (\S+)'
-"#,
-        );
-        let run = |rig: &mut Rig, caddy: &str, tool: &str| {
-            answer(
-                &rig.bench.runner,
-                "docker logs --tail 500 caddy",
-                0,
-                &format!("old Caddy v1.0.0 line\nstarting Caddy v{caddy}\n"),
-            );
-            answer(
-                &rig.bench.runner,
-                "/usr/bin/tool --version",
-                0,
-                &format!("tool {tool}\n"),
-            );
-            hints(rig)
-        };
-        assert_eq!(run(&mut rig, "2.9.0", "1.4.0"), "");
-        let mut rig = rig;
-        rig.bench.runner = Bench::new().runner;
-        let text = run(&mut rig, "3.0.1", "1.5.0");
-        assert!(text.contains("Caddy 2.9.0 → 3.0.1 (major jump)"), "{text}");
-        assert!(text.contains("Tool 1.4.0 → 1.5.0 (minor jump)"), "{text}");
+        // The monitor's own record keeps what the night knows.
+        let state = rig.bench.read("var/lib/axiom/versions-installed");
+        assert!(state.contains("night.authelia=4.40.0\n"), "{state}");
     }
 }
 

@@ -265,12 +265,6 @@ pub const ITEMS: &[Item] = &[
         "WordPress versions of the last run",
     ),
     item(
-        "versions",
-        State,
-        "updates",
-        "watched versions for the jump hints",
-    ),
-    item(
         "planned-reboot",
         State,
         "reboot",

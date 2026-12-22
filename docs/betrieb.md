@@ -269,4 +269,4 @@ Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) un
 
 ## Große Versionssprünge
 
-`axiom upgrade-notes` zeigt Checklisten für Debian, Nextcloud und andere Dienste (Quelle: [major-upgrades.md](major-upgrades.md)). Die Nachtmeldung weist auf Major-Sprünge hin (Debian, Nextcloud) und auf Minor-Sprünge bei Authelia, MAS und lk-jwt; das ist ein Hinweis, kein Alarm.
+`axiom upgrade-notes` zeigt Checklisten für Debian, Nextcloud und andere Dienste (Quelle: [major-upgrades.md](major-upgrades.md)). Die Nachtmeldung weist auf Major-Sprünge von Nextcloud hin und auf Sprünge jeder Software in `/etc/axiom/versions.d`, die seit der letzten Nacht installiert wurden (bei `notify = "major"` nur Major, sonst auch Minor; V-262); das ist ein Hinweis, kein Alarm.

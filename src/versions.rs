@@ -11,7 +11,7 @@ pub mod spec;
 
 use crate::exec::Runner;
 use crate::paths::Paths;
-use parse::Version;
+use parse::{Scheme, Version};
 use spec::Component;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -247,8 +247,61 @@ pub fn record_installed(
         }
     }
     state.insert("day".to_owned(), day);
+    write_state(paths, &state);
+}
+
+/// One jump of a running version since the night before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Jump {
+    pub id: String,
+    pub title: String,
+    pub old: String,
+    pub new: String,
+    pub major: bool,
+}
+
+/// The jumps since the last night (V-262): what runs now against what ran
+/// then (`night.<id>` in the installed versions). A component watched for
+/// major versions jumps only on those, any other also on a minor one. A
+/// version that cannot be read keeps the old record.
+pub fn night_jumps(runner: &dyn Runner, paths: &Paths, components: &[Component]) -> Vec<Jump> {
+    let known: BTreeMap<String, String> =
+        crate::kv::pairs(&crate::kv::read(&installed_path(paths)).unwrap_or_default())
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+    let mut state = known.clone();
+    let mut jumps = Vec::new();
+    for component in components {
+        let Some(running) = source::running(runner, paths, component) else {
+            continue;
+        };
+        let key = format!("night.{}", component.id);
+        let reach = match component.scheme {
+            Scheme::Major => Scheme::Major,
+            _ => Scheme::Minor,
+        };
+        if let Some(old) = known.get(&key).and_then(|t| parse::parse(t, None))
+            && reach.reports(&old, &running)
+        {
+            jumps.push(Jump {
+                id: component.id.clone(),
+                title: component.title.clone(),
+                old: old.text.clone(),
+                new: running.text.clone(),
+                major: Scheme::Major.reports(&old, &running),
+            });
+        }
+        state.insert(key, running.text);
+    }
+    if state != known {
+        write_state(paths, &state);
+    }
+    jumps
+}
+
+fn write_state(paths: &Paths, state: &BTreeMap<String, String>) {
     let mut text = String::new();
-    for (k, v) in &state {
+    for (k, v) in state {
         let _ = writeln!(text, "{k}={v}");
     }
     let _ = crate::fsutil::write_atomic(&installed_path(paths), text.as_bytes(), 0o600);
@@ -292,7 +345,13 @@ pub fn table(rows: &[(Row, Status)]) -> String {
 }
 
 /// The example files that ship with AXIOM (name, text).
-const EXAMPLES: [(&str, &str); 6] = [
+const EXAMPLES: [(&str, &str); 9] = [
+    (
+        "authelia.toml",
+        include_str!("versions/examples/authelia.toml"),
+    ),
+    ("lk-jwt.toml", include_str!("versions/examples/lk-jwt.toml")),
+    ("mas.toml", include_str!("versions/examples/mas.toml")),
     ("debian.toml", include_str!("versions/examples/debian.toml")),
     (
         "element-web.toml",
@@ -353,10 +412,10 @@ mod tests {
     fn the_shipped_examples_are_valid_files() {
         let b = Bench::new();
         let lines = install_examples(&b.paths).unwrap();
-        assert_eq!(lines.len(), 6);
+        assert_eq!(lines.len(), 9);
         let loaded = spec::load(&b.paths);
         assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
-        assert_eq!(loaded.components.len(), 6);
+        assert_eq!(loaded.components.len(), 9);
     }
 
     #[test]
