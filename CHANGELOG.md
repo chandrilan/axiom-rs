@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unveröffentlicht
+- `ci`: `check` und die Prüfung im Release liefen auf dem Runner aus dem Plattenplatz (mitgeschleppter `target`-Cache). Cache ohne `restore-keys`, ohne Debug-Informationen.
 - `ci`: V-277 — Die GitHub-Actions auf die aktuellen Versionen gehoben (Node 24).
 - `feat!`: V-268 — Eigene Jobs: `[[job]]` in `config.toml` und `/opt/scripts/NAME.sh`, `axiom job list|run`, `axiom notify send`. `previews`, `signups` und `signups-rebuild` sind keine Teile von AXIOM mehr, sondern Skripte; `axiom previews …`, `axiom signups …`, `SIGNUPS_COMPOSE_FILE` und `SIGNUPS_NOTIFY_DIR` entfallen. **Nach dem Update** `/opt/scripts` einrichten und die drei `[[job]]`-Tabellen eintragen, sonst laufen Vorschaubilder, Meldungen und Neubau der Anmeldeseite nicht.
 - `fix(cli)`: V-255 — Drei Meldungen nannten Befehle, die es nicht (mehr) gibt (`updates rollback`, `storage check`, `updates --dry-run`). Ein Test prüft jetzt jeden in Meldungen genannten Befehl gegen die Hilfe.

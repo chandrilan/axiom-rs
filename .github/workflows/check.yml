@@ -12,6 +12,10 @@ on:
       - "*.md"
   workflow_dispatch:
 
+env:
+  # Without debug information `target` is a fraction of the size.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 permissions:
   contents: read
 
@@ -28,8 +32,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: check-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: check-${{ runner.os }}-
+          # No restore-keys: an old `target` would be carried along and grow
+          # until it fills the runner's disk (seen 2026-12-22).
+          key: check-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: Tools
         uses: taiki-e/install-action@v2
         with:
