@@ -1,283 +1,311 @@
-# Betriebshandbuch
+# Operations manual
 
-Für den Alltag mit AXIOM: was nachts passiert, wo man nachsieht und was bei Störungen zu tun ist. Pfade wie `/mnt/data-backup`, `/mnt/data-raid` und `/opt/docker` sind Beispiele; es gelten die Werte aus der eigenen Konfiguration.
+For daily life with AXIOM: what happens at night, where to look, and what to do when something breaks.
 
-## Wie die Teile zusammenhängen
+Paths under `/mnt/…`, host names and dates in this document are examples; yours are in `/etc/axiom/`. "Server" is the machine with the role `service-node`, "Pi" the one with `storage-node`. Everything about Nextcloud AIO does not apply with `AIO_ENABLED = false`.
+
+## How the parts fit together
 
 ```
-systemd-Timer  axiom-tick.timer   (jede Minute)   ──►  axiom tick  ──►  startet fällige Jobs
-               axiom-monitor.timer (alle 10 Min.) ──►  axiom monitor run (nur lesend)
+systemd timers  axiom-tick.timer    (every minute)  ──►  axiom tick  ──►  starts due jobs
+                axiom-monitor.timer (every 10 min)  ──►  axiom monitor run (read only)
 
-Jobs des Takts: nightly · recovery-check · dyndns · borg-check · tools-check · github-mirror · eigene aus /opt/scripts
+Jobs of the tick: nightly · recovery-check · dyndns · borg-check · tools-check · github-mirror · your own from /opt/scripts
 ```
 
-Der Takt entscheidet je Minute, welche Jobs laut Zeitplan fällig sind, und startet sie in einem eigenen `systemd-run --scope`. Jeder Job hält Sperren: nie zwei verändernde Läufe gleichzeitig. Ist die Wartungssperre belegt, wird ein Lauf übersprungen oder zurückgestellt und vom Takt später wiederholt.
+Every minute the tick decides which jobs are due and starts them in their own `systemd-run --scope`. Every job holds locks: never two changing runs at once. If the maintenance lock is taken, a run is skipped or deferred, and the tick repeats it later.
 
-## Der Nachtlauf (`nightly`, 03:00)
+## The nightly run (`nightly`, 03:00)
 
-Reihenfolge:
+Order:
 
-0. Vorab: liegt ein alter Laufmarker, stellt die Recovery zuerst Dienste und AIO wieder her
-1. `pull`: Container-Images aller laufenden Compose-Projekte (ohne `[updates] exclude`; V-215) laden, alte Images als Rückfall-Tags sichern; scheitert der Pull, bleibt alles wie es ist (kein Container-Update in dieser Nacht), das Backup läuft trotzdem
-2. `backup`: lokales Borg-Backup (je Dienst); der Neustart der Dienste danach nutzt schon die geladenen Images
-3. `aio-backup`: das Nextcloud-AIO-Tagesbackup, ein eigener Schritt (V-151)
-4. `timeshift`: Snapshot (nur wenn aktiv)
-5. `updates`: apt, dann `docker compose up -d` für alle Projekte, Prüfung von Containern und Endpunkten, bei Fehlern Rückfall der Images (Daten nie automatisch); die Richtlinie verlangt ein bestätigtes Backup; zuletzt die Nextcloud-Apps am festgelegten Wochentag (V-213): ging das Update nicht durch, wird es in jeder folgenden Nacht wiederholt, bis es geklappt hat; ein Fehlschlag ist nur eine Warnung
-6. `reboot`: Entscheidung; wenn nötig und sicher, Neustart mit anschließender Recovery
-7. **Eine** Matrix-Nachricht mit allem Wichtigen: Container-Updates zuerst, der Rest kurz
+0. First: if an old run marker is left over, recovery brings services and AIO back
+1. `pull`: fetch the container images of all running Compose projects (except `[updates] exclude`) and keep the old images as rollback tags; if the pull fails, everything stays as it is (no container update tonight), the backup still runs
+2. `backup`: local Borg backup (per service); the restart of the services afterwards already uses the fetched images
+3. `aio-backup`: the Nextcloud AIO daily backup, a step of its own
+4. `timeshift`: snapshot (only if active)
+5. `updates`: apt, then `docker compose up -d` for all projects, a check of containers and endpoints, image rollback on errors (never data); the policy demands a confirmed backup; last the Nextcloud apps on their weekday: if that update did not go through, it is repeated every following night until it works; a failure is only a warning
+6. `reboot`: decision; if necessary and safe, a restart followed by recovery
 
-Ein fehlgeschlagener Schritt bricht die Nacht nicht ab; die Zusammenfassung nennt je Schritt `ok`, `WARNING` oder `FAILED` mit Dauer.
+A failed step does not stop the others. At the end comes **one** message: the nightly report.
 
 ```sh
-axiom nightly --dry-run    # Reihenfolge und übersprungene Schritte, ändert nichts
-axiom notify nightly-sample   # die Nachtmeldung einmal mit Beispieldaten ansehen
-axiom status                  # enthält das Ergebnis der letzten Nacht
+axiom nightly --dry-run       # order and skipped steps, changes nothing
+axiom notify nightly-sample   # see the nightly message once with sample data
+axiom status                  # contains the result of the last night
 ```
 
-Wird der Lauf unterbrochen (Signal, Absturz, Stromausfall), bleibt der Laufmarker `active-run` stehen. Der nächste Boot oder der `recovery-check` stellt Dienste und AIO wieder her; höchstens drei Versuche je Boot, dann gibt es einen Alarm.
+If the run is interrupted (signal, crash, power cut), the run marker `active-run` stays. The next boot or the `recovery-check` brings services and AIO back; at most three attempts per boot, then there is an alert.
 
-## Wo man nachsieht
+## Where to look
 
-| Frage | Befehl |
-|-------|--------|
-| Wie geht es allem? | `axiom status` (`--json` für Maschinen) |
-| Was ist passiert? | `axiom history show --days 1` (Filter: `--month`, `--kind`, `--grep`) |
-| Wie groß ist das Archiv? | `axiom history status` |
-| Welche Zustandsdateien gibt es? | `axiom status --state` |
-| Was meldet die Gesundheitsprüfung? | `axiom health` (offene Befunde); gemeldet werden sie vom Monitor als `health:<Schlüssel>` mit Erinnerung und Entwarnung, `axiom health accept` nimmt die heutigen Werte an (auf dem Pi auch die der Backup-Platte) |
-| Wann laufen die Jobs? | `axiom schedule` |
-| Läuft der Monitor? | `axiom monitor status` |
-| Welche Updates stehen an? | `axiom updates simulate`, `axiom updates check` |
-| Welche alten Images liegen als Rückfall bereit (je Container das vorige, 14 Tage lang)? | `axiom updates history` |
-| Logs | `/var/log/axiom/axiom.log`, `cron.log` (rotiert ab 2 MiB, 30 Stände, 30 Tage) |
-| Etwas Merkwürdiges, das man weitergeben will | `axiom diagnose` (geschwärzter Export) |
+| Question | Command |
+|----------|---------|
+| How is everything? | `axiom status` (`--json` for machines) |
+| What happened? | `axiom history show --days 1` (filters: `--month`, `--kind`, `--grep`) |
+| How large is the archive? | `axiom history status` |
+| Which state files are there? | `axiom status --state` |
+| What does the health check say? | `axiom health` (open findings); the monitor reports them as `health:<key>` with reminder and all-clear, `axiom health accept` accepts today's values (on the Pi also those of the backup disk) |
+| When do the jobs run? | `axiom schedule` |
+| Is the monitor running? | `axiom monitor status` |
+| Which updates are pending? | `axiom updates simulate`, `axiom updates check` |
+| Which old images are ready for a rollback (the previous one per container, for 14 days)? | `axiom updates history` |
+| Logs | `/var/log/axiom/axiom.log`, `cron.log` (rotated from 2 MiB, 30 generations, 30 days) |
+| Something odd that you want to pass on | `axiom diagnose` (redacted export) |
 
-Fehlgeschlagene verändernde Läufe legen **Vorfälle** (`incident-*.txt` im Zustandsverzeichnis) und Beweisdateien (`evidence/`, geschwärzt, höchstens 256 KiB, die zehn neuesten je Art) ab. Sie bleiben, bis man sie löscht.
+Failed changing runs leave **incidents** (`incident-*.txt` in the state directory) and evidence files (`evidence/`, redacted, at most 256 KiB, the ten newest of each kind). They stay until you delete them.
 
-## Meldungen
+## Messages
 
-Matrix (direkt per HTTP) → E-Mail → Datei in `undelivered/`; ein Alarm, den Matrix nicht annimmt, geht zusätzlich an ntfy (`NTFY_URL`, freiwillig). Was in `undelivered/` liegt, sendet der Monitor nach, sobald ein Weg wieder geht. Zwei Räume: Info und Alarm. Der Monitor meldet erst ab einer Schwelle in Folge (`MONITOR_THRESHOLD`). Erinnert wird nur, wenn Daten gefährdet sind, alles zusammen höchstens einmal je `MONITOR_REMIND_HOURS`; das Übrige steht als „Still open“ im Nachtbericht (Pi: wöchentliche Erinnerung). Flattert eine Prüfung, kommt ein Alarm, den Rest zählt der Nachtbericht; eine Entwarnung kommt nur nach mehr als einem Tag einzeln. Alarme aus dem Nachtlauf stehen gesammelt oben im Nachtbericht; sofort kommt nur, was nicht warten kann (Dienst startet nicht, Backup-Platte voll, Aufruf steht still). `axiom notify history 30d` zeigt, was wie oft kam.
+Matrix (directly over HTTP) → mail → file in `undelivered/`; an alert that Matrix does not accept also goes to ntfy (`NTFY_URL`, optional). The monitor resends what lies in `undelivered/` as soon as a way works again. There are two rooms: info and alert.
+
+- The monitor reports only after a number of failures in a row (`MONITOR_THRESHOLD`).
+- It reminds only when data is at risk, all in one message at most once per `MONITOR_REMIND_HOURS`; the rest appears as "Still open" in the nightly report (Pi: a weekly reminder).
+- A flapping check gives one alert, the nightly report counts the rest; an all-clear comes on its own only after more than a day.
+- Alerts of the nightly run are collected at the top of the nightly report; only what cannot wait comes at once (a service does not start, the backup disk is full, a call stands still).
+- `axiom notify history 30d` shows what came how often.
 
 ```sh
-axiom notify test info "Hallo"     # Zustellung prüfen
-axiom notify test alert "Hallo"
-axiom monitor hold 120             # Alarme 2 Stunden still (Standard 60, höchstens 1440)
-axiom monitor release              # Stille aufheben
+axiom notify test info "Hello"     # check the delivery
+axiom notify test alert "Hello"
+axiom monitor hold 120             # no alerts for 2 hours (default 60, at most 1440 minutes)
+axiom monitor release              # end the silence
 ```
 
-## Totmannschalter einrichten (V-028)
+## Setting up a dead man's switch
 
-Ein Server ohne Strom oder Netz kann sich nicht melden. Deshalb ruft jeder Monitorlauf (alle 10 Minuten) eine Adresse bei einem Dienst außerhalb auf; bleiben die Aufrufe aus, meldet sich dieser Dienst. Ohne `HEARTBEAT_URL` passiert nichts. Einrichten, zum Beispiel bei healthchecks.io (Server und Pi je ein eigener Check):
+A server without power or network cannot report itself. So every monitor run (every 10 minutes) calls an address at a service outside; if the calls stop, that service reports. Without `HEARTBEAT_URL` nothing happens. Setup, for example at healthchecks.io (one check each for server and Pi):
 
-1. Konto anlegen, mit einer E-Mail-Adresse, die **nicht** auf dem eigenen Server liegt.
-2. Einen Check anlegen: Period 10 Minuten, Grace 30 Minuten (ein Neustart soll nicht alarmieren).
-3. Die angezeigte „Ping URL“ in `/etc/axiom/config.toml` eintragen: `HEARTBEAT_URL = "https://…"`.
-4. `sudo axiom check --config && sudo axiom monitor run`; danach steht der Check beim Dienst auf „up“.
+1. Create an account with a mail address that is **not** hosted on your own server.
+2. Create a check: period 10 minutes, grace 30 minutes (a restart should not alert).
+3. Put the "ping URL" into `/etc/axiom/config.toml`: `HEARTBEAT_URL = "https://…"`.
+4. `sudo axiom check --config && sudo axiom monitor run`; the check at the service is then "up".
 
-Die Adresse nicht weitergeben: Wer sie kennt, kann das Lebenszeichen vortäuschen. Eine Wartung oder `monitor hold` unterbricht die Aufrufe nicht; ein geplantes längeres Ausschalten beim Dienst pausieren.
+Do not share the address: whoever knows it can fake the sign of life. Maintenance or `monitor hold` does not interrupt the calls; pause the check at the service for a longer planned shutdown.
 
-## Dateien zurückholen
+## Getting files back
 
 ```sh
-sudo axiom restore list                                   # die neuesten Archive
-sudo axiom restore files latest etc/hosts                 # Pfade suchen
-sudo axiom restore get latest etc/hosts --to /root/back   # in ein NEUES Verzeichnis
+sudo axiom restore list                                   # the newest archives
+sudo axiom restore files latest etc/hosts                 # search paths
+sudo axiom restore get latest etc/hosts --to /root/back   # into a NEW directory
 ```
 
-Es wird nur gelesen; ein vorhandenes Zielverzeichnis wird abgelehnt, nichts wird überschrieben. Auch als Übung gedacht.
+This only reads; an existing target directory is refused, nothing is overwritten. It is also meant for practice.
 
-## Vor einer Wartung
+## Before maintenance
 
 ```sh
-axiom schedule pause all --reason "Import"   # keine Jobs, keine Alarme für Verpasstes, bis resume
-axiom schedule pause nightly --for 48h      # oder mit Ende
-axiom schedule resume all          # nichts wird nachgeholt; der nächste reguläre Lauf zählt
-axiom monitor hold 120             # Monitor ganz still (höchstens 24 h)
-# ... Wartung ...
-axiom schedule resume all
+axiom schedule pause all --reason "Import"   # no jobs, no alerts about missed ones, until resume
+axiom schedule pause nightly --for 48h       # or with an end
+axiom monitor hold 120                       # monitor completely silent (at most 24 h)
+# ... maintenance ...
+axiom schedule resume all                    # nothing is made up; the next regular run counts
 axiom monitor release
 ```
 
-Verändernde Befehle (`backup run`, `updates run`, `reboot run`, `aio backup`, `start`, `stop`, `timeshift snapshot`, …) halten die Wartungssperre. Läuft gerade etwas, antworten sie mit „Lauf übersprungen“, statt sich einzumischen. `start` und `stop` lehnen außerdem ab, solange der Nachtlauf läuft. `stop` hält den Monitor 60 Minuten an (eine längere Pause bleibt länger), `start` hebt nur diese Pause wieder auf.
+Changing commands (`backup run`, `updates run`, `reboot run`, `aio backup`, `start`, `stop`, `timeshift snapshot`, …) hold the maintenance lock. If something is running, they say so and do nothing. `start` and `stop` also refuse during the nightly run. `stop` pauses the monitor for 60 minutes (a longer pause stays longer), `start` only ends that pause.
 
-## Backups prüfen
+## Checking backups
 
 ```sh
-axiom backup check               # das Repository, nach Datum (Standard)
-axiom backup check --quick       # schneller
-axiom backup check --full        # volle Prüfung
+axiom backup check               # the repository, depth by date (default)
+axiom backup check --quick       # faster
+axiom backup check --full        # full check
 ```
 
-Der wöchentliche Lauf (`borg-check`, sonntags 06:00) enthält eine Restore-Stichprobe aus dem ganzen Archiv (`BORG_RESTORE_SAMPLE`). Eine **vollständige Wiederherstellung** von Hand zu üben, bleibt Aufgabe des Betreibers (halbjährlich). Das Repository auf dem Pi ist eine Kopie desselben Repositorys und hat dieselbe Passphrase (`BORG_PASSPHRASE`); auf dem Pi selbst liegt sie nicht.
+The weekly run (`borg-check`, Sundays 06:00) includes a restore sample from the whole archive (`BORG_RESTORE_SAMPLE`). Practising a **complete restore** by hand remains your job (every six months). The repository on the Pi is a copy of the same repository with the same passphrase (`BORG_PASSPHRASE`); the passphrase itself is not on the Pi.
 
-**GitHub-Mirror (V-265):** Wird auf GitHub Historie überschrieben oder ein nicht gemergter Branch gelöscht, bleibt der alte Stand im Mirror unter `refs/axiom/previous/<Zeit>/…`, und eine Meldung nennt Repo und Ref. Ansehen: `git -C /mnt/data-raid/github-mirror/OWNER/REPO.git for-each-ref refs/axiom`.
+**GitHub mirror:** if history is overwritten on GitHub or an unmerged branch is deleted, the old state stays in the mirror under `refs/axiom/previous/<time>/…`, and a message names repository and ref. To look at it: `git -C <GITHUB_MIRROR_DIR>/OWNER/REPO.git for-each-ref refs/axiom`.
 
-## Totalverlust des Servers (V-240)
+## Total loss of the server
 
-Der Server ist weg (Brand, Diebstahl, alle Platten defekt), nur der Pi lebt. Die Schritte sind aus dem Aufbau abgeleitet und noch nicht als Ganzes geprobt; vor allem Schritt 6 bitte einmal üben.
+The server is gone (fire, theft, all disks dead), only the Pi is alive. The steps follow from the design and have not been rehearsed as a whole; practise step 6 in particular.
 
-**Was außerhalb des Servers liegen muss** (Passwortmanager). Einmal im Jahr prüfen und das Datum als `RECOVERY_KIT_CHECKED` eintragen, sonst erinnert `axiom check`:
+**What must exist outside the server** (password manager). Check it once a year and set the date as `RECOVERY_KIT_CHECKED`, otherwise `axiom check` reminds you:
 
-- die Borg-Passphrase (`BORG_PASSPHRASE`, dieselbe wie in der AIO-Oberfläche)
-- der Borg-Schlüssel: `sudo borg config /mnt/data-backup/server-backup/borg key | head -c 20` zeigt auf dem Server, ob er im Repository liegt (`repokey`, Normalfall: es erscheint Text). Ist die Ausgabe leer, liegt er nur in `/root/.config/borg/keys` und muss mit `borg key export` gesichert werden.
-- der Zugang zum Pi: SSH-Schlüssel, Adresse und Port, dazu der Standort der Platte
-- Zugänge zu den Git-Repositories mit den Compose-Dateien und eigenen Skripten, zum Domain-Anbieter und zum Mail-Konto
+- the Borg passphrase (`BORG_PASSPHRASE`, the same as in the AIO interface)
+- the Borg key: on the server, `sudo borg config <BORG_REPO> key | head -c 20` shows whether it lies in the repository (`repokey`, the normal case: some text appears). If the output is empty, it lies only in `/root/.config/borg/keys` and must be saved with `borg key export`.
+- access to the Pi: SSH key, address and port, or the place where the disk is
+- access to GitHub (this repository and those with your Compose stacks and scripts), to the domain provider and to the mail account
 
-**Reihenfolge:**
+**Order** (example: `BORG_REPO` is `/mnt/data-backup/server-backup/borg`):
 
-1. **Pi anhalten**, damit er nichts Leeres holt: auf dem Pi `sudo axiom schedule pause storage-pull --reason "Totalverlust"`. Der letzte gute Stand liegt auf der Pi-Platte unter `@snapshots/<Datum>/server-backup/borg` (nur lesbar); `sudo axiom status` nennt den neuesten.
-2. Neuen Server aufsetzen: Debian, Docker, `borgbackup`, Platten unter den alten Pfaden einhängen (`/mnt/data-backup`, `/mnt/data-raid`).
-3. Repository zurückkopieren. Über eine langsame Leitung dauert das lange; schneller ist es dann, die Platte des Pi zu holen und anzuschließen (Btrfs, nur lesend einhängen). Ziel: `/mnt/data-backup/server-backup/borg`.
-4. Prüfen: `sudo borg list /mnt/data-backup/server-backup/borg` (fragt nach der Passphrase; die Frage nach dem neuen Ort des Repositorys mit `y` beantworten).
-5. AXIOM installieren ([installation.md](installation.md)), dann zuerst `/etc/axiom` aus dem Archiv holen, das `/etc` enthält: `sudo borg extract /mnt/data-backup/server-backup/borg::ARCHIV etc/axiom` in einem leeren Ordner. Mit dieser Konfiguration geht `axiom restore list` und `axiom restore mount`.
-6. Dienste zurückholen: `sudo axiom restore mount` zeigt den jüngsten Tag als einen Baum; die Pfade der Dienste von dort mit `cp -a` an ihren Ort kopieren, solange kein Dienst läuft. Nextcloud stellt AIO selbst wieder her (AIO-Oberfläche, Wiederherstellung aus vorhandenem Backup, derselbe Pfad und dieselbe Passphrase).
-7. `sudo axiom restore umount`, die Compose-Projekte in der Reihenfolge aus `services.toml` starten, `sudo axiom check`, dann `sudo axiom setup --enable-timers`.
-8. Erst nach einer guten Nacht auf dem Pi `sudo axiom schedule resume storage-pull`.
+1. **Stop the Pi**, so that it does not fetch something empty: on the Pi `sudo axiom schedule pause storage-pull --reason "total loss"`. The last good state lies on the Pi's disk under `@snapshots/<date>/server-backup/borg` (read only); `sudo axiom status` names the newest.
+2. Set up the new server: Debian, Docker, `borgbackup`, disks mounted at the old paths.
+3. Copy the repository back to the path of `BORG_REPO`. Over a slow line it is faster to fetch the Pi's disk and connect it (Btrfs, mount read only).
+4. Check: `sudo borg list /mnt/data-backup/server-backup/borg` (asks for the passphrase; answer the question about the new location of the repository with `y`).
+5. Install AXIOM ([installation.md](installation.md)), then first get `/etc/axiom` from the archive that contains `/etc`: `sudo borg extract /mnt/data-backup/server-backup/borg::ARCHIVE etc/axiom` in an empty directory. With this configuration `axiom restore list` and `axiom restore mount` work.
+6. Bring the services back: `sudo axiom restore mount` shows the newest day as one tree; copy the paths of the services from there to their place with `cp -a` while no service runs. AIO restores Nextcloud itself (AIO interface, restore from an existing backup, same path and same passphrase).
+7. `sudo axiom restore umount`, start the Compose projects in the order of `services.toml`, `sudo axiom check`, then `sudo axiom setup --enable-timers`.
+8. Only after a good night, on the Pi: `sudo axiom schedule resume storage-pull`.
 
-## Nur die Systemplatte ist defekt (V-270, nie geprobt)
+## Only the system disk is dead
 
-Server und Daten- und Backup-Platten leben, nur die Platte mit `/` ist tot. Aus dem Code, der Ausschlussliste (`timeshift-excludes.list`) und dem Quelltext von Timeshift (`master`, nicht die Version des Servers) abgeleitet.
+Server, data and backup disks are alive, only the disk with `/` is dead. Derived from the code, the exclude list (`timeshift-excludes.list`) and the source of Timeshift (`master`); **never rehearsed**.
 
-**Vorher notieren** (außerhalb des Servers): UEFI oder BIOS, Partitionen und Dateisysteme der Systemplatte (eigenes `/boot`, Verschlüsselung), das Gerät mit den Timeshift-Snapshots und die Timeshift-Version. Der Weg setzt voraus, dass die Snapshots nicht auf der Systemplatte liegen. `/root` und `/home` fehlen im Snapshot und kommen aus Borg, wenn sie Sicherungsziel sind (`services.toml`).
+This only works if the Timeshift snapshots do **not** lie on the system disk. Note beforehand, outside the server: UEFI or BIOS, partitions of the system disk, file systems, encryption, and the device with the snapshots.
 
-**Was Timeshift enthält** (Modus rsync): das System, also u. a. `/etc`, `/usr`, `/boot`, `/var` und `/opt`, jeweils ohne die folgenden Ausnahmen. Stand ist der Snapshot der letzten Nacht (nach der Sicherung, vor den Updates).
+**What Timeshift contains** (rsync mode): the system, including `/etc`, `/usr`, `/boot`, `/var` and `/opt`, each without the exceptions below. The state is the snapshot of the last night (after the backup, before the updates).
 
-| Fehlt im Snapshot | Grund | Woher |
-|-------------------|-------|-------|
-| `/opt/docker` | AXIOM-Liste | Borg |
-| `/var/lib/docker` (auch alle Volumes) | Standard von Timeshift | Images neu ziehen; Volumes nur aus Borg, wenn sie in `services.toml` stehen; Nextcloud über AIO |
-| `/var/lib/containerd` | AXIOM-Liste | Images neu ziehen |
-| `/root`, `/home/*` (Inhalte) | Standard von Timeshift, außer `timeshift.json` schließt sie ein (tut sie nicht) | Borg, wenn Sicherungsziel (ein Borg-Schlüssel in `/root/.config/borg` fehlt dann auch: siehe „Totalverlust“) |
-| `/var/lib/axiom` (Zustand, Verlauf) | AXIOM-Liste | Borg, wenn Sicherungsziel; sonst verloren |
-| `/var/log`, `/var/lib/crowdsec/data`, `/var/lib/smartmontools`, `/var/lib/apt/lists`, Caches, `/swapfile` | beide Listen | nicht nötig oder neu erzeugt (CrowdSec-Daten nur aus Borg, wenn Ziel) |
-| `/mnt`, `/media`, `/srv/axiom-offsite-export` | beide Listen | liegt auf anderen Platten oder entsteht neu |
+| Missing in the snapshot | Reason | Where from |
+|-------------------------|--------|------------|
+| `/opt/docker` | AXIOM's list | Borg |
+| `/var/lib/docker` (with all volumes) | Timeshift's default | pull images again; volumes only from Borg if they are in `services.toml`; Nextcloud through AIO |
+| `/var/lib/containerd` | AXIOM's list | pull images again |
+| `/root`, `/home/*` (contents) | Timeshift's default, unless `timeshift.json` includes them | Borg, if a backup target (a Borg key in `/root/.config/borg` is then missing too: see [Total loss of the server](#total-loss-of-the-server)) |
+| `/var/lib/axiom` (state, history) | AXIOM's list | Borg, if a backup target; otherwise lost |
+| `/var/log`, `/var/lib/crowdsec/data`, `/var/lib/smartmontools`, `/var/lib/apt/lists`, caches, `/swapfile` | both lists | not needed or created anew (CrowdSec data only from Borg, if a target) |
+| `/mnt`, `/media`, `/srv/axiom-offsite-export` | both lists | lies on other disks or is created anew |
 
-Borg enthält nur die Sicherungsziele aus `services.toml` bzw. `[backup] targets`. Immer ausgenommen sind `/opt/docker/*/log`, `/opt/docker/caddy/not-cs-log`, `/home/backup-puller/backup` und die tldr-Caches.
+Borg contains only the backup targets from `services.toml` or `[backup] targets`. Always excluded are `/opt/docker/*/log`, `/opt/docker/caddy/not-cs-log`, `/home/backup-puller/backup` and the tldr caches.
 
-**Reihenfolge:**
+**Order:**
 
-1. Von einem Live-Stick starten (z. B. Linux Mint, Timeshift dort nicht älter als auf dem Server), im selben Modus wie der Server (UEFI oder BIOS).
-2. Neue Platte partitionieren und formatieren wie die alte (z. B. GPT: EFI 512 MB vfat, Rest ext4); das macht Timeshift nicht. Die übrigen Platten nicht anfassen.
-3. In Timeshift das Gerät mit den Snapshots wählen, den jüngsten Snapshot, als Ziel die neue Platte: `/`, gegebenenfalls `/boot` und `/boot/efi`, GRUB auf die neue Platte.
-4. Vor dem Neustart im Ziel prüfen: `/etc/fstab` und `/etc/crypttab` (neue UUIDs, Einträge der Datenplatten noch da, Swap). Timeshift installiert GRUB neu, erzeugt aber außer bei Fedora kein neues Initramfs: Die Swap-Datei fehlt im Snapshot: `/swapfile` neu anlegen (`fallocate`, `chmod 600`, `mkswap`). Dann im `chroot` `update-initramfs -u -k all` und `update-grub` ausführen. Dort auch `systemctl disable axiom-tick.timer axiom-monitor.timer`, damit AXIOM nicht auf halbem Stand läuft.
-5. Vom neuen System starten. Docker ist leer, `/var/lib/axiom` fehlt: `sudo axiom setup` (ohne `--enable-timers`).
-6. `sudo axiom restore mount`, `/opt/docker` und alles Weitere aus der Tabelle mit `cp -a` zurückkopieren, solange kein Dienst läuft. Danach `sudo axiom restore umount`.
-7. Compose-Projekte in der Reihenfolge aus `services.toml` starten, Nextcloud in der AIO-Oberfläche aus dem vorhandenen Backup wiederherstellen. Dann `sudo axiom check` und `sudo axiom setup --enable-timers`.
+1. Boot from a live stick (for example Linux Mint, with a Timeshift not older than the server's) in the same mode as the server (UEFI or BIOS).
+2. Partition and format the new disk like the old one (for UEFI: GPT, an EFI partition with vfat, the rest for `/`); Timeshift does not do that. Do not touch the other disks.
+3. In Timeshift choose the device with the snapshots, the newest snapshot and the new disk as target: `/`, if needed `/boot` and `/boot/efi`, GRUB on the new disk.
+4. Before the restart check in the target: `/etc/fstab` and `/etc/crypttab` (new UUIDs, entries of the data disks still there, swap). Timeshift reinstalls GRUB but, except on Fedora, creates no new initramfs. The swap file is missing in the snapshot: create `/swapfile` again (`fallocate`, `chmod 600`, `mkswap`). Then run `update-initramfs -u -k all` and `update-grub` in the `chroot`, and there also `systemctl disable axiom-tick.timer axiom-monitor.timer`, so that AXIOM does not run on half a state.
+5. Start the new system. Docker is empty, `/var/lib/axiom` is missing: `sudo axiom setup` (without `--enable-timers`).
+6. `sudo axiom restore mount`, copy `/opt/docker` and everything else from the table back with `cp -a` while no service runs. Then `sudo axiom restore umount`.
+7. Start the Compose projects in the order of `services.toml`, restore Nextcloud in the AIO interface from the existing backup. Then `sudo axiom check` and `sudo axiom setup --enable-timers`.
 
-**Nie geprobt** (im Repo ist keine Probe festgehalten): das Zurückspielen eines Snapshots überhaupt, erst recht vom Live-Stick auf eine leere Platte; der Start davon (GRUB, UEFI, Initramfs); das Zurückkopieren ganzer Dienste aus Borg; die Wiederherstellung von AIO auf leerem Docker. Automatisch geprüft wird nur eine Stichprobe einzelner Dateien aus Borg.
+**Never rehearsed:** restoring a snapshot at all, let alone from a live stick onto an empty disk; booting from it (GRUB, UEFI, initramfs); copying whole services back from Borg; restoring AIO on an empty Docker. Only a sample of single files from Borg is checked automatically.
 
-## Der Raspberry Pi
+## The Raspberry Pi
 
-Der Pi (Zweitkopie an einem anderen Ort) braucht keine offenen Ports und startet nie von selbst neu. Seine Jobs:
+The Pi holds the second copy, ideally in another building. It needs no open port and never restarts on its own. Its jobs:
 
-| Befehl | Zweck |
-|--------|-------|
-| `axiom storage pull` (Job `storage-pull`) | zieht die Sicherung vom Server (mit Snapshot); unbeaufsichtigt fragt er zuerst den Server („läuft ein Lauf? gibt es eine neuere Sicherung?“) und beendet sich sofort, wenn es nichts zu holen gibt; seit V-219 läuft er standardmäßig alle 15 Minuten (`every 15m at :07`); `axiom schedule storage-pull 04:30` stellt den alten Tagesslot wieder ein |
-| `axiom updates run [--dry-run]` auf dem Pi (Job `storage-apt`) | apt-Updates ohne Neustart; Entfernungen nur für Pakete, die derselbe Plan ersetzt |
-| `axiom storage scrub [--dry-run]` (Job `storage-scrub`) | Btrfs-Scrub, Auswertung der Gerätezähler |
-| `axiom health accept` | übernimmt die SMART- und Btrfs-Werte von heute als angenommen (nach einer geprüften Warnung) |
-| `axiom disk-check --boot` | die Meldung nach einem Neustart mit dem letzten Zustand davor |
+| Command | Purpose |
+|---------|---------|
+| `axiom storage pull` (job `storage-pull`) | pulls the backup from the server (with a snapshot); unattended it first asks the server ("is a run active? is there a newer backup?") and ends at once if there is nothing to fetch; runs every 15 minutes by default (`every 15m at :07`), `axiom schedule storage-pull 04:30` sets a daily slot |
+| `axiom updates run [--dry-run]` on the Pi (job `storage-apt`) | apt updates without a restart; removals only for packages the same plan replaces |
+| `axiom storage scrub [--dry-run]` (job `storage-scrub`) | Btrfs scrub, evaluation of the device counters |
+| `axiom health accept` | accepts today's SMART and Btrfs values (after a warning you have checked) |
+| `axiom disk-check --boot` | the message after a restart with the last state before it |
 
-Die Jobs laufen im Takt (`axiom schedule`), nicht mehr per Cron. Welche Jobs standardmäßig laufen, hängt von der Rolle ab: ein Job einer fremden Rolle steht auf `off` und lässt sich mit `axiom schedule <job> <zeit>` einschalten. Die Platte des Pi (SMART einmal täglich, Btrfs-Zähler, Einhängung) überwacht der Monitor (`monitor run`, Schlüssel `pi:smart`, `pi:smart-counters`, `pi:btrfs`); steigende Zähler melden mit Erinnerung, bis sie mit `axiom health accept` angenommen sind (V-085).
+Which jobs run by default depends on the role: a job of another role is `off` and can be switched on with `axiom schedule <job> <time>`. The monitor watches the Pi's disk (SMART once a day, Btrfs counters, mount; keys `pi:smart`, `pi:smart-counters`, `pi:btrfs`); rising counters report with a reminder until they are accepted with `axiom health accept`.
 
-Ein guter Pull meldet sich nicht selbst: sein Ergebnis steht im Nachtbericht des Servers (Zeile `Offsite:`). Der Bericht wartet dafür 20 Minuten, bei laufendem Pull bis zu 3 Stunden; danach kommt das Ergebnis als eigene Meldung „AXIOM offsite copy completed“ (V-189). Warnungen des Pi stehen im Alarmraum; ein gescheiterter Pull erst ab dem dritten in Folge, dann höchstens täglich und mit Entwarnung (V-188). Server und Pi brauchen dafür dieselbe neue Version; bis dahin fehlt nur die Ergebniszeile.
+A good pull does not report itself: its result is in the server's nightly report (line `Offsite:`). The report waits 20 minutes for it, up to 3 hours while a pull runs; after that the result comes as its own message "AXIOM offsite copy completed". Warnings of the Pi go to the alert room; a failed pull only from the third in a row, then at most daily and with an all-clear. Server and Pi should run the same version.
 
-Auf dem Server prüft `axiom offsite check` das Tor (nur lesend); `axiom offsite serve` ist der erzwungene Befehl des Pull-Benutzers und nicht für den Handgebrauch. Bleibt der Pull aus, meldet der Server nach `OFFSITE_PULL_OVERDUE_SECONDS`. Nach einem Neustart des Pi kann Handarbeit vor Ort nötig sein (z. B. die Backup-Platte einschalten); ein fälliger Neustart wird deshalb nicht gemeldet, nur `axiom status` auf dem Pi zeigt ihn (`restart: due`).
+On the server `axiom offsite check` checks the gate (read only); `axiom offsite serve` is the forced command of the pull user and not for use by hand. If the pull stays away, the server reports after `OFFSITE_PULL_OVERDUE_SECONDS`. If a disk has to be switched on by hand after a restart of the Pi, somebody must be there; a due restart is therefore not reported, only `axiom status` on the Pi shows it (`restart: due`).
 
-## Aufbewahrung der Sicherungen
+## Retention of the backups
 
-AXIOM entscheidet allein, was bleibt: `BACKUP_KEEP_DAILY` (30) und `BACKUP_KEEP_MONTHLY` (6). AXIOMs Archive und die von AIO liegen im selben Repository und werden als gemeinsamer Sicherungsstand behandelt und gemeinsam abgelaufen (`borg delete`, danach `borg compact`). Damit AIO nicht selbst aufräumt, setzt man am Master-Container `BORG_APPEND_ONLY=true`: AIO legt dann nur noch Archive an und führt weder `prune` noch `compact` aus (AIO-Quelltext, `Containers/borgbackup/backupscript.sh`, geprüft 2026-12-19). `axiom check` warnt, solange das fehlt und AIOs Standardregel (7 Tage, wöchentlich, monatlich) weniger behält als AXIOMs Regel. Befehle (Server):
+AXIOM alone decides what stays: `BACKUP_KEEP_DAILY` (30) and `BACKUP_KEEP_MONTHLY` (6). The archives of AXIOM and of AIO lie in the same repository, count as one backup state and expire together (`borg delete`, then `borg compact`). To keep AIO from cleaning up on its own, set `BORG_APPEND_ONLY=true` on the master container: AIO then only adds archives and runs neither `prune` nor `compact` (AIO source, `Containers/borgbackup/backupscript.sh`, checked 2026-12-19). `axiom check` warns while this is missing and AIO's own rule (default: 7 days, weekly, monthly) keeps less than AXIOM's. On the server:
 
 ```bash
-docker inspect nextcloud-aio-mastercontainer --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E 'BORG_(APPEND_ONLY|RETENTION)' || echo "nichts gesetzt"
+docker inspect nextcloud-aio-mastercontainer --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E 'BORG_(APPEND_ONLY|RETENTION)' || echo "nothing set"
+```
+
+```bash
 docker inspect nextcloud-aio-mastercontainer --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}'
 ```
 
-In der ausgegebenen Compose-Datei unter `environment` des Master-Containers ergänzen: `BORG_APPEND_ONLY: "true"`. Danach im Ordner dieser Datei:
+In the Compose file shown, add under `environment` of the master container: `BORG_APPEND_ONLY: "true"`. Then in the directory of that file:
 
 ```bash
 docker compose up -d nextcloud-aio-mastercontainer
+```
+
+```bash
 sudo axiom check
 ```
 
-## Ein Repository (V-121, V-122)
+## Setting up the release key
 
-AXIOM kennt nur noch ein Borg-Repository: `BORG_REPO` zeigt auf das Repository von AIO (`<Backup-Mount>/<Ordner>/borg`), AXIOM und AIO schreiben dort hinein. `AIO_BORG_REPO` und `AIO_BORG_PASSPHRASE` gibt es nicht mehr (`axiom check` nennt sie, solange sie in der Konfiguration stehen).
-
-## Release-Schlüssel einrichten (V-193)
-
-`axiom self-update` installiert ein Release nur, wenn dessen Ed25519-Signatur zum Schlüssel in `release-key.pub` passt, der im Binary steckt; die Prüfsumme allein beweist nur, dass die Datei vollständig ist. Solange kein Schlüssel eingebaut ist, geht nur `sudo axiom self-update --build`. Einmalige Einrichtung auf dem eigenen Rechner (der private Schlüssel verlässt ihn nur als GitHub-Geheimnis):
+`axiom self-update` installs a release only if its Ed25519 signature matches the key in `release-key.pub`, which is built into the binary; the checksum alone only proves that the file is complete. As long as no key is built in, only `sudo axiom self-update --build` works. One-time setup on your own computer (the private key leaves it only as a GitHub secret; create the environment `release` first):
 
 ```bash
 openssl genpkey -algorithm ed25519 -out axiom-release.pem
-# öffentlicher Schlüssel als 64 Hexzeichen in die Datei des Repos (Zeile unter den Kommentaren):
+# public key as 64 hex characters into the file of the repository (the line below the comments):
 printf '%s\n' "$(openssl pkey -in axiom-release.pem -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')" >> release-key.pub
-# privaten Schlüssel als Geheimnis der Umgebung "release" hinterlegen (Umgebung `release` anlegen):
-gh secret set AXIOM_SIGNING_KEY --env release --repo chandrilan/axiom-rs < axiom-release.pem
+# private key as a secret of the environment "release":
+gh secret set AXIOM_SIGNING_KEY --env release --repo OWNER/REPO < axiom-release.pem
 shred -u axiom-release.pem
 git add release-key.pub && git commit -m "feat(selfupdate): release key" && git push origin main
 ```
 
-Die Umgebung `release` hält den Signierschlüssel. Ein Pflichtprüfer (*Settings → Environments → release → Required reviewers*) ist möglich, aber nicht nötig: bei einem privaten Repository eines kostenlosen Kontos bietet GitHub ihn nicht an (Betreiber 2026-12-21, V-218 entfällt). Beide Architekturen werden gleichzeitig gebaut (V-217); der Lauf startet nur von Hand (`workflow_dispatch`).
+The environment `release` holds the signing key. In a public repository also set required reviewers (*Settings → Environments → release → Required reviewers*): then nothing is signed without your approval. GitHub does not offer this for a private repository of a free account. The workflow `release` starts only by hand (`workflow_dispatch`). The first signed release is still installed by hand or with `--build`; from then on every machine checks by itself.
 
-Der Workflow `release` läuft in der Umgebung `release`. Das erste signierte Release wird noch von Hand oder per `--build` installiert, danach prüft jede Maschine selbst.
+## Looking through a backup state
 
-## Einen Sicherungsstand durchsuchen (V-139)
+`sudo axiom restore mount [DAY] [DIRECTORY]` mounts the archives of one day (AXIOM's per service and AIO's) as one tree, read only and under the original paths; without arguments the newest day (`latest`) under `/mnt/axiom-stand`, for example `sudo axiom restore mount 2026-12-18 /mnt/state`. `sudo axiom restore mount --all` shows all days at once, one tree per day `/mnt/axiom-stand/<YYYY-MM-DD>/`. Every single archive is under `<DIRECTORY>.parts/repo/<archive>`; archives created later appear only after mounting again.
 
-`sudo axiom restore mount [TAG] [ORDNER]` hängt die Archive eines Tages (AXIOM je Dienst und AIO) als einen Baum ein, schreibgeschützt und unter den ursprünglichen Pfaden; ohne Angaben der jüngste Tag (`latest`) unter `/mnt/axiom-stand`, z. B. `sudo axiom restore mount 2026-12-18 /mnt/stand` (V-224; `--to ORDNER` geht weiter). `sudo axiom restore mount --all` zeigt alle Tage auf einmal, je Tag ein Baum `/mnt/axiom-stand/<JJJJ-MM-TT>/` (V-222). Jedes Archiv einzeln liegt unter `<ORDNER>.parts/repo/<Archiv>`; später entstandene Archive erscheinen erst nach neuem Einhängen.
+Afterwards run `sudo axiom restore umount [DIRECTORY]`: while something is mounted, the repository is locked for writers and the nightly run waits. `--for 2h` unmounts by itself; if a program is still in the tree then, it stays mounted. The monitor alerts two hours before the nightly run or after 24 h (`backup:restore-mount`).
 
-Danach wieder `sudo axiom restore umount [ORDNER]`: Solange etwas eingehängt ist, ist das Repository für Schreiber gesperrt und der Nachtlauf wartet. `--for 2h` hängt von selbst aus; ist dann noch ein Programm im Baum, bleibt er eingehängt. Der Monitor alarmiert zwei Stunden vor dem Nachtlauf oder nach 24 h (`backup:restore-mount`).
+## Common problems
 
-## Typische Störungen
+Every message about an error names its evidence file (`evidence/…`) and the incident (`incident-…`) in the state directory at the end; the incident names the evidence and the state of the machine at that time (load, free memory, uptime). If a message reached nobody, AXIOM sends it again at the next run.
 
-Jede Meldung über einen Fehler nennt unten ihre Beweisdatei (`evidence/…`) und den Vorfall (`incident-…`) im Zustandsverzeichnis; der Vorfall nennt den Beweis und den Zustand der Maschine zum Zeitpunkt (Last, freier Speicher, Laufzeit). Kam eine Meldung bei niemandem an, sendet AXIOM sie beim nächsten Lauf erneut (DynDNS, Previews, Dienstwiederherstellung), der Monitor sendet `undelivered/` erneut.
+**Night, services and recovery**
 
-| Symptom | Nachsehen / tun |
-|---------|-----------------|
-| Nachtbericht „The Pi runs AXIOM …, update the older one“, obwohl beide aktuell sind (2026-12-22) | Bis 0.8.1 meldete der Pi seine Version nur beim Ziehen. Ab 0.9.0 bei jedem Start, also alle 15 Minuten |
-| `log matrix-auth-service: … Failed to fetch provider metadata` kurz nach dem nächtlichen Neustart (2026-12-22) | Authelia war noch nicht oben. Ein einzelner Fehler klingelt nicht mehr, er steht im Nachtbericht (V-288) |
-| `[[monitor.upstream]]` meldet nie etwas, im `--dry-run` steht nur `upstream:NAME:fetch`, kein `…:image` (2026-12-22) | Bis 0.8.1 las AXIOM die Release-Nummer aus der Zieladresse, die GitHub nicht mehr liefert. Behoben danach |
-| „Element Web: 2 is out“ (2026-12-22) | Release eines Teilprojekts (`module/banner/v2.2.0`), keine neue Version. Behoben nach 0.8.1; `axiom monitor hold` hilft nicht, die Meldung kommt einmal |
-| `monitor log-sample` meldet bei jedem Container „cannot read the log“ (2026-12-22) | Bis 0.8.1: Docker kennt keine Tage. Mit `sudo axiom monitor log-sample 168h` statt `7d` aufrufen; behoben danach. Die Meldung nennt jetzt Dockers eigenen Fehlertext |
-| Ein abstürzendes neues Image gilt nach dem Update als gesund und bleibt (GitHub-Test 2026-12-22) | Behoben mit V-274: direkt nach `compose up` steht ein solcher Container auf `running\|Up Less than a second`; erst ab 10 s Laufzeit (oder `healthy`) gilt er als gesund. Von Hand: `axiom updates history` |
-| „Offsite transfer refused: … has too broad permissions“ bei jedem Pull nach einer hart beendeten Sitzung (GitHub-Test 2026-12-22) | Behoben mit V-274: der liegengebliebene Mount wird gelöst, bevor die Ordnerrechte geprüft werden. Ältere Version: `sudo umount /srv/axiom-offsite-export/<Ordner>` |
-| Nextcloud-Papierkorb: „Failed to remove item from trashbin“, Ordner bleiben hängen (2026-12-22, Gruppenordner) | Dateien darin gehören nicht `www-data` (z. B. weil ein Skript als root entpackt hat); `occ files:scan` ändert daran nichts. Prüfen: `sudo docker exec nextcloud-aio-nextcloud find /mnt/ncdata ! -user www-data`; nur diese übergeben (`… ! -user www-data -exec chown www-data:www-data {} +`, kein `chown -R` über alles: neue ctime, Borg liest alles neu), dann erneut löschen. Seit V-264 meldet AXIOM das selbst (`health:nextcloud:owner`, wöchentlich) |
-| Echte Geheimnisse in einer Test-Fixture im Repo (2026-12-22: Aufzeichnung von `docker inspect`) | Werte sofort am Dienst neu setzen (Entfernen aus dem Repo reicht nicht), Fixture schwärzen. `tests/fixtures_no_secrets.rs` lässt `make check` seither scheitern |
-| Dienste nach der Nacht nicht oben | `axiom status`, dann `axiom boot recover`; Vorfall und Beweise im Zustandsverzeichnis |
-| „Wartungssperre belegt“ | `axiom status` zeigt den Lauf; nicht von Hand in `/run/axiom/locks` eingreifen |
-| Nach Strg+C oder `systemctl stop` steht „Status 127“, „could not run“ oder ein Vorfall | Behoben mit V-158: ein Abbruch endet als `interrupted` (Exit 128 plus Signal), ohne Vorfall und ohne Alarm; `axiom backup check` behält dabei sein früheres Ergebnis. Steht trotzdem ein Vorfall nach einem Abbruch, ist es ein Fehler: Auszug als Fixture melden |
-| „AXIOM: a job failed without an alert“ mit „Another nightly run is active; this run was not started.“ (2026-12-20, zweiter Start während der Nacht) | Seit 0.4.1 keine Meldung mehr: ein Job, der nur wegen eines laufenden anderen nicht startet (Nachtsperre, Wartungssperre), zählt als bekannter Fehlschlag (`note_known_failure`); kommt die Meldung mit anderem Text, ist es ein echter stiller Fehlschlag |
-| „Borg create failed with critical exit status 2 for rest“, Beweisdatei: „Archive …-rest already exists“ (2026-12-20, 0.3.1; Dienst `rest` plus Spiegel-Ziel) | Seit 0.4.1 hängt AXIOM die Pfade ohne Dienst an das Archiv eines Dienstes `rest` an; bei anderen Namen: Archivnamen eines Laufs müssen eindeutig sein, `sudo axiom backup run --dry-run` zeigt die Archive je Gruppe |
-| AIO-Sicherung scheitert mit „Did not find borg.config file in the mastercontainer volume“ (Borg-Container Exit 1; 2026-12-20) | AIO ließ dann trotzdem die Container-Updates laufen; seit 0.4.3 sichert der erste Aufruf nur, die Updates folgen erst nach bestätigter Sicherung. `borg.config` ist die Kopie der Repo-Datei `config` unter `/mnt/docker-aio-config/data/` im Mastercontainer; ohne sie verweigert AIO jede Sicherung |
-| Nextcloud nach dem Nachtlauf aus: `axiom aio status` meldet `stopped`, im Log „AIO is stopped; refusing to continue maintenance.“, `boot recover` sagt „nothing to recover“ (2026-12-20, 0.4.3) | Zwei Ursachen. Der erste AIO-Aufruf ohne `AUTOMATIC_UPDATES` (V-170, seit 0.5.2 gibt es nur noch einen Aufruf mit Backup und Updates, V-181) ließ AIO nach der Sicherung gestoppt; AXIOM startet AIO nach einem gescheiterten oder unbestätigten AIO-Schritt selbst (V-176, `START_CONTAINERS`, ohne Updates). Eine nicht verifizierte Recovery löschte ihren Laufmarker und fand beim nächsten Prüflauf nichts mehr (V-177); seit V-177 bleibt er stehen und der nächste Prüflauf versucht es erneut (drei Versuche je Boot, ein von Hand gestartetes `boot recover` bekommt ein neues Budget). Von Hand: `sudo axiom start aio` (ohne Updates; `sudo axiom stop aio` stoppt, hält den Monitor 60 Minuten an), danach `axiom aio status` und `axiom boot recover` |
-| Die AIO-Sicherung dauerte Stunden (2026-12-20: fast alles gelesen, kaum etwas neu), die Nachtmeldung „AIO backup read everything again“ erscheint (V-182) | Borg hat die ganzen Daten neu eingelesen, vermutlich weil sein Cache nach dem Umbenennen des Repository-Ordners nicht mehr passte (nicht belegt). Einmalig und harmlos; die nächste Sicherung ist wieder kurz. Ab zwei Stunden bei unter 2 % neuen Daten meldet AXIOM das selbst; bleibt die nächste Sicherung ebenfalls lang, `docker logs nextcloud-aio-borgbackup` ansehen |
-| Eine Monitor-Mail führt unter „Other open problems“ Probleme auf, die schon behoben sind (2026-12-20) | Bis 0.4.2 stand ein im selben Lauf erledigtes Problem noch in der Liste, die Meldung „recovered“ folgte; ab 0.4.3 wird es nicht mehr genannt |
-| Nachtbericht ohne Container-Updates, obwohl Container nach der Sicherung neu erstellt wurden (2026-12-20) | Der Neustart nach der Sicherung startet die vorher gezogenen Images; bis 0.4.2 prüfte nur der Schritt `updates` sie, und der brach am AIO-Tor ab. Ab 0.4.3 läuft die Container-Stufe auch dann: ohne Sicherung des Tages gehen sie auf das alte Image zurück |
-| „run duration: a run has been active for N min“ (2026-12-20, sehr viele neue Daten, Phase `borg-create`) | Seit V-165 nur noch bei Stillstand (30 Minuten ohne Lesefortschritt von `borg`) oder nach 12 Stunden; sonst arbeitet der Lauf und endet von selbst (`sudo axiom status`, `sudo iostat -dxm 5 3`) |
-| „backup:coverage“: N Pfade in keinem Sicherungsziel (Vorfall-Klasse: neuer Dienst oder neues Volume fehlt still im Backup, 2026-12-19) | `sudo axiom backup coverage` nennt die Pfade und den Dienst; jeden Pfad in `services.toml` oder die Sicherungsziele aufnehmen oder mit `sudo axiom backup coverage --ignore /pfad "Grund"` ausschließen (V-211); die Prüfung läuft wöchentlich, solange sie grün ist, sonst bei jedem Lauf |
-| Compose-Projekt (z. B. caddy, searxng) wird nicht aktualisiert, sein Container ist Tage alt (Vorfall-Klasse: Update-Abdeckung schrumpft still; V-080 ersetzte Watchtower durch die verwaltete Liste, 2026-12-21) | Seit V-215 zieht und startet `updates` alle laufenden Compose-Projekte, nicht nur die verwalteten. Ein Projekt, das nicht aktualisiert werden kann (relativer Pfad, Datei fehlt, mehrere Dateien), meldet „AXIOM container update skipped projects“ mit dem Grund; Datei reparieren oder in `[updates] exclude` eintragen. Alter prüfen: `docker ps --format 'table {{.Names}}\t{{.RunningFor}}\t{{.Image}}'` |
-| „offsite transfer refused: /srv/axiom-offsite-export/<Ordner> is missing“, der Pi meldet rsync-Status 12 (2026-12-19, nach dem Umbenennen des Repository-Ordners) | AXIOM legt den Ordner seit V-161 vor der Sitzung selbst an (root, 0700), solange `/srv` und `/srv/axiom-offsite-export` in Ordnung sind; bleibt die Meldung, nennt sie den eigentlichen Mangel (Eigentümer, Rechte, Datei statt Ordner) |
-| Sieben offene Probleme in `axiom status` nach einer Pause oder einem ausgefallenen Nachtlauf (2026-12-20) | Eine Ursache: `run missed`; die Folgen (`backup manual-borg`, `aio-borg`, `timeshift`, `archives`, `borgcheck`) stehen in `axiom monitor status` darunter und melden sich nicht einzeln. Ein gewollter Aufschub: `sudo axiom schedule pause nightly --for 2d --reason "…"`; das Alter der Sicherungen zählt dann ab dem Ende der Pause |
-| „a job failed without an alert … no error text“ stündlich (GitHub-Spiegel, 2026-12-19) | Behoben mit V-159: ein schon gemeldeter Fehler wird von der Sicherheitsleine nicht wiederholt; der Grund steht in `axiom github-mirror status` |
-| Sicherung, Updates und Pull „pausieren“, `AXIOM Borg data verification started` im Info-Raum (V-150) | Eine Vollprüfung läuft (bis 72 h); `axiom backup check` zeigt sie, der Nachtbericht nennt die Schritte „postponed“. Es ist nichts zu tun; nach dem Ende holt der nächste Nachtlauf auf. Hängt sie, nennt der Alarm „borg is taking very long“ die Grenze |
-| `AXIOM backup waits for a foreign process` (V-150) | Ein von Hand gestartetes `borg` hält das Repository (Prozess steht in der Meldung); AXIOM wartet, erinnert nach 6 h und alarmiert nach 24 h. Beenden oder fertig werden lassen; AXIOM greift nicht in fremde Prozesse ein |
-| Monitor meldet `job:<name>` | Der vom Takt gestartete Job endete beim letzten Lauf mit Fehlercode (Datei `job-result-<name>` im Zustandsverzeichnis); `axiom history` und der Vorfallsordner zeigen den Grund; der nächste erfolgreiche Lauf löscht die Meldung |
-| Monitor still, obwohl etwas kaputt ist | `axiom monitor status`: steht ein `hold`? `axiom monitor release` |
-| Takt läuft nicht | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
-| Fehler in `schedule.conf` | der Takt nimmt dann alle Standards; `axiom schedule check` zeigt die Zeile |
-| Neue Version verursacht Probleme | `sudo axiom self-update --rollback` |
-| `self-update` meldet „No release key“ oder „does not match … under the release key“ | kein oder ein anderer Schlüssel im Binary als der des Release: Einrichtung unter „Release-Schlüssel einrichten“; bis dahin `sudo axiom self-update --build` |
-| Nachtbericht „pull: FAILED (exit status 1)“ nach etwa 25 s, danach „Containers no report“ (2026-12-21: `henrygd/beszel` meldete `unauthorized: authentication required`) | Kein Container-Update in dieser Nacht, Backup lief weiter. Grund im Log: `grep -n -B2 -A6 'failed after' /var/log/axiom/axiom.log \| tail -40` (die `OUT`-Zeilen stehen nach der Ergebniszeile). `unauthorized` bei einem öffentlichen Image: meist kurzzeitig bei Docker Hub (2026-12-21: derselbe Pull klappte danach, keine Anmeldung nötig); sonst Anmeldung in `/root/.docker/config.json` abgelaufen oder Image umgezogen/privat; `sudo docker pull <voller Name>` zeigt es sofort. Seit 0.6.1 (V-220, V-221) nennt der Bericht Projekt und Grund, ein zweiter Versuch folgt nach einer Minute, und die übrigen Projekte werden trotzdem aktualisiert. Von Hand: `sudo axiom updates pull` |
-| Offsite-Pull bricht nach über einer Stunde ab (Pi: „Timeout, server … not responding“, Server: rrsync Status 13 etwa 14 Minuten später, kein „session closed“ in `journalctl -u ssh`) | Viele Router trennen täglich kurz (Zwangstrennung, danach neue IP und neues IPv6-Präfix); das reißt lange Netzvorgänge ab. Es ist nichts zu tun: der nächste Start nach höchstens 15 Minuten setzt fort, gemeldet wird erst der dritte Fehlschlag in Folge (V-188). Prüfen, wenn es öfter vorkommt: `/var/lib/offsite-pull/evidence` auf dem Pi, Router-Ereignisse, `grep -i dyndns /var/log/axiom/axiom.log` auf dem Server |
-| „AXIOM updates blocked by AIO state“ mit `state: unhealthy` direkt nach dem AIO-Backup (2026-12-18: AIO ersetzte den Mastercontainer, Nextcloud war beim Prüfen noch im Hochfahren), danach „Monitoring: run missed“ | Zuerst `axiom status` und `axiom boot recover` (der unfertige Lauf-Marker blockiert den nächsten Lauf); danach `docker inspect --format '{{json .State.Health}}' nextcloud-aio-apache` und `nextcloud-aio-nextcloud`, `axiom aio status`. Ist alles wieder `healthy` und `occ status` zeigt `maintenance: false`, war es das Hochfahren; AXIOM wartet auf `unhealthy` heute nicht und startete in dieser Nacht trotzdem neu (Vorschlag: V-135). Was AIO geändert hat, zeigen die Image-IDs vor dem Lauf im Log (`grep -F <Lauf-ID> /var/log/axiom/axiom.log`) gegen `docker inspect` jetzt; seit 2026-12-18 merkt sich AXIOM Version und Images selbst (`aio-record`) und meldet ein Update beim nächsten Lauf, `updates pull` auch das einer unfertigen Nacht (umgesetzt, V-136: `aio-record`, Ereignis `wtc`) |
-| „backup aio-borg: no confirmed AIO backup for 36 h“, obwohl AIO „Daily backup successful“ meldete (2026-12-18 16:20) | Der Marker wird erst nach der Prüfung `unhealthy → idle` nach dem Backup gesetzt; brach sie ab (V-135), blieb er alt. Mit V-135 wartet AXIOM; bis dahin: `axiom status`, `docker inspect` der AIO-Container prüfen, und ob im AIO-Protokoll „Daily backup successful“ steht. Seit V-145 wird der Marker schon nach der Borg-Bestätigung gesetzt |
-| „AXIOM app update failed … unknown format (occ app:update --showonly)“ (2026-12-20: occ sagte „All apps are up-to-date or no updates could be found“) | Die Meldung zeigt jetzt die ersten Zeichen der Ausgabe; `sudo docker exec -u www-data nextcloud-aio-nextcloud php occ app:update --all --showonly` zeigt den Text selbst. Bekannte „alles aktuell“-Texte gelten als leere Liste (V-210) |
-| „mount: … wrong fs type, bad option, bad superblock on overlay“ bei `axiom restore mount` (2026-12-21, zehn Archive, Debian 13 mit Kernel 6.12; die Meldung hieß fälschlich „borg failed“, `dmesg` blieb leer) | Das neue Mount-Interface von util-linux liefert bei einer Optionszeichenfolge über 256 Zeichen `EINVAL` ohne Kernel-Meldung. Seit V-225 baut AXIOM den Baum aus kurzen Verweisen (`lowerdir=0:1:2…`), die Grenze ist damit weit weg; Fehlermeldungen nennen das fehlgeschlagene Programm. Von Hand mit langen Pfaden: `sudo env LIBMOUNT_FORCE_MOUNT2=always mount …`; dann steht der Grund in `dmesg` |
-| Zustandsformat „zu neu“ | die Datei wurde von einer neueren Version geschrieben; nur `self-update`, `diagnose` und `check` laufen noch |
-| Ein langer Borg- oder AIO-Aufruf läuft „ohne dass sich etwas tut“ (2026-12-20, 19-Minuten-AIO-Aufruf) | `sudo axiom status` zeigt eine Zeile `progress <name>: running … · borg read … written …` (alle 10 Minuten neu); bewegt sich 30 Minuten nichts, kommt der Alarm „a long call shows no progress“ und der Incident `stalled-<name>`. Der Aufruf wird nicht abgebrochen. Die Zeile nennt auch, wie lange derselbe Aufruf beim letzten Mal dauerte; eine Gesamtgröße kennt keiner der beiden |
-| `backup coverage` meldet ein Volume „in no backup target“, das leer ist und bei jedem neuen Container eine neue ID hat (2026-12-20, `immich-postgres`, 8 KB) | Ein Image mit `VOLUME`-Zeile (Postgres ab 18: `/var/lib/postgresql`) legt ein anonymes Volume an, obwohl die Daten im benannten Volume darunter liegen. Seit V-175 meldet `coverage` ein solches leeres Volume nicht mehr, solange das Volume darunter gedeckt ist; enthält es eine Datei, bleibt es ein Fund (dann liegen Daten dort, die kein Backup erreicht) |
-| `config.toml: duplicate key` nach dem Eintragen eines Werts (2026-12-22) | Der Schlüssel steht schon leer (`""`) in der Datei: die leere Zeile entfernen oder dort ausfüllen |
+| Symptom | Look at / do |
+|---------|--------------|
+| Services are not up after the night | `axiom status`, then `axiom boot recover`; incident and evidence are in the state directory |
+| "Another AXIOM maintenance run is active" | `axiom status` shows the run; do not touch `/run/axiom/locks` by hand |
+| Nextcloud is off after the nightly run, `axiom aio status` says `stopped` | `sudo axiom start aio` (without updates), then `axiom aio status` and `axiom boot recover`. AXIOM starts AIO by itself after a failed AIO step; an unverified recovery keeps its run marker, and the next check tries again (three attempts per boot, a recovery started by hand gets a new budget) |
+| "AXIOM updates blocked by AIO state" with `state: unhealthy` right after the AIO backup | Usually Nextcloud was still starting. `axiom status`, `axiom boot recover`, then `docker inspect --format '{{json .State.Health}}' nextcloud-aio-apache` (and `nextcloud-aio-nextcloud`) and `axiom aio status`. AXIOM waits up to an hour for `unhealthy` after a start |
+| Several open problems at once after a pause or a missed night | One cause: `run missed`; the consequences are listed below it in `axiom monitor status` and do not report on their own. A wanted delay: `sudo axiom schedule pause nightly --for 2d --reason "…"`; the age of the backups then counts from the end of the pause |
+| After Ctrl+C or `systemctl stop` there is "status 127", "could not run" or an incident | An abort should end as `interrupted` (exit 128 plus signal) without incident and alert; anything else is a bug, report it with the excerpt |
+| "AXIOM: a job failed without an alert" | A silent failure; the text names the command, the log the reason. A job that only did not start because another one runs does not count |
+| "run duration: a run has been active for N min" | Comes only when `borg` made no progress for 30 minutes or after 12 hours: `sudo axiom status`, `sudo iostat -dxm 5 3` |
+| A long Borg or AIO call runs "without anything happening" | `sudo axiom status` shows a line `progress <name>: running … · borg read … written …`, renewed every 10 minutes, with the time the same call took before. If nothing moves for 30 minutes, the alert "a long call shows no progress" comes; the call is not aborted |
 
-## Große Versionssprünge
+**Backup**
 
-`axiom versions notes` zeigt Checklisten für Debian, Nextcloud und andere Dienste (Quelle: [major-upgrades.md](major-upgrades.md)). Die Nachtmeldung weist auf Major-Sprünge von Nextcloud hin und auf Sprünge jeder Software in `/etc/axiom/versions.d`, die seit der letzten Nacht installiert wurden (bei `notify = "major"` nur Major, sonst auch Minor; V-262); das ist ein Hinweis, kein Alarm.
+| Symptom | Look at / do |
+|---------|--------------|
+| "backup:coverage": N paths in no backup target | `sudo axiom backup coverage` names paths and service; add each path to `services.toml` or the backup targets, or exclude it with `sudo axiom backup coverage --ignore /path "reason"`. An empty anonymous volume of an image (`VOLUME` line) is no finding as long as the volume below it is covered; if it contains a file, data lies where no backup reaches it |
+| "Archive … already exists" | The archive names of one run must be unique; `sudo axiom backup run --dry-run` shows the archives per group |
+| Backup, updates and pull "pause", `AXIOM Borg data verification started` in the info room | A full check is running (up to 72 h); `axiom backup check` shows it, the nightly report calls the steps "postponed". Nothing to do; the next night catches up. If it hangs, "borg is taking very long" names the limit |
+| `AXIOM backup waits for a foreign process` | A `borg` started by hand holds the repository (the process is in the message); AXIOM waits, reminds after 6 h and alerts after 24 h. End it or let it finish |
+| The AIO backup fails with "Did not find borg.config file in the mastercontainer volume" | `borg.config` is AIO's copy of the repository file `config`, under `/mnt/docker-aio-config/data/` in the master container; without it AIO refuses every backup |
+| "AIO backup read everything again", the AIO backup took hours for little new data | Borg read all data anew, probably because its cache no longer fitted (for example after renaming the repository directory). Harmless once; if the next backup is long again, look at `docker logs nextcloud-aio-borgbackup` |
+| "backup aio-borg: no confirmed AIO backup for N h" although AIO reported success | `axiom aio status` and `docker inspect` of the AIO containers; does AIO's log say "Daily backup successful"? The marker is set only after AXIOM's own confirmation |
+| `axiom restore mount`: "wrong fs type, bad option, bad superblock on overlay", `dmesg` is empty | util-linux fails silently with mount options over 256 characters. AXIOM therefore uses short references; with long paths by hand: `sudo env LIBMOUNT_FORCE_MOUNT2=always mount …`, then the reason is in `dmesg` |
+
+**Updates**
+
+| Symptom | Look at / do |
+|---------|--------------|
+| Nightly report "pull: FAILED (exit status 1)" | The report names project and reason; the other projects are updated all the same. `unauthorized` for a public image is mostly a short problem at Docker Hub (a second try follows after a minute); otherwise the login in `/root/.docker/config.json` expired or the image moved: `sudo docker pull <full name>` shows it. By hand: `sudo axiom updates pull` |
+| A Compose project is not updated, its container is days old | `updates` covers all running Compose projects. One that cannot be updated (relative path, missing file, several files) reports "AXIOM container update skipped projects" with the reason; repair the file or add it to `[updates] exclude`. Age: `docker ps --format 'table {{.Names}}\t{{.RunningFor}}\t{{.Image}}'` |
+| A crashing new image | AXIOM goes back to the old one: without a health check a container counts as healthy only after 10 s, and one that Docker restarted three times counts as broken. By hand: `axiom updates history` |
+| "AXIOM app update failed … unknown format (occ app:update --showonly)" | The message shows the start of the output; `sudo docker exec -u www-data nextcloud-aio-nextcloud php occ app:update --all --showonly` shows it all. Report the text as a fixture |
+| A new AXIOM version causes problems | `sudo axiom self-update --rollback` |
+| `self-update` says "No release key" or "does not match … under the release key" | No key or another one in the binary than that of the release: see [Setting up the release key](#setting-up-the-release-key); until then `sudo axiom self-update --build` |
+| State format "too new" | The file was written by a newer version; only `self-update`, `diagnose` and `check` still run |
+
+**Offsite copy and Pi**
+
+| Symptom | Look at / do |
+|---------|--------------|
+| A pull breaks off after a long time (Pi: "Timeout, server … not responding") | Many routers disconnect briefly once a day and cut long transfers. Nothing to do: the next start continues after at most 15 minutes, only the third failure in a row is reported. If it happens often: `/var/lib/offsite-pull/evidence` on the Pi, the router's log, `grep -i dyndns /var/log/axiom/axiom.log` on the server |
+| "Offsite transfer refused: … is missing" or "has too broad permissions" | AXIOM creates missing export directories and releases mounts left over from a killed session by itself; if the message stays, it names the real fault (owner, mode, file instead of directory). By hand: `sudo umount /srv/axiom-offsite-export/<directory>` |
+| Nightly report "The Pi runs AXIOM …, update the older one" | Update the older machine; the Pi names its version at every start, so the hint is gone after 15 minutes |
+
+**Monitor, schedule and configuration**
+
+| Symptom | Look at / do |
+|---------|--------------|
+| The monitor is silent although something is broken | `axiom monitor status`: is there a `hold`? `axiom monitor release` |
+| The monitor reports `job:<name>` | The job ended with an error the last time (`job-result-<name>` in the state directory); `axiom history` and the incidents show the reason; the next success clears it |
+| A single error in a container log right after the nightly restart | Usually a service it needs was not up yet. A single error does not alert, it is in the nightly report |
+| `axiom monitor log-sample` says "cannot read the log" | The message contains Docker's own error text |
+| `[[monitor.upstream]]` never reports anything | `axiom monitor run --dry-run` must show `upstream:NAME:image`; if there is only `…:fetch`, the file cannot be fetched |
+| A version is reported that is none ("2 is out") | A tag of a sub-project; set `pattern` for the component in `/etc/axiom/versions.d` |
+| The tick does not run | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
+| Error in `schedule.conf` | The tick then uses all defaults; `axiom schedule check` shows the line |
+| `config.toml: duplicate key` after adding a value | The key is already in the file, empty (`""`): remove the empty line or fill it in there |
+
+**Data**
+
+| Symptom | Look at / do |
+|---------|--------------|
+| Nextcloud trash: "Failed to remove item from trashbin", folders get stuck | Files in there do not belong to `www-data`, usually written by something that ran as root; `occ files:scan` does not change that. AXIOM reports it weekly (`health:nextcloud:owner`) with the command. Hand over only those files (`find … ! -user www-data -exec chown -h www-data:www-data {} +`), no `chown -R` over everything: that gives every file a new ctime and Borg reads everything again |
+| Real secrets in a recorded test fixture | Change the values at the service at once (removing them from the repository is not enough), then redact the fixture. `tests/fixtures_no_secrets.rs` makes `make check` fail in that case |
+
+## Major version jumps
+
+`axiom versions notes` shows checklists for Debian, Nextcloud and other services (source: [major-upgrades.md](major-upgrades.md)). The nightly message points out major jumps of Nextcloud and jumps of any software in `/etc/axiom/versions.d` that were installed since the last night (with `notify = "major"` only major, otherwise also minor); that is a hint, not an alert.

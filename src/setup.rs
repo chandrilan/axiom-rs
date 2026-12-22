@@ -432,7 +432,7 @@ const SERVICE_USEFUL: [&str; 3] = ["smartctl", "needrestart", "timeshift"];
 /// and is reminded after a year. `None`: confirmed.
 #[must_use]
 pub fn recovery_kit_warning(confirmed: Option<&str>, today: jiff::civil::Date) -> Option<String> {
-    const HOW: &str = "see 'Totalverlust des Servers' in docs/betrieb.md, then set RECOVERY_KIT_CHECKED = \"YYYY-MM-DD\" in config.toml";
+    const HOW: &str = "see 'Total loss of the server' in docs/betrieb.md, then set RECOVERY_KIT_CHECKED = \"YYYY-MM-DD\" in config.toml";
     let Some(text) = confirmed.filter(|t| !t.is_empty()) else {
         return Some(format!(
             "Nobody has confirmed that the Borg passphrase and the access to the Pi are kept outside this server; {HOW}."

@@ -7,13 +7,13 @@ const DOCUMENT: &str = include_str!("../docs/major-upgrades.md");
 /// The areas: the word of the command and the start of the heading.
 const AREAS: [(&str, &str); 8] = [
     ("nextcloud", "Nextcloud AIO"),
-    ("debian", "Debian-Release"),
-    ("tools", "Werkzeug-Major"),
-    ("images", "Docker-Images"),
+    ("debian", "Debian release"),
+    ("tools", "Tool major"),
+    ("images", "Docker images"),
     ("authelia", "Authelia"),
     ("mas", "MAS"),
     ("lk-jwt", "lk-jwt"),
-    ("services", "Externe Dienste"),
+    ("services", "External services"),
 ];
 
 /// Whether there is a checklist called `area`.

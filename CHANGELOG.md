@@ -1,180 +1,185 @@
 # Changelog
 
-Jede Version hat dieselben Abschnitte: „Vor dem Update“ (was zu tun ist), „Neu“, „Geändert“ (verhält sich anders), „Behoben“, „Doku“, „Intern“. Ein Eintrag ist eine Zeile: Bereich, was sich ändert, Vorschlagsnummer.
+Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## 0.10.0 (offen)
+## 0.10.0 (open)
 
-### Neu
-- **Nextcloud AIO:** `AIO_ENABLED = false` für einen Server ohne Nextcloud AIO; ohne die Einstellung bleibt alles, wie es ist. `axiom check` warnt, wenn Schalter und Maschine nicht zusammenpassen. Vor dem Ausschalten den Pi aktualisieren. (V-298)
+### New
+- **Nextcloud AIO:** `AIO_ENABLED = false` for a server without Nextcloud AIO; without the setting everything stays as it is. `axiom check` warns if switch and machine do not fit together. Update the Pi before switching it off. (V-298)
+
+### Docs
+- **All documents** are in English and no longer describe one particular installation; `DECISIONS.md` contains only the decisions in force. (V-296)
 
 ## 0.9.1 (2026-12-22)
 
-### Vor dem Update
-- Server: die `[[dyndns]]`-Einträge in `config.toml` und die Tabelle `[dyndns]` in `secrets.toml` eintragen; die Schlüssel `USER_*`, `HOSTNAME_*` und `PASSWORD_*` der zwei Hosts entfallen (V-290).
-- Pi: `OFFSITE_TARGET` und `OFFSITE_PORT` in `config.toml` eintragen, sie haben keine persönliche Vorgabe mehr (V-290).
+### Before the update
+- Server: enter the `[[dyndns]]` entries in `config.toml` and the table `[dyndns]` in `secrets.toml`; the keys `USER_*`, `HOSTNAME_*` and `PASSWORD_*` of the two hosts are gone (V-290).
+- Pi: enter `OFFSITE_TARGET` and `OFFSITE_PORT` in `config.toml`, they no longer have a personal default (V-290).
 
-### Geändert
-- **Konfiguration:** DynDNS-Hosts sind eine Liste; `OFFSITE_TARGET` ist auf dem Pi Pflicht, `OFFSITE_PORT` steht ohne Angabe auf 22. (V-290)
-- **Lizenz:** GPL-3.0-or-later. (V-292)
-- **Monitor:** Die Log-Prüfung meldet keine Warnungen mehr. Sofort gemeldet werden `FATAL`, `CRITICAL` und ein Fehler, der fünfmal am Tag kommt; ein einzelner Fehler steht im Nachtbericht. Die Zwei-Minuten-Regel nach einem Start (V-287) entfällt. (V-288)
+### Changed
+- **Configuration:** DynDNS hosts are a list; `OFFSITE_TARGET` is mandatory on the Pi, `OFFSITE_PORT` is 22 if not given. (V-290)
+- **Licence:** GPL-3.0-or-later. (V-292)
+- **Monitor:** The log check no longer reports warnings. `FATAL`, `CRITICAL` and an error that comes five times a day report at once; a single error is in the nightly report. The two-minute rule after a start (V-287) is gone. (V-288)
 
-### Behoben
-- **Monitor:** Gleiche Fehler mit wechselnden Speicheradressen oder Abfragen zählen als dieselbe Art. (V-288)
+### Fixed
+- **Monitor:** Equal errors with changing memory addresses or queries count as the same kind. (V-288)
 
 ## 0.9.0 (2026-12-22)
 
-### Vor dem Update
-- Vorher: `grep -n '^database' /etc/axiom/config.toml` darf nichts finden. `/opt/scripts` und die `[[job]]`-Tabellen für `previews` und `signups` bereithalten (V-268).
-- Danach: `sudo axiom config sync`, die `[[job]]`-Tabellen eintragen, `sudo axiom check`. Befehle haben neue Namen (V-255).
+### Before the update
+- Before: `grep -n '^database' /etc/axiom/config.toml` must find nothing. Have `/opt/scripts` and the `[[job]]` tables for `previews` and `signups` ready (V-268).
+- After: `sudo axiom config sync`, enter the `[[job]]` tables, `sudo axiom check`. Commands have new names (V-255).
 
-### Neu
-- **Prüfungen:** Wöchentlich (bei offenem Befund jede Nacht) sucht AXIOM im Nextcloud-Datenverzeichnis nach Dateien, die nicht `www-data` gehören, und meldet Anzahl, die obersten Pfade und den `chown`-Befehl. Geändert wird nichts. (V-264)
-- **Sicherung:** Nach Backup und `boot recover` prüft AXIOM einmal wie nach einem Update, ob die Container oben bleiben, und meldet die, die in einer Absturzschleife hängen oder `unhealthy` sind. (V-276)
-- **Monitor:** Der Monitor prüft auch alles aus `[healthcheck] urls` (Erreichbarkeit, Status unter 400 wie bei den Updates, Zertifikat). `[[monitor.http]]` braucht es nur noch für eigene Codes oder Muster. (V-273)
-- **GitHub-Mirror:** Überschriebene oder gelöschte Branches und Tags bleiben im Mirror unter `refs/axiom/previous/<Zeit>/…` und werden gemeldet; gemergte und dann gelöschte Branches nicht. (V-265)
-- **Nachtlauf:** Nachtbericht gekürzt (Betreiber 2026-12-22): Die Zeile „Copies: Timeshift <Zeit>“ und „Also: Nextcloud AIO backup completed“ entfallen. Fehler von Timeshift und AIO stehen weiter in eigenen Zeilen.
-- **Monitor:** Totmannschalter: Mit `HEARTBEAT_URL` ruft jeder Monitorlauf eine Adresse bei einem Dienst außerhalb auf (z. B. healthchecks.io), der sich meldet, wenn die Aufrufe ausbleiben. So fällt auch ein Server ohne Strom oder Netz auf. Ohne die Einstellung passiert nichts. Anleitung in `docs/betrieb.md`. (V-028)
+### New
+- **Checks:** Weekly (every night while a finding is open) AXIOM searches the Nextcloud data directory for files that do not belong to `www-data` and reports their number, the topmost paths and the `chown` command. It changes nothing. (V-264)
+- **Backup:** After the backup and `boot recover` AXIOM checks once, as after an update, whether the containers stay up, and reports those in a crash loop or `unhealthy`. (V-276)
+- **Monitor:** The monitor also checks everything in `[healthcheck] urls` (reachable, status below 400 as in the updates, certificate). `[[monitor.http]]` is only needed for other codes or patterns. (V-273)
+- **GitHub mirror:** Overwritten or deleted branches and tags stay in the mirror under `refs/axiom/previous/<time>/…` and are reported; branches deleted after a merge are not. (V-265)
+- **Nightly run:** Shorter nightly report: the lines "Copies: Timeshift <time>" and "Also: Nextcloud AIO backup completed" are gone. Errors of Timeshift and AIO still have lines of their own.
+- **Monitor:** Dead man's switch: with `HEARTBEAT_URL` every monitor run calls an address at a service outside (e.g. healthchecks.io), which reports when the calls stop. This also reveals a server without power or network. Without the setting nothing happens. Instructions in `docs/betrieb.md`. (V-028)
 
-### Geändert
-- **Updates:** Das alte Image eines Updates bleibt 14 Tage als Rückfall, dann wird es gelöscht. (V-284)
-- **Zeitplan:** Eigene Jobs: `[[job]]` in `config.toml` und `/opt/scripts/NAME.sh`, `axiom job list|run`, `axiom notify send`. `previews`, `signups` und `signups-rebuild` sind keine Teile von AXIOM mehr, sondern Skripte; `axiom previews …`, `axiom signups …`, `SIGNUPS_COMPOSE_FILE` und `SIGNUPS_NOTIFY_DIR` entfallen. **Nach dem Update** `/opt/scripts` einrichten und die drei `[[job]]`-Tabellen eintragen, sonst laufen Vorschaubilder, Meldungen und Neubau der Anmeldeseite nicht. (V-268)
-- **Monitor:** Die Regeln je Prüfung (`[[monitor.check]]`) sind gestrichen. Steht der Schlüssel noch in `config.toml`, meldet AXIOM ihn als unbekannt. (V-269)
-- **Befehle:** Befehle nach Sache geordnet, auf Server und Pi gleich: `borg check` → `backup check`; `backup aio` → `aio status`/`aio backup`; `aio start|stop` → `start|stop aio`; `storage accept` → `health accept`; `config validate`, `lists validate` → `check --config`; `tools`, `upgrade-notes` → `versions tools|notes`; `state show` → `status --state`; `apt run` → `updates run --only system` (auf dem Pi auch kurz `updates run`); `updates rollback` → `updates history`. Die alten Namen nennen eine Version lang nur noch den neuen Namen und tun nichts. (V-255)
-- **Versionen:** Eine Versionsüberwachung statt zwei: Die Sprung-Hinweise der Nacht kommen aus `/etc/axiom/versions.d`; `[[monitor.version]]` und der Zustand `versions` entfallen (steht der Abschnitt noch in `config.toml`, nennt `axiom check --config` ihn als unbekannt). Neu mitgeliefert: `authelia.toml`, `mas.toml`, `lk-jwt.toml`. **Nach dem Update einmal `sudo axiom config sync`** auf dem Server, sonst fehlen deren Hinweise. Die erste Nacht merkt sich nur den Stand. (V-262)
-- **Konfiguration:** Die einmaligen Übernahmen aus der Bash-Version sind entfernt: `config migrate`, `history import`, das `*.list`- und `monitor.list`-Format, der Schlüssel `database` und die Suche nach alten Cron-Zeilen. Wer sie braucht, nimmt 0.7.0. **Vor dem Update prüfen:** `grep -n '^database' /etc/axiom/config.toml` darf nichts finden; sonst vorher `axiom config sync` mit der alten Version. (V-253)
+### Changed
+- **Updates:** The old image of an update stays as a way back for 14 days, then it is deleted. (V-284)
+- **Schedule:** Your own jobs: `[[job]]` in `config.toml` and `/opt/scripts/NAME.sh`, `axiom job list|run`, `axiom notify send`. `previews`, `signups` and `signups-rebuild` are no longer parts of AXIOM but scripts; `axiom previews …`, `axiom signups …`, `SIGNUPS_COMPOSE_FILE` and `SIGNUPS_NOTIFY_DIR` are gone. **After the update** set up `/opt/scripts` and enter the `[[job]]` tables, otherwise these jobs do not run. (V-268)
+- **Monitor:** The rules per check (`[[monitor.check]]`) were removed. If the key is still in `config.toml`, AXIOM reports it as unknown. (V-269)
+- **Commands:** Commands ordered by subject, the same on server and Pi: `borg check` → `backup check`; `backup aio` → `aio status`/`aio backup`; `aio start|stop` → `start|stop aio`; `storage accept` → `health accept`; `config validate`, `lists validate` → `check --config`; `tools`, `upgrade-notes` → `versions tools|notes`; `state show` → `status --state`; `apt run` → `updates run --only system` (on the Pi also short `updates run`); `updates rollback` → `updates history`. For one version the old names only say the new name and do nothing. (V-255)
+- **Versions:** One version watcher instead of two: the hints about jumps in the night come from `/etc/axiom/versions.d`; `[[monitor.version]]` and the state `versions` are gone (if the section is still in `config.toml`, `axiom check --config` reports it as unknown). New examples: `authelia.toml`, `mas.toml`, `lk-jwt.toml`. **After the update run `sudo axiom config sync` once** on the server, otherwise their hints are missing. The first night only remembers the state. (V-262)
+- **Configuration:** The one-time migrations from the Bash version are removed: `config migrate`, `history import`, the `*.list` and `monitor.list` formats, the key `database` and the search for old cron lines. Whoever needs them uses 0.7.0. **Check before the update:** `grep -n '^database' /etc/axiom/config.toml` must find nothing; otherwise first run `axiom config sync` with the old version. (V-253)
 
-### Behoben
-- **Offsite:** Der Pi nennt dem Server seine Version bei jedem Start, nicht nur beim Ziehen; der Nachtbericht meldet keine veraltete Version mehr. (V-286)\n- **Monitor:** Fehlerzeilen aus den ersten zwei Minuten nach einem Containerstart sind kein Befund. (V-287)\n- **Versionen:** Der Textauszug hinter einer neuen Version beginnt beim Text der Notizen statt beim Menü der Webseite. (V-283)
-- **Updates:** Ein Container mit neuem Image, den Docker schon dreimal neu gestartet hat, gilt als defekt und geht zurück, auch wenn er gerade läuft. (V-282)
-- **Monitor:** Der Upstream-Vergleich hat nie verglichen: GitHub leitet die Release-Datei auf eine Adresse ohne Versionsnummer um. Die Nummer wird nicht mehr gebraucht.
-- **Versionen:** Tags von Teilprojekten (`module/banner/v2.2.0`) gelten ohne `pattern` nicht mehr als neue Version des Programms („Element Web: 2 is out“).
-- **Status:** Zeitangaben liegen nie in der Zukunft; eine DynDNS-Prüfung, die während `axiom status` lief, zählt als gerade eben statt als Ausfall seit dem letzten vollen Lauf. (V-266)
-- **Befehle:** Drei Meldungen nannten Befehle, die es nicht (mehr) gibt (`updates rollback`, `storage check`, `updates --dry-run`). Ein Test prüft jetzt jeden in Meldungen genannten Befehl gegen die Hilfe. (V-255)
-- **Monitor:** `monitor log-sample` las mit Tagesangaben (auch dem Standard `7d`) nichts, weil Docker keine Tage kennt; die Fehlermeldung von Docker wird jetzt gezeigt.
-- **Updates:** Ein abstürzendes neues Image gilt nicht mehr als gesund, nur weil `docker ps` es direkt nach dem Start als laufend zeigt; ohne Healthcheck zählt ein Container erst ab 10 s Laufzeit. (V-274)
-- **Offsite:** Nach einer hart beendeten Sitzung wird der liegengebliebene Export-Mount wirklich gelöst. Die Rechteprüfung davor sah durch den Mount den Repository-Ordner und lehnte jeden weiteren Pull ab. (V-274)
-- **Sicherung:** Reste abgebrochener Archive (`….checkpoint`) der eigenen Reihen, älter als ein Tag, löscht AXIOM nach einem erfolgreichen Lauf. Borg blendet sie aus, die Aufbewahrung sah sie nie. AIOs Archive bleiben unberührt, AIO räumt selbst auf. Mit Borg 1.4 an einem echten Repository geprüft. (V-247)
-- **Befehle:** `updates run --dry-run` zeigt bei `--only` und `--skip` nur die gewählten Stufen; Aufbewahrung, Mounts und Wartezeiten im Plan kommen aus den Einstellungen und Konstanten des Laufs. (V-256)
-- **Befehle:** `start` und `stop` lehnen ab, solange der Nachtlauf läuft. `stop` verkürzt eine längere Monitorpause nicht, `start` hebt nur die Pause von `stop` auf. (V-257)
-- **Wiederherstellen:** `restore files ARCHIVE TEXT` sucht in Borg, statt die ganze Liste zu laden; die Suche geht damit auch in großen Archiven. (V-258)
-- **Prüfungen:** Ein sehr langes Kernel-Protokoll sperrt die Auswertung nicht mehr aus: höchstens drei Tage zurück, bei Überlänge werden Anfang und Ende geprüft und die Lücke gemeldet (`kernel:truncated`). (V-261)
-- **Offsite:** Das Manifest nennt die Sitzungsgrenze des Servers; der Pi erlaubt ein Alter bis zu dieser Grenze plus 1 h (mindestens 12 h wie bisher). (V-248)
+### Fixed
+- **Offsite:** The Pi tells the server its version at every start, not only when pulling; the nightly report no longer names an outdated version. (V-286)
+- **Monitor:** Error lines from the first two minutes after a container start are no finding. (V-287)
+- **Versions:** The excerpt behind a new version starts with the text of the notes instead of the menu of the web page. (V-283)
+- **Updates:** A container with a new image that Docker has already restarted three times counts as broken and goes back, even if it is running at the moment. (V-282)
+- **Monitor:** The upstream comparison never compared anything: GitHub redirects the release file to an address without a version number. The number is no longer needed.
+- **Versions:** Tags of sub-projects (`module/banner/v2.2.0`) no longer count as a new version of the program without a `pattern` ("Element Web: 2 is out").
+- **Status:** Times are never in the future; a DynDNS check that ran during `axiom status` counts as just now instead of a failure since the last full run. (V-266)
+- **Commands:** Three messages named commands that do not exist (any more) (`updates rollback`, `storage check`, `updates --dry-run`). A test now checks every command named in a message against the help. (V-255)
+- **Monitor:** `monitor log-sample` read nothing when given days (also the default `7d`), because Docker knows no days; Docker's error message is now shown.
+- **Updates:** A crashing new image no longer counts as healthy only because `docker ps` shows it as running right after the start; without a health check a container counts only from 10 s of run time. (V-274)
+- **Offsite:** After a killed session the export mount left behind is really released. The permission check before it saw the repository directory through the mount and refused every further pull. (V-274)
+- **Backup:** Remains of aborted archives (`….checkpoint`) of AXIOM's own series, older than a day, are deleted after a successful run. Borg hides them, retention never saw them. AIO's archives stay untouched, AIO cleans up itself. Checked with Borg 1.4 on a real repository. (V-247)
+- **Commands:** `updates run --dry-run` shows only the chosen stages with `--only` and `--skip`; retention, mounts and waiting times in the plan come from the settings and constants of the run. (V-256)
+- **Commands:** `start` and `stop` refuse while the nightly run is active. `stop` does not shorten a longer pause of the monitor, `start` ends only the pause of `stop`. (V-257)
+- **Restore:** `restore files ARCHIVE TEXT` searches in Borg instead of loading the whole list; the search therefore works in large archives too. (V-258)
+- **Checks:** A very long kernel log no longer blocks the evaluation: at most three days back, and if it is too long, beginning and end are checked and the gap is reported (`kernel:truncated`). (V-261)
+- **Offsite:** The manifest names the session limit of the server; the Pi allows an age up to this limit plus 1 h (at least 12 h as before). (V-248)
 
-### Doku
-- **Betrieb:** Anleitungen, Architektur und Kommentare an den Code angeglichen, erledigte Umstellungsanleitungen gestrichen, Changelog vor 0.6 auf eine Zeile je Version gekürzt. (V-259)
-- **Betrieb:** Anleitung für den Totalverlust des Servers in `docs/betrieb.md`. `axiom check` erinnert, bis `RECOVERY_KIT_CHECKED` mit Datum bestätigt, dass Passphrase und Zugänge außerhalb des Servers liegen, und danach jährlich. (V-240)
+### Docs
+- **Operation:** Instructions, architecture and comments brought in line with the code, finished migration instructions removed, changelog before 0.6 shortened to one line per version. (V-259)
+- **Operation:** Instructions for the total loss of the server in `docs/betrieb.md`. `axiom check` reminds until `RECOVERY_KIT_CHECKED` confirms with a date that passphrase and accounts are kept outside the server, and yearly after that. (V-240)
 
-### Intern
-- **Tests:** „real tests“ prüfen auch den Offsite-Pull von der Pi-Seite (Btrfs, `sshd`, Abbruch mittendrin) und die Fragen an echte Programme und Dienste (`log-sample 7d`, Upstream-Vergleich, Versionsquellen, Kernel-Log). (V-278, V-281)
-- **CI:** `check` und die Prüfung im Release liefen auf dem Runner aus dem Plattenplatz (mitgeschleppter `target`-Cache). Cache ohne `restore-keys`, ohne Debug-Informationen.
-- **CI:** Die GitHub-Actions auf die aktuellen Versionen gehoben (Node 24). (V-277)
-- **Tests:** Szenarien mit echtem Docker, Borg, rsync und echten Mounts als GitHub-Workflow „real tests“ (wöchentlich und von Hand). (V-274)
-- **Code:** Doppelte Bausteine gibt es je einmal: Leser für `key=value`-Dateien (`kv`), Aufbau von `job::Env`, SSH-Argumente des Pi, `is_snapshot_name`, Dauerformat; die Schleifen über das eine Repository sind weg. Sichtbar: Nachtmeldung und Fortschritt schreiben Dauern wie der Rest (`1 h 2 min`, `1 min 40 s`). (V-254)
-- **Code:** Toter Code entfernt (Logik für Units fremder Rollen, ungenutzte Pi-Funktionen, der Einstellungstyp `uuid`); `disk-check` gibt es nur noch mit `--boot`, und ein unbeaufsichtigt gescheiterter Start-Bericht alarmiert wieder. (V-252)
-- **Release:** Releases macht nur noch der GitHub-Workflow (`--publish` entfällt), und er führt `make check` aus. (V-249)
-- **Tests:** Mutationsprüfung entfernt (Workflow, `reports/`, `make mutants`). (V-250)
+### Internal
+- **Tests:** "real tests" also check the offsite pull from the side of the Pi (Btrfs, `sshd`, abort in the middle) and the questions to real programs and services (`log-sample 7d`, upstream comparison, version sources, kernel log). (V-278, V-281)
+- **CI:** `check` and the check in the release ran out of disk space on the runner (`target` cache carried along). Cache without `restore-keys`, without debug information.
+- **CI:** The GitHub Actions raised to the current versions (Node 24). (V-277)
+- **Tests:** Scenarios with real Docker, Borg, rsync and real mounts as the GitHub workflow "real tests" (weekly and by hand). (V-274)
+- **Code:** Duplicated parts exist once: reader for `key=value` files (`kv`), construction of `job::Env`, SSH arguments of the Pi, `is_snapshot_name`, duration format; the loops over the one repository are gone. Visible: nightly message and progress write durations like the rest (`1 h 2 min`, `1 min 40 s`). (V-254)
+- **Code:** Dead code removed (logic for units of other roles, unused Pi functions, the setting type `uuid`); `disk-check` exists only with `--boot`, and a start report that failed unattended alerts again. (V-252)
+- **Release:** Releases are made only by the GitHub workflow (`--publish` is gone), and it runs `make check`. (V-249)
+- **Tests:** Mutation testing removed (workflow, `reports/`, `make mutants`). (V-250)
 
 ## 0.8.1 (2026-12-22)
 
-### Behoben
-- **Monitor:** Eine sterbende Backup-Platte am Pi wird gemeldet. `smartctl` endet dann mit Status 8, und AXIOM verwarf die Ausgabe samt „FAILED“. Server und Pi lesen den Status jetzt mit derselben Funktion. Neu ist `pi:smart-read`: SMART ist seit einem Tag nicht lesbar. (V-238)
-- **Monitor:** Nicht zugestellte Meldungen vermehren sich nicht mehr. Fielen alle Meldewege aus, verdoppelte jeder Monitorlauf die Dateien in `undelivered/`; nach etwa einer Stunde brach der Monitor am Zeitlimit ab, bevor er seinen Zustand gesichert hatte. Das Nachsenden läuft jetzt zuletzt, endet beim ersten Fehlschlag und sendet Gleiches einmal. (V-239)
-- **Meldungen:** Scheitert Matrix, geht ein Alarm an Mail und ntfy (falls eingerichtet) statt nur an Mail. Ein Job gilt nur noch als gemeldet, wenn die Meldung ankam. Auf dem Pi nennt die Erinnerung des Monitors die zurückgehaltenen Alarme. (V-242)
-- **Monitor:** Ist Docker aus, stehen Container, Stacks, Endpunkte und Logs wirklich unter dieser einen Ursache; die Liste enthielt Schlüssel, die keine Prüfung erzeugt. (V-245)
-- **Befehle:** `--debug` ändert nicht mehr, welcher Befehl läuft (`axiom --debug storage pull` prüfte die Platte, statt zu ziehen). (V-246)
-- **Updates:** Ein defektes neues Image kommt zurück, auch wenn die Vorprüfung rot ist. Bisher endete der Lauf an dem hängenden Container, bevor der Rollback an der Reihe war, und die nächste Nacht zog dasselbe Image wieder. Jetzt werden die schon gestarteten Images zuerst beurteilt; danach laufen die apt-Updates weiter, der Lauf gilt trotzdem als gescheitert. Lief die Update-Stufe gar nicht, setzt der nächste `updates pull` defekte Images zurück. (V-237)
-- **Updates:** Kein neues Image ohne Weg zurück: Ein verschwundener Container kostet nicht mehr den Rückweg aller anderen, und ein Projekt, dessen laufendes Image sich nicht festhalten lässt, wird in dieser Nacht nicht gezogen (steht im Nachtbericht). (V-241)
-- **Offsite:** Ein Export-Mount, den eine hart beendete Sitzung zurückließ, wird unter der Sitzungssperre gelöst, statt jeden weiteren Pull abzulehnen. (V-243)
-- **Recovery:** Bricht die Boot-Wiederherstellung ab, weil Docker oder ein Mount fehlt, bleibt der Laufmarker stehen und die nächste Prüfung versucht es wieder. (V-244)
-- **Konfiguration:** `config validate` und `check` nennen Zahlen außerhalb ihres Bereichs; bisher fiel das erst nachts im Lauf auf. Alle Bereiche stehen im Schema. Der Monitor läuft wie bisher mit dem Standardwert weiter. (V-260)
+### Fixed
+- **Monitor:** A dying backup disk on the Pi is reported. `smartctl` then ends with status 8, and AXIOM discarded the output including "FAILED". Server and Pi now read the status with the same function. New is `pi:smart-read`: SMART has not been readable for a day. (V-238)
+- **Monitor:** Undelivered messages no longer multiply. When all channels failed, every monitor run doubled the files in `undelivered/`; after about an hour the monitor hit its time limit before it had saved its state. Resending now runs last, ends at the first failure and sends equal messages once. (V-239)
+- **Messages:** If Matrix fails, an alert goes to mail and ntfy (if set up) instead of only mail. A job counts as reported only if the message arrived. On the Pi the reminder of the monitor names the alerts held back. (V-242)
+- **Monitor:** If Docker is off, containers, stacks, endpoints and logs really stand under this one cause; the list contained keys that no check produces. (V-245)
+- **Commands:** `--debug` no longer changes which command runs (`axiom --debug storage pull` checked the disk instead of pulling). (V-246)
+- **Updates:** A broken new image goes back even if the preflight check is red. Until now the run ended at the hanging container before the rollback had its turn, and the next night pulled the same image again. Now the images already started are judged first; after that the apt updates go on, and the run still counts as failed. If the update stage did not run at all, the next `updates pull` puts broken images back. (V-237)
+- **Updates:** No new image without a way back: a vanished container no longer costs the way back of all others, and a project whose running image cannot be kept is not pulled in that night (it is in the nightly report). (V-241)
+- **Offsite:** An export mount left behind by a killed session is released under the session lock instead of refusing every further pull. (V-243)
+- **Recovery:** If the boot recovery stops because Docker or a mount is missing, the run marker stays and the next check tries again. (V-244)
+- **Configuration:** `config validate` and `check` name numbers outside their range; until now that showed only at night during the run. All ranges are in the schema. The monitor goes on with the default as before. (V-260)
 
 ## 0.8.0 (2026-12-22)
 
-### Neu
-- **Wiederherstellen:** `axiom restore mount --all` benennt die Tagesordner lesbar: `2026-08-31` statt `20260831`. Als `TAG` gehen beide Schreibweisen.
-- **Monitor:** Eine flatternde Prüfung alarmiert einmal statt bei jedem Wackler: Fällt sie binnen 6 h nach der Erholung wieder aus, ist es dasselbe Problem. Der Nachtbericht zählt mit („container x (7 times, last 20 min)“). (V-226)
-- **Monitor:** Erinnerungen nur noch für gefährdete Daten (Mounts, RAID, Platten, Sicherungen, kritische Gesundheitsbefunde), alle zusammen in höchstens einer Nachricht am Tag. Das Übrige steht als „Still open: …“ im Nachtbericht; eine Maschine ohne Nachtbericht (Pi) erinnert wöchentlich. `remind_hours` je Prüfung gilt weiter. (V-227)
-- **Monitor:** Eine Ursache, eine Nachricht: Was der Job, die Borg-Prüfung, der Pull oder der Nachtbericht schon gemeldet hat, meldet der Monitor nicht noch einmal (`job:…`, `borgcheck:…`, `pi:pull`, `run:missed`); es bleibt in `axiom monitor status`. Ist auch die nächste Nacht überfällig, meldet er sich doch. (V-228)
-- **Monitor:** Neue Versionen und abweichende Images erinnern nicht mehr täglich; eine Version meldet sich einmal, die nächste wieder. Ohne `MATRIX_ROOM_VERSIONS` gehen Versionsmeldungen in den Info-Raum statt in den Alarmraum. (V-229)
-- **Meldungen:** `axiom notify history [TAGE]` zeigt, welche Meldung wie oft kam (Ereignis `msg` im Verlauf: Stufe, Betreff, Kanal; kein Text). (V-232)
-- **Monitor:** Ein selbst eingehängter Borg-Stand (`axiom restore mount`) alarmiert erst zwei Stunden vor dem nächsten Nachtlauf oder nach 24 h; `axiom monitor status` zeigt ihn sofort. (V-233)
-- **Nachtlauf:** Eine Nacht, ein Alarm: Die Alarme der Schritte stehen mit Grund oben im Nachtbericht statt einzeln. Hat ein Schritt trotz guten Endes etwas zu beanstanden, ist der Bericht ein Alarm („completed, but needs attention (1)“) und wartet nicht auf den Pi. Sofort kommen nur noch: Dienst oder AIO startet nicht wieder, Backup-Platte voll, ein Aufruf steht still. Bricht die Nacht vor dem Bericht ab, sendet die Boot-Wiederherstellung (oder die nächste Nacht) das Gesammelte nach. (V-234)
-- **Meldungen:** Ein Alarm braucht einen Grund: Daten gefährdet, Dienst aus, oder der Betreiber muss etwas tun; dann steht der Befehl dabei („To do: …“). Zusätzlich herabgestuft: einzelne nicht installierte Nextcloud-Apps (Alarm ab der dritten Woche), apt-Aktualisierung auf dem Pi (dritte Nacht), nicht startbare Offsite-Sitzung (zweiter Tag), nicht lesbare Nextcloud-Version und ersetzter alter Neustart-Marker (Info). (V-235)
+### New
+- **Restore:** `axiom restore mount --all` names the day directories in readable form: `2026-08-31` instead of `20260831`. Both forms work as `DAY`.
+- **Monitor:** A flapping check alerts once instead of at every wobble: if it fails again within 6 h after recovering, it is the same problem. The nightly report counts along ("container x (7 times, last 20 min)"). (V-226)
+- **Monitor:** Reminders only for data at risk (mounts, RAID, disks, backups, critical health findings), all together in at most one message a day. The rest is in the nightly report as "Still open: …"; a machine without a nightly report (Pi) reminds weekly. `remind_hours` per check still counts. (V-227)
+- **Monitor:** One cause, one message: what the job, the Borg check, the pull or the nightly report has already reported, the monitor does not report again (`job:…`, `borgcheck:…`, `pi:pull`, `run:missed`); it stays in `axiom monitor status`. If the next night is overdue as well, the monitor does report. (V-228)
+- **Monitor:** New versions and differing images no longer remind daily; a version reports once, the next one again. Without `MATRIX_ROOM_VERSIONS` version messages go to the info room instead of the alert room. (V-229)
+- **Messages:** `axiom notify history [DAYS]` shows which message came how often (event `msg` in the history: level, subject, channel; no text). (V-232)
+- **Monitor:** A Borg state mounted by hand (`axiom restore mount`) alerts only two hours before the next nightly run or after 24 h; `axiom monitor status` shows it at once. (V-233)
+- **Nightly run:** One night, one alert: the alerts of the steps are at the top of the nightly report with their reason instead of coming one by one. If a step has something to complain about despite a good end, the report is an alert ("completed, but needs attention (1)") and does not wait for the Pi. At once come only: a service or AIO does not start again, the backup disk is full, a call stands still. If the night breaks off before the report, the boot recovery (or the next night) sends what was collected. (V-234)
+- **Messages:** An alert needs a reason: data at risk, service down, or the operator has to do something; then the command is included ("To do: …"). Also lowered: single Nextcloud apps not installed (alert from the third week), apt update on the Pi (third night), offsite session that cannot start (second day), unreadable Nextcloud version and replaced old restart marker (info). (V-235)
 
-### Behoben
-- **Prüfungen:** Auf einer Maschine nur mit der Rolle `storage-node` (Pi) scheitert `axiom check` nicht mehr an fehlenden `backup.targets`.
-- **Prüfungen:** `progress-*` (Fortschritt langer Borg- und AIO-Aufrufe) gilt nicht mehr als unbekannte Datei; der Test der Dateiliste erkennt jetzt auch zusammengesetzte Namen.
-- **Meldungen:** Herabgestuft: „borg is taking very long“ (Info); einzelne nicht gezogene Images, Updates mit Warnungen, Timeshift-Aufräumen und GitHub-Spiegel (Alarm ab der dritten Nacht); verschobene Borg-Prüfung (Alarm ab der zweiten Woche). (V-230)
-- **Meldungen:** Derselbe Alarm kommt höchstens einmal je Woche statt je Tag, der Nachtbericht nennt zurückgehaltene („Alerts not repeated: …“). Alarme zu Sicherung, Offsite-Kopie und ungeplantem Neustart kommen weiter täglich, der Bericht einer gescheiterten Nacht immer. (V-231)
-- **Meldungen:** „3rd night in a row“ statt „3th“. (V-236)
-- **Monitor:** Ein fälliger Neustart des Pi wird nicht mehr gemeldet (Prüfung `pi:reboot-required` und der Satz in der apt-Meldung entfallen); `axiom status` auf dem Pi zeigt ihn als `restart: due`. (V-263)
+### Fixed
+- **Checks:** On a machine with only the role `storage-node` (Pi) `axiom check` no longer fails because of missing `backup.targets`.
+- **Checks:** `progress-*` (progress of long Borg and AIO calls) no longer counts as an unknown file; the test of the file list now also recognizes composed names.
+- **Messages:** Lowered: "borg is taking very long" (info); single images not pulled, updates with warnings, Timeshift cleaning and GitHub mirror (alert from the third night); postponed Borg check (alert from the second week). (V-230)
+- **Messages:** The same alert comes at most once a week instead of once a day, the nightly report names the ones held back ("Alerts not repeated: …"). Alerts about backup, offsite copy and unplanned restart still come daily, the report of a failed night always. (V-231)
+- **Messages:** "3rd night in a row" instead of "3th". (V-236)
+- **Monitor:** A due restart of the Pi is no longer reported (check `pi:reboot-required` and the sentence in the apt message are gone); `axiom status` on the Pi shows it as `restart: due`. (V-263)
 
 ## 0.7.0 (2026-12-21)
 
-### Neu
-- **Nachtlauf:** Nachtbericht und Offsite-Kopie in einer Meldung: Nach einer guten Nacht wartet der Bericht auf den Pi (20 Minuten, damit seine 15-Minuten-Abfrage sicher hineinfällt; läuft der Pull dann oder ist er gerade abgebrochen, länger, höchstens 3 Stunden) und bekommt die Zeile `Offsite: 2.70 GB new · 38m 12s · 17 snapshots · disk 40% used`. Dauert der Pull länger oder konnte der Bericht nicht warten (gescheiterte Nacht, Neustart), folgt eine eigene kurze Meldung „AXIOM offsite copy completed“. Der Pi teilt sein Ergebnis dafür über eine neue SSH-Anfrage (`axiom-result …`) mit. Ohne Pi (kein Pull in 7 Tagen) wartet nichts. (V-189)
-- **Pi:** Warnungen und Fehler des Pi gehen formatiert wie der Nachtbericht in den zentralen Alarmraum (Überschrift, „Reason / Failing / Last good copy / Next“, Fußzeile); Rohausgaben von rsync, findmnt und df stehen nur noch in der Beweisdatei, deren Pfad die Meldung nennt. (V-189)
-- **Offsite:** Ein Pull endet beim ersten Fehler, der nächste Start nach 15 Minuten setzt fort (`rsync --partial`); die Wiederholungen und Wartezeiten im Pull entfallen. Alarm erst ab dem dritten Fehlschlag in Folge, danach höchstens täglich, Entwarnung nach dem nächsten Erfolg. Der Server alarmiert bei einem Verbindungsabbruch nicht mehr selbst (Log, Beweisdatei und Verlauf bleiben). (V-188)
-- **Wiederherstellen:** Einhängen ohne lange Pfadliste: das Repository wird **einmal** eingehängt (`<Ordner>.parts/repo`, ein Prozess statt einem je Archiv), darüber liegt je Tag weiterhin **ein** Baum mit den Originalpfaden; seine Quellen sind kurze Verweise `0:1:2…`. Damit entfallen die Längengrenze, die Ablehnung „too many for one tree“ und `LIBMOUNT_FORCE_MOUNT2`. Neu: `axiom restore mount --all [ORDNER]` zeigt alle Tage als `ORDNER/<JJJJMMTT>/`, `--for 2h` (oder `90m`, höchstens 72 h) hängt von selbst wieder aus. `restore umount` geht jetzt auch, während ein Schreiber schon auf das Repository wartet, und lehnt Ordner ab, an denen nichts eingehängt ist. (V-225, V-222)
-- **Monitor:** Ein gelungener Handlauf desselben Befehls schließt den offenen Fehler eines Jobs (`job nightly ended with exit code 1`); ein gescheiterter Handlauf legt keinen neuen an. (V-223)
+### New
+- **Nightly run:** Nightly report and offsite copy in one message: after a good night the report waits for the Pi (20 minutes, so that its 15-minute query surely falls into it; longer if the pull is running or has just broken off, at most 3 hours) and gets the line `Offsite: 2.70 GB new · 38m 12s · 17 snapshots · disk 40% used`. If the pull takes longer or the report could not wait (failed night, restart), a short message of its own follows, "AXIOM offsite copy completed". The Pi sends its result through a new SSH request (`axiom-result …`). Without a Pi (no pull in 7 days) nothing waits. (V-189)
+- **Pi:** Warnings and errors of the Pi go to the central alert room, formatted like the nightly report (heading, "Reason / Failing / Last good copy / Next", footer); raw output of rsync, findmnt and df is only in the evidence file, whose path the message names. (V-189)
+- **Offsite:** A pull ends at the first error, the next start after 15 minutes continues (`rsync --partial`); the repetitions and waits inside the pull are gone. Alert only from the third failure in a row, then at most daily, all-clear after the next success. The server no longer alerts itself when a connection breaks (log, evidence file and history stay). (V-188)
+- **Restore:** Mounting without a long list of paths: the repository is mounted **once** (`<directory>.parts/repo`, one process instead of one per archive), above it there is still **one** tree per day with the original paths; its sources are short references `0:1:2…`. This removes the length limit, the refusal "too many for one tree" and `LIBMOUNT_FORCE_MOUNT2`. New: `axiom restore mount --all [DIRECTORY]` shows all days as `DIRECTORY/<YYYYMMDD>/`, `--for 2h` (or `90m`, at most 72 h) unmounts by itself. `restore umount` now also works while a writer already waits for the repository, and refuses directories where nothing is mounted. (V-225, V-222)
+- **Monitor:** A successful run by hand of the same command closes the open error of a job (`job nightly ended with exit code 1`); a failed run by hand opens no new one. (V-223)
 
 ## 0.6.2 (2026-12-21)
 
-### Neu
-- **Wiederherstellen:** `axiom restore mount [TAG] [ORDNER]` und `umount [ORDNER]` wie `mount QUELLE ZIEL`: ohne Angaben der jüngste Tag unter `/mnt/axiom-stand`; ein einzelnes Wort mit `/` ist der Ordner, jedes andere der Tag; `--to ORDNER` bleibt. (V-224)
+### New
+- **Restore:** `axiom restore mount [DAY] [DIRECTORY]` and `umount [DIRECTORY]` like `mount SOURCE TARGET`: without arguments the newest day under `/mnt/axiom-stand`; a single word with `/` is the directory, any other the day; `--to DIRECTORY` stays. (V-224)
 
-### Behoben
-- **Wiederherstellen:** `axiom restore mount` scheiterte bei zehn Archiven mit „wrong fs type, bad option, bad superblock on overlay“ (Debian 13, Kernel 6.12): das neue Mount-Interface von util-linux lässt eine Optionszeichenfolge über 256 Zeichen lautlos scheitern, `dmesg` blieb leer. AXIOM erzwingt für den Overlay-Mount den alten Aufruf (`LIBMOUNT_FORCE_MOUNT2=always`), lehnt mehr Archive, als in eine Seite Optionen passen, vorher mit klarem Text ab, und die Fehlermeldung nennt das fehlgeschlagene Programm (`mount failed …` statt `borg failed …`). Test mit den echten Archivnamen der Nacht vom 2026-12-21. Im Fehlerfall bleibt nichts eingehängt (wie zuvor).
+### Fixed
+- **Restore:** `axiom restore mount` failed with ten archives with "wrong fs type, bad option, bad superblock on overlay" (Debian 13, kernel 6.12): the new mount interface of util-linux silently fails with an option string over 256 characters, `dmesg` stayed empty. AXIOM forces the old call for the overlay mount (`LIBMOUNT_FORCE_MOUNT2=always`), refuses more archives than fit into one page of options beforehand with a clear text, and the error message names the program that failed (`mount failed …` instead of `borg failed …`). In case of an error nothing stays mounted (as before).
 
 ## 0.6.1 (2026-12-21)
 
-### Neu
-- **Nachtlauf:** Die Ergebniszeile eines gescheiterten Befehls nennt den Grund (letzte Fehlerzeile der Ausgabe statt „see the output“), und der Nachtbericht nennt Projekt und Grund eines gescheiterten Pulls („pull failed: beszel (unauthorized: authentication required); no container was updated“ statt „no report (an earlier step failed …)“; bei teilweisem Erfolg „Not pulled, left as they were: …“). Neuer Fakt `pull_failed`. Nicht umgesetzt: die Ausgabe eines Befehls vor seine Ergebniszeile zu stellen (der Grund steht nun in der Ergebniszeile). (V-220)
-- **Tick:** `storage-pull` läuft auf dem Pi standardmäßig alle 15 Minuten (`every 15m at :07`) statt täglich um 04:30. Der unbeaufsichtigte Pull fragt zuerst den Server und endet sofort, wenn nichts zu holen ist; ein Fehlschlag oder eine laufende Nacht wird so binnen 15 Minuten nachgeholt. Wer einen eigenen Zeitplan in `schedule.conf` hat, behält ihn. (V-219)
+### New
+- **Nightly run:** The result line of a failed command names the reason (last error line of the output instead of "see the output"), and the nightly report names project and reason of a failed pull ("pull failed: NAME (unauthorized: authentication required); no container was updated" instead of "no report (an earlier step failed …)"; with partial success "Not pulled, left as they were: …"). New fact `pull_failed`. (V-220)
+- **Tick:** `storage-pull` runs on the Pi every 15 minutes by default (`every 15m at :07`) instead of daily at 04:30. The unattended pull first asks the server and ends at once if there is nothing to fetch; a failure or a running night is thus made up within 15 minutes. Whoever has a schedule of their own in `schedule.conf` keeps it. (V-219)
 
-### Behoben
-- **Updates:** Scheitert der Pull eines Compose-Projekts, werden die übrigen trotzdem aktualisiert; das gescheiterte bleibt auf seinem alten Stand, ein Alarm „AXIOM could not pull some images“ nennt es mit Grund. `updates pull` endet nur mit Fehler, wenn gar nichts gezogen werden konnte. Bei „unauthorized: authentication required“ und „toomanyrequests“ von Docker Hub folgt nach einer Minute ein zweiter Versuch (Vorfall 2026-12-21: `henrygd/beszel`, einmalig; der Schritt `pull` scheiterte und die Nacht blieb ohne Container-Updates). (V-221)
+### Fixed
+- **Updates:** If the pull of one Compose project fails, the others are updated all the same; the failed one stays at its old state, an alert "AXIOM could not pull some images" names it with the reason. `updates pull` ends with an error only if nothing could be pulled at all. For "unauthorized: authentication required" and "toomanyrequests" from Docker Hub a second attempt follows after a minute. (V-221)
 
-### Intern
-- **Release:** V-218 entfällt (Betreiber 2026-12-21): der Release-Lauf bricht ohne Pflichtprüfer nicht mehr ab; GitHub bietet ihn für ein privates Repository eines kostenlosen Kontos nicht an.
-- **Release:** Der Release-Lauf baut x86_64 und aarch64 gleichzeitig (Matrix) statt nacheinander; geprüft wird einmal vorab (`verify`), nur der letzte Job (`publish`) läuft in der Umgebung `release` und signiert. V-218 — Dieser Job bricht vor dem Signieren ab, wenn die Umgebung keinen Pflichtprüfer hat (2026-12-21 lief 0.6.0 ohne Freigabe durch); kann GitHub nicht gefragt werden, warnt er und läuft weiter. (V-217)
+### Internal
+- **Release:** V-218 is gone: the release run no longer stops without a required reviewer; GitHub does not offer one for a private repository of a free account.
+- **Release:** The release run builds x86_64 and aarch64 at the same time (matrix) instead of one after the other; it checks once beforehand (`verify`), and only the last job (`publish`) runs in the environment `release` and signs. (V-217)
 
 ## 0.6.0 (2026-12-21)
 
-### Neu
-- **Nachtlauf:** Die Nextcloud-App-Updates sind kein eigener Nachtschritt mehr: `axiom updates run` ruft `apps update` am Ende auf (nur mit den System-Updates). Fällig ist es am Wochentag und an jedem Tag danach, bis ein Update gelungen ist (`/var/lib/axiom/apps-last-success`; ein fehlender Eintrag zählt als „noch nie“, also einmal beim ersten Lauf nach der Umstellung). Ein Fehlschlag ist eine Warnung im Log, die Update-Nacht gilt weiter als erfolgreich; die eigenen Meldungen der App-Updates (auch Alarm bei halb aktualisierten Apps) bleiben. Der Nachtlauf hat 7 statt 8 Schritte, `NIGHTLY_SKIP=apps` entfällt (aus schaltet `NEXTCLOUD_APP_UPDATE_WEEKDAY=0`), die Frist des Schritts `updates` steigt auf 12 h. (V-213)
-- **Sicherung:** Scheitert das `borg create` einer Gruppe, startet ihre Dienste nicht mehr mit dem für die Nacht gezogenen Image: vor dem Start zeigt die Referenz (`image:tag`) wieder auf das alte Image (`candidate`-Tag), `compose up` legt die Container daraus an (`containers::hold_old_images`). Vorher liefen sie zunächst mit dem neuen Image, bis `updates run` sie zurücksetzte. Das `up -d` der Update-Stufe bleibt: es ist für Projekte ohne Backup-Gruppe nötig und für gesicherte ein No-op. (V-212)
-- **Log:** Jeder Befehl, der etwas ändert (`docker compose down|up|pull`, `docker image prune`, `systemctl restart`, `apt-get install|dist-upgrade`, `borg create|prune|compact`, `cscli hub update`, `docker exec` außer Abfragen), steht immer im Terminal und in `axiom.log`, auch wenn er unter zwei Sekunden dauerte (`exec::changes_state`); nur Abfragen (`ps`, `inspect`, `is-active`) bleiben bei schnellem Ablauf unsichtbar. Compose-Aufrufe heißen `docker compose down matrix` statt mit dem ganzen Pfad. Zusätzlich je Stopp und Start eine Zeile „Stopped N Compose project(s): …“ / „Started …“; das doppelte „Pulling images“-Zeilenpaar des Pulls entfällt. (V-216)
-- **Updates:** Die installierten apt-Pakete stehen im Log: eine Zeile „apt: N package(s) installed.“, je Paket „apt: name alt -> neu“ (mit „(security)“), ab 20 Paketen der Rest als Zahl. (V-214)
+### New
+- **Nightly run:** The Nextcloud app updates are no longer a nightly step of their own: `axiom updates run` calls `apps update` at the end (only with the system updates). It is due on the weekday and on every day after it until an update succeeds (`/var/lib/axiom/apps-last-success`; a missing entry counts as "never"). A failure is a warning in the log, the update night still counts as successful; the messages of the app updates (also the alert for half-updated apps) stay. The nightly run has 7 instead of 8 steps, `NIGHTLY_SKIP=apps` is gone (`NEXTCLOUD_APP_UPDATE_WEEKDAY=0` switches it off), the time limit of the step `updates` rises to 12 h. (V-213)
+- **Backup:** If the `borg create` of a group fails, its services no longer start with the image pulled for this night: before the start the reference (`image:tag`) points to the old image again (`candidate` tag), and `compose up` creates the containers from it (`containers::hold_old_images`). Before, they ran with the new image until `updates run` put them back. (V-212)
+- **Log:** Every command that changes something (`docker compose down|up|pull`, `docker image prune`, `systemctl restart`, `apt-get install|dist-upgrade`, `borg create|prune|compact`, `cscli hub update`, `docker exec` except queries) is always in the terminal and in `axiom.log`, even if it took less than two seconds (`exec::changes_state`); only queries (`ps`, `inspect`, `is-active`) stay invisible when fast. Compose calls read `docker compose down matrix` instead of the whole path. In addition one line per stop and start, "Stopped N Compose project(s): …" / "Started …". (V-216)
+- **Updates:** The installed apt packages are in the log: one line "apt: N package(s) installed.", per package "apt: name old -> new" (with "(security)"), from 20 packages on the rest as a number. (V-214)
 
-### Behoben
-- **Nachtlauf:** Nachtmeldung — (1) „N of M updated“ zählt die genannten Container, auch die aus einer unfertigen Vornacht (vorher „1 of 30“ mit drei Zeilen); (2) die Zahl der Archive stammt aus dem Backup (neuer Fakt `backup_count`) statt pauschal 1 für das eigene Backup: „10 archives“ statt „2 archives“; (3) die Backup-Zeile lautet „Backup: 1.15 TB (7.20 GB new) · 33m 28s · 10 archives“ und addiert alle Archive der Nacht samt AIO, ohne das alleinstehende „AIO ✔“ und ohne das Wort „Borg“; (4) die Meldung „AXIOM containers updated in a night that did not finish“ heißt „AXIOM found containers updated after an unfinished night“ und erklärt, was zu tun ist; (5) die Fußzeile der Ankündigung vor dem Neustart wiederholt nicht mehr „restart pending“. Die aufgezeichneten Fälle in `tests/fixtures/nightly-layout` sind bewusst neu erzeugt (`cargo test regenerate_the_recorded_cases -- --ignored`).
-- **Updates:** Die Container-Updates gelten für **alle** laufenden Compose-Projekte des Servers, nicht nur für die in `services.toml` verwalteten. `updates pull` und die Update-Stufe finden die übrigen über die Labels der laufenden Container (`com.docker.compose.project.config_files`), ziehen sie mit `compose pull --ignore-buildable <laufende Dienste>` und starten nur diese Dienste mit `up -d --no-deps` neu; die Prüfung, die Nachtmeldung und der Rückfall auf die alten Images erfassen sie wie die verwalteten. Das AIO-Masterprojekt bleibt bei AIO. Ein laufendes Projekt, das nicht aktualisiert werden kann (relativer Pfad, Datei fehlt, mehrere Dateien), meldet „AXIOM container update skipped projects“ (Alarm) mit dem Grund. `updates.exclude` darf jetzt jedes Compose-Projekt nennen. Ursache der Lücke: V-080 (2026-12-13) hatte Watchtower, das alle Container des Hosts erfasste, durch die verwaltete Liste ersetzt; caddy, beszel, searxng und website-gamma wurden seitdem nicht mehr aktualisiert. (V-215)
+### Fixed
+- **Nightly run:** Nightly message: (1) "N of M updated" counts the containers named, also those from an unfinished night before; (2) the number of archives comes from the backup (new fact `backup_count`); (3) the backup line reads "Backup: 1.15 TB (7.20 GB new) · 33m 28s · 10 archives" and adds up all archives of the night including AIO; (4) the message "AXIOM containers updated in a night that did not finish" is now "AXIOM found containers updated after an unfinished night" and explains what to do; (5) the footer of the announcement before the restart no longer repeats "restart pending".
+- **Updates:** Container updates apply to **all** running Compose projects of the server, not only to those managed in `services.toml`. `updates pull` and the update stage find the others through the labels of the running containers (`com.docker.compose.project.config_files`), pull them with `compose pull --ignore-buildable <running services>` and restart only these services with `up -d --no-deps`; check, nightly message and rollback to the old images cover them like the managed ones. The master project of AIO stays with AIO. A running project that cannot be updated (relative path, missing file, several files) reports "AXIOM container update skipped projects" (alert) with the reason. `updates.exclude` may now name any Compose project. (V-215)
 
-## Vor 0.6 (eine Zeile je Version; Einzelheiten in der Git-Historie)
+## Before 0.6 (one line per version; details in the Git history)
 
-- **0.5.2** (2026-12-21): AIO-Tagesbackup wieder ein Aufruf mit Backup und Updates (V-181); Fortschritt für lange Aufrufe (V-171); ehrlichere Meldungen zu `borg check`, AIO-Tor und leeren Volumes.
-- **0.5.1** (2026-12-20): Container-Images ohne Versionsschild erscheinen in der Nachtmeldung mit ihrem Digest.
-- **0.5.0** (2026-12-20): signierte Releases; dritte Meldestufe ntfy; Fristen je Nachtschritt; Laufmarker mit drei Status; `backup coverage --ignore`; CI-Workflow `check`; viele Korrekturen an Rollback, Recovery und Alarmen.
-- **0.4.5** (2026-12-20): `start|stop aio|services|all`; AIO-Start der Recovery ohne Repository-Sperre; Alarm für gestoppten AIO-Kern.
-- **0.4.4** (2026-12-20): Container-Stufe läuft auch bei blockiertem AIO-Tor; Versionen im Nachtbericht.
-- **0.4.3** (2026-12-20): abgestufte Alarme; AIO-Fehler mit Logzeilen; erster AIO-Aufruf sichert nur.
-- **0.4.2** (2026-12-20): Dienst namens `rest`; kein Fehlalarm bei zurückgestellten Jobs.
-- **0.4.1** (2026-12-20): „run duration“ alarmiert nur noch bei Stillstand.
-- **0.4.0** (2026-12-20): `backup coverage`; AIO-Sicherung als eigener Nachtschritt; weniger und ehrlichere Alarme; Abbruch durch Signale sauber; Borg-Vollprüfung blockiert nicht mehr alles.
-- **0.3.1** (2026-12-19): Borg-Rückfrage nach dem Umbenennen des Repository-Ordners beantwortet.
-- **0.3.0** (2026-12-19): **Bruch:** ein Borg-Repository statt zwei; `services.toml`, Sicherung je Dienst, Sicherungsstände als Einheit, `restore mount`, `versions.d`, GitHub-Mirror, Monitor auf jeder Rolle.
-- **0.2.6** (2026-12-16): belegte Offsite-Sitzung zählt nicht als Fehler.
-- **0.2.5** (2026-12-16): gemeinsames Borg-Repository mit AIO möglich (V-121).
-- **0.2.4** (2026-12-15): Pull setzt nach Abbruch fort; Wiederholungen und Aufräumen bei Timeshift; Sicherheitsnetz für stille Job-Fehlschläge.
-- **0.2.3** (2026-12-13): kein Monitor-Start auf dem Pi; neue Hilfe.
-- **0.2.2** (2026-12-13): alle Befehlswörter der Hilfe bekannt; `offsite` nur auf dem Server.
-- **0.2.1** (2026-12-13): übersichtlichere Terminal-Ausgabe; `notify test` ohne Zusatzwerkzeuge.
-- **0.2.0** (2026-12-13): **Bruch:** Rollen `service-node`/`storage-node`, `storage pull|scrub`; Container-Updates ohne Watchtower.
-- **0.1.6** (2026-12-12): Korrekturen an Timeshift-Ausschlüssen und `schedule show`.
-- **0.1.5** (2026-12-12): `self-update` setzt den Modus 0755.
-- **0.1.4** (2026-12-12): Befunde eines Code-Reviews behoben; Hilfe nach Gruppen.
-- **0.1.3** (2026-12-12): `offsite serve` reicht die SSH-Verbindung an `rrsync` durch.
-- **0.1.2** (2026-12-12): Übernahme des Bash-Archivs; Listen in `config.toml` korrigiert.
-- **0.1.1** (2026-12-12): kürzere Dateinamen der Releases.
-- **0.1.0** (2026-12-12): erster Release, AXIOM in Rust.
+- **0.5.2** (2026-12-21): AIO daily backup is again one call with backup and updates (V-181); progress for long calls (V-171); more honest messages about `borg check`, the AIO gate and empty volumes.
+- **0.5.1** (2026-12-20): container images without a version label appear in the nightly message with their digest.
+- **0.5.0** (2026-12-20): signed releases; third message channel ntfy; time limits per nightly step; run marker with three states; `backup coverage --ignore`; CI workflow `check`; many fixes to rollback, recovery and alerts.
+- **0.4.5** (2026-12-20): `start|stop aio|services|all`; the recovery starts AIO without the repository lock; alert for a stopped AIO core.
+- **0.4.4** (2026-12-20): the container stage also runs with a blocked AIO gate; versions in the nightly report.
+- **0.4.3** (2026-12-20): graded alerts; AIO errors with log lines; the first AIO call only backs up.
+- **0.4.2** (2026-12-20): a service named `rest`; no false alarm for deferred jobs.
+- **0.4.1** (2026-12-20): "run duration" alerts only when nothing moves.
+- **0.4.0** (2026-12-20): `backup coverage`; AIO backup as a nightly step of its own; fewer and more honest alerts; clean abort through signals; a full Borg check no longer blocks everything.
+- **0.3.1** (2026-12-19): Borg's question after renaming the repository directory is answered.
+- **0.3.0** (2026-12-19): **Breaking:** one Borg repository instead of two; `services.toml`, backup per service, backup states as a unit, `restore mount`, `versions.d`, GitHub mirror, monitor on every role.
+- **0.2.6** (2026-12-16): a busy offsite session does not count as an error.
+- **0.2.5** (2026-12-16): shared Borg repository with AIO possible (V-121).
+- **0.2.4** (2026-12-15): a pull continues after an abort; repetition and cleaning for Timeshift; safety net for silently failing jobs.
+- **0.2.3** (2026-12-13): no monitor start on the Pi; new help.
+- **0.2.2** (2026-12-13): all command words of the help known; `offsite` only on the server.
+- **0.2.1** (2026-12-13): clearer terminal output; `notify test` without extra tools.
+- **0.2.0** (2026-12-13): **Breaking:** roles `service-node`/`storage-node`, `storage pull|scrub`; container updates without Watchtower.
+- **0.1.6** (2026-12-12): fixes to Timeshift exclusions and `schedule show`.
+- **0.1.5** (2026-12-12): `self-update` sets mode 0755.
+- **0.1.4** (2026-12-12): findings of a code review fixed; help by group.
+- **0.1.3** (2026-12-12): `offsite serve` passes the SSH connection through to `rrsync`.
+- **0.1.2** (2026-12-12): import of the Bash archive; lists in `config.toml` corrected.
+- **0.1.1** (2026-12-12): shorter file names of the releases.
+- **0.1.0** (2026-12-12): first release, AXIOM in Rust.

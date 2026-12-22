@@ -447,7 +447,7 @@ impl SelfUpdate<'_> {
         })?;
         let Some(key) = self.release_key else {
             return Err(Error::failure(
-                "No release key is built into this binary (release-key.pub), so no release can be verified; nothing was installed. Use 'axiom self-update --build' or set the key (docs/betrieb.md).",
+                "No release key is built into this binary (release-key.pub), so no release can be verified; nothing was installed. Use 'axiom self-update --build' or set the key (docs/betrieb.md, 'Setting up the release key').",
             ));
         };
         let binary = get(&release.binary, "application/octet-stream", MAX_BINARY)?;

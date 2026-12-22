@@ -4,15 +4,15 @@
 #[test]
 fn the_changelog_keeps_its_form() {
     const SECTIONS: [&str; 6] = [
-        "Vor dem Update",
-        "Neu",
-        "Geändert",
-        "Behoben",
-        "Doku",
-        "Intern",
+        "Before the update",
+        "New",
+        "Changed",
+        "Fixed",
+        "Docs",
+        "Internal",
     ];
     let log = include_str!("../CHANGELOG.md");
-    let detailed = log.split("\n## Vor 0.6").next().unwrap_or_default();
+    let detailed = log.split("\n## Before 0.6").next().unwrap_or_default();
     let mut section = None;
     for line in detailed.lines().skip_while(|l| !l.starts_with("## ")) {
         if line.starts_with("## ") {

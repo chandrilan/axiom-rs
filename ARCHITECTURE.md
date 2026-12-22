@@ -1,99 +1,104 @@
-# Architektur
+# Architecture
 
-Ein Cargo-Projekt: Bibliothek (`src/lib.rs`) plus dünne CLI (`src/main.rs`), kein Workspace. Das Verhalten legen die Tests fest, die Entscheidungen stehen in `DECISIONS.md`.
+One Cargo project: a library (`src/lib.rs`) plus a thin CLI (`src/main.rs`), no workspace. The tests define the behaviour, the decisions are in `DECISIONS.md`.
 
-## Überblick
+## Overview
 
 ```
- main.rs ──► cli ──► Befehl (ops/<Gruppe>) ──► Fachmodul (backup, updates, monitor, …)
+ main.rs ──► cli ──► command (ops/<group>) ──► domain module (backup, updates, monitor, …)
                                                    │
              ┌────────────────┬──────────────┬─────┴──────┬───────────┐
            Runner          Notify/Http      history       lock/state   paths/config
-     (Fremdprogramme)   (Matrix, Mail)     (SQLite)   (flock, Marker)  (Wurzel, TOML)
+     (external programs)   (Matrix, mail)   (SQLite)   (flock, marker)   (root, TOML)
 ```
 
-Jedes Fachmodul bekommt seine Außenwelt (Programme, HTTP, Uhr, Schlaf, Dateiwurzel) von außen. Tests tauschen sie gegen Attrappen und aufgezeichnete Ausgaben aus; produktiv sind es `SystemRunner`, `UreqHttp` und `Paths::system()`.
+Every domain module gets its outside world (programs, HTTP, clock, sleep, file root) from outside. Tests replace it with doubles and recorded output; in production it is `SystemRunner`, `UreqHttp` and `Paths::system()`.
 
-## Module
+## Modules
 
-| Modul | Aufgabe |
-|-------|---------|
-| `error` | Ein Fehlertyp mit Exit-Status (1 Fehlschlag, 2 Aufruf, 3 Konfiguration) |
-| `paths` | Alle Pfade (`/etc/axiom`, `/var/lib/axiom`, `/var/log/axiom`, `/run/axiom`) relativ zu einer austauschbaren Wurzel; ersetzt `AXIOM_TEST_ROOT` |
-| `fsutil` | Atomares Schreiben, private Verzeichnisse, Rechteprüfung (kein Symlink, 0600/0700, Besitzer root) |
-| `redact` | Geheimwerte (ab 6 Zeichen) aus jedem Text entfernen; wird von Log und Meldungen genutzt |
-| `config` | `config.toml` und `secrets.toml`, Schema in Code, Typprüfung, alle Fehler gesammelt (nur Namen, nie Werte) |
-| `exec` | Fremdprogramme hinter `Runner` (`SystemRunner` echt, `FakeRunner` für Tests): Zeitlimit mit Prozessgruppe, SIGTERM dann SIGKILL, `LC_ALL=C`, Wiederholung (`retry`) |
-| `log` | Logzeilen im dokumentierten Format, Schwärzung, stderr-Regeln, Lauf-ID |
-| `lock` | `flock`-Sperren (Wartung, Repository mit Reihenfolgeregel, Jobs); Sperrdateien bleiben bestehen |
-| `state` | Laufmarker `active-run` (TOML): wird nie überschrieben, nur der Besitzer ändert oder löscht ihn; `begin` verlangt den Beweis `MaintenanceLock` |
-| `history` | SQLite (WAL, `busy_timeout`), Ereignisse als Zeile mit JSON; Schreiben ist Beiwerk und warnt höchstens einmal; Schnappschuss per `VACUUM INTO` |
-| `kv` | Die `key=value`-Zustandsdateien: ein Leser (nur normale Dateien) und ein strenger für Dateien, die als Beleg dienen |
-| `notify` | Matrix direkt per HTTP (`Http`-Schnittstelle, `UreqHttp` echt), dann E-Mail (`mail`), dann Datei in `undelivered/`; ein Alarm, den Matrix nicht annimmt, geht zusätzlich an ntfy (`NTFY_URL`); ein Alarm trägt seinen Grund (`Why`, V-235), der Dämpfung und Weg bestimmt; Sammeln für die Nachtmeldung über zwei Senken (Info in die Fakten, Alarme in `nightly::alerts`, V-234) |
-| `sent` | Verlauf der zugestellten Meldungen (Ereignis `msg`: Stufe, Betreff, Kanal) und die Auswertung `axiom notify history` (V-232) |
-| `schedule` | Zeitplan-Ausdrücke, Slots (Sommerzeit-fest), Nachholfenster, `decide` (reine Funktion je Job) |
-| `cli` | Argumente, Hilfe, Version, `check --config`, `health`, `history show`, `monitor`; `Clock` (Zeit und Zone als Parameter); `cli::ops` baut die echten Dienste (Log, Meldungen, Prozessaufruf); die Befehle liegen in `cli/ops/` je Gruppe (monitoring, backup, updates, system, nightly, offsite, tools, install) |
-| `registry` | Verzeichnis aller Zustands-, Lauf- und Logdateien und Sperren mit Besitzer; ein Test findet Dateinamen im Quelltext, die dort fehlen; `check` meldet unbekannte Dateien |
-| `health` | Gesundheitsprüfung: SMART, RAID, Kernel-Log und Eigentümer der Nextcloud-Daten in einem Zustandsmodell (`health-state.tsv`), Alarm nur bei neu oder verschärft; Anzeige |
-| `monitor` | Überwachung: `checks` (alle Prüfungen, Ergebnisse je Schlüssel `<Bereich>:<Ding>`, parallel, nur lesend), `state` (Zähler, Schwelle, Erinnerung, Entwarnung, Zustellung, `status`/`hold`/`release`), `run` (Ruhezeiten, Sperre, Lauf, Trockenlauf), `list` (`[monitor]` aus `config.toml`), `settings`; die AIO-Abfrage kommt als `AioState` von außen (ein Aufruf, der erst bei Bedarf läuft) |
-| `history` (Auswertung) | `history show` (Anzeige wie Bash, Felder in Schreibreihenfolge), Laufzeitgrenze für den Monitor, Speicherprognose mit Meldung |
-| `aio` | Nextcloud AIO: Zustandsabfrage nur lesend (`inspect`, jede unklare Antwort heißt „nicht sicher“), Einordnung (`classify`, reine Funktion), Warten auf Leerlauf (`Wait::until_idle`, Schlaf und Uhr austauschbar); die Abfrage läuft über `Runner`. Der Monitor fragt sie träge (erst wenn Halt, Bootfrist und Laufmarker nicht schon schweigen) |
-| `record` | Vorfall- und Beweisdateien (`incident-*.txt`, `evidence/`, Schwärzung vor dem Kürzen, die zehn neuesten je Art) und die Fakten des Nachtlaufs (`Facts`, geprüfte Datei `AXIOM_NIGHTLY_FACTS`) |
-| `job` | `Env`: alles, was ein ändernder Auftrag von außen braucht (Pfade, `Runner`, Logger, `Notify`, Historie, Fakten, Uhr) |
-| `storage` | Prüfung von Einhängepunkt, freiem Platz und Inodes (`mountpoint`, `df`) mit den Texten von Bash |
-| `timeshift` | Nächtlicher Snapshot (Plattenprüfung, `timeshift --create`, Prüfung auf der Platte, eigene Aufbewahrung der `axiom nightly`-Snapshots), `status`, `setup` (Konfiguration ableiten, Kopie, `--dry-run`, `--restore`) |
-| `lists` | Die Listen als Tabellen in `config.toml` (`[backup] targets`, `[healthcheck] urls`, `[[compose]]`): Syntaxprüfung, Existenzprüfung, Meldungen wie Bash, `lists::validate` |
-| `backup` | Lokales Borg-Backup: Plattenprüfung mit Freiräumen (97 %), Dienstplan (`backup-services`), Stopp, `borg create`, Wiederherstellung mit Prüfung und Wartezeit, Frischemarker, Pflege; `Backup::run` stellt auf jedem Weg die Dienste wieder her und meldet, ob der Laufmarker „sicher" ist |
-| `aio::control` | AIO steuern: Stopp und Start (`STOP_CONTAINERS`/`START_CONTAINERS` über `/daily-backup.sh` im Mastercontainer), Tagesbackup als ein Aufruf mit Backup und Updates (V-181), höchstens drei Versuche, Selbst-Update des Mastercontainers (warten oder zweiter Aufruf), Prüfung des Ergebnisses (Skriptausgabe, Borg-Container, Borg-Log, Wiederkehr in den Leerlauf), Frischemarker `last-successful-aio-backup`; verlangt `Held` (Wartungssperre plus exklusives `aio-borg`) |
-| `services` | Verwaltete Compose-Dienste: Plan erfassen, in umgekehrter Reihenfolge stoppen, wiederherstellen (Wiederholung, Wartezeit, Alarm), Ruhezustand prüfen; gemeinsam für `backup` und `updates` |
-| `scripts` | Eigene Jobs (V-268): `[[job]]` lesen, Skript aus `/opt/scripts` prüfen und starten (`job run`, `job list`), 75 als Zurückstellung, Fehlerzähler mit Alarm und Entwarnung |
-| `defer` | Zurückstellung für den Takt: Datei `defer-<Job>` im Laufverzeichnis (`mark`, `clear`) |
-| `dyndns` | `dyndns update [--force]`, `dyndns status`: Schnellprüfung (FRITZ!Box-UPnP und lokale IPv6) mit Datei `dyndns-quick`, Vollauf (Adressdienste, INWX je Host, Zähler je Problem in `dyndns-state`, Alarm beim dritten Fehlschlag in Folge, Entwarnung); `dyndns::addr` (Adressprüfung), `dyndns::actions` (Caddy-`remote_ip`-Datei und LiveKit-Knotenadresse, mit Wiederherstellung); die abhängigen Aktionen warten bei laufender Wartung oder AIO `busy`/`restore` |
-| `reboot` | Geplanter Neustart: `reboot evaluate` (needrestart-Gründe; Blocker: unfertiger Lauf, nicht wiederhergestellte Dienste, kein Docker, AIO gestoppt oder in Wartung), `reboot run [--test]` (AIO und Dienste stoppen, Ruhezustand prüfen, Marker `planned-reboot`, `systemctl reboot`; bei Fehlschlag alles wiederherstellen); Dienste bleiben absichtlich gestoppt, die Boot-Recovery startet sie |
-| `updates` | `updates pull|run|simulate|history`, `aio backup`: apt-Plan (`apt`: Simulation, Richtlinie, needrestart; alles oder nichts; Entfernen nur für Pakete, die derselbe Plan ersetzt, V-089), Zustandsprüfung (`gate`), Docker-Transaktion mit AIO und Compose gestoppt (`aio`), Container-Updates in zwei Stufen (`containers`: Pull vor dem Backup, Neustart mit Prüfung und Image-Rückfall danach), Rollback-Tags (`rollback`), Schlussstufen (`stages`: CrowdSec, Image-Pflege, Endpunkte, WordPress), Ablauf (`run`); jeder Ausgang stellt Dienste und AIO wieder her |
-| `nightly` | `nightly`, `notify nightly-sample`: Nachtlauf (Sperre `nightly`, Fakten-Datei, Schritte in dieser Reihenfolge: `recovery` (nur bei Marker), `pull`, `backup`, `aio-backup` (eigener Schritt, V-151; `updates run` nutzt dessen heutiges Ergebnis und wiederholt es im Nachtlauf nicht), `timeshift`, `updates` (mit den Nextcloud-Apps am Schluss, V-213), `reboot`; als Kindprozesse `axiom <Befehl>` mit `AXIOM_NIGHTLY_STEP=1`; läuft eine Vollprüfung, werden die Schritte, die das Repository brauchen, still verschoben (V-150), Zusammenfassung, Meldung, `last-nightly`); `nightly::layout` (Nachtmeldung aus Fakten, Text und HTML), `nightly::state` (`last-nightly`, `settle_reboot_pending`), `nightly::measure` (Ereignisse `mnt`); Schritte hinter dem Trait `Steps` austauschbar |
-| `tick` | `tick [--dry-run]`, `schedule …`: Zeitplan (`tick::conf`: Jobs, Ausdrücke, Aufholfrist), Zustand je Job (`tick::state`, Datei `schedule-state`), Entscheidung (`schedule::decide`, rein), Jobstart über `Spawner` (`setsid -f env … axiom …`, Jobsperre per `dup` an das Kind vererbt), Zurückstellung (`defer`), Heilung des Monitors; `tick::command` für die Bedienung (`check`, `pause`, `resume`, `run`, `reset`, `show`, `set`, `catchup`) |
-| `recovery` | `boot recover`: Boot-Klassifizierung (`recovery::boot`: erster Start, gleicher Boot, geplanter oder ungeplanter Neustart, Marker-Prüfung), Versuchsbudget (3 je Boot, ein Alarm), Docker und Mounts abwarten, Dienstplan wiederherstellen, AIO sicherstellen, Prüfung (12×60 s), Boot festhalten, geplanten Neustart bestätigen (`last-nightly` setzen); `recovery::status` für `axiom status` (nur lesend) |
-| `setup` | `setup`, `config sync`, `check`: private Verzeichnisse, fehlende Schlüssel nach dem Schema ergänzen (vorhandenes bleibt), systemd-Units, Vorabprüfung |
-| `units` | Die vier systemd-Units (Takt und Monitor, je Service und Timer); `setup` schreibt sie, `setup --enable-timers` startet die Timer |
-| `logrotate` | Rotation von `axiom.log` und `cron.log` (2 MiB, 30 gzip-Stände, 30 Tage), vor jedem Befehl |
-| `diagnose` | `diagnose [--print]`: geschwärzter Export (erst schwärzen, dann kürzen) |
-| `stateformat` | Formatnummer des Zustandsverzeichnisses; ein neuerer Stand wird verweigert (V-030) |
-| `upgrade_notes` | `versions notes [Bereich]`: die Listen aus `docs/major-upgrades.md`, eingebettet |
-| `timefmt` | Epoch-Sekunden in einer Zeitzone formatieren |
-| `apps` | `apps update [--now]`: wöchentliche Nextcloud-App-Updates am festgelegten Wochentag, danach täglich bis zum Erfolg (`apps-last-success`); `updates run` ruft es am Ende auf |
-| `borgcheck` | `backup check [--full\|--quick]`: Prüfung des Borg-Repositorys, danach Restore-Stichprobe |
-| `progress` | Beobachtung langer Borg-/AIO-Aufrufe (V-171): Zustand aus `/proc`, Stillstandsalarm nach 30 Minuten, Zeile in `status` |
-| `offsite` | Server-Seite der Zweitkopie: `offsite serve` (erzwungener SSH-Befehl des Pull-Benutzers, gibt `rrsync` die echte Ein- und Ausgabe; nimmt mit `axiom-result …` das Ergebnis des Pi entgegen, `last-pi-result`) und `offsite check` |
-| `nightly::report` | Der Nachtbericht wartet auf die Offsite-Kopie (V-189): Zustand `night-report`, betreut vom Monitor, vom Ergebnis des Pi und vom nächsten Nachtlauf |
-| `ui`, `egg` | Terminal-Ausgabe (V-079): Marken, Farben, Laufuhr und Live-Zeile nur auf einem farbfähigen Terminal, sonst zeilenorientiert; `egg` hält die stillen Easter Eggs (nie in Logs, Meldungen, JSON) |
-| `roles` | Rollen `service-node` und `storage-node` (V-078): Pflichtschlüssel, Standard-Jobs, Timer, `check`, `status` |
-| `pi` | Die Jobs des storage-node als Unterbefehle (`storage pull`, `storage scrub`, `disk-check --boot`); gleiche Konfiguration und gleicher Meldeweg wie überall; `pi::message` gestaltet die Meldungen, `pi::pull` zählt Fehlschläge in `/var/lib/offsite-pull/failures` (V-188) |
-| `selfupdate` | `self-update`: Release holen, SHA-256 und Selbsttest prüfen, Datei per Hardlink und `rename` tauschen, `axiom.prev` als Rückfall |
-| `signals` | HUP, INT, TERM werden nur vermerkt; der Prozess-Läufer stoppt das laufende Programm und liefert Exit 128 + Signal |
-| `tools` | `versions tools [check]`: Versionen der Kernwerkzeuge, SMART-Daemon |
-| `dryrun` | Pläne für `--dry-run`: sammelt Tatsachen, bewertet sie, ändert nichts |
-| `stateview` | `status --state [--json]`: alle Zustandsdateien lesbar anzeigen |
-| `smartctl`, `dockerps`, `failedunits` | Parser für `smartctl -j`, `docker ps --format json`, `systemctl --failed`; unbekanntes Format ist ein Fehler, nie stilles „gesund“ |
-| `plain`, `banner` | einfache Zahlenprüfung; die Krabbe bei `--version` auf einem Terminal |
+| Module | Task |
+|--------|------|
+| `error` | One error type with an exit status (1 failure, 2 usage, 3 configuration) |
+| `paths` | All paths (`/etc/axiom`, `/var/lib/axiom`, `/var/log/axiom`, `/run/axiom`) relative to a replaceable root |
+| `fsutil` | Atomic writing, private directories, permission check (no symlink, 0600/0700, owner root) |
+| `redact` | Removes secret values (from 6 characters) from every text; used by log and messages |
+| `config` | `config.toml` and `secrets.toml`, schema in code, type check, all errors collected (names only, never values) |
+| `exec` | External programs behind `Runner` (`SystemRunner` real, `FakeRunner` for tests): time limit with process group, SIGTERM then SIGKILL, `LC_ALL=C`, repetition (`retry`) |
+| `log` | Log lines in the documented format, redaction, stderr rules, run ID |
+| `lock` | `flock` locks (maintenance, repository with an order rule, jobs); lock files stay |
+| `state` | Run marker `active-run` (TOML): never overwritten, only the owner changes or deletes it; `begin` demands the proof `MaintenanceLock` |
+| `history` | SQLite (WAL, `busy_timeout`), events as a row with JSON; writing is secondary and warns at most once; snapshot through `VACUUM INTO`. Evaluation: `history show`, run time limit for the monitor, storage forecast |
+| `kv` | The `key=value` state files: one reader (regular files only) and a strict one for files that serve as proof |
+| `notify` | Matrix directly over HTTP (interface `Http`, `UreqHttp` real), then mail (`mail`), then a file in `undelivered/`; an alert that Matrix does not accept also goes to ntfy (`NTFY_URL`). An alert carries its reason (`Why`), which decides repetition and channel. In the night two sinks collect: info in the facts, alerts in `nightly::alerts` |
+| `sent` | History of delivered messages (event `msg`: level, subject, channel) and `axiom notify history` |
+| `schedule` | Schedule expressions, slots (safe across daylight saving time), catch-up window, `decide` (pure function per job) |
+| `cli` | Arguments, help, version, `check --config`, `health`, `history show`, `monitor`; `Clock` (time and zone as parameters); `cli::ops` builds the real services; the commands are in `cli/ops/` by group (monitoring, backup, updates, system, nightly, offsite, tools, install) |
+| `registry` | List of all state, run and log files and locks with their owner; a test finds file names in the source that are missing there; `check` reports unknown files |
+| `health` | Health check: SMART, RAID, kernel log and owner of the Nextcloud data in one state model (`health-state.tsv`) |
+| `monitor` | Monitoring: `checks` (all checks, results per key `<area>:<thing>`, parallel, read only), `state` (counter, threshold, reminder, all-clear, delivery, `status`/`hold`/`release`), `run` (quiet times, lock, run, dry run), `list` (`[monitor]` from `config.toml`), `settings`; the AIO query comes from outside as `AioState` (a call that runs only when needed) |
+| `aio` | Nextcloud AIO: read-only state query (`inspect`, every unclear answer means "not safe"), classification (`classify`, pure function), waiting for idle (`Wait::until_idle`). With `AIO_ENABLED = false` the state is `State::Off`: nothing asks Docker, and every step that needs AIO goes on without it |
+| `aio::control` | Controls AIO: stop and start (`STOP_CONTAINERS`/`START_CONTAINERS` through `/daily-backup.sh` in the master container), daily backup as one call with backup and updates, at most three attempts, self-update of the master container (wait or second call), check of the result (script output, Borg container, Borg log, return to idle), freshness marker `last-successful-aio-backup`; demands `Held` (maintenance lock plus exclusive `aio-borg`) |
+| `record` | Incident and evidence files (`incident-*.txt`, `evidence/`, redacted before they are shortened, the ten newest of each kind) and the facts of the nightly run (`Facts`, checked file `AXIOM_NIGHTLY_FACTS`) |
+| `job` | `Env`: everything a changing job needs from outside (paths, `Runner`, logger, `Notify`, history, facts, clock, whether AIO is used) |
+| `storage` | Check of mount point, free space and inodes (`mountpoint`, `df`) |
+| `timeshift` | Nightly snapshot (disk check, `timeshift --create`, check on the disk, own retention of the `axiom nightly` snapshots), `status`, `setup` (derive the configuration, copy, `--dry-run`, `--restore`) |
+| `lists` | The lists as tables in `config.toml` and `services.toml`: syntax check, existence check, derived backup targets and start order |
+| `backup` | Local Borg backup: disk check with freeing space (97 %), service plan (`backup-services`), stop, `borg create`, restore with check and wait, freshness marker, maintenance; `Backup::run` brings the services back on every path and says whether the run marker is "safe" |
+| `services` | Managed Compose services: record the plan, stop in reverse order, restore (repetition, wait, alert), check for quiescence; shared by `backup` and `updates` |
+| `coverage` | `backup coverage`: which mounted paths of the running containers no backup target covers, `--ignore` with a reason |
+| `restore` | `restore list\|files\|get\|mount\|umount`: reading access to the archives, one tree per day |
+| `scripts` | Your own jobs: read `[[job]]`, check and start the script from `/opt/scripts` (`job run`, `job list`), 75 as deferral, failure counter with alert and all-clear |
+| `defer` | Deferral for the tick: file `defer-<job>` in the run directory (`mark`, `clear`) |
+| `jobresult`, `streak` | Result of the last run per job (`job-result-<name>`); counts failures in a row, so that an alert comes only when something repeats |
+| `dyndns` | `dyndns update [--force]`, `dyndns status`: quick check (FRITZ!Box UPnP and local IPv6) with the file `dyndns-quick`, full run (address services, INWX per host, counter per problem in `dyndns-state`, alert at the third failure in a row, all-clear); `dyndns::addr` (address check), `dyndns::actions` (Caddy `remote_ip` file and LiveKit node address, with restore); the dependent actions wait during maintenance or while AIO is `busy`/`restore` |
+| `reboot` | Planned restart: `reboot evaluate` (needrestart reasons; blockers: unfinished run, services not restored, no Docker, AIO stopped or in maintenance), `reboot run [--test]` (stop AIO and services, check quiescence, marker `planned-reboot`, `systemctl reboot`; restore everything on failure); services stay stopped on purpose, the boot recovery starts them |
+| `updates` | `updates pull\|run\|simulate\|history`, `aio backup`: apt plan (`apt`: simulation, policy, needrestart; all or nothing; removals only for packages the same plan replaces), state check (`gate`), container updates in two stages (`containers`: pull before the backup, restart with check and image rollback after it), rollback tags (`rollback`), final stages (`stages`: CrowdSec, image care, endpoints, WordPress), sequence (`run`); every exit brings services and AIO back |
+| `nightly` | `nightly`, `notify nightly-sample`: nightly run (lock `nightly`, facts file, steps in this order: `recovery` (only with a marker), `pull`, `backup`, `aio-backup`, `timeshift`, `updates` (with the Nextcloud apps at the end), `reboot`) as child processes `axiom <command>` with `AXIOM_NIGHTLY_STEP=1`; during a full repository check the steps that need the repository are postponed; `nightly::layout` (message from facts, text and HTML), `nightly::state` (`last-nightly`), `nightly::measure` (events `mnt`), `nightly::report` (the report waits for the offsite copy, state `night-report`); steps replaceable behind the trait `Steps` |
+| `tick` | `tick [--dry-run]`, `schedule …`: schedule (`tick::conf`: jobs, expressions, catch-up), state per job (`tick::state`, file `schedule-state`), decision (`schedule::decide`), job start through `Spawner` (job lock inherited by the child), deferral, healing of the monitor; `tick::command` for the operator commands |
+| `recovery` | `boot recover`: classification of the boot (`recovery::boot`: first start, same boot, planned or unplanned restart, marker check), attempt budget (3 per boot, one alert), wait for Docker and mounts, restore the service plan, make sure AIO runs, check (12×60 s), record the boot, confirm a planned restart; `recovery::status` for `axiom status` (read only) |
+| `repohold` | A long repository check holds the repository; the other jobs are postponed meanwhile |
+| `setup` | `setup`, `config sync`, `check`: private directories, add missing keys from the schema (existing ones stay), systemd units, preflight check |
+| `units` | The four systemd units (tick and monitor, service and timer each); `setup` writes them, `setup --enable-timers` starts the timers |
+| `logrotate` | Rotation of `axiom.log` and `cron.log` (2 MiB, 30 gzip generations, 30 days), before every command |
+| `diagnose` | `diagnose [--print]`: redacted export (redact first, then shorten) |
+| `stateformat` | Format number of the state directory; a newer state is refused |
+| `upgrade_notes` | `versions notes [AREA]`: the lists from `docs/major-upgrades.md`, embedded |
+| `timefmt` | Format epoch seconds in a time zone |
+| `apps` | `apps update [--now]`: weekly Nextcloud app updates on the chosen weekday, then daily until they succeed (`apps-last-success`); `updates run` calls it at the end |
+| `borgcheck` | `backup check [--full\|--quick]`: check of the Borg repository, then a restore sample |
+| `progress` | Watches long Borg and AIO calls: state from `/proc`, alert after 30 minutes without progress, line in `status` |
+| `offsite` | Server side of the second copy: `offsite serve` (forced SSH command of the pull user, gives `rrsync` the real input and output; takes the result of the Pi with `axiom-result …`, `last-pi-result`) and `offsite check` |
+| `github_mirror` | `github-mirror`: bare copies of the GitHub repositories; overwritten or deleted refs stay under `refs/axiom/previous/` |
+| `ui`, `egg` | Terminal output: marks, colours, clock and live line only on a colour terminal, otherwise line by line; `egg` holds the silent Easter eggs (never in logs, messages, JSON) |
+| `roles` | Roles `service-node` and `storage-node`: mandatory keys, default jobs, timers, `check`, `status` |
+| `pi` | The jobs of the storage node as subcommands (`storage pull`, `storage scrub`, `disk-check --boot`); same configuration and same message channels as everywhere; `pi::message` formats the messages, `pi::pull` counts failures in `/var/lib/offsite-pull/failures` |
+| `selfupdate` | `self-update`: fetch the release, check signature, SHA-256 and self-test, swap the file with a hard link and `rename`, `axiom.prev` as the way back |
+| `signals` | HUP, INT, TERM are only noted; the process runner stops the running program and returns exit 128 + signal |
+| `tools` | `versions tools [check]`: versions of the core tools, SMART daemon |
+| `versions` | `versions …`: the version watcher (`/etc/axiom/versions.d`), sources and jumps installed since the last night |
+| `dryrun` | Plans for `--dry-run`: collects facts, evaluates them, changes nothing |
+| `stateview` | `status --state [--json]`: shows all state files in readable form |
+| `smartctl`, `dockerps`, `failedunits` | Parsers for `smartctl -j`, `docker ps --format json`, `systemctl --failed`; an unknown format is an error, never a silent "healthy" |
+| `plain`, `banner` | Simple number check; the crab of `--version` on a terminal |
 
-Schnittstellen zur Außenwelt (`Runner`, `Http`, `Notify`, Uhr im `Logger`, Schlaf in `Notifier`) sind austauschbar; Tests spielen aufgezeichnete Ausgaben ein (`RoutedRunner` antwortet je Kommandozeile, `RecordingNotify` merkt sich Meldungen).
+## Services and backup as one design
 
-## Dienste und Sicherung als ein Entwurf (V-123, V-134, V-140, V-143)
+Four parts form one sequence, not a set of independent functions:
 
-Vier Vorschläge sind ein Ablauf, kein Satz unabhängiger Funktionen:
+1. **Definition.** `services.toml` is the only source: per service a name, optionally a Compose project, paths, `needs`. `lists::read_config` derives the backup targets and the start order of the Compose files from it; all other parts read only these derived lists (`lists::entries`, `lists::service_defs_of`), nobody knows a second definition.
+2. **Sequence.** `backup::Lists::groups` builds groups from `needs`. Per group: stop, save one archive per service, start. An error of one service does not stop the others, and the service is started again.
+3. **State.** The plan (`backup-services`) records for each Compose file how far it is (`found` … `started`), before and after each action; it is the only truth about what must be started again after a crash (boot recovery). It uses the same names as the definition.
+4. **Check.** The expected archives follow from the definition; after the run the manifest `last-backup-archives` records what was saved, a missing or empty archive is an incident, and the monitor checks `backup:archives`. Retention works per backup state (all archives of a run stay or go together).
 
-1. **Definition (V-134, V-140).** `services.toml` ist die einzige Quelle: je Dienst Name, optional Compose-Projekt, Pfade, `needs`. `lists::read_config` leitet daraus die Sicherungsziele und die Startreihenfolge der Compose-Dateien ab; alle anderen Teile lesen nur diese abgeleiteten Listen (`lists::entries`, `lists::service_defs_of`), niemand kennt eine zweite Definition.
-2. **Ablauf (V-123).** `backup::Lists::groups` bildet aus `needs` Gruppen. Je Gruppe: stoppen, je Dienst ein Archiv sichern, starten. Ein Fehler eines Dienstes bricht die anderen nicht ab, er wird wieder gestartet.
-3. **Zustand (V-143).** Der Plan (`backup-services`) hält je Compose-Datei fest, wie weit sie ist (`found` … `started`), jeweils vor und nach der Aktion; er ist die einzige Wahrheit darüber, was nach einem Absturz wieder zu starten ist (Boot-Recovery). Er nutzt dieselben Namen wie die Definition.
-4. **Prüfung (V-140, V-141).** Aus der Definition folgen die erwarteten Archive; nach dem Lauf hält das Manifest `last-backup-archives` fest, was gesichert wurde, ein fehlendes oder leeres Archiv ist ein Vorfall, der Monitor prüft `backup:archives`. Die Aufbewahrung gilt je Sicherungsstand (alle Archive eines Laufs bleiben oder gehen gemeinsam).
+Deliberately not: a check per path (`borg list` over large archives is expensive; a path without files shows as an empty archive).
 
-Bewusst nicht: eine Prüfung je Pfad (`borg list` über große Archive ist teuer; ein Pfad ohne Dateien zeigt sich als leeres Archiv). Variante B von V-123 (ein Archiv über Snapshots) bleibt `later`, die Zuordnung der Definition würde sie tragen.
+## Flow of a changing run
 
-## Fluss eines verändernden Laufs
+1. `Locks::maintenance()` (taken: skip the run)
+2. `RunState::begin` (old marker: stop)
+3. phases with `set_phase`, tools through `Runner`, events in `History`, messages through `Notifier`
+4. `finish` after checked postconditions, otherwise `conclude` at the end
 
-1. `Locks::maintenance()` (belegt: Lauf überspringen), 2. `RunState::begin` (alter Marker: Abbruch), 3. Phasen mit `set_phase`, Werkzeuge über `Runner`, Ereignisse in `History`, Meldungen über `Notifier`, 4. `finish` nach geprüften Nachbedingungen, sonst `conclude` beim Beenden.
+## Tests with real programs
 
-## Prüfung mit echten Programmen (V-274)
-
-`make check` ersetzt jedes Programm durch Antworten. Das Zusammenspiel mit Docker, Compose, Borg, rsync und echten Mounts prüft `scripts/real-tests.sh` im GitHub-Workflow „real tests“: montags und von Hand (Actions → real tests → Run workflow), nur auf dem Wegwerf-Runner. Nextcloud AIO ist nicht dabei (Platzhalter in Szenario 2, AIO-Erfolgsmarker in Szenario 7), die Pi-Seite (`storage pull`) auch nicht.
+`make check` replaces every program with recorded answers (`RoutedRunner` answers per command line, `RecordingNotify` remembers messages). `scripts/real-tests.sh` checks the interplay with Docker, Compose, Borg, rsync, `sshd` and real mounts in the GitHub workflow "real tests": on Mondays and by hand (Actions → real tests → Run workflow), only on the throwaway runner. Nextcloud AIO is not part of it (a placeholder stands in for it).

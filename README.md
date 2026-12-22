@@ -64,7 +64,7 @@ AXIOM was built for **one** installation and is not generalized for arbitrary se
 | Off site | Raspberry Pi with a Btrfs disk that pulls over SSH |
 | Snapshots | Timeshift (optional) |
 | Updating AXIOM | `self-update` accepts only signed releases of this repository; [forks](docs/installation.md#forks) need their own key |
-| Language | program output is English; parts of the documentation are still German |
+| Language | program output and documentation are English |
 
 ## 🚀 Quick start
 
@@ -99,12 +99,12 @@ axiom help backup           # details of one command
 |----------|---------|
 | [docs/installation.md](docs/installation.md) | installation, updates, rollback, forks |
 | [docs/konfiguration.md](docs/konfiguration.md) | configuration, lists and schedule |
-| [docs/betrieb.md](docs/betrieb.md) (German) | operations manual: nightly run, messages, troubleshooting, Pi |
-| [ARCHITECTURE.md](ARCHITECTURE.md) (German) | code structure |
-| [DECISIONS.md](DECISIONS.md) (German) | decisions and their reasons |
-| [CHANGELOG.md](CHANGELOG.md) (German) | changes per version |
-| [docs/major-upgrades.md](docs/major-upgrades.md) (German) | checklists for major upgrades |
-| [docs/proposals.md](docs/proposals.md) (German) | open proposals |
+| [docs/betrieb.md](docs/betrieb.md) | operations manual: nightly run, messages, troubleshooting, Pi |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | code structure |
+| [DECISIONS.md](DECISIONS.md) | decisions in force and their reasons |
+| [CHANGELOG.md](CHANGELOG.md) | changes per version |
+| [docs/major-upgrades.md](docs/major-upgrades.md) | checklists for major upgrades |
+| [docs/proposals.md](docs/proposals.md) | open proposals |
 
 ## 🧪 Development
 

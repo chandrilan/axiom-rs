@@ -1,102 +1,101 @@
-# Major-Upgrades: was man als Admin kurz gegenprüft
+# Major upgrades: what to check as the admin
 
-Bewusst kurz: nur die Stellen, an denen ein Major-Wechsel erfahrungsgemäß etwas ändert und AXIOM oder der Betrieb betroffen sein kann. Kein Pflichtprogramm, keine Automatik. Der Befehl `axiom versions notes [Bereich]` gibt diese Listen aus (in die Binärdatei eingebettet). AXIOM-Parser scheitern bei unbekannter Ausgabe laut (Grundsatz Phase D), ein stilles Weiterlaufen mit falschen Werten ist nicht vorgesehen.
+Short on purpose: only the places where a major change usually alters something and AXIOM or the operation may be affected. Nothing here is mandatory or automatic. `axiom versions notes [AREA]` prints these lists (they are embedded in the binary). AXIOM's parsers fail loudly on unknown output; silently going on with wrong values is not intended.
 
-## Nextcloud AIO (Nextcloud-Major oder AIO-Major)
+## Nextcloud AIO (Nextcloud major or AIO major)
 
-Vorher
-- Aktuelles AIO-Tagesbackup bestätigt (das Tor im Update-Lauf verlangt es ohnehin).
-- Release-Notes der Zielversion (Nextcloud und AIO) lesen; Major-Stufen nicht überspringen, immer eine nach der anderen.
-- Drittanbieter-Apps auf Kompatibilität mit der Zielversion ansehen.
+Before
+- Current AIO daily backup confirmed (the gate of the update run demands it anyway).
+- Read the release notes of the target version (Nextcloud and AIO); never skip a major step, always one after the other.
+- Check third-party apps for compatibility with the target version.
 
-Nachher
-- `axiom aio status` ist `idle`; `occ status` zeigt die erwartete Version.
-- Apps: `occ app:list` auf deaktivierte oder inkompatible Apps prüfen (inkompatible werden abgeschaltet).
-- Admin-Übersicht in Nextcloud auf neue Sicherheits- und Einrichtungswarnungen ansehen.
-- Stichprobe: Anmeldung, Sync-Client, Talk, Office-Anbindung.
-- Reverse-Proxy (Caddy): Hinweise der AIO-Doku zur Zielversion (Header, `.well-known`-Pfade).
-- Berührungspunkte AXIOM: `occ status`, `occ app:update --all --showonly`, `occ app:list --output=json`, Mastercontainer-Zustand per `docker inspect`. Weicht eine Ausgabe ab, scheitert AXIOM laut; dann Fixture neu aufnehmen (siehe unten).
+After
+- `axiom aio status` is `idle`; `occ status` shows the expected version.
+- Apps: look for disabled or incompatible apps with `occ app:list` (incompatible ones are switched off).
+- Look at the admin overview in Nextcloud for new security and setup warnings.
+- Sample: login, sync client, Talk, office integration.
+- Reverse proxy: hints of the AIO documentation for the target version (headers, `.well-known` paths).
+- Where AXIOM touches it: `occ status`, `occ app:update --all --showonly`, `occ app:list --output=json`, state of the master container through `docker inspect`. If an output differs, AXIOM fails loudly; then record the fixture anew.
 
-## Debian-Release (Major)
+## Debian release (major)
 
-AXIOM führt keinen Release-Wechsel aus; der Nachtlauf macht nur `dist-upgrade` innerhalb des Releases. Der Wechsel ist Handarbeit.
+AXIOM does not change the release; the nightly run only does a `dist-upgrade` within the release. The change is manual work.
 
-Vorher
-- Abschnitt „Upgrading“ der Release Notes lesen.
-- Frisches Timeshift-Schnappschuss und Borg-Backup; Nachtlauf in dieser Zeit nicht laufen lassen.
-- Fremdquellen (Docker, CrowdSec): unterstützt das Repo die neue Release, Suite-Name in den Quellen anpassen.
+Before
+- Read the section "Upgrading" of the release notes.
+- Fresh Timeshift snapshot and Borg backup; keep the nightly run from running in the meantime (`axiom schedule pause`).
+- Third-party sources (Docker, CrowdSec): does the repository support the new release? Adapt the suite name in the sources.
 
-Nachher
-- Konfigurationsdateien: `.dpkg-dist`/`.dpkg-new` unter `/etc` prüfen (der Nachtlauf behält bei Rückfragen die alte Datei).
-- `axiom versions tools check` lesen: neue Versionen von borg, docker, compose, needrestart, rsync, btrfs, smartctl, cscli.
-- `axiom health run`: RAID, SMART, `smartd` aktiv, Mounts, Docker-Dienst.
-- Ein Probelauf `axiom updates` ohne Ausführung (Simulation): erkennt der Parser die neue `apt`-Ausgabe?
-- Fixtures: lesende Aufnahme der Fremdprogramme neu laufen lassen und mit `tests/fixtures/srv` vergleichen; Abweichungen sind neue Parser-Tests.
-- Pi ebenso, zeitlich getrennt vom Server.
+After
+- Configuration files: check `.dpkg-dist`/`.dpkg-new` under `/etc` (the nightly run keeps the old file when asked).
+- Read `axiom versions tools check`: new versions of borg, docker, compose, needrestart, rsync, btrfs, smartctl, cscli.
+- `axiom health run`: RAID, SMART, `smartd` active, mounts, Docker service.
+- `axiom updates simulate`: does the parser understand the new `apt` output?
+- Fixtures: record the read-only output of the tools again and compare it with `tests/fixtures/srv`; differences are new parser tests.
+- The same for the Pi, at another time than the server.
 
-## Werkzeug-Major
+## Tool major
 
-| Werkzeug | Worauf achten |
-|----------|---------------|
-| borg | Repo-Format und Kompatibilität zwischen Major-Linien; Server und Pi (Offsite) nicht auf unterschiedliche, untereinander unverträgliche Linien bringen; Passphrasen und Archivliste lesen |
-| docker / compose | Ausgabeformat von `compose ps`, `config --services`, `inspect`; Verhalten beim Stoppen/Starten der verwalteten Dienste |
-| rsync / rrsync | Format von `--stats`; Aufrufweise von `rrsync` im Offsite-Pfad |
-| btrfs-progs, timeshift | Ausgabe von `btrfs`-Befehlen und Snapshot-Liste (Offsite, Aufbewahrung) |
-| smartmontools | Ausgabe von `smartctl`; Basiswerte der Platten (`smart-baseline`) bleiben vergleichbar |
-| cscli (CrowdSec) | Hub-Aufrufe (`hub update`, `hub upgrade`) und Dienstneustart |
-| needrestart | Ausgabe von `needrestart -b -r l` (Reboot-Entscheidung) |
+| Tool | What to look at |
+|------|-----------------|
+| borg | repository format and compatibility between major lines; do not put server and Pi (offsite) on incompatible lines; read the passphrase and the list of archives once |
+| docker / compose | output format of `compose ps`, `config --services`, `inspect`; behaviour when stopping and starting the managed services |
+| rsync / rrsync | format of `--stats`; how `rrsync` is called on the offsite path |
+| btrfs-progs, timeshift | output of the `btrfs` commands and the list of snapshots (offsite, retention) |
+| smartmontools | output of `smartctl`; the baseline of the disks (`smart-baseline`) stays comparable |
+| cscli (CrowdSec) | hub calls (`hub update`, `hub upgrade`) and the restart of the service |
+| needrestart | output of `needrestart -b -r l` (reboot decision) |
 
-Nach dem Wechsel: `axiom versions tools check` lesen, dann den betroffenen Bereich einmal gezielt anstoßen (`--dry-run` wo vorhanden).
+After the change: read `axiom versions tools check`, then run the affected area once on purpose (`--dry-run` where it exists).
 
-## Docker-Images der Stacks (schwebende `:latest`-Tags)
+## Docker images of the stacks (floating `:latest` tags)
 
-AXIOM berührt die Dienste (Datenbanken, Authelia, Synapse, MAS, Caddy, Vaultwarden, WordPress) nur über Docker (`compose`, `ps`, `inspect`, Image-Pull) und die Endpunkt-Prüfungen. Interne Änderungen der Dienste betreffen AXIOM daher nicht, und ein Image-Sprung, der einen Dienst zerbricht, fällt über die Endpunkt-Prüfungen im Update-Lauf und den Monitor auf. AXIOM erkennt diese Sprünge nicht eigens; die Tags bleiben bewusst schwebend (Betreiber).
+AXIOM touches the services only through Docker (`compose`, `ps`, `inspect`, image pull) and the endpoint checks. Internal changes of a service do not affect AXIOM, and an image jump that breaks a service shows up in the endpoint checks of the update run and in the monitor. Floating tags are fine.
 
-Nur als Admin-Gedächtnis, falls ein Dienst nach einem Image-Update nicht mehr startet: Postgres und MariaDB lesen nach einem Major-Wechsel das alte Datenverzeichnis nicht mehr (Dump, neues Volume, Restore), und Authelia, Synapse/MAS und Caddy benennen gelegentlich Konfigurationsschlüssel um (Release-Notes „Breaking changes“).
+As a reminder, in case a service no longer starts after an image update: PostgreSQL and MariaDB do not read the old data directory after a major change (dump, new volume, restore), and Authelia, Synapse, MAS and Caddy sometimes rename configuration keys (release notes, "Breaking changes").
 
-Wirklich AXIOM-relevant ist nur Docker selbst (siehe Werkzeug-Major) und die Matrix-API für die Meldungen (V-005): nach einem Synapse-Major eine Testmeldung auslösen.
+Only Docker itself (see "Tool major") and the Matrix API for the messages matter to AXIOM: send a test message after a major change of your Matrix server (`axiom notify test info "Hello"`).
 
-## Authelia (Minor-Sprung, z. B. 4.39 → 4.40)
+## Authelia (minor jump, e.g. 4.39 to 4.40)
 
-Authelia hält sich an SemVer, nimmt aber Beta-Funktionen (OpenID Connect) aus; Breaking Changes können deshalb in Minor-Versionen kommen, und `latest` zieht sie automatisch. AXIOM meldet den Sprung einmal in der Nachtmeldung (V-035).
+Authelia follows SemVer but excludes beta features (OpenID Connect); breaking changes can therefore come in minor versions, and `latest` pulls them automatically. AXIOM reports the jump once in the nightly message.
 
-- Release Notes der neuen Minor-Version lesen, Abschnitt „Breaking changes“.
-- `authelia config validate` im Container (`docker exec authelia authelia config validate`).
-- Je ein Anmeldetest über Authelia: Beszel, Nextcloud, Matrix, WordPress.
-- Rückweg bei Problemen: `axiom updates history` zeigt die alten Images.
+- Read the release notes of the new minor version, section "Breaking changes".
+- `authelia config validate` in the container (`docker exec authelia authelia config validate`).
+- One login test for each application behind Authelia.
+- Way back if there are problems: `axiom updates history` shows the old images.
 
-## MAS (Matrix Authentication Service, Minor-Sprung)
+## MAS (Matrix Authentication Service, minor jump)
 
-- Release Notes lesen; MAS benennt gelegentlich Konfigurationsschlüssel um.
-- Anmeldung an Matrix (Cinny) und eine Testmeldung auslösen: `axiom notify test`.
-- Rückweg: `axiom updates history`.
+- Read the release notes; MAS sometimes renames configuration keys.
+- Log in to Matrix with a client and send a test message: `axiom notify test info "Hello"`.
+- Way back: `axiom updates history`.
 
-## lk-jwt (LiveKit-JWT-Dienst, Minor-Sprung)
+## lk-jwt (LiveKit JWT service, minor jump)
 
-- Release Notes lesen.
-- Einen Anruf in Element Call/Cinny starten und prüfen, dass er zustande kommt.
-- Rückweg: `axiom updates history`.
+- Read the release notes.
+- Start a call in a Matrix client and check that it connects.
+- Way back: `axiom updates history`.
 
-## Externe Dienste und Zugänge
+## External services and accounts
 
-- **FRITZ!Box**: Ein FRITZ!OS-Update kann die SOAP-Antworten ändern (DynDNS liest die WAN-Adresse darüber); danach `axiom dyndns status`.
-- **INWX-API, IP-Dienste**: Schnittstellenänderungen oder Abschaltungen zeigen sich als DynDNS-Fehler; Anbieterhinweise (Mail) lesen.
-- **Mail-Anbieter** (geplanter Wechsel): SMTP-Ziel, Anmeldeverfahren und Ersatzkette der Meldungen (Matrix → Mail → Datei) mit einer Testmeldung prüfen.
-- **GitHub**: Deploy-Keys und Release-Download des Selbstupdates; Zugriff nach Änderungen der Anmeldeverfahren probieren.
+- **FRITZ!Box**: a FRITZ!OS update can change the SOAP answers (DynDNS reads the WAN address from them); afterwards `axiom dyndns status`.
+- **INWX and the address services**: changed or discontinued interfaces show up as DynDNS errors; read the provider's mails.
+- **Mail provider**: after a change, check SMTP target, login and the chain of message channels (Matrix, mail, file) with a test message.
+- **GitHub**: deploy keys and the release download of `self-update`; try them after changes of the login.
 
 ## Raspberry Pi
 
-- Pi-OS-Release (Debian-Basis) wie beim Server: Release Notes, Werkzeugliste (`axiom versions tools check` auf dem Pi), Offsite-Lauf einmal beobachten.
-- `rsync`/`rrsync`, `btrfs` und `borg` auf Server und Pi müssen zueinander passen (siehe Werkzeug-Major).
-- Firmware oder Bootloader des Pi: danach Neustart und `offsite-pi`-Disk-Check.
+- Pi OS release (based on Debian) like the server: release notes, tool list (`axiom versions tools check` on the Pi), watch one offsite run.
+- `rsync`/`rrsync`, `btrfs` and `borg` on server and Pi must fit together (see "Tool major").
+- Firmware or bootloader of the Pi: restart afterwards and `axiom disk-check --boot`.
 
-## Lebensende (End of Life)
+## End of life
 
-Kein Major-Wechsel, aber derselbe Anlass: Debian-Release, Nextcloud-Major und die PHP-Version darin bekommen irgendwann keine Sicherheitsupdates mehr. Ein bis zwei Mal im Jahr kurz nachsehen, ob eine der laufenden Versionen ausläuft, und den Wechsel rechtzeitig einplanen, statt ihn unter Druck zu machen.
+Not a major change, but the same occasion: a Debian release, a Nextcloud major and the PHP version in it stop getting security updates at some point. Look once or twice a year whether one of the running versions is about to end, and plan the change in time.
 
-## AXIOM selbst
+## AXIOM itself
 
-- Rust-Toolchain und Abhängigkeiten: `cargo deny` meldet bekannte Lücken; Edition und Toolchain nur bewusst anheben (`rust-toolchain.toml`).
-- `self-update`: vorheriges Binary bleibt als Rückfall; nach einem Update einen Lesebefehl (`axiom status`) ausführen, bevor der nächste Nachtlauf kommt.
-- Zustands- und Konfigurationsformate (SQLite-Schema, TOML): Änderungen immer mit Migration und Sicherungskopie des Alten.
-
+- Rust toolchain and dependencies: `cargo deny` reports known vulnerabilities; raise edition and toolchain only on purpose (`rust-toolchain.toml`).
+- `self-update`: the previous binary stays as a way back; after an update run a reading command (`axiom status`) before the next nightly run.
+- State and configuration formats (SQLite schema, TOML): changes always with a migration and a copy of the old file.

@@ -69,4 +69,4 @@ Raise the version in `Cargo.toml` and `CHANGELOG.md`, commit and push, then star
 `self-update` only accepts releases of the repository and key built into the binary. In a fork:
 
 1. change `repository!` in `src/selfupdate.rs`,
-2. create your own signing key, put the public part into `release-key.pub` and the private part into the secret `AXIOM_SIGNING_KEY` of the environment `release` (steps in [betrieb.md](betrieb.md)).
+2. create your own signing key, put the public part into `release-key.pub` and the private part into the secret `AXIOM_SIGNING_KEY` of the environment `release` (steps in [betrieb.md](betrieb.md#setting-up-the-release-key)).
