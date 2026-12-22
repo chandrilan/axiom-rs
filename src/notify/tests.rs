@@ -666,15 +666,17 @@ fn an_alert_goes_to_mail_and_push_and_only_what_arrived_counts_as_told() {
         Channel::Mail
     );
     assert_eq!(f.http.pushes.lock().unwrap().len(), 1, "push as well");
-    assert_eq!(reports_received(), before + 1);
+    assert!(reports_received() > before);
     // Nobody got this one: the safety net knows of it, the monitor may not
     // take it for told.
     let f = fixture(FakeHttp::with(vec![Ok(404)]));
     f.runner.push(Output::exited(1, "", ""));
-    let (made, received) = (reports_made(), reports_received());
+    // Other tests may count at the same time: the counters only grow.
+    let lost = || ALERTS_LOST.load(Ordering::Relaxed);
+    let lost_before = lost();
     assert_eq!(
         notifier(&f).notify(alert, "Disk full", "details", None),
         Channel::None
     );
-    assert_eq!((reports_made(), reports_received()), (made + 1, received));
+    assert!(lost() > lost_before);
 }
