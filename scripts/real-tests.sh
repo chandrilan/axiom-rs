@@ -195,6 +195,7 @@ systemctl stop docker.socket docker
 sleep 2
 : > "$WORK/matrix.log"
 run monitor1 axiom monitor run; run monitor2 axiom monitor run
+run monitorstate axiom monitor status; show monitorstate
 check "the alert names Docker" said "docker daemon"
 check "the containers are no problems of their own" quiet "  - container"
 check "the stacks are no problems of their own" quiet "  - stack"
@@ -238,6 +239,7 @@ check "the copy is a sound repository" run check7 borg check "$WORK/pi/server-ba
 if [[ $failed -gt 0 ]]; then
   say "$failed check(s) failed; the end of every log"
   for log in "$WORK"/*.log; do printf -- '--- %s\n' "$(basename "$log")"; tail -n 25 "$log"; done
+  echo "--- axiom.log"; tail -n 400 /var/log/axiom/axiom.log
   exit 1
 fi
 say "All scenarios passed."
