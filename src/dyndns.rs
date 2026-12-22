@@ -24,7 +24,7 @@ use crate::fsutil;
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
 use crate::monitor::checks::{RunKind, inspect_run_marker_at};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use addr::{valid_ipv4, valid_ipv6};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -500,7 +500,7 @@ impl<'a> Dyndns<'a> {
                     .recorder()
                     .raise("dyndns", "DynDNS keeps failing", Some(evidence), None);
             let channel = self.env.notify.notify(
-                Level::Alert,
+                Level::Alert(Why::ServiceDown),
                 "AXIOM DynDNS has a problem",
                 &format!("{alert}{}", raised.note()),
                 None,

@@ -351,10 +351,9 @@ fn a_security_package_that_needs_a_removal_is_reported_at_once_and_not_installed
     assert!(!rig.calls().iter().any(|c| c == INSTALL_SECURITY));
     let sent = rig.sent();
     assert!(
-        sent.iter()
-            .any(|(level, title, text)| *level == Level::Alert
-                && title == "AXIOM security updates held back"
-                && text.contains("openssl")),
+        sent.iter().any(|(level, title, text)| level.is_alert()
+            && title == "AXIOM security updates held back"
+            && text.contains("openssl")),
         "{sent:?}"
     );
 }
@@ -459,7 +458,10 @@ fn a_failed_installation_keeps_the_marker_for_the_recovery() {
     let (level, title, text) = sent.last().unwrap();
     assert_eq!(
         (*level, title.as_str()),
-        (Level::Alert, "AXIOM apt transaction failed")
+        (
+            Level::Alert(crate::notify::Why::ActionNeeded("axiom status")),
+            "AXIOM apt transaction failed"
+        )
     );
     assert_eq!(
         text,
@@ -524,7 +526,13 @@ fn a_failed_late_stage_is_safe_only_if_the_world_is_settled() {
         "degraded\n",
     );
     assert!(!updates.world_is_settled(), "the system is not healthy");
-    let failure = updates.abort("Title", "Detail.", "Message", updates.world_is_settled());
+    let failure = updates.abort(
+        "Title",
+        "Detail.",
+        "Message",
+        updates.world_is_settled(),
+        crate::notify::Why::ServiceDown,
+    );
     assert!(!failure.safe);
 }
 

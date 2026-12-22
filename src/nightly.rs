@@ -3,6 +3,7 @@
 //! steps, each in a child process, then one summary message, the result in
 //! `last-nightly` and the history.
 
+pub mod alerts;
 pub mod endstate;
 pub mod layout;
 pub mod measure;
@@ -13,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::history::History;
 use crate::lock::{Locks, Mode, PROBE_WAIT};
 use crate::log::Logger;
-use crate::notify::{Level, Notify};
+use crate::notify::{Level, Notify, Why};
 use crate::paths::Paths;
 use crate::{fsutil, reboot, timefmt};
 use jiff::tz::TimeZone;
@@ -262,6 +263,9 @@ pub struct Nightly<'a> {
     pub paths: &'a Paths,
     pub logger: &'a Logger,
     pub notify: &'a dyn Notify,
+    /// For what a step has to say: like `notify`, but alerts go into the
+    /// report of the night (V-234).
+    pub step_notify: &'a dyn Notify,
     pub history: Option<&'a History>,
     pub steps: &'a dyn Steps,
     pub locks: &'a Locks,
@@ -365,8 +369,13 @@ impl Nightly<'_> {
                     "The nightly step '{name}' was postponed again: {reason}. Nothing was done in this step."
                 ),
                 alert_from,
+                if name.ends_with("backup") {
+                    Why::DataAtRisk
+                } else {
+                    Why::ActionNeeded("axiom status")
+                },
             );
-            self.notify.notify(
+            self.step_notify.notify(
                 level,
                 &format!("AXIOM nightly step {name} postponed"),
                 &text,
@@ -515,14 +524,15 @@ impl Nightly<'_> {
                     "{} The snapshot {snapshot} of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').",
                     crate::error::sentence(&reason)
                 ),
+                Why::ActionNeeded("axiom timeshift status"),
             );
-            if level == Level::Alert {
-                self.notify
+            if level.is_alert() {
+                self.step_notify
                     .notify(level, "AXIOM Timeshift cleanup failed", &text, None);
             }
         } else {
-            self.notify.notify(
-                Level::Alert,
+            self.step_notify.notify(
+                Level::Alert(Why::DataAtRisk),
                 "AXIOM Timeshift snapshot failed",
                 &format!(
                     "{} The updates run now without a fresh way back; 'axiom timeshift status' shows the snapshots.", crate::error::sentence(&reason)
@@ -609,6 +619,10 @@ impl Nightly<'_> {
     /// add; the state of the offsite copy comes when the message is sent.
     fn all_facts(&self, facts: &str) -> String {
         let mut facts = format!("{facts}{}", self.installed_changes());
+        for (subject, text) in alerts::read(self.paths) {
+            let clean = |s: &str| s.replace(['\t', '\n', '|'], " ");
+            let _ = writeln!(facts, "alert\t{}|{}", clean(&subject), clean(&text));
+        }
         for (fact, value) in [
             (
                 "monitor_recovered",
@@ -682,7 +696,11 @@ impl Nightly<'_> {
                 self.logger.warn(
                     "Could not build the formatted nightly message; sending the plain summary.",
                 );
-                (summary.to_owned(), None)
+                let mut text = summary.to_owned();
+                for (subject, what) in alerts::read(self.paths) {
+                    let _ = write!(text, "\n\n{subject}: {what}");
+                }
+                (text, None)
             }
         }
     }
@@ -712,7 +730,7 @@ impl Nightly<'_> {
         );
         self.logger.error(&text);
         self.notify.notify(
-            Level::Alert,
+            Level::Alert(Why::DataAtRisk),
             "AXIOM: the nightly run did not run",
             &text,
             None,
@@ -746,6 +764,7 @@ impl Nightly<'_> {
         let _inherited = lock.inheritable().ok();
         // A message that still waits goes out before the next one is written.
         self.reporter().step(true);
+        alerts::flush(self.paths, self.notify, self.logger);
         self.wait_for_maintenance()?;
         let mut results = Vec::new();
         // One message per night: the steps record facts and collect their
@@ -856,13 +875,16 @@ impl Nightly<'_> {
             .map(|f| f.text.as_str())
             .collect::<Vec<_>>()
             .join(" ");
+        // V-234: what the steps had to alert about; a night with such a point
+        // is reported as an alert, whatever its steps ended with.
+        let points = alerts::read(self.paths).len();
         if reboot_pending_now {
             // Boot recovery reports the summary after the restart.
             status = Status::RebootPending;
             self.logger.info(&format!(
                 "Nightly run finished; a reboot is pending. {text}"
             ));
-            if summary.failed > 0 || !end_findings.is_empty() {
+            if summary.failed > 0 || !end_findings.is_empty() || points > 0 {
                 // The restart announcement is an info message; failed steps
                 // of this night are an alert now, not after the restart.
                 let title = if summary.failed > 0 {
@@ -870,6 +892,8 @@ impl Nightly<'_> {
                         "AXIOM nightly run finished with {} failed step(s); a reboot is pending",
                         summary.failed
                     )
+                } else if end_findings.is_empty() {
+                    format!("AXIOM nightly run needs attention ({points}); a reboot is pending")
                 } else {
                     "AXIOM nightly run left something behind; a reboot is pending".to_owned()
                 };
@@ -885,8 +909,12 @@ impl Nightly<'_> {
                     summary.failed,
                     None,
                 );
-                self.notify
-                    .notify(Level::Alert, &title, &body, html.as_deref());
+                self.notify.notify(
+                    Level::Alert(Why::DataAtRisk),
+                    &title,
+                    &body,
+                    html.as_deref(),
+                );
             }
         } else if summary.failed > 0 {
             status = Status::Failed;
@@ -908,8 +936,12 @@ impl Nightly<'_> {
                 summary.failed,
                 None,
             );
-            self.notify
-                .notify(Level::Alert, &title, &body, html.as_deref());
+            self.notify.notify(
+                Level::Alert(Why::DataAtRisk),
+                &title,
+                &body,
+                html.as_deref(),
+            );
         } else if !end_findings.is_empty() {
             // V-203: every step ended with 0, but the end state is not fine.
             status = Status::Failed;
@@ -927,8 +959,28 @@ impl Nightly<'_> {
                 0,
                 None,
             );
-            self.notify
-                .notify(Level::Alert, &title, &body, html.as_deref());
+            self.notify.notify(
+                Level::Alert(Why::DataAtRisk),
+                &title,
+                &body,
+                html.as_deref(),
+            );
+        } else if points > 0 {
+            status = Status::Ok;
+            let (body, html) = self.message(
+                &facts_text(),
+                Outcome::Warning,
+                &text,
+                &duration_text,
+                0,
+                None,
+            );
+            self.notify.notify(
+                Level::Alert(Why::DataAtRisk),
+                &format!("AXIOM nightly run completed, but needs attention ({points})"),
+                &body,
+                html.as_deref(),
+            );
         } else if summary.warned > 0 {
             // A warning is not a failed night; the alert went out when the
             // step failed, so the night's message stays in the info room.
@@ -950,7 +1002,8 @@ impl Nightly<'_> {
                 &duration_text,
             );
         }
-        if status != Status::Ok {
+        alerts::clear(self.paths);
+        if status != Status::Ok || points > 0 {
             // Their messages could not wait; the copy is told when it is there.
             let _ = self.reporter().keep(None);
         }

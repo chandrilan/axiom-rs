@@ -438,7 +438,7 @@ impl<'a> Control<'a> {
                     Ok(_) => true,
                     Err(reason) => {
                         self.env.notify.notify(
-                            crate::notify::Level::Alert,
+                            crate::notify::Level::Alert(crate::notify::Why::ServiceDown),
                             "Nextcloud AIO restart not confirmed",
                             &reason,
                             None,
@@ -456,6 +456,7 @@ impl<'a> Control<'a> {
                         "AIO is in state {other} ({}); AXIOM will not issue a start request from an unverified state.",
                         state.reason
                     ),
+                    crate::notify::Why::ServiceDown,
                 );
                 self.env
                     .notify
@@ -481,7 +482,7 @@ impl<'a> Control<'a> {
             && !crate::updates::wait_for_docker(self.env, self.sleep)
         {
             self.env.notify.notify(
-                crate::notify::Level::Alert,
+                crate::notify::Level::Alert(crate::notify::Why::ServiceDown),
                 "AXIOM Docker recovery deferred",
                 "The Docker daemon did not become responsive; managed services and AIO were not started blindly.",
                 None,

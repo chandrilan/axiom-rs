@@ -1254,6 +1254,9 @@ fn the_second_failed_night_in_a_row_is_an_alert() {
     let sent = w.notify.sent();
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert_eq!(sent[0].0, crate::notify::Level::Info);
-    assert_eq!(sent[1].0, crate::notify::Level::Alert);
-    assert!(sent[1].2.contains("2th night in a row"), "{}", sent[1].2);
+    assert_eq!(
+        sent[1].0,
+        crate::notify::Level::Alert(crate::notify::Why::DataAtRisk)
+    );
+    assert!(sent[1].2.contains("2nd night in a row"), "{}", sent[1].2);
 }

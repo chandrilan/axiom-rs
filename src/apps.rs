@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, Output, run_or_stop, stopped_reason};
 use crate::job::Env;
 use crate::lock::{Locks, Mode};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use regex::Regex;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -271,7 +271,7 @@ impl Apps<'_> {
     /// An alert leaves an incident with the facts behind it (V-116); the
     /// message names the files.
     fn notify(&self, level: Level, subject: &str, text: &str) {
-        if level == Level::Alert {
+        if level.is_alert() {
             let mut evidence =
                 crate::record::Evidence::begin(subject, self.env.logger.run_id().as_str());
             evidence.add_text("message", text);
@@ -346,6 +346,7 @@ impl Apps<'_> {
                 &format!(
                     "{reason} The Nextcloud apps were not updated; run 'axiom aio backup' first or wait for the next run."
                 ),
+                Why::ActionNeeded("axiom aio backup"),
             );
             self.notify(level, "AXIOM app updates deferred", &text);
             return Ok(());
@@ -360,6 +361,7 @@ impl Apps<'_> {
                     "AIO is not healthy and idle (state: {}; {}). The Nextcloud apps were not updated.",
                     waited.last.state, waited.last.reason
                 ),
+                Why::ActionNeeded("axiom aio status"),
             );
             self.notify(level, "AXIOM app updates deferred", &text);
             return Ok(());
@@ -371,7 +373,7 @@ impl Apps<'_> {
             Ok(list) => list,
             Err(reason) => {
                 self.notify(
-                    Level::Alert,
+                    Level::Alert(Why::ActionNeeded("axiom apps")),
                     "AXIOM app update failed",
                     &format!("{reason} Nothing was changed."),
                 );
@@ -411,7 +413,7 @@ impl Apps<'_> {
         // does the same).
         if let Err(reason) = self.finish_upgrade() {
             self.notify(
-                Level::Alert,
+                Level::Alert(Why::ServiceDown),
                 "AXIOM Nextcloud app update failed",
                 &format!("{reason} The apps may be half updated; check 'axiom aio status' and the Nextcloud log."),
             );
@@ -429,7 +431,7 @@ impl Apps<'_> {
                     format!("{stopped} ")
                 };
                 self.notify(
-                    Level::Alert,
+                    Level::Alert(Why::ActionNeeded("axiom apps")),
                     "AXIOM Nextcloud app update not confirmed",
                     &format!("{lead}The result could not be verified: {reason}"),
                 );
@@ -470,23 +472,33 @@ impl Apps<'_> {
                 let _ = write!(text, " Updated: {updated_text}.");
             }
             text.push_str(" Nextcloud is not in maintenance mode and needs no upgrade.");
-            self.notify(Level::Alert, "AXIOM Nextcloud app update failed", &text);
+            self.notify(
+                Level::Alert(Why::ActionNeeded("axiom apps")),
+                "AXIOM Nextcloud app update failed",
+                &text,
+            );
             return Err(Error::failure(stopped));
         }
-        if !remaining.is_empty() {
-            self.notify(
-                Level::Alert,
-                "AXIOM Nextcloud apps partly updated",
+        if remaining.is_empty() {
+            crate::streak::clear(self.env.paths, "apps-partly");
+        } else {
+            // V-235: the next weekly run tries them again.
+            let (level, text) = crate::streak::level(
+                self.env.paths,
+                "apps-partly",
+                self.env.now,
                 &format!(
                     "{} app update(s) did not install: {remaining_text}. The others were updated.",
                     remaining.len()
                 ),
+                Why::ActionNeeded("axiom apps"),
             );
+            self.notify(level, "AXIOM Nextcloud apps partly updated", &text);
         }
         let waited = self.wait_idle();
         if !waited.ready {
             self.notify(
-                Level::Alert,
+                Level::Alert(Why::ServiceDown),
                 "AXIOM Nextcloud apps updated, AIO not idle",
                 &format!(
                     "AIO is not healthy and idle after the app update (state: {}; {}).",

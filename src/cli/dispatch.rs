@@ -340,7 +340,10 @@ pub(super) fn dispatch(
             let (level, text) = match rest {
                 [] => (Some(crate::notify::Level::Info), None),
                 ["info", text @ ..] => (Some(crate::notify::Level::Info), text.first()),
-                ["alert", text @ ..] => (Some(crate::notify::Level::Alert), text.first()),
+                ["alert", text @ ..] => (
+                    Some(crate::notify::Level::Alert(crate::notify::Why::ServiceDown)),
+                    text.first(),
+                ),
                 [text] => (Some(crate::notify::Level::Info), Some(text)),
                 _ => (None, None),
             };

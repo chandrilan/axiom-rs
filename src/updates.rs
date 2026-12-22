@@ -19,7 +19,7 @@ mod versions;
 use crate::exec::{Command, LogOptions, Output, run_logged, run_or_stop, tail_lines};
 use crate::job::Env;
 use crate::lock::Locks;
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use crate::services::Managed;
 use crate::state::RunState;
@@ -370,6 +370,7 @@ impl<'a> Updates<'a> {
         detail: &str,
         message: &str,
         settled: bool,
+        why: Why,
     ) -> crate::job::RunFailure {
         self.incident(&format!("{title}: {detail}"));
         let marker = if settled {
@@ -377,9 +378,12 @@ impl<'a> Updates<'a> {
         } else {
             "The run marker is retained for recovery."
         };
-        self.env
-            .notify
-            .notify(Level::Alert, title, &format!("{detail} {marker}"), None);
+        self.env.notify.notify(
+            Level::Alert(why),
+            title,
+            &format!("{detail} {marker}"),
+            None,
+        );
         crate::job::RunFailure {
             error: crate::error::Error::failure(message),
             safe: settled,

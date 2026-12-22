@@ -305,7 +305,10 @@ fn a_test_run_forces_the_path_but_blockers_still_block() {
     let (level, title, text) = sent.last().unwrap();
     assert_eq!(
         (*level, title.as_str()),
-        (Level::Alert, "AXIOM reboot blocked")
+        (
+            Level::Alert(crate::notify::Why::ActionNeeded("axiom reboot evaluate")),
+            "AXIOM reboot blocked"
+        )
     );
     assert!(
         text.starts_with("A reboot is required (manual test), but critical errors prevent it: "),

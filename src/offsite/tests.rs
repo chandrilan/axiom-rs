@@ -716,6 +716,7 @@ fn a_refusal_on_the_second_day_in_a_row_is_an_alert() {
         NOW - 86_400,
         "yesterday",
         2,
+        crate::notify::Why::DataAtRisk,
     );
     assert!(rig.serve().is_err());
     assert_eq!(

@@ -15,7 +15,7 @@ use crate::error::Result;
 use crate::exec::{Command, LogOptions, run_logged};
 use crate::fsutil;
 use crate::job::Env;
-use crate::notify::Level;
+use crate::notify::Why;
 use crate::selfupdate::Fetch;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -264,8 +264,14 @@ impl<'a> Mirror<'a> {
             crate::streak::clear(self.env.paths, "github-mirror");
         } else {
             // V-230: GitHub is reachable again tomorrow; the third day alerts.
-            let (level, text) = crate::streak::level(self.env.paths, "github-mirror", now, reason);
-            if level == Level::Alert {
+            let (level, text) = crate::streak::level(
+                self.env.paths,
+                "github-mirror",
+                now,
+                reason,
+                Why::DataAtRisk,
+            );
+            if level.is_alert() {
                 self.env
                     .notify
                     .notify(level, "AXIOM GitHub mirror failed", &text, None);

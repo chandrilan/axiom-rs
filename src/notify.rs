@@ -60,18 +60,38 @@ const MAIL_FOOTER: &str = "(Sent by e-mail because the Matrix delivery failed.)"
 pub enum Level {
     /// Goes to the silent info room.
     Info,
-    /// Goes to the alert room, never collected.
-    Alert,
+    /// Goes to the alert room, with the reason why it cannot be less; from a
+    /// nightly step into the report, unless something is down (V-234).
+    Alert(Why),
     /// Goes to the room of the version watcher (`MATRIX_ROOM_VERSIONS`;
     /// the info room if none is set, V-229), never collected.
     Versions,
 }
 
+/// Why a message is an alert (V-235). Whatever fits none of these is an info
+/// message or a line of the nightly report; what resolves itself goes through
+/// [`crate::streak`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// A backup, a copy or a disk is not as it should be.
+    DataAtRisk,
+    /// Something people use does not run, or may not run.
+    ServiceDown,
+    /// Only the operator can go on; the command to start with.
+    ActionNeeded(&'static str),
+}
+
 impl Level {
+    /// Whether it is an alert, for whatever reason.
+    #[must_use]
+    pub fn is_alert(self) -> bool {
+        matches!(self, Self::Alert(_))
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Info => "INFO",
-            Self::Alert => "ALERT",
+            Self::Alert(_) => "ALERT",
             Self::Versions => "VERSIONS",
         }
     }
@@ -357,6 +377,7 @@ impl Notify for RecordingNotify {
 
 type Sleep = Box<dyn Fn(Duration) + Send + Sync>;
 type NightlySink = Box<dyn Fn(&str, &str) + Send + Sync>;
+type AlertSink = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
 type Journal = Box<dyn Fn(Level, &str, Channel) + Send + Sync>;
 
 enum DampingAnswer {
@@ -463,6 +484,7 @@ pub struct Notifier<'a> {
     counter: AtomicU32,
     matrix_stopped: AtomicBool,
     nightly_sink: Option<NightlySink>,
+    alert_sink: Option<AlertSink>,
     damping: Option<Damping>,
     journal: Option<Journal>,
 }
@@ -470,7 +492,7 @@ pub struct Notifier<'a> {
 /// V-157, V-231: the same alert (subject and first line) is sent once in this
 /// time; what repeats meanwhile is a line in the nightly report.
 const DAMPING_WINDOW: i64 = 7 * 24 * 3600;
-/// Alerts about data and restarts repeat daily; a little less than a day, so
+/// Data at risk and a service that is down repeat daily; a little less than a day, so
 /// that the same step of the next night is never just too early.
 const DAMPING_WINDOW_DATA: i64 = 20 * 3600;
 /// An entry nobody repeated for this long is forgotten.
@@ -479,27 +501,15 @@ const DAMPING_FORGET: i64 = 14 * 24 * 3600;
 const SUPPRESSED_FILE: &str = "alert-suppressed";
 
 /// How long the same alert stays quiet; `None`: never.
-fn damping_window(subject: &str) -> Option<i64> {
+fn damping_window(why: Why, subject: &str) -> Option<i64> {
     const ALWAYS: [&str; 2] = ["AXIOM nightly run", "AXIOM test message"];
-    const DAILY: [&str; 9] = [
-        "AXIOM backup",
-        "AXIOM Borg",
-        "AXIOM boot recovery",
-        "AXIOM detected an unplanned reboot",
-        "AXIOM storage forecast",
-        "AXIOM could not restore",
-        "AXIOM: the nightly run did not run",
-        "Nextcloud AIO backup",
-        "Offsite",
-    ];
-    let any = |list: &[&str]| list.iter().any(|p| subject.starts_with(p));
-    if any(&ALWAYS) {
-        None
-    } else if any(&DAILY) {
-        Some(DAMPING_WINDOW_DATA)
-    } else {
-        Some(DAMPING_WINDOW)
+    if ALWAYS.iter().any(|p| subject.starts_with(p)) {
+        return None;
     }
+    Some(match why {
+        Why::DataAtRisk | Why::ServiceDown => DAMPING_WINDOW_DATA,
+        Why::ActionNeeded(_) => DAMPING_WINDOW,
+    })
 }
 
 /// The alerts held back since the last call, as `a, b (3 times)`; the file is
@@ -564,6 +574,7 @@ impl<'a> Notifier<'a> {
             counter: AtomicU32::new(0),
             matrix_stopped: AtomicBool::new(false),
             nightly_sink: None,
+            alert_sink: None,
             damping: None,
             journal: None,
         }
@@ -619,6 +630,18 @@ impl<'a> Notifier<'a> {
         self
     }
 
+    /// In a nightly step, alerts are handed to `sink` for the report (V-234);
+    /// its answer `false` means it could not keep them. A service that is
+    /// down and `notify_direct` still go out at once.
+    #[must_use]
+    pub fn with_alert_sink(
+        mut self,
+        sink: impl Fn(&str, &str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.alert_sink = Some(Box::new(sink));
+        self
+    }
+
     /// Tells the notifier that AXIOM stopped the Matrix stack itself: mail
     /// is used at once, without waiting and without a warning.
     pub fn set_matrix_stopped(&self, stopped: bool) {
@@ -648,7 +671,7 @@ impl<'a> Notifier<'a> {
         // V-160: what fails because the operator stopped the run is an
         // interruption with a state, not a fault.
         let (subject, text, html) = match crate::signals::pending() {
-            Some(signal) if level == Level::Alert => (
+            Some(signal) if level.is_alert() => (
                 if subject.contains(" failed") {
                     subject.replacen(" failed", " interrupted", 1)
                 } else {
@@ -669,16 +692,21 @@ impl<'a> Notifier<'a> {
             sink(&subject, &text);
             return Channel::Nightly;
         }
-        if level == Level::Alert {
+        if level.is_alert() {
             ALERTS_SENT.fetch_add(1, Ordering::Relaxed);
         }
         let mut text = text;
+        if let Level::Alert(Why::ActionNeeded(command)) = level
+            && !text.contains(command)
+        {
+            let _ = write!(text, "\n\nTo do: {command}");
+        }
         let mut damped_key = None;
         // The monitor has its own damping (threshold, reminder interval).
-        if level == Level::Alert
+        if let Level::Alert(why) = level
             && !subject.starts_with("Monitoring:")
             && let Some(damping) = &self.damping
-            && let Some(window) = damping_window(&subject)
+            && let Some(window) = damping_window(why, &subject)
         {
             match damping.check(window, &subject, &text) {
                 DampingAnswer::Suppress(count) => {
@@ -697,6 +725,17 @@ impl<'a> Notifier<'a> {
                     damped_key = Some(key);
                 }
             }
+        }
+        if collect
+            && let Level::Alert(why) = level
+            && why != Why::ServiceDown
+            && let Some(sink) = &self.alert_sink
+            && sink(&subject, &text)
+        {
+            if let (Some(damping), Some(key)) = (&self.damping, damped_key) {
+                damping.sent(&key);
+            }
+            return Channel::Nightly;
         }
         let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let channel = self.send_everywhere(level, &subject, &text, html.as_deref(), number);
@@ -731,7 +770,7 @@ impl<'a> Notifier<'a> {
         }
         // V-194: Matrix and mail hang on the same server; an alert that
         // neither carried goes to the independent push stage.
-        if level == Level::Alert && self.send_push(subject, text) {
+        if level.is_alert() && self.send_push(subject, text) {
             return Channel::Push;
         }
         self.keep_undelivered(level, subject, text, number);
@@ -810,7 +849,7 @@ impl<'a> Notifier<'a> {
         }
         let room = match level {
             Level::Info => &self.settings.room_info,
-            Level::Alert => &self.settings.room_alert,
+            Level::Alert(_) => &self.settings.room_alert,
             Level::Versions if self.settings.room_versions.is_empty() => &self.settings.room_info,
             Level::Versions => &self.settings.room_versions,
         };

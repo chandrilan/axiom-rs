@@ -21,7 +21,7 @@ use crate::exec::{
     Command, LogOptions, NETWORK_PAUSES, Output, Status, failure_reason, retry_network, run_or_stop,
 };
 use crate::job::{Env, RunFailure};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -340,8 +340,9 @@ fn report_pull_failures(env: &Env<'_>, failed: &[String], pulled: usize) -> Resu
         &format!(
             "Not pulled: {named}. The other {pulled} project(s) are updated as usual; the listed ones stay on their old images until the next night."
         ),
+        Why::ActionNeeded("docker compose ls"),
     );
-    if level == Level::Alert || !env.facts.active() {
+    if level.is_alert() || !env.facts.active() {
         env.notify
             .notify(level, "AXIOM could not pull some images", &text, None);
     }
@@ -383,7 +384,7 @@ fn warn_skipped(env: &Env<'_>, skipped: &[(String, String)]) {
         "Running Compose projects that cannot be updated: {list}."
     ));
     env.notify.notify(
-        Level::Alert,
+        Level::Alert(Why::ActionNeeded("docker compose ls")),
         "AXIOM container update skipped projects",
         &format!(
             "These running Compose projects are not updated: {list}. Fix the file, or put the file on `updates.exclude` in config.toml."
@@ -462,7 +463,7 @@ impl Updates<'_> {
             "No container of these Compose files was found by its label, so they were not checked: {list}."
         ));
         self.env.notify.notify(
-            Level::Alert,
+            Level::Alert(Why::ActionNeeded("docker compose ls")),
             "AXIOM container check saw no container",
             &format!(
                 "After the update no container carrying the label of these Compose files was found, so their health was not checked: {list}. Check the path spelling of the file (symlink, different -f path) or the stack by hand."
@@ -533,7 +534,7 @@ impl Updates<'_> {
                 if reverted.failed.is_empty() {
                     Level::Info
                 } else {
-                    Level::Alert
+                    Level::Alert(Why::ActionNeeded("docker compose ls"))
                 },
                 "AXIOM container update skipped: no backup from today",
                 &format!(
@@ -607,6 +608,11 @@ impl Updates<'_> {
             &format!("{} {outcome}", crate::error::sentence(&reason)),
             &format!("The container update failed its checks: {reason}. {outcome}"),
             settled && reverted.failed.is_empty(),
+            if reverted.failed.is_empty() {
+                Why::ActionNeeded("docker compose ls")
+            } else {
+                Why::ServiceDown
+            },
         ))
     }
 

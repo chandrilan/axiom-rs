@@ -177,6 +177,7 @@ impl Updates<'_> {
                 &crate::error::sentence(&reason),
                 &format!("CrowdSec hub maintenance failed: {reason}"),
                 self.world_is_settled(),
+                crate::notify::Why::ActionNeeded("axiom status"),
             ));
         }
         self.phase("image-prune");
@@ -188,6 +189,7 @@ impl Updates<'_> {
                 &crate::error::sentence(&reason),
                 &format!("Post-update endpoint health checks failed: {reason}"),
                 false,
+                crate::notify::Why::ServiceDown,
             ));
         }
         self.wordpress_check();

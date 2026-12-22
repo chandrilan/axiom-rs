@@ -83,6 +83,7 @@ impl Rig {
             paths: &self.bench.paths,
             logger: &self.bench.logger,
             notify: &self.bench.notify,
+            step_notify: &self.bench.notify,
             history: Some(&self.bench.history),
             steps: &self.steps,
             locks: &self.locks,
@@ -182,10 +183,7 @@ fn a_running_full_repository_check_postpones_the_steps_that_need_it_quietly() {
     let names: Vec<String> = rig.calls().iter().map(|c| c.join(" ")).collect();
     assert_eq!(names, ["updates pull", "timeshift snapshot"]);
     let sent = rig.bench.notify.sent();
-    assert!(
-        sent.iter().all(|(level, ..)| *level != Level::Alert),
-        "{sent:?}"
-    );
+    assert!(sent.iter().all(|(level, ..)| !level.is_alert()), "{sent:?}");
     // V-204: its own line with the count, not an "ok"
     assert!(
         sent[0].2.contains("⏸ backup postponed (night 1)"),
@@ -212,7 +210,7 @@ fn a_backup_that_is_postponed_a_second_night_in_a_row_is_an_alert() {
             .notify
             .sent()
             .iter()
-            .all(|(level, ..)| *level != Level::Alert),
+            .all(|(level, ..)| !level.is_alert()),
         "the first night is quiet"
     );
     rig.clock.fetch_add(86_400, Ordering::Relaxed);
@@ -222,7 +220,7 @@ fn a_backup_that_is_postponed_a_second_night_in_a_row_is_an_alert() {
         .notify
         .sent()
         .into_iter()
-        .filter(|(level, ..)| *level == Level::Alert)
+        .filter(|(level, ..)| level.is_alert())
         .map(|(_, title, _)| title)
         .collect();
     assert_eq!(
@@ -239,7 +237,7 @@ fn a_backup_that_is_postponed_a_second_night_in_a_row_is_an_alert() {
         .notify
         .sent()
         .into_iter()
-        .filter(|(level, title, _)| *level == Level::Alert && title.contains("updates"))
+        .filter(|(level, title, _)| level.is_alert() && title.contains("updates"))
         .map(|(_, title, _)| title)
         .collect();
     assert_eq!(third, ["AXIOM nightly step updates postponed"]);
@@ -315,7 +313,7 @@ fn a_failed_step_does_not_stop_the_night_and_the_alert_names_the_count() {
     assert_eq!(
         (sent[0].0, sent[0].1.as_str()),
         (
-            Level::Alert,
+            Level::Alert(crate::notify::Why::DataAtRisk),
             "AXIOM nightly run finished with 1 failed step(s)"
         )
     );
@@ -365,7 +363,10 @@ fn a_failed_timeshift_step_alerts_at_once_but_the_night_stays_ok() {
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert_eq!(
         (sent[0].0, sent[0].1.as_str()),
-        (Level::Alert, "AXIOM Timeshift snapshot failed")
+        (
+            Level::Alert(crate::notify::Why::DataAtRisk),
+            "AXIOM Timeshift snapshot failed"
+        )
     );
     assert_eq!(
         sent[0].2,
@@ -411,7 +412,7 @@ fn a_failed_cleanup_with_a_snapshot_alerts_on_the_third_night_and_without_reason
     assert_eq!(
         sent[0].2,
         format!(
-            "exit status 2, see {log}. The snapshot 2026-12-10_03-00-01 of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').\n\nThis is the 3th night in a row."
+            "exit status 2, see {log}. The snapshot 2026-12-10_03-00-01 of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').\n\nThis is the 3rd night in a row."
         )
     );
 }
@@ -602,7 +603,7 @@ fn a_maintenance_run_that_ends_in_time_does_not_spoil_the_night() {
     release.join().unwrap();
     assert_ne!(status, Status::Failed);
     assert!(
-        rig.bench.notify.sent().iter().all(|m| m.0 != Level::Alert),
+        rig.bench.notify.sent().iter().all(|m| !m.0.is_alert()),
         "no alert: {:?}",
         rig.bench.notify.sent()
     );
@@ -744,7 +745,7 @@ fn a_failed_step_before_the_reboot_is_an_alert_at_once() {
     assert_eq!(nightly.run().unwrap(), Status::RebootPending);
     let sent = rig.bench.notify.sent();
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(sent[0].0, Level::Alert(crate::notify::Why::DataAtRisk));
     assert_eq!(
         sent[0].1,
         "AXIOM nightly run finished with 1 failed step(s); a reboot is pending"
@@ -763,7 +764,7 @@ fn a_reboot_step_that_failed_leaves_no_pending_night_even_with_its_marker() {
     assert_eq!(nightly.run().unwrap(), Status::Failed);
     let sent = rig.bench.notify.sent();
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(sent[0].0, Level::Alert(crate::notify::Why::DataAtRisk));
 }
 
 #[test]
@@ -801,6 +802,72 @@ fn a_good_night_waits_for_the_offsite_copy_and_a_failed_one_does_not() {
     failed.nightly(false).run().unwrap();
     let sent = failed.bench.notify.sent();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(sent[0].0, Level::Alert(crate::notify::Why::DataAtRisk));
     assert!(failed.bench.paths.state_dir().join("night-report").exists());
+}
+
+// --- one night, one alert (V-234) -----------------------------------------
+
+/// A step script that alerts like a real step does.
+fn alerting(step: &'static str, status: i32) -> impl Fn(&[&str], &[(String, String)]) -> i32 {
+    move |args, env| {
+        if args[0] != step {
+            return 0;
+        }
+        let facts = env_value(env, "AXIOM_NIGHTLY_FACTS").expect("facts file");
+        let root = facts.split("/run/").next().unwrap().to_owned();
+        let paths = Paths::with_root(root);
+        assert!(alerts::add(
+            &paths,
+            "AXIOM Borg backup failed",
+            "status 2 | see\nthe log"
+        ));
+        status
+    }
+}
+
+#[test]
+fn a_failed_step_and_its_reason_are_one_alert() {
+    let rig = rig(alerting("backup", 1));
+    assert_eq!(rig.nightly(false).run().unwrap(), Status::Failed);
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].0.is_alert());
+    assert!(
+        sent[0]
+            .2
+            .contains("■ AXIOM Borg backup failed\nstatus 2   see the log"),
+        "{}",
+        sent[0].2
+    );
+    assert!(alerts::read(&rig.bench.paths).is_empty(), "told once");
+}
+
+#[test]
+fn a_night_whose_steps_ended_well_but_alerted_is_an_alert() {
+    let rig = rig(alerting("updates", 0));
+    assert_eq!(rig.nightly(false).run().unwrap(), Status::Ok);
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].0.is_alert());
+    assert_eq!(
+        sent[0].1,
+        "AXIOM nightly run completed, but needs attention (1)"
+    );
+    assert!(sent[0].2.contains("■ AXIOM Borg backup failed"));
+}
+
+#[test]
+fn what_a_broken_off_night_collected_is_told_by_the_next_one() {
+    let rig = rig(|_, _| 0);
+    assert!(alerts::add(
+        &rig.bench.paths,
+        "AXIOM Borg backup failed",
+        "x"
+    ));
+    rig.nightly(false).run().unwrap();
+    let sent = rig.bench.notify.sent();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0].1, "AXIOM nightly run broke off before its report");
+    assert_eq!(sent[1].0, Level::Info);
 }

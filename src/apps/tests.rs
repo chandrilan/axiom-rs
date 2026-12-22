@@ -323,7 +323,7 @@ fn an_app_that_stays_pending_is_a_partial_update() {
             crate::testing::headline(&sent[1].2)
         ),
         (
-            Level::Alert,
+            Level::Info,
             "AXIOM Nextcloud apps partly updated",
             "1 app update(s) did not install: deck. The others were updated."
         )

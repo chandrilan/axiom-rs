@@ -9,7 +9,7 @@
 
 use crate::exec::{Command, Runner};
 use crate::fsutil;
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::paths::Paths;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -150,7 +150,7 @@ pub fn foreign_notice(paths: &Paths, now: i64, reason: &str) -> Option<(Level, S
     let (wanted, level, message) = if held >= FOREIGN_ALERT {
         (
             2,
-            Level::Alert,
+            Level::Alert(Why::DataAtRisk),
             format!(
                 "{reason}. It has lasted {} h; something may hang.",
                 held / 3600
@@ -229,7 +229,7 @@ mod tests {
         assert!(text.contains("Still waiting after 7 h"), "{text}");
         assert!(foreign_notice(&paths, t + 8 * 3600, "x").is_none());
         let (level, text) = foreign_notice(&paths, t + 25 * 3600, "x").unwrap();
-        assert_eq!(level, Level::Alert);
+        assert_eq!(level, Level::Alert(crate::notify::Why::DataAtRisk));
         assert!(text.contains("may hang"), "{text}");
         clear_foreign(&paths);
         assert!(

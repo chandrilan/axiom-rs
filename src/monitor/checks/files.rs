@@ -332,8 +332,28 @@ pub fn health(ctx: &Ctx) -> Vec<CheckResult> {
         .collect()
 }
 
+/// Seconds before the nightly run in which a Borg mount is in the way.
+const MOUNT_WARN_AHEAD: i64 = 2 * 3600;
+/// Seconds after which a Borg mount is forgotten rather than in use.
+const MOUNT_FORGOTTEN: i64 = 24 * 3600;
+
+/// Whether the nightly run starts within the next `seconds`.
+fn nightly_within(ctx: &Ctx, seconds: i64) -> bool {
+    let local = |at: i64| {
+        jiff::Timestamp::from_second(at)
+            .ok()
+            .map(|t| ctx.zone.to_datetime(t))
+    };
+    let (Some(now), Some(end)) = (local(ctx.now), local(ctx.now + seconds)) else {
+        return false;
+    };
+    let conf = crate::tick::conf::Config::load(&ctx.paths);
+    crate::schedule::next_slot(&conf.job("nightly").expr, now).is_some_and(|slot| slot <= end)
+}
+
 /// V-139: a Borg mount that stays keeps the repository locked for writers
-/// and the next backup waits for it.
+/// and the next backup waits for it. V-233: it was made on purpose
+/// (`axiom restore mount`), so it is an alert only when it gets in the way.
 fn restore_mount(ctx: &Ctx) -> CheckResult {
     let key = "backup:restore-mount";
     let mounts = fs::read_to_string(ctx.paths.proc_dir().join("mounts")).unwrap_or_default();
@@ -352,6 +372,11 @@ fn restore_mount(ctx: &Ctx) -> CheckResult {
                 found.join(", ")
             ),
         )
+        .quiet_for(if nightly_within(ctx, MOUNT_WARN_AHEAD) {
+            0
+        } else {
+            MOUNT_FORGOTTEN
+        })
     }
 }
 

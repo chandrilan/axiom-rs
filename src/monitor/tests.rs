@@ -123,7 +123,7 @@ fn reminder_after_the_remind_period_and_recovery() {
     reporter(NOW).report(&mut store, &eval);
     let sent = bench.notify.sent();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].0, Level::Alert);
+    assert_eq!(sent[0].0, Level::Alert(crate::notify::Why::DataAtRisk));
     assert_eq!(sent[0].1, "Monitoring: mount /srv");
     assert!(sent[0].2.contains(
         "New problems:\n  - mount /srv: the systemd unit is not active (since 10.12. 11:38)"
@@ -1922,7 +1922,7 @@ fn version_findings_go_out_on_their_own_and_do_not_mix_with_alarms() {
     reporter(NOW).report(&mut store, &eval);
     let sent = bench.notify.sent();
     assert_eq!(sent.len(), 2, "{sent:#?}");
-    let alarm = sent.iter().find(|m| m.0 == Level::Alert).unwrap();
+    let alarm = sent.iter().find(|m| m.0.is_alert()).unwrap();
     assert!(!alarm.2.contains("Immich"), "{}", alarm.2);
     let versions = sent.iter().find(|m| m.0 == Level::Versions).unwrap();
     assert!(
@@ -2172,6 +2172,39 @@ fn a_borg_mount_that_stays_is_reported_by_the_monitor() {
     let results = run_checks(&b, false);
     let text = detail(&results, "backup:restore-mount");
     assert!(text.contains("/mnt/stand.parts/a"), "{text}");
+}
+
+#[test]
+fn a_borg_mount_is_an_alert_only_when_it_gets_in_the_way() {
+    // V-233: NOW is 11:38 local time, the nightly run starts at 03:00.
+    let b = server();
+    b.write(
+        "proc/mounts",
+        "borgfs /mnt/stand.parts/a fuse.borgfs ro,nosuid 0 0\n",
+    );
+    let conf = crate::tick::conf::Config::file(&b.paths);
+    std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
+    std::fs::write(conf, "nightly = 03:00\n").unwrap();
+    let at = |now: i64| {
+        let results = checks::collect(&context(&b, now, false));
+        find(&results, "backup:restore-mount").clone()
+    };
+    let three = NOW + 15 * 3600 + 22 * 60 - 20;
+    assert!(at(NOW).quiet_for > 0 && !at(NOW).ok);
+    assert!(at(three - 3 * 3600).quiet_for > 0);
+    assert_eq!(at(three - 3600).quiet_for, 0);
+    // Quiet for as long as it is short, shown all the same.
+    let quiet = Bench::new();
+    let mut store = Store::default();
+    let settings = Settings::default();
+    let mount = [at(NOW)];
+    for i in 0..144 {
+        cycle(&quiet, &mut store, &settings, &mount, NOW + i * 600);
+    }
+    assert!(quiet.notify.sent().is_empty());
+    assert!(store.entries()["backup:restore-mount"].open());
+    cycle(&quiet, &mut store, &settings, &mount, NOW + 144 * 600);
+    assert_eq!(quiet.notify.sent().len(), 1);
 }
 
 #[test]

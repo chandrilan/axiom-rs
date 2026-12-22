@@ -13,7 +13,7 @@ use crate::exec::{Command, LogOptions, Output, run_or_stop, stopped_reason, tail
 use crate::fsutil::write_atomic;
 use crate::job::Env;
 use crate::lock::{Locks, Mode as LockMode};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use serde_json::json;
 use std::fmt::Write as _;
@@ -821,16 +821,22 @@ impl<'a> BorgCheck<'a> {
         }
         if failed {
             env.notify.notify(
-                Level::Alert,
+                Level::Alert(Why::DataAtRisk),
                 &format!("AXIOM Borg check ({mode}) found a problem"),
                 &text,
                 None,
             );
         } else if deferred {
             // V-230: a busy repository is free again next time.
-            let (level, text) =
-                crate::streak::level_after(env.paths, DEFERRED_KEY, env.now, &text, 2);
-            if level == Level::Info {
+            let (level, text) = crate::streak::level_after(
+                env.paths,
+                DEFERRED_KEY,
+                env.now,
+                &text,
+                2,
+                Why::DataAtRisk,
+            );
+            if !level.is_alert() {
                 crate::notify::note_known_failure();
             }
             env.notify.notify(

@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, run_logged};
 use crate::fsutil::write_atomic;
 use crate::job::Env;
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::timefmt::format_epoch;
 use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
@@ -283,7 +283,7 @@ impl Tools<'_> {
                 None,
             );
             env.notify.notify(
-                Level::Alert,
+                Level::Alert(Why::ActionNeeded("axiom tools status")),
                 "AXIOM tool check found a problem",
                 &format!("{problems}{}", raised.note()),
                 None,

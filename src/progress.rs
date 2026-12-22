@@ -15,7 +15,7 @@
 use crate::backup::borg_size;
 use crate::fsutil::write_atomic;
 use crate::job::Env;
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::paths::Paths;
 use crate::recovery::boot;
 use std::fmt::Write as _;
@@ -259,8 +259,8 @@ pub fn watch<T>(env: &Env<'_>, spec: &Spec<'_>, work: impl FnOnce() -> T) -> T {
                         None,
                         Some(&seen.line),
                     );
-                    env.notify.notify(
-                        Level::Alert,
+                    env.notify.notify_direct(
+                        Level::Alert(Why::ActionNeeded("axiom status")),
                         "AXIOM: a long call shows no progress",
                         &format!(
                             "{summary}. The call goes on and is not cancelled; look at it if it stays like this."

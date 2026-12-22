@@ -6,7 +6,7 @@
 //! into text and Matrix HTML.
 
 use crate::nightly::layout::{BLUE, GREEN, GREY, RED, YELLOW, escape, font};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use std::fmt::Write as _;
 
 /// The sign of an all-clear: it goes to the info room, like the recoveries of
@@ -71,7 +71,11 @@ pub fn layout(raw: &str, hostname: &str, stamp: &str) -> Option<Message> {
     let _ = write!(html, "<hr/>{}", font(GREY, &escape(&meta)));
     let _ = write!(text, "\n{meta}");
     Some(Message {
-        level: if all_clear { Level::Info } else { Level::Alert },
+        level: if all_clear {
+            Level::Info
+        } else {
+            Level::Alert(Why::DataAtRisk)
+        },
         subject: subject.to_owned(),
         text,
         html,
@@ -90,7 +94,7 @@ mod tests {
             "2026-12-21 05:07",
         )
         .unwrap();
-        assert_eq!(m.level, Level::Alert);
+        assert_eq!(m.level, Level::Alert(crate::notify::Why::DataAtRisk));
         assert_eq!(m.subject, "Offsite backup");
         assert_eq!(
             m.text,

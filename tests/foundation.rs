@@ -84,7 +84,12 @@ fn a_failed_run_leaves_a_marker_blocks_the_next_run_and_is_reported_by_mail() {
         paths.undelivered_dir(),
     )
     .with_sleep(|_| {});
-    let channel = notifier.notify(Level::Alert, "Backup failed", "borg exited with 2", None);
+    let channel = notifier.notify(
+        Level::Alert(axiom::notify::Why::DataAtRisk),
+        "Backup failed",
+        "borg exited with 2",
+        None,
+    );
     assert_eq!(channel, Channel::Mail);
 
     // The process ends with a failure that is not known to be safe.

@@ -5,7 +5,7 @@ use super::{CheckResult, Settings};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::log::Logger;
-use crate::notify::{Channel, Level, Notify};
+use crate::notify::{Channel, Level, Notify, Why};
 use crate::paths::Paths;
 use crate::timefmt::format_epoch;
 use jiff::tz::TimeZone;
@@ -281,7 +281,7 @@ impl Store {
                 continue;
             }
             entry.recovered = 0;
-            if result.told {
+            if result.told || now - entry.first < result.quiet_for {
                 if entry.alerted == 0 {
                     entry.alerted = now;
                 }
@@ -341,6 +341,19 @@ fn split_versions(eval: &Evaluation) -> (Evaluation, Evaluation) {
         }
     };
     (part(true), part(false))
+}
+
+/// Why the problems of `eval` are an alert.
+fn reason(store: &Store, eval: &Evaluation) -> Why {
+    let risk = eval.new.iter().chain(&eval.remind).any(|key| {
+        let detail = store.entries.get(key).map_or("", |e| e.detail.as_str());
+        at_risk(key, detail)
+    });
+    if risk {
+        Why::DataAtRisk
+    } else {
+        Why::ServiceDown
+    }
 }
 
 /// What reporting needs.
@@ -550,7 +563,7 @@ impl Reporter<'_> {
         let (alert_level, recovery_level) = if versions {
             (Level::Versions, Level::Versions)
         } else {
-            (Level::Alert, Level::Info)
+            (Level::Alert(reason(store, eval)), Level::Info)
         };
         // V-163: a consequence of a cause that is already reported and still
         // open says nothing new; it counts as reported and gets no message.

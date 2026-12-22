@@ -108,7 +108,12 @@ fn notifier(f: &Fixture) -> Notifier<'_> {
 #[test]
 fn matrix_success_sends_one_request_with_the_documented_shape() {
     let f = fixture(FakeHttp::with(vec![Ok(200)]));
-    let channel = notifier(&f).notify(Level::Alert, "Backup failed", "See the log.\nLine 2", None);
+    let channel = notifier(&f).notify(
+        Level::Alert(Why::DataAtRisk),
+        "Backup failed",
+        "See the log.\nLine 2",
+        None,
+    );
     assert_eq!(channel, Channel::Matrix);
     let requests = f.http.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
@@ -205,7 +210,7 @@ fn after_three_failed_attempts_mail_takes_over() {
     ]));
     f.runner.push(Output::exited(0, "", ""));
     assert_eq!(
-        notifier(&f).notify(Level::Alert, "Disk full", "details", None),
+        notifier(&f).notify(Level::Alert(Why::DataAtRisk), "Disk full", "details", None),
         Channel::Mail
     );
     assert_eq!(f.http.requests.lock().unwrap().len(), 3);
@@ -257,7 +262,7 @@ fn an_alert_that_matrix_and_mail_both_missed_goes_to_the_push_stage() {
     f.runner.push(Output::exited(1, "", ""));
     let n = push_notifier(&f);
     assert_eq!(
-        n.notify(Level::Alert, "Disk full", "details", None),
+        n.notify(Level::Alert(Why::DataAtRisk), "Disk full", "details", None),
         Channel::Push
     );
     let pushes = f.http.pushes.lock().unwrap();
@@ -278,7 +283,7 @@ fn an_info_message_never_uses_the_push_stage_and_a_failed_push_is_saved() {
     assert_eq!(n.notify(Level::Info, "Hello", "text", None), Channel::None);
     assert!(f.http.pushes.lock().unwrap().is_empty());
     assert_eq!(
-        n.notify(Level::Alert, "Disk full", "details", None),
+        n.notify(Level::Alert(Why::DataAtRisk), "Disk full", "details", None),
         Channel::None
     );
     assert_eq!(f.http.pushes.lock().unwrap().len(), 1);
@@ -289,7 +294,12 @@ fn an_info_message_never_uses_the_push_stage_and_a_failed_push_is_saved() {
 fn when_nothing_works_the_message_is_saved_and_an_error_is_logged() {
     let f = fixture(FakeHttp::with(vec![Ok(404)]));
     f.runner.push(Output::exited(1, "", ""));
-    let channel = notifier(&f).notify(Level::Alert, "Lost\nsubject", "body text", None);
+    let channel = notifier(&f).notify(
+        Level::Alert(Why::DataAtRisk),
+        "Lost\nsubject",
+        "body text",
+        None,
+    );
     assert_eq!(channel, Channel::None);
     let file = f.dir.path().join("undelivered/20261210T030000-7-1.txt");
     assert_eq!(
@@ -343,7 +353,10 @@ fn nightly_collects_info_but_alerts_go_out_immediately() {
     );
     assert!(f.http.requests.lock().unwrap().is_empty());
     assert_eq!(collected.lock().unwrap().len(), 1);
-    assert_eq!(n.notify(Level::Alert, "Broken", "x", None), Channel::Matrix);
+    assert_eq!(
+        n.notify(Level::Alert(Why::DataAtRisk), "Broken", "x", None),
+        Channel::Matrix
+    );
 }
 
 #[test]
@@ -357,13 +370,23 @@ fn the_same_alert_goes_out_once_a_week_and_the_next_one_tells_the_count() {
     });
     let text = "refused: /srv/export/x is missing";
     assert_eq!(
-        n.notify(Level::Alert, "AXIOM offsite refused", text, None),
+        n.notify(
+            Level::Alert(Why::ActionNeeded("axiom offsite check")),
+            "AXIOM offsite refused",
+            text,
+            None
+        ),
         Channel::Matrix
     );
     for minutes in [5, 65, 125] {
         clock.store(1_000_000 + minutes * 60, Ordering::Relaxed);
         assert_ne!(
-            n.notify(Level::Alert, "AXIOM offsite refused", text, None),
+            n.notify(
+                Level::Alert(Why::ActionNeeded("axiom offsite check")),
+                "AXIOM offsite refused",
+                text,
+                None
+            ),
             Channel::None,
             "counts as delivered"
         );
@@ -372,7 +395,7 @@ fn the_same_alert_goes_out_once_a_week_and_the_next_one_tells_the_count() {
     // Another cause under the same subject is not hidden.
     assert_eq!(
         n.notify(
-            Level::Alert,
+            Level::Alert(Why::ActionNeeded("axiom offsite check")),
             "AXIOM offsite refused",
             "refused: disk full",
             None
@@ -382,7 +405,12 @@ fn the_same_alert_goes_out_once_a_week_and_the_next_one_tells_the_count() {
     // A week later the alert comes again and says how often it was held back.
     clock.store(1_000_000 + 169 * 3600, Ordering::Relaxed);
     assert_eq!(
-        n.notify(Level::Alert, "AXIOM offsite refused", text, None),
+        n.notify(
+            Level::Alert(Why::ActionNeeded("axiom offsite check")),
+            "AXIOM offsite refused",
+            text,
+            None
+        ),
         Channel::Matrix
     );
     let requests = f.http.requests.lock().unwrap();
@@ -399,7 +427,10 @@ fn an_alert_nobody_received_does_not_start_the_day_of_silence() {
     let f = fixture(FakeHttp::with(vec![]));
     f.runner.push(Output::exited(1, "", "no mail"));
     let n = notifier(&f).with_damping(f.dir.path().join("alert-damping"), || 1_000_000);
-    assert_eq!(n.notify(Level::Alert, "Broken", "x", None), Channel::None);
+    assert_eq!(
+        n.notify(Level::Alert(Why::DataAtRisk), "Broken", "x", None),
+        Channel::None
+    );
     assert!(
         !f.dir.path().join("alert-damping").exists()
             || std::fs::read_to_string(f.dir.path().join("alert-damping"))
@@ -416,13 +447,18 @@ fn an_alert_after_a_stop_signal_says_interrupted_and_names_the_state() {
     {
         let _stop = crate::signals::pretend_stop(2);
         n.notify(
-            Level::Alert,
+            Level::Alert(Why::DataAtRisk),
             "AXIOM Nextcloud app update failed",
             "The apps may be half updated.",
             None,
         );
     }
-    n.notify(Level::Alert, "AXIOM Nextcloud app update failed", "x", None);
+    n.notify(
+        Level::Alert(Why::DataAtRisk),
+        "AXIOM Nextcloud app update failed",
+        "x",
+        None,
+    );
     let requests = f.http.requests.lock().unwrap();
     assert!(
         requests[0].2.contains("app update interrupted"),
@@ -516,7 +552,12 @@ fn a_suppressed_alert_leaves_a_counted_line_for_the_nightly_report() {
     let paths = crate::paths::Paths::with_root(f.dir.path());
     let n = notifier(&f).with_damping(paths.state_dir().join("alert-damping"), || 1_000_000);
     for _ in 0..3 {
-        n.notify(Level::Alert, "AXIOM offsite refused", "refused: x", None);
+        n.notify(
+            Level::Alert(Why::ActionNeeded("axiom offsite check")),
+            "AXIOM offsite refused",
+            "refused: x",
+            None,
+        );
     }
     assert_eq!(take_suppressed(&paths), "AXIOM offsite refused (2 times)");
     assert_eq!(take_suppressed(&paths), "", "told once");
@@ -526,19 +567,17 @@ fn a_suppressed_alert_leaves_a_counted_line_for_the_nightly_report() {
 fn a_failed_night_is_never_held_back_and_an_alert_about_data_comes_daily() {
     // V-231
     assert_eq!(
-        damping_window("AXIOM nightly run finished with 1 failed step(s)"),
+        damping_window(
+            Why::DataAtRisk,
+            "AXIOM nightly run finished with 1 failed step(s)"
+        ),
         None
     );
-    for daily in [
-        "AXIOM detected an unplanned reboot",
-        "AXIOM Borg backup failed",
-        "Offsite backup FAILED",
-        "Nextcloud AIO backup not confirmed",
-    ] {
-        assert!(damping_window(daily).unwrap() < 86_400, "{daily}");
+    for daily in [Why::DataAtRisk, Why::ServiceDown] {
+        assert!(damping_window(daily, "AXIOM Borg backup failed").unwrap() < 86_400);
     }
     assert_eq!(
-        damping_window("AXIOM app update failed"),
+        damping_window(Why::ActionNeeded("x"), "AXIOM app update failed"),
         Some(DAMPING_WINDOW)
     );
 }
@@ -554,13 +593,63 @@ fn a_delivered_message_is_noted_and_a_lost_one_is_not() {
             .unwrap()
             .push((level, subject.to_owned(), channel));
     });
-    n.notify(Level::Alert, "Broken", "x", None);
+    n.notify(Level::Alert(Why::DataAtRisk), "Broken", "x", None);
     assert_eq!(
         *noted.lock().unwrap(),
-        [(Level::Alert, "Broken".to_owned(), Channel::Matrix)]
+        [(
+            Level::Alert(Why::DataAtRisk),
+            "Broken".to_owned(),
+            Channel::Matrix
+        )]
     );
     f.runner.push(Output::exited(1, "", "no mail"));
     n.set_matrix_stopped(true);
-    assert_eq!(n.notify(Level::Alert, "Lost", "x", None), Channel::None);
+    assert_eq!(
+        n.notify(Level::Alert(Why::DataAtRisk), "Lost", "x", None),
+        Channel::None
+    );
     assert_eq!(noted.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_alert_that_needs_an_action_names_the_command_once() {
+    // V-235
+    let f = fixture(FakeHttp::with(vec![Ok(200), Ok(200)]));
+    let n = notifier(&f);
+    let level = Level::Alert(Why::ActionNeeded("axiom aio status"));
+    n.notify(level, "A", "It stopped.", None);
+    n.notify(level, "B", "It stopped; run 'axiom aio status'.", None);
+    let bodies: Vec<String> = {
+        let requests = f.http.requests.lock().unwrap();
+        requests.iter().map(|r| r.2.clone()).collect()
+    };
+    assert!(bodies[0].contains("To do: axiom aio status"), "{bodies:?}");
+    assert!(!bodies[1].contains("To do:"), "{bodies:?}");
+}
+
+#[test]
+fn in_a_nightly_step_only_what_cannot_wait_goes_out_at_once() {
+    // V-234
+    let f = fixture(FakeHttp::with(vec![Ok(200), Ok(200), Ok(200)]));
+    let paths = crate::paths::Paths::with_root(f.dir.path());
+    let state = paths.clone();
+    let n = notifier(&f)
+        .with_damping(paths.state_dir().join("alert-damping"), || 1_000_000)
+        .with_alert_sink(move |s, t| s != "Not kept" && crate::nightly::alerts::add(&state, s, t));
+    let data = Level::Alert(Why::DataAtRisk);
+    let before = alerts_sent();
+    assert_eq!(n.notify(data, "Backup failed", "x", None), Channel::Nightly);
+    assert!(alerts_sent() > before, "the safety net knows of it");
+    assert_eq!(n.notify(data, "Backup failed", "x", None), Channel::Nightly);
+    let kept = crate::nightly::alerts::read(&paths);
+    assert_eq!(kept, [("Backup failed".to_owned(), "x".to_owned())]);
+    assert_eq!(take_suppressed(&paths), "Backup failed");
+    let down = Level::Alert(Why::ServiceDown);
+    assert_eq!(n.notify(down, "Down", "x", None), Channel::Matrix);
+    assert_eq!(
+        n.notify_direct(data, "Disk full", "x", None),
+        Channel::Matrix
+    );
+    assert_eq!(n.notify(data, "Not kept", "x", None), Channel::Matrix);
+    assert_eq!(crate::nightly::alerts::read(&paths).len(), 1);
 }

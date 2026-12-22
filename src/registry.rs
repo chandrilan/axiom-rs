@@ -175,6 +175,12 @@ pub const ITEMS: &[Item] = &[
         "alerts sent lately (V-157, V-231): the same alert is sent once a week, one about data once a day",
     ),
     item(
+        "night-alerts",
+        State,
+        "nightly",
+        "alerts of the running night, for its report (V-234)",
+    ),
+    item(
         "alert-suppressed",
         State,
         "notify",

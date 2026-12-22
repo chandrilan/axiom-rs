@@ -68,7 +68,7 @@ pub fn report(history: &History, zone: &TimeZone, now: i64, days: i64) -> Result
     groups.sort_by_key(|(_, _, count, last)| std::cmp::Reverse((*count, *last)));
     let alerts = events
         .iter()
-        .filter(|e| e.data.get("l").and_then(Value::as_str) == Some(Level::Alert.label()))
+        .filter(|e| e.data.get("l").and_then(Value::as_str) == Some("ALERT"))
         .count();
     let mut out = format!(
         "{} message(s) in the last {days} day(s), {alerts} of them alerts.\n",
@@ -94,7 +94,12 @@ mod tests {
         let file = dir.path().join("history.db");
         record(&file, Level::Info, "once", Channel::Matrix);
         for _ in 0..3 {
-            record(&file, Level::Alert, "often", Channel::Mail);
+            record(
+                &file,
+                Level::Alert(crate::notify::Why::DataAtRisk),
+                "often",
+                Channel::Mail,
+            );
         }
         let now = jiff::Timestamp::now().as_second();
         let history = History::open(&file).unwrap();

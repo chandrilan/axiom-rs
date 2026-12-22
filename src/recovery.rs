@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::exec::{Attempt, Command, LogOptions, Output, retry, run_or_stop};
 use crate::job::Env;
 use crate::lock::{Locks, MaintenanceLock};
-use crate::notify::Level;
+use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use crate::services::Managed;
 use crate::state::RunState;
@@ -358,7 +358,7 @@ impl Recovery<'_> {
         );
         self.alert_once(
             "reboot-not-happened",
-            Level::Alert,
+            Level::Alert(Why::ActionNeeded("axiom reboot evaluate")),
             "AXIOM planned reboot did not happen",
             &format!("A reboot was prepared, but the server is still in the same boot. Services stopped for it are restored by boot recovery. {details}."),
         );
@@ -478,7 +478,7 @@ impl Recovery<'_> {
             self.env.recorder().note_incident("boot", &reason, None);
             self.alert_once(
                 "unplanned-reboot",
-                Level::Alert,
+                Level::Alert(Why::ServiceDown),
                 "AXIOM detected an unplanned reboot",
                 "The server restarted without a planned reboot marker. Boot recovery verifies Docker, the data mounts, AIO and the managed services.",
             );
@@ -517,7 +517,7 @@ impl Recovery<'_> {
         self.env.recorder().note_incident("boot", reason, None);
         self.alert_once(
             "docker",
-            Level::Alert,
+            Level::Alert(Why::ServiceDown),
             "AXIOM boot recovery failed: Docker is not functional",
             "Docker did not respond in time after the boot. No data-dependent services were started. Inspect the incident files and Docker on the server.",
         );
@@ -558,7 +558,7 @@ impl Recovery<'_> {
             .note_incident("boot", reason, Some(&details));
         self.alert_once(
             "mounts",
-            Level::Alert,
+            Level::Alert(Why::ServiceDown),
             "AXIOM boot recovery failed: required mount is missing",
             "A required filesystem is not mounted. No data-dependent services were started. See the incident files on the server.",
         );
@@ -876,7 +876,7 @@ impl Recovery<'_> {
         let (level, key) = if self.night_already_reported() {
             (Level::Info, "recovery-incomplete-info")
         } else {
-            (Level::Alert, "recovery-incomplete")
+            (Level::Alert(Why::ServiceDown), "recovery-incomplete")
         };
         self.alert_once(
             key,
@@ -901,6 +901,10 @@ impl Recovery<'_> {
         if !self.nightly_step && self.locks.is_held("nightly") {
             logger.info("A nightly run is active; the recovery check is left to it.");
             return Ok(());
+        }
+        if !self.nightly_step {
+            // V-234: a night that broke off never sent its report.
+            crate::nightly::alerts::flush(self.env.paths, self.env.notify, logger);
         }
         let Some(proof) = self.locks.maintenance()? else {
             // Another run works on the services; the next check looks again
@@ -943,7 +947,7 @@ impl Recovery<'_> {
             Budget::Exhausted => {
                 self.alert_once(
                     "attempts",
-                    Level::Alert,
+                    Level::Alert(Why::ActionNeeded("axiom boot recover")),
                     "AXIOM boot recovery attempts exhausted",
                     &format!("Boot recovery was attempted {MAX_ATTEMPTS} times during this boot without verified success. No further automatic attempts are made; manual inspection is required."),
                 );
@@ -954,7 +958,7 @@ impl Recovery<'_> {
             Budget::Damaged(why) => {
                 self.alert_once(
                     "attempts",
-                    Level::Alert,
+                    Level::Alert(Why::ActionNeeded("axiom boot recover")),
                     "AXIOM boot recovery counter damaged",
                     &format!("The attempt counter of boot recovery is unusable ({why}). The budget of this boot cannot be known, so no further automatic attempts are made; manual inspection is required."),
                 );

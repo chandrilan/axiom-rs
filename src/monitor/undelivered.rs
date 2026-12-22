@@ -3,7 +3,7 @@
 //! (V-116): a lost alarm must not stay lost.
 
 use crate::log::Logger;
-use crate::notify::{Channel, Level, Notify};
+use crate::notify::{Channel, Level, Notify, Why};
 use crate::paths::Paths;
 use std::fs;
 
@@ -28,7 +28,8 @@ fn parse(text: &str) -> Option<(Level, String, String)> {
     let (head, body) = text.split_once("\n\n").unwrap_or((text, ""));
     let (label, subject) = head.split_once(": ")?;
     let level = match label {
-        "ALERT" => Level::Alert,
+        // Its text already says what to do; the reason only picks the way.
+        "ALERT" => Level::Alert(Why::DataAtRisk),
         "INFO" => Level::Info,
         "VERSIONS" => Level::Versions,
         _ => return None,

@@ -187,6 +187,8 @@ struct Collected {
     /// `ok|AGE`, `late|AGE` or `failed|AGE` (V-082).
     offsite: String,
     other: String,
+    /// Alerts of the steps: subject and text (V-234).
+    alerts: Vec<(String, String)>,
     updated_any: bool,
     /// AIO replaced containers itself (`aio_update`), whatever AXIOM's step did.
     aio_updated: bool,
@@ -403,6 +405,10 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
             "offsite_state" => value.clone_into(&mut c.offsite),
             "timeshift_snapshot" => value.clone_into(&mut c.snapshot),
             "timeshift_warning" => value.clone_into(&mut c.snapshot_warning),
+            "alert" => {
+                let (subject, text) = value.split_once('|').unwrap_or((value, ""));
+                c.alerts.push((subject.to_owned(), text.to_owned()));
+            }
             "message" => {
                 let title = value.split_once(": ").map_or(value, |(title, _)| title);
                 if !KNOWN_TITLES.contains(&title) {
@@ -484,6 +490,18 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             font(GREY, &format!("<i>{}</i>", escape(note)))
         );
         let _ = write!(text, "\n{note}");
+    }
+
+    // V-234: why it is an alert comes first.
+    for (subject, what) in &c.alerts {
+        let _ = write!(
+            html,
+            "{} <b>{}</b><br/>{}<br/>",
+            font(RED, "■"),
+            escape(subject),
+            escape(what)
+        );
+        let _ = write!(text, "\n\n■ {subject}\n{what}");
     }
 
     // Containers first, then Nextcloud, WordPress, Timeshift, apt, apps.
