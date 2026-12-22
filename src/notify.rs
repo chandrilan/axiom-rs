@@ -153,6 +153,13 @@ pub trait Http: Send + Sync {
     /// # Errors
     /// Returns the transport error (no connection, timeout, TLS failure).
     fn post_text(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String>;
+
+    /// `GET`s `url` and returns the HTTP status code (the sign of life for an
+    /// outside service, V-028).
+    ///
+    /// # Errors
+    /// Returns the transport error (no connection, timeout, TLS failure).
+    fn get(&self, url: &str) -> std::result::Result<u16, String>;
 }
 
 /// The real HTTP client (rustls with the `ring` provider).
@@ -220,6 +227,14 @@ impl Http for UreqHttp {
         }
         request
             .send(body)
+            .map(|response| response.status().as_u16())
+            .map_err(|err| err.to_string())
+    }
+
+    fn get(&self, url: &str) -> std::result::Result<u16, String> {
+        self.agent
+            .get(url)
+            .call()
             .map(|response| response.status().as_u16())
             .map_err(|err| err.to_string())
     }

@@ -60,7 +60,14 @@ pub(in crate::cli) fn monitor_run(
             .state
             .for_monitor()
     };
-    monitor::run(&prepared.ctx, &locks, &notifier, &services.logger, &aio).map(|_| ())
+    let result = monitor::run(&prepared.ctx, &locks, &notifier, &services.logger, &aio);
+    monitor::alive::call(
+        services.config.text("HEARTBEAT_URL").unwrap_or_default(),
+        result.as_ref().ok(),
+        &http,
+        &services.logger,
+    );
+    result.map(|_| ())
 }
 
 /// `axiom aio status`: prints the state and the reason; the answer says

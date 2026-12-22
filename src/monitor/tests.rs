@@ -2951,6 +2951,10 @@ mod undelivered {
         fn post_text(&self, _: &str, _: &str, _: &str) -> std::result::Result<u16, String> {
             Err("connection refused".to_owned())
         }
+
+        fn get(&self, _: &str) -> std::result::Result<u16, String> {
+            Err("no reply scripted".to_owned())
+        }
     }
 
     #[test]

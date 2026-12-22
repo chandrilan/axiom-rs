@@ -64,6 +64,17 @@ axiom monitor hold 120             # Alarme 2 Stunden still (Standard 60, höchs
 axiom monitor release              # Stille aufheben
 ```
 
+## Totmannschalter einrichten (V-028)
+
+Ein Server ohne Strom oder Netz kann sich nicht melden. Deshalb ruft jeder Monitorlauf (alle 10 Minuten) eine Adresse bei einem Dienst außerhalb auf; bleiben die Aufrufe aus, meldet sich dieser Dienst. Ohne `HEARTBEAT_URL` passiert nichts. Einrichten, zum Beispiel bei healthchecks.io (Server und Pi je ein eigener Check):
+
+1. Konto anlegen, mit einer E-Mail-Adresse, die **nicht** auf dem eigenen Server liegt.
+2. Einen Check anlegen: Period 10 Minuten, Grace 30 Minuten (ein Neustart soll nicht alarmieren).
+3. Die angezeigte „Ping URL“ in `/etc/axiom/config.toml` eintragen: `HEARTBEAT_URL = "https://…"`.
+4. `sudo axiom config validate && sudo axiom monitor run`; danach steht der Check beim Dienst auf „up“.
+
+Die Adresse nicht weitergeben: Wer sie kennt, kann das Lebenszeichen vortäuschen. Eine Wartung oder `monitor hold` unterbricht die Aufrufe nicht; ein geplantes längeres Ausschalten beim Dienst pausieren.
+
 ## Dateien zurückholen
 
 ```sh
@@ -96,7 +107,29 @@ axiom borg check --quick       # schneller
 axiom borg check --full        # volle Prüfung
 ```
 
-Der wöchentliche Lauf (`borg-check`, sonntags 06:00) enthält eine Restore-Stichprobe aus dem ganzen Archiv (`BORG_RESTORE_SAMPLE`). Eine **vollständige Wiederherstellung** von Hand zu üben, bleibt Aufgabe des Betreibers (halbjährlich). Die Borg-Passphrase des Offsite-Repositorys liegt nirgends dauerhaft; Restore-Tests geben sie interaktiv ein.
+Der wöchentliche Lauf (`borg-check`, sonntags 06:00) enthält eine Restore-Stichprobe aus dem ganzen Archiv (`BORG_RESTORE_SAMPLE`). Eine **vollständige Wiederherstellung** von Hand zu üben, bleibt Aufgabe des Betreibers (halbjährlich). Das Repository auf dem Pi ist eine Kopie desselben Repositorys und hat dieselbe Passphrase (`BORG_PASSPHRASE`); auf dem Pi selbst liegt sie nicht.
+
+## Totalverlust des Servers (V-240)
+
+Der Server ist weg (Brand, Diebstahl, alle Platten defekt), nur der Pi lebt. Die Schritte sind aus dem Aufbau abgeleitet und noch nicht als Ganzes geprobt; vor allem Schritt 6 bitte einmal üben.
+
+**Was außerhalb des Servers liegen muss** (Passwortmanager). Einmal im Jahr prüfen und das Datum als `RECOVERY_KIT_CHECKED` eintragen, sonst erinnert `axiom check`:
+
+- die Borg-Passphrase (`BORG_PASSPHRASE`, dieselbe wie in der AIO-Oberfläche)
+- der Borg-Schlüssel: `sudo borg config /mnt/data-backup/server-backup/borg key | head -c 20` zeigt auf dem Server, ob er im Repository liegt (`repokey`, Normalfall: es erscheint Text). Ist die Ausgabe leer, liegt er nur in `/root/.config/borg/keys` und muss mit `borg key export` gesichert werden.
+- der Zugang zum Pi: SSH-Schlüssel, Onion-Adresse und Port (`tor-pi` aus der SSH-Konfiguration des Laptops) oder der Standort der Platte
+- Zugänge zu GitHub (Repos `axiom-rs` und `docker-stacks`), zum Domain-Anbieter und zum Mail-Konto
+
+**Reihenfolge:**
+
+1. **Pi anhalten**, damit er nichts Leeres holt: auf dem Pi `sudo axiom schedule pause storage-pull --reason "Totalverlust"`. Der letzte gute Stand liegt auf der Pi-Platte unter `@snapshots/<Datum>/server-backup/borg` (nur lesbar); `sudo axiom status` nennt den neuesten.
+2. Neuen Server aufsetzen: Debian, Docker, `borgbackup`, Platten unter den alten Pfaden einhängen (`/mnt/data-backup`, `/mnt/data-raid`).
+3. Repository zurückkopieren. Über Tor dauert das lange; schneller ist es, die Platte des Pi zu holen und anzuschließen (Btrfs, nur lesend einhängen). Ziel: `/mnt/data-backup/server-backup/borg`.
+4. Prüfen: `sudo borg list /mnt/data-backup/server-backup/borg` (fragt nach der Passphrase; die Frage nach dem neuen Ort des Repositorys mit `y` beantworten).
+5. AXIOM installieren ([installation.md](installation.md)), dann zuerst `/etc/axiom` aus dem Archiv holen, das `/etc` enthält: `sudo borg extract /mnt/data-backup/server-backup/borg::ARCHIV etc/axiom` in einem leeren Ordner. Mit dieser Konfiguration geht `axiom restore list` und `axiom restore mount`.
+6. Dienste zurückholen: `sudo axiom restore mount` zeigt den jüngsten Tag als einen Baum; die Pfade der Dienste von dort mit `cp -a` an ihren Ort kopieren, solange kein Dienst läuft. Nextcloud stellt AIO selbst wieder her (AIO-Oberfläche, Wiederherstellung aus vorhandenem Backup, derselbe Pfad und dieselbe Passphrase).
+7. `sudo axiom restore umount`, die Compose-Projekte in der Reihenfolge aus `services.toml` starten, `sudo axiom check`, dann `sudo axiom setup --enable-timers`.
+8. Erst nach einer guten Nacht auf dem Pi `sudo axiom schedule resume storage-pull`.
 
 ## Der Raspberry Pi
 

@@ -146,6 +146,8 @@ pub const SCHEMA: &[Setting] = &[
     local("MATRIX_ROOM_ALERT", true, Type::MatrixRoom),
     service_opt("MATRIX_ROOM_VERSIONS", Type::MatrixRoom),
     local("NTFY_URL", false, Type::Url),
+    local("HEARTBEAT_URL", false, Type::Url),
+    service_opt("RECOVERY_KIT_CHECKED", Type::String),
     service_opt("BACKUP_KEEP_DAILY", Type::Integer),
     service_opt("BACKUP_KEEP_MONTHLY", Type::Integer),
     service_opt("BACKUP_CREATE_LIMIT_HOURS", Type::Integer),

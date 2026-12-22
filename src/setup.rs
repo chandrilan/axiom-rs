@@ -431,6 +431,29 @@ const SERVICE_TOOLS: [&str; 3] = ["borg", "docker", "mail"];
 const STORAGE_TOOLS: [&str; 5] = ["btrfs", "rsync", "mountpoint", "findmnt", "smartctl"];
 const SERVICE_USEFUL: [&str; 3] = ["smartctl", "needrestart", "timeshift"];
 
+/// The way back after a total loss of the server hangs on a few things that
+/// must lie elsewhere (V-240): the operator confirms with a date that they do,
+/// and is reminded after a year. `None`: confirmed.
+#[must_use]
+pub fn recovery_kit_warning(confirmed: Option<&str>, today: jiff::civil::Date) -> Option<String> {
+    const HOW: &str = "see 'Totalverlust des Servers' in docs/betrieb.md, then set RECOVERY_KIT_CHECKED = \"YYYY-MM-DD\" in config.toml";
+    let Some(text) = confirmed.filter(|t| !t.is_empty()) else {
+        return Some(format!(
+            "Nobody has confirmed that the Borg passphrase and the access to the Pi are kept outside this server; {HOW}."
+        ));
+    };
+    match text.parse::<jiff::civil::Date>() {
+        Ok(date) if date > today => {
+            Some(format!("RECOVERY_KIT_CHECKED lies in the future; {HOW}."))
+        }
+        Ok(date) if (today - date).get_days() > 365 => Some(format!(
+            "What a total loss of the server needs was last checked on {date}; {HOW}."
+        )),
+        Ok(_) => None,
+        Err(_) => Some(format!("RECOVERY_KIT_CHECKED is no date; {HOW}.")),
+    }
+}
+
 /// Obsolete lines in `config.toml` and units of other roles (V-094, V-087).
 fn leftovers(paths: &Paths, config: &Config, report: &mut Report) {
     let obsolete = std::fs::read_to_string(crate::lists::config_file(paths))

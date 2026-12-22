@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+- `feat(monitor)`: V-028 — Totmannschalter: Mit `HEARTBEAT_URL` ruft jeder Monitorlauf eine Adresse bei einem Dienst außerhalb auf (z. B. healthchecks.io), der sich meldet, wenn die Aufrufe ausbleiben. So fällt auch ein Server ohne Strom oder Netz auf. Ohne die Einstellung passiert nichts. Anleitung in `docs/betrieb.md`.
+- `docs`: V-240 — Anleitung für den Totalverlust des Servers in `docs/betrieb.md`. `axiom check` erinnert, bis `RECOVERY_KIT_CHECKED` mit Datum bestätigt, dass Passphrase und Zugänge außerhalb des Servers liegen, und danach jährlich.
+
 ## 0.8.1 (2026-12-22)
 - `fix(monitor)`: V-238 — Eine sterbende Backup-Platte am Pi wird gemeldet. `smartctl` endet dann mit Status 8, und AXIOM verwarf die Ausgabe samt „FAILED“. Server und Pi lesen den Status jetzt mit derselben Funktion. Neu ist `pi:smart-read`: SMART ist seit einem Tag nicht lesbar.
 - `fix(monitor)`: V-239 — Nicht zugestellte Meldungen vermehren sich nicht mehr. Fielen alle Meldewege aus, verdoppelte jeder Monitorlauf die Dateien in `undelivered/`; nach etwa einer Stunde brach der Monitor am Zeitlimit ab, bevor er seinen Zustand gesichert hatte. Das Nachsenden läuft jetzt zuletzt, endet beim ersten Fehlschlag und sendet Gleiches einmal.

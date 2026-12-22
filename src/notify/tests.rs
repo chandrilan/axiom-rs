@@ -49,6 +49,10 @@ impl Http for FakeHttp {
             .clone()
             .unwrap_or(Err("no push scripted".to_owned()))
     }
+
+    fn get(&self, _: &str) -> std::result::Result<u16, String> {
+        Err("no reply scripted".to_owned())
+    }
 }
 
 struct Fixture {

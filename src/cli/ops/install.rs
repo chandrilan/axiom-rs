@@ -121,6 +121,16 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     if let Some(warning) = crate::borgcheck::old_keys_warning(&services.config) {
         services.logger.warn(&warning);
     }
+    if services.config.roles().has(crate::roles::Role::Service)
+        && let Some(warning) = crate::setup::recovery_kit_warning(
+            services.config.text("RECOVERY_KIT_CHECKED"),
+            jiff::Timestamp::now()
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .date(),
+        )
+    {
+        services.logger.warn(&warning);
+    }
     for (_, key) in services.config.unknown_keys() {
         services.logger.warn(&format!(
             "Unknown setting {key} is ignored; remove the line if it is obsolete."
@@ -178,6 +188,18 @@ mod tests {
     use super::check_lists;
     use crate::roles::{Role, Roles};
     use crate::testing::Bench;
+
+    #[test]
+    fn the_things_for_a_total_loss_are_confirmed_once_a_year() {
+        let today = jiff::civil::date(2026, 12, 22);
+        let says = |text| crate::setup::recovery_kit_warning(text, today);
+        assert!(says(None).unwrap().contains("Nobody has confirmed"));
+        assert!(says(Some("soon")).unwrap().contains("no date"));
+        assert!(says(Some("2027-01-01")).unwrap().contains("future"));
+        assert!(says(Some("2025-12-01")).unwrap().contains("2025-12-01"));
+        assert_eq!(says(Some("2025-12-22")), None);
+        assert_eq!(says(Some("2026-12-22")), None);
+    }
 
     #[test]
     fn a_storage_node_needs_no_lists() {
