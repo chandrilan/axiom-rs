@@ -1,4 +1,4 @@
-//! `axiom tools check` and `axiom versions tools`: the quarterly review of the
+//! `axiom versions tools [check]`: the quarterly review of the
 //! external core tools and the check of the SMART daemon.
 //!
 //! AXIOM only records and reports; it never upgrades anything.

@@ -435,6 +435,72 @@ mod tests {
     }
 
     #[test]
+    fn every_command_named_in_a_message_exists() {
+        // Messages tell the operator what to type; after V-255 three of them
+        // named commands that were gone.
+        fn sources(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.ends_with("tests.rs")
+                    && !path.ends_with("cli.rs")
+                    && !path.ends_with("egg.rs")
+                {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut seen = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+            for quote in ["'", "`", "ActionNeeded(\""] {
+                for part in code.split(&format!("{quote}axiom ")).skip(1) {
+                    let end = part.find(['\'', '`', '"', '\n']).unwrap_or(0);
+                    let words: Vec<&str> = part[..end].split_whitespace().collect();
+                    let Some(name) = words.first() else { continue };
+                    // Placeholders in a text are not commands.
+                    if *name == "help"
+                        || name.starts_with('-')
+                        || name.contains(['{', '<', '|'])
+                        || name.starts_with(char::is_uppercase)
+                    {
+                        continue;
+                    }
+                    seen += 1;
+                    let at = format!("{}: axiom {}", file.display(), words.join(" "));
+                    assert_eq!(moved(&words), None, "{at}");
+                    let command = help::find(name).unwrap_or_else(|| panic!("{at}"));
+                    let Some(word) = words.get(1) else { continue };
+                    // `schedule` takes job names; `offsite serve` is listed apart.
+                    if *name == "schedule"
+                        || words == ["offsite", "serve"]
+                        || word.contains(['{', '<', '|', '['])
+                        || word.chars().all(|c| !c.is_lowercase() && c != '-')
+                    {
+                        continue;
+                    }
+                    assert!(
+                        command
+                            .usage
+                            .iter()
+                            .any(|(usage, _)| usage.split(' ').next() == Some(word)),
+                        "{at}"
+                    );
+                }
+            }
+        }
+        assert!(seen > 40, "{seen}");
+    }
+
+    #[test]
     fn self_update_still_gets_an_answer_to_config_validate() {
         let (code, _, err) = run_args(&["config", "validate"]);
         assert!(err.contains("is now 'check --config'"), "{err}");

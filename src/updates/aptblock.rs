@@ -1,6 +1,6 @@
 //! The apt block both roles use (V-089): refresh, simulation, installation
 //! and cleanup. The server wraps it in the nightly pipeline (AIO, Docker,
-//! containers); the storage-node runs it alone (`axiom apt run`).
+//! containers); the storage-node runs it alone (`axiom updates run`).
 
 use super::apt::{self, Plan};
 use crate::exec::{Command, NETWORK_PAUSES, Output, Runner, retry_network};

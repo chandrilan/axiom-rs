@@ -1081,7 +1081,7 @@ impl<'a> Backup<'a> {
                     "The backup disk was full: {report}. The backup continues."
                 ));
                 self.env.notify.notify(
-                    Level::Alert(Why::ActionNeeded("axiom storage check")),
+                    Level::Alert(Why::ActionNeeded("axiom status")),
                     "AXIOM backup disk was full: space freed",
                     &format!(
                         "{} The backup continues. Check what fills the backup disk.",

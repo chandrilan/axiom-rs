@@ -375,7 +375,7 @@ pub(in crate::cli) fn notify_test(
     }
 }
 
-/// `axiom lists validate [--syntax-only]`.
+/// The lists part of `axiom check --config`.
 pub(in crate::cli) fn lists_validate(
     services: &Services,
     paths: &Paths,

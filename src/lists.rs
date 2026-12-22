@@ -730,7 +730,7 @@ pub fn entries_quiet(paths: &Paths, list: List, check_paths: bool) -> Result<Vec
     )
 }
 
-/// `axiom lists validate`: all four lists. `check_targets` controls the
+/// All four lists (`axiom check --config`). `check_targets` controls the
 /// existence check of the backup targets alone (boot recovery passes
 /// `false`).
 ///

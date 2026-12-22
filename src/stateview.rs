@@ -1,4 +1,4 @@
-//! `axiom state show [--json]` and the `--json` view of text reports (V-016,
+//! `axiom status --state [--json]` and the `--json` view of text reports (V-016,
 //! V-019). The state itself stays in readable files; this only shows it.
 
 use crate::paths::Paths;
