@@ -2,6 +2,14 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.10.1 (2026-12-22)
+
+### Before the update
+- Coming from 0.9.1: the steps of 0.10.0 below apply.
+
+### Changed
+- **Schedule:** `axiom schedule` lists scripts in one block per folder, titled `SCRIPTS IN /opt/scripts`. (V-304)
+
 ## 0.10.0 (2026-12-22)
 
 ### Before the update

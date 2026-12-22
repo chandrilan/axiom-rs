@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long a change waits for the tick.
@@ -300,26 +300,29 @@ impl Schedule<'_> {
         {
             return;
         }
-        let folders: Vec<String> = config
-            .folders
-            .iter()
-            .map(|folder| folder.display().to_string())
-            .collect();
-        let title = format!("--- own scripts ({}) ---", folders.join(", "));
-        text(out, "");
-        text(out, &self.style.dim(&title));
-        for job in own {
-            text(out, &self.style.dim(&self.row(job, state)));
-            if let Some(script) = &job.script
-                && let Err(error) = crate::scripts::check_script(script, self.owner)
-            {
-                text(out, &format!("  cannot start: {}", error.message()));
+        // One block per folder, so that several folders stay readable.
+        for folder in &config.folders {
+            let here = |job: &&&Job| job.script.as_deref().and_then(Path::parent) == Some(folder);
+            let mut jobs = own.iter().filter(here).peekable();
+            if jobs.peek().is_none() {
+                continue;
+            }
+            text(out, "");
+            let title = format!("SCRIPTS IN {}", folder.display());
+            text(out, &self.style.dim(&title));
+            for job in jobs {
+                text(out, &self.style.dim(&self.row(job, state)));
+                if let Some(script) = &job.script
+                    && let Err(error) = crate::scripts::check_script(script, self.owner)
+                {
+                    text(out, &format!("  cannot start: {}", error.message()));
+                }
             }
         }
-        for line in Self::script_problems(config) {
-            text(out, &format!("  {line}"));
-        }
         text(out, "");
+        for line in Self::script_problems(config) {
+            text(out, &format!("SCRIPT PROBLEM: {line}"));
+        }
     }
 
     /// What is wrong with the own scripts, one line each.

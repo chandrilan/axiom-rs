@@ -617,13 +617,26 @@ fn own_scripts_stand_apart_and_a_missing_one_can_be_forgotten() {
         fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
     }
     let out = rig.ok(&[]);
-    let title = out.find("--- own scripts (").expect("title");
+    let title = out.find("\nSCRIPTS IN ").expect("title");
     assert!(out.find("github-mirror").unwrap() < title, "{out}");
     let own = &out[title..];
     assert!(own.contains("\ndemo            mon 05:00 "), "{out}");
     assert!(own.contains("\nplain           off "), "{out}");
     assert_eq!(own.matches("cannot start").count(), 1, "{out}");
     assert!(own.contains("\ntick: "), "{out}");
+
+    // Several folders: one block each.
+    let more = rig.bench.write("more/extra.sh", "true\n");
+    let folders = [demo.parent().unwrap(), more.parent().unwrap()].map(|f| f.display().to_string());
+    rig.bench.write(
+        "etc/axiom/config.toml",
+        &format!("ROLES = [\"service-node\"]\n[scripts]\nfolders = {folders:?}\n"),
+    );
+    let out = rig.ok(&[]);
+    let block = |folder: &str| out.find(&format!("SCRIPTS IN {folder}\n")).unwrap();
+    assert!(block(&folders[0]) < out.find("\ndemo ").unwrap(), "{out}");
+    assert!(out.find("\nplain ").unwrap() < block(&folders[1]), "{out}");
+    assert!(block(&folders[1]) < out.find("\nextra ").unwrap(), "{out}");
 
     // Changed, then gone: the line survives other changes until `default`.
     rig.ok(&["demo", "sun", "04:00"]);

@@ -223,7 +223,7 @@ Expressions: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 
 
 ## Own scripts
 
-AXIOM runs your own scripts like its built-in jobs. Every `*.sh` (run with `bash`) and `*.py` (run with `python3`) directly in a script folder is a job, called like the file without its ending. `axiom schedule` lists them below its own jobs. The folders are in `config.toml`; without the table it is `/opt/scripts`:
+AXIOM runs your own scripts like its built-in jobs. Every `*.sh` (run with `bash`) and `*.py` (run with `python3`) directly in a script folder is a job, called like the file without its ending. `axiom schedule` lists them below its own jobs, one block per folder. The folders are in `config.toml`; without the table it is `/opt/scripts`:
 
 ```toml
 [scripts]
