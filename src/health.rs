@@ -1,4 +1,5 @@
-//! Health of the server: SMART, RAID and kernel log in ONE state model.
+//! Health of the server: SMART, RAID, kernel log and the owners of the
+//! Nextcloud data in ONE state model.
 //!
 //! Severity `notice < warning < critical`; a finding has a key
 //! `<domain>:<thing>`. Only a new or escalated finding of severity warning
@@ -7,6 +8,7 @@
 //! "healthy", and never fails the night.
 
 mod kernel;
+mod nextcloud;
 mod raid;
 mod smart;
 mod state;
@@ -204,6 +206,7 @@ pub fn run(env: &Env) -> u32 {
     smart::run(&mut run);
     raid::run(&mut run);
     kernel::run(&mut run);
+    nextcloud::run(&mut run);
     run.close_findings();
     run.finish()
 }

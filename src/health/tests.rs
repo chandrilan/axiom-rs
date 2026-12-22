@@ -1021,3 +1021,69 @@ fn a_cut_journal_is_judged_at_both_ends_and_the_cursor_moves_on() {
         format!("{NOW}\n")
     );
 }
+
+/// V-264, the incident of 2026-12-22: folders in the trash of a group folder
+/// belonged to root and could not be deleted.
+#[test]
+fn foreign_owners_in_the_nextcloud_data_are_found_weekly_and_while_open() {
+    let bench = Bench::new();
+    let find = "docker exec -u root nextcloud-aio-nextcloud find /mnt/ncdata -path /mnt/ncdata/lost+found -prune -o ! -user www-data -prune -print";
+    let key = |bench: &Bench| {
+        open_findings(&bench.paths)
+            .into_iter()
+            .find(|(_, key, _)| key == "nextcloud:owner")
+    };
+    let calls = |bench: &Bench| {
+        bench
+            .runner
+            .calls()
+            .iter()
+            .filter(|c| c.args.contains(&"find".to_owned()))
+            .count()
+    };
+    let day = 86_400;
+    bench.route(
+        find,
+        "/mnt/ncdata/__groupfolders/trash/2/Ordner.d1766400000\n",
+    );
+    let _ = run(&env(&bench, NOW));
+    let (severity, _, detail) = key(&bench).unwrap();
+    assert_eq!(severity, "warning");
+    assert!(
+        detail.contains("trash/2/Ordner") && detail.contains("chown"),
+        "{detail}"
+    );
+
+    // Fixed: the open finding is looked at again the next day and closes.
+    let fixed = Bench::new();
+    fixed.route(find, "");
+    std::fs::create_dir_all(fixed.paths.state_dir()).unwrap();
+    std::fs::copy(bench.paths.health_state(), fixed.paths.health_state()).unwrap();
+    let _ = run(&env(&fixed, NOW + day));
+    assert!(key(&fixed).is_none());
+    // While green, once a week only.
+    let _ = run(&env(&fixed, NOW + 2 * day));
+    assert_eq!(calls(&fixed), 1);
+    let _ = run(&env(&fixed, NOW + 8 * day));
+    assert_eq!(calls(&fixed), 2);
+}
+
+#[test]
+fn a_stopped_nextcloud_is_not_checked_and_stays_due() {
+    let bench = Bench::new();
+    let find = "docker exec -u root nextcloud-aio-nextcloud find /mnt/ncdata -path /mnt/ncdata/lost+found -prune -o ! -user www-data -prune -print";
+    bench.route_exit(find, 1, "");
+    let _ = run(&env(&bench, NOW));
+    assert!(
+        !bench
+            .paths
+            .state_dir()
+            .join("health-nextcloud-checked")
+            .exists()
+    );
+    assert!(
+        !open_findings(&bench.paths)
+            .iter()
+            .any(|f| f.1 == "nextcloud:owner")
+    );
+}

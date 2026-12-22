@@ -301,6 +301,12 @@ pub const ITEMS: &[Item] = &[
         "epoch up to which the kernel log is triaged",
     ),
     item(
+        "health-nextcloud-checked",
+        State,
+        "health",
+        "epoch of the last look at the owners of the Nextcloud data",
+    ),
+    item(
         "monitor-state.tsv",
         State,
         "monitor",
