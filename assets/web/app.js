@@ -3,7 +3,7 @@
 'use strict';
 {
 const { t: tr, loc } = AX;
-const FORMAT = 2;
+const FORMAT = 3;
 const $ = id => document.getElementById(id);
 const make = ns => (tag, attrs, ...kids) => {
   const e = ns ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
@@ -48,7 +48,8 @@ const WHY = {
   scanner: 'Asked for paths that only somebody looking for weak spots wants, such as /.env.',
 };
 const PEOPLE = ['device', 'home', 'app', 'browser'];
-const VER = { ok: ['Answered', '#1fa595'], login: ['Sent to login', '#9085e9'], missing: ['Not found', '#7a9a9c'], refused: ['Refused', '#c98500'], aborted: ['Cancelled by the client', '#5d8a8e'], failed: ['Failed', '#ff7a5c'] };
+const VER = { ok: ['Answered', 'var(--traffic)'], login: ['Sent to login', 'var(--needs)'], missing: ['Not found', 'var(--gone)'], refused: ['Refused', 'var(--backup)'], aborted: ['Cancelled by the client', 'var(--gone2)'], failed: ['Failed', 'var(--bad)'] };
+const CODE = { ok: '2xx, 3xx', login: '→ Authelia', missing: '404, 410', refused: '401, 403, 429', aborted: '0, 499', failed: '5xx' };
 const STATE = { up: ['--good', 'Running'], part: ['--warn', 'Partly running'], down: ['--bad', 'Stopped'], sick: ['--bad', 'Unhealthy'], starting: ['--warn', 'Starting'], unknown: ['--dim', 'Unknown'] };
 const ICON = {
   net: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'], proxy: ['M4 7h16M4 12h16M4 17h16M8 4v16'],
@@ -58,6 +59,9 @@ const ICON = {
 };
 const icon = n => n.kind || (Object.entries({ nextcloud: 'cloud', immich: 'photo', photo: 'photo', matrix: 'chat', element: 'chat', signal: 'chat', vault: 'key', signup: 'key', search: 'search', searx: 'search', beszel: 'chart', grafana: 'chart', word: 'page', web: 'page' }).find(([k]) => n.id.includes(k)) || [0, 'box'])[1];
 
+let long_ = null, view = 'live', hide = false, svc = '';
+const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
+const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, sim = null, playing = false, night = null;
 
 // ---- the parts of the map
@@ -99,6 +103,7 @@ const drawMap = () => {
   wires();
 };
 const wires = () => {
+  if (!$('map').clientWidth) return;
   const map = $('map'), svg = map.querySelector('svg');
   if (!svg) return;
   const r = map.getBoundingClientRect(), tall = innerWidth <= 860;
@@ -114,6 +119,7 @@ const wires = () => {
 };
 const during = () => sim === null || !night ? null : night.steps.find(x => sim >= x.start && sim < x.end);
 const paint = () => {
+  if (!$('map').childElementCount) return;
   const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies']];
   put('layers', LAY.map(([k, t]) => h('button', { 'data-y': k, 'data-k': 'y:' + k, 'aria-pressed': String(layer === k), css: { '--c': `var(--${k})` } }, k !== 'all' && h('i'), t)));
   for (const n of N) {
@@ -156,7 +162,7 @@ const panel = () => {
     if (t) rows.push(['Typical answer', t[0] + ' ms'], ['Slowest 5 %', t[1] + ' ms']);
   }
   if (now['cpu:' + n.id] !== undefined) rows.push(['Processor', tr`${fix(now['cpu:' + n.id], 1)} % of a core`]);
-  if (now['mem:' + n.id] !== undefined) rows.push(['Memory', ram(now['mem:' + n.id])]);
+  if (now['mem:' + n.id] !== undefined) rows.push(['RAM', ram(now['mem:' + n.id])]);
   if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
   if (n.id === 'pi') rows.push(['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
   if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
@@ -164,16 +170,19 @@ const panel = () => {
   put('panel', h('div', {}, h('h2', {}, nice(n.id)), h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), n.disk && n.state === 'part' ? 'Nearly full' : n.disk && n.state === 'up' ? 'Mounted' : STATE[n.state][1])),
     rows.length > 0 && h('dl', {}, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
     con.length > 0 && h('div', {}, h('p', { class: 'dim' }, 'Connected with'), h('div', { class: 'links' }, con.map(c => h('button', { 'data-n': c, 'data-k': 'p:' + c }, nice(c))))),
-    n.containers?.length > 0 && h('ul', { class: 'conts' }, n.containers.map(c => h('li', { css: { '--s': `var(${STATE[c.state][0]})` } }, h('i'), h('span', {}, c.name), h('small', {}, [c.version, c.status].filter(Boolean).join(', '))))));
+    n.containers?.length > 0 && h('ul', { class: 'conts' }, n.containers.map(c => h('li', { css: { '--s': `var(${STATE[c.state][0]})` } }, h('i'), h('span', {}, c.name), h('small', {}, [tech ? c.image : c.version, c.status].filter(Boolean).join(', '))))));
 };
-const pick = (id, jump) => { sel = id; paint(); panel(); if (jump) $('live').scrollIntoView(); else if (innerWidth <= 1180) $('panel').scrollIntoView({ block: 'nearest' }) };
+const pick = (id, jump) => { sel = id; paint(); panel(); if (jump) go('live'); else if (innerWidth <= 1180) $('panel').scrollIntoView({ block: 'nearest' }) };
 
 // ---- traffic
 let G = null, dots = [], seen = false, last = 0;
 const cv = $('river'), cx = cv.getContext('2d'), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
-const flows = () => { const a = (win === 'day' ? D.traffic.flows : D.traffic.hour), big = Object.entries(a.reduce((m, f) => (m[f[2]] = (m[f[2]] || 0) + f[3], m), {})).sort((x, y) => y[1] - x[1]).slice(0, 11).map(x => x[0]); return a.map(f => ({ src: f[0], v: f[1], s: big.includes(f[2]) ? f[2] : '*', n: f[3], b: f[4] })) };
+const flows = () => { const a = (win === 'day' ? D.traffic.flows : D.traffic.hour).filter(f => !hide || f[0] !== 'server'), big = Object.entries(a.reduce((m, f) => (m[f[2]] = (m[f[2]] || 0) + f[3], m), {})).sort((x, y) => y[1] - x[1]).slice(0, 11).map(x => x[0]); return a.map(f => ({ src: f[0], v: f[1], s: big.includes(f[2]) ? f[2] : '*', n: f[3], b: f[4] })) };
 const fits = f => Object.keys(F).every(k => k === 'ip' || !F[k] || f[k] === F[k]);
+let PAL = {};
 const river = () => {
+  if (!cv.clientWidth) return;
+  PAL = Object.fromEntries([['foam', color('--foam')], ...Object.entries(VER).map(([k, v]) => [k, color(v[1].slice(4, -1))])]);
   const a = flows(), W = cv.clientWidth, H = cv.clientHeight, key = ['src', 'v', 's'], nodes = {}, ln = {};
   const order = [Object.keys(SRC), Object.keys(VER), [...new Set(a.map(f => f.s))].sort((x, y) => (x === '*') - (y === '*') || x.localeCompare(y))];
   order.forEach((ids, c) => {
@@ -188,18 +197,18 @@ const river = () => {
   for (const l of [...list].sort((x, y) => nodes[x.a].y - nodes[y.a].y)) { l.tb = nodes[l.b].h * l.n / nodes[l.b].n; l.yb = nodes[l.b].y + (ob[l.b] || 0); ob[l.b] = (ob[l.b] || 0) + l.tb }
   G = { W, H, nodes, ln, list, pool: a.filter(fits), all: sum(a.filter(fits), f => Math.sqrt(f.n)) }; dots = [];
   const r = devicePixelRatio || 1; cv.width = W * r; cv.height = H * r; cx.setTransform(r, 0, 0, r, 0, 0);
-  put('rlab', Object.values(nodes).map(x => h('button', { class: 'c' + x.c, 'data-f': key[x.c] + ':' + x.id, 'data-k': 'f:' + x.c + x.id, title: x.c === 0 && tr(WHY[x.id]), 'aria-pressed': String(F[key[x.c]] === x.id), css: { top: x.y + x.h / 2 + 'px' } }, x.c === 0 ? tr(SRC[x.id]) : x.c === 1 ? VER[x.id][0] : x.id === '*' ? 'Other services' : nice(x.id), h('b', {}, num(x.on)))));
+  put('rlab', Object.values(nodes).map(x => h('button', { class: 'c' + x.c, 'data-f': key[x.c] + ':' + x.id, 'data-k': 'f:' + x.c + x.id, title: x.c === 0 && tr(WHY[x.id]), 'aria-pressed': String(F[key[x.c]] === x.id), css: { top: x.y + x.h / 2 + 'px' } }, x.c === 0 ? both(tr(SRC[x.id]), x.id) : x.c === 1 ? both(VER[x.id][0], CODE[x.id]) : x.id === '*' ? 'Other services' : nice(x.id), h('b', {}, num(x.on)))));
   draw();
 };
 const draw = () => {
   const { W, H, nodes, list } = G; cx.clearRect(0, 0, W, H);
   const band = (l, k) => { const x0 = nodes[l.a].x + 12, x1 = nodes[l.b].x, m = (x0 + x1) / 2, a = l.ya + l.ta * (1 - k) / 2, b = l.yb + l.tb * (1 - k) / 2; cx.beginPath(); cx.moveTo(x0, a); cx.bezierCurveTo(m, a, m, b, x1, b); cx.lineTo(x1, b + l.tb * k); cx.bezierCurveTo(m, b + l.tb * k, m, a + l.ta * k, x0, a + l.ta * k); cx.fill() };
-  for (const l of list) { cx.fillStyle = VER[l.v][1]; cx.globalAlpha = .1; band(l, 1); if (l.on) { cx.globalAlpha = .3; band(l, l.on / l.n) } }
-  for (const x of Object.values(nodes)) { cx.globalAlpha = x.on ? 1 : .3; cx.fillStyle = x.c === 1 ? VER[x.id][1] : '#c9f2e6'; cx.fillRect(x.x, x.y, 12, x.h) }
+  for (const l of list) { cx.fillStyle = PAL[l.v]; cx.globalAlpha = .1; band(l, 1); if (l.on) { cx.globalAlpha = .3; band(l, l.on / l.n) } }
+  for (const x of Object.values(nodes)) { cx.globalAlpha = x.on ? 1 : .3; cx.fillStyle = x.c === 1 ? PAL[x.id] : PAL.foam; cx.fillRect(x.x, x.y, 12, x.h) }
   for (const d of dots) {
     const l = G.ln[d.leg ? `1${d.f.v}|2${d.f.s}` : `0${d.f.src}|1${d.f.v}`]; if (!l) continue;
     const e = d.t * d.t * (3 - 2 * d.t), x0 = nodes[l.a].x + 12, x1 = nodes[l.b].x;
-    cx.globalAlpha = 1; cx.fillStyle = { ok: '#c9f2e6', login: '#c9c2ff', refused: '#f3bd56', missing: '#b9cfd0', aborted: '#b9cfd0', failed: '#ff9d86' }[d.f.v];
+    cx.globalAlpha = 1; cx.fillStyle = d.f.v === 'ok' ? PAL.foam : PAL[d.f.v];
     cx.beginPath(); cx.arc(x0 + (x1 - x0) * d.t, (l.ya + l.ta / 2) * (1 - e) + (l.yb + l.tb / 2) * e + d.o * Math.min(l.ta, l.tb) * .7, 2.4, 0, 7); cx.fill();
   }
   cx.globalAlpha = 1;
@@ -213,20 +222,35 @@ const step = t => {
 };
 const io = new IntersectionObserver(e => { const v = e[0].isIntersecting && !calm; if (v && !seen) { seen = true; last = performance.now(); requestAnimationFrame(step) } else seen = v }); io.observe(cv);
 const said = (line, stack) => { const [m, p] = line.split(' '); return m === 'GET' || m === 'HEAD' ? tr`asked ${nice(stack)} for ${p}` : m === 'POST' || m === 'PUT' ? tr`sent to ${nice(stack)}: ${p}` : m === 'DELETE' ? tr`deleted in ${nice(stack)}: ${p}` : `${m} ${nice(stack)}: ${p}` };
-const spark = (v, w, t, color) => { const lo = Math.min(...v), hi = Math.max(...v); return s('svg', { viewBox: `0 0 ${w} ${t}`, width: w, height: t, 'aria-hidden': 'true' }, s('path', { d: 'M' + v.map((y, i) => (i / Math.max(1, v.length - 1) * w).toFixed(1) + ' ' + (t - 2 - (y - lo) / ((hi - lo) || 1) * (t - 4)).toFixed(1)).join('L'), fill: 'none', stroke: color || '#5fc7b8', 'stroke-width': 1.8 })) };
+const spark = (v, w, t, color) => { const lo = Math.min(...v), hi = Math.max(...v); return s('svg', { viewBox: `0 0 ${w} ${t}`, width: w, height: t, 'aria-hidden': 'true' }, s('path', { d: 'M' + v.map((y, i) => (i / Math.max(1, v.length - 1) * w).toFixed(1) + ' ' + (t - 2 - (y - lo) / ((hi - lo) || 1) * (t - 4)).toFixed(1)).join('L'), fill: 'none', stroke: color || 'var(--line1)', 'stroke-width': 1.8 })) };
+// Against the same hours of yesterday and last week.
+const change = (now, column) => {
+  if (win !== 'day' || F.v || F.ip) return null;
+  return ['day', 'week'].map(k => {
+    const old = D.traffic.before[k]; if (!old) return null;
+    const was = sum(old.filter(o => (!hide || o[0] !== 'server') && (!F.src || o[0] === F.src) && (!F.s || F.s === '*' || o[1] === F.s)), o => o[column]);
+    if (!was || F.s === '*') return null;
+    const p = Math.round((now / was - 1) * 100), much = p > 999 ? tr`${fix(now / was, 0)} times` : (p > 0 ? '+' : p < 0 ? '−' : '±') + Math.abs(p) + ' %';
+    return h('small', {}, k === 'day' ? tr`${much} to yesterday` : tr`${much} to last week`);
+  });
+};
 const traffic = () => {
-  const T = D.traffic; for (const id of ['traffic']) $(id).hidden = !T; if (!T) return;
-  const a = flows().filter(fits), all = sum(T.flows, f => f[3]), own = sum(T.flows.filter(f => PEOPLE.includes(f[0])), f => f[3]);
+  const T = D.traffic; if (!T) { $('th').textContent = tr('No access logs are set up'); return }
+  const seenBy = T.flows.filter(f => !hide || f[0] !== 'server'), a = flows().filter(fits), all = sum(seenBy, f => f[3]), own = sum(T.flows.filter(f => PEOPLE.includes(f[0])), f => f[3]);
   $('th').textContent = all ? tr`${num(all)} requests in a day, ${Math.round(own / all * 100)} % from people and their apps` : tr('No requests in the last day');
   const t = win === 'day' && !F.src && !F.v && F.s !== '*' ? T.times[F.s] || (!F.s && T.all.all) : null;
-  put('tfacts', [[num(sum(a, f => f.n)), 'requests'], [size(sum(a, f => f.b)), 'sent out'], [num(sum(a.filter(f => f.v === 'failed'), f => f.n)), 'failed'], t && [t[0] + ' ms', 'typical answer'], t && [t[1] + ' ms', 'slowest 5 %'], T.unread > 0 && [num(T.unread), 'unreadable lines']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
-  put('wins', [['day', '24 hours'], ['hour', 'Last hour']].map(([k, x]) => h('button', { 'data-w': k, 'data-k': 'w:' + k, 'aria-pressed': String(win === k) }, x)), Object.values(F).some(Boolean) && h('button', { 'data-w': 'clear', 'data-k': 'w:clear' }, 'Show all again'));
+  put('tfacts', [[num(sum(a, f => f.n)), 'requests', change(sum(a, f => f.n), 2)], [size(sum(a, f => f.b)), 'sent out', change(sum(a, f => f.b), 4)], [num(sum(a.filter(f => f.v === 'failed'), f => f.n)), 'failed', change(sum(a.filter(f => f.v === 'failed'), f => f.n), 3)], t && [t[0] + ' ms', 'typical answer'], t && [t[1] + ' ms', 'slowest 5 %'], T.unread > 0 && [num(T.unread), 'unreadable lines']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]), f[2])));
+  put('wins', [['day', '24 hours'], ['hour', 'Last hour']].map(([k, x]) => h('button', { 'data-w': k, 'data-k': 'w:' + k, 'aria-pressed': String(win === k) }, x)), T.flows.some(f => f[0] === 'server') && h('button', { 'data-w': 'hide', 'data-k': 'w:hide', 'aria-pressed': String(hide) }, 'Without the server itself'), Object.values(F).some(Boolean) && h('button', { 'data-w': 'clear', 'data-k': 'w:clear' }, 'Show all again'));
   river();
-  const rows = T.tail.filter(r => (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
-  put('tail', rows.length ? rows.map(r => h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
+  const rows = T.tail.filter(r => (!hide || r[1] !== 'server') && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
+  put('tail', rows.length ? rows.map(r => tech ? h('li', { class: 'exact', css: { '--s': VER[r[4]][1] } }, h('time', {}, new Date(r[0] * 1000).toLocaleTimeString('de-DE')), h('i'), h('span', {}, `${r[7]} ${r[6]}`, h('small', {}, [r[5], r[2] || r[3], r[1], r[9]].filter(Boolean).join(' · '))), h('small', {}, r[8] === null ? '–' : r[8] + ' ms')) : h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
   put('groups', Object.keys(SRC).filter(k => T.flows.some(f => f[0] === k)).map(k => h('li', {}, h('span', {}, h('b', {}, SRC[k]), h('small', {}, WHY[k])), h('small', { class: 'who' }, T.programs.filter(p => p[0] === k).map(p => `${p[1] || tr('unnamed')} ${num(p[2])}`).join(', ')))));
-  const ids = [...new Set(T.flows.map(f => f[2]))].map(id => [id, sum(T.flows.filter(f => f[2] === id), f => f[3])]).sort((x, y) => y[1] - x[1]);
-  put('svcs', ids.map(([id, n]) => { const f = T.flows.filter(x => x[2] === id), bad = sum(f.filter(x => x[1] === 'failed'), x => x[3]), v = Array(48).fill(0), q = T.times[id]; for (const x of T.halves) if (x[0] === id && x[1] < 48) v[x[1]] = x[2]; return h('tr', {}, h('td', {}, N.some(m => m.id === id) ? h('button', { 'data-go': id, 'data-k': 'g:' + id }, nice(id)) : id), h('td', {}, spark(v.slice(0, 47), 120, 30)), h('td', {}, num(n)), h('td', {}, q ? q[0] + ' ms' : ''), h('td', {}, q ? q[1] + ' ms' : ''), h('td', {}, `${num(bad)} (${fix(bad / n * 100, 1)} %)`), h('td', {}, size(sum(f, x => x[4])))) }));
+  const mine = l => (F.s && F.s !== '*' ? l.filter(x => x[0] === F.s) : l);
+  const errs = mine(T.errors.filter(e => !hide || !e[6])), slows = mine(T.slowest.filter(e => !hide || !e[2]));
+  put('errors', errs.length ? errs.slice(0, 12).map(e => h('li', {}, h('span', {}, h('b', {}, `${nice(e[0])}: ${e[1]}`), h('small', {}, (e[4] === e[5] ? tr`once, ${stamp(e[5])}` : tr`first ${stamp(e[4])}, last ${stamp(e[5])}`) + (e[6] ? ', ' + tr('asked by the server itself') : ''))), h('span', {}, h('b', { class: 'new' }, `${num(e[3])} ×`), h('small', {}, 'HTTP ' + e[2])))) : h('li', {}, 'No failed request in seven days.'));
+  put('slowest', slows.length ? slows.slice(0, 12).map(e => h('li', {}, h('span', {}, h('b', {}, `${nice(e[0])}: ${e[1]}`), h('small', {}, tr`${num(e[3])} requests, slowest ${num(e[5])} ms`)), h('b', {}, num(e[4]) + ' ms'))) : h('li', {}, 'Nothing was asked for three times.'));
+  const ids = [...new Set(seenBy.map(f => f[2]))].map(id => [id, sum(seenBy.filter(f => f[2] === id), f => f[3])]).sort((x, y) => y[1] - x[1]);
+  put('svcs', ids.map(([id, n]) => { const f = seenBy.filter(x => x[2] === id), bad = sum(f.filter(x => x[1] === 'failed'), x => x[3]), v = Array(48).fill(0), q = T.times[id]; for (const x of T.halves) if (x[0] === id && x[1] < 48) v[x[1]] = x[2]; return h('tr', {}, h('td', {}, N.some(m => m.id === id) ? h('button', { 'data-go': id, 'data-k': 'g:' + id }, nice(id)) : id), h('td', {}, spark(v.slice(0, 47), 120, 30)), h('td', {}, num(n)), h('td', {}, q ? q[0] + ' ms' : ''), h('td', {}, q ? q[1] + ' ms' : ''), h('td', {}, `${num(bad)} (${fix(bad / n * 100, 1)} %)`), h('td', {}, size(sum(f, x => x[4])))) }));
   put('guests', T.guests.length ? T.guests.slice(0, 6).map(g => h('li', {}, h('span', {}, h('b', {}, g[0]), h('small', {}, tr`${num(g[1])} requests from ${stamp(g[2])} to ${stamp(g[3])}, ${num(g[5])} answered. Tried ${g[6].map(x => x.split(' ')[1]).join(', ')}.`)), h('button', { 'data-ip': g[0], 'data-k': 'i:' + g[0] }, 'Show'))) : h('li', {}, 'Nobody in the last 24 hours.'));
 };
 
@@ -237,22 +261,23 @@ const lanes = () => {
   const line = (k, f) => { const v = Array(96).fill(null); for (const [n, i, x] of M.series) if (n === k && i < 96) v[i] = f ? f(x) : x; return v };
   const bins = (i, f = (a, b) => a + b) => { const v = Array(96).fill(0); for (const b of T.bins) { const q = Math.floor((b[0] - start) / 900); if (q >= 0 && q < 96) v[q] = f(v[q], b[i]) } return v };
   const slow = Array(96).fill(null); if (T) for (const [t, q] of Object.entries(T.slow)) { const i = Math.floor((t - start) / 900); if (i >= 0 && i < 96 && q[1] !== null) slow[i] = Math.max(slow[i] || 0, q[1]) }
-  LN = [T && ['Requests', bins(1), 1, '#1fa595', num], T && ['Failed', bins(2), 1, '#ff7a5c', num], T && ['Slowest 5 % of answers', slow, 0, '#9085e9', v => num(v) + ' ms'], ['Processor', line('cpu'), 0, '#5fc7b8', v => fix(v, 0) + ' %'], ['Warmest disk', line('temp.disk'), 0, '#c98500', v => fix(v, 0) + ' °C'], ['Sent out', line('net.out'), 1, '#7fb4ba', v => size(v) + '/s']].filter(l => l && l[1].some(v => v !== null));
+  LN = [T && ['Requests', bins(1), 1, 'var(--traffic)', num], T && ['Failed', bins(2), 1, 'var(--bad)', num], T && ['Slowest 5 % of answers', slow, 0, 'var(--needs)', v => num(v) + ' ms'], ['Processor', line('cpu'), 0, 'var(--line1)', v => fix(v, 0) + ' %'], ['Warmest disk', line('temp.disk'), 0, 'var(--backup)', v => fix(v, 0) + ' °C'], ['Sent out', line('net.out'), 1, 'var(--line2)', v => size(v) + '/s']].filter(l => l && l[1].some(v => v !== null));
   EV = D.nights.filter(x => x[4] > start && x[4] - x[3] >= 60).map(x => [x[3], x[4], x[1]]);
 };
 const day = () => {
+  if (!$('dayc').clientWidth) return;
   const c = $('dayc'), w = c.clientWidth, LH = 74, top = 58, H = top + LN.length * LH + 24, x = i => i / 96 * w; const used = [-9, -9, -9];
   c.style.height = H + 'px';
-  const kids = EV.flatMap(([a, b, name]) => { const p = Math.max(0, x((a - start) / 900)), q = Math.max(3, x((b - a) / 900)); const len = name.length * 7 + 14, x0 = Math.min(p, w - len), row = used.findIndex(u => u < x0); if (row >= 0 && w > 600) used[row] = x0 + len; return [s('rect', { x: p, y: top - 6, width: q, height: H - top - 18, fill: '#c9f2e6', opacity: .09 }), w > 600 && row >= 0 && s('text', { x: x0, y: 14 + row * 17, class: 'ev' }, name)] }).filter(Boolean);
+  const kids = EV.flatMap(([a, b, name]) => { const p = Math.max(0, x((a - start) / 900)), q = Math.max(3, x((b - a) / 900)); const len = name.length * 7 + 14, x0 = Math.min(p, w - len), row = used.findIndex(u => u < x0); if (row >= 0 && w > 600) used[row] = x0 + len; return [s('rect', { x: p, y: top - 6, width: q, height: H - top - 18, fill: 'var(--foam)', opacity: .09 }), w > 600 && row >= 0 && s('text', { x: x0, y: 14 + row * 17, class: 'ev' }, name)] }).filter(Boolean);
   LN.forEach(([name, v, bar, color], k) => {
     const y0 = top + k * LH, b = LH - 14, real = v.filter(z => z !== null), hi = Math.max(...real), lo = bar ? 0 : Math.min(...real) * .9, Y = z => y0 + b - (z - lo) / ((hi - lo) || 1) * (b - 22);
-    kids.push(s('path', { d: `M0 ${y0 + b}H${w}`, stroke: '#1d464c' }));
+    kids.push(s('path', { d: `M0 ${y0 + b}H${w}`, stroke: 'var(--rule)' }));
     if (bar) v.forEach((z, i) => z && kids.push(s('rect', { x: x(i) + .5, y: Y(z), width: Math.max(1, w / 96 - 1.5), height: y0 + b - Y(z), rx: 1.5, fill: color })));
     else { let d = '', gap = true; v.forEach((z, i) => { if (z === null) gap = true; else { d += (gap ? 'M' : 'L') + x(i + .5).toFixed(1) + ' ' + Y(z).toFixed(1); gap = false } }); kids.push(s('path', { d, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linecap': 'round' })) }
     kids.push(s('text', { x: 0, y: y0 + 12, class: 'ln' }, tr(name)));
   });
   for (const i of [0, 24, 48, 72]) kids.push(s('text', { x: x(i), y: H - 4 }, clock(start + i * 900)));
-  kids.push(s('path', { d: `M${x(at + .5)} ${top - 6}V${H - 20}`, stroke: '#eaf6f2', 'stroke-width': 1.5 }));
+  kids.push(s('path', { d: `M${x(at + .5)} ${top - 6}V${H - 20}`, stroke: 'var(--ink)', 'stroke-width': 1.5 }));
   c.replaceChildren(...kids);
   const t = start + at * 900, ev = EV.filter(e => e[0] < t + 900 && e[1] > t).map(e => e[2]);
   put('dread', h('div', {}, h('b', {}, clock(t)), h('span', {}, ev.join(', ') || tr('no planned work'))), LN.map(l => h('div', {}, h('b', {}, l[1][at] === null ? 'none' : l[4](l[1][at])), h('span', {}, l[0]))));
@@ -300,10 +325,18 @@ const nights = () => {
   const took = night.end - night.start, mid = middle(runs.map(r => r.end - r.start));
   $('nh').textContent = tr`The night of ${date(night.start)} took ${long(took)}`;
   $('ncap').textContent = runs.length > 4 ? tr`Usual are ${long(mid)}.` + ' ' + tr(took > mid * 1.5 ? 'This one was clearly longer.' : 'This one was as usual.') : '';
-  bars();
+  bars(); durations();
   const names = []; for (const r of runs) for (const x of r.steps) if (!names.includes(x.name)) names.push(x.name);
   const show = runs.slice(-30);
   put('strip', names.map(n => h('div', { class: 'sr' }, h('span', {}, n), h('div', { class: 'cells' }, show.map((r, i) => { const x = r.steps.find(y => y.name === n); return h('button', { class: x ? (x.status ? 'bad' : '') : 'none', 'data-c': i, 'data-k': 'c:' + n + i, 'aria-label': `${date(r.start)}, ${n}: ${tr(x ? (x.status ? 'failed' : 'good') : 'not run')}` }) })))));
+};
+const durations = () => {
+  const names = [...new Set(runs.flatMap(r => r.steps.map(x => x.name)))];
+  put('durs', names.map(n => {
+    const v = runs.map(r => r.steps.filter(x => x.name === n && !x.status)).filter(l => l.length).map(l => sum(l, x => x.end - x.start)); if (v.length < 2) return null;
+    const mid = middle(v), l = v.at(-1), slow = v.length > 9 && middle(v.slice(-5)) > middle(v.slice(0, -5)) * 1.3 && mid > 30;
+    return h('div', { class: 'dr' }, h('b', {}, n), spark(v, 220, 34, slow ? 'var(--warn)' : null), h('span', {}, long(l)), h('small', { class: slow ? 'new' : 'dim' }, slow ? tr`gets longer, usual were ${long(middle(v.slice(0, -5)))}` : tr`usual ${long(mid)}`));
+  }));
 };
 const bars = () => { const t = Math.max(1, night.end - night.start); put('nrows', night.steps.map(x => h('div', { class: 'nr' }, h('span', {}, x.name), h('div', { class: 'track' }, h('i', { class: (x.status ? 'bad ' : '') + (sim !== null && sim >= x.start && sim < x.end ? 'live' : ''), css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
 const seek = p => { sim = p >= 100 || !night ? null : Math.round(night.start + (night.end - night.start) * p / 100); $('scrub').value = p; $('stime').textContent = sim === null ? tr('Now') : clock(sim); if (night) bars(); paint() };
@@ -318,42 +351,92 @@ const storage = () => {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
     const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), left = fullIn(id), v1 = left === null ? null : Math.min(100, e[1] + (100 - e[1]) * span * .4 / 86400 / Math.max(1, left));
-    c.replaceChildren(...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? '#ff7a5c' : '#1d464c' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: '#5fc7b8', 'stroke-width': 2.5 }), ...(v1 === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(v1)}`, stroke: '#5fc7b8', 'stroke-width': 2, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round' })]), s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: '#c9f2e6' }), s('text', { x: 38, y: H - 6 }, date(t0)), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': 'middle' }, 'today'));
+    c.replaceChildren(...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? 'var(--bad)' : 'var(--rule)' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: 'var(--line1)', 'stroke-width': 2.5 }), ...(v1 === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(v1)}`, stroke: 'var(--line1)', 'stroke-width': 2, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round' })]), s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: 'var(--foam)' }), s('text', { x: 38, y: H - 6 }, date(t0)), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': 'middle' }, 'today'));
   }
 };
+const PARTS = ['--traffic', '--needs', '--backup', '--line1', '--line2', '--good'];
+const memory = () => {
+  const now = Object.fromEntries(D.measured.now), all = now['mem.all']; $('ramw').hidden = !all || view !== 'machine'; if (!all) return;
+  const list = D.measured.now.filter(x => x[0].startsWith('mem:')).map(x => [nice(x[0].slice(4)), x[1]]).sort((a, b) => b[1] - a[1]), top = list.slice(0, 6), rest = sum(list.slice(6), x => x[1]), used = now['mem.used'];
+  const parts = [...top.map((x, i) => [x[0], x[1], PARTS[i]]), rest && ['Other containers', rest, '--gone'], ['System and AXIOM', Math.max(0, used - sum(list, x => x[1])), '--gone2'], now['mem.cache'] && ['Files kept in RAM, free at once', Math.min(now['mem.cache'], all - used), '--lift']].filter(Boolean);
+  parts.push(['Empty', Math.max(0, all - sum(parts, p => p[1])), '--deep']);
+  $('rh').textContent = tr`${ram(used)} of ${ram(all)} RAM are really used`;
+  put('rbar', parts.map(p => h('i', { title: `${tr(p[0])}: ${ram(p[1])}`, css: { width: p[1] / all * 100 + '%', background: `var(${p[2]})` } })));
+  put('rlist', parts.map(p => h('li', {}, h('span', {}, h('i', { class: 'key', css: { background: `var(${p[2]})` } }), p[0]), h('b', {}, ram(p[1])))), now['swap.used'] > 0 && h('li', {}, h('span', {}, 'Moved to the disk (swap)'), h('b', {}, ram(now['swap.used']))));
+};
+// ---- since the beginning
+const area = (id, p, col, show, bar) => {
+  const c = $(id), w = c.clientWidth, H = c.clientHeight; if (!w) return;
+  if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two days.')); return }
+  const t0 = p[0][0], t1 = p.at(-1)[0], hi = Math.max(...p.map(x => x[3] ?? x[1])) || 1, X = t => 4 + (t - t0) / (t1 - t0) * (w - 8), Y = v => H - 22 - v / hi * (H - 44), wide = Math.max(1, (w - 8) / p.length - 1.5);
+  c.replaceChildren(...[p[0][3] !== undefined && s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[3]).toFixed(1)).join('L') + 'L' + [...p].reverse().map(x => X(x[0]).toFixed(1) + ' ' + Y(x[2]).toFixed(1)).join('L') + 'Z', fill: col, opacity: .18 }),
+    ...(bar ? p.map(x => s('rect', { x: Math.min(w - wide, Math.max(0, X(x[0]) - wide / 2)), y: Y(x[1]), width: wide, height: H - 22 - Y(x[1]), rx: Math.min(2, wide / 3), fill: col }, s('title', {}, `${date(x[0])}: ${show(x[1])}`))) : [s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: col, 'stroke-width': 2 })]),
+    s('text', { x: 0, y: 14 }, tr`highest ${show(hi)}`), s('text', { x: 0, y: H - 4 }, date(t0)), s('text', { x: w, y: H - 4, 'text-anchor': 'end' }, date(t1))].filter(Boolean));
+};
+const LINES = { cpu: ['Processor', '--line1', v => fix(v, 0) + ' %'], 'mem.used': ['RAM used', '--needs', ram], 'temp.cpu': ['Processor temperature', '--bad', v => fix(v, 0) + ' °C'], 'temp.disk': ['Warmest disk', '--backup', v => fix(v, 0) + ' °C'], 'net.in': ['Received', '--line2', v => size(v) + '/s'], 'net.out': ['Sent out', '--traffic', v => size(v) + '/s'] };
+const months = () => {
+  if (!long_) return;
+  if (view === 'traffic') {
+    const mine = long_.days.filter(d => (!hide || !d[2]) && (!svc || d[1] === svc)), by = new Map(); for (const d of mine) by.set(d[0], (by.get(d[0]) || 0) + d[3]);
+    put('lts', ['', ...new Set(long_.days.map(d => d[1]))].map(x => h('button', { 'data-svc': x, 'data-k': 'l:' + x, 'aria-pressed': String(svc === x) }, x ? nice(x) : 'All')));
+    $('ltcap').textContent = tr`${num(sum(mine, d => d[3]))} requests so far. Nothing is deleted; all data together take ${size(long_.bytes)}.`;
+    area('ltc', [...by].sort((a, b) => a[0] - b[0]), 'var(--traffic)', num, true);
+  }
+  if (view === 'machine') {
+    const list = Object.entries(LINES).filter(([k]) => long_.lines[k]?.length);
+    put('lms', list.map(([k, l]) => h('div', {}, h('h3', {}, both(l[0], k)), s('svg', { id: 'lm-' + k, class: 'lchart', role: 'img', 'aria-label': tr(l[0]) }))));
+    for (const [k, l] of list) area('lm-' + k, long_.lines[k], `var(${l[1]})`, l[2]);
+  }
+};
+const history_ = async () => { if (long_ && Date.now() / 1000 - long_.at < 1000) return months(); try { const r = await fetch('long.json', { cache: 'no-store', redirect: 'error' }); if (r.ok) { long_ = await r.json(); months() } } catch { /* the next visit asks again */ } };
 const machine = () => {
   put('jobs', !D.jobs.length ? h('li', {}, 'No job is planned.') : D.jobs.map(j => h('li', {}, h('span', {}, h('b', {}, j.name), h('small', {}, j.when + (j.own ? ', ' + tr('own script') : ''))), h('span', {}, h('span', { class: j.ok === false ? 'new' : '' }, j.last ? tr(j.ok ? 'good' : 'failed') + ', ' + stamp(j.last) : 'no result yet'), h('small', {}, tr`next ${j.next.slice(5).replace('T', ', ')}`)))));
   put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
   put('journal', D.journal.slice(0, 25).map(j => h('li', {}, h('time', {}, stamp(j[0])), h('span', {}, j[2].replace(/ \(run [^)]*\)$/, '')))));
 };
-const KEYS = { cpu: ['Processor', v => fix(v, 0) + ' %'], iowait: ['Waiting for disks', v => fix(v, 1) + ' %'], load: ['Load', v => fix(v, 2)], 'mem.used': ['Memory used', ram], 'swap.used': ['Swap used', ram], 'net.in': ['Received', v => size(v) + '/s'], 'net.out': ['Sent', v => size(v) + '/s'], 'disk.busy': ['Busiest disk', v => fix(v, 0) + ' %'], 'temp.cpu': ['Processor temperature', v => fix(v, 0) + ' °C'], 'temp.disk': ['Warmest disk', v => fix(v, 0) + ' °C'] };
+const KEYS = { 'mem.cache': ['Files kept in RAM', ram], 'mem.free': ['Empty RAM', ram], 'mem.all': ['RAM in the server', ram], cpu: ['Processor', v => fix(v, 0) + ' %'], iowait: ['Waiting for disks', v => fix(v, 1) + ' %'], load: ['Load', v => fix(v, 2)], 'mem.used': ['Memory used', ram], 'swap.used': ['Swap used', ram], 'net.in': ['Received', v => size(v) + '/s'], 'net.out': ['Sent', v => size(v) + '/s'], 'disk.busy': ['Busiest disk', v => fix(v, 0) + ' %'], 'temp.cpu': ['Processor temperature', v => fix(v, 0) + ' °C'], 'temp.disk': ['Warmest disk', v => fix(v, 0) + ' °C'] };
 const values = () => {
   const M = D.measured, usual = Object.fromEntries(M.usual.map(u => [u[0], u])), line = {}; for (const [k, i, v] of M.series) (line[k] ??= [])[i] = v;
-  const list = M.now.map(([k, v]) => { const [kind, id] = k.split(':'), def = id ? [`${nice(id)}: ${tr(kind === 'cpu' ? 'processor' : 'memory')}`, kind === 'cpu' ? x => fix(x, 1) + ' %' : ram] : KEYS[k]; if (!def) return null; const u = usual[k], ok = u && u[3] >= 288, wide = ok ? (u[2] - u[1]) * .25 : 0; return { name: tr(def[0]), shown: def[1](v), line: Object.values(line[k] || [v]), out: ok && (v > u[2] + wide + Math.abs(u[2]) * .05 || v < u[1] - wide - Math.abs(u[1]) * .05), text: ok ? tr`usual ${def[1](u[1])} to ${def[1](u[2])}` : 'still learning', area: id ? 'Containers' : 'Machine' } }).filter(Boolean);
+  const list = M.now.map(([k, v]) => { const [kind, id] = k.split(':'), def = id ? [`${nice(id)}: ${tr(kind === 'cpu' ? 'processor' : 'memory')}`, kind === 'cpu' ? x => fix(x, 1) + ' %' : ram] : KEYS[k]; if (!def) return null; const u = usual[k], ok = u && u[3] >= 288, wide = ok ? (u[2] - u[1]) * .25 : 0; return { name: tech ? k : tr(def[0]), shown: def[1](v), line: Object.values(line[k] || [v]), out: ok && (v > u[2] + wide + Math.abs(u[2]) * .05 || v < u[1] - wide - Math.abs(u[1]) * .05), text: ok ? tr`usual ${def[1](u[1])} to ${def[1](u[2])}` : 'still learning', area: id ? 'Containers' : 'Machine' } }).filter(Boolean);
   const T = D.traffic; if (T) for (const [n, v] of [['Requests, 24 h', num(sum(T.flows, f => f[3]))], ['Failed requests, 24 h', num(sum(T.flows.filter(f => f[1] === 'failed'), f => f[3]))], ['Addresses, 24 h', num(T.addresses)], ['Access logs read', num(T.logs)]]) list.push({ name: tr(n), shown: v, line: [0, 0], text: '', area: 'Traffic' });
   for (const [n, v] of [['Containers', num(sum(D.map.stacks, x => x.containers.length))], ['Compose projects', num(D.map.stacks.length)], ['Open findings', num(problems().length)], ['Watched versions', num(D.versions.length)]]) list.push({ name: tr(n), shown: v, line: [0, 0], text: '', area: 'AXIOM' });
   const out = list.filter(x => x.out).length, w = $('mq').value.toLowerCase();
   $('mh').textContent = out ? tr`${list.length} values, ${out} unusual` : tr`${list.length} values, all as usual`;
-  put('ml', list.filter(x => (x.name + ' ' + x.area).toLowerCase().includes(w)).sort((a, b) => !!b.out - !!a.out).map(x => h('div', { class: x.out ? 'out' : '' }, h('span', {}, h('b', {}, x.name), h('small', {}, x.area)), x.line.length > 2 ? spark(x.line, 60, 26, x.out ? '#f0c04f' : null) : h('span'), h('span', { class: 'v' }, h('b', {}, x.shown), h('small', {}, x.text)))));
+  put('ml', list.filter(x => (x.name + ' ' + x.area).toLowerCase().includes(w)).sort((a, b) => !!b.out - !!a.out).map(x => h('div', { class: x.out ? 'out' : '' }, h('span', {}, h('b', {}, x.name), h('small', {}, x.area)), x.line.length > 2 ? spark(x.line, 60, 26, x.out ? 'var(--warn)' : null) : h('span'), h('span', { class: 'v' }, h('b', {}, x.shown), h('small', {}, x.text)))));
 };
 
 // ---- together
-const render = () => { shape(); lanes(); nights(); drawMap(); panel(); traffic(); day(); conclusions(); storage(); machine(); values() };
+const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
+const VIEWS = ['live', 'traffic', 'storage', 'machine', 'night', 'measured'];
+// Only what is seen is drawn: hidden parts have no size.
+const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'traffic') { traffic(); history_() } if (view === 'machine') { memory(); day(); machine(); history_() } if (view === 'night') nights(); if (view === 'storage') storage(); if (view === 'measured') values() };
+const show = () => {
+  // #live/nextcloud opens the overview with this service.
+  const [v, id] = location.hash.slice(1).split('/'); view = VIEWS.includes(v) ? v : 'live';
+  for (const e of document.querySelectorAll('[data-v]')) e.hidden = e.dataset.v !== view;
+  for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + view) { a.setAttribute('aria-current', 'page'); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } else a.removeAttribute('aria-current');
+  if (D) { if (id && N.some(n => n.id === id)) sel = id; headline(during()); paintView() }
+};
+const go = v => { if (view !== v) { history.pushState(null, '', '#' + v); show() } scrollTo(0, 0) };
+addEventListener('hashchange', () => { show(); scrollTo(0, 0) });
+addEventListener('popstate', show);
+const render = () => { shape(); lanes(); nights(); show() };
+try { hide = localStorage.getItem('axiom-hide') === '1' } catch { /* no storage */ }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !D) return; const d = b.dataset;
-  if (d.n) pick(d.n); else if (d.go) pick(d.go, true); else if (d.y) { layer = d.y; paint() }
-  else if (d.w) { if (d.w === 'clear') F = {}; else win = d.w; traffic() }
+  if (d.n) pick(d.n); else if (d.go) pick(d.go, true); else if (d.svc !== undefined) { svc = d.svc; months() } else if (d.y) { layer = d.y; paint() }
+  else if (d.w) { if (d.w === 'clear') F = {}; else if (d.w === 'hide') { hide = !hide; keep('axiom-hide', hide ? '1' : ''); if (hide && F.src === 'server') F = {} } else win = d.w; traffic() }
   else if (d.f) { const i = d.f.indexOf(':'), k = d.f.slice(0, i), v = d.f.slice(i + 1); F = { ...F, [k]: F[k] === v ? '' : v, ip: '' }; traffic() }
   else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }
   else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }
 });
 $('scrub').oninput = e => { playing = false; seek(+e.target.value) };
 $('tonow').onclick = () => { playing = false; seek(100) };
-$('replay').onclick = async () => { if (playing) { playing = false; return } playing = true; $('replay').textContent = tr('Stop'); $('live').scrollIntoView(); for (let p = 0; p < 100 && playing; p++) { seek(p); await new Promise(r => setTimeout(r, 140)) } if (playing) seek(100); playing = false; $('replay').textContent = tr('Replay on the map') };
+$('replay').onclick = async () => { if (playing) { playing = false; return } playing = true; $('replay').textContent = tr('Stop'); go('live'); for (let p = 0; p < 100 && playing; p++) { seek(p); await new Promise(r => setTimeout(r, 140)) } if (playing) seek(100); playing = false; $('replay').textContent = tr('Replay on the map') };
 $('dayc').onpointermove = e => { if (!D) return; const r = $('dayc').getBoundingClientRect(); at = Math.max(0, Math.min(95, Math.floor((e.clientX - r.left) / r.width * 96))); day() };
 $('dayr').oninput = e => { if (D) { at = +e.target.value; day() } };
 $('mq').oninput = () => D && values();
-let wide = 0; const ro = new ResizeObserver(() => { if (D && innerWidth !== wide) { wide = innerWidth; drawMap(); if (D.traffic) river(); day(); storage() } }); ro.observe(document.body);
+let wide = 0; const ro = new ResizeObserver(() => { if (D && innerWidth !== wide) { wide = innerWidth; paintView() } }); ro.observe(document.body);
 document.fonts.ready.then(() => D && wires());
 
 let lost = 0;

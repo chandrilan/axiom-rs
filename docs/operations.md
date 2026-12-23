@@ -153,7 +153,7 @@ This only works if the Timeshift snapshots do **not** lie on the system disk. No
 | `/var/lib/docker` (with all volumes) | Timeshift's default | pull images again; volumes only from Borg if they are in `services.toml`; Nextcloud through AIO |
 | `/var/lib/containerd` | AXIOM's list | pull images again |
 | `/root`, `/home/*` (contents) | Timeshift's default, unless `timeshift.json` includes them | Borg, if a backup target (a Borg key in `/root/.config/borg` is then missing too: see [Total loss of the server](#total-loss-of-the-server)) |
-| `/var/lib/axiom` (state, history) | AXIOM's list | Borg, if a backup target; otherwise lost |
+| `/var/lib/axiom` (state, history) | AXIOM's list | Borg, if a backup target; otherwise lost. Use `history.db.copy` and `web.db.copy`: rename them to `history.db` and `web.db` and delete the `-wal` and `-shm` files beside them |
 | `/var/log`, `/var/lib/crowdsec/data`, `/var/lib/smartmontools`, `/var/lib/apt/lists`, caches, `/swapfile` | both lists | not needed or created anew (CrowdSec data only from Borg, if a target) |
 | `/mnt`, `/media`, `/srv/axiom-offsite-export` | both lists | lies on other disks or is created anew |
 

@@ -4,6 +4,14 @@
 const AX = (() => {
 const DE = {
   // Static page
+  'Overview': 'Übersicht', 'Server': 'Server', 'Backup': 'Backup', 'View': 'Ansicht', 'Show it simply': 'Einfach anzeigen', 'Show it exactly': 'Technisch anzeigen', 'Design: like the device': 'Design: wie das Gerät', 'Design: light': 'Design: hell', 'Design: dark': 'Design: dunkel', 'Download the raw data': 'Rohdaten herunterladen', 'Download the daily history': 'Tagesverlauf herunterladen',
+  'What fails': 'Was fehlschlägt', 'The same path with the same answer is one line. Seven days.': 'Gleicher Pfad mit gleicher Antwort ist eine Zeile. Sieben Tage.', 'What is slow': 'Was langsam ist', 'Typical time per path in 24 hours, asked for at least three times.': 'Übliche Dauer je Pfad in 24 Stunden, mindestens dreimal gefragt.',
+  'once, {0}': 'einmal, {0}', 'first {0}, last {1}': 'zuerst {0}, zuletzt {1}', 'asked by the server itself': 'vom Server selbst gefragt', 'No failed request in seven days.': 'Keine fehlgeschlagene Anfrage in sieben Tagen.', '{0} requests, slowest {1} ms': '{0} Anfragen, langsamste {1} ms', 'Nothing was asked for three times.': 'Nichts wurde dreimal gefragt.',
+  'Without the server itself': 'Ohne den Server selbst', '{0} to yesterday': '{0} zu gestern', '{0} to last week': '{0} zur Vorwoche', '{0} times': '{0}-mal so viel', 'No access logs are set up': 'Es sind keine Zugriffslogs eingerichtet',
+  'Every day since the beginning': 'Jeder Tag seit Beginn', 'Requests per day': 'Anfragen pro Tag', '{0} requests so far. Nothing is deleted; all data together take {1}.': '{0} Anfragen bisher. Nichts wird gelöscht; alle Daten zusammen belegen {1}.', 'All': 'Alle', 'highest {0}': 'höchstens {0}', 'The first line needs two days.': 'Die erste Linie braucht zwei Tage.',
+  'How long every step takes': 'So lange dauert jeder Schritt', 'gets longer, usual were {0}': 'wird länger, üblich waren {0}', 'usual {0}': 'üblich {0}',
+  'RAM': 'RAM', 'Working memory, not space on the disks. The kernel uses what is free for files and gives it back at once.': 'Arbeitsspeicher, nicht Platz auf den Platten. Was frei ist, nutzt der Kernel für Dateien und gibt es sofort wieder her.', '{0} of {1} RAM are really used': '{0} von {1} RAM sind wirklich belegt', 'Other containers': 'Andere Container', 'System and AXIOM': 'System und AXIOM', 'Files kept in RAM, free at once': 'Dateicache, sofort frei', 'Files kept in RAM': 'Dateicache', 'Empty': 'Leer', 'Empty RAM': 'Leerer RAM', 'RAM in the server': 'RAM im Server', 'RAM used': 'RAM belegt', 'Moved to the disk (swap)': 'Auf die Platte ausgelagert (Swap)',
+  'The server over months': 'Der Server über Monate', 'Average of every day, the lighter area shows the lowest and highest minute.': 'Mittel jedes Tages, die helle Fläche zeigt die niedrigste und höchste Minute.',
   'Live map': 'Karte', 'Traffic': 'Zugriffe', 'One day': 'Ein Tag', 'Nights': 'Nächte', 'Storage': 'Speicher', 'Machine': 'Server', 'All values': 'Alle Werte', 'Loading': 'Lädt', 'Lock': 'Sperren',
   'Reading the state of the server': 'Der Stand des Servers wird gelesen',
   'From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.': 'Aus den Zugriffslogs: wer kam, wie die Antwort ausfiel und welcher Dienst sie gab. Ein Klick auf einen Namen zeigt nur diesen Weg. Die Breite folgt der Quadratwurzel, damit auch Kleines sichtbar bleibt.',
@@ -68,8 +76,10 @@ const DE = {
   'This browser then stays unlocked for {0} days.': 'Danach bleibt dieser Browser {0} Tage entsperrt.', 'Until {0}, then it asks again.': 'Bis {0}, danach fragt es wieder.', 'Not accepted. The next try is possible in {0} seconds.': 'Nicht angenommen. Der nächste Versuch geht in {0} Sekunden.', 'Not accepted. Every code works only once.': 'Nicht angenommen. Jeder Code gilt nur einmal.', 'Passkeys': 'Passkeys', 'Passkey': 'Passkey', 'added {0}': 'hinzugefügt {0}', 'Delete': 'Löschen', 'Really delete': 'Wirklich löschen', 'Deleted. Browsers opened with it are locked. Remove it in the password manager of the device too.': 'Gelöscht. Damit geöffnete Browser sind gesperrt. Lösche ihn auch im Passwortmanager des Geräts.',
   'Cancelled.': 'Abgebrochen.', 'That did not work. Load the page again.': 'Das hat nicht geklappt. Lade die Seite neu.', 'Tip: with a passkey the next time needs no code.': 'Tipp: Mit einem Passkey brauchst du beim nächsten Mal keinen Code.', 'The passkey is saved.': 'Der Passkey ist gespeichert.', 'The passkey was not accepted. Unlock again and add it within ten minutes.': 'Der Passkey wurde nicht angenommen. Entsperre neu und füge ihn innerhalb von zehn Minuten hinzu.',
 };
-let lang = null;
-try { lang = localStorage.getItem('axiom-lang') } catch { /* no storage: language of the browser */ }
+const read = k => { try { return localStorage.getItem(k) } catch { return null } };
+let lang = read('axiom-lang');
+const tech = read('axiom-mode') === 'exact', theme = ['light', 'dark'].includes(read('axiom-theme')) ? read('axiom-theme') : 'auto';
+if (theme !== 'auto') document.documentElement.dataset.theme = theme;
 if (lang !== 'de' && lang !== 'en') lang = navigator.language.toLowerCase().startsWith('de') ? 'de' : 'en';
 const plain = x => x.replaceAll('\u00a0', ' ');
 // t('text') or t`text with ${values}`
@@ -87,5 +97,8 @@ const b = document.getElementById('lang');
 b.textContent = lang === 'de' ? 'English' : 'Deutsch';
 b.lang = lang === 'de' ? 'en' : 'de';
 b.onclick = () => { try { localStorage.setItem('axiom-lang', b.lang) } catch { return } location.reload() };
-return { t, lang, loc: lang === 'de' ? 'de-DE' : 'en-US' };
+const choice = (id, key, text, next) => { const e = document.getElementById(id); if (!e) return; e.textContent = t(text); e.onclick = () => { try { localStorage.setItem(key, next) } catch { return } location.reload() } };
+choice('mode', 'axiom-mode', tech ? 'Show it simply' : 'Show it exactly', tech ? 'simple' : 'exact');
+choice('theme', 'axiom-theme', { auto: 'Design: like the device', light: 'Design: light', dark: 'Design: dark' }[theme], { auto: 'light', light: 'dark', dark: 'auto' }[theme]);
+return { t, lang, tech, loc: lang === 'de' ? 'de-DE' : 'en-US' };
 })();

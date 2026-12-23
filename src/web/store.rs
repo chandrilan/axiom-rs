@@ -1,20 +1,18 @@
 //! `web.db`: what the cockpit measures and reads from the access logs. Only
-//! the cockpit uses it; it may be deleted at any time.
+//! the cockpit uses it. Nothing in it is ever deleted (operator 2026-12-23).
 
 use crate::error::{Error, Result};
-use rusqlite::{Connection, params};
-use std::os::unix::fs::PermissionsExt;
+use crate::log::Logger;
+use crate::paths::Paths;
+use jiff::tz::TimeZone;
+use rusqlite::{Connection, OpenFlags, params};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
 
-/// Single requests with their address are kept this long.
-const REQUESTS: i64 = 2 * 86_400;
-/// Sums without addresses.
-const SUMS: i64 = 35 * 86_400;
-/// Measurements.
-const SAMPLES: i64 = 8 * 86_400;
-/// Raised when the meaning of the kept requests changes (2: where a request
-/// comes from, and the program).
+/// The form of the kept requests (2: where a request comes from, and the
+/// program). It stays: a new form would throw the old data away, also when
+/// 0.11.1 comes back by a rollback. New things get new tables or columns.
 const FORM: i64 = 2;
 /// The length of one sum in seconds.
 pub const BIN: i64 = 300;
@@ -113,11 +111,16 @@ impl Store {
         db.busy_timeout(Duration::from_secs(10)).map_err(failed)?;
         db.pragma_update(None, "journal_mode", "WAL")
             .map_err(failed)?;
-        // Kept data of another form is thrown away and read anew.
+        // Only 0.11.0 wrote another form, for one day; its logs still exist.
         let form: i64 = db
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failed)?;
-        if form != FORM {
+        if form > FORM {
+            return Err(Error::failure(
+                "web.db was written by a newer version of AXIOM",
+            ));
+        }
+        if form < FORM {
             db.execute_batch(
                 "DROP TABLE IF EXISTS req; DROP TABLE IF EXISTS agg;
                  DROP TABLE IF EXISTS lat; DROP TABLE IF EXISTS pos;",
@@ -142,6 +145,14 @@ impl Store {
              CREATE TABLE IF NOT EXISTS sample (
                  t INTEGER NOT NULL, k TEXT NOT NULL, v REAL NOT NULL,
                  PRIMARY KEY (t, k)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS hourly (
+                 k TEXT NOT NULL, t INTEGER NOT NULL, avg REAL NOT NULL, low REAL NOT NULL, high REAL NOT NULL,
+                 PRIMARY KEY (k, t)) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS hourly_t ON hourly (t);
+             CREATE TABLE IF NOT EXISTS daily (
+                 t INTEGER NOT NULL, stack TEXT NOT NULL, src TEXT NOT NULL,
+                 n INTEGER NOT NULL, failed INTEGER NOT NULL, bytes INTEGER NOT NULL,
+                 PRIMARY KEY (t, stack, src)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pos (
                  file TEXT PRIMARY KEY, inode INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",
@@ -254,21 +265,109 @@ impl Store {
             .map_err(failed)
     }
 
-    /// Deletes what is older than its time.
+    /// Sums per local day and values per hour, for the long view. Nothing is
+    /// ever deleted (V-336); only the newest ones are calculated anew.
     ///
     /// # Errors
     /// The database cannot be written.
-    pub fn forget(&self, now: i64) -> Result<()> {
-        for (table, keep) in [
-            ("req", REQUESTS),
-            ("agg", SUMS),
-            ("lat", SUMS),
-            ("sample", SAMPLES),
-        ] {
+    pub fn summarize(&self, now: i64, zone: &TimeZone) -> Result<()> {
+        let one = |sql: &str| -> Option<i64> {
             self.db
-                .execute(&format!("DELETE FROM {table} WHERE t < ?1"), [now - keep])
-                .map_err(failed)?;
+                .query_row(sql, [], |row| row.get::<_, Option<i64>>(0))
+                .ok()
+                .flatten()
+        };
+        let step = self.db.unchecked_transaction().map_err(failed)?;
+        if let Some(from) =
+            one("SELECT MAX(t) FROM hourly").or_else(|| one("SELECT MIN(t) FROM sample"))
+        {
+            step.execute(
+                "INSERT OR REPLACE INTO hourly
+                 SELECT k, t / 3600 * 3600, AVG(v), MIN(v), MAX(v) FROM sample
+                 WHERE t >= ?1 GROUP BY 1, 2",
+                [from - from.rem_euclid(3600)],
+            )
+            .map_err(failed)?;
         }
-        Ok(())
+        // The day before the newest one too: its last lines came later.
+        let from = one("SELECT MAX(t) FROM daily")
+            .map(|t| t - 43_200)
+            .or_else(|| one("SELECT MIN(t) FROM agg"));
+        if let Some(from) = from {
+            let date = |t: i64| {
+                jiff::Timestamp::from_second(t)
+                    .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+                    .to_zoned_datetime(zone.clone())
+                    .date()
+            };
+            let (mut day, last) = (date(from), date(now));
+            while day <= last {
+                let Ok(next) = day.tomorrow() else { break };
+                let start = |d: jiff::civil::Date| {
+                    d.to_zoned_datetime(zone.clone())
+                        .map_or(now, |z| z.timestamp().as_second())
+                };
+                step.execute(
+                    "INSERT OR REPLACE INTO daily
+                     SELECT ?1, stack, src, SUM(n),
+                            SUM(CASE verdict WHEN 'failed' THEN n ELSE 0 END), SUM(bytes)
+                     FROM agg WHERE t >= ?1 AND t < ?2 GROUP BY stack, src",
+                    params![start(day), start(next)],
+                )
+                .map_err(failed)?;
+                day = next;
+            }
+        }
+        step.commit().map_err(failed)
     }
+}
+
+/// Copies of the databases for the backup: a file that is written to while
+/// Borg reads it may be useless afterwards. A failure is a warning, the
+/// backup goes on.
+pub fn copies(paths: &Paths, logger: &Logger) {
+    for name in ["history.db", "web.db"] {
+        let source = paths.state_dir().join(name);
+        if source.exists()
+            && let Err(error) = copy(&source)
+        {
+            logger.warn(&format!(
+                "No fresh copy of {name} for the backup: {}",
+                error.message()
+            ));
+        }
+    }
+}
+
+fn copy(source: &Path) -> Result<()> {
+    let io = |e: std::io::Error| Error::failure(e.to_string());
+    let part = source.with_extension("db.copy.part");
+    let done = source.with_extension("db.copy");
+    let size = std::fs::metadata(source).map_err(io)?.len();
+    let disk = rustix::fs::statvfs(source).map_err(|e| Error::failure(e.to_string()))?;
+    if disk.f_bavail.saturating_mul(disk.f_frsize) < size.saturating_mul(3) {
+        return Err(Error::failure("too little free space"));
+    }
+    match std::fs::remove_file(&part) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+        _ => {}
+    }
+    // With mode 0600 before anything is in it; SQLite accepts an empty file.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&part)
+        .map_err(io)?;
+    let made = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .and_then(|db| {
+            db.busy_timeout(Duration::from_secs(30))?;
+            db.execute("VACUUM INTO ?1", params![part.to_string_lossy()])
+        })
+        .map_err(failed);
+    if let Err(error) = made {
+        let _ = std::fs::remove_file(&part);
+        return Err(error);
+    }
+    std::fs::rename(&part, &done).map_err(io)
 }

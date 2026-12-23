@@ -101,9 +101,9 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **What runs at a time is a job of `axiom schedule`; what must always answer is a systemd service (V-332).** So the cockpit is the job `web` and only the second lock has units. The job runs without a scope of its own, which would fill the journal every minute.
 - **Home is a network, not "private address" (V-334):** devices at home use public IPv6 addresses, containers private ones.
 - **The map follows from the networks of Docker,** not from a list that gets old. A database in the network of its user is recognized by its image.
-- **Single requests for 2 days, sums for 35 (V-326):** sums hold no addresses. What follows a `?` and what looks like a token in a path is dropped before storing. Requests blocked by the firewall never reach the proxy and are missing.
+- **Nothing in `web.db` is deleted (V-336, operator 2026-12-23),** also single requests with their address. Days and hours are summed up in tables of their own, so that the long view stays fast. The form of the database only gets additions. What follows a `?` and what looks like a token in a path is dropped before storing. Requests blocked by the firewall never reach the proxy and are missing.
 - **Answer times in classes:** twelve counters per five minutes instead of every value; the shown times are interpolated.
-- **A database of its own (`web.db`)** that may be deleted at any time, so that a problem with it never touches the history. Measurements stay for 8 days (V-327).
+- **A database of its own (`web.db`),** so that a problem with it never touches the history. The backup gets a copy made by SQLite (`web.db.copy`, `history.db.copy`), because a file that changes while Borg reads it may be unusable.
 - **Two fonts in the program** (Familjen Grotesk, Instrument Sans; SIL Open Font License, `assets/web/FONTS-LICENSE.txt`), 50 KB, so that the page needs no foreign server.
 
 ## Reading other programs (V-027)

@@ -29,13 +29,22 @@ use std::time::Duration;
 /// The table of `config.toml`.
 pub const TABLE: &str = "web";
 
+/// How often the long view is written, in seconds.
+const LONG_EVERY: i64 = 900;
+
 /// The page. Everything it needs comes from the same directory.
 const ASSETS: &[(&str, &[u8])] = &[
     ("index.html", include_bytes!("../assets/web/index.html")),
     ("app.css", include_bytes!("../assets/web/app.css")),
     ("app.js", include_bytes!("../assets/web/app.js")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),
+    (
+        "app.webmanifest",
+        include_bytes!("../assets/web/app.webmanifest"),
+    ),
     ("favicon.svg", include_bytes!("../assets/logo/favicon.svg")),
+    ("icon-192.png", include_bytes!("../assets/web/icon-192.png")),
+    ("icon-512.png", include_bytes!("../assets/web/icon-512.png")),
     ("title.woff2", include_bytes!("../assets/web/title.woff2")),
     ("text.woff2", include_bytes!("../assets/web/text.woff2")),
 ];
@@ -269,10 +278,20 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let found = stacks::read(env);
     let log = caddy::follow(env, &store, &found)?;
     sample::record(env, &store, &found)?;
-    store.forget(env.now)?;
+    store.summarize(env.now, env.zone)?;
     renew_gate(env, &store)?;
     let data = view::build(env, &store, &found, &log)?;
-    write_public(&dir.join("data.json"), data.to_string().as_bytes())
+    write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
+    // The long view changes slowly and grows for years: a file of its own.
+    let last = store.get("long").and_then(|t| t.parse::<i64>().ok());
+    if !dir.join("long.json").exists()
+        || last.is_none_or(|t| !(0..LONG_EVERY).contains(&(env.now - t)))
+    {
+        let history = view::long(env, &store)?;
+        write_public(&dir.join("long.json"), history.to_string().as_bytes())?;
+        store.put("long", &env.now.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

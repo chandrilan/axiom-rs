@@ -1096,6 +1096,7 @@ impl<'a> Backup<'a> {
             Ok(_) => {}
         }
 
+        crate::web::store::copies(self.env.paths, self.env.logger);
         self.begin_services()?;
         let mut create = 0;
         let mut created = Vec::new();

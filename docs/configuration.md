@@ -263,7 +263,7 @@ The monitor fetches the file once a day and reports a differing `image:` line (n
 
 ## Web cockpit (`[web]`)
 
-Off by default, only for the role `server`. Every minute the job `web` of `axiom schedule` writes a page and its data to `/var/lib/axiom/web`; the reverse proxy serves this directory as plain files. AXIOM opens no port. **Whoever can open the page sees how the server is built and who visits it: put it behind a login with a second factor.**
+Off by default, only for the role `server`. Every minute the job `web` of `axiom schedule` writes a page and its data to `/var/lib/axiom/web`; the reverse proxy serves this directory as plain files. AXIOM opens no port. **Whoever can open the page sees how the server is built and who visits it: put it behind a login with a second factor.** Requests (with address) and measurements are kept for good in `/var/lib/axiom/web.db`, expect about 1 to 2 GB a year; days since the beginning are in `long.json`.
 
 ```toml
 [web]
@@ -295,7 +295,7 @@ The service `axiom-gate` listens only on the socket `/var/lib/axiom/web-socket/g
 
 ```caddyfile
 axiom.example.org {
-	header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	route {
 		forward_auth authelia:9091 {
 			uri /api/authz/forward-auth

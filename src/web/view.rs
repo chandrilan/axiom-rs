@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 /// Raised when a field changes its meaning: an open page then loads itself
 /// again.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 const DAY: i64 = 86_400;
 /// How often the running versions are asked for (a call per program).
 const VERSIONS_EVERY: i64 = 900;
@@ -88,7 +88,7 @@ fn events(env: &Env<'_>, kind: &str, days: i64) -> Vec<Event> {
 /// The steps of the last nights: run, name, exit status, start and end.
 fn nights(env: &Env<'_>) -> Value {
     Value::Array(
-        events(env, "step", 35)
+        events(env, "step", 90)
             .iter()
             .filter_map(|e| {
                 let took = e.data.get("d")?.as_i64()?;
@@ -107,7 +107,7 @@ fn nights(env: &Env<'_>) -> Value {
 /// The use of the disks in percent, once per night.
 fn growth(env: &Env<'_>) -> Value {
     let mut lines: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for event in events(env, "mnt", 400) {
+    for event in events(env, "mnt", 36_500) {
         let number = |key: &str| event.data.get(key).and_then(Value::as_u64);
         let (Some(name), Some(used), Some(free)) = (
             event.data.get("p").and_then(Value::as_str),
@@ -247,6 +247,59 @@ fn times(store: &Store, by: &str, since: i64) -> Result<BTreeMap<String, Value>>
         .collect())
 }
 
+/// Comparison with earlier days, the slowest paths, the failed ones and the
+/// number of visitors.
+fn closer(env: &Env<'_>, store: &Store, start: i64) -> Result<Value> {
+    // The same hours of yesterday and of last week, if they were recorded.
+    let since: Option<i64> = store
+        .db
+        .query_row("SELECT MIN(t) FROM agg", [], |row| row.get(0))
+        .map_err(failed)?;
+    let mut before = serde_json::Map::new();
+    for (name, days) in [("day", 1), ("week", 7)] {
+        let from = start - days * DAY;
+        if since.is_some_and(|t| t <= from) {
+            let sums = rows(
+                store,
+                "SELECT src, stack, SUM(n), SUM(CASE verdict WHEN 'failed' THEN n ELSE 0 END), SUM(bytes)
+                 FROM agg WHERE t >= ?1 AND t < ?2 GROUP BY 1, 2",
+                &[&from, &(env.now - days * DAY)],
+                5,
+            )?;
+            before.insert(name.to_owned(), json!(sums));
+        }
+    }
+    // Asked for at least three times; the middle value, so that one slow
+    // answer does not count.
+    let slowest = rows(
+        store,
+        "SELECT stack, line, src = 'server', c, ms, top FROM (
+             SELECT stack, line, src, ms, ROW_NUMBER() OVER w AS place,
+                    COUNT(*) OVER p AS c, MAX(ms) OVER p AS top
+             FROM req WHERE t >= ?1 AND ms IS NOT NULL
+             WINDOW p AS (PARTITION BY stack, line, src = 'server'), w AS (p ORDER BY ms))
+         WHERE c >= 3 AND place = (c + 1) / 2 ORDER BY ms DESC LIMIT 60",
+        &[&start],
+        6,
+    )?;
+    let errors = rows(
+        store,
+        "SELECT stack, line, status, COUNT(*), MIN(t), MAX(t), src = 'server' FROM req
+         WHERE t >= ?1 AND verdict = 'failed' GROUP BY 1, 2, 3, 7 ORDER BY 6 DESC LIMIT 80",
+        &[&(env.now - 7 * DAY)],
+        7,
+    )?;
+    let addresses: i64 = store
+        .db
+        .query_row(
+            "SELECT COUNT(DISTINCT ip) FROM req WHERE t >= ?1",
+            [start],
+            |row| row.get(0),
+        )
+        .map_err(failed)?;
+    Ok(json!({"before": before, "slowest": slowest, "errors": errors, "addresses": addresses}))
+}
+
 fn traffic(env: &Env<'_>, store: &Store, log: &Outcome) -> Result<Value> {
     if env.settings.caddy_logs.is_empty() {
         return Ok(Value::Null);
@@ -316,34 +369,30 @@ fn traffic(env: &Env<'_>, store: &Store, log: &Outcome) -> Result<Value> {
         &[&(env.now - DAY)],
         6,
     )?;
+    let looked = closer(env, store, start)?;
     let mut tried = store
         .db
         .prepare_cached(
-            "SELECT line FROM req WHERE ip = ?1 AND src = 'scanner' GROUP BY line ORDER BY COUNT(*) DESC LIMIT 3",
+            "SELECT line FROM req WHERE t >= ?2 AND ip = ?1 AND src = 'scanner' GROUP BY line ORDER BY COUNT(*) DESC LIMIT 3",
         )
         .map_err(failed)?;
     let guests: Vec<Value> = guests
         .into_iter()
         .map(|mut guest| {
             let lines: Vec<String> = tried
-                .query_map(params![guest[0].as_str().unwrap_or("")], |row| row.get(0))
+                .query_map(
+                    params![guest[0].as_str().unwrap_or(""), env.now - DAY],
+                    |row| row.get(0),
+                )
                 .map(|found| found.filter_map(std::result::Result::ok).collect())
                 .unwrap_or_default();
             guest.push(json!(lines));
             Value::Array(guest)
         })
         .collect();
-    let addresses: i64 = store
-        .db
-        .query_row(
-            "SELECT COUNT(DISTINCT ip) FROM req WHERE t >= ?1",
-            [start],
-            |row| row.get(0),
-        )
-        .map_err(failed)?;
     Ok(json!({
         "start": start, "bin": BIN, "bins": bins, "flows": flows, "hour": recent, "halves": hours,
-        "days": days, "tail": tail, "programs": programs, "guests": guests, "addresses": addresses,
+        "days": days, "tail": tail, "programs": programs, "before": looked["before"], "slowest": looked["slowest"], "errors": looked["errors"], "guests": guests, "addresses": looked["addresses"],
         "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,
         "all": times(store, "'all'", start)?,
         "logs": log.logs, "unread": log.unread, "unknown": log.unknown,
@@ -371,12 +420,51 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
         store,
         "SELECT k, MIN(v), MAX(v), COUNT(*) FROM (
              SELECT k, v, PERCENT_RANK() OVER (PARTITION BY k ORDER BY v) AS place
-             FROM sample WHERE t % 300 < 60)
+             FROM sample WHERE t >= ?1 AND t % 300 < 60)
          WHERE place BETWEEN 0.02 AND 0.98 GROUP BY k",
-        &[],
+        &[&(env.now - 7 * DAY)],
         4,
     )?;
     Ok(json!({"start": start, "bin": 900, "series": series, "now": newest, "usual": usual}))
+}
+
+/// `long.json`: every day since the beginning.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn long(env: &Env<'_>, store: &Store) -> Result<Value> {
+    let days = rows(
+        store,
+        "SELECT t, stack, src = 'server', SUM(n), SUM(failed), SUM(bytes)
+         FROM daily GROUP BY 1, 2, 3 ORDER BY 1",
+        &[],
+        6,
+    )?;
+    let mut lines = serde_json::Map::new();
+    for key in [
+        "cpu",
+        "mem.used",
+        "temp.cpu",
+        "temp.disk",
+        "net.in",
+        "net.out",
+    ] {
+        lines.insert(
+            key.to_owned(),
+            json!(rows(
+                store,
+                "SELECT t / 86400 * 86400, AVG(avg), MIN(low), MAX(high) FROM hourly
+                 WHERE k = ?1 GROUP BY 1 ORDER BY 1",
+                &[&key],
+                4,
+            )?),
+        );
+    }
+    let size =
+        |name: &str| std::fs::metadata(env.paths.state_dir().join(name)).map_or(0, |m| m.len());
+    Ok(
+        json!({"at": env.now, "days": days, "lines": lines, "bytes": size("web.db") + size("history.db")}),
+    )
 }
 
 /// Builds the whole snapshot.

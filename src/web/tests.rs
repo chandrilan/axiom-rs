@@ -270,7 +270,7 @@ fn a_log_is_read_once_also_over_a_rotation() {
 }
 
 #[test]
-fn old_requests_go_and_their_sums_stay() {
+fn nothing_is_deleted_and_days_and_hours_are_summed_up() {
     let b = Bench::new();
     b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
     b.write(LOG, &line(NOW, "203.0.113.9", "/", 200, "x"));
@@ -283,8 +283,109 @@ fn old_requests_go_and_their_sums_stay() {
             .unwrap()
     };
     assert_eq!((count("req"), count("agg")), (1, 1));
-    store.forget(NOW + 3 * 86_400).unwrap();
-    assert_eq!((count("req"), count("agg")), (0, 1));
+    // Years later everything is still there, also after a run.
+    let later = NOW + 800 * 86_400;
+    b.write(
+        LOG,
+        &(line(NOW, "203.0.113.9", "/", 200, "x")
+            + &line(later - 60, "203.0.113.9", "/", 502, "x")),
+    );
+    run(&b, &on(), later).unwrap();
+    assert_eq!((count("req"), count("daily")), (2, 2));
+    let long: Value =
+        serde_json::from_slice(&fs::read(b.paths.state_dir().join("web/long.json")).unwrap())
+            .unwrap();
+    // Local midnight, project, not the server itself, requests, failed.
+    let first = &long["days"][0];
+    assert_eq!(
+        first[0].as_i64().unwrap(),
+        NOW - (NOW + 3600).rem_euclid(86_400)
+    );
+    assert_eq!(
+        (&first[2], &first[3], &first[4]),
+        (&json!(0), &json!(1), &json!(0))
+    );
+    assert_eq!(long["days"][1][4], 1);
+    // An hour that is not over yet is calculated again.
+    let zone = TimeZone::UTC;
+    let hour = NOW - NOW.rem_euclid(3600) + 900 * 86_400;
+    for (at, v) in [(hour + 60, 10.0), (hour + 120, 30.0)] {
+        store.measure(at, &[("cpu".to_owned(), v)]).unwrap();
+        store.summarize(at, &zone).unwrap();
+    }
+    let sum: (f64, f64, f64) = store
+        .db
+        .query_row(
+            "SELECT avg, low, high FROM hourly WHERE k = 'cpu' AND t = ?1",
+            [hour],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(format!("{sum:?}"), "(20.0, 10.0, 30.0)");
+}
+
+#[test]
+fn a_day_is_compared_with_the_same_hours_before_and_errors_are_grouped() {
+    let b = Bench::new();
+    b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
+    let day = 86_400;
+    let at = |t: i64, status| line(t, "203.0.113.9", "/a", status, "x");
+    b.write(
+        LOG,
+        &(at(NOW - 2 * day, 200)
+            + &at(NOW - day - 600, 200)
+            // After the same time of yesterday: belongs to today.
+            + &at(NOW - day + 600, 502)
+            + &at(NOW - 900, 502)
+            + &at(NOW - 600, 200)
+            + &at(NOW - 500, 200)),
+    );
+    run(&b, &on(), NOW).unwrap();
+    let traffic = &data(&b)["traffic"];
+    let before = traffic["before"].as_object().unwrap();
+    // A week ago nothing was recorded: no comparison, not a zero.
+    assert_eq!(before.keys().collect::<Vec<_>>(), ["day"]);
+    assert_eq!(before["day"][0][2], 1);
+    let error = &traffic["errors"][0];
+    assert_eq!(
+        (&error[2], &error[3], &error[4], &error[5]),
+        (
+            &json!(502),
+            &json!(2),
+            &json!(NOW - day + 600),
+            &json!(NOW - 900)
+        )
+    );
+    assert_eq!(traffic["slowest"][0][3], 4);
+}
+
+#[test]
+fn a_newer_database_is_left_alone() {
+    let b = Bench::new();
+    let file = b.dir.path().join("web.db");
+    let store = Store::open(&file).unwrap();
+    store.db.pragma_update(None, "user_version", 9).unwrap();
+    assert!(Store::open(&file).is_err());
+}
+
+/// The copy for the backup is complete although the database is in use.
+#[test]
+fn the_backup_gets_copies_of_the_databases() {
+    let b = Bench::new();
+    let store = Store::open(&b.paths.state_dir().join("web.db")).unwrap();
+    for at in 1..=2 {
+        store.measure(at, &[("cpu".to_owned(), 1.0)]).unwrap();
+        store::copies(&b.paths, &b.logger);
+        let copy = b.paths.state_dir().join("web.db.copy");
+        let n: i64 = rusqlite::Connection::open(&copy)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sample", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, at);
+        let mode = fs::metadata(&copy).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    assert!(b.paths.state_dir().join("history.db.copy").exists());
 }
 
 #[test]

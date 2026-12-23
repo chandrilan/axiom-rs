@@ -120,6 +120,13 @@ fn memory(root: &Path) -> Vec<(String, f64)> {
     if let (Some(all), Some(free)) = (kib("MemTotal"), kib("MemAvailable")) {
         found.push(("mem.used".to_owned(), real(all.saturating_sub(free) * 1024)));
         found.push(("mem.all".to_owned(), real(all * 1024)));
+        // What the kernel keeps of files and gives back when it is needed.
+        if let (Some(empty), Some(cached)) = (kib("MemFree"), kib("Cached")) {
+            let cache = (cached + kib("Buffers").unwrap_or(0) + kib("SReclaimable").unwrap_or(0))
+                .saturating_sub(kib("Shmem").unwrap_or(0));
+            found.push(("mem.cache".to_owned(), real(cache * 1024)));
+            found.push(("mem.free".to_owned(), real(empty * 1024)));
+        }
     }
     if let (Some(all), Some(free)) = (kib("SwapTotal"), kib("SwapFree")) {
         found.push((

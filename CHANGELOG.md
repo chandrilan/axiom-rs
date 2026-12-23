@@ -2,6 +2,14 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.12.0 (2026-12-23)
+
+### New
+- **Web:** Nothing is deleted any more: requests, sums and measurements stay for good. Every day since the beginning is on the page, for all or one service, and the server over months. (V-336)
+- **Backup:** Before the services stop, `history.db` and `web.db` get a consistent copy (`*.db.copy`) for the backup; so far Borg read the files while they were in use. (V-336)
+- **Web:** Comparison with the same hours of yesterday and last week, failed requests grouped by path, the slowest paths, traffic of the server itself can be left out, RAM by use, time of every nightly step over the nights. (V-337)
+- **Web:** Pages instead of one long page (`#traffic`, `#storage` …; `#live/NAME` opens a service), a light design, a simple and an exact way to show things, download of the raw data, installable as an app. (V-338)
+
 ## 0.11.1 (2026-12-23)
 
 ### Before the update

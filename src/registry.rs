@@ -449,7 +449,7 @@ pub const ITEMS: &[Item] = &[
         "web.db*",
         State,
         "web",
-        "measurements and access logs for the web cockpit; may be deleted at any time",
+        "measurements and access logs for the web cockpit, kept for good (db.copy: copy for the backup)",
     ),
     item(
         "diagnostics",
