@@ -32,8 +32,11 @@ pub struct Spec {
 const SERVICE: &[Role] = &[Role::Service];
 const STORAGE: &[Role] = &[Role::Storage];
 
+/// The job of the web cockpit.
+pub const WEB: &str = "web";
+
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 6] = [
+pub const SPECS: [Spec; 7] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -53,6 +56,14 @@ pub const SPECS: [Spec; 6] = [
         default_expr: "sun 06:00",
         default_catchup: "24h",
         command: &["backup", "check"],
+        roles: SERVICE,
+    },
+    Spec {
+        // V-332: only with `[web] enabled`, see `Job::built_in`.
+        name: WEB,
+        default_expr: "every 1m",
+        default_catchup: "0",
+        command: &["web", "update"],
         roles: SERVICE,
     },
     Spec {
@@ -130,8 +141,8 @@ impl Job {
         }
     }
 
-    fn built_in(spec: &Spec, roles: Roles) -> Self {
-        let relevant = roles.any_of(spec.roles);
+    fn built_in(spec: &Spec, roles: Roles, web: bool) -> Self {
+        let relevant = roles.any_of(spec.roles) && (web || spec.name != WEB);
         let default_expr = if relevant { spec.default_expr } else { "off" };
         Self::new(
             spec.name.to_owned(),
@@ -184,14 +195,14 @@ impl Config {
     /// All defaults of a machine with every role (what tests use).
     #[must_use]
     pub fn defaults() -> Self {
-        Self::defaults_for(Roles::ALL)
+        Self::defaults_for(Roles::ALL, true)
     }
 
     /// All defaults of a machine with `roles`, without own jobs.
     #[must_use]
-    pub fn defaults_for(roles: Roles) -> Self {
+    pub fn defaults_for(roles: Roles, web: bool) -> Self {
         Self {
-            jobs: SPECS.iter().map(|s| Job::built_in(s, roles)).collect(),
+            jobs: SPECS.iter().map(|s| Job::built_in(s, roles, web)).collect(),
             error: None,
             job_error: None,
             folders: Vec::new(),
@@ -231,7 +242,7 @@ impl Config {
             job_error,
             folders: found.folders,
             problems: found.problems,
-            ..Self::defaults_for(roles).with_jobs(&found.jobs)
+            ..Self::defaults_for(roles, crate::web::enabled(paths)).with_jobs(&found.jobs)
         };
         let mut config = Self::read(paths, defaults);
         // Where a folder cannot be read, nobody knows what is missing.
@@ -295,7 +306,7 @@ impl Config {
     /// # Errors
     /// Names the first bad line.
     pub fn parse_for(text: &str, roles: Roles) -> Result<Self, String> {
-        Self::defaults_for(roles).apply(text)
+        Self::defaults_for(roles, true).apply(text)
     }
 
     /// The names of the jobs, for messages.

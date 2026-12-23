@@ -122,11 +122,13 @@ impl SystemSpawner {
     /// stays open.
     fn launcher(&self, env: &[(&str, &str)]) -> Vec<String> {
         let mut words = vec!["setsid".to_owned(), "-f".to_owned()];
-        if self.scope {
-            let job = env
-                .iter()
-                .find(|(key, _)| *key == "AXIOM_TICK_JOB")
-                .map_or("job", |(_, value)| *value);
+        let job = env
+            .iter()
+            .find(|(key, _)| *key == "AXIOM_TICK_JOB")
+            .map_or("job", |(_, value)| *value);
+        // The cockpit takes seconds every minute: a scope each time would only
+        // fill the journal.
+        if self.scope && job != conf::WEB {
             words.extend(["systemd-run", "--scope", "--quiet", "--collect"].map(str::to_owned));
             words.push(format!("--unit=axiom-job-{job}"));
         }

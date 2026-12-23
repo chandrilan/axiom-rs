@@ -93,6 +93,9 @@ struct Passkey {
     id: String,
     key: String,
     added: i64,
+    /// The browser it was made in, as the page names it.
+    #[serde(default)]
+    name: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -101,6 +104,9 @@ struct Session {
     hash: String,
     user: String,
     since: i64,
+    /// The passkey that opened it; empty for a code.
+    #[serde(default)]
+    by: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -163,7 +169,7 @@ impl Gate {
     }
 
     /// Opens the page for this browser.
-    fn open(&mut self, user: &str, now: i64) -> Result<Answer> {
+    fn open(&mut self, user: &str, by: &str, now: i64) -> Result<Answer> {
         let cookie = keys::random()?;
         let days = self.secret.days;
         self.state.sessions.retain(|s| now < s.since + days * DAY);
@@ -171,6 +177,7 @@ impl Gate {
             hash: keys::hash(cookie.as_bytes()),
             user: user.to_owned(),
             since: now,
+            by: by.to_owned(),
         });
         self.state.wrong = 0;
         self.state.wait = 0;
@@ -200,7 +207,7 @@ impl Gate {
             .find(|s| *s > self.state.step && keys::same(&keys::code(&self.code, *s), &given));
         if let Some(step) = found {
             self.state.step = step;
-            return self.open(ask.user(), now);
+            return self.open(ask.user(), "", now);
         }
         self.state.wrong += 1;
         if self.state.wrong >= FREE {
@@ -268,7 +275,7 @@ impl Gate {
             && known
             && keys::signed(&key, host, &auth, &client, &signature)
         {
-            return self.open(ask.user(), now);
+            return self.open(ask.user(), id, now);
         }
         eprintln!("axiom web gate: passkey refused for {}", ask.user());
         Ok(Answer::json(403, &json!({"wait": 0})))
@@ -298,7 +305,31 @@ impl Gate {
             id,
             key: keys::to_base64(&key),
             added: now,
+            name: ask
+                .text("name")
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(40)
+                .collect(),
         });
+        self.save()?;
+        Ok(Answer::empty(204))
+    }
+
+    /// Deletes one passkey and locks the browsers it opened. The one that
+    /// asks stays open.
+    fn forget(&mut self, ask: &Ask, now: i64) -> Result<Answer> {
+        let Some(own) = self.session(ask, now).map(|s| s.hash.clone()) else {
+            return Ok(Answer::empty(403));
+        };
+        let (id, user) = (ask.text("id"), ask.user());
+        if id.is_empty() || !self.own(user).any(|p| p.id == id) {
+            return Ok(Answer::empty(404));
+        }
+        self.state.passkeys.retain(|p| p.id != id || p.user != user);
+        self.state
+            .sessions
+            .retain(|s| s.by != id || s.user != user || s.hash == own);
         self.save()?;
         Ok(Answer::empty(204))
     }
@@ -323,6 +354,10 @@ impl Gate {
                         "until": session.map(|s| s.since + self.secret.days * DAY),
                         "fresh": session.is_some_and(|s| now - s.since < FRESH),
                         "passkeys": self.own(ask.user()).count(),
+                        // Which ones, only an unlocked browser sees.
+                        "list": session.map(|_| self.own(ask.user())
+                            .map(|p| json!({"id": p.id, "name": p.name, "added": p.added}))
+                            .collect::<Vec<_>>()),
                         "wait": (self.state.wait - now).max(0),
                         "days": self.secret.days,
                     }),
@@ -340,6 +375,7 @@ impl Gate {
             ("POST", "/gate/challenge") => self.challenge(ask, now),
             ("POST", "/gate/passkey") => self.passkey(ask, now),
             ("POST", "/gate/register") => self.register(ask, now),
+            ("POST", "/gate/forget") => self.forget(ask, now),
             ("POST", "/gate/lock") => {
                 if let Some(hash) = self.session(ask, now).map(|s| s.hash.clone()) {
                     self.state.sessions.retain(|s| s.hash != hash);

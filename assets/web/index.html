@@ -26,6 +26,7 @@
 <div class="head"><div><h2 id="th">Traffic</h2><p>From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.</p></div><div class="facts" id="tfacts"></div></div>
 <div class="chips" id="wins"></div>
 <div class="flowbox"><div class="rv"><canvas id="river" aria-hidden="true"></canvas><div id="rlab"></div></div><ul id="tail" aria-label="Latest requests"></ul></div>
+<details id="gwrap"><summary>What the groups mean</summary><ul class="rows" id="groups"></ul></details>
 <div class="grid2 wide"><div><h3>How the services answered</h3><div class="scroll"><table><thead><tr><th>Service</th><th>24 hours</th><th>Requests</th><th>Typical</th><th>Slowest 5&nbsp;%</th><th>Failed</th><th>Sent</th></tr></thead><tbody id="svcs"></tbody></table></div></div>
 <div><h3>Who looked for weak spots</h3><ul class="rows" id="guests"></ul></div></div>
 </section>
@@ -39,8 +40,8 @@
 <div class="box"><div id="nrows"></div><div class="nr"><label for="scrub" id="stime">Now</label><input type="range" id="scrub" min="0" max="100" value="100"><button id="tonow">Now</button></div></div>
 <h3 class="gap">The last nights</h3><div id="strip"></div><p class="dim" id="cell">Select a night to see how it went.</p>
 </section>
-<section class="wrap" id="storage"><div class="head"><div><h2 id="sh">Storage</h2><p>Used space in percent, measured every night, with the forecast at the pace of the last 30 days.</p></div></div><div id="disks"></div></section>
-<section class="wrap" id="machine"><div class="grid2"><div><h2>Jobs</h2><ul class="rows" id="jobs"></ul></div><div><h2>Versions</h2><ul class="rows" id="versions"></ul></div></div>
+<section class="wrap" id="storage"><div class="head"><div><h2 id="sh">Storage</h2><p>Used space in percent, measured every night, with a forecast where a disk grows steadily.</p></div></div><div id="disks"></div></section>
+<section class="wrap" id="machine"><div class="grid2"><div><h2>Jobs</h2><ul class="rows" id="jobs"></ul></div><div class="quiet"><h2>Versions</h2><ul class="rows" id="versions"></ul></div></div>
 <h2 class="gap">What happened</h2><ul class="log" id="journal"></ul></section>
 <section class="wrap" id="measured"><div class="head"><div><h2 id="mh">All values</h2><p>The usual range comes from the last week. What leaves it stands first.</p></div><input id="mq" type="search" placeholder="Search a value" aria-label="Search a value"></div><div id="ml"></div></section>
 </main>

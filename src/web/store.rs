@@ -13,6 +13,9 @@ const REQUESTS: i64 = 2 * 86_400;
 const SUMS: i64 = 35 * 86_400;
 /// Measurements.
 const SAMPLES: i64 = 8 * 86_400;
+/// Raised when the meaning of the kept requests changes (2: where a request
+/// comes from, and the program).
+const FORM: i64 = 2;
 /// The length of one sum in seconds.
 pub const BIN: i64 = 300;
 
@@ -41,6 +44,8 @@ pub struct Request {
     /// The name of a known device.
     pub who: String,
     pub ip: String,
+    /// The program, from its own words.
+    pub program: String,
     pub verdict: &'static str,
     /// Method and shortened path.
     pub line: String,
@@ -108,10 +113,23 @@ impl Store {
         db.busy_timeout(Duration::from_secs(10)).map_err(failed)?;
         db.pragma_update(None, "journal_mode", "WAL")
             .map_err(failed)?;
+        // Kept data of another form is thrown away and read anew.
+        let form: i64 = db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(failed)?;
+        if form != FORM {
+            db.execute_batch(
+                "DROP TABLE IF EXISTS req; DROP TABLE IF EXISTS agg;
+                 DROP TABLE IF EXISTS lat; DROP TABLE IF EXISTS pos;",
+            )
+            .map_err(failed)?;
+            db.pragma_update(None, "user_version", FORM)
+                .map_err(failed)?;
+        }
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS req (
                  t INTEGER NOT NULL, stack TEXT NOT NULL, src TEXT NOT NULL, who TEXT NOT NULL,
-                 ip TEXT NOT NULL, verdict TEXT NOT NULL, line TEXT NOT NULL,
+                 ip TEXT NOT NULL, program TEXT NOT NULL, verdict TEXT NOT NULL, line TEXT NOT NULL,
                  status INTEGER NOT NULL, ms INTEGER, bytes INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS req_t ON req (t);
              CREATE TABLE IF NOT EXISTS agg (
@@ -141,7 +159,7 @@ impl Store {
         let step = self.db.unchecked_transaction().map_err(failed)?;
         {
             let mut one = step
-                .prepare_cached("INSERT INTO req VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")
+                .prepare_cached("INSERT INTO req VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")
                 .map_err(failed)?;
             let mut sum = step
                 .prepare_cached(
@@ -158,8 +176,8 @@ impl Store {
                 let bytes = i64::try_from(r.bytes).unwrap_or(i64::MAX);
                 let bin = r.time - r.time.rem_euclid(BIN);
                 one.execute(params![
-                    r.time, r.stack, r.source, r.who, r.ip, r.verdict, r.line, r.status, r.ms,
-                    bytes
+                    r.time, r.stack, r.source, r.who, r.ip, r.program, r.verdict, r.line, r.status,
+                    r.ms, bytes
                 ])
                 .map_err(failed)?;
                 sum.execute(params![bin, r.stack, r.source, r.verdict, bytes])

@@ -174,6 +174,7 @@ The defaults are in the code; `schedule.conf` holds only deviations. A file with
 | `nightly` | 03:00 | 2 h |
 | `recovery-check` | every 10 minutes (:03) | – |
 | `borg-check` | Sundays 06:00 | 24 h |
+| `web` (only with `[web] enabled`) | every minute | – |
 | own scripts ([below](#own-scripts)) | from the header of the script | from the header, else – |
 
 ```sh
@@ -262,7 +263,7 @@ The monitor fetches the file once a day and reports a differing `image:` line (n
 
 ## Web cockpit (`[web]`)
 
-Off by default, only for the role `server`. Once a minute `axiom-web.timer` writes a page and its data to `/var/lib/axiom/web`; the reverse proxy serves this directory as plain files. AXIOM opens no port. **Whoever can open the page sees how the server is built and who visits it: put it behind a login with a second factor.**
+Off by default, only for the role `server`. Every minute the job `web` of `axiom schedule` writes a page and its data to `/var/lib/axiom/web`; the reverse proxy serves this directory as plain files. AXIOM opens no port. **Whoever can open the page sees how the server is built and who visits it: put it behind a login with a second factor.**
 
 ```toml
 [web]
@@ -271,6 +272,7 @@ host = "axiom.example.org"                   # name of the page, for the second 
 unlock_days = 7                              # how long a browser stays unlocked (1 to 90)
 proxy = "caddy"                              # Compose project of the reverse proxy
 caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)
+home = ["/opt/docker/caddy/conf/own_ip.list"]  # also at home: addresses, networks, or files with them
 
 [web.devices]                                # addresses with a name of their own
 "192.0.2.10" = "Laptop"
@@ -279,11 +281,11 @@ caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)
 "blog" = "wordpress-alpha"
 ```
 
-After switching it on: `sudo axiom setup --enable-timers`. An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. The map needs no configuration: a project in the network of another project uses it.
+After switching it on: `sudo axiom setup --enable-timers`. An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. What counts as home comes from the networks of the interfaces, also with public IPv6 addresses; what reaches the proxy with the changing IPv4 address of the router needs `home`. The networks of Docker are the server itself. The map needs no configuration: a project in the network of another project uses it.
 
 ### Second lock
 
-After the login of the proxy the page asks for a code or a passkey of its own, once per browser and again after `unlock_days`; using the page does not make it longer. `sudo axiom web enroll` makes the secret for the authenticator app and shows it once. Passkeys are added on the page `/gate/` within ten minutes after unlocking. After five wrong codes every further one has to wait, from 30 seconds up to 15 minutes. `sudo axiom web enroll --new` helps after a lost device: every browser is locked and all passkeys are forgotten. It is also needed after a change of `host` or `unlock_days`.
+After the login of the proxy the page asks for a code or a passkey of its own, once per browser and again after `unlock_days`; using the page does not make it longer. `sudo axiom web enroll` makes the secret for the authenticator app and shows it once. Passkeys are added on the page `/gate/` within ten minutes after unlocking, and deleted there; deleting one also locks the browsers it opened. After five wrong codes every further one has to wait, from 30 seconds up to 15 minutes. `sudo axiom web enroll --new` helps after a lost device: every browser is locked and all passkeys are forgotten. It is also needed after a change of `host` or `unlock_days`.
 
 The service `axiom-gate` listens only on the socket `/var/lib/axiom/web-socket/gate.sock`, which only root can open, so also Caddy in a container of root. The proxy must send the name of the user as `Remote-User` (Authelia does). If the service does not run, the proxy shows nothing.
 

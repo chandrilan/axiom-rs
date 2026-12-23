@@ -28,7 +28,7 @@ pub(in crate::cli) fn setup(
     if enable_timers {
         crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
-        crate::units::enable(&runner, &logger, roles, crate::web::enabled(paths))?;
+        crate::units::enable(paths, &runner, &logger, roles, crate::web::enabled(paths))?;
     }
     Ok(())
 }

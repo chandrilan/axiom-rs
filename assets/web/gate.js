@@ -4,6 +4,7 @@
 const { t, loc } = AX, $ = id => document.getElementById(id);
 const text = b => btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 const bytes = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+const device = () => { const u = navigator.userAgent, f = l => (l.find(x => u.includes(x[0])) || [0, ''])[1]; return [f([['Firefox', 'Firefox'], ['Edg', 'Edge'], ['Chrome', 'Chrome'], ['Safari', 'Safari']]), f([['Android', 'Android'], ['iPhone', 'iPhone'], ['iPad', 'iPad'], ['Windows', 'Windows'], ['Mac', 'Mac'], ['Linux', 'Linux']])].filter(Boolean).join(', ') };
 const say = m => { $('say').textContent = m || '' };
 const post = async (what, body) => {
   const r = await fetch('/gate/' + what, { method: 'POST', body: JSON.stringify(body || {}), redirect: 'error', cache: 'no-store' });
@@ -15,6 +16,13 @@ const state = async stay => {
   const s = await r.json(), able = !!window.PublicKeyCredential;
   $('locked').hidden = !!s.until; $('open').hidden = !s.until; $('key').hidden = !able || !s.passkeys;
   $('how').textContent = t`This browser then stays unlocked for ${s.days} days.`;
+  $('keys').replaceChildren(...(s.list || []).map(k => {
+    const li = document.createElement('li'), text = document.createElement('span'), more = document.createElement('small'), del = document.createElement('button');
+    text.append(k.name || t('Passkey'), more); more.textContent = t`added ${new Date(k.added * 1000).toLocaleDateString(loc, { dateStyle: 'medium' })}`; del.textContent = t('Delete'); li.append(text, del);
+    // The second click deletes.
+    del.onclick = async () => { if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = t('Really delete'); return } const r = await post('forget', { id: k.id }); await state(true); say(r.ok ? t('Deleted. Browsers opened with it are locked. Remove it in the password manager of the device too.') : t('That did not work. Load the page again.')) };
+    return li;
+  }));
   if (s.until) { $('until').textContent = t`Until ${new Date(s.until * 1000).toLocaleString(loc, { dateStyle: 'full', timeStyle: 'short' })}, then it asks again.`; $('add').hidden = !able || !s.fresh; $('add').textContent = s.passkeys ? t('Add another passkey') : t('Add a passkey') }
   else if (!stay) ($('key').hidden ? $('code') : $('key')).focus();
 };
@@ -31,7 +39,7 @@ $('key').onclick = run('key', async () => {
 $('add').onclick = run('add', async () => {
   const c = await post('challenge');
   const p = await navigator.credentials.create({ publicKey: { challenge: bytes(c.challenge), rp: { id: c.host, name: 'AXIOM' }, user: { id: new TextEncoder().encode(c.user).slice(0, 64), name: c.user, displayName: c.user }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], excludeCredentials: c.ids.map(i => ({ type: 'public-key', id: bytes(i) })), authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' }, attestation: 'none' } });
-  const r = await post('register', { id: text(p.rawId), key: text(p.response.getPublicKey()), client: text(p.response.clientDataJSON) });
+  const r = await post('register', { id: text(p.rawId), key: text(p.response.getPublicKey()), client: text(p.response.clientDataJSON), name: device() });
   await state(true); say(r.ok ? t('The passkey is saved.') : t('The passkey was not accepted. Unlock again and add it within ten minutes.'));
 });
 $('go').onclick = () => location.replace('/');

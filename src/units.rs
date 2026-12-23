@@ -23,7 +23,7 @@ pub const EXE: &str = "/usr/local/bin/axiom";
 pub fn timers(_roles: Roles, web: bool) -> Vec<&'static str> {
     let mut timers = vec!["axiom-tick.timer", "axiom-monitor.timer"];
     if web {
-        timers.extend(["axiom-web.timer", "axiom-gate.socket"]);
+        timers.push("axiom-gate.socket");
     }
     timers
 }
@@ -137,24 +137,14 @@ pub fn files(_roles: Roles, web: bool) -> Vec<(&'static str, String)> {
         ));
     }
     if web {
-        let mut text = service(
-            "AXIOM web cockpit (page and data)",
-            "web update",
-            120,
-            false,
-        );
-        // Every minute: no "Starting/Finished", and never in the way of a job.
-        text.push_str("LogLevelMax=notice\nNice=10\nIOSchedulingClass=idle\n");
-        files.push(("axiom-web.service", text));
-        files.push((
-            "axiom-web.timer",
-            timer("AXIOM web cockpit every minute", false, "*:*:20"),
-        ));
         files.push(("axiom-gate.service", GATE.to_owned()));
         files.push(("axiom-gate.socket", GATE_SOCKET.to_owned()));
     }
     files
 }
+
+/// Units of an older version: the cockpit is a job of the schedule now (V-332).
+const OLD: [&str; 2] = ["axiom-web.timer", "axiom-web.service"];
 
 fn directory(paths: &Paths) -> std::path::PathBuf {
     paths.root().join("etc/systemd/system")
@@ -237,11 +227,17 @@ pub fn second_updater(runner: &dyn Runner, paths: &Paths) -> Option<String> {
     })
 }
 
-/// `daemon-reload`, then `enable --now` for the timers.
+/// Removes units of older versions, `daemon-reload`, then `enable --now` for the timers.
 ///
 /// # Errors
 /// A `systemctl` call fails.
-pub fn enable(runner: &dyn Runner, logger: &Logger, roles: Roles, web: bool) -> Result<()> {
+pub fn enable(
+    paths: &Paths,
+    runner: &dyn Runner,
+    logger: &Logger,
+    roles: Roles,
+    web: bool,
+) -> Result<()> {
     let step = |args: &[&str]| -> Result<()> {
         let command = Command::new("systemctl", args, Duration::from_mins(1));
         let out = run_logged(runner, logger, &command, LogOptions::default())?;
@@ -254,6 +250,16 @@ pub fn enable(runner: &dyn Runner, logger: &Logger, roles: Roles, web: bool) -> 
             )))
         }
     };
+    let dir = directory(paths);
+    if OLD.iter().any(|name| dir.join(name).exists()) {
+        step(&["disable", "--now", OLD[0]])?;
+        for name in OLD {
+            if dir.join(name).exists() {
+                fs::remove_file(dir.join(name))?;
+            }
+            logger.info(&format!("{}: removed.", dir.join(name).display()));
+        }
+    }
     step(&["daemon-reload"])?;
     let timers = timers(roles, web);
     for timer in &timers {
@@ -311,28 +317,45 @@ mod tests {
         ] {
             b.runner.route(line, Output::exited(0, "", ""));
         }
-        enable(b.runner.as_ref(), &b.logger, Roles::ALL, false).unwrap();
+        enable(&b.paths, b.runner.as_ref(), &b.logger, Roles::ALL, false).unwrap();
         let calls: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
         assert_eq!(calls[0], "systemctl daemon-reload");
         assert_eq!(calls.len(), 3);
     }
 
     #[test]
-    fn the_web_cockpit_has_its_own_timer_only_when_it_is_on() {
+    fn the_second_lock_has_units_only_with_the_cockpit() {
         assert_eq!(files(Roles::ALL, false).len(), 4);
         let all = files(Roles::ALL, true);
-        assert_eq!(all[4].0, "axiom-web.service");
-        assert!(
-            all[4]
-                .1
-                .contains("ExecStart=/usr/local/bin/axiom web update\n")
-        );
-        assert!(all[5].1.contains("OnCalendar=*:*:20\n"));
-        assert_eq!(
-            timers(Roles::ALL, true)[2..],
-            ["axiom-web.timer", "axiom-gate.socket"]
-        );
+        assert_eq!(all[4].0, "axiom-gate.service");
+        assert_eq!(timers(Roles::ALL, true)[2..], ["axiom-gate.socket"]);
         assert!(GATE.contains(&format!("ExecStart={EXE} web gate\n")));
+    }
+
+    #[test]
+    fn the_old_timer_of_the_cockpit_is_stopped_and_removed() {
+        let b = Bench::new();
+        for name in OLD {
+            b.write(&format!("etc/systemd/system/{name}"), "[Unit]\n");
+        }
+        for line in [
+            "systemctl disable --now axiom-web.timer",
+            "systemctl daemon-reload",
+            "systemctl enable --now axiom-tick.timer",
+            "systemctl enable --now axiom-monitor.timer",
+        ] {
+            b.runner.route(line, Output::exited(0, "", ""));
+        }
+        for _ in 0..2 {
+            let (runner, roles) = (b.runner.as_ref(), Roles::ALL);
+            enable(&b.paths, runner, &b.logger, roles, false).unwrap();
+        }
+        let calls: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
+        assert_eq!(calls[0], "systemctl disable --now axiom-web.timer");
+        assert_eq!(calls.iter().filter(|c| c.contains("disable")).count(), 1);
+        for name in OLD {
+            assert!(!directory(&b.paths).join(name).exists());
+        }
     }
 
     #[test]
@@ -382,6 +405,7 @@ mod tests {
         let b = Bench::new();
         b.runner
             .route("systemctl daemon-reload", Output::exited(1, "", "no"));
-        assert!(enable(b.runner.as_ref(), &b.logger, Roles::ALL, false).is_err());
+        let runner = b.runner.as_ref();
+        assert!(enable(&b.paths, runner, &b.logger, Roles::ALL, false).is_err());
     }
 }

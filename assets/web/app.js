@@ -3,7 +3,7 @@
 'use strict';
 {
 const { t: tr, loc } = AX;
-const FORMAT = 1;
+const FORMAT = 2;
 const $ = id => document.getElementById(id);
 const make = ns => (tag, attrs, ...kids) => {
   const e = ns ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
@@ -34,9 +34,21 @@ const long = x => x >= 172800 ? tr`${Math.round(x / 86400)} days` : x >= 7200 ? 
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
 const middle = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
 const NAMES = { 'nextcloud-aio': 'Nextcloud', mas: 'MAS', searxng: 'SearXNG', mariadb: 'MariaDB', postgres: 'PostgreSQL', wordpress: 'WordPress', system: 'System disk', data: 'Data disk', backup: 'Backup disk', pi: 'Second copy', net: 'Internet' };
-const nice = id => (NAMES[id] && tr(NAMES[id])) || id.split('-').map(w => NAMES[w] || w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-const SRC = { device: 'Your devices', home: 'Home network', app: 'Apps on the way', browser: 'Browsers', matrix: 'Matrix servers', bot: 'Bots', scanner: 'Scanners', other: 'Others' };
-const VER = { ok: ['Answered', '#1fa595'], login: ['Sent to login', '#9085e9'], missing: ['Not found', '#7a9a9c'], refused: ['Refused', '#c98500'], failed: ['Failed', '#ff7a5c'] };
+const nice = id => id.endsWith('/db') ? tr`${nice(id.slice(0, -3))} DB` : (NAMES[id] && tr(NAMES[id])) || id.split('-').map(w => NAMES[w] || w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+const SRC = { server: 'Server itself', home: 'At home', device: 'Named devices', browser: 'Outside: browsers', app: 'Outside: apps', other: 'Outside: other programs', matrix: 'Matrix federation', bot: 'Bots', scanner: 'Attack attempts' };
+const WHY = {
+  server: 'Containers and AXIOM that call a service by its public name. This traffic never leaves the house.',
+  home: 'Every device in the home network, whatever program, also with a public IPv6 address.',
+  device: 'Addresses with a name in web.devices of config.toml.',
+  browser: 'Not from home, and the program says that it is a browser.',
+  app: 'Not from home, a known app such as Nextcloud, Immich, Element or Bitwarden.',
+  other: 'Not from home, any other program.',
+  matrix: 'Matrix servers of others that exchange messages with yours.',
+  bot: 'Search engines and link previews, by their own words.',
+  scanner: 'Asked for paths that only somebody looking for weak spots wants, such as /.env.',
+};
+const PEOPLE = ['device', 'home', 'app', 'browser'];
+const VER = { ok: ['Answered', '#1fa595'], login: ['Sent to login', '#9085e9'], missing: ['Not found', '#7a9a9c'], refused: ['Refused', '#c98500'], aborted: ['Cancelled by the client', '#5d8a8e'], failed: ['Failed', '#ff7a5c'] };
 const STATE = { up: ['--good', 'Running'], part: ['--warn', 'Partly running'], down: ['--bad', 'Stopped'], sick: ['--bad', 'Unhealthy'], starting: ['--warn', 'Starting'], unknown: ['--dim', 'Unknown'] };
 const ICON = {
   net: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'], proxy: ['M4 7h16M4 12h16M4 17h16M8 4v16'],
@@ -50,36 +62,40 @@ let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, sim = nul
 
 // ---- the parts of the map
 let N = [], L = [];
+const ZONES = [['net', 'Internet'], ['proxy', 'Entrance'], ['auth', 'Login'], ['app', 'Services'], ['db', 'Databases'], ['disk', 'Disks'], ['off', 'Off-site']];
 const GROW = { system: 'root', data: 'raid', backup: 'backup' };
 const lastUse = id => { const g = D.growth[GROW[id]]; return g?.length ? g.at(-1)[1] / 10 : null };
+const problems = () => D.problems.filter(p => !p.key.startsWith('versions:'));
 const shape = () => {
-  const stacks = D.map.stacks, proxy = D.map.proxy, isAuth = x => /authelia|authentik|keycloak/.test(x.id);
-  const hit = new Set(D.map.links.filter(l => l[2] === 'traffic').map(l => l[1]));
-  const T = D.traffic, req = id => T ? sum(T.flows.filter(f => f[2] === id), f => f[3]) : 0;
-  N = [{ id: 'net', col: 0, kind: 'net', state: 'up', sub: T ? tr`${num(sum(T.flows, f => f[3]))} requests` : 'outside' }];
+  const stacks = D.map.stacks, proxy = D.map.proxy, isAuth = x => /authelia|authentik|keycloak/.test(x.id), T = D.traffic;
+  const req = id => T ? sum(T.flows.filter(f => f[2] === id), f => f[3]) : 0, stateOf = c => c.every(x => x.state === 'up') ? 'up' : c.every(x => x.state === 'down') ? 'down' : 'part';
+  N = [{ id: 'net', zone: 'net', kind: 'net', state: 'up', sub: T ? tr`${num(sum(T.flows, f => f[3]))} requests` : 'outside' }]; L = [['net', proxy, 'traffic']];
   for (const x of stacks) {
-    const col = x.id === proxy || isAuth(x) ? 0 : x.store ? 2 : 1;
-    const gone = x.containers.filter(c => c.state !== 'up').length;
-    N.push({ ...x, col, kind: x.id === proxy ? 'proxy' : isAuth(x) ? 'lock' : x.store ? 'db' : null, state: x.containers.length ? x.state : 'down',
+    const auth = isAuth(x), own = x.containers.filter(c => c.store && !x.store), main = x.containers.filter(c => !own.includes(c)), gone = x.containers.filter(c => c.state !== 'up').length;
+    N.push({ ...x, zone: x.id === proxy ? 'proxy' : auth ? 'auth' : x.store ? 'db' : 'app', kind: x.id === proxy ? 'proxy' : auth ? 'lock' : x.store ? 'db' : null, state: x.containers.length ? x.state : 'down',
       sub: x.state !== 'up' || !x.containers.length ? (x.containers.length ? tr`${gone} of ${x.containers.length} missing` : 'taken down') : x.id !== proxy && req(x.id) ? tr`${num(req(x.id))} requests` : x.containers.length === 1 ? 'running' : tr`${x.containers.length} containers` });
+    const disk = (id, list) => { if (list.some(c => c.data)) L.push([id, 'data', 'needs']); else if (list.length && list.every(c => c.store)) L.push([id, 'system', 'needs']) };
+    disk(x.id, main);
+    // Databases a project brings itself get a node of their own.
+    if (own.length) { const id = x.id + '/db'; N.push({ id, inner: x.id, zone: 'db', kind: 'db', containers: own, state: stateOf(own), sub: [...new Set(own.map(c => (['Postgres', 'MariaDB', 'MySQL', 'Valkey', 'Redis', 'Mongo', 'Memcached'].find(k => c.image.toLowerCase().includes(k.toLowerCase())) || 'DB')))].join(' + ') }); L.push([x.id, id, 'needs']); disk(id, own) }
   }
-  for (const d of D.disks) N.push({ id: d.id, col: 3, kind: 'disk', disk: d, state: d.all ? (d.used / d.all > .9 ? 'part' : 'up') : 'unknown', sub: d.all ? tr`${Math.round(d.used / d.all * 100)} % used` : lastUse(d.id) !== null ? tr`${Math.round(lastUse(d.id))} % last night` : 'not mounted' });
-  N.push({ id: 'pi', col: 4, kind: 'pi', state: !D.copy.at ? 'unknown' : D.at - D.copy.at > 172800 ? 'part' : 'up', sub: D.copy.at ? stamp(D.copy.at) : 'none yet' });
-  const has = new Set(N.map(n => n.id));
-  L = [['net', proxy, 'traffic'], ...D.map.links];
-  for (const x of stacks) if (x.data) L.push([x.id, 'data', 'needs']); else if (x.store) L.push([x.id, 'system', 'needs']);
-  L.push(['system', 'backup', 'backup'], ['data', 'backup', 'backup'], ['backup', 'pi', 'backup']);
-  L = L.filter(l => has.has(l[0]) && has.has(l[1]));
-  if (!has.has(sel)) sel = (N.find(n => n.state === 'down' || n.state === 'part') || N.filter(n => n.col === 1).sort((a, b) => req(b.id) - req(a.id))[0] || N[0]).id;
+  for (const d of D.disks) N.push({ id: d.id, zone: 'disk', kind: 'disk', disk: d, state: d.all ? (d.used / d.all > .9 ? 'part' : 'up') : 'unknown', sub: d.all ? tr`${Math.round(d.used / d.all * 100)} % used` : lastUse(d.id) !== null ? tr`${Math.round(lastUse(d.id))} % last night` : 'not mounted' });
+  N.push({ id: 'pi', zone: 'off', kind: 'pi', state: !D.copy.at ? 'unknown' : D.at - D.copy.at > 172800 ? 'part' : 'up', sub: D.copy.at ? stamp(D.copy.at) : 'none yet' });
+  const auth = N.find(n => n.zone === 'auth')?.id;
+  // Who sends people to the login needs it.
+  if (T && auth) for (const id of new Set(T.flows.filter(f => f[1] === 'login').map(f => f[2]))) if (id !== auth && id !== proxy) L.push([id, auth, 'needs']);
+  L.push(...D.map.links, ['system', 'backup', 'backup'], ['data', 'backup', 'backup'], ['backup', 'pi', 'backup']);
+  const has = new Set(N.map(n => n.id)), seen = new Set();
+  L = L.filter(l => has.has(l[0]) && has.has(l[1]) && !seen.has(l.slice(0, 2).join()) && seen.add(l.slice(0, 2).join()));
+  if (!has.has(sel)) sel = (N.find(n => n.state === 'down' || n.state === 'part') || N.filter(n => n.zone === 'app').sort((a, b) => req(b.id) - req(a.id))[0] || N[0]).id;
   if (T) for (const l of L) if (l[2] === 'traffic') l[3] = l[0] === 'net' ? sum(T.flows, f => f[3]) : req(l[1]);
 };
 const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
 const drawMap = () => {
-  const cols = [0, 1, 2, 3, 4].map(c => N.filter(n => n.col === c)).filter(c => c.length);
-  // Two columns of services if there are many.
-  const wide = cols.flatMap(c => c.length > 7 && c[0].col === 1 ? [c.filter((_, i) => i % 2 === 0), c.filter((_, i) => i % 2)] : [c]);
-  $('map').style.setProperty('--cols', wide.length);
-  put('map', s('svg', { 'aria-hidden': 'true' }), wide.map(c => h('div', { class: 'col' }, c.map(n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub))))));
+  const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
+  const split = l => l.length > 7 ? [l.filter((_, i) => i % 2 === 0), l.filter((_, i) => i % 2)] : [l];
+  $('map').style.setProperty('--cols', zones.map(z => `minmax(0,${split(z[2]).length}fr)`).join(' '));
+  put('map', s('svg', { 'aria-hidden': 'true' }), zones.map(([z, title, list]) => h('div', { class: 'zone z-' + z }, h('h3', {}, title), h('div', { class: 'cols' }, split(list).map(c => h('div', { class: 'col' }, c.map(n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub)))))))));
   wires();
 };
 const wires = () => {
@@ -120,7 +136,7 @@ const paint = () => {
   headline(step);
 };
 const headline = step => {
-  const down = N.filter(n => n.containers && n.state !== 'up'), all = N.filter(n => n.containers).length, open = D.problems.length, stale = !D.backup || D.at - D.backup > 172800;
+  const down = N.filter(n => n.containers && !n.inner && n.state !== 'up'), all = N.filter(n => n.containers && !n.inner).length, open = problems().length, stale = !D.backup || D.at - D.backup > 172800;
   if (sim !== null) {
     $('headline').textContent = `${clock(sim)}: ${step ? step.name : tr('between two steps')}`;
     $('subline').textContent = step ? step.status ? tr`This step failed after ${long(step.end - step.start)}.` : tr`This step took ${long(step.end - step.start)}.` : '';
@@ -130,7 +146,7 @@ const headline = step => {
   }
   const now = Object.fromEntries(D.measured.now);
   put('facts', [[tr`${all - down.length} of ${all}`, 'services up'], D.backup && [long(D.at - D.backup), 'since the last backup'], D.copy.at && [long(D.at - D.copy.at), 'since the second copy'], D.boot && [long(D.at - D.boot), 'since the last start'], now.cpu !== undefined && [Math.round(now.cpu) + ' %', 'processor']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
-  put('problems', D.problems.map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text)), p.since && h('small', {}, tr`since ${stamp(p.since)}`))));
+  put('problems', problems().map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text)), p.since && h('small', {}, tr`since ${stamp(p.since)}`))));
 };
 const panel = () => {
   const n = N.find(x => x.id === sel), T = D.traffic, now = Object.fromEntries(D.measured.now), rows = [];
@@ -172,7 +188,7 @@ const river = () => {
   for (const l of [...list].sort((x, y) => nodes[x.a].y - nodes[y.a].y)) { l.tb = nodes[l.b].h * l.n / nodes[l.b].n; l.yb = nodes[l.b].y + (ob[l.b] || 0); ob[l.b] = (ob[l.b] || 0) + l.tb }
   G = { W, H, nodes, ln, list, pool: a.filter(fits), all: sum(a.filter(fits), f => Math.sqrt(f.n)) }; dots = [];
   const r = devicePixelRatio || 1; cv.width = W * r; cv.height = H * r; cx.setTransform(r, 0, 0, r, 0, 0);
-  put('rlab', Object.values(nodes).map(x => h('button', { class: 'c' + x.c, 'data-f': key[x.c] + ':' + x.id, 'data-k': 'f:' + x.c + x.id, 'aria-pressed': String(F[key[x.c]] === x.id), css: { top: x.y + x.h / 2 + 'px' } }, x.c === 0 ? SRC[x.id] : x.c === 1 ? VER[x.id][0] : x.id === '*' ? 'Other services' : nice(x.id), h('b', {}, num(x.on)))));
+  put('rlab', Object.values(nodes).map(x => h('button', { class: 'c' + x.c, 'data-f': key[x.c] + ':' + x.id, 'data-k': 'f:' + x.c + x.id, title: x.c === 0 && tr(WHY[x.id]), 'aria-pressed': String(F[key[x.c]] === x.id), css: { top: x.y + x.h / 2 + 'px' } }, x.c === 0 ? tr(SRC[x.id]) : x.c === 1 ? VER[x.id][0] : x.id === '*' ? 'Other services' : nice(x.id), h('b', {}, num(x.on)))));
   draw();
 };
 const draw = () => {
@@ -183,7 +199,7 @@ const draw = () => {
   for (const d of dots) {
     const l = G.ln[d.leg ? `1${d.f.v}|2${d.f.s}` : `0${d.f.src}|1${d.f.v}`]; if (!l) continue;
     const e = d.t * d.t * (3 - 2 * d.t), x0 = nodes[l.a].x + 12, x1 = nodes[l.b].x;
-    cx.globalAlpha = 1; cx.fillStyle = { ok: '#c9f2e6', login: '#c9c2ff', refused: '#f3bd56', missing: '#b9cfd0', failed: '#ff9d86' }[d.f.v];
+    cx.globalAlpha = 1; cx.fillStyle = { ok: '#c9f2e6', login: '#c9c2ff', refused: '#f3bd56', missing: '#b9cfd0', aborted: '#b9cfd0', failed: '#ff9d86' }[d.f.v];
     cx.beginPath(); cx.arc(x0 + (x1 - x0) * d.t, (l.ya + l.ta / 2) * (1 - e) + (l.yb + l.tb / 2) * e + d.o * Math.min(l.ta, l.tb) * .7, 2.4, 0, 7); cx.fill();
   }
   cx.globalAlpha = 1;
@@ -200,14 +216,15 @@ const said = (line, stack) => { const [m, p] = line.split(' '); return m === 'GE
 const spark = (v, w, t, color) => { const lo = Math.min(...v), hi = Math.max(...v); return s('svg', { viewBox: `0 0 ${w} ${t}`, width: w, height: t, 'aria-hidden': 'true' }, s('path', { d: 'M' + v.map((y, i) => (i / Math.max(1, v.length - 1) * w).toFixed(1) + ' ' + (t - 2 - (y - lo) / ((hi - lo) || 1) * (t - 4)).toFixed(1)).join('L'), fill: 'none', stroke: color || '#5fc7b8', 'stroke-width': 1.8 })) };
 const traffic = () => {
   const T = D.traffic; for (const id of ['traffic']) $(id).hidden = !T; if (!T) return;
-  const a = flows().filter(fits), all = sum(T.flows, f => f[3]), own = sum(T.flows.filter(f => ['device', 'home', 'app', 'browser'].includes(f[0])), f => f[3]);
+  const a = flows().filter(fits), all = sum(T.flows, f => f[3]), own = sum(T.flows.filter(f => PEOPLE.includes(f[0])), f => f[3]);
   $('th').textContent = all ? tr`${num(all)} requests in a day, ${Math.round(own / all * 100)} % from people and their apps` : tr('No requests in the last day');
   const t = win === 'day' && !F.src && !F.v && F.s !== '*' ? T.times[F.s] || (!F.s && T.all.all) : null;
   put('tfacts', [[num(sum(a, f => f.n)), 'requests'], [size(sum(a, f => f.b)), 'sent out'], [num(sum(a.filter(f => f.v === 'failed'), f => f.n)), 'failed'], t && [t[0] + ' ms', 'typical answer'], t && [t[1] + ' ms', 'slowest 5 %'], T.unread > 0 && [num(T.unread), 'unreadable lines']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
   put('wins', [['day', '24 hours'], ['hour', 'Last hour']].map(([k, x]) => h('button', { 'data-w': k, 'data-k': 'w:' + k, 'aria-pressed': String(win === k) }, x)), Object.values(F).some(Boolean) && h('button', { 'data-w': 'clear', 'data-k': 'w:clear' }, 'Show all again'));
   river();
   const rows = T.tail.filter(r => (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
-  put('tail', rows.length ? rows.map(r => h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: `${r[3]}, ${r[6]}, ${r[7]}` }, `${r[2] || tr({ device: 'A device of yours', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]])} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
+  put('tail', rows.length ? rows.map(r => h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
+  put('groups', Object.keys(SRC).filter(k => T.flows.some(f => f[0] === k)).map(k => h('li', {}, h('span', {}, h('b', {}, SRC[k]), h('small', {}, WHY[k])), h('small', { class: 'who' }, T.programs.filter(p => p[0] === k).map(p => `${p[1] || tr('unnamed')} ${num(p[2])}`).join(', ')))));
   const ids = [...new Set(T.flows.map(f => f[2]))].map(id => [id, sum(T.flows.filter(f => f[2] === id), f => f[3])]).sort((x, y) => y[1] - x[1]);
   put('svcs', ids.map(([id, n]) => { const f = T.flows.filter(x => x[2] === id), bad = sum(f.filter(x => x[1] === 'failed'), x => x[3]), v = Array(48).fill(0), q = T.times[id]; for (const x of T.halves) if (x[0] === id && x[1] < 48) v[x[1]] = x[2]; return h('tr', {}, h('td', {}, N.some(m => m.id === id) ? h('button', { 'data-go': id, 'data-k': 'g:' + id }, nice(id)) : id), h('td', {}, spark(v.slice(0, 47), 120, 30)), h('td', {}, num(n)), h('td', {}, q ? q[0] + ' ms' : ''), h('td', {}, q ? q[1] + ' ms' : ''), h('td', {}, `${num(bad)} (${fix(bad / n * 100, 1)} %)`), h('td', {}, size(sum(f, x => x[4])))) }));
   put('guests', T.guests.length ? T.guests.slice(0, 6).map(g => h('li', {}, h('span', {}, h('b', {}, g[0]), h('small', {}, tr`${num(g[1])} requests from ${stamp(g[2])} to ${stamp(g[3])}, ${num(g[5])} answered. Tried ${g[6].map(x => x.split(' ')[1]).join(', ')}.`)), h('button', { 'data-ip': g[0], 'data-k': 'i:' + g[0] }, 'Show'))) : h('li', {}, 'Nobody in the last 24 hours.'));
@@ -243,8 +260,8 @@ const day = () => {
 };
 
 // ---- conclusions
-const slope = p => { const n = p.length, mx = sum(p, a => a[0]) / n, my = sum(p, a => a[1]) / n, d = sum(p, a => (a[0] - mx) ** 2); return d ? sum(p, a => (a[0] - mx) * (a[1] - my)) / d : 0 };
-const forecast = id => { const p = (D.growth[GROW[id]] || []).filter(x => x[0] > D.at - 30 * 86400).map(x => [x[0] / 86400, x[1] / 10]); return p.length < 10 ? null : { day: slope(p), now: p.at(-1)[1] } };
+// Days until a disk is full, from AXIOM: the same number that raises its alert.
+const fullIn = id => D.disks.find(d => d.id === id)?.full_in ?? null;
 const conclusions = () => {
   const T = D.traffic, out = [];
   if (T?.bins.length > 200) {
@@ -265,10 +282,11 @@ const conclusions = () => {
     const p = cpu.map((c, i) => [c, slow[i]]).filter(x => x[0] !== null && x[1] !== null), n = p.length;
     if (n >= 48) { const mx = sum(p, a => a[0]) / n, my = sum(p, a => a[1]) / n, r = sum(p, a => (a[0] - mx) * (a[1] - my)) / (Math.sqrt(sum(p, a => (a[0] - mx) ** 2) * sum(p, a => (a[1] - my) ** 2)) || 1); out.push([r > .5 ? 'A busy processor slows the answers' : 'Slow answers do not come from the processor', tr`Over the day the two move together with a correlation of ${fix(r, 2)} (1 is always, 0 is never).`, 'Access logs and processor']) }
   }
-  const soon = ['system', 'data', 'backup'].map(id => [id, forecast(id)]).filter(x => x[1]?.day > .001).map(([id, f]) => [id, (97 - f.now) / f.day, f]).sort((x, y) => x[1] - y[1])[0];
-  if (soon) out.push([soon[1] > 1095 ? 'No disk fills up in the next three years' : soon[1] > 60 ? tr`${nice(soon[0])} reaches 97 % in about ${Math.round(soon[1] / 30.4)} months` : tr`${nice(soon[0])} reaches 97 % in about ${Math.max(0, Math.round(soon[1]))} days`, tr`${nice(soon[0])} is ${fix(soon[2].now, 0)} % full and grew ${fix(soon[2].day * 30, 1)} points a month lately.`, 'Nightly measurements']);
-  const mem = D.measured.now.filter(x => x[0].startsWith('mem:')).sort((x, y) => y[1] - x[1]), all = sum(mem, x => x[1]);
-  if (mem.length > 1) out.push([tr`${nice(mem[0][0].slice(4))} uses the most memory`, tr`${ram(mem[0][1])} of the ${ram(all)} of all containers, then ${nice(mem[1][0].slice(4))} with ${ram(mem[1][1])}.`, 'Docker']);
+  const soon = D.disks.filter(d => d.full_in !== null && d.all).sort((x, y) => x.full_in - y.full_in)[0];
+  if (soon && soon.full_in < 1095) out.push([tr`${nice(soon.id)} is full in about ${num(soon.full_in)} days`, tr`It is ${Math.round(soon.used / soon.all * 100)} % full. Calculated from its growth since the last cleanup, at most 30 days.`, 'Nightly measurements']);
+  else if (D.disks.some(d => d.all)) out.push([tr('No disk is filling up'), tr('None has grown steadily for a week or longer, or it would take more than three years.'), 'Nightly measurements']);
+  const mem = D.measured.now.filter(x => x[0].startsWith('mem:')).sort((x, y) => y[1] - x[1]), total = Object.fromEntries(D.measured.now)['mem.all'];
+  if (mem.length > 1 && total) out.push([tr`${nice(mem[0][0].slice(4))} uses the most RAM`, tr`${ram(mem[0][1])} of ${ram(total)} in the server, then ${nice(mem[1][0].slice(4))} with ${ram(mem[1][1])}. This is working memory, not space on the disks.`, 'Docker']);
   put('ins', out.length ? out.map(i => h('article', {}, h('h3', {}, i[0]), h('p', {}, i[1]), h('small', {}, i[2]))) : h('p', {}, 'There is not enough data yet. The first conclusions come after a day.'));
 };
 
@@ -292,14 +310,14 @@ const seek = p => { sim = p >= 100 || !night ? null : Math.round(night.start + (
 
 // ---- storage, machine, values
 const storage = () => {
-  const list = D.disks.filter(d => d.all), f = Object.fromEntries(list.map(d => [d.id, forecast(d.id)]));
+  const list = D.disks.filter(d => d.all);
   const full = [...list].sort((a, b) => b.used / b.all - a.used / a.all)[0];
   $('sh').textContent = full ? tr`${nice(full.id)} is the fullest, ${Math.round(full.used / full.all * 100)} %` : tr('No disk can be read');
-  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + (f[d.id] ? ', ' + (f[d.id].day * 30 > .05 ? tr`+${fix(f[d.id].day * 30, 1)} points a month` : tr('steady')) : '')), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
+  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + (d.full_in === null ? tr('no steady growth, so no forecast') : tr`full in about ${num(d.full_in)} days`)), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
   for (const c of document.querySelectorAll('.chart')) {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
-    const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), g = f[id], v1 = g ? Math.min(100, Math.max(lo, e[1] + g.day * span * .4 / 86400)) : null;
+    const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), left = fullIn(id), v1 = left === null ? null : Math.min(100, e[1] + (100 - e[1]) * span * .4 / 86400 / Math.max(1, left));
     c.replaceChildren(...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? '#ff7a5c' : '#1d464c' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: '#5fc7b8', 'stroke-width': 2.5 }), ...(v1 === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(v1)}`, stroke: '#5fc7b8', 'stroke-width': 2, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round' })]), s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: '#c9f2e6' }), s('text', { x: 38, y: H - 6 }, date(t0)), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': 'middle' }, 'today'));
   }
 };
@@ -313,7 +331,7 @@ const values = () => {
   const M = D.measured, usual = Object.fromEntries(M.usual.map(u => [u[0], u])), line = {}; for (const [k, i, v] of M.series) (line[k] ??= [])[i] = v;
   const list = M.now.map(([k, v]) => { const [kind, id] = k.split(':'), def = id ? [`${nice(id)}: ${tr(kind === 'cpu' ? 'processor' : 'memory')}`, kind === 'cpu' ? x => fix(x, 1) + ' %' : ram] : KEYS[k]; if (!def) return null; const u = usual[k], ok = u && u[3] >= 288, wide = ok ? (u[2] - u[1]) * .25 : 0; return { name: tr(def[0]), shown: def[1](v), line: Object.values(line[k] || [v]), out: ok && (v > u[2] + wide + Math.abs(u[2]) * .05 || v < u[1] - wide - Math.abs(u[1]) * .05), text: ok ? tr`usual ${def[1](u[1])} to ${def[1](u[2])}` : 'still learning', area: id ? 'Containers' : 'Machine' } }).filter(Boolean);
   const T = D.traffic; if (T) for (const [n, v] of [['Requests, 24 h', num(sum(T.flows, f => f[3]))], ['Failed requests, 24 h', num(sum(T.flows.filter(f => f[1] === 'failed'), f => f[3]))], ['Addresses, 24 h', num(T.addresses)], ['Access logs read', num(T.logs)]]) list.push({ name: tr(n), shown: v, line: [0, 0], text: '', area: 'Traffic' });
-  for (const [n, v] of [['Containers', num(sum(D.map.stacks, x => x.containers.length))], ['Compose projects', num(D.map.stacks.length)], ['Open findings', num(D.problems.length)], ['Watched versions', num(D.versions.length)]]) list.push({ name: tr(n), shown: v, line: [0, 0], text: '', area: 'AXIOM' });
+  for (const [n, v] of [['Containers', num(sum(D.map.stacks, x => x.containers.length))], ['Compose projects', num(D.map.stacks.length)], ['Open findings', num(problems().length)], ['Watched versions', num(D.versions.length)]]) list.push({ name: tr(n), shown: v, line: [0, 0], text: '', area: 'AXIOM' });
   const out = list.filter(x => x.out).length, w = $('mq').value.toLowerCase();
   $('mh').textContent = out ? tr`${list.length} values, ${out} unusual` : tr`${list.length} values, all as usual`;
   put('ml', list.filter(x => (x.name + ' ' + x.area).toLowerCase().includes(w)).sort((a, b) => !!b.out - !!a.out).map(x => h('div', { class: x.out ? 'out' : '' }, h('span', {}, h('b', {}, x.name), h('small', {}, x.area)), x.line.length > 2 ? spark(x.line, 60, 26, x.out ? '#f0c04f' : null) : h('span'), h('span', { class: 'v' }, h('b', {}, x.shown), h('small', {}, x.text)))));
@@ -350,7 +368,7 @@ const load = async () => {
     const next = await r.json(); lost = 0;
     if (D && (next.format !== FORMAT || next.axiom !== D.axiom)) return location.reload();
     if (!D || next.at !== D.at) { D = next; $('lock').hidden = !D.gate; render() }
-  } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Is the job axiom-web.timer running on the server?') } if (e instanceof TypeError === false) console.error(e) }
+  } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();
 };
 load(); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);

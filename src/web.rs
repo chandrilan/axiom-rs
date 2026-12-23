@@ -7,6 +7,7 @@
 
 pub mod caddy;
 pub mod gate;
+pub mod place;
 pub mod sample;
 pub mod stacks;
 pub mod store;
@@ -51,6 +52,8 @@ pub struct Settings {
     pub proxy: String,
     /// Folders with the access logs of Caddy (`*-access.log`).
     pub caddy_logs: Vec<PathBuf>,
+    /// What else counts as home: addresses, networks or files with them.
+    pub home: Vec<String>,
     /// Address → name of a known device.
     pub devices: BTreeMap<String, String>,
     /// Name of an access log → Compose project, where they differ.
@@ -80,7 +83,8 @@ fn names(section: &toml::Table, key: &str, shown: &str) -> Result<BTreeMap<Strin
 }
 
 /// The keys of `[web]`.
-const KEYS: [&str; 7] = [
+const KEYS: [&str; 8] = [
+    "home",
     "enabled",
     "host",
     "unlock_days",
@@ -155,6 +159,18 @@ pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
             caddy_logs.push(folder);
         }
     }
+    let mut home = Vec::new();
+    if let Some(list) = section.get("home") {
+        for item in list.as_array().ok_or_else(|| bad("home must be a list."))? {
+            let entry = item
+                .as_str()
+                .filter(|e| e.starts_with('/') || place::network(e).is_some())
+                .ok_or_else(|| {
+                    bad("home must hold addresses, networks or absolute paths of files.")
+                })?;
+            home.push(entry.to_owned());
+        }
+    }
     let devices = names(section, "devices", shown)?;
     if let Some(ip) = devices
         .keys()
@@ -168,6 +184,7 @@ pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
         unlock_days,
         proxy,
         caddy_logs,
+        home,
         devices,
         logs: names(section, "logs", shown)?,
     })

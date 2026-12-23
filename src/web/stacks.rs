@@ -35,13 +35,21 @@ pub struct Container {
     pub state: &'static str,
     /// The words of Docker ("Up 2 hours (healthy)").
     pub status: String,
+    /// Folders of the host and names of volumes.
+    pub mounts: Vec<String>,
     networks: Vec<String>,
 }
 
 impl Container {
-    fn is_store(&self) -> bool {
+    /// A database or cache, by a word of its image (also `aio-postgresql`).
+    #[must_use]
+    pub fn is_store(&self) -> bool {
         let image = self.image.rsplit('/').next().unwrap_or(&self.image);
-        STORES.iter().any(|s| image.starts_with(s))
+        let image = image.split([':', '@']).next().unwrap_or(image);
+        !image.contains("exporter")
+            && image
+                .split(['-', '_'])
+                .any(|word| STORES.iter().any(|s| word.starts_with(s)))
     }
 }
 
@@ -149,6 +157,14 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, Stack>, String> {
                 .map(str::to_owned),
             state,
             status: status.to_owned(),
+            mounts: value
+                .get("Mounts")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .split(',')
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned)
+                .collect(),
             networks: field("Networks")?.split(',').map(str::to_owned).collect(),
         });
     }
@@ -229,6 +245,22 @@ pub fn read(env: &Env<'_>) -> Found {
         }
     }
     found.links = links(&found.stacks, &env.settings.proxy);
+    // What the service list knows and no network shows.
+    let stack = |name: &str| {
+        let file = services.iter().find(|s| s.name == name)?.compose.as_ref()?;
+        let (id, _) = found
+            .stacks
+            .iter()
+            .find(|(_, s)| s.compose.as_ref() == Some(file))?;
+        Some(id.clone())
+    };
+    let known: Vec<(String, String, &'static str)> = services
+        .iter()
+        .flat_map(|s| s.needs.iter().map(move |n| (&s.name, n)))
+        .filter_map(|(from, to)| Some((stack(from)?, stack(to)?, "needs")))
+        .filter(|(from, to, _)| from != to && *from != env.settings.proxy)
+        .collect();
+    found.links.extend(known);
     found
 }
 

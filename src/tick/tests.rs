@@ -390,7 +390,7 @@ fn the_configuration_file_is_read_line_by_line() {
     for (text, error) in [
         (
             "nightly 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, borg-check, storage-pull, storage-scrub, storage-apt",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, borg-check, web, storage-pull, storage-scrub, storage-apt",
         ),
         (
             "nightly = 03:00\n\nnightly = 04:00\n",
@@ -850,11 +850,15 @@ fn the_epoch_of_a_recorded_slot_is_read_back_in_the_zone_of_the_tick() {
 #[test]
 fn the_defaults_follow_the_roles_of_the_machine() {
     use crate::roles::{Role, Roles};
-    let storage = Config::defaults_for(Roles::of(&[Role::Storage]));
+    let storage = Config::defaults_for(Roles::of(&[Role::Storage]), false);
     assert_eq!(storage.job("nightly").expr_text, "off");
     assert_eq!(storage.job("storage-pull").expr_text, "every 15m at :07");
     assert_eq!(storage.job("storage-apt").expr_text, "06:00");
-    let service = Config::defaults_for(Roles::of(&[Role::Service]));
+    // The cockpit is a job only where it is switched on (V-332).
+    let web = |on| Config::defaults_for(Roles::of(&[Role::Service]), on);
+    assert_eq!(web(false).job("web").expr, schedule::Expr::Off);
+    assert_eq!(web(true).job("web").expr_text, "every 1m");
+    let service = Config::defaults_for(Roles::of(&[Role::Service]), false);
     assert_eq!(service.job("nightly").expr_text, "03:00");
     assert_eq!(service.job("storage-pull").expr_text, "off");
     // A job of another role can be switched on; the file then keeps the line.

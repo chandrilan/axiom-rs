@@ -1,4 +1,5 @@
-use super::caddy::{follow, parse, stack_of};
+use super::caddy::{Rules, follow, parse as parse_line, stack_of};
+use super::place::Places;
 use super::stacks::{Found, links, parse as parse_ps};
 use super::store::{Store, quantile};
 use super::*;
@@ -14,6 +15,10 @@ const LOG: &str = "opt/caddy/log/authelia-access.log";
 const FAR: &str = "203.0.113.9";
 const FIREFOX: &str = "Mozilla/5.0 (X11; Linux)";
 
+/// One bridge of Docker.
+const IP: &str =
+    r#"[{"ifname":"br-1","addr_info":[{"local":"172.20.0.1","prefixlen":16,"scope":"global"}]}]"#;
+
 fn on() -> Settings {
     Settings {
         enabled: true,
@@ -21,6 +26,7 @@ fn on() -> Settings {
         unlock_days: 7,
         proxy: "caddy".to_owned(),
         caddy_logs: vec![PathBuf::from("/opt/caddy/log")],
+        home: vec!["198.51.100.7".to_owned()],
         devices: BTreeMap::from([("192.0.2.7".to_owned(), "Laptop".to_owned())]),
         logs: BTreeMap::from([("blog".to_owned(), "wordpress-alpha".to_owned())]),
     }
@@ -42,6 +48,15 @@ fn run(b: &Bench, settings: &Settings, now: i64) -> Result<()> {
 
 fn data(b: &Bench) -> Value {
     serde_json::from_str(&b.read("var/lib/axiom/web/data.json")).unwrap()
+}
+
+fn parse(text: &[u8], stack: &str, settings: &Settings) -> Option<super::store::Request> {
+    let places = Places::parse(IP);
+    let rules = Rules {
+        settings,
+        places: &places,
+    };
+    parse_line(text, stack, &rules)
 }
 
 /// A line as Caddy writes it.
@@ -83,6 +98,14 @@ fn the_real_listing_becomes_projects_with_their_connections() {
     assert_eq!(found.stacks["nextcloud-aio"].state(), "up");
     assert!(found.stacks["postgres"].is_store());
     assert!(!found.stacks["authelia"].is_store());
+    // Nextcloud brings its own database and cache.
+    let inner = &found.stacks["nextcloud-aio"].containers;
+    let inner: Vec<&str> = inner
+        .iter()
+        .filter(|c| c.is_store())
+        .map(|c| &*c.name)
+        .collect();
+    assert_eq!(inner, ["nextcloud-aio-database", "nextcloud-aio-redis"]);
     let has = |a: &str, b: &str, kind: &'static str| {
         found.links.contains(&(a.to_owned(), b.to_owned(), kind))
     };
@@ -126,12 +149,17 @@ fn requests_are_told_apart() {
     };
     assert_eq!(read("/", 200, "192.0.2.7", FIREFOX), ("device", "ok"));
     assert_eq!(read("/", 200, "10.0.0.5", FIREFOX), ("home", "ok"));
+    // A container that asks for a service by its public name.
+    assert_eq!(read("/", 200, "172.20.0.5", "x"), ("server", "ok"));
     assert_eq!(read("/", 200, FAR, FIREFOX), ("browser", "ok"));
     assert_eq!(read("/", 302, FAR, FIREFOX), ("browser", "login"));
     assert_eq!(
         read("/api", 502, FAR, "Immich_Android_2.4"),
         ("app", "failed")
     );
+    // The app closed the connection: nothing failed here.
+    assert_eq!(read("/sync", 0, FAR, "Immich"), ("app", "aborted"));
+    assert_eq!(read("/sync", 499, FAR, "Immich"), ("app", "aborted"));
     assert_eq!(read("/api", 401, FAR, "curl/8"), ("other", "refused"));
     assert_eq!(read("/x", 404, FAR, "Googlebot/2.1"), ("bot", "missing"));
     assert_eq!(read("/.env", 404, FAR, FIREFOX), ("scanner", "refused"));
@@ -299,10 +327,8 @@ fn an_update_writes_page_and_data_for_the_web_server() {
     run(&b, &on(), NOW).unwrap();
     let data = data(&b);
     assert_eq!(data["offset"], "+01:00");
-    assert_eq!(
-        data["disks"][0],
-        json!({"id": "system", "used": 400, "all": 1000})
-    );
+    assert_eq!(data["disks"][0]["used"], 400);
+    assert_eq!(data["disks"][0]["full_in"], Value::Null);
     // Not mounted: unknown, not the numbers of the disk below.
     assert_eq!(data["disks"][2]["used"], Value::Null);
     assert_eq!(
@@ -343,7 +369,7 @@ fn the_table_is_checked() {
     assert_eq!(read("").unwrap(), Settings::default());
     assert!(!read("[web]\n").unwrap().enabled);
     let full = read(
-        "[web]\nenabled = true\nhost = \"axiom.example.org\"\ncaddy_logs = [\"/opt/caddy/log\"]\ndevices = { \"192.0.2.7\" = \"Laptop\" }\nlogs = { blog = \"wordpress-alpha\" }\n",
+        "[web]\nenabled = true\nhost = \"axiom.example.org\"\ncaddy_logs = [\"/opt/caddy/log\"]\nhome = [\"198.51.100.7\"]\ndevices = { \"192.0.2.7\" = \"Laptop\" }\nlogs = { blog = \"wordpress-alpha\" }\n",
     )
     .unwrap();
     assert_eq!(full, on());
@@ -354,6 +380,7 @@ fn the_table_is_checked() {
         ("[web]\nunlock_days = 0\n", "unlock_days"),
         ("[web]\nport = 1\n", "unknown key port"),
         ("[web]\ncaddy_logs = [\"log\"]\n", "absolute"),
+        ("[web]\nhome = [\"here\"]\n", "home must hold"),
         ("[web]\ndevices = { laptop = \"x\" }\n", "no IP address"),
         ("[web]\nlogs = { a = 1 }\n", "web.logs"),
     ] {

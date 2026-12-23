@@ -5,6 +5,7 @@
 //! What follows a `?` is dropped before anything is stored, and long or
 //! secret-looking parts of a path become `…`: both can hold access tokens.
 
+use super::place::{self, Place, Places};
 use super::store::{Request, Store};
 use super::{Env, Settings, stacks::Found};
 use crate::error::Result;
@@ -12,7 +13,6 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::net::IpAddr;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -90,12 +90,37 @@ const APPS: [&str; 10] = [
     "cfnetwork",
 ];
 
-fn is_home(ip: &str) -> bool {
-    match ip.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
-        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
-        Err(_) => false,
+/// How requests are judged.
+pub struct Rules<'a> {
+    pub settings: &'a Settings,
+    pub places: &'a Places,
+}
+
+/// The program that asked, without version: the page shows it so that
+/// "other programs" says something.
+fn program(agent: &str) -> String {
+    const BROWSERS: [(&str, &str); 5] = [
+        ("Firefox/", "Firefox"),
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+    ];
+    if agent.starts_with("Mozilla/")
+        && let Some((_, name)) = BROWSERS.iter().find(|(part, _)| agent.contains(part))
+    {
+        return (*name).to_owned();
     }
+    let name = agent.split(['/', '(']).next().unwrap_or("");
+    if name == "Mozilla" {
+        return String::new();
+    }
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " ._-".contains(*c))
+        .take(24)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 /// Shortens a path to what it was about.
@@ -127,24 +152,24 @@ fn short(uri: &str) -> String {
     out.chars().filter(|c| !c.is_control()).collect()
 }
 
-fn source(settings: &Settings, ip: &str, path: &str, agent: &str, probe: bool) -> &'static str {
+fn source(rules: &Rules<'_>, ip: &str, path: &str, agent: &str, probe: bool) -> &'static str {
     let agent = agent.to_lowercase();
-    if settings.devices.contains_key(ip) {
-        "device"
-    } else if probe {
-        "scanner"
-    } else if is_home(ip) {
-        "home"
-    } else if path.starts_with("/_matrix/federation") || path.starts_with("/_matrix/key") {
-        "matrix"
-    } else if BOTS.iter().any(|b| agent.contains(b)) {
-        "bot"
-    } else if APPS.iter().any(|a| agent.contains(a)) {
-        "app"
-    } else if agent.starts_with("mozilla/") {
-        "browser"
-    } else {
-        "other"
+    if rules.settings.devices.contains_key(ip) {
+        return "device";
+    }
+    match rules.places.of(ip) {
+        Place::Server => "server",
+        Place::Home => "home",
+        Place::Outside if probe => "scanner",
+        Place::Outside
+            if path.starts_with("/_matrix/federation") || path.starts_with("/_matrix/key") =>
+        {
+            "matrix"
+        }
+        Place::Outside if BOTS.iter().any(|b| agent.contains(b)) => "bot",
+        Place::Outside if APPS.iter().any(|a| agent.contains(a)) => "app",
+        Place::Outside if agent.starts_with("mozilla/") => "browser",
+        Place::Outside => "other",
     }
 }
 
@@ -157,7 +182,9 @@ fn verdict(line: &Line, probe: bool) -> &'static str {
             .any(|v| v.contains("?rd=") || v.contains("&rd="))
     };
     match line.status {
-        0 | 500.. => "failed",
+        // The browser or app went away before the answer (a closed long poll).
+        0 | 499 => "aborted",
+        500.. => "failed",
         302 | 303 if to_login() => "login",
         401 | 403 | 429 => "refused",
         400.. if probe => "refused",
@@ -174,7 +201,7 @@ fn millis(seconds: f64) -> Option<u32> {
 
 /// One line of an access log.
 #[must_use]
-pub fn parse(text: &[u8], stack: &str, settings: &Settings) -> Option<Request> {
+pub fn parse(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<Request> {
     let line: Line = serde_json::from_slice(text).ok()?;
     #[allow(clippy::cast_possible_truncation)] // a time in seconds
     let time = (1.0e9..1.0e11)
@@ -195,13 +222,15 @@ pub fn parse(text: &[u8], stack: &str, settings: &Settings) -> Option<Request> {
         .get("User-Agent")
         .and_then(|v| v.first())
         .map_or("", String::as_str);
-    let waits = line.status == 101 || path.ends_with("/sync") || path.ends_with("/ws");
+    let waits =
+        matches!(line.status, 0 | 101 | 499) || path.ends_with("/sync") || path.ends_with("/ws");
     Some(Request {
         time,
         stack: stack.to_owned(),
-        source: source(settings, ip, path, agent, probe),
-        who: settings.devices.get(ip).cloned().unwrap_or_default(),
+        source: source(rules, ip, path, agent, probe),
+        who: rules.settings.devices.get(ip).cloned().unwrap_or_default(),
         ip: ip.clone(),
+        program: program(agent),
         verdict: verdict(&line, probe),
         line: format!(
             "{} {}",
@@ -281,6 +310,11 @@ fn files(folder: &Path) -> Vec<(PathBuf, u64, u64)> {
 /// The database cannot be written.
 pub fn follow(env: &Env<'_>, store: &Store, found: &Found) -> Result<Outcome> {
     let mut outcome = Outcome::default();
+    let places = place::read(env);
+    let rules = Rules {
+        settings: env.settings,
+        places: &places,
+    };
     for folder in &env.settings.caddy_logs {
         let folder = env
             .paths
@@ -319,7 +353,7 @@ pub fn follow(env: &Env<'_>, store: &Store, found: &Found) -> Result<Outcome> {
                 };
                 let mut requests = Vec::new();
                 for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-                    match parse(line, &stack, env.settings) {
+                    match parse(line, &stack, &rules) {
                         Some(request) => requests.push(request),
                         None => outcome.unread += 1,
                     }

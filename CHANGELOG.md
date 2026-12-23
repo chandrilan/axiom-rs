@@ -2,6 +2,25 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.11.1 (2026-12-23)
+
+### Before the update
+- Server with the web cockpit: afterwards `sudo axiom setup --enable-timers`; it removes `axiom-web.timer`. (V-332)
+
+### New
+- **Web:** Single passkeys can be deleted on `/gate/`; browsers opened with them are locked. (V-333)
+- **Web:** `[web] home` names addresses, networks or files that also count as home, such as the own changing IPv4 address. (V-334)
+
+### Changed
+- **Schedule:** The web cockpit is the job `web` (`every 1m`) of `axiom schedule` instead of a systemd timer: pause, state and the alert for failures work as for every job. (V-332)
+- **Web:** The map is divided into zones (Internet, entrance, login, services, databases, disks, off-site). Databases a project brings itself have a node of their own, storage follows from the mounts of the containers. (V-335)
+- **Web:** New versions are only in the list of versions, not among the open findings. (V-335)
+
+### Fixed
+- **Web:** Devices at home with a public IPv6 address counted as visitors from outside, and containers that call a service by its public name as home. The networks of the interfaces decide now; the kept requests are read anew once. (V-334)
+- **Web:** Requests the client cancelled (status 0 or 499) counted as failed. (V-334)
+- **Web:** The forecast of the disks drew a line through every cleanup ("+40 points a month"). It is now the same calculation that raises the storage alert. (V-335)
+
 ## 0.11.0 (2026-12-23)
 
 ### New

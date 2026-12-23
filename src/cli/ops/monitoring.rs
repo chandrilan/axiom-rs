@@ -151,6 +151,8 @@ pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clo
     else {
         return Ok(());
     };
+    // Never in the way of a job that matters.
+    let _ = rustix::process::nice(10);
     let history = super::open_history(&services.logger, &paths.history_db());
     crate::web::update(&crate::web::Env {
         paths,

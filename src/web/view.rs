@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 /// Raised when a field changes its meaning: an open page then loads itself
 /// again.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const DAY: i64 = 86_400;
 /// How often the running versions are asked for (a call per program).
 const VERSIONS_EVERY: i64 = 900;
@@ -30,15 +30,9 @@ fn rounded(value: f64) -> Value {
 
 fn map(env: &Env<'_>, found: &Found, settings: &Settings) -> Value {
     let data = env.paths.data_mount();
-    let services = crate::lists::service_defs_of(env.paths).unwrap_or_default();
-    let on_data = |compose: Option<&str>| {
-        data.as_ref().is_some_and(|mount| {
-            services
-                .iter()
-                .filter(|s| s.compose.is_some() && s.compose.as_deref() == compose)
-                .flat_map(|s| &s.paths)
-                .any(|p| Path::new(p).starts_with(mount))
-        })
+    let on_data = |mounts: &[String]| {
+        data.as_ref()
+            .is_some_and(|disk| mounts.iter().any(|m| Path::new(m).starts_with(disk)))
     };
     let list: Vec<Value> = found
         .stacks
@@ -48,10 +42,10 @@ fn map(env: &Env<'_>, found: &Found, settings: &Settings) -> Value {
                 "id": id,
                 "state": stack.state(),
                 "store": stack.is_store(),
-                "data": on_data(stack.compose.as_deref()),
                 "containers": stack.containers.iter().map(|c| json!({
                     "name": c.name, "image": c.image, "version": c.version,
                     "state": c.state, "status": c.status,
+                    "store": c.is_store(), "data": on_data(&c.mounts),
                 })).collect::<Vec<_>>(),
             })
         })
@@ -60,15 +54,19 @@ fn map(env: &Env<'_>, found: &Found, settings: &Settings) -> Value {
 }
 
 fn disks(env: &Env<'_>) -> Value {
-    let mut mounts: Vec<(&str, PathBuf)> = vec![("system", PathBuf::from("/"))];
-    mounts.extend(env.paths.data_mount().map(|m| ("data", m)));
-    mounts.push(("backup", env.paths.backup_mount()));
+    let mut mounts: Vec<(&str, &str, PathBuf)> = vec![("system", "root", PathBuf::from("/"))];
+    mounts.extend(env.paths.data_mount().map(|m| ("data", "raid", m)));
+    mounts.push(("backup", "backup", env.paths.backup_mount()));
     Value::Array(
         mounts
             .into_iter()
-            .map(|(id, mount)| match stacks::disk(env, &mount) {
-                Some((used, all)) => json!({"id": id, "used": used, "all": all}),
-                None => json!({"id": id, "used": null, "all": null}),
+            .map(|(id, name, mount)| {
+                let (used, all) = stacks::disk(env, &mount).unzip();
+                // The same calculation that raises the alert.
+                let full_in = env
+                    .history
+                    .and_then(|h| crate::history::storage_days(h, env.now, name));
+                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in})
             })
             .collect(),
     )
@@ -293,12 +291,22 @@ fn traffic(env: &Env<'_>, store: &Store, log: &Outcome) -> Result<Value> {
     // Of every kind of answer some, so that rare ones are not pushed out.
     let tail = rows(
         store,
-        "SELECT t, src, who, ip, verdict, stack, line, status, ms FROM (
+        "SELECT t, src, who, ip, verdict, stack, line, status, ms, program FROM (
              SELECT *, ROW_NUMBER() OVER (PARTITION BY src, verdict, stack ORDER BY t DESC) AS place
              FROM req WHERE t >= ?1)
          WHERE place <= 12 ORDER BY t DESC LIMIT 600",
         &[&(env.now - DAY)],
-        9,
+        10,
+    )?;
+    let programs = rows(
+        store,
+        "SELECT src, program, n FROM (
+             SELECT src, program, COUNT(*) AS n,
+                    ROW_NUMBER() OVER (PARTITION BY src ORDER BY COUNT(*) DESC) AS place
+             FROM req WHERE t >= ?1 GROUP BY 1, 2)
+         WHERE place <= 6 ORDER BY src, n DESC",
+        &[&start],
+        3,
     )?;
     let guests = rows(
         store,
@@ -335,7 +343,7 @@ fn traffic(env: &Env<'_>, store: &Store, log: &Outcome) -> Result<Value> {
         .map_err(failed)?;
     Ok(json!({
         "start": start, "bin": BIN, "bins": bins, "flows": flows, "hour": recent, "halves": hours,
-        "days": days, "tail": tail, "guests": guests, "addresses": addresses,
+        "days": days, "tail": tail, "programs": programs, "guests": guests, "addresses": addresses,
         "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,
         "all": times(store, "'all'", start)?,
         "logs": log.logs, "unread": log.unread, "unknown": log.unknown,

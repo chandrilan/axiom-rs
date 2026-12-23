@@ -220,6 +220,34 @@ fn a_passkey_opens_only_with_a_fresh_question_of_this_page() {
 }
 
 #[test]
+fn one_passkey_is_deleted_with_the_browsers_it_opened() {
+    let b = Bench::new();
+    let mut gate = gate(&b);
+    let device = Device::new();
+    let laptop = enter(&mut gate, NOW);
+    assert_eq!(device.register(&mut gate, &laptop, NOW), 204);
+    let client = Device::client(&mut gate, "webauthn.get", &format!("https://{HOST}"));
+    let body = device.sign(&client, HOST, 5);
+    let opened = post(&mut gate, "/gate/passkey", "", &body, NOW);
+    let phone = opened.header("Set-Cookie").split(';').next().unwrap();
+    let id = json!({"id": "a2V5"});
+    assert_eq!(post(&mut gate, "/gate/forget", "", &id, NOW).status, 403);
+    assert_eq!(
+        post(&mut gate, "/gate/forget", &laptop, &id, NOW).status,
+        204
+    );
+    assert_eq!(
+        post(&mut gate, "/gate/forget", &laptop, &id, NOW).status,
+        404
+    );
+    assert!(!passes(&mut gate, phone, "anna", NOW));
+    assert!(passes(&mut gate, &laptop, "anna", NOW));
+    let client = Device::client(&mut gate, "webauthn.get", &format!("https://{HOST}"));
+    let body = device.sign(&client, HOST, 5);
+    assert_eq!(post(&mut gate, "/gate/passkey", "", &body, NOW).status, 403);
+}
+
+#[test]
 fn locking_ends_only_this_browser() {
     let b = Bench::new();
     let mut gate = gate(&b);
