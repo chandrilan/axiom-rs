@@ -124,14 +124,22 @@ pub(in crate::cli) fn aio_status(services: &Services, out: &mut dyn Write) -> Re
     Ok(found.state.ready())
 }
 
+/// `axiom web enroll` (V-328): the secret of the codes.
+pub(in crate::cli) fn web_enroll(
+    services: &Services,
+    paths: &Paths,
+    anew: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let settings = crate::web::settings_of(paths)?;
+    crate::web::gate::enroll(paths, services.runner.as_ref(), &settings, anew, out)
+}
+
 /// `axiom web update` (V-324): page and data of the web cockpit. Off, or
 /// while another update runs, it does nothing.
 pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
     let settings = crate::web::settings_of(paths)?;
     if !settings.enabled {
-        services
-            .logger
-            .info("The web cockpit is off ([web] enabled in config.toml).");
         return Ok(());
     }
     let locks = Locks::open(paths.lock_dir())?;

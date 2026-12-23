@@ -267,6 +267,8 @@ Off by default, only for the role `server`. Once a minute `axiom-web.timer` writ
 ```toml
 [web]
 enabled = true
+host = "axiom.example.org"                   # name of the page, for the second lock
+unlock_days = 7                              # how long a browser stays unlocked (1 to 90)
 proxy = "caddy"                              # Compose project of the reverse proxy
 caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)
 
@@ -279,13 +281,37 @@ caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)
 
 After switching it on: `sudo axiom setup --enable-timers`. An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. The map needs no configuration: a project in the network of another project uses it.
 
-The proxy should forbid everything from elsewhere and the caching of the data. For Caddy (the directory is mounted read-only as `/axiom-web`; it must exist before the container starts):
+### Second lock
+
+After the login of the proxy the page asks for a code or a passkey of its own, once per browser and again after `unlock_days`; using the page does not make it longer. `sudo axiom web enroll` makes the secret for the authenticator app and shows it once. Passkeys are added on the page `/gate/` within ten minutes after unlocking. After five wrong codes every further one has to wait, from 30 seconds up to 15 minutes. `sudo axiom web enroll --new` helps after a lost device: every browser is locked and all passkeys are forgotten. It is also needed after a change of `host` or `unlock_days`.
+
+The service `axiom-gate` listens only on the socket `/var/lib/axiom/web-socket/gate.sock`, which only root can open, so also Caddy in a container of root. The proxy must send the name of the user as `Remote-User` (Authelia does). If the service does not run, the proxy shows nothing.
+
+### Caddy
+
+`/var/lib/axiom/web` is mounted as `/axiom-web`, `/var/lib/axiom/web-socket` as `/axiom-gate`, both read-only. Both must exist before the container starts: first `sudo axiom setup --enable-timers`, then Caddy.
 
 ```caddyfile
-header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-header Cache-Control "no-cache"
-root * /axiom-web
-file_server
+axiom.example.org {
+	header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	route {
+		forward_auth authelia:9091 {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User
+		}
+		handle /gate/* {
+			reverse_proxy unix//axiom-gate/gate.sock
+		}
+		handle {
+			forward_auth unix//axiom-gate/gate.sock {
+				uri /check
+			}
+			header Cache-Control "no-cache"
+			root * /axiom-web
+			file_server
+		}
+	}
+}
 ```
 
 ## Version watcher (`/etc/axiom/versions.d`)

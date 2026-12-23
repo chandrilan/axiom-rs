@@ -492,6 +492,19 @@ pub(super) const COMMANDS: &[Command] = &[
         []
     ),
     command!(
+        "web",
+        "SETUP AND MAINTENANCE",
+        SERVER,
+        "Web cockpit",
+        [
+            ("enroll", "Make the secret for its codes (shown once)"),
+            ("enroll --new", "Replace it: locks all browsers"),
+            ("update", "Timer: write page and data"),
+            ("gate", "Service: checks codes and passkeys")
+        ],
+        ["sudo axiom web enroll"]
+    ),
+    command!(
         "tick",
         "INTERNAL",
         BOTH,
@@ -500,18 +513,6 @@ pub(super) const COMMANDS: &[Command] = &[
             ("", "Start the jobs that are due"),
             ("--dry-run", "Only show them")
         ],
-        [],
-        internal
-    ),
-    command!(
-        "web",
-        "INTERNAL",
-        SERVER,
-        "Timer entry point of the web cockpit, every minute",
-        [(
-            "update",
-            "Measure, read the access logs, write page and data"
-        )],
         [],
         internal
     ),

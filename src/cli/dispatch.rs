@@ -373,6 +373,13 @@ pub(super) fn dispatch(
                 ops::web_update(services, paths, clock)
             }),
         ),
+        ["web", "enroll", rest @ ..] if matches!(rest, [] | ["--new"]) => finish(
+            err,
+            with_root(paths, owner, debug, clock, |services| {
+                ops::web_enroll(services, paths, !rest.is_empty(), out)
+            }),
+        ),
+        ["web", "gate"] => finish(err, crate::web::gate::run()),
         ["boot", "recover"] => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {

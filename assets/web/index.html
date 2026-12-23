@@ -14,7 +14,7 @@
 <nav aria-label="Sections">
 <a href="#live">Live map</a><a href="#traffic">Traffic</a><a href="#day">One day</a><a href="#night">Nights</a><a href="#storage">Storage</a><a href="#machine">Machine</a><a href="#measured">All values</a>
 </nav>
-<span id="age" role="status">Loading</span>
+<span id="age" role="status">Loading</span><a id="lock" href="/gate/" hidden>Lock</a><button id="lang"></button>
 </div></header>
 <main>
 <div class="wrap" id="live">
@@ -45,6 +45,7 @@
 <section class="wrap" id="measured"><div class="head"><div><h2 id="mh">All values</h2><p>The usual range comes from the last week. What leaves it stands first.</p></div><input id="mq" type="search" placeholder="Search a value" aria-label="Search a value"></div><div id="ml"></div></section>
 </main>
 <noscript><p class="wrap">This page needs JavaScript.</p></noscript>
+<script src="lang.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

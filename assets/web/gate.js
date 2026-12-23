@@ -1,0 +1,40 @@
+// The second lock of the AXIOM web cockpit: a code or a passkey.
+'use strict';
+{
+const { t, loc } = AX, $ = id => document.getElementById(id);
+const text = b => btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+const bytes = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+const say = m => { $('say').textContent = m || '' };
+const post = async (what, body) => {
+  const r = await fetch('/gate/' + what, { method: 'POST', body: JSON.stringify(body || {}), redirect: 'error', cache: 'no-store' });
+  return { ok: r.ok, ...(r.headers.get('content-type') === 'application/json' ? await r.json() : {}) };
+};
+const refused = r => say(r.wait ? t`Not accepted. The next try is possible in ${r.wait} seconds.` : t('Not accepted. Every code works only once.'));
+const state = async stay => {
+  const r = await fetch('/gate/state', { redirect: 'error', cache: 'no-store' }); if (!r.ok) throw new Error(r.status);
+  const s = await r.json(), able = !!window.PublicKeyCredential;
+  $('locked').hidden = !!s.until; $('open').hidden = !s.until; $('key').hidden = !able || !s.passkeys;
+  $('how').textContent = t`This browser then stays unlocked for ${s.days} days.`;
+  if (s.until) { $('until').textContent = t`Until ${new Date(s.until * 1000).toLocaleString(loc, { dateStyle: 'full', timeStyle: 'short' })}, then it asks again.`; $('add').hidden = !able || !s.fresh; $('add').textContent = s.passkeys ? t('Add another passkey') : t('Add a passkey') }
+  else if (!stay) ($('key').hidden ? $('code') : $('key')).focus();
+};
+const run = (button, job) => async e => { e.preventDefault(); $(button).disabled = true; say(); try { await job() } catch (x) { say(x.name === 'NotAllowedError' ? t('Cancelled.') : t('That did not work. Load the page again.')); if (x.name !== 'NotAllowedError') console.error(x) } finally { $(button).disabled = false } };
+// First entry: offer the passkey here, otherwise straight on to the page.
+const entered = async first => { if (first && window.PublicKeyCredential) { await state(); $('go').focus(); say(t('Tip: with a passkey the next time needs no code.')) } else location.replace('/') };
+$('form').onsubmit = run('send', async () => { const s = await (await fetch('/gate/state', { cache: 'no-store' })).json(), r = await post('code', { code: $('code').value }); $('code').value = ''; if (r.ok) await entered(!s.passkeys); else { refused(r); $('code').focus() } });
+$('key').onclick = run('key', async () => {
+  const c = await post('challenge');
+  const p = (await navigator.credentials.get({ publicKey: { challenge: bytes(c.challenge), rpId: c.host, userVerification: 'required', allowCredentials: c.ids.map(i => ({ type: 'public-key', id: bytes(i) })) } }));
+  const r = await post('passkey', { id: text(p.rawId), client: text(p.response.clientDataJSON), auth: text(p.response.authenticatorData), signature: text(p.response.signature) });
+  if (r.ok) location.replace('/'); else refused(r);
+});
+$('add').onclick = run('add', async () => {
+  const c = await post('challenge');
+  const p = await navigator.credentials.create({ publicKey: { challenge: bytes(c.challenge), rp: { id: c.host, name: 'AXIOM' }, user: { id: new TextEncoder().encode(c.user).slice(0, 64), name: c.user, displayName: c.user }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], excludeCredentials: c.ids.map(i => ({ type: 'public-key', id: bytes(i) })), authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' }, attestation: 'none' } });
+  const r = await post('register', { id: text(p.rawId), key: text(p.response.getPublicKey()), client: text(p.response.clientDataJSON) });
+  await state(true); say(r.ok ? t('The passkey is saved.') : t('The passkey was not accepted. Unlock again and add it within ten minutes.'));
+});
+$('go').onclick = () => location.replace('/');
+$('lock').onclick = run('lock', async () => { await post('lock'); await state() });
+state().catch(() => say(t('That did not work. Load the page again.')));
+}

@@ -434,6 +434,18 @@ pub const ITEMS: &[Item] = &[
         "the web cockpit: page and data for the reverse proxy (directory, readable by all)",
     ),
     item(
+        "web-gate.json",
+        State,
+        "web",
+        "secret of the codes for the web cockpit (axiom web enroll)",
+    ),
+    item(
+        "web-socket",
+        State,
+        "web",
+        "socket over which the reverse proxy asks the second lock (directory)",
+    ),
+    item(
         "web.db*",
         State,
         "web",

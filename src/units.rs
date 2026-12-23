@@ -23,10 +23,58 @@ pub const EXE: &str = "/usr/local/bin/axiom";
 pub fn timers(_roles: Roles, web: bool) -> Vec<&'static str> {
     let mut timers = vec!["axiom-tick.timer", "axiom-monitor.timer"];
     if web {
-        timers.push("axiom-web.timer");
+        timers.extend(["axiom-web.timer", "axiom-gate.socket"]);
     }
     timers
 }
+
+/// The second lock (V-328). It has no rights, no network and sees nothing
+/// of the system; the socket is its standard input.
+const GATE: &str = "[Unit]
+Description=AXIOM web cockpit, second lock
+
+[Service]
+ExecStart=/usr/local/bin/axiom web gate
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+DynamicUser=yes
+StateDirectory=axiom-gate
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=gate:/var/lib/axiom/web-gate.json
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=64M
+TasksMax=40
+";
+
+const GATE_SOCKET: &str = "[Unit]
+Description=AXIOM web cockpit, second lock (socket for the reverse proxy)
+
+[Socket]
+ListenStream=/var/lib/axiom/web-socket/gate.sock
+SocketMode=0600
+DirectoryMode=0755
+
+[Install]
+WantedBy=sockets.target
+";
 
 fn service(description: &str, command: &str, timeout: u32, quiet: bool) -> String {
     let mut text = format!(
@@ -102,6 +150,8 @@ pub fn files(_roles: Roles, web: bool) -> Vec<(&'static str, String)> {
             "axiom-web.timer",
             timer("AXIOM web cockpit every minute", false, "*:*:20"),
         ));
+        files.push(("axiom-gate.service", GATE.to_owned()));
+        files.push(("axiom-gate.socket", GATE_SOCKET.to_owned()));
     }
     files
 }
@@ -278,7 +328,11 @@ mod tests {
                 .contains("ExecStart=/usr/local/bin/axiom web update\n")
         );
         assert!(all[5].1.contains("OnCalendar=*:*:20\n"));
-        assert_eq!(timers(Roles::ALL, true)[2], "axiom-web.timer");
+        assert_eq!(
+            timers(Roles::ALL, true)[2..],
+            ["axiom-web.timer", "axiom-gate.socket"]
+        );
+        assert!(GATE.contains(&format!("ExecStart={EXE} web gate\n")));
     }
 
     #[test]

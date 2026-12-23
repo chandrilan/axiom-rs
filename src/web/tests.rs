@@ -17,6 +17,8 @@ const FIREFOX: &str = "Mozilla/5.0 (X11; Linux)";
 fn on() -> Settings {
     Settings {
         enabled: true,
+        host: Some("axiom.example.org".to_owned()),
+        unlock_days: 7,
         proxy: "caddy".to_owned(),
         caddy_logs: vec![PathBuf::from("/opt/caddy/log")],
         devices: BTreeMap::from([("192.0.2.7".to_owned(), "Laptop".to_owned())]),
@@ -341,13 +343,15 @@ fn the_table_is_checked() {
     assert_eq!(read("").unwrap(), Settings::default());
     assert!(!read("[web]\n").unwrap().enabled);
     let full = read(
-        "[web]\nenabled = true\ncaddy_logs = [\"/opt/caddy/log\"]\ndevices = { \"192.0.2.7\" = \"Laptop\" }\nlogs = { blog = \"wordpress-alpha\" }\n",
+        "[web]\nenabled = true\nhost = \"axiom.example.org\"\ncaddy_logs = [\"/opt/caddy/log\"]\ndevices = { \"192.0.2.7\" = \"Laptop\" }\nlogs = { blog = \"wordpress-alpha\" }\n",
     )
     .unwrap();
     assert_eq!(full, on());
     for (text, part) in [
         ("web = 1\n", "must be a table"),
         ("[web]\nenabled = \"yes\"\n", "enabled"),
+        ("[web]\nhost = \"https://x\"\n", "without https"),
+        ("[web]\nunlock_days = 0\n", "unlock_days"),
         ("[web]\nport = 1\n", "unknown key port"),
         ("[web]\ncaddy_logs = [\"log\"]\n", "absolute"),
         ("[web]\ndevices = { laptop = \"x\" }\n", "no IP address"),

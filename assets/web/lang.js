@@ -1,0 +1,79 @@
+// Languages of the web cockpit. The English text is the key; {0}, {1} are the
+// values in its order. German is the only translation so far.
+'use strict';
+const AX = (() => {
+const DE = {
+  // Static page
+  'Live map': 'Karte', 'Traffic': 'Zugriffe', 'One day': 'Ein Tag', 'Nights': 'Nächte', 'Storage': 'Speicher', 'Machine': 'Server', 'All values': 'Alle Werte', 'Loading': 'Lädt', 'Lock': 'Sperren',
+  'Reading the state of the server': 'Der Stand des Servers wird gelesen',
+  'From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.': 'Aus den Zugriffslogs: wer kam, wie die Antwort ausfiel und welcher Dienst sie gab. Ein Klick auf einen Namen zeigt nur diesen Weg. Die Breite folgt der Quadratwurzel, damit auch Kleines sichtbar bleibt.',
+  'How the services answered': 'So haben die Dienste geantwortet', 'Service': 'Dienst', '24 hours': '24 Stunden', 'Requests': 'Anfragen', 'Typical': 'Üblich', 'Slowest 5 %': 'Langsamste 5 %', 'Failed': 'Fehlgeschlagen', 'Sent': 'Gesendet',
+  'Who looked for weak spots': 'Wer nach Schwachstellen suchte',
+  'One day, everything on one axis': 'Ein Tag auf einer Zeitachse', 'Move over it: what happened at the same moment stands in one line.': 'Fahr darüber: Was im selben Moment passierte, steht untereinander.', 'Time of day': 'Uhrzeit', 'Measurements of the last 24 hours': 'Messwerte der letzten 24 Stunden',
+  'What AXIOM works out from it': 'Was AXIOM daraus schließt', 'Calculated from the data on this page. Nothing here sends an alert or changes anything.': 'Berechnet aus den Daten dieser Seite. Nichts davon löst eine Meldung aus oder ändert etwas.',
+  'Last night': 'Letzte Nacht', 'Replay on the map': 'Auf der Karte abspielen', 'Now': 'Jetzt', 'Stop': 'Anhalten', 'The last nights': 'Die letzten Nächte', 'Select a night to see how it went.': 'Wähle eine Nacht, um ihren Ablauf zu sehen.',
+  'Used space in percent, measured every night, with the forecast at the pace of the last 30 days.': 'Belegter Platz in Prozent, jede Nacht gemessen, mit Vorhersage nach dem Tempo der letzten 30 Tage.',
+  'Jobs': 'Aufgaben', 'Versions': 'Versionen', 'What happened': 'Was passiert ist', 'The usual range comes from the last week. What leaves it stands first.': 'Der übliche Bereich stammt aus der letzten Woche. Was ihn verlässt, steht vorn.', 'Search a value': 'Wert suchen',
+  'Sections': 'Abschnitte', 'Connections shown': 'Gezeigte Verbindungen', 'Latest requests': 'Neueste Anfragen',
+  // Map
+  'System disk': 'Systemplatte', 'Data disk': 'Datenplatte', 'Backup disk': 'Backup-Platte', 'Second copy': 'Zweitkopie', 'Internet': 'Internet',
+  '{0} requests': '{0} Anfragen', 'outside': 'außen', '{0} of {1} missing': '{0} von {1} fehlen', 'taken down': 'abgebaut', 'running': 'läuft', '{0} containers': '{0} Container', '{0} % used': '{0} % belegt', '{0} % last night': '{0} % letzte Nacht', 'not mounted': 'nicht eingehängt', 'none yet': 'noch keine',
+  'Everything': 'Alles', 'Dependencies': 'Abhängigkeiten', 'Backup and copies': 'Backup und Kopien',
+  'Running': 'Läuft', 'Partly running': 'Läuft teilweise', 'Stopped': 'Gestoppt', 'Unhealthy': 'Nicht gesund', 'Starting': 'Startet', 'Unknown': 'Unbekannt', 'unknown': 'unbekannt', 'Nearly full': 'Fast voll', 'Mounted': 'Eingehängt',
+  'between two steps': 'zwischen zwei Schritten', 'This step failed after {0}.': 'Dieser Schritt schlug nach {0} fehl.', 'This step took {0}.': 'Dieser Schritt dauerte {0}.',
+  'Docker gives no answer': 'Docker antwortet nicht', '{0} needs a look': '{0} braucht einen Blick', '{0} need a look': '{0} brauchen einen Blick', 'The last backup is {0} old': 'Das letzte Backup ist {0} alt', 'No backup is known yet': 'Noch kein Backup bekannt',
+  'Everything runs, one thing is open': 'Alles läuft, eine Sache ist offen', 'Everything runs, {0} things are open': 'Alles läuft, {0} Sachen sind offen', 'Everything runs. A restart is waiting.': 'Alles läuft. Ein Neustart steht an.', 'Everything runs. Nothing needs you.': 'Alles läuft. Nichts braucht dich.',
+  'The last night ended at {0}: {1}.': 'Die letzte Nacht endete um {0}: {1}.', 'good': 'gut', 'failed': 'fehlgeschlagen', 'not run': 'nicht gelaufen', 'An update becomes active with the next restart.': 'Ein Update wird erst mit dem nächsten Neustart aktiv.',
+  '{0} of {1}': '{0} von {1}', 'services up': 'Dienste laufen', 'since the last backup': 'seit dem letzten Backup', 'since the second copy': 'seit der Zweitkopie', 'since the last start': 'seit dem letzten Start', 'processor': 'Prozessor', 'memory': 'Speicher', 'since {0}': 'seit {0}', '{0} days': '{0} Tage',
+  'Requests, 24 h': 'Anfragen, 24 h', 'Typical answer': 'Übliche Antwort', 'Processor': 'Prozessor', '{0} % of a core': '{0} % eines Kerns', 'Memory': 'Arbeitsspeicher', 'Used': 'Belegt', 'Free': 'Frei', 'Size': 'Größe', 'Last copy': 'Letzte Kopie', 'Last session': 'Letzte Sitzung', 'AXIOM there': 'AXIOM dort', 'Addresses, 24 h': 'Adressen, 24 h', 'Scanners': 'Scanner', 'Connected with': 'Verbunden mit',
+  // Traffic
+  'Your devices': 'Deine Geräte', 'Home network': 'Heimnetz', 'Apps on the way': 'Apps unterwegs', 'Browsers': 'Browser', 'Matrix servers': 'Matrix-Server', 'Bots': 'Bots', 'Others': 'Andere', 'Other services': 'Andere Dienste',
+  'Answered': 'Beantwortet', 'Sent to login': 'Zur Anmeldung', 'Not found': 'Nicht gefunden', 'Refused': 'Abgewiesen',
+  'A device of yours': 'Eins deiner Geräte', 'Someone at home': 'Jemand zu Hause', 'An app': 'Eine App', 'A browser': 'Ein Browser', 'A Matrix server': 'Ein Matrix-Server', 'A bot': 'Ein Bot', 'A scanner': 'Ein Scanner', 'Someone': 'Jemand',
+  'asked {0} for {1}': 'fragte {0} nach {1}', 'sent to {0}: {1}': 'schickte an {0}: {1}', 'deleted in {0}: {1}': 'löschte in {0}: {1}', 'open': 'offen',
+  '{0} requests in a day, {1} % from people and their apps': '{0} Anfragen an einem Tag, {1} % von Menschen und ihren Apps', 'No requests in the last day': 'Keine Anfragen am letzten Tag',
+  'requests': 'Anfragen', 'sent out': 'gesendet', 'typical answer': 'übliche Antwort', 'slowest 5 %': 'langsamste 5 %', 'unreadable lines': 'unlesbare Zeilen', 'Last hour': 'Letzte Stunde', 'Show all again': 'Wieder alles zeigen', 'Nothing matches this choice.': 'Dazu gibt es nichts.',
+  '{0} requests from {1} to {2}, {3} answered. Tried {4}.': '{0} Anfragen von {1} bis {2}, {3} beantwortet. Versucht: {4}.', 'Show': 'Zeigen', 'Nobody in the last 24 hours.': 'Niemand in den letzten 24 Stunden.',
+  // Day and conclusions
+  'Slowest 5 % of answers': 'Langsamste 5 % der Antworten', 'Warmest disk': 'Wärmste Platte', 'Sent out': 'Gesendet', 'no planned work': 'keine geplante Arbeit', 'none': 'nichts',
+  'During the backup {0} requests of people failed': 'Während des Backups schlugen {0} Anfragen von Menschen fehl', 'The backup disturbed nobody more than usual': 'Das Backup störte niemanden mehr als sonst',
+  '{0} requests of people and their apps fell into the {1} of the backup, {2} % of them failed (whole day {3} %).': '{0} Anfragen von Menschen und ihren Apps fielen in die {1} des Backups, {2} % davon schlugen fehl (ganzer Tag {3} %).', 'The same time from {0} had {1}.': 'Dieselbe Zeit ab {0} hatte {1}.', 'No time of the night was clearly quieter.': 'Keine Zeit der Nacht war deutlich ruhiger.',
+  'Access logs and nightly run': 'Zugriffslogs und Nachtlauf', 'Access logs': 'Zugriffslogs', 'Access logs and processor': 'Zugriffslogs und Prozessor', 'Nightly measurements': 'Nächtliche Messungen',
+  '{0} attempts to find a weak spot': '{0} Versuche, eine Schwachstelle zu finden', '{0} alone sent {1} requests between {2} and {3}.': '{0} allein schickte {1} Anfragen zwischen {2} und {3}.', '{0} of them got a normal answer, worth a look.': '{0} davon bekamen eine normale Antwort, das ist einen Blick wert.', 'None of them got a normal answer.': 'Keine davon bekam eine normale Antwort.',
+  '{0} sends {1} % of all data': '{0} sendet {1} % aller Daten', '{0} of {1} in 24 hours. The busiest hour began at {2}:00.': '{0} von {1} in 24 Stunden. Die belebteste Stunde begann um {2}:00.',
+  'A busy processor slows the answers': 'Ein ausgelasteter Prozessor bremst die Antworten', 'Slow answers do not come from the processor': 'Langsame Antworten kommen nicht vom Prozessor', 'Over the day the two move together with a correlation of {0} (1 is always, 0 is never).': 'Über den Tag hängen beide mit {0} zusammen (1 ist immer, 0 ist nie).',
+  'No disk fills up in the next three years': 'In den nächsten drei Jahren wird keine Platte voll', '{0} reaches 97 % in about {1} months': '{0} erreicht 97 % in etwa {1} Monaten', '{0} reaches 97 % in about {1} days': '{0} erreicht 97 % in etwa {1} Tagen', '{0} is {1} % full and grew {2} points a month lately.': '{0} ist zu {1} % voll und wuchs zuletzt um {2} Punkte im Monat.',
+  '{0} uses the most memory': '{0} braucht den meisten Speicher', '{0} of the {1} of all containers, then {2} with {3}.': '{0} von {1} aller Container, danach {2} mit {3}.',
+  'There is not enough data yet. The first conclusions come after a day.': 'Es gibt noch nicht genug Daten. Die ersten Schlüsse kommen nach einem Tag.',
+  // Nights, storage, machine, values
+  'No night yet': 'Noch keine Nacht', 'The night of {0} took {1}': 'Die Nacht vom {0} dauerte {1}', 'Usual are {0}.': 'Üblich sind {0}.', 'This one was clearly longer.': 'Diese war deutlich länger.', 'This one was as usual.': 'Diese war wie üblich.', '{0} failed (exit {1})': '{0} fehlgeschlagen (Code {1})',
+  '{0} is the fullest, {1} %': '{0} ist am vollsten, {1} %', 'No disk can be read': 'Keine Platte ist lesbar', '+{0} points a month': '+{0} Punkte im Monat', 'steady': 'gleichbleibend', 'Use of {0}': 'Belegung von {0}', 'The first line needs two nights.': 'Die erste Linie braucht zwei Nächte.', 'today': 'heute',
+  'No job is planned.': 'Keine Aufgabe ist geplant.', 'own script': 'eigenes Skript', 'no result yet': 'noch kein Ergebnis', 'next {0}': 'nächstes Mal {0}', 'No software is watched.': 'Keine Software wird beobachtet.', 'notes': 'Hinweise',
+  'Waiting for disks': 'Warten auf Platten', 'Load': 'Last', 'Memory used': 'Arbeitsspeicher belegt', 'Swap used': 'Swap belegt', 'Received': 'Empfangen', 'Busiest disk': 'Meistbeschäftigte Platte', 'Processor temperature': 'Prozessortemperatur', 'usual {0} to {1}': 'üblich {0} bis {1}', 'still learning': 'lernt noch', 'Containers': 'Container',
+  'Failed requests, 24 h': 'Fehlgeschlagene Anfragen, 24 h', 'Access logs read': 'Gelesene Zugriffslogs', 'Compose projects': 'Compose-Projekte', 'Open findings': 'Offene Befunde', 'Watched versions': 'Beobachtete Versionen', '{0} values, {1} unusual': '{0} Werte, {1} ungewöhnlich', '{0} values, all as usual': '{0} Werte, alle wie üblich',
+  'No connection, or locked': 'Keine Verbindung, oder gesperrt', 'Load again': 'Neu laden', 'Data stands still since {0}': 'Daten stehen still seit {0}', 'As of {0}': 'Stand {0}', 'The data cannot be read': 'Die Daten sind nicht lesbar', 'Is the job axiom-web.timer running on the server?': 'Läuft axiom-web.timer auf dem Server?',
+  // Second lock
+  'Unlock AXIOM': 'AXIOM entsperren', 'Use passkey': 'Passkey verwenden', 'Code from the authenticator app': 'Code aus der Authenticator-App', 'Unlock': 'Entsperren', 'AXIOM is unlocked': 'AXIOM ist entsperrt', 'Open the cockpit': 'Cockpit öffnen', 'Add a passkey': 'Passkey hinzufügen', 'Add another passkey': 'Weiteren Passkey hinzufügen', 'Lock this browser': 'Diesen Browser sperren',
+  'This browser then stays unlocked for {0} days.': 'Danach bleibt dieser Browser {0} Tage entsperrt.', 'Until {0}, then it asks again.': 'Bis {0}, danach fragt es wieder.', 'Not accepted. The next try is possible in {0} seconds.': 'Nicht angenommen. Der nächste Versuch geht in {0} Sekunden.', 'Not accepted. Every code works only once.': 'Nicht angenommen. Jeder Code gilt nur einmal.', 'Cancelled.': 'Abgebrochen.', 'That did not work. Load the page again.': 'Das hat nicht geklappt. Lade die Seite neu.', 'Tip: with a passkey the next time needs no code.': 'Tipp: Mit einem Passkey brauchst du beim nächsten Mal keinen Code.', 'The passkey is saved.': 'Der Passkey ist gespeichert.', 'The passkey was not accepted. Unlock again and add it within ten minutes.': 'Der Passkey wurde nicht angenommen. Entsperre neu und füge ihn innerhalb von zehn Minuten hinzu.',
+};
+let lang = null;
+try { lang = localStorage.getItem('axiom-lang') } catch { /* no storage: language of the browser */ }
+if (lang !== 'de' && lang !== 'en') lang = navigator.language.toLowerCase().startsWith('de') ? 'de' : 'en';
+const plain = x => x.replaceAll('\u00a0', ' ');
+// t('text') or t`text with ${values}`
+const t = (text, ...values) => {
+  const key = plain(typeof text === 'string' ? text : text.reduce((a, b, i) => a + '{' + (i - 1) + '}' + b));
+  const found = lang === 'de' && Object.hasOwn(DE, key) ? DE[key] : key;
+  if (typeof text === 'string') return found === key ? text : found;
+  return found.replace(/\{(\d)\}/g, (_, i) => String(values[i])).replaceAll(' %', '\u00a0%');
+};
+document.documentElement.lang = lang;
+const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+while (walk.nextNode()) { const n = walk.currentNode, x = n.data.trim(); if (x) n.data = t(x) }
+for (const a of ['aria-label', 'placeholder']) for (const e of document.querySelectorAll(`[${a}]`)) e.setAttribute(a, t(e.getAttribute(a)));
+const b = document.getElementById('lang');
+b.textContent = lang === 'de' ? 'English' : 'Deutsch';
+b.lang = lang === 'de' ? 'en' : 'de';
+b.onclick = () => { try { localStorage.setItem('axiom-lang', b.lang) } catch { return } location.reload() };
+return { t, lang, loc: lang === 'de' ? 'de-DE' : 'en-US' };
+})();

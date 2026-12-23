@@ -400,6 +400,7 @@ pub fn build(env: &Env<'_>, store: &Store, found: &Found, log: &Outcome) -> Resu
         "offset": format_epoch(env.now, env.zone, "%:z"),
         "host": env.hostname,
         "axiom": crate::version(),
+        "gate": super::gate::in_use(env.paths),
         "map": map(env, found, env.settings),
         "disks": disks(env),
         "problems": problems(env),

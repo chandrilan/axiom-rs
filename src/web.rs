@@ -6,13 +6,14 @@
 //! The snapshot is built from named fields only, never from raw files.
 
 pub mod caddy;
+pub mod gate;
 pub mod sample;
 pub mod stacks;
 pub mod store;
 pub mod view;
 
 use crate::error::{Error, Result};
-use crate::exec::Runner;
+use crate::exec::{Command, Runner};
 use crate::fsutil;
 use crate::history::History;
 use crate::log::Logger;
@@ -22,6 +23,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 /// The table of `config.toml`.
 pub const TABLE: &str = "web";
@@ -31,6 +33,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("index.html", include_bytes!("../assets/web/index.html")),
     ("app.css", include_bytes!("../assets/web/app.css")),
     ("app.js", include_bytes!("../assets/web/app.js")),
+    ("lang.js", include_bytes!("../assets/web/lang.js")),
     ("favicon.svg", include_bytes!("../assets/logo/favicon.svg")),
     ("title.woff2", include_bytes!("../assets/web/title.woff2")),
     ("text.woff2", include_bytes!("../assets/web/text.woff2")),
@@ -40,6 +43,10 @@ const ASSETS: &[(&str, &[u8])] = &[
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     pub enabled: bool,
+    /// The host name of the page (for the second lock).
+    pub host: Option<String>,
+    /// Days a browser stays unlocked.
+    pub unlock_days: i64,
     /// The Compose project of the reverse proxy.
     pub proxy: String,
     /// Folders with the access logs of Caddy (`*-access.log`).
@@ -73,7 +80,15 @@ fn names(section: &toml::Table, key: &str, shown: &str) -> Result<BTreeMap<Strin
 }
 
 /// The keys of `[web]`.
-const KEYS: [&str; 5] = ["enabled", "proxy", "caddy_logs", "devices", "logs"];
+const KEYS: [&str; 7] = [
+    "enabled",
+    "host",
+    "unlock_days",
+    "proxy",
+    "caddy_logs",
+    "devices",
+    "logs",
+];
 
 /// Reads `[web]`. Without the table the cockpit is off.
 ///
@@ -95,6 +110,28 @@ pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
         Some(value) => value
             .as_bool()
             .ok_or_else(|| bad("enabled must be true or false."))?,
+    };
+    let host = match section.get("host") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || b".-:".contains(&b)
+                        })
+                })
+                .ok_or_else(|| bad("host must be a host name, without https://."))?
+                .to_owned(),
+        ),
+    };
+    let unlock_days = match section.get("unlock_days") {
+        None => 7,
+        Some(value) => value
+            .as_integer()
+            .filter(|d| (1..=90).contains(d))
+            .ok_or_else(|| bad("unlock_days must be a number from 1 to 90."))?,
     };
     let proxy = match section.get("proxy") {
         None => "caddy".to_owned(),
@@ -127,6 +164,8 @@ pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
     }
     Ok(Settings {
         enabled,
+        host,
+        unlock_days,
         proxy,
         caddy_logs,
         devices,
@@ -180,6 +219,22 @@ fn write_public(file: &Path, data: &[u8]) -> Result<()> {
     fsutil::write_atomic(file, data, 0o644)
 }
 
+/// The service of the second lock runs on after an update of AXIOM; the
+/// first run of the new version starts it anew. Sessions stay.
+fn renew_gate(env: &Env<'_>, store: &store::Store) -> Result<()> {
+    let version = crate::version();
+    if !gate::in_use(env.paths) || store.get("gate").as_deref() == Some(version) {
+        return Ok(());
+    }
+    let command = Command::new(
+        "systemctl",
+        &["try-restart", "axiom-gate.service"],
+        Duration::from_secs(30),
+    );
+    let _ = env.runner.run(&command);
+    store.put("gate", version)
+}
+
 /// Measures, reads the access logs and writes page and data.
 ///
 /// # Errors
@@ -198,6 +253,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let log = caddy::follow(env, &store, &found)?;
     sample::record(env, &store, &found)?;
     store.forget(env.now)?;
+    renew_gate(env, &store)?;
     let data = view::build(env, &store, &found, &log)?;
     write_public(&dir.join("data.json"), data.to_string().as_bytes())
 }
