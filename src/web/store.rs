@@ -1,5 +1,6 @@
 //! `web.db`: what the cockpit measures and reads from the access logs. Only
-//! the cockpit uses it. Nothing in it is ever deleted (operator 2026-12-23).
+//! the cockpit uses it. Nothing in it is ever lost (operator 2026-12-23): old
+//! days move into a packed form (`pack`).
 
 use crate::error::{Error, Result};
 use crate::log::Logger;
@@ -34,17 +35,17 @@ pub const CLASSES: [u32; 12] = [
 ];
 
 /// One request of an access log, already classified.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Request {
     pub time: i64,
     pub stack: String,
-    pub source: &'static str,
+    pub source: String,
     /// The name of a known device.
     pub who: String,
     pub ip: String,
     /// The program, from its own words.
     pub program: String,
-    pub verdict: &'static str,
+    pub verdict: String,
     /// Method and shortened path.
     pub line: String,
     pub status: u16,
@@ -145,10 +146,13 @@ impl Store {
              CREATE TABLE IF NOT EXISTS sample (
                  t INTEGER NOT NULL, k TEXT NOT NULL, v REAL NOT NULL,
                  PRIMARY KEY (t, k)) WITHOUT ROWID;
-             CREATE TABLE IF NOT EXISTS hourly (
+             DROP TABLE IF EXISTS hourly;
+             CREATE TABLE IF NOT EXISTS dayline (
                  k TEXT NOT NULL, t INTEGER NOT NULL, avg REAL NOT NULL, low REAL NOT NULL, high REAL NOT NULL,
                  PRIMARY KEY (k, t)) WITHOUT ROWID;
-             CREATE INDEX IF NOT EXISTS hourly_t ON hourly (t);
+             CREATE TABLE IF NOT EXISTS pack (
+                 kind TEXT NOT NULL, day INTEGER NOT NULL, data BLOB NOT NULL,
+                 PRIMARY KEY (kind, day));
              CREATE TABLE IF NOT EXISTS daily (
                  t INTEGER NOT NULL, stack TEXT NOT NULL, src TEXT NOT NULL,
                  n INTEGER NOT NULL, failed INTEGER NOT NULL, bytes INTEGER NOT NULL,
@@ -265,8 +269,8 @@ impl Store {
             .map_err(failed)
     }
 
-    /// Sums per local day and values per hour, for the long view. Nothing is
-    /// ever deleted (V-336); only the newest ones are calculated anew.
+    /// Requests per local day and measurements per day, for the long view.
+    /// They stay for good; only the newest ones are calculated anew.
     ///
     /// # Errors
     /// The database cannot be written.
@@ -279,13 +283,14 @@ impl Store {
         };
         let step = self.db.unchecked_transaction().map_err(failed)?;
         if let Some(from) =
-            one("SELECT MAX(t) FROM hourly").or_else(|| one("SELECT MIN(t) FROM sample"))
+            one("SELECT MAX(t) FROM dayline").or_else(|| one("SELECT MIN(t) FROM sample"))
         {
+            // Begins with a whole day: half of one would replace it.
             step.execute(
-                "INSERT OR REPLACE INTO hourly
-                 SELECT k, t / 3600 * 3600, AVG(v), MIN(v), MAX(v) FROM sample
+                "INSERT OR REPLACE INTO dayline
+                 SELECT k, t / 86400 * 86400, AVG(v), MIN(v), MAX(v) FROM sample
                  WHERE t >= ?1 GROUP BY 1, 2",
-                [from - from.rem_euclid(3600)],
+                [from - from.rem_euclid(86_400)],
             )
             .map_err(failed)?;
         }

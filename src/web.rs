@@ -6,7 +6,9 @@
 //! The snapshot is built from named fields only, never from raw files.
 
 pub mod caddy;
+pub mod door;
 pub mod gate;
+pub mod pack;
 pub mod place;
 pub mod sample;
 pub mod stacks;
@@ -279,6 +281,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let log = caddy::follow(env, &store, &found)?;
     sample::record(env, &store, &found)?;
     store.summarize(env.now, env.zone)?;
+    pack::tidy(&store, env.now)?;
     renew_gate(env, &store)?;
     let data = view::build(env, &store, &found, &log)?;
     write_public(&dir.join("data.json"), data.to_string().as_bytes())?;

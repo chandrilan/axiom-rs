@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 /// Raised when a field changes its meaning: an open page then loads itself
 /// again.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 const DAY: i64 = 86_400;
 /// How often the running versions are asked for (a call per program).
 const VERSIONS_EVERY: i64 = 900;
@@ -453,8 +453,7 @@ pub fn long(env: &Env<'_>, store: &Store) -> Result<Value> {
             key.to_owned(),
             json!(rows(
                 store,
-                "SELECT t / 86400 * 86400, AVG(avg), MIN(low), MAX(high) FROM hourly
-                 WHERE k = ?1 GROUP BY 1 ORDER BY 1",
+                "SELECT t, avg, low, high FROM dayline WHERE k = ?1 ORDER BY t",
                 &[&key],
                 4,
             )?),
@@ -498,6 +497,7 @@ pub fn build(env: &Env<'_>, store: &Store, found: &Found, log: &Outcome) -> Resu
         "axiom": crate::version(),
         "gate": super::gate::in_use(env.paths),
         "map": map(env, found, env.settings),
+        "doors": super::door::read(env, store, found)?,
         "disks": disks(env),
         "problems": problems(env),
         "restart": env.paths.root().join("run/reboot-required").exists(),

@@ -2,6 +2,12 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.13.0 (2026-12-23)
+
+### New
+- **Web:** Days older than ten are packed in `web.db`: requests without any loss, measurements every minute as before, rounded to 0.05 %. A day takes about 0.1 to 0.3 MB instead of about 5. A day only leaves the rows after its packed form was read back and compared. (V-352)
+- **Web:** The map draws the login between the proxy and exactly the services it stands before, with the containers it guards; read every ten minutes from the configuration of Caddy (`caddy adapt` in its container). (V-353)
+
 ## 0.12.0 (2026-12-23)
 
 ### New

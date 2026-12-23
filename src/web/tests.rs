@@ -59,6 +59,10 @@ fn parse(text: &[u8], stack: &str, settings: &Settings) -> Option<super::store::
     parse_line(text, stack, &rules)
 }
 
+fn pair(source: &str, verdict: &str) -> (String, String) {
+    (source.to_owned(), verdict.to_owned())
+}
+
 /// A line as Caddy writes it.
 fn line(time: i64, ip: &str, uri: &str, status: u16, agent: &str) -> String {
     let location = if status == 302 {
@@ -147,27 +151,33 @@ fn requests_are_told_apart() {
         let r = parse(text.trim().as_bytes(), "x", &settings).unwrap();
         (r.source, r.verdict)
     };
-    assert_eq!(read("/", 200, "192.0.2.7", FIREFOX), ("device", "ok"));
-    assert_eq!(read("/", 200, "10.0.0.5", FIREFOX), ("home", "ok"));
+    assert_eq!(read("/", 200, "192.0.2.7", FIREFOX), pair("device", "ok"));
+    assert_eq!(read("/", 200, "10.0.0.5", FIREFOX), pair("home", "ok"));
     // A container that asks for a service by its public name.
-    assert_eq!(read("/", 200, "172.20.0.5", "x"), ("server", "ok"));
-    assert_eq!(read("/", 200, FAR, FIREFOX), ("browser", "ok"));
-    assert_eq!(read("/", 302, FAR, FIREFOX), ("browser", "login"));
+    assert_eq!(read("/", 200, "172.20.0.5", "x"), pair("server", "ok"));
+    assert_eq!(read("/", 200, FAR, FIREFOX), pair("browser", "ok"));
+    assert_eq!(read("/", 302, FAR, FIREFOX), pair("browser", "login"));
     assert_eq!(
         read("/api", 502, FAR, "Immich_Android_2.4"),
-        ("app", "failed")
+        pair("app", "failed")
     );
     // The app closed the connection: nothing failed here.
-    assert_eq!(read("/sync", 0, FAR, "Immich"), ("app", "aborted"));
-    assert_eq!(read("/sync", 499, FAR, "Immich"), ("app", "aborted"));
-    assert_eq!(read("/api", 401, FAR, "curl/8"), ("other", "refused"));
-    assert_eq!(read("/x", 404, FAR, "Googlebot/2.1"), ("bot", "missing"));
-    assert_eq!(read("/.env", 404, FAR, FIREFOX), ("scanner", "refused"));
+    assert_eq!(read("/sync", 0, FAR, "Immich"), pair("app", "aborted"));
+    assert_eq!(read("/sync", 499, FAR, "Immich"), pair("app", "aborted"));
+    assert_eq!(read("/api", 401, FAR, "curl/8"), pair("other", "refused"));
+    assert_eq!(
+        read("/x", 404, FAR, "Googlebot/2.1"),
+        pair("bot", "missing")
+    );
+    assert_eq!(read("/.env", 404, FAR, FIREFOX), pair("scanner", "refused"));
     // A page that exists is no attack.
-    assert_eq!(read("/wp-login.php", 200, FAR, FIREFOX), ("browser", "ok"));
+    assert_eq!(
+        read("/wp-login.php", 200, FAR, FIREFOX),
+        pair("browser", "ok")
+    );
     assert_eq!(
         read("/_matrix/federation/v1/send/1", 200, FAR, "Synapse/1.1"),
-        ("matrix", "ok")
+        pair("matrix", "ok")
     );
 }
 
@@ -291,7 +301,11 @@ fn nothing_is_deleted_and_days_and_hours_are_summed_up() {
             + &line(later - 60, "203.0.113.9", "/", 502, "x")),
     );
     run(&b, &on(), later).unwrap();
-    assert_eq!((count("req"), count("daily")), (2, 2));
+    // The old day is packed now, complete with its address.
+    assert_eq!((count("req"), count("daily")), (1, 2));
+    let day = NOW - NOW.rem_euclid(86_400);
+    let old = super::pack::requests(&store, day).unwrap();
+    assert_eq!((old.len(), &*old[0].ip), (1, "203.0.113.9"));
     let long: Value =
         serde_json::from_slice(&fs::read(b.paths.state_dir().join("web/long.json")).unwrap())
             .unwrap();
@@ -306,9 +320,9 @@ fn nothing_is_deleted_and_days_and_hours_are_summed_up() {
         (&json!(0), &json!(1), &json!(0))
     );
     assert_eq!(long["days"][1][4], 1);
-    // An hour that is not over yet is calculated again.
+    // A day that is not over yet is calculated again.
     let zone = TimeZone::UTC;
-    let hour = NOW - NOW.rem_euclid(3600) + 900 * 86_400;
+    let hour = NOW - NOW.rem_euclid(86_400) + 900 * 86_400;
     for (at, v) in [(hour + 60, 10.0), (hour + 120, 30.0)] {
         store.measure(at, &[("cpu".to_owned(), v)]).unwrap();
         store.summarize(at, &zone).unwrap();
@@ -316,7 +330,7 @@ fn nothing_is_deleted_and_days_and_hours_are_summed_up() {
     let sum: (f64, f64, f64) = store
         .db
         .query_row(
-            "SELECT avg, low, high FROM hourly WHERE k = 'cpu' AND t = ?1",
+            "SELECT avg, low, high FROM dayline WHERE k = 'cpu' AND t = ?1",
             [hour],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )

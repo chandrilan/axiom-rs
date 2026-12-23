@@ -227,11 +227,11 @@ pub fn parse(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<Request> {
     Some(Request {
         time,
         stack: stack.to_owned(),
-        source: source(rules, ip, path, agent, probe),
+        source: source(rules, ip, path, agent, probe).to_owned(),
         who: rules.settings.devices.get(ip).cloned().unwrap_or_default(),
         ip: ip.clone(),
         program: program(agent),
-        verdict: verdict(&line, probe),
+        verdict: verdict(&line, probe).to_owned(),
         line: format!(
             "{} {}",
             line.request

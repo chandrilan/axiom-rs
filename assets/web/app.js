@@ -3,7 +3,7 @@
 'use strict';
 {
 const { t: tr, loc } = AX;
-const FORMAT = 3;
+const FORMAT = 4;
 const $ = id => document.getElementById(id);
 const make = ns => (tag, attrs, ...kids) => {
   const e = ns ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
@@ -86,13 +86,19 @@ const shape = () => {
   for (const d of D.disks) N.push({ id: d.id, zone: 'disk', kind: 'disk', disk: d, state: d.all ? (d.used / d.all > .9 ? 'part' : 'up') : 'unknown', sub: d.all ? tr`${Math.round(d.used / d.all * 100)} % used` : lastUse(d.id) !== null ? tr`${Math.round(lastUse(d.id))} % last night` : 'not mounted' });
   N.push({ id: 'pi', zone: 'off', kind: 'pi', state: !D.copy.at ? 'unknown' : D.at - D.copy.at > 172800 ? 'part' : 'up', sub: D.copy.at ? stamp(D.copy.at) : 'none yet' });
   const auth = N.find(n => n.zone === 'auth')?.id;
-  // Who sends people to the login needs it.
-  if (T && auth) for (const id of new Set(T.flows.filter(f => f[1] === 'login').map(f => f[2]))) if (id !== auth && id !== proxy) L.push([id, auth, 'needs']);
-  L.push(...D.map.links, ['system', 'backup', 'backup'], ['data', 'backup', 'backup'], ['backup', 'pi', 'backup']);
+  // Where the login stands before a service, the way goes through it: known
+  // from Caddy, or else from requests that were sent to it.
+  const sent = T && auth && !D.doors ? new Set(T.flows.filter(f => f[1] === 'login').map(f => f[2])) : [];
+  const doors = D.doors || Object.fromEntries([...sent].filter(id => id !== auth && id !== proxy).map(id => [id, { login: auth, behind: [], open: true }]));
+  for (const n of N) if (doors[n.id]) { n.door = doors[n.id]; L.push([n.door.login, n.id, 'traffic']) }
+  L.push(...D.map.links.filter(l => !(l[0] === proxy && doors[l[1]] && !doors[l[1]].open)), ['system', 'backup', 'backup'], ['data', 'backup', 'backup'], ['backup', 'pi', 'backup']);
   const has = new Set(N.map(n => n.id)), seen = new Set();
   L = L.filter(l => has.has(l[0]) && has.has(l[1]) && !seen.has(l.slice(0, 2).join()) && seen.add(l.slice(0, 2).join()));
   if (!has.has(sel)) sel = (N.find(n => n.state === 'down' || n.state === 'part') || N.filter(n => n.zone === 'app').sort((a, b) => req(b.id) - req(a.id))[0] || N[0]).id;
-  if (T) for (const l of L) if (l[2] === 'traffic') l[3] = l[0] === 'net' ? sum(T.flows, f => f[3]) : req(l[1]);
+  if (T) for (const l of L) if (l[2] === 'traffic') {
+    // With two ways the logs do not say who took which; both are drawn thinner.
+    l[3] = l[0] === 'net' ? sum(T.flows, f => f[3]) : req(l[1]) / (doors[l[1]]?.open ? 2 : 1);
+  }
 };
 const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
 const drawMap = () => {
@@ -156,6 +162,7 @@ const headline = step => {
 };
 const panel = () => {
   const n = N.find(x => x.id === sel), T = D.traffic, now = Object.fromEntries(D.measured.now), rows = [];
+  if (n.door) rows.push([tr`Behind ${nice(n.door.login)}`, n.door.open ? tr('partly') + (n.door.behind.length ? ': ' + n.door.behind.join(', ') : '') : tr('completely')]);
   if (n.containers && T) {
     const f = T.flows.filter(x => x[2] === n.id), t = T.times[n.id];
     if (f.length) rows.push(['Requests, 24 h', num(sum(f, x => x[3]))], ['Failed', num(sum(f.filter(x => x[1] === 'failed'), x => x[3]))], ['Sent', size(sum(f, x => x[4]))]);
@@ -379,7 +386,7 @@ const months = () => {
   if (view === 'traffic') {
     const mine = long_.days.filter(d => (!hide || !d[2]) && (!svc || d[1] === svc)), by = new Map(); for (const d of mine) by.set(d[0], (by.get(d[0]) || 0) + d[3]);
     put('lts', ['', ...new Set(long_.days.map(d => d[1]))].map(x => h('button', { 'data-svc': x, 'data-k': 'l:' + x, 'aria-pressed': String(svc === x) }, x ? nice(x) : 'All')));
-    $('ltcap').textContent = tr`${num(sum(mine, d => d[3]))} requests so far. Nothing is deleted; all data together take ${size(long_.bytes)}.`;
+    $('ltcap').textContent = tr`${num(sum(mine, d => d[3]))} requests so far. Nothing is deleted, old days are packed; all data together take ${size(long_.bytes)}.`;
     area('ltc', [...by].sort((a, b) => a[0] - b[0]), 'var(--traffic)', num, true);
   }
   if (view === 'machine') {
