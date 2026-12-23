@@ -2,6 +2,13 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.15.0 (2026-12-23)
+
+### New
+- **Web:** Every service with its copies: original, backup, second copy with the age of each, size, what the last night added, change to the night before, how long it was away, and how long reading everything back would take. Sizes and times begin with the first night after the update. (V-345)
+- **Web:** The film of the night shows which services are away. (V-345)
+- **History:** Events `svc` (a project was stopped, is back) and `arc` (one archive with its sizes). (V-345)
+
 ## 0.14.0 (2026-12-23)
 
 ### Before the update

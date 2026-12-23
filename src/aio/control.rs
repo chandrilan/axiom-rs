@@ -19,6 +19,8 @@ use regex::Regex;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+/// The Compose project of Nextcloud AIO.
+pub(crate) const PROJECT: &str = "nextcloud-aio";
 const MASTER: &str = "nextcloud-aio-mastercontainer";
 const BORG: &str = "nextcloud-aio-borgbackup";
 const WATCHTOWER: &str = "nextcloud-aio-watchtower";
@@ -273,6 +275,11 @@ impl<'a> Control<'a> {
         master
     }
 
+    /// When Nextcloud went away and when it was back, for the web cockpit.
+    fn moved(&self, what: &str) {
+        crate::services::note_moved(self.env, (self.clock)(), PROJECT, what);
+    }
+
     /// The control script of the mastercontainer with one switch.
     fn control_script(&self, mode: &str) -> Output {
         self.env
@@ -313,6 +320,7 @@ impl<'a> Control<'a> {
         if !self.wait_until_idle(60, Duration::from_secs(30), 0).ready {
             return Err("AIO did not reach idle before the stop request.".to_owned());
         }
+        self.moved("stop");
         let out = self.control_script("STOP_CONTAINERS");
         if output_has_error(&out.combined()) {
             return Err("The AIO stop script output contains an error indication.".to_owned());
@@ -381,6 +389,7 @@ impl<'a> Control<'a> {
                 out.status_number()
             ));
         }
+        self.moved("start");
         Ok("AIO Nextcloud is running, Apache is healthy, and maintenance has ended.".to_owned())
     }
 
@@ -1018,10 +1027,21 @@ impl<'a> Control<'a> {
     /// The reason why no confirmed backup exists.
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::needless_pass_by_value)]
-    pub fn daily_backup(&self, _held: Held<'_>) -> std::result::Result<String, String> {
+    pub fn daily_backup(&self, held: Held<'_>) -> std::result::Result<String, String> {
         if !self.env.aio {
             return Err(SWITCHED_OFF.to_owned());
         }
+        let result = self.daily_backup_inner(held);
+        // After a failure whoever starts AIO again notes it (`start`).
+        if result.is_ok() {
+            self.moved("start");
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::needless_pass_by_value)]
+    fn daily_backup_inner(&self, _held: Held<'_>) -> std::result::Result<String, String> {
         let logger = self.env.logger;
         if let Some((_, reason)) = storage::disk_full(
             self.env.runner,
@@ -1040,6 +1060,9 @@ impl<'a> Control<'a> {
                 ));
             };
             let started = (self.clock)();
+            if attempt == 1 {
+                self.moved("stop");
+            }
             let args = [
                 "exec",
                 "--env",
@@ -1170,6 +1193,7 @@ impl<'a> Control<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ArchiveStats {
     pub original: u64,
+    pub packed: u64,
     pub new: u64,
     pub seconds: u64,
     pub archives: u32,
@@ -1183,10 +1207,11 @@ impl ArchiveStats {
         for line in log.lines() {
             if let Some(rest) = line.trim().strip_prefix("This archive:") {
                 let words: Vec<&str> = rest.split_whitespace().collect();
-                let [value, unit, _, _, new, new_unit] = words[..] else {
+                let [value, unit, packed, packed_unit, new, new_unit] = words[..] else {
                     return None;
                 };
                 stats.original = stats.original.saturating_add(bytes(value, unit)?);
+                stats.packed = stats.packed.saturating_add(bytes(packed, packed_unit)?);
                 stats.new = stats.new.saturating_add(bytes(new, new_unit)?);
                 stats.archives += 1;
             } else if line.contains("Backup finished successfully on") {

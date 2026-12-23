@@ -301,6 +301,8 @@ struct Created {
     sizes: String,
     bytes: String,
     original: u64,
+    /// After compression, before deduplication; if Borg printed it.
+    packed: Option<u64>,
     new: u64,
     /// `nfiles` of the statistics, if Borg printed it.
     files: Option<u64>,
@@ -328,6 +330,7 @@ fn parse_create(text: &str) -> std::result::Result<Created, String> {
         sizes: format!("{}|{}", borg_size(original), borg_size(new)),
         bytes: format!("{original}|{new}"),
         original,
+        packed: size("compressed_size").ok(),
         new,
         files: archive
             .pointer("/stats/nfiles")
@@ -369,7 +372,7 @@ impl<'a> Backup<'a> {
             lists,
             state,
             clock,
-            services: Managed::new(env, state, &lists.compose, sleep),
+            services: Managed::new(env, state, &lists.compose, clock, sleep),
             safe: Cell::new(true),
             borg_log: String::new(),
             run_stamp: String::new(),
@@ -607,6 +610,7 @@ impl<'a> Backup<'a> {
     /// other, so that the other groups of the night still get their turn
     /// (V-149); the caller restores the services and decides.
     fn create(&mut self, group: &Archive) -> (i32, Option<Created>) {
+        let began = (self.clock)();
         self.phase("borg-create");
         let mut args: Vec<String> = ["create", "--json", "--compression", "zstd,3"]
             .iter()
@@ -645,7 +649,11 @@ impl<'a> Backup<'a> {
         let output = crate::progress::watch(env, &spec, || self.borg(limit, &args));
         let status = status_of(&output);
         if status < 2 {
-            return (status, self.parse_created(&output));
+            let made = self.parse_created(&output);
+            if let Some(made) = &made {
+                self.history_archive(&group.name, made, (self.clock)() - began);
+            }
+            return (status, made);
         }
         (status, None)
     }
@@ -941,6 +949,22 @@ impl<'a> Backup<'a> {
             worst = worst.max(status_of(&out));
         }
         worst
+    }
+
+    /// The event `arc`: one archive, what it holds and how long it took.
+    fn history_archive(&self, name: &str, made: &Created, seconds: i64) {
+        let Some(history) = self.env.history else {
+            return;
+        };
+        let mut fields = vec![
+            ("n", json!(name)),
+            ("o", json!(made.original)),
+            ("w", json!(made.new)),
+            ("d", json!(seconds)),
+        ];
+        fields.extend(made.packed.map(|v| ("c", json!(v))));
+        fields.extend(made.files.map(|v| ("f", json!(v))));
+        history.record(self.env.logger, (self.clock)(), "arc", None, &fields);
     }
 
     fn history_bkp(&self, status: &str, seconds: i64) {

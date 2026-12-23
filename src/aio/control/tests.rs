@@ -852,6 +852,7 @@ All archives:                1.00 TB              1.00 TB            900.00 GB\n
         super::ArchiveStats::parse(&log),
         Some(super::ArchiveStats {
             original: 48_620_000_000,
+            packed: 22_400_000_000,
             new: 1_024_000_000,
             seconds: 3723,
             archives: 2,

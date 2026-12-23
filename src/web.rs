@@ -5,6 +5,7 @@
 //!
 //! The snapshot is built from named fields only, never from raw files.
 
+pub mod backups;
 pub mod caddy;
 pub mod country;
 pub mod door;
@@ -46,6 +47,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("app.js", include_bytes!("../assets/web/app.js")),
     ("scene.js", include_bytes!("../assets/web/scene.js")),
     ("axiom.js", include_bytes!("../assets/web/axiom.js")),
+    ("backups.js", include_bytes!("../assets/web/backups.js")),
     ("world.js", include_bytes!("../assets/web/world.js")),
     ("world.json", include_bytes!("../assets/web/world.json")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),

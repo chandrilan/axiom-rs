@@ -105,12 +105,27 @@ pub fn away(paths: &crate::paths::Paths) -> Vec<String> {
         .collect()
 }
 
+/// The event `svc`: `project` goes away (`stop`) or is back (`start`).
+pub(crate) fn note_moved(env: &Env<'_>, now: i64, project: &str, what: &str) {
+    if let Some(history) = env.history {
+        history.record(
+            env.logger,
+            now,
+            "svc",
+            None,
+            &[("n", project.into()), ("st", what.into())],
+        );
+    }
+}
+
 /// The managed Compose services of one run.
 pub struct Managed<'a> {
     env: &'a Env<'a>,
     state: &'a RunState,
     /// Managed Compose files in startup order.
     files: &'a [String],
+    /// Seconds since the epoch, read again each time.
+    clock: &'a dyn Fn() -> i64,
     sleep: &'a dyn Fn(Duration),
     plan: Plan,
 }
@@ -121,12 +136,14 @@ impl<'a> Managed<'a> {
         env: &'a Env<'a>,
         state: &'a RunState,
         files: &'a [String],
+        clock: &'a dyn Fn() -> i64,
         sleep: &'a dyn Fn(Duration),
     ) -> Self {
         Self {
             env,
             state,
             files,
+            clock,
             sleep,
             plan: Plan::default(),
         }
@@ -318,6 +335,12 @@ impl<'a> Managed<'a> {
     /// Moves one file to a step and writes the plan; `false` if the plan
     /// could not be written (the caller must not go on with the action).
     fn step(&mut self, file: &str, step: Step) -> bool {
+        match (self.step_of(file), step) {
+            (_, Step::Stopping) => self.moved(file, "stop"),
+            (Step::Started, _) => {}
+            (_, Step::Started) => self.moved(file, "start"),
+            _ => {}
+        }
         if let Some(at) = self.plan.entries.iter().position(|(f, _)| f == file) {
             if self.plan.steps.len() <= at {
                 self.plan.steps.resize(self.plan.entries.len(), Step::Found);
@@ -334,6 +357,13 @@ impl<'a> Managed<'a> {
                 false
             }
         }
+    }
+
+    /// Tells the history when a project went away and when it was back
+    /// (V-345). Two events instead of one with a duration: a restart of the
+    /// machine may lie between them.
+    fn moved(&self, file: &str, what: &str) {
+        note_moved(self.env, (self.clock)(), &project_name(file), what);
     }
 
     fn step_of(&self, file: &str) -> Step {

@@ -913,7 +913,11 @@ impl Offsite<'_> {
         }
         if out.success() {
             env.logger.info("Offsite session finished.");
-            let body = format!("format=1\nserved_at={}\n", (self.clock)());
+            let now = (self.clock)();
+            // The copy holds what was in the repository when the session
+            // began (V-345).
+            let began = now - i64::try_from(out.elapsed.as_secs()).unwrap_or(0);
+            let body = format!("format=1\nserved_at={now}\nstarted_at={began}\n");
             if write_atomic(&env.paths.offsite_pull_file(), body.as_bytes(), 0o600).is_err() {
                 env.logger.warn(&format!(
                     "Cannot record the time of the offsite pull in {}.",

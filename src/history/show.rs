@@ -153,6 +153,7 @@ fn value_text(value: &Value) -> String {
 }
 
 /// One readable line for `event` (without the time).
+#[allow(clippy::too_many_lines)] // one short arm per kind
 pub(crate) fn describe(event: &Event) -> String {
     let field = |key: &str| -> String {
         event
@@ -206,6 +207,14 @@ pub(crate) fn describe(event: &Event) -> String {
             field("n"),
             optional("o", "new"),
             field("v")
+        ),
+        "svc" => format!("service   {} {}", field("n"), field("st")),
+        "arc" => format!(
+            "archive   {}: {} bytes, {} new, after {}s",
+            optional("n", "all"),
+            field("o"),
+            field("w"),
+            field("d")
         ),
         "pip" => format!("pi-pull   {}", field("st")),
         "nc" => format!("nextcloud {} (before: {})", field("v"), field("o")),

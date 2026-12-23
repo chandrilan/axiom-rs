@@ -452,6 +452,7 @@ fn the_real_borg_create_json_gives_name_and_sizes() {
             sizes: "508 B|482 B".to_owned(),
             bytes: "508|482".to_owned(),
             original: 508,
+            packed: Some(482),
             new: 482,
             files: Some(1),
         })
@@ -481,6 +482,27 @@ fn history_gets_one_bkp_event_with_status_and_duration() {
         .unwrap();
     let bkp: Vec<_> = events.iter().filter(|e| e.kind == "bkp").collect();
     assert_eq!(bkp.len(), 1);
+    // One archive, and both projects gone and back (V-345).
+    let said = |kind: &str, keys: [&str; 2]| -> Vec<String> {
+        events
+            .iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| {
+                keys.map(|k| e.data[k].to_string().replace('"', ""))
+                    .join(" ")
+            })
+            .collect()
+    };
+    assert_eq!(said("arc", ["o", "c"]), ["24310000000 11200000000"]);
+    assert_eq!(
+        said("svc", ["n", "st"]),
+        [
+            "matrix stop",
+            "mariadb stop",
+            "mariadb start",
+            "matrix start"
+        ]
+    );
 }
 
 #[test]

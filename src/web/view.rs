@@ -83,7 +83,7 @@ fn disks(env: &Env<'_>) -> Value {
     )
 }
 
-fn events(env: &Env<'_>, kind: &str, days: i64) -> Vec<Event> {
+pub(super) fn events(env: &Env<'_>, kind: &str, days: i64) -> Vec<Event> {
     env.history
         .and_then(|h| {
             h.events(&Query {
@@ -538,7 +538,12 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     let journal: Vec<Value> = events(env, "", 3)
         .iter()
         .rev()
-        .filter(|e| !matches!(e.kind.as_str(), "mnt" | "repo" | "inst" | "step"))
+        .filter(|e| {
+            !matches!(
+                e.kind.as_str(),
+                "mnt" | "repo" | "inst" | "step" | "svc" | "arc"
+            )
+        })
         .take(60)
         .map(|e| {
             json!([
@@ -570,6 +575,8 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         })),
         "copy": {"at": copied, "status": copy, "version": crate::offsite::pi_version(env.paths).map(|(v, _)| v)},
         "nights": nights(env),
+        "backups": super::backups::read(env, found),
+        "away": super::backups::away(env, found, 3),
         "growth": growth(env),
         "jobs": super::own::jobs(env, store)?,
         "own": super::own::read(env),

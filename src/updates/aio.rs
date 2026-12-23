@@ -353,6 +353,16 @@ impl<'a> Updates<'a> {
                     stats.original, stats.new, stats.seconds, stats.archives
                 ),
             );
+            self.history(
+                "arc",
+                &[
+                    ("n", crate::aio::control::PROJECT.into()),
+                    ("o", stats.original.into()),
+                    ("c", stats.packed.into()),
+                    ("w", stats.new.into()),
+                    ("d", stats.seconds.into()),
+                ],
+            );
         } else {
             env.logger
                 .warn("The AIO Borg log carries no statistics; the night's report omits its size.");

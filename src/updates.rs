@@ -226,7 +226,7 @@ impl<'a> Updates<'a> {
             clock,
             sleep,
             has_tool,
-            managed: Managed::new(env, state, &lists.compose, sleep),
+            managed: Managed::new(env, state, &lists.compose, clock, sleep),
             rollback: rollback::Rollback::new(env),
             warnings: Vec::new(),
             aio_status: AioBackup::NotRun,

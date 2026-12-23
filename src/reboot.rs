@@ -221,7 +221,7 @@ impl<'a> Reboot<'a> {
             clock,
             sleep,
             has_tool,
-            managed: Managed::new(env, state, compose, sleep),
+            managed: Managed::new(env, state, compose, clock, sleep),
             aio_stopped: false,
             repository: None,
             summary,

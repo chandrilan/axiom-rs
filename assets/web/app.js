@@ -113,7 +113,7 @@ const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, IC
 // In space where the device can do it, flat otherwise or on request.
 let scene = null, flat = calmed() || kept('axiom-flat') === '1', played = 0, lastPlayed = 0;
 const nodeButton = n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub));
-const away = n => sim !== null && (awayAt(sim) || []).includes(n.id);
+const away = n => sim !== null && awayAt(sim).includes(n.inner || n.id);
 const look3 = {
   node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n) || AX.away?.has(n.id), color: `var(${STATE[n.state][0]})` }),
   link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: sim !== null ? /backup/.test(during()?.name) && l.b === 'backup' : l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
@@ -181,7 +181,7 @@ const paint = () => {
     const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);
     if (!e) continue;
     const on = layer === 'all' || L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id));
-    e.className = 'node' + (on ? '' : ' off') + (n.state === 'down' ? ' down' : '');
+    e.className = 'node' + (on ? '' : ' off') + (n.state === 'down' || away(n) || AX.away?.has(n.id) ? ' down' : '');
     e.style.setProperty('--s', `var(${STATE[n.state][0]})`);
     e.setAttribute('aria-pressed', String(n.id === sel));
   }

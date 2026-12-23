@@ -112,6 +112,9 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **The search reads packed files, not `web.db` (V-343):** one file per day in `web-search/`, about 0.1 MB, so the second lock never opens the database. A day whose addresses were shortened gets another file name; the file with the whole addresses goes away.
 - **The output of a job goes to memory only (V-354),** `/run/axiom/output/<job>`, one file per job, through the redactor of the log. Nothing is passed on before the secrets are known.
 - **The end of a run is estimated from usual times (V-354):** Borg does not say how much is left. For the fetch by the Pi the size of the files changed since the last fetch stands for the total.
+- **Time away as two events (V-345),** `svc` with `stop` and `start`, joined when they are read: a restart of the machine may lie between them, and another process then starts the services. A stop without an end is not shown.
+- **The second copy is as old as the backup in it (V-345),** not as its fetch: it holds what was in the repository when the last complete session began (`started_at` in `last-offsite-pull`).
+- **Time of a restore (V-345):** compressed size of the newest archives, divided by the rate of the last full check (size of the repository by its duration), which also reads and unpacks everything. Before the first full check 100 MB/s are assumed, and the page says so.
 - **Answer times in classes:** twelve counters per five minutes instead of every value; the shown times are interpolated.
 - **A database of its own (`web.db`),** so that a problem with it never touches the history. The backup gets a copy made by SQLite (`web.db.copy`, `history.db.copy`), because a file that changes while Borg reads it may be unusable.
 - **Two fonts in the program** (Familjen Grotesk, Instrument Sans; SIL Open Font License, `assets/web/FONTS-LICENSE.txt`), 50 KB, so that the page needs no foreign server.

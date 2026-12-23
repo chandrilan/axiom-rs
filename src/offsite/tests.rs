@@ -237,7 +237,10 @@ fn a_session_serves_one_pull_and_cleans_up() {
     rig.serve().unwrap();
     assert!(rig.subjects().is_empty());
     let record = rig.bench.read("var/lib/axiom/last-offsite-pull");
-    assert_eq!(record, format!("format=1\nserved_at={NOW}\n"));
+    assert_eq!(
+        record,
+        format!("format=1\nserved_at={NOW}\nstarted_at={NOW}\n")
+    );
     let manifest = rig.bench.paths.offsite_export_dir().join(MANIFEST);
     assert!(!manifest.exists(), "the manifest is removed again");
     let calls: Vec<String> = rig

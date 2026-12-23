@@ -985,7 +985,7 @@ impl Recovery<'_> {
         self.require_mounts(&boot)?;
 
         self.phase("boot-recovery");
-        let mut managed = Managed::new(self.env, self.state, self.compose, self.sleep);
+        let mut managed = Managed::new(self.env, self.state, self.compose, self.clock, self.sleep);
         let (source, plan): (Source, Plan) = if managed.load_recorded() {
             logger.info(
                 "Recorded service state found; only previously running services will be started.",
