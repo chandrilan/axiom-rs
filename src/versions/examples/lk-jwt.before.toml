@@ -1,0 +1,9 @@
+# lk-jwt: report every new minor version; the night says when one was installed.
+title = "lk-jwt"
+
+[[component]]
+notify = "minor"
+notes = "https://github.com/element-hq/lk-jwt-service/releases"
+latest = { from = "github-release", repo = "element-hq/lk-jwt-service" }
+# The image is often shown by id only, so the version comes from its label.
+running = { from = "container", container = "matrix-lk-jwt-service", label = "org.opencontainers.image.version" }

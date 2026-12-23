@@ -10,8 +10,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-322 | New | Versions | **Running version by image digest:** a new source for `running` that compares the digest of the container's image with that of the newest version's tag in the registry (public read, no login). Equal: this version runs; it is remembered with the image, so it stays known when a newer one appears. The lk-jwt example uses it. | The lk-jwt image has no version label, no `--version` and no version in the log, and runs as `latest`; the shipped example can only show `?`, and an update is never reported (2026-12-23). | open |
-| V-323 | Other behaviour | Versions | **An unreadable running version is said:** if the running version of a component cannot be read for three days, `axiom monitor status` shows it as a note, not as a problem and without a message. | Today only the `?` in `axiom versions` shows it; for such a component no update is ever reported, silently. | open |
 | V-292 | New | Repository | **Publish:** history without secrets, names, domain and real installation data; fixtures with invented names; licence GPL-3.0-or-later; README for strangers; delete old branches; issues and Dependabot security updates on (operator 2026-12-22, before: off, interactions limited). | Operator 2026-12-22. | in progress (open, all by the operator: old commits deleted by GitHub support, no answer yet; then the switch to public) |
 
 ## Later

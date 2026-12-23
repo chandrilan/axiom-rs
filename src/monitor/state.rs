@@ -358,6 +358,23 @@ fn subject_of(keys: &[String], versions: bool) -> String {
     }
 }
 
+/// V-323: versions that cannot be compared, because nothing would say so.
+fn unreadable_versions(paths: &Paths, zone: &TimeZone, now: i64) -> String {
+    let unread = crate::versions::unread(paths, now);
+    if unread.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("unreadable-versions: {}\n", unread.len());
+    for (title, since) in unread {
+        let _ = writeln!(
+            out,
+            "  {title}: the running version cannot be read since {}; updates are not reported",
+            format_epoch(since, zone, "%F")
+        );
+    }
+    out
+}
+
 /// A check whose failure explains others (V-101, V-163) and the keys that
 /// are only its consequences: with Docker down, every container, stack and
 /// endpoint fails too; without a successful nightly run, the age of every
@@ -784,6 +801,7 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
             let _ = writeln!(out, "  {}", without_excerpt(&e.detail));
         }
     }
+    out.push_str(&unreadable_versions(paths, zone, now));
     if watched > 0 {
         let _ = writeln!(out, "monitor-recovered-lately: {watched}");
     }

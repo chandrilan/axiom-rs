@@ -92,6 +92,11 @@ fn own(cache: &BTreeMap<String, String>) -> bool {
     cache.get("axiom").is_some_and(|v| v == crate::version())
 }
 
+/// The cache line that says which version an image digest is (V-322).
+fn digest_key(id: &str, digest: &str) -> String {
+    format!("digest.{id}.{digest}")
+}
+
 /// True once the newest versions are a day old, were never fetched or were
 /// read by another version of AXIOM.
 #[must_use]
@@ -110,10 +115,21 @@ pub fn refresh(
     history: Option<&crate::history::History>,
 ) {
     let old = read_cache(paths);
-    let fetched: Vec<Option<Version>> = std::thread::scope(|scope| {
+    let fetched: Vec<Option<(Version, Option<String>)>> = std::thread::scope(|scope| {
         let handles: Vec<_> = components
             .iter()
-            .map(|c| scope.spawn(move || source::latest(runner, c)))
+            .map(|c| {
+                scope.spawn(move || {
+                    let version = source::latest(runner, c)?;
+                    let digest = match &c.running {
+                        spec::Running::Image { image, .. } => {
+                            source::digest(runner, image, &version)
+                        }
+                        _ => None,
+                    };
+                    Some((version, digest))
+                })
+            })
             .collect();
         handles
             .into_iter()
@@ -126,8 +142,21 @@ pub fn refresh(
         let id = &component.id;
         let since = epoch(&old, &format!("since.{id}")).unwrap_or(now);
         let _ = writeln!(text, "since.{id}={since}");
+        // Every digest seen so far stays: an older version may still run.
+        let new_key = found
+            .as_ref()
+            .and_then(|(_, digest)| digest.as_ref())
+            .map(|digest| digest_key(id, digest));
+        for (key, version) in &old {
+            if key.starts_with(&digest_key(id, "")) && new_key.as_ref() != Some(key) {
+                let _ = writeln!(text, "{key}={version}");
+            }
+        }
         match found {
-            Some(version) => {
+            Some((version, _)) => {
+                if let Some(key) = &new_key {
+                    let _ = writeln!(text, "{key}={}", version.text);
+                }
                 let _ = writeln!(text, "ok.{id}={now}\nlatest.{id}={}", version.text);
                 let before = old.get(&format!("latest.{id}"));
                 // The release notes are read once per new version.
@@ -213,6 +242,42 @@ pub fn rows(
 
 fn installed_path(paths: &Paths) -> std::path::PathBuf {
     paths.state_dir().join("versions-installed")
+}
+
+/// This long without a readable running version is worth a note.
+const UNREAD_LIMIT: i64 = 3 * DAY;
+
+/// Remembers since when a running version cannot be read (V-323).
+pub fn record_unread(paths: &Paths, rows: &[(Row, Status)], now: i64) {
+    let known: BTreeMap<String, String> =
+        crate::kv::pairs(&crate::kv::read(&installed_path(paths)).unwrap_or_default())
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+    let mut state = known.clone();
+    state.retain(|key, _| !key.starts_with("unread."));
+    for (row, _) in rows.iter().filter(|(row, _)| row.running.is_none()) {
+        let key = format!("unread.{}", row.id);
+        let since = known.get(&key).cloned().unwrap_or_else(|| now.to_string());
+        state.insert(key, since);
+    }
+    if state != known {
+        write_state(paths, &state);
+    }
+}
+
+/// The titles of the components whose running version could not be read for
+/// three days, each with the time since when.
+#[must_use]
+pub fn unread(paths: &Paths, now: i64) -> Vec<(String, i64)> {
+    let state = crate::kv::read(&installed_path(paths)).unwrap_or_default();
+    spec::load(paths)
+        .components
+        .into_iter()
+        .filter_map(|c| {
+            let since = crate::kv::number(&state, &format!("unread.{}", c.id))?;
+            (now - since >= UNREAD_LIMIT).then_some((c.title, since))
+        })
+        .collect()
 }
 
 /// Once a day: the installed version of every component goes into the
@@ -384,6 +449,13 @@ const EXAMPLES: [(&str, &str); 9] = [
     ),
 ];
 
+/// Examples as they were shipped before. A file that still reads like this
+/// was never touched by the operator and gets the new text.
+const FORMER: [(&str, &str); 1] = [(
+    "lk-jwt.toml",
+    include_str!("versions/examples/lk-jwt.before.toml"),
+)];
+
 /// What `install_examples` did, as log lines.
 ///
 /// Missing example files are written; a file that exists and differs is
@@ -398,6 +470,10 @@ pub fn install_examples(paths: &Paths) -> crate::error::Result<Vec<String>> {
         let file = dir.join(name);
         match fs::read_to_string(&file) {
             Ok(existing) if existing == text => {}
+            Ok(existing) if FORMER.contains(&(name, existing.as_str())) => {
+                crate::fsutil::write_atomic(&file, text.as_bytes(), 0o644)?;
+                lines.push(format!("{}: updated to the new example.", file.display()));
+            }
             Ok(_) => lines.push(format!(
                 "{}: differs from the example, kept.",
                 file.display()
@@ -463,6 +539,46 @@ mod tests {
         write(&format!("axiom={}\n", crate::version()));
         assert!(!due(&b.paths, 1060));
         assert!(due(&b.paths, 1000 + DAY));
+    }
+
+    #[test]
+    fn an_untouched_former_example_is_updated() {
+        let b = Bench::new();
+        b.write("etc/axiom/versions.d/lk-jwt.toml", FORMER[0].1);
+        let lines = install_examples(&b.paths).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("updated to the new example"))
+        );
+        let text = fs::read_to_string(b.paths.versions_dir().join("lk-jwt.toml")).unwrap();
+        assert!(text.contains("from = \"image\""), "{text}");
+        assert!(install_examples(&b.paths).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_running_version_that_stays_unreadable_is_noted_after_three_days() {
+        let b = Bench::new();
+        install_examples(&b.paths).unwrap();
+        let start = 1_797_000_000;
+        let miss = [row("lk-jwt", None), row("mas", Some("1.31.1"))];
+        record_unread(&b.paths, &miss, start);
+        record_unread(&b.paths, &miss, start + 2 * DAY);
+        assert!(unread(&b.paths, start + 2 * DAY).is_empty());
+        let since = vec![("lk-jwt".to_owned(), start)];
+        assert_eq!(unread(&b.paths, start + 3 * DAY), since);
+        let zone = jiff::tz::TimeZone::UTC;
+        let status = crate::monitor::status(&b.paths, &zone, start + 3 * DAY);
+        assert!(status.contains("monitor-open-problems: none\n"), "{status}");
+        assert!(
+            status.contains(
+                "unreadable-versions: 1\n  lk-jwt: the running version cannot be read since 20"
+            ),
+            "{status}"
+        );
+        // Readable again: the note is gone at once.
+        record_unread(&b.paths, &[row("lk-jwt", Some("0.11.0"))], start + 3 * DAY);
+        assert!(unread(&b.paths, start + 9 * DAY).is_empty());
     }
 
     fn row(id: &str, running: Option<&str>) -> (Row, Status) {

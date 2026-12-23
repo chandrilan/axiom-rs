@@ -2,6 +2,12 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.10.5 (2026-12-23)
+
+### New
+- **Versions:** New source `image` for the running version: the digest of the running image is compared with that of the newest version in the registry. The lk-jwt example uses it, because that image names its version nowhere; `axiom config sync` updates the file if it was not changed. (V-322)
+- **Versions:** `axiom monitor status` lists under `unreadable-versions` what runs in a version that could not be read for three days; until now only the `?` in `axiom versions` said so. (V-323)
+
 ## 0.10.4 (2026-12-23)
 
 ### Changed

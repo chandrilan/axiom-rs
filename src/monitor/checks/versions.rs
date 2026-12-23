@@ -40,6 +40,7 @@ pub(super) fn versions(ctx: &Ctx) -> Vec<CheckResult> {
         );
     }
     let rows = versions::rows(ctx.runner.as_ref(), &ctx.paths, &loaded.components, ctx.now);
+    versions::record_unread(&ctx.paths, &rows, ctx.now);
     versions::record_installed(&ctx.paths, &rows, ctx.now, history.as_ref());
     for (row, status) in rows {
         let key = format!("versions:{}:update", row.id);

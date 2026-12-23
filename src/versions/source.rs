@@ -197,6 +197,79 @@ pub fn latest(runner: &dyn Runner, component: &Component) -> Option<Version> {
     }
 }
 
+/// What a registry may answer for a tag: the list of all platforms first,
+/// because its digest is what Docker notes for a pulled image.
+const MANIFESTS: &str = "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+
+/// The value of a header of the last answer in `answer`.
+fn header<'a>(answer: &'a str, name: &str) -> Option<&'a str> {
+    answer.lines().rev().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+/// The headers for the tag `url`, asked for with a token if there is one.
+fn manifest_head(runner: &dyn Runner, url: &str, token: Option<&str>) -> Option<String> {
+    let auth = token.map(|t| format!("Authorization: Bearer {t}"));
+    let mut args = vec!["-sSI", "--max-time", "30", "-H", MANIFESTS];
+    if let Some(auth) = &auth {
+        args.extend(["-H", auth]);
+    }
+    args.push(url);
+    runner
+        .run(&Command::new("curl", &args, Duration::from_mins(1)))
+        .ok()
+        .filter(Output::success)
+        .map(|out| out.stdout)
+}
+
+/// The anonymous token that the registry asks for in its first answer.
+fn anonymous_token(runner: &dyn Runner, answer: &str) -> Option<String> {
+    let challenge = header(answer, "www-authenticate")?;
+    let part = |name: &str| {
+        let (_, rest) = challenge.split_once(&format!("{name}=\""))?;
+        rest.split_once('"').map(|(value, _)| value)
+    };
+    let realm = part("realm").filter(|r| r.starts_with("https://"))?;
+    let url = format!(
+        "{realm}?service={}&scope={}",
+        part("service")?,
+        part("scope")?
+    );
+    let body: serde_json::Value = serde_json::from_str(&curl(runner, &[], &url)?).ok()?;
+    ["token", "access_token"]
+        .iter()
+        .find_map(|key| body.get(key)?.as_str())
+        .map(str::to_owned)
+}
+
+/// The digest that the tag of `version` has in the registry (V-322); the tag
+/// may be written with or without the `v`. Only for public images.
+pub(super) fn digest(runner: &dyn Runner, image: &str, version: &Version) -> Option<String> {
+    // Without a host it is an image of Docker Hub.
+    let (host, name) = match image.split_once('/') {
+        Some((host, name)) if host.contains(['.', ':']) => (host, name.to_owned()),
+        Some(_) => ("registry-1.docker.io", image.to_owned()),
+        None => ("registry-1.docker.io", format!("library/{image}")),
+    };
+    let text = version.text.as_str();
+    let bare = text.strip_prefix('v').filter(|b| !b.is_empty());
+    std::iter::once(text).chain(bare).find_map(|tag| {
+        let url = format!("https://{host}/v2/{name}/manifests/{tag}");
+        let first = manifest_head(runner, &url, None)?;
+        let found = |answer: &str| {
+            header(answer, "docker-content-digest")
+                .filter(|d| d.starts_with("sha256:"))
+                .map(str::to_owned)
+        };
+        found(&first).or_else(|| {
+            let token = anonymous_token(runner, &first)?;
+            found(&manifest_head(runner, &url, Some(&token))?)
+        })
+    })
+}
+
 /// The tag in an image reference (`ghcr.io/x/y:v1.2@sha256:…` gives `v1.2`).
 fn image_tag(image: &str) -> Option<&str> {
     let image = image.split('@').next()?;
@@ -230,6 +303,26 @@ pub fn running(runner: &dyn Runner, paths: &Paths, component: &Component) -> Opt
                 image_tag(out)?
             };
             parse(text, pattern)
+        }
+        Running::Image { container, .. } => {
+            let args = [
+                "inspect",
+                "--type",
+                "container",
+                "--format",
+                "{{.Image}}",
+                container,
+            ];
+            let id = program(runner, "docker", &args.map(str::to_owned))?;
+            let format = "{{range .RepoDigests}}{{println .}}{{end}}";
+            let args = ["image", "inspect", "--format", format, id.trim()];
+            let digests = program(runner, "docker", &args.map(str::to_owned))?;
+            let known = super::read_cache(paths);
+            digests
+                .lines()
+                .filter_map(|line| line.trim().rsplit_once('@'))
+                .find_map(|(_, digest)| known.get(&super::digest_key(&component.id, digest)))
+                .and_then(|version| parse(version, None))
         }
         Running::Log { container } => {
             let args = [
@@ -351,6 +444,70 @@ mod tests {
 <link rel="alternate" href="https://github.com/element-hq/element-web/releases/tag/v1.12.38"/>"#;
         let found = atom_versions(feed, None);
         assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn an_image_without_a_version_is_known_by_its_digest() {
+        // The real answers of ghcr.io for lk-jwt 0.11.0 (2026-12-23), whose
+        // image has no version label and runs as `latest`.
+        let b = Bench::new();
+        let c = component(&b, include_str!("examples/lk-jwt.toml"));
+        let digest = "sha256:72fe4465669c0cd5ebd2ade5466f6d03737543b370fc9978c80088009765f037";
+        let tag = |t: &str| format!("https://ghcr.io/v2/element-hq/lk-jwt-service/manifests/{t}");
+        let ask = "HTTP/1.1 200 Connection Established\r\n\r\nHTTP/2 401 \r\nwww-authenticate: Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\",scope=\"repository:element-hq/lk-jwt-service:pull\"\r\n\r\n";
+        let head = format!("curl -sSI --max-time 30 -H {MANIFESTS}");
+        for t in ["v0.11.0", "0.11.0"] {
+            b.runner
+                .route(&format!("{head} {}", tag(t)), Output::exited(0, ask, ""));
+        }
+        b.runner.route(
+            "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 https://ghcr.io/token?service=ghcr.io&scope=repository:element-hq/lk-jwt-service:pull",
+            Output::exited(0, "{\"token\":\"abc\"}\n", ""),
+        );
+        let with_token = format!("{head} -H Authorization: Bearer abc");
+        b.runner.route(
+            &format!("{with_token} {}", tag("v0.11.0")),
+            Output::exited(0, "HTTP/2 404 \r\n\r\n", ""),
+        );
+        b.runner.route(
+            &format!("{with_token} {}", tag("0.11.0")),
+            Output::exited(
+                0,
+                &format!("HTTP/2 200 \r\nDocker-Content-Digest: {digest}\r\n\r\n"),
+                "",
+            ),
+        );
+        b.runner.route(
+            "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/element-hq/lk-jwt-service/releases/latest",
+            Output::exited(0, "https://github.com/element-hq/lk-jwt-service/releases/tag/v0.11.0", ""),
+        );
+        b.runner.route(
+            "docker inspect --type container --format {{.Image}} matrix-lk-jwt-service",
+            Output::exited(0, "sha256:f188\n", ""),
+        );
+        b.runner.route(
+            "docker image inspect --format {{range .RepoDigests}}{{println .}}{{end}} sha256:f188",
+            Output::exited(
+                0,
+                &format!("ghcr.io/element-hq/lk-jwt-service@{digest}\n\n"),
+                "",
+            ),
+        );
+        assert_eq!(running(b.runner.as_ref(), &b.paths, &c), None);
+        let list = [c];
+        let refresh = |now| super::super::refresh(b.runner.as_ref(), &b.paths, &list, now, None);
+        refresh(1000);
+        let numbers = || running(b.runner.as_ref(), &b.paths, &list[0]).map(|v| v.numbers);
+        assert_eq!(numbers(), Some(vec![0, 11, 0]));
+        // A newer release appears: the running one stays known.
+        b.runner.route(
+            "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/element-hq/lk-jwt-service/releases/latest",
+            Output::exited(0, "https://github.com/element-hq/lk-jwt-service/releases/tag/v0.12.0", ""),
+        );
+        refresh(2000);
+        assert_eq!(numbers(), Some(vec![0, 11, 0]));
+        let rows = super::super::rows(b.runner.as_ref(), &b.paths, &list, 2000);
+        assert_eq!(rows[0].1, super::super::Status::Update);
     }
 
     #[test]

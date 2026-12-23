@@ -31,6 +31,9 @@ pub enum Running {
         container: String,
         label: Option<String>,
     },
+    /// The digest of the container's image, compared with the digests that the
+    /// tags of the newest versions had in the registry (V-322).
+    Image { container: String, image: String },
     /// The newest line of the container's log that matches the component's
     /// `pattern` (group 1 is the version).
     Log { container: String },
@@ -134,6 +137,10 @@ fn running(table: &toml::Table) -> Result<Running, String> {
             container: need("container")?,
             label: text(source, "label"),
         }),
+        Some("image") => Ok(Running::Image {
+            container: need("container")?,
+            image: need("image")?,
+        }),
         Some("log") => Ok(Running::Log {
             container: need("container")?,
         }),
@@ -147,7 +154,7 @@ fn running(table: &toml::Table) -> Result<Running, String> {
             args: words(source, "args"),
         }),
         Some(other) => Err(format!(
-            "running: unknown source '{other}' (container, log, os-release, compose, command)"
+            "running: unknown source '{other}' (container, image, log, os-release, compose, command)"
         )),
         None => Err("running: 'from' is missing".into()),
     }
