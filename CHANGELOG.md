@@ -11,8 +11,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** A page about security: decisions of CrowdSec, logins and refused tries over SSH, open ports, unlocked browsers, and who changed something by hand or in the second lock. (V-346)
 - **Web:** Every unlocked browser can be locked on its own, from any other. (V-346)
 - **Pi:** Once a day, when there is nothing to fetch, `storage pull` tries which ports of the server are open from there and tells the server. (V-346)
+- **Notifications:** With the web cockpit on (`host` in `[web]`), every message ends with the link to its place there; after unlocking the browser goes on to it. (V-347)
+- **Web:** A page about disturbances: a calendar of half a year, every cause with its consequences and duration, recorded from this version on; and the updates of 90 days with what failed within 24 hours after them. (V-347)
 
 ### Changed
+- **Monitoring:** One message with the cause instead of many: what needs a failed service (`needs` in `services.toml`), every web address when the reverse proxy is down, and what lies on a missing mount stand below it. What still fails 15 minutes after its cause is over gets a message of its own. (V-347)
 - **History:** `web enroll`, `health accept`, `monitor hold`, `monitor release` and `self-update` by hand are recorded as commands too. (V-346)
 
 ## 0.15.0 (2026-12-23)

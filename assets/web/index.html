@@ -15,7 +15,7 @@
 <header><div class="wrap">
 <a class="brand" href="#live"><img src="favicon.svg" alt="" width="32" height="32">AXIOM</a>
 <nav aria-label="Sections">
-<a href="#live">Overview</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#security">Security</a><a href="#axiom">AXIOM</a><a href="#measured">All values</a>
+<a href="#live">Overview</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#trouble">Disturbances</a><a href="#security">Security</a><a href="#axiom">AXIOM</a><a href="#measured">All values</a>
 </nav>
 <span id="age" role="status">Loading</span>
 <details id="menu"><summary>View</summary><div>
@@ -77,6 +77,10 @@
 <section class="wrap" id="longm" data-v="machine"><div class="head"><div><h2>The server over months</h2><p>Average of every day, the lighter area shows the lowest and highest minute.</p></div></div><div id="lms"></div></section>
 <section class="wrap" id="machine" data-v="machine"><h2>Versions</h2><ul class="rows two" id="versions"></ul>
 <h2 class="gap">What happened</h2><ul class="log" id="journal"></ul></section>
+<section class="wrap" id="trouble" data-v="trouble"><div class="head"><div><h2 id="trh">Disturbances</h2><p id="tcap"></p></div><div class="facts" id="trfacts"></div></div>
+<div id="tcal" role="group" aria-label="Calendar of the disturbances"></div><p class="legend" id="tleg"><span><i class="l1"></i>under 15 minutes</span><span><i class="l2"></i>under 2 hours</span><span><i class="l3"></i>longer</span><span><i class="none"></i>not recorded</span></p>
+<div class="bar"><h3 class="gap" id="tlh"></h3><button id="tall" hidden>All days</button></div><ul class="log" id="tlist"></ul><button id="tmore" hidden>Show all</button>
+<h3 class="gap">Updates and what came after them</h3><p class="dim">90 days. What failed within 24 hours after an update need not come from it.</p><ul class="log" id="ulist"></ul><button id="umore" hidden>Show all</button></section>
 <section class="wrap" id="security" data-v="security"><h2>Security</h2>
 <div class="grid2"><div><h3 class="gap" id="ph"></h3><p class="dim" id="pcap"></p><ul class="rows" id="plist"></ul></div>
 <div><h3 class="gap">Unlocked browsers</h3><p class="dim">All of them see this page. Locking works after 20 seconds at the latest.</p><p id="bnote" class="dim" role="status"></p><ul class="rows" id="blist"></ul></div></div>
@@ -102,5 +106,6 @@
 <script src="databases.js"></script>
 <script src="safety.js"></script>
 <script src="space.js"></script>
+<script src="trouble.js"></script>
 </body>
 </html>

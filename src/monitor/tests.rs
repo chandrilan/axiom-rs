@@ -3149,3 +3149,115 @@ fn without_a_data_disk_nothing_asks_for_one() {
     assert!(find(&results, "mount:/mnt/data-backup").ok);
     assert!(find(&results, "disk:/mnt/data-backup").ok);
 }
+
+/// A server with a database others need, behind a reverse proxy.
+fn with_services() -> Bench {
+    let bench = Bench::new();
+    bench.write("etc/axiom/config.toml", "BACKUP_MOUNT = \"/mnt/backup\"\n");
+    bench.write(
+        "etc/axiom/services.toml",
+        "[[service]]\nname = \"caddy\"\ncompose = \"/opt/docker/caddy/compose.yml\"\npaths = [\"/opt/docker/caddy\"]\n\
+         [[service]]\nname = \"postgres\"\ncompose = \"/opt/docker/postgres/compose.yml\"\npaths = [\"/opt/docker/postgres\"]\n\
+         [[service]]\nname = \"photos\"\ncompose = \"/opt/docker/immich/compose.yml\"\npaths = [\"/mnt/data/photos\"]\nneeds = [\"postgres\"]\n\
+         [[service]]\nname = \"albums\"\ncompose = \"/opt/docker/albums/compose.yml\"\npaths = [\"/opt/docker/albums\"]\nneeds = [\"photos\"]\n",
+    );
+    bench
+}
+
+#[test]
+fn a_cause_explains_what_needs_it() {
+    let bench = with_services();
+    let causes = super::causes::Causes::of(&bench.paths);
+    for (root, key, expected) in [
+        ("container:postgres", "http:photos", true),
+        ("container:postgres", "container:immich_server", true),
+        ("stack:postgres", "stack:albums", true),
+        ("container:immich_server", "http:photos", true),
+        ("stack:immich", "container:immich_server", true),
+        ("container:immich_server", "stack:immich", false),
+        ("container:immich_server", "container:postgres", false),
+        ("container:immich_server", "container:immich_ml", false),
+        ("container:caddy", "http:anything", true),
+        ("container:caddy", "tls:example.org", true),
+        ("container:caddy", "container:postgres", false),
+        ("http:caddy", "http:photos", false),
+        ("mount:/mnt/data", "http:photos", true),
+        ("mount:/mnt/data", "disk:/mnt/data", true),
+        ("mount:/mnt/data", "disk:/", false),
+        ("mount:/mnt/data", "container:postgres", false),
+        ("docker:daemon", "stack:caddy", true),
+        ("disk:/", "http:photos", false),
+    ] {
+        assert_eq!(causes.explains(root, key), expected, "{root} -> {key}");
+    }
+    assert_eq!(causes.project("http:photos"), Some("immich"));
+}
+
+#[test]
+fn services_that_need_each_other_are_both_reported() {
+    let bench = Bench::new();
+    bench.write("etc/axiom/config.toml", "");
+    bench.write(
+        "etc/axiom/services.toml",
+        "[[service]]\nname = \"a\"\ncompose = \"/opt/a/compose.yml\"\npaths = [\"/opt/a\"]\nneeds = [\"b\"]\n\
+         [[service]]\nname = \"b\"\ncompose = \"/opt/b/compose.yml\"\npaths = [\"/opt/b\"]\nneeds = [\"a\"]\n",
+    );
+    let causes = super::causes::Causes::of(&bench.paths);
+    let keys = ["stack:a".to_owned(), "stack:b".to_owned()];
+    assert_eq!(causes.split(&keys, &[]).0.len(), 2);
+}
+
+#[test]
+fn a_database_that_is_down_is_one_message_and_what_stays_down_speaks_up_later() {
+    let bench = with_services();
+    let settings = Settings::default();
+    let zone = berlin();
+    let mut store = Store::default();
+    let mut run = |now: i64, down: &[&str]| {
+        let all = ["container:postgres", "http:photos", "stack:albums"];
+        let results: Vec<CheckResult> = all
+            .iter()
+            .map(|key| {
+                if down.contains(key) {
+                    CheckResult::fail_now(key, "does not run")
+                } else {
+                    CheckResult::ok(key)
+                }
+            })
+            .collect();
+        let eval = store.evaluate(&results, &settings, now, &redact);
+        Reporter {
+            paths: &bench.paths,
+            notify: &bench.notify,
+            logger: &bench.logger,
+            hostname: "srv",
+            zone: &zone,
+            now,
+        }
+        .report(&mut store, &eval);
+        bench.notify.sent()
+    };
+    let sent = run(NOW, &["container:postgres", "http:photos"]);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, "Monitoring: container postgres");
+    assert!(
+        sent[0]
+            .2
+            .contains("Consequences of the same cause (container postgres): http photos"),
+        "{}",
+        sent[0].2
+    );
+    // Another one follows a little later: still the same cause.
+    let all = ["container:postgres", "http:photos", "stack:albums"];
+    assert_eq!(run(NOW + 300, &all).len(), 1);
+    assert_eq!(run(NOW + 600, &all).len(), 1);
+    // The database is back: what needed it gets a moment, then it counts.
+    let rest = ["stack:albums"];
+    assert_eq!(run(NOW + 900, &rest).len(), 1);
+    assert_eq!(run(NOW + 1200, &rest).len(), 1);
+    let sent = run(NOW + 1800, &rest);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].1, "Monitoring: stack albums");
+    // Once, not every five minutes.
+    assert_eq!(run(NOW + 2100, &rest).len(), 2);
+}

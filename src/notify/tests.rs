@@ -763,3 +763,27 @@ fn without_matrix_ntfy_steps_in_when_the_mail_fails() {
     assert_eq!(n.notify(Level::Info, "Night", "ok", None), Channel::Push);
     assert_eq!(n.notify_both("Announcement", "x"), Channel::Both);
 }
+
+#[test]
+fn a_message_carries_its_place_in_the_cockpit_as_text_and_as_a_link() {
+    let f = fixture(FakeHttp::with(vec![Ok(200), Ok(200)]));
+    let n = notifier(&f).with_link(|_| "https://axiom.example.org/#night".to_owned());
+    n.notify(Level::Info, "Backup", "done\n", None);
+    n.notify(Level::Info, "Backup", "done", Some("<p>done</p>"));
+    let bodies: Vec<serde_json::Value> = f
+        .http
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, _, body)| serde_json::from_str(body).unwrap())
+        .collect();
+    assert_eq!(
+        bodies[0]["body"],
+        "Backup\ndone\n\nhttps://axiom.example.org/#night"
+    );
+    assert_eq!(
+        bodies[1]["formatted_body"],
+        "<p>done</p><br/><a href=\"https://axiom.example.org/#night\">https://axiom.example.org/#night</a>"
+    );
+}

@@ -179,6 +179,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS load (
                  t INTEGER NOT NULL, disk TEXT NOT NULL, stack TEXT NOT NULL,
                  r INTEGER NOT NULL, w INTEGER NOT NULL, PRIMARY KEY (t, disk, stack)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS trouble (
+                 key TEXT NOT NULL, start INTEGER NOT NULL, ended INTEGER, seen INTEGER NOT NULL,
+                 text TEXT NOT NULL, PRIMARY KEY (key, start)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pos (
                  file TEXT PRIMARY KEY, inode INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",

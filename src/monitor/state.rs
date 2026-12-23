@@ -1,7 +1,7 @@
 //! The state machine: failure counters, thresholds, reminders, recovery and
 //! delivery of the messages; plus `status`, `hold` and `release`.
 
-use super::checks::{logs, system};
+use super::causes::Causes;
 use super::{CheckResult, Settings};
 use crate::error::{Error, Result};
 use crate::fsutil;
@@ -375,62 +375,18 @@ fn unreadable_versions(paths: &Paths, zone: &TimeZone, now: i64) -> String {
     out
 }
 
-/// A check whose failure explains others (V-101, V-163) and the keys that
-/// are only its consequences: with Docker down, every container, stack and
-/// endpoint fails too; without a successful nightly run, the age of every
-/// backup does.
-struct Cause {
-    root: &'static str,
-    /// Prefixes (or whole keys) of the consequences.
-    follow: &'static [&'static str],
-}
+/// How long a consequence keeps quiet after its cause is over: what needed it
+/// may start again only now (V-347).
+const SETTLE: i64 = 900;
 
-const CAUSES: [Cause; 2] = [
-    Cause {
-        root: "docker:daemon",
-        follow: &[
-            "docker:",
-            system::CONTAINER,
-            system::STACK,
-            system::HTTP,
-            logs::LOG,
-        ],
-    },
-    Cause {
-        root: "run:missed",
-        follow: &[
-            "backup:manual-borg",
-            "backup:aio-borg",
-            "backup:timeshift",
-            "backup:archives",
-            "borgcheck:",
-        ],
-    },
-];
-
-impl Cause {
-    fn follows(&self, key: &str) -> bool {
-        key != self.root && self.follow.iter().any(|p| key.starts_with(p))
-    }
-}
-
-/// Splits `keys` into the ones to report on their own and the follow-ups of
-/// a failing root cause that is itself among them or in `open` (a cause
-/// that is already reported and still failing).
-fn split_follow_ups<'a>(keys: &'a [String], open: &[String]) -> (Vec<&'a String>, Vec<&'a String>) {
-    keys.iter().partition(|k| {
-        !CAUSES.iter().any(|c| {
-            c.follows(k) && (keys.iter().any(|o| o == c.root) || open.iter().any(|o| o == c.root))
-        })
-    })
-}
-
-/// The keys of causes that are open (alerted, not recovered) in the store.
-fn open_roots(store: &Store) -> Vec<String> {
+/// The failures that may explain others: open, or over only just now.
+fn open_roots(store: &Store, now: i64) -> Vec<String> {
     store
         .entries
         .iter()
-        .filter(|(k, e)| e.open() && CAUSES.iter().any(|c| c.root == k.as_str()))
+        .filter(|(_, e)| {
+            e.alerted > 0 && (e.recovered == 0 || (0..SETTLE).contains(&(now - e.recovered)))
+        })
         .map(|(k, _)| k.clone())
         .collect()
 }
@@ -468,21 +424,22 @@ impl Reporter<'_> {
         let entries = store.entries();
         // One cause, one entry: the consequences stand below it.
         let all: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
-        let (_, follow) = split_follow_ups(&all, &[]);
+        let causes = Causes::of(self.paths);
+        let (_, follow) = causes.split(&all, &[]);
         let is_follow_up = |key: &String| follow.contains(&key);
         let new: Vec<&String> = eval.new.iter().filter(|k| !is_follow_up(k)).collect();
         let remind: Vec<&String> = eval.remind.iter().filter(|k| !is_follow_up(k)).collect();
-        let consequences = |body: &mut String, cause: &Cause| {
+        let consequences = |body: &mut String, cause: &str| {
             let own: Vec<String> = follow
                 .iter()
-                .filter(|k| cause.follows(k))
+                .filter(|k| causes.explains(cause, k))
                 .map(|k| (*k).clone())
                 .collect();
             if !own.is_empty() {
                 let _ = writeln!(
                     body,
                     "    Consequences of the same cause ({}): {}",
-                    cause.root.replace(':', " "),
+                    cause.replace(':', " "),
                     join_keys(&own)
                 );
             }
@@ -502,9 +459,7 @@ impl Reporter<'_> {
                     e.detail,
                     at(e.first, "%d.%m. %H:%M")
                 );
-                if let Some(cause) = CAUSES.iter().find(|c| c.root == key.as_str()) {
-                    consequences(&mut body, cause);
-                }
+                consequences(&mut body, key);
             }
         }
         if !remind.is_empty() {
@@ -518,11 +473,7 @@ impl Reporter<'_> {
                     e.detail,
                     crate::timefmt::duration(self.now - e.first)
                 );
-                if let Some(cause) = CAUSES.iter().find(|c| c.root == key.as_str())
-                    && new.iter().all(|k| k.as_str() != cause.root)
-                {
-                    consequences(&mut body, cause);
-                }
+                consequences(&mut body, key);
             }
         }
         // V-242: without a nightly report nobody else names what was held back.
@@ -546,9 +497,9 @@ impl Reporter<'_> {
                     // (2026-12-20: a reminder named Immich, which was up).
                     && !eval.recovered.contains(k)
                     && k.starts_with(VERSIONS_PREFIX) == versions
-                    && !CAUSES
+                    && !entries
                         .iter()
-                        .any(|c| c.follows(k) && entries.get(c.root).is_some_and(Entry::open))
+                        .any(|(root, e)| e.open() && causes.explains(root, k))
             })
             .collect();
         if !others.is_empty() {
@@ -586,27 +537,24 @@ impl Reporter<'_> {
         };
         // V-163: a consequence of a cause that is already reported and still
         // open says nothing new; it counts as reported and gets no message.
-        let open = open_roots(store);
+        // It has none of its own yet (`last_alert` stays 0), so that it
+        // speaks up if it still fails when its cause is over (V-347).
+        let causes = Causes::of(self.paths);
         let mut eval = eval.clone();
         let quiet: Vec<String> = {
             let all: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
-            let (_, follow) = split_follow_ups(&all, &open);
+            let (_, now) = causes.split(&all, &[]);
+            let (_, follow) = causes.split(&all, &open_roots(store, self.now));
             follow
                 .into_iter()
-                .filter(|k| {
-                    !eval
-                        .new
-                        .iter()
-                        .chain(&eval.remind)
-                        .any(|o| CAUSES.iter().any(|c| c.follows(k) && c.root == o.as_str()))
-                })
+                .filter(|k| !now.contains(k))
                 .cloned()
                 .collect()
         };
         for key in &quiet {
             if let Some(e) = store.entries.get_mut(key) {
-                e.alerted = self.now;
-                e.last_alert = self.now;
+                e.alerted = if e.alerted == 0 { self.now } else { e.alerted };
+                e.last_alert = if e.last_alert == 0 { 0 } else { self.now };
             }
         }
         eval.new.retain(|k| !quiet.contains(k));
@@ -614,7 +562,7 @@ impl Reporter<'_> {
         let eval = &eval;
         if !eval.new.is_empty() || !eval.remind.is_empty() {
             let keys: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
-            let (main, _) = split_follow_ups(&keys, &[]);
+            let (main, _) = causes.split(&keys, &[]);
             let main: Vec<String> = main.into_iter().cloned().collect();
             let subject = subject_of(&main, versions);
             let body = self.alert_body(store, eval, versions);
@@ -622,7 +570,7 @@ impl Reporter<'_> {
                 for key in &eval.new {
                     if let Some(e) = store.entries.get_mut(key) {
                         e.alerted = self.now;
-                        e.last_alert = self.now;
+                        e.last_alert = if main.contains(key) { self.now } else { 0 };
                     }
                 }
                 for key in &eval.remind {
@@ -762,30 +710,29 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
         // V-163: what only follows from an open cause stands below it.
         let running = fs::symlink_metadata(paths.run_marker()).is_ok();
         let keys: Vec<String> = open.iter().map(|(k, _)| (*k).clone()).collect();
-        let (_, follow) = split_follow_ups(&keys, &[]);
+        let causes = Causes::of(paths);
+        let (_, follow) = causes.split(&keys, &[]);
         let mut lines: Vec<String> = Vec::new();
         for (key, e) in &open {
             if follow.contains(key) {
                 continue;
             }
             let mut text = line(key, e, "  ");
-            if let Some(cause) = CAUSES.iter().find(|c| c.root == key.as_str()) {
-                let mut below: Vec<String> = open
-                    .iter()
-                    .filter(|(k, _)| cause.follows(k))
-                    .map(|(k, e)| line(k, e, "    "))
-                    .collect();
-                below.sort();
-                if !below.is_empty() {
-                    text.push_str(if running {
-                        "\n    (consequences; a run is in progress and may resolve them)"
-                    } else {
-                        "\n    (consequences of the same cause)"
-                    });
-                    for l in below {
-                        text.push('\n');
-                        text.push_str(&l);
-                    }
+            let mut below: Vec<String> = open
+                .iter()
+                .filter(|(k, _)| causes.explains(key, k))
+                .map(|(k, e)| line(k, e, "    "))
+                .collect();
+            below.sort();
+            if !below.is_empty() {
+                text.push_str(if running {
+                    "\n    (consequences; a run is in progress and may resolve them)"
+                } else {
+                    "\n    (consequences of the same cause)"
+                });
+                for l in below {
+                    text.push('\n');
+                    text.push_str(&l);
                 }
             }
             lines.push(text);

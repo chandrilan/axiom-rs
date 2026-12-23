@@ -32,13 +32,16 @@ pub(in crate::cli) fn monitor_run(
         return Ok(());
     }
     let http = UreqHttp::new();
-    let notifier = Notifier::new(
+    let mut notifier = Notifier::new(
         NotifySettings::from_config(&services.config)?,
         &http,
         &services.runner,
         &services.logger,
         paths.undelivered_dir(),
     );
+    if let Some(link) = crate::web::link::into(paths) {
+        notifier = notifier.with_link(link);
+    }
     if let Err(error) =
         monitor::badconfig::keep(paths, &NotifySettings::from_config(&services.config)?)
     {

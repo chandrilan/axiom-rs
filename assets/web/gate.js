@@ -28,13 +28,13 @@ const state = async stay => {
 };
 const run = (button, job) => async e => { e.preventDefault(); $(button).disabled = true; say(); try { await job() } catch (x) { say(x.name === 'NotAllowedError' ? t('Cancelled.') : t('That did not work. Load the page again.')); if (x.name !== 'NotAllowedError') console.error(x) } finally { $(button).disabled = false } };
 // First entry: offer the passkey here, otherwise straight on to the page.
-const entered = async first => { if (first && window.PublicKeyCredential) { await state(); $('go').focus(); say(t('Tip: with a passkey the next time needs no code.')) } else location.replace('/') };
+const entered = async first => { if (first && window.PublicKeyCredential) { await state(); $('go').focus(); say(t('Tip: with a passkey the next time needs no code.')) } else location.replace('/' + location.hash) };
 $('form').onsubmit = run('send', async () => { const s = await (await fetch('/gate/state', { cache: 'no-store' })).json(), r = await post('code', { code: $('code').value, name: device() }); $('code').value = ''; if (r.ok) await entered(!s.passkeys); else { refused(r); $('code').focus() } });
 $('key').onclick = run('key', async () => {
   const c = await post('challenge');
   const p = (await navigator.credentials.get({ publicKey: { challenge: bytes(c.challenge), rpId: c.host, userVerification: 'required', allowCredentials: c.ids.map(i => ({ type: 'public-key', id: bytes(i) })) } }));
   const r = await post('passkey', { id: text(p.rawId), client: text(p.response.clientDataJSON), auth: text(p.response.authenticatorData), signature: text(p.response.signature), name: device() });
-  if (r.ok) location.replace('/'); else refused(r);
+  if (r.ok) location.replace('/' + location.hash); else refused(r);
 });
 $('add').onclick = run('add', async () => {
   const c = await post('challenge');
@@ -42,7 +42,7 @@ $('add').onclick = run('add', async () => {
   const r = await post('register', { id: text(p.rawId), key: text(p.response.getPublicKey()), client: text(p.response.clientDataJSON), name: device() });
   await state(true); say(r.ok ? t('The passkey is saved.') : t('The passkey was not accepted. Unlock again and add it within ten minutes.'));
 });
-$('go').onclick = () => location.replace('/');
+$('go').onclick = () => location.replace('/' + location.hash);
 $('lock').onclick = run('lock', async () => { await post('lock'); await state() });
 state().catch(() => say(t('That did not work. Load the page again.')));
 }

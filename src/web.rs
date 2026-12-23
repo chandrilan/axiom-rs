@@ -12,6 +12,7 @@ pub mod databases;
 pub mod door;
 pub mod feed;
 pub mod gate;
+pub mod link;
 pub mod load;
 pub mod outside;
 pub mod own;
@@ -23,6 +24,7 @@ pub mod search;
 pub mod space;
 pub mod stacks;
 pub mod store;
+pub mod trouble;
 pub mod view;
 
 use crate::error::{Error, Result};
@@ -57,6 +59,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("world.js", include_bytes!("../assets/web/world.js")),
     ("world.json", include_bytes!("../assets/web/world.json")),
     ("safety.js", include_bytes!("../assets/web/safety.js")),
+    ("trouble.js", include_bytes!("../assets/web/trouble.js")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),
     (
         "app.webmanifest",
@@ -364,6 +367,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     search::export(env, &store)?;
     own::record(env, &store)?;
     safety::record(env, &store, &places)?;
+    trouble::record(env, &store)?;
     feed::keep(
         env.paths,
         &feed::Sources {

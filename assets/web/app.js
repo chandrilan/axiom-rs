@@ -490,7 +490,7 @@ const values = () => {
 
 // ---- together
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
-const VIEWS = ['live', 'traffic', 'storage', 'machine', 'night', 'security', 'axiom', 'measured'];
+const VIEWS = ['live', 'traffic', 'storage', 'machine', 'night', 'trouble', 'security', 'axiom', 'measured'];
 // Only what is seen is drawn: hidden parts have no size.
 const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'traffic') { traffic(); history_() } if (view === 'machine') { memory(); day(); machine(); history_() } if (view === 'night') nights(); if (view === 'storage') storage(); if (view === 'measured') values(); for (const f of [...(extra[view] || []), ...(extra['*'] || [])]) f(D, view) };
 const show = () => {

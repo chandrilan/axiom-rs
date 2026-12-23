@@ -162,6 +162,7 @@ paths = ["/etc/axiom"]
 
 - **Backup targets and start order follow from the services.** `[backup] targets` and `[[compose]]` must then be absent from `config.toml`. A service starts after the ones it `needs` and stops in reverse order; otherwise the order of the file applies.
 - Services connected by `needs` are stopped together and saved one after the other; each keeps its own archive `<date>_<time>-<host>-<name>` (UTC, as AIO). A failure in one does not stop the others; it is still restarted.
+- `needs` also tells the monitor what explains what: with the database down there is one message about it, and the services that need it stand below as consequences.
 - Every Compose file and path belongs to exactly one service. Paths that belong to no service go into one without `compose` (for example `rest`), so the completeness check (`backup:archives`) knows every target.
 - If you keep writing `[backup] targets` and `[[compose]]` yourself, `axiom check --config` verifies that both match the services.
 
@@ -269,7 +270,7 @@ Off by default, only for the role `server`. Every minute the job `web` of `axiom
 ```toml
 [web]
 enabled = true
-host = "axiom.example.org"                   # name of the page, for the second lock
+host = "axiom.example.org"                   # name of the page, for the second lock and the links in messages
 unlock_days = 7                              # how long a browser stays unlocked (1 to 90)
 proxy = "caddy"                              # Compose project of the reverse proxy
 caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)

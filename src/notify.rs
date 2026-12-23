@@ -457,6 +457,7 @@ impl Notify for RecordingNotify {
 type Sleep = Box<dyn Fn(Duration) + Send + Sync>;
 type NightlySink = Box<dyn Fn(&str, &str) + Send + Sync>;
 type AlertSink = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
+type Link = Box<dyn Fn(&str) -> String + Send + Sync>;
 type Journal = Box<dyn Fn(Level, &str, Channel) + Send + Sync>;
 
 enum DampingAnswer {
@@ -575,6 +576,7 @@ pub struct Notifier<'a> {
     alert_sink: Option<AlertSink>,
     damping: Option<Damping>,
     journal: Option<Journal>,
+    link: Option<Link>,
 }
 
 /// V-157, V-231: the same alert (subject and first line) is sent once in this
@@ -666,6 +668,7 @@ impl<'a> Notifier<'a> {
             alert_sink: None,
             damping: None,
             journal: None,
+            link: None,
         }
     }
 
@@ -677,6 +680,32 @@ impl<'a> Notifier<'a> {
     ) -> Self {
         self.journal = Some(Box::new(journal));
         self
+    }
+
+    /// `link` gives the address in the cockpit for the subject of a message;
+    /// it stands below what is sent (V-347).
+    #[must_use]
+    pub fn with_link(mut self, link: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
+        self.link = Some(Box::new(link));
+        self
+    }
+
+    /// A message with its place in the cockpit below it.
+    fn linked(
+        &self,
+        subject: &str,
+        text: String,
+        html: Option<String>,
+    ) -> (String, Option<String>) {
+        let Some(link) = &self.link else {
+            return (text, html);
+        };
+        let at = link(subject);
+        let html = html.map(|h| {
+            let at = escape_html(&at);
+            format!("{h}<br/><a href=\"{at}\">{at}</a>")
+        });
+        (format!("{}\n\n{at}", text.trim_end()), html)
     }
 
     fn note(&self, level: Level, subject: &str, channel: Channel) -> Channel {
@@ -832,6 +861,7 @@ impl<'a> Notifier<'a> {
             }
             return Channel::Nightly;
         }
+        let (text, html) = self.linked(&subject, text, html);
         let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let channel = self.send_everywhere(level, &subject, &text, html.as_deref(), number);
         if channel == Channel::None {

@@ -8,6 +8,7 @@
 
 pub mod alive;
 pub mod badconfig;
+pub(crate) mod causes;
 pub mod checks;
 pub mod digest;
 pub mod expect;
