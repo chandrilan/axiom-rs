@@ -579,6 +579,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "nights": nights(env),
         "backups": super::backups::read(env, found),
         "away": super::backups::away(env, found, 3),
+        "fetches": super::backups::fetches(env, 3),
         "growth": growth(env),
         "jobs": super::own::jobs(env, store)?,
         "own": super::own::read(env),

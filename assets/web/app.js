@@ -115,7 +115,7 @@ let scene = null, flat = calmed() || kept('axiom-flat') === '1', played = 0, las
 const nodeButton = n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub));
 const away = n => sim !== null && awayAt(sim).includes(n.inner || n.id);
 const look3 = {
-  node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n) || AX.away?.has(n.id), color: `var(${STATE[n.state][0]})` }),
+  node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n) || (sim === null && AX.away?.has(n.id)), color: `var(${STATE[n.state][0]})` }),
   link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: sim !== null ? /backup/.test(during()?.name) && l.b === 'backup' : l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
   state: x => `var(${(STATE[x] || STATE.unknown)[0]})`,
 };
@@ -147,10 +147,16 @@ AX.request = r => {
 // no motion sees the line light up instead.
 let points = [], turning = false;
 const plain = {
-  send: (path, col, from) => { if (points.length < 300) points.push({ path, col: col === 'foam' ? 'var(--foam)' : col, from, leg: -1 }) },
+  send: (path, col, from) => { if (points.length < 300) points.push({ path, col: col.startsWith('var') ? col : `var(--${col})`, from, leg: -1 }) },
+  clear: () => { for (const p of points) p.dot?.remove(); points = [] },
   wake: () => { if (!turning) { turning = true; requestAnimationFrame(turn) } },
 };
 const LEG = 900;
+const straight = (svg, a, b) => {
+  const name = a + '>' + b, old = svg.querySelector(`[data-way="${CSS.escape(name)}"]`); if (old) return old;
+  const box = svg.getBoundingClientRect(), mid = id => { const r = $('map').querySelector(`[data-n="${CSS.escape(id)}"] .disc`)?.getBoundingClientRect(); return r && `${r.left - box.left + r.width / 2} ${r.top - box.top + r.height / 2}` }, from = mid(a), to = mid(b); if (!from || !to) return null;
+  const way = s('path', { class: 'way', 'data-way': name, d: `M${from}L${to}` }); svg.append(way); return way;
+};
 const turn = t => {
   const svg = !scene && view === 'live' && !document.hidden && $('map').querySelector(':scope>svg');
   points = points.filter(p => {
@@ -159,7 +165,9 @@ const turn = t => {
     if (leg < 0) return true;
     if (leg !== p.leg) {
       p.leg = leg; const [a, b] = [p.path[leg], p.path[leg + 1]], line = (x, y) => svg.querySelector(`[data-l="${CSS.escape(x + '|' + y)}"] .wire`), there = line(a, b);
-      p.back = !there; p.wire = there || line(b, a); if (p.wire?.classList.contains('off')) p.wire = null; p.size = p.wire?.getTotalLength();
+      p.back = !there; p.wire = there || line(b, a); if (sim === null && p.wire?.classList.contains('off')) p.wire = null;
+      // Not every way of the night has a line.
+      if (!p.wire && sim !== null) p.wire = straight(svg, a, b); p.size = p.wire?.getTotalLength();
       if (p.wire && calm) { const w = p.wire; w.classList.add('lit'); clearTimeout(w.out); w.out = setTimeout(() => w.classList.remove('lit'), LEG) }
     }
     if (calm) return true;
@@ -201,7 +209,12 @@ const wires = () => {
   paint();
 };
 const awayAt = t => (D.away || []).filter(a => a[0] && t >= a[1] && t < a[2]).map(a => a[0]);
-const during = () => sim === null || !night ? null : night.steps.find(x => sim >= x.start && sim < x.end);
+const during = () => sim === null || !night ? null : night.parts.find(x => sim >= x.start && sim < x.end) || null;
+// The archive that is being written at a time, by its service.
+const written = t => (D.backups?.services || []).filter(x => x.stack && x.nights.some(n => n[5] && t >= n[0] - n[5] && t < n[0])).map(x => x.stack);
+const STEPS = { recovery: 'Put right what was left', pull: 'Fetch new images', backup: 'Backup', 'aio-backup': 'Backup of Nextcloud', timeshift: 'Snapshot of the system', updates: 'Updates', reboot: 'Restart if needed', offsite: 'The Pi fetches the copy' };
+AX.STEPS = STEPS;
+const stepName = x => tr(STEPS[x.name] || x.name);
 const paint = () => {
   if (!$('map').childElementCount) return;
   const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies'], ['out', 'Outwards']];
@@ -212,10 +225,11 @@ const paint = () => {
     const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);
     if (!e) continue;
     const on = layer === 'all' || L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id));
-    e.className = 'node' + (on ? '' : ' off') + (n.state === 'down' || away(n) || AX.away?.has(n.id) ? ' down' : '');
+    e.className = 'node' + (on ? '' : ' off') + (n.state === 'down' ? ' down' : '') + (away(n) || (sim === null && AX.away?.has(n.id)) ? ' down away' : '');
     e.style.setProperty('--s', `var(${STATE[n.state][0]})`);
     e.setAttribute('aria-pressed', String(n.id === sel));
   }
+  if (sim === null) for (const w of $('map').querySelectorAll('.way')) w.remove();
   const step = during(), busy = step && /backup/.test(step.name);
   for (const [a, b, k] of L) {
     const g = $('map').querySelector(`[data-l="${CSS.escape(a + '|' + b)}"]`);
@@ -230,8 +244,9 @@ const paint = () => {
 const headline = step => {
   const down = N.filter(n => n.containers && !n.inner && n.state !== 'up'), all = N.filter(n => n.containers && !n.inner).length, open = problems().length, stale = !D.backup || D.at - D.backup > 172800;
   if (sim !== null) {
-    $('headline').textContent = `${clock(sim)}: ${step ? step.name : tr('between two steps')}`;
-    $('subline').textContent = step ? step.status ? tr`This step failed after ${long(step.end - step.start)}.` : tr`This step took ${long(step.end - step.start)}.` : '';
+    $('headline').textContent = `${clock(sim)}: ${step ? stepName(step) : tr('between two steps')}`;
+    const gone = [...new Set(awayAt(sim))], now = written(sim), recorded = (D.away || []).some(a => a[1] < night.until && a[2] > night.start);
+    $('subline').textContent = [step && (step.status ? tr`This step failed after ${long(step.end - step.start)}.` : tr`This step took ${long(step.end - step.start)}.`), now.length && tr`Being saved: ${now.map(nice).join(', ')}.`, gone.length ? tr`Stopped: ${gone.map(nice).join(', ')}.` : recorded ? tr('All services are running.') : tr('For this night nobody noted which services were stopped; 0.15.0 began with it.')].filter(Boolean).join(' ');
   } else {
     $('headline').textContent = D.map.problem ? tr('Docker gives no answer') : down.length ? down.length === 1 ? tr`${nice(down[0].id)} needs a look` : tr`${down.map(n => nice(n.id)).slice(0, 3).join(', ')} need a look` : stale ? (D.backup ? tr`The last backup is ${long(D.at - D.backup)} old` : tr('No backup is known yet')) : open ? open === 1 ? tr('Everything runs, one thing is open') : tr`Everything runs, ${open} things are open` : D.restart ? tr('Everything runs. A restart is waiting.') : tr('Everything runs. Nothing needs you.');
     $('subline').textContent = [D.map.problem, D.night && tr`The last night ended at ${clock(D.night.at || 0)}: ${D.night.status === 'ok' ? tr('good') : D.night.status}.`, D.restart && tr('An update becomes active with the next restart.')].filter(Boolean).join(' ');
@@ -449,6 +464,11 @@ const nights = () => {
   const m = new Map(); for (const [run, name, status, a, b] of D.nights) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name, status, start: a, end: b }) }
   runs = [...m.values()].map(r => ({ ...r, start: Math.min(...r.steps.map(x => x.start)), end: Math.max(...r.steps.map(x => x.end)) })).sort((a, b) => a.start - b.start);
   night = runs.at(-1) || null; $('replay').hidden = !night;
+  if (night) {
+    // The Pi comes after the night; its fetch belongs to the film.
+    const fetches = (D.fetches || []).filter(f => f[1] > night.start && f[0] < night.end + 21600).map(f => ({ name: 'offsite', status: 0, start: f[0], end: f[1] }));
+    night.parts = [...night.steps, ...fetches].filter(x => x.end > x.start); night.until = Math.max(night.end, ...fetches.map(f => f.end)); reel();
+  }
   if (!night) { $('nh').textContent = tr('No night yet'); return }
   const took = night.end - night.start, mid = middle(runs.map(r => r.end - r.start));
   $('nh').textContent = tr`The night of ${date(night.start)} took ${long(took)}`;
@@ -466,24 +486,36 @@ const durations = () => {
     return h('div', { class: 'dr' }, h('b', {}, n), spark(v, 220, 34, slow ? 'var(--warn)' : null), h('span', {}, long(l)), h('small', { class: slow ? 'new' : 'dim' }, slow ? tr`gets longer, usual were ${long(middle(v.slice(0, -5)))}` : tr`usual ${long(mid)}`));
   }));
 };
-const bars = () => { const t = Math.max(1, night.end - night.start); put('nrows', night.steps.map(x => h('div', { class: 'nr' }, h('span', {}, x.name), h('div', { class: 'track' }, h('i', { class: (x.status ? 'bad ' : '') + (sim !== null && sim >= x.start && sim < x.end ? 'live' : ''), css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
-const seek = p => { sim = p >= 1000 || !night ? null : Math.round(night.start + (night.end - night.start) * p / 1000); $('scrub').value = p; $('stime').textContent = sim === null ? tr('Now') : clock(sim); if (night && view === 'night') bars(); paint() };
+const bars = () => { const t = Math.max(1, night.until - night.start); put('nrows', night.parts.map(x => h('div', { class: 'nr' }, h('span', {}, stepName(x)), h('div', { class: 'track' }, h('i', { class: (x.status ? 'bad ' : '') + (sim !== null && sim >= x.start && sim < x.end ? 'live' : ''), css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
+// The film gives short moments more room and long ones less: a service that
+// is back after a minute would otherwise be one picture.
+let warp = [[0, 0], [1000, 0]];
+const reel = () => {
+  const inside = t => t > night.start && t < night.until, marks = [...new Set([night.start, night.until, ...night.parts.flatMap(x => [x.start, x.end]), ...(D.away || []).flatMap(a => [a[1], a[2]])].filter(t => t === night.start || t === night.until || inside(t)))].sort((a, b) => a - b);
+  const room = marks.slice(1).map((t, i) => Math.sqrt(t - marks[i]) + 3), all = sum(room, x => x) || 1; let p = 0; warp = marks.map((t, i) => { if (i) p += room[i - 1] / all * 1000; return [p, t] }); warp.at(-1)[0] = 1000;
+  const at = t => { const i = Math.max(1, warp.findIndex(w => w[1] >= t)), [a, b] = [warp[i - 1], warp[i] || warp[i - 1]]; return a[0] + (b[0] - a[0]) * (t - a[1]) / Math.max(1, b[1] - a[1]) };
+  put('reel', night.parts.map(x => h('i', { class: x.status ? 'bad' : x.name === 'offsite' ? 'pi' : '', title: `${stepName(x)}, ${clock(x.start)}, ${long(x.end - x.start)}`, css: { left: at(x.start) / 10 + '%', width: Math.max(.4, (at(x.end) - at(x.start)) / 10) + '%' } })),
+    (D.away || []).filter(a => a[0] && a[2] > night.start && a[1] < night.until).map(a => h('b', { title: tr`${nice(a[0])} stopped for ${long(a[2] - a[1])}`, css: { left: at(Math.max(a[1], night.start)) / 10 + '%', width: Math.max(.4, (at(Math.min(a[2], night.until)) - at(Math.max(a[1], night.start))) / 10) + '%' } })));
+};
+const timeAt = p => { const i = Math.max(1, warp.findIndex(w => w[0] >= p)), [a, b] = [warp[i - 1], warp[i]]; return Math.round(a[1] + (b[1] - a[1]) * (p - a[0]) / Math.max(1e-6, b[0] - a[0])) };
+const seek = p => { sim = p >= 1000 || !night ? null : timeAt(p); $('scrub').value = p; $('stime').textContent = sim === null ? tr('Now') : clock(sim); if (night && view === 'night') bars(); paint() };
 // The night as a film: the light goes down, what a step moves travels, and
 // the requests of that time pass as often as they did, as far as known.
-const FLOWS = { backup: [['data', 'backup'], ['system', 'backup']], 'aio-backup': [['data', 'backup']], timeshift: [['system', 'backup']], pull: [['net', 'home']], 'image-pull': [['net', 'home']] };
+const FLOWS = { backup: [['data', 'backup'], ['system', 'backup']], 'aio-backup': [['nextcloud-aio', 'data', 'backup']], timeshift: [['system', 'backup']], pull: [['net', 'system']], 'image-pull': [['net', 'system']], updates: [['net', 'system']], offsite: [['backup', 'pi']] };
+const flowsOf = st => { const now = st.name === 'backup' ? written(sim) : []; return (now.length ? now.map(id => [id, D.disks.some(d => d.id === 'data' && d.all) ? 'data' : 'system', 'backup']) : FLOWS[st.name] || []).map(p => p.filter(id => N.some(n => n.id === id))).filter(p => p.length > 1) };
 const film = async () => {
   if (playing) { playing = false; return paint() }
-  if (!night) return; go('live', true); playing = true; scene?.clear(); let p = sim === null ? 0 : +$('scrub').value, old = performance.now(), due = 0, share = 0, drawn = -1;
-  const T = D.traffic, pool = T?.flows || [], all = sum(pool, f => f[3]), length = Math.max(1, night.end - night.start), bins = new Map((T?.bins || []).map(b => [b[0], b[1]]));
+  if (!night) return; go('live', true); playing = true; scene?.clear(); plain.clear(); let p = sim === null ? 0 : +$('scrub').value, old = performance.now(), due = 0, share = 0, drawn = -1;
+  const T = D.traffic, pool = T?.flows || [], all = sum(pool, f => f[3]), length = Math.max(1, night.until - night.start), bins = new Map((T?.bins || []).map(b => [b[0], b[1]]));
   while (playing && p < 1000) {
-    const now = await new Promise(f => setTimeout(() => f(performance.now()), 50)), dt = Math.min(200, now - old); old = now; if (!playing) break; p += dt / 1000 * (1000 / 40);
+    const now = await new Promise(f => setTimeout(() => f(performance.now()), 50)), dt = Math.min(200, now - old); old = now; if (!playing) break; p += dt / 1000 * (1000 / 50);
     if (Math.floor(p) !== drawn) { drawn = Math.floor(p); seek(Math.min(1000, p)) }
-    if (!scene || sim === null) continue;
+    const map = scene || plain; if (sim === null) continue;
     const st = during(); due += dt;
-    if (st && due > 160) { due = 0; for (const path of FLOWS[st.name] || []) scene.send(path, st.status ? 'bad' : 'backup', now, 'work') }
+    if (st && due > 160) { due = 0; for (const path of flowsOf(st)) map.send(path, st.status ? 'bad' : 'backup', now, 'work') }
     share += (bins.get(sim - sim % 300) || 0) / 300 * (length / 40) * dt / 1000 * .1;
-    for (; share > 1 && all; share--) { let r = Math.random() * all; const f = pool.find(x => (r -= x[3]) <= 0) || pool[0], path = routeOf(f[0], f[1], f[2]); if (path.length > 1) scene.send(path, f[1] === 'ok' ? 'foam' : VER[f[1]][1], now) }
-    scene.wake();
+    for (; share > 1 && all; share--) { let r = Math.random() * all; const f = pool.find(x => (r -= x[3]) <= 0) || pool[0], path = routeOf(f[0], f[1], f[2]); if (path.length > 1 && !path.some(id => awayAt(sim).includes(id))) map.send(path, f[1] === 'ok' ? 'foam' : VER[f[1]][1], now) }
+    map.wake();
   }
   const done = playing; playing = false; if (done) { seek(1000); played = 0 } paint();
 };

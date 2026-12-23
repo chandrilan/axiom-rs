@@ -60,7 +60,7 @@ const listen = (job, box) => {
 const BIG = /^(nightly|backup|aio-backup|updates|apps|restore|borg-check|timeshift|reboot|storage)/;
 const TITLE = { nightly: 'The night is running', 'backup-run': 'The backup is running', 'aio-backup': 'The backup of Nextcloud is running', 'borg-check': 'The backup is being checked', 'updates-run': 'Updates are running', 'updates-pull': 'New images are being fetched' };
 const STEP = { 'backup-run': 'backup', 'updates-run': 'updates', 'updates-pull': 'pull' };
-const STEPS = { recovery: 'Put right what was left', pull: 'Fetch new images', backup: 'Backup', 'aio-backup': 'Backup of Nextcloud', timeshift: 'Snapshot of the system', updates: 'Updates', reboot: 'Restart if needed' };
+const STEPS = AX.STEPS;
 const PHASE = { 'borg-create': 'data goes into the backup', 'borg-prune': 'old backups are cleaned out', 'borg-compact': 'the backup gives space back', 'stopping-services': 'services are being stopped', 'restoring-services': 'services are being started', 'backup-preflight': 'checks before the backup', 'final-sync': 'everything is written to the disk', sync: 'everything is written to the disk', 'aio-daily-backup': 'Nextcloud makes its backup', 'apt-install': 'system packages are installed', 'containers-up': 'containers get their new image', 'containers-check': 'containers are watched after the change', healthchecks: 'services are checked', 'image-prune': 'old images are removed', reporting: 'the result is written' };
 let past = [];
 // From the first number after the last one that was missing or fell (another program).

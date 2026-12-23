@@ -70,6 +70,26 @@ pub fn away(env: &Env<'_>, found: &Found, days: i64) -> Value {
         .collect()
 }
 
+/// When the Pi fetched: from, to, how it ended. A session that broke off has
+/// no end in the history and is left out.
+#[must_use]
+pub fn fetches(env: &Env<'_>, days: i64) -> Value {
+    let mut begun = None;
+    let mut found = Vec::new();
+    for event in &events(env, "", days) {
+        match event.kind.as_str() {
+            "offg" => begun = matches!(word(event, "st"), "ok" | "stale").then_some(event.time),
+            "pip" => {
+                if let Some(from) = begun.take() {
+                    found.push(json!([from, event.time, word(event, "st")]));
+                }
+            }
+            _ => {}
+        }
+    }
+    json!(found)
+}
+
 /// Bytes per second and when: the newest full check that ended well reads
 /// and unpacks everything in the repository.
 fn speed(env: &Env<'_>) -> Option<(i64, i64)> {
@@ -200,6 +220,23 @@ mod tests {
                 ["chat", from + 110 + 2 * LONGEST, from + 150 + 2 * LONGEST]
             ])
         );
+    }
+
+    #[test]
+    fn a_fetch_has_a_beginning_and_an_end() {
+        let b = Bench::new();
+        for (at, kind, how) in [
+            (100, "offg", "ok"),
+            // Broke off; the next one goes on.
+            (200, "offg", "stale"),
+            (260, "pip", "ok"),
+            (300, "offg", "refused"),
+            (400, "pip", "ok"),
+        ] {
+            note(&b, NOW - 1000 + at, kind, &[("st", json!(how))]);
+        }
+        let seen = with(&b, |env| fetches(env, 1));
+        assert_eq!(seen, json!([[NOW - 800, NOW - 740, "ok"]]));
     }
 
     #[test]

@@ -222,7 +222,9 @@ const create = (box, o) => {
       const st = paint.node(n.n), open = mid && mid[1] === n && mid[0] < 1.6 ? zoomed : 0;
       n.open += (open - n.open) * (o.calm ? 1 : ease); if (Math.abs(open - n.open) > .004) moving = 1;
       if (n.glow > .01) { n.glow *= Math.exp(-dt * 2.6); moving = 1 } else n.glow = 0;
-      const e = n.open, h = n.h + (.22 - n.h) * e, r = n.r + (1.12 - n.r) * e, base = st.away || st.down ? mix(C.gone2, C.back, .45) : mix(tint(n), C.back, st.off ? .72 : light ? .12 : .06), c = n.glow ? mix(base, n.flash, n.glow * .7) : base;
+      const down = st.away ? 1 : 0; n.low ??= down; n.low += (down - n.low) * (o.calm ? 1 : ease * .5); if (Math.abs(down - n.low) > .004) moving = 1;
+      // What is away sinks into the floor, and rises when it is back.
+      const e = n.open, tall = n.h + (.12 - n.h) * n.low, h = tall + (.22 - tall) * e, r = n.r + (1.12 - n.r) * e, base = st.away || st.down ? mix(C.gone2, C.back, .45) : mix(tint(n), C.back, st.off ? .72 : light ? .12 : .06), c = n.glow ? mix(base, n.flash, n.glow * .7) : base;
       n.top = n.p[1] + h; n.off = st.off;
       all.push(...n.p, r, h, n.fill, st.selected ? 1 : 0, ...c, n.glow * .35 + (st.selected ? .1 : 0), ...vary(st.color));
       if (e > .15) { const l = n.n.containers, R = l.length < 2 ? 0 : .74, cr = Math.min(.24, R ? Math.sin(Math.PI / l.length) * R * .82 : .3); l.forEach((x, i) => { const w = i / l.length * Math.PI * 2 + .4, p = [n.p[0] + Math.cos(w) * R, n.top, n.p[2] + Math.sin(w) * R], ch = (.35 + (x.store ? .25 : .5)) * e; inner.push({ x, p: [p[0], p[1] + ch, p[2]] }); all.push(...p, cr, ch, 1, 0, ...(x.state === 'up' ? mix(x.store ? C.needs : C.traffic, C.foam, .25) : C.gone2), .05, ...vary(paint.state(x.state))) }) }
