@@ -90,7 +90,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **A relapse within 6 h is the same problem (V-226).** Price: if something fails again shortly after a repair, there is no second message.
 - **"Reported" is set only after delivery (V-116).** `Recorder::raise` is the one way: evidence, incident, message.
 - **Health in the monitor (V-133):** `health run` evaluates, the monitor reports and gives the all-clear.
-- **Log check (V-034, V-288):** off until `[monitor] log_containers` names containers. `FATAL`, `CRITICAL` and an error that comes five times a day report at once, a single error is in the nightly report, warnings never. `axiom monitor log-sample` shows what the logs contain, so that `log_ignore` is based on facts.
+- **Log check (V-034, V-288):** off until `[monitor] log_containers` names containers. `FATAL`, `CRITICAL` and an error that comes five times a day report at once, a single error is reported nowhere (V-319), warnings never. `axiom monitor log-sample` shows what the logs contain, so that `log_ignore` is based on facts.
 - **No rules per check (V-269):** `[[monitor.check]]` was removed, nobody used it.
 
 ## Reading other programs (V-027)

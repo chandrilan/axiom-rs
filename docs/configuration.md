@@ -137,7 +137,7 @@ containers = ["caddy"]                            # more keys: services, ignore_
                                                   # [[monitor.http]]
 ```
 
-An unknown key, a duplicate or an empty required list is an error with path and index. The log check is off until `[monitor] log_containers` names containers. It looks at the error lines of the last 24 hours (never warnings): `FATAL`, `CRITICAL` and an error that occurs five times are reported at once, a single error goes into the nightly report; `log_ignore` (regular expressions) excludes known ones. `axiom monitor log-sample 7d` shows beforehand what the logs really contain.
+An unknown key, a duplicate or an empty required list is an error with path and index. The log check is off until `[monitor] log_containers` names containers. It looks at the error lines of the last 24 hours (never warnings): `FATAL`, `CRITICAL` and an error that occurs five times are reported at once, a single error is not reported; `log_ignore` (regular expressions) excludes known ones. `axiom monitor log-sample 7d` shows beforehand what the logs really contain.
 
 ## Services (`services.toml`)
 

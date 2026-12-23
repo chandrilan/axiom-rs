@@ -2,6 +2,15 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Before the update
+- Server: `sudo rm -f /var/lib/axiom/log-errors`. (V-319)
+
+### Changed
+- **Nightly report:** "Still open" no longer names the findings of the version watcher; they stay in their own room. (V-318)
+- **Nightly report:** Single log errors are no longer listed; only repeated or fatal ones are reported, by the monitor. `axiom monitor log-sample` shows the rest. (V-319)
+
 ## 0.10.2 (2026-12-23)
 
 ### Before the update

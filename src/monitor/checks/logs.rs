@@ -3,14 +3,12 @@
 //! Off until `[monitor] log_containers` names containers. A check looks at
 //! the last 24 hours, drops warnings and the lines that `log_ignore` knows.
 //! It fails at once for `FATAL`, `CRITICAL` or `PANIC` and for an error that
-//! came [`REPEATS`] times. A single error rings no bell: it is noted and the
-//! night report names it. `axiom monitor log-sample` shows what a log holds.
+//! came [`REPEATS`] times. A single error is no finding and appears in no
+//! message (V-319). `axiom monitor log-sample` shows what a log holds.
 
 use super::Ctx;
 use crate::exec::{Command, Runner};
 use crate::monitor::CheckResult;
-use crate::monitor::state::state_file;
-use crate::paths::Paths;
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -26,12 +24,6 @@ const WINDOW: &str = "24h";
 const MAX_LINES: &str = "5000";
 /// V-288: from this many equal errors in the window on, it is a finding.
 const REPEATS: usize = 5;
-/// The state file of the single errors: `first seen, container, line`.
-const SINGLES: &str = "log-errors";
-const DAY: i64 = 86_400;
-/// Longest part of a line that the night report quotes.
-const QUOTE: usize = 160;
-
 fn level() -> &'static Regex {
     static LEVEL: OnceLock<Regex> = OnceLock::new();
     LEVEL.get_or_init(|| {
@@ -139,66 +131,9 @@ fn is_fatal(line: &str) -> bool {
         .is_match(line)
 }
 
-/// The noted single errors of the last day: `(first seen, container, line)`.
-fn singles(paths: &Paths, now: i64) -> Vec<(i64, String, String)> {
-    std::fs::read_to_string(state_file(paths, SINGLES))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let mut f = line.splitn(3, '\t');
-            let seen: i64 = f.next()?.parse().ok()?;
-            Some((seen, f.next()?.to_owned(), f.next()?.to_owned()))
-        })
-        .filter(|(seen, _, _)| now - seen < DAY)
-        .collect()
-}
-
-/// Adds the new single errors; an error already noted keeps its time.
-fn note(paths: &Paths, now: i64, new: &[(String, String)]) {
-    let mut list = singles(paths, now);
-    for (name, line) in new {
-        let print = fingerprint(line);
-        if !list
-            .iter()
-            .any(|(_, n, l)| n == name && fingerprint(l) == print)
-        {
-            list.push((now, name.clone(), line.replace('\t', " ")));
-        }
-    }
-    let mut data = String::new();
-    for (seen, name, line) in list {
-        let _ = writeln!(data, "{seen}\t{name}\t{line}");
-    }
-    let _ = crate::fsutil::write_atomic(&state_file(paths, SINGLES), data.as_bytes(), 0o600);
-}
-
-/// V-288: the sentence of the night report about single errors.
-#[must_use]
-pub(crate) fn single_errors_note(paths: &Paths, now: i64) -> Option<String> {
-    let mut per: BTreeMap<String, (usize, String)> = BTreeMap::new();
-    for (_, name, line) in singles(paths, now) {
-        let entry = per
-            .entry(name)
-            .or_insert_with(|| (0, line.chars().take(QUOTE).collect()));
-        entry.0 += 1;
-    }
-    if per.is_empty() {
-        return None;
-    }
-    let parts: Vec<String> = per
-        .into_iter()
-        .map(|(name, (count, line))| format!("{name} {count} (e.g. {line})"))
-        .collect();
-    Some(format!(
-        "Single log errors of the last day: {}. All: axiom monitor log-sample 24h.",
-        parts.join("; ")
-    ))
-}
-
 /// One result per configured container.
 pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
-    let mut single = Vec::new();
-    let results = ctx
+    ctx
         .list
         .log_containers
         .iter()
@@ -213,10 +148,10 @@ pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
                     "the container log cannot be read (container missing, Docker problem or timeout)",
                 );
             };
-            let (serious, rare): (Vec<_>, Vec<_>) = findings(&log, &ctx.list.log_ignore)
+            let serious: Vec<_> = findings(&log, &ctx.list.log_ignore)
                 .into_iter()
-                .partition(|(_, count, first)| *count >= REPEATS || is_fatal(first));
-            single.extend(rare.into_iter().map(|(_, _, first)| (name.clone(), first)));
+                .filter(|(_, count, first)| *count >= REPEATS || is_fatal(first))
+                .collect();
             let total: usize = serious.iter().map(|(_, count, _)| count).sum();
             match serious.first() {
                 None => CheckResult::ok(&key),
@@ -229,11 +164,7 @@ pub(crate) fn logs(ctx: &Ctx) -> Vec<CheckResult> {
                 ),
             }
         })
-        .collect();
-    if !ctx.list.log_containers.is_empty() {
-        note(&ctx.paths, ctx.now, &single);
-    }
-    results
+        .collect()
 }
 
 /// `axiom monitor log-sample [SINCE]`: what the logs hold, grouped, so the
@@ -337,22 +268,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_single_error_is_noted_for_the_night_and_a_day_later_gone() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::with_root(dir.path());
-        std::fs::create_dir_all(paths.state_dir()).unwrap();
-        assert_eq!(single_errors_note(&paths, 100), None);
-        let line = "ERROR user 123 was not found".to_owned();
-        note(&paths, 100, &[("authelia".to_owned(), line.clone())]);
-        note(&paths, 200, &[("authelia".to_owned(), line)]);
-        let text = single_errors_note(&paths, 200).unwrap();
-        assert!(text.contains("authelia 1 (e.g. ERROR user 123"), "{text}");
-        assert_eq!(single_errors_note(&paths, 100 + DAY), None);
-        assert!(is_fatal("2026 FATAL: role does not exist"));
-        assert!(!is_fatal("level=error msg=x"));
-    }
-
     /// Server 2026-12-22: the same failed request counted as new every time.
     #[test]
     fn requests_of_the_same_kind_count_together() {
@@ -365,6 +280,12 @@ mod tests {
             fingerprint(&line("0x7f17fedb7b10", "s13799_87257")),
             fingerprint(&line("0x7f17f3752fd0", "s13800_87260"))
         );
+    }
+
+    #[test]
+    fn one_line_is_enough_only_when_it_is_fatal() {
+        assert!(is_fatal("2026 FATAL: role does not exist"));
+        assert!(!is_fatal("level=error msg=x"));
     }
 
     #[test]

@@ -634,7 +634,8 @@ impl Reporter<'_> {
 /// The open problems for the nightly report (V-227), as
 /// `container x (since 20.12.), ...`; empty if there are none. What the night
 /// itself settles or reports (`run:`, `backup:`, `job:nightly`) is left out:
-/// the monitor has not looked at it since.
+/// the monitor has not looked at it since. So are the findings of the version
+/// watcher (V-318): they have their own room.
 #[must_use]
 pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
     const SHOWN: usize = 12;
@@ -646,6 +647,7 @@ pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
             e.open()
                 && !k.starts_with("run:")
                 && !k.starts_with("backup:")
+                && !k.starts_with(VERSIONS_PREFIX)
                 && k.as_str() != "job:nightly"
         })
         .map(|(k, e)| {

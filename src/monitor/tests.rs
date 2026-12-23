@@ -2661,6 +2661,7 @@ fn the_nightly_report_names_what_is_open_but_not_what_the_night_settles() {
         CheckResult::fail_now("container:x", "broken"),
         CheckResult::fail_now("backup:archives", "old"),
         CheckResult::fail_now("job:nightly", "failed"),
+        CheckResult::fail_now("versions:element-web update", "1.2 is out"),
     ];
     cycle(&b, &mut store, &Settings::default(), &results, NOW);
     crate::fsutil::create_private_dir(&b.paths.state_dir()).unwrap();
