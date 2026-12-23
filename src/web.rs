@@ -282,6 +282,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     sample::record(env, &store, &found)?;
     store.summarize(env.now, env.zone)?;
     pack::tidy(&store, env.now)?;
+    pack::anonymize(&store, env.now)?;
     renew_gate(env, &store)?;
     let data = view::build(env, &store, &found, &log)?;
     write_public(&dir.join("data.json"), data.to_string().as_bytes())?;

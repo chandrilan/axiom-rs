@@ -301,11 +301,11 @@ fn nothing_is_deleted_and_days_and_hours_are_summed_up() {
             + &line(later - 60, "203.0.113.9", "/", 502, "x")),
     );
     run(&b, &on(), later).unwrap();
-    // The old day is packed now, complete with its address.
+    // The old day is packed now, the address of the stranger shortened.
     assert_eq!((count("req"), count("daily")), (1, 2));
     let day = NOW - NOW.rem_euclid(86_400);
     let old = super::pack::requests(&store, day).unwrap();
-    assert_eq!((old.len(), &*old[0].ip), (1, "203.0.113.9"));
+    assert_eq!((old.len(), &*old[0].ip), (1, "203.0.113.0"));
     let long: Value =
         serde_json::from_slice(&fs::read(b.paths.state_dir().join("web/long.json")).unwrap())
             .unwrap();

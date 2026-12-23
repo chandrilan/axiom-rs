@@ -2,7 +2,8 @@
 //! 2.5 MB as rows and well under 0.1 MB here, because a value is only the
 //! difference to the one before, and texts stand in a list once.
 //!
-//! Requests come back exactly as they were. Measurements are rounded to
+//! Requests come back exactly as they were; after 90 days the addresses of
+//! strangers are shortened. Measurements are rounded to
 //! 0.05 percent. A day is only removed from the rows after its packed form
 //! was read back and compared.
 
@@ -14,10 +15,15 @@ use flate2::write::DeflateEncoder;
 use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 const DAY: i64 = 86_400;
 /// So long everything also stays as rows; the page asks for these days.
 const FRESH: i64 = 10 * DAY;
+/// After this time the addresses of strangers are shortened (V-350).
+const PRIVATE: i64 = 90 * DAY;
+/// Up to which day that was done.
+const SHORT: &str = "short";
 /// First byte of a packed day; another number is another form.
 const FORM: u8 = 1;
 /// The rounding of measurements: steps of 0.1 percent.
@@ -381,6 +387,62 @@ fn same(a: &Samples, b: &Samples) -> bool {
         })
 }
 
+/// The network of an address: enough for the country and the provider, not
+/// for a household. With IPv6 a household has a /48 to /64 of its own, so
+/// only the part of the provider stays (/32).
+fn network_of(ip: &str) -> String {
+    match ip.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V4(ip)) => {
+            let [a, b, c, _] = ip.octets();
+            Ipv4Addr::new(a, b, c, 0).to_string()
+        }
+        Ok(IpAddr::V6(ip)) => {
+            let [a, b, ..] = ip.segments();
+            Ipv6Addr::new(a, b, 0, 0, 0, 0, 0, 0).to_string()
+        }
+        Err(_) => String::new(),
+    }
+}
+
+/// Shortens the addresses of everybody but the own devices.
+fn shorten(list: &mut [Request]) {
+    for r in list {
+        if !matches!(&*r.source, "server" | "home" | "device") {
+            r.ip = network_of(&r.ip);
+        }
+    }
+}
+
+/// Shortens the next packed day that is old enough; one per run.
+///
+/// # Errors
+/// The database cannot be read or written.
+pub fn anonymize(store: &Store, now: i64) -> Result<()> {
+    let done = store
+        .get(SHORT)
+        .and_then(|t| t.parse::<i64>().ok())
+        .unwrap_or(i64::MIN);
+    let next: Option<i64> = store
+        .db
+        .query_row(
+            "SELECT MIN(day) FROM pack WHERE kind = 'req' AND day > ?1 AND day <= ?2",
+            [done, now - PRIVATE - DAY],
+            |row| row.get(0),
+        )
+        .map_err(failed)?;
+    let Some(day) = next else { return Ok(()) };
+    let work = store.db.unchecked_transaction().map_err(failed)?;
+    let mut list = requests(store, day)?;
+    shorten(&mut list);
+    work.execute(
+        "UPDATE pack SET data = ?1 WHERE kind = 'req' AND day = ?2",
+        params![pack_requests(&list)?, day],
+    )
+    .map_err(failed)?;
+    store.put(SHORT, &day.to_string())?;
+    work.commit().map_err(failed)
+}
+
 /// Packs the oldest day that is no longer fresh; one per run is enough.
 /// Sums that can be calculated from it again go with its rows.
 ///
@@ -406,6 +468,10 @@ pub fn tidy(store: &Store, now: i64) -> Result<()> {
     let mut requests = requests(store, day)?;
     requests.extend(rows_of_requests(store, day)?);
     requests.sort_by_key(|r| r.time);
+    if day + DAY + PRIVATE <= now {
+        // Lines that came very late.
+        shorten(&mut requests);
+    }
     let measured = join(samples(store, day)?, rows_of_samples(store, day)?);
     let (first, second) = (pack_requests(&requests)?, pack_samples(&measured)?);
     if unpack_requests(&first)? != requests || !same(&measured, &unpack_samples(&second)?) {
@@ -515,6 +581,40 @@ mod tests {
             .query_row("SELECT SUM(LENGTH(data)) FROM pack", [], |r| r.get(0))
             .unwrap();
         assert!(size < 90_000, "{size}");
+    }
+
+    #[test]
+    fn addresses_of_strangers_are_shortened_after_ninety_days() {
+        for (ip, short) in [
+            ("203.0.113.9", "203.0.113.0"),
+            ("::ffff:203.0.113.9", "203.0.113.0"),
+            ("2001:db8:5:1::7", "2001:db8::"),
+            ("nonsense", ""),
+        ] {
+            assert_eq!(network_of(ip), short);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("web.db")).unwrap();
+        let mut home = request(1);
+        home.source = "home".to_owned();
+        home.ip = "192.0.2.44".to_owned();
+        let mut other = request(2);
+        other.ip = "203.0.113.9".to_owned();
+        store
+            .add(&[home.clone(), other.clone()], "log", 1, 1)
+            .unwrap();
+        tidy(&store, START + FRESH + DAY).unwrap();
+        anonymize(&store, START + PRIVATE + DAY - 1).unwrap();
+        assert_eq!(requests(&store, START).unwrap()[1].ip, "203.0.113.9");
+        let later = START + PRIVATE + DAY;
+        anonymize(&store, later).unwrap();
+        other.ip = "203.0.113.0".to_owned();
+        assert_eq!(requests(&store, START).unwrap(), [home, other]);
+        // A line read very late does not bring a whole address back.
+        store.add(&[request(3)], "log", 1, 2).unwrap();
+        tidy(&store, later).unwrap();
+        anonymize(&store, later).unwrap();
+        assert!(requests(&store, START).unwrap()[2].ip.ends_with(".0"));
     }
 
     #[test]

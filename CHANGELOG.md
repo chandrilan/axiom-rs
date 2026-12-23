@@ -2,6 +2,11 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.14.0 (not released yet)
+
+### Changed
+- **Web:** Addresses of strangers are shortened to their network after 90 days (`203.0.113.0`, IPv6 `2001:db8::`); country and provider can still be found from it. Own devices keep theirs. (V-350)
+
 ## 0.13.0 (2026-12-23)
 
 ### New
