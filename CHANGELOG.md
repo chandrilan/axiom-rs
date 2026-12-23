@@ -2,7 +2,7 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.16.0 (2026-12-24)
 
 ### Before the update
 - Update the server first, then the Pi. Whoever changed the interval of `storage-pull` by hand gets the new default with `sudo axiom schedule storage-pull default` on the Pi. (V-360)
