@@ -68,6 +68,15 @@ enum Transfer {
     Busy,
 }
 
+/// What the server says of itself.
+struct ServerState {
+    busy: bool,
+    /// Time of the older confirmed backup.
+    backup: i64,
+    /// The ports that listen there, if it wants to know which are open (V-346).
+    ports: Option<BTreeSet<u16>>,
+}
+
 /// The failed pulls in a row, kept between the starts.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Failures {
@@ -415,10 +424,9 @@ impl Pi<'_> {
         Ok(())
     }
 
-    /// V-125: what the server says about the backups: `(busy, time of the
-    /// older confirmed backup)`. An older server does not know the request;
+    /// V-125: what the server says about the backups. An older server does not know the request;
     /// then the pull goes on as before.
-    fn server_state(&self) -> Option<(bool, i64)> {
+    fn server_state(&self) -> Option<ServerState> {
         let request = "axiom-state";
         let out = self.run("ssh", &self.ssh_args(&[&self.link.target, request]), 90)?;
         if !out.success() {
@@ -427,14 +435,20 @@ impl Pi<'_> {
         let line = out.stdout.lines().find(|l| l.starts_with("busy="))?;
         let mut busy = None;
         let mut backup = None;
+        let mut ports = None;
         for part in line.split_whitespace() {
             match part.split_once('=') {
                 Some(("busy", v)) => busy = Some(v == "yes"),
                 Some(("backup", v)) => backup = v.parse::<i64>().ok(),
+                Some(("ports", v)) => ports = Some(super::ports::list(v)),
                 _ => {}
             }
         }
-        Some((busy?, backup?))
+        Some(ServerState {
+            busy: busy?,
+            backup: backup?,
+            ports,
+        })
     }
 
     fn fetched_stamp_file(&self) -> PathBuf {
@@ -456,7 +470,7 @@ impl Pi<'_> {
     }
 
     /// The arguments of every `ssh` call to the server, then `rest`.
-    fn ssh_args<'b>(&'b self, rest: &[&'b str]) -> Vec<&'b str> {
+    pub(super) fn ssh_args<'b>(&'b self, rest: &[&'b str]) -> Vec<&'b str> {
         let mut args = vec![
             "-p",
             &self.link.port,
@@ -931,7 +945,12 @@ impl Pi<'_> {
         // V-286: the version is told at every start, not only when something
         // is fetched, so the night message does not name yesterday's.
         self.hello();
-        if let Some((busy, backup)) = state {
+        if let Some(ServerState {
+            busy,
+            backup,
+            ports,
+        }) = state
+        {
             served_backup = backup;
             if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
                 if busy {
@@ -942,6 +961,9 @@ impl Pi<'_> {
                 }
                 if backup > 0 && backup <= self.fetched_stamp() {
                     (self.say)("offsite-pull: no new backup on the server; nothing to fetch.");
+                    if let Some(ports) = ports {
+                        self.look_at_ports(&ports);
+                    }
                     return 0;
                 }
             }

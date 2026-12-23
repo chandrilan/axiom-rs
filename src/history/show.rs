@@ -219,6 +219,12 @@ pub(crate) fn describe(event: &Event) -> String {
         "pip" => format!("pi-pull   {}", field("st")),
         "nc" => format!("nextcloud {} (before: {})", field("v"), field("o")),
         "cmd" => format!("command   {} by {}", field("c"), field("u")),
+        "web" => format!(
+            "cockpit   {} by {} ({})",
+            field("a"),
+            field("u"),
+            field("b")
+        ),
         "inst" => {
             let before = event
                 .data

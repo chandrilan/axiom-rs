@@ -166,6 +166,13 @@ impl Store {
              CREATE TABLE IF NOT EXISTS dbsize (
                  t INTEGER NOT NULL, c TEXT NOT NULL, db TEXT NOT NULL, tab TEXT NOT NULL,
                  bytes INTEGER NOT NULL, PRIMARY KEY (c, t, db, tab)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS ssh (
+                 day INTEGER NOT NULL, user TEXT NOT NULL, ip TEXT NOT NULL, how TEXT NOT NULL,
+                 n INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL,
+                 PRIMARY KEY (day, user, ip, how)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS ban (
+                 t INTEGER NOT NULL, ip TEXT NOT NULL, why TEXT NOT NULL, until INTEGER NOT NULL,
+                 PRIMARY KEY (t, ip, why)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pos (
                  file TEXT PRIMARY KEY, inode INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",

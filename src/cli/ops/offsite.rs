@@ -145,6 +145,7 @@ pub(in crate::cli) fn storage(
         clock: &now,
         sleep: &sleep,
         link,
+        knock: &crate::pi::ports::knock,
         send: &send,
         say: &say,
     };

@@ -272,6 +272,7 @@ host = "axiom.example.org"                   # name of the page, for the second 
 unlock_days = 7                              # how long a browser stays unlocked (1 to 90)
 proxy = "caddy"                              # Compose project of the reverse proxy
 caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)
+ports = [22, 80, 443]                        # TCP ports that shall be open from outside; others are marked
 countries = true                             # fetch the lists of the address registries once a month (57 MB)
 home = ["/opt/docker/caddy/conf/own_ip.list"]  # also at home: addresses, networks, or files with them
 
@@ -284,9 +285,15 @@ home = ["/opt/docker/caddy/conf/own_ip.list"]  # also at home: addresses, networ
 
 After switching it on: `sudo axiom setup --enable-timers`. An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. What counts as home comes from the networks of the interfaces, also with public IPv6 addresses; what reaches the proxy with the changing IPv4 address of the router needs `home`. The networks of Docker are the server itself. The map needs no configuration: a project in the network of another project uses it.
 
+### Security
+
+The page reads what is there already: `cscli decisions list` (without the list of the community), the journal of `sshd` and of the second lock (`journalctl`, every five minutes), and the commands by hand from the history. Names that strangers tried over SSH are never kept, because people type passwords there; addresses of strangers are shortened after 90 days.
+
+Which ports are open, the Pi finds out: once a day, when there is nothing to fetch, it tries the TCP ports on which the server listens and 28 well-known ones, over IPv4 and IPv6, at the address of `OFFSITE_TARGET`. It waits six seconds after every closed one, so that CrowdSec does not take it for an attack; that makes a few minutes. If the Pi is in the same network, or reaches the server through a VPN, this is not the view from outside. UDP is not checked.
+
 ### Second lock
 
-After the login of the proxy the page asks for a code or a passkey of its own, once per browser and again after `unlock_days`; using the page does not make it longer. `sudo axiom web enroll` makes the secret for the authenticator app and shows it once. Passkeys are added on the page `/gate/` within ten minutes after unlocking, and deleted there; deleting one also locks the browsers it opened. After five wrong codes every further one has to wait, from 30 seconds up to 15 minutes. `sudo axiom web enroll --new` helps after a lost device: every browser is locked and all passkeys are forgotten. It is also needed after a change of `host` or `unlock_days`.
+After the login of the proxy the page asks for a code or a passkey of its own, once per browser and again after `unlock_days`; using the page does not make it longer. `sudo axiom web enroll` makes the secret for the authenticator app and shows it once. Passkeys are added on the page `/gate/` within ten minutes after unlocking, and deleted there; deleting one also locks the browsers it opened. After five wrong codes every further one has to wait, from 30 seconds up to 15 minutes. `sudo axiom web enroll --new` helps after a lost device: every browser is locked and all passkeys are forgotten. It is also needed after a change of `host` or `unlock_days`. The page "Security" lists all unlocked browsers, those of other accounts too, and locks each on its own.
 
 The service `axiom-gate` listens only on the socket `/var/lib/axiom/web-socket/gate.sock`, which only root can open, so also Caddy in a container of root. The proxy must send the name of the user as `Remote-User` (Authelia does). If the service does not run, the proxy shows nothing.
 

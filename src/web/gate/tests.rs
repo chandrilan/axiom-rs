@@ -304,3 +304,51 @@ fn the_secret_is_made_once_and_shown_once() {
     assert!(shown.contains(&format!("secret={}&issuer=AXIOM", secret.code)));
     assert!(Gate::new(secret, b.dir.path().join("s")).is_ok());
 }
+
+#[test]
+fn an_unlocked_browser_sees_the_others_and_can_lock_each() {
+    let b = Bench::new();
+    let mut gate = gate(&b);
+    let code = |now: i64| json!({"code": keys::code(RFC, now / 30), "name": "Firefox, Linux"});
+    let phone = enter(&mut gate, NOW);
+    let answer = post(&mut gate, "/gate/code", "", &code(NOW + 60), NOW + 60);
+    let laptop = answer
+        .header("Set-Cookie")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let list = |gate: &mut Gate, cookie: &str, now: i64| -> Value {
+        let more = format!("\r\nCookie: {cookie}");
+        let answer = gate.answer(&ask("GET", "/gate/state", &more, &json!({})), now);
+        let mut state: Value = serde_json::from_slice(&answer.unwrap().body).unwrap();
+        state["browsers"].take()
+    };
+    // Who is locked out learns nothing.
+    assert_eq!(list(&mut gate, "", NOW), Value::Null);
+    assert!(passes(&mut gate, &phone, "anna", NOW + 7200));
+    let seen = list(&mut gate, &laptop, NOW + 7200);
+    assert_eq!(seen.as_array().unwrap().len(), 2);
+    assert_eq!(
+        (&seen[0]["here"], &seen[0]["seen"]),
+        (&json!(false), &json!(NOW + 7200))
+    );
+    assert_eq!(
+        (&seen[1]["here"], &seen[1]["name"]),
+        (&json!(true), &json!("Firefox, Linux"))
+    );
+    assert!(!phone.contains(seen[0]["id"].as_str().unwrap()));
+    let that = json!({"id": seen[0]["id"]});
+    // Without a session of its own nobody locks another.
+    post(&mut gate, "/gate/lock", "", &that, NOW + 7200);
+    assert!(passes(&mut gate, &phone, "anna", NOW + 7200));
+    let status = post(&mut gate, "/gate/lock", &laptop, &that, NOW + 7200).status;
+    assert_eq!(status, 204);
+    assert!(!passes(&mut gate, &phone, "anna", NOW + 7200));
+    assert!(passes(&mut gate, &laptop, "anna", NOW + 7200));
+    let again = post(&mut gate, "/gate/lock", &laptop, &that, NOW + 7200).status;
+    assert_eq!(again, 404);
+    // Without a name it is the own one.
+    post(&mut gate, "/gate/lock", &laptop, &json!({}), NOW + 7200);
+    assert!(!passes(&mut gate, &laptop, "anna", NOW + 7200));
+}

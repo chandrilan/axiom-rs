@@ -67,6 +67,12 @@ pub const ITEMS: &[Item] = &[
         "how the last pull ended, as the Pi told it (V-189)",
     ),
     item(
+        "last-pi-ports",
+        State,
+        "offsite",
+        "which ports of the server the Pi found open (V-346)",
+    ),
+    item(
         "night-report",
         State,
         "nightly",

@@ -742,6 +742,11 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["timeshift", sub @ ("snapshot" | "setup"), ..] => format!("timeshift-{sub}"),
         ["config", "sync"] => "config-sync".to_owned(),
         ["backup", "check", ..] => "borg-check".to_owned(),
+        ["web", "enroll", ..] => "web-enroll".to_owned(),
+        ["health", "accept"] => "health-accept".to_owned(),
+        ["monitor", sub @ ("hold" | "release"), ..] => format!("monitor-{sub}"),
+        ["self-update"] => "self-update".to_owned(),
+        ["self-update", "--rollback"] => "self-update-rollback".to_owned(),
         ["schedule", sub @ ("pause" | "resume" | "run" | "reset"), ..] => {
             format!("schedule-{sub}")
         }

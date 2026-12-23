@@ -6,6 +6,7 @@
 
 pub mod disk;
 pub mod message;
+pub mod ports;
 pub mod pull;
 pub mod scrub;
 
@@ -133,6 +134,8 @@ pub struct Pi<'a> {
     pub sleep: &'a dyn Fn(Duration),
     /// The connection to the server.
     pub link: Link,
+    /// Tries one port of the server.
+    pub knock: ports::Knock<'a>,
     /// Sends a message; true if it was delivered.
     pub send: &'a dyn Fn(&str) -> bool,
     /// Progress and hints for the operator (stderr).

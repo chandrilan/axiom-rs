@@ -30,6 +30,7 @@ fn on() -> Settings {
         devices: BTreeMap::from([("192.0.2.7".to_owned(), "Laptop".to_owned())]),
         logs: BTreeMap::from([("blog".to_owned(), "wordpress-alpha".to_owned())]),
         countries: true,
+        ports: Some(vec![22, 443]),
     }
 }
 
@@ -508,7 +509,7 @@ fn the_table_is_checked() {
     assert_eq!(read("").unwrap(), Settings::default());
     assert!(!read("[web]\n").unwrap().enabled);
     let full = read(
-        "[web]\nenabled = true\nhost = \"axiom.example.org\"\ncaddy_logs = [\"/opt/caddy/log\"]\nhome = [\"198.51.100.7\"]\ndevices = { \"192.0.2.7\" = \"Laptop\" }\nlogs = { blog = \"wordpress-alpha\" }\n",
+        "[web]\nenabled = true\nhost = \"axiom.example.org\"\ncaddy_logs = [\"/opt/caddy/log\"]\nhome = [\"198.51.100.7\"]\ndevices = { \"192.0.2.7\" = \"Laptop\" }\nlogs = { blog = \"wordpress-alpha\" }\nports = [22, 443]\n",
     )
     .unwrap();
     assert_eq!(full, on());
@@ -518,6 +519,7 @@ fn the_table_is_checked() {
         ("[web]\nhost = \"https://x\"\n", "without https"),
         ("[web]\nunlock_days = 0\n", "unlock_days"),
         ("[web]\nport = 1\n", "unknown key port"),
+        ("[web]\nports = [70000]\n", "port numbers"),
         ("[web]\ncaddy_logs = [\"log\"]\n", "absolute"),
         ("[web]\nhome = [\"here\"]\n", "home must hold"),
         ("[web]\ndevices = { laptop = \"x\" }\n", "no IP address"),

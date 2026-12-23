@@ -16,6 +16,7 @@ pub mod outside;
 pub mod own;
 pub mod pack;
 pub mod place;
+pub mod safety;
 pub mod sample;
 pub mod search;
 pub mod stacks;
@@ -52,6 +53,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("databases.js", include_bytes!("../assets/web/databases.js")),
     ("world.js", include_bytes!("../assets/web/world.js")),
     ("world.json", include_bytes!("../assets/web/world.json")),
+    ("safety.js", include_bytes!("../assets/web/safety.js")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),
     (
         "app.webmanifest",
@@ -84,6 +86,8 @@ pub struct Settings {
     pub logs: BTreeMap<String, String>,
     /// Whether the list of countries is fetched (V-340).
     pub countries: bool,
+    /// The TCP ports that shall be open from outside (V-346).
+    pub ports: Option<Vec<u16>>,
 }
 
 fn names(section: &toml::Table, key: &str, shown: &str) -> Result<BTreeMap<String, String>> {
@@ -108,8 +112,26 @@ fn names(section: &toml::Table, key: &str, shown: &str) -> Result<BTreeMap<Strin
         .collect()
 }
 
+/// The list `ports`; `None` if it is not set.
+fn ports(section: &toml::Table, shown: &str) -> Result<Option<Vec<u16>>> {
+    let Some(value) = section.get("ports") else {
+        return Ok(None);
+    };
+    let port = |p: &toml::Value| u16::try_from(p.as_integer()?).ok().filter(|p| *p > 0);
+    value
+        .as_array()
+        .and_then(|list| list.iter().map(port).collect::<Option<Vec<u16>>>())
+        .map(Some)
+        .ok_or_else(|| {
+            Error::config(format!(
+                "{shown}: web: ports must be a list of port numbers."
+            ))
+        })
+}
+
 /// The keys of `[web]`.
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 10] = [
+    "ports",
     "countries",
     "home",
     "enabled",
@@ -221,6 +243,7 @@ pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
         devices,
         logs: names(section, "logs", shown)?,
         countries,
+        ports: ports(section, shown)?,
     })
 }
 
@@ -336,6 +359,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     pack::anonymize(&store, env.now)?;
     search::export(env, &store)?;
     own::record(env, &store)?;
+    safety::record(env, &store, &places)?;
     feed::keep(
         env.paths,
         &feed::Sources {

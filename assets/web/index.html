@@ -15,7 +15,7 @@
 <header><div class="wrap">
 <a class="brand" href="#live"><img src="favicon.svg" alt="" width="32" height="32">AXIOM</a>
 <nav aria-label="Sections">
-<a href="#live">Overview</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#axiom">AXIOM</a><a href="#measured">All values</a>
+<a href="#live">Overview</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#security">Security</a><a href="#axiom">AXIOM</a><a href="#measured">All values</a>
 </nav>
 <span id="age" role="status">Loading</span>
 <details id="menu"><summary>View</summary><div>
@@ -73,6 +73,13 @@
 <section class="wrap" id="longm" data-v="machine"><div class="head"><div><h2>The server over months</h2><p>Average of every day, the lighter area shows the lowest and highest minute.</p></div></div><div id="lms"></div></section>
 <section class="wrap" id="machine" data-v="machine"><h2>Versions</h2><ul class="rows two" id="versions"></ul>
 <h2 class="gap">What happened</h2><ul class="log" id="journal"></ul></section>
+<section class="wrap" id="security" data-v="security"><h2>Security</h2>
+<div class="grid2"><div><h3 class="gap" id="ph"></h3><p class="dim" id="pcap"></p><ul class="rows" id="plist"></ul></div>
+<div><h3 class="gap">Unlocked browsers</h3><p class="dim">All of them see this page. Locking works after 20 seconds at the latest.</p><p id="bnote" class="dim" role="status"></p><ul class="rows" id="blist"></ul></div></div>
+<div class="grid2"><div><h3 class="gap" id="ch"></h3><p class="dim" id="ccap"></p><ul class="rows" id="clist"></ul></div>
+<div><h3 class="gap">Refused over SSH</h3><p class="dim" id="rcap"></p><div id="rline"></div><ul class="rows" id="slrefused"></ul></div></div>
+<h3 class="gap">Logins over SSH</h3><p class="dim">30 days, one line per user, address and way.</p><ul class="rows two" id="slist"></ul>
+<h3 class="gap">Who changed something</h3><p class="dim">Commands by hand on the server and everything in the second lock, 90 days.</p><ul class="log" id="llist"></ul><button id="lmore" hidden>Show all</button></section>
 <section class="wrap" id="axiom" data-v="axiom"><div class="head"><div><h2 id="axh">AXIOM</h2><p>The next 24 hours from now on. A bar is as long as the job usually takes.</p></div></div>
 <ul id="line24"></ul>
 <div id="sayw" hidden><h3 id="sayh" class="gap"></h3><div id="say" class="says" tabindex="0" role="log" aria-label="Output"></div></div>
@@ -89,5 +96,6 @@
 <script src="axiom.js"></script>
 <script src="backups.js"></script>
 <script src="databases.js"></script>
+<script src="safety.js"></script>
 </body>
 </html>

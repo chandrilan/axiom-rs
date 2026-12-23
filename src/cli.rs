@@ -952,6 +952,10 @@ mod tests {
             (&["schedule"], None),
             (&["reboot", "run", "--test"], None),
             (&["reboot", "run"], Some("reboot-run")),
+            (&["web", "enroll", "--new"], Some("web-enroll")),
+            (&["web", "update"], None),
+            (&["self-update", "--check"], None),
+            (&["monitor", "hold", "30"], Some("monitor-hold")),
             (&["status"], None),
         ] {
             assert_eq!(recorded_command(words).as_deref(), expected, "{words:?}");

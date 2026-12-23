@@ -21,7 +21,7 @@ pub const DAY: i64 = 86_400;
 /// So long everything also stays as rows; the page asks for these days.
 const FRESH: i64 = 10 * DAY;
 /// After this time the addresses of strangers are shortened (V-350).
-const PRIVATE: i64 = 90 * DAY;
+pub(super) const PRIVATE: i64 = 90 * DAY;
 /// Up to which day that was done.
 const SHORT: &str = "short";
 /// First byte of a packed day; another number is another form.
@@ -456,7 +456,7 @@ fn same(a: &Samples, b: &Samples) -> bool {
 /// The network of an address: enough for the country and the provider, not
 /// for a household. With IPv6 a household has a /48 to /64 of its own, so
 /// only the part of the provider stays (/32).
-fn network_of(ip: &str) -> String {
+pub(super) fn network_of(ip: &str) -> String {
     match ip.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
         Ok(IpAddr::V4(ip)) => {
             let [a, b, c, _] = ip.octets();

@@ -81,6 +81,7 @@ impl Rig {
             clock: &clock,
             sleep: &sleep,
             link: crate::pi::Link::default(),
+            knock: &|_, _, _| None,
             send: &send,
             say: &say,
         }

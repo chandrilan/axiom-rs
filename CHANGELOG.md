@@ -2,6 +2,19 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.16.0 (unreleased)
+
+### Before the update
+- Server with the web cockpit: optionally `ports = [22, 80, 443]` in `[web]` of `config.toml`, the TCP ports that shall be open from outside. The Pi needs 0.16.0 too, otherwise the open ports are missing. (V-346)
+
+### New
+- **Web:** A page about security: decisions of CrowdSec, logins and refused tries over SSH, open ports, unlocked browsers, and who changed something by hand or in the second lock. (V-346)
+- **Web:** Every unlocked browser can be locked on its own, from any other. (V-346)
+- **Pi:** Once a day, when there is nothing to fetch, `storage pull` tries which ports of the server are open from there and tells the server. (V-346)
+
+### Changed
+- **History:** `web enroll`, `health accept`, `monitor hold`, `monitor release` and `self-update` by hand are recorded as commands too. (V-346)
+
 ## 0.15.0 (2026-12-23)
 
 ### New

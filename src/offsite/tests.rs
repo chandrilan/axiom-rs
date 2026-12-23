@@ -823,3 +823,49 @@ fn without_aio_the_local_backup_alone_opens_the_gate() {
     std::fs::remove_file(rig.bench.paths.backup_success_file()).unwrap();
     assert!(rig.with(|o| o.try_acquire().is_err()), "the gate stays");
 }
+
+#[test]
+fn the_pi_is_asked_for_the_open_ports_only_with_the_cockpit() {
+    let rig = rig();
+    let ask = || rig.with(|o| o.state_answer(Some(PULL_USER), Some(STATE_REQUEST)));
+    assert!(!ask().unwrap().contains("ports="));
+    rig.bench.write(
+        "proc/net/tcp",
+        "  sl  local_address rem_address   st\n\
+         0: 00000000:01BB 00000000:0000 0A 0\n\
+         1: 0100007F:1538 00000000:0000 0A 0\n",
+    );
+    let config = rig.bench.read("etc/axiom/config.toml");
+    rig.bench.write(
+        "etc/axiom/config.toml",
+        &format!("{config}\n[web]\nenabled = true\nports = [22]\n"),
+    );
+    // What only the server itself reaches is not named.
+    assert!(ask().unwrap().ends_with(" ports=22,443"), "{:?}", ask());
+
+    let tell = |text: &str| {
+        rig.with(|o| {
+            o.serve(
+                Some(PULL_USER),
+                Some(&format!("axiom-ports {text}")),
+                "none",
+            )
+        })
+    };
+    tell("checked=30 v4=22,443 new=1").unwrap();
+    let found = OpenPorts::read(&rig.bench.paths).unwrap();
+    assert_eq!((found.at, found.checked), (NOW, 30));
+    assert_eq!((found.v4, found.v6), (Some(vec![22, 443]), None));
+    for bad in [
+        "",
+        "checked=30",
+        "checked=30 v4=22;id",
+        "checked=x v4=1",
+        "v4=99999 checked=1",
+    ] {
+        assert!(tell(bad).is_err(), "{bad}");
+    }
+    tell("checked=30 v4= v6=443").unwrap();
+    let found = OpenPorts::read(&rig.bench.paths).unwrap();
+    assert_eq!((found.v4, found.v6), (Some(vec![]), Some(vec![443])));
+}

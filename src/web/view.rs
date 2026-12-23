@@ -589,6 +589,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "pulse": pulse(env, store)?,
         "outside": seen.outside,
         "databases": super::databases::read(env, store, found)?,
+        "safety": super::safety::read(env, store, &|ip| country(seen, ip).to_owned())?,
     }))
 }
 

@@ -108,6 +108,31 @@ struct Session {
     /// The passkey that opened it; empty for a code.
     #[serde(default)]
     by: String,
+    /// The browser, as the page names it.
+    #[serde(default)]
+    name: String,
+    /// When it last asked, to the hour.
+    #[serde(default)]
+    seen: i64,
+}
+
+impl Session {
+    /// Names it to other browsers; says nothing about the cookie.
+    fn id(&self) -> &str {
+        self.hash.get(..16).unwrap_or(&self.hash)
+    }
+}
+
+/// The name a page gives its browser.
+fn name_of(ask: &Ask) -> String {
+    let name = ask.text("name").chars();
+    name.filter(|c| !c.is_control()).take(40).collect()
+}
+
+/// Says to the journal who changed what; the cockpit reads it there (V-346).
+fn tell(what: &str, user: &str, browser: &str) {
+    let line = json!({"a": what, "u": user, "b": browser});
+    eprintln!("{}{line}", super::safety::CHANGE);
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -170,21 +195,25 @@ impl Gate {
     }
 
     /// Opens the page for this browser.
-    fn open(&mut self, user: &str, by: &str, now: i64) -> Result<Answer> {
+    fn open(&mut self, ask: &Ask, by: &str, now: i64) -> Result<Answer> {
         let cookie = keys::random()?;
         let days = self.secret.days;
         self.state.sessions.retain(|s| now < s.since + days * DAY);
         self.state.sessions.push(Session {
             hash: keys::hash(cookie.as_bytes()),
-            user: user.to_owned(),
+            user: ask.user().to_owned(),
             since: now,
             by: by.to_owned(),
+            name: name_of(ask),
+            seen: now,
         });
         self.state.wrong = 0;
         self.state.wait = 0;
         // Only what is on the disk counts: otherwise a code could be used
         // twice after a restart.
         self.save()?;
+        let how = if by.is_empty() { "code" } else { "passkey" };
+        tell(how, ask.user(), &name_of(ask));
         Ok(Answer::empty(204).with(
             "Set-Cookie",
             format!(
@@ -208,14 +237,14 @@ impl Gate {
             .find(|s| *s > self.state.step && keys::same(&keys::code(&self.code, *s), &given));
         if let Some(step) = found {
             self.state.step = step;
-            return self.open(ask.user(), "", now);
+            return self.open(ask, "", now);
         }
         self.state.wrong += 1;
         if self.state.wrong >= FREE {
             let doubled = 30_i64 << (self.state.wrong - FREE).min(5);
             self.state.wait = now + doubled.min(900);
         }
-        eprintln!("axiom web gate: wrong code from {}", ask.user());
+        tell("wrong-code", ask.user(), &name_of(ask));
         self.save()?;
         Ok(Answer::json(
             403,
@@ -276,9 +305,9 @@ impl Gate {
             && known
             && keys::signed(&key, host, &auth, &client, &signature)
         {
-            return self.open(ask.user(), id, now);
+            return self.open(ask, id, now);
         }
-        eprintln!("axiom web gate: passkey refused for {}", ask.user());
+        tell("wrong-passkey", ask.user(), &name_of(ask));
         Ok(Answer::json(403, &json!({"wait": 0})))
     }
 
@@ -306,14 +335,10 @@ impl Gate {
             id,
             key: keys::to_base64(&key),
             added: now,
-            name: ask
-                .text("name")
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(40)
-                .collect(),
+            name: name_of(ask),
         });
         self.save()?;
+        tell("passkey-added", ask.user(), &name_of(ask));
         Ok(Answer::empty(204))
     }
 
@@ -324,15 +349,67 @@ impl Gate {
             return Ok(Answer::empty(403));
         };
         let (id, user) = (ask.text("id"), ask.user());
-        if id.is_empty() || !self.own(user).any(|p| p.id == id) {
+        let Some(name) = self
+            .own(user)
+            .find(|p| p.id == id && !id.is_empty())
+            .map(|p| p.name.clone())
+        else {
             return Ok(Answer::empty(404));
-        }
+        };
         self.state.passkeys.retain(|p| p.id != id || p.user != user);
         self.state
             .sessions
             .retain(|s| s.by != id || s.user != user || s.hash == own);
         self.save()?;
+        tell("passkey-deleted", user, &name);
         Ok(Answer::empty(204))
+    }
+
+    /// Locks the browser that asks, or the one it names: also that of another
+    /// account, because all of them see and may the same.
+    fn lock(&mut self, ask: &Ask, now: i64) -> Result<Answer> {
+        let Some(own) = self.session(ask, now).map(|s| s.id().to_owned()) else {
+            return Ok(Answer::empty(204));
+        };
+        let id = Some(ask.text("id")).filter(|id| !id.is_empty());
+        let id = id.unwrap_or(&own);
+        let Some(place) = self.state.sessions.iter().position(|s| s.id() == id) else {
+            return Ok(Answer::empty(404));
+        };
+        let gone = self.state.sessions.remove(place);
+        self.save()?;
+        tell("locked", ask.user(), &gone.name);
+        Ok(Answer::empty(204))
+    }
+
+    /// Notes once an hour that a browser is in use; only for the list.
+    fn used(&mut self, ask: &Ask, now: i64) {
+        let Some(id) = self
+            .session(ask, now)
+            .filter(|s| now - s.seen >= 3600)
+            .map(|s| s.id().to_owned())
+        else {
+            return;
+        };
+        for session in self.state.sessions.iter_mut().filter(|s| s.id() == id) {
+            session.seen = now;
+        }
+        let _ = self.save();
+    }
+
+    /// Every browser that is unlocked, for one that is itself.
+    fn browsers(&self, own: &Session, now: i64) -> Vec<Value> {
+        let days = self.secret.days * DAY;
+        let open = self.state.sessions.iter();
+        open.filter(|s| (s.since..s.since + days).contains(&now))
+            .map(|s| {
+                json!({
+                    "id": s.id(), "name": s.name, "user": s.user, "since": s.since,
+                    "until": s.since + days, "seen": s.seen.max(s.since),
+                    "passkey": !s.by.is_empty(), "here": s.hash == own.hash,
+                })
+            })
+            .collect()
     }
 
     /// Answers one request.
@@ -342,11 +419,14 @@ impl Gate {
             return Ok(Answer::empty(403));
         }
         match (ask.method.as_str(), ask.path.as_str()) {
-            (_, "/check") => Ok(if self.session(ask, now).is_some() {
-                Answer::empty(204)
-            } else {
-                Answer::empty(302).with("Location", "/gate/".to_owned())
-            }),
+            (_, "/check") => {
+                self.used(ask, now);
+                Ok(if self.session(ask, now).is_some() {
+                    Answer::empty(204)
+                } else {
+                    Answer::empty(302).with("Location", "/gate/".to_owned())
+                })
+            }
             ("GET", "/gate/state") => {
                 let session = self.session(ask, now);
                 Ok(Answer::json(
@@ -359,6 +439,7 @@ impl Gate {
                         "list": session.map(|_| self.own(ask.user())
                             .map(|p| json!({"id": p.id, "name": p.name, "added": p.added}))
                             .collect::<Vec<_>>()),
+                        "browsers": session.map(|s| self.browsers(s, now)),
                         "wait": (self.state.wait - now).max(0),
                         "days": self.secret.days,
                     }),
@@ -377,13 +458,7 @@ impl Gate {
             ("POST", "/gate/passkey") => self.passkey(ask, now),
             ("POST", "/gate/register") => self.register(ask, now),
             ("POST", "/gate/forget") => self.forget(ask, now),
-            ("POST", "/gate/lock") => {
-                if let Some(hash) = self.session(ask, now).map(|s| s.hash.clone()) {
-                    self.state.sessions.retain(|s| s.hash != hash);
-                    self.save()?;
-                }
-                Ok(Answer::empty(204))
-            }
+            ("POST", "/gate/lock") => self.lock(ask, now),
             _ => Ok(Answer::empty(404)),
         }
     }

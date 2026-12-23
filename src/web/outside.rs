@@ -101,6 +101,26 @@ fn open(text: &str) -> Vec<(IpAddr, u16)> {
         .collect()
 }
 
+/// The TCP ports of this machine that others could reach if nothing stood in
+/// between: everything that does not listen on the machine itself only.
+#[must_use]
+pub fn listening(root: &Path) -> BTreeSet<u16> {
+    ["tcp", "tcp6"]
+        .iter()
+        .flat_map(|name| {
+            let text = fs::read_to_string(root.join("proc/net").join(name)).unwrap_or_default();
+            text.lines()
+                .skip(1)
+                .filter_map(|line| {
+                    let words: Vec<&str> = line.split_whitespace().take(4).collect();
+                    let (ip, port) = socket(words.get(1)?)?;
+                    (words.get(3) == Some(&"0A") && !ip.is_loopback()).then_some(port)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// Sender, kind, country → connections.
 type Sums = BTreeMap<(String, &'static str, String), i64>;
 

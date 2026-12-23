@@ -711,10 +711,17 @@ impl Offsite<'_> {
         } else {
             stamp(self.env.paths.backup_success_file(), "axiom-backup")
         };
-        Some(format!(
-            "busy={} backup={backup}",
-            if busy { "yes" } else { "no" }
-        ))
+        let mut answer = format!("busy={} backup={backup}", if busy { "yes" } else { "no" });
+        // V-346: only with the cockpit somebody looks at the answer.
+        if let Ok(web) = crate::web::settings_of(self.env.paths)
+            && web.enabled
+        {
+            let mut ports = crate::web::outside::listening(self.env.paths.root());
+            ports.extend(web.ports.unwrap_or_default());
+            let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+            let _ = write!(answer, " ports={}", ports.join(","));
+        }
+        Some(answer)
     }
 
     /// The forced command of the Pi. `request` is `SSH_ORIGINAL_COMMAND`.
@@ -740,6 +747,9 @@ impl Offsite<'_> {
         }
         if let Some(result) = request.strip_prefix(RESULT) {
             return self.note_result(result);
+        }
+        if let Some(found) = request.strip_prefix(PORTS) {
+            return self.note_ports(found);
         }
         if !valid_request(request) {
             return Err(Error::usage(
@@ -993,6 +1003,62 @@ pub const HELLO: &str = "axiom-hello ";
 /// The request in which the Pi tells how its pull ended (V-189).
 pub const RESULT: &str = "axiom-result ";
 
+/// The request in which the Pi tells which ports are open (V-346).
+pub const PORTS: &str = "axiom-ports ";
+
+/// The ports the Pi found open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenPorts {
+    pub at: i64,
+    /// How many were tried.
+    pub checked: u64,
+    /// `None`: the Pi has no way there.
+    pub v4: Option<Vec<u16>>,
+    pub v6: Option<Vec<u16>>,
+}
+
+impl OpenPorts {
+    /// Reads `checked=30 v4=22,443 v6=`; a family without a way is missing.
+    #[must_use]
+    pub fn parse(text: &str, at: i64) -> Option<Self> {
+        let mut found = Self {
+            at,
+            ..Self::default()
+        };
+        let ports = |value: &str| -> Option<Option<Vec<u16>>> {
+            value
+                .split(',')
+                .filter(|p| !p.is_empty())
+                .map(|p| p.parse().ok())
+                .collect::<Option<Vec<u16>>>()
+                .map(Some)
+        };
+        for word in text.split_whitespace() {
+            match word.split_once('=')? {
+                ("checked", value) => found.checked = value.parse().ok()?,
+                ("v4", value) => found.v4 = ports(value)?,
+                ("v6", value) => found.v6 = ports(value)?,
+                // A newer Pi may say more.
+                _ => {}
+            }
+        }
+        (text.len() <= 2000 && found.checked > 0 && (found.v4.is_some() || found.v6.is_some()))
+            .then_some(found)
+    }
+
+    /// The last answer of the Pi.
+    #[must_use]
+    pub fn read(paths: &crate::paths::Paths) -> Option<Self> {
+        let text = crate::kv::read(&ports_file(paths))?;
+        let (at, found) = text.trim().split_once(' ')?;
+        Self::parse(found, at.strip_prefix("at=")?.parse().ok()?)
+    }
+}
+
+fn ports_file(paths: &crate::paths::Paths) -> PathBuf {
+    paths.state_dir().join("last-pi-ports")
+}
+
 /// A reason in the characters the result request may carry, one line.
 #[must_use]
 pub fn plain_reason(text: &str) -> String {
@@ -1192,6 +1258,18 @@ impl Offsite<'_> {
         }
         .step(false);
         Ok(())
+    }
+
+    /// V-346: keeps which ports the Pi found open.
+    fn note_ports(&self, text: &str) -> Result<()> {
+        let at = (self.clock)();
+        OpenPorts::parse(text, at)
+            .ok_or_else(|| Error::usage("The ports of the Pi are no list of ports."))?;
+        write_atomic(
+            &ports_file(self.env.paths),
+            format!("at={at} {}\n", text.trim()).as_bytes(),
+            0o600,
+        )
     }
 
     /// V-102: keeps the version the Pi names; serves no data.

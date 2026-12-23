@@ -210,6 +210,8 @@ struct Sim {
     plan: Mutex<Plan0>,
     /// The results the server heard.
     told: Mutex<Vec<String>>,
+    /// The open ports it heard.
+    ports: Mutex<Vec<String>>,
 }
 
 impl Sim {
@@ -268,6 +270,11 @@ impl Runner for Sim {
                     |text| Output::exited(0, text, ""),
                 ))
             }
+            ("ssh", args) if args.last().is_some_and(|r| r.starts_with("axiom-ports ")) => {
+                let told = args.last().unwrap().to_string();
+                self.ports.lock().unwrap().push(told);
+                Ok(Output::exited(0, "", ""))
+            }
             ("ssh", args) if args.last().is_some_and(|r| r.starts_with("axiom-result ")) => {
                 let told = args.last().unwrap().to_string();
                 self.told.lock().unwrap().push(told);
@@ -291,6 +298,12 @@ impl Runner for Sim {
             _ => self.base.run(command),
         }
     }
+}
+
+/// SSH and HTTPS are open; there is no IPv6.
+fn knock(host: &str, port: u16, six: bool) -> Option<bool> {
+    assert_eq!(host, "example.org");
+    (!six).then_some([443, 2222].contains(&port))
 }
 
 struct Rig {
@@ -344,6 +357,7 @@ fn rig() -> Rig {
             root: dir.path().to_path_buf(),
             plan: Mutex::new(plan),
             told: Mutex::default(),
+            ports: Mutex::default(),
         }),
         dir,
         sent: Arc::default(),
@@ -385,6 +399,7 @@ impl Rig {
             clock: &clock,
             sleep: &sleep,
             link: link(),
+            knock: &knock,
             send: &send,
             say: &say,
         };
@@ -457,6 +472,7 @@ impl Rig {
             clock: &clock,
             sleep: &sleep,
             link: link(),
+            knock: &knock,
             send: &send,
             say: &say,
         };
@@ -900,4 +916,24 @@ fn a_server_without_aio_sends_no_time_of_it() {
     assert!(!old.note.unwrap().contains("AIO"));
     let missing = text(NOW - 60, NOW - 3600).replace("aio=off\n", "");
     assert!(judge(&missing).is_err());
+}
+
+#[test]
+fn the_ports_of_the_server_are_tried_once_a_day_when_there_is_nothing_to_fetch() {
+    let rig = rig();
+    let state = |text| rig.sim.plan.lock().unwrap().state = Some(text);
+    state("busy=no backup=1000 ports=443,8448\n");
+    assert_eq!(rig.pull(), 0);
+    // The fetch comes first; the check waits for a quiet start.
+    assert!(rig.sim.ports.lock().unwrap().is_empty());
+    assert_eq!(rig.pull(), 0);
+    assert_eq!(rig.pull(), 0);
+    let told = rig.sim.ports.lock().unwrap().clone();
+    assert_eq!(told, ["axiom-ports checked=30 v4=443,2222"]);
+    assert_eq!(rig.pull_at(NOW + 86_400), 0);
+    assert_eq!(rig.sim.ports.lock().unwrap().len(), 2);
+    // A server that does not name its ports does not want the answer.
+    state("busy=no backup=1000\n");
+    assert_eq!(rig.pull_at(NOW + 3 * 86_400), 0);
+    assert_eq!(rig.sim.ports.lock().unwrap().len(), 2);
 }

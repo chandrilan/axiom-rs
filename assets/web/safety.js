@@ -1,0 +1,77 @@
+// Security (V-346): open ports seen from the Pi, unlocked browsers, blocked
+// addresses, logins over SSH, and who changed something.
+'use strict';
+{
+const { h, put, $, tr, num, date, clock, stamp, nice, sum, spark } = AX.ui;
+const raw = x => document.createTextNode(x);
+const text = (id, x) => { const e = $(id); if (e.textContent !== x) e.textContent = x };
+const PORT = { 21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'Mail', 53: 'DNS', 80: 'HTTP', 110: 'Mail (POP3)', 139: 'Windows shares', 143: 'Mail (IMAP)', 443: 'HTTPS', 445: 'Windows shares', 465: 'Mail', 587: 'Mail', 993: 'Mail (IMAP)', 1883: 'MQTT', 2375: 'Docker', 3306: 'MariaDB', 3389: 'Remote desktop', 5432: 'PostgreSQL', 5900: 'VNC', 6379: 'Redis', 8006: 'Proxmox', 8448: 'Matrix federation' };
+let names = null;
+const from = c => { if (!c) return ''; if (c === 'home') return tr('At home'); try { names ??= new Intl.DisplayNames([AX.lang], { type: 'region' }); return names.of(c) } catch { return c } };
+const place = (ip, c) => [ip, from(c)].filter(Boolean).join(', ');
+
+// ---- ports
+const ports = S => {
+  const P = S.ports, W = S.wanted;
+  if (!P) { text('ph', tr('Open ports')); text('pcap', tr('The Pi has not looked yet. It does so once a day, when there is nothing to fetch, and needs AXIOM 0.16.0.')); return put('plist') }
+  const all = [...new Set([...(P.v4 || []), ...(P.v6 || []), ...(W || [])])].sort((a, b) => a - b), is = p => [P.v4?.includes(p) && 'IPv4', P.v6?.includes(p) && 'IPv6'].filter(Boolean);
+  const open = all.filter(p => is(p).length), more = W ? open.filter(p => !W.includes(p)) : [];
+  text('ph', !W ? tr`${num(open.length)} ports are open` : more.length === 1 ? tr('One open port is not wanted') : more.length ? tr`${num(more.length)} open ports are not wanted` : tr('Only wanted ports are open'));
+  text('pcap', tr`Tried from the Pi, ${stamp(P.at)}: ${num(P.checked)} TCP ports, those the server listens on and well-known ones.` + (P.v6 ? '' : ' ' + tr('The Pi has no IPv6, so only IPv4 was tried.')) + (P.v4 ? '' : ' ' + tr('The Pi has no IPv4, so only IPv6 was tried.')) + (W ? '' : ' ' + tr('Which ones are wanted stands in web.ports of config.toml; nothing is set there yet.')));
+  put('plist', all.map(p => { const on = is(p), bad = W && on.length && !W.includes(p); return h('li', {}, h('span', {}, h('b', {}, String(p)), h('small', {}, PORT[p] || '')), h('span', { class: bad ? 'new' : on.length ? '' : 'dim' }, !on.length ? tr('wanted, but closed') : [tr`open over ${on.join(', ')}`, W && tr(bad ? 'not wanted' : 'wanted')].filter(Boolean).join(', '))) }));
+};
+
+// ---- browsers
+let list = null, sure = '';
+const browsers = () => {
+  text('bnote', !AX.ui.data()?.gate ? tr('The second lock is not in use.') : list ? '' : tr('The second lock does not answer.'));
+  put('blist', (list || []).map(b => h('li', {}, h('span', {}, h('b', {}, b.name ? raw(b.name) : 'Browser'), b.here && ' ', b.here && h('span', { class: 'new' }, 'this one'), h('small', {}, [tr`${b.user}, since ${stamp(b.since)} with ${tr(b.passkey ? 'a passkey' : 'a code')}`, tr`last used about ${stamp(b.seen)}`, tr`open until ${date(b.until)}`].join(', '))),
+    h('button', { 'data-lock': b.id, 'data-k': 'lock:' + b.id }, sure === b.id ? 'Really lock' : 'Lock'))));
+};
+const ask = async () => {
+  if (!AX.ui.data()?.gate) return browsers();
+  try { const r = await fetch('/gate/state', { cache: 'no-store', redirect: 'error' }); list = r.ok ? (await r.json()).browsers || null : null } catch { list = null }
+  browsers();
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-lock]'); if (!b) return; const id = b.dataset.lock;
+  // The second click locks.
+  if (sure !== id) { sure = id; return browsers() }
+  sure = ''; b.disabled = true;
+  try {
+    const r = await fetch('/gate/lock', { method: 'POST', body: JSON.stringify({ id }), cache: 'no-store', redirect: 'error' });
+    if (r.ok && list?.find(x => x.id === id)?.here) return location.replace('/gate/');
+  } catch { /* the list shows whether it worked */ }
+  ask();
+});
+
+// ---- CrowdSec
+const WHYS = { 'ssh-bf': 'guessed SSH passwords', 'ssh-slow-bf': 'guessed SSH passwords slowly', 'http-probing': 'tried many paths', 'http-crawl-non_statics': 'read the pages like a robot', 'http-sensitive-files': 'looked for secret files', 'http-bad-user-agent': 'a known bad program', 'http-path-traversal-probing': 'tried to leave the web folder', 'http-cve-probing': 'tried known holes', 'iptables-scan-multi_ports': 'scanned the ports' };
+const why = x => { const k = x.split('/').pop(); return !AX.tech && WHYS[k] ? tr(WHYS[k]) : x };
+const crowd = S => {
+  const B = S.bans, n = sum(S.banned, x => x[2]);
+  text('ch', !B ? tr('CrowdSec does not answer') : B.length === 1 ? tr('One address is blocked') : tr`${num(B.length)} addresses are blocked`);
+  text('ccap', B ? tr`${num(n)} decisions of its own in 30 days. The shared list of the community is not counted.` : tr('Without the program cscli on the server there is nothing to show.'));
+  put('clist', (B || []).slice(0, 15).map(b => h('li', {}, h('span', {}, h('b', {}, raw(b[0])), h('small', {}, raw([from(b[6]), why(b[1])].filter(Boolean).join(', ')))), h('small', {}, tr`since ${stamp(b[2])}, until ${stamp(b[3])}`))));
+};
+
+// ---- SSH
+const ssh = S => {
+  const tries = sum(S.refused, x => x[1]), days = new Map(S.days.map(d => [d[0], d[1]])), t0 = Math.floor(AX.ui.data().at / 86400) * 86400, line = Array.from({ length: 31 }, (_, i) => days.get(t0 - (30 - i) * 86400) || 0);
+  put('slist', S.logins.length ? S.logins.map(([user, ip, how, n, first, last, c]) => h('li', {}, h('span', {}, h('b', {}, raw(user)), h('small', {}, raw(place(ip, c)))), h('span', {}, h('b', {}, tr`${num(n)} ×`), h('small', {}, (n > 1 ? tr`first ${stamp(first)}, last ${stamp(last)}` : stamp(last)) + ', ' + tr(how === 'publickey' ? 'with a key' : how === 'password' ? 'with a password' : how))))) : h('li', {}, 'No login in 30 days.'));
+  text('rcap', S.days.length ? tr`${num(sum(S.days, d => d[1]))} refused tries in 30 days. The names they tried are not kept.` : tr('No refused try in 30 days.'));
+  put('rline', tries > 0 && spark(line, 300, 40, 'var(--backup)'));
+  put('slrefused', S.refused.map(([ip, n, , last, c]) => h('li', {}, h('span', {}, h('b', {}, raw(ip)), h('small', {}, from(c))), h('span', {}, tr`${num(n)} tries`, h('small', {}, tr`last ${stamp(last)}`)))));
+};
+
+// ---- the log
+const DID = { code: 'unlocked a browser with a code', passkey: 'unlocked a browser with a passkey', 'wrong-code': 'typed a wrong code', 'wrong-passkey': 'was refused with a passkey', 'passkey-added': 'added a passkey', 'passkey-deleted': 'deleted a passkey', locked: 'locked a browser' };
+let all = false;
+const log = S => {
+  const L = S.log; $('lmore').hidden = all || L.length <= 25;
+  put('llist', L.length ? L.slice(0, all ? 200 : 25).map(([t, kind, what, user, b]) => h('li', {}, h('time', {}, stamp(t)), h('span', { class: what.startsWith('wrong') ? 'new' : '' }, raw(kind === 'cmd' ? tr`${user}: axiom ${what.replace('-', ' ')}` : `${user} ${tr(DID[what] || what)}${b ? ` (${b})` : ''}`)), h('small', { class: 'dim' }, kind === 'cmd' ? 'Command line' : 'Cockpit'))) : h('li', {}, 'Nothing in 90 days.'));
+};
+$('lmore').onclick = () => { all = true; log(AX.ui.data().safety) };
+
+AX.on('security', D => { const S = D.safety; ports(S); crowd(S); ssh(S); log(S); browsers(); ask() });
+}
