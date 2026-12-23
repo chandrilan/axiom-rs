@@ -440,6 +440,12 @@ pub const ITEMS: &[Item] = &[
         "secret of the codes for the web cockpit (axiom web enroll)",
     ),
     item(
+        "web-countries.bin",
+        State,
+        "web",
+        "which addresses belong to which country, fetched monthly",
+    ),
+    item(
         "web-socket",
         State,
         "web",

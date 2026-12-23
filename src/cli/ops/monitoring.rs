@@ -163,6 +163,7 @@ pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clo
         hostname: services.config.text("HOSTNAME").unwrap_or_default(),
         now: clock.now,
         zone: &clock.zone,
+        fetch: &crate::web::fetch,
     })
 }
 

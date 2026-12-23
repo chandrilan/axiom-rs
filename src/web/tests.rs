@@ -29,6 +29,7 @@ fn on() -> Settings {
         home: vec!["198.51.100.7".to_owned()],
         devices: BTreeMap::from([("192.0.2.7".to_owned(), "Laptop".to_owned())]),
         logs: BTreeMap::from([("blog".to_owned(), "wordpress-alpha".to_owned())]),
+        countries: true,
     }
 }
 
@@ -43,6 +44,7 @@ fn run(b: &Bench, settings: &Settings, now: i64) -> Result<()> {
         hostname: "server",
         now,
         zone: &zone,
+        fetch: &|_, _| Err(Error::failure("no network in tests")),
     })
 }
 
@@ -90,6 +92,7 @@ fn found() -> Found {
     Found {
         links: links(&stacks, "caddy"),
         stacks,
+        details: BTreeMap::new(),
         problem: None,
     }
 }
@@ -245,6 +248,7 @@ fn a_log_is_read_once_also_over_a_rotation() {
         hostname: "server",
         now: NOW,
         zone: &zone,
+        fetch: &|_, _| Err(Error::failure("no network in tests")),
     };
     let store = Store::open(&b.dir.path().join("web.db")).unwrap();
     let found = found();
@@ -257,8 +261,18 @@ fn a_log_is_read_once_also_over_a_rotation() {
     let one = line(NOW, "10.0.0.5", "/", 200, "x");
     // The second line is not finished yet.
     let file = b.write(LOG, &format!("{one}{}", &one[..40]));
-    assert_eq!(follow(&env, &store, &found).unwrap().lines, 1);
-    assert_eq!(follow(&env, &store, &found).unwrap().lines, 0);
+    assert_eq!(
+        follow(&env, &store, &found, &Places::default())
+            .unwrap()
+            .lines,
+        1
+    );
+    assert_eq!(
+        follow(&env, &store, &found, &Places::default())
+            .unwrap()
+            .lines,
+        0
+    );
     let mut open = fs::OpenOptions::new().append(true).open(&file).unwrap();
     write!(open, "{}{one}", &one[40..]).unwrap();
     // Rotated before the next run, and already new lines in the new file.
@@ -270,13 +284,23 @@ fn a_log_is_read_once_also_over_a_rotation() {
     )
     .unwrap();
     b.write(LOG, &format!("{one}not json\n"));
-    let outcome = follow(&env, &store, &found).unwrap();
+    let outcome = follow(&env, &store, &found, &Places::default()).unwrap();
     assert_eq!((outcome.lines, outcome.unread, outcome.logs), (3, 1, 1));
     assert_eq!(count(), 4);
-    assert_eq!(follow(&env, &store, &found).unwrap().lines, 0);
+    assert_eq!(
+        follow(&env, &store, &found, &Places::default())
+            .unwrap()
+            .lines,
+        0
+    );
     // Emptied in place: from the start again.
     fs::write(&file, &one).unwrap();
-    assert_eq!(follow(&env, &store, &found).unwrap().lines, 1);
+    assert_eq!(
+        follow(&env, &store, &found, &Places::default())
+            .unwrap()
+            .lines,
+        1
+    );
 }
 
 #[test]

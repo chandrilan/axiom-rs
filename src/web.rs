@@ -6,8 +6,10 @@
 //! The snapshot is built from named fields only, never from raw files.
 
 pub mod caddy;
+pub mod country;
 pub mod door;
 pub mod gate;
+pub mod outside;
 pub mod pack;
 pub mod place;
 pub mod sample;
@@ -39,6 +41,9 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("index.html", include_bytes!("../assets/web/index.html")),
     ("app.css", include_bytes!("../assets/web/app.css")),
     ("app.js", include_bytes!("../assets/web/app.js")),
+    ("scene.js", include_bytes!("../assets/web/scene.js")),
+    ("world.js", include_bytes!("../assets/web/world.js")),
+    ("world.json", include_bytes!("../assets/web/world.json")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),
     (
         "app.webmanifest",
@@ -69,6 +74,8 @@ pub struct Settings {
     pub devices: BTreeMap<String, String>,
     /// Name of an access log → Compose project, where they differ.
     pub logs: BTreeMap<String, String>,
+    /// Whether the list of countries is fetched (V-340).
+    pub countries: bool,
 }
 
 fn names(section: &toml::Table, key: &str, shown: &str) -> Result<BTreeMap<String, String>> {
@@ -94,7 +101,8 @@ fn names(section: &toml::Table, key: &str, shown: &str) -> Result<BTreeMap<Strin
 }
 
 /// The keys of `[web]`.
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 9] = [
+    "countries",
     "home",
     "enabled",
     "host",
@@ -125,6 +133,12 @@ pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
         Some(value) => value
             .as_bool()
             .ok_or_else(|| bad("enabled must be true or false."))?,
+    };
+    let countries = match section.get("countries") {
+        None => true,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| bad("countries must be true or false."))?,
     };
     let host = match section.get("host") {
         None => None,
@@ -198,6 +212,7 @@ pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
         home,
         devices,
         logs: names(section, "logs", shown)?,
+        countries,
     })
 }
 
@@ -226,6 +241,30 @@ pub fn dir(paths: &Paths) -> PathBuf {
     paths.state_dir().join("web")
 }
 
+/// Fetches a public text and hands it over line by line.
+pub type Fetch<'a> = &'a dyn Fn(&str, &mut dyn FnMut(&str)) -> Result<()>;
+
+/// The [`Fetch`] of the real world.
+///
+/// # Errors
+/// No connection, a status other than 200, or a text that is no UTF-8.
+pub fn fetch(url: &str, take: &mut dyn FnMut(&str)) -> Result<()> {
+    use std::io::BufRead as _;
+    let mut answer = crate::notify::agent(Duration::from_mins(5))
+        .get(url)
+        .call()
+        .map_err(|e| Error::failure(e.to_string()))?;
+    let status = answer.status().as_u16();
+    if status != 200 {
+        return Err(Error::failure(format!("HTTP {status}")));
+    }
+    let body = answer.body_mut().with_config().limit(1 << 28).reader();
+    for line in std::io::BufReader::new(body).lines() {
+        take(&line?);
+    }
+    Ok(())
+}
+
 /// What an update reads.
 pub struct Env<'a> {
     pub paths: &'a Paths,
@@ -236,6 +275,7 @@ pub struct Env<'a> {
     pub hostname: &'a str,
     pub now: i64,
     pub zone: &'a TimeZone,
+    pub fetch: Fetch<'a>,
 }
 
 /// The web server runs as another user: the directory and its files are
@@ -278,13 +318,23 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     }
     let store = store::Store::open(&env.paths.state_dir().join("web.db"))?;
     let found = stacks::read(env);
-    let log = caddy::follow(env, &store, &found)?;
+    let places = place::read(env);
+    let land = country::read(env);
+    let log = caddy::follow(env, &store, &found, &places)?;
     sample::record(env, &store, &found)?;
     store.summarize(env.now, env.zone)?;
     pack::tidy(&store, env.now)?;
     pack::anonymize(&store, env.now)?;
     renew_gate(env, &store)?;
-    let data = view::build(env, &store, &found, &log)?;
+    let outside = outside::record(env, &store, &found, &places, land.as_ref())?;
+    let seen = view::Seen {
+        found: &found,
+        log: &log,
+        places: &places,
+        land: land.as_ref(),
+        outside,
+    };
+    let data = view::build(env, &store, &seen)?;
     write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
     // The long view changes slowly and grows for years: a file of its own.
     let last = store.get("long").and_then(|t| t.parse::<i64>().ok());
@@ -295,7 +345,8 @@ pub fn update(env: &Env<'_>) -> Result<()> {
         write_public(&dir.join("long.json"), history.to_string().as_bytes())?;
         store.put("long", &env.now.to_string())?;
     }
-    Ok(())
+    // Last, because it can take a minute: the page is written already.
+    country::renew(env, &store)
 }
 
 #[cfg(test)]

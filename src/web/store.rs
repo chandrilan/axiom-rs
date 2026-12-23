@@ -157,6 +157,9 @@ impl Store {
                  t INTEGER NOT NULL, stack TEXT NOT NULL, src TEXT NOT NULL,
                  n INTEGER NOT NULL, failed INTEGER NOT NULL, bytes INTEGER NOT NULL,
                  PRIMARY KEY (t, stack, src)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS outside (
+                 t INTEGER NOT NULL, stack TEXT NOT NULL, kind TEXT NOT NULL, country TEXT NOT NULL,
+                 n INTEGER NOT NULL, PRIMARY KEY (t, stack, kind, country)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pos (
                  file TEXT PRIMARY KEY, inode INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",

@@ -4,6 +4,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## 0.14.0 (not released yet)
 
+### New
+- **Web:** The map is a scene in space: zones as plates, services as pillars, every point on an arc a real request in the colour of its answer. Turn, zoom, move, full screen; coming near a service shows its containers. The flat map stays for weak devices and on request. (V-340)
+- **Web:** The last night as a film over the map. (V-340)
+- **Web:** World map of the requests. The country of an address comes from the lists of the address registries, fetched as a whole once a month (57 MB, kept as 4 MB in `web-countries.bin`); `[web] countries = false` switches it off. (V-340)
+- **Web:** Who talks to the outside: connections that begin on the server, by service, kind (mail, DNS, web, federation) and country. (V-340)
+- **Web:** Requests, processor and temperature of the last hour as a moving picture at the top. (V-340)
+
 ### Changed
 - **Web:** Addresses of strangers are shortened to their network after 90 days (`203.0.113.0`, IPv6 `2001:db8::`); country and provider can still be found from it. Own devices keep theirs. (V-350)
 

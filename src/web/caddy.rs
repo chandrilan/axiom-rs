@@ -5,7 +5,7 @@
 //! What follows a `?` is dropped before anything is stored, and long or
 //! secret-looking parts of a path become `…`: both can hold access tokens.
 
-use super::place::{self, Place, Places};
+use super::place::{Place, Places};
 use super::store::{Request, Store};
 use super::{Env, Settings, stacks::Found};
 use crate::error::Result;
@@ -308,12 +308,11 @@ fn files(folder: &Path) -> Vec<(PathBuf, u64, u64)> {
 ///
 /// # Errors
 /// The database cannot be written.
-pub fn follow(env: &Env<'_>, store: &Store, found: &Found) -> Result<Outcome> {
+pub fn follow(env: &Env<'_>, store: &Store, found: &Found, places: &Places) -> Result<Outcome> {
     let mut outcome = Outcome::default();
-    let places = place::read(env);
     let rules = Rules {
         settings: env.settings,
-        places: &places,
+        places,
     };
     for folder in &env.settings.caddy_logs {
         let folder = env

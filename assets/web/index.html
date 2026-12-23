@@ -25,9 +25,12 @@
 </div></header>
 <main>
 <div class="wrap" id="live" data-v="live">
+<div class="pulsebox"><canvas id="pulse" role="img" aria-label="Requests, processor and temperature of the last hour"></canvas><p id="pread"></p></div>
 <div class="top"><div><h1 id="headline">Reading the state of the server</h1><p class="dim" id="subline"></p></div><div class="facts" id="facts"></div></div>
 <ul id="problems" class="rows"></ul>
-<div class="stage"><div class="mapbox"><div class="chips" id="layers" role="group" aria-label="Connections shown"></div><div id="map"></div></div><aside id="panel"></aside></div>
+<div class="stage" id="stage"><div class="mapbox"><div class="bar"><div class="chips" id="layers" role="group" aria-label="Connections shown"></div><div class="tools" id="tools" role="group" aria-label="Map"></div></div><div id="map"></div>
+<div class="film" id="film"><button id="play" class="main"></button><input type="range" id="scrub" min="0" max="1000" value="1000" aria-label="Time of the night"><span id="stime"></span><button id="tonow">Now</button></div>
+<p class="legend" id="legend"></p></div><aside id="panel"></aside></div>
 </div>
 <section class="wrap" id="traffic" data-v="traffic">
 <div class="head"><div><h2 id="th">Traffic</h2><p>From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.</p></div><div class="facts" id="tfacts"></div></div>
@@ -39,6 +42,10 @@
 <div class="grid2"><div><h3 class="gap">What fails</h3><p class="dim">The same path with the same answer is one line. Seven days.</p><ul class="rows" id="errors"></ul></div>
 <div><h3 class="gap">What is slow</h3><p class="dim">Typical time per path in 24 hours, asked for at least three times.</p><ul class="rows" id="slowest"></ul></div></div>
 </section>
+<section class="wrap" id="world" data-v="traffic"><div class="head"><div><h2 id="wh"></h2><p>By the lists of the address registries, which lie on the server. No address is looked up elsewhere.</p></div><div class="chips" id="wwhat"></div></div>
+<div class="box worldbox"><div><svg id="wmap" role="img" aria-label="Requests by country"></svg><p id="wtip" role="status"></p></div><ul id="wtop" class="ranks"></ul></div></section>
+<section class="wrap" id="outw" data-v="traffic"><div class="head"><div><h2>Who talks to the outside</h2><p>Connections that began here, open at this moment, and the most at the same time in 24 hours.</p></div></div>
+<p id="onote" class="dim" hidden>The kernel does not show its table of connections, so only open TCP connections of the containers are counted, without DNS.</p><ul id="olist" class="rows"></ul></section>
 <section class="wrap" id="longt" data-v="traffic"><div class="head"><div><h2>Every day since the beginning</h2><p id="ltcap"></p></div><div class="chips" id="lts"></div></div><div class="box"><svg id="ltc" class="lchart" role="img" aria-label="Requests per day"></svg></div></section>
 <section class="wrap" id="day" data-v="machine">
 <div class="head"><div><h2>One day, everything on one axis</h2><p>Move over it: what happened at the same moment stands in one line.</p></div></div>
@@ -47,7 +54,7 @@
 <section class="wrap" id="conclusions" data-v="live"><div class="head"><div><h2>What AXIOM works out from it</h2><p>Calculated from the data on this page. Nothing here sends an alert or changes anything.</p></div></div><div id="ins"></div></section>
 <section class="wrap" id="night" data-v="night">
 <div class="head"><div><h2 id="nh">Last night</h2><p id="ncap"></p></div><button id="replay" class="main">Replay on the map</button></div>
-<div class="box"><div id="nrows"></div><div class="nr"><label for="scrub" id="stime">Now</label><input type="range" id="scrub" min="0" max="100" value="100"><button id="tonow">Now</button></div></div>
+<div class="box"><div id="nrows"></div></div>
 <h3 class="gap">The last nights</h3><div id="strip"></div><p class="dim" id="cell">Select a night to see how it went.</p>
 <h3 class="gap">How long every step takes</h3><div id="durs"></div>
 </section>
@@ -60,6 +67,8 @@
 </main>
 <noscript><p class="wrap">This page needs JavaScript.</p></noscript>
 <script src="lang.js"></script>
+<script src="scene.js"></script>
 <script src="app.js"></script>
+<script src="world.js"></script>
 </body>
 </html>

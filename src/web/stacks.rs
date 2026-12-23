@@ -80,10 +80,59 @@ impl Stack {
     }
 }
 
+/// What only `docker inspect` knows about a container.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detail {
+    pub id: String,
+    /// The first process; 0 if it does not run.
+    pub pid: u32,
+    /// How often Docker started it again by itself.
+    pub restarts: u32,
+    /// It ended because it ran out of memory.
+    pub oom: bool,
+    /// When it was started (epoch).
+    pub started: Option<i64>,
+    pub host_network: bool,
+    pub addresses: Vec<String>,
+}
+
+/// Only named fields: the full answer holds the environment and so secrets.
+const DETAIL: &str = "{{.Name}}|{{.Id}}|{{.State.Pid}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.HostConfig.NetworkMode}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}";
+
+/// Reads the lines of [`DETAIL`]; an unknown line is left out.
+fn details(text: &str) -> BTreeMap<String, Detail> {
+    text.lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split('|').collect();
+            let [name, id, pid, restarts, oom, started, network, ips] = parts.as_slice() else {
+                return None;
+            };
+            Some((
+                name.trim_start_matches('/').to_owned(),
+                Detail {
+                    id: (*id).to_owned(),
+                    pid: pid.parse().ok()?,
+                    restarts: restarts.parse().ok()?,
+                    oom: *oom == "true",
+                    started: started
+                        .parse::<jiff::Timestamp>()
+                        .ok()
+                        .map(jiff::Timestamp::as_second)
+                        .filter(|t| *t > 0),
+                    host_network: *network == "host",
+                    addresses: ips.split_whitespace().map(str::to_owned).collect(),
+                },
+            ))
+        })
+        .collect()
+}
+
 /// Everything about the containers.
 #[derive(Clone, Debug, Default)]
 pub struct Found {
     pub stacks: BTreeMap<String, Stack>,
+    /// By name of the container; empty if Docker did not tell.
+    pub details: BTreeMap<String, Detail>,
     /// From, to, kind (`traffic` or `needs`).
     pub links: BTreeSet<(String, String, &'static str)>,
     /// Docker did not answer or in an unknown format.
@@ -202,6 +251,20 @@ pub fn links(
     links
 }
 
+fn inspect(env: &Env<'_>, stacks: &BTreeMap<String, Stack>) -> BTreeMap<String, Detail> {
+    let mut args = vec!["inspect", "--type", "container", "--format", DETAIL];
+    let names = stacks.values().flat_map(|s| &s.containers);
+    args.extend(names.map(|c| c.name.as_str()));
+    if args.len() == 5 {
+        return BTreeMap::new();
+    }
+    // A container that is gone by now makes the status 1; the rest counts.
+    env.runner
+        .run(&Command::new("docker", &args, Duration::from_secs(20)))
+        .map(|out| details(&out.stdout))
+        .unwrap_or_default()
+}
+
 /// Reads the containers; adds what the configuration knows and Docker does
 /// not show (a project that was taken down).
 #[must_use]
@@ -224,6 +287,7 @@ pub fn read(env: &Env<'_>) -> Found {
             return found;
         }
     }
+    found.details = inspect(env, &found.stacks);
     let services = crate::lists::service_defs_of(env.paths).unwrap_or_default();
     for service in &services {
         let Some(file) = &service.compose else {
@@ -291,4 +355,24 @@ pub fn second_copy(env: &Env<'_>) -> (Option<i64>, Option<String>) {
             "status",
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_details_of_a_container_are_read_by_field() {
+        let all = details(
+            "/app|abc|4711|3|false|2026-12-23T02:10:11.123456789Z|app_default|172.20.0.5  172.21.0.2 2001:db8::5 \n\
+             /old|def|0|0|true|0001-01-01T00:00:00Z|host| \nError: no such container\n",
+        );
+        let app = &all["app"];
+        assert_eq!((app.pid, app.restarts, app.oom), (4711, 3, false));
+        assert_eq!(app.started, Some(1_797_991_811));
+        assert_eq!(app.addresses, ["172.20.0.5", "172.21.0.2", "2001:db8::5"]);
+        let old = &all["old"];
+        assert_eq!((old.started, old.oom, old.host_network), (None, true, true));
+        assert_eq!(all.len(), 2);
+    }
 }

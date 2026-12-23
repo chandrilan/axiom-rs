@@ -1,6 +1,8 @@
 //! `data.json`: everything the page shows, from named fields only.
 
 use super::caddy::Outcome;
+use super::country::Countries;
+use super::place::{Place, Places};
 use super::stacks::{self, Found};
 use super::store::{BIN, CLASSES, Store, failed, quantile};
 use super::{Env, Settings};
@@ -14,10 +16,19 @@ use std::path::{Path, PathBuf};
 
 /// Raised when a field changes its meaning: an open page then loads itself
 /// again.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 const DAY: i64 = 86_400;
 /// How often the running versions are asked for (a call per program).
 const VERSIONS_EVERY: i64 = 900;
+
+/// What an update found out before the snapshot is built.
+pub struct Seen<'a> {
+    pub found: &'a Found,
+    pub log: &'a Outcome,
+    pub places: &'a Places,
+    pub land: Option<&'a Countries>,
+    pub outside: Value,
+}
 
 fn rounded(value: f64) -> Value {
     let shown = if value.abs() >= 100.0 {
@@ -199,7 +210,7 @@ fn versions(env: &Env<'_>, store: &Store) -> Result<Value> {
 }
 
 /// The rows of a query as lists of JSON values.
-fn rows(
+pub(super) fn rows(
     store: &Store,
     sql: &str,
     parameters: &[&dyn rusqlite::ToSql],
@@ -300,7 +311,80 @@ fn closer(env: &Env<'_>, store: &Store, start: i64) -> Result<Value> {
     Ok(json!({"before": before, "slowest": slowest, "errors": errors, "addresses": addresses}))
 }
 
-fn traffic(env: &Env<'_>, store: &Store, log: &Outcome) -> Result<Value> {
+/// The single requests of the last minutes, which the map plays as they
+/// were: time, origin, answer, project, country.
+fn played(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Vec<Vec<Value>>> {
+    let mut list = rows(
+        store,
+        "SELECT t, src, verdict, stack, ip FROM req WHERE t >= ?1 ORDER BY t DESC LIMIT 1500",
+        &[&(env.now - 180)],
+        5,
+    )?;
+    for row in &mut list {
+        row[4] = json!(country(seen, row[4].as_str().unwrap_or("")));
+    }
+    list.reverse();
+    Ok(list)
+}
+
+/// `home`, a country, or empty if it is not known.
+fn country<'a>(seen: &Seen<'a>, ip: &str) -> &'a str {
+    if seen.places.of(ip) == Place::Outside {
+        seen.land.and_then(|l| l.of(ip)).unwrap_or("")
+    } else {
+        "home"
+    }
+}
+
+/// Requests per country: all, failed, attack attempts, addresses.
+fn world(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
+    if seen.land.is_none() {
+        return Ok(Value::Null);
+    }
+    let mut spans = serde_json::Map::new();
+    for (name, days) in [("day", 1), ("week", 7)] {
+        let mut sums: BTreeMap<&str, [i64; 4]> = BTreeMap::new();
+        for row in rows(
+            store,
+            "SELECT ip, COUNT(*), SUM(verdict = 'failed'), SUM(src = 'scanner') FROM req
+             WHERE t >= ?1 AND src != 'server' GROUP BY ip",
+            &[&(env.now - days * DAY)],
+            4,
+        )? {
+            let sum = sums
+                .entry(country(seen, row[0].as_str().unwrap_or("")))
+                .or_default();
+            for (i, slot) in sum.iter_mut().take(3).enumerate() {
+                *slot += row[i + 1].as_i64().unwrap_or(0);
+            }
+            sum[3] += 1;
+        }
+        spans.insert(name.to_owned(), json!(sums));
+    }
+    Ok(Value::Object(spans))
+}
+
+/// The last hour by minute for the moving picture at the top: requests,
+/// failed ones, processor, temperature.
+fn pulse(env: &Env<'_>, store: &Store) -> Result<Value> {
+    let from = env.now - env.now.rem_euclid(60) - 3600;
+    let requests = rows(
+        store,
+        "SELECT (t - ?1) / 60, COUNT(*), SUM(verdict = 'failed') FROM req WHERE t >= ?1 GROUP BY 1",
+        &[&from],
+        3,
+    )?;
+    let lines = rows(
+        store,
+        "SELECT k, (t - ?1) / 60, v FROM sample WHERE t >= ?1 AND k IN ('cpu', 'temp.cpu') ORDER BY t",
+        &[&from],
+        3,
+    )?;
+    Ok(json!({"from": from, "requests": requests, "lines": lines}))
+}
+
+fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
+    let log = seen.log;
     if env.settings.caddy_logs.is_empty() {
         return Ok(Value::Null);
     }
@@ -395,6 +479,7 @@ fn traffic(env: &Env<'_>, store: &Store, log: &Outcome) -> Result<Value> {
         "days": days, "tail": tail, "programs": programs, "before": looked["before"], "slowest": looked["slowest"], "errors": looked["errors"], "guests": guests, "addresses": looked["addresses"],
         "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,
         "all": times(store, "'all'", start)?,
+        "played": played(env, store, seen)?, "world": world(env, store, seen)?,
         "logs": log.logs, "unread": log.unread, "unknown": log.unknown,
     }))
 }
@@ -470,7 +555,8 @@ pub fn long(env: &Env<'_>, store: &Store) -> Result<Value> {
 ///
 /// # Errors
 /// The database cannot be read.
-pub fn build(env: &Env<'_>, store: &Store, found: &Found, log: &Outcome) -> Result<Value> {
+pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
+    let found = seen.found;
     let night = crate::nightly::state::read(env.paths);
     let (copied, copy) = stacks::second_copy(env);
     let journal: Vec<Value> = events(env, "", 3)
@@ -512,8 +598,10 @@ pub fn build(env: &Env<'_>, store: &Store, found: &Found, log: &Outcome) -> Resu
         "jobs": jobs(env),
         "versions": versions(env, store)?,
         "journal": journal,
-        "traffic": traffic(env, store, log)?,
+        "traffic": traffic(env, store, seen)?,
         "measured": measured(env, store)?,
+        "pulse": pulse(env, store)?,
+        "outside": seen.outside,
     }))
 }
 

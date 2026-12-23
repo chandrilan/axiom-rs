@@ -3,7 +3,7 @@
 'use strict';
 {
 const { t: tr, loc } = AX;
-const FORMAT = 4;
+const FORMAT = 5;
 const $ = id => document.getElementById(id);
 const make = ns => (tag, attrs, ...kids) => {
   const e = ns ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
@@ -33,7 +33,7 @@ const stamp = t => (D.at - t < 64800 && t <= D.at ? '' : date(t) + ', ') + clock
 const long = x => x >= 172800 ? tr`${Math.round(x / 86400)} days` : x >= 7200 ? Math.round(x / 3600) + ' h' : x >= 120 ? Math.round(x / 60) + ' min' : Math.round(x) + ' s';
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
 const middle = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
-const NAMES = { 'nextcloud-aio': 'Nextcloud', mas: 'MAS', searxng: 'SearXNG', mariadb: 'MariaDB', postgres: 'PostgreSQL', wordpress: 'WordPress', system: 'System disk', data: 'Data disk', backup: 'Backup disk', pi: 'Second copy', net: 'Internet' };
+const NAMES = { 'nextcloud-aio': 'Nextcloud', mas: 'MAS', searxng: 'SearXNG', mariadb: 'MariaDB', postgres: 'PostgreSQL', wordpress: 'WordPress', system: 'System disk', data: 'Data disk', backup: 'Backup disk', pi: 'Second copy', net: 'Internet', home: 'At home' };
 const nice = id => id.endsWith('/db') ? tr`${nice(id.slice(0, -3))} DB` : (NAMES[id] && tr(NAMES[id])) || id.split('-').map(w => NAMES[w] || w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 const SRC = { server: 'Server itself', home: 'At home', device: 'Named devices', browser: 'Outside: browsers', app: 'Outside: apps', other: 'Outside: other programs', matrix: 'Matrix federation', bot: 'Bots', scanner: 'Attack attempts' };
 const WHY = {
@@ -52,6 +52,7 @@ const VER = { ok: ['Answered', 'var(--traffic)'], login: ['Sent to login', 'var(
 const CODE = { ok: '2xx, 3xx', login: '→ Authelia', missing: '404, 410', refused: '401, 403, 429', aborted: '0, 499', failed: '5xx' };
 const STATE = { up: ['--good', 'Running'], part: ['--warn', 'Partly running'], down: ['--bad', 'Stopped'], sick: ['--bad', 'Unhealthy'], starting: ['--warn', 'Starting'], unknown: ['--dim', 'Unknown'] };
 const ICON = {
+  house: ['M4 11 12 4l8 7', 'M6 10v10h12V10M10 20v-6h4v6'],
   net: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'], proxy: ['M4 7h16M4 12h16M4 17h16M8 4v16'],
   lock: ['M6 11h12v9H6Z', 'M8 11V8a4 4 0 0 1 8 0v3'], cloud: ['M7 18a4 4 0 0 1 0-8 6 6 0 0 1 11-1 4.500 4.500 0 0 1 0 9Z'], photo: ['M3 5h18v14H3Z', 'm4 18 6-5 3 2 4-4 4 4'],
   chat: ['M4 5h16v11H11l-5 4v-4H4Z'], page: ['M3 4h18v16H3Z', 'M3 9h18'], key: ['M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z', 'm11 12 8-8M16 7l3 3'], search: ['M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z', 'm15 15 5 5'],
@@ -62,21 +63,28 @@ const icon = n => n.kind || (Object.entries({ nextcloud: 'cloud', immich: 'photo
 let long_ = null, view = 'live', hide = false, svc = '';
 const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
 const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const extra = {};
+AX.on = (v, f) => (extra[v] ??= []).push(f);
+AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N };
+const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, sim = null, playing = false, night = null;
 
 // ---- the parts of the map
 let N = [], L = [];
-const ZONES = [['net', 'Internet'], ['proxy', 'Entrance'], ['auth', 'Login'], ['app', 'Services'], ['db', 'Databases'], ['disk', 'Disks'], ['off', 'Off-site']];
+const ZONES = [['net', 'Origin'], ['proxy', 'Entrance'], ['auth', 'Login'], ['app', 'Services'], ['db', 'Databases'], ['disk', 'Disks'], ['off', 'Off-site']];
 const GROW = { system: 'root', data: 'raid', backup: 'backup' };
 const lastUse = id => { const g = D.growth[GROW[id]]; return g?.length ? g.at(-1)[1] / 10 : null };
 const problems = () => D.problems.filter(p => !p.key.startsWith('versions:'));
 const shape = () => {
   const stacks = D.map.stacks, proxy = D.map.proxy, isAuth = x => /authelia|authentik|keycloak/.test(x.id), T = D.traffic;
   const req = id => T ? sum(T.flows.filter(f => f[2] === id), f => f[3]) : 0, stateOf = c => c.every(x => x.state === 'up') ? 'up' : c.every(x => x.state === 'down') ? 'down' : 'part';
-  N = [{ id: 'net', zone: 'net', kind: 'net', state: 'up', sub: T ? tr`${num(sum(T.flows, f => f[3]))} requests` : 'outside' }]; L = [['net', proxy, 'traffic']];
+  const HOME = ['server', 'home', 'device'], from = inside => T ? sum(T.flows.filter(f => HOME.includes(f[0]) === inside), f => f[3]) : 0;
+  N = [{ id: 'net', zone: 'net', kind: 'net', state: 'up', sub: T ? tr`${num(from(false))} requests` : 'outside' }]; L = [['net', proxy, 'traffic']];
+  if (from(true)) { N.push({ id: 'home', zone: 'net', kind: 'house', state: 'up', sub: tr`${num(from(true))} requests` }); L.push(['home', proxy, 'traffic']) }
   for (const x of stacks) {
     const auth = isAuth(x), own = x.containers.filter(c => c.store && !x.store), main = x.containers.filter(c => !own.includes(c)), gone = x.containers.filter(c => c.state !== 'up').length;
-    N.push({ ...x, zone: x.id === proxy ? 'proxy' : auth ? 'auth' : x.store ? 'db' : 'app', kind: x.id === proxy ? 'proxy' : auth ? 'lock' : x.store ? 'db' : null, state: x.containers.length ? x.state : 'down',
+    N.push({ ...x, zone: x.id === proxy ? 'proxy' : auth ? 'auth' : x.store ? 'db' : 'app', load: x.id === proxy ? sum(T?.flows || [], f => f[3]) / 3 : req(x.id), kind: x.id === proxy ? 'proxy' : auth ? 'lock' : x.store ? 'db' : null, state: x.containers.length ? x.state : 'down',
       sub: x.state !== 'up' || !x.containers.length ? (x.containers.length ? tr`${gone} of ${x.containers.length} missing` : 'taken down') : x.id !== proxy && req(x.id) ? tr`${num(req(x.id))} requests` : x.containers.length === 1 ? 'running' : tr`${x.containers.length} containers` });
     const disk = (id, list) => { if (list.some(c => c.data)) L.push([id, 'data', 'needs']); else if (list.length && list.every(c => c.store)) L.push([id, 'system', 'needs']) };
     disk(x.id, main);
@@ -92,24 +100,62 @@ const shape = () => {
   const doors = D.doors || Object.fromEntries([...sent].filter(id => id !== auth && id !== proxy).map(id => [id, { login: auth, behind: [], open: true }]));
   for (const n of N) if (doors[n.id]) { n.door = doors[n.id]; L.push([n.door.login, n.id, 'traffic']) }
   L.push(...D.map.links.filter(l => !(l[0] === proxy && doors[l[1]] && !doors[l[1]].open)), ['system', 'backup', 'backup'], ['data', 'backup', 'backup'], ['backup', 'pi', 'backup']);
+  for (const id of new Set(D.outside.now.map(o => o[0]))) L.push([id === 'server' ? 'home' : id, 'net', 'out']);
   const has = new Set(N.map(n => n.id)), seen = new Set();
   L = L.filter(l => has.has(l[0]) && has.has(l[1]) && !seen.has(l.slice(0, 2).join()) && seen.add(l.slice(0, 2).join()));
   if (!has.has(sel)) sel = (N.find(n => n.state === 'down' || n.state === 'part') || N.filter(n => n.zone === 'app').sort((a, b) => req(b.id) - req(a.id))[0] || N[0]).id;
   if (T) for (const l of L) if (l[2] === 'traffic') {
     // With two ways the logs do not say who took which; both are drawn thinner.
-    l[3] = l[0] === 'net' ? sum(T.flows, f => f[3]) : req(l[1]) / (doors[l[1]]?.open ? 2 : 1);
+    l[3] = l[0] === 'net' || l[0] === 'home' ? from(l[0] === 'home') : req(l[1]) / (doors[l[1]]?.open ? 2 : 1);
   }
 };
 const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
+// In space where the device can do it, flat otherwise or on request.
+let scene = null, flat = calmed() || kept('axiom-flat') === '1', played = 0, lastPlayed = 0;
+const nodeButton = n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub));
+const away = n => sim !== null && (awayAt(sim) || []).includes(n.id);
+const look3 = {
+  node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n) || AX.away?.has(n.id), color: `var(${STATE[n.state][0]})` }),
+  link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: sim !== null ? /backup/.test(during()?.name) && l.b === 'backup' : l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
+  state: x => `var(${(STATE[x] || STATE.unknown)[0]})`,
+};
+const shownLink = (k, a, b) => layer === 'all' ? k !== 'out' || a === sel || b === sel : layer === k;
+const space = zones => {
+  if (flat || !$('map').clientWidth) return false;
+  if (!scene) {
+    $('map').className = 'space';
+    try { scene = AXScene.create($('map'), { label: nodeButton, pick: id => pick(id), calm: calmed(), force: kept('axiom-flat') === '0', busy: () => playing, weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
+    if (!scene) { flat = true; return false }
+    played = 0;
+  }
+  scene.set(zones.map(([z, t, l]) => [z, tr(t), l]), L.map(([a, b, kind, n]) => ({ a, b, kind, w: Math.sqrt(n || 0) / 26 })), look3);
+  play(); return true;
+};
+// Every point is a real request, played as far apart as they came.
+const routeOf = (src, verdict, stack) => {
+  const from = ['server', 'home', 'device'].includes(src) ? 'home' : 'net', proxy = D.map.proxy, door = D.doors?.[stack] || N.find(n => n.id === stack)?.door;
+  if (verdict === 'login' && door) return [from, proxy, door.login];
+  return [from, proxy, door && !door.open && door.login, stack !== proxy && stack].filter(id => id && N.some(n => n.id === id));
+};
+const send = (list, zero) => { for (const [t, src, verdict, stack] of list) { const path = routeOf(src, verdict, stack); if (path.length > 1) scene.send(path, verdict === 'ok' ? 'foam' : VER[verdict][1], performance.now() + Math.max(0, t - zero + Math.random()) * 1000) } };
+AX.request = r => { if (scene && sim === null && view === 'live' && !document.hidden) { send([r], r[0]); scene.wake() } };
+const play = () => {
+  if (!D.traffic || played === D.at || sim !== null || AX.streaming) return;
+  played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); scene.wake();
+};
+const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), h('button', { 'data-t': 'flat', 'data-k': 't:flat' }, flat ? 'In space' : 'Flat'), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
+const legend = () => put('legend', D.traffic && scene && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0]))], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
+  if (space(zones)) { tools(); legend(); return paint() }
+  tools(); legend(); $('map').className = 'flat';
   const split = l => l.length > 7 ? [l.filter((_, i) => i % 2 === 0), l.filter((_, i) => i % 2)] : [l];
   $('map').style.setProperty('--cols', zones.map(z => `minmax(0,${split(z[2]).length}fr)`).join(' '));
-  put('map', s('svg', { 'aria-hidden': 'true' }), zones.map(([z, title, list]) => h('div', { class: 'zone z-' + z }, h('h3', {}, title), h('div', { class: 'cols' }, split(list).map(c => h('div', { class: 'col' }, c.map(n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub)))))))));
+  put('map', s('svg', { 'aria-hidden': 'true' }), zones.map(([z, title, list]) => h('div', { class: 'zone z-' + z }, h('h3', {}, title), h('div', { class: 'cols' }, split(list).map(c => h('div', { class: 'col' }, c.map(nodeButton)))))));
   wires();
 };
 const wires = () => {
-  if (!$('map').clientWidth) return;
+  if (scene || !$('map').clientWidth) return;
   const map = $('map'), svg = map.querySelector('svg');
   if (!svg) return;
   const r = map.getBoundingClientRect(), tall = innerWidth <= 860;
@@ -123,11 +169,14 @@ const wires = () => {
   }));
   paint();
 };
+const awayAt = t => (D.away || []).filter(a => a[0] && t >= a[1] && t < a[2]).map(a => a[0]);
 const during = () => sim === null || !night ? null : night.steps.find(x => sim >= x.start && sim < x.end);
 const paint = () => {
   if (!$('map').childElementCount) return;
-  const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies']];
+  const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies'], ['out', 'Outwards']];
   put('layers', LAY.map(([k, t]) => h('button', { 'data-y': k, 'data-k': 'y:' + k, 'aria-pressed': String(layer === k), css: { '--c': `var(--${k})` } }, k !== 'all' && h('i'), t)));
+  $('film').hidden = !night; $('play').textContent = tr(playing ? 'Pause' : 'Play the night');
+  if (scene) { scene.night(sim === null ? 0 : 1); scene.restyle(); return headline(during()) }
   for (const n of N) {
     const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);
     if (!e) continue;
@@ -140,7 +189,7 @@ const paint = () => {
   for (const [a, b, k] of L) {
     const g = $('map').querySelector(`[data-l="${CSS.escape(a + '|' + b)}"]`);
     if (!g) continue;
-    const off = layer !== 'all' && layer !== k, dead = [a, b].some(i => ['down'].includes(N.find(n => n.id === i).state));
+    const off = !shownLink(k, a, b), dead = [a, b].some(i => ['down'].includes(N.find(n => n.id === i).state));
     const hot = sim !== null ? busy && b === 'backup' : a === sel || b === sel;
     g.children[0].setAttribute('class', 'wire' + (off ? ' off' : '') + (hot ? ' hot' : '') + (dead ? ' dead' : ''));
     g.children[1].setAttribute('class', 'flow' + (off || (k === 'backup' && !hot) ? ' off' : '') + (dead ? ' dead' : ''));
@@ -172,6 +221,7 @@ const panel = () => {
   if (now['mem:' + n.id] !== undefined) rows.push(['RAM', ram(now['mem:' + n.id])]);
   if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
   if (n.id === 'pi') rows.push(['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
+  const outs = D.outside.now.filter(o => o[0] === (n.id === 'home' ? 'server' : n.id)); if (outs.length) rows.push(['Connections to the outside', num(sum(outs, o => o[3]))]);
   if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
   const con = [...new Set(L.filter(l => l[0] === sel || l[1] === sel).map(l => l[0] === sel ? l[1] : l[0]))];
   put('panel', h('div', {}, h('h2', {}, nice(n.id)), h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), n.disk && n.state === 'part' ? 'Nearly full' : n.disk && n.state === 'up' ? 'Mounted' : STATE[n.state][1])),
@@ -183,7 +233,7 @@ const pick = (id, jump) => { sel = id; paint(); panel(); if (jump) go('live'); e
 
 // ---- traffic
 let G = null, dots = [], seen = false, last = 0;
-const cv = $('river'), cx = cv.getContext('2d'), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const cv = $('river'), cx = cv.getContext('2d'), calm = calmed();
 const flows = () => { const a = (win === 'day' ? D.traffic.flows : D.traffic.hour).filter(f => !hide || f[0] !== 'server'), big = Object.entries(a.reduce((m, f) => (m[f[2]] = (m[f[2]] || 0) + f[3], m), {})).sort((x, y) => y[1] - x[1]).slice(0, 11).map(x => x[0]); return a.map(f => ({ src: f[0], v: f[1], s: big.includes(f[2]) ? f[2] : '*', n: f[3], b: f[4] })) };
 const fits = f => Object.keys(F).every(k => k === 'ip' || !F[k] || f[k] === F[k]);
 let PAL = {};
@@ -327,7 +377,7 @@ let runs = [];
 const nights = () => {
   const m = new Map(); for (const [run, name, status, a, b] of D.nights) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name, status, start: a, end: b }) }
   runs = [...m.values()].map(r => ({ ...r, start: Math.min(...r.steps.map(x => x.start)), end: Math.max(...r.steps.map(x => x.end)) })).sort((a, b) => a.start - b.start);
-  night = runs.at(-1) || null; $('replay').hidden = $('scrub').parentElement.hidden = !night;
+  night = runs.at(-1) || null; $('replay').hidden = !night;
   if (!night) { $('nh').textContent = tr('No night yet'); return }
   const took = night.end - night.start, mid = middle(runs.map(r => r.end - r.start));
   $('nh').textContent = tr`The night of ${date(night.start)} took ${long(took)}`;
@@ -346,7 +396,26 @@ const durations = () => {
   }));
 };
 const bars = () => { const t = Math.max(1, night.end - night.start); put('nrows', night.steps.map(x => h('div', { class: 'nr' }, h('span', {}, x.name), h('div', { class: 'track' }, h('i', { class: (x.status ? 'bad ' : '') + (sim !== null && sim >= x.start && sim < x.end ? 'live' : ''), css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
-const seek = p => { sim = p >= 100 || !night ? null : Math.round(night.start + (night.end - night.start) * p / 100); $('scrub').value = p; $('stime').textContent = sim === null ? tr('Now') : clock(sim); if (night) bars(); paint() };
+const seek = p => { sim = p >= 1000 || !night ? null : Math.round(night.start + (night.end - night.start) * p / 1000); $('scrub').value = p; $('stime').textContent = sim === null ? tr('Now') : clock(sim); if (night && view === 'night') bars(); paint() };
+// The night as a film: the light goes down, what a step moves travels, and
+// the requests of that time pass as often as they did, as far as known.
+const FLOWS = { backup: [['data', 'backup'], ['system', 'backup']], 'aio-backup': [['data', 'backup']], timeshift: [['system', 'backup']], pull: [['net', 'home']], 'image-pull': [['net', 'home']] };
+const film = async () => {
+  if (playing) { playing = false; return paint() }
+  if (!night) return; go('live', true); playing = true; scene?.clear(); let p = sim === null ? 0 : +$('scrub').value, old = performance.now(), due = 0, share = 0, drawn = -1;
+  const T = D.traffic, pool = T?.flows || [], all = sum(pool, f => f[3]), length = Math.max(1, night.end - night.start), bins = new Map((T?.bins || []).map(b => [b[0], b[1]]));
+  while (playing && p < 1000) {
+    const now = await new Promise(f => setTimeout(() => f(performance.now()), 50)), dt = Math.min(200, now - old); old = now; if (!playing) break; p += dt / 1000 * (1000 / 40);
+    if (Math.floor(p) !== drawn) { drawn = Math.floor(p); seek(Math.min(1000, p)) }
+    if (!scene || sim === null) continue;
+    const st = during(); due += dt;
+    if (st && due > 160) { due = 0; for (const path of FLOWS[st.name] || []) scene.send(path, st.status ? 'bad' : 'backup', now, 'work') }
+    share += (bins.get(sim - sim % 300) || 0) / 300 * (length / 40) * dt / 1000 * .1;
+    for (; share > 1 && all; share--) { let r = Math.random() * all; const f = pool.find(x => (r -= x[3]) <= 0) || pool[0], path = routeOf(f[0], f[1], f[2]); if (path.length > 1) scene.send(path, f[1] === 'ok' ? 'foam' : VER[f[1]][1], now) }
+    scene.wake();
+  }
+  const done = playing; playing = false; if (done) { seek(1000); played = 0 } paint();
+};
 
 // ---- storage, machine, values
 const storage = () => {
@@ -416,7 +485,7 @@ const values = () => {
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
 const VIEWS = ['live', 'traffic', 'storage', 'machine', 'night', 'measured'];
 // Only what is seen is drawn: hidden parts have no size.
-const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'traffic') { traffic(); history_() } if (view === 'machine') { memory(); day(); machine(); history_() } if (view === 'night') nights(); if (view === 'storage') storage(); if (view === 'measured') values() };
+const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'traffic') { traffic(); history_() } if (view === 'machine') { memory(); day(); machine(); history_() } if (view === 'night') nights(); if (view === 'storage') storage(); if (view === 'measured') values(); for (const f of extra[view] || []) f(D, view) };
 const show = () => {
   // #live/nextcloud opens the overview with this service.
   const [v, id] = location.hash.slice(1).split('/'); view = VIEWS.includes(v) ? v : 'live';
@@ -424,22 +493,28 @@ const show = () => {
   for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + view) { a.setAttribute('aria-current', 'page'); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } else a.removeAttribute('aria-current');
   if (D) { if (id && N.some(n => n.id === id)) sel = id; headline(during()); paintView() }
 };
-const go = v => { if (view !== v) { history.pushState(null, '', '#' + v); show() } scrollTo(0, 0) };
+const go = (v, stay) => { if (view !== v) { history.pushState(null, '', '#' + v); show() } if (!stay) scrollTo(0, 0) };
 addEventListener('hashchange', () => { show(); scrollTo(0, 0) });
 addEventListener('popstate', show);
 const render = () => { shape(); lanes(); nights(); show() };
 try { hide = localStorage.getItem('axiom-hide') === '1' } catch { /* no storage */ }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !D) return; const d = b.dataset;
-  if (d.n) pick(d.n); else if (d.go) pick(d.go, true); else if (d.svc !== undefined) { svc = d.svc; months() } else if (d.y) { layer = d.y; paint() }
+  if (d.n) pick(d.n); else if (d.t) tool(d.t); else if (d.go) pick(d.go, true); else if (d.svc !== undefined) { svc = d.svc; months() } else if (d.y) { layer = d.y; paint() }
   else if (d.w) { if (d.w === 'clear') F = {}; else if (d.w === 'hide') { hide = !hide; keep('axiom-hide', hide ? '1' : ''); if (hide && F.src === 'server') F = {} } else win = d.w; traffic() }
   else if (d.f) { const i = d.f.indexOf(':'), k = d.f.slice(0, i), v = d.f.slice(i + 1); F = { ...F, [k]: F[k] === v ? '' : v, ip: '' }; traffic() }
   else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }
   else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }
 });
 $('scrub').oninput = e => { playing = false; seek(+e.target.value) };
-$('tonow').onclick = () => { playing = false; seek(100) };
-$('replay').onclick = async () => { if (playing) { playing = false; return } playing = true; $('replay').textContent = tr('Stop'); go('live'); for (let p = 0; p < 100 && playing; p++) { seek(p); await new Promise(r => setTimeout(r, 140)) } if (playing) seek(100); playing = false; $('replay').textContent = tr('Replay on the map') };
+$('tonow').onclick = () => { playing = false; seek(1000) };
+$('replay').onclick = () => { playing = false; sim = null; film() }; $('play').onclick = film;
+document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.remeasure() } });
+const tool = k => {
+  if (k === 'in' || k === 'out') scene.zoom(k === 'in' ? .8 : 1.25); else if (k === 'home') scene.reset();
+  else if (k === 'flat') { flat = !flat; keep('axiom-flat', flat ? '1' : '0'); if (flat && scene) { scene.stop(); scene = null } $('map').replaceChildren(); drawMap() }
+  else if (document.fullscreenElement) document.exitFullscreen(); else $('stage').requestFullscreen();
+};
 $('dayc').onpointermove = e => { if (!D) return; const r = $('dayc').getBoundingClientRect(); at = Math.max(0, Math.min(95, Math.floor((e.clientX - r.left) / r.width * 96))); day() };
 $('dayr').oninput = e => { if (D) { at = +e.target.value; day() } };
 $('mq').oninput = () => D && values();
