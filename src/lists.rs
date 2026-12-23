@@ -760,6 +760,7 @@ pub fn validate(
             paths.versions_dir().display()
         )));
     }
+    crate::web::settings_of(paths)?;
     Ok(())
 }
 

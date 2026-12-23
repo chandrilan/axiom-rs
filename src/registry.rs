@@ -428,6 +428,18 @@ pub const ITEMS: &[Item] = &[
         "copy of a Timeshift cron file made by 'timeshift setup'",
     ),
     item(
+        "web",
+        State,
+        "web",
+        "the web cockpit: page and data for the reverse proxy (directory, readable by all)",
+    ),
+    item(
+        "web.db*",
+        State,
+        "web",
+        "measurements and access logs for the web cockpit; may be deleted at any time",
+    ),
+    item(
         "diagnostics",
         State,
         "diagnose",
@@ -501,6 +513,7 @@ pub const LOCKS: &[(&str, &str)] = &[
     ),
     ("nightly", "one night at a time; children inherit it"),
     ("tick", "one tick at a time"),
+    ("web", "one update of the web cockpit at a time"),
     (
         "job-<name>",
         "a scheduled job is running; inherited by the job",

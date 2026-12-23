@@ -1,0 +1,206 @@
+//! The web cockpit (V-324, V-326, V-327): once a minute `axiom web update`
+//! reads the state of the machine and writes it as `data.json` next to a
+//! page that is part of the program. The reverse proxy serves the directory
+//! as plain files; AXIOM opens no port and answers no request.
+//!
+//! The snapshot is built from named fields only, never from raw files.
+
+pub mod caddy;
+pub mod sample;
+pub mod stacks;
+pub mod store;
+pub mod view;
+
+use crate::error::{Error, Result};
+use crate::exec::Runner;
+use crate::fsutil;
+use crate::history::History;
+use crate::log::Logger;
+use crate::paths::Paths;
+use jiff::tz::TimeZone;
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+
+/// The table of `config.toml`.
+pub const TABLE: &str = "web";
+
+/// The page. Everything it needs comes from the same directory.
+const ASSETS: &[(&str, &[u8])] = &[
+    ("index.html", include_bytes!("../assets/web/index.html")),
+    ("app.css", include_bytes!("../assets/web/app.css")),
+    ("app.js", include_bytes!("../assets/web/app.js")),
+    ("favicon.svg", include_bytes!("../assets/logo/favicon.svg")),
+    ("title.woff2", include_bytes!("../assets/web/title.woff2")),
+    ("text.woff2", include_bytes!("../assets/web/text.woff2")),
+];
+
+/// The table `[web]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub enabled: bool,
+    /// The Compose project of the reverse proxy.
+    pub proxy: String,
+    /// Folders with the access logs of Caddy (`*-access.log`).
+    pub caddy_logs: Vec<PathBuf>,
+    /// Address → name of a known device.
+    pub devices: BTreeMap<String, String>,
+    /// Name of an access log → Compose project, where they differ.
+    pub logs: BTreeMap<String, String>,
+}
+
+fn names(section: &toml::Table, key: &str, shown: &str) -> Result<BTreeMap<String, String>> {
+    let bad = || {
+        Error::config(format!(
+            "{shown}: web.{key} must be a table of texts, such as {{ name = \"value\" }}."
+        ))
+    };
+    let Some(value) = section.get(key) else {
+        return Ok(BTreeMap::new());
+    };
+    value
+        .as_table()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|(k, v)| {
+            v.as_str()
+                .filter(|v| !v.is_empty() && v.len() <= 60)
+                .map(|v| (k.clone(), v.to_owned()))
+                .ok_or_else(bad)
+        })
+        .collect()
+}
+
+/// The keys of `[web]`.
+const KEYS: [&str; 5] = ["enabled", "proxy", "caddy_logs", "devices", "logs"];
+
+/// Reads `[web]`. Without the table the cockpit is off.
+///
+/// # Errors
+/// Configuration error (exit 3) naming the first problem.
+pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
+    let bad = |what: &str| Error::config(format!("{shown}: web: {what}"));
+    let Some(section) = table.get(TABLE) else {
+        return Ok(Settings::default());
+    };
+    let section = section
+        .as_table()
+        .ok_or_else(|| bad("must be a table [web]."))?;
+    if let Some(key) = section.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(bad(&format!("unknown key {key}.")));
+    }
+    let enabled = match section.get("enabled") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| bad("enabled must be true or false."))?,
+    };
+    let proxy = match section.get("proxy") {
+        None => "caddy".to_owned(),
+        Some(value) => value
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| bad("proxy must be the name of a Compose project."))?
+            .to_owned(),
+    };
+    let mut caddy_logs = Vec::new();
+    if let Some(list) = section.get("caddy_logs") {
+        let list = list
+            .as_array()
+            .ok_or_else(|| bad("caddy_logs must be a list of folders."))?;
+        for item in list {
+            let folder = item
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && !p.components().any(|c| c == Component::ParentDir))
+                .ok_or_else(|| bad("caddy_logs must hold absolute paths without '..'."))?;
+            caddy_logs.push(folder);
+        }
+    }
+    let devices = names(section, "devices", shown)?;
+    if let Some(ip) = devices
+        .keys()
+        .find(|ip| ip.parse::<std::net::IpAddr>().is_err())
+    {
+        return Err(bad(&format!("devices: {ip} is no IP address.")));
+    }
+    Ok(Settings {
+        enabled,
+        proxy,
+        caddy_logs,
+        devices,
+        logs: names(section, "logs", shown)?,
+    })
+}
+
+/// [`settings`] of the installed `config.toml`.
+///
+/// # Errors
+/// The file cannot be read or `[web]` is not usable.
+pub fn settings_of(paths: &Paths) -> Result<Settings> {
+    let table = crate::lists::read_config(paths)?;
+    settings(
+        &table,
+        &crate::lists::config_file(paths).display().to_string(),
+    )
+}
+
+/// Whether the cockpit is on; an unusable file counts as off (the units are
+/// written before the configuration is complete).
+#[must_use]
+pub fn enabled(paths: &Paths) -> bool {
+    settings_of(paths).is_ok_and(|s| s.enabled)
+}
+
+/// Where the page and its data lie (`/var/lib/axiom/web`).
+#[must_use]
+pub fn dir(paths: &Paths) -> PathBuf {
+    paths.state_dir().join("web")
+}
+
+/// What an update reads.
+pub struct Env<'a> {
+    pub paths: &'a Paths,
+    pub runner: &'a dyn Runner,
+    pub logger: &'a Logger,
+    pub history: Option<&'a History>,
+    pub settings: &'a Settings,
+    pub hostname: &'a str,
+    pub now: i64,
+    pub zone: &'a TimeZone,
+}
+
+/// The web server runs as another user: the directory and its files are
+/// readable, the state directory above them stays closed.
+fn write_public(file: &Path, data: &[u8]) -> Result<()> {
+    if fs::read(file).is_ok_and(|current| current == data) {
+        return Ok(());
+    }
+    fsutil::write_atomic(file, data, 0o644)
+}
+
+/// Measures, reads the access logs and writes page and data.
+///
+/// # Errors
+/// The directory, the database or a file cannot be written. A source that
+/// cannot be read is only missing in the data.
+pub fn update(env: &Env<'_>) -> Result<()> {
+    let dir = dir(env.paths);
+    fsutil::create_private_dir(&dir)?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
+        .map_err(|e| Error::failure(format!("cannot open {}: {e}", dir.display())))?;
+    for (name, data) in ASSETS {
+        write_public(&dir.join(name), data)?;
+    }
+    let store = store::Store::open(&env.paths.state_dir().join("web.db"))?;
+    let found = stacks::read(env);
+    let log = caddy::follow(env, &store, &found)?;
+    sample::record(env, &store, &found)?;
+    store.forget(env.now)?;
+    let data = view::build(env, &store, &found, &log)?;
+    write_public(&dir.join("data.json"), data.to_string().as_bytes())
+}
+
+#[cfg(test)]
+mod tests;

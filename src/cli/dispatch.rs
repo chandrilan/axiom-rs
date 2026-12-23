@@ -367,6 +367,12 @@ pub(super) fn dispatch(
                 ops::nightly_sample(services, paths, clock)
             }),
         ),
+        ["web", "update"] => finish(
+            err,
+            with_root(paths, owner, debug, clock, |services| {
+                ops::web_update(services, paths, clock)
+            }),
+        ),
         ["boot", "recover"] => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {

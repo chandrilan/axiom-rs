@@ -28,7 +28,7 @@ pub(in crate::cli) fn setup(
     if enable_timers {
         crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
-        crate::units::enable(&runner, &logger, roles)?;
+        crate::units::enable(&runner, &logger, roles, crate::web::enabled(paths))?;
     }
     Ok(())
 }
@@ -80,7 +80,11 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     }
     if crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"]).is_ok() {
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
-        for warning in crate::units::timer_warnings(&runner, services.config.roles()) {
+        for warning in crate::units::timer_warnings(
+            &runner,
+            services.config.roles(),
+            crate::web::enabled(paths),
+        ) {
             services.logger.warn(&warning);
         }
         if let Some(warning) = crate::units::second_updater(&runner, paths) {

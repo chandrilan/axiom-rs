@@ -124,6 +124,38 @@ pub(in crate::cli) fn aio_status(services: &Services, out: &mut dyn Write) -> Re
     Ok(found.state.ready())
 }
 
+/// `axiom web update` (V-324): page and data of the web cockpit. Off, or
+/// while another update runs, it does nothing.
+pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    let settings = crate::web::settings_of(paths)?;
+    if !settings.enabled {
+        services
+            .logger
+            .info("The web cockpit is off ([web] enabled in config.toml).");
+        return Ok(());
+    }
+    let locks = Locks::open(paths.lock_dir())?;
+    let Some(_lock) = locks.acquire(
+        "web",
+        crate::lock::Mode::Exclusive,
+        std::time::Duration::ZERO,
+    )?
+    else {
+        return Ok(());
+    };
+    let history = super::open_history(&services.logger, &paths.history_db());
+    crate::web::update(&crate::web::Env {
+        paths,
+        runner: services.runner.as_ref(),
+        logger: &services.logger,
+        history: history.as_ref(),
+        settings: &settings,
+        hostname: services.config.text("HOSTNAME").unwrap_or_default(),
+        now: clock.now,
+        zone: &clock.zone,
+    })
+}
+
 /// `axiom health run` and `axiom health accept`.
 pub(in crate::cli) fn health_run(
     services: &Services,

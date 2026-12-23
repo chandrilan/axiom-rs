@@ -73,6 +73,7 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 | `selfupdate` | `self-update`: fetch the release, check signature, SHA-256 and self-test, swap the file with a hard link and `rename`, `axiom.prev` as the way back |
 | `signals` | HUP, INT, TERM are only noted; the process runner stops the running program and returns exit 128 + signal |
 | `versions` | `versions …`: the version watcher (`/etc/axiom/versions.d`), sources and jumps installed since the last night |
+| `web` | Web cockpit (`axiom web update`, every minute when `[web]` is on): `stacks` (map from `docker ps`), `caddy` (follows and classifies the access logs), `sample` (measurements from `/proc`, `/sys`, `docker stats`), `store` (`web.db`), `view` (`data.json` from named fields). The page is in `assets/web/`, part of the program; everything it calculates happens in `app.js` |
 | `dryrun` | Plans for `--dry-run`: collects facts, evaluates them, changes nothing |
 | `stateview` | `status --state [--json]`: shows all state files in readable form |
 | `smartctl`, `dockerps`, `failedunits` | Parsers for `smartctl -j`, `docker ps --format json`, `systemctl --failed`; an unknown format is an error, never a silent "healthy" |

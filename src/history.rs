@@ -5,7 +5,7 @@
 //! otherwise stays silent. Reading returns errors normally.
 
 mod analysis;
-mod show;
+pub(crate) mod show;
 mod status;
 
 pub use analysis::{runtime_limit, storage_days, storage_forecast};

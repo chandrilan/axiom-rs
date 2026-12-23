@@ -388,7 +388,7 @@ pub fn setup(
         ));
     }
     write_default_excludes(paths, logger)?;
-    crate::units::write(paths, logger, roles)?;
+    crate::units::write(paths, logger, roles, crate::web::enabled(paths))?;
     logger.info("Setup finished. Fill in the required settings, then run 'axiom check'.");
     Ok(())
 }
@@ -486,7 +486,7 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
             files.join(" ")
         ));
     }
-    let units = crate::units::missing(paths, config.roles());
+    let units = crate::units::missing(paths, config.roles(), crate::web::enabled(paths));
     if !units.is_empty() {
         report.warnings.push(format!(
             "systemd units not in place: {}; run 'axiom setup'.",

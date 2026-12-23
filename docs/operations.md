@@ -50,6 +50,7 @@ If the run is interrupted (signal, crash, power cut), the run marker `active-run
 | Is the monitor running? | `axiom monitor status` |
 | Which updates are pending? | `axiom updates simulate`, `axiom updates check` |
 | Which old images are ready for a rollback (the previous one per container, for 14 days)? | `axiom updates history` |
+| How does it all hang together, who visits it? | The web cockpit, if it is on ([configuration](configuration.md#web-cockpit-web)) |
 | Logs | `/var/log/axiom/axiom.log`, `cron.log` (rotated from 2 MiB, 30 generations, 30 days) |
 | Something odd that you want to pass on | `axiom diagnose` (redacted export) |
 

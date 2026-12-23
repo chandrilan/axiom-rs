@@ -18,10 +18,14 @@ pub const EXE: &str = "/usr/local/bin/axiom";
 
 /// The timers a machine with `roles` has, in the order they are enabled.
 /// Every role has the tick and the monitor; the role selects the checks of
-/// the monitor (V-085).
+/// the monitor (V-085). `web`: the web cockpit is on (V-324).
 #[must_use]
-pub fn timers(_roles: Roles) -> Vec<&'static str> {
-    vec!["axiom-tick.timer", "axiom-monitor.timer"]
+pub fn timers(_roles: Roles, web: bool) -> Vec<&'static str> {
+    let mut timers = vec!["axiom-tick.timer", "axiom-monitor.timer"];
+    if web {
+        timers.push("axiom-web.timer");
+    }
+    timers
 }
 
 fn service(description: &str, command: &str, timeout: u32, quiet: bool) -> String {
@@ -53,7 +57,7 @@ fn timer(description: &str, boot: bool, calendar: &str) -> String {
 
 /// The unit files of a machine with `roles`: name and text.
 #[must_use]
-pub fn files(_roles: Roles) -> Vec<(&'static str, String)> {
+pub fn files(_roles: Roles, web: bool) -> Vec<(&'static str, String)> {
     let mut files = vec![
         (
             "axiom-tick.service",
@@ -84,6 +88,21 @@ pub fn files(_roles: Roles) -> Vec<(&'static str, String)> {
             timer("AXIOM monitor every 10 minutes", false, "*:0/10"),
         ));
     }
+    if web {
+        let mut text = service(
+            "AXIOM web cockpit (page and data)",
+            "web update",
+            120,
+            false,
+        );
+        // Every minute: no "Starting/Finished", and never in the way of a job.
+        text.push_str("LogLevelMax=notice\nNice=10\nIOSchedulingClass=idle\n");
+        files.push(("axiom-web.service", text));
+        files.push((
+            "axiom-web.timer",
+            timer("AXIOM web cockpit every minute", false, "*:*:20"),
+        ));
+    }
     files
 }
 
@@ -96,11 +115,11 @@ fn directory(paths: &Paths) -> std::path::PathBuf {
 ///
 /// # Errors
 /// A file cannot be written.
-pub fn write(paths: &Paths, logger: &Logger, roles: Roles) -> Result<bool> {
+pub fn write(paths: &Paths, logger: &Logger, roles: Roles, web: bool) -> Result<bool> {
     let dir = directory(paths);
     fs::create_dir_all(&dir)?;
     let mut changed = false;
-    for (name, text) in files(roles) {
+    for (name, text) in files(roles, web) {
         let file = dir.join(name);
         if fs::read_to_string(&file).is_ok_and(|current| current == text) {
             continue;
@@ -114,9 +133,9 @@ pub fn write(paths: &Paths, logger: &Logger, roles: Roles) -> Result<bool> {
 
 /// The unit files that are not in place (for `axiom check`).
 #[must_use]
-pub fn missing(paths: &Paths, roles: Roles) -> Vec<&'static str> {
+pub fn missing(paths: &Paths, roles: Roles, web: bool) -> Vec<&'static str> {
     let dir = directory(paths);
-    files(roles)
+    files(roles, web)
         .into_iter()
         .filter(|(name, text)| !fs::read_to_string(dir.join(name)).is_ok_and(|c| c == *text))
         .map(|(name, _)| name)
@@ -125,9 +144,9 @@ pub fn missing(paths: &Paths, roles: Roles) -> Vec<&'static str> {
 
 /// A warning for every timer that is not enabled (V-047): no run at all.
 #[must_use]
-pub fn timer_warnings(runner: &dyn Runner, roles: Roles) -> Vec<String> {
+pub fn timer_warnings(runner: &dyn Runner, roles: Roles, web: bool) -> Vec<String> {
     let mut found = Vec::new();
-    for timer in timers(roles) {
+    for timer in timers(roles, web) {
         let command = Command::new("systemctl", &["is-enabled", timer], Duration::from_secs(20));
         let enabled = runner
             .run(&command)
@@ -168,11 +187,11 @@ pub fn second_updater(runner: &dyn Runner, paths: &Paths) -> Option<String> {
     })
 }
 
-/// `daemon-reload`, then `enable --now` for both timers.
+/// `daemon-reload`, then `enable --now` for the timers.
 ///
 /// # Errors
 /// A `systemctl` call fails.
-pub fn enable(runner: &dyn Runner, logger: &Logger, roles: Roles) -> Result<()> {
+pub fn enable(runner: &dyn Runner, logger: &Logger, roles: Roles, web: bool) -> Result<()> {
     let step = |args: &[&str]| -> Result<()> {
         let command = Command::new("systemctl", args, Duration::from_mins(1));
         let out = run_logged(runner, logger, &command, LogOptions::default())?;
@@ -186,7 +205,7 @@ pub fn enable(runner: &dyn Runner, logger: &Logger, roles: Roles) -> Result<()> 
         }
     };
     step(&["daemon-reload"])?;
-    let timers = timers(roles);
+    let timers = timers(roles, web);
     for timer in &timers {
         step(&["enable", "--now", timer])?;
     }
@@ -205,7 +224,7 @@ mod tests {
 
     #[test]
     fn the_tick_unit_keeps_started_jobs_alive_and_the_journal_quiet() {
-        let all = files(Roles::ALL);
+        let all = files(Roles::ALL, false);
         let tick = &all[0].1;
         assert!(tick.contains("ExecStart=/usr/local/bin/axiom tick\n"));
         assert!(tick.contains("KillMode=process\nLogLevelMax=notice\n"));
@@ -222,10 +241,10 @@ mod tests {
     #[test]
     fn the_files_are_written_once_and_found_in_place() {
         let b = Bench::new();
-        assert_eq!(missing(&b.paths, Roles::ALL).len(), 4);
-        assert!(write(&b.paths, &b.logger, Roles::ALL).unwrap());
-        assert!(missing(&b.paths, Roles::ALL).is_empty());
-        assert!(!write(&b.paths, &b.logger, Roles::ALL).unwrap());
+        assert_eq!(missing(&b.paths, Roles::ALL, false).len(), 4);
+        assert!(write(&b.paths, &b.logger, Roles::ALL, false).unwrap());
+        assert!(missing(&b.paths, Roles::ALL, false).is_empty());
+        assert!(!write(&b.paths, &b.logger, Roles::ALL, false).unwrap());
         assert!(
             b.read("etc/systemd/system/axiom-monitor.service")
                 .contains("monitor run")
@@ -242,10 +261,24 @@ mod tests {
         ] {
             b.runner.route(line, Output::exited(0, "", ""));
         }
-        enable(b.runner.as_ref(), &b.logger, Roles::ALL).unwrap();
+        enable(b.runner.as_ref(), &b.logger, Roles::ALL, false).unwrap();
         let calls: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
         assert_eq!(calls[0], "systemctl daemon-reload");
         assert_eq!(calls.len(), 3);
+    }
+
+    #[test]
+    fn the_web_cockpit_has_its_own_timer_only_when_it_is_on() {
+        assert_eq!(files(Roles::ALL, false).len(), 4);
+        let all = files(Roles::ALL, true);
+        assert_eq!(all[4].0, "axiom-web.service");
+        assert!(
+            all[4]
+                .1
+                .contains("ExecStart=/usr/local/bin/axiom web update\n")
+        );
+        assert!(all[5].1.contains("OnCalendar=*:*:20\n"));
+        assert_eq!(timers(Roles::ALL, true)[2], "axiom-web.timer");
     }
 
     #[test]
@@ -259,7 +292,7 @@ mod tests {
             "systemctl is-enabled axiom-monitor.timer",
             Output::exited(1, "disabled\n", ""),
         );
-        let found = timer_warnings(b.runner.as_ref(), Roles::ALL);
+        let found = timer_warnings(b.runner.as_ref(), Roles::ALL, false);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].starts_with("axiom-monitor.timer is not enabled"));
     }
@@ -295,6 +328,6 @@ mod tests {
         let b = Bench::new();
         b.runner
             .route("systemctl daemon-reload", Output::exited(1, "", "no"));
-        assert!(enable(b.runner.as_ref(), &b.logger, Roles::ALL).is_err());
+        assert!(enable(b.runner.as_ref(), &b.logger, Roles::ALL, false).is_err());
     }
 }

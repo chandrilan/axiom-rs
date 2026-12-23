@@ -234,8 +234,8 @@ impl Config {
 }
 
 /// The tables of `config.toml` that hold the lists (`scripts`, `backup`, `compose`,
-/// `service`, `healthcheck`, `monitor`, `updates`).
-const LIST_TABLES: [&str; 7] = [
+/// `service`, `healthcheck`, `monitor`, `updates`, `web`).
+const LIST_TABLES: [&str; 8] = [
     "scripts",
     "backup",
     "healthcheck",
@@ -243,6 +243,7 @@ const LIST_TABLES: [&str; 7] = [
     "service",
     "monitor",
     "updates",
+    "web",
 ];
 
 fn file_name(kind: Kind) -> &'static str {

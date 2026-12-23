@@ -1,0 +1,380 @@
+use super::caddy::{follow, parse, stack_of};
+use super::stacks::{Found, links, parse as parse_ps};
+use super::store::{Store, quantile};
+use super::*;
+use crate::testing::{Bench, json_fixture};
+use serde_json::{Value, json};
+use std::io::Write as _;
+
+/// 2026-12-23 12:00 in Berlin.
+const NOW: i64 = 1_798_023_600;
+const PS: &str = "docker ps -a --no-trunc --format json";
+const LOG: &str = "opt/caddy/log/authelia-access.log";
+
+const FAR: &str = "203.0.113.9";
+const FIREFOX: &str = "Mozilla/5.0 (X11; Linux)";
+
+fn on() -> Settings {
+    Settings {
+        enabled: true,
+        proxy: "caddy".to_owned(),
+        caddy_logs: vec![PathBuf::from("/opt/caddy/log")],
+        devices: BTreeMap::from([("192.0.2.7".to_owned(), "Laptop".to_owned())]),
+        logs: BTreeMap::from([("blog".to_owned(), "wordpress-alpha".to_owned())]),
+    }
+}
+
+fn run(b: &Bench, settings: &Settings, now: i64) -> Result<()> {
+    let zone = TimeZone::get("Europe/Berlin").unwrap();
+    update(&Env {
+        paths: &b.paths,
+        runner: b.runner.as_ref(),
+        logger: &b.logger,
+        history: Some(&b.history),
+        settings,
+        hostname: "server",
+        now,
+        zone: &zone,
+    })
+}
+
+fn data(b: &Bench) -> Value {
+    serde_json::from_str(&b.read("var/lib/axiom/web/data.json")).unwrap()
+}
+
+/// A line as Caddy writes it.
+fn line(time: i64, ip: &str, uri: &str, status: u16, agent: &str) -> String {
+    let location = if status == 302 {
+        json!({"Location": ["https://auth.example.org/?rd=https%3A%2F%2Fx.example.org%2F&rm=GET"]})
+    } else {
+        json!({"Server": ["Caddy"]})
+    };
+    json!({
+        "level": "info", "ts": time, "logger": "http.log.access.log0",
+        "msg": "handled request",
+        "request": {
+            "remote_ip": ip, "remote_port": "4711", "client_ip": ip, "proto": "HTTP/2.0",
+            "method": "GET", "host": "x.example.org", "uri": uri,
+            "headers": {"User-Agent": [agent], "Cookie": ["REDACTED"]},
+        },
+        "bytes_read": 0, "user_id": "", "duration": 0.042, "size": 1000, "status": status,
+        "resp_headers": location,
+    })
+    .to_string()
+        + "\n"
+}
+
+fn found() -> Found {
+    let stacks = parse_ps(&json_fixture("srv", "docker-ps-a-format-json.txt")).unwrap();
+    Found {
+        links: links(&stacks, "caddy"),
+        stacks,
+        problem: None,
+    }
+}
+
+#[test]
+fn the_real_listing_becomes_projects_with_their_connections() {
+    let found = found();
+    assert!(found.stacks.contains_key("matrix"));
+    // The finished helpers of AIO are no failure.
+    assert_eq!(found.stacks["nextcloud-aio"].state(), "up");
+    assert!(found.stacks["postgres"].is_store());
+    assert!(!found.stacks["authelia"].is_store());
+    let has = |a: &str, b: &str, kind: &'static str| {
+        found.links.contains(&(a.to_owned(), b.to_owned(), kind))
+    };
+    assert!(has("caddy", "matrix", "traffic"));
+    assert!(has("matrix", "postgres", "needs"));
+    // Here the database is in the network of its user, not the other way.
+    assert!(has("wordpress-alpha", "mariadb", "needs"));
+    assert!(!has("mariadb", "wordpress-alpha", "needs"));
+}
+
+#[test]
+fn a_sick_or_missing_container_marks_its_project() {
+    let ps = |name: &str, state: &str, status: &str| {
+        json!({"Names": name, "State": state, "Status": status, "Image": "x/y", "Networks": "a",
+            "Labels": "com.docker.compose.project=a,com.docker.compose.service=s"})
+        .to_string()
+            + "\n"
+    };
+    let state = |text: &str| parse_ps(text).unwrap()["a"].state();
+    let good = ps("a1", "running", "Up 2 hours (healthy)");
+    assert_eq!(state(&good), "up");
+    assert_eq!(
+        state(&(good.clone() + &ps("a2", "running", "Up 2 hours (unhealthy)"))),
+        "part"
+    );
+    assert_eq!(
+        state(&(good + &ps("a2", "exited", "Exited (1) now"))),
+        "part"
+    );
+    assert_eq!(state(&ps("a1", "exited", "Exited (0) now")), "down");
+    assert!(parse_ps("nginx running\n").is_err());
+}
+
+#[test]
+fn requests_are_told_apart() {
+    let settings = on();
+    let read = |uri: &str, status: u16, ip: &str, agent: &str| {
+        let text = line(NOW, ip, uri, status, agent);
+        let r = parse(text.trim().as_bytes(), "x", &settings).unwrap();
+        (r.source, r.verdict)
+    };
+    assert_eq!(read("/", 200, "192.0.2.7", FIREFOX), ("device", "ok"));
+    assert_eq!(read("/", 200, "10.0.0.5", FIREFOX), ("home", "ok"));
+    assert_eq!(read("/", 200, FAR, FIREFOX), ("browser", "ok"));
+    assert_eq!(read("/", 302, FAR, FIREFOX), ("browser", "login"));
+    assert_eq!(
+        read("/api", 502, FAR, "Immich_Android_2.4"),
+        ("app", "failed")
+    );
+    assert_eq!(read("/api", 401, FAR, "curl/8"), ("other", "refused"));
+    assert_eq!(read("/x", 404, FAR, "Googlebot/2.1"), ("bot", "missing"));
+    assert_eq!(read("/.env", 404, FAR, FIREFOX), ("scanner", "refused"));
+    // A page that exists is no attack.
+    assert_eq!(read("/wp-login.php", 200, FAR, FIREFOX), ("browser", "ok"));
+    assert_eq!(
+        read("/_matrix/federation/v1/send/1", 200, FAR, "Synapse/1.1"),
+        ("matrix", "ok")
+    );
+}
+
+#[test]
+fn neither_queries_nor_secrets_in_paths_are_kept() {
+    let shown = |uri: &str| {
+        parse(
+            line(NOW, "10.0.0.5", uri, 200, "x").trim().as_bytes(),
+            "x",
+            &on(),
+        )
+        .unwrap()
+        .line
+    };
+    assert_eq!(shown("/login?token=hunter2"), "GET /login");
+    assert_eq!(shown("/s/abcdefgh/download"), "GET /s/…/download");
+    assert_eq!(shown("/share/xYz"), "GET /share/…");
+    assert_eq!(shown("/reset/a1b2c3d4e5f6"), "GET /reset/…");
+    assert_eq!(
+        shown("/remote.php/dav/files/anna/Tax/2026.pdf"),
+        "GET /remote.php/dav/files/…"
+    );
+    assert_eq!(
+        shown("/_matrix/client/v3/rooms/!x:example.org"),
+        "GET /_matrix/client/v3/…"
+    );
+    assert_eq!(shown("/"), "GET /");
+}
+
+#[test]
+fn long_polls_say_nothing_about_answer_times() {
+    let text = line(NOW, "10.0.0.5", "/_matrix/client/v3/sync?since=1", 200, "x");
+    let r = parse(text.trim().as_bytes(), "x", &on()).unwrap();
+    assert_eq!(r.ms, None);
+    let text = line(NOW, "10.0.0.5", "/a", 200, "x");
+    assert_eq!(
+        parse(text.trim().as_bytes(), "x", &on()).unwrap().ms,
+        Some(42)
+    );
+}
+
+#[test]
+fn a_log_finds_its_project() {
+    let found = found();
+    let of = |log: &str| stack_of(log, &on(), &found);
+    assert_eq!(of("blog").as_deref(), Some("wordpress-alpha"));
+    assert_eq!(of("vaultwarden").as_deref(), Some("vaultwarden"));
+    assert_eq!(of("matrix-element").as_deref(), Some("matrix"));
+    assert_eq!(of("synapse").as_deref(), Some("matrix"));
+    assert_eq!(of("nextcloud").as_deref(), Some("nextcloud-aio"));
+    assert_eq!(of("stranger"), None);
+}
+
+#[test]
+fn a_log_is_read_once_also_over_a_rotation() {
+    let b = Bench::new();
+    let settings = on();
+    let zone = TimeZone::UTC;
+    let env = Env {
+        paths: &b.paths,
+        runner: b.runner.as_ref(),
+        logger: &b.logger,
+        history: None,
+        settings: &settings,
+        hostname: "server",
+        now: NOW,
+        zone: &zone,
+    };
+    let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+    let found = found();
+    let count = || -> i64 {
+        store
+            .db
+            .query_row("SELECT COUNT(*) FROM req", [], |r| r.get(0))
+            .unwrap()
+    };
+    let one = line(NOW, "10.0.0.5", "/", 200, "x");
+    // The second line is not finished yet.
+    let file = b.write(LOG, &format!("{one}{}", &one[..40]));
+    assert_eq!(follow(&env, &store, &found).unwrap().lines, 1);
+    assert_eq!(follow(&env, &store, &found).unwrap().lines, 0);
+    let mut open = fs::OpenOptions::new().append(true).open(&file).unwrap();
+    write!(open, "{}{one}", &one[40..]).unwrap();
+    // Rotated before the next run, and already new lines in the new file.
+    fs::rename(
+        &file,
+        b.dir
+            .path()
+            .join("opt/caddy/log/authelia-access-2026-12-23T12-00-00.000.log"),
+    )
+    .unwrap();
+    b.write(LOG, &format!("{one}not json\n"));
+    let outcome = follow(&env, &store, &found).unwrap();
+    assert_eq!((outcome.lines, outcome.unread, outcome.logs), (3, 1, 1));
+    assert_eq!(count(), 4);
+    assert_eq!(follow(&env, &store, &found).unwrap().lines, 0);
+    // Emptied in place: from the start again.
+    fs::write(&file, &one).unwrap();
+    assert_eq!(follow(&env, &store, &found).unwrap().lines, 1);
+}
+
+#[test]
+fn old_requests_go_and_their_sums_stay() {
+    let b = Bench::new();
+    b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
+    b.write(LOG, &line(NOW, "203.0.113.9", "/", 200, "x"));
+    run(&b, &on(), NOW).unwrap();
+    let store = Store::open(&b.paths.state_dir().join("web.db")).unwrap();
+    let count = |table: &str| -> i64 {
+        store
+            .db
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!((count("req"), count("agg")), (1, 1));
+    store.forget(NOW + 3 * 86_400).unwrap();
+    assert_eq!((count("req"), count("agg")), (0, 1));
+}
+
+#[test]
+fn quantiles_are_read_from_classes() {
+    let mut counts = [0; 12];
+    assert_eq!(quantile(&counts, 50), None);
+    counts[3] = 90; // 20 to 50 ms
+    counts[7] = 10; // 500 to 1000 ms
+    assert_eq!(quantile(&counts, 50), Some(36));
+    assert_eq!(quantile(&counts, 95), Some(750));
+}
+
+#[test]
+fn an_update_writes_page_and_data_for_the_web_server() {
+    let b = Bench::new();
+    b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
+    b.route(
+        "docker stats --no-stream --format json",
+        "{\"Name\":\"matrix-synapse\",\"CPUPerc\":\"1.50%\",\"MemUsage\":\"1GiB / 31GiB\"}\n",
+    );
+    b.route("df -P -B1 -- /", "h 1 400 600 40% /\n");
+    b.write("proc/meminfo", "MemTotal: 1000 kB\nMemAvailable: 400 kB\n");
+    b.write(
+        LOG,
+        &(line(NOW - 30, "192.0.2.7", "/a?x=secret", 200, "x")
+            + &line(NOW - 20, "203.0.113.77", "/.env", 404, "x")),
+    );
+    b.history.record(
+        &b.logger,
+        NOW - 100,
+        "step",
+        None,
+        &[
+            ("run", json!("r")),
+            ("s", json!("backup")),
+            ("st", json!(0)),
+            ("d", json!(60)),
+        ],
+    );
+    run(&b, &on(), NOW).unwrap();
+    let data = data(&b);
+    assert_eq!(data["offset"], "+01:00");
+    assert_eq!(
+        data["disks"][0],
+        json!({"id": "system", "used": 400, "all": 1000})
+    );
+    // Not mounted: unknown, not the numbers of the disk below.
+    assert_eq!(data["disks"][2]["used"], Value::Null);
+    assert_eq!(
+        data["nights"][0],
+        json!(["r", "backup", 0, NOW - 160, NOW - 100])
+    );
+    let traffic = &data["traffic"];
+    assert_eq!(traffic["addresses"], 2);
+    assert_eq!(traffic["tail"][1][2], "Laptop");
+    assert_eq!(traffic["guests"][0][0], "203.0.113.77");
+    assert_eq!(traffic["guests"][0][6], json!(["GET /.env"]));
+    let newest = data["measured"]["now"].as_array().unwrap();
+    assert!(newest.contains(&json!(["mem:matrix", 1_073_741_824.0])));
+    assert!(newest.contains(&json!(["mem.used", 614_400.0])));
+    assert!(!data.to_string().contains("secret"));
+    let dir = b.dir.path().join("var/lib/axiom/web");
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir), 0o755);
+    assert_eq!(mode(&dir.join("data.json")), 0o644);
+    assert_eq!(mode(&dir.join("index.html")), 0o644);
+    assert_eq!(mode(&b.dir.path().join("var/lib/axiom/web.db")), 0o600);
+    let (strange, _) = crate::registry::unknown_in_state_dir(&b.paths);
+    assert!(strange.is_empty(), "{strange:?}");
+}
+
+#[test]
+fn a_machine_that_answers_nothing_still_gets_a_page() {
+    let b = Bench::new();
+    run(&b, &on(), NOW).unwrap();
+    let data = data(&b);
+    assert!(data["map"]["problem"].is_string());
+    assert_eq!(data["map"]["stacks"], json!([]));
+}
+
+#[test]
+fn the_table_is_checked() {
+    let read = |text: &str| settings(&text.parse().unwrap(), "config.toml");
+    assert_eq!(read("").unwrap(), Settings::default());
+    assert!(!read("[web]\n").unwrap().enabled);
+    let full = read(
+        "[web]\nenabled = true\ncaddy_logs = [\"/opt/caddy/log\"]\ndevices = { \"192.0.2.7\" = \"Laptop\" }\nlogs = { blog = \"wordpress-alpha\" }\n",
+    )
+    .unwrap();
+    assert_eq!(full, on());
+    for (text, part) in [
+        ("web = 1\n", "must be a table"),
+        ("[web]\nenabled = \"yes\"\n", "enabled"),
+        ("[web]\nport = 1\n", "unknown key port"),
+        ("[web]\ncaddy_logs = [\"log\"]\n", "absolute"),
+        ("[web]\ndevices = { laptop = \"x\" }\n", "no IP address"),
+        ("[web]\nlogs = { a = 1 }\n", "web.logs"),
+    ] {
+        let error = read(text).unwrap_err();
+        assert!(error.message().contains(part), "{}", error.message());
+    }
+}
+
+/// The page may load nothing from elsewhere; the web server forbids it too.
+#[test]
+fn the_page_is_complete_in_itself() {
+    for (name, bytes) in ASSETS {
+        assert!(!bytes.is_empty(), "{name} is empty");
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        for bad in [
+            "src=\"http",
+            "url(http",
+            "@import",
+            "fetch(\"http",
+            "innerHTML",
+            "style=\"",
+        ] {
+            assert!(!text.contains(bad), "{name} contains {bad}");
+        }
+    }
+}

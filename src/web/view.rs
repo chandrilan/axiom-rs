@@ -1,0 +1,431 @@
+//! `data.json`: everything the page shows, from named fields only.
+
+use super::caddy::Outcome;
+use super::stacks::{self, Found};
+use super::store::{BIN, CLASSES, Store, failed, quantile};
+use super::{Env, Settings};
+use crate::error::Result;
+use crate::history::{Event, Query};
+use crate::timefmt::format_epoch;
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Raised when a field changes its meaning: an open page then loads itself
+/// again.
+const FORMAT: u32 = 1;
+const DAY: i64 = 86_400;
+/// How often the running versions are asked for (a call per program).
+const VERSIONS_EVERY: i64 = 900;
+
+fn rounded(value: f64) -> Value {
+    let shown = if value.abs() >= 100.0 {
+        value.round()
+    } else {
+        (value * 100.0).round() / 100.0
+    };
+    json!(shown)
+}
+
+fn map(env: &Env<'_>, found: &Found, settings: &Settings) -> Value {
+    let data = env.paths.data_mount();
+    let services = crate::lists::service_defs_of(env.paths).unwrap_or_default();
+    let on_data = |compose: Option<&str>| {
+        data.as_ref().is_some_and(|mount| {
+            services
+                .iter()
+                .filter(|s| s.compose.is_some() && s.compose.as_deref() == compose)
+                .flat_map(|s| &s.paths)
+                .any(|p| Path::new(p).starts_with(mount))
+        })
+    };
+    let list: Vec<Value> = found
+        .stacks
+        .iter()
+        .map(|(id, stack)| {
+            json!({
+                "id": id,
+                "state": stack.state(),
+                "store": stack.is_store(),
+                "data": on_data(stack.compose.as_deref()),
+                "containers": stack.containers.iter().map(|c| json!({
+                    "name": c.name, "image": c.image, "version": c.version,
+                    "state": c.state, "status": c.status,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({"proxy": settings.proxy, "stacks": list, "links": found.links, "problem": found.problem})
+}
+
+fn disks(env: &Env<'_>) -> Value {
+    let mut mounts: Vec<(&str, PathBuf)> = vec![("system", PathBuf::from("/"))];
+    mounts.extend(env.paths.data_mount().map(|m| ("data", m)));
+    mounts.push(("backup", env.paths.backup_mount()));
+    Value::Array(
+        mounts
+            .into_iter()
+            .map(|(id, mount)| match stacks::disk(env, &mount) {
+                Some((used, all)) => json!({"id": id, "used": used, "all": all}),
+                None => json!({"id": id, "used": null, "all": null}),
+            })
+            .collect(),
+    )
+}
+
+fn events(env: &Env<'_>, kind: &str, days: i64) -> Vec<Event> {
+    env.history
+        .and_then(|h| {
+            h.events(&Query {
+                kind: (!kind.is_empty()).then(|| kind.to_owned()),
+                since: Some(env.now - days * DAY),
+                until: None,
+            })
+            .ok()
+        })
+        .unwrap_or_default()
+}
+
+/// The steps of the last nights: run, name, exit status, start and end.
+fn nights(env: &Env<'_>) -> Value {
+    Value::Array(
+        events(env, "step", 35)
+            .iter()
+            .filter_map(|e| {
+                let took = e.data.get("d")?.as_i64()?;
+                Some(json!([
+                    e.data.get("run")?,
+                    e.data.get("s")?,
+                    e.data.get("st")?,
+                    e.time - took,
+                    e.time
+                ]))
+            })
+            .collect(),
+    )
+}
+
+/// The use of the disks in percent, once per night.
+fn growth(env: &Env<'_>) -> Value {
+    let mut lines: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for event in events(env, "mnt", 400) {
+        let number = |key: &str| event.data.get(key).and_then(Value::as_u64);
+        let (Some(name), Some(used), Some(free)) = (
+            event.data.get("p").and_then(Value::as_str),
+            number("u"),
+            number("f"),
+        ) else {
+            continue;
+        };
+        let all = (used + free).max(1);
+        let tenths = u128::from(used) * 1000 / u128::from(all);
+        lines.entry(name.to_owned()).or_default().push(json!([
+            event.time,
+            u64::try_from(tenths).unwrap_or(0),
+            used
+        ]));
+    }
+    json!(lines)
+}
+
+fn jobs(env: &Env<'_>) -> Value {
+    let schedule = crate::tick::conf::Config::load(env.paths);
+    let results = crate::jobresult::all(env.paths);
+    let local = jiff::Timestamp::from_second(env.now)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(env.zone.clone())
+        .datetime();
+    Value::Array(
+        schedule
+            .jobs
+            .iter()
+            .filter_map(|job| {
+                let next = crate::schedule::next_slot(&job.expr, local)?;
+                let last = results.iter().find(|r| r.job == job.name);
+                Some(json!({
+                    "name": job.name, "when": job.expr_text, "own": job.script.is_some(),
+                    "next": next.strftime("%Y-%m-%dT%H:%M").to_string(),
+                    "last": last.map(|r| r.when), "ok": last.map(|r| r.code == 0),
+                }))
+            })
+            .collect(),
+    )
+}
+
+fn problems(env: &Env<'_>) -> Value {
+    let (store, _) = crate::monitor::state::Store::load(&crate::monitor::state::state_file(
+        env.paths,
+        "monitor-state.tsv",
+    ));
+    let mut list: Vec<Value> = store
+        .entries()
+        .iter()
+        .filter(|(_, e)| e.open())
+        .map(|(key, e)| json!({"key": key, "text": e.detail, "since": e.first}))
+        .collect();
+    let known: Vec<String> = store.entries().keys().cloned().collect();
+    list.extend(
+        crate::health::open_findings(env.paths)
+            .into_iter()
+            .filter(|(_, key, _)| !known.contains(&format!("health:{key}")))
+            .map(|(_, key, text)| json!({"key": format!("health:{key}"), "text": text, "since": null})),
+    );
+    Value::Array(list)
+}
+
+fn versions(env: &Env<'_>, store: &Store) -> Result<Value> {
+    if let Some((at, kept)) = store
+        .get("versions")
+        .and_then(|t| serde_json::from_str::<(i64, Value)>(&t).ok())
+        && (0..VERSIONS_EVERY).contains(&(env.now - at))
+    {
+        return Ok(kept);
+    }
+    let loaded = crate::versions::spec::load(env.paths);
+    let rows = crate::versions::rows(env.runner, env.paths, &loaded.components, env.now);
+    let list: Value = rows
+        .iter()
+        .map(|(row, status)| {
+            json!({
+                "name": row.title,
+                "running": row.running.as_ref().map(|v| &v.text),
+                "latest": row.latest.as_ref().map(|v| &v.text),
+                "new": *status == crate::versions::Status::Update,
+                "notes": row.notes.as_ref().filter(|n| n.starts_with("https://")),
+            })
+        })
+        .collect();
+    store.put("versions", &json!([env.now, list]).to_string())?;
+    Ok(list)
+}
+
+/// The rows of a query as lists of JSON values.
+fn rows(
+    store: &Store,
+    sql: &str,
+    parameters: &[&dyn rusqlite::ToSql],
+    columns: usize,
+) -> Result<Vec<Vec<Value>>> {
+    let mut statement = store.db.prepare_cached(sql).map_err(failed)?;
+    statement
+        .query_map(parameters, |row| {
+            (0..columns)
+                .map(|i| {
+                    Ok(match row.get_ref(i)? {
+                        rusqlite::types::ValueRef::Integer(n) => json!(n),
+                        rusqlite::types::ValueRef::Real(n) => rounded(n),
+                        rusqlite::types::ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
+                        _ => Value::Null,
+                    })
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(failed)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(failed)
+}
+
+/// Answer times: the middle and the slowest five percent, per key.
+fn times(store: &Store, by: &str, since: i64) -> Result<BTreeMap<String, Value>> {
+    let sql =
+        format!("SELECT CAST({by} AS TEXT), class, SUM(n) FROM lat WHERE t >= ?1 GROUP BY 1, 2");
+    let mut counts: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    for row in rows(store, &sql, &[&since], 3)? {
+        let (Some(key), Some(class), Some(n)) = (row[0].as_str(), row[1].as_u64(), row[2].as_u64())
+        else {
+            continue;
+        };
+        let list = counts
+            .entry(key.to_owned())
+            .or_insert_with(|| vec![0; CLASSES.len()]);
+        if let Some(slot) = usize::try_from(class).ok().and_then(|c| list.get_mut(c)) {
+            *slot += n;
+        }
+    }
+    Ok(counts
+        .into_iter()
+        .map(|(key, c)| (key, json!([quantile(&c, 50), quantile(&c, 95)])))
+        .collect())
+}
+
+fn traffic(env: &Env<'_>, store: &Store, log: &Outcome) -> Result<Value> {
+    if env.settings.caddy_logs.is_empty() {
+        return Ok(Value::Null);
+    }
+    let start = env.now - env.now.rem_euclid(BIN) - DAY + BIN;
+    let hour = env.now - 3600;
+    // 288 sums of five minutes: requests, failed, of people, their failed, bytes.
+    let bins = rows(
+        store,
+        "SELECT t, SUM(n), SUM(CASE verdict WHEN 'failed' THEN n ELSE 0 END),
+                SUM(CASE WHEN src IN ('device','home','app','browser') THEN n ELSE 0 END),
+                SUM(CASE WHEN verdict = 'failed' AND src IN ('device','home','app','browser') THEN n ELSE 0 END),
+                SUM(bytes)
+         FROM agg WHERE t >= ?1 GROUP BY t ORDER BY t",
+        &[&start],
+        6,
+    )?;
+    let flows = rows(
+        store,
+        "SELECT src, verdict, stack, SUM(n), SUM(bytes) FROM agg WHERE t >= ?1 GROUP BY 1, 2, 3",
+        &[&start],
+        5,
+    )?;
+    let recent = rows(
+        store,
+        "SELECT src, verdict, stack, COUNT(*), SUM(bytes) FROM req WHERE t >= ?1 GROUP BY 1, 2, 3",
+        &[&hour],
+        5,
+    )?;
+    let hours = rows(
+        store,
+        "SELECT stack, (t - ?1) / 1800, SUM(n) FROM agg WHERE t >= ?1 GROUP BY 1, 2",
+        &[&start],
+        3,
+    )?;
+    let days = rows(
+        store,
+        "SELECT t / 3600 * 3600, SUM(n) FROM agg WHERE t >= ?1 GROUP BY 1 ORDER BY 1",
+        &[&(env.now - 28 * DAY)],
+        2,
+    )?;
+    // Of every kind of answer some, so that rare ones are not pushed out.
+    let tail = rows(
+        store,
+        "SELECT t, src, who, ip, verdict, stack, line, status, ms FROM (
+             SELECT *, ROW_NUMBER() OVER (PARTITION BY src, verdict, stack ORDER BY t DESC) AS place
+             FROM req WHERE t >= ?1)
+         WHERE place <= 12 ORDER BY t DESC LIMIT 600",
+        &[&(env.now - DAY)],
+        9,
+    )?;
+    let guests = rows(
+        store,
+        "SELECT ip, COUNT(*), MIN(t), MAX(t), COUNT(DISTINCT line), SUM(verdict = 'ok') FROM req
+         WHERE t >= ?1 AND ip IN (SELECT ip FROM req WHERE src = 'scanner' AND t >= ?1)
+         GROUP BY ip ORDER BY 2 DESC LIMIT 12",
+        &[&(env.now - DAY)],
+        6,
+    )?;
+    let mut tried = store
+        .db
+        .prepare_cached(
+            "SELECT line FROM req WHERE ip = ?1 AND src = 'scanner' GROUP BY line ORDER BY COUNT(*) DESC LIMIT 3",
+        )
+        .map_err(failed)?;
+    let guests: Vec<Value> = guests
+        .into_iter()
+        .map(|mut guest| {
+            let lines: Vec<String> = tried
+                .query_map(params![guest[0].as_str().unwrap_or("")], |row| row.get(0))
+                .map(|found| found.filter_map(std::result::Result::ok).collect())
+                .unwrap_or_default();
+            guest.push(json!(lines));
+            Value::Array(guest)
+        })
+        .collect();
+    let addresses: i64 = store
+        .db
+        .query_row(
+            "SELECT COUNT(DISTINCT ip) FROM req WHERE t >= ?1",
+            [start],
+            |row| row.get(0),
+        )
+        .map_err(failed)?;
+    Ok(json!({
+        "start": start, "bin": BIN, "bins": bins, "flows": flows, "hour": recent, "halves": hours,
+        "days": days, "tail": tail, "guests": guests, "addresses": addresses,
+        "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,
+        "all": times(store, "'all'", start)?,
+        "logs": log.logs, "unread": log.unread, "unknown": log.unknown,
+    }))
+}
+
+/// The measurements of the last day in quarters of an hour, the newest
+/// values, and the usual range from the last week.
+fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
+    let start = env.now - env.now.rem_euclid(900) - DAY + 900;
+    let series = rows(
+        store,
+        "SELECT k, (t - ?1) / 900, AVG(v) FROM sample WHERE t >= ?1 GROUP BY 1, 2",
+        &[&start],
+        3,
+    )?;
+    let newest = rows(
+        store,
+        "SELECT k, v FROM sample WHERE t = (SELECT MAX(t) FROM sample)",
+        &[],
+        2,
+    )?;
+    // Without the outer two percent on each side.
+    let usual = rows(
+        store,
+        "SELECT k, MIN(v), MAX(v), COUNT(*) FROM (
+             SELECT k, v, PERCENT_RANK() OVER (PARTITION BY k ORDER BY v) AS place
+             FROM sample WHERE t % 300 < 60)
+         WHERE place BETWEEN 0.02 AND 0.98 GROUP BY k",
+        &[],
+        4,
+    )?;
+    Ok(json!({"start": start, "bin": 900, "series": series, "now": newest, "usual": usual}))
+}
+
+/// Builds the whole snapshot.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn build(env: &Env<'_>, store: &Store, found: &Found, log: &Outcome) -> Result<Value> {
+    let night = crate::nightly::state::read(env.paths);
+    let (copied, copy) = stacks::second_copy(env);
+    let journal: Vec<Value> = events(env, "", 3)
+        .iter()
+        .rev()
+        .filter(|e| !matches!(e.kind.as_str(), "mnt" | "repo" | "inst" | "step"))
+        .take(60)
+        .map(|e| {
+            json!([
+                e.time,
+                e.kind,
+                crate::history::show::describe(e)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ])
+        })
+        .collect();
+    Ok(json!({
+        "format": FORMAT,
+        "at": env.now,
+        "offset": format_epoch(env.now, env.zone, "%:z"),
+        "host": env.hostname,
+        "axiom": crate::version(),
+        "map": map(env, found, env.settings),
+        "disks": disks(env),
+        "problems": problems(env),
+        "restart": env.paths.root().join("run/reboot-required").exists(),
+        "boot": boot_time(env.paths.root()),
+        "backup": crate::kv::epoch(&env.paths.backup_success_file(), "timestamp"),
+        "night": night.map(|n| json!({
+            "at": n.finished_at, "status": n.status, "seconds": n.duration_seconds,
+        })),
+        "copy": {"at": copied, "status": copy, "version": crate::offsite::pi_version(env.paths).map(|(v, _)| v)},
+        "nights": nights(env),
+        "growth": growth(env),
+        "jobs": jobs(env),
+        "versions": versions(env, store)?,
+        "journal": journal,
+        "traffic": traffic(env, store, log)?,
+        "measured": measured(env, store)?,
+    }))
+}
+
+fn boot_time(root: &Path) -> Option<i64> {
+    std::fs::read_to_string(root.join("proc/stat"))
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("btime "))?
+        .trim()
+        .parse()
+        .ok()
+}

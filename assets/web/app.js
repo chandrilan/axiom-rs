@@ -1,0 +1,356 @@
+// The page of the AXIOM web cockpit. Reads data.json, changes nothing.
+// Every text from the data goes into the page as text, never as markup.
+'use strict';
+{
+const FORMAT = 1;
+const $ = id => document.getElementById(id);
+const make = ns => (tag, attrs, ...kids) => {
+  const e = ns ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'on') for (const [n, f] of Object.entries(v)) e.addEventListener(n, f);
+    else if (k === 'css') for (const [n, x] of Object.entries(v)) e.style.setProperty(n, x);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat(9).filter(k => k !== null && k !== undefined && k !== false));
+  return e;
+};
+const h = make(false), s = make(true);
+const put = (id, ...kids) => {
+  const key = document.activeElement?.dataset?.k;
+  $(id).replaceChildren(...kids.flat(9).filter(Boolean));
+  if (key && !document.activeElement?.dataset?.k) $(id).querySelector(`[data-k="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+};
+const num = n => Math.round(n).toLocaleString('en-US');
+const unit = (b, base, names) => { let i = 0; while (b >= base && i < names.length - 1) { b /= base; i++ } return (b >= 100 || i === 0 ? Math.round(b) : b.toFixed(1)) + ' ' + names[i] };
+const size = b => unit(b, 1000, ['B', 'KB', 'MB', 'GB', 'TB']);
+const ram = b => unit(b, 1024, ['B', 'KiB', 'MiB', 'GiB', 'TiB']);
+const clock = t => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const date = t => new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const stamp = t => (D.at - t < 64800 && t <= D.at ? '' : date(t) + ', ') + clock(t);
+const long = x => x >= 172800 ? Math.round(x / 86400) + ' days' : x >= 7200 ? Math.round(x / 3600) + ' h' : x >= 120 ? Math.round(x / 60) + ' min' : Math.round(x) + ' s';
+const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
+const middle = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
+const NAMES = { 'nextcloud-aio': 'Nextcloud', mas: 'MAS', searxng: 'SearXNG', mariadb: 'MariaDB', postgres: 'PostgreSQL', wordpress: 'WordPress', system: 'System disk', data: 'Data disk', backup: 'Backup disk', pi: 'Second copy', net: 'Internet' };
+const nice = id => NAMES[id] || id.split('-').map(w => NAMES[w] || w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+const SRC = { device: 'Your devices', home: 'Home network', app: 'Apps on the way', browser: 'Browsers', matrix: 'Matrix servers', bot: 'Bots', scanner: 'Scanners', other: 'Others' };
+const VER = { ok: ['Answered', '#1fa595'], login: ['Sent to login', '#9085e9'], missing: ['Not found', '#7a9a9c'], refused: ['Refused', '#c98500'], failed: ['Failed', '#ff7a5c'] };
+const STATE = { up: ['--good', 'Running'], part: ['--warn', 'Partly running'], down: ['--bad', 'Stopped'], sick: ['--bad', 'Unhealthy'], starting: ['--warn', 'Starting'], unknown: ['--dim', 'Unknown'] };
+const ICON = {
+  net: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'], proxy: ['M4 7h16M4 12h16M4 17h16M8 4v16'],
+  lock: ['M6 11h12v9H6Z', 'M8 11V8a4 4 0 0 1 8 0v3'], cloud: ['M7 18a4 4 0 0 1 0-8 6 6 0 0 1 11-1 4.500 4.500 0 0 1 0 9Z'], photo: ['M3 5h18v14H3Z', 'm4 18 6-5 3 2 4-4 4 4'],
+  chat: ['M4 5h16v11H11l-5 4v-4H4Z'], page: ['M3 4h18v16H3Z', 'M3 9h18'], key: ['M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z', 'm11 12 8-8M16 7l3 3'], search: ['M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z', 'm15 15 5 5'],
+  chart: ['M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6'], db: ['M5 6c0-4 14-4 14 0s-14 4-14 0Z', 'M5 6v12c0 4 14 4 14 0V6M5 12c0 4 14 4 14 0'], disk: ['M4 4h16v16H4Z', 'M12 7a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z'], pi: ['M3 6h18v12H3Z', 'M7 6V3M11 6V3M15 6V3M8 12h4'], box: ['m12 3 8 4v10l-8 4-8-4V7Z', 'm4 7 8 4 8-4M12 11v10'],
+};
+const icon = n => n.kind || (Object.entries({ nextcloud: 'cloud', immich: 'photo', photo: 'photo', matrix: 'chat', element: 'chat', signal: 'chat', vault: 'key', signup: 'key', search: 'search', searx: 'search', beszel: 'chart', grafana: 'chart', word: 'page', web: 'page' }).find(([k]) => n.id.includes(k)) || [0, 'box'])[1];
+
+let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, sim = null, playing = false, night = null;
+
+// ---- the parts of the map
+let N = [], L = [];
+const GROW = { system: 'root', data: 'raid', backup: 'backup' };
+const lastUse = id => { const g = D.growth[GROW[id]]; return g?.length ? g.at(-1)[1] / 10 : null };
+const shape = () => {
+  const stacks = D.map.stacks, proxy = D.map.proxy, isAuth = x => /authelia|authentik|keycloak/.test(x.id);
+  const hit = new Set(D.map.links.filter(l => l[2] === 'traffic').map(l => l[1]));
+  const T = D.traffic, req = id => T ? sum(T.flows.filter(f => f[2] === id), f => f[3]) : 0;
+  N = [{ id: 'net', col: 0, kind: 'net', state: 'up', sub: T ? num(sum(T.flows, f => f[3])) + ' requests' : 'outside' }];
+  for (const x of stacks) {
+    const col = x.id === proxy || isAuth(x) ? 0 : x.store ? 2 : 1;
+    const gone = x.containers.filter(c => c.state !== 'up').length;
+    N.push({ ...x, col, kind: x.id === proxy ? 'proxy' : isAuth(x) ? 'lock' : x.store ? 'db' : null, state: x.containers.length ? x.state : 'down',
+      sub: x.state !== 'up' || !x.containers.length ? (x.containers.length ? `${gone} of ${x.containers.length} missing` : 'taken down') : x.id !== proxy && req(x.id) ? num(req(x.id)) + ' requests' : x.containers.length === 1 ? 'running' : x.containers.length + ' containers' });
+  }
+  for (const d of D.disks) N.push({ id: d.id, col: 3, kind: 'disk', disk: d, state: d.all ? (d.used / d.all > .9 ? 'part' : 'up') : 'unknown', sub: d.all ? Math.round(d.used / d.all * 100) + ' % used' : lastUse(d.id) !== null ? Math.round(lastUse(d.id)) + ' % last night' : 'not mounted' });
+  N.push({ id: 'pi', col: 4, kind: 'pi', state: !D.copy.at ? 'unknown' : D.at - D.copy.at > 172800 ? 'part' : 'up', sub: D.copy.at ? stamp(D.copy.at) : 'none yet' });
+  const has = new Set(N.map(n => n.id));
+  L = [['net', proxy, 'traffic'], ...D.map.links];
+  for (const x of stacks) if (x.data) L.push([x.id, 'data', 'needs']); else if (x.store) L.push([x.id, 'system', 'needs']);
+  L.push(['system', 'backup', 'backup'], ['data', 'backup', 'backup'], ['backup', 'pi', 'backup']);
+  L = L.filter(l => has.has(l[0]) && has.has(l[1]));
+  if (!has.has(sel)) sel = (N.find(n => n.state === 'down' || n.state === 'part') || N.filter(n => n.col === 1).sort((a, b) => req(b.id) - req(a.id))[0] || N[0]).id;
+  if (T) for (const l of L) if (l[2] === 'traffic') l[3] = l[0] === 'net' ? sum(T.flows, f => f[3]) : req(l[1]);
+};
+const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
+const drawMap = () => {
+  const cols = [0, 1, 2, 3, 4].map(c => N.filter(n => n.col === c)).filter(c => c.length);
+  // Two columns of services if there are many.
+  const wide = cols.flatMap(c => c.length > 7 && c[0].col === 1 ? [c.filter((_, i) => i % 2 === 0), c.filter((_, i) => i % 2)] : [c]);
+  $('map').style.setProperty('--cols', wide.length);
+  put('map', s('svg', { 'aria-hidden': 'true' }), wide.map(c => h('div', { class: 'col' }, c.map(n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub))))));
+  wires();
+};
+const wires = () => {
+  const map = $('map'), svg = map.querySelector('svg');
+  if (!svg) return;
+  const r = map.getBoundingClientRect(), tall = innerWidth <= 860;
+  const p = id => { const b = map.querySelector(`[data-n="${CSS.escape(id)}"] .disc`).getBoundingClientRect(); return [b.left - r.left + b.width / 2, b.top - r.top + b.height / 2] };
+  svg.replaceChildren(...L.map(([a, b, k, n]) => {
+    const [x, y] = p(a), [u, v] = p(b), same = Math.abs(tall ? y - v : x - u) < 30;
+    const d = tall ? (same ? `M${x} ${y}Q${(x + u) / 2} ${Math.min(y, v) - 56} ${u} ${v}` : `M${x} ${y}C${x} ${(y + v) / 2} ${u} ${(y + v) / 2} ${u} ${v}`)
+      : same ? `M${x} ${y}C${x + 84} ${y} ${u + 84} ${v} ${u} ${v}` : `M${x} ${y}C${(x + u) / 2} ${y} ${(x + u) / 2} ${v} ${u} ${v}`;
+    const w = 1.3 + Math.min(7, Math.sqrt(n || 0) / 22);
+    return s('g', { 'data-l': a + '|' + b, css: { '--c': `var(--${k})` } }, s('path', { class: 'wire', d, css: { 'stroke-width': w } }), s('path', { class: 'flow', d }));
+  }));
+  paint();
+};
+const during = () => sim === null || !night ? null : night.steps.find(x => sim >= x.start && sim < x.end);
+const paint = () => {
+  const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies']];
+  put('layers', LAY.map(([k, t]) => h('button', { 'data-y': k, 'data-k': 'y:' + k, 'aria-pressed': String(layer === k), css: { '--c': `var(--${k})` } }, k !== 'all' && h('i'), t)));
+  for (const n of N) {
+    const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);
+    if (!e) continue;
+    const on = layer === 'all' || L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id));
+    e.className = 'node' + (on ? '' : ' off') + (n.state === 'down' ? ' down' : '');
+    e.style.setProperty('--s', `var(${STATE[n.state][0]})`);
+    e.setAttribute('aria-pressed', String(n.id === sel));
+  }
+  const step = during(), busy = step && /backup/.test(step.name);
+  for (const [a, b, k] of L) {
+    const g = $('map').querySelector(`[data-l="${CSS.escape(a + '|' + b)}"]`);
+    if (!g) continue;
+    const off = layer !== 'all' && layer !== k, dead = [a, b].some(i => ['down'].includes(N.find(n => n.id === i).state));
+    const hot = sim !== null ? busy && b === 'backup' : a === sel || b === sel;
+    g.children[0].setAttribute('class', 'wire' + (off ? ' off' : '') + (hot ? ' hot' : '') + (dead ? ' dead' : ''));
+    g.children[1].setAttribute('class', 'flow' + (off || (k === 'backup' && !hot) ? ' off' : '') + (dead ? ' dead' : ''));
+  }
+  headline(step);
+};
+const headline = step => {
+  const down = N.filter(n => n.containers && n.state !== 'up'), all = N.filter(n => n.containers).length, open = D.problems.length, stale = !D.backup || D.at - D.backup > 172800;
+  if (sim !== null) {
+    $('headline').textContent = `${clock(sim)}: ${step ? step.name : 'between two steps'}`;
+    $('subline').textContent = step ? `This step took ${long(step.end - step.start)}${step.status ? ' and failed' : ''}.` : '';
+  } else {
+    $('headline').textContent = D.map.problem ? 'Docker gives no answer' : down.length ? `${down.map(n => nice(n.id)).slice(0, 3).join(', ')} ${down.length === 1 ? 'needs' : 'need'} a look` : stale ? (D.backup ? `The last backup is ${long(D.at - D.backup)} old` : 'No backup is known yet') : open ? `Everything runs, ${open} ${open === 1 ? 'thing is' : 'things are'} open` : D.restart ? 'Everything runs. A restart is waiting.' : 'Everything runs. Nothing needs you.';
+    $('subline').textContent = [D.map.problem, D.night && `The last night ended at ${clock(D.night.at || 0)}: ${D.night.status === 'ok' ? 'good' : D.night.status}.`, D.restart && 'An update becomes active with the next restart.'].filter(Boolean).join(' ');
+  }
+  const now = Object.fromEntries(D.measured.now);
+  put('facts', [[`${all - down.length} of ${all}`, 'services up'], D.backup && [long(D.at - D.backup), 'since the last backup'], D.copy.at && [long(D.at - D.copy.at), 'since the second copy'], D.boot && [long(D.at - D.boot), 'since the last start'], now.cpu !== undefined && [Math.round(now.cpu) + ' %', 'processor']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
+  put('problems', D.problems.map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text)), p.since && h('small', {}, 'since ' + stamp(p.since)))));
+};
+const panel = () => {
+  const n = N.find(x => x.id === sel), T = D.traffic, now = Object.fromEntries(D.measured.now), rows = [];
+  if (n.containers && T) {
+    const f = T.flows.filter(x => x[2] === n.id), t = T.times[n.id];
+    if (f.length) rows.push(['Requests, 24 h', num(sum(f, x => x[3]))], ['Failed', num(sum(f.filter(x => x[1] === 'failed'), x => x[3]))], ['Sent', size(sum(f, x => x[4]))]);
+    if (t) rows.push(['Typical answer', t[0] + ' ms'], ['Slowest 5 %', t[1] + ' ms']);
+  }
+  if (now['cpu:' + n.id] !== undefined) rows.push(['Processor', now['cpu:' + n.id].toFixed(1) + ' % of a core']);
+  if (now['mem:' + n.id] !== undefined) rows.push(['Memory', ram(now['mem:' + n.id])]);
+  if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
+  if (n.id === 'pi') rows.push(['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
+  if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
+  const con = [...new Set(L.filter(l => l[0] === sel || l[1] === sel).map(l => l[0] === sel ? l[1] : l[0]))];
+  put('panel', h('div', {}, h('h2', {}, nice(n.id)), h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), n.disk && n.state === 'part' ? 'Nearly full' : n.disk && n.state === 'up' ? 'Mounted' : STATE[n.state][1])),
+    rows.length > 0 && h('dl', {}, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
+    con.length > 0 && h('div', {}, h('p', { class: 'dim' }, 'Connected with'), h('div', { class: 'links' }, con.map(c => h('button', { 'data-n': c, 'data-k': 'p:' + c }, nice(c))))),
+    n.containers?.length > 0 && h('ul', { class: 'conts' }, n.containers.map(c => h('li', { css: { '--s': `var(${STATE[c.state][0]})` } }, h('i'), h('span', {}, c.name), h('small', {}, [c.version, c.status].filter(Boolean).join(', '))))));
+};
+const pick = (id, jump) => { sel = id; paint(); panel(); if (jump) $('live').scrollIntoView(); else if (innerWidth <= 1180) $('panel').scrollIntoView({ block: 'nearest' }) };
+
+// ---- traffic
+let G = null, dots = [], seen = false, last = 0;
+const cv = $('river'), cx = cv.getContext('2d'), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const flows = () => { const a = (win === 'day' ? D.traffic.flows : D.traffic.hour), big = Object.entries(a.reduce((m, f) => (m[f[2]] = (m[f[2]] || 0) + f[3], m), {})).sort((x, y) => y[1] - x[1]).slice(0, 11).map(x => x[0]); return a.map(f => ({ src: f[0], v: f[1], s: big.includes(f[2]) ? f[2] : '*', n: f[3], b: f[4] })) };
+const fits = f => Object.keys(F).every(k => k === 'ip' || !F[k] || f[k] === F[k]);
+const river = () => {
+  const a = flows(), W = cv.clientWidth, H = cv.clientHeight, key = ['src', 'v', 's'], nodes = {}, ln = {};
+  const order = [Object.keys(SRC), Object.keys(VER), [...new Set(a.map(f => f.s))].sort((x, y) => (x === '*') - (y === '*') || x.localeCompare(y))];
+  order.forEach((ids, c) => {
+    const l = ids.map(id => { const m = a.filter(f => f[key[c]] === id); return { id, c, n: sum(m, f => f.n), on: sum(m.filter(fits), f => f.n) } }).filter(x => x.n);
+    const gap = Math.min(24, (H - 20) / l.length * .55), free = H - 20 - l.length * gap, tot = sum(l, x => Math.sqrt(x.n)) || 1;
+    let y = 10 + gap / 2;
+    for (const x of l) { x.h = Math.max(6, Math.sqrt(x.n) / tot * free); x.y = y; y += x.h + gap; x.x = c === 0 ? 0 : c === 1 ? W / 2 - 6 : W - 12; nodes[c + x.id] = x }
+  });
+  for (const f of a) for (const [p, q] of [['0' + f.src, '1' + f.v], ['1' + f.v, '2' + f.s]]) { const o = ln[p + '|' + q] ??= { a: p, b: q, v: f.v, n: 0, on: 0 }; o.n += f.n; if (fits(f)) o.on += f.n }
+  const list = Object.values(ln), oa = {}, ob = {};
+  for (const l of [...list].sort((x, y) => nodes[x.b].y - nodes[y.b].y)) { l.ta = nodes[l.a].h * l.n / nodes[l.a].n; l.ya = nodes[l.a].y + (oa[l.a] || 0); oa[l.a] = (oa[l.a] || 0) + l.ta }
+  for (const l of [...list].sort((x, y) => nodes[x.a].y - nodes[y.a].y)) { l.tb = nodes[l.b].h * l.n / nodes[l.b].n; l.yb = nodes[l.b].y + (ob[l.b] || 0); ob[l.b] = (ob[l.b] || 0) + l.tb }
+  G = { W, H, nodes, ln, list, pool: a.filter(fits), all: sum(a.filter(fits), f => Math.sqrt(f.n)) }; dots = [];
+  const r = devicePixelRatio || 1; cv.width = W * r; cv.height = H * r; cx.setTransform(r, 0, 0, r, 0, 0);
+  put('rlab', Object.values(nodes).map(x => h('button', { class: 'c' + x.c, 'data-f': key[x.c] + ':' + x.id, 'data-k': 'f:' + x.c + x.id, 'aria-pressed': String(F[key[x.c]] === x.id), css: { top: x.y + x.h / 2 + 'px' } }, x.c === 0 ? SRC[x.id] : x.c === 1 ? VER[x.id][0] : x.id === '*' ? 'Other services' : nice(x.id), h('b', {}, num(x.on)))));
+  draw();
+};
+const draw = () => {
+  const { W, H, nodes, list } = G; cx.clearRect(0, 0, W, H);
+  const band = (l, k) => { const x0 = nodes[l.a].x + 12, x1 = nodes[l.b].x, m = (x0 + x1) / 2, a = l.ya + l.ta * (1 - k) / 2, b = l.yb + l.tb * (1 - k) / 2; cx.beginPath(); cx.moveTo(x0, a); cx.bezierCurveTo(m, a, m, b, x1, b); cx.lineTo(x1, b + l.tb * k); cx.bezierCurveTo(m, b + l.tb * k, m, a + l.ta * k, x0, a + l.ta * k); cx.fill() };
+  for (const l of list) { cx.fillStyle = VER[l.v][1]; cx.globalAlpha = .1; band(l, 1); if (l.on) { cx.globalAlpha = .3; band(l, l.on / l.n) } }
+  for (const x of Object.values(nodes)) { cx.globalAlpha = x.on ? 1 : .3; cx.fillStyle = x.c === 1 ? VER[x.id][1] : '#c9f2e6'; cx.fillRect(x.x, x.y, 12, x.h) }
+  for (const d of dots) {
+    const l = G.ln[d.leg ? `1${d.f.v}|2${d.f.s}` : `0${d.f.src}|1${d.f.v}`]; if (!l) continue;
+    const e = d.t * d.t * (3 - 2 * d.t), x0 = nodes[l.a].x + 12, x1 = nodes[l.b].x;
+    cx.globalAlpha = 1; cx.fillStyle = { ok: '#c9f2e6', login: '#c9c2ff', refused: '#f3bd56', missing: '#b9cfd0', failed: '#ff9d86' }[d.f.v];
+    cx.beginPath(); cx.arc(x0 + (x1 - x0) * d.t, (l.ya + l.ta / 2) * (1 - e) + (l.yb + l.tb / 2) * e + d.o * Math.min(l.ta, l.tb) * .7, 2.4, 0, 7); cx.fill();
+  }
+  cx.globalAlpha = 1;
+};
+const step = t => {
+  if (!seen || !G) return;
+  const dt = Math.min(.05, (t - last) / 1000); last = t;
+  if (dots.length < 90 && Math.random() < .6 && G.pool.length) { let r = Math.random() * G.all; const f = G.pool.find(x => (r -= Math.sqrt(x.n)) <= 0) || G.pool[0]; dots.push({ f, t: 0, leg: 0, o: Math.random() - .5, v: .35 + Math.random() * .3 }) }
+  dots = dots.filter(d => { d.t += dt * d.v; if (d.t < 1) return true; if (!d.leg) { d.leg = 1; d.t = 0; return true } return false });
+  draw(); requestAnimationFrame(step);
+};
+const io = new IntersectionObserver(e => { const v = e[0].isIntersecting && !calm; if (v && !seen) { seen = true; last = performance.now(); requestAnimationFrame(step) } else seen = v }); io.observe(cv);
+const said = (line, stack) => { const [m, p] = line.split(' '); return `${{ GET: 'asked', HEAD: 'asked', POST: 'sent to', PUT: 'sent to', DELETE: 'deleted in' }[m] || m} ${nice(stack)}${m === 'GET' || m === 'HEAD' ? ' for' : ':'} ${p}` };
+const spark = (v, w, t, color) => { const lo = Math.min(...v), hi = Math.max(...v); return s('svg', { viewBox: `0 0 ${w} ${t}`, width: w, height: t, 'aria-hidden': 'true' }, s('path', { d: 'M' + v.map((y, i) => (i / Math.max(1, v.length - 1) * w).toFixed(1) + ' ' + (t - 2 - (y - lo) / ((hi - lo) || 1) * (t - 4)).toFixed(1)).join('L'), fill: 'none', stroke: color || '#5fc7b8', 'stroke-width': 1.8 })) };
+const traffic = () => {
+  const T = D.traffic; for (const id of ['traffic']) $(id).hidden = !T; if (!T) return;
+  const a = flows().filter(fits), all = sum(T.flows, f => f[3]), own = sum(T.flows.filter(f => ['device', 'home', 'app', 'browser'].includes(f[0])), f => f[3]);
+  $('th').textContent = all ? `${num(all)} requests in a day, ${Math.round(own / all * 100)}\u00a0% from people and their apps` : 'No requests in the last day';
+  const t = win === 'day' && !F.src && !F.v && F.s !== '*' ? T.times[F.s] || (!F.s && T.all.all) : null;
+  put('tfacts', [[num(sum(a, f => f.n)), 'requests'], [size(sum(a, f => f.b)), 'sent out'], [num(sum(a.filter(f => f.v === 'failed'), f => f.n)), 'failed'], t && [t[0] + ' ms', 'typical answer'], t && [t[1] + ' ms', 'slowest 5 %'], T.unread > 0 && [num(T.unread), 'unreadable lines']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
+  put('wins', [['day', '24 hours'], ['hour', 'Last hour']].map(([k, x]) => h('button', { 'data-w': k, 'data-k': 'w:' + k, 'aria-pressed': String(win === k) }, x)), Object.values(F).some(Boolean) && h('button', { 'data-w': 'clear', 'data-k': 'w:clear' }, 'Show all again'));
+  river();
+  const rows = T.tail.filter(r => (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
+  put('tail', rows.length ? rows.map(r => h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: `${r[3]}, ${r[6]}, ${r[7]}` }, `${r[2] || { device: 'A device of yours', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]]} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + VER[r[4]][0].toLowerCase() + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
+  const ids = [...new Set(T.flows.map(f => f[2]))].map(id => [id, sum(T.flows.filter(f => f[2] === id), f => f[3])]).sort((x, y) => y[1] - x[1]);
+  put('svcs', ids.map(([id, n]) => { const f = T.flows.filter(x => x[2] === id), bad = sum(f.filter(x => x[1] === 'failed'), x => x[3]), v = Array(48).fill(0), q = T.times[id]; for (const x of T.halves) if (x[0] === id && x[1] < 48) v[x[1]] = x[2]; return h('tr', {}, h('td', {}, N.some(m => m.id === id) ? h('button', { 'data-go': id, 'data-k': 'g:' + id }, nice(id)) : id), h('td', {}, spark(v.slice(0, 47), 120, 30)), h('td', {}, num(n)), h('td', {}, q ? q[0] + ' ms' : ''), h('td', {}, q ? q[1] + ' ms' : ''), h('td', {}, `${num(bad)} (${(bad / n * 100).toFixed(1)} %)`), h('td', {}, size(sum(f, x => x[4])))) }));
+  put('guests', T.guests.length ? T.guests.slice(0, 6).map(g => h('li', {}, h('span', {}, h('b', {}, g[0]), h('small', {}, `${num(g[1])} requests from ${stamp(g[2])} to ${stamp(g[3])}, ${g[5] ? num(g[5]) + ' answered' : 'none answered'}. Tried ${g[6].map(x => x.split(' ')[1]).join(', ')}.`)), h('button', { 'data-ip': g[0], 'data-k': 'i:' + g[0] }, 'Show'))) : h('li', {}, 'Nobody in the last 24 hours.'));
+};
+
+// ---- one day on one axis
+let LN = [], EV = [], start = 0;
+const lanes = () => {
+  const M = D.measured, T = D.traffic; start = M.start;
+  const line = (k, f) => { const v = Array(96).fill(null); for (const [n, i, x] of M.series) if (n === k && i < 96) v[i] = f ? f(x) : x; return v };
+  const bins = (i, f = (a, b) => a + b) => { const v = Array(96).fill(0); for (const b of T.bins) { const q = Math.floor((b[0] - start) / 900); if (q >= 0 && q < 96) v[q] = f(v[q], b[i]) } return v };
+  const slow = Array(96).fill(null); if (T) for (const [t, q] of Object.entries(T.slow)) { const i = Math.floor((t - start) / 900); if (i >= 0 && i < 96 && q[1] !== null) slow[i] = Math.max(slow[i] || 0, q[1]) }
+  LN = [T && ['Requests', bins(1), 1, '#1fa595', num], T && ['Failed', bins(2), 1, '#ff7a5c', num], T && ['Slowest 5 % of answers', slow, 0, '#9085e9', v => num(v) + ' ms'], ['Processor', line('cpu'), 0, '#5fc7b8', v => v.toFixed(0) + ' %'], ['Warmest disk', line('temp.disk'), 0, '#c98500', v => v.toFixed(0) + ' °C'], ['Sent out', line('net.out'), 1, '#7fb4ba', v => size(v) + '/s']].filter(l => l && l[1].some(v => v !== null));
+  EV = D.nights.filter(x => x[4] > start && x[4] - x[3] >= 60).map(x => [x[3], x[4], x[1]]);
+};
+const day = () => {
+  const c = $('dayc'), w = c.clientWidth, LH = 74, top = 58, H = top + LN.length * LH + 24, x = i => i / 96 * w; const used = [-9, -9, -9];
+  c.style.height = H + 'px';
+  const kids = EV.flatMap(([a, b, name]) => { const p = Math.max(0, x((a - start) / 900)), q = Math.max(3, x((b - a) / 900)); const len = name.length * 7 + 14, x0 = Math.min(p, w - len), row = used.findIndex(u => u < x0); if (row >= 0 && w > 600) used[row] = x0 + len; return [s('rect', { x: p, y: top - 6, width: q, height: H - top - 18, fill: '#c9f2e6', opacity: .09 }), w > 600 && row >= 0 && s('text', { x: x0, y: 14 + row * 17, class: 'ev' }, name)] }).filter(Boolean);
+  LN.forEach(([name, v, bar, color], k) => {
+    const y0 = top + k * LH, b = LH - 14, real = v.filter(z => z !== null), hi = Math.max(...real), lo = bar ? 0 : Math.min(...real) * .9, Y = z => y0 + b - (z - lo) / ((hi - lo) || 1) * (b - 22);
+    kids.push(s('path', { d: `M0 ${y0 + b}H${w}`, stroke: '#1d464c' }));
+    if (bar) v.forEach((z, i) => z && kids.push(s('rect', { x: x(i) + .5, y: Y(z), width: Math.max(1, w / 96 - 1.5), height: y0 + b - Y(z), rx: 1.5, fill: color })));
+    else { let d = '', gap = true; v.forEach((z, i) => { if (z === null) gap = true; else { d += (gap ? 'M' : 'L') + x(i + .5).toFixed(1) + ' ' + Y(z).toFixed(1); gap = false } }); kids.push(s('path', { d, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linecap': 'round' })) }
+    kids.push(s('text', { x: 0, y: y0 + 12, class: 'ln' }, name));
+  });
+  for (const i of [0, 24, 48, 72]) kids.push(s('text', { x: x(i), y: H - 4 }, clock(start + i * 900)));
+  kids.push(s('path', { d: `M${x(at + .5)} ${top - 6}V${H - 20}`, stroke: '#eaf6f2', 'stroke-width': 1.5 }));
+  c.replaceChildren(...kids);
+  const t = start + at * 900, ev = EV.filter(e => e[0] < t + 900 && e[1] > t).map(e => e[2]);
+  put('dread', h('div', {}, h('b', {}, clock(t)), h('span', {}, ev.join(', ') || 'no planned work')), LN.map(l => h('div', {}, h('b', {}, l[1][at] === null ? 'none' : l[4](l[1][at])), h('span', {}, l[0]))));
+  $('dayr').value = at;
+};
+
+// ---- conclusions
+const slope = p => { const n = p.length, mx = sum(p, a => a[0]) / n, my = sum(p, a => a[1]) / n, d = sum(p, a => (a[0] - mx) ** 2); return d ? sum(p, a => (a[0] - mx) * (a[1] - my)) / d : 0 };
+const forecast = id => { const p = (D.growth[GROW[id]] || []).filter(x => x[0] > D.at - 30 * 86400).map(x => [x[0] / 86400, x[1] / 10]); return p.length < 10 ? null : { day: slope(p), now: p.at(-1)[1] } };
+const conclusions = () => {
+  const T = D.traffic, out = [];
+  if (T?.bins.length > 200) {
+    const work = D.nights.filter(x => /backup/.test(x[1]) && x[4] > T.start && x[4] - x[3] > 60);
+    if (work.length) {
+      const a = Math.min(...work.map(x => x[3])), len = Math.max(...work.map(x => x[4])) - a, k = Math.max(1, Math.ceil(len / T.bin)), M = new Map(T.bins.map(b => [b[0], b]));
+      const people = t => { let n = 0, bad = 0; for (let i = 0; i < k; i++) { const b = M.get(t + i * T.bin); if (b) { n += b[3]; bad += b[4] } } return [n, bad] }, from = a - a % T.bin, mine = people(from);
+      const usualBad = sum(T.bins, b => b[4]) / (sum(T.bins, b => b[3]) || 1); let best = [Infinity, 0]; for (let i = 0; i + k <= 288; i++) { const t = T.start + i * T.bin, o = new Date(t * 1000).getHours(); if (o >= 7 && o < 22) continue; const n = people(t)[0]; if (n < best[0]) best = [n, t] }
+      out.push([mine[1] / (mine[0] || 1) > 2 * usualBad && mine[1] > 5 ? `During the backup ${num(mine[1])} requests of people failed` : 'The backup disturbed nobody more than usual', `${num(mine[0])} requests of people and their apps fell into the ${long(len)} of the backup, ${(mine[1] / (mine[0] || 1) * 100).toFixed(1)}\u00a0% of them failed (whole day ${(usualBad * 100).toFixed(1)}\u00a0%).` + (best[0] < mine[0] * .7 ? ` The same time from ${clock(best[1])} had ${num(best[0])}.` : ' No time of the night was clearly quieter.'), 'Access logs and nightly run']);
+    }
+    const scans = sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]), g = T.guests[0];
+    if (g && scans > 20) out.push([`${num(scans)} attempts to find a weak spot`, `${g[0]} alone sent ${num(g[1])} requests between ${stamp(g[2])} and ${stamp(g[3])}. ${g[5] ? num(g[5]) + ' of them got a normal answer, worth a look.' : 'None of them got a normal answer.'}`, 'Access logs']);
+    const by = Object.entries(T.flows.reduce((m, f) => (m[f[2]] = (m[f[2]] || 0) + f[4], m), {})).sort((x, y) => y[1] - x[1])[0], tot = sum(T.flows, f => f[4]), hrs = Array(24).fill(0); for (const b of T.bins) hrs[new Date(b[0] * 1000).getHours()] += b[1];
+    out.push([`${nice(by[0])} sends ${Math.round(by[1] / tot * 100)}\u00a0% of all data`, `${size(by[1])} of ${size(tot)} in 24 hours. The busiest hour began at ${String(hrs.indexOf(Math.max(...hrs))).padStart(2, '0')}:00.`, 'Access logs']);
+  }
+  const cpu = LN.find(l => l[0] === 'Processor')?.[1], slow = LN.find(l => l[0].startsWith('Slowest'))?.[1];
+  if (cpu && slow) {
+    const p = cpu.map((c, i) => [c, slow[i]]).filter(x => x[0] !== null && x[1] !== null), n = p.length;
+    if (n >= 48) { const mx = sum(p, a => a[0]) / n, my = sum(p, a => a[1]) / n, r = sum(p, a => (a[0] - mx) * (a[1] - my)) / (Math.sqrt(sum(p, a => (a[0] - mx) ** 2) * sum(p, a => (a[1] - my) ** 2)) || 1); out.push([r > .5 ? 'A busy processor slows the answers' : 'Slow answers do not come from the processor', `Over the day the two move together with a correlation of ${r.toFixed(2)} (1 is always, 0 is never).`, 'Access logs and processor']) }
+  }
+  const soon = ['system', 'data', 'backup'].map(id => [id, forecast(id)]).filter(x => x[1]?.day > .001).map(([id, f]) => [id, (97 - f.now) / f.day, f]).sort((x, y) => x[1] - y[1])[0];
+  if (soon) out.push([soon[1] > 1095 ? 'No disk fills up in the next three years' : `${nice(soon[0])} reaches 97\u00a0% in about ${soon[1] > 60 ? Math.round(soon[1] / 30.4) + ' months' : Math.max(0, Math.round(soon[1])) + ' days'}`, `${nice(soon[0])} is ${soon[2].now.toFixed(0)}\u00a0% full and grew ${(soon[2].day * 30).toFixed(1)} points a month lately.`, 'Nightly measurements']);
+  const mem = D.measured.now.filter(x => x[0].startsWith('mem:')).sort((x, y) => y[1] - x[1]), all = sum(mem, x => x[1]);
+  if (mem.length > 1) out.push([`${nice(mem[0][0].slice(4))} uses the most memory`, `${ram(mem[0][1])} of the ${ram(all)} of all containers, then ${nice(mem[1][0].slice(4))} with ${ram(mem[1][1])}.`, 'Docker']);
+  put('ins', out.length ? out.map(i => h('article', {}, h('h3', {}, i[0]), h('p', {}, i[1]), h('small', {}, i[2]))) : h('p', {}, 'There is not enough data yet. The first conclusions come after a day.'));
+};
+
+// ---- nights
+let runs = [];
+const nights = () => {
+  const m = new Map(); for (const [run, name, status, a, b] of D.nights) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name, status, start: a, end: b }) }
+  runs = [...m.values()].map(r => ({ ...r, start: Math.min(...r.steps.map(x => x.start)), end: Math.max(...r.steps.map(x => x.end)) })).sort((a, b) => a.start - b.start);
+  night = runs.at(-1) || null; $('replay').hidden = $('scrub').parentElement.hidden = !night;
+  if (!night) { $('nh').textContent = 'No night yet'; return }
+  const took = night.end - night.start, mid = middle(runs.map(r => r.end - r.start));
+  $('nh').textContent = `The night of ${date(night.start)} took ${long(took)}`;
+  $('ncap').textContent = runs.length > 4 ? `Usual are ${long(mid)}. ${took > mid * 1.5 ? 'This one was clearly longer.' : 'This one was as usual.'}` : '';
+  bars();
+  const names = []; for (const r of runs) for (const x of r.steps) if (!names.includes(x.name)) names.push(x.name);
+  const show = runs.slice(-30);
+  put('strip', names.map(n => h('div', { class: 'sr' }, h('span', {}, n), h('div', { class: 'cells' }, show.map((r, i) => { const x = r.steps.find(y => y.name === n); return h('button', { class: x ? (x.status ? 'bad' : '') : 'none', 'data-c': i, 'data-k': 'c:' + n + i, 'aria-label': `${date(r.start)}, ${n}: ${x ? (x.status ? 'failed' : 'good') : 'not run'}` }) })))));
+};
+const bars = () => { const t = Math.max(1, night.end - night.start); put('nrows', night.steps.map(x => h('div', { class: 'nr' }, h('span', {}, x.name), h('div', { class: 'track' }, h('i', { class: (x.status ? 'bad ' : '') + (sim !== null && sim >= x.start && sim < x.end ? 'live' : ''), css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
+const seek = p => { sim = p >= 100 || !night ? null : Math.round(night.start + (night.end - night.start) * p / 100); $('scrub').value = p; $('stime').textContent = sim === null ? 'Now' : clock(sim); if (night) bars(); paint() };
+
+// ---- storage, machine, values
+const storage = () => {
+  const list = D.disks.filter(d => d.all), f = Object.fromEntries(list.map(d => [d.id, forecast(d.id)]));
+  const full = [...list].sort((a, b) => b.used / b.all - a.used / a.all)[0];
+  $('sh').textContent = full ? `${nice(full.id)} is the fullest, ${Math.round(full.used / full.all * 100)}\u00a0%` : 'No disk can be read';
+  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, `${size(d.used)} of ${size(d.all)}` + (f[d.id] ? `, ${f[d.id].day * 30 > .05 ? '+' + (f[d.id].day * 30).toFixed(1) + ' points a month' : 'steady'}` : '')), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': 'Use of ' + nice(d.id) }))));
+  for (const c of document.querySelectorAll('.chart')) {
+    const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
+    if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
+    const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), g = f[id], v1 = g ? Math.min(100, Math.max(lo, e[1] + g.day * span * .4 / 86400)) : null;
+    c.replaceChildren(...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? '#ff7a5c' : '#1d464c' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: '#5fc7b8', 'stroke-width': 2.5 }), ...(v1 === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(v1)}`, stroke: '#5fc7b8', 'stroke-width': 2, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round' })]), s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: '#c9f2e6' }), s('text', { x: 38, y: H - 6 }, date(t0)), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': 'middle' }, 'today'));
+  }
+};
+const machine = () => {
+  put('jobs', !D.jobs.length ? h('li', {}, 'No job is planned.') : D.jobs.map(j => h('li', {}, h('span', {}, h('b', {}, j.name), h('small', {}, j.when + (j.own ? ', own script' : ''))), h('span', {}, h('span', { class: j.ok === false ? 'new' : '' }, j.last ? (j.ok ? 'good, ' : 'failed, ') + stamp(j.last) : 'no result yet'), h('small', {}, 'next ' + j.next.slice(5).replace('T', ', '))))));
+  put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
+  put('journal', D.journal.slice(0, 25).map(j => h('li', {}, h('time', {}, stamp(j[0])), h('span', {}, j[2].replace(/ \(run [^)]*\)$/, '')))));
+};
+const KEYS = { cpu: ['Processor', v => v.toFixed(0) + ' %'], iowait: ['Waiting for disks', v => v.toFixed(1) + ' %'], load: ['Load', v => v.toFixed(2)], 'mem.used': ['Memory used', ram], 'swap.used': ['Swap used', ram], 'net.in': ['Received', v => size(v) + '/s'], 'net.out': ['Sent', v => size(v) + '/s'], 'disk.busy': ['Busiest disk', v => v.toFixed(0) + ' %'], 'temp.cpu': ['Processor temperature', v => v.toFixed(0) + ' °C'], 'temp.disk': ['Warmest disk', v => v.toFixed(0) + ' °C'] };
+const values = () => {
+  const M = D.measured, usual = Object.fromEntries(M.usual.map(u => [u[0], u])), line = {}; for (const [k, i, v] of M.series) (line[k] ??= [])[i] = v;
+  const list = M.now.map(([k, v]) => { const [kind, id] = k.split(':'), def = id ? [`${nice(id)}: ${kind === 'cpu' ? 'processor' : 'memory'}`, kind === 'cpu' ? x => x.toFixed(1) + ' %' : ram] : KEYS[k]; if (!def) return null; const u = usual[k], ok = u && u[3] >= 288, wide = ok ? (u[2] - u[1]) * .25 : 0; return { name: def[0], shown: def[1](v), line: Object.values(line[k] || [v]), out: ok && (v > u[2] + wide + Math.abs(u[2]) * .05 || v < u[1] - wide - Math.abs(u[1]) * .05), text: ok ? `usual ${def[1](u[1])} to ${def[1](u[2])}` : 'still learning', area: id ? 'Containers' : 'Machine' } }).filter(Boolean);
+  const T = D.traffic; if (T) for (const [n, v] of [['Requests, 24 h', num(sum(T.flows, f => f[3]))], ['Failed requests, 24 h', num(sum(T.flows.filter(f => f[1] === 'failed'), f => f[3]))], ['Addresses, 24 h', num(T.addresses)], ['Access logs read', num(T.logs)]]) list.push({ name: n, shown: v, line: [0, 0], text: '', area: 'Traffic' });
+  for (const [n, v] of [['Containers', num(sum(D.map.stacks, x => x.containers.length))], ['Compose projects', num(D.map.stacks.length)], ['Open findings', num(D.problems.length)], ['Watched versions', num(D.versions.length)]]) list.push({ name: n, shown: v, line: [0, 0], text: '', area: 'AXIOM' });
+  const out = list.filter(x => x.out).length, w = $('mq').value.toLowerCase();
+  $('mh').textContent = `${list.length} values, ${out ? out + ' unusual' : 'all as usual'}`;
+  put('ml', list.filter(x => (x.name + ' ' + x.area).toLowerCase().includes(w)).sort((a, b) => !!b.out - !!a.out).map(x => h('div', { class: x.out ? 'out' : '' }, h('span', {}, h('b', {}, x.name), h('small', {}, x.area)), x.line.length > 2 ? spark(x.line, 60, 26, x.out ? '#f0c04f' : null) : h('span'), h('span', { class: 'v' }, h('b', {}, x.shown), h('small', {}, x.text)))));
+};
+
+// ---- together
+const render = () => { shape(); lanes(); nights(); drawMap(); panel(); traffic(); day(); conclusions(); storage(); machine(); values() };
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !D) return; const d = b.dataset;
+  if (d.n) pick(d.n); else if (d.go) pick(d.go, true); else if (d.y) { layer = d.y; paint() }
+  else if (d.w) { if (d.w === 'clear') F = {}; else win = d.w; traffic() }
+  else if (d.f) { const i = d.f.indexOf(':'), k = d.f.slice(0, i), v = d.f.slice(i + 1); F = { ...F, [k]: F[k] === v ? '' : v, ip: '' }; traffic() }
+  else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }
+  else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} to ${clock(r.end)}: ` + r.steps.map(x => `${x.name} ${x.status ? 'failed (exit ' + x.status + ')' : long(x.end - x.start)}`).join(', ') + '.' }
+});
+$('scrub').oninput = e => { playing = false; seek(+e.target.value) };
+$('tonow').onclick = () => { playing = false; seek(100) };
+$('replay').onclick = async () => { if (playing) { playing = false; return } playing = true; $('replay').textContent = 'Stop'; $('live').scrollIntoView(); for (let p = 0; p < 100 && playing; p++) { seek(p); await new Promise(r => setTimeout(r, 140)) } if (playing) seek(100); playing = false; $('replay').textContent = 'Replay on the map' };
+$('dayc').onpointermove = e => { if (!D) return; const r = $('dayc').getBoundingClientRect(); at = Math.max(0, Math.min(95, Math.floor((e.clientX - r.left) / r.width * 96))); day() };
+$('dayr').oninput = e => { if (D) { at = +e.target.value; day() } };
+$('mq').oninput = () => D && values();
+let wide = 0; const ro = new ResizeObserver(() => { if (D && innerWidth !== wide) { wide = innerWidth; drawMap(); if (D.traffic) river(); day(); storage() } }); ro.observe(document.body);
+document.fonts.ready.then(() => D && wires());
+
+let lost = 0;
+const age = () => {
+  if (!D) return; const old = Date.now() / 1000 - D.at, e = $('age'); e.className = old > 240 || lost > 2 ? 'late' : '';
+  if (lost > 2) e.replaceChildren('No connection, or signed out', h('button', { on: { click: () => location.reload() } }, 'Load again'));
+  else e.textContent = old > 240 ? `Data stands still since ${clock(D.at)}` : `As of ${clock(D.at)}, viewing only`;
+};
+const load = async () => {
+  try {
+    const r = await fetch('data.json', { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status);
+    const next = await r.json(); lost = 0;
+    if (D && (next.format !== FORMAT || next.axiom !== D.axiom)) return location.reload();
+    if (!D || next.at !== D.at) { D = next; render() }
+  } catch (e) { lost++; if (!D) { $('headline').textContent = 'The data cannot be read'; $('subline').textContent = 'Is the job axiom-web.timer running on the server?' } if (e instanceof TypeError === false) console.error(e) }
+  age();
+};
+load(); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);
+document.addEventListener('visibilitychange', () => document.hidden || load());
+}

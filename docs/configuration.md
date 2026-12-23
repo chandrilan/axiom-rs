@@ -260,6 +260,34 @@ service = "database"                # its image: is compared
 
 The monitor fetches the file once a day and reports a differing `image:` line (new versions of the software itself are reported by `versions.d`). Fetch errors are silent; after three weeks without success `upstream:NAME:fetch` warns.
 
+## Web cockpit (`[web]`)
+
+Off by default, only for the role `server`. Once a minute `axiom-web.timer` writes a page and its data to `/var/lib/axiom/web`; the reverse proxy serves this directory as plain files. AXIOM opens no port. **Whoever can open the page sees how the server is built and who visits it: put it behind a login with a second factor.**
+
+```toml
+[web]
+enabled = true
+proxy = "caddy"                              # Compose project of the reverse proxy
+caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)
+
+[web.devices]                                # addresses with a name of their own
+"192.0.2.10" = "Laptop"
+
+[web.logs]                                   # access log -> Compose project, only where AXIOM does not find it
+"blog" = "wordpress-alpha"
+```
+
+After switching it on: `sudo axiom setup --enable-timers`. An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. The map needs no configuration: a project in the network of another project uses it.
+
+The proxy should forbid everything from elsewhere and the caching of the data. For Caddy (the directory is mounted read-only as `/axiom-web`; it must exist before the container starts):
+
+```caddyfile
+header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+header Cache-Control "no-cache"
+root * /axiom-web
+file_server
+```
+
 ## Version watcher (`/etc/axiom/versions.d`)
 
 One TOML file per program; `axiom config sync` creates examples for Immich, Synapse, Element Web, LiveKit, PostgreSQL, Debian, Authelia, MAS and lk-jwt if missing and never overwrites a differing file. `axiom check --config` checks the files, `axiom versions` shows name, running and latest version, scheme and state.

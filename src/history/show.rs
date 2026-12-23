@@ -153,7 +153,7 @@ fn value_text(value: &Value) -> String {
 }
 
 /// One readable line for `event` (without the time).
-fn describe(event: &Event) -> String {
+pub(crate) fn describe(event: &Event) -> String {
     let field = |key: &str| -> String {
         event
             .data

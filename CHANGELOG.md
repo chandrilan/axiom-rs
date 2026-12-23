@@ -2,6 +2,13 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### New
+- **Web:** Web cockpit, off by default (`[web] enabled = true`): a live map of all Compose projects and their connections, nights to replay, storage with forecast, jobs, versions and open findings. `axiom-web.timer` writes page and data once a minute to `/var/lib/axiom/web`, the reverse proxy serves them; AXIOM opens no port. (V-324)
+- **Web:** The access logs of Caddy are read continuously, also over a rotation: who came, what the answer was, which service gave it, answer times, attackers. Queries and secret-looking parts of paths are never stored; single requests are kept for 2 days, sums without addresses for 35. (V-326)
+- **Web:** Processor, memory, network, temperatures and use per project every minute, with the usual range of the last week, one day on one axis with traffic and nightly steps, and conclusions from it. (V-327)
+
 ## 0.10.5 (2026-12-23)
 
 ### New

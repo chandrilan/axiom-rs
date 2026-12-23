@@ -504,6 +504,18 @@ pub(super) const COMMANDS: &[Command] = &[
         internal
     ),
     command!(
+        "web",
+        "INTERNAL",
+        SERVER,
+        "Timer entry point of the web cockpit, every minute",
+        [(
+            "update",
+            "Measure, read the access logs, write page and data"
+        )],
+        [],
+        internal
+    ),
+    command!(
         "script",
         "INTERNAL",
         BOTH,

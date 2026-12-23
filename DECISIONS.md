@@ -93,6 +93,15 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **Log check (V-034, V-288):** off until `[monitor] log_containers` names containers. `FATAL`, `CRITICAL` and an error that comes five times a day report at once, a single error is reported nowhere (V-319), warnings never. `axiom monitor log-sample` shows what the logs contain, so that `log_ignore` is based on facts.
 - **No rules per check (V-269):** `[[monitor.check]]` was removed, nobody used it.
 
+## Web cockpit
+
+- **Files instead of a web server (V-324):** a root job writes a snapshot, the proxy serves it. So nothing with root rights can be reached from the network. Price: the data is up to a minute old. The snapshot is built from named fields, never from raw files; the page loads nothing from elsewhere and puts data into the page only as text.
+- **The map follows from the networks of Docker,** not from a list that gets old. A database in the network of its user is recognized by its image.
+- **Single requests for 2 days, sums for 35 (V-326):** sums hold no addresses. What follows a `?` and what looks like a token in a path is dropped before storing. Requests blocked by the firewall never reach the proxy and are missing.
+- **Answer times in classes:** twelve counters per five minutes instead of every value; the shown times are interpolated.
+- **A database of its own (`web.db`)** that may be deleted at any time, so that a problem with it never touches the history. Measurements stay for 8 days (V-327).
+- **Two fonts in the program** (Familjen Grotesk, Instrument Sans; SIL Open Font License, `assets/web/FONTS-LICENSE.txt`), 50 KB, so that the page needs no foreign server.
+
 ## Reading other programs (V-027)
 
 - **JSON where the tool offers it** (`smartctl`, `lsblk`, `borg`, `docker ps`, `ip`, `journalctl`, `systemctl --failed`, `btrfs device stats`), each with a real recording as fixture. An unknown format is a loud error.

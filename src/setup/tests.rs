@@ -263,7 +263,7 @@ fn setup_without_a_role_installs_nothing_that_runs_jobs() {
         "the files are made"
     );
     assert!(
-        crate::units::missing(&b.paths, Roles::ALL).len() == 4,
+        crate::units::missing(&b.paths, Roles::ALL, false).len() == 4,
         "no unit written"
     );
     assert!(Roles::read(&b.paths).is_empty());
@@ -355,7 +355,7 @@ fn a_prepared_installation_passes_the_check() {
         fs::create_dir_all(dir).unwrap();
     }
     let config = valid_config(&b);
-    crate::units::write(&b.paths, &b.logger, config.roles()).unwrap();
+    crate::units::write(&b.paths, &b.logger, config.roles(), false).unwrap();
     let report = check(&b.paths, &config, &|_| false);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AXIOM</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header><div class="wrap">
+<a class="brand" href="#live"><img src="favicon.svg" alt="" width="32" height="32">AXIOM</a>
+<nav aria-label="Sections">
+<a href="#live">Live map</a><a href="#traffic">Traffic</a><a href="#day">One day</a><a href="#night">Nights</a><a href="#storage">Storage</a><a href="#machine">Machine</a><a href="#measured">All values</a>
+</nav>
+<span id="age" role="status">Loading</span>
+</div></header>
+<main>
+<div class="wrap" id="live">
+<div class="top"><div><h1 id="headline">Reading the state of the server</h1><p class="dim" id="subline"></p></div><div class="facts" id="facts"></div></div>
+<ul id="problems" class="rows"></ul>
+<div class="stage"><div class="mapbox"><div class="chips" id="layers" role="group" aria-label="Connections shown"></div><div id="map"></div></div><aside id="panel"></aside></div>
+</div>
+<section class="wrap" id="traffic">
+<div class="head"><div><h2 id="th">Traffic</h2><p>From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.</p></div><div class="facts" id="tfacts"></div></div>
+<div class="chips" id="wins"></div>
+<div class="flowbox"><div class="rv"><canvas id="river" aria-hidden="true"></canvas><div id="rlab"></div></div><ul id="tail" aria-label="Latest requests"></ul></div>
+<div class="grid2 wide"><div><h3>How the services answered</h3><div class="scroll"><table><thead><tr><th>Service</th><th>24 hours</th><th>Requests</th><th>Typical</th><th>Slowest 5&nbsp;%</th><th>Failed</th><th>Sent</th></tr></thead><tbody id="svcs"></tbody></table></div></div>
+<div><h3>Who looked for weak spots</h3><ul class="rows" id="guests"></ul></div></div>
+</section>
+<section class="wrap" id="day">
+<div class="head"><div><h2>One day, everything on one axis</h2><p>Move over it: what happened at the same moment stands in one line.</p></div></div>
+<div class="box"><svg id="dayc" role="img" aria-label="Measurements of the last 24 hours"></svg><input type="range" id="dayr" min="0" max="95" value="95" aria-label="Time of day"><div id="dread"></div></div>
+</section>
+<section class="wrap" id="conclusions"><div class="head"><div><h2>What AXIOM works out from it</h2><p>Calculated from the data on this page. Nothing here sends an alert or changes anything.</p></div></div><div id="ins"></div></section>
+<section class="wrap" id="night">
+<div class="head"><div><h2 id="nh">Last night</h2><p id="ncap"></p></div><button id="replay" class="main">Replay on the map</button></div>
+<div class="box"><div id="nrows"></div><div class="nr"><label for="scrub" id="stime">Now</label><input type="range" id="scrub" min="0" max="100" value="100"><button id="tonow">Now</button></div></div>
+<h3 class="gap">The last nights</h3><div id="strip"></div><p class="dim" id="cell">Select a night to see how it went.</p>
+</section>
+<section class="wrap" id="storage"><div class="head"><div><h2 id="sh">Storage</h2><p>Used space in percent, measured every night, with the forecast at the pace of the last 30 days.</p></div></div><div id="disks"></div></section>
+<section class="wrap" id="machine"><div class="grid2"><div><h2>Jobs</h2><ul class="rows" id="jobs"></ul></div><div><h2>Versions</h2><ul class="rows" id="versions"></ul></div></div>
+<h2 class="gap">What happened</h2><ul class="log" id="journal"></ul></section>
+<section class="wrap" id="measured"><div class="head"><div><h2 id="mh">All values</h2><p>The usual range comes from the last week. What leaves it stands first.</p></div><input id="mq" type="search" placeholder="Search a value" aria-label="Search a value"></div><div id="ml"></div></section>
+</main>
+<noscript><p class="wrap">This page needs JavaScript.</p></noscript>
+<script src="app.js"></script>
+</body>
+</html>

@@ -17,7 +17,7 @@ fn is_mount(runner: &dyn Runner, path: &Path) -> bool {
 }
 
 /// The sizes `(used, free)` in bytes from the last line of `df -P -B1`.
-fn parse_df(text: &str) -> Option<(u64, u64)> {
+pub(crate) fn parse_df(text: &str) -> Option<(u64, u64)> {
     let line = text.lines().last()?;
     let mut fields = line.split_whitespace().skip(2);
     let number = |field: Option<&str>| {
