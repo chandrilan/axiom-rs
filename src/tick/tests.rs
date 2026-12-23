@@ -390,7 +390,7 @@ fn the_configuration_file_is_read_line_by_line() {
     for (text, error) in [
         (
             "nightly 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, borg-check, web, storage-pull, storage-scrub, storage-apt",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, borg-check, web, web-space, storage-pull, storage-scrub, storage-apt",
         ),
         (
             "nightly = 03:00\n\nnightly = 04:00\n",
@@ -858,6 +858,8 @@ fn the_defaults_follow_the_roles_of_the_machine() {
     let web = |on| Config::defaults_for(Roles::of(&[Role::Service]), on);
     assert_eq!(web(false).job("web").expr, schedule::Expr::Off);
     assert_eq!(web(true).job("web").expr_text, "every 1m");
+    assert_eq!(web(false).job("web-space").expr, schedule::Expr::Off);
+    assert_eq!(web(true).job("web-space").expr_text, "05:30");
     let service = Config::defaults_for(Roles::of(&[Role::Service]), false);
     assert_eq!(service.job("nightly").expr_text, "03:00");
     assert_eq!(service.job("storage-pull").expr_text, "off");

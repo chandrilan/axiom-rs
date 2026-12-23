@@ -373,6 +373,12 @@ pub(super) fn dispatch(
                 ops::web_update(services, paths, clock)
             }),
         ),
+        ["web", "space"] => finish(
+            err,
+            with_root(paths, owner, debug, clock, |services| {
+                ops::web_space(services, paths, clock)
+            }),
+        ),
         ["web", "enroll", rest @ ..] if matches!(rest, [] | ["--new"]) => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {

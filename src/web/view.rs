@@ -523,7 +523,7 @@ pub fn long(env: &Env<'_>, store: &Store) -> Result<Value> {
     let size =
         |name: &str| std::fs::metadata(env.paths.state_dir().join(name)).map_or(0, |m| m.len());
     Ok(
-        json!({"at": env.now, "days": days, "lines": lines, "databases": super::databases::long(store)?, "bytes": size("web.db") + size("history.db")}),
+        json!({"at": env.now, "days": days, "lines": lines, "databases": super::databases::long(store)?, "space": super::space::long(store)?, "smart": super::load::smart(env), "bytes": size("web.db") + size("history.db")}),
     )
 }
 
@@ -590,6 +590,9 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "outside": seen.outside,
         "databases": super::databases::read(env, store, found)?,
         "safety": super::safety::read(env, store, &|ip| country(seen, ip).to_owned())?,
+        "space": super::space::read(store),
+        "load": super::load::read(env, store)?,
+        "raid": super::load::raid(env),
     }))
 }
 

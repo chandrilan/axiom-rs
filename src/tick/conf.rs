@@ -36,7 +36,7 @@ const STORAGE: &[Role] = &[Role::Storage];
 pub const WEB: &str = "web";
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 7] = [
+pub const SPECS: [Spec; 8] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -64,6 +64,14 @@ pub const SPECS: [Spec; 7] = [
         default_expr: "every 1m",
         default_catchup: "0",
         command: &["web", "update"],
+        roles: SERVICE,
+    },
+    Spec {
+        // V-341: after the night and its backup. Like `web` only with the cockpit.
+        name: "web-space",
+        default_expr: "05:30",
+        default_catchup: "6h",
+        command: &["web", "space"],
         roles: SERVICE,
     },
     Spec {
@@ -142,7 +150,7 @@ impl Job {
     }
 
     fn built_in(spec: &Spec, roles: Roles, web: bool) -> Self {
-        let relevant = roles.any_of(spec.roles) && (web || spec.name != WEB);
+        let relevant = roles.any_of(spec.roles) && (web || spec.command[0] != "web");
         let default_expr = if relevant { spec.default_expr } else { "off" };
         Self::new(
             spec.name.to_owned(),

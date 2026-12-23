@@ -562,6 +562,7 @@ pub const LOCKS: &[(&str, &str)] = &[
     ("nightly", "one night at a time; children inherit it"),
     ("tick", "one tick at a time"),
     ("web", "one update of the web cockpit at a time"),
+    ("web-space", "one measurement of the space at a time"),
     (
         "job-<name>",
         "a scheduled job is running; inherited by the job",

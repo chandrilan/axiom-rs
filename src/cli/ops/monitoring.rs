@@ -142,16 +142,38 @@ pub(in crate::cli) fn web_feed(paths: &Paths, clock: &Clock) -> Result<()> {
     crate::web::feed::run(paths, &runner, &logger, &clock.zone)
 }
 
-/// `axiom web update` (V-324): page and data of the web cockpit. Off, or
-/// while another update runs, it does nothing.
+/// `axiom web update` (V-324): page and data of the web cockpit.
 pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    web(services, paths, clock, "web", crate::web::update)
+}
+
+/// `axiom web space` (V-341): who uses the space.
+pub(in crate::cli) fn web_space(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    web(services, paths, clock, "web-space", |env| {
+        // Reads whole disks: only when nobody else wants them.
+        let me = std::process::id().to_string();
+        let limit = std::time::Duration::from_secs(10);
+        let idle = crate::exec::Command::new("ionice", &["-c", "3", "-p", &me], limit);
+        let _ = env.runner.run(&idle);
+        crate::web::measure_space(env)
+    })
+}
+
+/// One job of the cockpit. Off, or while the same one runs, it does nothing.
+fn web(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    lock: &str,
+    work: impl FnOnce(&crate::web::Env<'_>) -> Result<()>,
+) -> Result<()> {
     let settings = crate::web::settings_of(paths)?;
     if !settings.enabled {
         return Ok(());
     }
     let locks = Locks::open(paths.lock_dir())?;
     let Some(_lock) = locks.acquire(
-        "web",
+        lock,
         crate::lock::Mode::Exclusive,
         std::time::Duration::ZERO,
     )?
@@ -161,7 +183,7 @@ pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clo
     // Never in the way of a job that matters.
     let _ = rustix::process::nice(10);
     let history = super::open_history(&services.logger, &paths.history_db());
-    crate::web::update(&crate::web::Env {
+    work(&crate::web::Env {
         paths,
         runner: services.runner.as_ref(),
         logger: &services.logger,

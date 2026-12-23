@@ -12,6 +12,7 @@ pub mod databases;
 pub mod door;
 pub mod feed;
 pub mod gate;
+pub mod load;
 pub mod outside;
 pub mod own;
 pub mod pack;
@@ -19,6 +20,7 @@ pub mod place;
 pub mod safety;
 pub mod sample;
 pub mod search;
+pub mod space;
 pub mod stacks;
 pub mod store;
 pub mod view;
@@ -51,6 +53,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("axiom.js", include_bytes!("../assets/web/axiom.js")),
     ("backups.js", include_bytes!("../assets/web/backups.js")),
     ("databases.js", include_bytes!("../assets/web/databases.js")),
+    ("space.js", include_bytes!("../assets/web/space.js")),
     ("world.js", include_bytes!("../assets/web/world.js")),
     ("world.json", include_bytes!("../assets/web/world.json")),
     ("safety.js", include_bytes!("../assets/web/safety.js")),
@@ -354,6 +357,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let log = caddy::follow(env, &store, &found, &places)?;
     sample::record(env, &store, &found)?;
     databases::record(env, &store, &found)?;
+    load::record(env, &store, &found)?;
     store.summarize(env.now, env.zone)?;
     pack::tidy(&store, env.now)?;
     pack::anonymize(&store, env.now)?;
@@ -389,6 +393,16 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     }
     // Last, because it can take a minute: the page is written already.
     country::renew(env, &store)
+}
+
+/// `axiom web space` (V-341): who uses the space, once a night. A job of its
+/// own, because the walk over the disks takes minutes.
+///
+/// # Errors
+/// See [`space::measure`].
+pub fn measure_space(env: &Env<'_>) -> Result<()> {
+    let store = store::Store::open(&env.paths.state_dir().join("web.db"))?;
+    space::measure(env, &store)
 }
 
 #[cfg(test)]

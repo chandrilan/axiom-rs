@@ -81,7 +81,7 @@ impl Reader<'_> {
     }
 }
 
-fn press(raw: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn press(raw: &[u8]) -> Result<Vec<u8>> {
     let mut packer = DeflateEncoder::new(vec![FORM], Compression::best());
     packer
         .write_all(raw)
@@ -89,7 +89,7 @@ fn press(raw: &[u8]) -> Result<Vec<u8>> {
         .map_err(|e| Error::failure(format!("web database: {e}")))
 }
 
-fn unpress(data: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn unpress(data: &[u8]) -> Result<Vec<u8>> {
     let packed = data.strip_prefix(&[FORM]).ok_or_else(bad)?;
     let mut raw = Vec::new();
     DeflateDecoder::new(packed)

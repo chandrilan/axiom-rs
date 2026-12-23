@@ -556,7 +556,7 @@ fn the_help_is_the_documented_text() {
     assert!(out.starts_with("axiom schedule                         all jobs: schedule, next run"));
     assert!(
         out.contains(
-            "Jobs: nightly, recovery-check, borg-check, web, storage-pull, storage-scrub, storage-apt, and your own scripts: "
+            "Jobs: nightly, recovery-check, borg-check, web, web-space, storage-pull, storage-scrub, storage-apt, and your own scripts: "
         )
     );
     assert_eq!(out.lines().count(), 21);

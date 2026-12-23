@@ -1,0 +1,858 @@
+//! Who uses the space (V-341). Once a night `axiom web space` walks over the
+//! disks and adds up every folder that belongs to a service: volumes, bind
+//! mounts, the folder of the Compose file, paths of `[[service]]`; images and
+//! what a container wrote itself come from Docker. The large folders of every
+//! night are kept packed, so a jump can name the folder that grew.
+
+use super::stacks::{self, Found};
+use super::store::{Store, failed};
+use super::view::rows;
+use super::{Env, dir, pack, write_public};
+use crate::error::{Error, Result};
+use crate::exec::Command;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const DAY: i64 = 86_400;
+/// The result for `data.json`, in the key-value table.
+const KEPT: &str = "space";
+/// The kind of a night in the table `pack`.
+const PACK: &str = "space";
+/// A folder is shown from this size on, and from 1/500 of what is used.
+const SMALL: u64 = 50_000_000;
+/// So many subfolders of a folder are shown.
+const WIDE: usize = 12;
+/// Below this a change is not explained.
+const JUMP: i64 = 100_000_000;
+/// The first comparison over a month needs this much time.
+const WEEK: i64 = 13 * DAY / 2;
+
+/// Folders of everybody: a container that mounts one does not own it.
+const COMMON: [&str; 17] = [
+    "/",
+    "/home",
+    "/media",
+    "/mnt",
+    "/opt",
+    "/opt/docker",
+    "/root",
+    "/srv",
+    "/tmp",
+    "/var",
+    "/var/lib",
+    "/var/lib/containerd",
+    "/var/lib/docker",
+    "/var/lib/docker/containers",
+    "/var/lib/docker/image",
+    "/var/lib/docker/overlay2",
+    "/var/lib/docker/volumes",
+];
+/// The same for everything below.
+const SYSTEM: [&str; 11] = [
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sys", "/usr", "/var/log",
+    "/var/run",
+];
+/// Folders whose subfolders have names that say nothing.
+const CLOSED: [&str; 2] = ["overlay2", "containers"];
+
+/// How sure it is that a folder belongs to a service; the lowest wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Tie {
+    /// A container writes there, or `[[service]]` names it.
+    Writes,
+    /// The folder of its Compose file.
+    Project,
+    /// A container only reads it.
+    Reads,
+}
+
+#[derive(Clone, Debug)]
+struct Claim {
+    path: PathBuf,
+    stack: String,
+    tie: Tie,
+    /// A database or cache writes it.
+    store: bool,
+}
+
+/// What Docker knows about one container.
+struct Known {
+    name: String,
+    image: String,
+    written: u64,
+    log: PathBuf,
+    mounts: Vec<(PathBuf, bool)>,
+}
+
+const INSPECT: &str = "{{.Name}}\t{{.Image}}\t{{.SizeRw}}\t{{.LogPath}}\t{{json .Mounts}}";
+
+fn known(text: &str) -> Vec<Known> {
+    text.lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.splitn(5, '\t').collect();
+            let [name, image, written, log, mounts] = fields.as_slice() else {
+                return None;
+            };
+            let mounts: Value = serde_json::from_str(mounts).unwrap_or_default();
+            let mounts = mounts
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| {
+                    let source = m.get("Source")?.as_str().filter(|s| s.starts_with('/'))?;
+                    let writes = m.get("RW").and_then(Value::as_bool).unwrap_or(true);
+                    Some((PathBuf::from(source), writes))
+                })
+                .collect();
+            Some(Known {
+                name: name.trim_start_matches('/').to_owned(),
+                image: (*image).to_owned(),
+                written: written.parse().unwrap_or(0),
+                log: PathBuf::from(log),
+                mounts,
+            })
+        })
+        .collect()
+}
+
+/// A path of the machine below the root (the root differs in tests only).
+fn under(root: &Path, path: &Path) -> PathBuf {
+    root.join(path.strip_prefix("/").unwrap_or(path))
+}
+
+fn shown(root: &Path, path: &Path) -> PathBuf {
+    path.strip_prefix(root)
+        .map_or_else(|_| path.to_owned(), |rest| Path::new("/").join(rest))
+}
+
+fn common(path: &Path) -> bool {
+    COMMON.iter().any(|c| Path::new(c) == path) || SYSTEM.iter().any(|s| path.starts_with(s))
+}
+
+/// Which service claims which folder.
+fn claims(env: &Env<'_>, found: &Found, containers: &[Known]) -> Vec<Claim> {
+    let root = fs::canonicalize(env.paths.root()).unwrap_or_else(|_| env.paths.root().to_owned());
+    let mut list: Vec<Claim> = Vec::new();
+    let mut claim = |path: &Path, stack: &str, tie: Tie, store: bool| {
+        // Links are followed, so that one folder has one name.
+        let Ok(path) = fs::canonicalize(under(&root, path)) else {
+            return;
+        };
+        let real = shown(&root, &path);
+        if path.is_dir() && !common(&real) {
+            list.push(Claim {
+                path: real,
+                stack: stack.to_owned(),
+                tie,
+                store,
+            });
+        }
+    };
+    for (id, stack) in &found.stacks {
+        for container in &stack.containers {
+            let Some(known) = containers.iter().find(|k| k.name == container.name) else {
+                continue;
+            };
+            for (source, writes) in &known.mounts {
+                let tie = if *writes { Tie::Writes } else { Tie::Reads };
+                claim(source, id, tie, container.is_store());
+            }
+        }
+    }
+    let services = crate::lists::service_defs_of(env.paths).unwrap_or_default();
+    for service in &services {
+        let owner = found.stacks.iter().find(|(_, s)| {
+            s.compose.is_some() && s.compose.as_deref() == service.compose.as_deref()
+        });
+        for path in owner.map(|_| &service.paths).into_iter().flatten() {
+            claim(
+                Path::new(path),
+                owner.map_or("", |o| o.0),
+                Tie::Writes,
+                false,
+            );
+        }
+    }
+    let folder = |stack: &stacks::Stack| {
+        let file = stack.compose.as_deref()?.split(',').next()?;
+        Some(Path::new(file).parent()?.to_owned())
+    };
+    for (id, stack) in &found.stacks {
+        // A folder with the files of several projects belongs to none.
+        if let Some(own) = folder(stack)
+            && !found
+                .stacks
+                .iter()
+                .any(|(other, s)| other != id && folder(s).as_ref() == Some(&own))
+        {
+            claim(&own, id, Tie::Project, false);
+        }
+    }
+    let disks: Vec<PathBuf> = env
+        .paths
+        .required_mounts()
+        .iter()
+        .map(|m| shown(env.paths.root(), m))
+        .collect();
+    list.retain(|c| !disks.contains(&c.path));
+    list
+}
+
+/// One folder that belongs to one service, or to several together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Area {
+    path: PathBuf,
+    stacks: BTreeSet<String>,
+    store: bool,
+}
+
+fn areas(claims: &[Claim]) -> Vec<Area> {
+    let paths: BTreeSet<&PathBuf> = claims.iter().map(|c| &c.path).collect();
+    paths
+        .into_iter()
+        .map(|path| {
+            let over: Vec<&Claim> = claims
+                .iter()
+                .filter(|c| path.starts_with(&c.path))
+                .collect();
+            let best = over.iter().map(|c| c.tie).min();
+            let over: Vec<&&Claim> = over.iter().filter(|c| Some(c.tie) == best).collect();
+            Area {
+                path: path.clone(),
+                stacks: over.iter().map(|c| c.stack.clone()).collect(),
+                store: over.iter().all(|c| c.store),
+            }
+        })
+        .collect()
+}
+
+/// A folder with its large subfolders.
+struct Node {
+    name: String,
+    bytes: u64,
+    inside: Vec<Node>,
+}
+
+/// One walk over one file system.
+struct Walk<'a> {
+    device: u64,
+    /// Other file systems, and folders mounted a second time.
+    closed: &'a HashSet<PathBuf>,
+    wanted: &'a HashSet<PathBuf>,
+    sizes: BTreeMap<PathBuf, u64>,
+    /// Files with several names count once.
+    links: HashSet<u64>,
+    small: u64,
+}
+
+impl Walk<'_> {
+    /// Adds up a folder; what vanishes or cannot be read counts nothing.
+    fn folder(&mut self, path: &Path, own: u64, depth: usize) -> Result<Node> {
+        if crate::signals::stopping().is_some() {
+            return Err(Error::failure("The measurement was stopped."));
+        }
+        let mut node = Node {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            bytes: own,
+            inside: Vec::new(),
+        };
+        let deeper = if CLOSED.contains(&node.name.as_str()) {
+            0
+        } else {
+            depth.saturating_sub(1)
+        };
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            // Never follows a link.
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let bytes = meta.blocks() * 512;
+            if meta.is_dir() {
+                let below = entry.path();
+                if meta.dev() != self.device || self.closed.contains(&below) {
+                    continue;
+                }
+                let child = self.folder(&below, bytes, deeper)?;
+                node.bytes += child.bytes;
+                if deeper > 0 && child.bytes >= self.small {
+                    node.inside.push(child);
+                }
+            } else if meta.nlink() < 2 || self.links.insert(meta.ino()) {
+                node.bytes += bytes;
+            }
+        }
+        node.inside.sort_by_key(|n| std::cmp::Reverse(n.bytes));
+        node.inside.truncate(WIDE);
+        if self.wanted.contains(path) {
+            self.sizes.insert(path.to_owned(), node.bytes);
+        }
+        Ok(node)
+    }
+}
+
+fn flat(node: Node, path: &Path, list: &mut Vec<(String, u64)>) {
+    list.push((path.display().to_string(), node.bytes));
+    for child in node.inside {
+        let below = path.join(&child.name);
+        flat(child, &below, list);
+    }
+}
+
+/// The places where something is mounted.
+fn mounted(root: &Path) -> HashSet<PathBuf> {
+    fs::read_to_string(root.join("proc/self/mountinfo"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split(' ').nth(4))
+        .map(|p| under(root, Path::new(&p.replace("\\040", " "))))
+        .collect()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Disk {
+    id: String,
+    root: String,
+    used: u64,
+    all: u64,
+    /// Path and bytes; a parent stands before its folders.
+    folders: Vec<(String, u64)>,
+}
+
+/// One night, as it is kept.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Night {
+    at: i64,
+    disks: Vec<Disk>,
+    /// Path, services, kind, bytes without the areas inside.
+    areas: Vec<(String, Vec<String>, String, u64)>,
+}
+
+impl Night {
+    fn folders(&self) -> BTreeMap<&str, u64> {
+        self.disks
+            .iter()
+            .flat_map(|d| d.folders.iter().map(|(p, b)| (p.as_str(), *b)))
+            .collect()
+    }
+}
+
+fn signed(bytes: u64) -> i64 {
+    i64::try_from(bytes).unwrap_or(i64::MAX)
+}
+
+/// The deepest folder that explains most of a change.
+fn grew(path: &str, new: &BTreeMap<&str, u64>, old: &BTreeMap<&str, u64>) -> Option<(String, i64)> {
+    let change = |p: &str| Some(signed(*new.get(p)?) - signed(*old.get(p)?));
+    let mut at = path.to_owned();
+    let mut by = change(path)?;
+    loop {
+        let front = format!("{}/", at.trim_end_matches('/'));
+        let next = new
+            .range(front.as_str()..)
+            .take_while(|(p, _)| p.starts_with(&front))
+            .filter(|(p, _)| !p[front.len()..].contains('/'))
+            .filter_map(|(p, bytes)| {
+                // A folder that was too small to be listed yesterday looks
+                // new; it is only if its parent grew by all of it.
+                let by = change(p).or_else(|| Some(signed(*bytes)).filter(|b| *b <= by))?;
+                Some(((*p).to_owned(), by))
+            })
+            .max_by_key(|(_, by)| *by);
+        match next {
+            Some((p, more)) if by > 0 && more >= by / 5 * 3 => (at, by) = (p, more),
+            _ => return Some((at, by)),
+        }
+    }
+}
+
+/// Walks over the disks.
+fn walk(env: &Env<'_>, areas: &[Area]) -> Result<(Vec<Disk>, BTreeMap<PathBuf, u64>)> {
+    let root = env.paths.root();
+    let mut mounts = vec![("system", PathBuf::from("/"), 7)];
+    let data = env.paths.data_mount().map(|m| shown(root, &m));
+    mounts.extend(data.map(|m| ("data", m, 5)));
+    // The folders of a Borg repository are numbers.
+    mounts.push(("backup", shown(root, &env.paths.backup_mount()), 2));
+    let mut closed = mounted(root);
+    closed.extend(mounts.iter().map(|(_, m, _)| under(root, m)));
+    let wanted = areas.iter().map(|a| under(root, &a.path)).collect();
+    let (mut disks, mut sizes) = (Vec::new(), BTreeMap::new());
+    for (id, mount, depth) in mounts {
+        let top = under(root, &mount);
+        let asked = if id == "system" { &mount } else { &top };
+        let Some((used, all)) = stacks::disk(env, asked) else {
+            continue;
+        };
+        let Ok(meta) = fs::metadata(&top) else {
+            continue;
+        };
+        let mut walk = Walk {
+            device: meta.dev(),
+            closed: &closed,
+            wanted: &wanted,
+            sizes: BTreeMap::new(),
+            links: HashSet::new(),
+            small: SMALL.max(used / 500),
+        };
+        let node = walk.folder(&top, meta.blocks() * 512, depth)?;
+        sizes.extend(walk.sizes.into_iter().map(|(p, b)| (shown(root, &p), b)));
+        let mut folders = Vec::new();
+        flat(node, &mount, &mut folders);
+        disks.push(Disk {
+            id: id.to_owned(),
+            root: mount.display().to_string(),
+            used,
+            all,
+            folders,
+        });
+    }
+    Ok((disks, sizes))
+}
+
+fn docker(env: &Env<'_>, args: &[&str]) -> Result<String> {
+    let out = env
+        .runner
+        .run(&Command::new("docker", args, Duration::from_mins(5)))?;
+    if out.success() {
+        Ok(out.stdout)
+    } else {
+        Err(Error::failure(
+            "Docker gives no answer; the space was not measured.",
+        ))
+    }
+}
+
+/// Service and kind → bytes: images (shared ones in equal parts) and what the
+/// containers wrote themselves, with their logs.
+fn own(
+    env: &Env<'_>,
+    found: &Found,
+    containers: &[Known],
+) -> Result<BTreeMap<(String, &'static str), u64>> {
+    let mut users: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut sums = BTreeMap::new();
+    for known in containers {
+        let Some(stack) = found.stack_of(&known.name) else {
+            continue;
+        };
+        users.entry(&known.image).or_default().insert(stack);
+        // The log with its older parts lies alone in a folder of its own.
+        let logs: u64 = known
+            .log
+            .parent()
+            .filter(|p| p.components().count() > 2)
+            .and_then(|p| fs::read_dir(under(env.paths.root(), p)).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(fs::Metadata::is_file)
+            .map(|m| m.blocks() * 512)
+            .sum();
+        *sums.entry((stack.to_owned(), "own")).or_insert(0) += known.written + logs;
+    }
+    let mut args = vec!["image", "inspect", "--format", "{{.Id}} {{.Size}}"];
+    args.extend(users.keys().copied());
+    if args.len() > 4 {
+        for line in docker(env, &args)?.lines() {
+            let Some((id, size)) = line.split_once(' ') else {
+                continue;
+            };
+            let (Some(stacks), Ok(size)) = (users.get(id), size.parse::<u64>()) else {
+                continue;
+            };
+            for stack in stacks {
+                *sums.entry(((*stack).to_owned(), "image")).or_insert(0) +=
+                    size / stacks.len().max(1) as u64;
+            }
+        }
+    }
+    Ok(sums)
+}
+
+/// Measures everything and keeps it.
+///
+/// # Errors
+/// Docker gives no answer, the run was stopped, or the database or the file
+/// cannot be written.
+pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
+    let found = stacks::read(env);
+    if let Some(problem) = &found.problem {
+        return Err(Error::failure(format!(
+            "The space was not measured: {problem}"
+        )));
+    }
+    let names: Vec<&str> = found
+        .stacks
+        .values()
+        .flat_map(|s| s.containers.iter().map(|c| c.name.as_str()))
+        .collect();
+    let mut containers = Vec::new();
+    if !names.is_empty() {
+        let mut args = vec![
+            "inspect",
+            "--type",
+            "container",
+            "--size",
+            "--format",
+            INSPECT,
+        ];
+        args.extend(&names);
+        containers = known(&docker(env, &args)?);
+    }
+    let mut sums = own(env, &found, &containers)?;
+    let areas = areas(&claims(env, &found, &containers));
+    let (disks, sizes) = walk(env, &areas)?;
+    let mut night = Night {
+        at: env.now,
+        disks,
+        areas: Vec::new(),
+    };
+    for area in &areas {
+        let Some(whole) = sizes.get(&area.path) else {
+            continue;
+        };
+        // Without the areas directly inside, which count for themselves.
+        let inside: Vec<&Area> = areas
+            .iter()
+            .filter(|a| a.path != area.path && a.path.starts_with(&area.path))
+            .collect();
+        let nested: u64 = inside
+            .iter()
+            .filter(|a| {
+                !inside
+                    .iter()
+                    .any(|b| b.path != a.path && a.path.starts_with(&b.path))
+            })
+            .filter_map(|a| sizes.get(&a.path))
+            .sum();
+        let bytes = whole.saturating_sub(nested);
+        let kind = if area.stacks.len() > 1 {
+            "shared"
+        } else if area.store {
+            "db"
+        } else if disk_of(&night.disks, &area.path) == Some("system") {
+            "folders"
+        } else {
+            "data"
+        };
+        for stack in &area.stacks {
+            *sums.entry((stack.clone(), kind)).or_insert(0) += bytes;
+        }
+        night.areas.push((
+            area.path.display().to_string(),
+            area.stacks.iter().cloned().collect(),
+            kind.to_owned(),
+            bytes,
+        ));
+    }
+    keep(env, store, &night, &sums)?;
+    let (summary, map) = compare(store, &night)?;
+    store.put(KEPT, &summary.to_string())?;
+    fs::create_dir_all(dir(env.paths))?;
+    write_public(
+        &dir(env.paths).join("space.json"),
+        map.to_string().as_bytes(),
+    )
+}
+
+fn disk_of<'a>(disks: &'a [Disk], path: &Path) -> Option<&'a str> {
+    disks
+        .iter()
+        .filter(|d| path.starts_with(&d.root))
+        .max_by_key(|d| d.root.len())
+        .map(|d| d.id.as_str())
+}
+
+/// A second measurement on the same day takes the place of the first.
+fn keep(
+    env: &Env<'_>,
+    store: &Store,
+    night: &Night,
+    sums: &BTreeMap<(String, &'static str), u64>,
+) -> Result<()> {
+    let day = env.now - env.now.rem_euclid(DAY);
+    let text = serde_json::to_vec(night).map_err(|e| Error::failure(e.to_string()))?;
+    let step = store.db.unchecked_transaction().map_err(failed)?;
+    step.execute("DELETE FROM space WHERE t >= ?1", [day])
+        .map_err(failed)?;
+    for ((stack, kind), bytes) in sums {
+        step.execute(
+            "INSERT INTO space VALUES (?1,?2,?3,?4)",
+            params![env.now, stack, kind, signed(*bytes)],
+        )
+        .map_err(failed)?;
+    }
+    step.execute(
+        "INSERT OR REPLACE INTO pack VALUES (?1,?2,?3)",
+        params![PACK, day, pack::press(&text)?],
+    )
+    .map_err(failed)?;
+    step.commit().map_err(failed)
+}
+
+/// The kept night whose day fits, the newest or the oldest of a span.
+fn night(store: &Store, from: i64, until: i64, newest: bool) -> Option<Night> {
+    let order = if newest { "DESC" } else { "ASC" };
+    let data: Vec<u8> = store
+        .db
+        .query_row(
+            &format!(
+                "SELECT data FROM pack WHERE kind = ?1 AND day >= ?2 AND day < ?3 ORDER BY day {order} LIMIT 1"
+            ),
+            params![PACK, from, until],
+            |row| row.get(0),
+        )
+        .ok()?;
+    serde_json::from_slice(&pack::unpress(&data).ok()?).ok()
+}
+
+/// The sum of a service without what it shares.
+const SUMS: &str =
+    "SELECT stack, SUM(bytes) FROM space WHERE t = ?1 AND kind != 'shared' GROUP BY 1";
+
+fn sums(store: &Store, at: i64) -> Result<BTreeMap<String, i64>> {
+    Ok(rows(store, SUMS, &[&at], 2)?
+        .iter()
+        .filter_map(|r| Some((r[0].as_str()?.to_owned(), r[1].as_i64()?)))
+        .collect())
+}
+
+/// `data.json` gets the services with their growth, `space.json` the disks.
+fn compare(store: &Store, new: &Night) -> Result<(Value, Value)> {
+    let today = new.at - new.at.rem_euclid(DAY);
+    let before = night(store, today - 7 * DAY, today, true);
+    let month = night(store, today - 31 * DAY, today, false).filter(|n| new.at - n.at >= WEEK);
+    let of = |n: &Option<Night>| {
+        n.as_ref()
+            .map_or(Ok(BTreeMap::new()), |n| sums(store, n.at))
+    };
+    let (sums_before, sums_month) = (of(&before)?, of(&month)?);
+    let folders = new.folders();
+    let old = before.as_ref().map(Night::folders).unwrap_or_default();
+    let older = month.as_ref().map(Night::folders).unwrap_or_default();
+    let mut services: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    for row in rows(
+        store,
+        "SELECT stack, kind, bytes FROM space WHERE t = ?1",
+        &[&new.at],
+        3,
+    )? {
+        services
+            .entry(row[0].as_str().unwrap_or("").to_owned())
+            .or_default()
+            .insert(row[1].as_str().unwrap_or("").to_owned(), row[2].clone());
+    }
+    let now = sums(store, new.at)?;
+    let list: Vec<Value> = services
+        .into_iter()
+        .map(|(id, kinds)| {
+            let bytes = now.get(&id).copied().unwrap_or(0);
+            let day = sums_before.get(&id).map(|b| bytes - b);
+            let growth = month.as_ref().and_then(|m| {
+                let span = (new.at - m.at).max(1);
+                let by = i128::from(bytes - sums_month.get(&id)?);
+                i64::try_from(by * 30 * i128::from(DAY) / i128::from(span)).ok()
+            });
+            // Which folder it was, of all that belong to it.
+            let folder = day.filter(|d| *d >= JUMP).and_then(|_| {
+                new.areas
+                    .iter()
+                    .filter(|(_, stacks, kind, _)| kind != "shared" && stacks.contains(&id))
+                    .filter_map(|(path, ..)| grew(path, &folders, &old))
+                    .max_by_key(|(_, by)| *by)
+                    .filter(|(_, by)| *by >= JUMP)
+            });
+            json!({"id": id, "bytes": bytes, "kinds": kinds, "day": day, "month": growth, "folder": folder})
+        })
+        .collect();
+    let disks: Vec<Value> = new
+        .disks
+        .iter()
+        .map(|disk| {
+            let change = |path: &str, bytes: u64, then: &BTreeMap<&str, u64>| {
+                then.get(path).map(|b| signed(bytes) - signed(*b))
+            };
+            let folders: Vec<Value> = disk
+                .folders
+                .iter()
+                .map(|(p, b)| json!([p, b, change(p, *b, &old), change(p, *b, &older)]))
+                .collect();
+            json!({"id": disk.id, "root": disk.root, "used": disk.used, "all": disk.all, "folders": folders})
+        })
+        .collect();
+    let since = |n: &Option<Night>| n.as_ref().map(|n| n.at);
+    Ok((
+        json!({"at": new.at, "before": since(&before), "month": since(&month), "services": list}),
+        json!({"at": new.at, "before": since(&before), "month": since(&month), "disks": disks, "areas": new.areas}),
+    ))
+}
+
+/// The last measurement for `data.json`; `null` before the first one.
+#[must_use]
+pub fn read(store: &Store) -> Value {
+    store
+        .get(KEPT)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// Every night since the beginning: service → time and bytes.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn long(store: &Store) -> Result<Value> {
+    let mut lines: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for row in rows(
+        store,
+        "SELECT stack, t, SUM(bytes) FROM space WHERE kind != 'shared' GROUP BY 1, 2 ORDER BY 2",
+        &[],
+        3,
+    )? {
+        lines
+            .entry(row[0].as_str().unwrap_or("").to_owned())
+            .or_default()
+            .push(json!([row[1], row[2]]));
+    }
+    Ok(json!(lines))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    /// 2026-12-23 04:30 UTC.
+    const NOW: i64 = 1_798_000_200;
+
+    fn ps(project: &str, name: &str, image: &str, compose: &str) -> String {
+        json!({"Names": name, "State": "running", "Status": "Up", "Image": image, "Networks": "a",
+            "Labels": format!("com.docker.compose.project={project},com.docker.compose.service=s,com.docker.compose.project.config_files={compose}")})
+        .to_string()
+            + "\n"
+    }
+
+    fn claim(path: &str, stack: &str, tie: Tie) -> Claim {
+        Claim {
+            path: PathBuf::from(path),
+            stack: stack.to_owned(),
+            tie,
+            store: false,
+        }
+    }
+
+    fn measured(b: &Bench, now: i64) -> Result<Value> {
+        let zone = jiff::tz::TimeZone::UTC;
+        let settings = super::super::Settings::default();
+        let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+        measure(
+            &Env {
+                paths: &b.paths,
+                runner: b.runner.as_ref(),
+                logger: &b.logger,
+                history: None,
+                settings: &settings,
+                hostname: "",
+                now,
+                zone: &zone,
+                fetch: &|_, _| Ok(()),
+            },
+            &store,
+        )?;
+        Ok(read(&store))
+    }
+
+    #[test]
+    fn who_writes_owns_a_folder_and_several_share_it() {
+        let found = areas(&[
+            claim("/srv/media", "sonarr", Tie::Writes),
+            claim("/srv/media", "jellyfin", Tie::Reads),
+            claim("/srv/media/up", "sync", Tie::Writes),
+            claim("/opt/x/app", "app", Tie::Project),
+            claim("/opt/x/app/log", "reader", Tie::Reads),
+        ]);
+        let of = |path: &str| {
+            let area = found.iter().find(|a| a.path == Path::new(path)).unwrap();
+            area.stacks.iter().cloned().collect::<Vec<_>>().join(",")
+        };
+        assert_eq!(of("/srv/media"), "sonarr");
+        assert_eq!(of("/srv/media/up"), "sonarr,sync");
+        assert_eq!(of("/opt/x/app/log"), "app");
+    }
+
+    #[test]
+    fn a_jump_names_the_deepest_folder_that_explains_it() {
+        let old = BTreeMap::from([("/d", 100), ("/d/a", 50), ("/d/a/x", 40), ("/d/b", 40)]);
+        let new = BTreeMap::from([
+            ("/d", 1100),
+            ("/d/a", 1040),
+            ("/d/a/new", 900),
+            ("/d/a/x", 45),
+            ("/d/b", 45),
+        ]);
+        assert_eq!(grew("/d", &new, &old), Some(("/d/a/new".to_owned(), 900)));
+        // A folder that is only listed for the first time did not grow.
+        let new = BTreeMap::from([("/d", 110), ("/d/a", 50), ("/d/c", 80)]);
+        assert_eq!(grew("/d", &new, &old), Some(("/d".to_owned(), 10)));
+        assert_eq!(grew("/none", &new, &old), None);
+    }
+
+    #[test]
+    fn folders_images_and_logs_are_added_up_per_service() {
+        let b = Bench::new();
+        let big = "x".repeat(300_000);
+        b.write("opt/docker/shop/compose.yml", "services: {}\n");
+        b.write("opt/docker/shop/data/file", &big);
+        b.write("opt/docker/shop/db/base", &big);
+        let one = b.write("opt/docker/shop/data/one", &big);
+        fs::hard_link(&one, b.dir.path().join("opt/docker/shop/data/two")).unwrap();
+        b.write("var/lib/docker/containers/abc/abc-json.log", &big);
+        let compose = "/opt/docker/shop/compose.yml";
+        b.route(
+            "docker ps -a --no-trunc --format json",
+            &(ps("shop", "app", "x/app", compose) + &ps("shop", "pg", "postgres:16", compose)),
+        );
+        let line = |name: &str, log: &str, mounts: Value| {
+            format!("/{name}\tsha256:1\t1000\t{log}\t{mounts}\n")
+        };
+        b.route(
+            &format!("docker inspect --type container --size --format {INSPECT} app pg"),
+            &(line(
+                "app",
+                "/var/lib/docker/containers/abc/abc-json.log",
+                json!([{"Type": "bind", "Source": "/etc", "RW": false}, {"Type": "bind", "Source": "/", "RW": true}]),
+            ) + &line("pg", "", json!([{"Type": "bind", "Source": "/opt/docker/shop/db", "RW": true}]))),
+        );
+        let image = "docker image inspect --format {{.Id}} {{.Size}} sha256:1";
+        b.route(image, "sha256:1 7000\n");
+        b.route("df -P -B1 -- /", "h 1 400 600 40% /\n");
+        let seen = measured(&b, NOW).unwrap();
+        let service = &seen["services"][0];
+        assert_eq!(service["id"], "shop");
+        let kind = |k: &str| service["kinds"][k].as_u64().unwrap_or(0);
+        assert!((300_000..330_000).contains(&kind("db")), "{seen}");
+        // The file with two names counts once, the database for itself.
+        assert!((600_000..660_000).contains(&kind("folders")), "{seen}");
+        assert!((302_000..330_000).contains(&kind("own")), "{seen}");
+        assert_eq!(kind("image"), 7000);
+        assert_eq!(service["day"], Value::Null);
+        let again = measured(&b, NOW + DAY).unwrap();
+        assert_eq!(again["services"][0]["day"], 0);
+        assert_eq!(again["before"], NOW);
+        let map: Value = serde_json::from_str(&b.read("var/lib/axiom/web/space.json")).unwrap();
+        assert_eq!(map["disks"][0]["id"], "system");
+        assert_eq!(map["areas"][0][0], "/opt/docker/shop");
+        // Without Docker nothing is kept: half a sum would look like a loss.
+        b.route_exit(image, 1, "");
+        assert!(measured(&b, NOW + 2 * DAY).is_err());
+    }
+}

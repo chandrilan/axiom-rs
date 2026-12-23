@@ -173,6 +173,12 @@ impl Store {
              CREATE TABLE IF NOT EXISTS ban (
                  t INTEGER NOT NULL, ip TEXT NOT NULL, why TEXT NOT NULL, until INTEGER NOT NULL,
                  PRIMARY KEY (t, ip, why)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS space (
+                 t INTEGER NOT NULL, stack TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL,
+                 PRIMARY KEY (t, stack, kind)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS load (
+                 t INTEGER NOT NULL, disk TEXT NOT NULL, stack TEXT NOT NULL,
+                 r INTEGER NOT NULL, w INTEGER NOT NULL, PRIMARY KEY (t, disk, stack)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pos (
                  file TEXT PRIMARY KEY, inode INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",
