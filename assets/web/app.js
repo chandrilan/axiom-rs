@@ -183,7 +183,7 @@ const play = () => {
   played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); (scene || plain).wake();
 };
 const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), h('button', { 'data-t': 'flat', 'data-k': 't:flat' }, flat ? 'In space' : 'Flat'), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
-const legend = () => put('legend', D.traffic && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0]))], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
+const legend = () => put('legend', D.traffic && [tr(sim !== null ? 'Brown points are the work of the night. The others stand for the requests of that time, not for single ones.' : AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0]))], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
   if (space(zones)) { tools(); legend(); return paint() }
@@ -219,7 +219,7 @@ const paint = () => {
   if (!$('map').childElementCount) return;
   const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies'], ['out', 'Outwards']];
   put('layers', LAY.map(([k, t]) => h('button', { 'data-y': k, 'data-k': 'y:' + k, 'aria-pressed': String(layer === k), css: { '--c': `var(--${k})` } }, k !== 'all' && h('i'), t)));
-  $('film').hidden = !night; $('play').textContent = tr(playing ? 'Pause' : 'Play the night');
+  legend(); $('film').hidden = !night; $('play').textContent = tr(playing ? 'Pause' : 'Play the night');
   if (scene) { scene.night(sim === null ? 0 : 1); scene.restyle(); return headline(during()) }
   for (const n of N) {
     const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);

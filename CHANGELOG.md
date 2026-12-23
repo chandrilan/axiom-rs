@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 - **Web:** The page "Traffic" is live: numbers, bands, tables and the world map follow every request; the points in the bands are real requests. (V-363)
 - **Web:** The flat map shows every request too, as a point on the lines; without motion the line lights up instead. (V-364)
+- **Web:** "Play the night" goes on until the Pi has its copy, on the flat map too. Services that are stopped sink and rise again, the text names what is stopped and what is being saved, and short moments get more time. Stops are known from the first night with 0.15.0 on. (V-365)
 - **Web:** The panel of the second copy shows when the Pi was last heard of. (V-360)
 - **Web:** The access logs that Caddy rotated away before the cockpit began are read once, one file a minute, so the history and the search begin up to 89 days earlier. What was an address at home then may count as outside. (V-351)
 
