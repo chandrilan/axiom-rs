@@ -382,6 +382,15 @@ pub fn run() -> Result<()> {
     let gate = Mutex::new(gate);
     let busy = AtomicUsize::new(0);
     std::thread::scope(|scope| {
+        // AXIOM catches SIGTERM; without this the service would hang until
+        // systemd kills it. With the lock no answer is cut off.
+        scope.spawn(|| {
+            while crate::signals::pending().is_none() {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let _last = gate.lock();
+            std::process::exit(0);
+        });
         loop {
             let Ok((mut stream, _)) = socket.accept() else {
                 std::thread::sleep(Duration::from_millis(100));
