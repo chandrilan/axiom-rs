@@ -110,7 +110,7 @@ axiom status
 axiom status                # boot state, runs, backups, incidents, AIO, services and schedules
 axiom history show --days 1 # events of the last 24 hours
 axiom nightly --dry-run     # what the nightly run would do
-axiom schedule              # job schedules
+sudo axiom schedule              # job schedules
 axiom help                  # commands by category
 axiom help backup           # details of one command
 ~~~

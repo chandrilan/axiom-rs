@@ -3,7 +3,7 @@
 'use strict';
 {
 const { h, s, put, num, fix, nice, tr, $, sum, color } = AX.ui;
-let shapes = null, asked = false, what = 0, span = 'day';
+let shapes = null, asked = false, told = '', what = 0, span = 'day';
 const names = new Intl.DisplayNames([AX.lang], { type: 'region' });
 const land = c => { try { return c === 'home' ? tr('At home') : c ? names.of(c) : tr('Unknown') } catch { return c } };
 AX.land = land;
@@ -16,10 +16,10 @@ const world = async D => {
   $('wh').textContent = top.length ? tr`${num(sum(top, c => v(c)))} from outside, most from ${land(top[0])}` : tr('Nobody from outside');
   put('wwhat', WHAT.map(([t], i) => h('button', { 'data-world': i, 'data-k': 'ww:' + i, 'aria-pressed': String(what === i) }, t)), [['day', '24 hours'], ['week', '7 days']].map(([k, t]) => h('button', { 'data-world': k, 'data-k': 'ww:' + k, 'aria-pressed': String(span === k) }, t)));
   const fill = c => v(c) ? `color-mix(in oklab, var(${col}) ${Math.round(22 + 78 * Math.sqrt(v(c) / most))}%, var(--lift))` : 'var(--lift)';
-  const tell = c => () => { $('wtip').textContent = `${land(c)}: ` + tr`${num(data[c]?.[0] || 0)} requests, ${num(data[c]?.[3] || 0)} addresses, ${num(data[c]?.[2] || 0)} attack attempts, ${num(data[c]?.[1] || 0)} failed` };
+  const tell = c => () => { told = c; $('wtip').textContent = `${land(c)}: ` + tr`${num(data[c]?.[0] || 0)} requests, ${num(data[c]?.[3] || 0)} addresses, ${num(data[c]?.[2] || 0)} attack attempts, ${num(data[c]?.[1] || 0)} failed` };
   $('wmap').replaceChildren(...Object.entries(shapes.c).filter(([c, x]) => x[2] || v(c)).map(([c, x]) => x[2] ? s('path', { d: x[2], css: { fill: fill(c) }, on: { pointerenter: tell(c) } }) : s('circle', { cx: x[0], cy: x[1], r: 9, css: { fill: fill(c) }, on: { pointerenter: tell(c) } })));
   $('wmap').setAttribute('viewBox', `0 0 ${shapes.w} ${shapes.h}`);
-  if (top[0]) tell(top[0])();
+  if (data[told] || top[0]) tell(data[told] ? told : top[0])();
   put('wtop', top.slice(0, 12).map(c => h('li', {}, h('span', {}, land(c)), h('i', { css: { '--w': v(c) / most * 100 + '%', '--c': `var(${col})` } }), h('b', {}, num(v(c))))), data[''] && v('') > 0 && h('li', {}, h('span', { class: 'dim' }, 'Country unknown'), h('i', { css: { '--w': '0%' } }), h('b', {}, num(v('')))));
 };
 const KINDS = { mail: 'Mail', dns: 'DNS', web: 'Web and package sources', matrix: 'Matrix federation', time: 'Time', ssh: 'SSH', other: 'Other ports' };
@@ -30,6 +30,7 @@ const outside = D => {
   $('onote').hidden = O.complete;
   put('olist', by.size ? [...by].map(([id, kinds]) => h('li', {}, h('b', {}, id === 'server' ? 'The server itself' : nice(id)), h('div', { class: 'outs' }, [...kinds].sort((a, b) => b[1].most - a[1].most).map(([k, x]) => h('span', { title: x.lands.map(land).join(', ') }, h('b', {}, KINDS[k]), ` ${num(x.now)}`, h('small', {}, tr`up to ${num(x.most)} in 24 h` + (x.lands.length ? ' · ' + x.lands.slice(0, 3).map(land).join(', ') + (x.lands.length > 3 ? ` +${x.lands.length - 3}` : '') : ''))))))) : h('li', {}, 'No connection was seen yet.'));
 };
+AX.world = world;
 AX.on('traffic', D => { world(D); outside(D) });
 document.addEventListener('click', e => { const w = e.target.closest?.('[data-world]')?.dataset.world; if (w === undefined || !AX.ui.data()) return; if (w === 'day' || w === 'week') span = w; else what = +w; world(AX.ui.data()) });
 

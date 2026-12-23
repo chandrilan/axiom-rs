@@ -90,6 +90,21 @@ pub fn export(env: &Env<'_>, store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// Takes away the files of a day that got more requests; [`export`] writes
+/// them anew.
+///
+/// # Errors
+/// A file cannot be removed.
+pub fn forget(paths: &Paths, day: i64) -> Result<()> {
+    for kind in ["", "p", "s"] {
+        match fs::remove_file(dir(paths).join(format!("{day}{kind}"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// One question of the page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Question {

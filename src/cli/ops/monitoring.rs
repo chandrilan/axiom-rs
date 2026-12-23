@@ -147,31 +147,54 @@ pub(in crate::cli) fn web_feed(paths: &Paths, clock: &Clock) -> Result<()> {
 
 /// `axiom web update` (V-324): page and data of the web cockpit.
 pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
-    web(services, paths, clock, "web", crate::web::update)
+    web(
+        services,
+        paths,
+        clock,
+        "web",
+        "Page and data are written.",
+        crate::web::update,
+    )
 }
 
 /// `axiom web space` (V-341): who uses the space.
 pub(in crate::cli) fn web_space(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
-    web(services, paths, clock, "web-space", |env| {
-        // Reads whole disks: only when nobody else wants them.
-        let me = std::process::id().to_string();
-        let limit = std::time::Duration::from_secs(10);
-        let idle = crate::exec::Command::new("ionice", &["-c", "3", "-p", &me], limit);
-        let _ = env.runner.run(&idle);
-        crate::web::measure_space(env)
-    })
+    web(
+        services,
+        paths,
+        clock,
+        "web-space",
+        "The space is measured.",
+        |env| {
+            // Reads whole disks: only when nobody else wants them.
+            let me = std::process::id().to_string();
+            let limit = std::time::Duration::from_secs(10);
+            let idle = crate::exec::Command::new("ionice", &["-c", "3", "-p", &me], limit);
+            let _ = env.runner.run(&idle);
+            crate::web::measure_space(env)
+        },
+    )
 }
 
 /// One job of the cockpit. Off, or while the same one runs, it does nothing.
+/// Somebody at a terminal is told which of these it was (V-361); the job of
+/// the schedule stays silent.
 fn web(
     services: &Services,
     paths: &Paths,
     clock: &Clock,
     lock: &str,
+    done: &str,
     work: impl FnOnce(&crate::web::Env<'_>) -> Result<()>,
 ) -> Result<()> {
     let settings = crate::web::settings_of(paths)?;
+    let say = |text: &str| {
+        if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+            println!("{text}");
+        }
+    };
     if !settings.enabled {
+        say("Nothing done: the web cockpit is off ([web] enabled in config.toml).");
         return Ok(());
     }
     let locks = Locks::open(paths.lock_dir())?;
@@ -181,6 +204,7 @@ fn web(
         std::time::Duration::ZERO,
     )?
     else {
+        say("Nothing done: the same job is running at the moment.");
         return Ok(());
     };
     // Never in the way of a job that matters.
@@ -196,7 +220,9 @@ fn web(
         now: clock.now,
         zone: &clock.zone,
         fetch: &crate::web::fetch,
-    })
+    })?;
+    say(done);
+    Ok(())
 }
 
 /// `axiom health run` and `axiom health accept`.

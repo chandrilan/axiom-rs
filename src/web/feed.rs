@@ -381,11 +381,11 @@ impl Tail {
 }
 
 /// The columns of a request for the page: a number that only grows, then the
-/// ones of `traffic.tail`, then the country.
+/// ones of `traffic.tail`, then the country and the bytes.
 fn row(number: i64, r: &Request, country: &str) -> Value {
     json!([
         number, r.time, r.source, r.who, r.ip, r.verdict, r.stack, r.line, r.status, r.ms,
-        r.program, country
+        r.program, country, r.bytes
     ])
 }
 

@@ -42,7 +42,7 @@ nav a[aria-current]{color:var(--ink);background:var(--lift)}#menu{margin:0;posit
 .node.off{opacity:.24}.node.down .disc{color:var(--dim);background:var(--track)}
 .wire{fill:none;stroke:var(--c);stroke-width:1.6;opacity:.42;transition:opacity .25s}.flow{fill:none;stroke:var(--c);stroke-width:3;stroke-linecap:round;stroke-dasharray:1 26;animation:flow 1.5s linear infinite}
 @keyframes flow{to{stroke-dashoffset:-27}}
-.wire.hot{opacity:1}.wire.off{opacity:.07}.flow.off,.flow.dead{display:none}.wire.dead{stroke:var(--gone2);stroke-dasharray:4 6}
+.wire.hot,.wire.lit{opacity:1}.wire.off{opacity:.07}.flow.off,.flow.dead{display:none}.wire.dead{stroke:var(--gone2);stroke-dasharray:4 6}
 aside{background:var(--side);padding:22px;display:flex;flex-direction:column;gap:18px}
 .state{display:inline-flex;align-items:center;gap:7px;font-size:14px;margin-top:8px}.state i{flex:none;width:10px;height:10px;border-radius:50%;background:var(--s)}
 dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;margin:0}dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}

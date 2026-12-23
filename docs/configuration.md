@@ -180,24 +180,24 @@ The defaults are in the code; `schedule.conf` holds only deviations. A file with
 | own scripts ([below](#own-scripts)) | from the header of the script | from the header, else – |
 
 ```sh
-axiom schedule                            # all jobs: schedule, next run, last slot and result
-axiom schedule nightly                    # one job with its next five runs
-axiom schedule nightly 02:30              # change the schedule
-axiom schedule nightly default            # back to the default
-axiom schedule nightly catchup 3h         # catch-up window (0, 2h, 1d, any, default)
-axiom schedule pause borg-check --for 3d --reason "Import"   # without --for until resume
-axiom schedule resume borg-check
-axiom schedule run previews               # start now, as the tick would (here an own script)
-axiom schedule check                      # check the file and show what the tick would do now
+sudo axiom schedule                            # all jobs: schedule, next run, last slot and result
+sudo axiom schedule nightly                    # one job with its next five runs
+sudo axiom schedule nightly 02:30              # change the schedule
+sudo axiom schedule nightly default            # back to the default
+sudo axiom schedule nightly catchup 3h         # catch-up window (0, 2h, 1d, any, default)
+sudo axiom schedule pause borg-check --for 3d --reason "Import"   # without --for until resume
+sudo axiom schedule resume borg-check
+sudo axiom schedule run previews               # start now, as the tick would (here an own script)
+sudo axiom schedule check                      # check the file and show what the tick would do now
 ```
 
-`axiom schedule JOB off` disables a job; `nightly` and `recovery-check` need `--force`. `axiom schedule help` shows everything.
+`sudo axiom schedule JOB off` disables a job; `nightly` and `recovery-check` need `--force`. `sudo axiom schedule help` shows everything.
 
 Expressions: `03:00`, `sun 06:00`, `mon,thu 22:15`, `weekdays 07:30`, `day 1,15 07:00 jan,jul`, `day last 03:00`, `every 10m at :05`, `every 6h at :30`, `off`. Several times are separated by `;`. The catch-up window says how late a missed run is still made up.
 
 ## Own scripts
 
-AXIOM runs your own scripts like its built-in jobs. Every `*.sh` (run with `bash`) and `*.py` (run with `python3`) directly in a script folder is a job, called like the file without its ending. `axiom schedule` lists them below its own jobs, one block per folder. The folders are in `config.toml`; without the table it is `/opt/scripts`:
+AXIOM runs your own scripts like its built-in jobs. Every `*.sh` (run with `bash`) and `*.py` (run with `python3`) directly in a script folder is a job, called like the file without its ending. `sudo axiom schedule` lists them below its own jobs, one block per folder. The folders are in `config.toml`; without the table it is `/opt/scripts`:
 
 ```toml
 [scripts]
@@ -220,7 +220,7 @@ folders = ["/opt/scripts", "/opt/more-scripts"]
 | `when-idle` | waits while maintenance runs or is unfinished | no |
 | `exclusive` | like `when-idle`, and keeps maintenance out while the script runs | no |
 
-**Changes** of time and catch-up (`axiom schedule NAME "sun 04:00"`, `off`, `default`) go into `schedule.conf`; AXIOM never writes into a script. The other options are changed in the header.
+**Changes** of time and catch-up (`sudo axiom schedule NAME "sun 04:00"`, `off`, `default`) go into `schedule.conf`; AXIOM never writes into a script. The other options are changed in the header.
 
 **Not a job:** subfolders (libraries belong there), other endings, and the file names in `.axiomignore` in the folder, one per line, `#` for comments.
 

@@ -7,6 +7,7 @@ use crate::log::Logger;
 use crate::paths::Paths;
 use jiff::tz::TimeZone;
 use rusqlite::{Connection, OpenFlags, params};
+use std::collections::BTreeMap;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
@@ -98,6 +99,48 @@ pub fn quantile(counts: &[u64], share: u64) -> Option<u64> {
         below += count;
     }
     None
+}
+
+/// Writes requests, their sums, and up to where the log was read.
+fn fill(step: &Connection, requests: &[Request], file: &str, inode: u64, at: u64) -> Result<()> {
+    let mut one = step
+        .prepare_cached("INSERT INTO req VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")
+        .map_err(failed)?;
+    let mut sum = step
+        .prepare_cached(
+            "INSERT INTO agg VALUES (?1,?2,?3,?4,1,?5)
+                     ON CONFLICT DO UPDATE SET n = n + 1, bytes = bytes + excluded.bytes",
+        )
+        .map_err(failed)?;
+    let mut lat = step
+        .prepare_cached("INSERT INTO lat VALUES (?1,?2,?3,1) ON CONFLICT DO UPDATE SET n = n + 1")
+        .map_err(failed)?;
+    for r in requests {
+        let bytes = i64::try_from(r.bytes).unwrap_or(i64::MAX);
+        let bin = r.time - r.time.rem_euclid(BIN);
+        one.execute(params![
+            r.time, r.stack, r.source, r.who, r.ip, r.program, r.verdict, r.line, r.status, r.ms,
+            bytes
+        ])
+        .map_err(failed)?;
+        sum.execute(params![bin, r.stack, r.source, r.verdict, bytes])
+            .map_err(failed)?;
+        if let Some(ms) = r.ms {
+            let class = i64::try_from(class(ms)).unwrap_or(0);
+            lat.execute(params![bin, r.stack, class]).map_err(failed)?;
+        }
+    }
+    step.execute(
+        "INSERT INTO pos VALUES (?1,?2,?3)
+                 ON CONFLICT DO UPDATE SET inode = excluded.inode, at = excluded.at",
+        params![
+            file,
+            i64::try_from(inode).unwrap_or(0),
+            i64::try_from(at).unwrap_or(0)
+        ],
+    )
+    .map_err(failed)?;
+    Ok(())
 }
 
 impl Store {
@@ -206,44 +249,42 @@ impl Store {
     /// The database cannot be written.
     pub fn add(&self, requests: &[Request], file: &str, inode: u64, at: u64) -> Result<()> {
         let step = self.db.unchecked_transaction().map_err(failed)?;
-        {
-            let mut one = step
-                .prepare_cached("INSERT INTO req VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")
-                .map_err(failed)?;
-            let mut sum = step
-                .prepare_cached(
-                    "INSERT INTO agg VALUES (?1,?2,?3,?4,1,?5)
-                     ON CONFLICT DO UPDATE SET n = n + 1, bytes = bytes + excluded.bytes",
-                )
-                .map_err(failed)?;
-            let mut lat = step
-                .prepare_cached(
-                    "INSERT INTO lat VALUES (?1,?2,?3,1) ON CONFLICT DO UPDATE SET n = n + 1",
-                )
-                .map_err(failed)?;
-            for r in requests {
-                let bytes = i64::try_from(r.bytes).unwrap_or(i64::MAX);
-                let bin = r.time - r.time.rem_euclid(BIN);
-                one.execute(params![
-                    r.time, r.stack, r.source, r.who, r.ip, r.program, r.verdict, r.line, r.status,
-                    r.ms, bytes
-                ])
-                .map_err(failed)?;
-                sum.execute(params![bin, r.stack, r.source, r.verdict, bytes])
-                    .map_err(failed)?;
-                if let Some(ms) = r.ms {
-                    let class = i64::try_from(class(ms)).unwrap_or(0);
-                    lat.execute(params![bin, r.stack, class]).map_err(failed)?;
-                }
-            }
+        fill(&step, requests, file, inode, at)?;
+        step.commit().map_err(failed)
+    }
+
+    /// The same for requests of days whose sums were made already: they are
+    /// added to these too.
+    ///
+    /// # Errors
+    /// The database cannot be written.
+    pub fn add_old(
+        &self,
+        requests: &[Request],
+        file: &str,
+        inode: u64,
+        at: u64,
+        zone: &TimeZone,
+    ) -> Result<()> {
+        let mut sums: BTreeMap<(i64, &str, &str), (i64, i64, i64)> = BTreeMap::new();
+        for r in requests {
+            let day = jiff::Timestamp::from_second(r.time)
+                .ok()
+                .and_then(|t| t.to_zoned_datetime(zone.clone()).start_of_day().ok())
+                .map_or(r.time, |z| z.timestamp().as_second());
+            let sum = sums.entry((day, &r.stack, &r.source)).or_default();
+            sum.0 += 1;
+            sum.1 += i64::from(r.verdict == "failed");
+            sum.2 += i64::try_from(r.bytes).unwrap_or(0);
+        }
+        let step = self.db.unchecked_transaction().map_err(failed)?;
+        fill(&step, requests, file, inode, at)?;
+        for ((day, stack, source), (n, bad, bytes)) in sums {
             step.execute(
-                "INSERT INTO pos VALUES (?1,?2,?3)
-                 ON CONFLICT DO UPDATE SET inode = excluded.inode, at = excluded.at",
-                params![
-                    file,
-                    i64::try_from(inode).unwrap_or(0),
-                    i64::try_from(at).unwrap_or(0)
-                ],
+                "INSERT INTO daily VALUES (?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT DO UPDATE SET n = n + excluded.n,
+                     failed = failed + excluded.failed, bytes = bytes + excluded.bytes",
+                params![day, stack, source, n, bad, bytes],
             )
             .map_err(failed)?;
         }

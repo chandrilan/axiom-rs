@@ -506,13 +506,8 @@ pub fn anonymize(store: &Store, now: i64) -> Result<()> {
     work.commit().map_err(failed)
 }
 
-/// Packs the oldest day that is no longer fresh; one per run is enough.
-/// Sums that can be calculated from it again go with its rows.
-///
-/// # Errors
-/// The database cannot be written, or a packed day does not read back as it
-/// was; then the rows stay.
-pub fn tidy(store: &Store, now: i64) -> Result<()> {
+/// The oldest day that is no longer fresh and still has rows.
+fn oldest(store: &Store, now: i64) -> Result<Option<i64>> {
     let oldest: Option<i64> = store
         .db
         .query_row(
@@ -521,15 +516,41 @@ pub fn tidy(store: &Store, now: i64) -> Result<()> {
             |row| row.get(0),
         )
         .map_err(failed)?;
-    let Some(day) = oldest
+    Ok(oldest
         .map(|t| t - t.rem_euclid(DAY))
-        .filter(|day| day + DAY + FRESH <= now)
-    else {
-        return Ok(());
+        .filter(|day| day + DAY + FRESH <= now))
+}
+
+/// Whether a day waits for [`tidy`].
+///
+/// # Errors
+/// The database cannot be read.
+pub fn behind(store: &Store, now: i64) -> Result<bool> {
+    Ok(oldest(store, now)?.is_some())
+}
+
+/// Every request of a day, packed or not.
+///
+/// # Errors
+/// The database or the packed day cannot be read.
+pub fn whole_day(store: &Store, day: i64) -> Result<Vec<Request>> {
+    let mut list = requests(store, day)?;
+    list.extend(rows_of_requests(store, day)?);
+    Ok(list)
+}
+
+/// Packs the oldest day that is no longer fresh and says which it was.
+/// Sums that can be calculated from it again go with its rows.
+///
+/// # Errors
+/// The database cannot be written, or a packed day does not read back as it
+/// was; then the rows stay.
+pub fn tidy(store: &Store, now: i64) -> Result<Option<i64>> {
+    let Some(day) = oldest(store, now)? else {
+        return Ok(None);
     };
     let work = store.db.unchecked_transaction().map_err(failed)?;
-    let mut requests = requests(store, day)?;
-    requests.extend(rows_of_requests(store, day)?);
+    let mut requests = whole_day(store, day)?;
     requests.sort_by_key(|r| r.time);
     if day + DAY + PRIVATE <= now {
         // Lines that came very late.
@@ -553,7 +574,8 @@ pub fn tidy(store: &Store, now: i64) -> Result<()> {
         work.execute(&format!("DELETE FROM {table} WHERE t < ?1"), [day + DAY])
             .map_err(failed)?;
     }
-    work.commit().map_err(failed)
+    work.commit().map_err(failed)?;
+    Ok(Some(day))
 }
 
 #[cfg(test)]

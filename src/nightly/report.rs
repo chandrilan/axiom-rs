@@ -1,6 +1,6 @@
 //! The nightly message and the offsite copy in one report (V-189).
 //!
-//! The Pi fetches the copy after the night, at its own pace (it asks every 15
+//! The Pi fetches the copy after the night, at its own pace (it asks every 5
 //! minutes). A good night therefore keeps its message back for a while: if the
 //! pull is done or running by then, its result becomes a line of the message.
 //! A pull that takes longer than [`LONGEST_WAIT`] gets a message of its own,
@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Seconds a pull gets to start: the Pi asks every 15 minutes, plus a margin.
-const GRACE: i64 = 20 * 60;
+/// Seconds a pull gets to start: the Pi asks every 5 minutes, plus a margin.
+const GRACE: i64 = 10 * 60;
 /// Seconds after which the message goes out whatever the pull does.
 const LONGEST_WAIT: i64 = 3 * 3600;
 /// A Pi that fetched nothing for this long is not waited for.
@@ -355,7 +355,7 @@ mod tests {
         let running = |now| decide(now, END, false, true, 0);
         assert_eq!(running(END + LONGEST_WAIT - 1), Step::Wait);
         assert_eq!(running(END + LONGEST_WAIT), Step::Send);
-        // A pull that broke off is tried again 15 minutes later.
+        // A pull that broke off is tried again 5 minutes later.
         let broke = END + 3600;
         assert_eq!(decide(broke + 60, END, false, false, broke), Step::Wait);
         assert_eq!(decide(broke + GRACE, END, false, false, broke), Step::Send);
@@ -367,7 +367,7 @@ mod tests {
     fn a_pull_in_time_is_a_line_of_the_nightly_message() {
         let rig = rig();
         assert!(rig.at(END, |r| r.keep(Some(message()))));
-        rig.at(END + 600, |r| r.step(false));
+        rig.at(END + 300, |r| r.step(false));
         assert!(rig.sent().is_empty());
         rig.result(
             END + 3000,
@@ -431,7 +431,7 @@ mod tests {
         assert!(rig.at(END, |r| r.keep(Some(message()))));
         rig.session(END + 1000, "failed");
         rig.result(END + 1000, "status=failed");
-        rig.at(END + 1800, |r| r.step(false));
+        rig.at(END + 1500, |r| r.step(false));
         assert!(rig.sent().is_empty());
         rig.at(END + 1000 + GRACE, |r| r.step(false));
         let sent = rig.sent();

@@ -4,8 +4,23 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Update the server first, then the Pi. Whoever changed the interval of `storage-pull` by hand gets the new default with `sudo axiom schedule storage-pull default` on the Pi. (V-360)
+
+### New
+- **Web:** The page "Traffic" is live: numbers, bands, tables and the world map follow every request; the points in the bands are real requests. (V-363)
+- **Web:** The flat map shows every request too, as a point on the lines; without motion the line lights up instead. (V-364)
+- **Web:** The panel of the second copy shows when the Pi was last heard of. (V-360)
+- **Web:** The access logs that Caddy rotated away before the cockpit began are read once, one file a minute, so the history and the search begin up to 89 days earlier. What was an address at home then may count as outside. (V-351)
+
 ### Changed
+- **Pi:** `storage-pull` asks every 5 minutes instead of 15, with one connection instead of two. An alert comes once the pulls fail for half an hour instead of after the third failure; short drops on different days no longer add up. (V-360)
+- **Nightly report:** Waits 10 instead of 20 minutes for the Pi to begin. (V-360)
+- **Web:** `axiom web update` and `axiom web space` say at a terminal what they did: done, switched off, or already running. (V-361)
 - **Web:** The view of the space names only the main folder of every service, nothing below it, because names of users and albums stand there. Names that 0.15.0 kept are removed with the first run after the update; sizes and growth stay. (V-359)
+
+### Docs
+- The examples of `axiom schedule` have the `sudo` they need. (V-362)
 
 ## 0.15.0 (2026-12-23)
 

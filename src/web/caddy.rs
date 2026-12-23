@@ -290,7 +290,7 @@ pub(super) fn read_from(file: &Path, at: u64) -> std::io::Result<(Vec<u8>, u64)>
 }
 
 /// The regular files of a folder with their inode.
-fn files(folder: &Path) -> Vec<(PathBuf, u64, u64)> {
+pub(super) fn files(folder: &Path) -> Vec<(PathBuf, u64, u64)> {
     let mut found: Vec<_> = fs::read_dir(folder)
         .into_iter()
         .flatten()

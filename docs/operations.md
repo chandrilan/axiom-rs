@@ -46,7 +46,7 @@ If the run is interrupted (signal, crash, power cut), the run marker `active-run
 | How large is the archive? | `axiom history status` |
 | Which state files are there? | `axiom status --state` |
 | What does the health check say? | `axiom health` (open findings); the monitor reports them as `health:<key>` with reminder and all-clear, `axiom health accept` accepts today's values (on the Pi also those of the backup disk) |
-| When do the jobs run? | `axiom schedule` |
+| When do the jobs run? | `sudo axiom schedule` |
 | Is the monitor running? | `axiom monitor status` |
 | Which updates are pending? | `axiom updates simulate`, `axiom updates check` |
 | Which old images are ready for a rollback (the previous one per container, for 14 days)? | `axiom updates history` |
@@ -97,11 +97,11 @@ This only reads; an existing target directory is refused, nothing is overwritten
 ## Before maintenance
 
 ```sh
-axiom schedule pause all --reason "Import"   # no jobs, no alerts about missed ones, until resume
-axiom schedule pause nightly --for 48h       # or with an end
+sudo axiom schedule pause all --reason "Import"   # no jobs, no alerts about missed ones, until resume
+sudo axiom schedule pause nightly --for 48h       # or with an end
 axiom monitor hold 120                       # monitor completely silent (at most 24 h)
 # ... maintenance ...
-axiom schedule resume all                    # nothing is made up; the next regular run counts
+sudo axiom schedule resume all                    # nothing is made up; the next regular run counts
 axiom monitor release
 ```
 
@@ -177,13 +177,13 @@ The Pi holds the second copy, ideally in another building. It needs no open port
 
 | Command | Purpose |
 |---------|---------|
-| `axiom storage pull` (job `storage-pull`) | pulls the backup from the server (with a snapshot); unattended it first asks the server ("is a run active? is there a newer backup?") and ends at once if there is nothing to fetch; runs every 15 minutes by default (`every 15m at :07`), `axiom schedule storage-pull 04:30` sets a daily slot |
+| `axiom storage pull` (job `storage-pull`) | pulls the backup from the server (with a snapshot); unattended it first asks the server ("is a run active? is there a newer backup?") and ends at once if there is nothing to fetch; runs every 5 minutes by default (`every 5m at :02`), `sudo axiom schedule storage-pull 04:30` sets a daily slot |
 | `axiom updates run [--dry-run]` on the Pi (job `storage-apt`) | apt updates without a restart; removals only for packages the same plan replaces |
 | `axiom storage scrub [--dry-run]` (job `storage-scrub`) | Btrfs scrub, evaluation of the device counters |
 | `axiom health accept` | accepts today's SMART and Btrfs values (after a warning you have checked) |
 | `axiom disk-check --boot` | the message after a restart with the last state before it |
 
-Which jobs run by default depends on the role: a job of another role is `off` and can be switched on with `axiom schedule <job> <time>`. The monitor watches the Pi's disk (SMART once a day, Btrfs counters, mount; keys `pi:smart`, `pi:smart-counters`, `pi:btrfs`); rising counters report with a reminder until they are accepted with `axiom health accept`.
+Which jobs run by default depends on the role: a job of another role is `off` and can be switched on with `sudo axiom schedule <job> <time>`. The monitor watches the Pi's disk (SMART once a day, Btrfs counters, mount; keys `pi:smart`, `pi:smart-counters`, `pi:btrfs`); rising counters report with a reminder until they are accepted with `axiom health accept`.
 
 A good pull does not report itself: its result is in the server's nightly report (line `Offsite:`). The report waits 20 minutes for it, up to 3 hours while a pull runs; after that the result comes as its own message "AXIOM offsite copy completed". Warnings of the Pi go to the alert room; a failed pull only from the third in a row, then at most daily and with an all-clear. Server and Pi should run the same version.
 
@@ -243,7 +243,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 |---------|--------------|
 | "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` is started again once the file is valid, within its catch-up window; after that the message says that the run is lost. A start that finds another run at work ends quietly (by hand: exit code 75) |
 | Services are not up after the night | `axiom status`, then `axiom boot recover`; incident and evidence are in the state directory |
-| The web cockpit answers 502 or "data stands still" | `axiom schedule web`, `systemctl status axiom-gate.socket axiom-gate.service`; without a secret (`sudo axiom web enroll`) the second lock does not start and the page stays closed. Is the clock of the phone right, if no code is accepted? |
+| The web cockpit answers 502 or "data stands still" | `sudo axiom schedule web`, `systemctl status axiom-gate.socket axiom-gate.service`; without a secret (`sudo axiom web enroll`) the second lock does not start and the page stays closed. Is the clock of the phone right, if no code is accepted? |
 | The cockpit shows no open ports | They come from the Pi, at most a day after its update: `cat /var/lib/offsite-pull/last-ports` there says when it last tried. Both machines need 0.15.0 and `[web]` must be on |
 | The cockpit says "As of …" instead of "Live", no output, no search | `systemctl status axiom-feed axiom-gate`; units of an older version: `sudo axiom setup --enable-timers`. The page goes on once a minute |
 | The cockpit says a database "asks for a password that its container does not name" | AXIOM takes the access from the environment of the container: `POSTGRES_USER`, `MARIADB_ROOT_PASSWORD` or `MYSQL_ROOT_PASSWORD` (also `…_FILE`), `REDIS_PASSWORD`. A password that stands only in the `command:` of Redis can be given there as well |
@@ -285,9 +285,9 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
-| A pull breaks off after a long time (Pi: "Timeout, server … not responding") | Many routers disconnect briefly once a day and cut long transfers. Nothing to do: the next start continues after at most 15 minutes, only the third failure in a row is reported. If it happens often: `/var/lib/offsite-pull/evidence` on the Pi, the router's log |
+| A pull breaks off after a long time (Pi: "Timeout, server … not responding") | Many routers disconnect briefly once a day and cut long transfers. Nothing to do: the next start continues after at most 5 minutes; it is reported once the pulls fail for half an hour. If it happens often: `/var/lib/offsite-pull/evidence` on the Pi, the router's log |
 | "Offsite transfer refused: … is missing" or "has too broad permissions" | AXIOM creates missing export directories and releases mounts left over from a killed session by itself; if the message stays, it names the real fault (owner, mode, file instead of directory). By hand: `sudo umount /srv/axiom-offsite-export/<directory>` |
-| Nightly report "The Pi runs AXIOM …, update the older one" | Update the older machine; the Pi names its version at every start, so the hint is gone after 15 minutes |
+| Nightly report "The Pi runs AXIOM …, update the older one" | Update the older machine; the Pi names its version at every start, so the hint is gone after a few minutes |
 
 **Monitor, schedule and configuration**
 
@@ -300,9 +300,9 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | `axiom monitor log-sample` says "cannot read the log" | The message contains Docker's own error text |
 | `[[monitor.upstream]]` never reports anything | `axiom monitor run --dry-run` must show `upstream:NAME:image`; if there is only `…:fetch`, the file cannot be fetched |
 | A version is reported that is none ("2 is out") | A tag of a sub-project; set `pattern` for the component in `/etc/axiom/versions.d` |
-| The tick does not run | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
+| The tick does not run | `systemctl status axiom-tick.timer`, `axiom check`, `sudo axiom schedule check` |
 | "AXIOM: the configuration is invalid" | `config.toml` or `secrets.toml` cannot be used for 30 minutes; until then nothing runs. `sudo axiom check --config` names the error. The message goes through the last valid channel; an all-clear follows |
-| Error in `schedule.conf` | The tick then uses all defaults; `axiom schedule check` shows the line |
+| Error in `schedule.conf` | The tick then uses all defaults; `sudo axiom schedule check` shows the line |
 | `config.toml: duplicate key` after adding a value | The key is already in the file, empty (`""`): remove the empty line or fill it in there |
 
 **Data**

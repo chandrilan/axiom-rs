@@ -65,7 +65,7 @@ const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
 const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const extra = {};
 AX.on = (v, f) => (extra[v] ??= []).push(f);
-AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, view: () => view, tail: () => tail(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
+AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, sim = null, playing = false, night = null;
@@ -137,14 +137,45 @@ const routeOf = (src, verdict, stack) => {
   if (verdict === 'login' && door) return [from, proxy, door.login];
   return [from, proxy, door && !door.open && door.login, stack !== proxy && stack].filter(id => id && N.some(n => n.id === id));
 };
-const send = (list, zero) => { for (const [t, src, verdict, stack] of list) { const path = routeOf(src, verdict, stack); if (path.length > 1) scene.send(path, verdict === 'ok' ? 'foam' : VER[verdict][1], performance.now() + Math.max(0, t - zero + Math.random()) * 1000) } };
-AX.request = r => { if (scene && sim === null && view === 'live' && !document.hidden) { send([r], r[0]); scene.wake() } };
+const send = (list, zero) => { for (const [t, src, verdict, stack] of list) { const path = routeOf(src, verdict, stack); if (path.length > 1) (scene || plain).send(path, verdict === 'ok' ? 'foam' : VER[verdict][1], performance.now() + Math.max(0, t - zero + Math.random()) * 1000) } };
+AX.request = r => {
+  if (document.hidden) return;
+  if (view === 'live' && sim === null) { send([r], r[0]); (scene || plain).wake() }
+  if (view === 'traffic') drop(r);
+};
+// The same on the flat map (V-364): a point runs along the lines. Who wants
+// no motion sees the line light up instead.
+let points = [], turning = false;
+const plain = {
+  send: (path, col, from) => { if (points.length < 300) points.push({ path, col: col === 'foam' ? 'var(--foam)' : col, from, leg: -1 }) },
+  wake: () => { if (!turning) { turning = true; requestAnimationFrame(turn) } },
+};
+const LEG = 900;
+const turn = t => {
+  const svg = !scene && view === 'live' && !document.hidden && $('map').querySelector(':scope>svg');
+  points = points.filter(p => {
+    const leg = Math.floor((t - p.from) / LEG), end = () => { p.dot?.remove(); return false };
+    if (!svg || leg >= p.path.length - 1) return end();
+    if (leg < 0) return true;
+    if (leg !== p.leg) {
+      p.leg = leg; const [a, b] = [p.path[leg], p.path[leg + 1]], line = (x, y) => svg.querySelector(`[data-l="${CSS.escape(x + '|' + y)}"] .wire`), there = line(a, b);
+      p.back = !there; p.wire = there || line(b, a); if (p.wire?.classList.contains('off')) p.wire = null; p.size = p.wire?.getTotalLength();
+      if (p.wire && calm) { const w = p.wire; w.classList.add('lit'); clearTimeout(w.out); w.out = setTimeout(() => w.classList.remove('lit'), LEG) }
+    }
+    if (calm) return true;
+    if (!p.wire?.isConnected) { p.dot?.remove(); p.dot = null; return true }
+    if (!p.dot?.isConnected) { p.dot = s('circle', { class: 'point', r: 3.2, css: { fill: p.col } }); svg.append(p.dot) }
+    const k = (t - p.from) / LEG - leg, e = k * k * (3 - 2 * k), at = p.wire.getPointAtLength(p.size * (p.back ? 1 - e : e));
+    p.dot.setAttribute('cx', at.x); p.dot.setAttribute('cy', at.y); return true;
+  });
+  turning = points.length > 0; if (turning) requestAnimationFrame(turn);
+};
 const play = () => {
   if (!D.traffic || played === D.at || sim !== null || AX.streaming) return;
-  played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); scene.wake();
+  played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); (scene || plain).wake();
 };
 const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), h('button', { 'data-t': 'flat', 'data-k': 't:flat' }, flat ? 'In space' : 'Flat'), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
-const legend = () => put('legend', D.traffic && scene && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0]))], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
+const legend = () => put('legend', D.traffic && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0]))], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
   if (space(zones)) { tools(); legend(); return paint() }
@@ -152,7 +183,7 @@ const drawMap = () => {
   const split = l => l.length > 7 ? [l.filter((_, i) => i % 2 === 0), l.filter((_, i) => i % 2)] : [l];
   $('map').style.setProperty('--cols', zones.map(z => `minmax(0,${split(z[2]).length}fr)`).join(' '));
   put('map', s('svg', { 'aria-hidden': 'true' }), zones.map(([z, title, list]) => h('div', { class: 'zone z-' + z }, h('h3', {}, title), h('div', { class: 'cols' }, split(list).map(c => h('div', { class: 'col' }, c.map(nodeButton)))))));
-  wires();
+  wires(); play();
 };
 const wires = () => {
   if (scene || !$('map').clientWidth) return;
@@ -192,7 +223,7 @@ const paint = () => {
     const off = !shownLink(k, a, b), dead = [a, b].some(i => ['down'].includes(N.find(n => n.id === i).state));
     const hot = sim !== null ? busy && b === 'backup' : a === sel || b === sel;
     g.children[0].setAttribute('class', 'wire' + (off ? ' off' : '') + (hot ? ' hot' : '') + (dead ? ' dead' : ''));
-    g.children[1].setAttribute('class', 'flow' + (off || (k === 'backup' && !hot) ? ' off' : '') + (dead ? ' dead' : ''));
+    g.children[1].setAttribute('class', 'flow' + (off || (k === 'traffic' && D.traffic) || (k === 'backup' && !hot) ? ' off' : '') + (dead ? ' dead' : ''));
   }
   headline(step);
 };
@@ -223,7 +254,7 @@ const panel = () => {
   for (const [kind, name] of [['restart', 'Restarts by itself, 7 days'], ['memory', 'Out of memory, 7 days']]) { const many = sum(D.server.falls.filter(f => f[1] === n.id && f[2] === kind), f => f[4]); if (many) rows.push([name, num(many)]) }
   const own = D.space?.services.find(x => x.id === n.id); if (own) rows.push(['Space', size(own.bytes)]);
   if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
-  if (n.id === 'pi') rows.push(['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
+  if (n.id === 'pi') rows.push(['Last heard of', D.copy.seen ? stamp(D.copy.seen) : 'unknown'], ['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
   const outs = D.outside.now.filter(o => o[0] === (n.id === 'home' ? 'server' : n.id)); if (outs.length) rows.push(['Connections to the outside', num(sum(outs, o => o[3]))]);
   if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
   const con = [...new Set(L.filter(l => l[0] === sel || l[1] === sel).map(l => l[0] === sel ? l[1] : l[0]))];
@@ -255,7 +286,7 @@ const river = () => {
   const list = Object.values(ln), oa = {}, ob = {};
   for (const l of [...list].sort((x, y) => nodes[x.b].y - nodes[y.b].y)) { l.ta = nodes[l.a].h * l.n / nodes[l.a].n; l.ya = nodes[l.a].y + (oa[l.a] || 0); oa[l.a] = (oa[l.a] || 0) + l.ta }
   for (const l of [...list].sort((x, y) => nodes[x.a].y - nodes[y.a].y)) { l.tb = nodes[l.b].h * l.n / nodes[l.b].n; l.yb = nodes[l.b].y + (ob[l.b] || 0); ob[l.b] = (ob[l.b] || 0) + l.tb }
-  G = { W, H, nodes, ln, list, pool: a.filter(fits), all: sum(a.filter(fits), f => Math.sqrt(f.n)) }; dots = [];
+  G = { W, H, nodes, ln, list, pool: a.filter(fits), all: sum(a.filter(fits), f => Math.sqrt(f.n)) };
   const r = devicePixelRatio || 1; cv.width = W * r; cv.height = H * r; cx.setTransform(r, 0, 0, r, 0, 0);
   put('rlab', Object.values(nodes).map(x => h('button', { class: 'c' + x.c, 'data-f': key[x.c] + ':' + x.id, 'data-k': 'f:' + x.c + x.id, title: x.c === 0 && tr(WHY[x.id]), 'aria-pressed': String(F[key[x.c]] === x.id), css: { top: x.y + x.h / 2 + 'px' } }, x.c === 0 ? both(tr(SRC[x.id]), x.id) : x.c === 1 ? both(VER[x.id][0], CODE[x.id]) : x.id === '*' ? 'Other services' : nice(x.id), h('b', {}, num(x.on)))));
   draw();
@@ -273,10 +304,12 @@ const draw = () => {
   }
   cx.globalAlpha = 1;
 };
+// With the stream every point is a request, otherwise they are drawn by lot.
+const drop = r => { if (!seen || !G || dots.length > 300 || (hide && r[1] === 'server')) return; const f = { src: r[1], v: r[2], s: G.nodes['2' + r[3]] ? r[3] : '*' }; if (fits(f)) dots.push({ f, t: 0, leg: 0, o: Math.random() - .5, v: .35 + Math.random() * .3 }) };
 const step = t => {
   if (!seen || !G) return;
   const dt = Math.min(.05, (t - last) / 1000); last = t;
-  if (dots.length < 90 && Math.random() < .6 && G.pool.length) { let r = Math.random() * G.all; const f = G.pool.find(x => (r -= Math.sqrt(x.n)) <= 0) || G.pool[0]; dots.push({ f, t: 0, leg: 0, o: Math.random() - .5, v: .35 + Math.random() * .3 }) }
+  if (!AX.streaming && dots.length < 90 && Math.random() < .6 && G.pool.length) { let r = Math.random() * G.all; const f = G.pool.find(x => (r -= Math.sqrt(x.n)) <= 0) || G.pool[0]; dots.push({ f, t: 0, leg: 0, o: Math.random() - .5, v: .35 + Math.random() * .3 }) }
   dots = dots.filter(d => { d.t += dt * d.v; if (d.t < 1) return true; if (!d.leg) { d.leg = 1; d.t = 0; return true } return false });
   draw(); requestAnimationFrame(step);
 };
@@ -294,9 +327,36 @@ const change = (now, column) => {
     return h('small', {}, k === 'day' ? tr`${much} to yesterday` : tr`${much} to last week`);
   });
 };
+// The requests of the stream that data.json does not hold yet; the newest one
+// in it tells how far its logs were read.
+const later = r => { const last = D.traffic.tail[0]?.[0] || 0; return last >= D.at ? r[0] > last : r[0] >= D.at };
+// Adds them to its sums (V-363); the next data.json replaces everything.
+const count = rows => {
+  const T = D?.traffic; if (!T) return;
+  const add = (list, key, more) => { const x = list.find(y => key.every((k, i) => y[i] === k)); if (x) more.forEach((m, i) => { x[key.length + i] += m }); else list.push([...key, ...more]) };
+  for (const [t, src, , ip, v, stack, line, status, , program, land, bytes = 0] of rows.filter(later)) {
+    const bad = +(v === 'failed'), own = +PEOPLE.includes(src), self = +(src === 'server');
+    add(T.bins, [t - t % T.bin], [1, bad, own, bad * own, bytes]); add(T.flows, [src, v, stack], [1, bytes]); add(T.hour, [src, v, stack], [1, bytes]); add(T.halves, [stack, Math.floor((t - T.start) / 1800)], [1]); add(T.days, [t - t % 3600], [1]);
+    // Only the most frequent programs and addresses are known.
+    const p = T.programs.find(x => x[0] === src && x[1] === program); if (p) p[2]++;
+    const g = T.guests.find(x => x[0] === ip); if (g) { g[1]++; g[3] = t; g[5] += +(v === 'ok') }
+    if (bad) { const e = T.errors.find(x => x[0] === stack && x[1] === line && x[2] === status && +x[6] === self); if (e) { e[3]++; e[5] = t } else T.errors.unshift([stack, line, status, 1, t, t, self]) }
+    if (!self) for (const w of Object.values(T.world || {})) { const c = w[land] ??= [0, 0, 0, 0]; c[0]++; c[1] += bad; c[2] += +(src === 'scanner') }
+  }
+};
+AX.count = count;
+// Draws the page anew, but never under a pressed button or a selected text.
+let held = false, waits = 0;
+addEventListener('pointerdown', () => { held = true }, true);
+for (const e of ['pointerup', 'pointercancel']) addEventListener(e, () => setTimeout(() => { held = false }), true);
+const follow = () => {
+  clearTimeout(waits); if (view !== 'traffic' || !D?.traffic || document.hidden) return;
+  if (held || !getSelection().isCollapsed) { waits = setTimeout(follow, 500); return }
+  traffic(); AX.world?.(D);
+};
 const tail = () => {
   const T = D?.traffic; if (!T) return;
-  const rows = [...(AX.fresh || []).filter(r => r[0] >= D.at), ...T.tail].filter(r => (!hide || r[1] !== 'server') && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
+  const rows = [...(AX.fresh || []).filter(later), ...T.tail].filter(r => (!hide || r[1] !== 'server') && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
   put('tail', rows.length ? rows.map(r => tech ? h('li', { class: 'exact', css: { '--s': VER[r[4]][1] } }, h('time', {}, new Date(r[0] * 1000).toLocaleTimeString('de-DE')), h('i'), h('span', {}, `${r[7]} ${r[6]}`, h('small', {}, [r[5], r[2] || r[3], r[1], r[9]].filter(Boolean).join(' · '))), h('small', {}, r[8] === null ? '–' : r[8] + ' ms')) : h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
 };
 const traffic = () => {
@@ -542,8 +602,8 @@ const load = async () => {
     const r = await fetch('data.json', { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status);
     const next = await r.json(); lost = 0;
     if (D && (next.format !== FORMAT || next.axiom !== D.axiom)) return location.reload();
-    if (!D || next.at !== D.at) { const first = !D; D = next; $('lock').hidden = !D.gate; render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
-  } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
+    if (!D || next.at !== D.at) { const first = !D; D = next; count(AX.fresh || []); $('lock').hidden = !D.gate; render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
+  } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See sudo axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();
 };
 load(); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);

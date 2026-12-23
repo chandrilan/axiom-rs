@@ -667,7 +667,7 @@ impl Offsite<'_> {
             2,
             Why::DataAtRisk,
         );
-        // The Pi asks every 15 minutes and tells its result; until the second
+        // The Pi asks every few minutes and tells its result; until the second
         // day the log is enough.
         if urgency.is_alert() {
             env.notify
@@ -689,13 +689,20 @@ impl Offsite<'_> {
         Error::failure(format!("Offsite transfer refused: {reason}"))
     }
 
-    /// The answer to the state request, or `None` for any other request: one
+    /// The answer to the state request, or `None` for any other request; a Pi
+    /// that names its version gets it too, so one connection is enough (V-360). One
     /// line `busy=yes|no backup=<epoch>`, where `backup` is the time of the
     /// older one of the two confirmed backups (0 if there is none). It comes
     /// from the locks and the success markers that exist anyway (V-125).
     #[must_use]
     pub fn state_answer(&self, sudo_user: Option<&str>, request: Option<&str>) -> Option<String> {
-        if sudo_user != Some(PULL_USER) || request != Some(STATE_REQUEST) {
+        if sudo_user != Some(PULL_USER) {
+            return None;
+        }
+        let request = request?;
+        if let Some(version) = request.strip_prefix(HELLO) {
+            self.note_pi_version(version).ok()?;
+        } else if request != STATE_REQUEST {
             return None;
         }
         let busy = ["maintenance", "nightly", "offsite-session"]
@@ -742,6 +749,7 @@ impl Offsite<'_> {
             ));
         }
         let request = request.unwrap_or_default();
+        // A good one was answered by `state_answer` already.
         if let Some(version) = request.strip_prefix(HELLO) {
             return self.note_pi_version(version);
         }

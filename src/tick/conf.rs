@@ -78,7 +78,7 @@ pub const SPECS: [Spec; 8] = [
         name: "storage-pull",
         // V-219: it asks the server first and ends at once when there is
         // nothing new, so a failed or early pull is made up within minutes.
-        default_expr: "every 15m at :07",
+        default_expr: "every 5m at :02",
         default_catchup: "0",
         command: &["storage", "pull"],
         roles: STORAGE,

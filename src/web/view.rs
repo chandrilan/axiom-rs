@@ -536,6 +536,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     let found = seen.found;
     let night = crate::nightly::state::read(env.paths);
     let (copied, copy) = stacks::second_copy(env);
+    let pi = crate::offsite::pi_version(env.paths);
     let journal: Vec<Value> = events(env, "", 3)
         .iter()
         .rev()
@@ -574,7 +575,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "night": night.map(|n| json!({
             "at": n.finished_at, "status": n.status, "seconds": n.duration_seconds,
         })),
-        "copy": {"at": copied, "status": copy, "version": crate::offsite::pi_version(env.paths).map(|(v, _)| v)},
+        "copy": {"at": copied, "status": copy, "version": pi.as_ref().map(|p| &p.0), "seen": pi.as_ref().map(|p| p.1)},
         "nights": nights(env),
         "backups": super::backups::read(env, found),
         "away": super::backups::away(env, found, 3),

@@ -18,6 +18,7 @@ pub mod outside;
 pub mod own;
 pub mod pack;
 pub mod place;
+pub mod rotated;
 pub mod safety;
 pub mod sample;
 pub mod search;
@@ -342,6 +343,9 @@ fn renew_gate(env: &Env<'_>, store: &store::Store) -> Result<()> {
     store.put("gate", version)
 }
 
+/// So long a run packs old days; the next one goes on.
+const PACKING: Duration = Duration::from_secs(10);
+
 /// Measures, reads the access logs and writes page and data.
 ///
 /// # Errors
@@ -365,7 +369,15 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     load::record(env, &store, &found)?;
     server::record(env, &store, &found)?;
     store.summarize(env.now, env.zone)?;
-    pack::tidy(&store, env.now)?;
+    // After the sums per day: it adds to them.
+    rotated::read(env, &store, &found, &places)?;
+    let begin = std::time::Instant::now();
+    while let Some(day) = pack::tidy(&store, env.now)? {
+        search::forget(env.paths, day)?;
+        if begin.elapsed() > PACKING {
+            break;
+        }
+    }
     pack::anonymize(&store, env.now)?;
     search::export(env, &store)?;
     own::record(env, &store)?;

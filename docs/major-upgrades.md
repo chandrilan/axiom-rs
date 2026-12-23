@@ -23,7 +23,7 @@ AXIOM does not change the release; the nightly run only does a `dist-upgrade` wi
 
 Before
 - Read the section "Upgrading" of the release notes.
-- Fresh Timeshift snapshot and Borg backup; keep the nightly run from running in the meantime (`axiom schedule pause`).
+- Fresh Timeshift snapshot and Borg backup; keep the nightly run from running in the meantime (`sudo axiom schedule pause`).
 - Third-party sources (Docker, CrowdSec): does the repository support the new release? Adapt the suite name in the sources.
 
 After

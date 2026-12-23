@@ -852,7 +852,7 @@ fn the_defaults_follow_the_roles_of_the_machine() {
     use crate::roles::{Role, Roles};
     let storage = Config::defaults_for(Roles::of(&[Role::Storage]), false);
     assert_eq!(storage.job("nightly").expr_text, "off");
-    assert_eq!(storage.job("storage-pull").expr_text, "every 15m at :07");
+    assert_eq!(storage.job("storage-pull").expr_text, "every 5m at :02");
     assert_eq!(storage.job("storage-apt").expr_text, "06:00");
     // The cockpit is a job only where it is switched on (V-332).
     let web = |on| Config::defaults_for(Roles::of(&[Role::Service]), on);

@@ -30,9 +30,12 @@ const REFUSED: &str = "offsite transfer refused: ";
 /// rsync statuses that mean "the connection broke" (protocol error, timeout,
 /// connection timeout, ssh status 255).
 const CONNECTION_STATUSES: [i32; 4] = [12, 30, 35, 255];
-/// So many failed pulls in a row are an alert (V-188). One or two are normal:
-/// the router reconnects every morning, and the next start is 15 minutes away.
+/// So many failed pulls in a row over so many seconds are an alert (V-188,
+/// V-360). Less is normal: the router reconnects every morning, and the next
+/// start is minutes away. A little under half an hour, because the starts are
+/// not on the second.
 const ALERT_AFTER: u32 = 3;
+const ALERT_SECONDS: i64 = 29 * 60;
 /// Seconds between two alerts while the pulls keep failing: a day, and enough
 /// more that the damping of equal alerts (24 hours) does not swallow it.
 const REMIND_AFTER: i64 = 86_400 + 600;
@@ -424,10 +427,16 @@ impl Pi<'_> {
         Ok(())
     }
 
-    /// V-125: what the server says about the backups. An older server does not know the request;
-    /// then the pull goes on as before.
+    /// V-125: what the server says about the backups; if it does not answer,
+    /// the pull goes on as before. The question names the version of this Pi
+    /// (V-102), at every start and not only when something is fetched (V-286).
     fn server_state(&self) -> Option<ServerState> {
-        let request = "axiom-state";
+        let hello = format!("axiom-hello {}", env!("CARGO_PKG_VERSION"));
+        // A server up to 0.15.0 takes the version and answers nothing.
+        self.ask(&hello).or_else(|| self.ask("axiom-state"))
+    }
+
+    fn ask(&self, request: &str) -> Option<ServerState> {
         let out = self.run("ssh", &self.ssh_args(&[&self.link.target, request]), 90)?;
         if !out.success() {
             return None;
@@ -460,13 +469,6 @@ impl Pi<'_> {
             .ok()
             .and_then(|t| t.trim().parse().ok())
             .unwrap_or(0)
-    }
-
-    /// V-102: tells the server which AXIOM this Pi runs. An older server does
-    /// not know the request and refuses it; that is no problem for the pull.
-    fn hello(&self) {
-        let request = format!("axiom-hello {}", env!("CARGO_PKG_VERSION"));
-        let _ = self.run("ssh", &self.ssh_args(&[&self.link.target, &request]), 60);
     }
 
     /// The arguments of every `ssh` call to the server, then `rest`.
@@ -579,7 +581,7 @@ impl Pi<'_> {
     }
 
     /// A failed pull: counted, kept as evidence, told to the server; an alert
-    /// from the third in a row on, then at most once a day (V-188).
+    /// once they fail for half an hour, then at most once a day (V-188, V-360).
     fn failed(&self, name: &str, started: i64, failure: &Failure) -> i32 {
         let now = (self.clock)();
         let mut failures = self.failures();
@@ -618,18 +620,22 @@ impl Pi<'_> {
         if let Some(good) = self.valid_snapshots().0.iter().rfind(|s| !s.stale) {
             let _ = writeln!(message, "Last good copy: {}", snapshot_time(&good.name));
         }
-        message.push_str("Next: tried again with the next start (every 15 minutes)");
+        let schedule = crate::tick::conf::Config::load(&crate::paths::Paths::with_root(&self.root))
+            .job("storage-pull")
+            .expr_text
+            .clone();
+        let _ = write!(
+            message,
+            "Next: tried again with the next start ({schedule})"
+        );
         if let Some(file) = evidence {
             let _ = write!(message, "\nEvidence: {}", file.display());
         }
         (self.say)(&message);
-        let due = failures.count >= ALERT_AFTER
-            && (failures.alerted_at == 0 || now - failures.alerted_at >= REMIND_AFTER);
-        let mut code = if failures.count >= ALERT_AFTER {
-            1
-        } else {
-            EXIT_RETRY
-        };
+        let lasting = failures.count >= ALERT_AFTER && now - failures.since >= ALERT_SECONDS;
+        let due =
+            lasting && (failures.alerted_at == 0 || now - failures.alerted_at >= REMIND_AFTER);
+        let mut code = if lasting { 1 } else { EXIT_RETRY };
         if due {
             code = self.deliver(&message, "pull-undelivered", 1);
             if code == 1 {
@@ -641,14 +647,17 @@ impl Pi<'_> {
     }
 
     /// The pull works again: the count starts anew, and who was alerted hears
-    /// that it is over.
-    fn recovered(&self, name: &str) {
+    /// that it is over. Without a name there was nothing new to fetch.
+    fn recovered(&self, name: Option<&str>) {
         let failures = self.failures();
         if failures.alerted_at > 0 {
             let message = format!(
-                "{} Offsite backup works again\nNew copy: {}\nFailed before: {} pulls in a row, since {}",
+                "{} Offsite backup works again\n{}\nFailed before: {} pulls in a row, since {}",
                 super::message::ALL_CLEAR,
-                snapshot_time(name),
+                name.map_or_else(
+                    || "The server answers; there is nothing new to fetch".to_owned(),
+                    |name| format!("New copy: {}", snapshot_time(name))
+                ),
                 failures.count,
                 crate::timefmt::format_epoch(failures.since, &self.zone, "%Y-%m-%d %H:%M")
             );
@@ -942,9 +951,6 @@ impl Pi<'_> {
         // nothing to do (V-125); at a terminal the pull always runs.
         let mut served_backup = 0;
         let state = self.server_state();
-        // V-286: the version is told at every start, not only when something
-        // is fetched, so the night message does not name yesterday's.
-        self.hello();
         if let Some(ServerState {
             busy,
             backup,
@@ -961,6 +967,8 @@ impl Pi<'_> {
                 }
                 if backup > 0 && backup <= self.fetched_stamp() {
                     (self.say)("offsite-pull: no new backup on the server; nothing to fetch.");
+                    // Otherwise two short drops days apart would add up.
+                    self.recovered(None);
                     if let Some(ports) = ports {
                         self.look_at_ports(&ports);
                     }
@@ -1054,7 +1062,7 @@ impl Pi<'_> {
             let _ = write!(result, " disk={percent}");
         }
         self.tell_server(&result);
-        self.recovered(&name);
+        self.recovered(Some(&name));
 
         let snapshot = snapshot_time(&name);
         let mut summary = format!(

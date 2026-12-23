@@ -24,10 +24,10 @@ const connect = () => {
   source = new EventSource('/gate/live/stream');
   source.addEventListener('state', e => { dead = 0; if (!AX.streaming) { AX.streaming = true; AX.ui.legend() } take(JSON.parse(e.data)); AX.ui.age() });
   source.addEventListener('requests', e => {
-    const rows = JSON.parse(e.data); AX.fresh = [...rows.reverse().map(r => r.slice(1)), ...AX.fresh].slice(0, 400);
+    const rows = JSON.parse(e.data).reverse(), news = rows.map(r => r.slice(1)); AX.fresh = [...news, ...AX.fresh].slice(0, 5000); AX.count(news);
     // On the map in the rhythm in which they came.
     if (AX.streaming) for (const r of rows.slice(0, 60)) setTimeout(() => AX.request([r[1], r[2], r[5], r[6], r[11]]), Math.random() * 900);
-    if (!soon) soon = setTimeout(() => { soon = 0; if (AX.ui.view() === 'traffic') AX.ui.tail() }, 900);
+    if (!soon) soon = setTimeout(() => { soon = 0; AX.ui.follow() }, 900);
   });
   // The browser tries again by itself; a refusal (locked, or an older proxy) ends it.
   source.onerror = () => { if (AX.streaming) { AX.streaming = false; AX.ui.legend(); AX.ui.age() } if (source.readyState === 2) { source = null; if (++dead < 5) setTimeout(connect, 5000 * dead) } };

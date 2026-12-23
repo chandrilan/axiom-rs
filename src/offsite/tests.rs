@@ -708,8 +708,12 @@ fn the_pi_names_its_version_and_a_difference_is_worded() {
         .unwrap();
     assert_eq!(pi_version(paths).unwrap().0, own);
     assert!(pi_version_note(paths).is_none());
-    rig.with(|o| o.serve(Some(PULL_USER), Some("axiom-hello 0.0.1"), "1"))
-        .unwrap();
+    // Who names a version gets the state with the same connection.
+    let ask = |who, text| rig.with(|o| o.state_answer(Some(who), Some(text)));
+    let answer = ask(PULL_USER, "axiom-hello 0.0.1").unwrap();
+    assert!(answer.starts_with("busy=no backup="), "{answer}");
+    assert_eq!(ask(PULL_USER, "axiom-hello 1;rm"), None);
+    assert_eq!(ask("someone", "axiom-hello 1"), None);
     let note = pi_version_note(paths).unwrap();
     assert!(note.contains("The Pi runs AXIOM 0.0.1"), "{note}");
     assert!(

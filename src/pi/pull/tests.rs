@@ -202,6 +202,8 @@ struct Plan0 {
     complete: bool,
     /// Leaves out `config` or `data` of the first repository.
     without: Option<&'static str>,
+    /// Up to 0.15.0: takes the version, answers nothing.
+    old_server: bool,
 }
 
 struct Sim {
@@ -212,6 +214,8 @@ struct Sim {
     told: Mutex<Vec<String>>,
     /// The open ports it heard.
     ports: Mutex<Vec<String>>,
+    /// How often it was asked.
+    asked: Mutex<Vec<String>>,
 }
 
 impl Sim {
@@ -263,8 +267,18 @@ impl Runner for Sim {
                 }
                 Ok(Output::exited(plan.rsync_exit, STATS, ""))
             }
-            ("ssh", args) if args.last() == Some(&"axiom-state") => {
-                let state = self.plan.lock().unwrap().state;
+            ("ssh", args)
+                if args
+                    .last()
+                    .is_some_and(|r| *r == "axiom-state" || r.starts_with("axiom-hello ")) =>
+            {
+                let request = args.last().unwrap().to_string();
+                self.asked.lock().unwrap().push(request.clone());
+                let plan = self.plan.lock().unwrap();
+                if plan.old_server && request != "axiom-state" {
+                    return Ok(Output::exited(0, "", ""));
+                }
+                let state = plan.state;
                 Ok(state.map_or_else(
                     || Output::exited(1, "", "refused"),
                     |text| Output::exited(0, text, ""),
@@ -342,6 +356,7 @@ fn rig() -> Rig {
         refusal: None,
         paused: false,
         state: None,
+        old_server: false,
         manifest: Some(manifest(
             NOW - 30,
             NOW - 3600,
@@ -358,6 +373,7 @@ fn rig() -> Rig {
             plan: Mutex::new(plan),
             told: Mutex::default(),
             ports: Mutex::default(),
+            asked: Mutex::default(),
         }),
         dir,
         sent: Arc::default(),
@@ -646,7 +662,7 @@ fn an_undeliverable_report_ends_with_status_4_and_evidence() {
     rig.sim.plan.lock().unwrap().rsync_exit = 255;
     assert_eq!(rig.pull(), EXIT_RETRY);
     assert_eq!(rig.pull(), EXIT_RETRY);
-    assert_eq!(rig.pull(), 4);
+    assert_eq!(rig.pull_at(NOW + 90 + 1800), 4);
     let evidence = rig.dir.path().join("var/lib/offsite-pull/evidence");
     assert!(std::fs::read_dir(evidence).unwrap().any(|file| {
         std::fs::read_to_string(file.unwrap().path())
@@ -654,7 +670,7 @@ fn an_undeliverable_report_ends_with_status_4_and_evidence() {
             .contains("the report could not be delivered (result status 4)")
     }));
     // Not delivered, so the next failure tries again.
-    assert_eq!(rig.pull(), 4);
+    assert_eq!(rig.pull_at(NOW + 90 + 1800), 4);
     assert_eq!(rig.sent.lock().unwrap().len(), 2);
 }
 
@@ -710,8 +726,11 @@ fn a_second_start_within_a_minute_does_not_overwrite_a_snapshot() {
 }
 
 #[test]
-fn a_broken_connection_is_left_to_the_next_start_and_the_third_in_a_row_alerts() {
+fn a_broken_connection_is_left_to_the_next_start_and_half_an_hour_of_them_alerts() {
     let rig = rig();
+    let config = rig.dir.path().join("etc/axiom");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("config.toml"), "ROLES = [\"storage-node\"]\n").unwrap();
     rig.add_snapshot("2026-12-11_0430", false);
     rig.sim.plan.lock().unwrap().rsync_exit = 12;
     let quarter = 900;
@@ -726,10 +745,10 @@ fn a_broken_connection_is_left_to_the_next_start_and_the_third_in_a_row_alerts()
     let (message, evidence) = sent[0].split_once(file).unwrap();
     assert_eq!(
         message,
-        "⚠️ Offsite backup FAILED\nReason: the connection broke (rsync status 12).\nFailing: 3 pulls in a row failed, since 2026-12-12 10:01\nLast good copy: 2026-12-11 04:30\nNext: tried again with the next start (every 15 minutes)"
+        "⚠️ Offsite backup FAILED\nReason: the connection broke (rsync status 12).\nFailing: 3 pulls in a row failed, since 2026-12-12 10:01\nLast good copy: 2026-12-11 04:30\nNext: tried again with the next start (every 5m at :02)"
     );
     assert!(!evidence.contains('\n'), "no raw output: {evidence}");
-    // Reminded once a day, not every 15 minutes.
+    // Reminded once a day, not at every start.
     assert_eq!(rig.pull_at(first + 3 * quarter), 1);
     assert_eq!(rig.sent.lock().unwrap().len(), 1);
     assert_eq!(rig.pull_at(first + 2 * quarter + REMIND_AFTER), 1);
@@ -749,6 +768,52 @@ fn a_broken_connection_is_left_to_the_next_start_and_the_third_in_a_row_alerts()
     rig.sim.plan.lock().unwrap().rsync_exit = 12;
     assert_eq!(rig.pull_at(first + 90 * quarter), EXIT_RETRY);
     assert_eq!(rig.sent.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn failures_within_minutes_do_not_alert_and_do_not_add_up_over_days() {
+    let rig = rig();
+    let fails = |status| rig.sim.plan.lock().unwrap().rsync_exit = status;
+    let state = |text| rig.sim.plan.lock().unwrap().state = text;
+    state(Some("busy=no backup=1000\n"));
+    assert_eq!(rig.pull_at(NOW + 90), 0);
+    // The router is away for a quarter of an hour.
+    let away = |from: i64, starts: i64| {
+        state(None);
+        fails(255);
+        (0..starts)
+            .map(|n| rig.pull_at(from + n * 300))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(away(NOW + 3600, 4), [EXIT_RETRY; 4]);
+    state(Some("busy=no backup=1000\n"));
+    assert_eq!(rig.pull_at(NOW + 5400), 0);
+    assert_eq!(away(NOW + 90_000, 4), [EXIT_RETRY; 4]);
+    assert!(rig.sent.lock().unwrap().is_empty());
+    // It stays away: one alert after half an hour, and an all-clear without
+    // a new copy.
+    assert_eq!(rig.pull_at(NOW + 90_000 + 1800), 1);
+    state(Some("busy=no backup=1000\n"));
+    assert_eq!(rig.pull_at(NOW + 92_100), 0);
+    let sent = rig.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].contains("nothing new to fetch"), "{}", sent[1]);
+}
+
+#[test]
+fn one_connection_is_enough_unless_the_server_is_older() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().state = Some("busy=yes backup=1000\n");
+    assert_eq!(rig.pull(), 0);
+    let hello = format!("axiom-hello {}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(*rig.sim.asked.lock().unwrap(), std::slice::from_ref(&hello));
+    rig.sim.plan.lock().unwrap().old_server = true;
+    assert_eq!(rig.pull(), 0);
+    assert_eq!(
+        *rig.sim.asked.lock().unwrap(),
+        [hello.clone(), hello, "axiom-state".to_owned()]
+    );
+    assert!(rig.snapshots().is_empty(), "busy in both cases");
 }
 
 #[test]

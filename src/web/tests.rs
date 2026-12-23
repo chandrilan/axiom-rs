@@ -305,6 +305,87 @@ fn a_log_is_read_once_also_over_a_rotation() {
 }
 
 #[test]
+fn old_logs_are_read_once_and_nothing_counts_twice() {
+    const DAY: i64 = 86_400;
+    let gz = |text: &str| {
+        let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        out.write_all(text.as_bytes()).unwrap();
+        out.finish().unwrap()
+    };
+    let hours = |from: i64, until: i64| -> String {
+        (from..until)
+            .map(|h| {
+                line(
+                    NOW - h * 3600,
+                    FAR,
+                    "/old",
+                    if h % 7 == 0 { 502 } else { 200 },
+                    "x",
+                )
+            })
+            .rev()
+            .collect()
+    };
+    let b = Bench::new();
+    b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
+    let folder = b.dir.path().join("opt/caddy/log");
+    b.write(LOG, &hours(0, 30));
+    run(&b, &on(), NOW).unwrap();
+    // Read while it was live, then rotated and packed: known already.
+    fs::write(
+        folder.join("authelia-access-2026-12-23T11-00-00.000.log.gz"),
+        gz(&hours(0, 30)),
+    )
+    .unwrap();
+    fs::remove_file(b.dir.path().join(LOG)).unwrap();
+    b.write(LOG, "");
+    // From before the cockpit; the two share a day.
+    fs::write(
+        folder.join("authelia-access-2026-12-22T05-00-00.000.log.gz"),
+        gz(&hours(30, 480)),
+    )
+    .unwrap();
+    b.write(
+        "opt/caddy/log/authelia-access-2026-12-03T11-00-00.000.log",
+        &hours(480, 2300),
+    );
+    // Broken for good: named once, then left alone.
+    let broken = folder.join("authelia-access-2026-09-01T00-00-00.000.log.gz");
+    fs::write(&broken, &gz(&hours(2300, 2400))[..200]).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&broken)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    for minute in 1..=30 {
+        run(&b, &on(), NOW + minute * 60).unwrap();
+    }
+    let store = Store::open(&b.dir.path().join("var/lib/axiom/web.db")).unwrap();
+    let number = |sql: &str| -> i64 { store.db.query_row(sql, [], |r| r.get(0)).unwrap() };
+    let mut all: Vec<_> = pack::packed_days(&store)
+        .unwrap()
+        .into_iter()
+        .chain(pack::fresh_days(&store).unwrap())
+        .flat_map(|day| pack::whole_day(&store, day).unwrap())
+        .collect();
+    all.sort_by_key(|r| r.time);
+    let times: Vec<i64> = all.iter().map(|r| r.time).collect();
+    let wanted: Vec<i64> = (0..2300).rev().map(|h| NOW - h * 3600).collect();
+    assert_eq!(times, wanted);
+    // The sums per day follow, the old addresses are shortened.
+    assert_eq!(number("SELECT SUM(n) FROM daily"), 2300);
+    assert_eq!(number("SELECT SUM(failed) FROM daily"), 2300 / 7 + 1);
+    assert_eq!(all[0].ip, "203.0.113.0");
+    assert_eq!(all[2299].ip, FAR);
+    assert_eq!(number("SELECT COUNT(*) FROM pos"), 5);
+    // The search has the whole of a day that two files share.
+    let shared = (NOW - 480 * 3600) / DAY * DAY;
+    let file = fs::read(search::dir(&b.paths).join(format!("{shared}p"))).unwrap();
+    assert_eq!(pack::unpack_requests(&file).unwrap().len(), 24);
+}
+
+#[test]
 fn nothing_is_deleted_and_days_and_hours_are_summed_up() {
     let b = Bench::new();
     b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
