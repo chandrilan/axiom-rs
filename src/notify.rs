@@ -267,7 +267,7 @@ impl Http for UreqHttp {
 }
 
 /// The settings the notifier needs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Settings {
     pub hostname: String,
     /// Empty: no e-mail.

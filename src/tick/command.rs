@@ -644,6 +644,7 @@ impl Schedule<'_> {
             exe: self.exe.clone(),
             zone: self.zone.clone(),
             now: self.now,
+            owner: self.owner,
         };
         let job = config.job(name);
         if !tick.start_by_hand(job) {

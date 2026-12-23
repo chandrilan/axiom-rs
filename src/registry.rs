@@ -97,6 +97,18 @@ pub const ITEMS: &[Item] = &[
         "last release file and image of each `[[monitor.upstream]]` entry (V-093)",
     ),
     item(
+        "last-channel",
+        State,
+        "monitor",
+        "the last valid message channel with its token (0600), to report an invalid configuration (V-317)",
+    ),
+    item(
+        "config-invalid",
+        State,
+        "monitor",
+        "since when the configuration is invalid, and when that was reported (V-317)",
+    ),
+    item(
         "monitor-hold",
         State,
         "monitor",

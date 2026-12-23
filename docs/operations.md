@@ -240,7 +240,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
-| "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` while you edited it is not reported once the file is valid again; if it stays invalid, no message can leave the machine: `sudo axiom check --config`. A start that finds another run at work ends quietly (by hand: exit code 75) |
+| "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` is started again once the file is valid, within its catch-up window; after that the message says that the run is lost. A start that finds another run at work ends quietly (by hand: exit code 75) |
 | Services are not up after the night | `axiom status`, then `axiom boot recover`; incident and evidence are in the state directory |
 | "Another AXIOM maintenance run is active" | `axiom status` shows the run; do not touch `/run/axiom/locks` by hand |
 | Nextcloud is off after the nightly run, `axiom aio status` says `stopped` | `sudo axiom start aio` (without updates), then `axiom aio status` and `axiom boot recover`. AXIOM starts AIO by itself after a failed AIO step; an unverified recovery keeps its run marker, and the next check tries again (three attempts per boot, a recovery started by hand gets a new budget) |
@@ -296,6 +296,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | `[[monitor.upstream]]` never reports anything | `axiom monitor run --dry-run` must show `upstream:NAME:image`; if there is only `…:fetch`, the file cannot be fetched |
 | A version is reported that is none ("2 is out") | A tag of a sub-project; set `pattern` for the component in `/etc/axiom/versions.d` |
 | The tick does not run | `systemctl status axiom-tick.timer`, `axiom check`, `axiom schedule check` |
+| "AXIOM: the configuration is invalid" | `config.toml` or `secrets.toml` cannot be used for 30 minutes; until then nothing runs. `sudo axiom check --config` names the error. The message goes through the last valid channel; an all-clear follows |
 | Error in `schedule.conf` | The tick then uses all defaults; `axiom schedule check` shows the line |
 | `config.toml: duplicate key` after adding a value | The key is already in the file, empty (`""`): remove the empty line or fill it in there |
 

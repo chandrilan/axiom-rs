@@ -290,35 +290,50 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
     out
 }
 
-/// V-116: a job the tick started ended with an error the last time.
-/// A later success replaces the entry; entries of jobs that no longer run
-/// are forgotten after a week. A run that found an invalid configuration is no
-/// failed job (V-315): this monitor run could read it, so it is repaired.
+/// V-116: a job the tick started ended with an error the last time. A later
+/// success replaces the entry. V-316: the failure of a planned job stays open
+/// until its next run, however rare it is; entries of jobs that no longer run
+/// are forgotten after a week. A run that met an invalid configuration is no
+/// failed job (V-315) while the tick will make it up or its next slot is near;
+/// a slot that is lost is reported.
 pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
+    use crate::schedule::Expr;
     const FORGET_AFTER: i64 = 7 * 24 * 3600;
+    let schedule = crate::tick::conf::Config::load(&ctx.paths);
+    let planned = |job: &str| {
+        schedule
+            .find(job)
+            .map(|j| &j.expr)
+            .filter(|expr| !matches!(expr, Expr::Off))
+    };
     crate::jobresult::all(&ctx.paths)
         .into_iter()
-        .filter(|r| ctx.now - r.when < FORGET_AFTER)
+        .filter(|r| ctx.now - r.when < FORGET_AFTER || (r.code != 0 && planned(&r.job).is_some()))
         .map(|r| {
             let key = format!("job:{}", r.job);
-            if r.code == 0 || r.bad_config {
-                CheckResult::ok(&key)
-            } else {
-                CheckResult::fail(
-                    &key,
-                    &format!(
-                        "job {} ended with exit code {} ({} h ago){}",
-                        r.job,
-                        r.code,
-                        (ctx.now - r.when).max(0) / 3600,
-                        r.reason.as_ref().map_or_else(
-                            || "; `axiom history` and the incident folder show why".to_owned(),
-                            |reason| format!(": {reason}")
-                        )
-                    ),
-                )
-                .told_if(r.told)
+            let lost = planned(&r.job).is_some_and(|expr| !expr.is_every())
+                && crate::defer::pending(&ctx.paths, &r.job).is_none();
+            if r.code == 0 || (r.bad_config && !lost) {
+                return CheckResult::ok(&key);
             }
+            let why = match (&r.reason, r.bad_config) {
+                (Some(reason), true) => format!(
+                    ": {reason}; it is not made up, start it with 'axiom schedule run {}'",
+                    r.job
+                ),
+                (Some(reason), false) => format!(": {reason}"),
+                (None, _) => "; `axiom history` and the incident folder show why".to_owned(),
+            };
+            CheckResult::fail(
+                &key,
+                &format!(
+                    "job {} ended with exit code {} ({} h ago){why}",
+                    r.job,
+                    r.code,
+                    (ctx.now - r.when).max(0) / 3600
+                ),
+            )
+            .told_if(r.told)
         })
         .collect()
 }

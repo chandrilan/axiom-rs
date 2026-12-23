@@ -93,6 +93,7 @@ impl Rig {
             exe: Some(self.exe.clone()),
             zone: TimeZone::UTC,
             now: at(now),
+            owner: fsutil::OwnerCheck::Ignore,
         }
     }
 
@@ -950,4 +951,53 @@ fn a_bad_folder_list_keeps_the_schedule_and_the_lines_of_the_scripts() {
     assert!(config.job_error.as_ref().unwrap().contains("folders must"));
     assert!(config.missing.is_empty());
     assert!(config.render().contains("demo = 04:00\n"));
+}
+
+#[test]
+fn a_job_that_met_an_invalid_configuration_is_made_up_within_its_window() {
+    // V-316: the monthly scrub (window 24 h) met a half-edited file.
+    let rig = rig();
+    let scrubs = || {
+        rig.calls()
+            .iter()
+            .filter(|c| c.1[0].1 == "storage-scrub")
+            .count()
+    };
+    let slot = at("2026-12-01T06:00:00Z");
+    let begin = || {
+        rig.bench.write(
+            STATE_DIR,
+            &state_with(&[&format!("storage-scrub|2026-12-01T06:00|{slot}|started|")]),
+        );
+        rig.bench
+            .write("run/axiom/defer-storage-scrub", &format!("{slot}\n"));
+        let end = crate::jobresult::End {
+            code: 3,
+            bad_config: true,
+            ..Default::default()
+        };
+        crate::jobresult::record(&rig.bench.paths, "storage-scrub", end, slot);
+    };
+    begin();
+    // Still invalid (this file has no HOSTNAME): nothing starts, the retry stays.
+    rig.run("2026-12-01T06:10:00Z", Mode::Run).unwrap();
+    assert_eq!(scrubs(), 0);
+    assert!(defer::pending(&rig.bench.paths, "storage-scrub").is_some());
+    for (name, text) in [
+        (
+            "config.toml",
+            "CONFIG_VERSION = 1\nROLES = [\"storage-node\"]\nHOSTNAME = \"h\"\nNTFY_URL = \"https://n/x\"\nOFFSITE_TARGET = \"a@b\"\n",
+        ),
+        ("secrets.toml", ""),
+    ] {
+        let file = rig.bench.write(&format!("etc/axiom/{name}"), text);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    rig.run("2026-12-01T06:20:00Z", Mode::Run).unwrap();
+    assert_eq!(scrubs(), 1);
+    // Repaired two days later: too late, given up.
+    begin();
+    rig.run("2026-12-03T06:00:00Z", Mode::Run).unwrap();
+    assert_eq!(scrubs(), 1);
+    assert_eq!(defer::pending(&rig.bench.paths, "storage-scrub"), None);
 }

@@ -11,8 +11,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-292 | New | Repository | **Publish:** history without secrets, names, domain and real installation data; fixtures with invented names; licence GPL-3.0-or-later; README for strangers; delete old branches; issues and Dependabot security updates on (operator 2026-12-22, before: off, interactions limited). | Operator 2026-12-22. | in progress (open, all by the operator: old commits deleted by GitHub support, no answer yet; then the switch to public) |
-| V-316 | Other behaviour | Schedule / monitor | A failed or skipped run of a rare job stays visible or is made up: the record of a failed job is forgotten after seven days, although `storage-scrub` runs monthly, and a job that met an invalid configuration (V-315) waits for its next slot. The tick could start such a job again once the configuration is valid (like a deferral), and a failure could stay open until the next run of the job. | Found with V-314 and V-315: a scrub can be missing for a month without a word. | open |
-| V-317 | New | Monitor / messages | An invalid `config.toml` that stays invalid is reported by the machine itself: keep the last valid message channel in the state directory (0600) and send one alert through it after 30 minutes. | With an invalid configuration the monitor cannot start and no message can be sent; today only the dead man's switch (`HEARTBEAT_URL`) and, for the Pi, the overdue pull on the server tell. | open |
 
 ## Later
 

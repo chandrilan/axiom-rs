@@ -2120,6 +2120,39 @@ fn a_failed_job_names_its_reason_and_a_repaired_configuration_is_no_failure() {
 }
 
 #[test]
+fn a_rare_job_stays_reported_and_a_lost_slot_is_named() {
+    // V-316: the scrub runs monthly; its failure was forgotten after a week.
+    let b = server();
+    b.write("etc/axiom/config.toml", "ROLES = [\"storage-node\"]\n");
+    let job = |name: &str, end| {
+        crate::jobresult::record(&b.paths, name, end, NOW - 20 * 86_400);
+        checks::collect(&context(&b, NOW, false))
+            .into_iter()
+            .find(|r| r.key == format!("job:{name}"))
+    };
+    assert!(!job("storage-scrub", ended(1, false)).unwrap().ok);
+    assert!(
+        job("borg-check", ended(1, false)).is_none(),
+        "not planned here"
+    );
+    let bad = crate::jobresult::End {
+        code: 3,
+        bad_config: true,
+        reason: Some("duplicate key X"),
+        ..Default::default()
+    };
+    b.write("run/axiom/defer-storage-scrub", "100\n");
+    assert!(job("storage-scrub", bad).unwrap().ok, "will be made up");
+    b.write("run/axiom/defer-storage-scrub", "");
+    let lost = job("storage-scrub", bad).unwrap();
+    assert!(
+        !lost.ok && lost.detail.contains("schedule run storage-scrub"),
+        "{lost:?}"
+    );
+    assert!(job("storage-pull", bad).unwrap().ok, "runs again anyway");
+}
+
+#[test]
 fn a_check_that_no_longer_exists_is_gone_but_a_hidden_one_stays() {
     // Pi 2026-12-22: pi:reboot-required was still reported after the update
     // that had removed it.

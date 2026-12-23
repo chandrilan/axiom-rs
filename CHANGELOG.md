@@ -2,12 +2,17 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.10.3 (2026-12-23)
 
 ### Before the update
 - Server: `sudo rm -f /var/lib/axiom/log-errors`. (V-319)
 
+### New
+- **Messages:** A `config.toml` or `secrets.toml` that stays invalid for 30 minutes is reported, through the last valid message channel, with an all-clear afterwards. The channel with its token is kept in `/var/lib/axiom/last-channel` (0600). (V-317)
+
 ### Changed
+- **Schedule:** A job that met an invalid configuration is started again once the file is valid, within its catch-up window; a run lost that way is reported. (V-316)
+- **Monitor:** The failure of a planned job stays open until its next run instead of being forgotten after seven days (the scrub runs monthly). (V-316)
 - **Nightly report:** "Still open" no longer names the findings of the version watcher; they stay in their own room. (V-318)
 - **Nightly report:** Single log errors are no longer listed; only repeated or fatal ones are reported, by the monitor. `axiom monitor log-sample` shows the rest. (V-319)
 

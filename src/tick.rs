@@ -256,6 +256,8 @@ pub struct Tick<'a> {
     pub exe: Option<PathBuf>,
     pub zone: TimeZone,
     pub now: i64,
+    /// How the files of the configuration are checked.
+    pub owner: fsutil::OwnerCheck,
 }
 
 /// What changes while a tick looks at the jobs.
@@ -431,7 +433,7 @@ impl Tick<'_> {
         match &verdict.decision {
             Decision::None => {
                 if slot_text.is_some() {
-                    self.retry(mode, job, &mut entry, cycle);
+                    self.retry(mode, job, verdict.late, &mut entry, cycle);
                     state.set(name, entry);
                 }
                 return;
@@ -564,8 +566,30 @@ impl Tick<'_> {
         }
     }
 
+    /// V-316: whether a job that met an invalid configuration may start again:
+    /// once the file is valid, and only within its catch-up window like any
+    /// missed slot (no nightly run at noon). After that the retry is given up
+    /// and the monitor reports the run as failed.
+    fn repaired(&self, job: &Job, late: i64) -> bool {
+        let name = job.name.as_str();
+        let met_bad_config = crate::jobresult::all(self.paths)
+            .iter()
+            .any(|r| r.job == name && r.bad_config);
+        if !met_bad_config {
+            return true;
+        }
+        if job.catchup.seconds().is_some_and(|window| late > window) {
+            defer::clear(self.paths, name);
+            self.logger.info(&format!(
+                "Scheduled job {name} met an invalid configuration and is not made up: its catch-up window is over."
+            ));
+            return false;
+        }
+        crate::config::Config::load(self.paths, self.owner, &crate::redact::Redactor::new()).is_ok()
+    }
+
     /// Starts a deferred job again, as long as the deferral is recent.
-    fn retry(&self, mode: Mode, job: &Job, entry: &mut JobState, cycle: &mut Cycle) {
+    fn retry(&self, mode: Mode, job: &Job, late: i64, entry: &mut JobState, cycle: &mut Cycle) {
         let name = job.name.as_str();
         let Some(stamp) = defer::pending(self.paths, name) else {
             return;
@@ -582,7 +606,7 @@ impl Tick<'_> {
         if entry.paused.unwrap_or(0) > self.now {
             return;
         }
-        if self.locks.is_held(&format!("job-{name}")) {
+        if self.locks.is_held(&format!("job-{name}")) || !self.repaired(job, late) {
             return;
         }
         cycle.changed = true;

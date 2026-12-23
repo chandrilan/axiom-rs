@@ -7,6 +7,7 @@
 //! recovered when it ends. None of the checks changes the system.
 
 pub mod alive;
+pub mod badconfig;
 pub mod checks;
 pub mod digest;
 pub mod expect;

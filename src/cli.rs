@@ -60,6 +60,11 @@ pub fn run(
     if code == crate::error::BUSY {
         // V-310: the run that holds the lock does the work. No result, no
         // alert; the last result of the job stays.
+        if owner == OwnerCheck::Root
+            && let Some(job) = &scheduled
+        {
+            settle_deferral(paths, args, &job.to_string_lossy());
+        }
         return if scheduled.is_some() { 0 } else { code };
     }
     let seen = String::from_utf8_lossy(&tee.seen).into_owned();
@@ -95,6 +100,13 @@ pub fn run(
     if owner == OwnerCheck::Root && !args.iter().any(|a| a == "--dry-run") {
         if let Some(job) = scheduled {
             let job = job.to_string_lossy();
+            if bad_config {
+                // V-316: the tick starts it again once the file is valid.
+                let new_slot = std::env::var_os("AXIOM_TICK_NEW_SLOT").is_some();
+                let _ = crate::defer::mark(paths, &job, Some(&job), new_slot, clock.now);
+            } else {
+                settle_deferral(paths, args, &job);
+            }
             // A deferred run has no result yet.
             if code != 0 || crate::defer::pending(paths, &job).is_none() {
                 let end = crate::jobresult::End {
@@ -113,6 +125,14 @@ pub fn run(
         }
     }
     code
+}
+
+/// The job ran: a retry that was pending is settled. An own script does that
+/// itself, because it may ask for another one.
+fn settle_deferral(paths: &Paths, args: &[String], job: &str) {
+    if args.first().is_none_or(|word| word != "script") {
+        crate::defer::clear(paths, job);
+    }
 }
 
 /// The job whose command was just run by hand and succeeded (V-223).

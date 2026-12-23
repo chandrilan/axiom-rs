@@ -24,6 +24,7 @@ pub(in crate::cli) fn tick(paths: &Paths, clock: &Clock, dry: bool) -> Result<()
         exe: std::env::current_exe().ok(),
         zone: clock.zone.clone(),
         now: clock.now,
+        owner: OwnerCheck::Root,
     }
     .run(if dry { Mode::DryRun } else { Mode::Run }, &elapsed)
 }

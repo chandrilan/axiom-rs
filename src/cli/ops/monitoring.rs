@@ -39,6 +39,16 @@ pub(in crate::cli) fn monitor_run(
         &services.logger,
         paths.undelivered_dir(),
     );
+    if let Err(error) =
+        monitor::badconfig::keep(paths, &NotifySettings::from_config(&services.config)?)
+    {
+        services.logger.warn(&format!(
+            "Cannot keep the message channel: {}",
+            error.message()
+        ));
+    }
+    let hostname = services.config.text("HOSTNAME").unwrap_or_default();
+    monitor::badconfig::over(paths, clock.now, hostname, &notifier);
     let locks = Locks::open(paths.lock_dir())?;
     // V-189: first, so that no failing check keeps the nightly message back.
     crate::nightly::report::Reporter {
@@ -74,6 +84,31 @@ pub(in crate::cli) fn monitor_run(
         &services.logger,
     );
     result.map(|_| ())
+}
+
+/// V-317: the monitor cannot read the configuration. If that lasts, it says
+/// so through the last valid channel.
+pub(in crate::cli) fn invalid_config(paths: &Paths, clock: &Clock, debug: bool, error: &Error) {
+    if !monitor::badconfig::due(paths, clock.now) {
+        return;
+    }
+    let redactor = crate::redact::Redactor::new();
+    let kept = monitor::badconfig::kept(paths);
+    if let Some(settings) = &kept {
+        redactor.register(&settings.matrix_token);
+        redactor.register(&settings.ntfy_token);
+    }
+    let logger = super::logger(paths, redactor, debug, clock);
+    let Some(settings) = kept else {
+        logger.warn("The configuration is invalid and no earlier message channel is known.");
+        return;
+    };
+    let hostname = settings.hostname.clone();
+    let runner: Arc<dyn crate::exec::Runner> =
+        Arc::new(crate::exec::SystemRunner::with_path(PRODUCTION_PATH));
+    let http = UreqHttp::new();
+    let notifier = Notifier::new(settings, &http, &runner, &logger, paths.undelivered_dir());
+    monitor::badconfig::tell(paths, clock.now, &hostname, error.message(), &notifier);
 }
 
 /// `axiom aio status`: prints the state and the reason; the answer says

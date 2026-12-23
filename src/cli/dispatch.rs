@@ -911,7 +911,11 @@ pub(super) fn monitor_command(
             }
             ["run"] | ["run", "--dry-run"] => {
                 require_root(owner)?;
-                let services = ops::services(paths, owner, debug, clock)?;
+                let services = ops::services(paths, owner, debug, clock).inspect_err(|error| {
+                    if args.len() == 1 {
+                        ops::invalid_config(paths, clock, debug, error);
+                    }
+                })?;
                 ops::monitor_run(&services, paths, clock, args.len() == 2, out)?;
             }
             ["log-sample"] | ["log-sample", _] => {
