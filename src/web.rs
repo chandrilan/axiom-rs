@@ -21,6 +21,7 @@ pub mod place;
 pub mod safety;
 pub mod sample;
 pub mod search;
+pub mod server;
 pub mod space;
 pub mod stacks;
 pub mod store;
@@ -55,6 +56,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("axiom.js", include_bytes!("../assets/web/axiom.js")),
     ("backups.js", include_bytes!("../assets/web/backups.js")),
     ("databases.js", include_bytes!("../assets/web/databases.js")),
+    ("server.js", include_bytes!("../assets/web/server.js")),
     ("space.js", include_bytes!("../assets/web/space.js")),
     ("world.js", include_bytes!("../assets/web/world.js")),
     ("world.json", include_bytes!("../assets/web/world.json")),
@@ -361,6 +363,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     sample::record(env, &store, &found)?;
     databases::record(env, &store, &found)?;
     load::record(env, &store, &found)?;
+    server::record(env, &store, &found)?;
     store.summarize(env.now, env.zone)?;
     pack::tidy(&store, env.now)?;
     pack::anonymize(&store, env.now)?;

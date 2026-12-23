@@ -509,6 +509,7 @@ pub fn long(env: &Env<'_>, store: &Store) -> Result<Value> {
         "temp.disk",
         "net.in",
         "net.out",
+        "power.cpu",
     ] {
         lines.insert(
             key.to_owned(),
@@ -594,10 +595,11 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "space": super::space::read(store),
         "load": super::load::read(env, store)?,
         "raid": super::load::raid(env),
+        "server": super::server::read(env, store, found)?,
     }))
 }
 
-fn boot_time(root: &Path) -> Option<i64> {
+pub(super) fn boot_time(root: &Path) -> Option<i64> {
     std::fs::read_to_string(root.join("proc/stat"))
         .ok()?
         .lines()

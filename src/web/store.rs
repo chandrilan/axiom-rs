@@ -182,6 +182,15 @@ impl Store {
              CREATE TABLE IF NOT EXISTS trouble (
                  key TEXT NOT NULL, start INTEGER NOT NULL, ended INTEGER, seen INTEGER NOT NULL,
                  text TEXT NOT NULL, PRIMARY KEY (key, start)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS mishap (
+                 t INTEGER NOT NULL, c TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL,
+                 PRIMARY KEY (t, c, kind)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS bootphase (
+                 boot INTEGER NOT NULL, phase TEXT NOT NULL, ms INTEGER NOT NULL,
+                 PRIMARY KEY (boot, phase));
+             CREATE TABLE IF NOT EXISTS bootup (
+                 boot INTEGER NOT NULL, c TEXT NOT NULL, started INTEGER NOT NULL, ready INTEGER,
+                 PRIMARY KEY (boot, c)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pos (
                  file TEXT PRIMARY KEY, inode INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",

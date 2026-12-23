@@ -65,7 +65,7 @@ const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
 const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const extra = {};
 AX.on = (v, f) => (extra[v] ??= []).push(f);
-AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, view: () => view, tail: () => tail(), legend: () => legend(), history: () => history_(), age: () => age() };
+AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, view: () => view, tail: () => tail(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, sim = null, playing = false, night = null;
@@ -220,6 +220,7 @@ const panel = () => {
   if (now['cpu:' + n.id] !== undefined) rows.push(['Processor', tr`${fix(now['cpu:' + n.id], 1)} % of a core`]);
   if (now['mem:' + n.id] !== undefined) rows.push(['RAM', ram(now['mem:' + n.id])]);
   for (const d of D.databases.filter(d => n.containers?.some(c => c.name === d.container))) { const all = d.sizes.filter(x => x[1] === ''); if (d.connections) rows.push([tr`${d.kind}: connections`, d.connections[1] ? tr`${num(d.connections[0])} of ${num(d.connections[1])}` : num(d.connections[0])]); if (all.length) rows.push([d.kind, size(sum(all, x => x[2]))]) }
+  for (const [kind, name] of [['restart', 'Restarts by itself, 7 days'], ['memory', 'Out of memory, 7 days']]) { const many = sum(D.server.falls.filter(f => f[1] === n.id && f[2] === kind), f => f[4]); if (many) rows.push([name, num(many)]) }
   const own = D.space?.services.find(x => x.id === n.id); if (own) rows.push(['Space', size(own.bytes)]);
   if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
   if (n.id === 'pi') rows.push(['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
@@ -370,6 +371,8 @@ const conclusions = () => {
     const p = cpu.map((c, i) => [c, slow[i]]).filter(x => x[0] !== null && x[1] !== null), n = p.length;
     if (n >= 48) { const mx = sum(p, a => a[0]) / n, my = sum(p, a => a[1]) / n, r = sum(p, a => (a[0] - mx) * (a[1] - my)) / (Math.sqrt(sum(p, a => (a[0] - mx) ** 2) * sum(p, a => (a[1] - my) ** 2)) || 1); out.push([r > .5 ? 'A busy processor slows the answers' : 'Slow answers do not come from the processor', tr`Over the day the two move together with a correlation of ${fix(r, 2)} (1 is always, 0 is never).`, 'Access logs and processor']) }
   }
+  const falls = D.server.falls.filter(f => f[3] >= 3).sort((x, y) => y[3] - x[3])[0];
+  if (falls) out.push([falls[2] === 'memory' ? tr`${falls[0]} runs out of memory again and again` : tr`${falls[0]} starts again and again`, tr`${num(falls[3])} times in 24 hours. Its log says why: docker logs ${falls[0]}`, 'Docker']);
   const jump = (D.space?.services || []).filter(x => x.day >= 1e9 && x.day > 3 * Math.max(0, x.month || 0) / 30).sort((x, y) => y.day - x.day)[0];
   if (jump) out.push([tr`${nice(jump.id)} suddenly takes ${size(jump.day)} more`, jump.folder ? tr`Since the night before, most of it in ${jump.folder[0]}.` : tr('Since the night before, spread over several folders.'), 'Nightly measurements']);
   const soon = D.disks.filter(d => d.full_in !== null && d.all).sort((x, y) => x.full_in - y.full_in)[0];
@@ -457,7 +460,7 @@ const area = (id, p, col, show, bar) => {
     ...(bar ? p.map(x => s('rect', { x: Math.min(w - wide, Math.max(0, X(x[0]) - wide / 2)), y: Y(x[1]), width: wide, height: H - 22 - Y(x[1]), rx: Math.min(2, wide / 3), fill: col }, s('title', {}, `${date(x[0])}: ${show(x[1])}`))) : [s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: col, 'stroke-width': 2 })]),
     s('text', { x: 0, y: 14 }, tr`highest ${show(hi)}`), s('text', { x: 0, y: H - 4 }, date(t0)), s('text', { x: w, y: H - 4, 'text-anchor': 'end' }, date(t1))].filter(Boolean));
 };
-const LINES = { cpu: ['Processor', '--line1', v => fix(v, 0) + ' %'], 'mem.used': ['RAM used', '--needs', ram], 'temp.cpu': ['Processor temperature', '--bad', v => fix(v, 0) + ' °C'], 'temp.disk': ['Warmest disk', '--backup', v => fix(v, 0) + ' °C'], 'net.in': ['Received', '--line2', v => size(v) + '/s'], 'net.out': ['Sent out', '--traffic', v => size(v) + '/s'] };
+const LINES = { cpu: ['Processor', '--line1', v => fix(v, 0) + ' %'], 'mem.used': ['RAM used', '--needs', ram], 'temp.cpu': ['Processor temperature', '--bad', v => fix(v, 0) + ' °C'], 'temp.disk': ['Warmest disk', '--backup', v => fix(v, 0) + ' °C'], 'net.in': ['Received', '--line2', v => size(v) + '/s'], 'net.out': ['Sent out', '--traffic', v => size(v) + '/s'], 'power.cpu': ['Power of the processor', '--backup', v => fix(v, 1) + ' W'] };
 const months = () => {
   if (!long_) return;
   if (view === 'traffic') {
@@ -477,7 +480,7 @@ const machine = () => {
   put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
   put('journal', D.journal.slice(0, 25).map(j => h('li', {}, h('time', {}, stamp(j[0])), h('span', {}, j[2].replace(/ \(run [^)]*\)$/, '')))));
 };
-const KEYS = { 'mem.cache': ['Files kept in RAM', ram], 'mem.free': ['Empty RAM', ram], 'mem.all': ['RAM in the server', ram], cpu: ['Processor', v => fix(v, 0) + ' %'], iowait: ['Waiting for disks', v => fix(v, 1) + ' %'], load: ['Load', v => fix(v, 2)], 'mem.used': ['Memory used', ram], 'swap.used': ['Swap used', ram], 'net.in': ['Received', v => size(v) + '/s'], 'net.out': ['Sent', v => size(v) + '/s'], ...Object.fromEntries(['system', 'data', 'backup'].flatMap(d => [['r', 'read'], ['w', 'written']].map(([k, n]) => [`io.${k}.${d}`, [nice(d) + ': ' + tr(n), v => size(v) + '/s']]))), 'disk.busy': ['Busiest disk', v => fix(v, 0) + ' %'], 'temp.cpu': ['Processor temperature', v => fix(v, 0) + ' °C'], 'temp.disk': ['Warmest disk', v => fix(v, 0) + ' °C'] };
+const KEYS = { 'mem.cache': ['Files kept in RAM', ram], 'mem.free': ['Empty RAM', ram], 'mem.all': ['RAM in the server', ram], cpu: ['Processor', v => fix(v, 0) + ' %'], iowait: ['Waiting for disks', v => fix(v, 1) + ' %'], load: ['Load', v => fix(v, 2)], 'mem.used': ['Memory used', ram], 'swap.used': ['Swap used', ram], 'net.in': ['Received', v => size(v) + '/s'], 'net.out': ['Sent', v => size(v) + '/s'], ...Object.fromEntries(['system', 'data', 'backup'].flatMap(d => [['r', 'read'], ['w', 'written']].map(([k, n]) => [`io.${k}.${d}`, [nice(d) + ': ' + tr(n), v => size(v) + '/s']]))), 'power.cpu': ['Power of the processor', v => fix(v, 1) + ' W'], 'power.ram': ['Power of the RAM', v => fix(v, 1) + ' W'], 'power.board': ['Power of the whole board', v => fix(v, 1) + ' W'], 'disk.busy': ['Busiest disk', v => fix(v, 0) + ' %'], 'temp.cpu': ['Processor temperature', v => fix(v, 0) + ' °C'], 'temp.disk': ['Warmest disk', v => fix(v, 0) + ' °C'] };
 const values = () => {
   const M = D.measured, usual = Object.fromEntries(M.usual.map(u => [u[0], u])), line = {}; for (const [k, i, v] of M.series) (line[k] ??= [])[i] = v;
   const list = M.now.map(([k, v]) => { const [kind, id] = k.split(':'), def = id ? [`${nice(id)}: ${tr(kind === 'cpu' ? 'processor' : 'memory')}`, kind === 'cpu' ? x => fix(x, 1) + ' %' : ram] : KEYS[k]; if (!def) return null; const u = usual[k], ok = u && u[3] >= 288, wide = ok ? (u[2] - u[1]) * .25 : 0; return { name: tech ? k : tr(def[0]), shown: def[1](v), line: Object.values(line[k] || [v]), out: ok && (v > u[2] + wide + Math.abs(u[2]) * .05 || v < u[1] - wide - Math.abs(u[1]) * .05), text: ok ? tr`usual ${def[1](u[1])} to ${def[1](u[2])}` : 'still learning', area: id ? 'Containers' : 'Machine' } }).filter(Boolean);

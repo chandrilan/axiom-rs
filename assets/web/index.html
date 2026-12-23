@@ -73,6 +73,10 @@
 <section class="wrap" id="dbs" data-v="storage"><div class="head"><div><h2 id="dbh">Databases</h2><p id="dbcap"></p></div></div><div id="dblist"></div></section>
 <section class="wrap" id="loads" data-v="storage"><div class="head"><div><h2 id="loh">Read and written</h2><p>What the disks move, and for which service. The lines show 24 hours, drawn by the square root.</p></div><div class="chips" id="lospan"></div></div><div id="lolist"></div></section>
 <section class="wrap" id="healthw" data-v="storage"><div class="head"><div><h2 id="heh">The disks themselves</h2><p>What the disks say about themselves (SMART), read once a day.</p></div></div><ul class="rows" id="raids"></ul><div id="smarts"></div></section>
+<section class="wrap" id="falls" data-v="machine"><div class="head"><div><h2 id="fah">Containers</h2><p id="facap"></p></div></div><ul class="rows" id="falist"></ul></section>
+<section class="wrap" id="bootw" data-v="machine"><div class="head"><div><h2 id="boh">The last system start</h2><p id="bocap"></p></div></div><ul id="bolist"></ul></section>
+<section class="wrap" id="pkgs" data-v="machine"><div class="head"><div><h2 id="pkh">Packages</h2><p id="pkcap"></p></div></div><ul class="rows two" id="pklist"></ul></section>
+<section class="wrap" id="power" data-v="machine"><div class="head"><div><h2 id="poh">Power</h2><p>From the counter inside the processor. Disks, memory, fans and the power supply are not in it; only a measuring socket shows the whole server.</p></div><div class="facts" id="pofacts"></div></div><div class="box"><svg id="poc" class="lchart" role="img" aria-label="Power of the processor in 24 hours"></svg></div></section>
 <section class="wrap" id="ramw" data-v="machine"><div class="head"><div><h2 id="rh">RAM</h2><p>Working memory, not space on the disks. The kernel uses what is free for files and gives it back at once.</p></div></div><div id="rbar"></div><ul class="rows" id="rlist"></ul></section>
 <section class="wrap" id="longm" data-v="machine"><div class="head"><div><h2>The server over months</h2><p>Average of every day, the lighter area shows the lowest and highest minute.</p></div></div><div id="lms"></div></section>
 <section class="wrap" id="machine" data-v="machine"><h2>Versions</h2><ul class="rows two" id="versions"></ul>
@@ -107,5 +111,6 @@
 <script src="safety.js"></script>
 <script src="space.js"></script>
 <script src="trouble.js"></script>
+<script src="server.js"></script>
 </body>
 </html>

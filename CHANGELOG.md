@@ -26,6 +26,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** Databases (PostgreSQL, MariaDB, MySQL, Redis, Valkey): size of each over time with its ten largest tables, once a day; connections and their limit every 15 minutes. Asked inside the container with the access it has there; no password leaves it. (V-342)
 - **Web:** Who uses the space: per service folders, volumes, data disk, database, image and what the containers wrote, with growth per month; after a jump the folder that grew. Every disk as areas to click into. Measured at 05:30 by the new job `web-space` (`axiom web space`). (V-341)
 - **Web:** Read and written per disk with the services behind it, 24 hours and 30 days; state of the RAID and the SMART values over time. (V-341)
+- **Web:** Server: containers that started again by themselves or ran out of memory, with their numbers in 24 hours, 7 and 30 days; the last system start step by step and per service; open packages with the ones for security; power of the processor in watts and kWh. (V-344)
 - **History:** Events `svc` (a project was stopped, is back) and `arc` (one archive with its sizes). (V-345)
 
 ## 0.14.0 (2026-12-23)
