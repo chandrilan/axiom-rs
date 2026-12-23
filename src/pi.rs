@@ -113,8 +113,8 @@ impl Link {
 
 /// The backup disk.
 pub const MOUNT: &str = "/mnt/backup";
-/// Exit status: another run is active.
-pub const EXIT_BUSY: i32 = 3;
+/// Exit status: another run is active (V-310: not 3, that is the configuration).
+pub const EXIT_BUSY: i32 = crate::error::BUSY as i32;
 /// Exit status: the message could not be delivered.
 pub const EXIT_UNDELIVERED: i32 = 4;
 /// Exit status: the pull failed, the next start tries again, and it is too

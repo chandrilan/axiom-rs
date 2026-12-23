@@ -283,7 +283,7 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
     }
     if !ctx.options.without_aio {
         out.push(aio_backup(ctx, &aio_success));
-        out.extend(apps_deferred(ctx));
+        out.push(apps_deferred(ctx));
     }
     out.extend(archives_saved(ctx));
     out.push(restore_mount(ctx));
@@ -292,7 +292,8 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
 
 /// V-116: a job the tick started ended with an error the last time.
 /// A later success replaces the entry; entries of jobs that no longer run
-/// are forgotten after a week.
+/// are forgotten after a week. A run that found an invalid configuration is no
+/// failed job (V-315): this monitor run could read it, so it is repaired.
 pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
     const FORGET_AFTER: i64 = 7 * 24 * 3600;
     crate::jobresult::all(&ctx.paths)
@@ -300,16 +301,20 @@ pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
         .filter(|r| ctx.now - r.when < FORGET_AFTER)
         .map(|r| {
             let key = format!("job:{}", r.job);
-            if r.code == 0 {
+            if r.code == 0 || r.bad_config {
                 CheckResult::ok(&key)
             } else {
                 CheckResult::fail(
                     &key,
                     &format!(
-                        "job {} ended with exit code {} ({} h ago); `axiom history` and the incident folder show why",
+                        "job {} ended with exit code {} ({} h ago){}",
                         r.job,
                         r.code,
-                        (ctx.now - r.when).max(0) / 3600
+                        (ctx.now - r.when).max(0) / 3600,
+                        r.reason.as_ref().map_or_else(
+                            || "; `axiom history` and the incident folder show why".to_owned(),
+                            |reason| format!(": {reason}")
+                        )
                     ),
                 )
                 .told_if(r.told)
@@ -321,7 +326,7 @@ pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
 /// The open findings of `health run` (V-133) as checks: `health:<key>`,
 /// failing at once (the finding is already deduplicated by its own state),
 /// with the severity in front of the detail. Notices stay in the archive. A
-/// finding that ended is no longer listed; [`close_vanished`] turns it into a
+/// finding that ended is no longer listed; [`super::close_ended`] turns it into a
 /// passing result so that the monitor announces the recovery.
 pub fn health(ctx: &Ctx) -> Vec<CheckResult> {
     crate::health::open_findings(&ctx.paths)
@@ -383,17 +388,18 @@ fn restore_mount(ctx: &Ctx) -> CheckResult {
 
 /// V-186: Nextcloud app updates deferred in several weekly runs in a row.
 /// Silent otherwise: a deferral that resolves itself is not a problem.
-fn apps_deferred(ctx: &Ctx) -> Option<CheckResult> {
+fn apps_deferred(ctx: &Ctx) -> CheckResult {
     let key = "apps:deferred";
     let weeks = crate::streak::current(&ctx.paths, "apps-deferred", ctx.now);
-    (weeks >= crate::streak::ALERT_AFTER).then(|| {
-        CheckResult::fail(
-            key,
-            &format!(
-                "the Nextcloud app updates were deferred {weeks} weeks in a row; run 'axiom aio backup' and check 'axiom aio status'"
-            ),
-        )
-    })
+    if weeks < crate::streak::ALERT_AFTER {
+        return CheckResult::ok(key);
+    }
+    CheckResult::fail(
+        key,
+        &format!(
+            "the Nextcloud app updates were deferred {weeks} weeks in a row; run 'axiom aio backup' and check 'axiom aio status'"
+        ),
+    )
 }
 
 /// V-140: every archive the configuration expects was saved recently.

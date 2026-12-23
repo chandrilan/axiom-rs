@@ -224,7 +224,16 @@ pub fn run(
     for _ in 0..malformed {
         logger.warn("The monitor state contains a malformed line; it is ignored.");
     }
-    checks::close_vanished(&mut results, store.entries().keys().cloned());
+    checks::close_ended(&mut results, store.entries().keys().cloned());
+    // During maintenance most checks do not run: their keys are not gone.
+    if !focused {
+        for key in checks::vanished(&results, store.entries().keys().cloned()) {
+            logger.info(&format!(
+                "The check {key} no longer exists; its open problem is closed."
+            ));
+            store.forget(&key);
+        }
+    }
     let redactor = logger.redactor();
     let evaluation = store.evaluate(&results, &ctx.settings, ctx.now, &|t| redactor.apply(t));
     Reporter {

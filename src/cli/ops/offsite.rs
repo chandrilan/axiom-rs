@@ -63,6 +63,7 @@ pub(in crate::cli) fn offsite(
 /// storage-node. They read the common configuration; the messages go out
 /// through the notifier like every other message of AXIOM. Returns the exit
 /// status of the job.
+#[allow(clippy::too_many_lines)]
 pub(in crate::cli) fn storage(
     paths: &Paths,
     clock: &Clock,
@@ -75,7 +76,7 @@ pub(in crate::cli) fn storage(
     let services = match super::services(paths, owner, debug, clock) {
         Ok(services) => services,
         Err(error) => {
-            let _ = writeln!(err, "axiom: {}", error.message());
+            let _ = writeln!(err, "axiom: ERROR: {}", error.message());
             return i32::from(error.exit_code());
         }
     };
@@ -83,7 +84,7 @@ pub(in crate::cli) fn storage(
     if command != "disk-check" && !roles.has(crate::roles::Role::Storage) {
         let _ = writeln!(
             err,
-            "axiom: storage {command} needs the role storage-node; this machine has: {roles}."
+            "axiom: ERROR: storage {command} needs the role storage-node; this machine has: {roles}."
         );
         return 2;
     }
@@ -92,7 +93,7 @@ pub(in crate::cli) fn storage(
     let notifier = match super::notifier(&services, paths, &http, &facts) {
         Ok(notifier) => notifier,
         Err(error) => {
-            let _ = writeln!(err, "axiom: {}", error.message());
+            let _ = writeln!(err, "axiom: ERROR: {}", error.message());
             return i32::from(error.exit_code());
         }
     };
@@ -117,7 +118,11 @@ pub(in crate::cli) fn storage(
             Some(&message.html),
         ) != crate::notify::Channel::None
     };
-    let say = |line: &str| eprintln_line(line);
+    let reason = std::cell::RefCell::new(String::new());
+    let say = |text: &str| {
+        eprintln_line(text);
+        keep_reason(&mut reason.borrow_mut(), text);
+    };
     let now = || Timestamp::now().as_second();
     let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
     let mount = services
@@ -128,7 +133,7 @@ pub(in crate::cli) fn storage(
     let link = match crate::pi::Link::from_config(&services.config) {
         Ok(link) => link,
         Err(error) => {
-            let _ = writeln!(err, "axiom: {}", error.message());
+            let _ = writeln!(err, "axiom: ERROR: {}", error.message());
             return i32::from(error.exit_code());
         }
     };
@@ -150,14 +155,14 @@ pub(in crate::cli) fn storage(
         }
         code
     };
-    match command {
+    let code = match command {
         "pull" if rest == ["--dry-run"] => pi.pull_dry(),
         "pull" if rest.is_empty() => {
             let code = note("pull", pi.pull());
             pull_exit(code, std::env::var_os("AXIOM_TICK_JOB").is_some())
         }
         "pull" => {
-            let _ = writeln!(err, "axiom: storage pull takes only --dry-run.");
+            let _ = writeln!(err, "axiom: ERROR: storage pull takes only --dry-run.");
             2
         }
         "scrub" if rest.is_empty() => note("scrub", pi.scrub(rest)),
@@ -170,6 +175,20 @@ pub(in crate::cli) fn storage(
             0
         }
         _ => pi.boot_report(),
+    };
+    if code != 0 {
+        crate::log::note_error(&crate::redact::Redactor::new().apply(&reason.borrow()));
+    }
+    code
+}
+
+/// V-312: keeps the line that says why a job failed; a word about the evidence
+/// or the delivery after it does not replace it.
+fn keep_reason(reason: &mut String, text: &str) {
+    let failed = text.lines().find(|line| line.contains("FAILED"));
+    let first = text.lines().next().filter(|_| !reason.contains("FAILED"));
+    if let Some(line) = failed.or(first) {
+        line.clone_into(reason);
     }
 }
 
@@ -190,7 +209,20 @@ fn pull_exit(code: i32, scheduled: bool) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::pull_exit;
+    use super::{keep_reason, pull_exit};
+
+    #[test]
+    fn the_reason_of_a_failure_survives_what_is_said_after_it() {
+        let mut reason = String::new();
+        for text in [
+            "10:01:30 scrub started",
+            "⚠️ Offsite scrub FAILED: no Btrfs.\nEvidence: /x",
+            "offsite-scrub: the report could not be delivered.",
+        ] {
+            keep_reason(&mut reason, text);
+        }
+        assert_eq!(reason, "⚠️ Offsite scrub FAILED: no Btrfs.");
+    }
 
     #[test]
     fn a_scheduled_pull_leaves_the_alert_to_its_own_count() {

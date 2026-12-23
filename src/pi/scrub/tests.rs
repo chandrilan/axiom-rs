@@ -205,7 +205,7 @@ fn a_running_scrub_makes_the_start_do_nothing() {
         &format!("btrfs scrub status -R {}", rig.m()),
         Output::exited(0, "Status: running\n", ""),
     );
-    assert_eq!(rig.run(&[]), 3);
+    assert_eq!(rig.run(&[]), EXIT_BUSY);
     assert!(rig.sent.lock().unwrap().is_empty());
 }
 

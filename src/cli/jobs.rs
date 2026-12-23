@@ -52,9 +52,34 @@ pub(super) fn needs_alert(words: &[&str], unattended: bool, before: u32, now: u3
     job && !QUIET.contains(&words)
 }
 
+/// The last error in the output of a command (V-312), with the indented lines
+/// that belong to it: an invalid configuration names its problems there.
+pub(super) fn error_text(stderr: &str) -> Option<String> {
+    const MARK: &str = "axiom: ERROR: ";
+    let lines: Vec<&str> = stderr.lines().collect();
+    let at = lines.iter().rposition(|line| line.starts_with(MARK))?;
+    let more = lines[at + 1..]
+        .iter()
+        .take_while(|line| line.starts_with("  "))
+        .map(|line| line.trim());
+    let words: Vec<&str> = std::iter::once(&lines[at][MARK.len()..])
+        .chain(more)
+        .collect();
+    Some(words.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_error_is_quoted_with_the_lines_that_belong_to_it() {
+        assert_eq!(error_text("axiom: WARN: x\n"), None);
+        assert_eq!(
+            error_text("axiom: ERROR: a\n  b\naxiom: ERROR: Configuration is invalid (2 problem(s)):\n  A: x\n  B: y\naxiom: INFO: z\n").as_deref(),
+            Some("Configuration is invalid (2 problem(s)): A: x B: y")
+        );
+    }
 
     #[test]
     fn every_job_of_the_table_is_a_command_of_the_help() {

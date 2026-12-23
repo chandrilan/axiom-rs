@@ -105,6 +105,23 @@ const TOOL_DELAY: Duration = Duration::from_millis(400);
 /// How often the live line is redrawn.
 const LIVE_TICK: Duration = Duration::from_millis(120);
 
+/// The last error this process logged, redacted (V-312).
+static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
+
+/// Remembers `text` as the last error; the record of the job quotes it.
+pub fn note_error(text: &str) {
+    if let Ok(mut last) = LAST_ERROR.lock() {
+        text.clone_into(&mut last);
+    }
+}
+
+/// The last error this process logged; `None` if there was none.
+#[must_use]
+pub fn last_error() -> Option<String> {
+    let last = LAST_ERROR.lock().ok()?.clone();
+    (!last.is_empty()).then_some(last)
+}
+
 /// Writes log lines to a file sink and, per the rules, to stderr.
 pub struct Logger {
     run_id: RunId,
@@ -198,6 +215,9 @@ impl Logger {
             return;
         }
         let text = self.redactor.apply(text);
+        if level == Level::Error {
+            note_error(&text);
+        }
         self.write_file(level, &text);
         self.to_stderr(level, &text);
     }

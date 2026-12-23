@@ -1,7 +1,7 @@
 //! Checks of running things: Docker, stacks, systemd, storage, RAID,
 //! resources, HTTP and TLS.
 
-use super::{AIO_CORE_CONTAINERS, Ctx, DEFAULT_SERVICES, LOAD_FACTOR};
+use super::{AIO_CORE_CONTAINERS, Ctx, LOAD_FACTOR, default_services};
 use crate::exec::{Command, Output, Status};
 use crate::fsutil;
 use crate::monitor::state::state_file;
@@ -267,7 +267,7 @@ pub(super) fn stacks(ctx: &Ctx) -> Vec<CheckResult> {
 
 pub(super) fn systemd(ctx: &Ctx) -> Vec<CheckResult> {
     let mut out = Vec::new();
-    for unit in DEFAULT_SERVICES
+    for unit in default_services(&ctx.options)
         .iter()
         .copied()
         .chain(ctx.list.services.iter().map(String::as_str))

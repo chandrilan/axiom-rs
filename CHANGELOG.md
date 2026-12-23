@@ -2,6 +2,23 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.10.2 (2026-12-23)
+
+### Before the update
+- Pi: switch off Debian's own apt updater: `sudo systemctl disable --now unattended-upgrades.service apt-daily-upgrade.timer`. (V-313)
+
+### New
+- **Checks:** `axiom check` warns if `unattended-upgrades.service` or `apt-daily-upgrade.timer` is enabled next to `storage-apt`. (V-313)
+
+### Changed
+- **Schedule:** A scheduled nightly run, pull, scrub or apt run of the Pi that finds another run at work ends quietly, without job result and alert; started by hand it ends with exit code 75 instead of 3 or 1. A lock that cannot be used at all is now reported instead of counting as "busy". (V-310)
+- **Schedule:** A job that met an invalid `config.toml` is no failed job once the file is valid again. (V-315)
+- **Monitor:** The finding of a failed job names the reason. (V-312)
+- **Monitor:** A check that no longer exists is closed at the next full run, without a message, instead of staying open for up to seven days. (V-314)
+
+### Fixed
+- **Monitor:** A Pi without Docker no longer reports `service docker`. (V-311)
+
 ## 0.10.1 (2026-12-22)
 
 ### Before the update

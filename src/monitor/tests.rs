@@ -17,6 +17,14 @@ fn berlin() -> TimeZone {
     TimeZone::get("Europe/Berlin").unwrap()
 }
 
+fn ended(code: u8, told: bool) -> crate::jobresult::End<'static> {
+    crate::jobresult::End {
+        code,
+        told,
+        ..Default::default()
+    }
+}
+
 fn redact(text: &str) -> String {
     text.to_owned()
 }
@@ -526,7 +534,10 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
     keys.dedup();
     // Checks that the Bash version did not have are not in its dry run.
     keys.retain(|k| {
-        *k != "notify:undelivered" && *k != "backup:restore-mount" && *k != "backup:coverage"
+        *k != "apps:deferred"
+            && *k != "notify:undelivered"
+            && *k != "backup:restore-mount"
+            && *k != "backup:coverage"
     });
     let dry = fixture("axiom-monitor-dry");
     let expected: Vec<&str> = dry
@@ -1544,6 +1555,9 @@ fn a_storage_node_is_checked_for_what_a_pi_keeps_and_not_for_services() {
     assert!(detail(&results, "pi:pull").starts_with("the last pull failed 2 h ago"));
     // V-263: a due restart needs a person on site; it is no finding.
     assert!(!keys.contains(&"pi:reboot-required"), "{keys:?}");
+    // V-311: no Docker there.
+    assert!(!keys.contains(&"service:docker"), "{keys:?}");
+    assert!(keys.contains(&"service:cron") && keys.contains(&"service:ssh"));
 }
 
 #[test]
@@ -2068,8 +2082,8 @@ fn a_job_that_failed_the_last_time_is_reported_until_it_succeeds() {
     let b = server();
     let results = run_checks(&b, false);
     assert!(results.iter().all(|r| !r.key.starts_with("job:")));
-    crate::jobresult::record(&b.paths, "borg-check", 1, false, NOW - 7200);
-    crate::jobresult::record(&b.paths, "previews", 0, false, NOW - 60);
+    crate::jobresult::record(&b.paths, "borg-check", ended(1, false), NOW - 7200);
+    crate::jobresult::record(&b.paths, "previews", ended(0, false), NOW - 60);
     let results = run_checks(&b, false);
     let text = detail(&results, "job:borg-check");
     assert!(
@@ -2077,8 +2091,84 @@ fn a_job_that_failed_the_last_time_is_reported_until_it_succeeds() {
         "{text}"
     );
     assert!(find(&results, "job:previews").ok);
-    crate::jobresult::record(&b.paths, "borg-check", 0, false, NOW - 10);
+    crate::jobresult::record(&b.paths, "borg-check", ended(0, false), NOW - 10);
     assert!(find(&run_checks(&b, false), "job:borg-check").ok);
+}
+
+#[test]
+fn a_failed_job_names_its_reason_and_a_repaired_configuration_is_no_failure() {
+    // Pi 2026-12-22: "job storage-pull ended with exit code 3" explained
+    // nothing; a key had been in config.toml twice while it was edited.
+    let b = server();
+    let reason =
+        "/etc/axiom/config.toml: duplicate key OFFSITE_TARGET in line 4 (already in line 2)";
+    let end = |bad_config| crate::jobresult::End {
+        code: 3,
+        reason: Some(reason),
+        bad_config,
+        ..Default::default()
+    };
+    crate::jobresult::record(&b.paths, "storage-pull", end(false), NOW - 60);
+    let results = run_checks(&b, false);
+    let text = detail(&results, "job:storage-pull");
+    assert_eq!(
+        text,
+        format!("job storage-pull ended with exit code 3 (0 h ago): {reason}")
+    );
+    crate::jobresult::record(&b.paths, "storage-pull", end(true), NOW - 60);
+    assert!(find(&run_checks(&b, false), "job:storage-pull").ok);
+}
+
+#[test]
+fn a_check_that_no_longer_exists_is_gone_but_a_hidden_one_stays() {
+    // Pi 2026-12-22: pi:reboot-required was still reported after the update
+    // that had removed it.
+    let tracked = || {
+        ["pi:reboot-required", "container:db", "docker:list"]
+            .map(str::to_owned)
+            .into_iter()
+    };
+    let ok = [
+        CheckResult::ok("docker:daemon"),
+        CheckResult::ok("docker:list"),
+    ];
+    assert_eq!(
+        checks::vanished(&ok, tracked()),
+        ["pi:reboot-required", "container:db"]
+    );
+    // Docker does not answer: nothing is known about the containers.
+    let down = [CheckResult::fail_now("docker:daemon", "no answer")];
+    assert_eq!(checks::vanished(&down, tracked()), ["pi:reboot-required"]);
+    for cause in ["hang:docker", "monitor:list"] {
+        let blind = [CheckResult::fail_now(cause, "x")];
+        assert!(checks::vanished(&blind, tracked()).is_empty(), "{cause}");
+    }
+}
+
+#[test]
+fn a_removed_check_is_closed_without_a_message_by_a_full_run_only() {
+    let b = server();
+    let file = "var/lib/axiom/monitor-state.tsv";
+    let line = format!(
+        "pi:reboot-required\t9\t{0}\t{0}\t{0}\t{0}\tdue\n",
+        NOW - 7200
+    );
+    let locks = crate::lock::Locks::open(b.paths.lock_dir()).unwrap();
+    let ctx = context(&b, NOW, false);
+    let run = |aio: monitor::AioState| {
+        b.write(file, &line);
+        monitor::run(&ctx, &locks, &b.notify, &b.logger, &|| aio).unwrap();
+        b.read(file).contains("pi:reboot-required")
+    };
+    assert!(run(monitor::AioState::Busy), "maintenance: not looked at");
+    let _ = std::fs::remove_file(b.dir.path().join("var/lib/axiom/monitor-maintenance-seen"));
+    assert!(!run(monitor::AioState::Other));
+    assert!(
+        b.notify
+            .sent()
+            .iter()
+            .all(|m| !m.2.contains("reboot-required"))
+    );
 }
 
 #[test]
@@ -2156,17 +2246,17 @@ fn a_finding_that_ended_is_announced_as_recovered_and_a_hung_check_is_not() {
     .report(&mut store, &eval);
     // The finding is gone from the state: the run reports nothing for it.
     let mut results = vec![CheckResult::ok("docker:daemon")];
-    checks::close_vanished(&mut results, store.entries().keys().cloned());
+    checks::close_ended(&mut results, store.entries().keys().cloned());
     assert!(results.iter().any(|r| r.key == "health:raid:md1" && r.ok));
     let eval = store.evaluate(&results, &settings, NOW + 300, &redact);
     assert_eq!(eval.recovered, ["health:raid:md1"]);
     // The `health` check did not finish: silence is no recovery.
     let mut results = vec![CheckResult::fail_now("hang:health", "no answer")];
-    checks::close_vanished(&mut results, ["health:raid:md1".to_owned()].into_iter());
+    checks::close_ended(&mut results, ["health:raid:md1".to_owned()].into_iter());
     assert_eq!(results.len(), 1);
     // Other domains are never closed this way.
     let mut results = Vec::new();
-    checks::close_vanished(&mut results, ["docker:daemon".to_owned()].into_iter());
+    checks::close_ended(&mut results, ["docker:daemon".to_owned()].into_iter());
     assert!(results.is_empty());
 }
 
@@ -2396,11 +2486,7 @@ fn a_reminder_does_not_list_a_problem_that_recovers_in_the_same_run() {
 fn app_updates_deferred_for_three_weeks_are_reported_by_the_monitor() {
     // V-186: the weekly job could never escalate through its streak.
     let b = server();
-    assert!(
-        run_checks(&b, false)
-            .iter()
-            .all(|r| r.key != "apps:deferred")
-    );
+    assert!(find(&run_checks(&b, false), "apps:deferred").ok);
     let week = 7 * 86_400;
     for n in 0..3 {
         let _ = crate::streak::bump(&b.paths, "apps-deferred", NOW - (2 - n) * week);
@@ -2546,7 +2632,7 @@ fn a_failed_night_is_told_by_its_report_only_while_the_next_one_is_not_overdue()
     assert!(!fresh.ok && fresh.told);
     let old = night(27 * 3600);
     assert!(!old.ok && !old.told);
-    crate::jobresult::record(&b.paths, "borg-check", 1, true, NOW - 60);
+    crate::jobresult::record(&b.paths, "borg-check", ended(1, true), NOW - 60);
     assert!(find(&run_checks(&b, false), "job:borg-check").told);
 }
 

@@ -11,7 +11,13 @@ pub enum ExitStatus {
     Usage = 2,
     /// Configuration, lists, installation or prerequisites unusable (exit 3).
     Config = 3,
+    /// Another run holds the lock; nothing was done and nothing is wrong
+    /// (exit 75, `EX_TEMPFAIL`, V-310).
+    Busy = 75,
 }
+
+/// [`ExitStatus::Busy`] as the exit code of the process.
+pub const BUSY: u8 = ExitStatus::Busy as u8;
 
 /// An error with a human-readable message and the exit status it maps to.
 #[derive(Debug)]
@@ -71,6 +77,12 @@ impl Error {
     #[must_use]
     pub fn config(message: impl Into<String>) -> Self {
         Self::new(ExitStatus::Config, message)
+    }
+
+    /// Another run is active; this start does nothing (exit 75).
+    #[must_use]
+    pub fn busy(message: impl Into<String>) -> Self {
+        Self::new(ExitStatus::Busy, message)
     }
 
     /// The exit status this error maps to.
@@ -145,6 +157,7 @@ mod tests {
         assert_eq!(Error::failure("x").exit_code(), 1);
         assert_eq!(Error::usage("x").exit_code(), 2);
         assert_eq!(Error::config("x").exit_code(), 3);
+        assert_eq!(Error::busy("x").exit_code(), 75);
     }
 
     #[test]

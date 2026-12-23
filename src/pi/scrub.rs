@@ -216,9 +216,18 @@ impl Pi<'_> {
                 return 2;
             }
         };
-        let Ok(Some(_lock)) = self.lock("offsite-scrub") else {
-            (self.say)("offsite-scrub: another run is still active; this start does nothing.");
-            return EXIT_BUSY;
+        let _lock = match self.lock("offsite-scrub") {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                (self.say)("offsite-scrub: another run is still active; this start does nothing.");
+                return EXIT_BUSY;
+            }
+            // A lock that cannot be taken at all is a failure, not "busy".
+            Err(error) if dry => {
+                (self.say)(&format!("offsite-scrub: {}", error.message()));
+                return 2;
+            }
+            Err(error) => return self.scrub_failed(error.message(), ""),
         };
         if !self.ensure_mounted() {
             if dry {

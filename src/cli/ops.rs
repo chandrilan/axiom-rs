@@ -295,13 +295,9 @@ pub(super) fn unreported_failure(
     clock: &Clock,
     command: &str,
     code: u8,
-    stderr: &str,
+    reason: Option<&str>,
 ) -> bool {
-    let reason = stderr
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix("axiom: ERROR: "))
-        .unwrap_or("no error text");
+    let reason = reason.unwrap_or("no error text");
     let Ok(services) = services(paths, owner, false, clock) else {
         return false;
     };

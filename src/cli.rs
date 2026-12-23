@@ -12,7 +12,7 @@ mod jobs;
 mod ops;
 
 use dispatch::{dispatch, require_root};
-use jobs::needs_alert;
+use jobs::{error_text, needs_alert};
 
 /// The time as the commands see it: the current second and the zone for
 /// dates in the output (local time in production, fixed in tests).
@@ -35,7 +35,8 @@ impl Clock {
 }
 
 /// Runs the command line `args` (without the program name) and returns the
-/// process exit code: 0 success, 1 failure, 2 wrong usage, 3 configuration.
+/// process exit code: 0 success, 1 failure, 2 wrong usage, 3 configuration,
+/// 75 another run is active (0 for a job of the tick, V-310).
 ///
 /// Safety net (V-116): a job that runs unattended and fails without having
 /// sent any alert gets one here, so that no failure passes unnoticed.
@@ -55,7 +56,22 @@ pub fn run(
     };
     let code = dispatch(args, paths, owner, clock, out, &mut tee);
     let mut told = crate::notify::reports_received() > received_before;
-    if code != 0 && owner == OwnerCheck::Root {
+    let scheduled = std::env::var_os("AXIOM_TICK_JOB");
+    if code == crate::error::BUSY {
+        // V-310: the run that holds the lock does the work. No result, no
+        // alert; the last result of the job stays.
+        return if scheduled.is_some() { 0 } else { code };
+    }
+    let seen = String::from_utf8_lossy(&tee.seen).into_owned();
+    let reason = (code != 0)
+        .then(|| error_text(&seen).or_else(crate::log::last_error))
+        .flatten();
+    // V-315: a job that started while the file was being edited is no failed
+    // job. Exit 3 has other reasons as well (a missing tool), so ask the file.
+    let bad_config = code == 3
+        && scheduled.is_some()
+        && crate::config::Config::load(paths, owner, &crate::redact::Redactor::new()).is_err();
+    if code != 0 && !bad_config && owner == OwnerCheck::Root {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let unattended = std::env::var_os("SUDO_USER").is_none()
             && !std::io::IsTerminal::is_terminal(&std::io::stdin())
@@ -66,16 +82,28 @@ pub fn run(
             alerts_before,
             crate::notify::reports_made(),
         ) {
-            let text = String::from_utf8_lossy(&tee.seen).into_owned();
-            told = ops::unreported_failure(paths, owner, clock, &words.join(" "), code, &text);
+            told = ops::unreported_failure(
+                paths,
+                owner,
+                clock,
+                &words.join(" "),
+                code,
+                reason.as_deref(),
+            );
         }
     }
     if owner == OwnerCheck::Root && !args.iter().any(|a| a == "--dry-run") {
-        if let Some(job) = std::env::var_os("AXIOM_TICK_JOB") {
+        if let Some(job) = scheduled {
             let job = job.to_string_lossy();
             // A deferred run has no result yet.
             if code != 0 || crate::defer::pending(paths, &job).is_none() {
-                crate::jobresult::record(paths, &job, code, told, clock.now);
+                let end = crate::jobresult::End {
+                    code,
+                    told,
+                    bad_config,
+                    reason: reason.as_deref(),
+                };
+                crate::jobresult::record(paths, &job, end, clock.now);
             }
         } else if code == 0
             && std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_none()
@@ -108,6 +136,9 @@ fn repaired_job(args: &[String], paths: &Paths, started: i64) -> Option<String> 
     ran.then_some(name)
 }
 
+/// How much of the end of the error output is kept at least.
+const SEEN_MAX: usize = 16_384;
+
 /// Copies what is written to the error output, so that the safety net can
 /// quote the message.
 struct Tee<'a> {
@@ -117,8 +148,10 @@ struct Tee<'a> {
 
 impl Write for Tee<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if self.seen.len() < 16_384 {
-            self.seen.extend_from_slice(buf);
+        // The end counts: the error is the last thing a command says.
+        self.seen.extend_from_slice(buf);
+        if self.seen.len() > 2 * SEEN_MAX {
+            self.seen.drain(..self.seen.len() - SEEN_MAX);
         }
         self.inner.write(buf)
     }

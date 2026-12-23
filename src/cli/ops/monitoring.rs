@@ -176,8 +176,7 @@ pub(in crate::cli) fn apt_command(
     with_env(services, paths, clock, |env| {
         let locks = Locks::open(paths.lock_dir())?;
         let held = locks.maintenance()?.ok_or_else(|| {
-            crate::notify::note_known_failure();
-            Error::failure("Another AXIOM maintenance run is active; the apt run was not started.")
+            Error::busy("Another AXIOM maintenance run is active; the apt run was not started.")
         })?;
         crate::updates::aptjob::run(env, &held, dry, &|pause| std::thread::sleep(pause), out)
     })?

@@ -74,14 +74,19 @@ impl Pi<'_> {
     #[must_use]
     pub fn boot_report(&self) -> i32 {
         let _ = crate::fsutil::create_private_dir(&self.at(STATE));
-        let mut lock = self.lock("offsite-disk-check").ok().flatten();
+        let mut lock = self.lock("offsite-disk-check");
         let mut waited = 0;
-        while lock.is_none() && waited < BOOT_WAIT {
+        while !matches!(lock, Ok(Some(_))) && waited < BOOT_WAIT {
             (self.sleep)(Duration::from_secs(5));
             waited += 5;
-            lock = self.lock("offsite-disk-check").ok().flatten();
+            lock = self.lock("offsite-disk-check");
         }
-        if lock.is_none() {
+        if let Err(error) = &lock {
+            // A lock that cannot be taken at all is a failure, not "busy".
+            (self.say)(&format!("offsite-disk-check: {}", error.message()));
+            return 1;
+        }
+        if matches!(lock, Ok(None)) {
             (self.say)("offsite-disk-check: another run is still active; this start does nothing.");
             return EXIT_BUSY;
         }

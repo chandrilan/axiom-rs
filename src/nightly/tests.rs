@@ -486,14 +486,13 @@ fn a_second_nightly_run_is_refused_while_one_holds_the_lock() {
         .acquire("nightly", Mode::Exclusive, Duration::ZERO)
         .unwrap()
         .unwrap();
-    let before = crate::notify::reports_made();
     let error = rig.nightly(false).run().unwrap_err();
     assert_eq!(
         error.message(),
         "Another nightly run is active; this run was not started."
     );
-    // The safety net of the CLI compares this counter: no alert for a second start.
-    assert!(crate::notify::reports_made() > before);
+    // V-310: the CLI neither alerts for "busy" nor records it as a result.
+    assert_eq!(error.exit_code(), crate::error::BUSY);
     assert!(rig.calls().is_empty());
 }
 

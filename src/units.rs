@@ -141,6 +141,33 @@ pub fn timer_warnings(runner: &dyn Runner, roles: Roles) -> Vec<String> {
     found
 }
 
+/// V-313: Debian's own updater next to `storage-apt`: two programs that hold
+/// the apt lock and update at different times. `None` if the job is off.
+#[must_use]
+pub fn second_updater(runner: &dyn Runner, paths: &Paths) -> Option<String> {
+    const UNITS: [&str; 2] = ["unattended-upgrades.service", "apt-daily-upgrade.timer"];
+    let schedule = crate::tick::conf::Config::load(paths);
+    let job = schedule.find("storage-apt")?;
+    if matches!(job.expr, crate::schedule::Expr::Off) {
+        return None;
+    }
+    let enabled: Vec<&str> = UNITS
+        .into_iter()
+        .filter(|unit| {
+            let command = Command::new("systemctl", &["is-enabled", unit], Duration::from_secs(20));
+            runner
+                .run(&command)
+                .is_ok_and(|o| o.success() && o.stdout.trim() == "enabled")
+        })
+        .collect();
+    (!enabled.is_empty()).then(|| {
+        let units = enabled.join(" ");
+        format!(
+            "Debian updates apt as well, next to the job storage-apt; switch it off: sudo systemctl disable --now {units}"
+        )
+    })
+}
+
 /// `daemon-reload`, then `enable --now` for both timers.
 ///
 /// # Errors
@@ -235,6 +262,32 @@ mod tests {
         let found = timer_warnings(b.runner.as_ref(), Roles::ALL);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].starts_with("axiom-monitor.timer is not enabled"));
+    }
+
+    #[test]
+    fn a_second_apt_updater_is_warned_about_while_storage_apt_runs() {
+        let b = Bench::new();
+        b.write("etc/axiom/config.toml", "ROLES = [\"storage-node\"]\n");
+        for unit in ["unattended-upgrades.service", "apt-daily-upgrade.timer"] {
+            b.runner.route(
+                &format!("systemctl is-enabled {unit}"),
+                Output::exited(0, "enabled\n", ""),
+            );
+        }
+        let text = second_updater(b.runner.as_ref(), &b.paths).unwrap();
+        assert!(
+            text.ends_with("disable --now unattended-upgrades.service apt-daily-upgrade.timer"),
+            "{text}"
+        );
+        b.runner.route(
+            "systemctl is-enabled unattended-upgrades.service",
+            Output::exited(1, "masked\n", ""),
+        );
+        let text = second_updater(b.runner.as_ref(), &b.paths).unwrap();
+        assert!(text.ends_with("--now apt-daily-upgrade.timer"), "{text}");
+        // The job is off: on a server, or switched off by hand.
+        b.write("etc/axiom/config.toml", "ROLES = [\"service-node\"]\n");
+        assert_eq!(second_updater(b.runner.as_ref(), &b.paths), None);
     }
 
     #[test]

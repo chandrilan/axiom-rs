@@ -240,7 +240,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
-| "job storage-pull ended with exit code 3" | Either another pull held the lock (for example one started by hand) or the configuration is invalid: `sudo axiom check`, `sudo journalctl --since -1d \| grep offsite-pull` (V-310) |
+| "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` while you edited it is not reported once the file is valid again; if it stays invalid, no message can leave the machine: `sudo axiom check --config`. A start that finds another run at work ends quietly (by hand: exit code 75) |
 | Services are not up after the night | `axiom status`, then `axiom boot recover`; incident and evidence are in the state directory |
 | "Another AXIOM maintenance run is active" | `axiom status` shows the run; do not touch `/run/axiom/locks` by hand |
 | Nextcloud is off after the nightly run, `axiom aio status` says `stopped` | `sudo axiom start aio` (without updates), then `axiom aio status` and `axiom boot recover`. AXIOM starts AIO by itself after a failed AIO step; an unverified recovery keeps its run marker, and the next check tries again (three attempts per boot, a recovery started by hand gets a new budget) |
@@ -290,7 +290,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 |---------|--------------|
 | The monitor is silent although something is broken | `axiom monitor status`: is there a `hold`? `axiom monitor release` |
 | The monitor reports `script:<name>` | An own script has a bad `# axiom:` line, a name that cannot be used or is gone; the message says which. Gone on purpose: `sudo axiom schedule <name> default` ([rules](configuration.md#own-scripts)) |
-| The monitor reports `job:<name>` | The job ended with an error the last time (`job-result-<name>` in the state directory); `axiom history` and the incidents show the reason; the next success clears it |
+| The monitor reports `job:<name>` | The job ended with an error the last time (`job-result-<name>` in the state directory); the message names the reason, `axiom history` and the incidents show more; the next success clears it |
 | A single error in a container log right after the nightly restart | Usually a service it needs was not up yet. A single error does not alert, it is in the nightly report |
 | `axiom monitor log-sample` says "cannot read the log" | The message contains Docker's own error text |
 | `[[monitor.upstream]]` never reports anything | `axiom monitor run --dry-run` must show `upstream:NAME:image`; if there is only `…:fetch`, the file cannot be fetched |

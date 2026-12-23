@@ -803,9 +803,16 @@ impl Pi<'_> {
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn pull_dry(&self) -> i32 {
-        let Ok(Some(_lock)) = self.lock("offsite-pull") else {
-            (self.say)("offsite-pull: another run is still active; this start does nothing.");
-            return EXIT_BUSY;
+        let _lock = match self.lock("offsite-pull") {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                (self.say)("offsite-pull: another run is still active; this start does nothing.");
+                return EXIT_BUSY;
+            }
+            Err(error) => {
+                (self.say)(&format!("offsite-pull: {}", error.message()));
+                return 1;
+            }
         };
         let name = crate::timefmt::format_epoch((self.clock)(), &self.zone, "%Y-%m-%d_%H%M");
         let say = |line: &str| (self.say)(line);
@@ -904,9 +911,18 @@ impl Pi<'_> {
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn pull(&self) -> i32 {
-        let Ok(Some(_lock)) = self.lock("offsite-pull") else {
-            (self.say)("offsite-pull: another run is still active; this start does nothing.");
-            return EXIT_BUSY;
+        let _lock = match self.lock("offsite-pull") {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                (self.say)("offsite-pull: another run is still active; this start does nothing.");
+                return EXIT_BUSY;
+            }
+            // A lock that cannot be taken at all is a failure, not "busy".
+            Err(error) => {
+                let now = (self.clock)();
+                let name = crate::timefmt::format_epoch(now, &self.zone, "%Y-%m-%d_%H%M");
+                return self.failed(&name, now, &fail(error.message()));
+            }
         };
         // An unattended start asks first and ends at once when there is
         // nothing to do (V-125); at a terminal the pull always runs.

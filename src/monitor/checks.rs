@@ -31,8 +31,15 @@ pub(crate) const AIO_CORE_CONTAINERS: [&str; 4] = [
     "nextcloud-aio-nextcloud",
     "nextcloud-aio-database",
 ];
-/// Units that must always be active.
-pub(crate) const DEFAULT_SERVICES: [&str; 3] = ["docker", "cron", "ssh"];
+/// Units that must always be active; a machine that only stores the second
+/// copy needs no Docker (V-311).
+fn default_services(options: &Options) -> &'static [&'static str] {
+    if options.has_services() {
+        &["docker", "cron", "ssh"]
+    } else {
+        &["cron", "ssh"]
+    }
+}
 
 pub(crate) const TLS_MIN_DAYS: i64 = 14;
 pub(crate) const BACKUP_MAX_HOURS: i64 = 36;
@@ -328,16 +335,15 @@ fn collect_jobs(ctx: &Arc<Ctx>, independent_only: bool) -> Vec<CheckResult> {
     out
 }
 
-/// Keys of checks whose set is not fixed (the findings of `health`, the own
-/// scripts): one
-/// that failed before and is gone now has ended, so it gets a passing result
-/// and the recovery is announced like any other.
-/// Each is `(key prefix, name of the job that reports them)`.
-pub const DYNAMIC_PREFIXES: [(&str, &str); 2] = [("health:", "health"), ("script:", "tick")];
+/// Findings that are only listed while they exist: one that failed before and
+/// is gone now has ended, so it gets a passing result and the recovery is
+/// announced like any other. Each is `(key prefix, name of the job that
+/// reports them)`.
+const LISTED_WHILE_OPEN: [(&str, &str); 2] = [("health:", "health"), ("script:", "tick")];
 
-/// Adds a passing result for every tracked key of a dynamic domain that this
-/// run no longer reports.
-pub fn close_vanished(results: &mut Vec<CheckResult>, tracked: impl Iterator<Item = String>) {
+/// Adds a passing result for every tracked finding of
+/// [`LISTED_WHILE_OPEN`] that this run no longer reports.
+pub fn close_ended(results: &mut Vec<CheckResult>, tracked: impl Iterator<Item = String>) {
     // A job that did not finish said nothing: that is no recovery.
     let hung = |job: &str| {
         let key = format!("hang:{job}");
@@ -345,13 +351,50 @@ pub fn close_vanished(results: &mut Vec<CheckResult>, tracked: impl Iterator<Ite
     };
     let gone: Vec<String> = tracked
         .filter(|key| {
-            DYNAMIC_PREFIXES
+            LISTED_WHILE_OPEN
                 .iter()
                 .any(|(prefix, job)| key.starts_with(prefix) && !hung(job))
         })
         .filter(|key| !results.iter().any(|r| &r.key == key))
         .collect();
     results.extend(gone.iter().map(|key| CheckResult::ok(key)));
+}
+
+/// A failing check and the keys (prefixes) that are missing only because of
+/// it: nothing is known about them then, so they are not gone.
+const HIDES: [(&str, &[&str]); 6] = [
+    ("docker:", &["docker:", system::CONTAINER]),
+    ("stack:list", &[system::STACK, "backup:archives"]),
+    ("versions:files", &["versions:"]),
+    ("tick:heartbeat", &["tick:", "schedule:", "script:"]),
+    ("mount:", &["pi:"]),
+    // Without its list the monitor does not know what to look at.
+    ("monitor:list", &[""]),
+];
+
+/// The tracked keys whose check no longer exists, because an update or the
+/// configuration removed it (V-314): a full run reported nothing about them
+/// and no other failure explains that.
+#[must_use]
+pub fn vanished(results: &[CheckResult], tracked: impl Iterator<Item = String>) -> Vec<String> {
+    let failed: Vec<&str> = results
+        .iter()
+        .filter(|r| !r.ok)
+        .map(|r| r.key.as_str())
+        .collect();
+    // Which keys a check that hangs would have reported is not known.
+    if failed.iter().any(|key| key.starts_with("hang:")) {
+        return Vec::new();
+    }
+    let hidden = |key: &str| {
+        HIDES.iter().any(|(cause, keys)| {
+            keys.iter().any(|prefix| key.starts_with(prefix))
+                && failed.iter().any(|f| f.starts_with(cause))
+        })
+    };
+    tracked
+        .filter(|key| !hidden(key) && !results.iter().any(|r| &r.key == key))
+        .collect()
 }
 
 /// Days after the first monitor run during which "has never run yet" is not a

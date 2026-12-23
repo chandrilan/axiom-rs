@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 
 /// Seconds between delivery attempts after a failed one.
 const DELIVERY_RETRY: i64 = 3600;
-/// Entries of checks that no longer exist are dropped after a week.
+/// Entries that no run reported on (maintenance, hidden by another failure)
+/// are dropped after a week.
 const FORGET_AFTER: i64 = 604_800;
 /// Longest `hold`, in minutes.
 const HOLD_MAX_MINUTES: u64 = 1440;
@@ -183,6 +184,11 @@ impl Store {
             e.recovered = now;
             e.count = 0;
         }
+    }
+
+    /// The check no longer exists: its entry goes without a message (V-314).
+    pub fn forget(&mut self, key: &str) {
+        self.entries.remove(key);
     }
 
     /// Turns `results` into new, repeated and recovered problems.

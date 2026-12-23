@@ -18,7 +18,7 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 
 | Module | Task |
 |--------|------|
-| `error` | One error type with an exit status (1 failure, 2 usage, 3 configuration) |
+| `error` | One error type with an exit status (1 failure, 2 usage, 3 configuration, 75 another run is active) |
 | `paths` | All paths (`/etc/axiom`, `/var/lib/axiom`, `/var/log/axiom`, `/run/axiom`) relative to a replaceable root |
 | `fsutil` | Atomic writing, private directories, permission check (no symlink, 0600/0700, owner root) |
 | `redact` | Removes secret values (from 6 characters) from every text; used by log and messages |

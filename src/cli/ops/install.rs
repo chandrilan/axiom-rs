@@ -83,6 +83,9 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
         for warning in crate::units::timer_warnings(&runner, services.config.roles()) {
             services.logger.warn(&warning);
         }
+        if let Some(warning) = crate::units::second_updater(&runner, paths) {
+            services.logger.warn(&warning);
+        }
     }
     if services.config.roles().has(crate::roles::Role::Service)
         && crate::exec::require_tools(PRODUCTION_PATH, &["docker"]).is_ok()

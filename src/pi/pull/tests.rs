@@ -643,7 +643,7 @@ fn an_undeliverable_report_ends_with_status_4_and_evidence() {
 }
 
 #[test]
-fn a_second_start_does_nothing_and_ends_with_status_3() {
+fn a_second_start_does_nothing_and_is_busy_but_a_broken_lock_is_a_failure() {
     let rig = rig();
     let pi_lock = {
         let locks = crate::lock::Locks::open(rig.dir.path().join("run")).unwrap();
@@ -652,12 +652,18 @@ fn a_second_start_does_nothing_and_ends_with_status_3() {
             .unwrap()
     };
     assert!(pi_lock.is_some());
-    assert_eq!(rig.pull(), 3);
+    assert_eq!(rig.pull(), EXIT_BUSY);
     assert_eq!(
         rig.said.lock().unwrap()[0],
         "offsite-pull: another run is still active; this start does nothing."
     );
     assert!(rig.sent.lock().unwrap().is_empty());
+    drop(pi_lock);
+    // The lock directory cannot be used: that must not pass as "busy".
+    let run = rig.dir.path().join("run");
+    std::fs::remove_dir_all(&run).unwrap();
+    std::fs::write(&run, "").unwrap();
+    assert_eq!(rig.pull(), EXIT_RETRY);
 }
 
 #[test]
