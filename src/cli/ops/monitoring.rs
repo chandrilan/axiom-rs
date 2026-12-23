@@ -135,6 +135,13 @@ pub(in crate::cli) fn web_enroll(
     crate::web::gate::enroll(paths, services.runner.as_ref(), &settings, anew, out)
 }
 
+/// `axiom web feed` (V-343, V-354): reads no secret, starts no program.
+pub(in crate::cli) fn web_feed(paths: &Paths, clock: &Clock) -> Result<()> {
+    let logger = super::logger(paths, crate::redact::Redactor::new(), false, clock);
+    let runner = crate::exec::SystemRunner::with_path(PRODUCTION_PATH);
+    crate::web::feed::run(paths, &runner, &logger, &clock.zone)
+}
+
 /// `axiom web update` (V-324): page and data of the web cockpit. Off, or
 /// while another update runs, it does nothing.
 pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {

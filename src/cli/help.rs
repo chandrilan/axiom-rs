@@ -500,7 +500,8 @@ pub(super) const COMMANDS: &[Command] = &[
             ("enroll", "Make the secret for its codes (shown once)"),
             ("enroll --new", "Replace it: locks all browsers"),
             ("update", "Timer: write page and data"),
-            ("gate", "Service: checks codes and passkeys")
+            ("gate", "Service: checks codes and passkeys"),
+            ("feed", "Service: what happens right now")
         ],
         ["sudo axiom web enroll"]
     ),

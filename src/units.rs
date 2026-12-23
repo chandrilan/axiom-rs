@@ -23,15 +23,58 @@ pub const EXE: &str = "/usr/local/bin/axiom";
 pub fn timers(_roles: Roles, web: bool) -> Vec<&'static str> {
     let mut timers = vec!["axiom-tick.timer", "axiom-monitor.timer"];
     if web {
-        timers.push("axiom-gate.socket");
+        timers.extend(["axiom-gate.socket", "axiom-feed.service"]);
     }
     timers
 }
 
+/// What happens right now (V-343, V-354): reads as root, writes only to
+/// `/run/axiom`, and nobody can talk to it. The rights are for the access
+/// logs of other users and the counters of their processes.
+const FEED: &str = "[Unit]
+Description=AXIOM web cockpit, what happens right now
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/axiom web feed
+Restart=on-failure
+RestartSec=10
+Nice=5
+RuntimeDirectory=axiom/live axiom/output
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/run/axiom
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=256M
+TasksMax=20
+
+[Install]
+WantedBy=multi-user.target
+";
+
 /// The second lock (V-328). It has no rights, no network and sees nothing
-/// of the system; the socket is its standard input.
+/// of the system but what root wrote for the page; the socket is its
+/// standard input.
 const GATE: &str = "[Unit]
 Description=AXIOM web cockpit, second lock
+Wants=axiom-feed.service
+After=axiom-feed.service
 
 [Service]
 ExecStart=/usr/local/bin/axiom web gate
@@ -43,6 +86,7 @@ StateDirectory=axiom-gate
 StateDirectoryMode=0700
 UMask=0077
 LoadCredential=gate:/var/lib/axiom/web-gate.json
+BindReadOnlyPaths=-/run/axiom/live:/run/axiom-web/live -/run/axiom/output:/run/axiom-web/output -/var/lib/axiom/web-search:/run/axiom-web/search
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 CapabilityBoundingSet=
@@ -60,8 +104,8 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
-MemoryMax=64M
-TasksMax=40
+MemoryMax=384M
+TasksMax=80
 ";
 
 const GATE_SOCKET: &str = "[Unit]
@@ -137,6 +181,7 @@ pub fn files(_roles: Roles, web: bool) -> Vec<(&'static str, String)> {
         ));
     }
     if web {
+        files.push(("axiom-feed.service", FEED.to_owned()));
         files.push(("axiom-gate.service", GATE.to_owned()));
         files.push(("axiom-gate.socket", GATE_SOCKET.to_owned()));
     }
@@ -265,6 +310,10 @@ pub fn enable(
     for timer in &timers {
         step(&["enable", "--now", timer])?;
     }
+    if web {
+        // They run already, perhaps with the units of before. Sessions stay.
+        step(&["try-restart", "axiom-feed.service", "axiom-gate.service"])?;
+    }
     logger.info(&format!(
         "The timers {} are enabled and started.",
         timers.join(" and ")
@@ -327,8 +376,21 @@ mod tests {
     fn the_second_lock_has_units_only_with_the_cockpit() {
         assert_eq!(files(Roles::ALL, false).len(), 4);
         let all = files(Roles::ALL, true);
-        assert_eq!(all[4].0, "axiom-gate.service");
-        assert_eq!(timers(Roles::ALL, true)[2..], ["axiom-gate.socket"]);
+        assert_eq!(all[4].0, "axiom-feed.service");
+        assert_eq!(all[5].0, "axiom-gate.service");
+        assert_eq!(
+            timers(Roles::ALL, true)[2..],
+            ["axiom-gate.socket", "axiom-feed.service"]
+        );
+        assert!(FEED.contains(&format!("ExecStart={EXE} web feed\n")));
+        // The folders the second lock reads are the ones that are written.
+        for name in ["live", "output"] {
+            assert!(GATE.contains(&format!(
+                "-/run/axiom/{name}:{}/{name}",
+                crate::web::gate::live::PLACE
+            )));
+            assert!(FEED.contains(&format!("axiom/{name}")));
+        }
         assert!(GATE.contains(&format!("ExecStart={EXE} web gate\n")));
     }
 

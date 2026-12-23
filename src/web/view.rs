@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 /// Raised when a field changes its meaning: an open page then loads itself
 /// again.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 const DAY: i64 = 86_400;
 /// How often the running versions are asked for (a call per program).
 const VERSIONS_EVERY: i64 = 900;
@@ -136,30 +136,6 @@ fn growth(env: &Env<'_>) -> Value {
         ]));
     }
     json!(lines)
-}
-
-fn jobs(env: &Env<'_>) -> Value {
-    let schedule = crate::tick::conf::Config::load(env.paths);
-    let results = crate::jobresult::all(env.paths);
-    let local = jiff::Timestamp::from_second(env.now)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(env.zone.clone())
-        .datetime();
-    Value::Array(
-        schedule
-            .jobs
-            .iter()
-            .filter_map(|job| {
-                let next = crate::schedule::next_slot(&job.expr, local)?;
-                let last = results.iter().find(|r| r.job == job.name);
-                Some(json!({
-                    "name": job.name, "when": job.expr_text, "own": job.script.is_some(),
-                    "next": next.strftime("%Y-%m-%dT%H:%M").to_string(),
-                    "last": last.map(|r| r.when), "ok": last.map(|r| r.code == 0),
-                }))
-            })
-            .collect(),
-    )
 }
 
 fn problems(env: &Env<'_>) -> Value {
@@ -595,7 +571,10 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "copy": {"at": copied, "status": copy, "version": crate::offsite::pi_version(env.paths).map(|(v, _)| v)},
         "nights": nights(env),
         "growth": growth(env),
-        "jobs": jobs(env),
+        "jobs": super::own::jobs(env, store)?,
+        "own": super::own::read(env),
+        // Until the stream is there, and without it once a minute.
+        "live": super::feed::Watch::default().look(env.paths, env.now),
         "versions": versions(env, store)?,
         "journal": journal,
         "traffic": traffic(env, store, seen)?,

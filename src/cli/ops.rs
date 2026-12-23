@@ -82,6 +82,7 @@ pub(super) fn services(
 ) -> Result<Services> {
     let redactor = Redactor::new();
     let config = Config::load(paths, owner, &redactor)?;
+    crate::output::redact_with(&redactor);
     let logger = logger(paths, redactor, debug, clock);
     for (_, key) in config.unknown_keys() {
         logger.warn(&format!(

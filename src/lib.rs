@@ -34,6 +34,7 @@ pub mod monitor;
 pub mod nightly;
 pub mod notify;
 pub mod offsite;
+pub mod output;
 pub mod paths;
 pub mod pi;
 pub mod plain;

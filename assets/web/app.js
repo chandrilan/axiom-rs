@@ -3,7 +3,7 @@
 'use strict';
 {
 const { t: tr, loc } = AX;
-const FORMAT = 5;
+const FORMAT = 6;
 const $ = id => document.getElementById(id);
 const make = ns => (tag, attrs, ...kids) => {
   const e = ns ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
@@ -65,7 +65,7 @@ const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
 const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const extra = {};
 AX.on = (v, f) => (extra[v] ??= []).push(f);
-AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N };
+AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, view: () => view, tail: () => tail(), legend: () => legend(), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, sim = null, playing = false, night = null;
@@ -291,6 +291,11 @@ const change = (now, column) => {
     return h('small', {}, k === 'day' ? tr`${much} to yesterday` : tr`${much} to last week`);
   });
 };
+const tail = () => {
+  const T = D?.traffic; if (!T) return;
+  const rows = [...(AX.fresh || []).filter(r => r[0] >= D.at), ...T.tail].filter(r => (!hide || r[1] !== 'server') && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
+  put('tail', rows.length ? rows.map(r => tech ? h('li', { class: 'exact', css: { '--s': VER[r[4]][1] } }, h('time', {}, new Date(r[0] * 1000).toLocaleTimeString('de-DE')), h('i'), h('span', {}, `${r[7]} ${r[6]}`, h('small', {}, [r[5], r[2] || r[3], r[1], r[9]].filter(Boolean).join(' · '))), h('small', {}, r[8] === null ? '–' : r[8] + ' ms')) : h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
+};
 const traffic = () => {
   const T = D.traffic; if (!T) { $('th').textContent = tr('No access logs are set up'); return }
   const seenBy = T.flows.filter(f => !hide || f[0] !== 'server'), a = flows().filter(fits), all = sum(seenBy, f => f[3]), own = sum(T.flows.filter(f => PEOPLE.includes(f[0])), f => f[3]);
@@ -299,8 +304,7 @@ const traffic = () => {
   put('tfacts', [[num(sum(a, f => f.n)), 'requests', change(sum(a, f => f.n), 2)], [size(sum(a, f => f.b)), 'sent out', change(sum(a, f => f.b), 4)], [num(sum(a.filter(f => f.v === 'failed'), f => f.n)), 'failed', change(sum(a.filter(f => f.v === 'failed'), f => f.n), 3)], t && [t[0] + ' ms', 'typical answer'], t && [t[1] + ' ms', 'slowest 5 %'], T.unread > 0 && [num(T.unread), 'unreadable lines']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]), f[2])));
   put('wins', [['day', '24 hours'], ['hour', 'Last hour']].map(([k, x]) => h('button', { 'data-w': k, 'data-k': 'w:' + k, 'aria-pressed': String(win === k) }, x)), T.flows.some(f => f[0] === 'server') && h('button', { 'data-w': 'hide', 'data-k': 'w:hide', 'aria-pressed': String(hide) }, 'Without the server itself'), Object.values(F).some(Boolean) && h('button', { 'data-w': 'clear', 'data-k': 'w:clear' }, 'Show all again'));
   river();
-  const rows = T.tail.filter(r => (!hide || r[1] !== 'server') && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
-  put('tail', rows.length ? rows.map(r => tech ? h('li', { class: 'exact', css: { '--s': VER[r[4]][1] } }, h('time', {}, new Date(r[0] * 1000).toLocaleTimeString('de-DE')), h('i'), h('span', {}, `${r[7]} ${r[6]}`, h('small', {}, [r[5], r[2] || r[3], r[1], r[9]].filter(Boolean).join(' · '))), h('small', {}, r[8] === null ? '–' : r[8] + ' ms')) : h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
+  tail();
   put('groups', Object.keys(SRC).filter(k => T.flows.some(f => f[0] === k)).map(k => h('li', {}, h('span', {}, h('b', {}, SRC[k]), h('small', {}, WHY[k])), h('small', { class: 'who' }, T.programs.filter(p => p[0] === k).map(p => `${p[1] || tr('unnamed')} ${num(p[2])}`).join(', ')))));
   const mine = l => (F.s && F.s !== '*' ? l.filter(x => x[0] === F.s) : l);
   const errs = mine(T.errors.filter(e => !hide || !e[6])), slows = mine(T.slowest.filter(e => !hide || !e[2]));
@@ -466,7 +470,6 @@ const months = () => {
 };
 const history_ = async () => { if (long_ && Date.now() / 1000 - long_.at < 1000) return months(); try { const r = await fetch('long.json', { cache: 'no-store', redirect: 'error' }); if (r.ok) { long_ = await r.json(); months() } } catch { /* the next visit asks again */ } };
 const machine = () => {
-  put('jobs', !D.jobs.length ? h('li', {}, 'No job is planned.') : D.jobs.map(j => h('li', {}, h('span', {}, h('b', {}, j.name), h('small', {}, j.when + (j.own ? ', ' + tr('own script') : ''))), h('span', {}, h('span', { class: j.ok === false ? 'new' : '' }, j.last ? tr(j.ok ? 'good' : 'failed') + ', ' + stamp(j.last) : 'no result yet'), h('small', {}, tr`next ${j.next.slice(5).replace('T', ', ')}`)))));
   put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
   put('journal', D.journal.slice(0, 25).map(j => h('li', {}, h('time', {}, stamp(j[0])), h('span', {}, j[2].replace(/ \(run [^)]*\)$/, '')))));
 };
@@ -483,9 +486,9 @@ const values = () => {
 
 // ---- together
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
-const VIEWS = ['live', 'traffic', 'storage', 'machine', 'night', 'measured'];
+const VIEWS = ['live', 'traffic', 'storage', 'machine', 'night', 'axiom', 'measured'];
 // Only what is seen is drawn: hidden parts have no size.
-const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'traffic') { traffic(); history_() } if (view === 'machine') { memory(); day(); machine(); history_() } if (view === 'night') nights(); if (view === 'storage') storage(); if (view === 'measured') values(); for (const f of extra[view] || []) f(D, view) };
+const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'traffic') { traffic(); history_() } if (view === 'machine') { memory(); day(); machine(); history_() } if (view === 'night') nights(); if (view === 'storage') storage(); if (view === 'measured') values(); for (const f of [...(extra[view] || []), ...(extra['*'] || [])]) f(D, view) };
 const show = () => {
   // #live/nextcloud opens the overview with this service.
   const [v, id] = location.hash.slice(1).split('/'); view = VIEWS.includes(v) ? v : 'live';
@@ -525,14 +528,14 @@ let lost = 0;
 const age = () => {
   if (!D) return; const old = Date.now() / 1000 - D.at, e = $('age'); e.className = old > 240 || lost > 2 ? 'late' : '';
   if (lost > 2) e.replaceChildren(tr('No connection, or locked'), h('button', { on: { click: () => location.reload() } }, 'Load again'));
-  else e.textContent = old > 240 ? tr`Data stands still since ${clock(D.at)}` : tr`As of ${clock(D.at)}`;
+  else e.textContent = AX.streaming && old <= 240 ? tr('Live') : old > 240 ? tr`Data stands still since ${clock(D.at)}` : tr`As of ${clock(D.at)}`;
 };
 const load = async () => {
   try {
     const r = await fetch('data.json', { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status);
     const next = await r.json(); lost = 0;
     if (D && (next.format !== FORMAT || next.axiom !== D.axiom)) return location.reload();
-    if (!D || next.at !== D.at) { D = next; $('lock').hidden = !D.gate; render() }
+    if (!D || next.at !== D.at) { const first = !D; D = next; $('lock').hidden = !D.gate; render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
   } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();
 };

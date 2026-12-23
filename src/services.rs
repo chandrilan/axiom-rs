@@ -80,6 +80,31 @@ pub(crate) fn valid_service(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
+/// The projects a run has taken down and not started again yet (V-354),
+/// from the recorded plan.
+#[must_use]
+pub fn away(paths: &crate::paths::Paths) -> Vec<String> {
+    crate::kv::read(&paths.backup_services_file())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let (file, services, step) = (fields.next()?, fields.next()?, fields.next()?);
+            let gone = matches!(
+                Step::parse(step)?,
+                Step::Stopping | Step::Stopped | Step::Starting
+            );
+            // Nothing ran there: nothing is away.
+            (gone && !services.is_empty()).then(|| {
+                std::path::Path::new(file)
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+            })?
+        })
+        .collect()
+}
+
 /// The managed Compose services of one run.
 pub struct Managed<'a> {
     env: &'a Env<'a>,

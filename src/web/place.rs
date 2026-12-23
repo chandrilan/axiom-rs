@@ -5,6 +5,7 @@
 
 use super::Env;
 use crate::exec::Command;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::net::IpAddr;
 use std::path::Path;
@@ -18,7 +19,7 @@ pub enum Place {
 }
 
 /// Networks: address and length of the prefix.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Places {
     server: Vec<(IpAddr, u32)>,
     home: Vec<(IpAddr, u32)>,

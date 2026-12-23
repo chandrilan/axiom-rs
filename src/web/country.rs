@@ -129,6 +129,12 @@ fn file(env: &Env<'_>) -> PathBuf {
     env.paths.state_dir().join("web-countries.bin")
 }
 
+/// When the kept list was written.
+#[must_use]
+pub fn changed(env: &Env<'_>) -> Option<std::time::SystemTime> {
+    fs::metadata(file(env)).ok()?.modified().ok()
+}
+
 /// The kept list; `None` before the first fetch or when it is switched off.
 #[must_use]
 pub fn read(env: &Env<'_>) -> Option<Countries> {

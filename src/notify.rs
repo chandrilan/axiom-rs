@@ -586,7 +586,7 @@ const DAMPING_WINDOW_DATA: i64 = 20 * 3600;
 /// An entry nobody repeated for this long is forgotten.
 const DAMPING_FORGET: i64 = 14 * 24 * 3600;
 /// Beside the damping file: subjects held back since the last nightly report.
-const SUPPRESSED_FILE: &str = "alert-suppressed";
+pub(crate) const SUPPRESSED_FILE: &str = "alert-suppressed";
 const SUPPRESSED_LINES: usize = 200;
 
 /// How long the same alert stays quiet; `None`: never.

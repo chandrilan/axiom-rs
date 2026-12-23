@@ -13,6 +13,8 @@ const BODY: usize = 32 * 1024;
 pub struct Ask {
     pub method: String,
     pub path: String,
+    /// What follows the `?`, as it came.
+    pub query: String,
     headers: Vec<(String, String)>,
     body: Value,
 }
@@ -37,6 +39,15 @@ impl Ask {
             .filter(|(k, _)| k == "cookie")
             .flat_map(|(_, v)| v.split(';'))
             .find_map(|part| part.trim().strip_prefix(name)?.strip_prefix('='))
+    }
+
+    /// A value from the address.
+    pub fn value(&self, key: &str) -> String {
+        self.query
+            .split('&')
+            .find_map(|p| p.strip_prefix(key)?.strip_prefix('='))
+            .map(crate::web::search::plain)
+            .unwrap_or_default()
     }
 
     pub fn text(&self, key: &str) -> &str {
@@ -65,6 +76,9 @@ impl Ask {
         Some(Self {
             method,
             path: target.split('?').next()?.to_owned(),
+            query: target
+                .split_once('?')
+                .map_or_else(String::new, |(_, q)| q.to_owned()),
             headers,
             body: serde_json::from_slice(body).unwrap_or(Value::Null),
         })

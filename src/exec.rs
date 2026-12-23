@@ -21,6 +21,7 @@ pub const KILL_AFTER: Duration = Duration::from_secs(30);
 pub const LOG_TAIL_LINES: usize = 200;
 
 /// A program to run.
+#[allow(clippy::struct_excessive_bools)] // switches that do not depend on each other
 #[derive(Clone, Debug)]
 pub struct Command {
     /// Program name or absolute path.
@@ -50,6 +51,9 @@ pub struct Command {
     /// ends as [`Status::Yielded`] (V-120: whoever needs the repository
     /// announces it there).
     pub yield_to: Option<std::path::PathBuf>,
+    /// Every line is also passed to the file of the running job at once
+    /// (V-354, set by [`run_logged`]).
+    pub live: bool,
 }
 
 impl Command {
@@ -68,6 +72,7 @@ impl Command {
             tee_stderr: false,
             show_stdout: false,
             yield_to: None,
+            live: false,
         }
     }
 
@@ -338,8 +343,11 @@ impl Runner for SystemRunner {
         let out_reader = child
             .stdout
             .take()
-            .map(|r| read_all(r, command.show_stdout));
-        let err_reader = child.stderr.take().map(|r| read_all(r, command.tee_stderr));
+            .map(|r| read_all(r, command.show_stdout, command.live));
+        let err_reader = child
+            .stderr
+            .take()
+            .map(|r| read_all(r, command.tee_stderr, command.live));
 
         let deadline = started + command.timeout;
         let mut timed_out = false;
@@ -484,15 +492,19 @@ struct Capture {
     handle: thread::JoinHandle<()>,
 }
 
-fn read_all<R: Read + Send + 'static>(mut reader: R, pass_on: bool) -> Capture {
+fn read_all<R: Read + Send + 'static>(mut reader: R, pass_on: bool, live: bool) -> Capture {
     let buffer = Arc::new(Mutex::new(Kept::default()));
     let shared = Arc::clone(&buffer);
     let handle = thread::spawn(move || {
         let mut chunk = [0_u8; 8192];
+        let mut lines = live.then(crate::output::Pieces::default);
         loop {
             match reader.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    if let Some(lines) = &mut lines {
+                        lines.push(&chunk[..n]);
+                    }
                     if pass_on {
                         let _ = std::io::stderr().write_all(&chunk[..n]);
                     }
@@ -825,7 +837,14 @@ pub fn run_logged(
     // V-216: what changes something is always shown, however short; only
     // reading calls stay quiet when they are quick.
     let live = logger.tool(&title, changes_state(command) && !options.quiet_ok);
-    let output = runner.run(command);
+    // V-354: the cockpit shows what it says while it runs.
+    let output = if crate::output::active() && !options.quiet_ok {
+        let mut command = command.clone();
+        command.live = true;
+        runner.run(&command)
+    } else {
+        runner.run(command)
+    };
     match &output {
         Ok(o) if o.success() || options.expected.contains(&o.code().unwrap_or(-1)) => live.done(),
         Ok(o) => live.failed(&failure_reason(o).unwrap_or_else(|| "see the output".to_owned())),

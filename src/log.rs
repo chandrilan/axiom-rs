@@ -238,6 +238,10 @@ impl Logger {
             }
             let _ = file.flush();
         }
+        // What a tool says is passed on while it runs.
+        if level != Level::Out {
+            crate::output::say(level.label(), text);
+        }
     }
 
     fn shown_on_stderr(&self, level: Level) -> bool {

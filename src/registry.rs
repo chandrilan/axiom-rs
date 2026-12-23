@@ -440,6 +440,18 @@ pub const ITEMS: &[Item] = &[
         "secret of the codes for the web cockpit (axiom web enroll)",
     ),
     item(
+        "web-live.json",
+        State,
+        "web",
+        "which access log belongs to which project, and the own networks (for axiom web feed)",
+    ),
+    item(
+        "web-search",
+        State,
+        "web",
+        "one packed file of requests per day, for the search of the web cockpit (directory)",
+    ),
+    item(
         "web-countries.bin",
         State,
         "web",
@@ -462,6 +474,18 @@ pub const ITEMS: &[Item] = &[
         State,
         "diagnose",
         "stored diagnostic exports (newest 5)",
+    ),
+    item(
+        "live",
+        Run,
+        "web",
+        "what happens right now, for the web cockpit (directory, V-343)",
+    ),
+    item(
+        "output",
+        Run,
+        "output",
+        "what the newest run of every job says (directory, V-354)",
     ),
     item("tick-status", Run, "tick", "state of the last tick"),
     item(

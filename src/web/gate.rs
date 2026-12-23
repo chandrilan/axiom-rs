@@ -10,6 +10,7 @@
 
 mod http;
 mod keys;
+pub mod live;
 
 use crate::error::{Error, Result};
 use crate::exec::{Command, Runner};
@@ -36,7 +37,7 @@ const FRESH: i64 = 600;
 /// Wrong codes that cost nothing.
 const FREE: u32 = 5;
 /// Connections served at the same time.
-const BUSY: usize = 32;
+const BUSY: usize = 64;
 
 const FILES: &[(&str, &str, &[u8])] = &[
     (
@@ -416,6 +417,7 @@ pub fn run() -> Result<()> {
         .try_clone_to_owned()
         .map(UnixListener::from)?;
     let gate = Mutex::new(gate);
+    let live = live::Live::new(Path::new(live::PLACE));
     let busy = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         // AXIOM catches SIGTERM; without this the service would hang until
@@ -436,11 +438,35 @@ pub fn run() -> Result<()> {
                 busy.fetch_sub(1, Ordering::SeqCst);
                 continue;
             }
-            let (gate, busy) = (&gate, &busy);
+            let (gate, busy, live) = (&gate, &busy, &live);
             let served = std::thread::Builder::new().spawn_scoped(scope, move || {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
                 let answer = match http::read(&mut stream) {
+                    Some(ask) if ask.method == "GET" && ask.path.starts_with("/gate/live/") => {
+                        // Never with the lock held: a stream lasts an hour.
+                        let open = || {
+                            gate.lock()
+                                .is_ok_and(|gate| gate.session(&ask, now()).is_some())
+                        };
+                        let answer = match &*ask.path {
+                            _ if !open() => Some(Answer::empty(403)),
+                            "/gate/live/stream" => {
+                                live.stream(&ask, &mut stream, &open);
+                                None
+                            }
+                            "/gate/live/search" => Some(Answer::file(
+                                "application/json",
+                                live.search(&ask).as_bytes(),
+                            )),
+                            _ => Some(Answer::empty(404)),
+                        };
+                        if let Some(answer) = answer {
+                            let _ = answer.write(&mut stream);
+                        }
+                        busy.fetch_sub(1, Ordering::SeqCst);
+                        return;
+                    }
                     Some(ask) => gate.lock().map_or_else(
                         |_| Answer::empty(500),
                         |mut gate| {

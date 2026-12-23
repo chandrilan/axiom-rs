@@ -2,9 +2,17 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## 0.14.0 (not released yet)
+## 0.14.0 (2026-12-23)
+
+### Before the update
+- Server with the web cockpit: afterwards `sudo axiom setup --enable-timers`; it adds the service `axiom-feed`. The Caddyfile stays as it is. (V-343)
 
 ### New
+- **Web:** Live: new requests after a second, on the map and in the list. The service `axiom-feed` writes them, the second lock passes them on to unlocked browsers. Without it the page works as before, once a minute. (V-343)
+- **Web:** Search over all requests ever kept, by words or fields (`status:502 service:nextcloud`), with a period. (V-343)
+- **Web:** During a larger run (night, backup, updates, restore, check) the first page shows that run: steps with their usual times, what the job says line by line, rate of Borg, estimated end, services away, on the map too; afterwards a summary. (V-354)
+- **Web:** The fetch by the Pi with amount, rate and estimated end. (V-354)
+- **Web:** A page about AXIOM itself: the next 24 hours of the schedule, last and usual time and output of every job, locks and who waits, messages sent and held back, ticks, versions, size of its own files. (V-354)
 - **Web:** The map is a scene in space: zones as plates, services as pillars, every point on an arc a real request in the colour of its answer. Turn, zoom, move, full screen; coming near a service shows its containers. The flat map stays for weak devices and on request. (V-340)
 - **Web:** The last night as a film over the map. (V-340)
 - **Web:** World map of the requests. The country of an address comes from the lists of the address registries, fetched as a whole once a month (57 MB, kept as 4 MB in `web-countries.bin`); `[web] countries = false` switches it off. (V-340)

@@ -379,6 +379,10 @@ pub(super) fn dispatch(
                 ops::web_enroll(services, paths, !rest.is_empty(), out)
             }),
         ),
+        ["web", "feed"] => finish(
+            err,
+            require_root(owner).and_then(|()| ops::web_feed(paths, clock)),
+        ),
         ["web", "gate"] => finish(err, crate::web::gate::run()),
         ["boot", "recover"] => finish(
             err,

@@ -8,11 +8,14 @@
 pub mod caddy;
 pub mod country;
 pub mod door;
+pub mod feed;
 pub mod gate;
 pub mod outside;
+pub mod own;
 pub mod pack;
 pub mod place;
 pub mod sample;
+pub mod search;
 pub mod stacks;
 pub mod store;
 pub mod view;
@@ -42,6 +45,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("app.css", include_bytes!("../assets/web/app.css")),
     ("app.js", include_bytes!("../assets/web/app.js")),
     ("scene.js", include_bytes!("../assets/web/scene.js")),
+    ("axiom.js", include_bytes!("../assets/web/axiom.js")),
     ("world.js", include_bytes!("../assets/web/world.js")),
     ("world.json", include_bytes!("../assets/web/world.json")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),
@@ -287,8 +291,8 @@ fn write_public(file: &Path, data: &[u8]) -> Result<()> {
     fsutil::write_atomic(file, data, 0o644)
 }
 
-/// The service of the second lock runs on after an update of AXIOM; the
-/// first run of the new version starts it anew. Sessions stay.
+/// The services of the cockpit run on after an update of AXIOM; the first
+/// run of the new version starts them anew. Sessions stay.
 fn renew_gate(env: &Env<'_>, store: &store::Store) -> Result<()> {
     let version = crate::version();
     if !gate::in_use(env.paths) || store.get("gate").as_deref() == Some(version) {
@@ -296,7 +300,7 @@ fn renew_gate(env: &Env<'_>, store: &store::Store) -> Result<()> {
     }
     let command = Command::new(
         "systemctl",
-        &["try-restart", "axiom-gate.service"],
+        &["try-restart", "axiom-feed.service", "axiom-gate.service"],
         Duration::from_secs(30),
     );
     let _ = env.runner.run(&command);
@@ -325,6 +329,15 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     store.summarize(env.now, env.zone)?;
     pack::tidy(&store, env.now)?;
     pack::anonymize(&store, env.now)?;
+    search::export(env, &store)?;
+    own::record(env, &store)?;
+    feed::keep(
+        env.paths,
+        &feed::Sources {
+            places: places.clone(),
+            logs: log.stacks.clone(),
+        },
+    )?;
     renew_gate(env, &store)?;
     let outside = outside::record(env, &store, &found, &places, land.as_ref())?;
     let seen = view::Seen {

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-const DAY: i64 = 86_400;
+pub const DAY: i64 = 86_400;
 /// So long everything also stays as rows; the page asks for these days.
 const FRESH: i64 = 10 * DAY;
 /// After this time the addresses of strangers are shortened (V-350).
@@ -228,7 +228,11 @@ fn pack_requests(list: &[Request]) -> Result<Vec<u8>> {
     press(&out)
 }
 
-fn unpack_requests(data: &[u8]) -> Result<Vec<Request>> {
+/// Reads one packed day.
+///
+/// # Errors
+/// It is damaged or in another form.
+pub fn unpack_requests(data: &[u8]) -> Result<Vec<Request>> {
     let raw = unpress(data)?;
     let mut from = Reader(&raw);
     let length = from.count()?;
@@ -280,6 +284,68 @@ fn packed(store: &Store, kind: &str, day: i64) -> Result<Option<Vec<u8>>> {
         )
         .optional()
         .map_err(failed)
+}
+
+/// The days whose requests are packed.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn packed_days(store: &Store) -> Result<Vec<i64>> {
+    days(
+        store,
+        "SELECT day FROM pack WHERE kind = 'req' ORDER BY day",
+    )
+}
+
+/// The days that still have rows, and are not packed yet.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn fresh_days(store: &Store) -> Result<Vec<i64>> {
+    days(
+        store,
+        "WITH RECURSIVE d(day) AS (
+             SELECT MIN(t) / 86400 * 86400 FROM req
+             UNION ALL
+             SELECT (SELECT MIN(t) FROM req WHERE t >= day + 86400) / 86400 * 86400 FROM d
+             WHERE day IS NOT NULL)
+         SELECT day FROM d WHERE day IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM pack WHERE kind = 'req' AND pack.day = d.day)",
+    )
+}
+
+fn days(store: &Store, sql: &str) -> Result<Vec<i64>> {
+    let mut statement = store.db.prepare(sql).map_err(failed)?;
+    statement
+        .query_map([], |row| row.get(0))
+        .map_err(failed)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(failed)
+}
+
+/// Up to this day the addresses of strangers are shortened.
+#[must_use]
+pub fn shortened(store: &Store) -> i64 {
+    store
+        .get(SHORT)
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(i64::MIN)
+}
+
+/// The packed requests of a day as they lie in the database.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn packed_requests(store: &Store, day: i64) -> Result<Option<Vec<u8>>> {
+    packed(store, "req", day)
+}
+
+/// Packs the rows of a day, without storing it.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn pack_fresh(store: &Store, day: i64) -> Result<Vec<u8>> {
+    pack_requests(&rows_of_requests(store, day)?)
 }
 
 /// The packed requests of the UTC day that begins at `day`.
@@ -418,10 +484,7 @@ fn shorten(list: &mut [Request]) {
 /// # Errors
 /// The database cannot be read or written.
 pub fn anonymize(store: &Store, now: i64) -> Result<()> {
-    let done = store
-        .get(SHORT)
-        .and_then(|t| t.parse::<i64>().ok())
-        .unwrap_or(i64::MIN);
+    let done = shortened(store);
     let next: Option<i64> = store
         .db
         .query_row(

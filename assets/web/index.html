@@ -15,7 +15,7 @@
 <header><div class="wrap">
 <a class="brand" href="#live"><img src="favicon.svg" alt="" width="32" height="32">AXIOM</a>
 <nav aria-label="Sections">
-<a href="#live">Overview</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#measured">All values</a>
+<a href="#live">Overview</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#axiom">AXIOM</a><a href="#measured">All values</a>
 </nav>
 <span id="age" role="status">Loading</span>
 <details id="menu"><summary>View</summary><div>
@@ -25,6 +25,10 @@
 </div></header>
 <main>
 <div class="wrap" id="live" data-v="live">
+<div class="box runbox" id="run" hidden>
+<div id="runjob"><div class="head"><div><h1 id="runh"></h1><p id="runs"></p></div><div class="facts" id="runfacts"></div><button id="runclose" hidden>Read, close</button></div>
+<ul id="runsteps"></ul><p id="runaway" class="dim"></p><details id="runmore"><summary>What it says</summary><div id="runout" class="says" tabindex="0" role="log" aria-label="Output"></div></details></div>
+<div id="fetch"><h3 id="fetchh"></h3><div class="track" id="fetchbar"><i></i></div><p id="fetchs" class="dim"></p></div></div>
 <div class="pulsebox"><canvas id="pulse" role="img" aria-label="Requests, processor and temperature of the last hour"></canvas><p id="pread"></p></div>
 <div class="top"><div><h1 id="headline">Reading the state of the server</h1><p class="dim" id="subline"></p></div><div class="facts" id="facts"></div></div>
 <ul id="problems" class="rows"></ul>
@@ -46,6 +50,9 @@
 <div class="box worldbox"><div><svg id="wmap" role="img" aria-label="Requests by country"></svg><p id="wtip" role="status"></p></div><ul id="wtop" class="ranks"></ul></div></section>
 <section class="wrap" id="outw" data-v="traffic"><div class="head"><div><h2>Who talks to the outside</h2><p>Connections that began here, open at this moment, and the most at the same time in 24 hours.</p></div></div>
 <p id="onote" class="dim" hidden>The kernel does not show its table of connections, so only open TCP connections of the containers are counted, without DNS.</p><ul id="olist" class="rows"></ul></section>
+<section class="wrap" id="search" data-v="traffic"><div class="head"><div><h2>Search all requests</h2><p>Everything since the beginning, the newest first. Several words must all fit. Exactly: service:, status:, ip:, path:, device:, program:, from:, answer:. After 90 days addresses of strangers are shortened.</p></div></div>
+<form id="sform"><input id="sq" type="search" placeholder="status:502 nextcloud" aria-label="Search for" autocomplete="off"><label>from<input id="sfrom" type="date"></label><label>to<input id="sto" type="date"></label><button class="main">Search</button></form>
+<p id="sinfo" class="dim" role="status"></p><div class="scroll"><table class="found"><tbody id="sres"></tbody></table></div><button id="smore" hidden>Look further back</button></section>
 <section class="wrap" id="longt" data-v="traffic"><div class="head"><div><h2>Every day since the beginning</h2><p id="ltcap"></p></div><div class="chips" id="lts"></div></div><div class="box"><svg id="ltc" class="lchart" role="img" aria-label="Requests per day"></svg></div></section>
 <section class="wrap" id="day" data-v="machine">
 <div class="head"><div><h2>One day, everything on one axis</h2><p>Move over it: what happened at the same moment stands in one line.</p></div></div>
@@ -61,8 +68,14 @@
 <section class="wrap" id="storage" data-v="storage"><div class="head"><div><h2 id="sh">Storage</h2><p>Used space in percent, measured every night, with a forecast where a disk grows steadily.</p></div></div><div id="disks"></div></section>
 <section class="wrap" id="ramw" data-v="machine"><div class="head"><div><h2 id="rh">RAM</h2><p>Working memory, not space on the disks. The kernel uses what is free for files and gives it back at once.</p></div></div><div id="rbar"></div><ul class="rows" id="rlist"></ul></section>
 <section class="wrap" id="longm" data-v="machine"><div class="head"><div><h2>The server over months</h2><p>Average of every day, the lighter area shows the lowest and highest minute.</p></div></div><div id="lms"></div></section>
-<section class="wrap" id="machine" data-v="machine"><div class="grid2"><div><h2>Jobs</h2><ul class="rows" id="jobs"></ul></div><div class="quiet"><h2>Versions</h2><ul class="rows" id="versions"></ul></div></div>
+<section class="wrap" id="machine" data-v="machine"><h2>Versions</h2><ul class="rows two" id="versions"></ul>
 <h2 class="gap">What happened</h2><ul class="log" id="journal"></ul></section>
+<section class="wrap" id="axiom" data-v="axiom"><div class="head"><div><h2 id="axh">AXIOM</h2><p>The next 24 hours from now on. A bar is as long as the job usually takes.</p></div></div>
+<ul id="line24"></ul>
+<div id="sayw" hidden><h3 id="sayh" class="gap"></h3><div id="say" class="says" tabindex="0" role="log" aria-label="Output"></div></div>
+<div id="byhandw" hidden><h3 class="gap">Started by hand since the last restart</h3><ul class="rows" id="byhand"></ul></div>
+<div class="grid2"><div><h3 class="gap">Locks</h3><ul class="rows" id="locks"></ul><h3 class="gap">Its own pulse</h3><ul class="rows" id="pulses"></ul><h3 class="gap">Its own files</h3><ul class="rows" id="sizes"></ul></div>
+<div><h3 class="gap">Messages of seven days</h3><ul class="rows" id="held"></ul><ul class="log" id="sent"></ul></div></div></section>
 <section class="wrap" id="measured" data-v="measured"><div class="head"><div><h2 id="mh">All values</h2><p>The usual range comes from the last week. What leaves it stands first.</p></div><input id="mq" type="search" placeholder="Search a value" aria-label="Search a value"></div><div id="ml"></div></section>
 </main>
 <noscript><p class="wrap">This page needs JavaScript.</p></noscript>
@@ -70,5 +83,6 @@
 <script src="scene.js"></script>
 <script src="app.js"></script>
 <script src="world.js"></script>
+<script src="axiom.js"></script>
 </body>
 </html>

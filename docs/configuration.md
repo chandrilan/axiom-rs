@@ -290,6 +290,8 @@ After the login of the proxy the page asks for a code or a passkey of its own, o
 
 The service `axiom-gate` listens only on the socket `/var/lib/axiom/web-socket/gate.sock`, which only root can open, so also Caddy in a container of root. The proxy must send the name of the user as `Remote-User` (Authelia does). If the service does not run, the proxy shows nothing.
 
+It also serves the live part of the page under `/gate/live/`, to unlocked browsers only. What it shows is written by the service `axiom-feed`, which runs as root and takes no connection: `systemctl status axiom-feed`.
+
 ### Caddy
 
 `/var/lib/axiom/web` is mounted as `/axiom-web`, `/var/lib/axiom/web-socket` as `/axiom-gate`, both read-only. Both must exist before the container starts: first `sudo axiom setup --enable-timers`, then Caddy.

@@ -30,6 +30,8 @@ pub struct Outcome {
     pub unread: usize,
     /// Logs no project was found for.
     pub unknown: Vec<String>,
+    /// Log → project.
+    pub stacks: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -277,7 +279,7 @@ pub fn stack_of(log: &str, settings: &Settings, found: &Found) -> Option<String>
 }
 
 /// Whole lines from `at` on; returns them and where they end.
-fn read_from(file: &Path, at: u64) -> std::io::Result<(Vec<u8>, u64)> {
+pub(super) fn read_from(file: &Path, at: u64) -> std::io::Result<(Vec<u8>, u64)> {
     let mut open = File::open(file)?;
     open.seek(SeekFrom::Start(at))?;
     let mut data = Vec::new();
@@ -302,6 +304,25 @@ fn files(folder: &Path) -> Vec<(PathBuf, u64, u64)> {
         .collect();
     found.sort();
     found
+}
+
+/// The live access logs: file, name of the log, inode, size.
+pub(super) fn logs(env: &Env<'_>) -> Vec<(PathBuf, String, u64, u64)> {
+    env.settings
+        .caddy_logs
+        .iter()
+        .flat_map(|folder| {
+            files(
+                &env.paths
+                    .root()
+                    .join(folder.strip_prefix("/").unwrap_or(folder)),
+            )
+        })
+        .filter_map(|(file, inode, size)| {
+            let log = file.file_name()?.to_str()?.strip_suffix(SUFFIX)?.to_owned();
+            Some((file, log, inode, size))
+        })
+        .collect()
 }
 
 /// Reads everything new.
@@ -330,6 +351,7 @@ pub fn follow(env: &Env<'_>, store: &Store, found: &Found, places: &Places) -> R
                 outcome.unknown.push(log.to_owned());
                 log.to_owned()
             });
+            outcome.stacks.insert(log.to_owned(), stack.clone());
             let key = file.display().to_string();
             // The rest of the file that was rotated away comes first.
             let mut parts: Vec<(&Path, u64, u64)> = Vec::new();

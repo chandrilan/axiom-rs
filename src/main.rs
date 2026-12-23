@@ -36,9 +36,11 @@ fn main() -> ExitCode {
     }
     // Everything AXIOM creates is private by default.
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+    let paths = Paths::system().with_configured_mounts();
+    axiom::output::begin(&args, &paths);
     let code = axiom::cli::run(
         &args,
-        &Paths::system().with_configured_mounts(),
+        &paths,
         OwnerCheck::Root,
         &axiom::cli::Clock::system(),
         &mut axiom::ui::Decorate::new(stdout, axiom::ui::Style::stdout()),
@@ -49,5 +51,6 @@ fn main() -> ExitCode {
         Some(signaled) if code < 128 => signaled,
         _ => code,
     };
+    axiom::output::end(code);
     ExitCode::from(code)
 }
