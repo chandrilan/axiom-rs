@@ -328,6 +328,8 @@ axiom.example.org {
 }
 ```
 
+If the site has an access log, add `log_skip /data.json` and `log_skip /gate/live/*`: a live stream is one request of up to an hour, and the text of a search holds addresses and paths.
+
 ## Version watcher (`/etc/axiom/versions.d`)
 
 One TOML file per program; `axiom config sync` creates examples for Immich, Synapse, Element Web, LiveKit, PostgreSQL, Debian, Authelia, MAS and lk-jwt if missing and never overwrites a differing file. `axiom check --config` checks the files, `axiom versions` shows name, running and latest version, scheme and state.
