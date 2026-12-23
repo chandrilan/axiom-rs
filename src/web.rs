@@ -370,6 +370,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     search::export(env, &store)?;
     own::record(env, &store)?;
     safety::record(env, &store, &places)?;
+    space::forget_names(env, &store)?;
     trouble::record(env, &store)?;
     feed::keep(
         env.paths,

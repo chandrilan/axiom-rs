@@ -44,14 +44,14 @@ const areas = () => {
   $('areas').hidden = !map?.disks.length; if (!map?.disks.length) return;
   const d = map.disks.find(x => x.id === disk) || [...map.disks].sort((a, b) => (b.id === 'data') - (a.id === 'data'))[0]; disk = d.id;
   if (!d.folders.some(f => f[0] === at)) at = d.root;
-  const here = d.folders.find(f => f[0] === at), front = at === '/' ? '/' : at + '/', inside = d.folders.filter(f => f[0] !== at && f[0].startsWith(front) && !f[0].slice(front.length).includes('/')), left = here[1] - sum(inside, f => f[1]);
+  const here = d.folders.find(f => f[0] === at), front = at === '/' ? '/' : at + '/', inside = d.folders.filter(f => f[0] !== at && f[1] > here[1] / 1000 && f[0].startsWith(front) && !f[0].slice(front.length).includes('/')), left = here[1] - sum(inside, f => f[1]);
   put('ardisks', map.disks.map(x => h('button', { 'data-k': 'ar:' + x.id, 'aria-pressed': String(x.id === disk), on: { click: () => { disk = x.id; at = ''; areas() } } }, nice(x.id))));
   const steps = [d.root]; for (const p of at.slice(d.root.length).split('/').filter(Boolean)) steps.push((steps.at(-1) === '/' ? '' : steps.at(-1)) + '/' + p);
   put('arpath', steps.map((p, i) => [i > 0 && h('span', {}, '›'), p === at ? h('b', {}, i ? text(last(p)) : nice(d.id)) : h('button', { 'data-k': 'as:' + p, on: { click: () => { at = p; areas() } } }, i ? text(last(p)) : nice(d.id))]), h('span', { class: 'dim' }, at === d.root ? tr`${size(d.used)} of ${size(d.all)} are used` : size(here[1]), here[3] !== null && Math.abs(here[3]) >= 1e8 && ', ' + tr`${signed(here[3])} since ${date(map.month)}`));
   const box = $('armap'), W = box.clientWidth || 900, H = box.clientHeight || 420, list = inside.map(f => ({ f, bytes: f[1] })); if (left > here[1] / 200) list.push({ f: null, bytes: left });
   list.sort((a, b) => b.bytes - a.bytes);
   put('armap', tiles(list, W, H).map(([x, l, t, w, hh]) => {
-    const f = x.f, a = f && owner(f[0]), open = f && d.folders.some(o => o[0].startsWith(f[0] + '/')), name = f ? last(f[0]) : tr('Smaller things'), grew = f && f[2] >= 1e8 ? tr`${signed(f[2])} since the night before` : '';
+    const f = x.f, a = f && owner(f[0]), open = f && d.folders.some(o => o[0].startsWith(f[0] + '/')), name = f ? last(f[0]) : tr('Everything else'), grew = f && f[2] >= 1e8 ? tr`${signed(f[2])} since the night before` : '';
     const tip = [f ? f[0] : name, size(x.bytes), a && who(a), grew].filter(Boolean).join('\n'), wide = w > 74 && hh > 40;
     return h(open ? 'button' : 'div', { class: 'tile' + (a ? ' own' : '') + (f ? '' : ' rest'), title: tip, 'aria-label': tip.replaceAll('\n', ', '), 'data-k': f && 'at:' + f[0], css: { left: l + 1 + 'px', top: t + 1 + 'px', width: Math.max(1, w - 2) + 'px', height: Math.max(1, hh - 2) + 'px' }, on: open ? { click: () => { at = f[0]; areas() } } : {} },
       wide && [h('b', {}, text(name)), h('span', {}, size(x.bytes)), hh > 78 && a && h('small', {}, text(who(a))), hh > 100 && grew && h('small', { class: 'more' }, text(grew))]);

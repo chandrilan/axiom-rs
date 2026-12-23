@@ -2,6 +2,11 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Changed
+- **Web:** The view of the space names only the main folder of every service, nothing below it, because names of users and albums stand there. Names that 0.15.0 kept are removed with the first run after the update; sizes and growth stay. (V-359)
+
 ## 0.15.0 (2026-12-23)
 
 ### Before the update

@@ -1,8 +1,11 @@
 //! Who uses the space (V-341). Once a night `axiom web space` walks over the
 //! disks and adds up every folder that belongs to a service: volumes, bind
 //! mounts, the folder of the Compose file, paths of `[[service]]`; images and
-//! what a container wrote itself come from Docker. The large folders of every
-//! night are kept packed, so a jump can name the folder that grew.
+//! what a container wrote itself come from Docker. The folders of every night
+//! are kept packed, so a jump can name the one that grew.
+//!
+//! Only the main folder of a service has a name here, nothing below it
+//! (V-359): there stand names of users and albums.
 
 use super::stacks::{self, Found};
 use super::store::{Store, failed};
@@ -24,10 +27,8 @@ const DAY: i64 = 86_400;
 const KEPT: &str = "space";
 /// The kind of a night in the table `pack`.
 const PACK: &str = "space";
-/// A folder is shown from this size on, and from 1/500 of what is used.
-const SMALL: u64 = 50_000_000;
-/// So many subfolders of a folder are shown.
-const WIDE: usize = 12;
+/// Set once the names below the main folders are gone from older nights.
+const CLEAN: &str = "space-names";
 /// Below this a change is not explained.
 const JUMP: i64 = 100_000_000;
 /// The first comparison over a month needs this much time.
@@ -58,9 +59,6 @@ const SYSTEM: [&str; 11] = [
     "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sys", "/usr", "/var/log",
     "/var/run",
 ];
-/// Folders whose subfolders have names that say nothing.
-const CLOSED: [&str; 2] = ["overlay2", "containers"];
-
 /// How sure it is that a folder belongs to a service; the lowest wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Tie {
@@ -232,13 +230,6 @@ fn areas(claims: &[Claim]) -> Vec<Area> {
         .collect()
 }
 
-/// A folder with its large subfolders.
-struct Node {
-    name: String,
-    bytes: u64,
-    inside: Vec<Node>,
-}
-
 /// One walk over one file system.
 struct Walk<'a> {
     device: u64,
@@ -248,28 +239,15 @@ struct Walk<'a> {
     sizes: BTreeMap<PathBuf, u64>,
     /// Files with several names count once.
     links: HashSet<u64>,
-    small: u64,
 }
 
 impl Walk<'_> {
     /// Adds up a folder; what vanishes or cannot be read counts nothing.
-    fn folder(&mut self, path: &Path, own: u64, depth: usize) -> Result<Node> {
+    fn folder(&mut self, path: &Path, own: u64) -> Result<u64> {
         if crate::signals::stopping().is_some() {
             return Err(Error::failure("The measurement was stopped."));
         }
-        let mut node = Node {
-            name: path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            bytes: own,
-            inside: Vec::new(),
-        };
-        let deeper = if CLOSED.contains(&node.name.as_str()) {
-            0
-        } else {
-            depth.saturating_sub(1)
-        };
+        let mut sum = own;
         for entry in fs::read_dir(path).into_iter().flatten().flatten() {
             // Never follows a link.
             let Ok(meta) = entry.metadata() else {
@@ -278,32 +256,17 @@ impl Walk<'_> {
             let bytes = meta.blocks() * 512;
             if meta.is_dir() {
                 let below = entry.path();
-                if meta.dev() != self.device || self.closed.contains(&below) {
-                    continue;
-                }
-                let child = self.folder(&below, bytes, deeper)?;
-                node.bytes += child.bytes;
-                if deeper > 0 && child.bytes >= self.small {
-                    node.inside.push(child);
+                if meta.dev() == self.device && !self.closed.contains(&below) {
+                    sum += self.folder(&below, bytes)?;
                 }
             } else if meta.nlink() < 2 || self.links.insert(meta.ino()) {
-                node.bytes += bytes;
+                sum += bytes;
             }
         }
-        node.inside.sort_by_key(|n| std::cmp::Reverse(n.bytes));
-        node.inside.truncate(WIDE);
         if self.wanted.contains(path) {
-            self.sizes.insert(path.to_owned(), node.bytes);
+            self.sizes.insert(path.to_owned(), sum);
         }
-        Ok(node)
-    }
-}
-
-fn flat(node: Node, path: &Path, list: &mut Vec<(String, u64)>) {
-    list.push((path.display().to_string(), node.bytes));
-    for child in node.inside {
-        let below = path.join(&child.name);
-        flat(child, &below, list);
+        Ok(sum)
     }
 }
 
@@ -336,6 +299,28 @@ struct Night {
     areas: Vec<(String, Vec<String>, String, u64)>,
 }
 
+/// The areas that are the main folder of a service: it owns nothing above.
+fn mains<'a>(areas: &[(&'a Path, BTreeSet<&'a str>)]) -> BTreeSet<&'a Path> {
+    areas
+        .iter()
+        .filter(|(path, stacks)| {
+            stacks.iter().any(|stack| {
+                !areas
+                    .iter()
+                    .any(|(up, of)| up != path && path.starts_with(up) && of.contains(stack))
+            })
+        })
+        .map(|(path, _)| *path)
+        .collect()
+}
+
+/// Whether a folder may be named: a main folder, or on the way to one. What
+/// lies below a main folder is not, unless it is one itself.
+fn named(path: &Path, mains: &BTreeSet<&Path>) -> bool {
+    mains.contains(path)
+        || (mains.iter().any(|m| m.starts_with(path)) && !mains.iter().any(|m| path.starts_with(m)))
+}
+
 impl Night {
     fn folders(&self) -> BTreeMap<&str, u64> {
         self.disks
@@ -343,50 +328,50 @@ impl Night {
             .flat_map(|d| d.folders.iter().map(|(p, b)| (p.as_str(), *b)))
             .collect()
     }
+
+    /// Drops every name that must not be kept.
+    fn clean(&mut self) {
+        let areas = std::mem::take(&mut self.areas);
+        let list: Vec<(&Path, BTreeSet<&str>)> = areas
+            .iter()
+            .map(|(p, s, ..)| (Path::new(p), s.iter().map(String::as_str).collect()))
+            .collect();
+        let mains = mains(&list);
+        for disk in &mut self.disks {
+            let root = disk.root.clone();
+            disk.folders
+                .retain(|(p, _)| *p == root || named(Path::new(p), &mains));
+        }
+        self.areas = areas
+            .iter()
+            .filter(|a| mains.contains(Path::new(&a.0)))
+            .cloned()
+            .collect();
+    }
 }
 
 fn signed(bytes: u64) -> i64 {
     i64::try_from(bytes).unwrap_or(i64::MAX)
 }
 
-/// The deepest folder that explains most of a change.
-fn grew(path: &str, new: &BTreeMap<&str, u64>, old: &BTreeMap<&str, u64>) -> Option<(String, i64)> {
-    let change = |p: &str| Some(signed(*new.get(p)?) - signed(*old.get(p)?));
-    let mut at = path.to_owned();
-    let mut by = change(path)?;
-    loop {
-        let front = format!("{}/", at.trim_end_matches('/'));
-        let next = new
-            .range(front.as_str()..)
-            .take_while(|(p, _)| p.starts_with(&front))
-            .filter(|(p, _)| !p[front.len()..].contains('/'))
-            .filter_map(|(p, bytes)| {
-                // A folder that was too small to be listed yesterday looks
-                // new; it is only if its parent grew by all of it.
-                let by = change(p).or_else(|| Some(signed(*bytes)).filter(|b| *b <= by))?;
-                Some(((*p).to_owned(), by))
-            })
-            .max_by_key(|(_, by)| *by);
-        match next {
-            Some((p, more)) if by > 0 && more >= by / 5 * 3 => (at, by) = (p, more),
-            _ => return Some((at, by)),
-        }
-    }
-}
-
 /// Walks over the disks.
 fn walk(env: &Env<'_>, areas: &[Area]) -> Result<(Vec<Disk>, BTreeMap<PathBuf, u64>)> {
     let root = env.paths.root();
-    let mut mounts = vec![("system", PathBuf::from("/"), 7)];
+    let mut mounts = vec![("system", PathBuf::from("/"))];
     let data = env.paths.data_mount().map(|m| shown(root, &m));
-    mounts.extend(data.map(|m| ("data", m, 5)));
-    // The folders of a Borg repository are numbers.
-    mounts.push(("backup", shown(root, &env.paths.backup_mount()), 2));
+    mounts.extend(data.map(|m| ("data", m)));
+    mounts.push(("backup", shown(root, &env.paths.backup_mount())));
     let mut closed = mounted(root);
-    closed.extend(mounts.iter().map(|(_, m, _)| under(root, m)));
-    let wanted = areas.iter().map(|a| under(root, &a.path)).collect();
+    closed.extend(mounts.iter().map(|(_, m)| under(root, m)));
+    // With the folders above, which lead to them on the page.
+    let wanted = areas
+        .iter()
+        .flat_map(|a| a.path.ancestors())
+        .chain(mounts.iter().map(|(_, m)| m.as_path()))
+        .map(|p| under(root, p))
+        .collect();
     let (mut disks, mut sizes) = (Vec::new(), BTreeMap::new());
-    for (id, mount, depth) in mounts {
+    for (id, mount) in mounts {
         let top = under(root, &mount);
         let asked = if id == "system" { &mount } else { &top };
         let Some((used, all)) = stacks::disk(env, asked) else {
@@ -401,19 +386,24 @@ fn walk(env: &Env<'_>, areas: &[Area]) -> Result<(Vec<Disk>, BTreeMap<PathBuf, u
             wanted: &wanted,
             sizes: BTreeMap::new(),
             links: HashSet::new(),
-            small: SMALL.max(used / 500),
         };
-        let node = walk.folder(&top, meta.blocks() * 512, depth)?;
-        sizes.extend(walk.sizes.into_iter().map(|(p, b)| (shown(root, &p), b)));
-        let mut folders = Vec::new();
-        flat(node, &mount, &mut folders);
+        walk.folder(&top, meta.blocks() * 512)?;
+        let seen: BTreeMap<PathBuf, u64> = walk
+            .sizes
+            .into_iter()
+            .map(|(p, b)| (shown(root, &p), b))
+            .collect();
         disks.push(Disk {
             id: id.to_owned(),
             root: mount.display().to_string(),
             used,
             all,
-            folders,
+            folders: seen
+                .iter()
+                .map(|(p, b)| (p.display().to_string(), *b))
+                .collect(),
         });
+        sizes.extend(seen);
     }
     Ok((disks, sizes))
 }
@@ -555,14 +545,73 @@ pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
             bytes,
         ));
     }
+    night.clean();
     keep(env, store, &night, &sums)?;
-    let (summary, map) = compare(store, &night)?;
+    publish(env, store, &night)
+}
+
+/// Writes what the page shows of the newest night.
+fn publish(env: &Env<'_>, store: &Store, night: &Night) -> Result<()> {
+    let (summary, map) = compare(store, night)?;
     store.put(KEPT, &summary.to_string())?;
     fs::create_dir_all(dir(env.paths))?;
     write_public(
         &dir(env.paths).join("space.json"),
         map.to_string().as_bytes(),
     )
+}
+
+/// Takes the names below the main folders out of what 0.15.0 kept (V-359),
+/// once; what the page got is written anew.
+///
+/// # Errors
+/// The database or the file cannot be written.
+pub fn forget_names(env: &Env<'_>, store: &Store) -> Result<()> {
+    if store.get(CLEAN).is_some() {
+        return Ok(());
+    }
+    // What is replaced is also overwritten in the file.
+    store
+        .db
+        .pragma_update(None, "secure_delete", "ON")
+        .map_err(failed)?;
+    let kept = rows(
+        store,
+        "SELECT day FROM pack WHERE kind = ?1 ORDER BY day",
+        &[&PACK],
+        1,
+    )?;
+    let step = store.db.unchecked_transaction().map_err(failed)?;
+    let mut newest = None;
+    for day in kept.iter().filter_map(|r| r[0].as_i64()) {
+        if let Some(mut old) = night(store, day, day + 1, true) {
+            old.clean();
+            let text = serde_json::to_vec(&old).map_err(|e| Error::failure(e.to_string()))?;
+            step.execute(
+                "UPDATE pack SET data = ?3 WHERE kind = ?1 AND day = ?2",
+                params![PACK, day, pack::press(&text)?],
+            )
+            .map_err(failed)?;
+            newest = Some(old);
+        } else {
+            // Nobody can read it, but names may be in it.
+            step.execute(
+                "DELETE FROM pack WHERE kind = ?1 AND day = ?2",
+                params![PACK, day],
+            )
+            .map_err(failed)?;
+        }
+    }
+    step.commit().map_err(failed)?;
+    if let Some(newest) = &newest {
+        publish(env, store, newest)?;
+    }
+    store.put(CLEAN, "1")?;
+    // The log of the database still holds the old pages.
+    store
+        .db
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .map_err(failed)
 }
 
 fn disk_of<'a>(disks: &'a [Disk], path: &Path) -> Option<&'a str> {
@@ -668,7 +717,10 @@ fn compare(store: &Store, new: &Night) -> Result<(Value, Value)> {
                 new.areas
                     .iter()
                     .filter(|(_, stacks, kind, _)| kind != "shared" && stacks.contains(&id))
-                    .filter_map(|(path, ..)| grew(path, &folders, &old))
+                    .filter_map(|(path, ..)| {
+                        let path = path.as_str();
+                        Some((path, signed(*folders.get(path)?) - signed(*old.get(path)?)))
+                    })
                     .max_by_key(|(_, by)| *by)
                     .filter(|(_, by)| *by >= JUMP)
             });
@@ -789,21 +841,113 @@ mod tests {
         assert_eq!(of("/opt/x/app/log"), "app");
     }
 
+    /// A night as 0.15.0 kept it, with names below the main folders.
+    fn old_night(at: i64, bytes: u64) -> Night {
+        let folder = |p: &str, b| (p.to_owned(), b);
+        Night {
+            at,
+            disks: vec![Disk {
+                id: "data".to_owned(),
+                root: "/mnt/data".to_owned(),
+                used: bytes,
+                all: 2 * bytes,
+                folders: vec![
+                    folder("/mnt/data", bytes),
+                    folder("/mnt/data/private", 7),
+                    folder("/mnt/data/apps", bytes),
+                    folder("/mnt/data/apps/cloud", bytes),
+                    folder("/mnt/data/apps/cloud/anna", bytes),
+                    folder("/mnt/data/apps/cloud/anna/up", 5),
+                    folder("/mnt/data/apps/cloud/db", 5),
+                ],
+            }],
+            areas: vec![
+                (
+                    "/mnt/data/apps/cloud".to_owned(),
+                    vec!["cloud".to_owned()],
+                    "data".to_owned(),
+                    bytes,
+                ),
+                (
+                    "/mnt/data/apps/cloud/anna/up".to_owned(),
+                    vec!["cloud".to_owned(), "sync".to_owned()],
+                    "shared".to_owned(),
+                    5,
+                ),
+                (
+                    "/mnt/data/apps/cloud/db".to_owned(),
+                    vec!["cloud".to_owned()],
+                    "db".to_owned(),
+                    5,
+                ),
+            ],
+        }
+    }
+
     #[test]
-    fn a_jump_names_the_deepest_folder_that_explains_it() {
-        let old = BTreeMap::from([("/d", 100), ("/d/a", 50), ("/d/a/x", 40), ("/d/b", 40)]);
-        let new = BTreeMap::from([
-            ("/d", 1100),
-            ("/d/a", 1040),
-            ("/d/a/new", 900),
-            ("/d/a/x", 45),
-            ("/d/b", 45),
-        ]);
-        assert_eq!(grew("/d", &new, &old), Some(("/d/a/new".to_owned(), 900)));
-        // A folder that is only listed for the first time did not grow.
-        let new = BTreeMap::from([("/d", 110), ("/d/a", 50), ("/d/c", 80)]);
-        assert_eq!(grew("/d", &new, &old), Some(("/d".to_owned(), 10)));
-        assert_eq!(grew("/none", &new, &old), None);
+    fn only_main_folders_and_the_way_to_them_have_a_name() {
+        let mut night = old_night(NOW, 100);
+        night.clean();
+        let names: Vec<&str> = night.disks[0].folders.iter().map(|f| &*f.0).collect();
+        assert_eq!(
+            names,
+            [
+                "/mnt/data",
+                "/mnt/data/apps",
+                "/mnt/data/apps/cloud",
+                // The main folder of another service.
+                "/mnt/data/apps/cloud/anna/up",
+            ]
+        );
+        let names: Vec<&str> = night.areas.iter().map(|a| &*a.0).collect();
+        assert_eq!(
+            names,
+            ["/mnt/data/apps/cloud", "/mnt/data/apps/cloud/anna/up"]
+        );
+    }
+
+    #[test]
+    fn names_that_were_kept_go_and_sizes_stay() {
+        let b = Bench::new();
+        let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+        let zone = jiff::tz::TimeZone::UTC;
+        let settings = super::super::Settings::default();
+        let env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now: NOW,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        for (at, bytes) in [(NOW - DAY, 1_000_000_000), (NOW, 3_000_000_000)] {
+            let mut night = old_night(at, bytes);
+            // Without the second service, so that no name of it stays.
+            night.areas.remove(1);
+            let sums = BTreeMap::from([(("cloud".to_owned(), "data"), bytes)]);
+            keep(&Env { now: at, ..env }, &store, &night, &sums).unwrap();
+        }
+        store.put(KEPT, "{\"folder\":\"anna\"}").unwrap();
+        b.write("var/lib/axiom/web/space.json", "anna");
+        forget_names(&env, &store).unwrap();
+        for at in [NOW - DAY, NOW] {
+            let day = at - at.rem_euclid(DAY);
+            let text = serde_json::to_string(&night(&store, day, day + 1, true).unwrap()).unwrap();
+            assert!(text.contains("apps/cloud"), "{text}");
+            assert!(
+                !text.contains("anna") && !text.contains("private"),
+                "{text}"
+            );
+        }
+        assert!(!b.read("var/lib/axiom/web/space.json").contains("anna"));
+        // The jump names the main folder.
+        assert_eq!(
+            read(&store)["services"][0]["folder"],
+            json!(["/mnt/data/apps/cloud", 2_000_000_000])
+        );
     }
 
     #[test]
@@ -850,7 +994,15 @@ mod tests {
         assert_eq!(again["before"], NOW);
         let map: Value = serde_json::from_str(&b.read("var/lib/axiom/web/space.json")).unwrap();
         assert_eq!(map["disks"][0]["id"], "system");
+        assert_eq!(map["areas"].as_array().unwrap().len(), 1);
         assert_eq!(map["areas"][0][0], "/opt/docker/shop");
+        let named: Vec<&str> = map["disks"][0]["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f[0].as_str())
+            .collect();
+        assert_eq!(named, ["/", "/opt", "/opt/docker", "/opt/docker/shop"]);
         // Without Docker nothing is kept: half a sum would look like a loss.
         b.route_exit(image, 1, "");
         assert!(measured(&b, NOW + 2 * DAY).is_err());

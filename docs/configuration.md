@@ -265,7 +265,7 @@ The monitor fetches the file once a day and reports a differing `image:` line (n
 
 ## Web cockpit (`[web]`)
 
-Off by default, only for the role `server`. Every minute the job `web` of `axiom schedule` writes a page and its data to `/var/lib/axiom/web`; the reverse proxy serves this directory as plain files. AXIOM opens no port. **Whoever can open the page sees how the server is built and who visits it: put it behind a login with a second factor.** Requests and measurements are kept for good (addresses of strangers whole for 90 days, then only their network) in `/var/lib/axiom/web.db`, days older than ten packed, expect about 50 MB for the last days and below 0.1 GB a year; days since the beginning are in `long.json`. The job `web-space` measures once a night who uses the space and writes the large folders with their names to `space.json`.
+Off by default, only for the role `server`. Every minute the job `web` of `axiom schedule` writes a page and its data to `/var/lib/axiom/web`; the reverse proxy serves this directory as plain files. AXIOM opens no port. **Whoever can open the page sees how the server is built and who visits it: put it behind a login with a second factor.** Requests and measurements are kept for good (addresses of strangers whole for 90 days, then only their network) in `/var/lib/axiom/web.db`, days older than ten packed, expect about 50 MB for the last days and below 0.1 GB a year; days since the beginning are in `long.json`. The job `web-space` measures once a night who uses the space and writes the main folder of every service to `space.json`; nothing below it is named anywhere.
 
 ```toml
 [web]
