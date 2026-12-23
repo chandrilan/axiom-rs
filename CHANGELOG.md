@@ -2,6 +2,14 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.10.4 (2026-12-23)
+
+### Changed
+- **Versions:** A new version of a watched program is no problem any more: `axiom monitor status` lists it under `new-versions` without the words of the release notes, the message is called "Versions: ..." and an installed update needs no all-clear. (V-320)
+
+### Fixed
+- **Versions:** After an update of AXIOM the newest versions are fetched again; until now a wrong one read by the old version ("Element Web: 2 is out") stayed for up to a day and the menu of a page as release notes until the next release. (V-321)
+
 ## 0.10.3 (2026-12-23)
 
 ### Before the update

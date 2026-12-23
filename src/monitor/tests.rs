@@ -1801,7 +1801,9 @@ fn version_findings_go_out_on_their_own_and_do_not_mix_with_alarms() {
         versions.2
     );
     assert!(!versions.2.contains("disk"), "{}", versions.2);
-    // Recovery of a version finding goes to the same room.
+    assert_eq!(versions.1, "Versions: immich update, synapse update");
+    assert!(versions.2.contains("\nVersions:\n"), "{}", versions.2);
+    // V-320: an installed update needs no all-clear.
     let eval = store.evaluate(
         &[CheckResult::ok("versions:immich:update")],
         &settings,
@@ -1809,7 +1811,8 @@ fn version_findings_go_out_on_their_own_and_do_not_mix_with_alarms() {
         &redact,
     );
     reporter(NOW + 600).report(&mut store, &eval);
-    assert_eq!(bench.notify.sent().last().unwrap().0, Level::Versions);
+    assert_eq!(bench.notify.sent().len(), 2);
+    assert!(!store.entries().contains_key("versions:immich:update"));
 }
 
 const DISK_STATS: &str = "{\"__header\":{\"version\":\"1\"},\"device-stats\":[{\"device\":\"/dev/sda1\",\"devid\":1,\"write_io_errs\":0,\"read_io_errs\":0,\"flush_io_errs\":0,\"corruption_errs\":0,\"generation_errs\":0}]}";
@@ -2117,6 +2120,28 @@ fn a_failed_job_names_its_reason_and_a_repaired_configuration_is_no_failure() {
     );
     crate::jobresult::record(&b.paths, "storage-pull", end(true), NOW - 60);
     assert!(find(&run_checks(&b, false), "job:storage-pull").ok);
+}
+
+#[test]
+fn a_new_version_is_no_problem_in_the_status() {
+    // V-320, with the finding of the server of 2026-12-23.
+    let b = server();
+    let detail = "PostgreSQL: 19.0 is out (running 18, reported at 'major'): https://www.postgresql.org/docs/release/ - PostgreSQL: Release Notes Home";
+    b.write(
+        "var/lib/axiom/monitor-state.tsv",
+        &format!(
+            "versions:postgres:update\t9\t{0}\t{0}\t{0}\t{0}\t{detail}\n",
+            NOW - 60
+        ),
+    );
+    let text = monitor::status(&b.paths, &berlin(), NOW);
+    assert!(text.contains("monitor-open-problems: none\n"), "{text}");
+    assert!(
+        text.contains("new-versions: 1\n  PostgreSQL: 19.0 is out (running 18, reported at 'major'): https://www.postgresql.org/docs/release/\n"),
+        "{text}"
+    );
+    let lines = checks::dry_run_lines(&[CheckResult::fail_now("versions:x:update", "2 is out")]);
+    assert!(lines[0].starts_with("[note]"), "{lines:?}");
 }
 
 #[test]

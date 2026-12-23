@@ -51,6 +51,20 @@ fn is_news(key: &str) -> bool {
     key.starts_with(VERSIONS_PREFIX) || key.starts_with("upstream:")
 }
 
+/// A newer version of a watched program: something to know, no problem
+/// (V-320).
+pub(super) fn is_new_version(key: &str) -> bool {
+    key.starts_with(VERSIONS_PREFIX) && key.ends_with(":update")
+}
+
+/// The finding of a new version without the words of the release notes.
+fn without_excerpt(detail: &str) -> &str {
+    let notes = detail.find("): ").unwrap_or(detail.len());
+    detail[notes..]
+        .find(" - ")
+        .map_or(detail, |at| &detail[..notes + at])
+}
+
 pub(crate) fn state_file(paths: &Paths, name: &str) -> PathBuf {
     paths.state_dir().join(name)
 }
@@ -335,6 +349,15 @@ fn join_keys(keys: &[String]) -> String {
         .collect()
 }
 
+fn subject_of(keys: &[String], versions: bool) -> String {
+    let keys = join_keys(keys);
+    if versions {
+        format!("Versions: {}", keys.replace("versions ", ""))
+    } else {
+        format!("Monitoring: {keys}")
+    }
+}
+
 /// A check whose failure explains others (V-101, V-163) and the keys that
 /// are only its consequences: with Docker down, every container, stack and
 /// endpoint fails too; without a successful nightly run, the age of every
@@ -448,7 +471,11 @@ impl Reporter<'_> {
             }
         };
         if !new.is_empty() {
-            body.push_str("\nNew problems:\n");
+            body.push_str(if versions {
+                "\nVersions:\n"
+            } else {
+                "\nNew problems:\n"
+            });
             for key in &new {
                 let e = &entries[*key];
                 let _ = writeln!(
@@ -508,7 +535,11 @@ impl Reporter<'_> {
             })
             .collect();
         if !others.is_empty() {
-            body.push_str("\nOther open problems:\n");
+            body.push_str(if versions {
+                "\nReported before:\n"
+            } else {
+                "\nOther open problems:\n"
+            });
             for (key, e) in others {
                 let _ = writeln!(body, "  - {}: {}", key.replace(':', " "), e.detail);
             }
@@ -520,7 +551,12 @@ impl Reporter<'_> {
     /// was delivered. The findings of the version watcher go out on their
     /// own, to their own room.
     pub fn report(&self, store: &mut Store, eval: &Evaluation) {
-        let (versions, rest): (Evaluation, Evaluation) = split_versions(eval);
+        let mut eval = eval.clone();
+        // V-320: an installed update needs no all-clear.
+        for key in eval.recovered.extract_if(.., |key| is_new_version(key)) {
+            store.close(&key, self.now);
+        }
+        let (versions, rest): (Evaluation, Evaluation) = split_versions(&eval);
         self.report_part(store, &rest, false);
         self.report_part(store, &versions, true);
     }
@@ -563,7 +599,7 @@ impl Reporter<'_> {
             let keys: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
             let (main, _) = split_follow_ups(&keys, &[]);
             let main: Vec<String> = main.into_iter().cloned().collect();
-            let subject = format!("Monitoring: {}", join_keys(&main));
+            let subject = subject_of(&main, versions);
             let body = self.alert_body(store, eval, versions);
             if self.deliver(alert_level, &subject, &body) {
                 for key in &eval.new {
@@ -687,7 +723,11 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
         _ => out.push_str("monitor-hold: none\n"),
     }
     out.push_str(&super::expect::status_line(paths, zone, now));
-    let open: Vec<_> = store.entries.iter().filter(|(_, e)| e.open()).collect();
+    let (news, open): (Vec<_>, Vec<_>) = store
+        .entries
+        .iter()
+        .filter(|(_, e)| e.open())
+        .partition(|(key, _)| is_new_version(key));
     let pending = store.entries.values().filter(|e| e.alerted == 0).count();
     let watched = store.entries.values().filter(|e| e.recovered > 0).count();
     if open.is_empty() {
@@ -736,6 +776,12 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
         lines.sort();
         for line in lines {
             let _ = writeln!(out, "{line}");
+        }
+    }
+    if !news.is_empty() {
+        let _ = writeln!(out, "new-versions: {}", news.len());
+        for (_, e) in news {
+            let _ = writeln!(out, "  {}", without_excerpt(&e.detail));
         }
     }
     if watched > 0 {

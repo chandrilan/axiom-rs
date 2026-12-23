@@ -428,6 +428,8 @@ pub fn dry_run_lines(results: &[CheckResult]) -> Vec<String> {
         .map(|r| {
             let mark = if r.ok {
                 crate::ui::Mark::Ok
+            } else if super::state::is_new_version(&r.key) {
+                crate::ui::Mark::Note
             } else {
                 crate::ui::Mark::Fail
             };

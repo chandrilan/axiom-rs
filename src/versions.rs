@@ -86,10 +86,18 @@ fn epoch(cache: &BTreeMap<String, String>, key: &str) -> Option<i64> {
     cache.get(key)?.parse().ok()
 }
 
-/// True once the newest versions are a day old (or were never fetched).
+/// Whether this version of AXIOM filled the cache. What an older one read may
+/// be wrong in a way that is repaired by now (V-321).
+fn own(cache: &BTreeMap<String, String>) -> bool {
+    cache.get("axiom").is_some_and(|v| v == crate::version())
+}
+
+/// True once the newest versions are a day old, were never fetched or were
+/// read by another version of AXIOM.
 #[must_use]
 pub fn due(paths: &Paths, now: i64) -> bool {
-    epoch(&read_cache(paths), "checked_at").is_none_or(|t| now - t >= DAY || t > now)
+    let cache = read_cache(paths);
+    !own(&cache) || epoch(&cache, "checked_at").is_none_or(|t| now - t >= DAY || t > now)
 }
 
 /// Fetches the newest version of every component into the cache. A failed
@@ -112,7 +120,8 @@ pub fn refresh(
             .map(|h| h.join().ok().flatten())
             .collect()
     });
-    let mut text = format!("checked_at={now}\n");
+    let same_reader = own(&old);
+    let mut text = format!("checked_at={now}\naxiom={}\n", crate::version());
     for (component, found) in components.iter().zip(&fetched) {
         let id = &component.id;
         let since = epoch(&old, &format!("since.{id}")).unwrap_or(now);
@@ -122,7 +131,10 @@ pub fn refresh(
                 let _ = writeln!(text, "ok.{id}={now}\nlatest.{id}={}", version.text);
                 let before = old.get(&format!("latest.{id}"));
                 // The release notes are read once per new version.
-                let excerpt = match (&component.notes, before.is_some_and(|b| *b == version.text)) {
+                let excerpt = match (
+                    &component.notes,
+                    same_reader && before.is_some_and(|b| *b == version.text),
+                ) {
                     (Some(_), true) => old.get(&format!("excerpt.{id}")).cloned(),
                     (Some(notes), false) => source::excerpt(
                         runner,
@@ -431,6 +443,26 @@ mod tests {
         // A removed example is not an error: it comes back.
         fs::remove_file(&mine).unwrap();
         assert!(install_examples(&b.paths).unwrap()[0].contains("created"));
+    }
+
+    #[test]
+    fn what_another_version_of_axiom_read_is_fetched_again() {
+        // Server 2026-12-23: "Element Web: 2 is out" (the tag of a module) and
+        // the menu of a page stayed after the update that had repaired both.
+        let b = Bench::new();
+        let write = |axiom: &str| {
+            b.write(
+                "var/lib/axiom/versions-cache",
+                &format!("checked_at=1000\n{axiom}latest.x=2\n"),
+            );
+        };
+        write("");
+        assert!(due(&b.paths, 1060));
+        write("axiom=0.0.1\n");
+        assert!(due(&b.paths, 1060));
+        write(&format!("axiom={}\n", crate::version()));
+        assert!(!due(&b.paths, 1060));
+        assert!(due(&b.paths, 1000 + DAY));
     }
 
     fn row(id: &str, running: Option<&str>) -> (Row, Status) {
