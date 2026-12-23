@@ -240,6 +240,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
+| "job storage-pull ended with exit code 3" | Either another pull held the lock (for example one started by hand) or the configuration is invalid: `sudo axiom check`, `axiom history show --days 1 --grep offsite-pull` (V-310) |
 | Services are not up after the night | `axiom status`, then `axiom boot recover`; incident and evidence are in the state directory |
 | "Another AXIOM maintenance run is active" | `axiom status` shows the run; do not touch `/run/axiom/locks` by hand |
 | Nextcloud is off after the nightly run, `axiom aio status` says `stopped` | `sudo axiom start aio` (without updates), then `axiom aio status` and `axiom boot recover`. AXIOM starts AIO by itself after a failed AIO step; an unverified recovery keeps its run marker, and the next check tries again (three attempts per boot, a recovery started by hand gets a new budget) |

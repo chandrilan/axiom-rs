@@ -4,13 +4,17 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-310.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-314.
 
 ## Active
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-292 | New | Repository | **Publish:** history without secrets, names, domain and real installation data; fixtures with invented names; licence GPL-3.0-or-later; README for strangers; delete old branches; issues and Dependabot security updates on (operator 2026-12-22, before: off, interactions limited). | Operator 2026-12-22. | in progress (open, all by the operator: old commits deleted by GitHub support, no answer yet; then the switch to public) |
+| V-310 | Other behaviour | Schedule / Pi | **A busy job is not a failed job:** a scheduled `storage pull` (and every job with its own lock) that finds the lock held logs it and ends 0, without job result and alert. "Busy" gets an exit code of its own instead of 3, which already means "configuration". Makes the special mapping in `pull_exit` simpler. Real excerpt: `job storage-pull ended with exit code 3` while no new backup was due. | Incident 2026-12-22 (class: clashing runs). | open |
+| V-311 | Other behaviour | Monitor | Units that must be active depend on the role: a `storage-node` does not need `docker` (today `docker`, `cron`, `ssh` on every machine). | A Pi without Docker reports `service docker` for ever. | open |
+| V-312 | Other behaviour | Monitor | The finding of a failed job names the reason (the last error line of the run), not only the exit code and "`axiom history` and the incident folder". | For exit 3 there is no incident; the message explains nothing. | open |
+| V-313 | New | Pi / check | `axiom check` on the Pi warns if `unattended-upgrades.service` or `apt-daily-upgrade.timer` is enabled next to `storage-apt`; the installation text disables both (today only the timer). | Two apt updaters; the service was found in state `failed`. | open |
 
 ## Later
 
