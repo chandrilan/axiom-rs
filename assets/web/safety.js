@@ -13,7 +13,7 @@ const place = (ip, c) => [ip, from(c)].filter(Boolean).join(', ');
 // ---- ports
 const ports = S => {
   const P = S.ports, W = S.wanted;
-  if (!P) { text('ph', tr('Open ports')); text('pcap', tr('The Pi has not looked yet. It does so once a day, when there is nothing to fetch, and needs AXIOM 0.16.0.')); return put('plist') }
+  if (!P) { text('ph', tr('Open ports')); text('pcap', tr('The Pi has not looked yet. It does so once a day, when there is nothing to fetch, and needs AXIOM 0.15.0.')); return put('plist') }
   const all = [...new Set([...(P.v4 || []), ...(P.v6 || []), ...(W || [])])].sort((a, b) => a - b), is = p => [P.v4?.includes(p) && 'IPv4', P.v6?.includes(p) && 'IPv6'].filter(Boolean);
   const open = all.filter(p => is(p).length), more = W ? open.filter(p => !W.includes(p)) : [];
   text('ph', !W ? tr`${num(open.length)} ports are open` : more.length === 1 ? tr('One open port is not wanted') : more.length ? tr`${num(more.length)} open ports are not wanted` : tr('Only wanted ports are open'));
