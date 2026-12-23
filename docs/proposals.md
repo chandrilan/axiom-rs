@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-315.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-316.
 
 ## Active
 
@@ -16,6 +16,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-312 | Other behaviour | Monitor | The finding of a failed job names the reason (the last error line of the run), not only the exit code and "`axiom history` and the incident folder". | For exit 3 there is no incident; the message explains nothing. | open |
 | V-313 | New | Pi / check | `axiom check` on the Pi warns if `unattended-upgrades.service` or `apt-daily-upgrade.timer` is enabled next to `storage-apt`; the installation text disables both (today only the timer). | Two apt updaters; the service was found in state `failed`. | open |
 | V-314 | Other behaviour | Monitor | A check that no longer exists (removed by an update or from the configuration) is closed at the next run, instead of staying under "Other open problems" with its old text for up to seven days (today only `health:` and `script:` are closed). The special list of dynamic prefixes becomes obsolete. | After an update the Pi still reported `pi:reboot-required`, a check removed with V-263. | open |
+| V-315 | Other behaviour | Schedule / monitor | A scheduled job that ends on an invalid configuration (exit 3) alerts only if it is still invalid at the next monitor run or job start, so that editing `config.toml` does not raise a job failure; a lasting error still alerts. | One start while the file was being edited (duplicate key) was reported as a failed `storage-pull`. | open |
 
 ## Later
 
