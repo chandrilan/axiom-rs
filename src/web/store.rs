@@ -163,6 +163,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS jobrun (
                  job TEXT NOT NULL, start INTEGER NOT NULL, ended INTEGER NOT NULL,
                  code INTEGER NOT NULL, PRIMARY KEY (job, start)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS dbsize (
+                 t INTEGER NOT NULL, c TEXT NOT NULL, db TEXT NOT NULL, tab TEXT NOT NULL,
+                 bytes INTEGER NOT NULL, PRIMARY KEY (c, t, db, tab)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pos (
                  file TEXT PRIMARY KEY, inode INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",

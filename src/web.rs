@@ -8,6 +8,7 @@
 pub mod backups;
 pub mod caddy;
 pub mod country;
+pub mod databases;
 pub mod door;
 pub mod feed;
 pub mod gate;
@@ -48,6 +49,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("scene.js", include_bytes!("../assets/web/scene.js")),
     ("axiom.js", include_bytes!("../assets/web/axiom.js")),
     ("backups.js", include_bytes!("../assets/web/backups.js")),
+    ("databases.js", include_bytes!("../assets/web/databases.js")),
     ("world.js", include_bytes!("../assets/web/world.js")),
     ("world.json", include_bytes!("../assets/web/world.json")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),
@@ -328,6 +330,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let land = country::read(env);
     let log = caddy::follow(env, &store, &found, &places)?;
     sample::record(env, &store, &found)?;
+    databases::record(env, &store, &found)?;
     store.summarize(env.now, env.zone)?;
     pack::tidy(&store, env.now)?;
     pack::anonymize(&store, env.now)?;

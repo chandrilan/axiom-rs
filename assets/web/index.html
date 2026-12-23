@@ -68,6 +68,7 @@
 <section class="wrap" id="copies" data-v="night"><div class="head"><div><h2 id="coh">Copies</h2><p>Where every service lies and how old each copy is. The second copy holds what was in the backup when its fetch began.</p></div><div class="facts" id="cofacts"></div></div>
 <div class="scroll"><table class="copies"><thead><tr><th>Service</th><th>Original, backup, second copy</th><th>Size</th><th>New</th><th>Since the night before</th><th>Away</th><th>Read back</th></tr></thead><tbody id="colist"></tbody></table></div><p id="conote" class="dim gapless"></p></section>
 <section class="wrap" id="storage" data-v="storage"><div class="head"><div><h2 id="sh">Storage</h2><p>Used space in percent, measured every night, with a forecast where a disk grows steadily.</p></div></div><div id="disks"></div></section>
+<section class="wrap" id="dbs" data-v="storage"><div class="head"><div><h2 id="dbh">Databases</h2><p id="dbcap"></p></div></div><div id="dblist"></div></section>
 <section class="wrap" id="ramw" data-v="machine"><div class="head"><div><h2 id="rh">RAM</h2><p>Working memory, not space on the disks. The kernel uses what is free for files and gives it back at once.</p></div></div><div id="rbar"></div><ul class="rows" id="rlist"></ul></section>
 <section class="wrap" id="longm" data-v="machine"><div class="head"><div><h2>The server over months</h2><p>Average of every day, the lighter area shows the lowest and highest minute.</p></div></div><div id="lms"></div></section>
 <section class="wrap" id="machine" data-v="machine"><h2>Versions</h2><ul class="rows two" id="versions"></ul>
@@ -87,5 +88,6 @@
 <script src="world.js"></script>
 <script src="axiom.js"></script>
 <script src="backups.js"></script>
+<script src="databases.js"></script>
 </body>
 </html>

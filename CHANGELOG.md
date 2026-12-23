@@ -7,6 +7,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 - **Web:** Every service with its copies: original, backup, second copy with the age of each, size, what the last night added, change to the night before, how long it was away, and how long reading everything back would take. Sizes and times begin with the first night after the update. (V-345)
 - **Web:** The film of the night shows which services are away. (V-345)
+- **Web:** Databases (PostgreSQL, MariaDB, MySQL, Redis, Valkey): size of each over time with its ten largest tables, once a day; connections and their limit every 15 minutes. Asked inside the container with the access it has there; no password leaves it. (V-342)
 - **History:** Events `svc` (a project was stopped, is back) and `arc` (one archive with its sizes). (V-345)
 
 ## 0.14.0 (2026-12-23)

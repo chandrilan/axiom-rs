@@ -466,13 +466,13 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
     let start = env.now - env.now.rem_euclid(900) - DAY + 900;
     let series = rows(
         store,
-        "SELECT k, (t - ?1) / 900, AVG(v) FROM sample WHERE t >= ?1 GROUP BY 1, 2",
+        "SELECT k, (t - ?1) / 900, AVG(v) FROM sample WHERE t >= ?1 AND k NOT LIKE 'conn:%' GROUP BY 1, 2",
         &[&start],
         3,
     )?;
     let newest = rows(
         store,
-        "SELECT k, v FROM sample WHERE t = (SELECT MAX(t) FROM sample)",
+        "SELECT k, v FROM sample WHERE t = (SELECT MAX(t) FROM sample) AND k NOT LIKE 'conn:%'",
         &[],
         2,
     )?;
@@ -481,7 +481,7 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
         store,
         "SELECT k, MIN(v), MAX(v), COUNT(*) FROM (
              SELECT k, v, PERCENT_RANK() OVER (PARTITION BY k ORDER BY v) AS place
-             FROM sample WHERE t >= ?1 AND t % 300 < 60)
+             FROM sample WHERE t >= ?1 AND t % 300 < 60 AND k NOT LIKE 'conn:%')
          WHERE place BETWEEN 0.02 AND 0.98 GROUP BY k",
         &[&(env.now - 7 * DAY)],
         4,
@@ -523,7 +523,7 @@ pub fn long(env: &Env<'_>, store: &Store) -> Result<Value> {
     let size =
         |name: &str| std::fs::metadata(env.paths.state_dir().join(name)).map_or(0, |m| m.len());
     Ok(
-        json!({"at": env.now, "days": days, "lines": lines, "bytes": size("web.db") + size("history.db")}),
+        json!({"at": env.now, "days": days, "lines": lines, "databases": super::databases::long(store)?, "bytes": size("web.db") + size("history.db")}),
     )
 }
 
@@ -588,6 +588,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "measured": measured(env, store)?,
         "pulse": pulse(env, store)?,
         "outside": seen.outside,
+        "databases": super::databases::read(env, store, found)?,
     }))
 }
 
