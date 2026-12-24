@@ -24,7 +24,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **CI:** Only the last job of a release may write; actions and the compiler of the release are pinned, Dependabot proposes newer ones once a month. (V-371)
 - **CI:** The scripts of the cockpit are checked, and every page is opened in a real browser with invented data. (V-372)
 - **CI:** A release is signed only if the scenarios with real programs passed for the same program; otherwise they run first. (V-373)
-- **CI:** The check and the builds of a release can run on an own machine (input `runner`); scenarios and signature stay at GitHub. (V-376)
+- **CI:** A release can run on an own machine (input `runner`), the signature too; the scenarios stay at GitHub. (V-376)
 - **Tests:** The scenarios no longer look for the file with single log errors that 0.10.3 removed. (V-319)
 
 ## 0.16.0 (2026-12-24)

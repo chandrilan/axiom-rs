@@ -13,7 +13,7 @@ on:
         description: "Version X.Y.Z (must match Cargo.toml)"
         required: true
       runner:
-        description: "Where check and builds run (V-376); scenarios and signature always at GitHub"
+        description: "Where everything but the scenarios runs, the signature too (V-376); own machine only while the repository is private"
         type: choice
         options: [ubuntu-latest, self-hosted]
         default: ubuntu-latest
@@ -118,7 +118,7 @@ jobs:
   # programs. They take 24 minutes, so a run counts as long as the program
   # behind it is the same; the cockpit and the version number do not matter.
   proven:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -129,6 +129,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: The programs of the last job are there (own machine)
+        run: command -v gh && command -v openssl
       - id: look
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,7 +154,7 @@ jobs:
     # reviewer is optional (operator 2026-12-21: GitHub offers none for a
     # private repository of a free account; the check of V-218 is gone).
     environment: release
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,14 +175,15 @@ jobs:
           AXIOM_SIGNING_KEY: ${{ secrets.AXIOM_SIGNING_KEY }}
         run: |
           [ -n "$AXIOM_SIGNING_KEY" ] || { echo "AXIOM_SIGNING_KEY is not set (docs/operations.md, Setting up the release key)" >&2; exit 1; }
+          umask 077
           key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
           printf '%s\n' "$AXIOM_SIGNING_KEY" > "$key"
           for name in axiom-x86_64 axiom-aarch64; do
             [ -s "dist/$name" ] || { echo "dist/$name is missing" >&2; exit 1; }
             openssl pkeyutl -sign -rawin -inkey "$key" -in "dist/$name" -out "dist/$name.sig"
             [ "$(wc -c < "dist/$name.sig")" -eq 64 ]
           done
-          rm -f "$key"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
