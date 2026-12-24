@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-369.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-370.
 
 ## Active
 
@@ -20,6 +20,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-366 | New | Web | **Activity of the databases on the map and in the film:** once a minute the counters the databases keep anyway (PostgreSQL `pg_stat_database`, MariaDB `Questions`, Redis/Valkey `total_commands_processed`), shown as queries per second and as points between service and database in that rhythm. No single queries and no texts of them. | Operator 2026-12-23 asked for it. One `docker exec` per database and minute; single queries would need a log of every statement, which costs much and holds contents. | open |
 | V-367 | Behaviour | Web | **Requests of the server itself get an origin of their own on the map** instead of coming from "At home". | They are told apart already (`server`) and can be left out on the page "Traffic", but the map and its numbers count them as home. | open |
 | V-368 | New | Web | **Play any of the last nights,** not only the newest. | Idea from V-365; a night that went wrong is the one worth watching. | open |
+| V-369 | New | AIO / CLI | **`axiom restart aio\|services\|all`:** stop, apply the Compose file again, start, in one command and under one lock. For AIO the Compose file of the master container is found through its label (`com.docker.compose.project.config_files`), `docker compose up -d` applies it, AXIOM waits until the master container answers, and AIO is started again even if applying the file failed. | Operator 2026-12-24: after a change to the configuration of the master container everything shall be loaded again quickly. Today that is `stop aio`, `docker compose up -d` and `start aio` by hand, and `start aio` refuses while the master container is still coming up. | open |
 | V-331 | Other implementation | Web | **Passkeys with RS256 too:** the second lock knows only ES256. Some Windows computers with an old TPM offer only RS256; there the code is the way in. | Noticed while building V-328; more code for a case that may not exist here. | open |
 
 ## Later
