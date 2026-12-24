@@ -1,0 +1,10 @@
+# Headscale: report every new minor version, because minor versions rename commands and settings.
+title = "Headscale"
+
+[[component]]
+notify = "minor"
+pattern = 'v(\d\S*)'
+notes = "https://github.com/juanfont/headscale/releases/tag/v{latest}"
+latest = { from = "github-release", repo = "juanfont/headscale" }
+# The image has no version label, so the version comes from the program in the container.
+running = { from = "command", program = "docker", args = ["exec", "headscale", "headscale", "version"] }

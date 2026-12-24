@@ -422,7 +422,7 @@ pub fn table(rows: &[(Row, Status)]) -> String {
 }
 
 /// The example files that ship with AXIOM (name, text).
-const EXAMPLES: [(&str, &str); 9] = [
+const EXAMPLES: [(&str, &str); 10] = [
     (
         "authelia.toml",
         include_str!("versions/examples/authelia.toml"),
@@ -433,6 +433,10 @@ const EXAMPLES: [(&str, &str); 9] = [
     (
         "element-web.toml",
         include_str!("versions/examples/element-web.toml"),
+    ),
+    (
+        "headscale.toml",
+        include_str!("versions/examples/headscale.toml"),
     ),
     ("immich.toml", include_str!("versions/examples/immich.toml")),
     (
@@ -500,10 +504,10 @@ mod tests {
     fn the_shipped_examples_are_valid_files() {
         let b = Bench::new();
         let lines = install_examples(&b.paths).unwrap();
-        assert_eq!(lines.len(), 9);
+        assert_eq!(lines.len(), 10);
         let loaded = spec::load(&b.paths);
         assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
-        assert_eq!(loaded.components.len(), 9);
+        assert_eq!(loaded.components.len(), 10);
     }
 
     #[test]

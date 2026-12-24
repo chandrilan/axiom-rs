@@ -425,6 +425,23 @@ mod tests {
     }
 
     #[test]
+    fn the_headscale_example_reads_the_real_output_and_release() {
+        let b = Bench::new();
+        let c = component(&b, include_str!("examples/headscale.toml"));
+        b.runner.route(
+            "docker exec headscale headscale version",
+            Output::exited(0, "headscale version v0.29.9\ncommit: 22e4ee9a40b2d2a2ed2c189c10465fbf2b197323\nbuild time: 2026-12-22T08:27:27Z\nbuilt with: go1.27.5 linux/amd64\n", ""),
+        );
+        let found = running(b.runner.as_ref(), &b.paths, &c).unwrap();
+        assert_eq!(found.text, "0.29.9");
+        b.runner.route(
+            "curl -fsSL --retry 2 --retry-delay 5 --retry-connrefused --max-time 30 --max-filesize 1048576 -o /dev/null -w %{url_effective} https://github.com/juanfont/headscale/releases/latest",
+            Output::exited(0, "https://github.com/juanfont/headscale/releases/tag/v0.29.9", ""),
+        );
+        assert_eq!(latest(b.runner.as_ref(), &c).unwrap().text, "0.29.9");
+    }
+
+    #[test]
     fn the_excerpt_starts_at_the_text_and_not_at_the_menu() {
         let runner = crate::exec::RoutedRunner::new();
         let page = "<html><body><header>Sign in</header><nav>Skip to content Products</nav><main><nav>Releases</nav><div class=\"markdown-body my-3\"><p>Fixes a bug.</p></div></main><footer>Terms</footer></body></html>";
