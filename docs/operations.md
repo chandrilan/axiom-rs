@@ -300,7 +300,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | The monitor status says "waiting for the first backup" | A service was added to the backup and no backup has begun since. Nothing to do; if the next one leaves it out, the alert comes |
 | A changed Compose file shall be loaded | `sudo axiom restart NAME` (one project), `services`, `aio` (with the file of the master container) or `all` |
 | The monitor reports `job:<name>` | The job ended with an error the last time (`job-result-<name>` in the state directory); the message names the reason, `axiom history` and the incidents show more; the next success clears it |
-| A single error in a container log right after the nightly restart | Usually a service it needs was not up yet. A single error does not alert, it is in the nightly report |
+| A single error in a container log right after the nightly restart | Usually a service it needs was not up yet. A single error appears in no message; `axiom monitor log-sample` shows it |
 | `axiom monitor log-sample` says "cannot read the log" | The message contains Docker's own error text |
 | `[[monitor.upstream]]` never reports anything | `axiom monitor run --dry-run` must show `upstream:NAME:image`; if there is only `…:fetch`, the file cannot be fetched |
 | A version is reported that is none ("2 is out") | A tag of a sub-project; set `pattern` for the component in `/etc/axiom/versions.d` |
