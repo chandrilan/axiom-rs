@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 /// The Compose project of Nextcloud AIO.
 pub(crate) const PROJECT: &str = "nextcloud-aio";
-const MASTER: &str = "nextcloud-aio-mastercontainer";
+pub(crate) const MASTER: &str = "nextcloud-aio-mastercontainer";
 const BORG: &str = "nextcloud-aio-borgbackup";
 const WATCHTOWER: &str = "nextcloud-aio-watchtower";
 const WATCHTOWER_LINE: &str =

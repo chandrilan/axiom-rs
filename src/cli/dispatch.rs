@@ -206,7 +206,7 @@ pub(super) fn dispatch(
         | ["updates", "run", "--only" | "--skip", _]
         | ["reboot", "evaluate" | "run"]
         | ["reboot", "run", "--test"]
-        | ["script", _] => root_command(&words, paths, owner, debug, clock, out, err),
+        | ["restart" | "script", _] => root_command(&words, paths, owner, debug, clock, out, err),
         ["backup", "coverage", "--ignore", path, reason] => finish(
             err,
             with_root_text(paths, owner, out, || {
@@ -692,6 +692,7 @@ pub(super) fn root_command(
                 })?;
                 ops::switch(&services, paths, clock, *verb == "start", target, out).map(|()| true)
             }
+            ["restart", what] => ops::restart(&services, paths, clock, what, out).map(|()| true),
             ["updates", "run", rest @ ..] => {
                 let kinds =
                     crate::updates::Kinds::parse(rest).map_err(crate::error::Error::usage)?;
@@ -742,7 +743,7 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["updates", "run"] => "updates-run".to_owned(),
         ["reboot", "run", ..] if !words.contains(&"--test") => "reboot-run".to_owned(),
         ["aio", "backup"] => "aio-backup".to_owned(),
-        [verb @ ("start" | "stop"), what] => format!("{verb}-{what}"),
+        [verb @ ("start" | "stop" | "restart"), what] => format!("{verb}-{what}"),
         ["apps", "update", ..] => "apps-update".to_owned(),
         ["boot", "recover"] => "boot-recover".to_owned(),
         ["timeshift", sub @ ("snapshot" | "setup"), ..] => format!("timeshift-{sub}"),

@@ -746,3 +746,34 @@ pub(super) fn tls(ctx: &Ctx, host: &str) -> CheckResult {
         CheckResult::ok(&key)
     }
 }
+
+/// Beginning of the key of a container that starts again and again.
+pub(crate) const RESTARTS: &str = "restarts:";
+/// Beginning of the key of a container that ran out of memory.
+pub(crate) const OOM: &str = "oom:";
+
+/// V-358: containers that fall over. Only the findings are listed.
+pub fn mishaps(ctx: &Ctx) -> Vec<CheckResult> {
+    if !crate::web::enabled(&ctx.paths) {
+        return Vec::new();
+    }
+    let (restarts, memory) = crate::web::server::falling(&ctx.paths, ctx.now);
+    let restarts = restarts.into_iter().map(|(name, n)| {
+        CheckResult::fail_now(
+            &format!("{RESTARTS}{name}"),
+            &format!("Docker started it again {n} times within an hour (docker logs {name})"),
+        )
+    });
+    let memory = memory.into_iter().map(|(name, n)| {
+        let times = if n == 1 {
+            "a process".to_owned()
+        } else {
+            format!("{n} processes")
+        };
+        CheckResult::fail_now(
+            &format!("{OOM}{name}"),
+            &format!("the kernel ended {times} because the memory was used up"),
+        )
+    });
+    restarts.chain(memory).collect()
+}

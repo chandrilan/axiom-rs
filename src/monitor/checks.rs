@@ -19,9 +19,9 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 pub(crate) use disk::accept as accept_disk_values;
-pub(crate) use files::file_epoch;
 pub(crate) use files::{HARD_RUN_LIMIT, borg_is_reading};
 pub use files::{RunKind, RunMarkerInfo, inspect_run_marker, inspect_run_marker_at};
+pub(crate) use files::{expected_archives, file_epoch, wanted_ports};
 
 /// Containers that must always run (Nextcloud AIO core), unless AIO is
 /// switched off.
@@ -209,6 +209,8 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("undelivered".into(), Box::new(files::undelivered)),
         ("tick".into(), Box::new(files::tick)),
         ("offsite-pull".into(), Box::new(files::offsite_pull)),
+        ("ports".into(), Box::new(files::open_ports)),
+        ("mishaps".into(), Box::new(system::mishaps)),
         ("timeshift".into(), Box::new(files::timeshift)),
         ("jobs".into(), Box::new(files::job_results)),
         ("health".into(), Box::new(files::health)),
@@ -339,7 +341,12 @@ fn collect_jobs(ctx: &Arc<Ctx>, independent_only: bool) -> Vec<CheckResult> {
 /// is gone now has ended, so it gets a passing result and the recovery is
 /// announced like any other. Each is `(key prefix, name of the job that
 /// reports them)`.
-const LISTED_WHILE_OPEN: [(&str, &str); 2] = [("health:", "health"), ("script:", "tick")];
+const LISTED_WHILE_OPEN: [(&str, &str); 4] = [
+    ("health:", "health"),
+    ("script:", "tick"),
+    (system::RESTARTS, "mishaps"),
+    (system::OOM, "mishaps"),
+];
 
 /// Adds a passing result for every tracked finding of
 /// [`LISTED_WHILE_OPEN`] that this run no longer reports.

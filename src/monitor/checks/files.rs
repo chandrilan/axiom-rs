@@ -417,16 +417,94 @@ fn apps_deferred(ctx: &Ctx) -> CheckResult {
     )
 }
 
+/// The names of the archives that a backup of this configuration makes;
+/// `None` if the configuration cannot be read.
+pub(crate) fn expected_archives(paths: &crate::paths::Paths) -> Option<Vec<String>> {
+    use crate::lists::{self, List};
+    let lists = crate::backup::Lists {
+        targets: lists::entries_quiet(paths, List::BackupTargets, false).ok()?,
+        compose: Vec::new(),
+        services: lists::service_defs_of(paths).ok()?,
+    };
+    Some(lists.expected_archives())
+}
+
+/// When the newest good backup began, by the id of its run.
+fn backup_began(ctx: &Ctx) -> Option<i64> {
+    let text = crate::kv::read(&ctx.paths.backup_success_file())?;
+    let stamp = crate::kv::field(&text, "run_id")?.split('-').next()?;
+    let local = jiff::civil::DateTime::strptime("%Y%m%dT%H%M%S", stamp).ok()?;
+    Some(
+        local
+            .to_zoned_datetime(ctx.zone.clone())
+            .ok()?
+            .timestamp()
+            .as_second(),
+    )
+}
+
+/// The ports `[web] ports` allows; `None` without the list or the cockpit.
+pub(crate) fn wanted_ports(paths: &crate::paths::Paths) -> Option<Vec<u16>> {
+    crate::web::settings_of(paths)
+        .ok()
+        .filter(|s| s.enabled)?
+        .ports
+}
+
+/// So old the look of the Pi may be; it looks once a day.
+const PORTS_MAX_DAYS: i64 = 3;
+
+/// V-357: from outside no port is open that `[web] ports` does not name.
+pub fn open_ports(ctx: &Ctx) -> Vec<CheckResult> {
+    let key = "ports:open";
+    let Some(wanted) = wanted_ports(&ctx.paths) else {
+        return Vec::new();
+    };
+    let limit = PORTS_MAX_DAYS * 86_400;
+    let Some(seen) = crate::offsite::OpenPorts::read(&ctx.paths) else {
+        let since =
+            crate::monitor::awaited::since(&ctx.paths, crate::monitor::awaited::PORTS, ctx.now);
+        return vec![if ctx.now - since <= limit {
+            CheckResult::ok(key)
+        } else {
+            CheckResult::fail_now(
+                key,
+                "the Pi never looked which ports are open from outside (web.ports is set)",
+            )
+        }];
+    };
+    let mut open: Vec<String> = Vec::new();
+    for (family, ports) in [("IPv4", &seen.v4), ("IPv6", &seen.v6)] {
+        for port in ports.iter().flatten().filter(|p| !wanted.contains(p)) {
+            open.push(format!("{port} ({family})"));
+        }
+    }
+    let age = ctx.now - seen.at;
+    vec![if !open.is_empty() {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "open from outside, but not in web.ports: TCP {}",
+                open.join(", ")
+            ),
+        )
+    } else if age > limit {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "the Pi looked at the open ports {} days ago for the last time",
+                age / 86_400
+            ),
+        )
+    } else {
+        CheckResult::ok(key)
+    }]
+}
+
 /// V-140: every archive the configuration expects was saved recently.
 fn archives_saved(ctx: &Ctx) -> Option<CheckResult> {
-    use crate::lists::{self, List};
     let key = "backup:archives";
-    let lists = crate::backup::Lists {
-        targets: lists::entries_quiet(&ctx.paths, List::BackupTargets, false).ok()?,
-        compose: Vec::new(),
-        services: lists::service_defs_of(&ctx.paths).ok()?,
-    };
-    let expected = lists.expected_archives();
+    let expected = expected_archives(&ctx.paths)?;
     if expected.is_empty() {
         return None;
     }
@@ -440,10 +518,18 @@ fn archives_saved(ctx: &Ctx) -> Option<CheckResult> {
     // is paused (or just was) is no alarm; a missing archive still is.
     let on_hold = paused(ctx, "nightly");
     let floor = pause_end(ctx, "nightly");
+    let began = backup_began(ctx);
     let late: Vec<String> = expected
         .iter()
         .filter_map(|name| match times.get(name) {
-            None => Some(format!("{name} (never)")),
+            // V-370: a new service waits for its first backup.
+            None => {
+                let since = crate::monitor::awaited::archive_since(&ctx.paths, name, ctx.now);
+                let left_out = began.is_some_and(|b| b > since);
+                let waited = ctx.now - since.max(floor);
+                let limit = ctx.options.limits.backup_max_hours * 3600;
+                (left_out || (!on_hold && waited > limit)).then(|| format!("{name} (never)"))
+            }
             Some(at) => match marker_age(ctx.now, (*at).max(floor)) {
                 Some(_) if on_hold => None,
                 Some(age) if age <= ctx.options.limits.backup_max_hours * 3600 => None,

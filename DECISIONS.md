@@ -10,7 +10,11 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **One list of files (V-044):** `registry::ITEMS` is the only description of all state files; a test searches the source for file names that are missing there.
 - **Same way for every role:** server and Pi use the same commands, configuration, status and message paths. A special path for one role needs a reason.
 - **Public repository (V-290 to V-292):** no personal values in the code, licence GPL-3.0-or-later (passed-on versions stay free). `tests/fixtures_no_secrets.rs` checks recordings of real machines; the workflow `secrets` runs `gitleaks` over the whole history at every push, also for documentation (V-291).
-
+- **Pinned, and renewed by Dependabot (V-371):** the signature proves only that the workflow signed a file, so what builds it is fixed: actions by commit, the compiler from PyPI by hash. A pin gets old, therefore Dependabot proposes newer versions once a month (security updates at once); nothing changes without somebody looking.
+- **Scenarios before the signature (V-373):** they take 24 minutes, so `scripts/real-tests-needed.sh` accepts an earlier run on `main` if nothing but the cockpit, the test files and the version number changed since.
+- **A new service waits for its first backup (V-370):** the monitor remembers per archive name when it first saw it, so editing the file does not postpone the alert.
+- **Databases by their counters (V-366):** one `docker exec` per database and minute reads the number the database keeps anyway. Single queries would need a log of every statement, which costs much and holds contents.
+- **Unused things are only named (V-356):** the page shows the command, AXIOM removes nothing: a volume without a container can belong to a service that was only taken down.
 - **Usable elsewhere, without extra special cases (V-302, V-303):** one message channel out of Matrix, mail and ntfy must be complete; the mount points are settings, read once at the start in `Paths`, so that all parts of a run see the same ones. A backup disk that is not mounted always stops the backup: it must never fill the system disk.
 
 ## Dependencies

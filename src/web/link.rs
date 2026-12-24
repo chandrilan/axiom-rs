@@ -57,7 +57,8 @@ fn of_check(causes: &Causes, key: &str) -> String {
         "container" | "stack" | "http" | "tls" | "docker" | "log" => "live",
         "disk" | "inodes" | "mount" | "raid" | "health" => "storage",
         "backup" | "borgcheck" | "run" | "offsite" | "pi" => "night",
-        "res" | "systemd" | "service" => "machine",
+        "res" | "systemd" | "service" | "restarts" | "oom" => "machine",
+        "ports" => "security",
         "job" | "tick" | "script" | "monitor" | "notify" | "hang" => "axiom",
         _ => "trouble",
     };

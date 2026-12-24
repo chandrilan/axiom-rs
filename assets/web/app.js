@@ -33,7 +33,7 @@ const stamp = t => (D.at - t < 64800 && t <= D.at ? '' : date(t) + ', ') + clock
 const long = x => x >= 172800 ? tr`${Math.round(x / 86400)} days` : x >= 7200 ? Math.round(x / 3600) + ' h' : x >= 120 ? Math.round(x / 60) + ' min' : Math.round(x) + ' s';
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
 const middle = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
-const NAMES = { 'nextcloud-aio': 'Nextcloud', mas: 'MAS', searxng: 'SearXNG', mariadb: 'MariaDB', postgres: 'PostgreSQL', wordpress: 'WordPress', system: 'System disk', data: 'Data disk', backup: 'Backup disk', pi: 'Second copy', net: 'Internet', home: 'At home' };
+const NAMES = { 'nextcloud-aio': 'Nextcloud', mas: 'MAS', searxng: 'SearXNG', mariadb: 'MariaDB', postgres: 'PostgreSQL', wordpress: 'WordPress', system: 'System disk', data: 'Data disk', backup: 'Backup disk', pi: 'Second copy', net: 'Internet', home: 'At home', self: 'Server itself' };
 const nice = id => id.endsWith('/db') ? tr`${nice(id.slice(0, -3))} DB` : (NAMES[id] && tr(NAMES[id])) || id.split('-').map(w => NAMES[w] || w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 const SRC = { server: 'Server itself', home: 'At home', device: 'Named devices', browser: 'Outside: browsers', app: 'Outside: apps', other: 'Outside: other programs', matrix: 'Matrix federation', bot: 'Bots', scanner: 'Attack attempts' };
 const WHY = {
@@ -58,6 +58,8 @@ const ICON = {
   chat: ['M4 5h16v11H11l-5 4v-4H4Z'], page: ['M3 4h18v16H3Z', 'M3 9h18'], key: ['M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z', 'm11 12 8-8M16 7l3 3'], search: ['M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z', 'm15 15 5 5'],
   chart: ['M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6'], db: ['M5 6c0-4 14-4 14 0s-14 4-14 0Z', 'M5 6v12c0 4 14 4 14 0V6M5 12c0 4 14 4 14 0'], disk: ['M4 4h16v16H4Z', 'M12 7a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z'], pi: ['M3 6h18v12H3Z', 'M7 6V3M11 6V3M15 6V3M8 12h4'], box: ['m12 3 8 4v10l-8 4-8-4V7Z', 'm4 7 8 4 8-4M12 11v10'],
 };
+// Where a request begins on the map (V-367).
+const ORIGIN = { server: 'self', home: 'home', device: 'home' }, originOf = src => ORIGIN[src] || 'net';
 const icon = n => n.kind || (Object.entries({ nextcloud: 'cloud', immich: 'photo', photo: 'photo', matrix: 'chat', element: 'chat', signal: 'chat', vault: 'key', signup: 'key', search: 'search', searx: 'search', beszel: 'chart', grafana: 'chart', word: 'page', web: 'page' }).find(([k]) => n.id.includes(k)) || [0, 'box'])[1];
 
 let long_ = null, view = 'live', hide = false, svc = '';
@@ -79,9 +81,10 @@ const problems = () => D.problems.filter(p => !p.key.startsWith('versions:'));
 const shape = () => {
   const stacks = D.map.stacks, proxy = D.map.proxy, isAuth = x => /authelia|authentik|keycloak/.test(x.id), T = D.traffic;
   const req = id => T ? sum(T.flows.filter(f => f[2] === id), f => f[3]) : 0, stateOf = c => c.every(x => x.state === 'up') ? 'up' : c.every(x => x.state === 'down') ? 'down' : 'part';
-  const HOME = ['server', 'home', 'device'], from = inside => T ? sum(T.flows.filter(f => HOME.includes(f[0]) === inside), f => f[3]) : 0;
-  N = [{ id: 'net', zone: 'net', kind: 'net', state: 'up', sub: T ? tr`${num(from(false))} requests` : 'outside' }]; L = [['net', proxy, 'traffic']];
-  if (from(true)) { N.push({ id: 'home', zone: 'net', kind: 'house', state: 'up', sub: tr`${num(from(true))} requests` }); L.push(['home', proxy, 'traffic']) }
+  const from = id => T ? sum(T.flows.filter(f => originOf(f[0]) === id), f => f[3]) : 0;
+  N = [{ id: 'net', zone: 'net', kind: 'net', state: 'up', sub: T ? tr`${num(from('net'))} requests` : 'outside' }]; L = [['net', proxy, 'traffic']];
+  if (from('home')) { N.push({ id: 'home', zone: 'net', kind: 'house', state: 'up', sub: tr`${num(from('home'))} requests` }); L.push(['home', proxy, 'traffic']) }
+  if (from('self') || D.outside.now.some(o => o[0] === 'server')) { N.push({ id: 'self', zone: 'net', kind: 'pi', state: 'up', sub: tr`${num(from('self'))} requests` }); if (from('self')) L.push(['self', proxy, 'traffic']) }
   for (const x of stacks) {
     const auth = isAuth(x), own = x.containers.filter(c => c.store && !x.store), main = x.containers.filter(c => !own.includes(c)), gone = x.containers.filter(c => c.state !== 'up').length;
     N.push({ ...x, zone: x.id === proxy ? 'proxy' : auth ? 'auth' : x.store ? 'db' : 'app', load: x.id === proxy ? sum(T?.flows || [], f => f[3]) / 3 : req(x.id), kind: x.id === proxy ? 'proxy' : auth ? 'lock' : x.store ? 'db' : null, state: x.containers.length ? x.state : 'down',
@@ -100,13 +103,13 @@ const shape = () => {
   const doors = D.doors || Object.fromEntries([...sent].filter(id => id !== auth && id !== proxy).map(id => [id, { login: auth, behind: [], open: true }]));
   for (const n of N) if (doors[n.id]) { n.door = doors[n.id]; L.push([n.door.login, n.id, 'traffic']) }
   L.push(...D.map.links.filter(l => !(l[0] === proxy && doors[l[1]] && !doors[l[1]].open)), ['system', 'backup', 'backup'], ['data', 'backup', 'backup'], ['backup', 'pi', 'backup']);
-  for (const id of new Set(D.outside.now.map(o => o[0]))) L.push([id === 'server' ? 'home' : id, 'net', 'out']);
+  for (const id of new Set(D.outside.now.map(o => o[0]))) L.push([id === 'server' ? 'self' : id, 'net', 'out']);
   const has = new Set(N.map(n => n.id)), seen = new Set();
   L = L.filter(l => has.has(l[0]) && has.has(l[1]) && !seen.has(l.slice(0, 2).join()) && seen.add(l.slice(0, 2).join()));
   if (!has.has(sel)) sel = (N.find(n => n.state === 'down' || n.state === 'part') || N.filter(n => n.zone === 'app').sort((a, b) => req(b.id) - req(a.id))[0] || N[0]).id;
   if (T) for (const l of L) if (l[2] === 'traffic') {
     // With two ways the logs do not say who took which; both are drawn thinner.
-    l[3] = l[0] === 'net' || l[0] === 'home' ? from(l[0] === 'home') : req(l[1]) / (doors[l[1]]?.open ? 2 : 1);
+    l[3] = ['net', 'home', 'self'].includes(l[0]) ? from(l[0]) : req(l[1]) / (doors[l[1]]?.open ? 2 : 1);
   }
 };
 const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
@@ -133,7 +136,7 @@ const space = zones => {
 };
 // Every point is a real request, played as far apart as they came.
 const routeOf = (src, verdict, stack) => {
-  const from = ['server', 'home', 'device'].includes(src) ? 'home' : 'net', proxy = D.map.proxy, door = D.doors?.[stack] || N.find(n => n.id === stack)?.door;
+  const from = originOf(src), proxy = D.map.proxy, door = D.doors?.[stack] || N.find(n => n.id === stack)?.door;
   if (verdict === 'login' && door) return [from, proxy, door.login];
   return [from, proxy, door && !door.open && door.login, stack !== proxy && stack].filter(id => id && N.some(n => n.id === id));
 };
@@ -178,12 +181,27 @@ const turn = t => {
   });
   turning = points.length > 0; if (turning) requestAnimationFrame(turn);
 };
+// The databases (V-366): points between a service and its database, more the
+// more it has to do. Their number grows slower than the work, or a busy one
+// would hide everything else.
+const rateAt = d => { if (sim === null) return d.rate; const r = (d.rates || []).findLast(r => r[0] <= sim); return r && sim - r[0] < 900 ? r[1] : null };
+const owed = {};
+const asking = seconds => {
+  if (calm) return;
+  for (const d of D.databases) {
+    const rate = rateAt(d), node = rate > 0 && N.find(n => n.containers?.some(c => c.name === d.container)); if (!node || away(node)) continue;
+    const users = L.filter(l => l[1] === node.id && l[2] === 'needs').map(l => l[0]).filter(id => !away({ id })); if (!users.length) continue;
+    owed[d.container] = Math.min(9, (owed[d.container] || Math.random()) + Math.min(3, Math.log10(1 + rate)) * seconds);
+    for (; owed[d.container] >= 1; owed[d.container]--) (scene || plain).send([users[Math.floor(Math.random() * users.length)], node.id], 'needs', performance.now() + Math.random() * 1000 * seconds, 'work');
+  }
+};
+setInterval(() => { if (D && view === 'live' && sim === null && !document.hidden) { asking(1); (scene || plain).wake() } }, 1000);
 const play = () => {
   if (!D.traffic || played === D.at || sim !== null || AX.streaming) return;
   played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); (scene || plain).wake();
 };
 const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), h('button', { 'data-t': 'flat', 'data-k': 't:flat' }, flat ? 'In space' : 'Flat'), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
-const legend = () => put('legend', D.traffic && [tr(sim !== null ? 'Brown points are the work of the night. The others stand for the requests of that time, not for single ones.' : AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0]))], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
+const legend = () => put('legend', D.traffic && [tr(sim !== null ? 'Brown points are the work of the night. The others stand for the requests of that time, not for single ones.' : AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0])), !calm && D.databases.some(d => d.rate > 0) && h('span', {}, 'Points between a service and its database show how much it is asked, not single queries.')], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
   if (space(zones)) { tools(); legend(); return paint() }
@@ -244,7 +262,7 @@ const paint = () => {
 const headline = step => {
   const down = N.filter(n => n.containers && !n.inner && n.state !== 'up'), all = N.filter(n => n.containers && !n.inner).length, open = problems().length, stale = !D.backup || D.at - D.backup > 172800;
   if (sim !== null) {
-    $('headline').textContent = `${clock(sim)}: ${step ? stepName(step) : tr('between two steps')}`;
+    $('headline').textContent = `${chosen ? date(sim) + ', ' : ''}${clock(sim)}: ${step ? stepName(step) : tr('between two steps')}`;
     const gone = [...new Set(awayAt(sim))], now = written(sim), recorded = (D.away || []).some(a => a[1] < night.until && a[2] > night.start);
     $('subline').textContent = [step && (step.status ? tr`This step failed after ${long(step.end - step.start)}.` : tr`This step took ${long(step.end - step.start)}.`), now.length && tr`Being saved: ${now.map(nice).join(', ')}.`, gone.length ? tr`Stopped: ${gone.map(nice).join(', ')}.` : recorded ? tr('All services are running.') : tr('For this night nobody noted which services were stopped; 0.15.0 began with it.')].filter(Boolean).join(' ');
   } else {
@@ -255,6 +273,9 @@ const headline = step => {
   put('facts', [[tr`${all - down.length} of ${all}`, 'services up'], D.backup && [long(D.at - D.backup), 'since the last backup'], D.copy.at && [long(D.at - D.copy.at), 'since the second copy'], D.boot && [long(D.at - D.boot), 'since the last start'], now.cpu !== undefined && [Math.round(now.cpu) + ' %', 'processor']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
   put('problems', problems().map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text)), p.since && h('small', {}, tr`since ${stamp(p.since)}`))));
 };
+// Every kind of database counts something else.
+AX.WORK = d => /Postgre/.test(d.kind) ? 'Transactions per second' : /Redis|Valkey/.test(d.kind) ? 'Commands per second' : 'Queries per second';
+const perSecond = v => fix(v, v < 10 ? 1 : 0);
 const panel = () => {
   const n = N.find(x => x.id === sel), T = D.traffic, now = Object.fromEntries(D.measured.now), rows = [];
   if (n.door) rows.push([tr`Behind ${nice(n.door.login)}`, n.door.open ? tr('partly') + (n.door.behind.length ? ': ' + n.door.behind.join(', ') : '') : tr('completely')]);
@@ -265,12 +286,12 @@ const panel = () => {
   }
   if (now['cpu:' + n.id] !== undefined) rows.push(['Processor', tr`${fix(now['cpu:' + n.id], 1)} % of a core`]);
   if (now['mem:' + n.id] !== undefined) rows.push(['RAM', ram(now['mem:' + n.id])]);
-  for (const d of D.databases.filter(d => n.containers?.some(c => c.name === d.container))) { const all = d.sizes.filter(x => x[1] === ''); if (d.connections) rows.push([tr`${d.kind}: connections`, d.connections[1] ? tr`${num(d.connections[0])} of ${num(d.connections[1])}` : num(d.connections[0])]); if (all.length) rows.push([d.kind, size(sum(all, x => x[2]))]) }
+  for (const d of D.databases.filter(d => n.containers?.some(c => c.name === d.container))) { const all = d.sizes.filter(x => x[1] === ''); if (d.rate !== null && d.rate !== undefined) rows.push([tr(AX.WORK(d)), perSecond(d.rate)]); if (d.connections) rows.push([tr`${d.kind}: connections`, d.connections[1] ? tr`${num(d.connections[0])} of ${num(d.connections[1])}` : num(d.connections[0])]); if (all.length) rows.push([d.kind, size(sum(all, x => x[2]))]) }
   for (const [kind, name] of [['restart', 'Restarts by itself, 7 days'], ['memory', 'Out of memory, 7 days']]) { const many = sum(D.server.falls.filter(f => f[1] === n.id && f[2] === kind), f => f[4]); if (many) rows.push([name, num(many)]) }
   const own = D.space?.services.find(x => x.id === n.id); if (own) rows.push(['Space', size(own.bytes)]);
   if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
   if (n.id === 'pi') rows.push(['Last heard of', D.copy.seen ? stamp(D.copy.seen) : 'unknown'], ['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
-  const outs = D.outside.now.filter(o => o[0] === (n.id === 'home' ? 'server' : n.id)); if (outs.length) rows.push(['Connections to the outside', num(sum(outs, o => o[3]))]);
+  const outs = D.outside.now.filter(o => o[0] === (n.id === 'self' ? 'server' : n.id)); if (outs.length) rows.push(['Connections to the outside', num(sum(outs, o => o[3]))]);
   if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
   const con = [...new Set(L.filter(l => l[0] === sel || l[1] === sel).map(l => l[0] === sel ? l[1] : l[0]))];
   put('panel', h('div', {}, h('h2', {}, nice(n.id)), h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), n.disk && n.state === 'part' ? 'Nearly full' : n.disk && n.state === 'up' ? 'Mounted' : STATE[n.state][1])),
@@ -459,11 +480,16 @@ const conclusions = () => {
 };
 
 // ---- nights
-let runs = [];
+let runs = [], chosen = null;
+// The film needs the stops and fetches, which are here for 14 days (V-368).
+const playable = () => runs.filter(r => r.end > r.start && r.start > D.at - 14 * 86400);
+const choose = start => { const last = playable().at(-1); chosen = !last || start === last.start ? null : start; if (sim !== null || playing) { playing = false; sim = null; $('scrub').value = 1000 } nights(); if (view === 'live') drawMap() };
 const nights = () => {
   const m = new Map(); for (const [run, name, status, a, b] of D.nights) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name, status, start: a, end: b }) }
   runs = [...m.values()].map(r => ({ ...r, start: Math.min(...r.steps.map(x => x.start)), end: Math.max(...r.steps.map(x => x.end)) })).sort((a, b) => a.start - b.start);
-  night = runs.at(-1) || null; $('replay').hidden = !night;
+  const can = playable(); if (!can.some(r => r.start === chosen)) chosen = null;
+  night = runs.find(r => r.start === chosen) || runs.at(-1) || null; $('replay').hidden = !night;
+  put('which', [...can].reverse().map(r => h('option', { value: r.start, selected: r.start === night.start }, document.createTextNode(date(r.start) + (r.steps.some(x => x.status) ? ' ✕' : ''))))); $('which').hidden = can.length < 2;
   if (night) {
     // The Pi comes after the night; its fetch belongs to the film.
     const fetches = (D.fetches || []).filter(f => f[1] > night.start && f[0] < night.end + 21600).map(f => ({ name: 'offsite', status: 0, start: f[0], end: f[1] }));
@@ -506,16 +532,16 @@ const flowsOf = st => { const now = st.name === 'backup' ? written(sim) : []; re
 const film = async () => {
   if (playing) { playing = false; return paint() }
   if (!night) return; go('live', true); playing = true; scene?.clear(); plain.clear(); let p = sim === null ? 0 : +$('scrub').value, old = performance.now(), due = 0, share = 0, drawn = -1;
-  const T = D.traffic, pool = T?.flows || [], all = sum(pool, f => f[3]), length = Math.max(1, night.until - night.start), bins = new Map((T?.bins || []).map(b => [b[0], b[1]]));
+  const T = D.traffic, pool = T?.flows || [], all = sum(pool, f => f[3]), length = Math.max(1, night.until - night.start), bins = new Map((T?.bins || []).map(b => [b[0], b[1]])), hours = new Map((T?.days || []).map(b => [b[0], b[1] / 12]));
   while (playing && p < 1000) {
     const now = await new Promise(f => setTimeout(() => f(performance.now()), 50)), dt = Math.min(200, now - old); old = now; if (!playing) break; p += dt / 1000 * (1000 / 50);
     if (Math.floor(p) !== drawn) { drawn = Math.floor(p); seek(Math.min(1000, p)) }
     const map = scene || plain; if (sim === null) continue;
     const st = during(); due += dt;
     if (st && due > 160) { due = 0; for (const path of flowsOf(st)) map.send(path, st.status ? 'bad' : 'backup', now, 'work') }
-    share += (bins.get(sim - sim % 300) || 0) / 300 * (length / 40) * dt / 1000 * .1;
+    share += (bins.get(sim - sim % 300) ?? hours.get(sim - sim % 3600) ?? 0) / 300 * (length / 40) * dt / 1000 * .1;
     for (; share > 1 && all; share--) { let r = Math.random() * all; const f = pool.find(x => (r -= x[3]) <= 0) || pool[0], path = routeOf(f[0], f[1], f[2]); if (path.length > 1 && !path.some(id => awayAt(sim).includes(id))) map.send(path, f[1] === 'ok' ? 'foam' : VER[f[1]][1], now) }
-    map.wake();
+    asking(dt / 1000); map.wake();
   }
   const done = playing; playing = false; if (done) { seek(1000); played = 0 } paint();
 };
@@ -606,9 +632,10 @@ document.addEventListener('click', e => {
   else if (d.w) { if (d.w === 'clear') F = {}; else if (d.w === 'hide') { hide = !hide; keep('axiom-hide', hide ? '1' : ''); if (hide && F.src === 'server') F = {} } else win = d.w; traffic() }
   else if (d.f) { const i = d.f.indexOf(':'), k = d.f.slice(0, i), v = d.f.slice(i + 1); F = { ...F, [k]: F[k] === v ? '' : v, ip: '' }; traffic() }
   else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }
-  else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }
+  else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; if (playable().includes(r)) choose(r.start); document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }
 });
 $('scrub').oninput = e => { playing = false; seek(+e.target.value) };
+$('which').onchange = e => choose(+e.target.value);
 $('tonow').onclick = () => { playing = false; seek(1000) };
 $('replay').onclick = () => { playing = false; sim = null; film() }; $('play').onclick = film;
 document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.remeasure() } });

@@ -202,6 +202,7 @@ pub fn run(
     // V-189: during maintenance only what the stopped services do not
     // explain is checked: space, RAID, SMART, systemd, the message chain.
     let focused = matches!(quiet, Some(Quiet::Maintenance(_)));
+    super::awaited::note(&ctx.paths, logger, ctx.now);
     let mut results = if focused {
         checks::collect_independent(ctx)
     } else {

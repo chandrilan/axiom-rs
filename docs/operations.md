@@ -295,6 +295,10 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 |---------|--------------|
 | The monitor is silent although something is broken | `axiom monitor status`: is there a `hold`? `axiom monitor release` |
 | The monitor reports `script:<name>` | An own script has a bad `# axiom:` line, a name that cannot be used or is gone; the message says which. Gone on purpose: `sudo axiom schedule <name> default` ([rules](configuration.md#own-scripts)) |
+| The monitor reports `restarts:<container>` or `oom:<container>` | `docker logs --tail 100 <container>`; out of memory: raise its `mem_limit` or find out what grew. The finding ends by itself once it has been quiet for some hours |
+| The monitor reports `ports:open` | Close the port (router, firewall, `ports:` of the stack) or add it to `ports` in `[web]`. "Too old": `cat /var/lib/offsite-pull/last-ports` on the Pi |
+| The monitor status says "waiting for the first backup" | A service was added to the backup and no backup has begun since. Nothing to do; if the next one leaves it out, the alert comes |
+| A changed Compose file shall be loaded | `sudo axiom restart NAME` (one project), `services`, `aio` (with the file of the master container) or `all` |
 | The monitor reports `job:<name>` | The job ended with an error the last time (`job-result-<name>` in the state directory); the message names the reason, `axiom history` and the incidents show more; the next success clears it |
 | A single error in a container log right after the nightly restart | Usually a service it needs was not up yet. A single error does not alert, it is in the nightly report |
 | `axiom monitor log-sample` says "cannot read the log" | The message contains Docker's own error text |

@@ -542,7 +542,7 @@ mod tests {
     fn a_wrong_subcommand_shows_the_page_of_its_command() {
         for command in help::COMMANDS {
             // These take free words or have messages of their own.
-            if ["schedule", "tick", "script"].contains(&command.name) {
+            if ["schedule", "tick", "script", "restart"].contains(&command.name) {
                 continue;
             }
             let (code, _, err) = run_args(&[command.name, "frobnicate"]);
@@ -797,6 +797,7 @@ mod tests {
             &["aio", "backup"],
             &["start", "aio"],
             &["stop", "all"],
+            &["restart", "aio"],
         ] {
             let (code, out, err) = run_args(args);
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}: {err}");

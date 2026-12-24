@@ -15,6 +15,24 @@ pub(crate) fn answer(r: &RoutedRunner, command: &str, code: i32, stdout: &str) {
     r.route(command, Output::exited(code, stdout, ""));
 }
 
+/// On top of [`idle_routes`]: only the master container runs.
+pub(crate) fn stopped_routes(r: &RoutedRunner) {
+    answer(
+        r,
+        "docker ps -a --format json",
+        0,
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-apache exited\nnextcloud-aio-nextcloud exited\nnextcloud-aio-database exited\nnextcloud-aio-borgbackup exited\n",
+        ),
+    );
+    answer(
+        r,
+        "docker ps --format {{.Names}}",
+        0,
+        "nextcloud-aio-mastercontainer\n",
+    );
+}
+
 /// A healthy, idle AIO: every probe answers like the real system.
 pub(crate) fn idle_routes(r: &RoutedRunner) {
     answer(r, "docker info", 0, "Server: ...\n");

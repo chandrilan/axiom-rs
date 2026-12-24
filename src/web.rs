@@ -366,6 +366,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let log = caddy::follow(env, &store, &found, &places)?;
     sample::record(env, &store, &found)?;
     databases::record(env, &store, &found)?;
+    databases::count(env, &store, &found)?;
     load::record(env, &store, &found)?;
     server::record(env, &store, &found)?;
     store.summarize(env.now, env.zone)?;

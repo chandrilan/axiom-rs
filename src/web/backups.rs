@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// So many days of archives and absences are shown.
-const DAYS: i64 = 14;
+pub(super) const DAYS: i64 = 14;
 /// Longer than this nothing is away for a run: its end was never noted.
 const LONGEST: i64 = 86_400;
 const AIO: &str = crate::aio::control::PROJECT;
@@ -76,7 +76,10 @@ pub fn away(env: &Env<'_>, found: &Found, days: i64) -> Value {
 pub fn fetches(env: &Env<'_>, days: i64) -> Value {
     let mut begun = None;
     let mut found = Vec::new();
-    for event in &events(env, "", days) {
+    let mut both = events(env, "offg", days);
+    both.extend(events(env, "pip", days));
+    both.sort_by_key(|e| e.time);
+    for event in &both {
         match event.kind.as_str() {
             "offg" => begun = matches!(word(event, "st"), "ok" | "stale").then_some(event.time),
             "pip" => {

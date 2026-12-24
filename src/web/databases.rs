@@ -22,8 +22,12 @@ const HOUR: i8 = 5;
 const DAY: i64 = 86_400;
 /// The state between two runs, in the key-value table.
 const KEPT: &str = "databases";
+/// The counters of the last minute, in the key-value table.
+const COUNTED: &str = "dbcount";
 /// Beginning of the names of the measurements.
 pub const CONNECTIONS: &str = "conn:";
+/// The same for the work per second (V-366).
+pub const WORK: &str = "ops:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -66,7 +70,7 @@ impl Kind {
         match self {
             Self::Postgres => {
                 let more = if sizes { POSTGRES_SIZES } else { "" };
-                format!("{POSTGRES}{more}")
+                format!("{POSTGRES_CALL}{POSTGRES}{more}")
             }
             Self::Maria => {
                 let more = if sizes { MARIA_SIZES } else { "" };
@@ -77,9 +81,10 @@ impl Kind {
     }
 }
 
-const POSTGRES: &str = r#"export PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=20000' PGCONNECT_TIMEOUT=5
+const POSTGRES_CALL: &str = r#"export PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=20000' PGCONNECT_TIMEOUT=5
 q() { PGDATABASE="$1" psql -X -A -t -F "$(printf '\t')" -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -c "$2" </dev/null; }
-q postgres "SELECT 'version', current_setting('server_version')" || exit 1
+"#;
+const POSTGRES: &str = r#"q postgres "SELECT 'version', current_setting('server_version')" || exit 1
 q postgres "SELECT 'conn', count(*), current_setting('max_connections') FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()"
 "#;
 const POSTGRES_SIZES: &str = r#"q postgres "SELECT 'db', datname, pg_database_size(oid) FROM pg_database WHERE datallowconn AND NOT datistemplate"
@@ -100,6 +105,33 @@ const REDIS: &str = r#"p="${REDIS_PASSWORD:-${VALKEY_PASSWORD:-$REDIS_HOST_PASSW
 [ -z "$p" ] || export REDISCLI_AUTH="$p"
 c="$(command -v valkey-cli || command -v redis-cli)" || exit 127
 exec "$c" --no-auth-warning INFO"#;
+
+impl Kind {
+    /// The question of every minute (V-366): the counter the database keeps
+    /// anyway. No single query, no text of one.
+    fn counter(self) -> String {
+        match self {
+            Self::Postgres => format!(
+                "{POSTGRES_CALL}q postgres \"SELECT 'ops', sum(xact_commit + xact_rollback) FROM pg_stat_database\"\n"
+            ),
+            Self::Maria => format!("{MARIA}SHOW GLOBAL STATUS LIKE 'Questions'\""),
+            Self::Redis => format!("{REDIS} stats"),
+        }
+    }
+
+    fn count(self, text: &str) -> Option<i64> {
+        let (word, by) = match self {
+            Self::Postgres => ("ops", '\t'),
+            Self::Maria => ("Questions", '\t'),
+            Self::Redis => ("total_commands_processed", ':'),
+        };
+        text.lines()
+            .find_map(|l| l.strip_prefix(word)?.strip_prefix(by))?
+            .trim()
+            .parse()
+            .ok()
+    }
+}
 
 /// What one container answered.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -193,6 +225,59 @@ fn known(store: &Store) -> BTreeMap<String, Known> {
         .get(KEPT)
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
+}
+
+/// Asks every database for its counter and keeps the work per second since
+/// the minute before (V-366).
+///
+/// # Errors
+/// The database of the cockpit cannot be written.
+pub fn count(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
+    let known = known(store);
+    let before: BTreeMap<String, (i64, i64)> = store
+        .get(COUNTED)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let mut after = BTreeMap::new();
+    let mut rates = Vec::new();
+    let containers = found.stacks.values().flat_map(|s| &s.containers);
+    for (container, kind) in containers.filter_map(|c| Some((c, Kind::of(c)?))) {
+        // One that gives no answer is asked again with the connections.
+        let silent = known
+            .get(&container.name)
+            .is_none_or(|k| k.problem.is_some());
+        if container.state != "up" || silent {
+            continue;
+        }
+        let script = kind.counter();
+        let args = ["exec", &container.name, "sh", "-c", &script];
+        let ask = Command::new("docker", &args, Duration::from_secs(5));
+        let answer = env
+            .runner
+            .run(&ask)
+            .ok()
+            .filter(crate::exec::Output::success);
+        let Some(n) = answer.and_then(|o| kind.count(&o.stdout)) else {
+            continue;
+        };
+        after.insert(container.name.clone(), (env.now, n));
+        // After a restart the counter begins anew; a long gap says nothing
+        // about a minute.
+        if let Some((at, old)) = before.get(&container.name)
+            && (30..=300).contains(&(env.now - at))
+            && let (Ok(more), Ok(seconds)) = (u32::try_from(n - old), u32::try_from(env.now - at))
+        {
+            rates.push((
+                format!("{WORK}{}", container.name),
+                f64::from(more) / f64::from(seconds),
+            ));
+        }
+    }
+    store.measure(env.now, &rates)?;
+    if after == before {
+        return Ok(());
+    }
+    store.put(COUNTED, &json!(after).to_string())
 }
 
 /// Asks the databases whose time has come.
@@ -317,7 +402,21 @@ pub fn read(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
             &[&key, &(env.now - 30 * DAY)],
             1,
         )?;
+        let work = format!("{WORK}{name}");
+        let rate = rows(
+            store,
+            "SELECT v FROM sample WHERE k = ?1 AND t >= ?2 ORDER BY t DESC LIMIT 1",
+            &[&work, &(env.now - 300)],
+            1,
+        )?;
+        let rates = rows(
+            store,
+            "SELECT t / 900 * 900, AVG(v) FROM sample WHERE k = ?1 AND t >= ?2 GROUP BY 1 ORDER BY 1",
+            &[&work, &day],
+            2,
+        )?;
         list.push(json!({
+            "rate": rate.first().map(|r| &r[0]), "rates": rates,
             "container": name, "stack": stack, "kind": kind.name(&container.image), "version": state.version,
             "connections": state.connections, "problem": state.problem,
             "sizes": sizes, "old": old, "series": series, "peak": peak[0][0],
@@ -346,6 +445,24 @@ pub fn long(store: &Store) -> Result<Value> {
         }
     }
     Ok(Value::Object(lines))
+}
+
+/// For the sample page: `container` answers as a `PostgreSQL` that did `n`
+/// transactions.
+#[cfg(test)]
+pub(super) fn pretend(b: &crate::testing::Bench, container: &str, n: i64) {
+    let kind = Kind::Postgres;
+    let version =
+        "version\t16.4\nconn\t7\t100\ndb\tshop\t500000000\ntable\tshop\torders\t400000000\n";
+    for (script, answer) in [
+        (kind.script(true), version.to_owned()),
+        (kind.script(false), version.to_owned()),
+        (kind.counter(), format!("ops\t{n}\n")),
+    ] {
+        let args = ["exec", container, "sh", "-c", &script];
+        let ask = Command::new("docker", &args, Duration::from_secs(1));
+        b.route(&ask.display(), &answer);
+    }
 }
 
 #[cfg(test)]
@@ -444,6 +561,64 @@ mod tests {
     }
 
     #[test]
+    fn the_work_per_second_comes_from_the_counters() {
+        let b = Bench::new();
+        let found = Found {
+            stacks: super::super::stacks::parse(&(ps("pg", "postgres:16") + &ps("kv", "redis:7")))
+                .unwrap(),
+            ..Found::default()
+        };
+        let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+        b.route(&line("pg", Kind::Postgres, true), "conn\t7\t100\n");
+        let zone = jiff::tz::TimeZone::UTC;
+        let settings = super::super::Settings::default();
+        let look = |now: i64, n: i64| {
+            let ask = Command::new(
+                "docker",
+                &["exec", "pg", "sh", "-c", &Kind::Postgres.counter()],
+                Duration::from_secs(1),
+            );
+            b.route(&ask.display(), &format!("ops\t{n}\n"));
+            let env = Env {
+                paths: &b.paths,
+                runner: b.runner.as_ref(),
+                logger: &b.logger,
+                history: None,
+                settings: &settings,
+                hostname: "",
+                now,
+                zone: &zone,
+                fetch: &|_, _| Ok(()),
+            };
+            record(&env, &store, &found).unwrap();
+            count(&env, &store, &found).unwrap();
+            let all = read(&env, &store, &found).unwrap();
+            let pg = all
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["container"] == "pg");
+            pg.unwrap()["rate"].clone()
+        };
+        assert_eq!(look(NOW, 1000), Value::Null);
+        assert_eq!(look(NOW + 60, 1600), 10.0);
+        // It was started again; then it goes on from there.
+        assert_eq!(look(NOW + 120, 60), 10.0);
+        assert_eq!(look(NOW + 180, 120), 1.0);
+        // The cockpit stood still for an hour.
+        assert_eq!(look(NOW + 3780, 9000), Value::Null);
+        let asked = b.runner.calls();
+        let kv = asked
+            .iter()
+            .filter(|c| c.display().contains(" exec kv "))
+            .count();
+        assert_eq!(kv, 2, "a silent one is asked every quarter of an hour only");
+        let info = "# Stats\r\ntotal_commands_processed:42\r\n";
+        assert_eq!(Kind::Redis.count(info), Some(42));
+        assert_eq!(Kind::Maria.count("Questions\t77\n"), Some(77));
+    }
+
+    #[test]
     fn the_answer_of_redis_is_read() {
         let answer = parse(
             Kind::Redis,
@@ -464,8 +639,7 @@ mod tests {
     #[test]
     fn no_password_stands_on_a_command_line() {
         for kind in [Kind::Postgres, Kind::Maria, Kind::Redis] {
-            for sizes in [true, false] {
-                let script = kind.script(sizes);
+            for script in [kind.script(true), kind.script(false), kind.counter()] {
                 assert!(
                     !script.contains(" -p") && !script.contains("--pass"),
                     "{script}"

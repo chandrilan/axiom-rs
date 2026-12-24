@@ -1973,13 +1973,77 @@ fn a_configured_archive_that_was_left_out_or_is_old_fails_the_archive_check() {
         "var/lib/axiom/last-backup-archives",
         &format!("format=1\ns0\t{now}\nrest\t{now}\n"),
     );
-    let results = run_checks(&b, false);
+    // V-370: seen for the first time, so it only waits for its first night.
+    let look = |at: i64| {
+        monitor::awaited::note(&b.paths, &b.logger, at);
+        checks::collect(&context(&b, at, false))
+    };
+    assert!(find(&look(NOW), "backup:archives").ok);
+    let waiting = monitor::awaited::status_line(&b.paths);
+    assert!(
+        waiting.starts_with("waiting-for-the-first-backup: s1, "),
+        "{waiting}"
+    );
+    // A run that began before that says nothing; one after it left it out.
+    let backup = |stamp: &str| {
+        b.write(
+            "var/lib/axiom/last-successful-backup",
+            &format!("format=1\ntimestamp={NOW}\nhostname=h\nrun_id={stamp}-1\n"),
+        );
+    };
+    let local = |at: i64| {
+        let at = jiff::Timestamp::from_second(at).unwrap();
+        at.to_zoned_datetime(berlin())
+            .strftime("%Y%m%dT%H%M%S")
+            .to_string()
+    };
+    backup(&local(NOW - 60));
+    assert!(find(&look(NOW + 600), "backup:archives").ok);
+    assert!(
+        !find(&look(NOW + 37 * 3600), "backup:archives").ok,
+        "no backup at all for too long"
+    );
+    backup(&local(NOW + 60));
+    let results = look(NOW + 600);
     let text = detail(&results, "backup:archives");
     assert!(
         text.starts_with("configured archives not saved recently: s1 (never)"),
         "{text}"
     );
     assert!(!text.contains("s0"), "{text}");
+}
+
+#[test]
+fn an_open_port_that_nobody_wants_is_an_alert() {
+    // V-357
+    let b = server();
+    assert!(run_checks(&b, false).iter().all(|r| r.key != "ports:open"));
+    let path = "etc/axiom/config.toml";
+    let config = std::fs::read_to_string(b.dir.path().join(path)).unwrap();
+    b.write(
+        path,
+        &format!("{config}\n[web]\nenabled = true\nports = [22, 443]\n"),
+    );
+    let look = |at: i64| {
+        monitor::awaited::note(&b.paths, &b.logger, at);
+        checks::collect(&context(&b, at, false))
+    };
+    assert!(find(&look(NOW), "ports:open").ok, "the Pi looks once a day");
+    assert!(detail(&look(NOW + 4 * 86_400), "ports:open").contains("never looked"));
+    let seen = |ports: &str| {
+        b.write(
+            "var/lib/axiom/last-pi-ports",
+            &format!("at={NOW} checked=30 {ports}\n"),
+        );
+    };
+    seen("v4=22,443 v6=443");
+    assert!(find(&look(NOW + 60), "ports:open").ok);
+    assert!(detail(&look(NOW + 4 * 86_400), "ports:open").contains("4 days ago"));
+    seen("v4=22,443 v6=443,8080");
+    assert_eq!(
+        detail(&look(NOW + 60), "ports:open"),
+        "open from outside, but not in web.ports: TCP 8080 (IPv6)"
+    );
 }
 
 #[test]

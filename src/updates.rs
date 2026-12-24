@@ -9,7 +9,7 @@ mod aptblock;
 pub mod aptjob;
 pub mod containers;
 pub(crate) mod gate;
-mod rollback;
+pub(crate) mod rollback;
 mod run;
 mod stages;
 #[cfg(test)]

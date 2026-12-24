@@ -17,7 +17,7 @@ use std::fs;
 use std::io::Write;
 use std::time::Duration;
 
-const REPOSITORY: &str = "axiom-rollback";
+pub(crate) const REPOSITORY: &str = "axiom-rollback";
 const PS_LIMIT: Duration = Duration::from_secs(15);
 const INSPECT_LIMIT: Duration = Duration::from_secs(30);
 const TAG_LIMIT: Duration = Duration::from_secs(15);

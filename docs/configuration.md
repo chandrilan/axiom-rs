@@ -274,7 +274,7 @@ host = "axiom.example.org"                   # name of the page, for the second 
 unlock_days = 7                              # how long a browser stays unlocked (1 to 90)
 proxy = "caddy"                              # Compose project of the reverse proxy
 caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)
-ports = [22, 80, 443]                        # TCP ports that shall be open from outside; others are marked
+ports = [22, 80, 443]                        # TCP ports that shall be open from outside; others are marked and reported by the monitor
 countries = true                             # fetch the lists of the address registries once a month (57 MB)
 home = ["/opt/docker/caddy/conf/own_ip.list"]  # also at home: addresses, networks, or files with them
 

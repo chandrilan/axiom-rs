@@ -127,6 +127,12 @@ pub const ITEMS: &[Item] = &[
         "time since an AIO core container is not running (alarm after 15 minutes)",
     ),
     item(
+        "monitor-awaited",
+        State,
+        "monitor",
+        "since when a new archive or the first look at the ports is waited for",
+    ),
+    item(
         "monitor-first-run",
         State,
         "monitor",

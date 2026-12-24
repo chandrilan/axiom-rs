@@ -25,6 +25,16 @@ const services = D => {
   }), list.length > 12 && h('li', {}, h('button', { 'data-k': 'spmore', on: { click: () => { more = !more; services(D) } } }, more ? 'Show less' : tr`Show all ${num(list.length)}`)));
 };
 
+// ---- what nobody uses (V-356)
+let everything = false;
+const idle = D => {
+  const U = D.unused, list = U ? [...U.volumes.map(([name, project, bytes]) => ({ name, note: project ? tr`Volume, made by ${nice(project)}` : tr('Volume'), bytes, run: 'sudo docker volume rm ' + name })), ...U.images.map(([tags, id, bytes]) => ({ name: tags[0] || id.slice(7, 19), note: tr('Image'), bytes, run: 'sudo docker image rm ' + (tags.length ? tags.join(' ') : id.slice(7, 19)) }))].sort((a, b) => b.bytes - a.bytes) : [];
+  $('idle').hidden = !U; if (!U) return;
+  $('idh').textContent = list.length ? tr`${size(sum(list, x => x.bytes))} that nobody uses` : tr('No volume and no image lies around unused');
+  put('idlist', list.slice(0, everything ? 999 : 8).map(x => h('li', {}, h('span', {}, h('b', {}, text(x.name)), h('small', {}, text(x.note)), h('code', {}, text(x.run))), h('span', {}, size(x.bytes)))),
+    list.length > 8 && h('li', {}, h('button', { 'data-k': 'idmore', on: { click: () => { everything = !everything; idle(D) } } }, everything ? 'Show less' : tr`Show all ${num(list.length)}`)));
+};
+
 // ---- the disks as areas
 // Squarified: rows whose tiles are as close to squares as they get.
 const tiles = (list, w, hh) => {
@@ -96,7 +106,7 @@ const health = (D, smart) => {
 
 let smart = null;
 AX.on('storage', async D => {
-  services(D); areas(); loads(D); health(D, smart); fetchMap(D);
+  services(D); idle(D); areas(); loads(D); health(D, smart); fetchMap(D);
   const L = await AX.ui.history();
   if (L && (L.space !== long || L.smart !== smart)) { long = L.space; smart = L.smart; if (AX.ui.view() === 'storage') { services(AX.ui.data()); health(AX.ui.data(), smart) } }
 });

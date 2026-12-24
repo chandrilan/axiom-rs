@@ -7,6 +7,7 @@
 //! recovered when it ends. None of the checks changes the system.
 
 pub mod alive;
+pub mod awaited;
 pub mod badconfig;
 pub(crate) mod causes;
 pub mod checks;
@@ -22,8 +23,8 @@ pub use list::{HttpEntry, MonitorList, UpstreamWatch};
 pub use run::{AioState, DryRun, Outcome, Prepared, Quiet, dry_run, prepare, quiet_reason, run};
 pub use settings::{OutOfRange, Settings};
 pub use state::{
-    Entry, Evaluation, Reporter, Store, hold, hold_for_switch, open_summary, record_alive, release,
-    release_switch, status,
+    Entry, Evaluation, Reporter, Store, hold, hold_for_switch, on_hold, open_summary, record_alive,
+    release, release_switch, status,
 };
 
 /// Result of one check.

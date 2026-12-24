@@ -2,7 +2,7 @@
 // connections and their limit.
 'use strict';
 {
-const { h, put, $, num, size, ram, date, tr, sum, nice, spark } = AX.ui;
+const { h, put, $, num, fix, size, ram, date, tr, sum, nice, spark } = AX.ui;
 const WHY = { password: 'It asks for a password that its container does not name.', tool: 'Its container has no program to ask with.', silent: 'It gives no answer.' };
 const opened = new Set(); let long = null;
 const whole = d => d.sizes.filter(x => x[1] === ''), memory = d => /Redis|Valkey/.test(d.kind);
@@ -14,6 +14,7 @@ const one = (d, all) => {
   const [n, most] = d.connections || [null, null], full = n !== null && most ? n / most : 0, list = whole(d), series = d.series.map(x => x[1]);
   return h('div', { class: 'dbbox' }, h('h3', {}, title(d, all)), h('p', { class: 'dim' }, [d.version, d.problem ? tr(WHY[d.problem] || WHY.silent) : null].filter(Boolean).join(' · ')),
     n !== null && h('div', { class: 'conn' }, h('span', {}, most ? tr`${num(n)} of ${num(most)} connections` : tr`${num(n)} connections`), h('div', { class: 'track' }, h('i', { class: full > .8 ? 'bad' : '', css: { left: 0, width: Math.min(100, full * 100) + '%' } })), h('small', {}, d.peak ? tr`at most ${num(d.peak)} in 30 days` : ''), series.length > 2 ? spark(series, 90, 26) : h('span')),
+    d.rate !== null && h('div', { class: 'conn' }, h('span', {}, tr(AX.WORK(d))), h('b', {}, fix(d.rate, d.rate < 10 ? 1 : 0)), h('small', {}, ''), d.rates.length > 2 ? spark(d.rates.map(x => x[1]), 90, 26) : h('span')),
     memory(d) ? list.map(x => h('p', {}, tr`${ram(x[2])} in the RAM`)) : list.map(x => {
       const key = d.container + '/' + x[0], tables = d.sizes.filter(t => t[1] !== '' && t[0] === x[0]), top = tables[0]?.[2] || 1, line = (long?.[key] || []).map(p => p[1]);
       return h('details', { class: 'db', open: opened.has(key), on: { toggle: e => e.target.open ? opened.add(key) : opened.delete(key) } },

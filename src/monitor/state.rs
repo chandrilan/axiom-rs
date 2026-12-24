@@ -742,6 +742,7 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
             let _ = writeln!(out, "{line}");
         }
     }
+    out.push_str(&super::awaited::status_line(paths));
     if !news.is_empty() {
         let _ = writeln!(out, "new-versions: {}", news.len());
         for (_, e) in news {
@@ -832,6 +833,12 @@ pub fn hold_for_switch(paths: &Paths, zone: &TimeZone, now: i64) -> Result<Strin
         "Monitor alerts are on hold until {}.",
         format_epoch(until, zone, "%F %T")
     ))
+}
+
+/// Whether the monitor is silent by hand at the moment.
+#[must_use]
+pub fn on_hold(paths: &Paths, now: i64) -> bool {
+    crate::kv::epoch(&state_file(paths, "monitor-hold"), "until").is_some_and(|until| until > now)
 }
 
 /// `axiom start` removes the hold of `axiom stop` and no other; returns what

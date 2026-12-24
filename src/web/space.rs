@@ -25,6 +25,8 @@ use std::time::Duration;
 const DAY: i64 = 86_400;
 /// The result for `data.json`, in the key-value table.
 const KEPT: &str = "space";
+/// Volumes and images nobody uses, in the same table.
+const IDLE: &str = "unused";
 /// The kind of a night in the table `pack`.
 const PACK: &str = "space";
 /// Set once the names below the main folders are gone from older nights.
@@ -469,6 +471,95 @@ fn own(
     Ok(sums)
 }
 
+/// The bytes of a folder; what cannot be read counts for nothing.
+fn weight(folder: &Path) -> u64 {
+    let Ok(list) = fs::read_dir(folder) else {
+        return 0;
+    };
+    list.flatten()
+        .filter_map(|e| Some((e.metadata().ok()?, e.path())))
+        .map(|(m, path)| {
+            m.blocks() * 512
+                + if m.is_dir() && crate::signals::pending().is_none() {
+                    weight(&path)
+                } else {
+                    0
+                }
+        })
+        .sum()
+}
+
+/// Volumes and images that no container names, also no stopped one (V-356):
+/// `[name, project, bytes]` and `[names, id, bytes]`, the largest first.
+/// The images AXIOM keeps for the way back are not among them.
+fn idle(env: &Env<'_>, containers: &[Known]) -> Result<Value> {
+    const VOLUMES: &str = "{{.Name}}\t{{.Mountpoint}}\t{{.Label \"com.docker.compose.project\"}}";
+    let mut volumes: Vec<(String, String, u64)> = docker(
+        env,
+        &[
+            "volume",
+            "ls",
+            "--filter",
+            "dangling=true",
+            "--format",
+            VOLUMES,
+        ],
+    )?
+    .lines()
+    .filter_map(|line| {
+        let mut fields = line.split('\t');
+        let (name, place, project) = (fields.next()?, fields.next()?, fields.next()?);
+        let bytes = weight(&under(env.paths.root(), Path::new(place)));
+        Some((name.to_owned(), project.to_owned(), bytes))
+    })
+    .collect();
+    volumes.sort_by_key(|v| std::cmp::Reverse(v.2));
+    let ids = docker(env, &["image", "ls", "--no-trunc", "--quiet"])?;
+    let ids: BTreeSet<&str> = ids
+        .lines()
+        .filter(|id| !id.is_empty() && !containers.iter().any(|c| c.image == *id))
+        .collect();
+    let mut images: Vec<(Vec<String>, String, u64)> = Vec::new();
+    if !ids.is_empty() {
+        let mut args = vec![
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}\t{{.Size}}\t{{json .RepoTags}}",
+        ];
+        args.extend(&ids);
+        for line in docker(env, &args)?.lines() {
+            let mut fields = line.splitn(3, '\t');
+            let (Some(id), Some(Ok(size)), Some(tags)) = (
+                fields.next(),
+                fields.next().map(str::parse::<u64>),
+                fields.next(),
+            ) else {
+                continue;
+            };
+            let tags: Vec<String> = serde_json::from_str(tags).unwrap_or_default();
+            if tags
+                .iter()
+                .any(|t| t.starts_with(crate::updates::rollback::REPOSITORY))
+            {
+                continue;
+            }
+            images.push((tags, id.to_owned(), size));
+        }
+    }
+    images.sort_by_key(|i| std::cmp::Reverse(i.2));
+    Ok(json!({"at": env.now, "volumes": volumes, "images": images}))
+}
+
+/// What [`idle`] found in the last night; `null` before the first one.
+#[must_use]
+pub fn unused(store: &Store) -> Value {
+    store
+        .get(IDLE)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null)
+}
+
 /// Measures everything and keeps it.
 ///
 /// # Errors
@@ -547,7 +638,10 @@ pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
     }
     night.clean();
     keep(env, store, &night, &sums)?;
-    publish(env, store, &night)
+    publish(env, store, &night)?;
+    // Only a list for the page: without it the measurement is good all the same.
+    let idle = idle(env, &containers).unwrap_or(Value::Null);
+    store.put(IDLE, &idle.to_string())
 }
 
 /// Writes what the page shows of the newest night.
@@ -950,7 +1044,12 @@ mod tests {
         );
     }
 
+    fn open(b: &Bench) -> Store {
+        Store::open(&b.dir.path().join("web.db")).unwrap()
+    }
+
     #[test]
+    #[allow(clippy::too_many_lines)] // one server, seen from every side
     fn folders_images_and_logs_are_added_up_per_service() {
         let b = Bench::new();
         let big = "x".repeat(300_000);
@@ -1003,6 +1102,31 @@ mod tests {
             .filter_map(|f| f[0].as_str())
             .collect();
         assert_eq!(named, ["/", "/opt", "/opt/docker", "/opt/docker/shop"]);
+        assert_eq!(unused(&open(&b)), Value::Null, "Docker did not tell");
+        b.write("var/lib/docker/volumes/old/_data/file", &big);
+        b.route(
+            "docker volume ls --filter dangling=true --format {{.Name}}\t{{.Mountpoint}}\t{{.Label \"com.docker.compose.project\"}}",
+            "small\t/var/lib/docker/volumes/small/_data\t\nold\t/var/lib/docker/volumes/old/_data\tblog\n",
+        );
+        b.route(
+            "docker image ls --no-trunc --quiet",
+            "sha256:1\nsha256:2\nsha256:2\nsha256:3\n",
+        );
+        b.route(
+            "docker image inspect --format {{.Id}}\t{{.Size}}\t{{json .RepoTags}} sha256:2 sha256:3",
+            "sha256:2\t900\t[\"x/old:1\",\"x/old:2\"]\nsha256:3\t800\t[\"axiom-rollback/app:previous\"]\n",
+        );
+        measured(&b, NOW + DAY + 60).unwrap();
+        let idle = unused(&open(&b));
+        assert_eq!(idle["volumes"][0][0], "old");
+        assert_eq!(idle["volumes"][0][1], "blog");
+        assert!(idle["volumes"][0][2].as_u64().unwrap() >= 300_000);
+        assert_eq!(idle["volumes"][1], json!(["small", "", 0]));
+        // The one in use and the one for the way back are not in the list.
+        assert_eq!(
+            idle["images"],
+            json!([[["x/old:1", "x/old:2"], "sha256:2", 900]])
+        );
         // Without Docker nothing is kept: half a sum would look like a loss.
         b.route_exit(image, 1, "");
         assert!(measured(&b, NOW + 2 * DAY).is_err());

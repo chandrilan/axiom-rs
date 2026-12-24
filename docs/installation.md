@@ -62,7 +62,7 @@ Without a release: `axiom self-update --build` builds from source (`SELF_UPDATE_
 
 ## Publishing a release
 
-Raise the version in `Cargo.toml` and `CHANGELOG.md`, commit and push, then start the **release** workflow under Actions with that version. It runs `make check`, builds both architectures, signs them and creates the release with the changelog section as its text. `make release VERSION=X.Y.Z` only builds a trial into `dist/`.
+Raise the version in `Cargo.toml` and `CHANGELOG.md`, commit and push, then start the **release** workflow under Actions with that version. It runs `make check`, runs the scenarios with real programs first if the program changed since they last passed (about 25 minutes), builds both architectures, signs them and creates the release with the changelog section as its text. `make release VERSION=X.Y.Z` only builds a trial into `dist/`.
 
 ## Forks
 

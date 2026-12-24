@@ -297,6 +297,19 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom stop aio"]
     ),
     command!(
+        "restart",
+        "SERVICES",
+        SERVER,
+        "Stop, apply the Compose file again, start",
+        [
+            ("aio", "Nextcloud AIO with its master container"),
+            ("services", "The managed Compose projects"),
+            ("all", "Both"),
+            ("NAME", "One managed Compose project")
+        ],
+        ["sudo axiom restart aio"]
+    ),
+    command!(
         "timeshift",
         "BACKUP AND SNAPSHOTS",
         SERVER,

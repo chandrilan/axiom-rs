@@ -132,6 +132,60 @@ fn mishaps(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     store.put(MISHAPS, &json!([since, new]).to_string())
 }
 
+/// So many restarts within an hour are no accident.
+const AGAIN: i64 = 3;
+/// They must lie this far apart: after the nightly backup a container may
+/// try a few times until its database answers.
+const APART: i64 = 600;
+/// So long a finding stays after the last time.
+const LINGER: i64 = 6 * 3600;
+
+/// Containers with a number.
+type Falls = Vec<(String, i64)>;
+
+/// Containers that start again and again, and those that ran out of memory
+/// (V-358): name, restarts within an hour, and name, times. Empty without a
+/// cockpit, which does the counting.
+#[must_use]
+pub fn falling(paths: &crate::paths::Paths, now: i64) -> (Falls, Falls) {
+    let read = || -> rusqlite::Result<Vec<(String, String, i64, i64)>> {
+        let db = rusqlite::Connection::open_with_flags(
+            paths.state_dir().join("web.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.prepare("SELECT c, kind, t, n FROM mishap WHERE t > ?1 AND t <= ?2 ORDER BY t")?
+            .query_map([now - LINGER - 3600, now], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect()
+    };
+    let mut restarts: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
+    let mut memory: BTreeMap<String, i64> = BTreeMap::new();
+    for (name, kind, at, n) in read().unwrap_or_default() {
+        if kind == "restart" {
+            restarts.entry(name).or_default().push((at, n));
+        } else if at > now - LINGER {
+            *memory.entry(name).or_default() += n;
+        }
+    }
+    let worst = |list: &[(i64, i64)]| {
+        list.iter()
+            .filter(|(end, _)| *end > now - LINGER)
+            .filter_map(|(end, _)| {
+                let hour = list.iter().filter(|(t, _)| (end - 3599..=*end).contains(t));
+                let (first, sum) = hour.fold((*end, 0), |(f, s), (t, n)| (f.min(*t), s + n));
+                (sum >= AGAIN && end - first >= APART).then_some(sum)
+            })
+            .max()
+    };
+    let restarts = restarts
+        .into_iter()
+        .filter_map(|(name, list)| Some((name, worst(&list)?)))
+        .collect();
+    (restarts, memory.into_iter().collect())
+}
+
 // ---- system start
 
 /// `Startup finished in 8.2s (firmware) + 1min 20.1s (userspace) = …` in
@@ -649,5 +703,40 @@ mod tests {
         zone("intel-rapl:0", "package-0", 580_000_000);
         rig.at(NOW + 120, &Found::default());
         assert_eq!(watts(NOW + 120), [[json!("power.cpu"), json!(10.0)]]);
+    }
+
+    #[test]
+    fn a_container_that_starts_again_and_again_is_told_from_a_slow_start() {
+        let b = Bench::new();
+        assert_eq!(falling(&b.paths, 0), (Vec::new(), Vec::new()));
+        let store = Store::open(&b.paths.state_dir().join("web.db")).unwrap();
+        let now = 1_798_023_600;
+        let note = |ago: i64, name: &str, kind: &str, n: i64| {
+            store
+                .db
+                .execute(
+                    "INSERT INTO mishap VALUES (?1,?2,?3,?4)",
+                    params![now - ago, name, kind, n],
+                )
+                .unwrap();
+        };
+        // Waited for its database after the backup.
+        note(3000, "slow", "restart", 3);
+        note(2940, "slow", "restart", 1);
+        // Twice a day is seldom enough.
+        note(9000, "rare", "restart", 1);
+        note(300, "rare", "restart", 1);
+        for ago in [9000, 8000, 7000] {
+            note(ago, "loop", "restart", 1);
+        }
+        for ago in [LINGER + 9000, LINGER + 8000, LINGER + 7000] {
+            note(ago, "over", "restart", 1);
+        }
+        note(LINGER + 60, "before", "memory", 1);
+        note(LINGER - 60, "hungry", "memory", 2);
+        assert_eq!(
+            falling(&b.paths, now),
+            (vec![("loop".to_owned(), 3)], vec![("hungry".to_owned(), 2)])
+        );
     }
 }

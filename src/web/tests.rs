@@ -631,3 +631,133 @@ fn the_page_is_complete_in_itself() {
         }
     }
 }
+
+/// Invented data for every page of the cockpit; `make page` opens the result
+/// in a real browser (V-372). Without `AXIOM_PAGE_DIR` only the data is built.
+#[test]
+#[allow(clippy::too_many_lines)] // one long list of data
+fn the_page_for_the_browser() {
+    const DAY: i64 = 86_400;
+    let target = std::env::var_os("AXIOM_PAGE_DIR").map(PathBuf::from);
+    // The page compares the data with the clock of the browser.
+    let now = target.as_ref().map_or(NOW, |_| {
+        jiff::Timestamp::now().as_second().div_euclid(60) * 60
+    });
+    let b = Bench::new();
+    b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
+    b.route(
+        "docker stats --no-stream --format json",
+        "{\"Name\":\"matrix-synapse\",\"CPUPerc\":\"1.50%\",\"MemUsage\":\"1GiB / 31GiB\"}\n",
+    );
+    b.route(
+        "df -P -B1 -- /",
+        "h 1 400000000000 600000000000 40% /\nx 1 4 6 40% /\n",
+    );
+    b.route("ip -j addr show", IP);
+    b.write("proc/meminfo", "MemTotal: 1000 kB\nMemAvailable: 400 kB\n");
+    b.write("proc/stat", &format!("btime {}\n", now - 5 * DAY));
+    b.write("proc/uptime", "432000.0 1.0\n");
+    b.write(
+        "etc/axiom/services.toml",
+        "[[service]]\nname = \"matrix\"\ncompose = \"/opt/docker/matrix/docker-compose.yml\"\npaths = [\"/opt/docker/matrix\"]\n",
+    );
+    let sources = [
+        ("192.0.2.7", "/", 200, FIREFOX),
+        ("10.0.0.5", "/photos", 200, "Immich_Android_2.4"),
+        ("172.20.0.5", "/health", 200, "curl/8"),
+        (FAR, "/.env", 404, FIREFOX),
+        (FAR, "/", 302, FIREFOX),
+        ("203.0.113.77", "/api", 502, "Immich_Android_2.4"),
+    ];
+    let mut requests: Vec<(i64, String)> = (0..600)
+        .flat_map(|n| {
+            let at = now - 5 - n * 290;
+            let (ip, uri, status, agent) = sources[usize::try_from(n).unwrap() % sources.len()];
+            [(at, line(at, ip, uri, status, agent))]
+        })
+        .collect();
+    requests.sort_by_key(|r| r.0);
+    b.write(LOG, &requests.into_iter().map(|r| r.1).collect::<String>());
+    let note = |at: i64, kind: &str, fields: &[(&str, Value)]| {
+        b.history.try_record(at, kind, None, fields).unwrap();
+    };
+    for night in (0..6).rev() {
+        let start = now - 8 * 3600 - night * DAY;
+        let run = json!(format!("run{night}"));
+        let mut at = start;
+        for (step, took) in [("pull", 90), ("backup", 1500), ("updates", 400)] {
+            at += took;
+            let status = i32::from(night == 2 && step == "updates");
+            note(
+                at,
+                "step",
+                &[
+                    ("run", run.clone()),
+                    ("s", json!(step)),
+                    ("st", json!(status)),
+                    ("d", json!(took)),
+                ],
+            );
+        }
+        for (after, what) in [(200, "stop"), (900, "start")] {
+            note(
+                start + after,
+                "svc",
+                &[("n", json!("matrix")), ("st", json!(what))],
+            );
+        }
+        let sizes = [
+            ("o", 9_000_000_000_i64),
+            ("c", 5_000_000_000),
+            ("w", 70_000_000),
+            ("f", 4000),
+            ("d", 600),
+        ];
+        let mut fields = vec![("n", json!("matrix"))];
+        fields.extend(sizes.map(|(k, v)| (k, json!(v + night * 1000))));
+        note(start + 850, "arc", &fields);
+        note(at + 300, "offg", &[("st", json!("ok"))]);
+        note(at + 900, "pip", &[("st", json!("ok"))]);
+        note(
+            at,
+            "mnt",
+            &[
+                ("p", json!("root")),
+                ("u", json!(400_000 + (6 - night) * 900)),
+                ("f", json!(600_000)),
+            ],
+        );
+    }
+    fs::create_dir_all(b.paths.state_dir()).unwrap();
+    let store = Store::open(&b.paths.state_dir().join("web.db")).unwrap();
+    let idle = json!({"at": now, "volumes": [["blog_data", "blog", 3_000_000_000_u64]],
+        "images": [[["x/old:1"], "sha256:0123456789abcdef", 900_000_000], [[], "sha256:fedcba9876543210", 5_000_000]]});
+    store.put("unused", &idle.to_string()).unwrap();
+    for ago in [3, 2, 1, 0] {
+        databases::pretend(&b, "postgres", 1_000_000 - ago * 2400);
+        run(&b, &on(), now - ago * 60).unwrap();
+    }
+    let data = data(&b);
+    let work = data["databases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["container"] == "postgres");
+    assert_eq!(work.unwrap()["rate"], 40.0);
+    assert_eq!(data["unused"], idle);
+    assert_eq!(data["away"].as_array().unwrap().len(), 6);
+    assert_eq!(data["fetches"].as_array().unwrap().len(), 6);
+    assert_eq!(data["nights"].as_array().unwrap().len(), 18);
+    assert!(data["traffic"]["flows"].as_array().unwrap().len() >= 5);
+    let Some(target) = target else {
+        return;
+    };
+    fs::create_dir_all(&target).unwrap();
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/web");
+    for folder in [b.paths.state_dir().join("web"), assets] {
+        for entry in fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+        }
+    }
+}
