@@ -134,7 +134,8 @@ axiom help backup           # details of one command
 
 ~~~sh
 make hooks     # once: install the pre-push hook
-make check     # fmt, clippy, nextest and cargo deny
+make check     # fmt, scripts of the cockpit, clippy, nextest and cargo deny
+make page      # every page of the cockpit in a headless Chrome
 ~~~
 
 You need rustup (version in `rust-toolchain.toml`), `cargo-nextest` and `cargo-deny`.

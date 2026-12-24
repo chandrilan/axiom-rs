@@ -1,0 +1,19 @@
+# Proposes newer versions of what the workflows pin (V-371). Once a month and
+# as one pull request each, because every one runs the checks. Security
+# updates of the crates come on their own, without an entry here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /.github/build
+    schedule:
+      interval: monthly
+    groups:
+      compiler:
+        patterns: ["*"]
