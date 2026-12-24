@@ -13,7 +13,7 @@ use std::fs;
 use std::time::Duration;
 
 const PS_LIMIT: Duration = Duration::from_secs(30);
-const COMPOSE_LIMIT: Duration = Duration::from_mins(10);
+pub(crate) const COMPOSE_LIMIT: Duration = Duration::from_mins(10);
 
 /// How long `docker compose down` waits per container before `SIGKILL`
 /// (V-191). Without this the Compose default of 10 s applies to every

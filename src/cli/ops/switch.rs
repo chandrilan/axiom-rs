@@ -11,6 +11,7 @@ use crate::aio::control::{Control, Held};
 use crate::exec::Command;
 use crate::lists::{self, List};
 use crate::lock::Mode;
+use crate::services::{COMPOSE_LIMIT, STOP_TIMEOUT};
 use std::io::Write;
 use std::time::Duration;
 
@@ -78,14 +79,12 @@ pub(in crate::cli) fn switch(
         let sleep = |pause: Duration| std::thread::sleep(pause);
         let now = || jiff::Timestamp::now().as_second();
         let control = Control::new(env, "", &sleep, &now);
-        let projects = |verb: &[&str], files: &[String], lines: &mut Vec<String>| {
+        let projects = |files: &[String], lines: &mut Vec<String>| {
             let mut bad = false;
             for file in files {
-                let mut args = vec!["compose", "-f", file.as_str()];
-                args.extend(verb);
                 let ok = env
                     .runner
-                    .run(&Command::new("docker", &args, Duration::from_mins(5)))
+                    .run(&project(start, file))
                     .is_ok_and(|o| o.success());
                 lines.push(format!("{} {file}", if ok { "ok:    " } else { "FAILED:" }));
                 bad |= !ok;
@@ -94,7 +93,7 @@ pub(in crate::cli) fn switch(
         };
         if start {
             if target.services() {
-                failed |= projects(&["up", "-d"], &compose, &mut lines);
+                failed |= projects(&compose, &mut lines);
             }
             if aio {
                 if control.inspect().state.ready() {
@@ -132,7 +131,7 @@ pub(in crate::cli) fn switch(
             }
             if target.services() {
                 let reversed: Vec<String> = compose.iter().rev().cloned().collect();
-                failed |= projects(&["down"], &reversed, &mut lines);
+                failed |= projects(&reversed, &mut lines);
             }
         }
     })?;
@@ -148,6 +147,18 @@ pub(in crate::cli) fn switch(
         }));
     }
     Ok(())
+}
+
+/// The switch of one project; a stop gives a database as much time as the
+/// backup does (V-191, V-375).
+fn project(start: bool, file: &str) -> Command {
+    let mut args = vec!["compose", "-f", file];
+    if start {
+        args.extend(["up", "-d"]);
+    } else {
+        args.extend(["down", "--timeout", STOP_TIMEOUT]);
+    }
+    Command::new("docker", &args, COMPOSE_LIMIT)
 }
 
 /// The monitor hold that belongs to a switch by hand (V-257).
@@ -171,7 +182,22 @@ fn hold_or_release(paths: &Paths, clock: &Clock, start: bool, target: Target, ou
 
 #[cfg(test)]
 mod tests {
-    use super::Target;
+    use super::{COMPOSE_LIMIT, Target, project};
+
+    #[test]
+    fn a_stop_by_hand_waits_as_long_as_the_backup() {
+        // V-375
+        let stop = project(false, "/opt/docker/db/compose.yaml");
+        assert_eq!(
+            stop.display(),
+            "docker compose -f /opt/docker/db/compose.yaml down --timeout 300"
+        );
+        assert!(
+            COMPOSE_LIMIT.as_secs() > 300,
+            "Compose must outlive the wait"
+        );
+        assert!(project(true, "/x.yaml").display().ends_with(" up -d"));
+    }
 
     #[test]
     fn without_aio_all_means_the_services_and_aio_alone_is_an_error() {

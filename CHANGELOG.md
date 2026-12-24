@@ -2,7 +2,10 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## 0.17.0 (unreleased)
+## 0.17.0 (2026-12-24)
+
+### Before the update
+- With `ports` set in `[web]`, complete the list first: every other port the Pi finds open is an alert now. (V-357)
 
 ### New
 - **CLI:** `axiom restart aio|services|all|NAME` stops, applies the Compose files again and starts, in one command under one lock; for AIO also the file of the master container. The files are checked before anything stops. (V-369)
@@ -15,11 +18,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 - **Monitor:** A service that was just added to the backup is no alert until a backup that began afterwards has left it out; until then `axiom monitor status` says that it waits. (V-370)
 - **Web:** Requests of the server itself have an origin of their own on the map and no longer count as "At home". (V-367)
+- **CLI:** `axiom stop services|all` waits up to 300 seconds for the containers, like the backup, instead of 10. (V-375)
 
 ### Internal
 - **CI:** Only the last job of a release may write; actions and the compiler of the release are pinned, Dependabot proposes newer ones once a month. (V-371)
 - **CI:** The scripts of the cockpit are checked, and every page is opened in a real browser with invented data. (V-372)
 - **CI:** A release is signed only if the scenarios with real programs passed for the same program; otherwise they run first. (V-373)
+- **CI:** The check and the builds of a release can run on an own machine (input `runner`); scenarios and signature stay at GitHub. (V-376)
 
 ## 0.16.0 (2026-12-24)
 

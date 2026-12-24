@@ -12,6 +12,11 @@ on:
       version:
         description: "Version X.Y.Z (must match Cargo.toml)"
         required: true
+      runner:
+        description: "Where check and builds run (V-376); scenarios and signature always at GitHub"
+        type: choice
+        options: [ubuntu-latest, self-hosted]
+        default: ubuntu-latest
 
 env:
   # Without debug information `target` is a fraction of the size.
@@ -23,11 +28,13 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache of the dependencies
+        # Not on an own machine: it would unpack into the ~/.cargo of its user.
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -54,7 +61,7 @@ jobs:
         run: make check
 
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: true
@@ -67,6 +74,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache of the dependencies (the compiled ones too)
+        # Not on an own machine: it would unpack into the ~/.cargo of its user.
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -84,10 +93,12 @@ jobs:
       - name: Tools
         run: |
           rustup target add "${{ matrix.target }}"
-          pip install --require-hashes --only-binary :all: -r .github/build/requirements.txt
+          python3 -m venv "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/tools/bin/pip" install --require-hashes --only-binary :all: -r .github/build/requirements.txt
       - name: Build
         run: |
-          mkdir dist
+          rm -rf dist && mkdir dist
           cargo zigbuild --release --locked --target "${{ matrix.target }}"
           name="axiom-${{ matrix.arch }}"
           cp "target/${{ matrix.target }}/release/axiom" "dist/$name"
