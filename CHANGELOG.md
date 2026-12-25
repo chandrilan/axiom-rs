@@ -7,6 +7,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 - **Versions:** An example for Headscale (`versions.d/headscale.toml`), reports every new minor version.
 
+### Changed
+- **Self-update:** Releases are signed with a new key. **Once by hand:** 0.17.0 and older only know the old key and refuse the next release; install it on every machine as in the first installation, or with `sudo axiom self-update --build`. (V-292)
+
 ## 0.17.0 (2026-12-24)
 
 ### Before the update
