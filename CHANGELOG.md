@@ -4,6 +4,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.19.0 (2026-12-25)
+
+### Before the update
+- After the update run `sudo axiom setup --enable-timers` once: it installs `axiom-mount.service` and lets the feed write its values every five seconds. (V-379, V-384)
+- A Btrfs mirror that is to come up with a disk missing needs `nofail` in its fstab line. (V-379)
+- Behind a proxy with an access log also skip `/res-long.json` and `/sec.json`. (V-384)
+
 ### New
 - **Monitor:** Every Btrfs is found by itself and watched: a device that dropped out or came back under another name, rising error counters, chunks that are no longer mirrored. `BTRFS_MOUNTS` names the mount points instead, or `off`. (V-378)
 - **Storage:** `storage scrub` checks every Btrfs, also on a server, monthly. (V-378)
