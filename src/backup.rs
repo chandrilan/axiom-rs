@@ -653,18 +653,36 @@ impl<'a> Backup<'a> {
         }
         let taken =
             snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
-                let mut pieces = Vec::new();
+                let mut parts = snapshot::Parts::default();
                 for archive in &group.archives {
                     for path in &archive.paths {
                         if !Path::new(path).exists() {
                             return Err(format!("{path} does not exist"));
                         }
-                        pieces.extend(layout.pieces(Path::new(path))?);
+                        let found = layout.parts(Path::new(path))?;
+                        parts.pieces.extend(found.pieces);
+                        parts.copies.extend(found.copies);
                     }
                 }
-                snapshot::sort(&mut pieces);
-                pieces.dedup();
-                snapshot::View::take(&layout, &pieces, self.run_id())
+                snapshot::sort(&mut parts.pieces);
+                parts.pieces.dedup();
+                parts.copies.sort();
+                parts.copies.dedup();
+                // Where nothing stands, nothing is gained by a copy.
+                if group.compose.is_empty() && !parts.copies.is_empty() {
+                    return Err("no service stands for it".to_owned());
+                }
+                // The copies first: they can fail for lack of room.
+                let stage = self.mount().join(snapshot::STAGE);
+                let copies = parts
+                    .copies
+                    .iter()
+                    .map(|source| snapshot::copy(self.env.runner, &stage, source))
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let mut view = snapshot::View::take(&layout, &parts.pieces, self.run_id())?;
+                view.binds.extend(copies);
+                snapshot::sort_binds(&mut view.binds);
+                Ok(view)
             });
         match taken {
             Ok(view) => Some(view),

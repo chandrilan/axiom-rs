@@ -3,9 +3,14 @@
 //! of its own where the snapshot lies over the original path. So an archive
 //! holds the same paths as before.
 //!
-//! A snapshot does not reach into another subvolume or file system below it.
-//! Whatever cannot be shown completely is refused here, and the backup then
-//! reads it the old way, while the services stand.
+//! What lies on a system disk without Btrfs is copied instead: a copy that is
+//! kept on the backup disk is brought up to date while the services stand,
+//! and bound over the original path like a snapshot. So one archive holds
+//! all of a service, of one moment.
+//!
+//! Whatever cannot be shown completely either way (another disk without
+//! Btrfs) is refused here, and the backup then reads it the old way, while
+//! the services stand.
 
 use crate::exec::{Command, Runner};
 use std::path::{Path, PathBuf};
@@ -14,6 +19,8 @@ use std::time::Duration;
 /// The folder for the snapshots, at the top of each mounted subvolume.
 pub const FOLDER: &str = ".axiom-snapshot";
 const LIMIT: Duration = Duration::from_mins(5);
+/// The folder for the copies, at the top of the backup disk.
+pub const STAGE: &str = ".axiom-stage";
 
 /// Folders of the system that the system archive leaves out.
 pub const SYSTEM_EXCLUDES: [&str; 8] = [
@@ -36,6 +43,13 @@ struct Mount {
     root: PathBuf,
 }
 
+/// What a path consists of.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Parts {
+    pub pieces: Vec<Piece>,
+    pub copies: Vec<PathBuf>,
+}
+
 /// One part of the view: `subvolume/inner` shall be seen at `at`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
@@ -55,7 +69,15 @@ pub struct Layout<'a> {
 
 fn run(runner: &dyn Runner, program: &str, args: &[&str]) -> Result<String, String> {
     let out = runner
-        .run(&Command::new(program, args, LIMIT))
+        .run(&Command::new(
+            program,
+            args,
+            if program == "rsync" {
+                Duration::from_hours(6)
+            } else {
+                LIMIT
+            },
+        ))
         .map_err(|e| format!("{program} could not be started: {}", e.message()))?;
     if out.success() {
         Ok(out.stdout)
@@ -173,31 +195,39 @@ impl<'a> Layout<'a> {
             .collect())
     }
 
-    /// Everything that has to be bound so that `path` is seen as a whole.
+    /// What `path` is made of: what a snapshot shows, and what lies on the
+    /// system disk without Btrfs and has to be copied.
     ///
     /// # Errors
-    /// Why a snapshot cannot show it: not Btrfs, or another file system below.
-    pub fn pieces(&self, path: &Path) -> Result<Vec<Piece>, String> {
-        let mut pieces = vec![self.holder(path)?];
-        let mut dirs = vec![path.to_path_buf()];
-        for mount in &self.mounts {
-            if mount.target != path && mount.target.starts_with(path) {
-                if mount.fstype != "btrfs" {
+    /// Why neither works: another file system than the system disk that is
+    /// not Btrfs, or a subvolume that cannot be listed.
+    pub fn parts(&self, path: &Path) -> Result<Parts, String> {
+        let mut parts = Parts::default();
+        let below = self
+            .mounts
+            .iter()
+            .filter(|m| m.target != path && m.target.starts_with(path))
+            .map(|m| m.target.clone());
+        let tops: Vec<PathBuf> = std::iter::once(path.to_path_buf()).chain(below).collect();
+        for top in &tops {
+            match self.mount_of(top) {
+                Some(m) if m.fstype == "btrfs" => parts.pieces.push(self.holder(top)?),
+                Some(m) if m.target == Path::new("/") => {
+                    parts.copies.push(top.clone());
+                    continue;
+                }
+                _ => {
                     return Err(format!(
-                        "another file system is mounted below {}: {}",
-                        path.display(),
-                        mount.target.display()
+                        "{} is neither on Btrfs nor on the system disk",
+                        top.display()
                     ));
                 }
-                pieces.push(self.holder(&mount.target)?);
-                dirs.push(mount.target.clone());
             }
-        }
-        for dir in dirs {
-            for at in self.nested(&dir)? {
-                if !self.mounts.iter().any(|m| m.target == at) && !pieces.iter().any(|p| p.at == at)
+            for at in self.nested(top)? {
+                if !self.mounts.iter().any(|m| m.target == at)
+                    && !parts.pieces.iter().any(|p| p.at == at)
                 {
-                    pieces.push(Piece {
+                    parts.pieces.push(Piece {
                         subvolume: at.clone(),
                         inner: PathBuf::new(),
                         at,
@@ -205,8 +235,8 @@ impl<'a> Layout<'a> {
                 }
             }
         }
-        sort(&mut pieces);
-        Ok(pieces)
+        sort(&mut parts.pieces);
+        Ok(parts)
     }
 
     /// The system: the subvolume of `/` and every other part of the same
@@ -365,6 +395,72 @@ pub fn sweep(layout: &Layout<'_>) -> Vec<String> {
         }
     }
     left.drop_all(layout.runner)
+}
+
+/// Brings the copy of `source` below `stage` up to date (only what changed)
+/// and returns the bind that shows it at `source`. The services stand
+/// meanwhile, so the copy is of one moment with the snapshots.
+///
+/// # Errors
+/// Too little space for a new copy, or `rsync` failed; the copy is removed.
+pub fn copy(
+    runner: &dyn Runner,
+    stage: &Path,
+    source: &Path,
+) -> Result<(PathBuf, PathBuf), String> {
+    let kept = join(stage, source.strip_prefix("/").unwrap_or(source));
+    let folder = source.is_dir();
+    let parent = kept.parent().unwrap_or(stage);
+    crate::fsutil::create_private_dir(parent).map_err(|e| e.message().to_owned())?;
+    let (from, to) = (source.display().to_string(), kept.display().to_string());
+    if !kept.exists() {
+        let number = |text: String| {
+            text.split_whitespace()
+                .find_map(|w| w.parse::<u64>().ok())
+                .ok_or("du or df printed no size")
+        };
+        let need = number(run(runner, "du", &["-sxB1", "--", &from])?)?;
+        let parent = parent.display().to_string();
+        let free = number(run(
+            runner,
+            "df",
+            &["-B1", "--output=avail", "--", &parent],
+        )?)?;
+        if need.saturating_add(need / 10) > free {
+            return Err(format!("no room for a copy of {from} in {parent}"));
+        }
+    }
+    let slash = |path: &str| {
+        if folder {
+            format!("{path}/")
+        } else {
+            path.to_owned()
+        }
+    };
+    let (from, to) = (slash(&from), slash(&to));
+    let args = [
+        "-aHAXx",
+        "--numeric-ids",
+        "--delete",
+        "--sparse",
+        "--",
+        &from,
+        &to,
+    ];
+    if let Err(reason) = run(runner, "rsync", &args) {
+        let _ = if folder {
+            std::fs::remove_dir_all(&kept)
+        } else {
+            std::fs::remove_file(&kept)
+        };
+        return Err(reason);
+    }
+    Ok((kept, source.to_path_buf()))
+}
+
+/// Outer targets first, like [`sort`].
+pub fn sort_binds(binds: &mut [(PathBuf, PathBuf)]) {
+    binds.sort_by_key(|(_, at)| (at.components().count(), at.clone()));
 }
 
 /// The script between `unshare` and the program: binds, changes into the

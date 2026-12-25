@@ -143,6 +143,8 @@ The server is gone (fire, theft, all disks dead), only the Pi is alive. The step
 
 Server, data and backup disks are alive, only the disk with `/` is dead. Derived from the code, the exclude list (`timeshift-excludes.list`) and the source of Timeshift (`master`); **never rehearsed**.
 
+The folder `.axiom-stage` on the backup disk is the working copy of what the services have on a system disk without Btrfs; it is no backup of its own and may be deleted at any time (the next run makes it anew, with the services stopped for that once).
+
 **With the system on Btrfs** (subvolume `@`) Borg holds the system itself, as the archive `<date>_<time>-<host>-system-disk`; Timeshift's snapshots lie on the dead disk and are gone. Install Debian with `@` and `@home` as before (UEFI or BIOS as before), then from a live stick with `borg`: mount the new `@` with `@home` at `/home`, run `borg extract /path/to/server-backup/borg::ARCHIVE` there, repair `fstab` and `crypttab`, create the folders the archive leaves out (`/var/log`, `/var/cache`, `/var/tmp`, `/tmp`, `/var/lib/docker`), run `update-initramfs -u -k all` and `grub-install` with `update-grub` in the `chroot`, and continue with step 5 below. The archive does not contain the backup targets; they come from their own archives (step 6). Take `/timeshift` out of the targets: there is no rsync copy any more. **Never rehearsed.**
 
 The rest of this section is for Timeshift in rsync mode. It only works if the Timeshift snapshots do **not** lie on the system disk. Note beforehand, outside the server: UEFI or BIOS, partitions of the system disk, file systems, encryption, and the device with the snapshots.
