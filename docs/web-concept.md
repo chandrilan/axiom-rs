@@ -61,6 +61,7 @@ One value per minute stays for good, with average and peak. Sources are cgroup f
 | Comparison | yesterday or last week as a faint second line |
 | Pressure | see the measurements above |
 | The Pi | its own curves, temperatures and disk, its values sent along with its state (taken from V-348) |
+| Curves as CSV | only if it stays small: the values the page already shows, saved as a file |
 | Warning from the trend | before a disk, swap or memory runs out; in the monitor |
 
 ## Further ideas, not decided
@@ -68,8 +69,8 @@ One value per minute stays for good, with average and peak. Sources are cgroup f
 | Idea | Use |
 |------|-----|
 | Link to a moment (range and cursor in the address) | open the same view again, also from an alert message |
-| One search over services, events and requests (from V-348) | fast way to anything |
-| Curves as CSV | own evaluations |
+
+Not wanted for now: one search over services, events and requests.
 
 ## Stages
 
