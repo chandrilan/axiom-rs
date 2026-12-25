@@ -352,3 +352,38 @@ fn an_unlocked_browser_sees_the_others_and_can_lock_each() {
     post(&mut gate, "/gate/lock", &laptop, &json!({}), NOW + 7200);
     assert!(!passes(&mut gate, &laptop, "anna", NOW + 7200));
 }
+
+/// Signed once with `openssl`; the private key was thrown away.
+#[test]
+fn a_passkey_with_rsa_is_taken_too() {
+    let spki = keys::from_base64(concat!(
+        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAo_-RrRTVRCc3o7rIFLTnVO2YeGI9jPn2Uqv4",
+        "1rWFZXRpp4zn2FOO3THRdhmHht0mjGBfZ_7etkz2ohjQELzlC4NXU-p_gve47AwM03irjb3hn_i1Ji4F",
+        "ZEDN9-5qKsbH1-ZRZ8VWaLbsAkwhM0yLI6hOLtwbo_ly0xCL9sVRY-_JEmBQ5iczeaJqDNafzZAgLqBl",
+        "RTPXkaVn-NV4kX0UsW6OejDlsMvE_6G5FwsR7sMQV8X4gTI1Dvs4RDnX5YTTJyhyZWg8SPz2LPIv1V8h",
+        "mUsdFcN0kc7zyEZFzp0oujDV2a8bER37l-HCt_MZgtwkQl5sQxrOpej3BS8NFYS-BQIDAQAB",
+    ))
+    .unwrap();
+    let signature = keys::from_base64(concat!(
+        "Y_6LMuDkIXR0nnQDC1zNPajbY_7iJjrsPyRZn_NIHRLopfp9BxPnzVfX-NOdmmQ5IRADZ7ypphAk4bRR",
+        "dvY9P2IlpynZ-Y-X89uUlgmLA1cnzPtiDPdsVyWtrvBFY1x5EZjw7pg-ucmH2_YW11ZOrXuT75B9gpdQ",
+        "TruYATT_m8r_pU-Mk_VuAmBb3C5NNfF5L_DSf6KA6tSOMjmCb3kuuPxhRx8GH1sPU103Delaja3KGXZf",
+        "YlcAAPjtM28e3OOOaZQ9MvgXDQt0CdTxPVMEbVpCfzN4Itq76kaXROeFvzEtgHXXtnoDs1o2zQMptUHM",
+        "RsEOvniECRXOD14PynFsZg",
+    ))
+    .unwrap();
+    let key = keys::public(&spki).unwrap();
+    let sha = ring::digest::digest(&ring::digest::SHA256, b"example.org");
+    let mut auth = sha.as_ref().to_vec();
+    auth.extend_from_slice(&[5, 0, 0, 0, 0]);
+    let client = br#"{"type":"webauthn.get"}"#;
+    assert!(keys::signed(&key, "example.org", &auth, client, &signature));
+    assert!(!keys::signed(
+        &key,
+        "example.org",
+        &auth,
+        b"other",
+        &signature
+    ));
+    assert!(keys::public(&spki[..spki.len() - 1]).is_none());
+}

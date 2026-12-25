@@ -2,6 +2,7 @@
 //! system. External programs go through the [`Runner`], files are read
 //! below the injected [`Paths`] root, so tests can use real server output.
 
+mod btrfs;
 mod disk;
 mod files;
 pub mod logs;
@@ -120,6 +121,8 @@ pub struct Options {
     pub roles: crate::roles::Roles,
     /// `STORAGE_MOUNT`: the backup disk of a storage-node.
     pub storage_mount: Option<PathBuf>,
+    /// `BTRFS_MOUNTS`; `None` = every mounted Btrfs.
+    pub btrfs_mounts: Option<String>,
     /// `AIO_ENABLED = false` (V-298): no AIO containers, no AIO backup and
     /// no Nextcloud apps to watch.
     pub without_aio: bool,
@@ -155,6 +158,10 @@ impl Options {
                 .to_owned(),
             roles: config.roles(),
             storage_mount: config.text("STORAGE_MOUNT").map(PathBuf::from),
+            btrfs_mounts: config
+                .text("BTRFS_MOUNTS")
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
             without_aio: !config.aio_enabled(),
         }
     }
@@ -191,6 +198,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
             ("tick".into(), Box::new(files::tick)),
             ("pi".into(), Box::new(files::pi)),
             ("disk".into(), Box::new(disk::disk)),
+            ("btrfs".into(), Box::new(btrfs::btrfs)),
             ("undelivered".into(), Box::new(files::undelivered)),
             ("jobs".into(), Box::new(files::job_results)),
             ("health".into(), Box::new(files::health)),
@@ -202,6 +210,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("systemd".into(), Box::new(system::systemd)),
         ("storage".into(), Box::new(system::storage)),
         ("raid".into(), Box::new(system::raid)),
+        ("btrfs".into(), Box::new(btrfs::btrfs)),
         ("resources".into(), Box::new(system::resources)),
         ("backups".into(), Box::new(files::backups)),
         ("coverage".into(), Box::new(files::coverage)),
@@ -250,7 +259,8 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
 /// (V-189): they do not depend on containers, Docker, the backup or the load
 /// of the run. Reachability (`http:`, `tls:`) is not among them: Caddy and
 /// Nextcloud are the very services a backup stops.
-const INDEPENDENT_JOBS: [&str; 8] = [
+const INDEPENDENT_JOBS: [&str; 9] = [
+    "btrfs",
     "systemd",
     "storage",
     "raid",
@@ -369,12 +379,13 @@ pub fn close_ended(results: &mut Vec<CheckResult>, tracked: impl Iterator<Item =
 
 /// A failing check and the keys (prefixes) that are missing only because of
 /// it: nothing is known about them then, so they are not gone.
-const HIDES: [(&str, &[&str]); 6] = [
+const HIDES: [(&str, &[&str]); 7] = [
     ("docker:", &["docker:", system::CONTAINER]),
     ("stack:list", &[system::STACK, "backup:archives"]),
     ("versions:files", &["versions:"]),
     ("tick:heartbeat", &["tick:", "schedule:", "script:"]),
     ("mount:", &["pi:"]),
+    ("btrfs:list", &["btrfs:"]),
     // Without its list the monitor does not know what to look at.
     ("monitor:list", &[""]),
 ];

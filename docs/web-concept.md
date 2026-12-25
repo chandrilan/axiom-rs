@@ -1,6 +1,6 @@
 # Web cockpit: overall concept
 
-Concept for V-384 and V-388, approved by the operator on 2026-12-25; **not to be started until the operator says so.** What is built leaves this file.
+Concept for V-384 and V-388, approved and started on 2026-12-25 (operator). What is built leaves this file.
 
 ## Idea
 
@@ -76,6 +76,21 @@ One value per minute stays for good, with average and peak. Sources are cgroup f
 | Warning from the trend | before a disk, swap or memory runs out; in the monitor |
 
 Not wanted for now: one search over services, events and requests.
+
+## Taken over from V-348
+
+The former list "later" is part of this rebuild (operator 2026-12-25), each item in its section.
+
+| Section | Also shows |
+|---------|------------|
+| Overview | the order of the sections and the logos of the services; a weekly report as a message |
+| Resources | all temperatures and fans, the network |
+| Services | per service: domains, protection, networks and mounts, rights of the containers, what fails when one part fails, slow queries, end of support of the database, release notes before an update, versions that may be hidden |
+| Traffic | unusual traffic, single devices at home |
+| Storage | what can be cleaned up |
+| Backup | what the backup covers, the Borg disk per series |
+| Security | logins at the login service |
+| System | the Pi as a page of its own |
 
 ## Stages
 

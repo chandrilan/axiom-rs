@@ -9,6 +9,7 @@ pub mod apps;
 pub mod backup;
 pub mod banner;
 pub mod borgcheck;
+pub mod btrfs;
 pub mod cli;
 pub mod config;
 pub mod coverage;

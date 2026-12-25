@@ -245,13 +245,17 @@ pub(in crate::cli) fn health_run(
     };
     if accept {
         health::accept(&env, out).map_err(|e| Error::failure(e.to_string()))?;
-        // One command for both machines (V-133): the Pi also takes over the
-        // readings of its backup disk, which the old `storage accept` did alone.
+        // One command for both machines (V-133): the Btrfs counters (V-378)
+        // and, on a Pi, the SMART readings of its backup disk.
+        crate::monitor::checks::accept_disk_values(paths);
+        let _ = writeln!(
+            out,
+            "The error counters of Btrfs are accepted as they are now."
+        );
         if services.config.roles().has(crate::roles::Role::Storage) {
-            crate::monitor::checks::accept_disk_values(paths);
             let _ = writeln!(
                 out,
-                "The SMART and Btrfs readings of the backup disk are the accepted values now."
+                "The SMART readings of the backup disk are the accepted values now."
             );
         }
         Ok(())

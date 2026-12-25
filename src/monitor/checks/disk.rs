@@ -1,5 +1,5 @@
-//! The backup disk of a storage node (V-085): SMART health and counters,
-//! the Btrfs error counters, and the state dump the report after a restart
+//! The backup disk of a storage node (V-085): SMART health and counters
+//! and the state dump the report after a restart
 //! reads. What the hourly `disk-check` job did alone, the monitor does now
 //! with its own threshold, reminder and recovery logic.
 
@@ -34,10 +34,8 @@ struct Kept {
     format: Option<String>,
     /// Current readings: counter id, value.
     now: Vec<(String, u64)>,
-    /// Accepted values: counter id (`btrfs` for the Btrfs sum), value.
+    /// Accepted values: counter id, value.
     accepted: Vec<(String, u64)>,
-    btrfs: Option<u64>,
-    btrfs_format: Option<String>,
 }
 
 impl Kept {
@@ -50,8 +48,6 @@ impl Kept {
             unreadable: crate::kv::epoch(&path, "unreadable")
                 .map(|at| if at > 1 { at } else { ctx.now }),
             format: crate::kv::value(&path, "format").filter(|v| !v.is_empty()),
-            btrfs: crate::kv::value(&path, "btrfs").and_then(|v| v.parse().ok()),
-            btrfs_format: crate::kv::value(&path, "btrfs-format").filter(|v| !v.is_empty()),
             ..Self::default()
         };
         for (id, _) in COUNTERS {
@@ -63,9 +59,6 @@ impl Kept {
             {
                 kept.accepted.push((id.to_owned(), v));
             }
-        }
-        if let Some(v) = crate::kv::value(&path, "abtrfs").and_then(|v| v.parse().ok()) {
-            kept.accepted.push(("btrfs".to_owned(), v));
         }
         kept
     }
@@ -87,12 +80,6 @@ impl Kept {
         if let Some(f) = &self.format {
             put("format", f);
         }
-        if let Some(f) = &self.btrfs_format {
-            put("btrfs-format", f);
-        }
-        if let Some(b) = self.btrfs {
-            put("btrfs", &b.to_string());
-        }
         for (id, v) in &self.now {
             put(&format!("c{id}"), &v.to_string());
         }
@@ -112,11 +99,6 @@ impl Kept {
             if self.accepted(&id).is_none() {
                 self.accepted.push((id, v));
             }
-        }
-        if let Some(b) = self.btrfs
-            && self.accepted("btrfs").is_none()
-        {
-            self.accepted.push(("btrfs".to_owned(), b));
         }
     }
 }
@@ -143,7 +125,6 @@ pub(super) fn disk(ctx: &Ctx) -> Vec<CheckResult> {
         .is_none_or(|at| ctx.now - at >= SMART_EVERY || at > ctx.now)
     {
         read_smart(ctx, &arg, &mut kept);
-        read_btrfs(ctx, &arg, &mut kept);
         kept.checked_at = Some(ctx.now);
         kept.accept_new();
         kept.store(ctx);
@@ -194,24 +175,6 @@ fn read_smart(ctx: &Ctx, mount: &str, kept: &mut Kept) {
     }
     if let Some(word) = failing {
         kept.health = Some(word.to_owned());
-    }
-}
-
-fn read_btrfs(ctx: &Ctx, mount: &str, kept: &mut Kept) {
-    let checked = succeeded_text(
-        ctx,
-        "btrfs",
-        &crate::pi::scrub::device_stats_args(mount),
-        60,
-    )
-    .ok_or_else(|| "the command failed or printed nothing".to_owned())
-    .and_then(|text| crate::pi::scrub::device_errors(&text));
-    match checked {
-        Ok(sum) => {
-            kept.btrfs = Some(sum);
-            kept.btrfs_format = None;
-        }
-        Err(reason) => kept.btrfs_format = Some(reason),
     }
 }
 
@@ -267,21 +230,6 @@ fn results(kept: &Kept) -> Vec<CheckResult> {
             ),
         )
     });
-    out.push(match (kept.btrfs, kept.accepted("btrfs"), &kept.btrfs_format) {
-        (_, _, Some(reason)) => CheckResult::fail(
-            "pi:btrfs",
-            &format!(
-                "the output of btrfs device stats has an unknown format ({reason}); the error counters are NOT checked, update AXIOM or btrfs-progs"
-            ),
-        ),
-        (Some(sum), Some(before), None) if sum > before => CheckResult::fail_now(
-            "pi:btrfs",
-            &format!(
-                "the Btrfs error counters of the backup disk rose from {before} to {sum} (accept the new value with \"axiom health accept\")"
-            ),
-        ),
-        _ => CheckResult::ok("pi:btrfs"),
-    });
     out
 }
 
@@ -306,34 +254,23 @@ fn write_dump(ctx: &Ctx, mounted: bool) {
 
 /// `axiom health accept`: the readings of today are the accepted values.
 pub(crate) fn accept(paths: &crate::paths::Paths) {
+    let _ = std::fs::remove_file(state_file(paths, super::btrfs::ACCEPTED));
     let path = state_file(paths, FILE);
     let Ok(text) = std::fs::read_to_string(&path) else {
         return;
     };
     let mut out = String::new();
+    let digits = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        if key.starts_with('a')
-            && key != "abtrfs"
-            && key.len() > 1
-            && key[1..].bytes().all(|b| b.is_ascii_digit())
-        {
-            continue;
-        }
-        if key == "abtrfs" {
+        if key.strip_prefix('a').is_some_and(digits) {
             continue;
         }
         let _ = writeln!(out, "{key}={value}");
-        if let Some(id) = key
-            .strip_prefix('c')
-            .filter(|i| i.bytes().all(|b| b.is_ascii_digit()))
-        {
+        if let Some(id) = key.strip_prefix('c').filter(|id| digits(id)) {
             let _ = writeln!(out, "a{id}={value}");
-        }
-        if key == "btrfs" {
-            let _ = writeln!(out, "abtrfs={value}");
         }
     }
     let _ = crate::fsutil::write_atomic(&path, out.as_bytes(), 0o600);

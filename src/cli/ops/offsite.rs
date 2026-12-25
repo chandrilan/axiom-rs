@@ -81,7 +81,8 @@ pub(in crate::cli) fn storage(
         }
     };
     let roles = services.config.roles();
-    if command != "disk-check" && !roles.has(crate::roles::Role::Storage) {
+    let storage_node = roles.has(crate::roles::Role::Storage);
+    if command != "disk-check" && command != "scrub" && !storage_node {
         let _ = writeln!(
             err,
             "axiom: ERROR: storage {command} needs the role storage-node; this machine has: {roles}."
@@ -144,10 +145,56 @@ pub(in crate::cli) fn storage(
         zone: clock.zone.clone(),
         clock: &now,
         sleep: &sleep,
-        link,
+        link: link.clone(),
         knock: &crate::pi::ports::knock,
         send: &send,
         say: &say,
+    };
+    // Every other Btrfs gets the same scrub, under its own name (V-378).
+    let scrub_rest = |args: &[&str], done: &str| {
+        let chosen = services
+            .config
+            .text("BTRFS_MOUNTS")
+            .filter(|v| !v.is_empty());
+        let list = match crate::btrfs::file_systems(services.runner.as_ref(), chosen) {
+            Ok(list) => list,
+            Err(reason) => {
+                let text = format!("⚠️ Btrfs scrub FAILED: {reason}");
+                say(&text);
+                send(&text);
+                return 1;
+            }
+        };
+        let mut worst = 0;
+        for fs in list.iter().filter(|fs| fs.mount != done) {
+            let named = |raw: &str| send(&named_scrub(raw, &fs.mount));
+            let other = crate::pi::Pi {
+                root: paths.root().to_path_buf(),
+                mount: &fs.mount,
+                runner: services.runner.as_ref(),
+                zone: clock.zone.clone(),
+                clock: &now,
+                sleep: &sleep,
+                link: link.clone(),
+                knock: &crate::pi::ports::knock,
+                send: &named,
+                say: &say,
+            };
+            worst = worst.max(other.scrub(args));
+        }
+        worst
+    };
+    let scrub = |args: &[&str]| {
+        if !storage_node {
+            return scrub_rest(args, "");
+        }
+        let own = pi.scrub(args);
+        // A wrong option is said once.
+        if own == 2 {
+            own
+        } else {
+            own.max(scrub_rest(args, &mount))
+        }
     };
     // The end of a real pull or scrub is noted for `axiom status`.
     let note = |kind: &str, code: i32| {
@@ -166,8 +213,12 @@ pub(in crate::cli) fn storage(
             let _ = writeln!(err, "axiom: ERROR: storage pull takes only --dry-run.");
             2
         }
-        "scrub" if rest.is_empty() => note("scrub", pi.scrub(rest)),
-        "scrub" => pi.scrub(rest),
+        "scrub" if rest.is_empty() && storage_node => note("scrub", scrub(rest)),
+        "scrub" if rest.is_empty() || rest == ["--dry-run"] => scrub(rest),
+        "scrub" => {
+            let _ = writeln!(err, "axiom: ERROR: storage scrub takes only --dry-run.");
+            2
+        }
         "accept" => {
             crate::monitor::checks::accept_disk_values(paths);
             eprintln_line(
@@ -181,6 +232,21 @@ pub(in crate::cli) fn storage(
         crate::log::note_error(&crate::redact::Redactor::new().apply(&reason.borrow()));
     }
     code
+}
+
+/// A message of the scrub about another Btrfs than the backup disk of a Pi.
+fn named_scrub(raw: &str, mount: &str) -> String {
+    raw.replace("Offsite scrub", &format!("Btrfs scrub of {mount}"))
+        .lines()
+        .map(|line| {
+            if line.starts_with("Repair:") {
+                "Repair: restore the named files from the backup (\"axiom restore files\")."
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// V-312: keeps the line that says why a job failed; a word about the evidence

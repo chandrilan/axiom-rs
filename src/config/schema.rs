@@ -163,6 +163,7 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("OFFSITE_MAX_SESSION_SECONDS", Type::Integer),
     service_opt("BACKUP_MOUNT", Type::Mount),
     service_opt("DATA_MOUNT", Type::MountOrOff),
+    local("BTRFS_MOUNTS", false, Type::String),
     service("BORG_REPO", Type::Path),
     service_secret("BORG_PASSPHRASE"),
     secret("MATRIX_TOKEN", false),

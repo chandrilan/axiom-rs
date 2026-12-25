@@ -1,0 +1,139 @@
+//! Every Btrfs of this machine (V-378): a member that dropped out, error
+//! counters that rose, chunks that are no longer mirrored. It replaces the
+//! daily look at the counters of the backup disk.
+
+use super::Ctx;
+use crate::btrfs::{self, FileSystem};
+use crate::monitor::CheckResult;
+use crate::monitor::state::state_file;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+/// The accepted sum of the error counters per file system; `health accept`
+/// removes it, and the next run takes what it then finds.
+pub(crate) const ACCEPTED: &str = "btrfs-accepted";
+
+fn read_accepted(ctx: &Ctx) -> BTreeMap<String, u64> {
+    std::fs::read_to_string(state_file(&ctx.paths, ACCEPTED))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .filter_map(|(uuid, sum)| Some((uuid.to_owned(), sum.parse().ok()?)))
+        .collect()
+}
+
+pub(super) fn btrfs(ctx: &Ctx) -> Vec<CheckResult> {
+    let list = btrfs::file_systems(ctx.runner.as_ref(), ctx.options.btrfs_mounts.as_deref());
+    let list = match list {
+        Ok(list) => list,
+        Err(reason) => {
+            return vec![CheckResult::fail(
+                "btrfs:list",
+                &format!("the Btrfs file systems are NOT checked: {reason}"),
+            )];
+        }
+    };
+    let mut out = vec![CheckResult::ok("btrfs:list")];
+    let mut accepted = read_accepted(ctx);
+    let before = accepted.clone();
+    for fs in &list {
+        check(ctx, fs, &mut accepted, &mut out);
+    }
+    if accepted != before {
+        let mut text = String::new();
+        for (uuid, sum) in &accepted {
+            let _ = writeln!(text, "{uuid}={sum}");
+        }
+        let _ =
+            crate::fsutil::write_atomic(&state_file(&ctx.paths, ACCEPTED), text.as_bytes(), 0o600);
+    }
+    out
+}
+
+fn check(
+    ctx: &Ctx,
+    fs: &FileSystem,
+    accepted: &mut BTreeMap<String, u64>,
+    out: &mut Vec<CheckResult>,
+) {
+    let mount = &fs.mount;
+    let key = |what: &str| format!("btrfs:{mount}:{what}");
+    let devices = match btrfs::members(ctx.runner.as_ref(), mount) {
+        Ok(devices) => devices,
+        Err(reason) => {
+            out.push(CheckResult::fail(
+                &key("stats"),
+                &format!("the devices of the Btrfs at {mount} are NOT checked: {reason}"),
+            ));
+            return;
+        }
+    };
+    out.push(CheckResult::ok(&key("stats")));
+
+    let gone = btrfs::gone(&ctx.paths, &fs.uuid, &devices);
+    let returned = if gone.is_empty() {
+        Vec::new()
+    } else {
+        btrfs::returned(ctx.runner.as_ref(), &fs.uuid, &devices)
+    };
+    out.push(if gone.is_empty() {
+        CheckResult::ok(&key("device"))
+    } else {
+        let ids: Vec<String> = gone.iter().map(ToString::to_string).collect();
+        let back = if returned.is_empty() {
+            "check the disk, its cable and power".to_owned()
+        } else {
+            format!(
+                "it is back as {}, but Btrfs does not take it up while mounted: unmount and mount again, or restart",
+                returned.join(", ")
+            )
+        };
+        CheckResult::fail_now(
+            &key("device"),
+            &format!(
+                "the Btrfs at {mount} lost device {} of {}; {back}",
+                ids.join(", "),
+                devices.len()
+            ),
+        )
+    });
+
+    let sum: u64 = devices.iter().map(|d| d.errors).sum();
+    let known = accepted.get(&fs.uuid).copied();
+    // Counters that were reset lower the accepted value, too.
+    if known.is_none_or(|known| sum < known) {
+        accepted.insert(fs.uuid.clone(), sum);
+    }
+    out.push(match known {
+        Some(known) if sum > known => CheckResult::fail_now(
+            &key("errors"),
+            &format!(
+                "the error counters of the Btrfs at {mount} rose from {known} to {sum} (see \"btrfs device stats {mount}\"; accept the new value with \"axiom health accept\")"
+            ),
+        ),
+        _ => CheckResult::ok(&key("errors")),
+    });
+
+    // One device has no second copy to lose.
+    let mut single = Vec::new();
+    if devices.len() > 1 {
+        for kind in ["data", "metadata"] {
+            for profile in btrfs::profiles(&ctx.paths, &fs.uuid, kind) {
+                if !btrfs::mirrored(&profile) {
+                    single.push(format!("{kind} {profile}"));
+                }
+            }
+        }
+    }
+    out.push(if single.is_empty() {
+        CheckResult::ok(&key("profile"))
+    } else {
+        CheckResult::fail_now(
+            &key("profile"),
+            &format!(
+                "parts of the Btrfs at {mount} are not mirrored ({}); once all devices are back: btrfs balance start -dconvert=raid1,soft -mconvert=raid1,soft {mount}",
+                single.join(", ")
+            ),
+        )
+    });
+}

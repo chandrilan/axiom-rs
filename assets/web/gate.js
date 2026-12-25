@@ -38,7 +38,7 @@ $('key').onclick = run('key', async () => {
 });
 $('add').onclick = run('add', async () => {
   const c = await post('challenge');
-  const p = await navigator.credentials.create({ publicKey: { challenge: bytes(c.challenge), rp: { id: c.host, name: 'AXIOM' }, user: { id: new TextEncoder().encode(c.user).slice(0, 64), name: c.user, displayName: c.user }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], excludeCredentials: c.ids.map(i => ({ type: 'public-key', id: bytes(i) })), authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' }, attestation: 'none' } });
+  const p = await navigator.credentials.create({ publicKey: { challenge: bytes(c.challenge), rp: { id: c.host, name: 'AXIOM' }, user: { id: new TextEncoder().encode(c.user).slice(0, 64), name: c.user, displayName: c.user }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], excludeCredentials: c.ids.map(i => ({ type: 'public-key', id: bytes(i) })), authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' }, attestation: 'none' } });
   const r = await post('register', { id: text(p.rawId), key: text(p.response.getPublicKey()), client: text(p.response.clientDataJSON), name: device() });
   await state(true); say(r.ok ? t('The passkey is saved.') : t('The passkey was not accepted. Unlock again and add it within ten minutes.'));
 });

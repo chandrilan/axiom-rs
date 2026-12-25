@@ -31,6 +31,7 @@ pub struct Spec {
 
 const SERVICE: &[Role] = &[Role::Service];
 const STORAGE: &[Role] = &[Role::Storage];
+const BOTH: &[Role] = &[Role::Service, Role::Storage];
 
 /// The job of the web cockpit.
 pub const WEB: &str = "web";
@@ -88,7 +89,8 @@ pub const SPECS: [Spec; 8] = [
         default_expr: "day 1 06:00",
         default_catchup: "24h",
         command: &["storage", "scrub"],
-        roles: STORAGE,
+        // V-378: a server checks its own Btrfs; without one it does nothing.
+        roles: BOTH,
     },
     Spec {
         name: "storage-apt",

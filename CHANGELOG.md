@@ -5,12 +5,19 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### New
+- **Monitor:** Every Btrfs is found by itself and watched: a device that dropped out or came back under another name, rising error counters, chunks that are no longer mirrored. `BTRFS_MOUNTS` names the mount points instead, or `off`. (V-378)
+- **Storage:** `storage scrub` checks every Btrfs, also on a server, monthly. (V-378)
 - **Web:** The menu "View" links the source code, with the running version. (V-381)
+- **Web:** A passkey may also use RS256, for computers that offer nothing else. (V-331)
+
+### Changed
+- **Monitor:** The error counters of the backup disk of a Pi are checked at every run by the general Btrfs check (`btrfs:<mount>:errors` instead of `pi:btrfs`), no longer once a day. (V-378)
 
 ### Fixed
 - **Self-update:** Installed from a downloaded file, the message names the version that was replaced instead of the new one twice. (V-386)
 
 ### Internal
+- **Tests:** `make check` fails when the scenarios with real programs expect a state file that no longer exists. (V-377)
 - **Tests:** Names cut off with `…` in recordings must be on a list of harmless ones. (V-380)
 
 ## 0.18.0 (2026-12-25)

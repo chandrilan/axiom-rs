@@ -1,5 +1,5 @@
 //! Codes of an authenticator app (RFC 6238) and signatures of passkeys
-//! (`WebAuthn`, ES256). The arithmetic is done by `ring`.
+//! (`WebAuthn`, ES256 and RS256). The arithmetic is done by `ring`.
 
 use crate::error::{Error, Result};
 use ring::rand::SecureRandom;
@@ -103,10 +103,29 @@ pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-/// The point of a P-256 key in SPKI form.
-pub fn point(spki: &[u8]) -> Option<Vec<u8>> {
-    let point = spki.strip_prefix(&P256)?;
-    (point.len() == 65 && point[0] == 4).then(|| point.to_vec())
+/// Names an RSA key in SPKI form.
+const RSA: [u8; 15] = [
+    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
+];
+
+/// The content of a DER value whose length takes two bytes, as it does for
+/// every RSA key from 2048 bits.
+fn long(tag: u8, data: &[u8]) -> Option<&[u8]> {
+    let [first, 0x82, high, low, rest @ ..] = data else {
+        return None;
+    };
+    (*first == tag && rest.len() == usize::from(u16::from_be_bytes([*high, *low]))).then_some(rest)
+}
+
+/// The key to keep, from the SPKI form of a browser: the point of a P-256 key,
+/// or the key of RSA from 2048 bits.
+pub fn public(spki: &[u8]) -> Option<Vec<u8>> {
+    if let Some(point) = spki.strip_prefix(&P256) {
+        return (point.len() == 65 && point[0] == 4).then(|| point.to_vec());
+    }
+    let bits = long(0x30, spki)?.strip_prefix(&RSA)?;
+    let key = long(0x03, bits)?.strip_prefix(&[0])?;
+    long(0x30, key).map(|_| key.to_vec())
 }
 
 /// Whether a passkey signed this answer for our host, after it checked the
@@ -122,7 +141,12 @@ pub fn signed(key: &[u8], host: &str, auth: &[u8], client: &[u8], signature: &[u
     }
     let mut text = auth.to_vec();
     text.extend_from_slice(digest::digest(&digest::SHA256, client).as_ref());
-    signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, key)
+    // A point starts with 4, the DER form of an RSA key with 0x30.
+    let kind: &dyn signature::VerificationAlgorithm = match key.first() {
+        Some(4) => &signature::ECDSA_P256_SHA256_ASN1,
+        _ => &signature::RSA_PKCS1_2048_8192_SHA256,
+    };
+    signature::UnparsedPublicKey::new(kind, key)
         .verify(&text, signature)
         .is_ok()
 }

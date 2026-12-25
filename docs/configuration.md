@@ -66,7 +66,7 @@ sudo axiom nightly --dry-run      # changes nothing
 | `BORG_REPO`, `BORG_PASSPHRASE` (secret) | `service-node` only: local Borg repository and its passphrase |
 | `OFFSITE_TARGET` | `storage-node` only: account and server the Pi pulls the backup from (`user@server`) |
 
-**Roles:** `service-node` runs services, maintenance, monitor and backup of the machine (nightly run, Borg check …). `storage-node` keeps the second copy and checks the disks (`storage-pull`, `storage-scrub`, `disk-check`). The role decides which keys are required, which jobs run by default, which timers exist and what `axiom check` and `axiom status` show; it never changes how a job works.
+**Roles:** `service-node` runs services, maintenance, monitor and backup of the machine (nightly run, Borg check …). `storage-node` keeps the second copy and checks the disks (`storage-pull`, `storage-scrub`, `disk-check`); `storage-scrub` also runs on a `service-node` and does nothing without a Btrfs. The role decides which keys are required, which jobs run by default, which timers exist and what `axiom check` and `axiom status` show; it never changes how a job works.
 
 ## Message channels
 
@@ -93,6 +93,7 @@ Empty or missing means default. Ranges are checked by `axiom check --config`.
 | Emergency | `RECOVERY_KIT_CHECKED` (date `YYYY-MM-DD`, `service-node` only): when you last checked that everything needed after a total loss exists outside the server; if missing or older than a year, `axiom check` reminds you |
 | Disks of the server | `BACKUP_MOUNT` (`/mnt/data-backup`): mount point of the backup disk, `DATA_MOUNT` (`/mnt/data-raid`): mount point of the data disk, `"off"` if there is none. The backup and the recovery after a boot run only if they are mounted, the monitor watches both |
 | Storage | `STORAGE_MOUNT` (`/mnt/backup`): mount point of the data disk for `storage pull`, `storage scrub` and the disk check |
+| Btrfs | `BTRFS_MOUNTS` (unset: every mounted Btrfs is found by itself): the mount points to watch and scrub, separated by spaces; `off` watches none |
 | Link to the server (Pi) | `OFFSITE_PORT` (22), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): total time of one pull, `PULL_IDLE_MINUTES` (15; 1–60): how long rsync may receive nothing; `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): snapshots kept; `PULL_KEEP_STALE` (3; 1–30): stale ones kept |
 | Borg time limits | `BACKUP_CREATE_LIMIT_HOURS` (6; 1–72), `BACKUP_PRUNE_LIMIT_HOURS` (2; 1–24), `BACKUP_COMPACT_LIMIT_HOURS` (6; 1–24): longest run of `borg create`, pruning and `compact` |
 | Retention | `BACKUP_KEEP_DAILY` (30; 1–365), `BACKUP_KEEP_MONTHLY` (6; 0–120): days and months for which the last backup is kept; the emergency retention is never longer |

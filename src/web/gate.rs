@@ -319,7 +319,7 @@ impl Gate {
             return Ok(Answer::json(403, &json!({"fresh": false})));
         }
         let id = ask.text("id").to_owned();
-        let key = keys::point(&ask.bytes("key"));
+        let key = keys::public(&ask.bytes("key"));
         if !self.answered(&ask.bytes("client"), "webauthn.create", ask.user(), now)
             || keys::from_base64(&id).is_none_or(|i| i.is_empty() || i.len() > 1023)
             || self.state.passkeys.len() >= 20

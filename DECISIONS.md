@@ -89,6 +89,8 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 
 ## Messages and monitor
 
+- **Btrfs is found, not configured (V-378):** every mounted Btrfs is watched, whether it is the data disk or the system disk, so nothing waits for a migration. Missing members and profiles are read from `/sys/fs/btrfs`, the counters from `btrfs device stats`. This replaces the daily reading of the Pi.
+
 - **An alert is the exception (V-157, V-233 to V-236):** only if data is at risk, a service is down or somebody must act. `Level::Alert` carries a reason (`Why`) that the compiler demands; `ActionNeeded` demands the command. What repairs itself is a line in the nightly report and becomes an alert only when it repeats.
 - **Repetition:** data and services daily, needed action weekly. Reminders of the monitor only for data at risk.
 - **One night, one message:** collected alerts are in `night-alerts` in the state directory, so that a crash does not lose them. At once come only a service that does not start and what cannot wait. Price: a failed backup is reported at the end of the night.
@@ -101,7 +103,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 ## Web cockpit
 
 - **Files instead of a web server (V-324):** a root job writes a snapshot, the proxy serves it. So nothing with root rights can be reached from the network. Price: the data is up to a minute old. The snapshot is built from named fields, never from raw files; the page loads nothing from elsewhere and puts data into the page only as text.
-- **A second lock of our own (V-328),** because the session of the login may last for months and cannot be shorter for one page. The service runs as a user of its own without network; systemd gives it the socket as standard input, so that no `unsafe` is needed. A session ends after a fixed time, also when it is used. The key of a passkey comes in the form browsers offer (SPKI), so no CBOR parser is needed; only ES256.
+- **A second lock of our own (V-328),** because the session of the login may last for months and cannot be shorter for one page. The service runs as a user of its own without network; systemd gives it the socket as standard input, so that no `unsafe` is needed. A session ends after a fixed time, also when it is used. The key of a passkey comes in the form browsers offer (SPKI), so no CBOR parser is needed; ES256, and RS256 for computers whose TPM knows nothing else (V-331).
 - **The page is the only place with two languages (V-329).** The English text in the code is the key, `assets/web/lang.js` holds the German one; a missing translation shows English.
 - **What runs at a time is a job of `axiom schedule`; what must always answer is a systemd service (V-332).** So the cockpit is the job `web` and only the second lock has units. The job runs without a scope of its own, which would fill the journal every minute.
 - **Home is a network, not "private address" (V-334):** devices at home use public IPv6 addresses, containers private ones.

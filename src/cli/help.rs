@@ -347,7 +347,10 @@ pub(super) const COMMANDS: &[Command] = &[
                 "pull --dry-run",
                 "Check disk, key and server and show the retention plan; transfers nothing"
             ),
-            ("scrub", "Btrfs scrub of the backup disk"),
+            (
+                "scrub",
+                "Btrfs scrub of the backup disk and every other Btrfs"
+            ),
             ("scrub --dry-run", "Show what the scrub would do")
         ],
         ["sudo axiom storage pull"]

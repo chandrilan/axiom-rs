@@ -2,6 +2,7 @@
 //! backup disk and its report.
 
 use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec};
+use crate::btrfs::{device_errors, device_stats_args};
 use crate::exec::{Command, stopped_reason, tail_lines};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -92,48 +93,6 @@ impl Status {
             .collect::<Vec<_>>()
             .join(" ")
     }
-}
-
-/// The arguments of `btrfs device stats` with JSON output.
-#[must_use]
-pub fn device_stats_args(mount: &str) -> [&str; 5] {
-    ["--format", "json", "device", "stats", mount]
-}
-
-/// The error counters of every device in `btrfs --format json device stats`.
-const DEVICE_COUNTERS: [&str; 5] = [
-    "write_io_errs",
-    "read_io_errs",
-    "flush_io_errs",
-    "corruption_errs",
-    "generation_errs",
-];
-
-/// The sum of all error counters of `btrfs --format json device stats`.
-///
-/// # Errors
-///
-/// A text with the reason, if the output is not the JSON of version 1.
-pub fn device_errors(text: &str) -> Result<u64, String> {
-    let root: serde_json::Value =
-        serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
-    if root.pointer("/__header/version").and_then(|v| v.as_str()) != Some("1") {
-        return Err("unsupported btrfs JSON format version".to_owned());
-    }
-    let devices = root
-        .get("device-stats")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| "no device-stats list".to_owned())?;
-    let mut sum = 0_u64;
-    for device in devices {
-        for counter in DEVICE_COUNTERS {
-            sum += device
-                .get(counter)
-                .and_then(serde_json::Value::as_u64)
-                .ok_or_else(|| format!("a device lacks {counter}"))?;
-        }
-    }
-    Ok(sum)
 }
 
 /// File names from kernel lines `BTRFS (warning|error) … (path: …)`.

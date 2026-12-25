@@ -179,7 +179,7 @@ The Pi holds the second copy, ideally in another building. It needs no open port
 |---------|---------|
 | `axiom storage pull` (job `storage-pull`) | pulls the backup from the server (with a snapshot); unattended it first asks the server ("is a run active? is there a newer backup?") and ends at once if there is nothing to fetch; runs every 5 minutes by default (`every 5m at :02`), `sudo axiom schedule storage-pull 04:30` sets a daily slot |
 | `axiom updates run [--dry-run]` on the Pi (job `storage-apt`) | apt updates without a restart; removals only for packages the same plan replaces |
-| `axiom storage scrub [--dry-run]` (job `storage-scrub`) | Btrfs scrub, evaluation of the device counters |
+| `axiom storage scrub [--dry-run]` (job `storage-scrub`) | Btrfs scrub of the backup disk and of every other Btrfs (also on a server), evaluation of the device counters |
 | `axiom health accept` | accepts today's SMART and Btrfs values (after a warning you have checked) |
 | `axiom disk-check --boot` | the message after a restart with the last state before it |
 

@@ -329,10 +329,15 @@ fn df_reply(text: &str, row: usize) -> String {
     format!("{}\n{}\n", lines[0], lines[row])
 }
 
+const FINDMNT: &str = "findmnt -J -l -t btrfs -o TARGET,UUID";
+const UUID: &str = "11111111-2222-3333-4444-555555555555";
+
 /// A bench that looks like the real server on 2026-12-10.
 #[allow(clippy::too_many_lines)]
 fn server() -> Bench {
     let b = Bench::new();
+    // No Btrfs; the tests of V-378 add one.
+    b.route_exit(FINDMNT, 1, "");
     let root = b.dir.path().display().to_string();
     // files
     let state_files = fixture("state-files");
@@ -538,6 +543,7 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
             && *k != "notify:undelivered"
             && *k != "backup:restore-mount"
             && *k != "backup:coverage"
+            && *k != "btrfs:list"
     });
     let dry = fixture("axiom-monitor-dry");
     let expected: Vec<&str> = dry
@@ -1815,8 +1821,6 @@ fn version_findings_go_out_on_their_own_and_do_not_mix_with_alarms() {
     assert!(!store.entries().contains_key("versions:immich:update"));
 }
 
-const DISK_STATS: &str = "{\"__header\":{\"version\":\"1\"},\"device-stats\":[{\"device\":\"/dev/sda1\",\"devid\":1,\"write_io_errs\":0,\"read_io_errs\":0,\"flush_io_errs\":0,\"corruption_errs\":0,\"generation_errs\":0}]}";
-
 /// A storage node with a backup disk that is mounted and healthy.
 fn pi_with_disk() -> (Bench, String) {
     let b = server();
@@ -1842,10 +1846,6 @@ fn pi_with_disk() -> (Bench, String) {
             "",
         ),
     );
-    b.runner.route(
-        &format!("btrfs --format json device stats {mount}"),
-        crate::exec::Output::exited(0, DISK_STATS, ""),
-    );
     (b, mount)
 }
 
@@ -1861,39 +1861,12 @@ fn pi_results(b: &Bench, now: i64) -> Vec<CheckResult> {
 fn a_healthy_backup_disk_is_silent_and_leaves_a_dump() {
     let (b, _) = pi_with_disk();
     let results = pi_results(&b, NOW);
-    for key in [
-        "pi:smart",
-        "pi:smart-format",
-        "pi:smart-counters",
-        "pi:btrfs",
-    ] {
+    for key in ["pi:smart", "pi:smart-format", "pi:smart-counters"] {
         assert!(find(&results, key).ok, "{key}");
     }
     let dump =
         std::fs::read_to_string(b.dir.path().join("var/lib/offsite-disk-check/last-dump")).unwrap();
     assert!(dump.contains("disk=mounted\n"), "{dump}");
-}
-
-#[test]
-fn rising_counters_fail_until_they_are_accepted_and_smart_is_read_once_a_day() {
-    let (b, mount) = pi_with_disk();
-    assert!(find(&pi_results(&b, NOW), "pi:btrfs").ok);
-    b.runner.route(
-        &format!("btrfs --format json device stats {mount}"),
-        crate::exec::Output::exited(
-            0,
-            &DISK_STATS.replace("\"corruption_errs\":0", "\"corruption_errs\":3"),
-            "",
-        ),
-    );
-    // Within the day nothing is read again.
-    assert!(find(&pi_results(&b, NOW + 3600), "pi:btrfs").ok);
-    let results = pi_results(&b, NOW + 90_000);
-    assert!(detail(&results, "pi:btrfs").contains("rose from 0 to 3"));
-    // Still failing on the cached reading until the values are accepted.
-    assert!(!find(&pi_results(&b, NOW + 90_100), "pi:btrfs").ok);
-    checks::accept_disk_values(&b.paths);
-    assert!(find(&pi_results(&b, NOW + 90_200), "pi:btrfs").ok);
 }
 
 #[test]
@@ -3324,4 +3297,103 @@ fn a_database_that_is_down_is_one_message_and_what_stays_down_speaks_up_later() 
     assert_eq!(sent[1].1, "Monitoring: stack albums");
     // Once, not every five minutes.
     assert_eq!(run(NOW + 2100, &rest).len(), 2);
+}
+
+/// A server with the recorded Btrfs mirror of two devices at `/mnt/data`.
+fn mirror() -> Bench {
+    let b = server();
+    b.runner.route(
+        FINDMNT,
+        crate::exec::Output::exited(
+            0,
+            include_str!("../../tests/fixtures/btrfs/findmnt.json"),
+            "",
+        ),
+    );
+    stats(&b, include_str!("../../tests/fixtures/btrfs/stats.json"));
+    for device in ["dev/sda1", "dev/sdb1"] {
+        b.write(device, "");
+    }
+    for id in [1, 2] {
+        b.write(&format!("sys/fs/btrfs/{UUID}/devinfo/{id}/missing"), "0\n");
+    }
+    for kind in ["data", "metadata"] {
+        b.write(
+            &format!("sys/fs/btrfs/{UUID}/allocation/{kind}/raid1/x"),
+            "",
+        );
+    }
+    b
+}
+
+fn stats(b: &Bench, text: &str) {
+    b.runner.route(
+        "btrfs --format json device stats /mnt/data",
+        crate::exec::Output::exited(0, text, ""),
+    );
+}
+
+#[test]
+fn a_healthy_mirror_is_silent() {
+    let b = mirror();
+    let results = run_checks(&b, false);
+    for what in [
+        "list",
+        "/mnt/data:stats",
+        "/mnt/data:device",
+        "/mnt/data:errors",
+    ] {
+        assert!(find(&results, &format!("btrfs:{what}")).ok, "{what}");
+    }
+    assert!(find(&results, "btrfs:/mnt/data:profile").ok);
+}
+
+#[test]
+fn a_member_that_dropped_out_is_told_and_so_is_its_return() {
+    let b = mirror();
+    stats(
+        &b,
+        include_str!("../../tests/fixtures/btrfs/stats-missing.json"),
+    );
+    b.write(&format!("sys/fs/btrfs/{UUID}/devinfo/2/missing"), "1\n");
+    b.write(&format!("sys/fs/btrfs/{UUID}/allocation/data/single/x"), "");
+    let results = run_checks(&b, false);
+    let gone = detail(&results, "btrfs:/mnt/data:device");
+    assert!(
+        gone.contains("lost device 2 of 2") && gone.contains("cable"),
+        "{gone}"
+    );
+    assert!(detail(&results, "btrfs:/mnt/data:profile").contains("data single"));
+
+    // The disk comes back under a new name; the file system does not take it.
+    b.route(
+        &format!("blkid -t UUID={UUID} -o device"),
+        "/dev/sda1\n/dev/sdc1\n",
+    );
+    let back = detail(&run_checks(&b, false), "btrfs:/mnt/data:device");
+    assert!(back.contains("back as /dev/sdc1"), "{back}");
+}
+
+#[test]
+fn a_device_file_that_disappeared_counts_as_gone() {
+    let b = mirror();
+    std::fs::remove_file(b.dir.path().join("dev/sdb1")).unwrap();
+    let results = run_checks(&b, false);
+    assert!(detail(&results, "btrfs:/mnt/data:device").contains("lost device 2"));
+}
+
+#[test]
+fn rising_btrfs_counters_fail_until_they_are_accepted() {
+    let b = mirror();
+    assert!(find(&run_checks(&b, false), "btrfs:/mnt/data:errors").ok);
+    let worse = include_str!("../../tests/fixtures/btrfs/stats.json").replacen(
+        "\"corruption_errs\": 0",
+        "\"corruption_errs\": 3",
+        1,
+    );
+    stats(&b, &worse);
+    let results = run_checks(&b, false);
+    assert!(detail(&results, "btrfs:/mnt/data:errors").contains("rose from 0 to 3"));
+    checks::accept_disk_values(&b.paths);
+    assert!(find(&run_checks(&b, false), "btrfs:/mnt/data:errors").ok);
 }

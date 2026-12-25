@@ -82,7 +82,13 @@ pub const ITEMS: &[Item] = &[
         "pi-disk",
         State,
         "monitor",
-        "last SMART and Btrfs readings of the backup disk and the accepted values (`health accept`)",
+        "last SMART readings of the backup disk and the accepted values (`health accept`)",
+    ),
+    item(
+        "btrfs-accepted",
+        State,
+        "monitor",
+        "accepted sum of the error counters of each Btrfs (`health accept`)",
     ),
     item(
         "versions-cache",
@@ -635,6 +641,28 @@ mod tests {
 
     /// Every literal name given to the helpers that build a state or run
     /// path appears in the table: a new file must be described here.
+    /// The scenarios with real programs run rarely; a file that no longer
+    /// exists must not wait for them to be noticed (V-377).
+    #[test]
+    fn every_state_file_the_scenarios_name_is_listed() {
+        let script = include_str!("../scripts/real-tests.sh");
+        let names: Vec<&str> = script
+            .split("/var/lib/axiom/")
+            .skip(1)
+            .map(|rest| {
+                let end = rest
+                    .find(|c: char| !c.is_ascii_alphanumeric() && !"-_.".contains(c))
+                    .unwrap_or(rest.len());
+                &rest[..end]
+            })
+            .filter(|name| !name.is_empty())
+            .collect();
+        assert!(names.len() > 3, "{names:?}");
+        for name in names {
+            assert!(known(Place::State, name), "not in the registry: {name}");
+        }
+    }
+
     #[test]
     fn every_state_and_run_name_in_the_code_is_listed() {
         let mut missing = Vec::new();

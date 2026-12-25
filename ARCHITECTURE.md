@@ -40,6 +40,7 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 | `aio::control` | Controls AIO: stop and start (`STOP_CONTAINERS`/`START_CONTAINERS` through `/daily-backup.sh` in the master container), daily backup as one call with backup and updates, at most three attempts, self-update of the master container (wait or second call), check of the result (script output, Borg container, Borg log, return to idle), freshness marker `last-successful-aio-backup`; demands `Held` (maintenance lock plus exclusive `aio-borg`) |
 | `record` | Incident and evidence files (`incident-*.txt`, `evidence/`, redacted before they are shortened, the ten newest of each kind) and the facts of the nightly run (`Facts`, checked file `AXIOM_NIGHTLY_FACTS`) |
 | `job` | `Env`: everything a changing job needs from outside (paths, `Runner`, logger, `Notify`, history, facts, clock, whether AIO is used) |
+| `btrfs` | Which Btrfs file systems there are (`findmnt`, or `BTRFS_MOUNTS`), their devices, profiles (`/sys/fs/btrfs`) and error counters; used by the monitor and the scrub |
 | `storage` | Check of mount point, free space and inodes (`mountpoint`, `df`) |
 | `timeshift` | Nightly snapshot (disk check, `timeshift --create`, check on the disk, own retention of the `axiom nightly` snapshots), `status`, `setup` (derive the configuration, copy, `--dry-run`, `--restore`) |
 | `lists` | The lists as tables in `config.toml` and `services.toml`: syntax check, existence check, derived backup targets and start order |
