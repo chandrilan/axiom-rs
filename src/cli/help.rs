@@ -355,6 +355,10 @@ pub(super) const COMMANDS: &[Command] = &[
             (
                 "rejoin [--dry-run]",
                 "Take up a Btrfs device that is back (BTRFS_REJOIN)"
+            ),
+            (
+                "mount",
+                "Mount a missing Btrfs, if need be degraded (run at boot)"
             )
         ],
         ["sudo axiom storage pull"]

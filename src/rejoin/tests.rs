@@ -20,6 +20,8 @@ struct Sim {
     mounted_again: AtomicBool,
     busy: bool,
     mount_fails: bool,
+    /// Only `-o degraded` works.
+    degraded_only: bool,
     calls: Mutex<Vec<String>>,
 }
 
@@ -29,6 +31,7 @@ impl Sim {
             mounted_again: AtomicBool::new(false),
             busy: false,
             mount_fails: false,
+            degraded_only: false,
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -56,7 +59,16 @@ impl Runner for Sim {
             l if l.starts_with("umount") && self.busy => {
                 Ok(Output::exited(32, "", "target is busy"))
             }
-            "mount -- /mnt/data" if self.mount_fails => Ok(Output::exited(32, "", "no")),
+            "mount -- /mnt/data" if self.mount_fails || self.degraded_only => {
+                Ok(Output::exited(32, "", "no"))
+            }
+            "mount -o degraded -- /mnt/data" if self.mount_fails => {
+                Ok(Output::exited(32, "", "no"))
+            }
+            l if l.starts_with("mountpoint") => Ok(Output::exited(32, "", "")),
+            l if l.starts_with("findmnt -n --fstab -t btrfs") => {
+                ok("/mnt/data rw,nofail\n/mnt/old noauto\n/ defaults\n")
+            }
             "mount -- /mnt/data" => {
                 self.mounted_again.store(true, Ordering::SeqCst);
                 ok("")
@@ -207,6 +219,36 @@ fn services_stay_stopped_when_the_mount_does_not_come_back() {
     assert!(failure.error.message().contains("stay stopped"));
     // The marker stays: the boot recovery takes over once the mount is there.
     assert!(rig.bench.paths.run_marker().exists());
+}
+
+#[test]
+fn a_mirror_with_a_missing_disk_is_mounted_degraded_and_the_services_run() {
+    let (rig, mut sim) = (Rig::new(), Sim::new());
+    sim.degraded_only = true;
+    rig.step(&sim, NOW);
+    assert!(rig.run(&sim, NOW + 600).is_err());
+    assert_eq!(sim.called("mount -- /mnt/data"), 12);
+    assert_eq!(sim.called("mount -o degraded -- /mnt/data"), 1);
+    // The run is concluded: the services were started again.
+    assert!(!rig.bench.paths.run_marker().exists());
+}
+
+#[test]
+fn at_boot_a_missing_mount_is_made_degraded_and_told() {
+    let (rig, mut sim) = (Rig::new(), Sim::new());
+    sim.degraded_only = true;
+    let all = rig
+        .with(&sim, NOW, |r| mount_missing(r.env, &|_| {}))
+        .unwrap();
+    assert!(all);
+    assert_eq!(sim.called("mount -o degraded"), 1);
+    assert_eq!(rig.told(), ["AXIOM Btrfs runs with a device missing"]);
+    let mut gone = Sim::new();
+    gone.mount_fails = true;
+    assert!(
+        !rig.with(&gone, NOW, |r| mount_missing(r.env, &|_| {}))
+            .unwrap()
+    );
 }
 
 #[test]

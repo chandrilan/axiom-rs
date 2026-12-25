@@ -431,7 +431,7 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["storage", "pull" | "scrub" | "rejoin"]
+        ["storage", "pull" | "scrub" | "rejoin" | "mount"]
         | ["storage", "pull" | "scrub" | "rejoin", "--dry-run"]
         | ["disk-check", "--boot"] => {
             if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {

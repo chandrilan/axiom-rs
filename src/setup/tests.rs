@@ -263,7 +263,7 @@ fn setup_without_a_role_installs_nothing_that_runs_jobs() {
         "the files are made"
     );
     assert!(
-        crate::units::missing(&b.paths, Roles::ALL, false).len() == 4,
+        crate::units::missing(&b.paths, Roles::ALL, false).len() == 5,
         "no unit written"
     );
     assert!(Roles::read(&b.paths).is_empty());

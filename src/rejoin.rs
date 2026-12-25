@@ -5,7 +5,12 @@
 //!
 //! Only with `BTRFS_REJOIN = true`. Only when every member is back and stayed
 //! for ten minutes, nothing else runs, and at most once a day. Never a lazy
-//! unmount, never `-o degraded`, never a restart of the machine.
+//! unmount, never a restart of the machine.
+//!
+//! Mounting is tried several times. If it still fails, the file system is
+//! mounted with `-o degraded` from the devices that are there, because a
+//! mirror shall keep the services running. `axiom storage mount` does the
+//! same at boot, before Docker starts.
 
 use crate::aio::control::{Control, Held};
 use crate::btrfs::{self, FileSystem};
@@ -24,6 +29,113 @@ const FILE: &str = "btrfs-rejoin";
 pub const SETTLE: i64 = 600;
 const PAUSE: i64 = 86_400;
 const HINT: Why = Why::ActionNeeded("axiom storage rejoin --dry-run");
+/// So often mounting is tried before `degraded`, with this pause: a slow disk
+/// (USB) has two minutes to appear.
+const ATTEMPTS: u32 = 12;
+const BETWEEN: Duration = Duration::from_secs(10);
+
+/// How a mount came about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mounted {
+    Whole,
+    /// With `-o degraded`: not every device is there.
+    Degraded,
+    Not,
+}
+
+/// Mounts the `/etc/fstab` entry of `target`.
+fn mount_fstab(env: &Env<'_>, target: &str, sleep: &dyn Fn(Duration)) -> Mounted {
+    let succeeds = |program: &str, args: &[&str]| {
+        env.runner
+            .run(&Command::new(program, args, Duration::from_mins(5)))
+            .is_ok_and(|out| out.success())
+    };
+    for attempt in 1..=ATTEMPTS {
+        let _ = succeeds("btrfs", &["device", "scan"]);
+        // systemd may have mounted it while we waited.
+        if succeeds("mount", &["--", target]) || succeeds("mountpoint", &["-q", "--", target]) {
+            return Mounted::Whole;
+        }
+        if attempt < ATTEMPTS {
+            sleep(BETWEEN);
+        }
+    }
+    if succeeds("mount", &["-o", "degraded", "--", target]) {
+        Mounted::Degraded
+    } else {
+        Mounted::Not
+    }
+}
+
+/// The Btrfs mount points of `/etc/fstab` and their options.
+fn fstab_btrfs(env: &Env<'_>) -> Result<Vec<(String, String)>> {
+    let args = ["-n", "--fstab", "-t", "btrfs", "-o", "TARGET,OPTIONS"];
+    let out = env
+        .runner
+        .run(&Command::new("findmnt", &args, Duration::from_mins(1)))?;
+    // Without a match findmnt ends with 1 and says nothing.
+    Ok(out
+        .stdout
+        .lines()
+        .filter_map(|line| {
+            let (target, options) = line.trim().split_once(char::is_whitespace)?;
+            Some((target.to_owned(), options.trim().to_owned()))
+        })
+        .collect())
+}
+
+/// `axiom storage mount`: every Btrfs of `/etc/fstab` that is not mounted,
+/// because a device is missing or late, is mounted, if need be degraded.
+/// Returns false if one of them is still not there.
+///
+/// # Errors
+/// `/etc/fstab` cannot be read.
+pub fn mount_missing(env: &Env<'_>, sleep: &dyn Fn(Duration)) -> Result<bool> {
+    let mut all = true;
+    for (target, options) in fstab_btrfs(env)? {
+        let listed = |name: &str| options.split(',').any(|o| o == name);
+        if target == "/" || !target.starts_with('/') || listed("noauto") {
+            continue;
+        }
+        if !listed("nofail") {
+            env.logger.warn(&format!(
+                "{target} has no \"nofail\" in /etc/fstab: with a disk missing the boot would stop before AXIOM can mount it."
+            ));
+        }
+        let there = Command::new("mountpoint", &["-q", "--", &target], Duration::from_mins(1));
+        if env.runner.run(&there).is_ok_and(|out| out.success()) {
+            continue;
+        }
+        match mount_fstab(env, &target, sleep) {
+            Mounted::Whole => env.logger.info(&format!("{target} is mounted.")),
+            Mounted::Degraded => {
+                // A later rejoin mirrors and scrubs what is written meanwhile.
+                let systems = btrfs::file_systems(env.runner, None).map_err(Error::failure)?;
+                for fs in systems.iter().filter(|fs| fs.mounts.contains(&target)) {
+                    let mut memory = Memory::load(env, &fs.uuid);
+                    memory.check = true;
+                    memory.store(env, &fs.uuid)?;
+                }
+                env.notify.notify(
+                    Level::Alert(Why::DataAtRisk),
+                    "AXIOM Btrfs runs with a device missing",
+                    &format!("{target} could only be mounted degraded. The services run, but nothing is mirrored until the device is back. Look at \"btrfs filesystem show\" and \"dmesg\"."),
+                    None,
+                );
+            }
+            Mounted::Not => {
+                all = false;
+                env.notify.notify(
+                    Level::Alert(Why::ServiceDown),
+                    "AXIOM Btrfs cannot be mounted",
+                    &format!("{target} could not be mounted, not even degraded. Look at \"dmesg\" and \"btrfs filesystem show\"."),
+                    None,
+                );
+            }
+        }
+    }
+    Ok(all)
+}
 
 /// `BTRFS_REJOIN = true`, read without any check, like the roles: the tick
 /// must know which jobs there are.
@@ -293,13 +405,16 @@ impl Rejoin<'_> {
         }
         phase("rejoin-mount");
         // Also after a failure: what was unmounted has to be there again.
-        let _ = self.run_program("btrfs", &["device", "scan"], Duration::from_mins(2));
         let mut missing = Vec::new();
         for mount in unmounted.iter().rev() {
-            let mounted =
-                (0..2).any(|_| self.run_program("mount", &["--", mount], Duration::from_mins(5)));
-            if !mounted {
-                missing.push(*mount);
+            match mount_fstab(self.env, mount, self.sleep) {
+                Mounted::Whole => {}
+                Mounted::Degraded => {
+                    failure.get_or_insert_with(|| {
+                        format!("{mount} could only be mounted degraded, a device is missing")
+                    });
+                }
+                Mounted::Not => missing.push(*mount),
             }
         }
         if !missing.is_empty() {

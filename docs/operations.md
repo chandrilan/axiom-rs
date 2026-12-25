@@ -182,6 +182,7 @@ The Pi holds the second copy, ideally in another building. It needs no open port
 | `axiom storage pull` (job `storage-pull`) | pulls the backup from the server (with a snapshot); unattended it first asks the server ("is a run active? is there a newer backup?") and ends at once if there is nothing to fetch; runs every 5 minutes by default (`every 5m at :02`), `sudo axiom schedule storage-pull 04:30` sets a daily slot |
 | `axiom updates run [--dry-run]` on the Pi (job `storage-apt`) | apt updates without a restart; removals only for packages the same plan replaces |
 | `axiom storage scrub [--dry-run]` (job `storage-scrub`) | Btrfs scrub of the backup disk and of every other Btrfs (also on a server), evaluation of the device counters |
+| `axiom storage mount` (unit `axiom-mount.service` at boot) | Mounts every Btrfs of `/etc/fstab` that is missing; after two minutes of tries with `-o degraded` |
 | `axiom storage rejoin [--dry-run]` (job `btrfs-rejoin`, only with `BTRFS_REJOIN = true`) | Takes up a Btrfs device that dropped out and is back under another name |
 | `axiom health accept` | accepts today's SMART and Btrfs values (after a warning you have checked) |
 | `axiom disk-check --boot` | the message after a restart with the last state before it |
@@ -245,7 +246,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | Symptom | Look at / do |
 |---------|--------------|
 | "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` is started again once the file is valid, within its catch-up window; after that the message says that the run is lost. A start that finds another run at work ends quietly (by hand: exit code 75) |
-| "the Btrfs at M lost device N" | Check disk, cable and power. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart |
+| "the Btrfs at M lost device N" | Check disk, cable and power. The services keep running on the other disk. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart |
 | Services are not up after the night | `axiom status`, then `axiom boot recover`; incident and evidence are in the state directory |
 | The web cockpit answers 502 or "data stands still" | `sudo axiom schedule web`, `systemctl status axiom-gate.socket axiom-gate.service`; without a secret (`sudo axiom web enroll`) the second lock does not start and the page stays closed. Is the clock of the phone right, if no code is accepted? |
 | The cockpit shows no open ports | They come from the Pi, at most a day after its update: `cat /var/lib/offsite-pull/last-ports` there says when it last tried. Both machines need 0.15.0 and `[web]` must be on |

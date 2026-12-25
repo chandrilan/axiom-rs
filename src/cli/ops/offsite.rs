@@ -82,7 +82,7 @@ pub(in crate::cli) fn storage(
     };
     let roles = services.config.roles();
     let storage_node = roles.has(crate::roles::Role::Storage);
-    if !matches!(command, "disk-check" | "scrub" | "rejoin") && !storage_node {
+    if !matches!(command, "disk-check" | "scrub" | "rejoin" | "mount") && !storage_node {
         let _ = writeln!(
             err,
             "axiom: ERROR: storage {command} needs the role storage-node; this machine has: {roles}."
@@ -248,6 +248,7 @@ pub(in crate::cli) fn storage(
             let _ = writeln!(err, "axiom: ERROR: storage rejoin takes only --dry-run.");
             2
         }
+        "mount" if rest.is_empty() => mount_missing(&services, paths, clock, &say),
         "accept" => {
             crate::monitor::checks::accept_disk_values(paths);
             eprintln_line(
@@ -261,6 +262,27 @@ pub(in crate::cli) fn storage(
         crate::log::note_error(&crate::redact::Redactor::new().apply(&reason.borrow()));
     }
     code
+}
+
+/// `axiom storage mount`: run by `axiom-mount.service` before Docker.
+fn mount_missing(
+    services: &super::Services,
+    paths: &Paths,
+    clock: &Clock,
+    say: &dyn Fn(&str),
+) -> i32 {
+    let run = super::with_env(services, paths, clock, |env| {
+        let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+        crate::rejoin::mount_missing(env, &sleep)
+    });
+    match run.and_then(|inner| inner) {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(error) => {
+            say(error.message());
+            i32::from(error.exit_code())
+        }
+    }
 }
 
 /// `axiom storage rejoin [--dry-run]` (V-379).

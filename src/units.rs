@@ -21,12 +21,31 @@ pub const EXE: &str = "/usr/local/bin/axiom";
 /// the monitor (V-085). `web`: the web cockpit is on (V-324).
 #[must_use]
 pub fn timers(_roles: Roles, web: bool) -> Vec<&'static str> {
-    let mut timers = vec!["axiom-tick.timer", "axiom-monitor.timer"];
+    let mut timers = vec!["axiom-tick.timer", "axiom-monitor.timer", MOUNT_UNIT];
     if web {
         timers.extend(["axiom-gate.socket", "axiom-feed.service"]);
     }
     timers
 }
+
+const MOUNT_UNIT: &str = "axiom-mount.service";
+
+/// A mirror with a disk missing is mounted degraded before the containers
+/// start, so that they find their data.
+const MOUNT: &str = "[Unit]
+Description=AXIOM mounts a Btrfs whose disk is missing
+After=local-fs.target
+Before=docker.service
+ConditionPathExists=/etc/axiom/config.toml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/axiom storage mount
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target
+";
 
 /// What happens right now (V-343, V-354): reads as root, writes only to
 /// `/run/axiom`, and nobody can talk to it. The rights are for the access
@@ -180,6 +199,7 @@ pub fn files(_roles: Roles, web: bool) -> Vec<(&'static str, String)> {
             timer("AXIOM monitor every 10 minutes", false, "*:0/10"),
         ));
     }
+    files.push((MOUNT_UNIT, MOUNT.to_owned()));
     if web {
         files.push(("axiom-feed.service", FEED.to_owned()));
         files.push(("axiom-gate.service", GATE.to_owned()));
@@ -346,7 +366,7 @@ mod tests {
     #[test]
     fn the_files_are_written_once_and_found_in_place() {
         let b = Bench::new();
-        assert_eq!(missing(&b.paths, Roles::ALL, false).len(), 4);
+        assert_eq!(missing(&b.paths, Roles::ALL, false).len(), 5);
         assert!(write(&b.paths, &b.logger, Roles::ALL, false).unwrap());
         assert!(missing(&b.paths, Roles::ALL, false).is_empty());
         assert!(!write(&b.paths, &b.logger, Roles::ALL, false).unwrap());
@@ -363,23 +383,25 @@ mod tests {
             "systemctl daemon-reload",
             "systemctl enable --now axiom-tick.timer",
             "systemctl enable --now axiom-monitor.timer",
+            "systemctl enable --now axiom-mount.service",
         ] {
             b.runner.route(line, Output::exited(0, "", ""));
         }
         enable(&b.paths, b.runner.as_ref(), &b.logger, Roles::ALL, false).unwrap();
         let calls: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
         assert_eq!(calls[0], "systemctl daemon-reload");
-        assert_eq!(calls.len(), 3);
+        assert_eq!(calls.len(), 4);
     }
 
     #[test]
     fn the_second_lock_has_units_only_with_the_cockpit() {
-        assert_eq!(files(Roles::ALL, false).len(), 4);
+        assert_eq!(files(Roles::ALL, false).len(), 5);
+        assert_eq!(files(Roles::ALL, false)[4].0, MOUNT_UNIT);
         let all = files(Roles::ALL, true);
-        assert_eq!(all[4].0, "axiom-feed.service");
-        assert_eq!(all[5].0, "axiom-gate.service");
+        assert_eq!(all[5].0, "axiom-feed.service");
+        assert_eq!(all[6].0, "axiom-gate.service");
         assert_eq!(
-            timers(Roles::ALL, true)[2..],
+            timers(Roles::ALL, true)[3..],
             ["axiom-gate.socket", "axiom-feed.service"]
         );
         assert!(FEED.contains(&format!("ExecStart={EXE} web feed\n")));
@@ -405,6 +427,7 @@ mod tests {
             "systemctl daemon-reload",
             "systemctl enable --now axiom-tick.timer",
             "systemctl enable --now axiom-monitor.timer",
+            "systemctl enable --now axiom-mount.service",
         ] {
             b.runner.route(line, Output::exited(0, "", ""));
         }
@@ -430,6 +453,10 @@ mod tests {
         b.runner.route(
             "systemctl is-enabled axiom-monitor.timer",
             Output::exited(1, "disabled\n", ""),
+        );
+        b.runner.route(
+            "systemctl is-enabled axiom-mount.service",
+            Output::exited(0, "enabled\n", ""),
         );
         let found = timer_warnings(b.runner.as_ref(), Roles::ALL, false);
         assert_eq!(found.len(), 1, "{found:?}");
