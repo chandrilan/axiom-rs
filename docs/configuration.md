@@ -332,7 +332,7 @@ axiom.example.org {
 }
 ```
 
-If the site has an access log, add `log_skip /data.json` and `log_skip /gate/live/*`: a live stream is one request of up to an hour, and the text of a search holds addresses and paths.
+If the site has an access log, add `log_skip /data.json`, `log_skip /res.json` and `log_skip /gate/live/*`: a live stream is one request of up to an hour, and the text of a search holds addresses and paths.
 
 ## Version watcher (`/etc/axiom/versions.d`)
 

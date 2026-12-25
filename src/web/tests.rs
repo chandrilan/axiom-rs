@@ -518,14 +518,36 @@ fn quantiles_are_read_from_classes() {
     assert_eq!(quantile(&counts, 95), Some(750));
 }
 
+/// Gives `matrix-synapse` a process and its cgroup: the answer to the
+/// inspect call that the run before this one has asked.
+fn one_running_container(b: &Bench) {
+    let asked = b
+        .runner
+        .calls()
+        .into_iter()
+        .find(|c| c.program == "docker" && c.args.first().is_some_and(|a| a == "inspect"))
+        .expect("a run has asked Docker about the containers");
+    b.route(
+        &asked.display(),
+        "/matrix-synapse|abc|7|0|false|2026-12-10T00:00:00Z|bridge|\n",
+    );
+    let group = "system.slice/docker-abc.scope";
+    b.write("proc/7/cgroup", &format!("0::/{group}\n"));
+    for (file, content) in [
+        ("cpu.stat", "usage_usec 5000000\n"),
+        ("memory.current", "1073741824\n"),
+        ("memory.stat", "inactive_file 0\n"),
+        ("memory.swap.current", "4096\n"),
+        ("io.stat", "8:0 rbytes=4096 wbytes=8192 rios=1 wios=2\n"),
+    ] {
+        b.write(&format!("sys/fs/cgroup/{group}/{file}"), content);
+    }
+}
+
 #[test]
 fn an_update_writes_page_and_data_for_the_web_server() {
     let b = Bench::new();
     b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
-    b.route(
-        "docker stats --no-stream --format json",
-        "{\"Name\":\"matrix-synapse\",\"CPUPerc\":\"1.50%\",\"MemUsage\":\"1GiB / 31GiB\"}\n",
-    );
     b.route("df -P -B1 -- /", "h 1 400 600 40% /\n");
     b.write("proc/meminfo", "MemTotal: 1000 kB\nMemAvailable: 400 kB\n");
     b.write(
@@ -545,6 +567,8 @@ fn an_update_writes_page_and_data_for_the_web_server() {
             ("d", json!(60)),
         ],
     );
+    run(&b, &on(), NOW - 60).unwrap();
+    one_running_container(&b);
     run(&b, &on(), NOW).unwrap();
     let data = data(&b);
     assert_eq!(data["offset"], "+01:00");
@@ -646,10 +670,6 @@ fn the_page_for_the_browser() {
     let b = Bench::new();
     b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
     b.route(
-        "docker stats --no-stream --format json",
-        "{\"Name\":\"matrix-synapse\",\"CPUPerc\":\"1.50%\",\"MemUsage\":\"1GiB / 31GiB\"}\n",
-    );
-    b.route(
         "df -P -B1 -- /",
         "h 1 400000000000 600000000000 40% /\nx 1 4 6 40% /\n",
     );
@@ -736,6 +756,9 @@ fn the_page_for_the_browser() {
     for ago in [3, 2, 1, 0] {
         databases::pretend(&b, "postgres", 1_000_000 - ago * 2400);
         run(&b, &on(), now - ago * 60).unwrap();
+        if ago == 3 {
+            one_running_container(&b);
+        }
     }
     let data = data(&b);
     let work = data["databases"]

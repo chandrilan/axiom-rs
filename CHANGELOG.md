@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Backup:** Data on Btrfs is saved from a read-only snapshot: the services stop only until it exists. A root on `@` also gets the archive `system-disk`. Elsewhere nothing changes; `BACKUP_SNAPSHOT = false` turns it off. (V-096)
 - **Timeshift:** A system on the Btrfs subvolume `@` is snapshotted in Btrfs mode, with `@home`; `TIMESHIFT_MODE = "rsync"` keeps the old way. `timeshift status` names folders that a rollback would reset (`/var/lib/docker`, `/var/lib/axiom`, `/var/log`). (V-383)
 - **Storage:** With `BTRFS_REJOIN = true` a Btrfs device that is back under another name is taken up by itself: services stop, mount again, start, balance, scrub; `storage rejoin --dry-run` shows the plan. (V-379)
+- **Web:** A page "Resources": curves of the whole server over one hour to all days with one cursor, and what containers or projects take of processor, RAM, swap and disk, optionally one area per container. The containers are read from their cgroups; `docker stats` is not started any more. Every temperature sensor and fan is measured. (V-384, first stage)
 - **Web:** The playback of nights is gone. The map shows the present: stopped services are grey (all of them while the machine restarts), and during a backup or the Pi's fetch points run to the disks that receive it. (V-385)
 - **Web:** The cockpit is English by default, also in a German browser; German stays as a switch. (V-387)
 - **Web:** A passkey may also use RS256, for computers that offer nothing else. (V-331)

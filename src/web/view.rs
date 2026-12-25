@@ -466,13 +466,13 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
     let start = env.now - env.now.rem_euclid(900) - DAY + 900;
     let series = rows(
         store,
-        "SELECT k, (t - ?1) / 900, AVG(v) FROM sample WHERE t >= ?1 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' GROUP BY 1, 2",
+        "SELECT k, (t - ?1) / 900, AVG(v) FROM sample WHERE t >= ?1 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' GROUP BY 1, 2",
         &[&start],
         3,
     )?;
     let newest = rows(
         store,
-        "SELECT k, v FROM sample WHERE t = (SELECT MAX(t) FROM sample) AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%'",
+        "SELECT k, v FROM sample WHERE t = (SELECT MAX(t) FROM sample) AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%'",
         &[],
         2,
     )?;
@@ -481,7 +481,7 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
         store,
         "SELECT k, MIN(v), MAX(v), COUNT(*) FROM (
              SELECT k, v, PERCENT_RANK() OVER (PARTITION BY k ORDER BY v) AS place
-             FROM sample WHERE t >= ?1 AND t % 300 < 60 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%')
+             FROM sample WHERE t >= ?1 AND t % 300 < 60 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%')
          WHERE place BETWEEN 0.02 AND 0.98 GROUP BY k",
         &[&(env.now - 7 * DAY)],
         4,

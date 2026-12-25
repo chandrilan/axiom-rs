@@ -94,7 +94,6 @@ The former list "later" is part of this rebuild (operator 2026-12-25), each item
 
 ## Stages
 
-1. Measurements of order 1, and the Resources page with range, cursor and ranking.
 2. Seconds, processes, pressure, event marks, comparison; the sections above, removals included.
 3. One page per service; live logs behind the second lock (V-325).
 4. The Pi, the warning from the trend.

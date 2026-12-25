@@ -1,0 +1,196 @@
+//! The data of the page "Resources" (V-384): every curve over one of the
+//! ranges, per server and per container. `res.json` holds the last hour and
+//! day and is written with every page, `res-long.json` the week and all days.
+
+use super::Env;
+use super::stacks::Found;
+use super::store::{Store, failed};
+use crate::error::Result;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+
+const HOUR: i64 = 3600;
+const DAY: i64 = 86_400;
+/// Projects and databases have charts of their own.
+const LEFT_OUT: &str =
+    "k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'cpu:%' AND k NOT LIKE 'mem:%'";
+
+/// Three significant digits are all a chart shows.
+fn short(value: f64) -> Value {
+    if value == 0.0 || !value.is_finite() {
+        return json!(0);
+    }
+    let factor = 10f64.powf(2.0 - value.abs().log10().floor());
+    let rounded = (value * factor).round() / factor;
+    if rounded.fract() == 0.0 && rounded.abs() < 9.0e15 {
+        #[allow(clippy::cast_possible_truncation)]
+        return json!(rounded as i64);
+    }
+    json!(rounded)
+}
+
+/// A container has one curve; the server also the highest value of each step.
+fn has_peak(key: &str) -> bool {
+    !key.starts_with("c.")
+}
+
+/// `count` steps of `step` seconds from `start` on: per key the average and
+/// the highest value of each, `null` where nothing was measured.
+fn range(store: &Store, start: i64, step: i64, count: usize) -> Result<Value> {
+    let sql = format!(
+        "SELECT k, (t - ?1) / ?2, AVG(v), MAX(v) FROM sample
+         WHERE t >= ?1 AND {LEFT_OUT} GROUP BY 1, 2"
+    );
+    let mut lines: BTreeMap<String, (Vec<Value>, Vec<Value>)> = BTreeMap::new();
+    let mut statement = store.db.prepare(&sql).map_err(failed)?;
+    let mut rows = statement.query([start, step]).map_err(failed)?;
+    while let Some(row) = rows.next().map_err(failed)? {
+        let key: String = row.get(0).map_err(failed)?;
+        let at: i64 = row.get(1).map_err(failed)?;
+        let Ok(at) = usize::try_from(at) else {
+            continue;
+        };
+        if at >= count {
+            continue;
+        }
+        let line = lines
+            .entry(key)
+            .or_insert_with(|| (vec![Value::Null; count], vec![Value::Null; count]));
+        line.0[at] = short(row.get(2).map_err(failed)?);
+        line.1[at] = short(row.get(3).map_err(failed)?);
+    }
+    Ok(written(start, step, lines))
+}
+
+fn written(start: i64, step: i64, lines: BTreeMap<String, (Vec<Value>, Vec<Value>)>) -> Value {
+    let mut average = Map::new();
+    let mut peak = Map::new();
+    for (key, (values, highest)) in lines {
+        if has_peak(&key) {
+            peak.insert(key.clone(), Value::Array(highest));
+        }
+        average.insert(key, Value::Array(values));
+    }
+    json!({"start": start, "step": step, "avg": average, "max": peak})
+}
+
+/// Every day since the beginning.
+fn days(store: &Store) -> Result<Value> {
+    let sql = format!("SELECT k, t, avg, high FROM dayline WHERE {LEFT_OUT} ORDER BY t");
+    let first: Option<i64> = store
+        .db
+        .query_row("SELECT MIN(t) FROM dayline", [], |row| row.get(0))
+        .map_err(failed)?;
+    let last: Option<i64> = store
+        .db
+        .query_row("SELECT MAX(t) FROM dayline", [], |row| row.get(0))
+        .map_err(failed)?;
+    let (Some(first), Some(last)) = (first, last) else {
+        return Ok(written(0, DAY, BTreeMap::new()));
+    };
+    let count = usize::try_from((last - first) / DAY + 1).unwrap_or(0);
+    let mut lines: BTreeMap<String, (Vec<Value>, Vec<Value>)> = BTreeMap::new();
+    let mut statement = store.db.prepare(&sql).map_err(failed)?;
+    let mut rows = statement.query([]).map_err(failed)?;
+    while let Some(row) = rows.next().map_err(failed)? {
+        let key: String = row.get(0).map_err(failed)?;
+        let t: i64 = row.get(1).map_err(failed)?;
+        let at = usize::try_from((t - first) / DAY).unwrap_or(count);
+        if at >= count {
+            continue;
+        }
+        let line = lines
+            .entry(key)
+            .or_insert_with(|| (vec![Value::Null; count], vec![Value::Null; count]));
+        line.0[at] = short(row.get(2).map_err(failed)?);
+        line.1[at] = short(row.get(3).map_err(failed)?);
+    }
+    Ok(written(first, DAY, lines))
+}
+
+fn cores(env: &Env<'_>) -> usize {
+    fs::read_to_string(env.paths.root().join("proc/stat"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| {
+            l.strip_prefix("cpu")
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .count()
+        .max(1)
+}
+
+/// The containers and the project of each.
+fn projects(found: &Found) -> BTreeMap<&str, &str> {
+    found
+        .stacks
+        .iter()
+        .flat_map(|(id, stack)| {
+            stack
+                .containers
+                .iter()
+                .map(move |c| (c.name.as_str(), id.as_str()))
+        })
+        .collect()
+}
+
+/// `res.json`: the last hour in minutes and the last day in five minutes.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn near(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
+    let minute = env.now - env.now.rem_euclid(60);
+    let five = env.now - env.now.rem_euclid(300);
+    Ok(json!({
+        "at": env.now,
+        "cores": cores(env),
+        "projects": projects(found),
+        "hour": range(store, minute - HOUR + 60, 60, 60)?,
+        "day": range(store, five - DAY + 300, 300, 288)?,
+    }))
+}
+
+/// `res-long.json`: the last week in hours and every day.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn far(env: &Env<'_>, store: &Store) -> Result<Value> {
+    let hour = env.now - env.now.rem_euclid(HOUR);
+    Ok(json!({
+        "at": env.now,
+        "week": range(store, hour - 7 * DAY + HOUR, HOUR, 168)?,
+        "days": days(store)?,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_hold_the_average_and_for_the_server_the_highest_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("web.db")).unwrap();
+        for (t, v) in [(600, 10.0), (660, 30.0), (900, 5.0)] {
+            store
+                .measure(
+                    t,
+                    &[
+                        ("cpu".to_owned(), v),
+                        ("c.cpu:app".to_owned(), v),
+                        ("cpu:blog".to_owned(), v),
+                    ],
+                )
+                .unwrap();
+        }
+        let seen = range(&store, 600, 300, 3).unwrap();
+        assert_eq!(seen["avg"]["cpu"], json!([20, 5, null]));
+        assert_eq!(seen["max"]["cpu"], json!([30, 5, null]));
+        assert_eq!(seen["avg"]["c.cpu:app"], json!([20, 5, null]));
+        assert_eq!(seen["max"]["c.cpu:app"], Value::Null);
+        assert_eq!(seen["avg"]["cpu:blog"], Value::Null);
+        assert_eq!(short(1234.0), json!(1230));
+        assert_eq!(short(0.012_34), json!(0.0123));
+    }
+}

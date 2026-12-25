@@ -5,12 +5,9 @@
 use super::store::Store;
 use super::{Env, stacks::Found};
 use crate::error::Result;
-use crate::exec::Command;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 fn text(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
@@ -91,9 +88,19 @@ fn rates(
         found.push(("cpu".to_owned(), (all - idle) / all * 100.0));
         found.push(("iowait".to_owned(), wait / all * 100.0));
     }
-    for key in ["net.in", "net.out"] {
+    for key in ["net.in", "net.out", "disk.read", "disk.write"] {
         if let Some(bytes) = step(key) {
             found.push((key.to_owned(), bytes / seconds));
+        }
+    }
+    for key in new.keys() {
+        // Percent of one core, as Docker says it; bytes a second.
+        if let Some(value) = step(key) {
+            if key.starts_with("c.cpu:") {
+                found.push((key.clone(), value / seconds / 10_000.0));
+            } else if key.starts_with("c.io:") {
+                found.push((key.clone(), value / seconds));
+            }
         }
     }
     let busiest = new
@@ -144,67 +151,132 @@ fn memory(root: &Path) -> Vec<(String, f64)> {
     found
 }
 
-/// The hottest processor and disk sensor.
+/// Every temperature sensor and fan; `temp.cpu` and `temp.disk` are the
+/// hottest of their kind.
 fn temperatures(root: &Path) -> Vec<(String, f64)> {
     let mut hottest: BTreeMap<&str, f64> = BTreeMap::new();
+    let mut found = Vec::new();
     for chip in fs::read_dir(root.join("sys/class/hwmon"))
         .into_iter()
         .flatten()
         .filter_map(std::result::Result::ok)
     {
-        let kind = match text(&chip.path().join("name")).trim() {
-            "coretemp" | "k10temp" | "zenpower" | "cpu_thermal" => "temp.cpu",
-            "drivetemp" | "nvme" => "temp.disk",
-            _ => continue,
+        let name = text(&chip.path().join("name")).trim().to_owned();
+        let kind = match name.as_str() {
+            "coretemp" | "k10temp" | "zenpower" | "cpu_thermal" => Some("temp.cpu"),
+            "drivetemp" | "nvme" => Some("temp.disk"),
+            _ => None,
         };
-        // Sensor 1 is the whole package or disk.
-        if let Ok(milli) = text(&chip.path().join("temp1_input")).trim().parse::<f64>() {
-            let value = hottest.entry(kind).or_insert(f64::MIN);
-            *value = value.max(milli / 1000.0);
+        for entry in fs::read_dir(chip.path())
+            .into_iter()
+            .flatten()
+            .filter_map(std::result::Result::ok)
+        {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            let Some(sensor) = file.strip_suffix("_input") else {
+                continue;
+            };
+            let Ok(value) = text(&entry.path()).trim().parse::<f64>() else {
+                continue;
+            };
+            let label = text(&chip.path().join(format!("{sensor}_label")));
+            let label = if label.trim().is_empty() {
+                sensor
+            } else {
+                label.trim()
+            };
+            if sensor.starts_with("temp") {
+                found.push((format!("temp.{name}.{label}"), value / 1000.0));
+                // Sensor 1 is the whole package or disk.
+                if sensor == "temp1"
+                    && let Some(kind) = kind
+                {
+                    let most = hottest.entry(kind).or_insert(f64::MIN);
+                    *most = most.max(value / 1000.0);
+                }
+            } else if sensor.starts_with("fan") {
+                found.push((format!("fan.{name}.{label}"), value));
+            }
         }
     }
-    hottest
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v))
-        .collect()
+    found.extend(hottest.into_iter().map(|(k, v)| (k.to_owned(), v)));
+    found
 }
 
-/// `45.2MiB` in bytes.
-fn bytes(text: &str) -> Option<f64> {
-    const UNITS: [(&str, f64); 9] = [
-        ("KiB", 1024.0),
-        ("MiB", 1_048_576.0),
-        ("GiB", 1_073_741_824.0),
-        ("TiB", 1_099_511_627_776.0),
-        ("kB", 1.0e3),
-        ("MB", 1.0e6),
-        ("GB", 1.0e9),
-        ("TB", 1.0e12),
-        ("B", 1.0),
-    ];
-    let text = text.trim();
-    let (number, factor) = UNITS
-        .iter()
-        .find_map(|(unit, factor)| Some((text.strip_suffix(unit)?, factor)))?;
-    Some(number.trim().parse::<f64>().ok()? * factor)
-}
-
-/// Processor and memory per project from `docker stats`.
-fn containers(stats: &str, found: &Found) -> Vec<(String, f64)> {
-    let mut sums: BTreeMap<String, f64> = BTreeMap::new();
-    for line in stats.lines() {
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("");
-        let Some(stack) = found.stack_of(field("Name")) else {
-            continue;
-        };
-        if let Ok(cpu) = field("CPUPerc").trim_end_matches('%').parse::<f64>() {
-            *sums.entry(format!("cpu:{stack}")).or_default() += cpu;
+/// What the whole disks have read and written, in bytes.
+fn disks(root: &Path) -> BTreeMap<String, u64> {
+    let mut found = BTreeMap::new();
+    for line in text(&root.join("proc/diskstats")).lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let number = |at: usize| fields.get(at).and_then(|v| v.parse::<u64>().ok());
+        if let Some(name) = fields.get(2)
+            && root.join("sys/block").join(name).join("device").exists()
+            && let (Some(read), Some(written)) = (number(5), number(9))
+        {
+            // Sectors of 512 bytes, whatever the disk uses.
+            *found.entry("disk.read".to_owned()).or_insert(0) += read * 512;
+            *found.entry("disk.write".to_owned()).or_insert(0) += written * 512;
         }
-        if let Some(used) = field("MemUsage").split('/').next().and_then(bytes) {
-            *sums.entry(format!("mem:{stack}")).or_default() += used;
+    }
+    found
+}
+
+/// The cgroup files of every running container (V-384): no program is
+/// started. Counters go to `counters`, the memory of now is returned.
+fn containers(
+    root: &Path,
+    found: &Found,
+    counters: &mut BTreeMap<String, u64>,
+) -> Vec<(String, f64)> {
+    let mut values = Vec::new();
+    for (name, detail) in found.details.iter().filter(|(_, d)| d.pid > 0) {
+        let groups = text(&root.join(format!("proc/{}/cgroup", detail.pid)));
+        let Some(group) = groups.lines().find_map(|l| l.strip_prefix("0::/")) else {
+            continue;
+        };
+        let group = root.join("sys/fs/cgroup").join(group);
+        let field = |file: &str, key: &str| {
+            text(&group.join(file))
+                .lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        };
+        let number = |file: &str| text(&group.join(file)).trim().parse::<u64>().ok();
+        if let Some(used) = field("cpu.stat", "usage_usec") {
+            counters.insert(format!("c.cpu:{name}"), used);
+        }
+        // Like Docker: file cache that can go at once does not count.
+        if let Some(used) = number("memory.current") {
+            let idle = field("memory.stat", "inactive_file").unwrap_or(0);
+            values.push((format!("c.mem:{name}"), real(used.saturating_sub(idle))));
+        }
+        if let Some(swapped) = number("memory.swap.current") {
+            values.push((format!("c.swap:{name}"), real(swapped)));
+        }
+        let io = text(&group.join("io.stat"));
+        if !io.is_empty() {
+            let bytes: u64 = io
+                .split_whitespace()
+                .filter_map(|f| {
+                    f.strip_prefix("rbytes=")
+                        .or_else(|| f.strip_prefix("wbytes="))
+                })
+                .filter_map(|v| v.parse::<u64>().ok())
+                .sum();
+            counters.insert(format!("c.io:{name}"), bytes);
+        }
+    }
+    values
+}
+
+/// Processor and memory per project, for the map and the lists.
+fn projects(values: &[(String, f64)], found: &Found) -> Vec<(String, f64)> {
+    let mut sums: BTreeMap<String, f64> = BTreeMap::new();
+    for (key, value) in values {
+        for (of, to) in [("c.cpu:", "cpu"), ("c.mem:", "mem")] {
+            if let Some(stack) = key.strip_prefix(of).and_then(|n| found.stack_of(n)) {
+                *sums.entry(format!("{to}:{stack}")).or_default() += value;
+            }
         }
     }
     sums.into_iter().collect()
@@ -216,9 +288,11 @@ fn containers(stats: &str, found: &Found) -> Vec<(String, f64)> {
 /// The database cannot be written.
 pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     let root = env.paths.root();
-    let new = counters(root);
+    let mut new = counters(root);
+    new.extend(disks(root));
     let mut values = memory(root);
     values.extend(temperatures(root));
+    values.extend(containers(root, found, &mut new));
     if let Some((time, old)) = store
         .get("counters")
         .and_then(|t| serde_json::from_str::<(i64, BTreeMap<String, u64>)>(&t).ok())
@@ -231,18 +305,7 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         "counters",
         &serde_json::to_string(&(env.now, &new)).unwrap_or_default(),
     )?;
-    if !found.stacks.is_empty() {
-        let command = Command::new(
-            "docker",
-            &["stats", "--no-stream", "--format", "json"],
-            Duration::from_secs(30),
-        );
-        if let Ok(out) = env.runner.run(&command)
-            && out.success()
-        {
-            values.extend(containers(&out.stdout, found));
-        }
-    }
+    values.extend(projects(&values, found));
     store.measure(env.now, &values)
 }
 
@@ -276,18 +339,5 @@ mod tests {
             ["cpu=25.0", "iowait=2.0", "net.in=100.0", "disk.busy=50.0"]
         );
         assert!(rates(&new, &old, 60.0).is_empty());
-    }
-
-    #[test]
-    fn sizes_of_docker_are_bytes() {
-        assert_eq!(
-            bytes(" 1.5MiB ").map(|b| format!("{b:.0}")),
-            Some("1572864".to_owned())
-        );
-        assert_eq!(
-            bytes("900B").map(|b| format!("{b:.0}")),
-            Some("900".to_owned())
-        );
-        assert_eq!(bytes("--"), None);
     }
 }

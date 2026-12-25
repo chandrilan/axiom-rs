@@ -1,0 +1,143 @@
+// Resources (V-384): every curve of the server over one range, one cursor for
+// all of them, and below what the containers or projects take of it.
+'use strict';
+{
+const { h, s, put, $, num, fix, size, ram, clock, date, tr, sum, nice } = AX.ui;
+const RANGES = [['hour', '1 h'], ['day', '24 h'], ['week', '7 d'], ['month', '30 d'], ['year', '1 y'], ['all', 'All']];
+const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', degrees = v => fix(v, 0) + ' °C';
+// What a container has: the unit, and the chart of the server it belongs on.
+const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'] };
+// Chart: title, unit, lines of [key, name, colour].
+const CHARTS = [
+  ['cpu', 'Processor', percent, [['cpu', 'Processor', '--line1'], ['iowait', 'Waiting for disks', '--backup']], 100],
+  ['mem', 'RAM', ram, [['mem.used', 'Used', '--needs'], ['mem.cache', 'Files kept in RAM', '--line2']]],
+  ['swap', 'Swap', ram, [['swap.used', 'Swap used', '--rose']]],
+  ['load', 'Load', v => fix(v, 2), [['load', 'Load', '--line1']]],
+  ['disk', 'Disk read and written', rate, [['disk.read', 'Read', '--traffic'], ['disk.write', 'Written', '--backup']]],
+  ['busy', 'Busiest disk', percent, [['disk.busy', 'Busiest disk', '--line2']], 100],
+  ['net', 'Network', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
+  ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--backup']]],
+  ['sensors', 'All sensors', degrees, 'temp.'],
+  ['fans', 'Fans', v => num(Math.round(v)) + ' rpm', 'fan.'],
+];
+const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
+const kept = (k, list, other) => { try { const v = localStorage.getItem(k); return list.includes(v) ? v : other } catch { return other } };
+let span = kept('axiom-range', RANGES.map(r => r[0]), 'day'), kind = 'cpu', by = kept('axiom-by', ['container', 'project'], 'container'), stacked = kept('axiom-stacked', ['1'], '') === '1';
+let near = null, far = null, chosen = '', cursor = null, drawn = [], loading = false;
+const colour = name => `hsl(${[...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)} 55% 58%)`;
+
+// The chosen range as { start, step, n, avg, max }.
+const view = () => {
+  const whole = span === 'hour' ? near?.hour : span === 'day' ? near?.day : span === 'week' ? far?.week : far?.days;
+  if (!whole) return null;
+  const length = Math.max(0, ...Object.values(whole.avg).map(x => x.length));
+  const most = span === 'month' ? 30 : span === 'year' ? 365 : length, from = Math.max(0, length - most);
+  const cut = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.slice(from)]));
+  return { start: whole.start + from * whole.step, step: whole.step, n: length - from, avg: cut(whole.avg), max: cut(whole.max) };
+};
+const when = (v, i) => { const t = v.start + i * v.step; return v.step >= 86400 ? date(t) : v.step >= 3600 ? date(t) + ', ' + clock(t) : clock(t) };
+const known = list => list.filter(x => x !== null && x !== undefined);
+const middle = list => { const k = known(list); return k.length ? sum(k, x => x) / k.length : null };
+
+// Containers or projects with their line of one kind, the largest first.
+const users = (v, k) => {
+  const of = new Map(), prefix = `c.${k}:`;
+  for (const [key, line] of Object.entries(v.avg)) {
+    if (!key.startsWith(prefix)) continue;
+    const container = key.slice(prefix.length), name = by === 'project' ? near.projects[container] || container : container, have = of.get(name);
+    of.set(name, have ? have.map((x, i) => line[i] === null ? x : (x || 0) + line[i]) : line);
+  }
+  // Processor of a container counts one core; of the server all of them.
+  return [...of].map(([name, line]) => ({ name, line: k === 'cpu' ? line.map(x => x === null ? null : x / near.cores) : line }))
+    .sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0));
+};
+const label = name => by === 'project' ? nice(name) : name;
+
+const chart = (v, [id, title, unit, lines, top]) => {
+  if (typeof lines === 'string') {
+    const all = Object.keys(v.avg).filter(k => k.startsWith(lines)).sort();
+    lines = all.map(k => [k, k.slice(lines.length), colour(k)]);
+  }
+  lines = lines.filter(l => known(v.avg[l[0]] || []).length);
+  if (!lines.length) return null;
+  const k = Object.keys(KINDS).find(k => KINDS[k][2] === id);
+  let areas = [], overlay = null;
+  if (k) {
+    const list = users(v, k);
+    if (stacked && (id === 'cpu' || id === 'mem')) {
+      const first = list.slice(0, 8), rest = list.slice(8);
+      if (rest.length) first.push({ name: '', line: rest[0].line.map((_, i) => sum(rest, x => x.line[i] || 0)) });
+      let floor = Array(v.n).fill(0);
+      areas = first.map(x => { const low = floor; floor = floor.map((y, i) => y + (x.line[i] || 0)); return { low, high: floor, col: x.name ? colour(x.name) : 'var(--gone2)', title: x.name ? label(x.name) : tr('Everything else') } });
+    }
+    const one = chosen && list.find(x => x.name === chosen);
+    if (one) overlay = [one.line, label(chosen)];
+  }
+  const shown = areas.length ? lines.slice(0, 1) : lines;
+  const highest = top || Math.max(1e-9, ...shown.flatMap(l => known(v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || [])) * 1.05;
+  const read = h('span', { class: 'dim' }), svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
+  const box = h('div', { class: 'res' }, h('h3', {}, tr(title)), h('p', { class: 'legend' }, shown.map(l => h('span', {}, h('i', { css: { background: l[2].startsWith('--') ? `var(${l[2]})` : l[2] } }), l[2].startsWith('--') ? tr(l[1]) : l[1])), overlay && h('span', {}, h('i', { css: { background: 'var(--foam)' } }), overlay[1])), svg, read);
+  const draw = () => {
+    const w = svg.clientWidth || 320, H = 170, X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
+    // A gap in the measurements is a gap in the line.
+    const path = line => line.map((x, i) => x === null || x === undefined ? '' : (i && line[i - 1] !== null && line[i - 1] !== undefined ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(x).toFixed(1)).join('');
+    const under = line => { const idx = line.map((x, i) => x === null ? null : i).filter(i => i !== null); return idx.length < 2 ? '' : `M${X(idx[0])} ${Y(0)}L` + idx.map(i => X(i).toFixed(1) + ' ' + Y(line[i]).toFixed(1)).join('L') + `L${X(idx.at(-1))} ${Y(0)}Z` };
+    const mark = s('path', { class: 'cursor' });
+    svg.setAttribute('viewBox', `0 0 ${w} ${H}`);
+    svg.replaceChildren(
+      ...areas.map(a => s('path', { d: 'M' + a.high.map((x, i) => X(i).toFixed(1) + ' ' + Y(x).toFixed(1)).join('L') + 'L' + a.low.map((x, i) => X(i).toFixed(1) + ' ' + Y(x).toFixed(1)).reverse().join('L') + 'Z', fill: a.col, opacity: .75 }, s('title', {}, a.title))),
+      ...shown.flatMap((l, at) => { const col = l[2].startsWith('--') ? `var(${l[2]})` : l[2]; return [!areas.length && at === 0 && v.max[l[0]] && s('path', { d: under(v.max[l[0]]), fill: col, opacity: .16 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
+      ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
+      mark, s('text', { x: 0, y: 11 }, unit(highest / (top ? 1 : 1.05))), s('text', { x: 0, y: H - 3 }, when(v, 0)), s('text', { x: w, y: H - 3, 'text-anchor': 'end' }, when(v, v.n - 1)));
+    return i => {
+      mark.setAttribute('d', i === null ? '' : `M${X(i)} 14V${H - 18}`);
+      const at = i === null ? null : i, value = l => at === null ? middle(v.avg[l[0]]) : v.avg[l[0]][at];
+      read.textContent = (at === null ? tr('Average') : when(v, at)) + ': ' + [...shown.map(l => [l[2].startsWith('--') ? tr(l[1]) : l[1], value(l), at === null ? Math.max(...known(v.max[l[0]] || v.avg[l[0]])) : v.max[l[0]]?.[at]]), ...(overlay ? [[overlay[1], at === null ? middle(overlay[0]) : overlay[0][at], null]] : [])]
+        .map(([name, x, peak]) => x === null || x === undefined ? `${name} –` : `${name} ${unit(x)}${peak !== null && peak !== undefined && peak > x * 1.1 ? ` (${tr('peak')} ${unit(peak)})` : ''}`).join(', ');
+    };
+  };
+  const move = e => { const r = svg.getBoundingClientRect(); point(Math.max(0, Math.min(v.n - 1, Math.round((e.clientX - r.left - 4) / Math.max(1, r.width - 8) * (v.n - 1))))) };
+  svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
+  svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') point(null) });
+  return { box, draw };
+};
+
+const ranking = v => {
+  const list = users(v, kind), at = cursor;
+  const rows = list.map(x => [x.name, at === null ? middle(x.line) : x.line[at]]).filter(x => x[1] !== null && x[1] !== undefined).sort((a, b) => b[1] - a[1]);
+  const top = rows[0]?.[1] || 1, unit = KINDS[kind][1];
+  $('reswhen').textContent = at === null ? tr('On average over this range. Tap a name to lay its curve over the charts.') : when(v, at);
+  put('resrank', rows.slice(0, 25).map(([name, x]) => h('li', {}, h('button', { 'data-r': name, 'data-k': 'res:' + name, 'aria-pressed': String(chosen === name) }, h('span', {}, document.createTextNode(label(name))), h('i', { css: { '--w': x / top * 100 + '%', '--c': colour(name) } }), h('b', {}, unit(x))))), !rows.length && h('li', {}, tr('Nothing measured yet.')));
+};
+const point = i => { if (i === cursor) return; cursor = i; const v = view(); for (const d of drawn) d(cursor); if (v) ranking(v) };
+
+const chips = (id, list, on, set) => put(id, list.map(([k, t]) => h('button', { 'data-k': id + k, 'aria-pressed': String(on === k), on: { click: () => { set(k); paint() } } }, t)));
+const paint = () => {
+  if (AX.ui.view() !== 'resources') return;
+  chips('resrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; keep('axiom-range', k) });
+  chips('resmode', [['', tr('Curves')], ['1', tr('One area per container')]], stacked ? '1' : '', k => { stacked = k === '1'; keep('axiom-stacked', k) });
+  chips('reskind', Object.entries(KINDS).map(([k, x]) => [k, tr(x[0])]), kind, k => { kind = k });
+  chips('resby', [['container', tr('Containers')], ['project', tr('Projects')]], by, k => { by = k; chosen = ''; keep('axiom-by', k) });
+  const v = view();
+  if (!v || !near) return put('rescharts', h('p', { class: 'dim' }, tr('The first measurements come within a minute.')));
+  if (cursor !== null && cursor >= v.n) cursor = null;
+  const made = CHARTS.map(c => chart(v, c)).filter(Boolean);
+  put('rescharts', made.map(c => c.box));
+  drawn = made.map(c => c.draw());
+  for (const d of drawn) d(cursor);
+  ranking(v);
+};
+
+const read = async name => { const r = await fetch(name, { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status); return r.json() };
+const load = async () => {
+  if (loading) return; loading = true;
+  try {
+    near = await read('res.json');
+    if (!['hour', 'day'].includes(span) && (!far || near.at - far.at > 900)) far = await read('res-long.json');
+    paint();
+  } catch { /* the next look asks again */ } finally { loading = false }
+};
+AX.on('resources', () => { paint(); load() });
+$('resrank').addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if (!b) return; chosen = chosen === b.dataset.r ? '' : b.dataset.r; paint() });
+$('resrange').addEventListener('click', () => load());
+}

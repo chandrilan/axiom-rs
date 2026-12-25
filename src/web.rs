@@ -18,6 +18,7 @@ pub mod outside;
 pub mod own;
 pub mod pack;
 pub mod place;
+pub mod resources;
 pub mod rotated;
 pub mod safety;
 pub mod sample;
@@ -64,6 +65,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("safety.js", include_bytes!("../assets/web/safety.js")),
     ("trouble.js", include_bytes!("../assets/web/trouble.js")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),
+    ("resources.js", include_bytes!("../assets/web/resources.js")),
     (
         "app.webmanifest",
         include_bytes!("../assets/web/app.webmanifest"),
@@ -403,13 +405,18 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     };
     let data = view::build(env, &store, &seen)?;
     write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
+    let near = resources::near(env, &store, &found)?;
+    write_public(&dir.join("res.json"), near.to_string().as_bytes())?;
     // The long view changes slowly and grows for years: a file of its own.
     let last = store.get("long").and_then(|t| t.parse::<i64>().ok());
     if !dir.join("long.json").exists()
+        || !dir.join("res-long.json").exists()
         || last.is_none_or(|t| !(0..LONG_EVERY).contains(&(env.now - t)))
     {
         let history = view::long(env, &store)?;
         write_public(&dir.join("long.json"), history.to_string().as_bytes())?;
+        let far = resources::far(env, &store)?;
+        write_public(&dir.join("res-long.json"), far.to_string().as_bytes())?;
         store.put("long", &env.now.to_string())?;
     }
     // Last, because it can take a minute: the page is written already.

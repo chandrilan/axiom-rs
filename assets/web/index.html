@@ -15,7 +15,7 @@
 <header><div class="wrap">
 <a class="brand" href="#live"><img src="favicon.svg" alt="" width="32" height="32">AXIOM</a>
 <nav aria-label="Sections">
-<a href="#live">Overview</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#trouble">Disturbances</a><a href="#security">Security</a><a href="#axiom">AXIOM</a><a href="#measured">All values</a>
+<a href="#live">Overview</a><a href="#resources">Resources</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#trouble">Disturbances</a><a href="#security">Security</a><a href="#axiom">AXIOM</a><a href="#measured">All values</a>
 </nav>
 <span id="age" role="status">Loading</span>
 <details id="menu"><summary>View</summary><div>
@@ -53,6 +53,9 @@
 <form id="sform"><input id="sq" type="search" placeholder="status:502 nextcloud" aria-label="Search for" autocomplete="off"><label>from<input id="sfrom" type="date"></label><label>to<input id="sto" type="date"></label><button class="main">Search</button></form>
 <p id="sinfo" class="dim" role="status"></p><div class="scroll"><table class="found"><tbody id="sres"></tbody></table></div><button id="smore" hidden>Look further back</button></section>
 <section class="wrap" id="longt" data-v="traffic"><div class="head"><div><h2>Every day since the beginning</h2><p id="ltcap"></p></div><div class="chips" id="lts"></div></div><div class="box"><svg id="ltc" class="lchart" role="img" aria-label="Requests per day"></svg></div></section>
+<section class="wrap" id="resw" data-v="resources"><div class="head"><div><h2>Resources</h2><p>Every curve shows the same range; the pointer reads all of them at one moment. A line is the average, the lighter area the highest minute.</p></div></div>
+<div class="chips" id="resrange"></div><div class="chips" id="resmode"></div><div id="rescharts"></div></section>
+<section class="wrap" id="resuse" data-v="resources"><div class="head"><div><h2>What uses the most</h2><p id="reswhen"></p></div></div><div class="chips" id="reskind"></div><div class="chips" id="resby"></div><ul id="resrank"></ul></section>
 <section class="wrap" id="day" data-v="machine">
 <div class="head"><div><h2>One day, everything on one axis</h2><p>Move over it: what happened at the same moment stands in one line.</p></div></div>
 <div class="box"><svg id="dayc" role="img" aria-label="Measurements of the last 24 hours"></svg><input type="range" id="dayr" min="0" max="95" value="95" aria-label="Time of day"><div id="dread"></div></div>
@@ -112,5 +115,6 @@
 <script src="space.js"></script>
 <script src="trouble.js"></script>
 <script src="server.js"></script>
+<script src="resources.js"></script>
 </body>
 </html>
