@@ -64,15 +64,5 @@ const ssh = S => {
   put('slrefused', S.refused.map(([ip, n, , last, c]) => h('li', {}, h('span', {}, h('b', {}, raw(ip)), h('small', {}, from(c))), h('span', {}, tr`${num(n)} tries`, h('small', {}, tr`last ${stamp(last)}`)))));
 };
 
-// ---- the log
-const DID = { code: 'unlocked a browser with a code', passkey: 'unlocked a browser with a passkey', 'wrong-code': 'typed a wrong code', 'wrong-passkey': 'was refused with a passkey', 'passkey-added': 'added a passkey', 'passkey-deleted': 'deleted a passkey', locked: 'locked a browser' };
-let all = false;
-const log = S => {
-  const L = S.log; $('lmore').hidden = all || L.length <= 25;
-  put('llist', L.length ? L.slice(0, all ? 200 : 25).map(([t, kind, what, user, b]) => h('li', {}, h('time', {}, stamp(t)), h('span', { class: what.startsWith('wrong') ? 'new' : '' }, raw(kind === 'cmd' ? tr`${user}: axiom ${what.replace('-', ' ')}` : `${user} ${tr(DID[what] || what)}${b ? ` (${b})` : ''}`)), h('small', { class: 'dim' }, kind === 'cmd' ? 'Command line' : 'Cockpit'))) : h('li', {}, 'Nothing in 90 days.'));
-};
-$('lmore').onclick = () => { all = true; log(AX.ui.data().safety) };
-
 AX.on('security', D => { const S = D.safety; ports(S); crowd(S); ssh(S); browsers(); ask() });
-AX.on('events', D => log(D.safety));
 }

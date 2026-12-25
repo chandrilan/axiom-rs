@@ -67,6 +67,8 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("trouble.js", include_bytes!("../assets/web/trouble.js")),
     ("lang.js", include_bytes!("../assets/web/lang.js")),
     ("resources.js", include_bytes!("../assets/web/resources.js")),
+    ("service.js", include_bytes!("../assets/web/service.js")),
+    ("week.js", include_bytes!("../assets/web/week.js")),
     (
         "app.webmanifest",
         include_bytes!("../assets/web/app.webmanifest"),

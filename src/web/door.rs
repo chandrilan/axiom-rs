@@ -21,6 +21,8 @@ const FILE: &str = "/etc/caddy/Caddyfile";
 struct Doors {
     login: BTreeMap<String, String>,
     open: BTreeSet<String>,
+    /// Container → the names under which the proxy leads to it.
+    names: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// `authelia:9091` → `authelia`; sockets have no container.
@@ -30,10 +32,23 @@ fn host(dial: &str) -> Option<&str> {
         .filter(|h| !h.contains('/'))
 }
 
-fn walk(routes: &Value, before: Option<&str>, doors: &mut Doors) {
+fn walk(routes: &Value, before: Option<&str>, hosts: &[String], doors: &mut Doors) {
     // What asks for permission guards everything after it in the same list.
     let mut before = before.map(str::to_owned);
     for route in routes.as_array().into_iter().flatten() {
+        let own: Vec<String> = route["match"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["host"].as_array())
+            .flatten()
+            .filter_map(|h| h.as_str().map(str::to_owned))
+            .collect();
+        let hosts = if own.is_empty() {
+            hosts
+        } else {
+            own.as_slice()
+        };
         for handler in route["handle"].as_array().into_iter().flatten() {
             let dials = || {
                 handler["upstreams"]
@@ -54,6 +69,11 @@ fn walk(routes: &Value, before: Option<&str>, doors: &mut Doors) {
                 }
                 Some("reverse_proxy") => {
                     for name in dials() {
+                        doors
+                            .names
+                            .entry(name.to_owned())
+                            .or_default()
+                            .extend(hosts.iter().cloned());
                         match &before {
                             Some(login) => {
                                 doors.login.insert(name.to_owned(), login.clone());
@@ -64,7 +84,7 @@ fn walk(routes: &Value, before: Option<&str>, doors: &mut Doors) {
                         }
                     }
                 }
-                Some("subroute") => walk(&handler["routes"], before.as_deref(), doors),
+                Some("subroute") => walk(&handler["routes"], before.as_deref(), hosts, doors),
                 _ => {}
             }
         }
@@ -76,7 +96,7 @@ fn parse(text: &str) -> Option<Doors> {
     let servers = config["apps"]["http"]["servers"].as_object()?;
     let mut doors = Doors::default();
     for server in servers.values() {
-        walk(&server["routes"], None, &mut doors);
+        walk(&server["routes"], None, &[], &mut doors);
     }
     Some(doors)
 }
@@ -109,21 +129,36 @@ fn projects(doors: &Doors, found: &Found) -> Value {
         .into()
 }
 
-/// What stands behind a login. If Caddy cannot be asked, the last answer
+/// Per project the names under which the proxy leads to it.
+fn domains(doors: &Doors, found: &Found) -> Value {
+    let mut list: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (name, hosts) in &doors.names {
+        if let Some(id) = found.stack_of(name) {
+            list.entry(id)
+                .or_default()
+                .extend(hosts.iter().map(String::as_str));
+        }
+    }
+    json!(list)
+}
+
+/// What stands behind a login and under which names. If Caddy cannot be asked, the last answer
 /// counts, and `null` if there is none.
 ///
 /// # Errors
 /// The database cannot be written.
-pub fn read(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
+pub fn read(env: &Env<'_>, store: &Store, found: &Found) -> Result<(Value, Value)> {
     let kept = store
         .get("doors")
-        .and_then(|t| serde_json::from_str::<(i64, Value)>(&t).ok());
-    if let Some((at, value)) = &kept
+        .and_then(|t| serde_json::from_str::<(i64, Value, Value)>(&t).ok());
+    if let Some((at, value, names)) = &kept
         && (0..EVERY).contains(&(env.now - at))
     {
-        return Ok(value.clone());
+        return Ok((value.clone(), names.clone()));
     }
-    let old = kept.map_or(Value::Null, |(_, value)| value);
+    let old = kept.map_or((Value::Null, Value::Null), |(_, value, names)| {
+        (value, names)
+    });
     let caddy = |c: &&Container| c.state != "down" && c.image.contains("caddy");
     let Some(container) = found
         .stacks
@@ -143,9 +178,11 @@ pub fn read(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
         .ok()
         .filter(crate::exec::Output::success)
         .and_then(|out| parse(&out.stdout));
-    let value = doors.map_or(old, |doors| projects(&doors, found));
-    store.put("doors", &json!([env.now, value]).to_string())?;
-    Ok(value)
+    let (value, names) = doors.map_or(old, |doors| {
+        (projects(&doors, found), domains(&doors, found))
+    });
+    store.put("doors", &json!([env.now, value, names]).to_string())?;
+    Ok((value, names))
 }
 
 #[cfg(test)]
@@ -180,5 +217,11 @@ mod tests {
             ["authelia", "beszel", "matrix-synapse"]
         );
         assert_eq!(parse("{}"), None);
+        let named = json!({"apps": {"http": {"servers": {"srv0": {"routes": [
+            {"match": [{"host": ["cloud.example.org"]}], "handle": [{"handler": "subroute",
+                "routes": [{"handle": [to("app:80")]}]}]},
+        ]}}}}});
+        let doors = parse(&named.to_string()).unwrap();
+        assert!(doors.names["app"].contains("cloud.example.org"));
     }
 }

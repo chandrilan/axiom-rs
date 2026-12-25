@@ -67,7 +67,7 @@ const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
 const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const extra = {};
 AX.on = (v, f) => (extra[v] ??= []).push(f);
-AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
+AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, symbol: n => symbol(n), view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, night = null;
@@ -507,9 +507,6 @@ const history_ = async () => { if (long_ && Date.now() / 1000 - long_.at < 1000)
 const system = () => {
   put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
 };
-const journal = () => {
-  put('journal', D.journal.slice(0, 25).map(j => h('li', {}, h('time', {}, stamp(j[0])), h('span', {}, j[2].replace(/ \(run [^)]*\)$/, '')))));
-};
 // ---- the services
 const services = () => {
   const now = Object.fromEntries(D.measured.now), falls = (id, kind) => sum(D.server.falls.filter(f => f[1] === id && f[2] === kind), f => f[4]);
@@ -517,7 +514,7 @@ const services = () => {
   $('seh').textContent = tr`${num(list.length)} services`;
   put('selist', list.map(n => {
     const names = n.containers.map(c => c.name), update = D.versions.filter(v => v.new && names.includes(v.name)), restarts = falls(n.id, 'restart'), memory = falls(n.id, 'memory');
-    return h('tr', {}, h('td', {}, h('button', { 'data-go': n.id, 'data-k': 'sv:' + n.id }, nice(n.id))), h('td', {}, h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), STATE[n.state][1])),
+    return h('tr', {}, h('td', {}, symbol(n), ' ', h('a', { href: '#services/' + n.id, 'data-k': 'sv:' + n.id }, nice(n.id))), h('td', {}, h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), STATE[n.state][1])),
       h('td', {}, now['cpu:' + n.id] === undefined ? '–' : tr`${fix(now['cpu:' + n.id], 1)} % of a core`), h('td', {}, now['mem:' + n.id] === undefined ? '–' : ram(now['mem:' + n.id])),
       h('td', { class: restarts ? 'new' : 'dim' }, num(restarts)), h('td', { class: memory ? 'new' : 'dim' }, num(memory)), h('td', {}, update.length ? document.createTextNode(update.map(v => `${v.name} → ${v.latest}`).join(', ')) : '–'));
   }));
@@ -529,7 +526,7 @@ const VIEWS = ['live', 'resources', 'services', 'traffic', 'storage', 'backup', 
 // Addresses of earlier versions, which old messages still hold.
 const OLD = { machine: 'system', night: 'backup', trouble: 'events', axiom: 'system', measured: 'resources' };
 // Only what is seen is drawn: hidden parts have no size.
-const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'services') services(); if (view === 'traffic') { traffic(); history_() } if (view === 'backup') nights(); if (view === 'storage') storage(); if (view === 'system') system(); if (view === 'events') journal(); for (const f of [...(extra[view] || []), ...(extra['*'] || [])]) f(D, view) };
+const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'services') services(); if (view === 'traffic') { traffic(); history_() } if (view === 'backup') nights(); if (view === 'storage') storage(); if (view === 'system') system(); for (const f of [...(extra[view] || []), ...(extra['*'] || [])]) f(D, view) };
 const show = () => {
   // #live/nextcloud opens the overview with this service.
   const [asked, id] = location.hash.slice(1).split('/'), v = OLD[asked] || asked; view = VIEWS.includes(v) ? v : 'live';

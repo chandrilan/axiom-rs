@@ -57,6 +57,11 @@ fn map(env: &Env<'_>, found: &Found, settings: &Settings) -> Value {
                     "name": c.name, "image": c.image, "version": c.version,
                     "state": c.state, "status": c.status,
                     "store": c.is_store(), "data": on_data(&c.mounts),
+                    "mounts": c.mounts, "networks": c.networks,
+                    "rights": found.details.get(&c.name).map(|d| json!({
+                        "privileged": d.privileged, "capabilities": d.capabilities,
+                        "user": d.user, "host": d.host_network,
+                    })),
                 })).collect::<Vec<_>>(),
             })
         })
@@ -563,6 +568,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
             ])
         })
         .collect();
+    let (doors, domains) = super::door::read(env, store, found)?;
     Ok(json!({
         "format": FORMAT,
         "at": env.now,
@@ -572,7 +578,8 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "source": crate::selfupdate::SOURCE_URL,
         "gate": super::gate::in_use(env.paths),
         "map": map(env, found, env.settings),
-        "doors": super::door::read(env, store, found)?,
+        "doors": doors,
+        "domains": domains,
         "disks": disks(env),
         "problems": problems(env),
         "restart": env.paths.root().join("run/reboot-required").exists(),

@@ -34,12 +34,14 @@
 <div class="stage" id="stage"><div class="mapbox"><div class="bar"><div class="chips" id="layers" role="group" aria-label="Connections shown"></div><div class="tools" id="tools" role="group" aria-label="Map"></div></div><div id="map"></div>
 <p class="legend" id="legend"></p></div><aside id="panel"></aside></div>
 </div>
+<section class="wrap" id="week" data-v="live"><div class="head"><div><h2>The last seven days</h2></div></div><ul class="rows two" id="wklist"></ul></section>
 <section class="wrap" id="conclusions" data-v="live"><div class="head"><div><h2>What AXIOM works out from it</h2><p>Calculated from the data on this page. Nothing here sends an alert or changes anything.</p></div></div><div id="ins"></div></section>
 <section class="wrap" id="resw" data-v="resources"><div class="head"><div><h2>Resources</h2><p>Every curve shows the same range; the pointer reads all of them at one moment. A line is the average, the lighter area the highest minute.</p></div></div>
 <div class="chips" id="resrange"></div><div class="chips" id="resback"></div><div class="chips" id="resmode"></div><div class="chips" id="reszoom"></div><div id="rescharts"></div></section>
 <section class="wrap" id="resuse" data-v="resources"><div class="head"><div><h2>What uses the most</h2><p id="reswhen"></p></div></div><div class="chips" id="reskind"></div><input id="resq" type="search" placeholder="Search a name" aria-label="Search a name"><div class="chips" id="resby"></div><ul id="resrank"></ul></section>
 <section class="wrap" id="power" data-v="resources"><div class="head"><div><h2 id="poh">Power</h2><p>From the counter inside the processor. Disks, memory, fans and the power supply are not in it; only a measuring socket shows the whole server.</p></div><div class="facts" id="pofacts"></div></div><div class="box"><svg id="poc" class="lchart" role="img" aria-label="Power of the processor in 24 hours"></svg></div></section>
-<section class="wrap" id="services" data-v="services"><div class="head"><div><h2 id="seh">Services</h2><p>Every project with its state. A name opens it on the map.</p></div></div><div class="scroll"><table><thead><tr><th>Service</th><th>State</th><th>Processor</th><th>RAM</th><th>Restarts, 7 days</th><th>Out of memory, 7 days</th><th>Open update</th></tr></thead><tbody id="selist"></tbody></table></div></section>
+<section class="wrap" id="svcpage" data-v="services"></section>
+<section class="wrap" id="services" data-v="services"><div class="head"><div><h2 id="seh">Services</h2><p>Every project with its state. A name opens its page.</p></div></div><div class="scroll"><table><thead><tr><th>Service</th><th>State</th><th>Processor</th><th>RAM</th><th>Restarts, 7 days</th><th>Out of memory, 7 days</th><th>Open update</th></tr></thead><tbody id="selist"></tbody></table></div></section>
 <section class="wrap" id="falls" data-v="services"><div class="head"><div><h2 id="fah">Containers</h2><p id="facap"></p></div></div><ul class="rows" id="falist"></ul></section>
 <section class="wrap" id="traffic" data-v="traffic">
 <div class="head"><div><h2 id="th">Traffic</h2><p>From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.</p></div><div class="facts" id="tfacts"></div></div>
@@ -76,10 +78,7 @@
 <div class="scroll"><table class="copies"><thead><tr><th>Service</th><th>Original, backup, second copy</th><th>Size</th><th>New</th><th>Since the night before</th><th>Away</th><th>Read back</th></tr></thead><tbody id="colist"></tbody></table></div><p id="conote" class="dim gapless"></p></section>
 <section class="wrap" id="trouble" data-v="events"><div class="head"><div><h2 id="trh">Disturbances</h2><p id="tcap"></p></div><div class="facts" id="trfacts"></div></div>
 <div id="tcal" role="group" aria-label="Calendar of the disturbances"></div><p class="legend" id="tleg"><span><i class="l1"></i>under 15 minutes</span><span><i class="l2"></i>under 2 hours</span><span><i class="l3"></i>longer</span><span><i class="none"></i>not recorded</span></p>
-<div class="bar"><h3 class="gap" id="tlh"></h3><button id="tall" hidden>All days</button></div><ul class="log" id="tlist"></ul><button id="tmore" hidden>Show all</button>
-<h3 class="gap">Updates and what came after them</h3><p class="dim">90 days. What failed within 24 hours after an update need not come from it.</p><ul class="log" id="ulist"></ul><button id="umore" hidden>Show all</button></section>
-<section class="wrap" id="changes" data-v="events"><h2>What happened</h2><ul class="log" id="journal"></ul>
-<h3 class="gap">Who changed something</h3><p class="dim">Commands by hand on the server and everything in the second lock, 90 days.</p><ul class="log" id="llist"></ul><button id="lmore" hidden>Show all</button></section>
+<div class="bar"><h3 class="gap" id="tlh"></h3><button id="tall" hidden>All days</button></div><div class="chips" id="tkinds"></div><p class="dim">What failed within 24 hours after an update need not come from it.</p><ul class="log" id="tlist"></ul><button id="tmore" hidden>Show more</button></section>
 <section class="wrap" id="security" data-v="security"><h2>Security</h2>
 <div class="grid2"><div><h3 class="gap" id="ph"></h3><p class="dim" id="pcap"></p><ul class="rows" id="plist"></ul></div>
 <div><h3 class="gap">Unlocked browsers</h3><p class="dim">All of them see this page. Locking works after 20 seconds at the latest.</p><p id="bnote" class="dim" role="status"></p><ul class="rows" id="blist"></ul></div></div>
@@ -109,5 +108,7 @@
 <script src="trouble.js"></script>
 <script src="server.js"></script>
 <script src="resources.js"></script>
+<script src="service.js"></script>
+<script src="week.js"></script>
 </body>
 </html>

@@ -37,7 +37,7 @@ pub struct Container {
     pub status: String,
     /// Folders of the host and names of volumes.
     pub mounts: Vec<String>,
-    networks: Vec<String>,
+    pub(super) networks: Vec<String>,
 }
 
 impl Container {
@@ -94,17 +94,33 @@ pub struct Detail {
     pub started: Option<i64>,
     pub host_network: bool,
     pub addresses: Vec<String>,
+    pub privileged: bool,
+    /// Capabilities added to the usual ones.
+    pub capabilities: Vec<String>,
+    /// The user its processes run as; empty is what the image says, mostly root.
+    pub user: String,
 }
 
 /// Only named fields: the full answer holds the environment and so secrets.
-const DETAIL: &str = "{{.Name}}|{{.Id}}|{{.State.Pid}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.HostConfig.NetworkMode}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}";
+const DETAIL: &str = "{{.Name}}|{{.Id}}|{{.State.Pid}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.HostConfig.NetworkMode}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}|{{.HostConfig.Privileged}}|{{range .HostConfig.CapAdd}}{{.}} {{end}}|{{.Config.User}}";
 
 /// Reads the lines of [`DETAIL`]; an unknown line is left out.
 fn details(text: &str) -> BTreeMap<String, Detail> {
     text.lines()
         .filter_map(|line| {
             let parts: Vec<&str> = line.split('|').collect();
-            let [name, id, pid, restarts, oom, started, network, ips] = parts.as_slice() else {
+            let [
+                name,
+                id,
+                pid,
+                restarts,
+                oom,
+                started,
+                network,
+                ips,
+                rights @ ..,
+            ] = parts.as_slice()
+            else {
                 return None;
             };
             Some((
@@ -121,6 +137,12 @@ fn details(text: &str) -> BTreeMap<String, Detail> {
                         .filter(|t| *t > 0),
                     host_network: *network == "host",
                     addresses: ips.split_whitespace().map(str::to_owned).collect(),
+                    privileged: rights.first() == Some(&"true"),
+                    capabilities: rights
+                        .get(1)
+                        .map(|c| c.split_whitespace().map(str::to_owned).collect())
+                        .unwrap_or_default(),
+                    user: rights.get(2).map_or("", |u| u.trim()).to_owned(),
                 },
             ))
         })

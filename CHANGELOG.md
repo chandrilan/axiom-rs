@@ -10,6 +10,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Backup:** Data on Btrfs is saved from a read-only snapshot: the services stop only until it exists. A root on `@` also gets the archive `system-disk`. Elsewhere nothing changes; `BACKUP_SNAPSHOT = false` turns it off. (V-096)
 - **Timeshift:** A system on the Btrfs subvolume `@` is snapshotted in Btrfs mode, with `@home`; `TIMESHIFT_MODE = "rsync"` keeps the old way. `timeshift status` names folders that a rollback would reset (`/var/lib/docker`, `/var/lib/axiom`, `/var/log`). (V-383)
 - **Storage:** With `BTRFS_REJOIN = true` a Btrfs device that is back under another name is taken up by itself: services stop, mount again, start, balance, scrub; `storage rejoin --dry-run` shows the plan. (V-379)
+- **Web:** A name in Services opens a page for that service: curves of the last day, use, domains and login, what fails with it, backup, disturbances, and per container mounts, networks and rights. (V-384)
+- **Web:** Events is one line of time of disturbances, updates, runs and changes by hand, with filters; the overview sums up the last seven days. (V-388)
 - **Monitor:** Warns when memory or swap, already four fifths used, keeps filling and would be used up within six hours. (V-384)
 - **Web:** A value every five seconds is kept for about a day in `/var/lib/axiom/seconds`, so that it survives a crash; Resources shows the last hour in ten seconds. (V-384)
 - **Web:** Resources also shows the network per container and the largest programs (names only), zooms, and saves what it shows as CSV; disks show how many of their files are used. (V-384)
