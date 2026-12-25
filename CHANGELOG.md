@@ -2,7 +2,7 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.18.1 (2026-12-25)
 
 ### New
 - **Web:** The menu "View" links the source code, with the running version. (V-381)
