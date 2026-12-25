@@ -544,6 +544,7 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
             && *k != "backup:restore-mount"
             && *k != "backup:coverage"
             && *k != "btrfs:list"
+            && !k.starts_with("trend:")
     });
     let dry = fixture("axiom-monitor-dry");
     let expected: Vec<&str> = dry

@@ -618,7 +618,78 @@ pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
         )),
         Some(_) => out.push(CheckResult::ok("res:memory")),
     }
+    out.extend(trends(ctx));
     out
+}
+
+/// So far ahead a memory or swap that fills is reported.
+const AHEAD_HOURS: f64 = 6.0;
+
+/// Seconds until `total` is reached, by a straight line through the values
+/// (step number, value); `None` if they do not rise.
+fn until_full(points: &[(f64, f64)], step: f64, total: f64) -> Option<f64> {
+    #[allow(clippy::cast_precision_loss)]
+    let n = points.len() as f64;
+    let (x, y) = points
+        .iter()
+        .fold((0.0, 0.0), |(x, y), p| (x + p.0 / n, y + p.1 / n));
+    let (above, below) = points.iter().fold((0.0, 0.0), |(a, b), p| {
+        (a + (p.0 - x) * (p.1 - y), b + (p.0 - x) * (p.0 - x))
+    });
+    let slope = above / below / step;
+    let last = points.last()?.1;
+    (slope > 0.0).then(|| (total - last).max(0.0) / slope)
+}
+
+/// Memory or swap that will run out if it goes on as in the last three hours
+/// (V-384); the disks have their own forecast.
+fn trends(ctx: &Ctx) -> Vec<CheckResult> {
+    let meminfo = fs::read_to_string(ctx.paths.proc_dir().join("meminfo")).unwrap_or_default();
+    let total = |key: &str| {
+        meminfo
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix(key)?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<f64>()
+                    .ok()
+            })
+            .map(|kib| kib * 1024.0)
+            .filter(|t| *t > 0.0)
+    };
+    let seen = crate::web::seconds::recent(&ctx.paths, ctx.now, 600, 18);
+    [
+        ("trend:memory", "memory", "MemTotal:", "mem.used"),
+        ("trend:swap", "swap", "SwapTotal:", "swap.used"),
+    ]
+    .into_iter()
+    .map(|(check, what, field, column)| {
+        let points: Vec<(f64, f64)> = seen["avg"][column]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .zip(0u32..)
+            .filter_map(|(v, i)| Some((f64::from(i), v.as_f64()?)))
+            .collect();
+        // Two hours of values, and already four fifths used.
+        let soon = total(field)
+            .filter(|all| points.len() >= 12 && points.last().is_some_and(|p| p.1 > all * 0.8))
+            .and_then(|all| until_full(&points, 600.0, all))
+            .filter(|seconds| *seconds < AHEAD_HOURS * 3600.0);
+        match soon {
+            Some(seconds) => CheckResult::fail_after(
+                check,
+                &format!(
+                    "the {what} keeps filling and is used up in about {:.1} hours",
+                    seconds / 3600.0
+                ),
+                3,
+            ),
+            None => CheckResult::ok(check),
+        }
+    })
+    .collect()
 }
 
 pub(super) fn http(ctx: &Ctx, entry: &HttpEntry) -> CheckResult {
@@ -776,4 +847,18 @@ pub fn mishaps(ctx: &Ctx) -> Vec<CheckResult> {
         )
     });
     restarts.chain(memory).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::until_full;
+
+    #[test]
+    fn a_rising_line_says_when_it_is_full_and_a_level_one_nothing() {
+        let rising: Vec<(f64, f64)> = (0..6)
+            .map(|i| (f64::from(i), 100.0 + 10.0 * f64::from(i)))
+            .collect();
+        assert!((until_full(&rising, 600.0, 210.0).unwrap() - 3600.0).abs() < 1e-6);
+        assert_eq!(until_full(&[(0.0, 5.0), (1.0, 5.0)], 600.0, 10.0), None);
+    }
 }

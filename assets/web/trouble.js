@@ -7,7 +7,7 @@ const { h, put, $, tr, num, date, stamp, long, sum, nice } = AX.ui;
 const raw = x => document.createTextNode(x);
 const text = (id, x) => { const e = $(id); if (e.textContent !== x) e.textContent = x };
 const DAY = 86400;
-const KINDS = { container: 'Container', stack: 'Stack', http: 'Web address', tls: 'Certificate', mount: 'Mount', disk: 'Disk', inodes: 'Inodes', raid: 'RAID', health: 'Health', backup: 'Backup', borgcheck: 'Check of the backup', service: 'System service', job: 'Job', log: 'Log', res: 'Load', docker: 'Docker', run: 'Nightly run', offsite: 'Second copy', pi: 'Pi', systemd: 'systemd', restarts: 'Starts again and again:', oom: 'Out of memory:' };
+const KINDS = { container: 'Container', stack: 'Stack', http: 'Web address', tls: 'Certificate', mount: 'Mount', disk: 'Disk', inodes: 'Inodes', raid: 'RAID', health: 'Health', backup: 'Backup', borgcheck: 'Check of the backup', service: 'System service', job: 'Job', log: 'Log', res: 'Load', docker: 'Docker', run: 'Nightly run', offsite: 'Second copy', pi: 'Pi', systemd: 'systemd', trend: 'Trend', restarts: 'Starts again and again:', oom: 'Out of memory:' };
 const WHOLE = { 'docker:daemon': 'Docker does not answer', 'run:missed': 'Nightly run missed', 'res:memory': 'Memory is short', 'res:load': 'High load', 'systemd:failed': 'Failed system services', 'job:nightly': 'The nightly run failed', 'offsite:pull': 'The second copy is old', 'ports:open': 'An open port nobody wants' };
 const name = key => { const i = key.indexOf(':'), k = key.slice(0, i); return AX.tech ? key : WHOLE[key] ? tr(WHOLE[key]) : KINDS[k] ? `${tr(KINDS[k])} ${key.slice(i + 1)}` : key };
 const lasts = (r, now) => (r[2] ?? now) - r[1];
