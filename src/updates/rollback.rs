@@ -505,6 +505,16 @@ impl<'a> Rollback<'a> {
         found
     }
 
+    /// Whether the loaded record holds a pulled image for one of these files.
+    #[must_use]
+    pub fn touches(&self, files: &[String]) -> bool {
+        self.active
+            && self
+                .before
+                .values()
+                .any(|seen| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
+    }
+
     /// V-212: the services of a Compose file whose backup failed start
     /// again with the old image: the reference (`image:tag`) points to the
     /// image of the `candidate` tag before `compose up` creates the

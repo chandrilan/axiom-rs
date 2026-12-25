@@ -57,6 +57,7 @@ pub mod services;
 pub mod setup;
 pub mod signals;
 pub mod smartctl;
+pub mod snapshot;
 pub mod state;
 pub mod stateformat;
 pub mod stateview;

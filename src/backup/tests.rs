@@ -2,6 +2,7 @@ use super::*;
 use crate::exec::{RoutedRunner, Runner};
 use crate::notify::RecordingNotify;
 use crate::record::Facts;
+use crate::snapshot;
 use crate::testing::Bench;
 use jiff::tz::TimeZone;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -159,6 +160,12 @@ impl Runner for Fake {
             "docker" if args.first().map(String::as_str) == Some("tag") => {
                 return Ok(Output::exited(0, "", ""));
             }
+            // V-096: the program behind the binds, as if it were called plainly.
+            "unshare" => {
+                let at = args.iter().position(|a| a == "borg").unwrap();
+                let rest: Vec<&str> = args[at + 1..].iter().map(String::as_str).collect();
+                return self.run(&Command::new("borg", &rest, command.timeout));
+            }
             "borg" => {
                 let sub = args[0].clone();
                 let mut code = self.borg.lock().unwrap().get(&sub).copied().unwrap_or(0);
@@ -268,6 +275,7 @@ impl World {
                 create_limit: Duration::from_hours(6),
                 prune_limit: Duration::from_hours(2),
                 compact_limit: Duration::from_hours(6),
+                snapshot: true,
             },
             lists: Lists {
                 targets: vec!["/etc".to_owned(), "/home".to_owned()],
@@ -1297,4 +1305,81 @@ fn a_missing_data_disk_stops_the_backup_unless_it_is_switched_off() {
 
 fn data_of(w: &World) -> std::path::PathBuf {
     w.bench.paths.data_mount().unwrap()
+}
+
+/// V-096: with the data on Btrfs the services go on as soon as the snapshot
+/// is there, Borg reads behind the binds, and `/` on `@` gets its archive.
+#[test]
+fn on_btrfs_borg_reads_a_snapshot_while_the_services_run_again() {
+    let mut world = World::new();
+    let data = world.bench.paths.root().join("srv");
+    std::fs::create_dir_all(data.join("app")).unwrap();
+    let data = data.display().to_string();
+    let app = format!("{data}/app");
+    world.lists.targets = vec![app.clone()];
+    let bench = &world.bench;
+    bench.route(
+        "findmnt -J -l -o TARGET,FSTYPE,UUID,FSROOT",
+        &format!(
+            r#"{{"filesystems":[{{"target":"/","fstype":"btrfs","uuid":"a","fsroot":"/@"}},{{"target":"{data}","fstype":"btrfs","uuid":"b","fsroot":"/"}}]}}"#
+        ),
+    );
+    bench.route(
+        "findmnt -J -o FSTYPE,UUID,FSROOT,SOURCE -M /",
+        r#"{"filesystems":[{"fstype":"btrfs","uuid":"a","fsroot":"/@","source":"/dev/sda2[/@]"}]}"#,
+    );
+    bench.route_exit("findmnt -J -o FSTYPE,UUID,FSROOT,SOURCE -M /home", 1, "");
+    for mount in ["/", data.as_str()] {
+        let list = if mount == "/" {
+            "ID 256 gen 7 top level 5 path <FS_TREE>/@"
+        } else {
+            ""
+        };
+        bench.route(&format!("btrfs subvolume list -a {mount}"), list);
+    }
+    let root = bench.paths.root();
+    let system = root.join(snapshot::FOLDER).join("run-0");
+    let service = std::path::Path::new(&data)
+        .strip_prefix("/")
+        .map(|d| root.join(d).join(snapshot::FOLDER).join("run-0"))
+        .unwrap();
+    for (from, to) in [("/", &system), (data.as_str(), &service)] {
+        let to = to
+            .display()
+            .to_string()
+            .replace("run-0", &format!("{}-0", bench.logger.run_id().as_str()));
+        bench.route(&format!("btrfs subvolume snapshot -r {from} {to}"), "");
+        bench.route(&format!("btrfs subvolume delete {to}"), "");
+    }
+    world.execute().unwrap();
+    let calls = world.fake.calls();
+    let at = |wanted: &str| {
+        calls
+            .iter()
+            .position(|c| c.contains(wanted))
+            .unwrap_or_else(|| panic!("{wanted} in {calls:#?}"))
+    };
+    let created: Vec<&String> = calls.iter().filter(|c| c.starts_with("unshare ")).collect();
+    assert_eq!(created.len(), 2, "{calls:#?}");
+    assert!(created[0].contains("-srv-system-disk") && created[0].contains("pp:var/lib/docker"));
+    assert!(created[1].contains(&app));
+    // the system first, then stop, snapshot, start, and only then Borg
+    assert!(at("-srv-system-disk") < at("down --timeout"));
+    let snapshot = at(&format!("btrfs subvolume snapshot -r {data} "));
+    let started = at("up -d");
+    let read = calls
+        .iter()
+        .rposition(|c| c.starts_with("unshare "))
+        .unwrap();
+    assert!(
+        at("down --timeout") < snapshot && snapshot < started && started < read,
+        "{calls:#?}"
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("btrfs subvolume delete"))
+            .count(),
+        2
+    );
 }

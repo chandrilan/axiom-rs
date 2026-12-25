@@ -147,6 +147,7 @@ pub const SCHEMA: &[Setting] = &[
     local("NTFY_URL", false, Type::Url),
     local("HEARTBEAT_URL", false, Type::Url),
     service_opt("RECOVERY_KIT_CHECKED", Type::String),
+    service_opt("BACKUP_SNAPSHOT", Type::YesNo),
     service_opt("BACKUP_KEEP_DAILY", Type::Integer),
     service_opt("BACKUP_KEEP_MONTHLY", Type::Integer),
     service_opt("BACKUP_CREATE_LIMIT_HOURS", Type::Integer),

@@ -1,0 +1,151 @@
+use super::*;
+use crate::exec::{Output, RoutedRunner};
+
+const FINDMNT: &str = "findmnt -J -l -o TARGET,FSTYPE,UUID,FSROOT";
+
+/// `findmnt` for these mounts: target, type, uuid, fsroot.
+fn mounts(list: &[(&str, &str, &str, &str)]) -> String {
+    let entries: Vec<String> = list
+        .iter()
+        .map(|(target, fstype, uuid, root)| {
+            format!(
+                r#"{{"target":"{target}","fstype":"{fstype}","uuid":"{uuid}","fsroot":"{root}"}}"#
+            )
+        })
+        .collect();
+    format!(r#"{{"filesystems":[{}]}}"#, entries.join(","))
+}
+
+fn routed(found: &[(&str, &str, &str, &str)], lists: &[(&str, &str)]) -> RoutedRunner {
+    let runner = RoutedRunner::default();
+    runner.route(FINDMNT, Output::exited(0, &mounts(found), ""));
+    for (mount, list) in lists {
+        runner.route(
+            &format!("btrfs subvolume list -a {mount}"),
+            Output::exited(0, list, ""),
+        );
+    }
+    runner
+}
+
+fn piece(subvolume: &str, inner: &str, at: &str) -> Piece {
+    Piece {
+        subvolume: PathBuf::from(subvolume),
+        inner: PathBuf::from(inner),
+        at: PathBuf::from(at),
+    }
+}
+
+/// Recorded on a loop device with `@`, `@home` and a subvolume inside `@`.
+const SYSTEM_LIST: &str = "ID 256 gen 7 top level 5 path <FS_TREE>/@
+ID 257 gen 7 top level 5 path <FS_TREE>/@home
+ID 258 gen 7 top level 256 path @/data/nested
+ID 259 gen 7 top level 256 path @/var/lib/docker
+ID 260 gen 7 top level 256 path @/.axiom-snapshot/run-0
+ID 261 gen 7 top level 5 path <FS_TREE>/timeshift-btrfs/snapshots/2026-12-25_00-00-00/@
+";
+
+#[test]
+fn the_system_is_the_root_subvolume_with_every_part_that_belongs_to_it() {
+    let found = [
+        ("/", "btrfs", "a", "/@"),
+        ("/home", "btrfs", "a", "/@home"),
+        ("/boot/efi", "vfat", "e", "/"),
+        ("/mnt/data", "btrfs", "b", "/"),
+    ];
+    let runner = routed(&found, &[("/", SYSTEM_LIST), ("/home", SYSTEM_LIST)]);
+    let layout = Layout::read(&runner, Path::new("/")).unwrap();
+    assert_eq!(
+        layout.system().unwrap(),
+        [
+            piece("/", "", "/"),
+            piece("/home", "", "/home"),
+            piece("/data/nested", "", "/data/nested"),
+        ]
+    );
+}
+
+#[test]
+fn a_path_is_shown_with_what_lies_below_it_or_not_at_all() {
+    let found = [
+        ("/", "btrfs", "a", "/@"),
+        ("/mnt/data", "btrfs", "b", "/"),
+        ("/mnt/data/media", "ext4", "c", "/"),
+    ];
+    let list = "ID 256 gen 7 top level 5 path app
+ID 257 gen 7 top level 256 path <FS_TREE>/app/db
+";
+    let runner = routed(&found, &[("/mnt/data", list), ("/", SYSTEM_LIST)]);
+    let layout = Layout::read(&runner, Path::new("/")).unwrap();
+    // a folder inside a subvolume: snapshot the subvolume, show the folder
+    assert_eq!(
+        layout.pieces(Path::new("/mnt/data/app/files")).unwrap(),
+        [piece("/mnt/data/app", "files", "/mnt/data/app/files")]
+    );
+    // a subvolume inside needs its own snapshot
+    assert_eq!(
+        layout.pieces(Path::new("/mnt/data/app")).unwrap(),
+        [
+            piece("/mnt/data/app", "", "/mnt/data/app"),
+            piece("/mnt/data/app/db", "", "/mnt/data/app/db"),
+        ]
+    );
+    // another file system below cannot be part of a snapshot
+    let refused = layout.pieces(Path::new("/mnt/data")).unwrap_err();
+    assert!(refused.contains("/mnt/data/media"), "{refused}");
+    let refused = layout.pieces(Path::new("/mnt/data/media/x")).unwrap_err();
+    assert!(refused.contains("not on Btrfs"), "{refused}");
+}
+
+#[test]
+fn snapshots_are_taken_bound_removed_and_leftovers_swept() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let found = [("/srv", "btrfs", "a", "/")];
+    let runner = routed(&found, &[("/srv", "")]);
+    let layout = Layout::read(&runner, base).unwrap();
+    let pieces = layout.pieces(Path::new("/srv/app")).unwrap();
+    let folder = base.join("srv").join(FOLDER);
+    let at = folder.join("run-0").display().to_string();
+    let take = format!("btrfs subvolume snapshot -r /srv {at}");
+    runner.route(&take, Output::exited(0, "", ""));
+    runner.route(
+        &format!("btrfs subvolume delete {at}"),
+        Output::exited(0, "", ""),
+    );
+    let mut view = View::take(&layout, &pieces, "run").unwrap();
+    assert_eq!(
+        view.binds,
+        [(folder.join("run-0/app"), PathBuf::from("/srv/app"))]
+    );
+    assert!(view.drop_all(&runner).is_empty());
+    // what an interrupted run left behind
+    std::fs::create_dir_all(folder.join("run-0")).unwrap();
+    assert!(sweep(&layout).is_empty());
+    let deletes = runner
+        .calls()
+        .iter()
+        .filter(|c| c.display().starts_with("btrfs subvolume delete"))
+        .count();
+    assert_eq!(deletes, 2);
+}
+
+#[test]
+fn the_program_runs_behind_the_binds_with_every_value_as_an_argument() {
+    let args = wrapped(
+        &[(PathBuf::from("/s/0"), PathBuf::from("/srv/a b"))],
+        Path::new("/"),
+        "borg",
+        &["create", "::x", "/srv/a b"],
+    );
+    assert_eq!(
+        args[..5],
+        ["--mount", "--propagation", "private", "--", "sh"]
+    );
+    assert_eq!(
+        args[8..],
+        [
+            "/s/0", "/srv/a b", "--", "/", "borg", "create", "::x", "/srv/a b"
+        ]
+    );
+}

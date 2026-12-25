@@ -15,12 +15,13 @@ use crate::lock::{Locks, MaintenanceLock, Mode};
 use crate::notify::{Level, Why};
 use crate::record::Evidence;
 use crate::services::Managed;
+use crate::snapshot;
 use crate::state::{Ending, RunState};
 use crate::storage;
 use serde_json::json;
 use std::cell::Cell;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// A backup disk this full (percent) gets no new archive.
@@ -41,6 +42,8 @@ pub(crate) const KEEP_MONTHLY: u32 = 6;
 const EMERGENCY_KEEP_DAILY: u32 = 15;
 const EMERGENCY_KEEP_MONTHLY: u32 = 3;
 const REPOSITORY_ID: &str = "aio-borg";
+/// The series of the system archive (V-096).
+const SYSTEM_ARCHIVE: &str = "system-disk";
 const EXCLUDES: [&str; 5] = [
     "*/.cache/tealdeer",
     "*/.local/share/tldr",
@@ -75,6 +78,9 @@ pub struct Settings {
     pub create_limit: Duration,
     pub prune_limit: Duration,
     pub compact_limit: Duration,
+    /// Snapshots where the data is on Btrfs (V-096); `BACKUP_SNAPSHOT =
+    /// false` keeps the services stopped while Borg reads.
+    pub snapshot: bool,
 }
 
 fn hours(count: u32) -> Duration {
@@ -101,6 +107,7 @@ impl Settings {
                 .unwrap_or(default))
         };
         Ok(Self {
+            snapshot: config.flag("BACKUP_SNAPSHOT") != Some(false),
             keep_daily: keep("BACKUP_KEEP_DAILY", KEEP_DAILY)?,
             keep_monthly: keep("BACKUP_KEEP_MONTHLY", KEEP_MONTHLY)?,
             create_limit: hours(keep("BACKUP_CREATE_LIMIT_HOURS", CREATE_HOURS)?),
@@ -286,6 +293,9 @@ pub struct Backup<'a> {
     /// start of the run; Borg's own placeholder would give each archive its
     /// own second.
     run_stamp: String,
+    /// What Borg reads from a snapshot instead of the live tree (V-096):
+    /// the binds, and the folder it runs in.
+    view: Option<(Vec<(PathBuf, PathBuf)>, PathBuf)>,
 }
 
 /// Borg exit status of a call that did not end normally counts as critical.
@@ -376,6 +386,7 @@ impl<'a> Backup<'a> {
             safe: Cell::new(true),
             borg_log: String::new(),
             run_stamp: String::new(),
+            view: None,
         }
     }
 
@@ -403,7 +414,15 @@ impl<'a> Backup<'a> {
             refs.splice(1..1, ["--lock-wait", SHARED_LOCK_WAIT]);
         }
         let passphrase = &self.settings.passphrase;
-        let command = Command::new("borg", &refs, limit)
+        let command = match &self.view {
+            None => Command::new("borg", &refs, limit),
+            Some((binds, folder)) => {
+                let wrapped = snapshot::wrapped(binds, folder, "borg", &refs);
+                let wrapped: Vec<&str> = wrapped.iter().map(String::as_str).collect();
+                Command::new("unshare", &wrapped, limit)
+            }
+        };
+        let command = command
             .env("BORG_REPO", &self.settings.repository)
             // a renamed repository folder is a documented operation (V-132)
             .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes")
@@ -591,6 +610,130 @@ impl<'a> Backup<'a> {
         Err(self.fail(Error::failure(
             "Backup aborted because a managed service could not be stopped.",
         )))
+    }
+
+    fn start_or_fail(
+        &mut self,
+        group: &Group,
+        reason: &str,
+    ) -> std::result::Result<(), RunFailure> {
+        if self.services.start_files(&group.compose) {
+            return Ok(());
+        }
+        self.incident(reason);
+        Err(self.fail(Error::failure(reason)))
+    }
+
+    /// Snapshots an interrupted run left behind.
+    fn sweep_snapshots(&self) {
+        if !self.settings.snapshot {
+            return;
+        }
+        if let Ok(layout) = snapshot::Layout::read(self.env.runner, self.env.paths.root()) {
+            for reason in snapshot::sweep(&layout) {
+                self.env.logger.warn(&reason);
+            }
+        }
+    }
+
+    fn remove_snapshots(&self, view: &mut snapshot::View) {
+        for reason in view.drop_all(self.env.runner) {
+            self.env.logger.warn(&reason);
+        }
+    }
+
+    /// The snapshots of a stopped group; `None`: Borg reads it as it stands.
+    fn snapshot_group(&self, group: &Group) -> Option<snapshot::View> {
+        // V-212: no new image before the archive is there, so a group with a
+        // pulled update stands until then.
+        if !self.settings.snapshot
+            || crate::updates::containers::has_pulled(self.env, &group.compose, (self.clock)())
+        {
+            return None;
+        }
+        let taken =
+            snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
+                let mut pieces = Vec::new();
+                for archive in &group.archives {
+                    for path in &archive.paths {
+                        if !Path::new(path).exists() {
+                            return Err(format!("{path} does not exist"));
+                        }
+                        pieces.extend(layout.pieces(Path::new(path))?);
+                    }
+                }
+                snapshot::sort(&mut pieces);
+                pieces.dedup();
+                snapshot::View::take(&layout, &pieces, self.run_id())
+            });
+        match taken {
+            Ok(view) => Some(view),
+            Err(reason) => {
+                self.env.logger.info(&format!(
+                    "No snapshot, the services stand meanwhile: {reason}."
+                ));
+                None
+            }
+        }
+    }
+
+    /// The system disk on `@` as an archive of its own (V-096): Timeshift's
+    /// Btrfs snapshots stay on that disk, so this is the copy elsewhere.
+    fn system_archive(&mut self) -> (i32, Option<Created>) {
+        let taken = self
+            .services_layout()
+            .filter(|_| self.settings.snapshot)
+            .map(|_| {
+                snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
+                    let pieces = layout.system()?;
+                    snapshot::View::take(&layout, &pieces, self.run_id())
+                })
+            });
+        let mut view = match taken {
+            None => return (0, None),
+            Some(Ok(view)) => view,
+            Some(Err(reason)) => {
+                self.incident(&format!(
+                    "The system was not saved: no snapshot of / ({reason}). A swap file in / prevents it; give it a subvolume of its own."
+                ));
+                return (1, None);
+            }
+        };
+        // Run inside the snapshot of `/`, the rest bound into it: the paths
+        // in the archive are the ones of the system.
+        let top = view.binds.first().map(|(from, _)| from.clone());
+        let Some(top) = top else {
+            return (0, None);
+        };
+        let binds = view.binds[1..]
+            .iter()
+            .map(|(from, at)| (from.clone(), top.join(at.strip_prefix("/").unwrap_or(at))))
+            .collect();
+        self.view = Some((binds, top));
+        let archive = Archive {
+            name: SYSTEM_ARCHIVE.to_owned(),
+            paths: vec![".".to_owned()],
+            excludes: snapshot::SYSTEM_EXCLUDES
+                .iter()
+                .map(|e| (*e).to_owned())
+                // What a service saves itself is in its own archive.
+                .chain(
+                    self.lists
+                        .targets
+                        .iter()
+                        .map(|t| t.trim_start_matches('/').to_owned()),
+                )
+                .collect(),
+        };
+        let (status, made) = self.create(&archive);
+        self.view = None;
+        self.remove_snapshots(&mut view);
+        // A failure here is a warning: the archives of the services stand.
+        (status.min(1), made)
+    }
+
+    fn services_layout(&self) -> Option<crate::btrfs::Root> {
+        crate::btrfs::root_layout(self.env.runner)
     }
 
     /// Records what runs; nothing is stopped yet.
@@ -1125,9 +1268,21 @@ impl<'a> Backup<'a> {
         let mut create = 0;
         let mut created = Vec::new();
         let mut critical: Vec<(String, i32)> = Vec::new();
+        self.sweep_snapshots();
+        // Before the services: nothing stands for it, and `latest` keeps
+        // meaning the newest archive of the data.
+        let (status, made) = self.system_archive();
+        create = create.max(status);
+        created.extend(made);
         for group in self.lists.groups() {
             self.stop_or_abort(&group)?;
             let before = critical.len();
+            let mut snapshots = self.snapshot_group(&group);
+            if let Some(view) = &snapshots {
+                // V-096: the snapshot holds the data, the services go on.
+                self.view = Some((view.binds.clone(), PathBuf::from("/")));
+                self.start_or_fail(&group, "A service did not start again after its snapshot.")?;
+            }
             for archive in &group.archives {
                 let (status, made) = self.create(archive);
                 if status >= 2 {
@@ -1137,7 +1292,12 @@ impl<'a> Backup<'a> {
                     created.extend(made);
                 }
             }
-            if critical.len() > before {
+            self.view = None;
+            let on_snapshot = snapshots.is_some();
+            if let Some(view) = &mut snapshots {
+                self.remove_snapshots(view);
+            }
+            if critical.len() > before && !on_snapshot {
                 // V-212: no new image without a confirmed backup of the group.
                 crate::updates::containers::hold_old_images(
                     self.env,
@@ -1145,10 +1305,9 @@ impl<'a> Backup<'a> {
                     (self.clock)(),
                 );
             }
-            if !self.services.start_files(&group.compose) {
+            if !on_snapshot {
                 let reason = "Borg create finished, but service restoration was incomplete.";
-                self.incident(reason);
-                return Err(self.fail(Error::failure(reason)));
+                self.start_or_fail(&group, reason)?;
             }
             // A failure of one service must not stop the others (V-149),
             // unless the repository itself no longer answers: then nothing

@@ -182,6 +182,13 @@ pub fn observe_restart(env: &Env<'_>, now: i64) {
     }
 }
 
+/// Whether an image was pulled for these files that they do not run yet.
+#[must_use]
+pub fn has_pulled(env: &Env<'_>, files: &[String], now: i64) -> bool {
+    let mut rollback = super::rollback::Rollback::new(env);
+    rollback.load_pending(now, PENDING_MAX_AGE).is_ok() && rollback.touches(files)
+}
+
 /// V-212, in the backup: a group whose archive failed must not start with the
 /// image that was pulled for tonight. Before its services start again, the
 /// image references of its containers point back to the old images (the
