@@ -8,6 +8,16 @@ Concept for V-384 and V-388, approved by the operator on 2026-12-25; **not to be
 - All curves share one time range (hour to years) and one cursor (mouse and finger); events are marked on them: backup, update, restart, disturbance.
 - Calm dark console by default, colour mainly for problems; optional colourful mode (one area per container). English by default (V-387). The draft of the design is not final; other drafts are to be tried.
 
+## Light on the server
+
+As little processor and disk work as possible, without cutting features.
+
+- Read cgroup files, `/proc` and `/sys` in the running `axiom-feed`; start no program per measurement.
+- Collect seconds in memory and write them in one block about every ten seconds (about 70 MB a day).
+- Calculate hours, days and months once and keep them; the browser draws and sorts.
+- What only matters while somebody looks (largest processes, live logs) is collected only then.
+- Measure processor, memory and writes of AXIOM before and after each stage; target for measuring: under 1 % of one core on average.
+
 ## Sections
 
 | New | Content | From today |
@@ -59,16 +69,11 @@ One value per minute stays for good, with average and peak. Sources are cgroup f
 |------|-----|
 | Events marked on the curves | backup, update, restart, disturbance |
 | Comparison | yesterday or last week as a faint second line |
+| Link to a moment | range, cursor and chosen container stand in the address; alert messages carry it |
 | Pressure | see the measurements above |
 | The Pi | its own curves, temperatures and disk, its values sent along with its state (taken from V-348) |
 | Curves as CSV | only if it stays small: the values the page already shows, saved as a file |
 | Warning from the trend | before a disk, swap or memory runs out; in the monitor |
-
-## Further ideas, not decided
-
-| Idea | Use |
-|------|-----|
-| Link to a moment (range and cursor in the address) | open the same view again, also from an alert message |
 
 Not wanted for now: one search over services, events and requests.
 
