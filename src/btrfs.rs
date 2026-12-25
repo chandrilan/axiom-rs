@@ -18,6 +18,8 @@ pub struct FileSystem {
     pub uuid: String,
     /// The shortest of its mount points.
     pub mount: String,
+    /// All of them, the shortest first.
+    pub mounts: Vec<String>,
 }
 
 /// One member of a file system.
@@ -79,9 +81,11 @@ pub fn file_systems(runner: &dyn Runner, chosen: Option<&str>) -> Result<Vec<Fil
     for (target, uuid) in &found {
         let wanted = chosen.is_empty() || chosen.contains(&target.as_str());
         if wanted && !out.iter().any(|f| &f.uuid == uuid) {
+            let mounts = found.iter().filter(|(_, u)| u == uuid);
             out.push(FileSystem {
                 uuid: uuid.clone(),
                 mount: target.clone(),
+                mounts: mounts.map(|(t, _)| t.clone()).collect(),
             });
         }
     }

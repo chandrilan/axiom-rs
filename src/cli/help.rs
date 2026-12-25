@@ -351,7 +351,11 @@ pub(super) const COMMANDS: &[Command] = &[
                 "scrub",
                 "Btrfs scrub of the backup disk and every other Btrfs"
             ),
-            ("scrub --dry-run", "Show what the scrub would do")
+            ("scrub --dry-run", "Show what the scrub would do"),
+            (
+                "rejoin [--dry-run]",
+                "Take up a Btrfs device that is back (BTRFS_REJOIN)"
+            )
         ],
         ["sudo axiom storage pull"]
     ),

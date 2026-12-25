@@ -85,6 +85,12 @@ pub const ITEMS: &[Item] = &[
         "last SMART readings of the backup disk and the accepted values (`health accept`)",
     ),
     item(
+        "btrfs-rejoin",
+        State,
+        "rejoin",
+        "since when returned Btrfs devices are there, the last try, and whether a scrub is still to do (V-379)",
+    ),
+    item(
         "btrfs-accepted",
         State,
         "monitor",

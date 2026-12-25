@@ -390,7 +390,7 @@ fn the_configuration_file_is_read_line_by_line() {
     for (text, error) in [
         (
             "nightly 03:00\n",
-            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, borg-check, web, web-space, storage-pull, storage-scrub, storage-apt",
+            "line 1: expected '<job> = <schedule>' with a job of: nightly, recovery-check, borg-check, web, web-space, storage-pull, storage-scrub, btrfs-rejoin, storage-apt",
         ),
         (
             "nightly = 03:00\n\nnightly = 04:00\n",

@@ -431,8 +431,8 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["storage", "pull" | "scrub"]
-        | ["storage", "pull" | "scrub", "--dry-run"]
+        ["storage", "pull" | "scrub" | "rejoin"]
+        | ["storage", "pull" | "scrub" | "rejoin", "--dry-run"]
         | ["disk-check", "--boot"] => {
             if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
                 let _ = writeln!(err, "axiom: ERROR: This operation must be run as root.");

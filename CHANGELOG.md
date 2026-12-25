@@ -7,6 +7,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 - **Monitor:** Every Btrfs is found by itself and watched: a device that dropped out or came back under another name, rising error counters, chunks that are no longer mirrored. `BTRFS_MOUNTS` names the mount points instead, or `off`. (V-378)
 - **Storage:** `storage scrub` checks every Btrfs, also on a server, monthly. (V-378)
+- **Storage:** With `BTRFS_REJOIN = true` a Btrfs device that is back under another name is taken up by itself: services stop, mount again, start, balance, scrub; `storage rejoin --dry-run` shows the plan. (V-379)
 - **Web:** A passkey may also use RS256, for computers that offer nothing else. (V-331)
 
 ### Changed

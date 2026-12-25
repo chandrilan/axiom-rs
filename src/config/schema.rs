@@ -164,6 +164,7 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("BACKUP_MOUNT", Type::Mount),
     service_opt("DATA_MOUNT", Type::MountOrOff),
     local("BTRFS_MOUNTS", false, Type::String),
+    service_opt("BTRFS_REJOIN", Type::YesNo),
     service("BORG_REPO", Type::Path),
     service_secret("BORG_PASSPHRASE"),
     secret("MATRIX_TOKEN", false),

@@ -82,7 +82,7 @@ pub(in crate::cli) fn storage(
     };
     let roles = services.config.roles();
     let storage_node = roles.has(crate::roles::Role::Storage);
-    if command != "disk-check" && command != "scrub" && !storage_node {
+    if !matches!(command, "disk-check" | "scrub" | "rejoin") && !storage_node {
         let _ = writeln!(
             err,
             "axiom: ERROR: storage {command} needs the role storage-node; this machine has: {roles}."
@@ -184,6 +184,23 @@ pub(in crate::cli) fn storage(
         }
         worst
     };
+    // The scrub of one file system, with its report (V-379).
+    let scrub_mount = |mount: &str| {
+        let named = |raw: &str| send(&named_scrub(raw, mount));
+        crate::pi::Pi {
+            root: paths.root().to_path_buf(),
+            mount,
+            runner: services.runner.as_ref(),
+            zone: clock.zone.clone(),
+            clock: &now,
+            sleep: &sleep,
+            link: link.clone(),
+            knock: &crate::pi::ports::knock,
+            send: &named,
+            say: &say,
+        }
+        .scrub(&[])
+    };
     let scrub = |args: &[&str]| {
         if !storage_node {
             return scrub_rest(args, "");
@@ -219,6 +236,18 @@ pub(in crate::cli) fn storage(
             let _ = writeln!(err, "axiom: ERROR: storage scrub takes only --dry-run.");
             2
         }
+        "rejoin" if rest.is_empty() || rest == ["--dry-run"] => rejoin(
+            &services,
+            paths,
+            clock,
+            !rest.is_empty(),
+            &scrub_mount,
+            &say,
+        ),
+        "rejoin" => {
+            let _ = writeln!(err, "axiom: ERROR: storage rejoin takes only --dry-run.");
+            2
+        }
         "accept" => {
             crate::monitor::checks::accept_disk_values(paths);
             eprintln_line(
@@ -232,6 +261,98 @@ pub(in crate::cli) fn storage(
         crate::log::note_error(&crate::redact::Redactor::new().apply(&reason.borrow()));
     }
     code
+}
+
+/// `axiom storage rejoin [--dry-run]` (V-379).
+fn rejoin(
+    services: &super::Services,
+    paths: &Paths,
+    clock: &Clock,
+    dry: bool,
+    scrub: &dyn Fn(&str) -> i32,
+    say: &dyn Fn(&str),
+) -> i32 {
+    use crate::rejoin::{Rejoin, Step};
+    if !dry && services.config.flag("BTRFS_REJOIN") != Some(true) {
+        say("storage rejoin: BTRFS_REJOIN is not set; nothing is done.");
+        return 0;
+    }
+    let chosen = services
+        .config
+        .text("BTRFS_MOUNTS")
+        .filter(|v| !v.is_empty());
+    let run = || -> crate::error::Result<i32> {
+        let compose = crate::lists::entries(
+            paths,
+            &services.logger,
+            crate::lists::List::ManagedCompose,
+            true,
+        )?;
+        let locks = crate::lock::Locks::open(paths.lock_dir())?;
+        let state = crate::state::RunState::new(paths.run_marker());
+        super::with_env(services, paths, clock, |env| {
+            let now = || Timestamp::now().as_second();
+            let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+            let job = Rejoin {
+                env,
+                state: &state,
+                locks: &locks,
+                compose: &compose,
+                clock: &now,
+                sleep: &sleep,
+            };
+            if dry {
+                for line in job.plan(chosen)? {
+                    say(&line);
+                }
+                return Ok(0);
+            }
+            let mut code = 0;
+            for (fs, step) in job.look(chosen)? {
+                let ready = match step {
+                    Step::Nothing => false,
+                    Step::Wait(why) => {
+                        say(&format!("{}: {why}.", fs.mount));
+                        false
+                    }
+                    Step::Check => true,
+                    Step::Rejoin(_) => {
+                        let Some(proof) = locks.maintenance()? else {
+                            say("Another maintenance run is active; the rejoin waits.");
+                            continue;
+                        };
+                        match job.rejoin(&proof, &fs) {
+                            Ok(()) => true,
+                            Err(failure) => {
+                                let run_id = services.logger.run_id().as_str().to_owned();
+                                if let Err(error) = state.conclude(&run_id, failure.ending()) {
+                                    services.logger.warn(error.message());
+                                }
+                                say(failure.error.message());
+                                code = 1;
+                                false
+                            }
+                        }
+                    }
+                };
+                // Also after a rejoin that waited for the Borg repository
+                // nothing is left to check yet.
+                if ready
+                    && job
+                        .look(chosen)?
+                        .iter()
+                        .any(|(f, s)| *f == fs && *s == Step::Check)
+                {
+                    code = code.max(i32::from(!job.check(&fs, scrub)));
+                }
+            }
+            Ok(code)
+        })?
+    };
+    run().unwrap_or_else(|error| {
+        say(error.message());
+        i32::from(error.exit_code())
+    })
 }
 
 /// A message of the scrub about another Btrfs than the backup disk of a Pi.

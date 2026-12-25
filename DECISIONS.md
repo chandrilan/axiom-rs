@@ -89,6 +89,8 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 
 ## Messages and monitor
 
+- **Rejoin (V-379):** after a failed step the services start again, with one exception: if the file system could not be mounted again they stay stopped, because they would write into the empty folder below. The run marker stays, and the boot recovery takes over once the mount is there.
+
 - **Btrfs is found, not configured (V-378):** every mounted Btrfs is watched, whether it is the data disk or the system disk, so nothing waits for a migration. Missing members and profiles are read from `/sys/fs/btrfs`, the counters from `btrfs device stats`. This replaces the daily reading of the Pi.
 
 - **An alert is the exception (V-157, V-233 to V-236):** only if data is at risk, a service is down or somebody must act. `Level::Alert` carries a reason (`Why`) that the compiler demands; `ActionNeeded` demands the command. What repairs itself is a line in the nightly report and becomes an alert only when it repeats.

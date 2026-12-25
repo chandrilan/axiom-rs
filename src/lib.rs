@@ -45,6 +45,7 @@ pub mod record;
 pub mod recovery;
 pub mod redact;
 pub mod registry;
+pub mod rejoin;
 pub mod repohold;
 pub mod restore;
 pub mod roles;

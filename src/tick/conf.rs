@@ -35,9 +35,11 @@ const BOTH: &[Role] = &[Role::Service, Role::Storage];
 
 /// The job of the web cockpit.
 pub const WEB: &str = "web";
+/// The job that takes up a returned Btrfs device (V-379).
+pub const REJOIN: &str = "btrfs-rejoin";
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 8] = [
+pub const SPECS: [Spec; 9] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -91,6 +93,14 @@ pub const SPECS: [Spec; 8] = [
         command: &["storage", "scrub"],
         // V-378: a server checks its own Btrfs; without one it does nothing.
         roles: BOTH,
+    },
+    Spec {
+        // V-379: only with `BTRFS_REJOIN`, see `Config::load`.
+        name: REJOIN,
+        default_expr: "every 10m at :07",
+        default_catchup: "0",
+        command: &["storage", "rejoin"],
+        roles: SERVICE,
     },
     Spec {
         name: "storage-apt",
@@ -152,7 +162,8 @@ impl Job {
     }
 
     fn built_in(spec: &Spec, roles: Roles, web: bool) -> Self {
-        let relevant = roles.any_of(spec.roles) && (web || spec.command[0] != "web");
+        let relevant =
+            roles.any_of(spec.roles) && (web || spec.command[0] != "web") && spec.name != REJOIN;
         let default_expr = if relevant { spec.default_expr } else { "off" };
         Self::new(
             spec.name.to_owned(),
@@ -222,6 +233,20 @@ impl Config {
         }
     }
 
+    /// Gives a job that its setting switched on the schedule of its spec.
+    fn switch_on(&mut self, name: &str) {
+        if let (Some(spec), Some(job)) = (spec(name), self.jobs.iter_mut().find(|j| j.name == name))
+        {
+            *job = Job::new(
+                job.name.clone(),
+                job.command.clone(),
+                spec.default_expr.to_owned(),
+                job.default_catchup.clone(),
+                true,
+            );
+        }
+    }
+
     /// Adds the own scripts.
     #[must_use]
     pub fn with_jobs(mut self, definitions: &[Definition]) -> Self {
@@ -248,12 +273,15 @@ impl Config {
             ),
         };
         let known = job_error.is_none() && !found.incomplete;
-        let defaults = Self {
+        let mut defaults = Self {
             job_error,
             folders: found.folders,
             problems: found.problems,
             ..Self::defaults_for(roles, crate::web::enabled(paths)).with_jobs(&found.jobs)
         };
+        if roles.has(Role::Service) && crate::rejoin::enabled(paths) {
+            defaults.switch_on(REJOIN);
+        }
         let mut config = Self::read(paths, defaults);
         // Where a folder cannot be read, nobody knows what is missing.
         if known {
