@@ -109,7 +109,7 @@ const read = k => { try { return localStorage.getItem(k) } catch { return null }
 let lang = read('axiom-lang');
 const tech = read('axiom-mode') === 'exact', theme = ['light', 'dark'].includes(read('axiom-theme')) ? read('axiom-theme') : 'auto';
 if (theme !== 'auto') document.documentElement.dataset.theme = theme;
-if (lang !== 'de' && lang !== 'en') lang = navigator.language.toLowerCase().startsWith('de') ? 'de' : 'en';
+if (lang !== 'de') lang = 'en';
 const plain = x => x.replaceAll('\u00a0', ' ');
 // t('text') or t`text with ${values}`
 const t = (text, ...values) => {
