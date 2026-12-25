@@ -130,7 +130,7 @@ fn rates(
         if let Some(value) = step(key) {
             if key.starts_with("c.cpu:") {
                 found.push((key.clone(), value / seconds / 10_000.0));
-            } else if key.starts_with("c.io:") {
+            } else if key.starts_with("c.io:") || key.starts_with("c.net:") {
                 found.push((key.clone(), value / seconds));
             } else if key.starts_with("psi.") {
                 found.push((key.clone(), percent_waited(value, seconds)));
@@ -325,6 +325,25 @@ fn containers(
                 .sum();
             counters.insert(format!("c.io:{name}"), bytes);
         }
+        // A container on the network of the host has no counters of its own.
+        if !detail.host_network {
+            let dev = text(&root.join(format!("proc/{}/net/dev", detail.pid)));
+            let bytes: Vec<u64> = dev
+                .lines()
+                .filter_map(|l| l.split_once(':'))
+                .filter(|(name, _)| name.trim() != "lo")
+                .filter_map(|(_, rest)| {
+                    let v: Vec<u64> = rest
+                        .split_whitespace()
+                        .filter_map(|v| v.parse().ok())
+                        .collect();
+                    (v.len() >= 16).then(|| v[0] + v[8])
+                })
+                .collect();
+            if !bytes.is_empty() {
+                counters.insert(format!("c.net:{name}"), bytes.iter().sum());
+            }
+        }
         for (kind, _) in PRESSURES {
             if let Some(waited) = waited(&group.join(format!("{kind}.pressure"))) {
                 counters.insert(format!("c.psi.{kind}:{name}"), waited);
@@ -332,6 +351,61 @@ fn containers(
         }
     }
     values
+}
+
+/// So many processes are kept each minute.
+const TOP: usize = 5;
+
+/// What every program uses: name → processor time in hundredths of a second,
+/// and memory in bytes. Only the name the kernel holds, never the arguments.
+pub fn programs(root: &Path) -> BTreeMap<String, (u64, u64)> {
+    let mut found: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    for entry in fs::read_dir(root.join("proc"))
+        .into_iter()
+        .flatten()
+        .filter_map(std::result::Result::ok)
+    {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+        {
+            continue;
+        }
+        let stat = text(&entry.path().join("stat"));
+        // `12 (a name) S 1 …`: the name may hold spaces and brackets.
+        let Some((head, rest)) = stat.rsplit_once(')') else {
+            continue;
+        };
+        let Some((_, name)) = head.split_once('(') else {
+            continue;
+        };
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        let ticks = |at: usize| {
+            fields
+                .get(at)
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let memory = text(&entry.path().join("status"))
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+            .unwrap_or(0);
+        // A number at the end says which of the same worker it is.
+        let name = name.split('/').next().unwrap_or(name).to_owned();
+        let of = found.entry(name).or_default();
+        of.0 += ticks(11) + ticks(12);
+        of.1 += memory * 1024;
+    }
+    found
+}
+
+/// The largest of the programs of this minute.
+fn top(mut list: Vec<(String, f64)>) -> impl Iterator<Item = (String, f64)> {
+    list.sort_by(|a, b| b.1.total_cmp(&a.1));
+    list.into_iter().take(TOP).filter(|(_, v)| *v > 0.0)
 }
 
 /// Processor and memory per project, for the map and the lists.
@@ -358,6 +432,14 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     let mut values = memory(root);
     values.extend(temperatures(root));
     values.extend(containers(root, found, &mut new));
+    let programs = programs(root);
+    let memory = programs
+        .iter()
+        .map(|(n, (_, m))| (format!("p.mem:{n}"), real(*m)));
+    values.extend(top(memory.collect()));
+    for (name, (ticks, _)) in &programs {
+        new.insert(format!("proc.{name}"), *ticks);
+    }
     if let Some((time, old)) = store
         .get("counters")
         .and_then(|t| serde_json::from_str::<(i64, BTreeMap<String, u64>)>(&t).ok())
@@ -365,6 +447,14 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         && (1..=900).contains(&seconds)
     {
         values.extend(rates(&old, &new, f64::from(seconds)));
+        // Percent of one core; a program whose processes ended counts less
+        // than before and is left out.
+        let busy = new.iter().filter_map(|(k, v)| {
+            let name = k.strip_prefix("proc.")?;
+            let ran = v.checked_sub(*old.get(k)?)?;
+            Some((format!("p.cpu:{name}"), real(ran) / f64::from(seconds)))
+        });
+        values.extend(top(busy.collect()));
     }
     store.put(
         "counters",
@@ -422,5 +512,31 @@ mod tests {
             ]
         );
         assert!(rates(&new, &old, 60.0).is_empty());
+    }
+
+    #[test]
+    fn programs_are_summed_by_name_and_never_show_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        for (pid, name, ticks, kib) in [
+            (1, "nginx", 5, 100),
+            (2, "nginx", 7, 200),
+            (3, "a b)", 1, 0),
+        ] {
+            let proc_ = dir.path().join(format!("proc/{pid}"));
+            fs::create_dir_all(&proc_).unwrap();
+            fs::write(
+                proc_.join("stat"),
+                format!("{pid} ({name}) S 1 1 1 0 -1 0 0 0 0 0 {ticks} 1 0 0"),
+            )
+            .unwrap();
+            fs::write(
+                proc_.join("status"),
+                format!("Name:\t{name}\nVmRSS:\t{kib} kB\n"),
+            )
+            .unwrap();
+        }
+        let found = programs(dir.path());
+        assert_eq!(found["nginx"], (14, 307_200));
+        assert_eq!(found["a b)"], (2, 0));
     }
 }

@@ -77,7 +77,12 @@ fn disks(env: &Env<'_>) -> Value {
                 let full_in = env
                     .history
                     .and_then(|h| crate::history::storage_days(h, env.now, name));
-                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in})
+                // Files that can still be made, in percent used.
+                let inodes = rustix::fs::statvfs(&mount)
+                    .ok()
+                    .filter(|s| s.f_files > 0)
+                    .map(|s| 100 - s.f_ffree.saturating_mul(100) / s.f_files);
+                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "inodes": inodes})
             })
             .collect(),
     )
@@ -466,13 +471,13 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
     let start = env.now - env.now.rem_euclid(900) - DAY + 900;
     let series = rows(
         store,
-        "SELECT k, (t - ?1) / 900, AVG(v) FROM sample WHERE t >= ?1 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' GROUP BY 1, 2",
+        "SELECT k, (t - ?1) / 900, AVG(v) FROM sample WHERE t >= ?1 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' AND k NOT LIKE 'p.%' GROUP BY 1, 2",
         &[&start],
         3,
     )?;
     let newest = rows(
         store,
-        "SELECT k, v FROM sample WHERE t = (SELECT MAX(t) FROM sample) AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%'",
+        "SELECT k, v FROM sample WHERE t = (SELECT MAX(t) FROM sample) AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' AND k NOT LIKE 'p.%'",
         &[],
         2,
     )?;
@@ -481,7 +486,7 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
         store,
         "SELECT k, MIN(v), MAX(v), COUNT(*) FROM (
              SELECT k, v, PERCENT_RANK() OVER (PARTITION BY k ORDER BY v) AS place
-             FROM sample WHERE t >= ?1 AND t % 300 < 60 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%')
+             FROM sample WHERE t >= ?1 AND t % 300 < 60 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' AND k NOT LIKE 'p.%')
          WHERE place BETWEEN 0.02 AND 0.98 GROUP BY k",
         &[&(env.now - 7 * DAY)],
         4,

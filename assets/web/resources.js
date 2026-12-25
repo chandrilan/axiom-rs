@@ -6,7 +6,7 @@ const { h, s, put, $, num, fix, size, ram, clock, date, tr, sum, nice } = AX.ui;
 const RANGES = [['hour', '1 h'], ['day', '24 h'], ['week', '7 d'], ['month', '30 d'], ['year', '1 y'], ['all', 'All']];
 const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', degrees = v => fix(v, 0) + ' °C';
 // What a container has: the unit, and the chart of the server it belongs on.
-const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], psi: ['Waiting', percent, 'psi'] };
+const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], net: ['Network', rate, 'net'], psi: ['Waiting', percent, 'psi'] };
 // Chart: title, unit, lines of [key, name, colour].
 const CHARTS = [
   ['req', 'Requests', v => num(Math.round(v)), [['req', 'Requests', '--traffic'], ['req.bad', 'Failed', '--bad']]],
@@ -26,10 +26,10 @@ const CHARTS = [
 ];
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
 const kept = (k, list, other) => { try { const v = localStorage.getItem(k); return list.includes(v) ? v : other } catch { return other } };
-let span = kept('axiom-range', RANGES.map(r => r[0]), 'day'), kind = 'cpu', by = kept('axiom-by', ['container', 'project'], 'container'), stacked = kept('axiom-stacked', ['1'], '') === '1';
+let span = kept('axiom-range', RANGES.map(r => r[0]), 'day'), kind = 'cpu', by = kept('axiom-by', ['container', 'project', 'process'], 'container'), stacked = kept('axiom-stacked', ['1'], '') === '1';
 // How far back the dashed line can lie, in seconds.
 const BEFORE = { hour: [[86400, 'One day before'], [604800, 'One week before']], day: [[86400, 'One day before'], [604800, 'One week before']], week: [[604800, 'One week before']] };
-let against = 0, near = null, far = null, chosen = '', cursor = null, drawn = [], loading = false;
+let against = 0, near = null, far = null, chosen = '', cursor = null, drawn = [], loading = false, zoom = 1, centre = 1;
 const colour = name => `hsl(${[...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)} 55% 58%)`;
 
 // The chosen range as { start, step, n, avg, max }.
@@ -42,7 +42,29 @@ const view = () => {
   const v = { start: whole.start + from * whole.step, step: whole.step, n: length - from, avg: cut(whole.avg), max: cut(whole.max) };
   if (span === 'day') requests(v);
   if (against && BEFORE[span]) compare(v, against);
-  return v;
+  return zoom > 1 ? window_(v) : v;
+};
+// The part of the range that is zoomed in on.
+const window_ = v => {
+  const n = Math.max(12, Math.ceil(v.n / zoom)), from = Math.max(0, Math.min(v.n - n, Math.round(centre * v.n - n / 2)));
+  const cut = o => o && Object.fromEntries(Object.entries(o).map(([k, x]) => [k, x.slice(from, from + n)]));
+  return { start: v.start + from * v.step, step: v.step, n: Math.min(n, v.n), avg: cut(v.avg), max: cut(v.max), before: cut(v.before) };
+};
+// Zooms about the cursor, or about the middle of what is shown.
+const closer = by => {
+  const v = view(); if (!v) return;
+  const whole = v.start + (cursor ?? v.n / 2) * v.step;
+  const next = Math.max(1, Math.min(64, zoom * by)), all = (() => { const z = zoom; zoom = 1; const x = view(); zoom = z; return x })();
+  centre = (whole - all.start) / (all.n * all.step); zoom = next; cursor = null; paint();
+};
+// The values that are shown, as a file.
+const save = () => {
+  const v = view(); if (!v) return;
+  const keys = Object.keys(v.avg).sort(), cell = x => x === null || x === undefined ? '' : String(x);
+  const lines = [['time', ...keys].map(k => '"' + k.replaceAll('"', '""') + '"').join(',')];
+  for (let i = 0; i < v.n; i++) lines.push([new Date((v.start + i * v.step) * 1000).toISOString(), ...keys.map(k => cell(v.avg[k][i]))].join(','));
+  const a = h('a', { href: URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' })), download: `axiom-${span}.csv` });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 // The requests of the last day lie in the data of the page, not in the measurements.
 const requests = v => {
@@ -74,7 +96,7 @@ const middle = list => { const k = known(list); return k.length ? sum(k, x => x)
 
 // Containers or projects with their line of one kind, the largest first.
 const users = (v, k) => {
-  const of = new Map(), prefix = `c.${k}:`;
+  const of = new Map(), prefix = by === 'process' ? `p.${k}:` : `c.${k}:`;
   for (const [key, line] of Object.entries(v.avg)) {
     if (!key.startsWith(prefix)) continue;
     const container = key.slice(prefix.length), name = by === 'project' ? near.projects[container] || container : container, have = of.get(name);
@@ -97,7 +119,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
   let areas = [], overlay = null;
   if (k) {
     const list = users(v, k);
-    if (stacked && (id === 'cpu' || id === 'mem')) {
+    if (stacked && by !== 'process' && (id === 'cpu' || id === 'mem')) {
       const first = list.slice(0, 8), rest = list.slice(8);
       if (rest.length) first.push({ name: '', line: rest[0].line.map((_, i) => sum(rest, x => x.line[i] || 0)) });
       let floor = Array(v.n).fill(0);
@@ -160,10 +182,13 @@ arrive(); addEventListener('hashchange', () => { arrive(); paint(); load() });
 const chips = (id, list, on, set) => put(id, list.map(([k, t]) => h('button', { 'data-k': id + k, 'aria-pressed': String(on === k), on: { click: () => { set(k); paint() } } }, t)));
 const paint = () => {
   if (AX.ui.view() !== 'resources') return;
-  chips('resrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; keep('axiom-range', k) });
+  chips('resrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; keep('axiom-range', k) });
   chips('resmode', [['', tr('Curves')], ['1', tr('One area per container')]], stacked ? '1' : '', k => { stacked = k === '1'; keep('axiom-stacked', k) });
-  chips('reskind', Object.entries(KINDS).map(([k, x]) => [k, tr(x[0])]), kind, k => { kind = k });
-  chips('resby', [['container', tr('Containers')], ['project', tr('Projects')]], by, k => { by = k; chosen = ''; keep('axiom-by', k) });
+  const kinds = by === 'process' ? ['cpu', 'mem'] : Object.keys(KINDS);
+  if (!kinds.includes(kind)) kind = 'cpu';
+  chips('reskind', kinds.map(k => [k, tr(KINDS[k][0])]), kind, k => { kind = k });
+  chips('resby', [['container', tr('Containers')], ['project', tr('Projects')], ['process', tr('Programs')]], by, k => { by = k; chosen = ''; keep('axiom-by', k) });
+  put('reszoom', [['Zoom in', () => closer(2)], zoom > 1 && ['Zoom out', () => closer(.5)], ['Save as CSV', save]].filter(Boolean).map(([t, f]) => h('button', { 'data-k': 'reszoom' + t, on: { click: f } }, tr(t))));
   put('resback', BEFORE[span] ? [[0, 'No comparison'], ...BEFORE[span]].map(([k, t]) => h('button', { 'data-k': 'resback' + k, 'aria-pressed': String(against === k), on: { click: () => { against = k; paint(); load() } } }, tr(t))) : []);
   const v = view();
   if (!v || !near) return put('rescharts', h('p', { class: 'dim' }, tr('The first measurements come within a minute.')));

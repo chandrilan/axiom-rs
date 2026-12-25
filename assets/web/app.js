@@ -477,7 +477,7 @@ const storage = () => {
   const list = D.disks.filter(d => d.all);
   const full = [...list].sort((a, b) => b.used / b.all - a.used / a.all)[0];
   $('sh').textContent = full ? tr`${nice(full.id)} is the fullest, ${Math.round(full.used / full.all * 100)} %` : tr('No disk can be read');
-  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + (d.full_in === null ? tr('no steady growth, so no forecast') : tr`full in about ${num(d.full_in)} days`)), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
+  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + (d.full_in === null ? tr('no steady growth, so no forecast') : tr`full in about ${num(d.full_in)} days`) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : '')), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
   for (const c of document.querySelectorAll('.chart')) {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
