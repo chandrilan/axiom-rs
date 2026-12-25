@@ -1,6 +1,6 @@
 # Web cockpit: overall concept
 
-Concept for V-384 and V-388. Nothing here is built until the proposal is approved; what is built leaves this file.
+Concept for V-384 and V-388, approved by the operator on 2026-12-25; **not to be started until the operator says so.** What is built leaves this file.
 
 ## Idea
 
@@ -53,19 +53,27 @@ Concept for V-384 and V-388. Nothing here is built until the proposal is approve
 
 One value per minute stays for good, with average and peak. Sources are cgroup files, `/proc` and `/sys`, not `docker stats`.
 
-## Further ideas, to decide one by one
+## Also approved
+
+| What | How |
+|------|-----|
+| Events marked on the curves | backup, update, restart, disturbance |
+| Comparison | yesterday or last week as a faint second line |
+| Pressure | see the measurements above |
+| The Pi | its own curves, temperatures and disk, its values sent along with its state (taken from V-348) |
+| Warning from the trend | before a disk, swap or memory runs out; in the monitor |
+
+## Further ideas, not decided
 
 | Idea | Use |
 |------|-----|
-| Compare with yesterday or last week as a faint second line | shows whether a value is unusual |
 | Link to a moment (range and cursor in the address) | open the same view again, also from an alert message |
-| The Pi with its own curves, temperatures and disk (from V-348) | the second copy is the machine nobody sees; needs the values sent along with its state |
-| Warning before a disk, swap or memory runs out, from the trend | acts before the alert; belongs in the monitor |
 | One search over services, events and requests (from V-348) | fast way to anything |
 | Curves as CSV | own evaluations |
 
 ## Stages
 
 1. Measurements of order 1, and the Resources page with range, cursor and ranking.
-2. Seconds, processes, pressure; the sections above, removals included.
+2. Seconds, processes, pressure, event marks, comparison; the sections above, removals included.
 3. One page per service; live logs behind the second lock (V-325).
+4. The Pi, the warning from the trend.
