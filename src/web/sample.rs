@@ -19,7 +19,7 @@ fn real(number: u64) -> f64 {
 }
 
 /// The counters that only grow; two readings give a rate.
-fn counters(root: &Path) -> BTreeMap<String, u64> {
+pub(super) fn counters(root: &Path) -> BTreeMap<String, u64> {
     let mut found = BTreeMap::new();
     let stat = text(&root.join("proc/stat"));
     if let Some(line) = stat.lines().find(|l| l.starts_with("cpu ")) {
@@ -105,7 +105,7 @@ fn percent_waited(microseconds: f64, seconds: f64) -> f64 {
 }
 
 /// Percent and rates from two readings `seconds` apart.
-fn rates(
+pub(super) fn rates(
     old: &BTreeMap<String, u64>,
     new: &BTreeMap<String, u64>,
     seconds: f64,
@@ -176,7 +176,7 @@ fn rates(
     found
 }
 
-fn memory(root: &Path) -> Vec<(String, f64)> {
+pub(super) fn memory(root: &Path) -> Vec<(String, f64)> {
     let info = text(&root.join("proc/meminfo"));
     let kib = |key: &str| {
         info.lines()
@@ -264,7 +264,7 @@ fn temperatures(root: &Path) -> Vec<(String, f64)> {
 }
 
 /// What the whole disks have read and written, in bytes.
-fn disks(root: &Path) -> BTreeMap<String, u64> {
+pub(super) fn disks(root: &Path) -> BTreeMap<String, u64> {
     let mut found = BTreeMap::new();
     for line in text(&root.join("proc/diskstats")).lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();

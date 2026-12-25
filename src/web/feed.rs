@@ -409,6 +409,7 @@ pub struct Feed {
     land: Option<Countries>,
     land_at: Option<SystemTime>,
     round: u32,
+    seconds: super::seconds::Seconds,
 }
 
 impl Feed {
@@ -425,6 +426,7 @@ impl Feed {
             land: None,
             land_at: None,
             round: 0,
+            seconds: super::seconds::Seconds::default(),
         }
     }
 
@@ -434,6 +436,8 @@ impl Feed {
     /// A file cannot be written.
     pub fn round(&mut self, env: &Env<'_>) -> Result<()> {
         let dir = dir(env.paths);
+        // A full or read-only disk must not stop the live stream.
+        let kept = self.seconds.tick(env.paths, env.now);
         if self.round.is_multiple_of(RELOAD) {
             self.sources = fs::read(sources_file(env.paths))
                 .ok()
@@ -478,7 +482,7 @@ impl Feed {
             publish(&dir.join("state"), &state.to_string())?;
             self.last = (env.now, text);
         }
-        Ok(())
+        kept
     }
 }
 

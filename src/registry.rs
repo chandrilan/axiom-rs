@@ -494,6 +494,12 @@ pub const ITEMS: &[Item] = &[
         "socket over which the reverse proxy asks the second lock (directory)",
     ),
     item(
+        "seconds",
+        State,
+        "web",
+        "a value every five seconds for about a day, for the time before a crash (directory)",
+    ),
+    item(
         "web.db*",
         State,
         "web",

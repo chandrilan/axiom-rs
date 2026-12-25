@@ -27,6 +27,7 @@ const DE = {
   'One day before': 'Ein Tag davor',
   'One week before': 'Eine Woche davor',
   'Programs': 'Programme', 'Zoom in': 'Näher', 'Zoom out': 'Weiter weg', 'Save as CSV': 'Als CSV speichern', '{0} % of the files used': '{0} % der Dateien belegt',
+  '1 h, 10 s': '1 h, alle 10 s',
   // Disturbances
   'Points between a service and its database show how much it is asked, not single queries.': 'Punkte zwischen einem Dienst und seiner Datenbank zeigen, wie viel sie gefragt wird, keine einzelnen Abfragen.', 'Transactions per second': 'Transaktionen pro Sekunde', 'Queries per second': 'Abfragen pro Sekunde', 'Commands per second': 'Befehle pro Sekunde',
   'No container uses these, also no stopped one. A service that was taken down does not count: look at the name before you remove anything, a removed volume is gone.': 'Kein Container nutzt sie, auch kein gestoppter. Ein abgebauter Dienst zählt nicht: Sieh auf den Namen, bevor du etwas entfernst, ein entferntes Volume ist weg.', 'Volume, made by {0}': 'Volume, angelegt von {0}', 'Volume': 'Volume', '{0} that nobody uses': '{0}, die niemand nutzt', 'No volume and no image lies around unused': 'Kein Volume und kein Image liegt ungenutzt herum',

@@ -217,6 +217,14 @@ docker compose up -d nextcloud-aio-mastercontainer
 sudo axiom check
 ```
 
+## What happened just before a crash
+
+`axiom-feed` appends one line every five seconds to `/var/lib/axiom/seconds/now.csv` (about twelve hours, the twelve before in `earlier.csv`): time (Unix seconds), processor %, RAM used, swap used, bytes read and written per second, load.
+
+```bash
+sudo tail -n 120 /var/lib/axiom/seconds/now.csv
+```
+
 ## Setting up the release key
 
 `axiom self-update` installs a release only if its Ed25519 signature matches the key in `release-key.pub`, which is built into the binary; the checksum alone only proves that the file is complete. As long as no key is built in, only `sudo axiom self-update --build` works. One-time setup on your own computer (the private key leaves it only as a GitHub secret; create the environment `release` first):

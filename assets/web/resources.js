@@ -3,7 +3,7 @@
 'use strict';
 {
 const { h, s, put, $, num, fix, size, ram, clock, date, tr, sum, nice } = AX.ui;
-const RANGES = [['hour', '1 h'], ['day', '24 h'], ['week', '7 d'], ['month', '30 d'], ['year', '1 y'], ['all', 'All']];
+const RANGES = [['fine', '1 h, 10 s'], ['hour', '1 h'], ['day', '24 h'], ['week', '7 d'], ['month', '30 d'], ['year', '1 y'], ['all', 'All']];
 const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', degrees = v => fix(v, 0) + ' °C';
 // What a container has: the unit, and the chart of the server it belongs on.
 const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], net: ['Network', rate, 'net'], psi: ['Waiting', percent, 'psi'] };
@@ -29,12 +29,12 @@ const kept = (k, list, other) => { try { const v = localStorage.getItem(k); retu
 let span = kept('axiom-range', RANGES.map(r => r[0]), 'day'), kind = 'cpu', by = kept('axiom-by', ['container', 'project', 'process'], 'container'), stacked = kept('axiom-stacked', ['1'], '') === '1';
 // How far back the dashed line can lie, in seconds.
 const BEFORE = { hour: [[86400, 'One day before'], [604800, 'One week before']], day: [[86400, 'One day before'], [604800, 'One week before']], week: [[604800, 'One week before']] };
-let against = 0, near = null, far = null, chosen = '', cursor = null, drawn = [], loading = false, zoom = 1, centre = 1;
+let against = 0, near = null, far = null, fine = null, chosen = '', cursor = null, drawn = [], loading = false, zoom = 1, centre = 1;
 const colour = name => `hsl(${[...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)} 55% 58%)`;
 
 // The chosen range as { start, step, n, avg, max }.
 const view = () => {
-  const whole = span === 'hour' ? near?.hour : span === 'day' ? near?.day : span === 'week' ? far?.week : far?.days;
+  const whole = span === 'fine' ? fine : span === 'hour' ? near?.hour : span === 'day' ? near?.day : span === 'week' ? far?.week : far?.days;
   if (!whole) return null;
   const length = Math.max(0, ...Object.values(whole.avg).map(x => x.length));
   const most = span === 'week' ? 168 : span === 'month' ? 30 : span === 'year' ? 365 : length, from = Math.max(0, length - most);
@@ -206,7 +206,8 @@ const load = async () => {
   if (loading) return; loading = true;
   try {
     near = await read('res.json');
-    if ((against || !['hour', 'day'].includes(span)) && (!far || near.at - far.at > 900)) far = await read('res-long.json');
+    if ((against || !['fine', 'hour', 'day'].includes(span)) && (!far || near.at - far.at > 900)) far = await read('res-long.json');
+    if (span === 'fine') fine = await read('sec.json');
     paint();
   } catch { /* the next look asks again */ } finally { loading = false }
 };
