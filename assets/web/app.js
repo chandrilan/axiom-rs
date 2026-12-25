@@ -70,7 +70,7 @@ AX.on = (v, f) => (extra[v] ??= []).push(f);
 AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
-let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, sim = null, playing = false, night = null;
+let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, night = null;
 
 // ---- the parts of the map
 let N = [], L = [];
@@ -116,18 +116,22 @@ const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, IC
 // In space where the device can do it, flat otherwise or on request.
 let scene = null, flat = calmed() || kept('axiom-flat') === '1', played = 0, lastPlayed = 0;
 const nodeButton = n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub));
-const away = n => sim !== null && awayAt(sim).includes(n.inner || n.id);
+// Grey: stopped by a run, or the machine is about to go down.
+const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
 const look3 = {
-  node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n) || (sim === null && AX.away?.has(n.id)), color: `var(${STATE[n.state][0]})` }),
-  link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: sim !== null ? /backup/.test(during()?.name) && l.b === 'backup' : l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
+  node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n), color: `var(${STATE[n.state][0]})` }),
+  link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: busyWay(l.a, l.b) || l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
   state: x => `var(${(STATE[x] || STATE.unknown)[0]})`,
 };
+// While a backup runs the ways to the backup disk are lit, and to the Pi
+// while it fetches.
+const busyWay = (a, b) => (AX.saving && b === 'backup') || (AX.fetching && a === 'backup' && b === 'pi');
 const shownLink = (k, a, b) => layer === 'all' ? k !== 'out' || a === sel || b === sel : layer === k;
 const space = zones => {
   if (flat || !$('map').clientWidth) return false;
   if (!scene) {
     $('map').className = 'space';
-    try { scene = AXScene.create($('map'), { label: nodeButton, pick: id => pick(id), calm: calmed(), force: kept('axiom-flat') === '0', busy: () => playing, weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
+    try { scene = AXScene.create($('map'), { label: nodeButton, pick: id => pick(id), calm: calmed(), force: kept('axiom-flat') === '0', weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
     if (!scene) { flat = true; return false }
     played = 0;
   }
@@ -143,7 +147,7 @@ const routeOf = (src, verdict, stack) => {
 const send = (list, zero) => { for (const [t, src, verdict, stack] of list) { const path = routeOf(src, verdict, stack); if (path.length > 1) (scene || plain).send(path, verdict === 'ok' ? 'foam' : VER[verdict][1], performance.now() + Math.max(0, t - zero + Math.random()) * 1000) } };
 AX.request = r => {
   if (document.hidden) return;
-  if (view === 'live' && sim === null) { send([r], r[0]); (scene || plain).wake() }
+  if (view === 'live') { send([r], r[0]); (scene || plain).wake() }
   if (view === 'traffic') drop(r);
 };
 // The same on the flat map (V-364): a point runs along the lines. Who wants
@@ -155,11 +159,6 @@ const plain = {
   wake: () => { if (!turning) { turning = true; requestAnimationFrame(turn) } },
 };
 const LEG = 900;
-const straight = (svg, a, b) => {
-  const name = a + '>' + b, old = svg.querySelector(`[data-way="${CSS.escape(name)}"]`); if (old) return old;
-  const box = svg.getBoundingClientRect(), mid = id => { const r = $('map').querySelector(`[data-n="${CSS.escape(id)}"] .disc`)?.getBoundingClientRect(); return r && `${r.left - box.left + r.width / 2} ${r.top - box.top + r.height / 2}` }, from = mid(a), to = mid(b); if (!from || !to) return null;
-  const way = s('path', { class: 'way', 'data-way': name, d: `M${from}L${to}` }); svg.append(way); return way;
-};
 const turn = t => {
   const svg = !scene && view === 'live' && !document.hidden && $('map').querySelector(':scope>svg');
   points = points.filter(p => {
@@ -168,9 +167,7 @@ const turn = t => {
     if (leg < 0) return true;
     if (leg !== p.leg) {
       p.leg = leg; const [a, b] = [p.path[leg], p.path[leg + 1]], line = (x, y) => svg.querySelector(`[data-l="${CSS.escape(x + '|' + y)}"] .wire`), there = line(a, b);
-      p.back = !there; p.wire = there || line(b, a); if (sim === null && p.wire?.classList.contains('off')) p.wire = null;
-      // Not every way of the night has a line.
-      if (!p.wire && sim !== null) p.wire = straight(svg, a, b); p.size = p.wire?.getTotalLength();
+      p.back = !there; p.wire = there || line(b, a); if (p.wire?.classList.contains('off') && !busyWay(a, b)) p.wire = null;p.size = p.wire?.getTotalLength();
       if (p.wire && calm) { const w = p.wire; w.classList.add('lit'); clearTimeout(w.out); w.out = setTimeout(() => w.classList.remove('lit'), LEG) }
     }
     if (calm) return true;
@@ -184,24 +181,29 @@ const turn = t => {
 // The databases (V-366): points between a service and its database, more the
 // more it has to do. Their number grows slower than the work, or a busy one
 // would hide everything else.
-const rateAt = d => { if (sim === null) return d.rate; const r = (d.rates || []).findLast(r => r[0] <= sim); return r && sim - r[0] < 900 ? r[1] : null };
 const owed = {};
 const asking = seconds => {
   if (calm) return;
   for (const d of D.databases) {
-    const rate = rateAt(d), node = rate > 0 && N.find(n => n.containers?.some(c => c.name === d.container)); if (!node || away(node)) continue;
+    const rate = d.rate, node = rate > 0 && N.find(n => n.containers?.some(c => c.name === d.container)); if (!node || away(node)) continue;
     const users = L.filter(l => l[1] === node.id && l[2] === 'needs').map(l => l[0]).filter(id => !away({ id })); if (!users.length) continue;
     owed[d.container] = Math.min(9, (owed[d.container] || Math.random()) + Math.min(3, Math.log10(1 + rate)) * seconds);
     for (; owed[d.container] >= 1; owed[d.container]--) (scene || plain).send([users[Math.floor(Math.random() * users.length)], node.id], 'needs', performance.now() + Math.random() * 1000 * seconds, 'work');
   }
 };
-setInterval(() => { if (D && view === 'live' && sim === null && !document.hidden) { asking(1); (scene || plain).wake() } }, 1000);
+// What a run moves to the disks, for as long as it runs.
+const moving = () => {
+  if (calm) return;
+  const ways = [AX.saving && ['data', 'backup'], AX.saving && ['system', 'backup'], AX.fetching && ['backup', 'pi']];
+  for (const way of ways) if (way && way.every(id => N.some(n => n.id === id))) (scene || plain).send(way, 'backup', performance.now() + Math.random() * 1000, 'work');
+};
+setInterval(() => { if (D && view === 'live' && !document.hidden) { asking(1); moving(); (scene || plain).wake() } }, 1000);
 const play = () => {
-  if (!D.traffic || played === D.at || sim !== null || AX.streaming) return;
+  if (!D.traffic || played === D.at || AX.streaming) return;
   played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); (scene || plain).wake();
 };
 const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), h('button', { 'data-t': 'flat', 'data-k': 't:flat' }, flat ? 'In space' : 'Flat'), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
-const legend = () => put('legend', D.traffic && [tr(sim !== null ? 'Brown points are the work of the night. The others stand for the requests of that time, not for single ones.' : AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0])), !calm && D.databases.some(d => d.rate > 0) && h('span', {}, 'Points between a service and its database show how much it is asked, not single queries.')], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
+const legend = () => put('legend', D.traffic && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0])), !calm && D.databases.some(d => d.rate > 0) && h('span', {}, 'Points between a service and its database show how much it is asked, not single queries.')], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
   if (space(zones)) { tools(); legend(); return paint() }
@@ -226,10 +228,6 @@ const wires = () => {
   }));
   paint();
 };
-const awayAt = t => (D.away || []).filter(a => a[0] && t >= a[1] && t < a[2]).map(a => a[0]);
-const during = () => sim === null || !night ? null : night.parts.find(x => sim >= x.start && sim < x.end) || null;
-// The archive that is being written at a time, by its service.
-const written = t => (D.backups?.services || []).filter(x => x.stack && x.nights.some(n => n[5] && t >= n[0] - n[5] && t < n[0])).map(x => x.stack);
 const STEPS = { recovery: 'Put right what was left', pull: 'Fetch new images', backup: 'Backup', 'aio-backup': 'Backup of Nextcloud', timeshift: 'Snapshot of the system', updates: 'Updates', reboot: 'Restart if needed', offsite: 'The Pi fetches the copy' };
 AX.STEPS = STEPS;
 const stepName = x => tr(STEPS[x.name] || x.name);
@@ -237,38 +235,30 @@ const paint = () => {
   if (!$('map').childElementCount) return;
   const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies'], ['out', 'Outwards']];
   put('layers', LAY.map(([k, t]) => h('button', { 'data-y': k, 'data-k': 'y:' + k, 'aria-pressed': String(layer === k), css: { '--c': `var(--${k})` } }, k !== 'all' && h('i'), t)));
-  legend(); $('film').hidden = !night; $('play').textContent = tr(playing ? 'Pause' : 'Play the night');
-  if (scene) { scene.night(sim === null ? 0 : 1); scene.restyle(); return headline(during()) }
+  legend();
+  if (scene) { scene.restyle(); return headline() }
   for (const n of N) {
     const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);
     if (!e) continue;
     const on = layer === 'all' || L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id));
-    e.className = 'node' + (on ? '' : ' off') + (n.state === 'down' ? ' down' : '') + (away(n) || (sim === null && AX.away?.has(n.id)) ? ' down away' : '');
+    e.className = 'node' + (on ? '' : ' off') + (n.state === 'down' ? ' down' : '') + (away(n) ? ' down away' : '');
     e.style.setProperty('--s', `var(${STATE[n.state][0]})`);
     e.setAttribute('aria-pressed', String(n.id === sel));
   }
-  if (sim === null) for (const w of $('map').querySelectorAll('.way')) w.remove();
-  const step = during(), busy = step && /backup/.test(step.name);
   for (const [a, b, k] of L) {
     const g = $('map').querySelector(`[data-l="${CSS.escape(a + '|' + b)}"]`);
     if (!g) continue;
     const off = !shownLink(k, a, b), dead = [a, b].some(i => ['down'].includes(N.find(n => n.id === i).state));
-    const hot = sim !== null ? busy && b === 'backup' : a === sel || b === sel;
+    const hot = busyWay(a, b) || a === sel || b === sel;
     g.children[0].setAttribute('class', 'wire' + (off ? ' off' : '') + (hot ? ' hot' : '') + (dead ? ' dead' : ''));
     g.children[1].setAttribute('class', 'flow' + (off || (k === 'traffic' && D.traffic) || (k === 'backup' && !hot) ? ' off' : '') + (dead ? ' dead' : ''));
   }
-  headline(step);
+  headline();
 };
-const headline = step => {
+const headline = () => {
   const down = N.filter(n => n.containers && !n.inner && n.state !== 'up'), all = N.filter(n => n.containers && !n.inner).length, open = problems().length, stale = !D.backup || D.at - D.backup > 172800;
-  if (sim !== null) {
-    $('headline').textContent = `${chosen ? date(sim) + ', ' : ''}${clock(sim)}: ${step ? stepName(step) : tr('between two steps')}`;
-    const gone = [...new Set(awayAt(sim))], now = written(sim), recorded = (D.away || []).some(a => a[1] < night.until && a[2] > night.start);
-    $('subline').textContent = [step && (step.status ? tr`This step failed after ${long(step.end - step.start)}.` : tr`This step took ${long(step.end - step.start)}.`), now.length && tr`Being saved: ${now.map(nice).join(', ')}.`, gone.length ? tr`Stopped: ${gone.map(nice).join(', ')}.` : recorded ? tr('All services are running.') : tr('For this night nobody noted which services were stopped; 0.15.0 began with it.')].filter(Boolean).join(' ');
-  } else {
-    $('headline').textContent = D.map.problem ? tr('Docker gives no answer') : down.length ? down.length === 1 ? tr`${nice(down[0].id)} needs a look` : tr`${down.map(n => nice(n.id)).slice(0, 3).join(', ')} need a look` : stale ? (D.backup ? tr`The last backup is ${long(D.at - D.backup)} old` : tr('No backup is known yet')) : open ? open === 1 ? tr('Everything runs, one thing is open') : tr`Everything runs, ${open} things are open` : D.restart ? tr('Everything runs. A restart is waiting.') : tr('Everything runs. Nothing needs you.');
-    $('subline').textContent = [D.map.problem, D.night && tr`The last night ended at ${clock(D.night.at || 0)}: ${D.night.status === 'ok' ? tr('good') : D.night.status}.`, D.restart && tr('An update becomes active with the next restart.')].filter(Boolean).join(' ');
-  }
+  $('headline').textContent = D.map.problem ? tr('Docker gives no answer') : AX.halting ? tr('The machine is restarting') : down.length ? down.length === 1 ? tr`${nice(down[0].id)} needs a look` : tr`${down.map(n => nice(n.id)).slice(0, 3).join(', ')} need a look` : stale ? (D.backup ? tr`The last backup is ${long(D.at - D.backup)} old` : tr('No backup is known yet')) : open ? open === 1 ? tr('Everything runs, one thing is open') : tr`Everything runs, ${open} things are open` : D.restart ? tr('Everything runs. A restart is waiting.') : tr('Everything runs. Nothing needs you.');
+  $('subline').textContent = [D.map.problem, D.night && tr`The last night ended at ${clock(D.night.at || 0)}: ${D.night.status === 'ok' ? tr('good') : D.night.status}.`, D.restart && tr('An update becomes active with the next restart.')].filter(Boolean).join(' ');
   const now = Object.fromEntries(D.measured.now);
   put('facts', [[tr`${all - down.length} of ${all}`, 'services up'], D.backup && [long(D.at - D.backup), 'since the last backup'], D.copy.at && [long(D.at - D.copy.at), 'since the second copy'], D.boot && [long(D.at - D.boot), 'since the last start'], now.cpu !== undefined && [Math.round(now.cpu) + ' %', 'processor']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
   put('problems', problems().map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text)), p.since && h('small', {}, tr`since ${stamp(p.since)}`))));
@@ -481,19 +471,16 @@ const conclusions = () => {
 
 // ---- nights
 let runs = [], chosen = null;
-// The film needs the stops and fetches, which are here for 14 days (V-368).
-const playable = () => runs.filter(r => r.end > r.start && r.start > D.at - 14 * 86400);
-const choose = start => { const last = playable().at(-1); chosen = !last || start === last.start ? null : start; if (sim !== null || playing) { playing = false; sim = null; $('scrub').value = 1000 } nights(); if (view === 'live') drawMap() };
+const choose = start => { chosen = start === runs.at(-1)?.start ? null : start; nights() };
 const nights = () => {
   const m = new Map(); for (const [run, name, status, a, b] of D.nights) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name, status, start: a, end: b }) }
   runs = [...m.values()].map(r => ({ ...r, start: Math.min(...r.steps.map(x => x.start)), end: Math.max(...r.steps.map(x => x.end)) })).sort((a, b) => a.start - b.start);
-  const can = playable(); if (!can.some(r => r.start === chosen)) chosen = null;
-  night = runs.find(r => r.start === chosen) || runs.at(-1) || null; $('replay').hidden = !night;
-  put('which', [...can].reverse().map(r => h('option', { value: r.start, selected: r.start === night.start }, document.createTextNode(date(r.start) + (r.steps.some(x => x.status) ? ' ✕' : ''))))); $('which').hidden = can.length < 2;
+  if (!runs.some(r => r.start === chosen)) chosen = null;
+  night = runs.find(r => r.start === chosen) || runs.at(-1) || null;
   if (night) {
-    // The Pi comes after the night; its fetch belongs to the film.
+    // The Pi comes after the night; its fetch belongs to the picture of it.
     const fetches = (D.fetches || []).filter(f => f[1] > night.start && f[0] < night.end + 21600).map(f => ({ name: 'offsite', status: 0, start: f[0], end: f[1] }));
-    night.parts = [...night.steps, ...fetches].filter(x => x.end > x.start); night.until = Math.max(night.end, ...fetches.map(f => f.end)); reel();
+    night.parts = [...night.steps, ...fetches].filter(x => x.end > x.start); night.until = Math.max(night.end, ...fetches.map(f => f.end));
   }
   if (!night) { $('nh').textContent = tr('No night yet'); return }
   const took = night.end - night.start, mid = middle(runs.map(r => r.end - r.start));
@@ -512,40 +499,7 @@ const durations = () => {
     return h('div', { class: 'dr' }, h('b', {}, n), spark(v, 220, 34, slow ? 'var(--warn)' : null), h('span', {}, long(l)), h('small', { class: slow ? 'new' : 'dim' }, slow ? tr`gets longer, usual were ${long(middle(v.slice(0, -5)))}` : tr`usual ${long(mid)}`));
   }));
 };
-const bars = () => { const t = Math.max(1, night.until - night.start); put('nrows', night.parts.map(x => h('div', { class: 'nr' }, h('span', {}, stepName(x)), h('div', { class: 'track' }, h('i', { class: (x.status ? 'bad ' : '') + (sim !== null && sim >= x.start && sim < x.end ? 'live' : ''), css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
-// The film gives short moments more room and long ones less: a service that
-// is back after a minute would otherwise be one picture.
-let warp = [[0, 0], [1000, 0]];
-const reel = () => {
-  const inside = t => t > night.start && t < night.until, marks = [...new Set([night.start, night.until, ...night.parts.flatMap(x => [x.start, x.end]), ...(D.away || []).flatMap(a => [a[1], a[2]])].filter(t => t === night.start || t === night.until || inside(t)))].sort((a, b) => a - b);
-  const room = marks.slice(1).map((t, i) => Math.sqrt(t - marks[i]) + 3), all = sum(room, x => x) || 1; let p = 0; warp = marks.map((t, i) => { if (i) p += room[i - 1] / all * 1000; return [p, t] }); warp.at(-1)[0] = 1000;
-  const at = t => { const i = Math.max(1, warp.findIndex(w => w[1] >= t)), [a, b] = [warp[i - 1], warp[i] || warp[i - 1]]; return a[0] + (b[0] - a[0]) * (t - a[1]) / Math.max(1, b[1] - a[1]) };
-  put('reel', night.parts.map(x => h('i', { class: x.status ? 'bad' : x.name === 'offsite' ? 'pi' : '', title: `${stepName(x)}, ${clock(x.start)}, ${long(x.end - x.start)}`, css: { left: at(x.start) / 10 + '%', width: Math.max(.4, (at(x.end) - at(x.start)) / 10) + '%' } })),
-    (D.away || []).filter(a => a[0] && a[2] > night.start && a[1] < night.until).map(a => h('b', { title: tr`${nice(a[0])} stopped for ${long(a[2] - a[1])}`, css: { left: at(Math.max(a[1], night.start)) / 10 + '%', width: Math.max(.4, (at(Math.min(a[2], night.until)) - at(Math.max(a[1], night.start))) / 10) + '%' } })));
-};
-const timeAt = p => { const i = Math.max(1, warp.findIndex(w => w[0] >= p)), [a, b] = [warp[i - 1], warp[i]]; return Math.round(a[1] + (b[1] - a[1]) * (p - a[0]) / Math.max(1e-6, b[0] - a[0])) };
-const seek = p => { sim = p >= 1000 || !night ? null : timeAt(p); $('scrub').value = p; $('stime').textContent = sim === null ? tr('Now') : clock(sim); if (night && view === 'night') bars(); paint() };
-// The night as a film: the light goes down, what a step moves travels, and
-// the requests of that time pass as often as they did, as far as known.
-const FLOWS = { backup: [['data', 'backup'], ['system', 'backup']], 'aio-backup': [['nextcloud-aio', 'data', 'backup']], timeshift: [['system', 'backup']], pull: [['net', 'system']], 'image-pull': [['net', 'system']], updates: [['net', 'system']], offsite: [['backup', 'pi']] };
-const flowsOf = st => { const now = st.name === 'backup' ? written(sim) : []; return (now.length ? now.map(id => [id, D.disks.some(d => d.id === 'data' && d.all) ? 'data' : 'system', 'backup']) : FLOWS[st.name] || []).map(p => p.filter(id => N.some(n => n.id === id))).filter(p => p.length > 1) };
-const film = async () => {
-  if (playing) { playing = false; return paint() }
-  if (!night) return; go('live', true); playing = true; scene?.clear(); plain.clear(); let p = sim === null ? 0 : +$('scrub').value, old = performance.now(), due = 0, share = 0, drawn = -1;
-  const T = D.traffic, pool = T?.flows || [], all = sum(pool, f => f[3]), length = Math.max(1, night.until - night.start), bins = new Map((T?.bins || []).map(b => [b[0], b[1]])), hours = new Map((T?.days || []).map(b => [b[0], b[1] / 12]));
-  while (playing && p < 1000) {
-    const now = await new Promise(f => setTimeout(() => f(performance.now()), 50)), dt = Math.min(200, now - old); old = now; if (!playing) break; p += dt / 1000 * (1000 / 50);
-    if (Math.floor(p) !== drawn) { drawn = Math.floor(p); seek(Math.min(1000, p)) }
-    const map = scene || plain; if (sim === null) continue;
-    const st = during(); due += dt;
-    if (st && due > 160) { due = 0; for (const path of flowsOf(st)) map.send(path, st.status ? 'bad' : 'backup', now, 'work') }
-    share += (bins.get(sim - sim % 300) ?? hours.get(sim - sim % 3600) ?? 0) / 300 * (length / 40) * dt / 1000 * .1;
-    for (; share > 1 && all; share--) { let r = Math.random() * all; const f = pool.find(x => (r -= x[3]) <= 0) || pool[0], path = routeOf(f[0], f[1], f[2]); if (path.length > 1 && !path.some(id => awayAt(sim).includes(id))) map.send(path, f[1] === 'ok' ? 'foam' : VER[f[1]][1], now) }
-    asking(dt / 1000); map.wake();
-  }
-  const done = playing; playing = false; if (done) { seek(1000); played = 0 } paint();
-};
-
+const bars = () => { const t = Math.max(1, night.until - night.start); put('nrows', night.parts.map(x => h('div', { class: 'nr' }, h('span', {}, stepName(x)), h('div', { class: 'track' }, h('i', { class: x.status ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
 // ---- storage, machine, values
 const storage = () => {
   const list = D.disks.filter(d => d.all);
@@ -619,7 +573,7 @@ const show = () => {
   const [v, id] = location.hash.slice(1).split('/'); view = VIEWS.includes(v) ? v : 'live';
   for (const e of document.querySelectorAll('[data-v]')) e.hidden = e.dataset.v !== view;
   for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + view) { a.setAttribute('aria-current', 'page'); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } else a.removeAttribute('aria-current');
-  if (D) { if (id && N.some(n => n.id === id)) sel = id; headline(during()); paintView() }
+  if (D) { if (id && N.some(n => n.id === id)) sel = id; headline(); paintView() }
 };
 const go = (v, stay) => { if (view !== v) { history.pushState(null, '', '#' + v); show() } if (!stay) scrollTo(0, 0) };
 addEventListener('hashchange', () => { show(); scrollTo(0, 0) });
@@ -632,12 +586,8 @@ document.addEventListener('click', e => {
   else if (d.w) { if (d.w === 'clear') F = {}; else if (d.w === 'hide') { hide = !hide; keep('axiom-hide', hide ? '1' : ''); if (hide && F.src === 'server') F = {} } else win = d.w; traffic() }
   else if (d.f) { const i = d.f.indexOf(':'), k = d.f.slice(0, i), v = d.f.slice(i + 1); F = { ...F, [k]: F[k] === v ? '' : v, ip: '' }; traffic() }
   else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }
-  else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; if (playable().includes(r)) choose(r.start); document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }
+  else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; choose(r.start); document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }
 });
-$('scrub').oninput = e => { playing = false; seek(+e.target.value) };
-$('which').onchange = e => choose(+e.target.value);
-$('tonow').onclick = () => { playing = false; seek(1000) };
-$('replay').onclick = () => { playing = false; sim = null; film() }; $('play').onclick = film;
 document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.remeasure() } });
 const tool = k => {
   if (k === 'in' || k === 'out') scene.zoom(k === 'in' ? .8 : 1.25); else if (k === 'home') scene.reset();

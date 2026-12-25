@@ -36,7 +36,7 @@ As little processor and disk work as possible, without cutting features.
 
 | What | Proposal | Instead |
 |------|----------|---------|
-| Playback of nights | remove (approved, V-385) | the live map; step durations stay |
+| Playback of nights | removed (V-385) | the live map; step durations stay |
 | Pulse strip on the overview | remove | Resources |
 | "All values" page | remove | curves and search in Resources; the raw data stays downloadable |
 | "RAM" section | merge | RAM curve and ranking |

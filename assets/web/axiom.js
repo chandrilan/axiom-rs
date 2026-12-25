@@ -16,7 +16,10 @@ AX.fresh = [];
 const take = state => {
   S = state; at = state.at || D()?.at || Date.now() / 1000; got = performance.now();
   const t = Math.round(at); past = past.filter(p => t - p[0] < 45); past.push([t, S.borg?.[0] ?? null, S.borg?.[1] ?? null, S.fetch?.[1] ?? null]);
-  AX.away = new Set(S.away); paint();
+  AX.away = new Set(S.away);
+  const live = (S.jobs || []).filter(j => j.live), doing = live.map(j => j.name === 'nightly' ? j.steps.find(x => x[1] && !x[2])?.[0] : STEP[j.name] || j.name);
+  AX.saving = doing.some(x => x === 'backup' || x === 'aio-backup'); AX.halting = doing.includes('reboot'); AX.fetching = !!S.fetch;
+  paint();
 };
 let soon = 0;
 const connect = () => {

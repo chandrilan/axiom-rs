@@ -579,7 +579,6 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "copy": {"at": copied, "status": copy, "version": pi.as_ref().map(|p| &p.0), "seen": pi.as_ref().map(|p| p.1)},
         "nights": nights(env),
         "backups": super::backups::read(env, found),
-        "away": super::backups::away(env, found, super::backups::DAYS),
         "fetches": super::backups::fetches(env, super::backups::DAYS),
         "growth": growth(env),
         "jobs": super::own::jobs(env, store)?,

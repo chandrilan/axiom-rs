@@ -745,7 +745,7 @@ fn the_page_for_the_browser() {
         .find(|d| d["container"] == "postgres");
     assert_eq!(work.unwrap()["rate"], 40.0);
     assert_eq!(data["unused"], idle);
-    assert_eq!(data["away"].as_array().unwrap().len(), 6);
+    assert_eq!(data["backups"]["away"].as_array().unwrap().len(), 6);
     assert_eq!(data["fetches"].as_array().unwrap().len(), 6);
     assert_eq!(data["nights"].as_array().unwrap().len(), 18);
     assert!(data["traffic"]["flows"].as_array().unwrap().len() >= 5);

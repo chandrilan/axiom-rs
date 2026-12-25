@@ -68,7 +68,7 @@ const create = (box, o) => {
   const vWire = vao(() => { gl.bindBuffer(gl.ARRAY_BUFFER, wireB); attributes([[0, 3], [1, 3], [2, 2], [3, 4]], 12) });
   const vPoint = vao(() => { gl.bindBuffer(gl.ARRAY_BUFFER, pointB); attributes([[0, 4], [1, 4]], 8) });
 
-  let nodes = [], byId = new Map(), links = [], plates = 0, wires = 0, size = [12, 8], paint = null, C = {}, light = false, dots = [], queue = [], dim = 0, dimTo = 0, W = 1, H = 1, ratio = 1;
+  let nodes = [], byId = new Map(), links = [], plates = 0, wires = 0, size = [12, 8], paint = null, C = {}, light = false, dots = [], queue = [], W = 1, H = 1, ratio = 1;
   const cam = { yaw: -.5, pitch: .72, dist: 30, at: [0, 1, 0] }, want = { ...cam, at: [...cam.at] }; let home = null, focus = null;
   const colors = () => {
     const css = getComputedStyle(document.documentElement), v = n => rgb(css.getPropertyValue(n));
@@ -202,7 +202,7 @@ const create = (box, o) => {
   // ---- a picture
   let awake = false, visible = true, last = 0, slow = 0, frames = 0, still = 0, dead = false;
   const wake = () => { still = 0; if (!awake && visible && !dead) { awake = true; last = performance.now(); requestAnimationFrame(frame) } };
-  const uniforms = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.at('uView'), false, view); gl.uniform3fv(p.at('uFog'), mix(C.back, [.02, .04, .1], dim * .7)); gl.uniform1f(p.at('uDim'), dim); gl.uniform3fv(p.at('uEye'), eye); gl.uniform1f(p.at('uFar'), home?.dist || 30) };
+  const uniforms = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.at('uView'), false, view); gl.uniform3fv(p.at('uFog'), C.back); gl.uniform1f(p.at('uDim'), 0); gl.uniform3fv(p.at('uEye'), eye); gl.uniform1f(p.at('uFar'), home?.dist || 30) };
   const frame = now => {
     awake = false; if (dead || !visible || !paint) return;
     const gap = now - last, dt = Math.min(.06, gap / 1000); last = now;
@@ -211,7 +211,6 @@ const create = (box, o) => {
     const ease = 1 - Math.exp(-dt * 7); let moving = queue.length || dots.length;
     for (const k of ['yaw', 'pitch', 'dist']) { const d = want[k] - cam[k]; cam[k] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     for (let i = 0; i < 3; i++) { const d = want.at[i] - cam.at[i]; cam.at[i] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
-    if (Math.abs(dimTo - dim) > .005) { dim += (dimTo - dim) * ease; moving = 1 }
     eye = [cam.at[0] + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist, cam.at[1] + Math.sin(cam.pitch) * cam.dist, cam.at[2] + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist];
     view = mul(lens(.6, W / H, .5, 220), look(eye, cam.at));
     const points = []; depart(now); travel(dt, points);
@@ -231,7 +230,7 @@ const create = (box, o) => {
     }
     const count = all.length / 14, pill = new Float32Array(count * 11), disc = new Float32Array(nodes.length * 11); let k = 0;
     for (let i = 0; i < count; i++) { for (let j = 0; j < 11; j++) pill[i * 11 + j] = all[i * 14 + j]; const isNode = all[i * 14 + 3] > .3; if (isNode && k < nodes.length) { disc.set(pill.subarray(i * 11, i * 11 + 7), k * 11); disc.set(all.slice(i * 14 + 11, i * 14 + 14), k * 11 + 7); disc[k * 11 + 10] = 1; k++ } }
-    gl.viewport(0, 0, canvas.width, canvas.height); const bg = mix(C.back, [.02, .04, .1], dim * .7); gl.clearColor(...bg, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(...C.back, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     uniforms(P.plate); gl.uniform3fv(P.plate.at('uColor'), C.floor); gl.bindVertexArray(vPlate); gl.drawArrays(gl.TRIANGLES, 0, plates);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     uniforms(P.disc); gl.uniform3fv(P.disc.at('uShade'), light ? [.1, .25, .25] : [0, .03, .04]); gl.bindVertexArray(vDisc); gl.bindBuffer(gl.ARRAY_BUFFER, inst); gl.bufferData(gl.ARRAY_BUFFER, disc, gl.DYNAMIC_DRAW); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, k);
@@ -242,7 +241,7 @@ const create = (box, o) => {
     if (points.length) { if (!light) gl.blendFunc(gl.SRC_ALPHA, gl.ONE); uniforms(P.point); gl.uniform1f(P.point.at('uScale'), canvas.height / .62); gl.bindVertexArray(vPoint); gl.bindBuffer(gl.ARRAY_BUFFER, pointB); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.DYNAMIC_DRAW); gl.drawArrays(gl.POINTS, 0, points.length / 8); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA) }
     gl.depthMask(true); gl.bindVertexArray(null);
     name(inner);
-    if (moving || o.busy?.()) still = 0;
+    if (moving) still = 0;
     // Nothing moves: the next picture only when something happens.
     if (still++ < 4) { awake = true; requestAnimationFrame(frame) } else if (queue.length) setTimeout(wake, 200);
   };
@@ -271,7 +270,7 @@ const create = (box, o) => {
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!dead) { stop(); o.weak() } });
   W = box.clientWidth || 1; H = box.clientHeight || 1; canvas.width = W * ratio; canvas.height = H * ratio;
   colors();
-  return { set, restyle, fly, reset, zoom, send, stop, clear: () => { queue = []; dots = [] }, night: v => { dimTo = v; wake() }, wake, remeasure: () => { for (const m of marks) m.w = m.t = undefined; wake() } };
+  return { set, restyle, fly, reset, zoom, send, stop, clear: () => { queue = []; dots = [] }, wake, remeasure: () => { for (const m of marks) m.w = m.t = undefined; wake() } };
 };
 return { create };
 })();

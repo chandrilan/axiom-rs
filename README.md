@@ -61,7 +61,7 @@ A home server with Docker needs constant care: backups must exist and be restora
 | 📊 **Monitoring** | Services, containers, endpoints, systemd failures every ten minutes; SMART, RAID, kernel log; alerts only for new or worse incidents |
 | 🩹 **Recovery** | After every boot or aborted run, brings back Docker, mounts, AIO and services |
 | 🔔 **Messages** | Matrix, mail or ntfy, and a file if nothing works; secrets are removed from every message |
-| 🕸️ **Web cockpit** | Optional page behind your own proxy and login: a live map of all services, traffic from the Caddy logs, nights to replay, storage forecast |
+| 🕸️ **Web cockpit** | Optional page behind your own proxy and login: a live map of all services, traffic from the Caddy logs, storage forecast |
 | 🗄️ **History** | Events and measurements in SQLite with a storage forecast |
 
 ## 🧩 Roles
