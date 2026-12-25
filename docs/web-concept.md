@@ -1,0 +1,71 @@
+# Web cockpit: overall concept
+
+Concept for V-384 and V-388. Nothing here is built until the proposal is approved; what is built leaves this file.
+
+## Idea
+
+- One place per question, one place per service. No curve and no list twice.
+- All curves share one time range (hour to years) and one cursor (mouse and finger); events are marked on them: backup, update, restart, disturbance.
+- Calm dark console by default, colour mainly for problems; optional colourful mode (one area per container). English by default (V-387). The draft of the design is not final; other drafts are to be tried.
+
+## Sections
+
+| New | Content | From today |
+|-----|---------|------------|
+| Overview | state in one sentence, open problems, running job, map (live: stopped services grey, arrows to the backup disk, V-385), what AXIOM works out | Overview |
+| Resources | curves of the whole server, ranking of containers below, largest processes | Server: "One day", "months", "RAM", "Power"; "All values"; the pulse strip |
+| Services | list with state, restarts and memory kills, open update; one page per service: curves, requests, size, copies, database, disturbances, logs, later actions (V-325) | Server: "Containers"; parts of Storage, Backup, Traffic |
+| Traffic | live flows, answers per service, what fails and what is slow, world, outside, search | Traffic |
+| Storage | disks with forecast, RAID and SMART, who uses the space, unused, folders, databases, read and written | Storage |
+| Backup | last nights, duration of the steps, copies | Backup |
+| Events | disturbances, updates and what followed, journal, changes by hand, in one timeline with filters | Disturbances; Server: "What happened"; Security: "Who changed something" |
+| Security | ports, unlocked browsers, CrowdSec, SSH | Security |
+| System | versions, packages, last system start, AXIOM itself (schedule, locks, messages, own files) | Server: rest; AXIOM |
+
+## To remove or merge
+
+| What | Proposal | Instead |
+|------|----------|---------|
+| Playback of nights | remove (approved, V-385) | the live map; step durations stay |
+| Pulse strip on the overview | remove | Resources |
+| "All values" page | remove | curves and search in Resources; the raw data stays downloadable |
+| "RAM" section | merge | RAM curve and ranking |
+| "One day" and "The server over months" | merge | one set of curves with a range switch |
+| "What happened" | merge | Events |
+
+3D map, flat map and world map stay.
+
+## Measurements
+
+| Value | Server | Per container | Today | Order |
+|-------|--------|---------------|-------|-------|
+| Processor, I/O wait, load | yes | processor | server; containers per project | 1 |
+| Memory with file cache and limit | yes | yes | server; per project | 1 |
+| Swap | yes | yes (`memory.swap.current`) | server only | 1 |
+| Temperatures | every sensor, fans | no | hottest processor and disk | 1 |
+| Disk read and written, busy | yes | yes (`io.stat`) | server busy; per service | 1 |
+| Network of the server | yes | | yes | 1 |
+| Pressure (`/proc/pressure`): time waited for processor, memory, I/O | yes | yes | no | 2 |
+| Disk latency, free inodes | yes | | no | 2 |
+| Largest processes (name only, never arguments) | yes | | no | 2 |
+| Seconds (rolling file, about 24 hours) | yes | yes | no | 2 |
+| Network per container | | yes | no | last |
+
+One value per minute stays for good, with average and peak. Sources are cgroup files, `/proc` and `/sys`, not `docker stats`.
+
+## Further ideas, to decide one by one
+
+| Idea | Use |
+|------|-----|
+| Compare with yesterday or last week as a faint second line | shows whether a value is unusual |
+| Link to a moment (range and cursor in the address) | open the same view again, also from an alert message |
+| The Pi with its own curves, temperatures and disk (from V-348) | the second copy is the machine nobody sees; needs the values sent along with its state |
+| Warning before a disk, swap or memory runs out, from the trend | acts before the alert; belongs in the monitor |
+| One search over services, events and requests (from V-348) | fast way to anything |
+| Curves as CSV | own evaluations |
+
+## Stages
+
+1. Measurements of order 1, and the Resources page with range, cursor and ranking.
+2. Seconds, processes, pressure; the sections above, removals included.
+3. One page per service; live logs behind the second lock (V-325).
