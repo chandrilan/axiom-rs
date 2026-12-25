@@ -2,6 +2,17 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### New
+- **Web:** The menu "View" links the source code, with the running version. (V-381)
+
+### Fixed
+- **Self-update:** Installed from a downloaded file, the message names the version that was replaced instead of the new one twice. (V-386)
+
+### Internal
+- **Tests:** Names cut off with `…` in recordings must be on a list of harmless ones. (V-380)
+
 ## 0.18.0 (2026-12-25)
 
 ### New

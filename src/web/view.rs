@@ -564,6 +564,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "offset": format_epoch(env.now, env.zone, "%:z"),
         "host": env.hostname,
         "axiom": crate::version(),
+        "source": crate::selfupdate::SOURCE_URL,
         "gate": super::gate::in_use(env.paths),
         "map": map(env, found, env.settings),
         "doors": super::door::read(env, store, found)?,

@@ -661,7 +661,7 @@ const load = async () => {
     const r = await fetch('data.json', { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status);
     const next = await r.json(); lost = 0;
     if (D && (next.format !== FORMAT || next.axiom !== D.axiom)) return location.reload();
-    if (!D || next.at !== D.at) { const first = !D; D = next; count(AX.fresh || []); $('lock').hidden = !D.gate; render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
+    if (!D || next.at !== D.at) { const first = !D; D = next; count(AX.fresh || []); $('lock').hidden = !D.gate; if (D.source) { $('source').href = D.source; $('source').hidden = false; $('source').textContent = tr`Source code of AXIOM ${D.axiom}` } render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
   } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See sudo axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();
 };

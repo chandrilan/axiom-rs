@@ -34,6 +34,9 @@ macro_rules! repository {
 }
 /// GitHub repository of the releases.
 pub const REPOSITORY: &str = repository!();
+/// Where everybody can read the source: linked by the cockpit (AGPL, section
+/// 13, V-381).
+pub const SOURCE_URL: &str = concat!("https://github.com/", repository!());
 /// Clone address of the source for `--build` (the deploy key of the host).
 pub const CLONE_URL: &str = concat!("git@github.com:", repository!(), ".git");
 /// Where the build as the unprivileged user happens (root-owned parent).
@@ -563,17 +566,19 @@ impl SelfUpdate<'_> {
                     self.current
                 );
             }
+            let before = self.replaced();
             self.swap_in(candidate)?;
-            Ok(version)
+            Ok((version, before))
         });
         match result {
-            Ok(version) => {
+            Ok((version, before)) => {
+                let kept = before.map_or_else(String::new, |before| {
+                    format!(" (before: {before}, kept as {})", self.previous().display())
+                });
                 let _ = writeln!(
                     out,
-                    "Installed axiom {version} as {} (before: {}, kept as {}).",
-                    self.target().display(),
-                    self.current,
-                    self.previous().display()
+                    "Installed axiom {version} as {}{kept}.",
+                    self.target().display()
                 );
                 Ok(())
             }
@@ -582,6 +587,27 @@ impl SelfUpdate<'_> {
                 Err(error)
             }
         }
+    }
+
+    /// The version that a replacement takes the place of, for the message.
+    /// `None` if nothing is installed yet.
+    fn replaced(&self) -> Option<String> {
+        if self.is_installed_binary() {
+            return Some(self.current.to_string());
+        }
+        let target = self.target();
+        fs::symlink_metadata(&target).ok()?;
+        let shown = target.display().to_string();
+        let answer = run_logged(
+            self.runner,
+            self.logger,
+            &Command::new(&shown, &["--version"], TOOL_LIMIT),
+            LogOptions::default(),
+        )
+        .ok()
+        .filter(crate::exec::Output::success)
+        .and_then(|o| Version::parse(o.stdout.trim().strip_prefix("axiom ")?));
+        Some(answer.map_or_else(|| "unknown".to_owned(), |v| v.to_string()))
     }
 
     /// First call from another file: the running file installs itself.
@@ -1130,6 +1156,11 @@ mod tests {
         let setup = Setup::new();
         setup.bench.write("home/build/axiom", "fresh build");
         setup.selftest_ok("0.1.0");
+        let installed = setup.bench.dir.path().join("usr/local/bin/axiom");
+        setup.bench.route(
+            &format!("{} --version", installed.display()),
+            "axiom 0.0.9\n",
+        );
         let mut out = Vec::new();
         setup
             .update("home/build/axiom")
@@ -1138,6 +1169,9 @@ mod tests {
         assert_eq!(setup.bench.read("usr/local/bin/axiom"), "fresh build");
         assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "old binary");
         assert_eq!(setup.fetch.0.borrow().len(), 0, "nothing was downloaded");
+        // The replaced version, not its own (V-386).
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("(before: 0.0.9, kept as "), "{text}");
     }
 
     #[test]
@@ -1146,10 +1180,13 @@ mod tests {
         fs::remove_file(setup.bench.dir.path().join("usr/local/bin/axiom")).unwrap();
         setup.bench.write("home/build/axiom", "fresh build");
         setup.selftest_ok("0.1.0");
+        let mut out = Vec::new();
         setup
             .update("home/build/axiom")
-            .run(Mode::Update, &mut Vec::new())
+            .run(Mode::Update, &mut out)
             .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.ends_with("usr/local/bin/axiom.\n"), "{text}");
         assert_eq!(setup.bench.read("usr/local/bin/axiom"), "fresh build");
         assert!(
             !setup
