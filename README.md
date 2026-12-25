@@ -142,4 +142,4 @@ You need rustup (version in `rust-toolchain.toml`), `cargo-nextest` and `cargo-d
 
 ## ⚖️ License
 
-[GPL-3.0-or-later](LICENSE). No warranty and no support: AXIOM runs as root, restarts services and machines and deletes old backups. Read first and try with `--dry-run`.
+[AGPL-3.0-or-later](LICENSE); versions up to 0.17.0 were published under GPL-3.0-or-later. No warranty and no support: AXIOM runs as root, restarts services and machines and deletes old backups. Read first and try with `--dry-run`.

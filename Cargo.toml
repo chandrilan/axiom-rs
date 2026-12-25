@@ -4,7 +4,7 @@ version = "0.17.0"
 edition = "2024"
 rust-version = "1.97"
 description = "AXIOM 2: server maintenance automation (Rust rewrite)"
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-or-later"
 publish = false
 
 [lib]

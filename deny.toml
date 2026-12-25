@@ -20,7 +20,7 @@ allow = [
 ]
 
 [licenses.private]
-# The crate itself (GPL-3.0-or-later) is not published to a registry.
+# The crate itself (AGPL-3.0-or-later) is not published to a registry.
 ignore = true
 
 [bans]
