@@ -13,38 +13,40 @@ pub fn into(paths: &Paths) -> Option<impl Fn(&str) -> String + Send + Sync + use
     Some(move |subject: &str| format!("https://{host}/#{}", place(&causes, subject)))
 }
 
-/// The part of the page: `live/immich`, `night`, `storage`, …
+/// The part of the page: `live/immich`, `backup`, `storage`, …
 fn place(causes: &Causes, subject: &str) -> String {
     if let Some(keys) = subject.strip_prefix("Monitoring: ") {
         // Over again: where it stands with its duration.
         let first = keys.split(", ").next().unwrap_or(keys);
         if first.starts_with("recovered") {
-            return "trouble".to_owned();
+            return "events".to_owned();
         }
         // The keys stand there with a space in place of the first colon.
         return of_check(causes, &first.replacen(' ', ":", 1));
     }
     if subject.starts_with("Versions: ") {
-        return "machine".to_owned();
+        return "system".to_owned();
     }
     let subject = subject.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| subject.contains(w));
     let view = if has(&["nightly"]) {
-        "night"
+        "backup"
     } else if has(&["axiom job", "test message"]) {
-        "axiom"
+        "system"
     } else if has(&["update", "apps", "apt ", "images"]) {
-        "trouble"
-    } else if has(&["reboot", "restarting", "boot recovery", "crowdsec"]) {
-        "machine"
+        "events"
+    } else if has(&["crowdsec"]) {
+        "security"
+    } else if has(&["reboot", "restarting", "boot recovery"]) {
+        "system"
     } else if has(&["service", "container", "docker", "endpoint"]) {
         "live"
     } else if has(&["backup", "borg", "timeshift", "offsite", "restore", "pull"]) {
-        "night"
+        "backup"
     } else if has(&["storage", "disk", "health", "smart"]) {
         "storage"
     } else {
-        "axiom"
+        "system"
     };
     view.to_owned()
 }
@@ -56,11 +58,14 @@ fn of_check(causes: &Causes, key: &str) -> String {
     let view = match key.split(':').next().unwrap_or_default() {
         "container" | "stack" | "http" | "tls" | "docker" | "log" => "live",
         "disk" | "inodes" | "mount" | "raid" | "health" => "storage",
-        "backup" | "borgcheck" | "run" | "offsite" | "pi" => "night",
-        "res" | "systemd" | "service" | "restarts" | "oom" => "machine",
+        "backup" | "borgcheck" | "run" | "offsite" | "pi" => "backup",
+        "res" => "resources",
+        "restarts" | "oom" => "services",
         "ports" => "security",
-        "job" | "tick" | "script" | "monitor" | "notify" | "hang" => "axiom",
-        _ => "trouble",
+        "systemd" | "service" | "job" | "tick" | "script" | "monitor" | "notify" | "hang" => {
+            "system"
+        }
+        _ => "events",
     };
     view.to_owned()
 }
@@ -90,14 +95,14 @@ mod tests {
             ),
             ("Monitoring: http unknown", "live"),
             ("Monitoring: disk /", "storage"),
-            ("Monitoring: run missed", "night"),
-            ("Monitoring: recovered - container immich_server", "trouble"),
-            ("Versions: synapse:update", "machine"),
-            ("AXIOM backup failed", "night"),
-            ("AXIOM nightly run · updates installed", "night"),
-            ("AXIOM updates deferred", "trouble"),
+            ("Monitoring: run missed", "backup"),
+            ("Monitoring: recovered - container immich_server", "events"),
+            ("Versions: synapse:update", "system"),
+            ("AXIOM backup failed", "backup"),
+            ("AXIOM nightly run · updates installed", "backup"),
+            ("AXIOM updates deferred", "events"),
             ("AXIOM could not restore managed services", "live"),
-            ("AXIOM test message", "axiom"),
+            ("AXIOM test message", "system"),
         ] {
             assert_eq!(link(subject), format!("https://axiom.example.org/#{place}"));
         }

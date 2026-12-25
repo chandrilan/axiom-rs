@@ -171,7 +171,7 @@ const list = () => put('sres', found.map(r => h('tr', {}, h('td', {}, date(r[0])
 $('sform').onsubmit = e => { e.preventDefault(); seek() }; $('smore').onclick = () => seek(true);
 
 // ---- together
-const paint = () => { if (!D()) return; const v = AX.ui.view(); if (v === 'live') run(); if (v === 'axiom') { line24(); slow() } if (v !== 'live' && lines === $('runout') || v !== 'axiom' && lines === $('say')) { deaf(); open = ''; $('sayw').hidden = true } };
+const paint = () => { if (!D()) return; const v = AX.ui.view(); if (v === 'live') run(); if (v === 'system') { line24(); slow() } if (v !== 'live' && lines === $('runout') || v !== 'system' && lines === $('say')) { deaf(); open = ''; $('sayw').hidden = true } };
 AX.on('*', D => { if (!AX.streaming && D.live) take({ ...D.live, at: D.at }); else paint(); connect() });
 setInterval(() => document.hidden || paint(), 1000);
 }

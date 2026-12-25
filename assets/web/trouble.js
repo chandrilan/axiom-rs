@@ -72,5 +72,5 @@ document.addEventListener('toggle', e => { const t = +e.target.dataset?.up; if (
 $('tall').onclick = () => { day = null; again() };
 $('tmore').onclick = () => { all = true; again() };
 $('umore').onclick = () => { more = true; again() };
-AX.on('trouble', draw);
+AX.on('events', draw);
 }

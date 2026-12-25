@@ -41,5 +41,7 @@ const power = D => {
   AX.ui.area('poc', p, 'var(--backup)', watt);
 };
 
-AX.on('machine', D => { falls(D); start(D); packages(D); power(D) });
+AX.on('services', falls);
+AX.on('system', D => { start(D); packages(D) });
+AX.on('resources', power);
 }

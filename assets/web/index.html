@@ -15,7 +15,7 @@
 <header><div class="wrap">
 <a class="brand" href="#live"><img src="favicon.svg" alt="" width="32" height="32">AXIOM</a>
 <nav aria-label="Sections">
-<a href="#live">Overview</a><a href="#resources">Resources</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#machine">Server</a><a href="#night">Backup</a><a href="#trouble">Disturbances</a><a href="#security">Security</a><a href="#axiom">AXIOM</a><a href="#measured">All values</a>
+<a href="#live">Overview</a><a href="#resources">Resources</a><a href="#services">Services</a><a href="#traffic">Traffic</a><a href="#storage">Storage</a><a href="#backup">Backup</a><a href="#events">Events</a><a href="#security">Security</a><a href="#system">System</a>
 </nav>
 <span id="age" role="status">Loading</span>
 <details id="menu"><summary>View</summary><div>
@@ -29,12 +29,18 @@
 <div id="runjob"><div class="head"><div><h1 id="runh"></h1><p id="runs"></p></div><div class="facts" id="runfacts"></div><button id="runclose" hidden>Read, close</button></div>
 <ul id="runsteps"></ul><p id="runaway" class="dim"></p><details id="runmore"><summary>What it says</summary><div id="runout" class="says" tabindex="0" role="log" aria-label="Output"></div></details></div>
 <div id="fetch"><h3 id="fetchh"></h3><div class="track" id="fetchbar"><i></i></div><p id="fetchs" class="dim"></p></div></div>
-<div class="pulsebox"><canvas id="pulse" role="img" aria-label="Requests, processor and temperature of the last hour"></canvas><p id="pread"></p></div>
 <div class="top"><div><h1 id="headline">Reading the state of the server</h1><p class="dim" id="subline"></p></div><div class="facts" id="facts"></div></div>
 <ul id="problems" class="rows"></ul>
 <div class="stage" id="stage"><div class="mapbox"><div class="bar"><div class="chips" id="layers" role="group" aria-label="Connections shown"></div><div class="tools" id="tools" role="group" aria-label="Map"></div></div><div id="map"></div>
 <p class="legend" id="legend"></p></div><aside id="panel"></aside></div>
 </div>
+<section class="wrap" id="conclusions" data-v="live"><div class="head"><div><h2>What AXIOM works out from it</h2><p>Calculated from the data on this page. Nothing here sends an alert or changes anything.</p></div></div><div id="ins"></div></section>
+<section class="wrap" id="resw" data-v="resources"><div class="head"><div><h2>Resources</h2><p>Every curve shows the same range; the pointer reads all of them at one moment. A line is the average, the lighter area the highest minute.</p></div></div>
+<div class="chips" id="resrange"></div><div class="chips" id="resmode"></div><div id="rescharts"></div></section>
+<section class="wrap" id="resuse" data-v="resources"><div class="head"><div><h2>What uses the most</h2><p id="reswhen"></p></div></div><div class="chips" id="reskind"></div><input id="resq" type="search" placeholder="Search a name" aria-label="Search a name"><div class="chips" id="resby"></div><ul id="resrank"></ul></section>
+<section class="wrap" id="power" data-v="resources"><div class="head"><div><h2 id="poh">Power</h2><p>From the counter inside the processor. Disks, memory, fans and the power supply are not in it; only a measuring socket shows the whole server.</p></div><div class="facts" id="pofacts"></div></div><div class="box"><svg id="poc" class="lchart" role="img" aria-label="Power of the processor in 24 hours"></svg></div></section>
+<section class="wrap" id="services" data-v="services"><div class="head"><div><h2 id="seh">Services</h2><p>Every project with its state. A name opens it on the map.</p></div></div><div class="scroll"><table><thead><tr><th>Service</th><th>State</th><th>Processor</th><th>RAM</th><th>Restarts, 7 days</th><th>Out of memory, 7 days</th><th>Open update</th></tr></thead><tbody id="selist"></tbody></table></div></section>
+<section class="wrap" id="falls" data-v="services"><div class="head"><div><h2 id="fah">Containers</h2><p id="facap"></p></div></div><ul class="rows" id="falist"></ul></section>
 <section class="wrap" id="traffic" data-v="traffic">
 <div class="head"><div><h2 id="th">Traffic</h2><p>From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.</p></div><div class="facts" id="tfacts"></div></div>
 <div class="chips" id="wins"></div>
@@ -53,22 +59,6 @@
 <form id="sform"><input id="sq" type="search" placeholder="status:502 nextcloud" aria-label="Search for" autocomplete="off"><label>from<input id="sfrom" type="date"></label><label>to<input id="sto" type="date"></label><button class="main">Search</button></form>
 <p id="sinfo" class="dim" role="status"></p><div class="scroll"><table class="found"><tbody id="sres"></tbody></table></div><button id="smore" hidden>Look further back</button></section>
 <section class="wrap" id="longt" data-v="traffic"><div class="head"><div><h2>Every day since the beginning</h2><p id="ltcap"></p></div><div class="chips" id="lts"></div></div><div class="box"><svg id="ltc" class="lchart" role="img" aria-label="Requests per day"></svg></div></section>
-<section class="wrap" id="resw" data-v="resources"><div class="head"><div><h2>Resources</h2><p>Every curve shows the same range; the pointer reads all of them at one moment. A line is the average, the lighter area the highest minute.</p></div></div>
-<div class="chips" id="resrange"></div><div class="chips" id="resmode"></div><div id="rescharts"></div></section>
-<section class="wrap" id="resuse" data-v="resources"><div class="head"><div><h2>What uses the most</h2><p id="reswhen"></p></div></div><div class="chips" id="reskind"></div><div class="chips" id="resby"></div><ul id="resrank"></ul></section>
-<section class="wrap" id="day" data-v="machine">
-<div class="head"><div><h2>One day, everything on one axis</h2><p>Move over it: what happened at the same moment stands in one line.</p></div></div>
-<div class="box"><svg id="dayc" role="img" aria-label="Measurements of the last 24 hours"></svg><input type="range" id="dayr" min="0" max="95" value="95" aria-label="Time of day"><div id="dread"></div></div>
-</section>
-<section class="wrap" id="conclusions" data-v="live"><div class="head"><div><h2>What AXIOM works out from it</h2><p>Calculated from the data on this page. Nothing here sends an alert or changes anything.</p></div></div><div id="ins"></div></section>
-<section class="wrap" id="night" data-v="night">
-<div class="head"><div><h2 id="nh">Last night</h2><p id="ncap"></p></div></div>
-<div class="box"><div id="nrows"></div></div>
-<h3 class="gap">The last nights</h3><div id="strip"></div><p class="dim" id="cell">Select a night to see how it went.</p>
-<h3 class="gap">How long every step takes</h3><div id="durs"></div>
-</section>
-<section class="wrap" id="copies" data-v="night"><div class="head"><div><h2 id="coh">Copies</h2><p>Where every service lies and how old each copy is. The second copy holds what was in the backup when its fetch began.</p></div><div class="facts" id="cofacts"></div></div>
-<div class="scroll"><table class="copies"><thead><tr><th>Service</th><th>Original, backup, second copy</th><th>Size</th><th>New</th><th>Since the night before</th><th>Away</th><th>Read back</th></tr></thead><tbody id="colist"></tbody></table></div><p id="conote" class="dim gapless"></p></section>
 <section class="wrap" id="storage" data-v="storage"><div class="head"><div><h2 id="sh">Storage</h2><p>Used space in percent, measured every night, with a forecast where a disk grows steadily.</p></div></div><div id="disks"></div></section>
 <section class="wrap" id="spaces" data-v="storage"><div class="head"><div><h2 id="sph">Who uses the space</h2><p id="spcap"></p></div><div class="facts" id="spfacts"></div></div><p class="legend" id="splegend"></p><ul id="splist"></ul></section>
 <section class="wrap" id="idle" data-v="storage" hidden><div class="head"><div><h2 id="idh"></h2><p>No container uses these, also no stopped one. A service that was taken down does not count: look at the name before you remove anything, a removed volume is gone.</p></div></div><ul class="rows" id="idlist"></ul></section>
@@ -76,32 +66,35 @@
 <section class="wrap" id="dbs" data-v="storage"><div class="head"><div><h2 id="dbh">Databases</h2><p id="dbcap"></p></div></div><div id="dblist"></div></section>
 <section class="wrap" id="loads" data-v="storage"><div class="head"><div><h2 id="loh">Read and written</h2><p>What the disks move, and for which service. The lines show 24 hours, drawn by the square root.</p></div><div class="chips" id="lospan"></div></div><div id="lolist"></div></section>
 <section class="wrap" id="healthw" data-v="storage"><div class="head"><div><h2 id="heh">The disks themselves</h2><p>What the disks say about themselves (SMART), read once a day.</p></div></div><ul class="rows" id="raids"></ul><div id="smarts"></div></section>
-<section class="wrap" id="falls" data-v="machine"><div class="head"><div><h2 id="fah">Containers</h2><p id="facap"></p></div></div><ul class="rows" id="falist"></ul></section>
-<section class="wrap" id="bootw" data-v="machine"><div class="head"><div><h2 id="boh">The last system start</h2><p id="bocap"></p></div></div><ul id="bolist"></ul></section>
-<section class="wrap" id="pkgs" data-v="machine"><div class="head"><div><h2 id="pkh">Packages</h2><p id="pkcap"></p></div></div><ul class="rows two" id="pklist"></ul></section>
-<section class="wrap" id="power" data-v="machine"><div class="head"><div><h2 id="poh">Power</h2><p>From the counter inside the processor. Disks, memory, fans and the power supply are not in it; only a measuring socket shows the whole server.</p></div><div class="facts" id="pofacts"></div></div><div class="box"><svg id="poc" class="lchart" role="img" aria-label="Power of the processor in 24 hours"></svg></div></section>
-<section class="wrap" id="ramw" data-v="machine"><div class="head"><div><h2 id="rh">RAM</h2><p>Working memory, not space on the disks. The kernel uses what is free for files and gives it back at once.</p></div></div><div id="rbar"></div><ul class="rows" id="rlist"></ul></section>
-<section class="wrap" id="longm" data-v="machine"><div class="head"><div><h2>The server over months</h2><p>Average of every day, the lighter area shows the lowest and highest minute.</p></div></div><div id="lms"></div></section>
-<section class="wrap" id="machine" data-v="machine"><h2>Versions</h2><ul class="rows two" id="versions"></ul>
-<h2 class="gap">What happened</h2><ul class="log" id="journal"></ul></section>
-<section class="wrap" id="trouble" data-v="trouble"><div class="head"><div><h2 id="trh">Disturbances</h2><p id="tcap"></p></div><div class="facts" id="trfacts"></div></div>
+<section class="wrap" id="night" data-v="backup">
+<div class="head"><div><h2 id="nh">Last night</h2><p id="ncap"></p></div></div>
+<div class="box"><div id="nrows"></div></div>
+<h3 class="gap">The last nights</h3><div id="strip"></div><p class="dim" id="cell">Select a night to see how it went.</p>
+<h3 class="gap">How long every step takes</h3><div id="durs"></div>
+</section>
+<section class="wrap" id="copies" data-v="backup"><div class="head"><div><h2 id="coh">Copies</h2><p>Where every service lies and how old each copy is. The second copy holds what was in the backup when its fetch began.</p></div><div class="facts" id="cofacts"></div></div>
+<div class="scroll"><table class="copies"><thead><tr><th>Service</th><th>Original, backup, second copy</th><th>Size</th><th>New</th><th>Since the night before</th><th>Away</th><th>Read back</th></tr></thead><tbody id="colist"></tbody></table></div><p id="conote" class="dim gapless"></p></section>
+<section class="wrap" id="trouble" data-v="events"><div class="head"><div><h2 id="trh">Disturbances</h2><p id="tcap"></p></div><div class="facts" id="trfacts"></div></div>
 <div id="tcal" role="group" aria-label="Calendar of the disturbances"></div><p class="legend" id="tleg"><span><i class="l1"></i>under 15 minutes</span><span><i class="l2"></i>under 2 hours</span><span><i class="l3"></i>longer</span><span><i class="none"></i>not recorded</span></p>
 <div class="bar"><h3 class="gap" id="tlh"></h3><button id="tall" hidden>All days</button></div><ul class="log" id="tlist"></ul><button id="tmore" hidden>Show all</button>
 <h3 class="gap">Updates and what came after them</h3><p class="dim">90 days. What failed within 24 hours after an update need not come from it.</p><ul class="log" id="ulist"></ul><button id="umore" hidden>Show all</button></section>
+<section class="wrap" id="changes" data-v="events"><h2>What happened</h2><ul class="log" id="journal"></ul>
+<h3 class="gap">Who changed something</h3><p class="dim">Commands by hand on the server and everything in the second lock, 90 days.</p><ul class="log" id="llist"></ul><button id="lmore" hidden>Show all</button></section>
 <section class="wrap" id="security" data-v="security"><h2>Security</h2>
 <div class="grid2"><div><h3 class="gap" id="ph"></h3><p class="dim" id="pcap"></p><ul class="rows" id="plist"></ul></div>
 <div><h3 class="gap">Unlocked browsers</h3><p class="dim">All of them see this page. Locking works after 20 seconds at the latest.</p><p id="bnote" class="dim" role="status"></p><ul class="rows" id="blist"></ul></div></div>
 <div class="grid2"><div><h3 class="gap" id="ch"></h3><p class="dim" id="ccap"></p><ul class="rows" id="clist"></ul></div>
 <div><h3 class="gap">Refused over SSH</h3><p class="dim" id="rcap"></p><div id="rline"></div><ul class="rows" id="slrefused"></ul></div></div>
-<h3 class="gap">Logins over SSH</h3><p class="dim">30 days, one line per user, address and way.</p><ul class="rows two" id="slist"></ul>
-<h3 class="gap">Who changed something</h3><p class="dim">Commands by hand on the server and everything in the second lock, 90 days.</p><ul class="log" id="llist"></ul><button id="lmore" hidden>Show all</button></section>
-<section class="wrap" id="axiom" data-v="axiom"><div class="head"><div><h2 id="axh">AXIOM</h2><p>The next 24 hours from now on. A bar is as long as the job usually takes.</p></div></div>
+<h3 class="gap">Logins over SSH</h3><p class="dim">30 days, one line per user, address and way.</p><ul class="rows two" id="slist"></ul></section>
+<section class="wrap" id="pkgs" data-v="system"><div class="head"><div><h2 id="pkh">Packages</h2><p id="pkcap"></p></div></div><ul class="rows two" id="pklist"></ul></section>
+<section class="wrap" id="bootw" data-v="system"><div class="head"><div><h2 id="boh">The last system start</h2><p id="bocap"></p></div></div><ul id="bolist"></ul></section>
+<section class="wrap" id="machine" data-v="system"><h2>Versions</h2><ul class="rows two" id="versions"></ul></section>
+<section class="wrap" id="axiom" data-v="system"><div class="head"><div><h2 id="axh">AXIOM</h2><p>The next 24 hours from now on. A bar is as long as the job usually takes.</p></div></div>
 <ul id="line24"></ul>
 <div id="sayw" hidden><h3 id="sayh" class="gap"></h3><div id="say" class="says" tabindex="0" role="log" aria-label="Output"></div></div>
 <div id="byhandw" hidden><h3 class="gap">Started by hand since the last restart</h3><ul class="rows" id="byhand"></ul></div>
 <div class="grid2"><div><h3 class="gap">Locks</h3><ul class="rows" id="locks"></ul><h3 class="gap">Its own pulse</h3><ul class="rows" id="pulses"></ul><h3 class="gap">Its own files</h3><ul class="rows" id="sizes"></ul></div>
 <div><h3 class="gap">Messages of seven days</h3><ul class="rows" id="held"></ul><ul class="log" id="sent"></ul></div></div></section>
-<section class="wrap" id="measured" data-v="measured"><div class="head"><div><h2 id="mh">All values</h2><p>The usual range comes from the last week. What leaves it stands first.</p></div><input id="mq" type="search" placeholder="Search a value" aria-label="Search a value"></div><div id="ml"></div></section>
 </main>
 <noscript><p class="wrap">This page needs JavaScript.</p></noscript>
 <script src="lang.js"></script>

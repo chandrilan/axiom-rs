@@ -20,28 +20,13 @@ As little processor and disk work as possible, without cutting features.
 
 ## Sections
 
-| New | Content | From today |
-|-----|---------|------------|
-| Overview | state in one sentence, open problems, running job, map (live: stopped services grey, arrows to the backup disk, V-385), what AXIOM works out | Overview |
-| Resources | curves of the whole server, ranking of containers below, largest processes | Server: "One day", "months", "RAM", "Power"; "All values"; the pulse strip |
-| Services | list with state, restarts and memory kills, open update; one page per service: curves, requests, size, copies, database, disturbances, logs, later actions (V-325) | Server: "Containers"; parts of Storage, Backup, Traffic |
-| Traffic | live flows, answers per service, what fails and what is slow, world, outside, search | Traffic |
-| Storage | disks with forecast, RAID and SMART, who uses the space, unused, folders, databases, read and written | Storage |
-| Backup | last nights, duration of the steps, copies | Backup |
-| Events | disturbances, updates and what followed, journal, changes by hand, in one timeline with filters | Disturbances; Server: "What happened"; Security: "Who changed something" |
-| Security | ports, unlocked browsers, CrowdSec, SSH | Security |
-| System | versions, packages, last system start, AXIOM itself (schedule, locks, messages, own files) | Server: rest; AXIOM |
+The nine sections stand (V-388). Still to come in them:
 
-## To remove or merge
-
-| What | Proposal | Instead |
-|------|----------|---------|
-| Playback of nights | removed (V-385) | the live map; step durations stay |
-| Pulse strip on the overview | remove | Resources |
-| "All values" page | remove | curves and search in Resources; the raw data stays downloadable |
-| "RAM" section | merge | RAM curve and ranking |
-| "One day" and "The server over months" | merge | one set of curves with a range switch |
-| "What happened" | merge | Events |
+| Section | Content |
+|---------|---------|
+| Services | one page per service: curves, requests, size, copies, database, disturbances, logs, later actions (V-325) |
+| Events | disturbances, updates and what followed, journal, changes by hand in one timeline with filters |
+| Resources | largest processes |
 
 3D map, flat map and world map stay.
 
@@ -94,6 +79,6 @@ The former list "later" is part of this rebuild (operator 2026-12-25), each item
 
 ## Stages
 
-2. Seconds, processes, pressure, event marks, comparison; the sections above, removals included.
+2. Seconds, processes, pressure, event marks, comparison.
 3. One page per service; live logs behind the second lock (V-325).
 4. The Pi, the warning from the trend.

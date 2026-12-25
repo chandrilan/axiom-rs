@@ -10,7 +10,7 @@ const name = s => s.stack ? nice(s.stack) : s.name === 'rest' ? tr('Everything e
 const signed = (d, f) => d === 0 ? '±0' : (d < 0 ? '−' : '+') + f(Math.abs(d));
 // A night from its first to its last step; what comes back after a restart belongs to it.
 const windows = D => { const m = new Map(); for (const [run, , , a, b] of D.nights) { const w = m.get(run) || m.set(run, [a, b]).get(run); w[0] = Math.min(w[0], a); w[1] = Math.max(w[1], b) } return [...m.values()].sort((a, b) => a[0] - b[0]).slice(-14) };
-AX.on('night', D => {
+AX.on('backup', D => {
   const B = D.backups, list = B.services; $('copies').hidden = !list.length; if (!list.length) return;
   const nights = windows(D), last = nights.at(-1) || [D.at - 86400, D.at];
   const gone = (id, [a, b]) => sum(B.away.filter(x => x[0] === id && x[1] >= a - 60 && x[1] <= b + 3600), x => x[2] - x[1]);

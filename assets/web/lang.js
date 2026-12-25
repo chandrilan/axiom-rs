@@ -5,6 +5,14 @@ const AX = (() => {
 const DE = {
   'The machine is restarting': 'Der Rechner startet neu', 'Select a night to see how it went.': 'Wähle eine Nacht, um zu sehen, wie sie verlief.',
   'Resources': 'Ressourcen', 'Every curve shows the same range; the pointer reads all of them at one moment. A line is the average, the lighter area the highest minute.': 'Alle Kurven zeigen denselben Zeitraum; der Zeiger liest alle im selben Moment. Die Linie ist der Mittelwert, die hellere Fläche die höchste Minute.', 'What uses the most': 'Wer am meisten braucht', '1 h': '1 h', '24 h': '24 h', '7 d': '7 T', '30 d': '30 T', '1 y': '1 J', 'Curves': 'Kurven', 'One area per container': 'Eine Fläche je Container', 'Projects': 'Projekte', 'Disk read and written': 'Platte gelesen und geschrieben', 'Network': 'Netzwerk', 'All sensors': 'Alle Sensoren', 'Fans': 'Lüfter', 'Read': 'Gelesen', 'Written': 'Geschrieben', 'Average': 'Mittelwert', 'peak': 'Spitze', 'On average over this range. Tap a name to lay its curve over the charts.': 'Mittel über diesen Zeitraum. Ein Name legt seine Kurve über die Diagramme.', 'Nothing measured yet.': 'Noch nichts gemessen.', 'The first measurements come within a minute.': 'Die ersten Messungen kommen innerhalb einer Minute.',
+  'Events': 'Ereignisse',
+  'System': 'System',
+  '{0} services': '{0} Dienste',
+  'Every project with its state. A name opens it on the map.': 'Jedes Projekt mit seinem Zustand. Ein Name öffnet es auf der Karte.',
+  'State': 'Zustand',
+  'Restarts, 7 days': 'Neustarts, 7 Tage',
+  'Open update': 'Offenes Update',
+  'Search a name': 'Namen suchen',
   // Disturbances
   'Points between a service and its database show how much it is asked, not single queries.': 'Punkte zwischen einem Dienst und seiner Datenbank zeigen, wie viel sie gefragt wird, keine einzelnen Abfragen.', 'Transactions per second': 'Transaktionen pro Sekunde', 'Queries per second': 'Abfragen pro Sekunde', 'Commands per second': 'Befehle pro Sekunde',
   'No container uses these, also no stopped one. A service that was taken down does not count: look at the name before you remove anything, a removed volume is gone.': 'Kein Container nutzt sie, auch kein gestoppter. Ein abgebauter Dienst zählt nicht: Sieh auf den Namen, bevor du etwas entfernst, ein entferntes Volume ist weg.', 'Volume, made by {0}': 'Volume, angelegt von {0}', 'Volume': 'Volume', '{0} that nobody uses': '{0}, die niemand nutzt', 'No volume and no image lies around unused': 'Kein Volume und kein Image liegt ungenutzt herum',

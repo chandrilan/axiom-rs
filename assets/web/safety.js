@@ -73,5 +73,6 @@ const log = S => {
 };
 $('lmore').onclick = () => { all = true; log(AX.ui.data().safety) };
 
-AX.on('security', D => { const S = D.safety; ports(S); crowd(S); ssh(S); log(S); browsers(); ask() });
+AX.on('security', D => { const S = D.safety; ports(S); crowd(S); ssh(S); browsers(); ask() });
+AX.on('events', D => log(D.safety));
 }

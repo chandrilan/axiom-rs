@@ -9,6 +9,8 @@ const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', 
 const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'] };
 // Chart: title, unit, lines of [key, name, colour].
 const CHARTS = [
+  ['req', 'Requests', v => num(Math.round(v)), [['req', 'Requests', '--traffic'], ['req.bad', 'Failed', '--bad']]],
+  ['slow', 'Slowest 5 % of answers', v => num(Math.round(v)) + ' ms', [['req.slow', 'Slowest 5 % of answers', '--needs']]],
   ['cpu', 'Processor', percent, [['cpu', 'Processor', '--line1'], ['iowait', 'Waiting for disks', '--backup']], 100],
   ['mem', 'RAM', ram, [['mem.used', 'Used', '--needs'], ['mem.cache', 'Files kept in RAM', '--line2']]],
   ['swap', 'Swap', ram, [['swap.used', 'Swap used', '--rose']]],
@@ -33,8 +35,20 @@ const view = () => {
   const length = Math.max(0, ...Object.values(whole.avg).map(x => x.length));
   const most = span === 'month' ? 30 : span === 'year' ? 365 : length, from = Math.max(0, length - most);
   const cut = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.slice(from)]));
-  return { start: whole.start + from * whole.step, step: whole.step, n: length - from, avg: cut(whole.avg), max: cut(whole.max) };
+  const v = { start: whole.start + from * whole.step, step: whole.step, n: length - from, avg: cut(whole.avg), max: cut(whole.max) };
+  if (span === 'day') requests(v);
+  return v;
 };
+// The requests of the last day lie in the data of the page, not in the measurements.
+const requests = v => {
+  const T = AX.ui.data()?.traffic; if (!T) return;
+  const n = Array(v.n).fill(null), bad = Array(v.n).fill(null), slow = Array(v.n).fill(null), at = t => Math.floor((t - v.start) / v.step);
+  for (const b of T.bins) { const i = at(b[0]); if (i >= 0 && i < v.n) { n[i] = (n[i] || 0) + b[1]; bad[i] = (bad[i] || 0) + b[2] } }
+  for (const [t, q] of Object.entries(T.slow)) { const i = at(+t); if (i >= 0 && i < v.n && q[1] !== null) slow[i] = Math.max(slow[i] || 0, q[1]) }
+  Object.assign(v.avg, { req: n, 'req.bad': bad, 'req.slow': slow });
+};
+// The work of the nights, shaded behind the curves of the short ranges.
+const work = v => v.step > 3600 ? [] : (AX.ui.data()?.nights || []).filter(x => x[4] - x[3] >= 60 && x[4] > v.start && x[3] < v.start + v.n * v.step).map(x => [x[3], x[4], x[1]]);
 const when = (v, i) => { const t = v.start + i * v.step; return v.step >= 86400 ? date(t) : v.step >= 3600 ? date(t) + ', ' + clock(t) : clock(t) };
 const known = list => list.filter(x => x !== null && x !== undefined);
 const middle = list => { const k = known(list); return k.length ? sum(k, x => x) / k.length : null };
@@ -55,7 +69,7 @@ const label = name => by === 'project' ? nice(name) : name;
 
 const chart = (v, [id, title, unit, lines, top]) => {
   if (typeof lines === 'string') {
-    const all = Object.keys(v.avg).filter(k => k.startsWith(lines)).sort();
+    const all = Object.keys(v.avg).filter(k => k.startsWith(lines) && k !== 'temp.cpu' && k !== 'temp.disk').sort();
     lines = all.map(k => [k, k.slice(lines.length), colour(k)]);
   }
   lines = lines.filter(l => known(v.avg[l[0]] || []).length);
@@ -84,7 +98,9 @@ const chart = (v, [id, title, unit, lines, top]) => {
     const under = line => { const idx = line.map((x, i) => x === null ? null : i).filter(i => i !== null); return idx.length < 2 ? '' : `M${X(idx[0])} ${Y(0)}L` + idx.map(i => X(i).toFixed(1) + ' ' + Y(line[i]).toFixed(1)).join('L') + `L${X(idx.at(-1))} ${Y(0)}Z` };
     const mark = s('path', { class: 'cursor' });
     svg.setAttribute('viewBox', `0 0 ${w} ${H}`);
+    const marks = work(v), side = t => Math.max(4, Math.min(w - 4, X((t - v.start) / v.step)));
     svg.replaceChildren(
+      ...marks.map(([a, b, name]) => s('rect', { x: side(a), y: 14, width: Math.max(2, side(b) - side(a)), height: H - 32, fill: 'var(--foam)', opacity: .09 }, s('title', {}, name))),
       ...areas.map(a => s('path', { d: 'M' + a.high.map((x, i) => X(i).toFixed(1) + ' ' + Y(x).toFixed(1)).join('L') + 'L' + a.low.map((x, i) => X(i).toFixed(1) + ' ' + Y(x).toFixed(1)).reverse().join('L') + 'Z', fill: a.col, opacity: .75 }, s('title', {}, a.title))),
       ...shown.flatMap((l, at) => { const col = l[2].startsWith('--') ? `var(${l[2]})` : l[2]; return [!areas.length && at === 0 && v.max[l[0]] && s('path', { d: under(v.max[l[0]]), fill: col, opacity: .16 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
@@ -92,7 +108,8 @@ const chart = (v, [id, title, unit, lines, top]) => {
     return i => {
       mark.setAttribute('d', i === null ? '' : `M${X(i)} 14V${H - 18}`);
       const at = i === null ? null : i, value = l => at === null ? middle(v.avg[l[0]]) : v.avg[l[0]][at];
-      read.textContent = (at === null ? tr('Average') : when(v, at)) + ': ' + [...shown.map(l => [l[2].startsWith('--') ? tr(l[1]) : l[1], value(l), at === null ? Math.max(...known(v.max[l[0]] || v.avg[l[0]])) : v.max[l[0]]?.[at]]), ...(overlay ? [[overlay[1], at === null ? middle(overlay[0]) : overlay[0][at], null]] : [])]
+      const now = at === null ? [] : marks.filter(m => m[0] < v.start + (at + 1) * v.step && m[1] > v.start + at * v.step).map(m => m[2]);
+      read.textContent = (at === null ? tr('Average') : when(v, at) + (now.length ? ' (' + now.join(', ') + ')' : '')) + ': ' + [...shown.map(l => [l[2].startsWith('--') ? tr(l[1]) : l[1], value(l), at === null ? Math.max(...known(v.max[l[0]] || v.avg[l[0]])) : v.max[l[0]]?.[at]]), ...(overlay ? [[overlay[1], at === null ? middle(overlay[0]) : overlay[0][at], null]] : [])]
         .map(([name, x, peak]) => x === null || x === undefined ? `${name} –` : `${name} ${unit(x)}${peak !== null && peak !== undefined && peak > x * 1.1 ? ` (${tr('peak')} ${unit(peak)})` : ''}`).join(', ');
     };
   };
@@ -103,11 +120,11 @@ const chart = (v, [id, title, unit, lines, top]) => {
 };
 
 const ranking = v => {
-  const list = users(v, kind), at = cursor;
+  const q = $('resq').value.toLowerCase(), list = users(v, kind).filter(x => label(x.name).toLowerCase().includes(q)), at = cursor;
   const rows = list.map(x => [x.name, at === null ? middle(x.line) : x.line[at]]).filter(x => x[1] !== null && x[1] !== undefined).sort((a, b) => b[1] - a[1]);
   const top = rows[0]?.[1] || 1, unit = KINDS[kind][1];
   $('reswhen').textContent = at === null ? tr('On average over this range. Tap a name to lay its curve over the charts.') : when(v, at);
-  put('resrank', rows.slice(0, 25).map(([name, x]) => h('li', {}, h('button', { 'data-r': name, 'data-k': 'res:' + name, 'aria-pressed': String(chosen === name) }, h('span', {}, document.createTextNode(label(name))), h('i', { css: { '--w': x / top * 100 + '%', '--c': colour(name) } }), h('b', {}, unit(x))))), !rows.length && h('li', {}, tr('Nothing measured yet.')));
+  put('resrank', rows.slice(0, q ? 100 : 25).map(([name, x]) => h('li', {}, h('button', { 'data-r': name, 'data-k': 'res:' + name, 'aria-pressed': String(chosen === name) }, h('span', {}, document.createTextNode(label(name))), h('i', { css: { '--w': x / top * 100 + '%', '--c': colour(name) } }), h('b', {}, unit(x))))), !rows.length && h('li', {}, tr('Nothing measured yet.')));
 };
 const point = i => { if (i === cursor) return; cursor = i; const v = view(); for (const d of drawn) d(cursor); if (v) ranking(v) };
 
@@ -140,4 +157,5 @@ const load = async () => {
 AX.on('resources', () => { paint(); load() });
 $('resrank').addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if (!b) return; chosen = chosen === b.dataset.r ? '' : b.dataset.r; paint() });
 $('resrange').addEventListener('click', () => load());
+$('resq').addEventListener('input', () => { const v = view(); if (v && near) ranking(v) });
 }
