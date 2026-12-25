@@ -1,6 +1,6 @@
 //! `axiom timeshift status` (read only).
 
-use super::{Settings, read_snapshots};
+use super::Settings;
 use crate::error::{Error, Result};
 use crate::job::Env;
 use jiff::civil::DateTime;
@@ -72,7 +72,8 @@ pub fn status(
             "stale-mount: {mount} (the Timeshift process is gone; the next snapshot step releases it)"
         );
     }
-    match read_snapshots(&settings.snapshot_dir) {
+    let root = super::layout(env, settings);
+    match super::snapshots(env, settings, root.is_some()) {
         Ok(found) => {
             // A directory without a readable info.json is what a crashed or
             // interrupted Timeshift run leaves; Timeshift does not list it,
@@ -102,7 +103,7 @@ pub fn status(
             );
         }
     }
-    let found = super::deviations(paths, settings);
+    let found = super::deviations(paths, settings, root.as_ref());
     if found.is_empty() {
         report.push_str("deviations: none\n");
     } else {

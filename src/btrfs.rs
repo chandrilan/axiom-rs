@@ -256,3 +256,39 @@ pub fn returned(runner: &dyn Runner, uuid: &str, devices: &[Device]) -> Vec<Stri
         .map(str::to_owned)
         .collect()
 }
+
+/// The system disk in the layout Timeshift and the snapshot backup know:
+/// `/` is the subvolume `@` of a Btrfs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root {
+    pub uuid: String,
+    /// `/dev/…` the system is mounted from.
+    pub device: String,
+    /// `/home` is the subvolume `@home`.
+    pub home: bool,
+}
+
+/// `None` for every other layout, and when `findmnt` does not answer.
+#[must_use]
+pub fn root_layout(runner: &dyn Runner) -> Option<Root> {
+    let look = |target: &str| -> Option<(String, String, String)> {
+        let args = ["-J", "-o", "FSTYPE,UUID,FSROOT,SOURCE", "-M", target];
+        let (code, text) = answer(runner, "findmnt", &args)?;
+        let root: serde_json::Value = serde_json::from_str(&text).ok()?;
+        let entry = root.pointer("/filesystems/0")?;
+        let field = |name: &str| entry.get(name)?.as_str().map(str::to_owned);
+        if code != 0 || field("fstype")? != "btrfs" {
+            return None;
+        }
+        // `/dev/sda2[/@]`
+        let source = field("source")?;
+        let device = source.split('[').next().unwrap_or_default().to_owned();
+        Some((field("uuid")?, field("fsroot")?, device))
+    };
+    let (uuid, subvolume, device) = look("/")?;
+    if subvolume != "/@" {
+        return None;
+    }
+    let home = look("/home").is_some_and(|(u, s, _)| u == uuid && s == "/@home");
+    Some(Root { uuid, device, home })
+}

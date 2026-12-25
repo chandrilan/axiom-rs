@@ -85,6 +85,12 @@ pub const ITEMS: &[Item] = &[
         "last SMART readings of the backup disk and the accepted values (`health accept`)",
     ),
     item(
+        "last-successful-snapshot",
+        State,
+        "timeshift",
+        "name and time of the last checked snapshot (the monitor reads it in Btrfs mode)",
+    ),
+    item(
         "btrfs-rejoin",
         State,
         "rejoin",

@@ -182,6 +182,7 @@ pub const SCHEMA: &[Setting] = &[
     local("LOAD_MINUTES", false, Type::Integer),
     service_opt("BORG_RESTORE_SAMPLE", Type::YesNo),
     service_opt("TIMESHIFT_ENABLED", Type::YesNo),
+    service_opt("TIMESHIFT_MODE", Type::String),
     service_opt("TIMESHIFT_SNAPSHOT_DIR", Type::Path),
     service_opt("TIMESHIFT_MIN_FREE_GIB", Type::Integer),
     service_opt("TIMESHIFT_KEEP_DAILY", Type::Integer),

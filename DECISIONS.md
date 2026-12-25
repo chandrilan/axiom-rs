@@ -89,6 +89,8 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 
 ## Messages and monitor
 
+- **Timeshift follows the layout (V-383):** `/` as `@` means Btrfs mode, with no switch to set. The snapshots are then read from `timeshift --list`, and the monitor reads a marker of the last checked one, because the file system holding them is not mounted.
+
 - **Rejoin (V-379):** after a failed step the services start again, with one exception: if the file system could not be mounted again they stay stopped, because they would write into the empty folder below. The run marker stays, and the boot recovery takes over once the mount is there.
 
 - **Btrfs is found, not configured (V-378):** every mounted Btrfs is watched, whether it is the data disk or the system disk, so nothing waits for a migration. Missing members and profiles are read from `/sys/fs/btrfs`, the counters from `btrfs device stats`. This replaces the daily reading of the Pi.

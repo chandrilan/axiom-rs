@@ -607,7 +607,7 @@ fn the_real_configuration_of_the_server_has_no_deviations() {
         "- /var/cache/**\n/opt/docker/**\n/var/log/**\n",
     );
     assert_eq!(
-        deviations(&w.bench.paths, &w.settings),
+        deviations(&w.bench.paths, &w.settings, None),
         Vec::<String>::new()
     );
 }
@@ -617,7 +617,7 @@ fn deviations_name_every_difference() {
     let w = World::new();
     let paths = &w.bench.paths;
     assert_eq!(
-        deviations(paths, &w.settings),
+        deviations(paths, &w.settings, None),
         [format!("{} is missing", paths.timeshift_conf().display())]
     );
     w.bench.write(
@@ -630,7 +630,7 @@ fn deviations_name_every_difference() {
     );
     w.bench.write("etc/cron.d/timeshift-hourly", "x");
     assert_eq!(
-        deviations(paths, &w.settings),
+        deviations(paths, &w.settings, None),
         [
             "schedule_daily is on: Timeshift schedules snapshots itself again".to_owned(),
             "schedule_boot is on: Timeshift schedules snapshots itself again".to_owned(),
@@ -650,7 +650,7 @@ fn an_unparsable_configuration_deviates_everywhere() {
     let w = World::new();
     w.bench.write("etc/timeshift/timeshift.json", "{broken");
     w.bench.write("etc/axiom/timeshift-excludes.list", "/x\n");
-    let found = deviations(&w.bench.paths, &w.settings);
+    let found = deviations(&w.bench.paths, &w.settings, None);
     assert_eq!(found.len(), 8, "{found:?}");
     assert!(found.contains(&"excludes missing: (the file is not valid JSON)".to_owned()));
 }
@@ -672,6 +672,7 @@ fn the_desired_configuration_keeps_device_and_excludes_and_adds_missing_ones() {
         &current,
         "# c\n/a/**\n/c/** # x\n/b/**\n/c/**\n",
         &w.settings,
+        None,
     )
     .unwrap();
     assert_eq!(want["backup_device_uuid"], "u");
@@ -692,7 +693,7 @@ fn the_desired_configuration_keeps_device_and_excludes_and_adds_missing_ones() {
     );
     // anything but a list of strings is refused
     let broken: Map<String, Value> = serde_json::from_str(r#"{"exclude": [1]}"#).unwrap();
-    assert!(config::desired(&broken, "", &w.settings).is_err());
+    assert!(config::desired(&broken, "", &w.settings, None).is_err());
 }
 
 fn setup_world() -> World {
@@ -1260,4 +1261,106 @@ fn the_second_failed_night_in_a_row_is_an_alert() {
         crate::notify::Level::Alert(crate::notify::Why::DataAtRisk)
     );
     assert!(sent[1].2.contains("2nd night in a row"), "{}", sent[1].2);
+}
+
+// --- Btrfs (V-383) -------------------------------------------------------
+
+/// A system on `@` with `@home`; Timeshift keeps its snapshots out of sight.
+struct OnBtrfs<'a> {
+    inner: &'a RoutedRunner,
+    names: Mutex<Vec<(String, String)>>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl Runner for OnBtrfs<'_> {
+    fn run(&self, command: &Command) -> Result<Output> {
+        let line = command.display();
+        self.calls.lock().unwrap().push(line.clone());
+        let mount = |subvolume: &str| {
+            let json = format!(
+                r#"{{"filesystems":[{{"fstype":"btrfs","uuid":"sys-uuid","fsroot":"{subvolume}","source":"/dev/sda2[{subvolume}]"}}]}}"#
+            );
+            Ok(Output::exited(0, &json, ""))
+        };
+        if command.program == "findmnt" {
+            return mount(if line.ends_with("/home") {
+                "/@home"
+            } else {
+                "/@"
+            });
+        }
+        if command.program == "timeshift" {
+            let mut names = self.names.lock().unwrap();
+            match command.args[0].as_str() {
+                "--create" => names.push((
+                    "2026-12-10_03-04-23".to_owned(),
+                    command.args.last().unwrap().clone(),
+                )),
+                "--delete" => names.retain(|(n, _)| n != &command.args[2]),
+                _ => {
+                    let mut table = "Mode   : BTRFS\nStatus : OK\n\nNum     Name                 Tags  Description\n".to_owned();
+                    for (i, (name, comment)) in names.iter().enumerate() {
+                        let _ = std::fmt::Write::write_fmt(
+                            &mut table,
+                            format_args!("{i}    >  {name}  D     {comment}  \n"),
+                        );
+                    }
+                    return Ok(Output::exited(0, &table, ""));
+                }
+            }
+            return Ok(Output::exited(0, "", ""));
+        }
+        self.inner.run(command)
+    }
+}
+
+#[test]
+fn the_table_of_timeshift_is_read() {
+    let found = super::parse_list(&fixture("timeshift-list"));
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[2].name, "2026-12-10_03-04-23");
+    assert_eq!(found[2].tags, "daily");
+    assert!(found[2].is_axiom(), "{}", found[2].comment);
+}
+
+#[test]
+fn a_system_on_btrfs_is_snapshotted_in_btrfs_mode_and_pruned_by_the_list() {
+    let w = World::new();
+    configured(&w);
+    let runner = OnBtrfs {
+        inner: &w.bench.runner,
+        names: Mutex::new(
+            (6..10)
+                .map(|d| {
+                    (
+                        format!("2026-12-0{d}_03-00-00"),
+                        "axiom nightly x".to_owned(),
+                    )
+                })
+                .collect(),
+        ),
+        calls: Mutex::new(Vec::new()),
+    };
+    // The space is looked for on the system disk.
+    let root = w.bench.paths.root().display().to_string();
+    for flag in ["-Pk", "-Pi"] {
+        w.bench.route(
+            &format!("df {flag} -- {root}"),
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 243000000 1000 200000000 1% /\n",
+        );
+    }
+    let env = w.env(&runner, NOW, berlin());
+    snapshot(&env, &w.settings, &w.lock()).unwrap();
+
+    let conf = w.bench.read("etc/timeshift/timeshift.json");
+    assert!(conf.contains(r#""btrfs_mode": "true""#), "{conf}");
+    assert!(conf.contains(r#""backup_device_uuid": "sys-uuid""#));
+    assert!(conf.contains(r#""include_btrfs_home_for_backup": "true""#));
+    let left = runner.names.lock().unwrap().len();
+    assert_eq!(left, 3, "three daily ones are kept");
+    assert!(
+        w.bench
+            .read("var/lib/axiom/last-successful-snapshot")
+            .contains("name=2026-12-10_03-04-23")
+    );
 }

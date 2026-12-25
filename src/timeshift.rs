@@ -32,6 +32,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// The last snapshot that was made and checked.
+pub(crate) const MARKER: &str = "last-successful-snapshot";
 /// Comment prefix of AXIOM's snapshots.
 pub const COMMENT_PREFIX: &str = "axiom nightly";
 /// Default of `TIMESHIFT_CREATE_LIMIT_MINUTES`.
@@ -58,6 +60,8 @@ const MIN_FREE_GIB_DEFAULT: u64 = 20;
 pub struct Settings {
     /// `TIMESHIFT_ENABLED`; `None` = on if Timeshift is installed and set up.
     pub enabled: Option<bool>,
+    /// `TIMESHIFT_MODE = "rsync"`: stay with rsync also on a Btrfs system.
+    pub rsync_only: bool,
     /// Daily snapshots kept (at least 1).
     pub keep_daily: u32,
     /// Weekly snapshots kept (0 = none; Sundays are like other days).
@@ -105,6 +109,7 @@ impl Settings {
         };
         Self {
             enabled: config.flag("TIMESHIFT_ENABLED"),
+            rsync_only: config.text("TIMESHIFT_MODE") == Some("rsync"),
             keep_daily: count("TIMESHIFT_KEEP_DAILY").unwrap_or(KEEP_DAILY_DEFAULT),
             keep_weekly: count("TIMESHIFT_KEEP_WEEKLY").unwrap_or(KEEP_WEEKLY_DEFAULT),
             snapshot_dir: config.text("TIMESHIFT_SNAPSHOT_DIR").map_or_else(
@@ -127,6 +132,7 @@ impl Settings {
     pub fn defaults(paths: &Paths) -> Self {
         Self {
             enabled: None,
+            rsync_only: false,
             keep_daily: KEEP_DAILY_DEFAULT,
             keep_weekly: KEEP_WEEKLY_DEFAULT,
             snapshot_dir: paths.backup_mount().join("timeshift/snapshots"),
@@ -142,6 +148,69 @@ impl Settings {
     pub fn enabled(&self, paths: &Paths, installed: bool) -> bool {
         self.enabled
             .unwrap_or_else(|| installed && paths.timeshift_conf().is_file())
+    }
+}
+
+/// The system disk, if Timeshift is to use its Btrfs mode (V-383).
+pub(crate) fn layout(env: &Env<'_>, settings: &Settings) -> Option<crate::btrfs::Root> {
+    if settings.rsync_only {
+        None
+    } else {
+        crate::btrfs::root_layout(env.runner)
+    }
+}
+
+/// The snapshots in the table of `timeshift --list`. In Btrfs mode they are
+/// subvolumes on a disk that is only mounted while Timeshift runs.
+#[must_use]
+pub fn parse_list(text: &str) -> Vec<Snapshot> {
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.next()?.parse::<u32>().ok()?;
+            let name = words.find(|w| *w != ">").filter(|w| is_snapshot_name(w))?;
+            let mut tags = Vec::new();
+            let mut comment = Vec::new();
+            for word in words {
+                match word {
+                    "O" | "B" | "H" | "M" if comment.is_empty() => {}
+                    "D" if comment.is_empty() => tags.push("daily"),
+                    "W" if comment.is_empty() => tags.push("weekly"),
+                    other => comment.push(other),
+                }
+            }
+            Some(Snapshot {
+                name: name.to_owned(),
+                comment: comment.join(" "),
+                tags: tags.join(" "),
+                complete: true,
+            })
+        })
+        .collect()
+}
+
+/// The snapshots, wherever this mode keeps them.
+pub(crate) fn snapshots(
+    env: &Env<'_>,
+    settings: &Settings,
+    btrfs: bool,
+) -> std::io::Result<Vec<Snapshot>> {
+    if !btrfs {
+        return read_snapshots(&settings.snapshot_dir);
+    }
+    let list = Command::new("timeshift", &["--list", "--scripted"], LIST_LIMIT);
+    let output = env
+        .runner
+        .run(&list)
+        .map_err(|e| std::io::Error::other(e.message().to_owned()))?;
+    let found = parse_list(&output.stdout);
+    // Status 1 is what an empty list ends with.
+    match status_number(&output) {
+        0 => Ok(found),
+        1 if found.is_empty() && output.stdout.contains("Status : OK") => Ok(found),
+        code => Err(std::io::Error::other(format!(
+            "timeshift --list ended with status {code}"
+        ))),
     }
 }
 
@@ -337,7 +406,7 @@ pub fn snapshot(env: &Env<'_>, settings: &Settings, lock: &MaintenanceLock) -> R
 fn snapshot_pausing(
     env: &Env<'_>,
     settings: &Settings,
-    _lock: &MaintenanceLock,
+    lock: &MaintenanceLock,
     sleep: impl FnMut(Duration),
 ) -> Result<()> {
     let comment = format!("{COMMENT_PREFIX} {}", env.comment_run_id());
@@ -350,13 +419,24 @@ fn snapshot_pausing(
     } else {
         "D"
     };
-    let mount = env.paths.backup_mount();
     let failure = |created: Option<String>| Failure {
         env,
         created,
         kernel: None,
     };
-    if let Err(message) = storage::require_mountpoint(env.runner, &mount) {
+    let root = layout(env, settings);
+    if let Some(root) = &root {
+        config::follow_layout(env, settings, root, lock)
+            .map_err(|e| failure(None).fail(e.message()))?;
+    }
+    let btrfs = root.is_some();
+    // Btrfs snapshots lie on the system disk.
+    let mount = if btrfs {
+        env.paths.root().to_path_buf()
+    } else {
+        env.paths.backup_mount()
+    };
+    if !btrfs && let Err(message) = storage::require_mountpoint(env.runner, &mount) {
         env.logger.error(&message);
         return Err(failure(None).fail(&format!(
             "the backup disk {} is not mounted",
@@ -388,7 +468,16 @@ fn snapshot_pausing(
         ],
         settings.create_limit,
     );
-    let output = create_with_retries(env, settings, &create, sleep)?;
+    // The system disk needs no look whether it is mounted.
+    let disk = (!btrfs).then_some(mount.as_path());
+    let output = create_with_retries(
+        env,
+        settings,
+        disk.unwrap_or(&mount),
+        disk.is_some(),
+        &create,
+        sleep,
+    )?;
     if let Some(reason) = stopped_reason(settings.create_limit, &output) {
         return Err(failure(None).fail(&format!("timeshift --create {reason}")));
     }
@@ -397,7 +486,7 @@ fn snapshot_pausing(
         return Err(failure(None).fail(&format!("timeshift --create ended with status {code}")));
     }
     // Status 0 is checked on disk: the snapshot with this run's comment must exist.
-    let Ok(snapshots) = read_snapshots(&settings.snapshot_dir) else {
+    let Ok(snapshots) = snapshots(env, settings, btrfs) else {
         return Err(failure(None).fail("the snapshot directory cannot be read after the snapshot"));
     };
     let Some(created) = snapshots
@@ -414,7 +503,16 @@ fn snapshot_pausing(
         "Timeshift snapshot {name} created in {}s.",
         output.elapsed.as_secs()
     ));
-    prune(env, settings, &snapshots, &name)
+    // The monitor cannot look into a Btrfs that is not mounted.
+    let marker = format!("name={name}\nfinished_at={}\n", env.now);
+    if let Err(error) = crate::fsutil::write_atomic(
+        &env.paths.state_dir().join(MARKER),
+        marker.as_bytes(),
+        0o600,
+    ) {
+        env.logger.warn(error.message());
+    }
+    prune(env, settings, btrfs, &snapshots, &name)
 }
 
 /// Runs `timeshift --create` and tries again after a failure (V-115): a crash
@@ -429,10 +527,11 @@ fn snapshot_pausing(
 fn create_with_retries(
     env: &Env<'_>,
     settings: &Settings,
+    mount: &Path,
+    separate: bool,
     create: &Command,
     sleep: impl FnMut(Duration),
 ) -> Result<Output> {
-    let mount = env.paths.backup_mount();
     let minimum_kib = settings.min_free_gib.saturating_mul(1_048_576);
     let mut kernel_log: Option<String> = None;
     let mut problems: Vec<String> = Vec::new();
@@ -441,8 +540,13 @@ fn create_with_retries(
         tried = number;
         if number > 1 {
             // The disk may be the reason: look again before the new attempt.
-            let disk = storage::require_mountpoint(env.runner, &mount).and_then(|()| {
-                storage::require_available_space(env.runner, &mount, minimum_kib, 10_000)
+            let disk = if separate {
+                storage::require_mountpoint(env.runner, mount)
+            } else {
+                Ok(())
+            }
+            .and_then(|()| {
+                storage::require_available_space(env.runner, mount, minimum_kib, 10_000)
             });
             if let Err(message) = disk {
                 env.logger.error(&message);
@@ -621,7 +725,13 @@ pub(crate) fn kernel_excerpt_since(env: &Env<'_>, minutes: u64) -> String {
 /// Keeps the newest `keep_daily` daily and `keep_weekly` weekly AXIOM
 /// snapshots and `new`; deletes the other AXIOM snapshots. Snapshots
 /// without the AXIOM comment are never touched.
-fn prune(env: &Env<'_>, settings: &Settings, snapshots: &[Snapshot], new: &str) -> Result<()> {
+fn prune(
+    env: &Env<'_>,
+    settings: &Settings,
+    btrfs: bool,
+    all: &[Snapshot],
+    new: &str,
+) -> Result<()> {
     let failure = Failure {
         env,
         created: Some(new.to_owned()),
@@ -629,7 +739,7 @@ fn prune(env: &Env<'_>, settings: &Settings, snapshots: &[Snapshot], new: &str) 
     };
     let (mut daily, mut weekly) = (0, 0);
     let mut remove = Vec::new();
-    for snapshot in snapshots.iter().rev().filter(|s| s.is_axiom()) {
+    for snapshot in all.iter().rev().filter(|s| s.is_axiom()) {
         let mut keep = snapshot.name == new;
         let has_tag = |tag: &str| snapshot.tags.split(' ').any(|t| t == tag);
         if has_tag("daily") && daily < settings.keep_daily {
@@ -662,7 +772,12 @@ fn prune(env: &Env<'_>, settings: &Settings, snapshots: &[Snapshot], new: &str) 
                 "timeshift --delete {name} ended with status {code}"
             )));
         }
-        if settings.snapshot_dir.join(name).exists() {
+        let still_there = if btrfs {
+            snapshots(env, settings, true).map_or(true, |s| s.iter().any(|s| s.name == name))
+        } else {
+            settings.snapshot_dir.join(name).exists()
+        };
+        if still_there {
             return Err(failure.fail(&format!(
                 "timeshift --delete {name} reported success, but the snapshot is still there"
             )));
