@@ -62,14 +62,46 @@ fn counters(root: &Path) -> BTreeMap<String, u64> {
     found.insert("net.out".to_owned(), sent);
     for line in text(&root.join("proc/diskstats")).lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
+        let number = |at: usize| fields.get(at).and_then(|v| v.parse::<u64>().ok());
         if let Some(name) = fields.get(2)
             && root.join("sys/block").join(name).join("device").exists()
-            && let Some(busy) = fields.get(12).and_then(|v| v.parse().ok())
         {
-            found.insert(format!("busy.{name}"), busy);
+            if let Some(busy) = number(12) {
+                found.insert(format!("busy.{name}"), busy);
+            }
+            // Reads and writes done, and the milliseconds they took.
+            if let (Some(reads), Some(read_ms), Some(writes), Some(write_ms)) =
+                (number(3), number(6), number(7), number(10))
+            {
+                found.insert(format!("done.{name}"), reads + writes);
+                found.insert(format!("took.{name}"), read_ms + write_ms);
+            }
+        }
+    }
+    for (kind, key) in PRESSURES {
+        if let Some(waited) = waited(&root.join("proc/pressure").join(kind)) {
+            found.insert(key.to_owned(), waited);
         }
     }
     found
+}
+
+const PRESSURES: [(&str, &str); 3] = [("cpu", "psi.cpu"), ("memory", "psi.mem"), ("io", "psi.io")];
+
+/// Microseconds in which at least one task waited, from a pressure file.
+fn waited(file: &Path) -> Option<u64> {
+    text(file)
+        .lines()
+        .find_map(|l| l.strip_prefix("some "))?
+        .split_whitespace()
+        .find_map(|f| f.strip_prefix("total="))?
+        .parse()
+        .ok()
+}
+
+/// Microseconds waited as percent of the time.
+fn percent_waited(microseconds: f64, seconds: f64) -> f64 {
+    (microseconds / seconds / 10_000.0).min(100.0)
 }
 
 /// Percent and rates from two readings `seconds` apart.
@@ -100,8 +132,36 @@ fn rates(
                 found.push((key.clone(), value / seconds / 10_000.0));
             } else if key.starts_with("c.io:") {
                 found.push((key.clone(), value / seconds));
+            } else if key.starts_with("psi.") {
+                found.push((key.clone(), percent_waited(value, seconds)));
             }
         }
+    }
+    // Of a container what it waited for most: processor, memory or disks.
+    let mut most: BTreeMap<&str, f64> = BTreeMap::new();
+    for key in new.keys() {
+        if let Some(rest) = key.strip_prefix("c.psi.")
+            && let Some((_, name)) = rest.split_once(':')
+            && let Some(value) = step(key)
+        {
+            let so_far = most.entry(name).or_default();
+            *so_far = so_far.max(percent_waited(value, seconds));
+        }
+    }
+    found.extend(most.into_iter().map(|(n, v)| (format!("c.psi:{n}"), v)));
+    // The slowest disk: milliseconds per read or write.
+    let slowest = new
+        .keys()
+        .filter_map(|k| k.strip_prefix("done."))
+        .filter_map(|disk| {
+            let done = step(&format!("done.{disk}"))?;
+            (done > 0.0).then(|| step(&format!("took.{disk}")).map(|ms| ms / done))?
+        })
+        .fold(None, |most: Option<f64>, ms| {
+            Some(most.map_or(ms, |m| m.max(ms)))
+        });
+    if let Some(ms) = slowest {
+        found.push(("disk.wait".to_owned(), ms));
     }
     let busiest = new
         .keys()
@@ -265,6 +325,11 @@ fn containers(
                 .sum();
             counters.insert(format!("c.io:{name}"), bytes);
         }
+        for (kind, _) in PRESSURES {
+            if let Some(waited) = waited(&group.join(format!("{kind}.pressure"))) {
+                counters.insert(format!("c.psi.{kind}:{name}"), waited);
+            }
+        }
     }
     values
 }
@@ -321,6 +386,11 @@ mod tests {
             ("cpu.wait".to_owned(), 10),
             ("net.in".to_owned(), 5000),
             ("busy.sda".to_owned(), 100),
+            ("done.sda".to_owned(), 10),
+            ("took.sda".to_owned(), 50),
+            ("psi.io".to_owned(), 0),
+            ("c.psi.cpu:app".to_owned(), 0),
+            ("c.psi.io:app".to_owned(), 0),
         ]);
         let new = BTreeMap::from([
             ("cpu.all".to_owned(), 2000),
@@ -328,6 +398,11 @@ mod tests {
             ("cpu.wait".to_owned(), 30),
             ("net.in".to_owned(), 11_000),
             ("busy.sda".to_owned(), 30_100),
+            ("done.sda".to_owned(), 110),
+            ("took.sda".to_owned(), 450),
+            ("psi.io".to_owned(), 6_000_000),
+            ("c.psi.cpu:app".to_owned(), 600_000),
+            ("c.psi.io:app".to_owned(), 1_200_000),
         ]);
         let shown = |v: Vec<(String, f64)>| {
             v.into_iter()
@@ -336,7 +411,15 @@ mod tests {
         };
         assert_eq!(
             shown(rates(&old, &new, 60.0)),
-            ["cpu=25.0", "iowait=2.0", "net.in=100.0", "disk.busy=50.0"]
+            [
+                "cpu=25.0",
+                "iowait=2.0",
+                "net.in=100.0",
+                "psi.io=10.0",
+                "c.psi:app=2.0",
+                "disk.wait=4.0",
+                "disk.busy=50.0"
+            ]
         );
         assert!(rates(&new, &old, 60.0).is_empty());
     }

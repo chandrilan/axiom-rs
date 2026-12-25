@@ -151,7 +151,8 @@ pub fn near(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
     }))
 }
 
-/// `res-long.json`: the last week in hours and every day.
+/// `res-long.json`: the last two weeks in hours (the one before for comparing)
+/// and every day.
 ///
 /// # Errors
 /// The database cannot be read.
@@ -159,7 +160,7 @@ pub fn far(env: &Env<'_>, store: &Store) -> Result<Value> {
     let hour = env.now - env.now.rem_euclid(HOUR);
     Ok(json!({
         "at": env.now,
-        "week": range(store, hour - 7 * DAY + HOUR, HOUR, 168)?,
+        "week": range(store, hour - 14 * DAY + HOUR, HOUR, 336)?,
         "days": days(store)?,
     }))
 }

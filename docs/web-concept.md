@@ -40,8 +40,7 @@ The nine sections stand (V-388). Still to come in them:
 | Temperatures | every sensor, fans | no | hottest processor and disk | 1 |
 | Disk read and written, busy | yes | yes (`io.stat`) | server busy; per service | 1 |
 | Network of the server | yes | | yes | 1 |
-| Pressure (`/proc/pressure`): time waited for processor, memory, I/O | yes | yes | no | 2 |
-| Disk latency, free inodes | yes | | no | 2 |
+| Free inodes | yes | | no | 2 |
 | Largest processes (name only, never arguments) | yes | | no | 2 |
 | Seconds (rolling file, about 24 hours) | yes | yes | no | 2 |
 | Network per container | | yes | no | last |
@@ -52,10 +51,6 @@ One value per minute stays for good, with average and peak. Sources are cgroup f
 
 | What | How |
 |------|-----|
-| Events marked on the curves | backup, update, restart, disturbance |
-| Comparison | yesterday or last week as a faint second line |
-| Link to a moment | range, cursor and chosen container stand in the address; alert messages carry it |
-| Pressure | see the measurements above |
 | The Pi | its own curves, temperatures and disk, its values sent along with its state (taken from V-348) |
 | Curves as CSV | only if it stays small: the values the page already shows, saved as a file |
 | Warning from the trend | before a disk, swap or memory runs out; in the monitor |
@@ -79,6 +74,6 @@ The former list "later" is part of this rebuild (operator 2026-12-25), each item
 
 ## Stages
 
-2. Seconds, processes, pressure, event marks, comparison.
+2. Seconds, processes.
 3. One page per service; live logs behind the second lock (V-325).
 4. The Pi, the warning from the trend.
