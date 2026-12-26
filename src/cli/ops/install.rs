@@ -130,6 +130,9 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
             }
         }
     }
+    for name in crate::setup::unknown_multipath_names(paths, services.runner.as_ref()) {
+        services.logger.warn(&format!("/etc/multipath.conf names the disk \"{name}\", but no connected disk has that name: it gets no mapping. Read the names once the udev rule is there (\"USB disks of a Btrfs mirror\" in docs/operations.md)."));
+    }
     if crate::setup::usb_rule_missing(paths) {
         services.logger.warn("/etc/multipath.conf allows USB disks, but the udev rule for them is missing: a boot can mount the raw disks instead of the mappings. \"sudo axiom setup\" writes it.");
     }

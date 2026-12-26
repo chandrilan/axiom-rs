@@ -2,6 +2,7 @@
 
 use crate::config::{CONFIG_VERSION, Config, Kind, SCHEMA};
 use crate::error::{Error, Result};
+use crate::exec::{Command, Runner};
 use crate::fsutil::{self, OwnerCheck};
 use crate::lists::{self, List};
 use crate::lock::Locks;
@@ -11,22 +12,68 @@ use crate::roles::{Role, Roles};
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
 /// The udev rule for USB disks under `dm-multipath` (V-413).
 const USB_RULE: &str = include_str!("../assets/udev/59-axiom-multipath-usb.rules");
 const USB_RULE_FILE: &str = "etc/udev/rules.d/59-axiom-multipath-usb.rules";
 
+fn multipath_conf(paths: &Paths) -> String {
+    fs::read_to_string(paths.root().join("etc/multipath.conf")).unwrap_or_default()
+}
+
+fn allows_usb(conf: &str) -> bool {
+    conf.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("allow_usb_devices")
+            && words.next().is_some_and(|w| w.trim_matches('"') == "yes")
+    })
+}
+
 /// `/etc/multipath.conf` lets USB disks in, and the rule that goes with it
 /// is not there.
 #[must_use]
 pub fn usb_rule_missing(paths: &Paths) -> bool {
-    let conf = fs::read_to_string(paths.root().join("etc/multipath.conf")).unwrap_or_default();
-    let usb = conf.lines().any(|line| {
-        let mut words = line.split_whitespace();
-        words.next() == Some("allow_usb_devices")
-            && words.next().is_some_and(|w| w.trim_matches('"') == "yes")
+    allows_usb(&multipath_conf(paths)) && !paths.root().join(USB_RULE_FILE).exists()
+}
+
+/// The disk names `/etc/multipath.conf` lists for USB disks that no connected
+/// disk has (V-452): such a disk gets no mapping. The name is asked of udev,
+/// so it is the one the rules of this machine give.
+#[must_use]
+pub fn unknown_multipath_names(paths: &Paths, runner: &dyn Runner) -> Vec<String> {
+    let conf = multipath_conf(paths);
+    if !allows_usb(&conf) {
+        return Vec::new();
+    }
+    let listed = conf.lines().filter_map(|line| {
+        let name = line.trim().strip_prefix("wwid")?.trim().trim_matches('"');
+        (!name.is_empty() && !name.contains('*')).then(|| name.to_owned())
     });
-    usb && !paths.root().join(USB_RULE_FILE).exists()
+    let found: Vec<String> = fs::read_dir(paths.root().join("sys/block"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("sd"))
+        .filter_map(|disk| {
+            let device = format!("/dev/{disk}");
+            let args = ["info", "-q", "property", "--property=ID_SERIAL", "--value"];
+            let mut args = args.to_vec();
+            args.push(&device);
+            let command = Command::new("udevadm", &args, Duration::from_mins(1));
+            let out = runner
+                .run(&command)
+                .ok()
+                .filter(crate::exec::Output::success)?;
+            Some(out.stdout.trim().to_owned())
+        })
+        .collect();
+    // Without any answer nothing can be said.
+    if found.is_empty() {
+        return Vec::new();
+    }
+    listed.filter(|name| !found.contains(name)).collect()
 }
 
 /// Writes the rule where it is missing; `true` if it was written, so that

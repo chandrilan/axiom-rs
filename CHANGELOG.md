@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Storage:** `axiom check` warns when a disk name in `/etc/multipath.conf` matches no connected disk; the manual reads the names only after the udev rule is there (V-452).
+
 ## 0.28.1 (2026-12-26)
 
 ### Changed

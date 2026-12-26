@@ -436,3 +436,21 @@ fn the_udev_rule_for_usb_disks_is_written_once_multipath_allows_them() {
     // It has to run before the rule of multipath.
     assert!(USB_RULE_FILE.rsplit('/').next().unwrap() < "60-multipath.rules");
 }
+
+#[test]
+fn a_name_in_multipath_conf_that_no_disk_has_is_named() {
+    let bench = Bench::new();
+    bench.write(
+        "etc/multipath.conf",
+        "defaults {\n allow_usb_devices yes\n}\nblacklist {\n wwid \".*\"\n}\nblacklist_exceptions {\n wwid \"ENCLOSURE_A-0:0\"\n wwid \"ST_OLD\"\n}\n",
+    );
+    let ask = "udevadm info -q property --property=ID_SERIAL --value /dev/sda";
+    // Nothing is said without a disk to ask.
+    assert!(unknown_multipath_names(&bench.paths, &bench.runner).is_empty());
+    bench.write("sys/block/sda/size", "1");
+    bench.route(ask, "ENCLOSURE_A-0:0\n");
+    assert_eq!(
+        unknown_multipath_names(&bench.paths, &bench.runner),
+        ["ST_OLD"]
+    );
+}
