@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- Every backup keeps the installed program beside it (`server-backup/axiom-binary`, and on the data disk beside the second system copy): a restore needs no download (V-429).
+
 ### Changed
 
 - During the backup the login service in front of the cockpit keeps running, like the proxy: the cockpit can be opened while the services are down (V-428).

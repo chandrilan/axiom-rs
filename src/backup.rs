@@ -1347,6 +1347,10 @@ impl<'a> Backup<'a> {
         // meaning the newest archive of the data.
         // V-398: inside the archive, so that it says what it was taken from.
         crate::systemdisk::layout::record(self.env, &self.lists.targets);
+        // V-429: beside the repository.
+        if let Some(beside) = Path::new(self.settings.repository.trim_end_matches('/')).parent() {
+            crate::systemdisk::copy::keep_binary(self.env, beside);
+        }
         let (status, made) = self.system_archive();
         create = create.max(status);
         created.extend(made);

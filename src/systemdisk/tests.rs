@@ -304,3 +304,34 @@ fn without_btrfs_below_the_system_no_copy_is_made() {
     copy::run(&env);
     assert!(!bench.paths.root().join(copy::SOURCE).exists());
 }
+
+#[test]
+fn the_program_lies_beside_the_backup() {
+    // V-429
+    let b = Bench::new();
+    let dir = b.paths.root().join("backup");
+    std::fs::create_dir_all(&dir).unwrap();
+    let facts = crate::record::Facts::from_env(&b.paths);
+    let env = crate::job::Env {
+        paths: &b.paths,
+        runner: &b.runner,
+        logger: &b.logger,
+        notify: &b.notify,
+        history: None,
+        facts: &facts,
+        now: 0,
+        zone: jiff::tz::TimeZone::UTC,
+        nightly_run_id: None,
+        aio: false,
+    };
+    crate::systemdisk::copy::keep_binary(&env, &dir);
+    assert!(!dir.join("axiom-binary").exists(), "nothing installed");
+    for version in ["one", "two"] {
+        b.write("usr/local/bin/axiom", version);
+        crate::systemdisk::copy::keep_binary(&env, &dir);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("axiom-binary")).unwrap(),
+            version
+        );
+    }
+}

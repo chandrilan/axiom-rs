@@ -254,6 +254,7 @@ fn copy(env: &Env<'_>) -> Result<Option<String>> {
         .strftime("%Y%m%d_%H%M%S")
         .to_string();
     let (here, there) = (source.join(&stamp), destination.join(&stamp));
+    keep_binary(env, &data);
     crate::fsutil::create_private_dir(&here)?;
     crate::fsutil::create_private_dir(&there)?;
     if let Err(error) = fill(env, &pieces, &source, &destination, &stamp) {
@@ -273,6 +274,27 @@ fn copy(env: &Env<'_>) -> Result<Option<String>> {
         delete(env.runner, set)?;
     }
     Ok(Some(there.display().to_string()))
+}
+
+/// The name of the program beside a backup.
+pub const BINARY: &str = "axiom-binary";
+
+/// V-429: the installed program beside a backup, so that a restore needs no
+/// download and fits what it restores. A failure is a warning.
+pub fn keep_binary(env: &Env<'_>, dir: &Path) {
+    let Ok(program) = std::fs::read(env.paths.root().join("usr/local/bin/axiom")) else {
+        return;
+    };
+    let file = dir.join(BINARY);
+    if std::fs::read(&file).is_ok_and(|there| there == program) {
+        return;
+    }
+    if let Err(error) = crate::fsutil::write_atomic(&file, &program, 0o755) {
+        env.logger.warn(&format!(
+            "Cannot keep a copy of AXIOM as {}: {error}.",
+            file.display()
+        ));
+    }
 }
 
 /// The copy of this night. A failure is a warning: the backup itself stands.
