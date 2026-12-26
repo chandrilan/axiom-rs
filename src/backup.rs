@@ -44,13 +44,15 @@ const EMERGENCY_KEEP_MONTHLY: u32 = 3;
 const REPOSITORY_ID: &str = "aio-borg";
 /// The series of the system archive (V-096).
 const SYSTEM_ARCHIVE: &str = "system-disk";
-const EXCLUDES: [&str; 5] = [
+const EXCLUDES: [&str; 6] = [
     "*/.cache/tealdeer",
     "*/.local/share/tldr",
     "/home/backup-puller/backup",
     // Logs of all stacks (V-037); `sh:` keeps `*` inside one directory level.
     "sh:/opt/docker/*/log",
     "/opt/docker/caddy/not-cs-log",
+    // The copy of the system on a data disk (V-421).
+    "*/.axiom-system",
 ];
 
 /// The repository is shared with AIO (V-121): wait for the other writer's Borg
@@ -1229,6 +1231,10 @@ impl<'a> Backup<'a> {
             if self.restore_services(false) {
                 self.safe.set(true);
             }
+        }
+        // V-421: with the services back; beside the backup, not part of it.
+        if outcome.is_ok() {
+            crate::systemdisk::copy::run(self.env);
         }
         outcome
     }
