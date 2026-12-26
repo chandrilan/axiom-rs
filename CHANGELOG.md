@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Fixed
 - **Storage:** A disk that appears after a `degraded` mount was taken for whole, although Btrfs does not write to it; the rejoin never came. (V-379)
 - **Storage:** The scrub after a rejoin reported "FOUND ERRORS" because of the old super block of the returned disk, although everything was repaired, and ran a second time. (V-379)
+- **Storage:** At boot systemd and `axiom storage mount` could mount the same Btrfs twice, one on the other; the scrub and the rejoin then failed. (V-379)
 - **Storage / Monitor:** `system` chunks without a mirror are seen and mirrored, too. (V-378, V-379)
 
 ### Internal
