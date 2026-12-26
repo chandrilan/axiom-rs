@@ -351,6 +351,69 @@ fn world(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     Ok(Value::Object(spans))
 }
 
+/// Fewer than this in one hour is never unusual: requests, failed ones, bytes.
+const FLOOR: [i64; 3] = [500, 100, 500_000_000];
+/// How far above the highest usual hour it has to be.
+const ABOVE: i64 = 3;
+/// Days that make up "usual", and how many must have been recorded.
+const USUAL: i64 = 14;
+const KNOWN: i64 = 7;
+
+/// Hours of the last day in which a service had far more requests, failed
+/// ones or sent bytes from outside than ever at that time of day in the two
+/// weeks before (V-388). Per service and kind the highest hour.
+fn unusual(env: &Env<'_>, store: &Store) -> Result<Value> {
+    let now = env.now / 3600;
+    let first: Option<i64> = store
+        .db
+        .query_row("SELECT MIN(t) FROM agg", [], |row| row.get(0))
+        .map_err(failed)?;
+    let Some(first) = first.map(|t| t / 3600) else {
+        return Ok(Value::Null);
+    };
+    // Too new to know what is usual.
+    if now - first < (KNOWN + 1) * 24 {
+        return Ok(Value::Null);
+    }
+    let mut hours: BTreeMap<String, BTreeMap<i64, [i64; 3]>> = BTreeMap::new();
+    for row in rows(
+        store,
+        "SELECT stack, t / 3600, SUM(n), SUM(CASE verdict WHEN 'failed' THEN n ELSE 0 END),
+                SUM(bytes) FROM agg WHERE t >= ?1 AND src != 'server' GROUP BY 1, 2",
+        &[&((now - (USUAL + 2) * 24) * 3600)],
+        5,
+    )? {
+        hours
+            .entry(row[0].as_str().unwrap_or("").to_owned())
+            .or_default()
+            .insert(
+                row[1].as_i64().unwrap_or(0),
+                [2, 3, 4].map(|i| row[i].as_i64().unwrap_or(0)),
+            );
+    }
+    let mut found = Vec::new();
+    for (stack, seen) in &hours {
+        for (kind, name) in ["requests", "failed", "bytes"].into_iter().enumerate() {
+            let highest = (now - 23..=now)
+                .filter_map(|hour| {
+                    let n = seen.get(&hour)?[kind];
+                    // The same time of day, an hour to each side.
+                    let usual = (1..=USUAL)
+                        .flat_map(|day| (-1..=1).map(move |by| hour - day * 24 + by))
+                        .filter_map(|h| seen.get(&h).map(|x| x[kind]))
+                        .max()
+                        .unwrap_or(0);
+                    (n >= FLOOR[kind] && n > usual * ABOVE).then_some((n, hour * 3600, usual))
+                })
+                .max();
+            if let Some((n, at, usual)) = highest {
+                found.push(json!([stack, name, at, n, usual]));
+            }
+        }
+    }
+    Ok(Value::Array(found))
+}
+
 /// What one country did in one range.
 #[derive(Default)]
 struct Land {
@@ -547,7 +610,7 @@ fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,
         "all": times(store, "'all'", start)?,
         "played": played(env, store, seen)?, "world": world(env, store, seen)?,
-        "lands": lands(env, store, seen)?,
+        "lands": lands(env, store, seen)?, "unusual": unusual(env, store)?,
         "logs": log.logs, "unread": log.unread, "unknown": log.unknown,
     }))
 }
@@ -705,4 +768,54 @@ pub(super) fn boot_time(root: &Path) -> Option<i64> {
         .trim()
         .parse()
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    #[test]
+    fn an_hour_far_above_the_usual_of_that_time_of_day_is_unusual() {
+        let b = Bench::new();
+        let store = Store::open(&b.paths.state_dir().join("web.db")).unwrap();
+        let zone = jiff::tz::TimeZone::UTC;
+        let settings = crate::web::Settings::default();
+        let now = 1_798_023_600;
+        let env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        let add = |t: i64, stack: &str, src: &str, n: i64| {
+            store
+                .db
+                .execute(
+                    "INSERT INTO agg VALUES (?1,?2,?3,'ok',?4,0)",
+                    params![t, stack, src, n],
+                )
+                .unwrap();
+        };
+        // Without a week of history nothing is said.
+        add(now - 3600, "blog", "browser", 5000);
+        assert_eq!(unusual(&env, &store).unwrap(), Value::Null);
+        for day in 1..=10 {
+            add(now - day * DAY - 3600, "blog", "browser", 1000);
+            // Busy every night: usual, however many.
+            add(now - day * DAY - 7200, "sync", "app", 9000);
+        }
+        add(now - 7200, "sync", "app", 9500);
+        // The server asking itself does not count.
+        add(now - 300, "own", "server", 90_000);
+        assert_eq!(
+            unusual(&env, &store).unwrap(),
+            json!([["blog", "requests", (now - 3600) / 3600 * 3600, 5000, 1000]])
+        );
+    }
 }

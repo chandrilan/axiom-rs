@@ -65,8 +65,8 @@ The former list "later" is part of this rebuild (operator 2026-12-25), each item
 |---------|------------|
 | Overview | the order of the sections and the logos of the services; a weekly report as a message |
 | Resources | all temperatures and fans, the network |
-| Services | per service: domains, protection, networks and mounts, rights of the containers, what fails when one part fails, slow queries, end of support of the database, release notes before an update, versions that may be hidden |
-| Traffic | unusual traffic, single devices at home |
+| Services | per service: domains, protection, networks and mounts, rights of the containers, what fails when one part fails, slow queries, versions that may be hidden |
+| Traffic | single devices at home |
 | Storage | what can be cleaned up |
 | Backup | what the backup covers, the Borg disk per series |
 | Security | logins at the login service |

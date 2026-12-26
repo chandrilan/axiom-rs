@@ -47,7 +47,13 @@ const outside = D => {
   put('olist', by.size ? [...by].map(([id, kinds]) => h('li', {}, h('b', {}, id === 'server' ? 'The server itself' : nice(id)), h('div', { class: 'outs' }, [...kinds].sort((a, b) => b[1].most - a[1].most).map(([k, x]) => h('span', { title: x.lands.map(land).join(', ') }, h('b', {}, KINDS[k]), ` ${num(x.now)}`, h('small', {}, tr`up to ${num(x.most)} in 24 h` + (x.lands.length ? ' · ' + x.lands.slice(0, 3).map(land).join(', ') + (x.lands.length > 3 ? ` +${x.lands.length - 3}` : '') : ''))))))) : h('li', {}, 'No connection was seen yet.'));
 };
 AX.world = world;
-AX.on('traffic', D => { world(D); outside(D) });
+const UNUSUAL = { requests: n => tr`${num(n)} requests`, failed: n => tr`${num(n)} failed`, bytes: n => tr`${AX.ui.size(n)} sent` };
+const unusual = D => {
+  const U = D.traffic?.unusual; $('unusualw').hidden = !U; if (!U) return;
+  $('unh').textContent = U.length ? tr`Unusual traffic: ${num(U.length)}` : tr('No unusual traffic');
+  put('unlist', U.map(([id, kind, at, n, usual]) => h('li', {}, h('span', {}, h('b', {}, nice(id)), h('small', {}, AX.ui.stamp(at))), h('span', { class: 'new' }, UNUSUAL[kind](n) + ' · ' + tr`usually at most ${kind === 'bytes' ? AX.ui.size(usual) : num(usual)}`))));
+};
+AX.on('traffic', D => { world(D); outside(D); unusual(D) });
 document.addEventListener('click', e => { const w = e.target.closest?.('[data-world]')?.dataset.world; if (w === undefined || !AX.ui.data()) return; if (w === 'day' || w === 'week') span = w; else what = +w; world(AX.ui.data()) });
 
 }

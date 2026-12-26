@@ -8,6 +8,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - After the update run `sudo axiom setup --enable-timers` once: the units of the second lock and the feed change. (V-384)
 
 ### New
+- **Web:** Traffic: hours of the last day with far more requests, failures or sent bytes from outside than usual at that time of day. (V-388)
 - **Web:** Open updates of watched software show the first words of the release notes, on the System page and on the page of the service. (V-388)
 - **Web:** Databases and service pages say when the support of a database version ends, and point it out half a year before. (V-388)
 - **Web:** Live logs of every container on the page of its service, read only and behind the second lock; nothing is kept. (V-384)
