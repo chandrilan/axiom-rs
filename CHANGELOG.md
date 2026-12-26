@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.20.0 (2026-12-26)
+
 ### Before the update
 - After the update run `sudo axiom setup --enable-timers` once: the units of the second lock and the feed change. (V-384)
 
@@ -20,6 +22,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** Processor of services and containers is shown as a share of the whole processor, not of one core; memory is written KB, MB, GB (still 1024). (V-384)
 
 ### Fixed
+- **Web:** Power showed about 0.1 W on boards whose counter for the whole platform is not wired; it is used only if it says at least as much as the processor. (V-344)
 - **Storage:** A disk that appears after a `degraded` mount was taken for whole, although Btrfs does not write to it; the rejoin never came. (V-379)
 - **Storage:** The scrub after a rejoin reported "FOUND ERRORS" because of the old super block of the returned disk, although everything was repaired, and ran a second time. (V-379)
 - **Storage:** At boot systemd and `axiom storage mount` could mount the same Btrfs twice, one on the other; the scrub and the rejoin then failed. (V-379)

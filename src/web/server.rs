@@ -405,6 +405,13 @@ fn power(env: &Env<'_>, store: &Store) -> Result<()> {
             *watts.entry(part).or_default() += used as f64 / 1e6 / f64::from(seconds);
         }
     }
+    // Many boards do not wire the counter of the whole platform and it says
+    // next to nothing; it cannot take less than the processor on it.
+    if let (Some(board), Some(cpu)) = (watts.get("power.board"), watts.get("power.cpu"))
+        && board < cpu
+    {
+        watts.remove("power.board");
+    }
     let watts: Vec<(String, f64)> = watts
         .into_iter()
         // More than any processor takes: the counter began anew.
@@ -703,6 +710,24 @@ mod tests {
         zone("intel-rapl:0", "package-0", 580_000_000);
         rig.at(NOW + 120, &Found::default());
         assert_eq!(watts(NOW + 120), [[json!("power.cpu"), json!(10.0)]]);
+        // A platform counter that is not wired is left out, a real one counts.
+        zone("intel-rapl:1", "psys", 0);
+        zone("intel-rapl:0", "package-0", 580_000_000);
+        rig.at(NOW + 180, &Found::default());
+        zone("intel-rapl:1", "psys", 4_000_000);
+        zone("intel-rapl:0", "package-0", 940_000_000);
+        rig.at(NOW + 240, &Found::default());
+        assert_eq!(watts(NOW + 240), [[json!("power.cpu"), json!(6.0)]]);
+        zone("intel-rapl:1", "psys", 724_000_000);
+        zone("intel-rapl:0", "package-0", 300_000_000);
+        rig.at(NOW + 300, &Found::default());
+        assert_eq!(
+            watts(NOW + 300),
+            [
+                [json!("power.board"), json!(12.0)],
+                [json!("power.cpu"), json!(6.0)]
+            ]
+        );
     }
 
     #[test]
