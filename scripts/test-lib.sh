@@ -46,12 +46,13 @@ disks() {
 
 # web_service: one Compose project "web" with data, from a public image.
 web_service() {
-  local try
-  # Either registry may refuse an anonymous pull for a while.
-  for try in 1 2 3 4 5 6 7 8; do
-    docker pull -q public.ecr.aws/docker/library/busybox:stable >/dev/null &&
-      docker tag public.ecr.aws/docker/library/busybox:stable local/busybox && break
-    docker pull -q busybox:stable >/dev/null && docker tag busybox:stable local/busybox && break
+  local try from
+  # Each registry may refuse an anonymous pull for a while (V-412).
+  for try in 1 2 3 4 5; do
+    for from in public.ecr.aws/docker/library mirror.gcr.io/library docker.io/library; do
+      docker pull -q "$from/busybox:stable" >/dev/null &&
+        docker tag "$from/busybox:stable" local/busybox && break 2
+    done
     sleep $((try * 15))
   done
   mkdir -p "$STACK/data"

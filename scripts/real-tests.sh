@@ -79,15 +79,17 @@ PY
 python3 "$WORK/matrix.py" "$WORK/matrix.log" & matrix=$!
 trap 'kill $matrix 2>/dev/null' EXIT
 
-# fetch IMAGE NAME: from public.ecr.aws, which refuses anonymous pulls for a
-# moment at times; afterwards only the local name is used.
+# fetch IMAGE NAME: from the first source that gives it (V-412): each refuses
+# anonymous pulls for a while at times. Afterwards only the local name is used.
 fetch() {
-  local try
-  for try in 1 2 3 4 5 6 7 8; do
-    docker pull -q "public.ecr.aws/docker/library/$1" >/dev/null && break
+  local try from
+  for try in 1 2 3 4 5; do
+    for from in public.ecr.aws/docker/library mirror.gcr.io/library docker.io/library; do
+      docker pull -q "$from/$1" >/dev/null && docker tag "$from/$1" "$2" && return 0
+    done
     sleep $((try * 15))
   done
-  docker tag "public.ecr.aws/docker/library/$1" "$2"
+  return 1
 }
 fetch registry:2 local/registry || exit 1
 fetch busybox:stable local/busybox || exit 1

@@ -22,6 +22,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Internal
 - **Tests:** The failure paths of the updates run (CrowdSec, image care, endpoints, WordPress, AIO backup, health after apt), of the control of AIO and of the Pi scrub are tested. (V-407)
+- **Tests:** The scenarios fetch their images from a second and third registry when one refuses. (V-412)
 
 ## 0.22.0 (2026-12-26)
 
