@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 - **Web:** Resources: a question mark on every chart explains it, and RAM shows how much there is and how much is free.
+- **Web:** Resources: read and written and used space per volume (system, data, backup) as curves. (V-424)
 - **Schedule:** `axiom schedule JOB once HH:MM` moves only the next run of a job, for example tonight's nightly run; `once off` takes it back. (V-420)
 - **Setup:** `axiom setup` writes the udev rule for USB disks under `dm-multipath` where `/etc/multipath.conf` allows them, and `axiom check` warns while it is missing. (V-413)
 - **Storage:** after a rejoin the message names the files without a checksum (`chattr +C`), which a scrub cannot verify. (V-391)

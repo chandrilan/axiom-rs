@@ -125,6 +125,11 @@ pub(super) fn rates(
             found.push((key.to_owned(), bytes / seconds));
         }
     }
+    for key in new.keys().filter(|k| k.starts_with("vol.")) {
+        if let Some(bytes) = step(key) {
+            found.push((key.clone(), bytes / seconds));
+        }
+    }
     for key in new.keys() {
         // Percent of one core, as Docker says it; bytes a second.
         if let Some(value) = step(key) {
@@ -279,6 +284,95 @@ pub(super) fn disks(root: &Path) -> BTreeMap<String, u64> {
         }
     }
     found
+}
+
+/// The volumes of the server that are mounted: the name the page knows them
+/// by, the mount point and the disks or partitions below (V-424).
+fn volumes(
+    root: &Path,
+    mounts: &[(&'static str, String)],
+) -> Vec<(&'static str, String, Vec<String>)> {
+    let table = text(&root.join("proc/mounts"));
+    let entries = |dir: &Path| {
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(std::result::Result::ok)
+    };
+    let mut found = Vec::new();
+    for (name, mount) in mounts {
+        // The last line counts: what was mounted on top.
+        let Some(source) = table.lines().rev().find_map(|line| {
+            let mut fields = line.split_whitespace();
+            let source = fields.next()?;
+            (fields.next()? == mount).then(|| source.strip_prefix("/dev/"))?
+        }) else {
+            continue;
+        };
+        let kernel = source
+            .strip_prefix("mapper/")
+            .and_then(|mapping| {
+                entries(&root.join("sys/block"))
+                    .find(|e| text(&e.path().join("dm/name")).trim() == mapping)
+            })
+            .map_or_else(
+                || source.to_owned(),
+                |e| e.file_name().to_string_lossy().into_owned(),
+            );
+        // A Btrfs over several disks is named by one of them.
+        let members = entries(&root.join("sys/fs/btrfs"))
+            .map(|fs| {
+                entries(&fs.path().join("devices"))
+                    .map(|d| d.file_name().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+            .find(|members| members.contains(&kernel))
+            .unwrap_or_else(|| vec![kernel.clone()]);
+        found.push((*name, mount.clone(), members));
+    }
+    found
+}
+
+/// How full a file system is, as `df` says it.
+fn used_percent(mount: &Path) -> Option<f64> {
+    let stat = rustix::fs::statvfs(mount).ok()?;
+    let used = stat.f_blocks.saturating_sub(stat.f_bfree);
+    let all = used.saturating_add(stat.f_bavail);
+    (all > 0).then(|| real(used) / real(all) * 100.0)
+}
+
+/// What the volumes have read and written, in bytes, and how full they are.
+fn volume_values(
+    root: &Path,
+    mounts: &[(&'static str, String)],
+    counters: &mut BTreeMap<String, u64>,
+) -> Vec<(String, f64)> {
+    let table = text(&root.join("proc/diskstats"));
+    let sectors = |disk: &str| {
+        table.lines().find_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if *fields.get(2)? != disk {
+                return None;
+            }
+            Some((
+                fields.get(5)?.parse::<u64>().ok()?,
+                fields.get(9)?.parse::<u64>().ok()?,
+            ))
+        })
+    };
+    let mut values = Vec::new();
+    for (name, mount, members) in volumes(root, mounts) {
+        for disk in &members {
+            if let Some((read, written)) = sectors(disk) {
+                *counters.entry(format!("vol.read.{name}")).or_insert(0) += read * 512;
+                *counters.entry(format!("vol.write.{name}")).or_insert(0) += written * 512;
+            }
+        }
+        if let Some(percent) = used_percent(&root.join(mount.trim_start_matches('/'))) {
+            values.push((format!("use.{name}"), percent));
+        }
+    }
+    values
 }
 
 /// The cgroup files of every running container (V-384): no program is
@@ -465,6 +559,15 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     new.extend(disks(root));
     let mut values = memory(root);
     values.extend(temperatures(root));
+    let shown = |path: &Path| format!("/{}", path.strip_prefix(root).unwrap_or(path).display());
+    let mut mounts = vec![
+        ("system", "/".to_owned()),
+        ("backup", shown(&env.paths.backup_mount())),
+    ];
+    if let Some(data) = env.paths.data_mount() {
+        mounts.push(("data", shown(&data)));
+    }
+    values.extend(volume_values(root, &mounts, &mut new));
     let running = found
         .details
         .iter()
@@ -512,6 +615,41 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mirror_counts_both_disks_and_a_mapping_is_found_by_its_name() {
+        let bench = crate::testing::Bench::new();
+        bench.write(
+            "proc/mounts",
+            "/dev/sda2 / ext4 rw 0 0\n/dev/mapper/disk-a /mnt/data btrfs rw 0 0\n",
+        );
+        bench.write("sys/block/dm-0/dm/name", "disk-a\n");
+        for disk in ["dm-0", "dm-1"] {
+            bench.write(&format!("sys/fs/btrfs/0a1b/devices/{disk}/x"), "");
+        }
+        let line = |name: &str, read: u64, written: u64| {
+            format!("8 0 {name} 0 0 {read} 0 0 0 {written} 0 0 0 0\n")
+        };
+        bench.write(
+            "proc/diskstats",
+            &[
+                line("sda2", 2, 4),
+                line("dm-0", 10, 20),
+                line("dm-1", 1, 30),
+            ]
+            .concat(),
+        );
+        let mut counters = BTreeMap::new();
+        let values = volume_values(
+            bench.paths.root(),
+            &[("system", "/".to_owned()), ("data", "/mnt/data".to_owned())],
+            &mut counters,
+        );
+        assert_eq!(counters["vol.read.system"], 1024);
+        assert_eq!(counters["vol.read.data"], 11 * 512);
+        assert_eq!(counters["vol.write.data"], 50 * 512);
+        assert!(values.iter().any(|(k, _)| k == "use.system"));
+    }
 
     #[test]
     fn two_readings_give_percent_and_rates_and_a_restart_gives_nothing() {
