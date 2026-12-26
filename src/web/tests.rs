@@ -766,6 +766,7 @@ fn the_page_for_the_browser() {
         "df -P -B1 -- /mnt/data-raid",
         "h 1 4000000000000 4000000000000 40% /\nx 1600000000000 2400000000000 4000000000000 40% /\n",
     );
+    b.write("sys/fs/btrfs/0a1b/allocation/data/raid1/total_bytes", "1\n");
     for disk in ["sdb", "sdc"] {
         b.write(&format!("dev/{disk}"), "");
         b.write(

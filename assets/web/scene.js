@@ -35,7 +35,7 @@ HEAD + `in vec4 vC;in float vS;out vec4 o;void main(){float a=1.-smoothstep(.55,
 const POINT = [HEAD + `layout(location=0)in vec4 aPos;layout(location=1)in vec4 aColor;uniform mat4 uView;uniform float uScale;out vec4 vC;void main(){gl_Position=uView*vec4(aPos.xyz,1.);gl_PointSize=clamp(aPos.w*uScale/gl_Position.w,2.,60.);vC=aColor;}`,
 HEAD + `in vec4 vC;out vec4 o;void main(){float d=length(gl_PointCoord*2.-1.);float a=(1.-smoothstep(.34,.5,d))+.32*(1.-smoothstep(.3,1.,d));o=vec4(vC.rgb,vC.a*min(a,1.));}`];
 
-const TIERS = { net: 2.7, proxy: 2.1, auth: 2.1, app: 1.4, db: .7, disk: 0, raid: 0, off: 0 };
+const TIERS = { net: 2.7, proxy: 2.1, auth: 2.1, app: 1.4, db: .7, disk: 0, off: 0 };
 const PITCH = [2.5, 2.15];
 
 // `box` gets the canvas and the labels; `o` tells it what is chosen.
@@ -74,9 +74,9 @@ const create = (box, o) => {
     const css = getComputedStyle(document.documentElement), v = n => rgb(css.getPropertyValue(n));
     light = css.colorScheme === 'light';
     C = Object.fromEntries(['bg', 'deep', 'lift', 'foam', 'cell', 'step', 'needs', 'backup', 'traffic', 'gone', 'good', 'warn', 'bad', 'zone', 'line1', 'gone2'].map(n => [n, v('--' + n)]));
-    C.floor = light ? [.985, 1, .995] : mix(C.lift, C.deep, .35); C.back = light ? mix(C.bg, C.lift, .35) : C.deep;
+    C.mirror = C.needs; C.floor = light ? [.985, 1, .995] : mix(C.lift, C.deep, .35); C.back = light ? mix(C.bg, C.lift, .35) : C.deep;
   };
-  const tint = n => n.zone === 'db' ? C.needs : n.zone === 'disk' || n.zone === 'raid' || n.zone === 'off' ? C.backup : n.zone === 'net' ? C.gone : n.zone === 'app' ? C.traffic : C.step;
+  const tint = n => n.zone === 'db' ? C.needs : n.zone === 'disk' || n.zone === 'off' ? C.backup : n.zone === 'net' ? C.gone : n.zone === 'app' ? C.traffic : C.step;
   const vary = name => C[name.replace(/^var\(--|\)$/g, '')] || C.foam;
 
   // Where everything stands: plates from left to right, each a step lower.
@@ -88,13 +88,23 @@ const create = (box, o) => {
       const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, low = y - .42;
       edge.forEach((a, i) => { const b = edge[(i + 1) % edge.length]; mesh.push(mx, y, mz, 0, 1, 0, a[0], y, a[1], 0, 1, 0, b[0], y, b[1], 0, 1, 0); for (const [p, h] of [[a, y], [a, low], [b, y], [b, y], [a, low], [b, low]]) mesh.push(p[0], h, p[1], p[2], 0, p[3]) });
     };
-    nodes = []; const heads = [], total = zones.map(([z, , l]) => { const cols = Math.max(1, Math.ceil(l.length / (z === 'app' ? 5 : 6))); return [cols, Math.ceil(l.length / cols)] });
-    const wide = total.reduce((t, [c]) => t + c * PITCH[0] + .5 + 1.5, -1.5); let deep = 0;
+    nodes = []; const heads = [], total = zones.map(([z, , all]) => { const l = all.filter(n => !n.of), cols = Math.max(1, Math.ceil(l.length / (z === 'app' ? 5 : 6))); return [cols, Math.ceil(l.length / cols), l.length < all.length ? 1.5 : 0] });
+    const wide = total.reduce((t, [c, , m]) => t + (c + m) * PITCH[0] + .5 + 1.5, -1.5); let deep = 0;
     zones.forEach(([z, title, list], k) => {
-      const [cols, rows] = total[k], w = cols * PITCH[0] + .5, d = Math.max(rows * PITCH[1] + .5, 3), x0 = x - wide / 2, y = TIERS[z] ?? 0; deep = Math.max(deep, d);
+      const [cols, rows, extra] = total[k], w = (cols + extra) * PITCH[0] + .5, apart = extra ? PITCH[1] * 1.6 : PITCH[1], d = Math.max((rows - 1) * apart + PITCH[1] + .5, 3), x0 = x - wide / 2, y = TIERS[z] ?? 0; deep = Math.max(deep, d);
       wall(x0, x0 + w, -d / 2, d / 2, y);
       heads.push({ title, p: [x0 + w / 2, y, d / 2 + .1] });
-      list.forEach((n, i) => { const c = Math.floor(i / rows), r = i % rows, here = Math.min(rows, list.length - c * rows); nodes.push({ n, id: n.id, zone: z, p: [x0 + .25 + (c + .5) * PITCH[0], y, (r - (here - 1) / 2) * PITCH[1]], r: z === 'disk' ? .72 : .56, h: 1, glow: 0, flash: C.foam, open: 0, off: 0 }) });
+      const own = list.filter(n => !n.of), add = (n, p, r) => nodes.push({ n, id: n.id, zone: z, p, r, h: 1, glow: 0, flash: C.foam, open: 0, off: 0 });
+      own.forEach((n, i) => {
+        const c = Math.floor(i / rows), r = i % rows, here = Math.min(rows, own.length - c * rows), at = [x0 + .25 + (c + .5) * PITCH[0], y, (r - (here - 1) / 2) * apart];
+        add(n, at, n.mirror ? .34 : z === 'disk' ? .72 : .56);
+        // The disks of a mirror stand close together on a step of their own.
+        const twins = list.filter(m => m.of === n.id);
+        if (!twins.length) return;
+        const x1 = x0 + .25 + (cols + .25) * PITCH[0] + PITCH[0] * .6, gap = PITCH[1] * 1.15, half = (twins.length - 1) / 2 * gap;
+        wall(x1 - 1, x1 + 1, at[2] - half - .9, at[2] + half + .9, y + .16);
+        twins.forEach((m, j) => add(m, [x1, y + .16, at[2] + j * gap - half], .66));
+      });
       x += w + 1.5;
     });
     byId = new Map(nodes.map(n => [n.id, n])); size = [wide, deep];
@@ -123,7 +133,7 @@ const create = (box, o) => {
     const before = new Map(nodes.map(n => [n.id, n])), active = document.activeElement?.dataset?.n, shape = zones.map(z => z[2].map(n => n.id).join()).join('|');
     const tops = layout(zones), most = Math.max(1, ...nodes.map(n => n.n.load || 0));
     for (const n of nodes) {
-      n.h = n.zone === 'disk' ? 1.9 : n.zone === 'raid' ? 1.2 : n.zone === 'net' ? .5 : n.zone === 'off' ? 1.2 : .55 + 2.3 * Math.sqrt((n.n.load || 0) / most);
+      n.h = n.n.mirror ? .35 : n.n.of ? 1.3 : n.zone === 'disk' ? 1.9 : n.zone === 'net' ? .5 : n.zone === 'off' ? 1.2 : .55 + 2.3 * Math.sqrt((n.n.load || 0) / most);
       n.fill = n.n.disk?.all ? n.n.disk.used / n.n.disk.all : 1; const old = before.get(n.id); if (old) { n.open = old.open; n.glow = old.glow; n.flash = old.flash }
     }
     links = wiresOf;
@@ -249,7 +259,7 @@ const create = (box, o) => {
   let parts = [];
   const name = inner => {
     const taken = [], free = (x, y, w, h) => { const r = [x - w / 2, y, x + w / 2, y + h]; if (taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) return false; taken.push(r); return true };
-    const list = marks.map(m => { const st = paint.node(m.n.n), p = project([m.n.p[0], m.n.top + .12, m.n.p[2]]); return { m, st, p, rank: (st.selected ? 1e6 : 0) + (st.down ? 1e5 : 0) + (m.n.open > .3 ? 1e7 : 0) + (m.n.zone === 'app' ? 200 : 300) - (p ? p[2] : 1e3) } }).sort((a, b) => b.rank - a.rank);
+    const list = marks.map(m => { const st = paint.node(m.n.n), p = project([m.n.p[0], m.n.top + .12, m.n.p[2]]); return { m, st, p, rank: (st.selected ? 1e6 : 0) + (st.down ? 1e5 : 0) + (m.n.open > .3 ? 1e7 : 0) + (m.n.zone === 'disk' ? 500 : m.n.zone === 'app' ? 200 : 300) - (p ? p[2] : 1e3) } }).sort((a, b) => b.rank - a.rank);
     for (const { m, st, p } of list) {
       m.w ??= m.e.offsetWidth || 90; m.t ??= m.e.offsetHeight || 38;
       const inside = p && p[0] > -40 && p[0] < W + 40 && p[1] > -20 && p[1] < H + 40, y = p ? p[1] - m.t - 6 : 0, ok = inside && free(p[0], y, m.w * .94, m.t * .9);

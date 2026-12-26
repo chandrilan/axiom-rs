@@ -80,14 +80,16 @@ let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, night = n
 
 // ---- the parts of the map
 let N = [], L = [];
-const ZONES = [['net', 'Origin'], ['proxy', 'Entrance'], ['auth', 'Login'], ['app', 'Services'], ['db', 'Databases'], ['disk', 'Disks'], ['raid', 'RAID'], ['off', 'Off-site']];
+const ZONES = [['net', 'Origin'], ['proxy', 'Entrance'], ['auth', 'Login'], ['app', 'Services'], ['db', 'Databases'], ['disk', 'Disks'], ['off', 'Off-site']];
 // A member of a mirror has a name of its own; everything else that of its id.
 const called = id => N.find(n => n.id === id)?.name || nice(id);
 const short = r => !r.active || !!r.short || (r.state || '').includes('_');
 // What every disk of a mirror has read and written, and how fast now.
 let counted = null, rates = {};
 const speed = m => { const r = rates[m.kernel]; return r && (r[0] >= 1000 || r[1] >= 1000) ? [r[0] >= 1000 && '↓ ' + size(r[0]) + '/s', r[1] >= 1000 && '↑ ' + size(r[1]) + '/s'].filter(Boolean).join(' ') : '' };
-const diskSub = m => m.gone ? tr('missing') : speed(m) || (m.errors ? tr`${num(m.errors)} errors` : tr('mirror'));
+const diskSub = m => m.gone ? tr('missing') : speed(m) || (m.errors ? tr`${num(m.errors)} errors` : tr('in step'));
+// `btrfs raid1` or `raid1` → `RAID 1 · btrfs`.
+const level = r => { const found = /^(btrfs )?raid(\w+)/.exec(r.level || ''); return found ? 'RAID ' + found[2].toUpperCase() + (found[1] ? ' · btrfs' : '') : 'RAID' };
 AX.disks = (io, at) => {
   if (counted && at <= counted.at) return;
   if (counted) rates = Object.fromEntries(Object.entries(io).filter(([k]) => counted.io[k]).map(([k, v]) => [k, v.map((x, i) => Math.max(0, x - counted.io[k][i]) / (at - counted.at))]));
@@ -115,17 +117,20 @@ const shape = () => {
     if (own.length) { const id = x.id + '/db'; N.push({ id, inner: x.id, zone: 'db', kind: 'db', containers: own, state: stateOf(own), sub: [...new Set(own.map(c => (['Postgres', 'MariaDB', 'MySQL', 'Valkey', 'Redis', 'Mongo', 'Memcached'].find(k => c.image.toLowerCase().includes(k.toLowerCase())) || 'DB')))].join(' + ') }); L.push([x.id, id, 'needs']); disk(id, own) }
   }
   for (const d of D.disks) N.push({ id: d.id, zone: 'disk', kind: 'disk', disk: d, state: d.all ? (d.used / d.all > .9 ? 'part' : 'up') : 'unknown', sub: d.all ? tr`${Math.round(d.used / d.all * 100)} % used` : lastUse(d.id) !== null ? tr`${Math.round(lastUse(d.id))} % last night` : 'not mounted' });
-  // The disks of every mirror, beside the volume they make up.
+  // A mirror: the ways to its volume run apart into its disks, which are
+  // bound to each other.
   for (const r of D.raid) {
     const volume = N.find(n => n.id === r.id && n.zone === 'disk');
-    if (!volume || !r.disks?.length) continue;
-    volume.mirror = r;
-    if (short(r)) Object.assign(volume, { state: 'part', sub: tr('a disk is missing') });
-    for (const m of r.disks) {
+    if (!volume || !(r.disks?.length > 1)) continue;
+    const used = volume.disk.all ? tr`${Math.round(volume.disk.used / volume.disk.all * 100)} % used` : '';
+    Object.assign(volume, { mirror: r, state: short(r) ? 'part' : volume.state === 'unknown' ? 'up' : volume.state, sub: short(r) ? tr('a disk is missing') : [level(r), used].filter(Boolean).join(', ') });
+    const ids = r.disks.map((m, i) => {
       const id = r.id + '~' + m.name;
-      N.push({ id, name: m.name, part: m, zone: 'raid', kind: 'disk', state: m.gone ? 'down' : m.errors ? 'part' : 'up', sub: diskSub(m) });
+      N.push({ id, of: r.id, name: tr`Disk ${i + 1}`, part: m, zone: 'disk', kind: 'disk', state: m.gone ? 'down' : m.errors ? 'part' : 'up', sub: diskSub(m) });
       L.push([r.id, id, 'needs']);
-    }
+      return id;
+    });
+    ids.slice(1).forEach((id, i) => L.push([ids[i], id, 'mirror']));
   }
   N.push({ id: 'pi', zone: 'off', kind: 'pi', state: !D.copy.at ? 'unknown' : D.at - D.copy.at > 172800 ? 'part' : 'up', sub: D.copy.at ? stamp(D.copy.at) : 'none yet' });
   const auth = N.find(n => n.zone === 'auth')?.id;
@@ -147,18 +152,18 @@ const shape = () => {
 const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
 // In space where the device can do it, flat otherwise or on request.
 let scene = null, flat = calmed() || kept('axiom-flat') === '1', played = 0, lastPlayed = 0;
-const nodeButton = n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
+const nodeButton = n => h('button', { class: n.mirror ? 'node fork' : 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
 // Grey: stopped by a run, or the machine is about to go down.
 const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
 const look3 = {
   node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n), color: `var(${STATE[n.state][0]})` }),
-  link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: busyWay(l.a, l.b) || l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
+  link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: l.kind === 'mirror' || busyWay(l.a, l.b) || l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
   state: x => `var(${(STATE[x] || STATE.unknown)[0]})`,
 };
 // While a backup runs the ways to the backup disk are lit, and to the Pi
 // while it fetches.
 const busyWay = (a, b) => (AX.saving && b === 'backup') || (AX.fetching && a === 'backup' && b === 'pi');
-const shownLink = (k, a, b) => layer === 'all' ? k !== 'out' || a === sel || b === sel : layer === k;
+const shownLink = (k, a, b) => k === 'mirror' ? layer === 'all' || layer === 'needs' : layer === 'all' ? k !== 'out' || a === sel || b === sel : layer === k;
 const space = zones => {
   if (flat || !$('map').clientWidth) return false;
   if (!scene) {
@@ -167,7 +172,7 @@ const space = zones => {
     if (!scene) { flat = true; return false }
     played = 0;
   }
-  scene.set(zones.map(([z, t, l]) => [z, tr(t), l]), L.map(([a, b, kind, n]) => ({ a, b, kind, w: Math.sqrt(n || 0) / 26 })), look3);
+  scene.set(zones.map(([z, t, l]) => [z, tr(t), l]), L.map(([a, b, kind, n]) => ({ a, b, kind, w: kind === 'mirror' ? 4 : Math.sqrt(n || 0) / 26 })), look3);
   play(); return true;
 };
 // Every point is a real request, played as far apart as they came.
@@ -245,9 +250,11 @@ const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
   if (space(zones)) { tools(); legend(); return paint() }
   tools(); legend(); $('map').className = 'flat';
+  // The disks of a mirror stand in one frame with the fork to them.
+  const cell = (n, list) => !n.mirror ? nodeButton(n) : h('div', { class: 'pair' }, nodeButton(n), h('div', { class: 'twins' }, list.filter(m => m.of === n.id).map(nodeButton)));
   const split = l => l.length > 7 ? [l.filter((_, i) => i % 2 === 0), l.filter((_, i) => i % 2)] : [l];
-  $('map').style.setProperty('--cols', zones.map(z => `minmax(0,${split(z[2]).length}fr)`).join(' '));
-  put('map', s('svg', { 'aria-hidden': 'true' }), zones.map(([z, title, list]) => h('div', { class: 'zone z-' + z }, h('h3', {}, title), h('div', { class: 'cols' }, split(list).map(c => h('div', { class: 'col' }, c.map(nodeButton)))))));
+  $('map').style.setProperty('--cols', zones.map(z => `minmax(0,${split(z[2]).length + (z[2].some(n => n.mirror) ? 1 : 0)}fr)`).join(' '));
+  put('map', s('svg', { 'aria-hidden': 'true' }), zones.map(([z, title, list]) => h('div', { class: 'zone z-' + z }, h('h3', {}, title), h('div', { class: 'cols' }, split(list.filter(n => !n.of)).map(c => h('div', { class: 'col' }, c.map(n => cell(n, list))))))));
   wires(); play();
 };
 const wires = () => {
@@ -257,7 +264,9 @@ const wires = () => {
   const r = map.getBoundingClientRect(), tall = innerWidth <= 860;
   const p = id => { const b = map.querySelector(`[data-n="${CSS.escape(id)}"] .disc`).getBoundingClientRect(); return [b.left - r.left + b.width / 2, b.top - r.top + b.height / 2] };
   svg.replaceChildren(...L.map(([a, b, k, n]) => {
-    const [x, y] = p(a), [u, v] = p(b), same = Math.abs(tall ? y - v : x - u) < 30;
+    const [x, y] = p(a), [u, v] = p(b);
+    if (k === 'mirror') return s('g', { 'data-l': a + '|' + b, class: 'bond', css: { '--c': 'var(--needs)' } }, s('path', { class: 'wire', d: `M${x} ${y}L${u} ${v}` }), s('path', { class: 'flow off', d: `M${x} ${y}L${u} ${v}` }));
+    const same = Math.abs(tall ? y - v : x - u) < 30;
     const d = tall ? (same ? `M${x} ${y}Q${(x + u) / 2} ${Math.min(y, v) - 56} ${u} ${v}` : `M${x} ${y}C${x} ${(y + v) / 2} ${u} ${(y + v) / 2} ${u} ${v}`)
       : same ? `M${x} ${y}C${x + 84} ${y} ${u + 84} ${v} ${u} ${v}` : `M${x} ${y}C${(x + u) / 2} ${y} ${(x + u) / 2} ${v} ${u} ${v}`;
     const w = 1.3 + Math.min(7, Math.sqrt(n || 0) / 22);
@@ -278,7 +287,7 @@ const paint = () => {
     const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);
     if (!e) continue;
     const on = layer === 'all' || L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id));
-    e.className = 'node' + (on ? '' : ' off') + (n.state === 'down' ? ' down' : '') + (away(n) ? ' down away' : '');
+    e.className = (n.mirror ? 'node fork' : 'node') + (on ? '' : ' off') + (n.state === 'down' ? ' down' : '') + (away(n) ? ' down away' : '');
     e.style.setProperty('--s', `var(${STATE[n.state][0]})`);
     e.setAttribute('aria-pressed', String(n.id === sel));
   }
@@ -318,8 +327,8 @@ const panel = () => {
   const own = D.space?.services.find(x => x.id === n.id); if (own) rows.push(['Space', size(own.bytes)]);
   if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
   if (n.id === 'pi') rows.push(['Last heard of', D.copy.seen ? stamp(D.copy.seen) : 'unknown'], ['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
-  if (n.mirror) { const r = n.mirror; rows.push(['RAID', [r.level, short(r) ? tr('a disk is missing') : tr('all disks present')].filter(Boolean).join(', ')], ['Disks', r.members.join(' + ')]); if (r.doing) rows.push(['Running now', r.doing]) }
-  if (n.part) { const m = n.part, r = rates[m.kernel]; if (m.model) rows.push(['Model', m.model]); if (m.errors !== null) rows.push(['Errors counted', num(m.errors)]); if (r) rows.push(['Read now', size(r[0]) + '/s'], ['Written now', size(r[1]) + '/s']) }
+  if (n.mirror) { const r = n.mirror; rows.push(['RAID', [r.level, short(r) ? tr('a disk is missing') : tr('all disks present')].filter(Boolean).join(', ')]); if (r.doing) rows.push(['Running now', r.doing]) }
+  if (n.part) { const m = n.part, r = rates[m.kernel]; rows.push(['Device', m.name]); if (m.model) rows.push(['Model', m.model]); if (m.errors !== null) rows.push(['Errors counted', num(m.errors)]); if (r) rows.push(['Read now', size(r[0]) + '/s'], ['Written now', size(r[1]) + '/s']) }
   const outs = D.outside.now.filter(o => o[0] === (n.id === 'self' ? 'server' : n.id)); if (outs.length) rows.push(['Connections to the outside', num(sum(outs, o => o[3]))]);
   if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
   const con = [...new Set(L.filter(l => l[0] === sel || l[1] === sel).map(l => l[0] === sel ? l[1] : l[0]))];
