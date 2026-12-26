@@ -65,8 +65,26 @@ YML
   docker compose -f "$STACK/compose.yml" up -d >/dev/null 2>&1 || exit 1
 }
 
+# stand_in: answers the health check and takes the Matrix messages.
+stand_in() {
+  cat > "$WORK/stand-in.py" <<'PY'
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers()
+    def do_PUT(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{"event_id":"$1"}')
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", 8099), H).serve_forever()
+PY
+  python3 "$WORK/stand-in.py" & stand_in_pid=$!
+  trap 'kill $stand_in_pid 2>/dev/null' EXIT
+}
+
 # configure ROLES_TOML: a server without AIO that backs up "web".
 configure() {
+  stand_in
   mkdir -p "$(dirname "$REPO")" && borg init -e repokey "$REPO" || exit 1
   axiom setup --role service-node > "$WORK/setup.log" 2>&1 || { cat "$WORK/setup.log"; exit 1; }
   cat > /etc/axiom/config.toml <<TOML
@@ -82,6 +100,9 @@ BORG_REPO = "$REPO"
 
 [backup]
 targets = ["$STACK"]
+
+[healthcheck]
+urls = ["http://127.0.0.1:8099/"]
 
 [[compose]]
 file = "$STACK/compose.yml"
