@@ -70,6 +70,8 @@ const create = (box, o) => {
 
   let nodes = [], byId = new Map(), links = [], plates = 0, wires = 0, size = [12, 8], paint = null, C = {}, light = false, dots = [], queue = [], W = 1, H = 1, ratio = 1;
   const cam = { yaw: -.5, pitch: .72, dist: 30, at: [0, 1, 0] }, want = { ...cam, at: [...cam.at] }; let home = null, focus = null;
+  // Once somebody moved the view it is theirs: a new size does not put it back.
+  let own = false;
   const colors = () => {
     const css = getComputedStyle(document.documentElement), v = n => rgb(css.getPropertyValue(n));
     light = css.colorScheme === 'light';
@@ -172,11 +174,11 @@ const create = (box, o) => {
     }
     home = c; if (!keep) { Object.assign(want, home, { at: [...home.at] }); focus = null }
   };
-  const fly = id => { const n = byId.get(id); if (!n) return; focus = id; want.at = [n.p[0], n.p[1] + .6, n.p[2]]; want.dist = 9.5; want.pitch = .62; wake() };
+  const fly = id => { const n = byId.get(id); if (!n) return; focus = id; own = true; want.at = [n.p[0], n.p[1] + .6, n.p[2]]; want.dist = 9.5; want.pitch = .62; wake() };
   const near = () => clamp((15 - cam.dist) / 4, 0, 1);
-  const move = (dx, dy) => { const k = want.dist * 2 * Math.tan(.3) / H, c = Math.cos(want.yaw), s = Math.sin(want.yaw), t = Math.max(.25, Math.abs(Math.sin(want.pitch + .15))); want.at[0] = clamp(want.at[0] - (dx * c + dy * s / t) * k, -size[0], size[0]); want.at[2] = clamp(want.at[2] - (-dx * s + dy * c / t) * k, -size[1] * 2, size[1] * 2); wake() };
-  const turn = (dx, dy) => { want.yaw -= dx * .006; want.pitch = clamp(want.pitch + dy * .005, -1.5, 1.5); wake() };
-  const zoom = f => { want.dist = clamp(want.dist * f, 2, (home?.dist || 30) * 4); wake() };
+  const move = (dx, dy) => { own = true; const k = want.dist * 2 * Math.tan(.3) / H, c = Math.cos(want.yaw), s = Math.sin(want.yaw), t = Math.max(.25, Math.abs(Math.sin(want.pitch + .15))); want.at[0] = clamp(want.at[0] - (dx * c + dy * s / t) * k, -size[0], size[0]); want.at[2] = clamp(want.at[2] - (-dx * s + dy * c / t) * k, -size[1] * 2, size[1] * 2); wake() };
+  const turn = (dx, dy) => { own = true; want.yaw -= dx * .006; want.pitch = clamp(want.pitch + dy * .005, -1.5, 1.5); wake() };
+  const zoom = f => { own = true; want.dist = clamp(want.dist * f, 2, (home?.dist || 30) * 4); wake() };
   // Zooms towards a point of the picture, so that the edges can be reached.
   const toward = (f, [x, y]) => { const was = want.dist; zoom(f); const k = 1 - want.dist / was; move((W / 2 - x) * k, (H / 2 - y) * k) };
   let view = null, eye = [0, 0, 0];
@@ -202,7 +204,7 @@ const create = (box, o) => {
   box.addEventListener('wheel', e => { if (!armed && !e.ctrlKey && !document.fullscreenElement) return; e.preventDefault(); toward(Math.exp(clamp(e.deltaY, -120, 120) * .0022), place(e)) }, { passive: false });
   box.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') armed = false });
   canvas.addEventListener('keydown', e => { const k = { ArrowLeft: () => turn(-24, 0), ArrowRight: () => turn(24, 0), ArrowUp: () => turn(0, 24), ArrowDown: () => turn(0, -24), '+': () => zoom(.85), '-': () => zoom(1.18), Home: () => reset() }[e.key]; if (k) { e.preventDefault(); k() } });
-  const reset = () => { fit(); wake() };
+  const reset = () => { own = false; fit(); wake() };
 
   // ---- requests and other travellers
   const send = (path, color, at, kind) => { if (queue.length < 4000) queue.push({ path, color, at, kind }) };
@@ -290,7 +292,7 @@ const create = (box, o) => {
     if (parts.length !== inner.length || parts.some((q, i) => q.id !== inner[i].x.name)) { parts.forEach(q => q.e.remove()); parts = inner.map(i => { const e = el('span', 'part', i.x.name); labels.append(e); return { id: i.x.name, e } }) }
     inner.forEach((i, n) => { const p = project(i.p), e = parts[n].e; if (p) { const w = i.x.name.length * 7 + 12; e.style.transform = `translate(-50%,-100%) translate(${p[0].toFixed(1)}px,${(p[1] - 4).toFixed(1)}px)`; e.classList.toggle('back', !free(p[0], p[1] - 24, w, 20)) } });
   };
-  const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; W = w; H = h; canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); const old = home; fit(true); if (old && Math.abs(want.dist - old.dist) < .5 && !focus) fit(); wake() };
+  const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; W = w; H = h; canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); fit(own); wake() };
   const stop = () => { dead = true; ro.disconnect(); io.disconnect(); gl.getExtension('WEBGL_lose_context')?.loseContext(); box.replaceChildren() };
   ratio = Math.min(2, devicePixelRatio || 1);
   const ro = new ResizeObserver(() => { for (const m of marks) m.w = m.t = undefined; resize() }); ro.observe(box);

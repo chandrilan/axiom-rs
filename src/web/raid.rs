@@ -339,6 +339,79 @@ pub fn pools(env: &Env<'_>) -> Value {
     Value::Array(list)
 }
 
+/// The disks behind a device of the kernel: through mappings and arrays, and
+/// of a partition its disk.
+fn physical(env: &Env<'_>, kernel: &str) -> Vec<String> {
+    let dir = env.paths.root().join("sys/class/block").join(kernel);
+    let below: Vec<String> = fs::read_dir(dir.join("slaves"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    if !below.is_empty() {
+        return below.iter().flat_map(|k| physical(env, k)).collect();
+    }
+    let disk = dir.join("partition").exists().then(|| {
+        let real = fs::canonicalize(&dir).ok()?;
+        real.parent()?.file_name()?.to_str().map(str::to_owned)
+    });
+    vec![disk.flatten().unwrap_or_else(|| kernel.to_owned())]
+}
+
+/// What every physical disk is for (V-448), by the name SMART knows it by:
+/// `{role, n, of, size, dev}`.
+#[must_use]
+pub fn roles(env: &Env<'_>) -> Value {
+    let root = env.paths.root();
+    let shown = |path: &Path| format!("/{}", path.strip_prefix(root).unwrap_or(path).display());
+    let mut mounts = vec![("system", "/".to_owned())];
+    mounts.extend(env.paths.data_mount().map(|m| ("data", shown(&m))));
+    mounts.push(("backup", shown(&env.paths.backup_mount())));
+    let systems = btrfs::file_systems(env.runner, None).unwrap_or_default();
+    let table = fs::read_to_string(root.join("proc/self/mountinfo")).unwrap_or_default();
+    let mut found = serde_json::Map::new();
+    for (role, mount) in mounts {
+        // A Btrfs has no device of its own in the table of mounts.
+        let kernels: Vec<String> = if systems.iter().any(|f| f.mounts.contains(&mount)) {
+            btrfs::members(env.runner, &mount)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|d| d.path.as_deref()?.rsplit('/').next())
+                .filter_map(|name| kernel(env, name))
+                .collect()
+        } else {
+            table
+                .lines()
+                .rev()
+                .find_map(|line| {
+                    let fields: Vec<&str> = line.split(' ').collect();
+                    (*fields.get(4)? == mount).then(|| fields[2].to_owned())
+                })
+                .and_then(|number| fs::canonicalize(root.join("sys/dev/block").join(number)).ok())
+                .and_then(|p| p.file_name()?.to_str().map(str::to_owned))
+                .into_iter()
+                .collect()
+        };
+        let mut disks: Vec<String> = kernels.iter().flat_map(|k| physical(env, k)).collect();
+        disks.sort();
+        disks.dedup();
+        for (i, disk) in disks.iter().enumerate() {
+            let Some((_, name)) =
+                crate::health::model_from_by_id(&env.paths.disk_by_id_dir(), disk)
+            else {
+                continue;
+            };
+            let size = number(&root.join("sys/class/block").join(disk).join("size"));
+            // A disk with the system and data on it keeps its first role.
+            found.entry(name).or_insert_with(|| {
+                json!({"role": role, "n": i + 1, "of": disks.len(), "size": size.map(|s| s * 512), "dev": disk})
+            });
+        }
+    }
+    Value::Object(found)
+}
+
 /// The names of the kernel of every member, for the live values.
 #[must_use]
 pub fn members(mirrors: &Value) -> Vec<String> {
@@ -442,5 +515,49 @@ mod tests {
         let mut list = mirror(false);
         dropouts(&env, &store, &mut list);
         assert_eq!(list[0]["dropout"], json!([1_798_000_200, "sdb"]));
+    }
+
+    #[test]
+    fn a_disk_is_named_by_what_it_is_for() {
+        let b = crate::testing::Bench::new();
+        // The system on a partition of one disk, found behind its number.
+        b.write("sys/devices/sda/sda2/partition", "2\n");
+        b.write("sys/devices/sda/size", "1000\n");
+        for (link, to) in [
+            ("sys/dev/block/8:2", "sys/devices/sda/sda2"),
+            ("sys/class/block/sda2", "sys/devices/sda/sda2"),
+            ("sys/class/block/sda", "sys/devices/sda"),
+        ] {
+            let link = b.dir.path().join(link);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(b.dir.path().join(to), link).unwrap();
+        }
+        fs::create_dir_all(b.dir.path().join("dev/disk/by-id")).unwrap();
+        std::os::unix::fs::symlink(
+            "../../sda",
+            b.dir.path().join("dev/disk/by-id/ata-SSD_128_X1Y2Z3W4"),
+        )
+        .unwrap();
+        b.write(
+            "proc/self/mountinfo",
+            "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n",
+        );
+        let settings = super::super::Settings::default();
+        let zone = jiff::tz::TimeZone::UTC;
+        let env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now: 0,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        assert_eq!(
+            roles(&env),
+            json!({"SSD_128-Z3W4": {"role": "system", "n": 1, "of": 1, "size": 512_000, "dev": "sda"}})
+        );
     }
 }

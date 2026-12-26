@@ -13,7 +13,8 @@ use serde_json::Value;
 const RUNS_CONSIDERED: usize = 14;
 /// Fewer successful runs than this: the fixed cap applies.
 const RUNS_NEEDED: usize = 5;
-const FORECAST_WINDOW: i64 = 30 * 86_400;
+const FORECAST_WINDOW: i64 = 365 * 86_400;
+const FORECAST_RECENT: i64 = 30 * 86_400;
 const FORECAST_MIN_SPAN: i64 = 7 * 86_400;
 /// The forecast is a whole number of at most nine digits.
 const FORECAST_MAX_DAYS: f64 = 999_999_999.0;
@@ -59,21 +60,28 @@ pub fn runtime_limit(
     by_factor.max(by_margin).min(cap_seconds)
 }
 
-/// Days until the file system `name` (`root`, `backup`, `raid`) is full if
-/// it keeps growing as in the last 30 days; `None` without a forecast
-/// (less than 7 days of data, or no growth).
-#[must_use]
-pub fn storage_days(history: &History, now: i64, name: &str) -> Option<i64> {
-    let since = (now - FORECAST_WINDOW).max(previous_utc_month_start(now));
+/// How long the file system `name` still has: the days, and the fewest and
+/// most that the scatter of the measurements allows (no most when it may not
+/// grow at all).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outlook {
+    pub days: i64,
+    pub at_least: i64,
+    pub at_most: Option<i64>,
+}
+
+/// Time, used and free bytes of every measurement of `name` since `since`,
+/// starting again after a cleanup (used space fell by more than 10 %) or a
+/// disk swap (the total size changed by more than 5 %).
+fn measured(history: &History, name: &str, since: i64) -> Vec<(i64, i64, i64)> {
     let events = history
         .events(&Query {
             kind: Some("mnt".to_owned()),
             since: Some(since),
             until: None,
         })
-        .ok()?;
-    // (count, t0, u0, t1, u1, f1, total1) of the current window
-    let mut window: Option<(u32, i64, i64, i64, i64, i64, i64)> = None;
+        .unwrap_or_default();
+    let mut window: Vec<(i64, i64, i64)> = Vec::new();
     for event in events
         .iter()
         .filter(|event| event.data.get("p").and_then(Value::as_str) == Some(name))
@@ -84,34 +92,92 @@ pub fn storage_days(history: &History, now: i64, name: &str) -> Option<i64> {
         ) else {
             continue;
         };
-        let total = used + free;
-        // A new window starts after a cleanup (used space fell by more than
-        // 10 %) or a disk swap (the total size changed by more than 5 %).
         #[allow(clippy::cast_precision_loss)]
-        let restart = window.is_some_and(|(_, _, _, _, u1, _, total1)| {
-            (used as f64) < (u1 as f64) * 0.9
-                || (total as f64) > (total1 as f64) * 1.05
-                || (total as f64) < (total1 as f64) * 0.95
+        let restart = window.last().is_some_and(|&(_, last, was_free)| {
+            let (total, before) = ((used + free) as f64, (last + was_free) as f64);
+            (used as f64) < (last as f64) * 0.9 || total > before * 1.05 || total < before * 0.95
         });
         if restart {
-            window = None;
+            window.clear();
         }
-        window = Some(match window {
-            Some((n, t0, u0, ..)) => (n + 1, t0, u0, event.time, used, free, total),
-            None => (1, event.time, used, event.time, used, free, total),
-        });
+        window.push((event.time, used, free));
     }
-    let (n, t0, u0, t1, u1, f1, _) = window?;
-    if n < 2 || t1 - t0 < FORECAST_MIN_SPAN || u1 <= u0 {
-        return None;
-    }
+    window
+}
+
+/// The growth in bytes a second of a fitted line, with its standard error.
+#[allow(clippy::cast_precision_loss)]
+fn slope(points: &[(i64, i64, i64)]) -> (f64, f64) {
+    let n = points.len() as f64;
+    let (t0, u0) = (points[0].0, points[0].1);
+    let xy = points
+        .iter()
+        .map(|p| ((p.0 - t0) as f64, (p.1 - u0) as f64));
+    let (mx, my) = xy
+        .clone()
+        .fold((0.0, 0.0), |a, p| (a.0 + p.0 / n, a.1 + p.1 / n));
+    let sxx: f64 = xy.clone().map(|p| (p.0 - mx).powi(2)).sum();
+    let by = xy.clone().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>() / sxx;
+    let left: f64 = xy.map(|p| (p.1 - my - by * (p.0 - mx)).powi(2)).sum();
+    let error = if points.len() > 2 {
+        (left / (n - 2.0) / sxx).sqrt()
+    } else {
+        0.0
+    };
+    (by, error)
+}
+
+/// The days until `free` bytes are taken at `by` bytes a second.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+fn days_of(free: i64, by: f64) -> Option<i64> {
+    let days = free as f64 / by / 86_400.0;
+    (by > 0.0 && (0.0..=FORECAST_MAX_DAYS).contains(&days)).then(|| days.trunc() as i64)
+}
+
+/// The forecast (V-445): a line fitted over up to a year since the last
+/// cleanup. A sudden surge of the last 30 days counts if it ends sooner, so
+/// that a long calm history hides nothing. `None` with less than 7 days of
+/// data or without growth.
+#[must_use]
+pub fn storage_outlook(history: &History, now: i64, name: &str) -> Option<Outlook> {
+    let enough =
+        |p: &[(i64, i64, i64)]| p.len() >= 2 && p[p.len() - 1].0 - p[0].0 >= FORECAST_MIN_SPAN;
+    let long = measured(history, name, now - FORECAST_WINDOW);
+    let free = long.last()?.2;
+    let fitted = enough(&long).then(|| slope(&long)).and_then(|(by, error)| {
+        Some(Outlook {
+            days: days_of(free, by)?,
+            at_least: days_of(free, by + 2.0 * error)?,
+            at_most: days_of(free, by - 2.0 * error),
+        })
+    });
+    let since = (now - FORECAST_RECENT).max(previous_utc_month_start(now));
+    let recent = measured(history, name, since);
     #[allow(clippy::cast_precision_loss)]
-    let days = f1 as f64 / ((u1 - u0) as f64 / (t1 - t0) as f64) / 86_400.0;
-    if !(0.0..=FORECAST_MAX_DAYS).contains(&days) {
-        return None;
+    let surge = enough(&recent)
+        .then(|| {
+            let (first, last) = (recent[0], recent[recent.len() - 1]);
+            days_of(
+                last.2,
+                (last.1 - first.1) as f64 / (last.0 - first.0) as f64,
+            )
+        })
+        .flatten();
+    match (fitted, surge) {
+        (Some(fitted), Some(days)) if days >= fitted.days => Some(fitted),
+        (fitted, Some(days)) => Some(Outlook {
+            days,
+            at_least: fitted.map_or(days, |f| f.at_least.min(days)),
+            at_most: fitted.and_then(|f| f.at_most),
+        }),
+        (fitted, None) => fitted,
     }
-    #[allow(clippy::cast_possible_truncation)]
-    Some(days.trunc() as i64)
+}
+
+/// Days until the file system `name` (`root`, `backup`, `raid`) is full.
+#[must_use]
+pub fn storage_days(history: &History, now: i64, name: &str) -> Option<i64> {
+    storage_outlook(history, now, name).map(|o| o.days)
 }
 
 /// Once per night after the measurements: under 14 days left an alert, under
@@ -231,6 +297,29 @@ mod tests {
         // 200 bytes in 10 days = 20/day, 8800 free: 440 days.
         assert_eq!(storage_days(&history, NOW, "root"), Some(440));
         assert_eq!(storage_days(&history, NOW, "raid"), None);
+    }
+
+    #[test]
+    fn a_long_history_gives_the_range_and_a_surge_counts() {
+        let (_dir, history) = open();
+        // 300 days with 10 bytes a day, a little up and down.
+        for day in 0..30 {
+            let used = 1000 + day * 100 + (day % 2) * 20;
+            mnt(
+                &history,
+                NOW - (300 - day * 10) * DAY,
+                "root",
+                used,
+                100_000 - used,
+            );
+        }
+        let calm = storage_outlook(&history, NOW, "root").unwrap();
+        assert!(calm.at_least < calm.days && calm.days < calm.at_most.unwrap());
+        // 10 000 bytes in the last 8 days: that ends far sooner.
+        mnt(&history, NOW - 9 * DAY, "root", 3900, 96_100);
+        mnt(&history, NOW - DAY, "root", 53_900, 46_100);
+        let surge = storage_outlook(&history, NOW, "root").unwrap();
+        assert!(surge.days < 100 && surge.days < calm.days, "{surge:?}");
     }
 
     #[test]

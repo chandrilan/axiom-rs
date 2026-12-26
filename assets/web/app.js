@@ -170,7 +170,7 @@ const shape = () => {
 };
 const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
 // In space where the device can do it, flat otherwise or on request.
-let scene = null, flat = calmed() || kept('axiom-flat') === '1', played = 0, lastPlayed = 0;
+let scene = null, flat = calmed(), played = 0, lastPlayed = 0;
 const nodeButton = n => h('button', { class: n.mirror ? 'node fork' : 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
 // Grey: stopped by a run, or the machine is about to go down.
 const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
@@ -187,7 +187,7 @@ const space = zones => {
   if (flat || !$('map').clientWidth) return false;
   if (!scene) {
     $('map').className = 'space';
-    try { scene = AXScene.create($('map'), { label: nodeButton, pick: id => pick(id), calm: calmed(), force: kept('axiom-flat') === '0', weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
+    try { scene = AXScene.create($('map'), { label: nodeButton, pick: id => pick(id), calm: calmed(), weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
     if (!scene) { flat = true; return false }
     played = 0;
   }
@@ -263,7 +263,7 @@ const play = () => {
   if (!D.traffic || played === D.at || AX.streaming) return;
   played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); (scene || plain).wake();
 };
-const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), h('button', { 'data-t': 'flat', 'data-k': 't:flat' }, flat ? 'In space' : 'Flat'), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
+const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
 const legend = () => put('legend', D.traffic && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0])), !calm && D.databases.some(d => d.rate > 0) && h('span', {}, 'Points between a service and its database show how much it is asked, not single queries.')], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
@@ -503,7 +503,7 @@ const conclusions = () => {
   const jump = (D.space?.services || []).filter(x => x.day >= 1e9 && x.day > 3 * Math.max(0, x.month || 0) / 30).sort((x, y) => y.day - x.day)[0];
   if (jump) out.push([tr`${nice(jump.id)} suddenly takes ${size(jump.day)} more`, jump.folder ? tr`Since the night before, most of it in ${jump.folder[0]}.` : tr('Since the night before, spread over several folders.'), 'Nightly measurements']);
   const soon = D.disks.filter(d => d.full_in !== null && d.all).sort((x, y) => x.full_in - y.full_in)[0];
-  if (soon && soon.full_in < 1095) out.push([tr`${nice(soon.id)} is full in about ${num(soon.full_in)} days`, tr`It is ${Math.round(soon.used / soon.all * 100)} % full. Calculated from its growth since the last cleanup, at most 30 days.`, 'Nightly measurements']);
+  if (soon && soon.full_in < 1095) out.push([tr`${nice(soon.id)} is full in about ${num(soon.full_in)} days`, tr`It is ${Math.round(soon.used / soon.all * 100)} % full. Calculated from its growth since the last cleanup, at most one year.`, 'Nightly measurements']);
   else if (D.disks.some(d => d.all)) out.push([tr('No disk is filling up'), tr('None has grown steadily for a week or longer, or it would take more than three years.'), 'Nightly measurements']);
   const mem = D.measured.now.filter(x => x[0].startsWith('mem:')).sort((x, y) => y[1] - x[1]), total = Object.fromEntries(D.measured.now)['mem.all'];
   if (mem.length > 1 && total) out.push([tr`${nice(mem[0][0].slice(4))} uses the most RAM`, tr`${ram(mem[0][1])} of ${ram(total)} in the server, then ${nice(mem[1][0].slice(4))} with ${ram(mem[1][1])}. This is working memory, not space on the disks.`, 'Docker']);
@@ -546,7 +546,7 @@ const storage = () => {
   const list = D.disks.filter(d => d.all);
   const full = [...list].sort((a, b) => b.used / b.all - a.used / a.all)[0];
   $('sh').textContent = full ? tr`${nice(full.id)} is the fullest, ${Math.round(full.used / full.all * 100)} %` : tr('No disk can be read');
-  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + (d.full_in === null ? tr('no steady growth, so no forecast') : tr`full in about ${num(d.full_in)} days`) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : '')), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
+  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + (d.full_in === null ? tr('no steady growth, so no forecast') : tr`full in about ${num(d.full_in)} days` + (d.range && d.range[1] && d.range[0] < d.range[1] ? ' ' + tr`(between ${num(d.range[0])} and ${num(d.range[1])})` : '')) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : '')), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
   for (const c of document.querySelectorAll('.chart')) {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
@@ -591,9 +591,9 @@ const services = () => {
 
 // ---- together
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
-const VIEWS = ['live', 'resources', 'services', 'traffic', 'storage', 'backup', 'events', 'security', 'system'];
+const VIEWS = ['live', 'resources', 'services', 'traffic', 'storage', 'backup', 'security', 'system'];
 // Addresses of earlier versions, which old messages still hold.
-const OLD = { machine: 'system', night: 'backup', trouble: 'events', axiom: 'system', measured: 'resources' };
+const OLD = { machine: 'system', night: 'backup', trouble: 'system', events: 'system', axiom: 'system', measured: 'resources' };
 // Only what is seen is drawn: hidden parts have no size.
 const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'services') services(); if (view === 'traffic') { traffic(); history_() } if (view === 'backup') nights(); if (view === 'storage') storage(); if (view === 'system') system(); for (const f of [...(extra[view] || []), ...(extra['*'] || [])]) f(D, view) };
 // On a phone the pages hide behind the name of the open one (V-433).
@@ -628,7 +628,6 @@ document.addEventListener('click', e => {
 document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.remeasure() } });
 const tool = k => {
   if (k === 'in' || k === 'out') scene.zoom(k === 'in' ? .8 : 1.25); else if (k === 'home') scene.reset();
-  else if (k === 'flat') { flat = !flat; keep('axiom-flat', flat ? '1' : '0'); if (flat && scene) { scene.stop(); scene = null } $('map').replaceChildren(); drawMap() }
   else if (document.fullscreenElement) document.exitFullscreen(); else $('stage').requestFullscreen();
 };
 let wide = 0; const ro = new ResizeObserver(() => { if (D && innerWidth !== wide) { wide = innerWidth; paintView() } }); ro.observe(document.body);

@@ -92,8 +92,12 @@ const loads = D => {
 };
 
 // ---- the disks themselves
+const ROLE = { system: 'System disk', data: 'Data disk', backup: 'Backup disk' };
 const WORK = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };
 const health = (D, smart) => {
+  // A disk is called by what it is for; its model stands below (V-448).
+  const role = id => D.roles?.[id], called = id => { const r = role(id); return r ? tr(ROLE[r.role]) + (r.of > 1 ? ' ' + tr`${r.n} of ${r.of}` : '') : id.replaceAll('_', ' ') };
+  const by_dev = dev => Object.keys(D.roles || {}).find(id => D.roles[id].dev === dev);
   const pools = D.pools || [];
   $('poolsw').hidden = !pools.length;
   put('pools', pools.map(p => {
@@ -102,13 +106,13 @@ const health = (D, smart) => {
     return h('div', { class: 'scroll' }, h('h3', {}, text(p.name)),
       h('p', {}, h('b', { class: lost || wrong ? 'lost' : '' }, lost ? tr('a disk is missing') : wrong ? tr('errors counted') : 'ONLINE'), p.size ? ' · ' + tr`${size(p.used || 0)} of ${size(p.size)} used` : ''),
       h('table', {}, h('tr', {}, ['Disk', 'State', 'Read errors', 'Write errors', 'Checksum errors'].map(x => h('th', {}, tr(x)))),
-        p.disks.map(d => h('tr', {}, h('td', {}, text(d.name)), h('td', { class: d.gone ? 'lost' : '' }, d.gone ? tr('missing') : 'ONLINE'), [d.read, d.write, d.checksum].map(x => h('td', { class: x ? 'lost' : '' }, count(x)))))));
+        p.disks.map(d => h('tr', {}, h('td', {}, text(by_dev(d.name) ? `${called(by_dev(d.name))} (${d.name})` : d.name)), h('td', { class: d.gone ? 'lost' : '' }, d.gone ? tr('missing') : 'ONLINE'), [d.read, d.write, d.checksum].map(x => h('td', { class: x ? 'lost' : '' }, count(x)))))));
   }));
   const disks = Object.entries(smart || {}).map(([name, l]) => [name, l, l.at(-1)]).filter(x => D.at - x[2][0] < 30 * 86400), bad = disks.filter(x => x[2][2] > 0 || x[2][3] > 0), broken = D.raid.filter(r => !r.active || !!r.short || (r.state || '').includes('_'));
   $('healthw').hidden = !disks.length && !D.raid.length; if ($('healthw').hidden) return;
-  $('heh').textContent = broken.length ? tr`The RAID ${broken[0].name} is missing a disk` : bad.length ? tr`${bad[0][0].replaceAll('_', ' ')} has worn sectors` : tr('The disks are in good health');
-  put('raids', D.raid.map(r => { const lost = !r.active || !!r.short || (r.state || '').includes('_'); return h('li', {}, h('span', {}, h('b', {}, tr`RAID ${r.name}`), h('small', {}, [r.level, r.members.join(' + ')].filter(Boolean).join(', '))), h('span', { class: lost ? 'lost' : 'dim' }, (lost ? '✕ ' : '✓ ') + (!r.active ? tr('stopped') : lost ? tr('a disk is missing') : tr('all disks present')) + (r.work ? ', ' + tr(WORK[r.work[0]] || r.work[0]) + ` (${fix(r.work[1], 1)} %)` : '')), AX.mirror(r).length > 0 && h('dl', { css: { flexBasis: '100%' } }, AX.mirror(r).map(([t, x, bad]) => [h('dt', {}, t), h('dd', { class: bad ? 'lost' : '' }, x)]))) }));
-  put('smarts', disks.map(([name, l, n]) => h('div', {}, h('h3', {}, text(name.replaceAll('_', ' '))), h('dl', {},
+  $('heh').textContent = broken.length ? tr`The RAID ${broken[0].name} is missing a disk` : bad.length ? tr`${called(bad[0][0])} has replaced sectors` : tr('The disks are in good health');
+  put('raids', D.raid.map(r => { const lost = !r.active || !!r.short || (r.state || '').includes('_'); return h('li', {}, h('span', {}, h('b', {}, tr`RAID ${r.name}`), h('small', {}, [r.level, r.members.map(m => by_dev(m) ? `${called(by_dev(m))} (${m})` : m).join(' + ')].filter(Boolean).join(', '))), h('span', { class: lost ? 'lost' : 'dim' }, (lost ? '✕ ' : '✓ ') + (!r.active ? tr('stopped') : lost ? tr('a disk is missing') : tr('all disks present')) + (r.work ? ', ' + tr(WORK[r.work[0]] || r.work[0]) + ` (${fix(r.work[1], 1)} %)` : '')), AX.mirror(r).length > 0 && h('dl', { css: { flexBasis: '100%' } }, AX.mirror(r).map(([t, x, bad]) => [h('dt', {}, t), h('dd', { class: bad ? 'lost' : '' }, x)]))) }));
+  put('smarts', disks.map(([name, l, n]) => h('div', {}, h('h3', {}, text(called(name))), h('p', { class: 'dim' }, text([role(name)?.size && size(role(name).size), name.replaceAll('_', ' ')].filter(Boolean).join(' · '))), h('dl', {},
     n[1] > 0 && [h('dt', {}, 'Temperature'), h('dd', {}, l.length > 2 && spark(l.slice(-180).map(x => x[1]), 90, 26), num(n[1]) + ' °C')],
     n[4] > 0 && [h('dt', {}, 'Has been running'), h('dd', {}, n[4] >= 8766 ? tr`${fix(n[4] / 8766, 1)} years` : tr`${num(n[4] / 24)} days`)],
     [['Replaced sectors', 2], ['Sectors that wait for a check', 3]].map(([t, i]) => [h('dt', {}, t), h('dd', { class: n[i] > 0 ? 'lost' : '' }, num(n[i] || 0) + (n[i] > (l[0][i] || 0) ? ` (${tr`${num(l[0][i] || 0)} on ${date(l[0][0])}`})` : ''))])))));

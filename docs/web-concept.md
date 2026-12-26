@@ -25,10 +25,10 @@ The nine sections stand (V-388). Still to come in them:
 | Section | Content |
 |---------|---------|
 | Services | one page per service: curves, requests, size, copies, database, disturbances, later actions (V-325) |
-| Events | disturbances, updates and what followed, journal, changes by hand in one timeline with filters |
+| System | disturbances, updates and what followed, journal, changes by hand in one timeline with filters (no page "Events" of its own) |
 | Resources | largest processes |
 
-3D map, flat map and world map stay.
+3D map and world map stay; the flat map is only the fallback (operator 2026-12-26).
 
 ## Measurements
 

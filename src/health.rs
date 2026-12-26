@@ -11,6 +11,7 @@ mod kernel;
 mod nextcloud;
 mod raid;
 mod smart;
+pub(crate) use smart::model_from_by_id;
 mod state;
 
 #[cfg(test)]

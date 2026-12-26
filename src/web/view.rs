@@ -79,15 +79,17 @@ fn disks(env: &Env<'_>) -> Value {
             .map(|(id, name, mount)| {
                 let (used, all) = stacks::disk(env, &mount).unzip();
                 // The same calculation that raises the alert.
-                let full_in = env
+                let outlook = env
                     .history
-                    .and_then(|h| crate::history::storage_days(h, env.now, name));
+                    .and_then(|h| crate::history::storage_outlook(h, env.now, name));
+                let full_in = outlook.map(|o| o.days);
+                let range = outlook.map(|o| (o.at_least, o.at_most));
                 // Files that can still be made, in percent used.
                 let inodes = rustix::fs::statvfs(&mount)
                     .ok()
                     .filter(|s| s.f_files > 0)
                     .map(|s| 100 - s.f_ffree.saturating_mul(100) / s.f_files);
-                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "inodes": inodes})
+                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "inodes": inodes})
             })
             .collect(),
     )
@@ -778,6 +780,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     });
     // Added on their own: one literal more would be too deep for the macro.
     data["pools"] = super::raid::pools(env);
+    data["roles"] = super::raid::roles(env);
     super::raid::dropouts(env, store, &mut data["raid"]);
     data["units"] = json!(units(env));
     Ok(data)

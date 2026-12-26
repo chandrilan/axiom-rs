@@ -139,3 +139,5 @@ header{background:var(--bg)}
 .labels.bare .node:not([aria-pressed=true],.down){padding:3px;gap:0;border-radius:50%}
 .labels.bare .node:not([aria-pressed=true],.down) b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .labels.bare .node[aria-pressed=true]{z-index:2}
+/* Beside the map the panel takes the height of the map and scrolls, instead of stretching the whole tile. */
+@media(min-width:1181px){.stage:not(:fullscreen)>aside{contain:size;overflow:auto;overscroll-behavior:contain}.stage:not(:fullscreen) #map.space{height:clamp(480px,72vh,820px)}}

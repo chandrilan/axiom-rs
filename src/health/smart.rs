@@ -55,7 +55,7 @@ fn smartctl(run: &Run, args: &[&str]) -> (i32, String) {
 /// prefix and serial number) and its identity: the model plus the last
 /// characters of the serial number, so that two disks of one model (a RAID
 /// pair) have their own baseline and findings (V-056).
-fn model_from_by_id(dir: &Path, kernel_name: &str) -> Option<(String, String)> {
+pub(crate) fn model_from_by_id(dir: &Path, kernel_name: &str) -> Option<(String, String)> {
     let mut names: Vec<(usize, String)> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)

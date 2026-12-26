@@ -79,5 +79,5 @@ document.addEventListener('click', e => { const b = e.target.closest?.('[data-da
 document.addEventListener('toggle', e => { const t = +e.target.dataset?.up; if (t) e.target.open ? opened.add(t) : opened.delete(t) }, true);
 $('tall').onclick = () => { day = null; again() };
 $('tmore').onclick = () => { most += 100; again() };
-AX.on('events', draw);
+AX.on('system', draw);
 }

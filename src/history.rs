@@ -8,7 +8,7 @@ mod analysis;
 pub(crate) mod show;
 mod status;
 
-pub use analysis::{runtime_limit, storage_days, storage_forecast};
+pub use analysis::{runtime_limit, storage_days, storage_forecast, storage_outlook};
 pub use show::{ShowOptions, show};
 pub use status::{Stats, status};
 

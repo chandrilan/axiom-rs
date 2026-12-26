@@ -15,6 +15,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Web:** disks are called by what they are for ("Data disk 1 of 2"), with size and model below (V-448).
+- **Storage:** the forecast fits a line over up to a year since the last cleanup and shows its range; a surge of the last 30 days counts if it ends sooner (V-445).
+- **Web:** no button for the flat map, it is only the fallback; the page "Events" is part of "System" (V-443, V-444).
 - **Web:** the 3D map can be turned to every angle, also seen from below, and zoomed much further in and out, towards the fingers or the pointer. On a narrow screen the whole map shows symbols only; a name comes with a tap, a failure or when one goes near.
 - **Web:** the live logs have a full screen and lines can be tapped and copied; with them the short list of requests beside the graphic is gone.
 - **Web:** on "Security" the long lists (browsers, SSH, logins) are folded at the end; on "System" the services of the system stand last; a legend under "The last nights".
@@ -23,6 +26,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Web:** the map keeps the view you chose when its size changes (on a phone: with every show of the address bar); beside it the panel scrolls instead of stretching the tile.
 - **Web:** every disk stood twice on "Storage", once under its old name without the end of the serial number.
 - **Web:** charts on a phone no longer break their buttons into a line of their own; the header is opaque; the end of support of a database names the year.
 
