@@ -299,6 +299,8 @@ Which ports are open, the Pi finds out: once a day, when there is nothing to fet
 
 ### Second lock
 
+**Maintenance page.** With the cockpit on (`host` set) and Caddy as the proxy, every site answers 503 with `Retry-After` and the time it is expected back while the backup, the updates, a reboot or `axiom stop` hold managed services down. The cockpit and the site of its login keep their configuration (a login service that is stopped itself is away for that time). The backup and `axiom stop` leave the proxy project running to serve the page. The normal configuration (`/etc/caddy/Caddyfile` in the container) is loaded again before the services start; restarting the proxy does the same.
+
 After the login of the proxy the page asks for a code or a passkey of its own, once per browser and again after `unlock_days`; using the page does not make it longer. `sudo axiom web enroll` makes the secret for the authenticator app and shows it once. Passkeys are added on the page `/gate/` within ten minutes after unlocking, and deleted there; deleting one also locks the browsers it opened. After five wrong codes every further one has to wait, from 30 seconds up to 15 minutes. `sudo axiom web enroll --new` helps after a lost device: every browser is locked and all passkeys are forgotten. It is also needed after a change of `host` or `unlock_days`. The page "Security" lists all unlocked browsers, those of other accounts too, and locks each on its own.
 
 The service `axiom-gate` listens only on the socket `/var/lib/axiom/web-socket/gate.sock`, which only root can open, so also Caddy in a container of root. The proxy must send the name of the user as `Remote-User` (Authelia does). If the service does not run, the proxy shows nothing.

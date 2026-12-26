@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 - **Pi:** when the server runs a newer AXIOM, the Pi updates itself (the signed release, taken back if it fails the self test). From the version after this one; this update itself is still made by hand. (V-427)
+- **Web:** while AXIOM holds the services down (backup, updates, reboot, `axiom stop`) the proxy answers every site but the cockpit and its login with a maintenance page (503) that says when it is expected back. The backup and `axiom stop` leave the proxy running for it. (V-415)
 - **Web:** Traffic begins with "Live": the access logs of all services in one stream, or the logs of up to eight containers merged by time, with filters and a pause. (V-414)
 - **Web:** Resources: a question mark on every chart explains it, and RAM shows how much there is and how much is free.
 - **Web:** Resources: read and written and used space per volume (system, data, backup) as curves. (V-424)

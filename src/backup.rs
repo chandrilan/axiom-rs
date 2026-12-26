@@ -446,7 +446,11 @@ impl<'a> Backup<'a> {
             lists,
             state,
             clock,
-            services: Managed::new(env, state, &lists.compose, clock, sleep),
+            services: {
+                let mut services = Managed::new(env, state, &lists.compose, clock, sleep);
+                services.keep_proxy();
+                services
+            },
             safe: Cell::new(true),
             borg_log: String::new(),
             run_stamp: String::new(),

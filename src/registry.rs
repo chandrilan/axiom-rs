@@ -133,6 +133,12 @@ pub const ITEMS: &[Item] = &[
         "since when the configuration is invalid, and when that was reported (V-317)",
     ),
     item(
+        "maintenance-page",
+        State,
+        "services",
+        "the container of the proxy while it serves the maintenance page (V-415)",
+    ),
+    item(
         "monitor-hold",
         State,
         "monitor",

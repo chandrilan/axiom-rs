@@ -31,6 +31,7 @@ pub mod lists;
 pub mod lock;
 pub mod log;
 pub mod logrotate;
+pub mod maintenance;
 pub mod monitor;
 pub mod nightly;
 pub mod notify;

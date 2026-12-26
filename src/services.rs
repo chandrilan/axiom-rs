@@ -128,6 +128,8 @@ pub struct Managed<'a> {
     clock: &'a dyn Fn() -> i64,
     sleep: &'a dyn Fn(Duration),
     plan: Plan,
+    /// The backup needs the services away, not the proxy (V-415).
+    keep_proxy: bool,
 }
 
 impl<'a> Managed<'a> {
@@ -146,7 +148,38 @@ impl<'a> Managed<'a> {
             clock,
             sleep,
             plan: Plan::default(),
+            keep_proxy: false,
         }
+    }
+
+    /// The proxy keeps running and serves the maintenance page instead of
+    /// being stopped with the others (V-415).
+    pub fn keep_proxy(&mut self) {
+        self.keep_proxy = true;
+    }
+
+    /// Puts the maintenance page up before the first of these projects goes,
+    /// and takes the proxy out of the list where it stays to serve it.
+    fn announce(&mut self, mut todo: Vec<String>) -> Vec<String> {
+        let Some(proxy) = crate::maintenance::proxy_project(self.env) else {
+            return todo;
+        };
+        let others = todo.iter().any(|f| project_name(f) != proxy);
+        let served = others && crate::maintenance::on(self.env, (self.clock)(), true);
+        if self.keep_proxy && (served || !others) {
+            todo.retain(|file| {
+                if project_name(file) != proxy {
+                    return true;
+                }
+                // It was never away: the start only looks whether it runs.
+                if let Some(at) = self.plan.entries.iter().position(|(f, _)| f == file) {
+                    self.plan.steps.resize(self.plan.entries.len(), Step::Found);
+                    self.plan.steps[at] = Step::Started;
+                }
+                false
+            });
+        }
+        todo
     }
 
     /// V-276: after all starts, whether the services also stay up.
@@ -529,7 +562,7 @@ impl<'a> Managed<'a> {
             .map(|(f, _)| f.clone())
             .collect();
         let mut stopped = Vec::new();
-        for file in todo {
+        for file in self.announce(todo) {
             self.phase("stopping-services");
             if !self.step(&file, Step::Stopping) {
                 return false;
@@ -597,6 +630,9 @@ impl<'a> Managed<'a> {
 
     fn start_entries(&mut self, entries: &[(String, Vec<String>)]) -> bool {
         let _cleanup = crate::signals::CleanupGuard::begin();
+        // Before the start: some services reach each other through their own
+        // domain (V-415).
+        crate::maintenance::off(self.env);
         let logger = self.env.logger;
         let mut failed = false;
         let mut started = Vec::new();

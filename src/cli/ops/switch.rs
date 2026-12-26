@@ -92,6 +92,7 @@ pub(in crate::cli) fn switch(
             bad
         };
         if start {
+            crate::maintenance::off(env);
             if target.services() {
                 failed |= projects(&compose, &mut lines);
             }
@@ -130,7 +131,16 @@ pub(in crate::cli) fn switch(
                 }
             }
             if target.services() {
-                let reversed: Vec<String> = compose.iter().rev().cloned().collect();
+                let mut reversed: Vec<String> = compose.iter().rev().cloned().collect();
+                // V-415: the proxy stays to say that the server is stopped.
+                if let Some(proxy) = crate::maintenance::proxy_project(env)
+                    && crate::maintenance::on(env, now(), false)
+                {
+                    reversed.retain(|file| crate::services::project_name(file) != proxy);
+                    lines.push(format!(
+                        "ok:     {proxy} keeps running and serves the maintenance page."
+                    ));
+                }
                 failed |= projects(&reversed, &mut lines);
             }
         }
