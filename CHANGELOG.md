@@ -2,7 +2,7 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.23.0 (2026-12-26)
 
 ### New
 - **Pi:** when the server runs a newer AXIOM, the Pi updates itself (the signed release, taken back if it fails the self test). From the version after this one; this update itself is still made by hand. (V-427)
