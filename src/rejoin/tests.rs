@@ -270,3 +270,114 @@ fn the_system_disk_is_left_to_a_restart() {
         .unwrap();
     assert!(matches!(step, Step::Wait(why) if why.contains("restart")));
 }
+
+/// The second member is a mapping; `disk` is what is behind it.
+fn mapped(rig: &Rig, disk: Option<&str>) {
+    rig.bench.write("dev/mapper/two", "");
+    rig.bench.write("sys/block/dm-1/dm/name", "two\n");
+    rig.bench.write("sys/block/dm-1/dm/uuid", "mpath-two\n");
+    let slaves = rig.bench.dir.path().join("sys/block/dm-1/slaves");
+    let _ = std::fs::remove_dir_all(&slaves);
+    std::fs::create_dir_all(&slaves).unwrap();
+    if let Some(disk) = disk {
+        std::fs::write(slaves.join(disk), "").unwrap();
+    }
+}
+
+/// A mirror over a mapping, with writes that did not reach the second disk.
+struct Mapped {
+    lost: u64,
+    calls: Mutex<Vec<String>>,
+}
+
+impl Runner for Mapped {
+    fn run(&self, command: &crate::exec::Command) -> crate::error::Result<Output> {
+        let line = command.display();
+        self.calls.lock().unwrap().push(line.clone());
+        let text = match line.as_str() {
+            l if l.starts_with("findmnt -J") => {
+                include_str!("../../tests/fixtures/btrfs/findmnt.json").to_owned()
+            }
+            STATS => {
+                let (one, two) = HEALTHY.split_once("/dev/sdb1").unwrap();
+                let lost = format!("\"write_io_errs\": {}", self.lost);
+                format!(
+                    "{one}/dev/mapper/two{}",
+                    two.replacen("\"write_io_errs\": 0", &lost, 1)
+                )
+            }
+            // The disk below the mapping carries the file system, too.
+            l if l.starts_with("blkid") => "/dev/sda1\n/dev/sdc\n".to_owned(),
+            _ => String::new(),
+        };
+        Ok(Output::exited(0, &text, ""))
+    }
+}
+
+#[test]
+fn behind_a_mapping_only_the_scrub_is_left_and_once_a_day() {
+    let rig = Rig::new();
+    let sim = |lost| Mapped {
+        lost,
+        calls: Mutex::new(Vec::new()),
+    };
+    let look = |sim: &Mapped, now| rig.with(sim, now, |r| r.look(None)).unwrap().remove(0);
+    // The device file is still there, the disk is not.
+    mapped(&rig, None);
+    assert!(matches!(look(&sim(105), NOW).1, Step::Wait(_)));
+    // Back in time: nothing was lost, nothing to do.
+    mapped(&rig, Some("sdc"));
+    rig.bench.write("sys/class/block/sdc/holders/dm-1", "");
+    assert_eq!(look(&sim(0), NOW + 60).1, Step::Nothing);
+    // Away for longer: no unmount, but a scrub.
+    let (fs, step) = look(&sim(105), NOW + 60);
+    assert_eq!(step, Step::Check);
+    assert!(rig.with(&sim(105), NOW + 60, |r| r.check(&fs, &|_| 0)));
+    assert_eq!(look(&sim(3), NOW + 600).1, Step::Nothing);
+    assert_eq!(look(&sim(3), NOW + 60 + PAUSE).1, Step::Check);
+}
+
+#[test]
+fn a_disk_below_a_mapping_is_not_a_returned_one() {
+    let rig = Rig::new();
+    mapped(&rig, None);
+    let sim = Mapped {
+        lost: 0,
+        calls: Mutex::new(Vec::new()),
+    };
+    // It is held by the mapping of the healthy member.
+    rig.bench.write("sys/class/block/sdc/holders/dm-0", "");
+    let step = rig.with(&sim, NOW, |r| r.look(None)).unwrap().remove(0).1;
+    assert!(matches!(step, Step::Wait(why) if why.contains("0 are back")));
+}
+
+#[test]
+fn mounting_names_the_mappings_last() {
+    let rig = Rig::new();
+    mapped(&rig, Some("sdc"));
+    let sim = Sim::new();
+    assert!(
+        rig.with(&sim, NOW, |r| mount_missing(r.env, &|_| {}))
+            .unwrap()
+    );
+    let calls = sim.calls.lock().unwrap();
+    let at = |line: &str| calls.iter().position(|c| c == line).unwrap();
+    assert!(at("btrfs device scan") < at("btrfs device scan /dev/mapper/two"));
+    assert!(at("btrfs device scan /dev/mapper/two") < at("mount -- /mnt/data"));
+}
+
+#[test]
+fn a_disk_that_appears_after_a_degraded_mount_is_not_taken_for_whole() {
+    let (rig, sim) = (Rig::new(), Sim::new());
+    sim.mounted_again.store(true, Ordering::SeqCst);
+    assert_eq!(rig.step(&sim, NOW), Step::Nothing);
+    // Recorded on Linux 6.12: no longer missing, and not written to.
+    let info = format!("sys/fs/btrfs/{UUID}/devinfo/2");
+    rig.bench.write(&format!("{info}/missing"), "0\n");
+    rig.bench.write(&format!("{info}/writeable"), "0\n");
+    rig.step(&sim, NOW);
+    assert_eq!(
+        rig.step(&sim, NOW + 600),
+        Step::Rejoin(vec!["/dev/sdc1".to_owned()])
+    );
+}

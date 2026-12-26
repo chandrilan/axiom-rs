@@ -74,7 +74,7 @@ fn check(
     let returned = if gone.is_empty() {
         Vec::new()
     } else {
-        btrfs::returned(ctx.runner.as_ref(), &fs.uuid, &devices)
+        btrfs::returned(ctx.runner.as_ref(), &ctx.paths, &fs.uuid, &devices)
     };
     out.push(if gone.is_empty() {
         CheckResult::ok(&key("device"))
@@ -98,6 +98,19 @@ fn check(
         )
     });
 
+    let raw = btrfs::raw_members(&ctx.paths, &devices);
+    out.push(if raw.is_empty() {
+        CheckResult::ok(&key("multipath"))
+    } else {
+        CheckResult::fail(
+            &key("multipath"),
+            &format!(
+                "the Btrfs at {mount} uses {} directly and not through dm-multipath, although /etc/multipath.conf is there: a short dropout would not be bridged (see \"multipath -ll\"; a mount after the mappings exist corrects it)",
+                raw.join(", ")
+            ),
+        )
+    });
+
     let sum: u64 = devices.iter().map(|d| d.errors).sum();
     let known = accepted.get(&fs.uuid).copied();
     // Counters that were reset lower the accepted value, too.
@@ -117,7 +130,7 @@ fn check(
     // One device has no second copy to lose.
     let mut single = Vec::new();
     if devices.len() > 1 {
-        for kind in ["data", "metadata"] {
+        for kind in ["data", "metadata", "system"] {
             for profile in btrfs::profiles(&ctx.paths, &fs.uuid, kind) {
                 if !btrfs::mirrored(&profile) {
                     single.push(format!("{kind} {profile}"));

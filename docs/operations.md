@@ -195,6 +195,39 @@ A good pull does not report itself: its result is in the server's nightly report
 
 On the server `axiom offsite check` checks the gate (read only); `axiom offsite serve` is the forced command of the pull user and not for use by hand. If the pull stays away, the server reports after `OFFSITE_PULL_OVERDUE_SECONDS`. If a disk has to be switched on by hand after a restart of the Pi, somebody must be there; a due restart is therefore not reported, only `axiom status` on the Pi shows it (`restart: due`).
 
+## USB disks of a Btrfs mirror
+
+A USB disk that drops out comes back under another name, and a mounted Btrfs does not take it up again. With `dm-multipath` below each disk (V-395) the name stays: a short dropout (30 seconds) only makes writes wait, after a longer one the disk is taken up without an unmount, and the job `btrfs-rejoin` scrubs what it missed.
+
+1. `sudo apt install multipath-tools`
+2. Ask each disk of the mirror for its name; it must be unique, and the same after the disk was plugged in again: `udevadm info -q property --property=ID_SERIAL --value /dev/sdX`
+3. Write `/etc/multipath.conf` with these names. Every other disk stays as it is:
+
+   ```
+   defaults {
+       user_friendly_names no
+       find_multipaths no
+       allow_usb_devices yes
+       polling_interval 2
+       max_polling_interval 2
+       no_path_retry 15
+   }
+   blacklist {
+       wwid ".*"
+   }
+   blacklist_exceptions {
+       property "ID_SERIAL"
+       wwid "NAME-OF-DISK-1"
+       wwid "NAME-OF-DISK-2"
+   }
+   ```
+
+4. With the disks unmounted: `sudo systemctl restart multipathd`, then `sudo multipath -ll` shows one mapping per disk.
+5. Use whole disks, without partitions, and only the mappings: `mkfs.btrfs -d raid1 -m raid1 /dev/mapper/NAME-1 /dev/mapper/NAME-2`. An existing Btrfs only has to be mounted anew, nothing on the disks changes.
+6. In `/etc/fstab` with `UUID=` and `nofail`; in `config.toml` `BTRFS_REJOIN = true`.
+
+A disk that was missing at boot is not taken up by the mapping alone: the job `btrfs-rejoin` stops the services for a moment and mounts again. Files with `chattr +C` have no checksum and can stay old on a disk that was away for longer. The monitor reports a USB disk that is used directly although `/etc/multipath.conf` is there.
+
 ## Retention of the backups
 
 AXIOM alone decides what stays: `BACKUP_KEEP_DAILY` (30) and `BACKUP_KEEP_MONTHLY` (6). The archives of AXIOM and of AIO lie in the same repository, count as one backup state and expire together (`borg delete`, then `borg compact`). To keep AIO from cleaning up on its own, set `BORG_APPEND_ONLY=true` on the master container: AIO then only adds archives and runs neither `prune` nor `compact` (AIO source, `Containers/borgbackup/backupscript.sh`, checked 2026-12-19). `axiom check` warns while this is missing and AIO's own rule (default: 7 days, weekly, monthly) keeps less than AXIOM's. On the server:
@@ -256,7 +289,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | Symptom | Look at / do |
 |---------|--------------|
 | "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` is started again once the file is valid, within its catch-up window; after that the message says that the run is lost. A start that finds another run at work ends quietly (by hand: exit code 75) |
-| "the Btrfs at M lost device N" | Check disk, cable and power. The services keep running on the other disk. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart. If this happens often: check UAS, cable and power, then see the idea for a rejoin without unmount in `DECISIONS.md` (at V-379) |
+| "the Btrfs at M lost device N" | Check disk, cable and power. The services keep running on the other disk. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart. USB disks: with "USB disks of a Btrfs mirror" above a dropout needs no unmount |
 | `axiom setup` fails at `enable --now axiom-mount.service`, or `axiom storage mount/scrub/rejoin` "does not exist on this machine" | A fault of 0.19.0 on a server. Update to 0.19.1, then `sudo axiom setup --enable-timers` once more |
 | Services are not up after the night | `axiom status`, then `axiom boot recover`; incident and evidence are in the state directory |
 | The web cockpit answers 502 or "data stands still" | `sudo axiom schedule web`, `systemctl status axiom-gate.socket axiom-gate.service`; without a secret (`sudo axiom web enroll`) the second lock does not start and the page stays closed. Is the clock of the phone right, if no code is accepted? |

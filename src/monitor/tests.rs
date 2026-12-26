@@ -3376,6 +3376,19 @@ fn a_member_that_dropped_out_is_told_and_so_is_its_return() {
 }
 
 #[test]
+fn a_usb_member_beside_its_mapping_is_told_only_with_multipath() {
+    let b = mirror();
+    b.write("sys/devices/usb2/2-1/sdb1/size", "1\n");
+    let class = b.dir.path().join("sys/class/block");
+    std::fs::create_dir_all(&class).unwrap();
+    std::os::unix::fs::symlink("../../devices/usb2/2-1/sdb1", class.join("sdb1")).unwrap();
+    assert!(find(&run_checks(&b, false), "btrfs:/mnt/data:multipath").ok);
+    b.write("etc/multipath.conf", "defaults {\n}\n");
+    let raw = detail(&run_checks(&b, false), "btrfs:/mnt/data:multipath");
+    assert!(raw.contains("uses /dev/sdb1 directly"), "{raw}");
+}
+
+#[test]
 fn a_device_file_that_disappeared_counts_as_gone() {
     let b = mirror();
     std::fs::remove_file(b.dir.path().join("dev/sdb1")).unwrap();

@@ -7,6 +7,10 @@
 //! for ten minutes, nothing else runs, and at most once a day. Never a lazy
 //! unmount, never a restart of the machine.
 //!
+//! With `dm-multipath` below the members (V-395) the device stays the same and
+//! nothing has to be mounted again: only the scrub is left to do, once writes
+//! did not reach the disk.
+//!
 //! Mounting is tried several times. If it still fails, the file system is
 //! mounted with `-o degraded` from the devices that are there, because a
 //! mirror shall keep the services running. `axiom storage mount` does the
@@ -52,6 +56,13 @@ fn mount_fstab(env: &Env<'_>, target: &str, sleep: &dyn Fn(Duration)) -> Mounted
     };
     for attempt in 1..=ATTEMPTS {
         let _ = succeeds("btrfs", &["device", "scan"]);
+        // The last path wins, and the disk below a mapping is busy.
+        for (name, filled) in btrfs::mappings(env.paths) {
+            if filled {
+                let mapping = format!("/dev/mapper/{name}");
+                let _ = succeeds("btrfs", &["device", "scan", &mapping]);
+            }
+        }
         // systemd may have mounted it while we waited.
         if succeeds("mount", &["--", target]) || succeeds("mountpoint", &["-q", "--", target]) {
             return Mounted::Whole;
@@ -155,8 +166,10 @@ struct Memory {
     devices: String,
     since: Option<i64>,
     tried: Option<i64>,
-    /// Mounted again; balance and scrub are still to do.
+    /// Whole again; balance and scrub are still to do.
     check: bool,
+    /// The last clean check: lost writes start one a day at most.
+    checked: Option<i64>,
 }
 
 impl Memory {
@@ -168,6 +181,7 @@ impl Memory {
             since: value("since").and_then(|v| v.parse().ok()),
             tried: value("tried").and_then(|v| v.parse().ok()),
             check: value("check").is_some_and(|v| v == "yes"),
+            checked: value("checked").and_then(|v| v.parse().ok()),
         }
     }
 
@@ -195,6 +209,9 @@ impl Memory {
         if self.check {
             let _ = writeln!(text, "{prefix}check=yes");
         }
+        if let Some(checked) = self.checked {
+            let _ = writeln!(text, "{prefix}checked={checked}");
+        }
         crate::fsutil::write_atomic(&path, text.as_bytes(), 0o600)
     }
 }
@@ -218,13 +235,21 @@ fn decide(env: &Env<'_>, fs: &FileSystem, memory: &mut Memory) -> Result<Step> {
     if gone.is_empty() {
         memory.devices.clear();
         memory.since = None;
+        // Behind a mapping a disk comes back by itself, without what was
+        // written meanwhile.
+        let stale = devices
+            .iter()
+            .any(|d| d.lost_writes > 0 && btrfs::mapping(env.paths, d).is_some());
+        if stale && memory.checked.is_none_or(|at| env.now - at >= PAUSE) {
+            memory.check = true;
+        }
         return Ok(if memory.check {
             Step::Check
         } else {
             Step::Nothing
         });
     }
-    let returned = btrfs::returned(env.runner, &fs.uuid, &devices);
+    let returned = btrfs::returned(env.runner, env.paths, &fs.uuid, &devices);
     if returned.len() < gone.len() {
         memory.devices.clear();
         memory.since = None;
@@ -480,7 +505,7 @@ impl Rejoin<'_> {
     /// resets the error counters. No lock of the maintenance: it takes hours.
     pub fn check(&self, fs: &FileSystem, scrub: &dyn Fn(&str) -> i32) -> bool {
         let mount = fs.mount.as_str();
-        let single = ["data", "metadata"].iter().any(|kind| {
+        let single = ["data", "metadata", "system"].iter().any(|kind| {
             btrfs::profiles(self.env.paths, &fs.uuid, kind)
                 .iter()
                 .any(|p| !btrfs::mirrored(p))
@@ -514,6 +539,7 @@ impl Rejoin<'_> {
         let mut memory = Memory::load(self.env, &fs.uuid);
         memory.check = false;
         memory.tried = None;
+        memory.checked = Some(self.env.now);
         if memory.store(self.env, &fs.uuid).is_err() {
             return false;
         }

@@ -96,6 +96,11 @@ fn counters_are_judged_after_the_repairs() {
         "Status: finished\nread_errors: 2\ncsum_errors: 3\ncorrected_errors: 1\nuncorrectable_errors: 1\n",
     );
     assert_eq!(bad.hard_errors(), 5);
+    // Recorded after a disk was away for a while and every block was repaired.
+    let back = Status::parse(
+        "Status: finished\ncsum_errors: 6144\nverify_errors: 36\nsuper_errors: 1\ncorrected_errors: 6180\n",
+    );
+    assert_eq!(back.hard_errors(), 0);
     let real = crate::testing::json_fixture("pi", "btrfs-format-json-device-stats.txt");
     assert_eq!(device_errors(&real), Ok(0));
     let worse = real
