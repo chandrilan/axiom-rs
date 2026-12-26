@@ -9,7 +9,7 @@ const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', 
 const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], net: ['Network', rate, 'net'], psi: ['Waiting', percent, 'psi'] };
 // Chart: title, unit, lines of [key, name, colour].
 const CHARTS = [
-  ['cpu', 'Processor', percent, [['cpu', 'Processor', '--line1'], ['iowait', 'Waiting for disks', '--backup']], 100],
+  ['cpu', 'Processor', percent, [['cpu', 'Processor', '--line1'], ['iowait', 'Waiting for disks', '--backup']]],
   ['mem', 'RAM', ram, [['mem.used', 'Used', '--needs'], ['mem.cache', 'Files kept in RAM', '--line2']]],
   ['psi', 'Time spent waiting', percent, [['psi.cpu', 'For the processor', '--line1'], ['psi.mem', 'For RAM', '--needs'], ['psi.io', 'For disks', '--backup']]],
   ['swap', 'Swap', ram, [['swap.used', 'Swap used', '--rose']]],
@@ -65,13 +65,18 @@ const DAY_ = [[86400, 'One day before'], [604800, 'One week before']];
 const OF_DAY = { h6: 72, h12: 144, day: 288 };
 const BEFORE = { h6: DAY_, h12: DAY_, hour: [[86400, 'One day before'], [604800, 'One week before']], day: [[86400, 'One day before'], [604800, 'One week before']], week: [[604800, 'One week before']] };
 let against = 0, pick = 0, pointed = '', live = [], near = null, far = null, fine = null, chosen = '', cursor = null, drawn = [], loading = false, zoom = 1, centre = 1;
-// Neighbours in the alphabet lie far apart on the colour circle, so that the
-// areas differ; a name has the same colour in every chart.
-const colour = name => {
-  const all = Object.keys(near?.projects || {}), list = [...new Set([...all, ...Object.values(near?.projects || {})])].sort();
-  const i = list.indexOf(name), at = i < 0 ? [...name].reduce((a, c) => a + c.charCodeAt(0), 0) : i;
-  return `hsl(${Math.round(at * 137.5) % 360} 55% ${i % 2 ? 48 : 62}%)`;
+// The colours run through the spectrum in the order of what takes the most
+// processor, the largest red: stacked, the areas form a gradient, and a name
+// has the same colour in every chart and list.
+let hues = new Map();
+const rank = v => {
+  hues = new Map();
+  for (const group of ['container', 'project', 'process']) {
+    const list = users(v, 'cpu', group);
+    list.forEach((x, i) => { if (!hues.has(x.name)) hues.set(x.name, Math.round(320 * i / Math.max(1, list.length - 1))) });
+  }
 };
+const colour = name => `hsl(${hues.get(name) ?? [...name].reduce((a, c) => a + c.charCodeAt(0), 0) * 47 % 320} 62% 54%)`;
 
 // The chosen range as { start, step, n, avg, max }.
 const view = () => {
@@ -91,7 +96,17 @@ const view = () => {
     if (OF_DAY[span]) requests(v);
   }
   if (against && BEFORE[span]) compare(v, against);
-  return zoom > 1 ? window_(v) : v;
+  return coarse(zoom > 1 ? window_(v) : v);
+};
+// Values of five seconds or minutes make a fur of a long range: so many are
+// put together that about 150 points remain; of the highest values the highest.
+const coarse = v => {
+  const by = Math.ceil(v.n / 150);
+  if (by < 2) return v;
+  const n = Math.ceil(v.n / by);
+  const cut = (o, of) => o && Object.fromEntries(Object.entries(o).map(([k, line]) => [k, line && Array.from({ length: n }, (_, i) => { const x = known(line.slice(i * by, (i + 1) * by)); return x.length ? of(x) : null })]));
+  const mean = x => sum(x, y => y) / x.length;
+  return { start: v.start, step: v.step * by, n, avg: cut(v.avg, mean), max: cut(v.max, x => Math.max(...x)), before: cut(v.before, mean) };
 };
 // Values of five seconds: the last hour from the second lock, then what the
 // stream brought. What neither has, comes from the values of one minute.
@@ -227,21 +242,19 @@ const chart = (v, [id, title, unit, lines, top]) => {
     shown = split.slice(0, 5).map(x => { const key = 'of:' + x.name; v.avg[key] = x.line; return [key, label(x.name, show), colour(x.name)] });
     note = tr('The five that waited most');
   } else if (split.length) {
-    const first = split.slice(0, 8), rest = split.slice(8);
-    if (rest.length) first.push({ name: '', line: rest[0].line.map((_, i) => known(rest.map(x => x.line[i])).length ? sum(rest, x => x.line[i] || 0) : null) });
     // Where nothing was measured, the areas have a gap.
     const some = Array.from({ length: v.n }, (_, i) => split.some(x => x.line[i] !== null && x.line[i] !== undefined));
     let floor = Array(v.n).fill(0);
-    areas = first.map(x => { const low = floor; floor = floor.map((y, i) => y + (x.line[i] || 0)); return { low, high: floor, some, line: x.line, col: x.name ? colour(x.name) : 'var(--gone2)', title: x.name ? label(x.name, show) : tr('Everything else') } });
-    // What the server takes and no container does, runs on the host itself.
+    const stack = (line, col, title, host) => { const low = floor; floor = floor.map((y, i) => y + (line[i] || 0)); areas.push({ low, high: floor, some, line, col, title, host }) };
+    // What the server takes and no container does, runs on the host itself:
+    // at the bottom, then the containers, the largest on top.
     const server = !BOTH[id] && lines[0] && v.avg[lines[0][0]];
     if (server) {
-      const rest_ = server.map((x, i) => x === null || x === undefined || !some[i] ? null : Math.max(0, x - (floor[i] || 0)));
-      const low = floor; floor = floor.map((y, i) => y + (rest_[i] || 0));
-      areas.push({ low, high: floor, some, line: rest_, col: 'var(--gone)', title: tr('Host'), host: true });
+      const used = Array.from({ length: v.n }, (_, i) => sum(split, x => x.line[i] || 0));
+      stack(server.map((x, i) => x === null || x === undefined || !some[i] ? null : Math.max(0, x - used[i])), 'var(--gone)', tr('Host'), true);
     }
-    // The line of the server stays above them where it measures the same.
-    shown = BOTH[id] ? [] : lines.slice(0, 1);
+    for (const x of [...split].sort((a, b) => hues.get(b.name) - hues.get(a.name))) stack(x.line, colour(x.name), label(x.name, show), false);
+    shown = [];
     note = BOTH[id] ? tr(BOTH[id]) : '';
   }
   if (!shown.length && !areas.length) return null;
@@ -251,7 +264,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
-  const legend = !single && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
+  const legend = !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
   const tip = areas.length > 0 && h('div', { class: 'rtip', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
@@ -282,7 +295,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
       ...[0, .5, 1].map(f => s('path', { class: 'grid', d: `M0 ${Y(highest * f)}H${w}` })),
       ...happened.map(([a, b, name, col]) => s('rect', { x: side(a), y: H - 22, width: Math.max(2, side(b) - side(a)), height: 4, fill: col }, s('title', {}, name))),
       ...(v.before ? shown.map(l => v.before[l[0]] && s('path', { d: path(v.before[l[0]]), fill: 'none', stroke: tone(l[2]), 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: .7 })).filter(Boolean) : []),
-      ...areas.map(a => s('path', { d: area(a), fill: a.col, opacity: .75 }, s('title', {}, a.title))),
+      ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .45, stroke: a.col, 'stroke-width': 1 }, s('title', {}, a.title))),
       ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && at === 0 && v.max[l[0]] && s('path', { d: under(v.max[l[0]]), fill: col, opacity: .16 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
       mark,
@@ -296,8 +309,10 @@ const chart = (v, [id, title, unit, lines, top]) => {
       const all = [...shown.map(l => v.avg[l[0]]), ...areas.map(a => a.line), ...(overlay ? [overlay[0]] : [])];
       const text = x => x === null || x === undefined ? '–' : unit(x);
       values.forEach((e, n) => { e.textContent = text(value(all[n])) });
+      // Without a legend the top of the areas is the sum.
+      const whole = areas.length ? value(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null)) : null;
       // A sum of its own beside the title, where there is no legend for it.
-      now.textContent = single ? text(value(all[0])) : areas.length && BOTH[id] ? text(value(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null))) : '';
+      now.textContent = single ? text(value(all[0])) : areas.length ? text(whole) : '';
       if (id === 'mem') {
         const size = value(v.avg['mem.all'] || []), used = value(v.avg['mem.used'] || []);
         if (size && used !== null && used !== undefined) now.textContent = tr`${ram(used)} of ${ram(size)} used · ${ram(size - used)} free`;
@@ -370,6 +385,7 @@ const paint = () => {
   $('resback').value = BEFORE[span]?.some(x => x[0] === against) ? against : 0;
   $('reszin').disabled = zoom >= 64; $('reszout').disabled = zoom <= 1;
   const v = view();
+  if (v && near) rank(v);
   if (!v || !near) return put('rescharts', h('p', { class: 'dim' }, tr('The first measurements come within a minute.')));
   if (wanted) { const i = Math.round((wanted - v.start) / v.step); cursor = i >= 0 && i < v.n ? i : null; wanted = null }
   if (cursor !== null && cursor >= v.n) cursor = null;
