@@ -545,6 +545,18 @@ impl Rejoin<'_> {
             );
             return false;
         }
+        // A scrub skips what is not committed yet: a file synced just before
+        // the disk was back would stay on one disk, and nobody would know.
+        if !self.run_program(
+            "btrfs",
+            &["filesystem", "sync", mount],
+            Duration::from_mins(10),
+        ) {
+            self.env.logger.warn(&format!(
+                "btrfs filesystem sync {mount} failed; the scrub waits."
+            ));
+            return false;
+        }
         // The scrub sends its own report.
         if scrub(mount) != 0 {
             return false;
