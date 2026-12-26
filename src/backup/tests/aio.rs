@@ -88,6 +88,10 @@ impl Runner for Aio<'_> {
         let line = command.display();
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
         let running = self.running.load(Ordering::SeqCst);
+        if command.program == "btrfs" && matches!(args.get(1), Some(&"snapshot" | &"delete")) {
+            self.world.fake.calls.lock().unwrap().push(line);
+            return say(0, "");
+        }
         if command.program != "docker"
             || matches!(args.first(), Some(&"compose" | &"image" | &"tag"))
         {
@@ -187,22 +191,7 @@ fn on_btrfs_aio_is_updated_at_once_and_borg_reads_the_snapshot() {
     let world = own_world();
     let aio = Aio::new(&world);
     let bench = &world.bench;
-    bench.route(
-        "findmnt -J -l -o TARGET,FSTYPE,UUID,FSROOT",
-        r#"{"filesystems":[{"target":"/","fstype":"btrfs","uuid":"a","fsroot":"/@"}]}"#,
-    );
-    bench.route(
-        "btrfs subvolume list -a /",
-        "ID 256 gen 7 top level 5 path <FS_TREE>/@",
-    );
-    let snapshot = bench
-        .paths
-        .root()
-        .join(snapshot::FOLDER)
-        .join(format!("{}-0", bench.logger.run_id().as_str()));
-    let shown = snapshot.display().to_string();
-    bench.route(&format!("btrfs subvolume snapshot -r / {shown}"), "");
-    bench.route(&format!("btrfs subvolume delete {shown}"), "");
+    on_btrfs(&world);
 
     run(&world, &aio).unwrap();
 
@@ -227,6 +216,7 @@ fn on_btrfs_aio_is_updated_at_once_and_borg_reads_the_snapshot() {
             .any(|c| c.starts_with("docker pull") && c.contains("postgresql"))
     );
     let create = &calls[read];
+    let snapshot = std::path::PathBuf::from(kept_folder(&world));
     let volume = aio.volume("nextcloud_aio_database");
     // The one subvolume is that of `/`.
     let inside = volume.strip_prefix("/").unwrap();
@@ -243,6 +233,9 @@ fn on_btrfs_aio_is_updated_at_once_and_borg_reads_the_snapshot() {
     assert!(create.ends_with("nextcloud_aio_volumes"), "{create}");
     assert!(marked(&world));
     assert!(world.marker().is_none());
+    // The archive is there: the snapshot goes.
+    assert_eq!(deletes(&world), 1);
+    assert!(crate::aio::kept::sets(&bench.paths).is_empty());
 }
 
 #[test]
@@ -378,4 +371,97 @@ fn a_noaiobackup_file_leaves_the_data_out_as_aio_does() {
             .unwrap()
             .ends_with("nextcloud_aio_nextcloud_data/?*/**")
     );
+}
+
+/// A root on Btrfs with one subvolume.
+fn on_btrfs(world: &World) {
+    let bench = &world.bench;
+    bench.route(
+        "findmnt -J -l -o TARGET,FSTYPE,UUID,FSROOT",
+        r#"{"filesystems":[{"target":"/","fstype":"btrfs","uuid":"a","fsroot":"/@"}]}"#,
+    );
+    bench.route(
+        "btrfs subvolume list -a /",
+        "ID 256 gen 7 top level 5 path <FS_TREE>/@",
+    );
+}
+
+/// The kept snapshot subvolume a run at `stamp` takes.
+fn kept_folder(world: &World) -> String {
+    let calls = world.fake.calls();
+    let line = &calls[position(&calls, "btrfs subvolume snapshot")];
+    line.rsplit(' ').next().unwrap().to_owned()
+}
+
+fn deletes(world: &World) -> usize {
+    let calls = world.fake.calls();
+    calls
+        .iter()
+        .filter(|c| c.starts_with("btrfs subvolume delete") && c.contains(snapshot::KEPT))
+        .count()
+}
+
+#[test]
+fn a_failed_borg_create_keeps_the_snapshot_until_the_next_archive() {
+    let world = own_world();
+    let aio = Aio::new(&world);
+    on_btrfs(&world);
+    world
+        .fake
+        .create_fails
+        .lock()
+        .unwrap()
+        .push("-nextcloud-aio".to_owned());
+    let failure = run(&world, &aio).unwrap_err();
+    assert!(failure.error.message().contains("borg create failed"));
+    let sets = crate::aio::kept::sets(&world.bench.paths);
+    assert_eq!(sets.len(), 1);
+    assert!(sets[0].clean);
+    let snapshot = kept_folder(&world);
+    assert!(snapshot.contains(snapshot::KEPT), "{snapshot}");
+    assert_eq!(sets[0].folders, [snapshot]);
+    assert_eq!(deletes(&world), 0);
+
+    world.fake.create_fails.lock().unwrap().clear();
+    run(&world, &aio).unwrap();
+    assert!(crate::aio::kept::sets(&world.bench.paths).is_empty());
+    assert!(deletes(&world) > 0);
+}
+
+#[test]
+fn an_unclean_stop_is_snapshotted_before_aio_is_started_again() {
+    let world = own_world();
+    let mut aio = Aio::new(&world);
+    aio.export_fails = true;
+    on_btrfs(&world);
+    let failure = run(&world, &aio).unwrap_err();
+    assert!(failure.error.message().contains("snapshot of it is kept"));
+    let calls = world.fake.calls();
+    assert!(position(&calls, "STOP_CONTAINERS=1") < position(&calls, "START_CONTAINERS=1"));
+    let sets = crate::aio::kept::sets(&world.bench.paths);
+    assert_eq!(sets.len(), 1);
+    assert!(!sets[0].clean);
+    assert_eq!(deletes(&world), 0);
+}
+
+#[test]
+fn of_repeated_failures_the_first_and_the_newest_stay() {
+    let world = own_world();
+    let aio = Aio::new(&world);
+    on_btrfs(&world);
+    world
+        .fake
+        .create_fails
+        .lock()
+        .unwrap()
+        .push("-nextcloud-aio".to_owned());
+    let mut times = Vec::new();
+    for _ in 0..3 {
+        run(&world, &aio).unwrap_err();
+        let sets = crate::aio::kept::sets(&world.bench.paths);
+        times.push(sets.iter().map(|s| s.at).collect::<Vec<_>>());
+    }
+    assert_eq!(times[2].len(), 2, "{times:?}");
+    assert_eq!(times[2][0], times[0][0]);
+    assert!(times[2][1] > times[1][1]);
 }

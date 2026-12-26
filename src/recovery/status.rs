@@ -190,6 +190,15 @@ impl Status<'_> {
         if let Some(age) = self.age(&state_dir.join(crate::systemdisk::copy::MADE), "timestamp") {
             let _ = writeln!(out, "last-system-copy: {age}s ago");
         }
+        for set in crate::aio::kept::sets(paths) {
+            let _ = writeln!(
+                out,
+                "kept-aio-snapshot: {}s ago ({} stop) {}",
+                (self.now - set.at).max(0),
+                if set.clean { "clean" } else { "unclean" },
+                set.folders.join(" ")
+            );
+        }
         match self.age(&paths.aio_success_file(), "timestamp") {
             _ if !self.aio => {}
             Some(age) => {

@@ -182,6 +182,12 @@ impl Paths {
         self.state_dir().join("last-successful-aio-backup")
     }
 
+    /// The snapshots of AIO that wait for their archive (V-450).
+    #[must_use]
+    pub fn aio_kept_file(&self) -> PathBuf {
+        self.state_dir().join("aio-kept-snapshots")
+    }
+
     /// Old images kept by the last updates (`image-rollback.tsv`).
     #[must_use]
     pub fn image_rollback_file(&self) -> PathBuf {

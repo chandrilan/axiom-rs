@@ -392,7 +392,7 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
     assert_eq!(borg[0], "borg info");
     assert_eq!(
         borg[1],
-        "borg create --json --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log --exclude */.axiom-system ::20261210_020431-srv /etc /home"
+        "borg create --json --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log --exclude */.axiom-system --exclude */.axiom-kept ::20261210_020431-srv /etc /home"
     );
     // the backup states are pruned as units (V-141), then compacted
     assert_eq!(borg[2], "borg list --short");

@@ -12,6 +12,7 @@ use std::fmt;
 use std::time::Duration;
 
 pub mod control;
+pub mod kept;
 #[cfg(test)]
 pub(crate) mod tests;
 

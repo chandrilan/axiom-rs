@@ -5,6 +5,7 @@
 use super::{Backup, Created, INFO_LIMIT, REPOSITORY_ID, RunFailure, SYNC_LIMIT};
 use crate::aio::control::own::{self, ROOT};
 use crate::aio::control::{Control, Held};
+use crate::aio::kept;
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::lock::{Locks, MaintenanceLock, Mode};
@@ -155,10 +156,14 @@ impl<'a> Backup<'a> {
         }
     }
 
-    /// The snapshots of the sources, or why Borg reads them live.
+    /// The snapshots of the sources, or why Borg reads them live. They are
+    /// kept and recorded at once, so that a failure, also a power cut, leaves
+    /// them; the next archive releases them (V-450). After an unclean stop
+    /// (`clean` false) nothing is copied: only Btrfs gives such a snapshot.
     fn snapshot_aio(
         &self,
         sources: &[(&str, PathBuf)],
+        clean: bool,
     ) -> std::result::Result<snapshot::View, String> {
         if !self.settings.snapshot {
             return Err("snapshots are switched off (BACKUP_SNAPSHOT)".to_owned());
@@ -175,9 +180,13 @@ impl<'a> Backup<'a> {
         let copies = parts
             .copies
             .iter()
+            .filter(|_| clean)
             .map(|source| snapshot::copy(self.env.runner, &stage, source))
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let mut view = snapshot::View::take(&layout, &parts.pieces, self.run_id())?;
+        // The time in the name: these outlive their run.
+        let name = format!("{}-{}", self.run_stamp, self.run_id());
+        let mut view = snapshot::View::take_in(&layout, &parts.pieces, &name, snapshot::KEPT)?;
+        kept::keep(self.env, &view, (self.clock)(), clean);
         view.binds.extend(copies);
         Ok(view)
     }
@@ -230,13 +239,20 @@ impl<'a> Backup<'a> {
             })
             .and_then(|()| own::clean_stop(&sources, stopped_at));
         if let Err(reason) = clean {
+            // Before anything starts: the state as it stands (V-450).
+            let kept = match self.snapshot_aio(&sources, false) {
+                Ok(view) if !view.taken().is_empty() => {
+                    "; a snapshot of it is kept, see 'axiom status'"
+                }
+                _ => "",
+            };
             // Without an archive no update: AIO is only started again.
             self.start_aio(held.maintenance());
-            self.aio_failed(&format!("not backed up: {reason}"));
+            self.aio_failed(&format!("not backed up: {reason}{kept}"));
             return None;
         }
 
-        let taken = self.snapshot_aio(&sources);
+        let taken = self.snapshot_aio(&sources, true);
         let layout = snapshot::Layout::read(self.env.runner, self.env.paths.root()).ok();
         let below = |path: &Path| {
             layout
@@ -266,16 +282,25 @@ impl<'a> Backup<'a> {
             .unwrap_or_default();
         let mut excludes = own::excludes(&data);
         excludes.push("*/.axiom-system".to_owned());
+        excludes.push("*/.axiom-kept".to_owned());
         let target = format!("{}-{SERIES}", self.run_stamp);
         self.view = Some((binds, folder));
         let (status, made) = self.create_archive(&target, SERIES, &excludes, &[ROOT.to_owned()]);
         self.view = None;
-        match &mut view {
-            Some(view) => self.remove_snapshots(view),
-            None => self.update_aio(held),
+        // With copies or snapshots AIO is updated already.
+        let snapshotted = view.as_ref().is_some_and(|v| !v.taken().is_empty());
+        if view.take().is_none() {
+            self.update_aio(held);
         }
         if status >= 2 {
-            self.aio_failed(&format!("borg create failed with exit status {status}"));
+            let kept = if snapshotted {
+                "; the snapshot is kept, see 'axiom status'"
+            } else {
+                ""
+            };
+            self.aio_failed(&format!(
+                "borg create failed with exit status {status}{kept}"
+            ));
         } else {
             self.aio.archived = true;
         }
@@ -285,8 +310,13 @@ impl<'a> Backup<'a> {
     /// AIO's freshness marker, once the archive is on the disk. A trial with
     /// the switch off writes none: nothing relies on it yet.
     pub(super) fn record_aio_success(&self) {
-        if self.settings.aio_own && self.aio.archived {
+        if !self.aio.archived {
+            return;
+        }
+        if self.settings.aio_own {
             self.control().record_or_warn();
+        } else {
+            kept::release(self.env);
         }
     }
 

@@ -18,6 +18,9 @@ use std::time::Duration;
 
 /// The folder for the snapshots, at the top of each mounted subvolume.
 pub const FOLDER: &str = ".axiom-snapshot";
+/// The folder for snapshots that stay until their archive is there (V-450);
+/// no sweep touches it.
+pub const KEPT: &str = ".axiom-kept";
 const LIMIT: Duration = Duration::from_mins(5);
 /// The folder for the copies, at the top of the backup disk.
 pub const STAGE: &str = ".axiom-stage";
@@ -334,10 +337,10 @@ impl<'a> Layout<'a> {
     }
 
     /// The folder for snapshots of `subvolume`: on the same file system.
-    fn folder(&self, subvolume: &Path) -> Result<PathBuf, String> {
+    fn folder(&self, subvolume: &Path, name: &str) -> Result<PathBuf, String> {
         let target = &self.btrfs_mount(subvolume)?.target;
         let relative = target.strip_prefix("/").unwrap_or(target);
-        Ok(join(&self.base, relative).join(FOLDER))
+        Ok(join(&self.base, relative).join(name))
     }
 }
 
@@ -354,6 +357,7 @@ pub(crate) fn is_snapshot(path: &Path) -> bool {
     path.components().any(|c| {
         let name = c.as_os_str();
         name == FOLDER
+            || name == KEPT
             || name == "timeshift-btrfs"
             || name == crate::systemdisk::copy::FOLDER
             || name == crate::systemdisk::copy::SOURCE
@@ -379,13 +383,27 @@ impl View {
     /// # Errors
     /// One of them failed; the others are removed again.
     pub fn take(layout: &Layout<'_>, pieces: &[Piece], name: &str) -> Result<Self, String> {
+        Self::take_in(layout, pieces, name, FOLDER)
+    }
+
+    /// [`Self::take`] into the folder `folder` of each file system.
+    ///
+    /// # Errors
+    /// One of them failed; the others are removed again.
+    pub fn take_in(
+        layout: &Layout<'_>,
+        pieces: &[Piece],
+        name: &str,
+        folder: &str,
+    ) -> Result<Self, String> {
         let mut view = Self::default();
         let mut done: Vec<(&Path, PathBuf)> = Vec::new();
         for piece in pieces {
             let snapshot = if let Some((_, at)) = done.iter().find(|(s, _)| *s == piece.subvolume) {
                 at.clone()
             } else {
-                match view.snapshot(layout, &piece.subvolume, &format!("{name}-{}", done.len())) {
+                let name = format!("{name}-{}", done.len());
+                match view.snapshot(layout, &piece.subvolume, folder, &name) {
                     Ok(at) => {
                         done.push((&piece.subvolume, at.clone()));
                         at
@@ -406,9 +424,10 @@ impl View {
         &mut self,
         layout: &Layout<'_>,
         subvolume: &Path,
+        folder: &str,
         name: &str,
     ) -> Result<PathBuf, String> {
-        let folder = layout.folder(subvolume)?;
+        let folder = layout.folder(subvolume, folder)?;
         crate::fsutil::create_private_dir(&folder).map_err(|e| e.message().to_owned())?;
         let at = folder.join(name);
         let (from, to) = (subvolume.display().to_string(), at.display().to_string());
@@ -419,6 +438,12 @@ impl View {
         )?;
         self.taken.push(at.clone());
         Ok(at)
+    }
+
+    /// The snapshot subvolumes.
+    #[must_use]
+    pub fn taken(&self) -> &[PathBuf] {
+        &self.taken
     }
 
     /// Removes the snapshots; what cannot be removed is named.
@@ -439,7 +464,7 @@ impl View {
 pub fn sweep(layout: &Layout<'_>) -> Vec<String> {
     let mut left = View::default();
     for mount in layout.mounts.iter().filter(|m| m.fstype == "btrfs") {
-        let folder = layout.folder(&mount.target);
+        let folder = layout.folder(&mount.target, FOLDER);
         let found = std::fs::read_dir(folder.unwrap_or_default());
         for entry in found.into_iter().flatten().flatten() {
             if !left.taken.contains(&entry.path()) {

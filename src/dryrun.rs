@@ -379,7 +379,7 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
     }
     if facts.aio_own {
         steps.push(
-            "AIO: fetch the new images, STOP_CONTAINERS, snapshot its volumes, update and start at once (AUTOMATIC_UPDATES), then borg create '<stamp>-nextcloud-aio'"
+            "AIO: fetch the new images, STOP_CONTAINERS, snapshot its volumes, update and start at once (AUTOMATIC_UPDATES), then borg create '<stamp>-nextcloud-aio'; a snapshot stays until an archive is there"
                 .to_owned(),
         );
     }

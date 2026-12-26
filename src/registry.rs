@@ -307,6 +307,12 @@ pub const ITEMS: &[Item] = &[
         "freshness marker of the AIO backup",
     ),
     item(
+        "aio-kept-snapshots",
+        State,
+        "aio",
+        "snapshots of AIO that wait for their next archive",
+    ),
+    item(
         "apps-last-success",
         State,
         "apps",

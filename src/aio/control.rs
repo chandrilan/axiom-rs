@@ -1010,6 +1010,7 @@ impl<'a> Control<'a> {
     }
 
     pub(crate) fn record_or_warn(&self) {
+        super::kept::release(self.env);
         if self.record_success().is_err() {
             self.env.logger.warn(
                 "The AIO backup is verified, but its freshness marker could not be written; the offsite pull will refuse it.",

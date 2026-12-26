@@ -132,7 +132,11 @@ AIO is left alone, with an alert, while its own daily backup is switched on or a
 4. **On another machine or a virtual machine**, never on the server: install a fresh AIO, give it a copy of the backup folder (`<backup mount>/<folder>`, or the Pi's copy after its next pull) and the Borg passphrase, and restore that date in the AIO interface ("restore from backup"). Log in, open some files, check the Nextcloud version.
 5. Only then set `AIO_OWN_BACKUP = true` in `/etc/axiom/config.toml`.
 
-Back: set it to `false`; the night uses AIO's daily backup again.
+**Kept snapshots (Btrfs only, V-450).** AIO's snapshot is taken into `.axiom-kept` at the top of each file system and removed once the archive is there. If Borg fails, or the run dies (power cut), it stays; after an unclean stop one is taken before AIO starts again (as after a power cut: the database replays its log). Of repeated failures the first and the newest stay. `sudo axiom status` shows them as `kept-aio-snapshot`; `/var/lib/axiom/aio-kept-snapshots` lists per line time, kind, subvolume, the part inside it and where that belongs.
+
+To go back to one, after an update broke something (the AIO interface cannot restore it): stop AIO there, then for each line of that time `sudo rsync -aHAXx --numeric-ids --delete <part inside>/ <where it belongs>/`, and start AIO **without** an update (`sudo axiom start aio`). A kept snapshot lies on the same disks as the data: it is no backup against a dead disk.
+
+Back: set it to `false`; the night uses AIO's daily backup again. Kept snapshots go with its next confirmed backup.
 
 ## Back after a broken update (root on Btrfs)
 
