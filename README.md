@@ -7,12 +7,21 @@
 
 <p align="center">
   <b>Automated eXecution of Infrastructure Operations &amp; Maintenance</b><br>
-  Unattended backup, patching, monitoring and recovery for a Docker host and its off-site replica.
+  <b>Infrastructure that looks after itself.</b><br>
+  Backup, patching, monitoring and recovery for your Docker host and its off-site replica, unattended.
 </p>
 
 ---
 
-AXIOM is a single static Rust binary, scheduled by systemd, that runs the routine operations of a Debian server with Docker Compose services and of a Raspberry Pi holding a second copy of its backups.
+AXIOM turns the routine operations of a Debian server into one disciplined, verifiable process: every night it secures the data, patches the system, checks the result and reports it. A single static Rust binary, driven by systemd, runs the Docker Compose host and the Raspberry Pi that holds its off-site copy.
+
+## Why AXIOM
+
+- **Backup first, always.** apt updates require a confirmed backup, and a failed container image is rolled back automatically.
+- **Built for the bad night.** Interrupted runs, reboots and aborted jobs are detected, and services are brought back.
+- **An off-site copy the server cannot reach.** The Pi pulls; the server holds no credentials for it.
+- **Signal, not noise.** One report per night, and alerts only when something is new or getting worse.
+- **Lean by design.** One binary for x86_64 and aarch64, no interpreter, no agent stack.
 
 > [!IMPORTANT]
 > AXIOM was built for **one** installation and is not generalized for arbitrary environments. It is published as is, without support or compatibility guarantees. It runs as root, restarts services and machines and deletes expired backups: review it and use `--dry-run` before relying on it.
