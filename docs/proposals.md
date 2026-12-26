@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-428.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-429.
 
 ## Active
 
@@ -25,6 +25,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-421 | New | Backup / Recovery | **A second copy of the system on the data mirror:** after the nightly backup the snapshot of the system goes with `btrfs send` (incremental) to the Btrfs of the data disks. After the loss of the system disk alone, `btrfs receive` back onto the new disk and a new boot loader, instead of extracting file by file from Borg. | Question of the operator 2026-12-26 how a system comes back quickly. Needs `/` on Btrfs; goes with V-397 and V-398. Does not help when the whole server is lost. Recommendation: yes, after V-398. | approved (operator 2026-12-26); build now, takes effect only once `/` is Btrfs |
 | V-422 | Removal | Storage | **Drop `unstack` in `storage mount`** (undoing a mount made twice) once a test with real programs shows that letting systemd mount first is enough. | Rest of V-413 (2026-12-26). | approved (operator 2026-12-26) |
 | V-423 | New | Monitor | **Warn when the server is too hot or the processor stays full:** a warning from the temperatures the cockpit already samples (processor, disks) and from a processor busy for a long time, with limits in the configuration. | Comparison with Beszel 2026-12-26: it can alert on both, AXIOM warns only about the temperature of the Pi. Needed before V-384 removes Beszel, if the operator uses such alerts. | approved (operator 2026-12-26) |
+| V-428 | New | Updates / Backup / Web | **The login service keeps running during the backup, like the proxy (V-415):** then the cockpit stays usable while the services are down. Its data is read live or from the snapshot. | Noticed 2026-12-26 while building V-415: a login service that is a managed project is stopped with the others, so a cockpit behind it cannot be opened during that time. | open |
 
 ## Later
 
