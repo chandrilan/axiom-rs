@@ -501,6 +501,31 @@ pub fn open_ports(ctx: &Ctx) -> Vec<CheckResult> {
     }]
 }
 
+/// So old the second copy of the system may be.
+const COPY_MAX_DAYS: i64 = 3;
+
+/// V-438: the second copy of the system is made with every backup; one that
+/// is silently skipped, say with the data disk not mounted, is told.
+pub fn system_copy(ctx: &Ctx) -> Vec<CheckResult> {
+    let key = "backup:system-copy";
+    let file = ctx.paths.state_dir().join(crate::systemdisk::copy::MADE);
+    let Some(made) = crate::kv::epoch(&file, "timestamp") else {
+        return Vec::new();
+    };
+    let age = ctx.now - made.max(pause_end(ctx, "nightly"));
+    vec![if age <= COPY_MAX_DAYS * 86_400 || paused(ctx, "nightly") {
+        CheckResult::ok(key)
+    } else {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "the newest second copy of the system on the data disk is {} days old (data disk mounted?)",
+                (ctx.now - made) / 86_400
+            ),
+        )
+    }]
+}
+
 /// V-140: every archive the configuration expects was saved recently.
 fn archives_saved(ctx: &Ctx) -> Option<CheckResult> {
     let key = "backup:archives";

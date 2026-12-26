@@ -221,6 +221,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("ports".into(), Box::new(files::open_ports)),
         ("mishaps".into(), Box::new(system::mishaps)),
         ("timeshift".into(), Box::new(files::timeshift)),
+        ("system-copy".into(), Box::new(files::system_copy)),
         ("jobs".into(), Box::new(files::job_results)),
         ("health".into(), Box::new(files::health)),
     ];

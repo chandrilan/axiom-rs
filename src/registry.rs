@@ -139,6 +139,12 @@ pub const ITEMS: &[Item] = &[
         "the container of the proxy while it serves the maintenance page (V-415)",
     ),
     item(
+        "system-copy",
+        State,
+        "backup",
+        "when the second copy of the system was last made (V-438)",
+    ),
+    item(
         "monitor-muted.tsv",
         State,
         "monitor",

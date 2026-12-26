@@ -186,6 +186,10 @@ impl Status<'_> {
                 let _ = writeln!(out, "last-successful-backup: none");
             }
         }
+        // V-438: only where a copy was ever made.
+        if let Some(age) = self.age(&state_dir.join(crate::systemdisk::copy::MADE), "timestamp") {
+            let _ = writeln!(out, "last-system-copy: {age}s ago");
+        }
         match self.age(&paths.aio_success_file(), "timestamp") {
             _ if !self.aio => {}
             Some(age) => {

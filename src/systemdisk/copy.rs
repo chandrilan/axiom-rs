@@ -230,6 +230,10 @@ fn fill(
 
 /// Makes one copy; `None`: nothing to do on this machine.
 fn copy(env: &Env<'_>) -> Result<Option<String>> {
+    if env.paths.data_mount().is_none() {
+        // No data disk any more: an old copy is nothing to warn about.
+        let _ = std::fs::remove_file(env.paths.state_dir().join(MADE));
+    }
     let Some(root) = crate::btrfs::root_layout(env.runner) else {
         return Ok(None);
     };
@@ -273,8 +277,18 @@ fn copy(env: &Env<'_>) -> Result<Option<String>> {
     for set in copies.iter().take(copies.len().saturating_sub(KEPT)) {
         delete(env.runner, set)?;
     }
+    let made = format!("timestamp={}\n", env.now);
+    if crate::fsutil::write_atomic(&env.paths.state_dir().join(MADE), made.as_bytes(), 0o600)
+        .is_err()
+    {
+        env.logger
+            .warn("Cannot record that the copy of the system was made.");
+    }
     Ok(Some(there.display().to_string()))
 }
+
+/// When the last copy was made (V-438), in the state folder.
+pub const MADE: &str = "system-copy";
 
 /// The name of the program beside a backup.
 pub const BINARY: &str = "axiom-binary";
