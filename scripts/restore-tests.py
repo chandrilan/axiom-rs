@@ -338,11 +338,11 @@ def main():
         return path(name)
 
     try:
-        server, backup, data = empty("server.img", "6G"), empty("backup.img", "3G"), empty("data.img", "1G")
+        server, backup, data = empty("server.img", "6G"), empty("backup.img", "3G"), empty("data.img", "4G")
         boot(work, "build", [server, backup, data], live=live())
         boot(work, "server", [server, backup, data])
         # The system disk and the data disk are gone, the backup disk is left.
-        target, new_data = empty("total.img", "7G"), empty("new-data.img", "1G")
+        target, new_data = empty("total.img", "7G"), empty("new-data.img", "4G")
         kept = copy(backup, "backup-total.img")
         boot(work, "total", [target, kept, new_data], live=live())
         boot(work, "check-total", [target, kept, new_data])

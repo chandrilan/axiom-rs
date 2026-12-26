@@ -152,36 +152,18 @@ fn target(env: &Env<'_>, system: &str) -> Option<PathBuf> {
     (text_of(mount, "fstype") == "btrfs" && text_of(mount, "uuid") != system).then_some(data)
 }
 
-/// Makes one copy; `None`: nothing to do on this machine.
-fn copy(env: &Env<'_>) -> Result<Option<String>> {
-    let Some(root) = crate::btrfs::root_layout(env.runner) else {
-        return Ok(None);
-    };
-    let Some(data) = target(env, &root.uuid) else {
-        env.logger
-            .info("No second copy of the system: there is no data disk with a Btrfs of its own.");
-        return Ok(None);
-    };
-    let pieces = snapshot::Layout::read(env.runner, env.paths.root())
-        .and_then(|layout| layout.system())
-        .map_err(Error::failure)?;
-    let (source, destination) = (env.paths.root().join(SOURCE), data.join(FOLDER));
-    // What an interrupted run left behind.
-    for set in sets(&source, false)
-        .iter()
-        .chain(&sets(&destination, false))
-    {
-        delete(env.runner, set)?;
-    }
-    let stamp = jiff::Timestamp::from_second(env.now)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .strftime("%Y%m%d_%H%M%S")
-        .to_string();
-    let (here, there) = (source.join(&stamp), destination.join(&stamp));
-    crate::fsutil::create_private_dir(&here)?;
-    crate::fsutil::create_private_dir(&there)?;
+/// Snapshots every subvolume of the system and sends it into the copy
+/// `stamp`.
+fn fill(
+    env: &Env<'_>,
+    pieces: &[snapshot::Piece],
+    source: &Path,
+    destination: &Path,
+    stamp: &str,
+) -> Result<()> {
+    let (here, there) = (source.join(stamp), destination.join(stamp));
     // The difference needs the same snapshot on both sides.
-    let earlier = complete(&source).pop().filter(|set| {
+    let earlier = complete(source).pop().filter(|set| {
         set.file_name()
             .is_some_and(|name| destination.join(name).join(MANIFEST).is_file())
     });
@@ -191,7 +173,7 @@ fn copy(env: &Env<'_>) -> Result<Option<String>> {
     };
     let mut parts: Vec<Part> = Vec::new();
     let mut seen: Vec<&Path> = Vec::new();
-    for piece in &pieces {
+    for piece in pieces {
         if seen.contains(&piece.subvolume.as_path()) {
             continue;
         }
@@ -242,6 +224,46 @@ fn copy(env: &Env<'_>) -> Result<Option<String>> {
     let list = serde_json::to_string(&parts).map_err(|e| Error::failure(e.to_string()))?;
     for set in [&there, &here] {
         crate::fsutil::write_atomic(&set.join(MANIFEST), list.as_bytes(), 0o600)?;
+    }
+    Ok(())
+}
+
+/// Makes one copy; `None`: nothing to do on this machine.
+fn copy(env: &Env<'_>) -> Result<Option<String>> {
+    let Some(root) = crate::btrfs::root_layout(env.runner) else {
+        return Ok(None);
+    };
+    let Some(data) = target(env, &root.uuid) else {
+        env.logger
+            .info("No second copy of the system: there is no data disk with a Btrfs of its own.");
+        return Ok(None);
+    };
+    let pieces = snapshot::Layout::read(env.runner, env.paths.root())
+        .and_then(|layout| layout.system())
+        .map_err(Error::failure)?;
+    let (source, destination) = (env.paths.root().join(SOURCE), data.join(FOLDER));
+    // What an interrupted run left behind.
+    for set in sets(&source, false)
+        .iter()
+        .chain(&sets(&destination, false))
+    {
+        delete(env.runner, set)?;
+    }
+    let stamp = jiff::Timestamp::from_second(env.now)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .strftime("%Y%m%d_%H%M%S")
+        .to_string();
+    let (here, there) = (source.join(&stamp), destination.join(&stamp));
+    crate::fsutil::create_private_dir(&here)?;
+    crate::fsutil::create_private_dir(&there)?;
+    if let Err(error) = fill(env, &pieces, &source, &destination, &stamp) {
+        // Half a copy would take room on the data disk until the next night.
+        for set in [&there, &here] {
+            if let Err(left) = delete(env.runner, set) {
+                env.logger.warn(left.message());
+            }
+        }
+        return Err(error);
     }
     for set in complete(&source).iter().filter(|set| **set != here) {
         delete(env.runner, set)?;
