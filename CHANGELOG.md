@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.28.1 (2026-12-26)
+
 ### Changed
 
 - **Web / Storage:** new order: forecast, who uses the space, read and written, Btrfs pools, the disks, every disk by folders, databases, and last, folded, what nobody uses.
