@@ -24,6 +24,9 @@ const MOST: i64 = 600;
 const LATER: i64 = 900;
 /// The updates of so many days are shown.
 const UPDATES: i64 = 90;
+/// A check that found nothing wrong this long after the last failure was not
+/// looked at in between: the monitor was held or the schedule paused.
+const UNWATCHED: i64 = 1800;
 /// Updates with a smaller gap between them belong to the same night.
 const GAP: i64 = 6 * 3600;
 
@@ -50,12 +53,21 @@ pub fn record(env: &Env<'_>, store: &Store) -> Result<()> {
         if news(key) || e.alerted == 0 || (e.recovered > 0 && e.recovered < e.first) {
             continue;
         }
-        let ended = (e.recovered > 0).then_some(e.recovered);
+        // It ends when it was last seen failing if nobody looked for long
+        // after that (V-451): the fault does not get that time.
+        let unwatched = e.recovered - e.last_seen;
+        let (ended, text) = if e.recovered > 0 && unwatched > UNWATCHED {
+            let gap = crate::timefmt::duration(unwatched.unsigned_abs());
+            let note = format!("{} (not looked at again for {gap})", e.detail.trim_end());
+            (Some(e.last_seen), note)
+        } else {
+            ((e.recovered > 0).then_some(e.recovered), e.detail.clone())
+        };
         change
             .execute(
                 "INSERT INTO trouble (key, start, ended, seen, text) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (key, start) DO UPDATE SET ended = ?3, seen = ?4, text = ?5",
-                params![key, e.first, ended, env.now, e.detail],
+                params![key, e.first, ended, env.now, text],
             )
             .map_err(failed)?;
     }
@@ -316,6 +328,29 @@ mod tests {
         assert_eq!(list(NOW + 240)[0][2], Value::Null);
         state(&b, &[]);
         assert_eq!(list(NOW + 600)[0][2], NOW + 240);
+    }
+
+    #[test]
+    fn a_fault_does_not_get_the_time_nobody_looked() {
+        let b = Bench::new();
+        // Failing from 13 h ago, last seen 40 minutes later, found well now.
+        let (began, seen) = (NOW - 13 * 3600, NOW - 13 * 3600 + 2400);
+        b.write(
+            "var/lib/axiom/monitor-state.tsv",
+            &format!("systemd:failed\t3\t{began}\t{began}\t{began}\t{seen}\tfailed units: a.service \t{NOW}\n"),
+        );
+        let list = with(&b, NOW, |env, store| {
+            record(env, store).unwrap();
+            read(env, store, &Found::default()).unwrap()["list"].clone()
+        });
+        assert_eq!(list[0][2], seen);
+        assert!(
+            list[0][3]
+                .as_str()
+                .unwrap()
+                .starts_with("failed units: a.service (not looked at again for "),
+            "{list}"
+        );
     }
 
     #[test]

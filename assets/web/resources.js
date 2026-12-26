@@ -284,9 +284,13 @@ const chart = (v, [id, title, unit, lines, top]) => {
   }
   if (!shown.length && !areas.length) return null;
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
-  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), ...known(highs || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  const most = Math.max(1e-9, ...shown.flatMap(l => known(shown.length === 1 ? v.avg[l[0]] : v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  // The dashed peaks widen the scale by a third at most: a higher one leaves
+  // the picture at the top, the curves stay readable.
+  const tops = highs || (shown.length === 1 && v.max[shown[0][0]]) || [];
+  const reach = Math.max(most, Math.min(Math.max(1e-9, ...known(tops)), most * 1.33));
   // Percentages fit the values, or always go up to 100: chosen under "View".
-  const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : round_(most * 1.02, unit === ram ? 1024 : 1000));
+  const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : round_(reach * 1.02, unit === ram ? 1024 : 1000));
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };

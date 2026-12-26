@@ -4,6 +4,16 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Web / Storage:** new order: forecast, who uses the space, read and written, Btrfs pools, the disks, every disk by folders, databases, and last, folded, what nobody uses.
+- **Web / Storage:** a replaced sector that was there 30 days ago is no headline any more.
+- **Web:** peaks widen the scale of a chart by a third at most.
+
+### Fixed
+
+- **Monitor / Web:** a disturbance ends when it was last seen if the monitor did not look for over 30 minutes after that; a fault of 43 minutes showed as 13 hours (V-451).
+
 ## 0.28.0 (2026-12-26)
 
 ### New
