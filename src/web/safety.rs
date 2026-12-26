@@ -455,6 +455,7 @@ pub fn read(env: &Env<'_>, store: &Store, country: &dyn Fn(&str) -> String) -> R
     Ok(json!({
         "bans": bans, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
         "days": days, "ports": ports, "wanted": env.settings.ports, "log": log,
+        "service": super::logins::read(env, country),
     }))
 }
 

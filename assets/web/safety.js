@@ -64,5 +64,15 @@ const ssh = S => {
   put('slrefused', S.refused.map(([ip, n, , last, c]) => h('li', {}, h('span', {}, h('b', {}, raw(ip)), h('small', {}, from(c))), h('span', {}, tr`${num(n)} tries`, h('small', {}, tr`last ${stamp(last)}`)))));
 };
 
-AX.on('security', D => { const S = D.safety; ports(S); crowd(S); ssh(S); browsers(); ask() });
+// ---- the login service (V-388): [time, right, user, how, address, country]
+const HOW = { '1FA': 'with a password', Passkey: 'with a passkey', TOTP: 'with a code', WebAuthn: 'with a security key', Duo: 'with Duo', Password: 'with a password', Recovery: 'with a recovery code' };
+const service = S => {
+  const L = S.service; $('lsw').hidden = !L; if (!L) return;
+  const wrong = sum(L.days, d => d[2]), days = new Map(L.days.map(d => [d[0], d[2]])), t0 = Math.floor(AX.ui.data().at / 86400) * 86400;
+  text('lcap', tr`${num(sum(L.days, d => d[1]))} right and ${num(wrong)} wrong tries in 30 days.`);
+  put('lline', wrong > 0 && spark(Array.from({ length: 31 }, (_, i) => days.get(t0 - (30 - i) * 86400) || 0), 300, 40, 'var(--backup)'));
+  put('lslist', L.rows.length ? L.rows.map(([at, right, user, how, ip, c]) => h('li', {}, h('span', {}, h('b', {}, raw(user)), h('small', {}, raw(place(ip, c)))), h('span', { class: right ? '' : 'new' }, tr(right ? 'right' : 'wrong') + ' ' + tr(HOW[how] || how), h('small', {}, at ? stamp(at) : '')))) : h('li', {}, 'No try yet.'));
+};
+
+AX.on('security', D => { const S = D.safety; ports(S); crowd(S); ssh(S); service(S); browsers(); ask() });
 }

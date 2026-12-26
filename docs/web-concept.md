@@ -63,13 +63,11 @@ The former list "later" is part of this rebuild (operator 2026-12-25), each item
 
 | Section | Also shows |
 |---------|------------|
-| Overview | the order of the sections and the logos of the services; a weekly report as a message |
+| Overview | the order of the sections; a weekly report as a message |
 | Resources | all temperatures and fans, the network |
-| Services | per service: domains, protection, networks and mounts, rights of the containers, what fails when one part fails, slow queries, versions that may be hidden |
-| Traffic | single devices at home |
+| Services | per service: domains, protection, networks and mounts, rights of the containers, what fails when one part fails |
 | Storage | what can be cleaned up |
-| Backup | what the backup covers, the Borg disk per series |
-| Security | logins at the login service |
+| Backup | what the backup covers |
 | System | the Pi as a page of its own |
 
 ## Stages

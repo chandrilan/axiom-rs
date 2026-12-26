@@ -156,6 +156,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **Answer times in classes:** twelve counters per five minutes instead of every value; the shown times are interpolated.
 - **A database of its own (`web.db`),** so that a problem with it never touches the history. The backup gets a copy made by SQLite (`web.db.copy`, `history.db.copy`), because a file that changes while Borg reads it may be unusable.
 - **Two fonts in the program** (Familjen Grotesk, Instrument Sans; SIL Open Font License, `assets/web/FONTS-LICENSE.txt`), 50 KB, so that the page needs no foreign server.
+- **Not built (operator 2026-12-26, V-388):** logos of the services, slow queries, hiding versions, single devices at home, the Borg disk per series.
 
 ## Reading other programs (V-027)
 

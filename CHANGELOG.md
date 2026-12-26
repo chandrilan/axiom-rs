@@ -5,6 +5,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### New
+- **Web:** Security shows the newest logins and failed tries at Authelia, read from its database. (V-388)
 - **Web:** Storage shows every Btrfs pool: size and use on the disks, and per disk its state and the read, write and checksum errors. (V-425)
 - **Web:** an unlocked browser can pause the alerts (at most 24 h), accept the disk error counters and mute one open finding; AXIOM does it within a minute, records it and says so by Matrix. (V-325)
 - **Web:** System lists every systemd service with its state, failed ones first. (V-426)

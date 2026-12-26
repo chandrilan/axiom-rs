@@ -14,6 +14,7 @@ pub mod feed;
 pub mod gate;
 pub mod link;
 pub mod load;
+pub mod logins;
 pub mod logs;
 pub mod mute;
 pub mod outside;
