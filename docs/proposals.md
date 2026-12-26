@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-431.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-439.
 
 ## Active
 
@@ -23,7 +23,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-422 | Removal | Storage | **Drop `unstack` in `storage mount`** (undoing a mount made twice) once a test with real programs shows that letting systemd mount first is enough. | Rest of V-413 (2026-12-26). | approved (operator 2026-12-26) |
 | V-428 | New | Updates / Backup / Web | **The login service keeps running during the backup, like the proxy (V-415):** then the cockpit stays usable while the services are down. Its data is read live or from the snapshot. | Noticed 2026-12-26 while building V-415: a login service that is a managed project is stopped with the others, so a cockpit behind it cannot be opened during that time. | open |
 | V-429 | New | Recovery | **A copy of the AXIOM binary on the backup disk and on the data disk** (beside the repository and beside `.axiom-system`), renewed with every update: `restore system` then needs no download and fits the backup it restores. | Noticed 2026-12-26 while building V-398: today the live system has to fetch and check a release first. | open |
-| V-430 | New | Monitor / Backup | **The second copy of the system is watched:** `status` and `check` show its age, the monitor warns when the newest is older than a few days, also when the data disk was simply not mounted (today that is only a line in the log). | Noticed 2026-12-26 while building V-421: a failed copy warns, a copy that is silently skipped does not. | open |
+| V-438 | New | Monitor / Backup | **The second copy of the system is watched:** `status` and `check` show its age, the monitor warns when the newest is older than a few days, also when the data disk was simply not mounted (today that is only a line in the log). | Noticed 2026-12-26 while building V-421: a failed copy warns, a copy that is silently skipped does not. | open |
 
 ## Later
 
