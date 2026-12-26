@@ -26,6 +26,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-422 | Removal | Storage | **Drop `unstack` in `storage mount`** (undoing a mount made twice) once a test with real programs shows that letting systemd mount first is enough. | Rest of V-413 (2026-12-26). | approved (operator 2026-12-26) |
 | V-428 | New | Updates / Backup / Web | **The login service keeps running during the backup, like the proxy (V-415):** then the cockpit stays usable while the services are down. Its data is read live or from the snapshot. | Noticed 2026-12-26 while building V-415: a login service that is a managed project is stopped with the others, so a cockpit behind it cannot be opened during that time. | open |
 | V-432 | New | Web / Storage | **Show how much of a Btrfs mirror is really mirrored:** amounts per profile ("438 GiB on both disks, 657 GiB on one only") for data, metadata and system, and the unallocated space of each disk; during a balance the share grows visibly. | Question of the operator 2026-12-26. V-431 only says that part of the data is on one disk, not how much; the numbers are in `/sys/fs/btrfs/*/allocation`. | open |
+| V-435 | Other behaviour | CI / Release | **The release tags the commit it was built from** (`gh release create --target "$GITHUB_SHA"`). | Seen 2026-12-26: without it the tag points to `main` as it is at publishing, so a push during the 26 minutes puts the tag on code that is not in the files. | open |
 
 ## Later
 

@@ -8,6 +8,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Backup:** on a Btrfs root a backup target `/root` no longer fails every backup: the snapshot lay read-only over Borg's own cache. A swap file in a subvolume of its own no longer keeps the system out of the backup. (V-398)
 - **Storage:** a `dm-multipath` mapping without its disk is no longer taken for a returned disk; after ten minutes `btrfs-rejoin` would have stopped the services and mounted again. (V-395)
 
+## 0.25.1 (2026-12-26)
+
+### New
+- **Web:** "View" sets which page opens first, for this browser. (V-434)
+
+### Changed
+- **Web:** on a phone the pages are behind one button that shows all of them at once, and the choices of Resources stand in an even grid. (V-433)
+
 ## 0.25.0 (2026-12-26)
 
 ### New

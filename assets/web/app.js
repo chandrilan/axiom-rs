@@ -593,11 +593,20 @@ const VIEWS = ['live', 'resources', 'services', 'traffic', 'storage', 'backup', 
 const OLD = { machine: 'system', night: 'backup', trouble: 'events', axiom: 'system', measured: 'resources' };
 // Only what is seen is drawn: hidden parts have no size.
 const paintView = () => { if (view === 'live') { drawMap(); panel(); conclusions() } if (view === 'services') services(); if (view === 'traffic') { traffic(); history_() } if (view === 'backup') nights(); if (view === 'storage') storage(); if (view === 'system') system(); for (const f of [...(extra[view] || []), ...(extra['*'] || [])]) f(D, view) };
+// On a phone the pages hide behind the name of the open one (V-433).
+const pages = open => { document.querySelector('header').classList.toggle('open', open); $('navbtn').setAttribute('aria-expanded', String(open)) };
+$('navbtn').addEventListener('click', () => pages(!document.querySelector('header').classList.contains('open')));
+document.querySelector('nav').addEventListener('click', e => { if (e.target.closest('a')) pages(false) });
+addEventListener('keydown', e => { if (e.key === 'Escape') pages(false) });
+// The page that opens without one in the address, of this browser (V-434).
+for (const a of document.querySelectorAll('nav a')) $('start').append(h('option', { value: a.hash.slice(1) }, a.textContent));
+try { $('start').value = localStorage.getItem('axiom-start') || 'live' } catch { $('start').value = 'live' }
+$('start').addEventListener('change', e => { try { localStorage.setItem('axiom-start', e.target.value) } catch { /* then only until the page is closed */ } });
 const show = () => {
   // #live/nextcloud opens the overview with this service.
-  const [asked, id] = location.hash.slice(1).split('/'), v = OLD[asked] || asked; view = VIEWS.includes(v) ? v : 'live';
+  const [asked, id] = location.hash.slice(1).split('/'), v = OLD[asked] || asked || $('start').value; view = VIEWS.includes(v) ? v : 'live';
   for (const e of document.querySelectorAll('[data-v]')) e.hidden = e.dataset.v !== view;
-  for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + view) { a.setAttribute('aria-current', 'page'); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } else a.removeAttribute('aria-current');
+  for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + view) { a.setAttribute('aria-current', 'page'); $('navbtn').textContent = a.textContent; pages(false); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } else a.removeAttribute('aria-current');
   if (D) { if (id && N.some(n => n.id === id)) sel = id; headline(); paintView() }
 };
 const go = (v, stay) => { if (view !== v) { history.pushState(null, '', '#' + v); show() } if (!stay) scrollTo(0, 0) };
