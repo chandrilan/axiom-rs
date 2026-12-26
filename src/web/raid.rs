@@ -342,7 +342,9 @@ mod tests {
             (&bad["errors"], &bad["corrected"], &bad["uncorrectable"]),
             (&json!("csum=3"), &json!(2), &json!(1))
         );
-        assert_eq!(scrub(&env, "UUID: 0a1b\n\tno stats available\n"), None);
+        // As a real mirror answers that was never scrubbed.
+        let never = "UUID:             0a1b\n\tno stats available\nTotal to scrub:   1.48TiB\nRate:             0.00B/s\nError summary:    no errors found\n";
+        assert_eq!(scrub(&env, never), None);
         let balance = "Balance on '/mnt/data' is running\n3 out of about 10 chunks balanced (4 considered),  70% left\n";
         assert_eq!(balance_done(balance), Some(30.0));
         assert_eq!(
