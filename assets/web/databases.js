@@ -10,9 +10,15 @@ const whole = d => d.sizes.filter(x => x[1] === ''), memory = d => /Redis|Valkey
 const growth = (d, x) => { const o = d.old.find(o => o[0] === x[0] && o[1] === x[1]), days = o ? (x[3] - o[3]) / 86400 : 0; return days >= 6.5 ? (x[2] - o[2]) / days * 30 : null };
 const month = g => g === null ? '' : Math.abs(g) < 1e5 ? tr('steady') : tr`${(g < 0 ? '−' : '+') + size(Math.abs(g))} a month`;
 const title = (d, all) => { const own = nice(d.stack), twins = all.filter(o => o.stack === d.stack).length > 1; return own + (own.includes(d.kind) ? '' : ' · ' + d.kind) + (twins && all.filter(o => o.stack === d.stack && o.kind === d.kind).length > 1 ? ` (${d.container})` : '') };
+// What the maker still fixes; half a year before the end it is pointed out.
+const support = d => {
+  const day = d.support && Date.parse(d.support) / 1000, now = AX.ui.data().at; if (!day) return null;
+  return h('p', { class: day - now < 182 * 86400 ? 'new' : 'dim' }, day < now ? tr`Support of this version ended on ${date(day)}.` : tr`Support of this version ends on ${date(day)}.`);
+};
+AX.support = support;
 const one = (d, all) => {
   const [n, most] = d.connections || [null, null], full = n !== null && most ? n / most : 0, list = whole(d), series = d.series.map(x => x[1]);
-  return h('div', { class: 'dbbox' }, h('h3', {}, title(d, all)), h('p', { class: 'dim' }, [d.version, d.problem ? tr(WHY[d.problem] || WHY.silent) : null].filter(Boolean).join(' · ')),
+  return h('div', { class: 'dbbox' }, h('h3', {}, title(d, all)), h('p', { class: 'dim' }, [d.version, d.problem ? tr(WHY[d.problem] || WHY.silent) : null].filter(Boolean).join(' · ')), support(d),
     n !== null && h('div', { class: 'conn' }, h('span', {}, most ? tr`${num(n)} of ${num(most)} connections` : tr`${num(n)} connections`), h('div', { class: 'track' }, h('i', { class: full > .8 ? 'bad' : '', css: { left: 0, width: Math.min(100, full * 100) + '%' } })), h('small', {}, d.peak ? tr`at most ${num(d.peak)} in 30 days` : ''), series.length > 2 ? spark(series, 90, 26) : h('span')),
     d.rate !== null && h('div', { class: 'conn' }, h('span', {}, tr(AX.WORK(d))), h('b', {}, fix(d.rate, d.rate < 10 ? 1 : 0)), h('small', {}, ''), d.rates.length > 2 ? spark(d.rates.map(x => x[1]), 90, 26) : h('span')),
     memory(d) ? list.map(x => h('p', {}, tr`${ram(x[2])} in the RAM`)) : list.map(x => {

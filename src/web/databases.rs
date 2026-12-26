@@ -133,6 +133,92 @@ impl Kind {
     }
 }
 
+/// The day the maker stops fixing each series, from endoflife.date on
+/// 2026-12-26 (V-388). A series that is not listed makes no claim.
+const SUPPORT: &[(&str, &str, &str)] = &[
+    ("PostgreSQL", "10", "2022-11-10"),
+    ("PostgreSQL", "11", "2023-11-09"),
+    ("PostgreSQL", "12", "2024-11-21"),
+    ("PostgreSQL", "13", "2025-11-13"),
+    ("PostgreSQL", "14", "2026-11-12"),
+    ("PostgreSQL", "15", "2027-11-11"),
+    ("PostgreSQL", "16", "2028-11-09"),
+    ("PostgreSQL", "17", "2029-11-08"),
+    ("PostgreSQL", "18", "2030-11-14"),
+    ("PostgreSQL", "19", "2031-11-19"),
+    ("MariaDB", "10.4", "2024-06-18"),
+    ("MariaDB", "10.5", "2025-06-24"),
+    ("MariaDB", "10.6", "2026-07-06"),
+    ("MariaDB", "10.7", "2023-02-09"),
+    ("MariaDB", "10.8", "2023-05-20"),
+    ("MariaDB", "10.9", "2023-08-22"),
+    ("MariaDB", "10.10", "2023-11-17"),
+    ("MariaDB", "10.11", "2028-02-16"),
+    ("MariaDB", "11.0", "2024-06-06"),
+    ("MariaDB", "11.1", "2024-08-21"),
+    ("MariaDB", "11.2", "2024-11-21"),
+    ("MariaDB", "11.3", "2024-05-29"),
+    ("MariaDB", "11.4", "2029-05-29"),
+    ("MariaDB", "11.5", "2024-11-21"),
+    ("MariaDB", "11.6", "2025-02-13"),
+    ("MariaDB", "11.7", "2025-05-12"),
+    ("MariaDB", "11.8", "2028-06-04"),
+    ("MariaDB", "12.0", "2025-11-18"),
+    ("MariaDB", "12.1", "2026-02-13"),
+    ("MariaDB", "12.2", "2026-05-28"),
+    ("MariaDB", "12.3", "2029-06-12"),
+    ("MariaDB", "13.0", "2026-12-31"),
+    ("MariaDB", "13.1", "2027-03-31"),
+    ("MySQL", "8.0", "2026-04-30"),
+    ("MySQL", "8.1", "2023-10-25"),
+    ("MySQL", "8.2", "2024-01-16"),
+    ("MySQL", "8.3", "2024-04-30"),
+    ("MySQL", "8.4", "2032-04-30"),
+    ("MySQL", "9.0", "2024-10-15"),
+    ("MySQL", "9.1", "2025-01-21"),
+    ("MySQL", "9.2", "2025-04-15"),
+    ("MySQL", "9.3", "2025-07-22"),
+    ("MySQL", "9.4", "2025-10-21"),
+    ("MySQL", "9.5", "2026-01-20"),
+    ("MySQL", "9.6", "2026-04-21"),
+    ("MySQL", "9.7", "2034-04-30"),
+    ("Redis", "6.0", "2022-05-31"),
+    ("Redis", "6.2", "2027-04-01"),
+    ("Redis", "7.0", "2024-07-29"),
+    ("Redis", "7.2", "2029-12-01"),
+    ("Redis", "7.4", "2029-12-01"),
+    ("Redis", "8.0", "2026-12-01"),
+    ("Redis", "8.2", "2030-09-01"),
+    ("Redis", "8.4", "2026-08-10"),
+    ("Redis", "8.6", "2026-11-25"),
+    ("Redis", "8.8", "2027-01-29"),
+    ("Valkey", "7.2", "2029-04-16"),
+    ("Valkey", "8.0", "2027-09-15"),
+    ("Valkey", "8.1", "2030-03-31"),
+    ("Valkey", "9.0", "2028-10-21"),
+    ("Valkey", "9.1", "2031-05-19"),
+    ("Valkey", "9.2", "2031-11-19"),
+];
+
+/// The end of support of this version, as `YYYY-MM-DD`.
+fn support_end(kind: &str, version: &str) -> Option<&'static str> {
+    let number = version
+        .split(|c: char| !c.is_ascii_digit() && c != '.')
+        .next()?;
+    let mut parts = number.split('.');
+    let major = parts.next()?;
+    // PostgreSQL has one number for a series, the others two.
+    let series = if kind == "PostgreSQL" {
+        major.to_owned()
+    } else {
+        format!("{major}.{}", parts.next()?)
+    };
+    SUPPORT
+        .iter()
+        .find(|(k, s, _)| *k == kind && *s == series)
+        .map(|(_, _, day)| *day)
+}
+
 /// What one container answered.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Answer {
@@ -418,6 +504,7 @@ pub fn read(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
         list.push(json!({
             "rate": rate.first().map(|r| &r[0]), "rates": rates,
             "container": name, "stack": stack, "kind": kind.name(&container.image), "version": state.version,
+            "support": state.version.as_deref().and_then(|v| support_end(kind.name(&container.image), v)),
             "connections": state.connections, "problem": state.problem,
             "sizes": sizes, "old": old, "series": series, "peak": peak[0][0],
         }));
@@ -647,5 +734,20 @@ mod tests {
                 assert!(script.matches('"').count().is_multiple_of(2), "{script}");
             }
         }
+    }
+
+    #[test]
+    fn the_end_of_support_goes_by_the_series() {
+        assert_eq!(
+            support_end("PostgreSQL", "14.13 (Debian)"),
+            Some("2026-11-12")
+        );
+        assert_eq!(
+            support_end("MariaDB", "10.11.6-MariaDB"),
+            Some("2028-02-16")
+        );
+        assert_eq!(support_end("Redis", "7.4.1"), Some("2029-12-01"));
+        assert_eq!(support_end("MariaDB", "99.1.0"), None);
+        assert_eq!(support_end("Valkey", ""), None);
     }
 }
