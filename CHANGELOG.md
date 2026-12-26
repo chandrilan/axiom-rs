@@ -6,6 +6,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 - **Web:** Resources opens on the last hour instead of 24 hours; a range chosen before stays. (V-400)
+- **Web:** Resources: one control bar that stays in view, "Total / per container / per project" instead of "Curves / one area per container", comparison as a selection, CSV in the menu "…"; charts show the value beside the title, a scale and times on the axis. "1 h" and "1 h, every 5 s" are one; new ranges of 6 and 12 hours. (V-402)
+- **Web:** Resources: the split by container works in every range and on processor, RAM, swap, disk, network and waiting; the values every five seconds are kept per container, about 30 MB a day more. They are served by the second lock and no longer written to `sec.json`. (V-401)
+- **Web:** Resources: in the split by container or project, processor, RAM and swap have a band "Host" for what no container takes, so that the areas add up to the server; under the pointer the largest programs outside the containers. (V-403)
 
 ## 0.20.0 (2026-12-26)
 

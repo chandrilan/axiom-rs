@@ -531,6 +531,9 @@ pub fn run() -> Result<()> {
                                 live.stream(&ask, &mut stream, &open);
                                 None
                             }
+                            "/gate/live/seconds" => {
+                                Some(Answer::file("application/json", live.seconds().as_bytes()))
+                            }
                             "/gate/live/search" => Some(Answer::file(
                                 "application/json",
                                 live.search(&ask).as_bytes(),

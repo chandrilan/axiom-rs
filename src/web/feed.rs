@@ -38,6 +38,10 @@ pub struct Sources {
     pub places: Places,
     /// Access log → project.
     pub logs: BTreeMap<String, String>,
+    /// Running container → its first process, and whether it is on the
+    /// network of the host; for the values every few seconds.
+    #[serde(default)]
+    pub containers: BTreeMap<String, (u32, bool)>,
 }
 
 /// Where the files for the second lock lie.
@@ -439,7 +443,9 @@ impl Feed {
     pub fn round(&mut self, env: &Env<'_>) -> Result<()> {
         let dir = dir(env.paths);
         // A full or read-only disk must not stop the live stream.
-        let kept = self.seconds.tick(env.paths, env.now);
+        let mut kept = self
+            .seconds
+            .tick(env.paths, env.now, &self.sources.containers);
         if self.round.is_multiple_of(RELOAD) {
             self.sources = fs::read(sources_file(env.paths))
                 .ok()
@@ -477,6 +483,9 @@ impl Feed {
                 text.push('\n');
             }
             publish(&dir.join("requests"), &text)?;
+        }
+        if let Some(hour) = self.seconds.due(env.now) {
+            kept = kept.and(publish(&dir.join("seconds"), &hour.to_string()));
         }
         let mut state = self.watch.look(env.paths, env.now);
         if !self.seconds.newest.is_empty() {

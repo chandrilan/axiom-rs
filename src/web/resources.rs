@@ -32,7 +32,7 @@ fn short(value: f64) -> Value {
 
 /// A container has one curve; the server also the highest value of each step.
 fn has_peak(key: &str) -> bool {
-    !key.starts_with("c.") && !key.starts_with("p.")
+    !key.starts_with("c.") && !key.starts_with("p.") && !key.starts_with("h.")
 }
 
 /// `count` steps of `step` seconds from `start` on: per key the average and

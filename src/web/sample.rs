@@ -283,14 +283,14 @@ pub(super) fn disks(root: &Path) -> BTreeMap<String, u64> {
 
 /// The cgroup files of every running container (V-384): no program is
 /// started. Counters go to `counters`, the memory of now is returned.
-fn containers(
+pub(super) fn containers<'a>(
     root: &Path,
-    found: &Found,
+    running: impl Iterator<Item = (&'a str, u32, bool)>,
     counters: &mut BTreeMap<String, u64>,
 ) -> Vec<(String, f64)> {
     let mut values = Vec::new();
-    for (name, detail) in found.details.iter().filter(|(_, d)| d.pid > 0) {
-        let groups = text(&root.join(format!("proc/{}/cgroup", detail.pid)));
+    for (name, pid, host_network) in running {
+        let groups = text(&root.join(format!("proc/{pid}/cgroup")));
         let Some(group) = groups.lines().find_map(|l| l.strip_prefix("0::/")) else {
             continue;
         };
@@ -326,8 +326,8 @@ fn containers(
             counters.insert(format!("c.io:{name}"), bytes);
         }
         // A container on the network of the host has no counters of its own.
-        if !detail.host_network {
-            let dev = text(&root.join(format!("proc/{}/net/dev", detail.pid)));
+        if !host_network {
+            let dev = text(&root.join(format!("proc/{pid}/net/dev")));
             let bytes: Vec<u64> = dev
                 .lines()
                 .filter_map(|l| l.split_once(':'))
@@ -356,10 +356,16 @@ fn containers(
 /// So many processes are kept each minute.
 const TOP: usize = 5;
 
-/// What every program uses: name → processor time in hundredths of a second,
-/// and memory in bytes. Only the name the kernel holds, never the arguments.
-pub fn programs(root: &Path) -> BTreeMap<String, (u64, u64)> {
-    let mut found: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+/// Name of a program → processor time in hundredths of a second, and memory in
+/// bytes.
+type Programs = BTreeMap<String, (u64, u64)>;
+
+/// What every program uses, and of that what runs on the host itself, outside
+/// every group in `containers` (V-403). Only the name the kernel holds, never
+/// the arguments.
+pub fn programs(root: &Path, containers: &[String]) -> (Programs, Programs) {
+    let mut found = Programs::new();
+    let mut host = Programs::new();
     for entry in fs::read_dir(root.join("proc"))
         .into_iter()
         .flatten()
@@ -395,11 +401,39 @@ pub fn programs(root: &Path) -> BTreeMap<String, (u64, u64)> {
             .unwrap_or(0);
         // A number at the end says which of the same worker it is.
         let name = name.split('/').next().unwrap_or(name).to_owned();
-        let of = found.entry(name).or_default();
-        of.0 += ticks(11) + ticks(12);
-        of.1 += memory * 1024;
+        let group = text(&entry.path().join("cgroup"));
+        let group = group.lines().find_map(|l| l.strip_prefix("0::/"));
+        let inside = group.is_some_and(|g| {
+            containers.iter().any(|c| {
+                g.strip_prefix(c)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+        });
+        let add = |into: &mut Programs| {
+            let of = into.entry(name.clone()).or_default();
+            of.0 += ticks(11) + ticks(12);
+            of.1 += memory * 1024;
+        };
+        add(&mut found);
+        if !inside {
+            add(&mut host);
+        }
     }
+    (found, host)
+}
+
+/// The cgroups of the running containers, as `/proc/PID/cgroup` names them.
+fn groups(root: &Path, found: &Found) -> Vec<String> {
     found
+        .details
+        .values()
+        .filter(|d| d.pid > 0)
+        .filter_map(|d| {
+            let groups = text(&root.join(format!("proc/{}/cgroup", d.pid)));
+            let group = groups.lines().find_map(|l| l.strip_prefix("0::/"))?;
+            (!group.is_empty()).then(|| group.to_owned())
+        })
+        .collect()
 }
 
 /// The largest of the programs of this minute.
@@ -431,14 +465,23 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     new.extend(disks(root));
     let mut values = memory(root);
     values.extend(temperatures(root));
-    values.extend(containers(root, found, &mut new));
-    let programs = programs(root);
-    let memory = programs
+    let running = found
+        .details
         .iter()
-        .map(|(n, (_, m))| (format!("p.mem:{n}"), real(*m)));
-    values.extend(top(memory.collect()));
-    for (name, (ticks, _)) in &programs {
-        new.insert(format!("proc.{name}"), *ticks);
+        .filter(|(_, d)| d.pid > 0)
+        .map(|(n, d)| (n.as_str(), d.pid, d.host_network));
+    values.extend(containers(root, running, &mut new));
+    // `p.` is every program, `h.` only those outside the containers.
+    let (all, host) = programs(root, &groups(root, found));
+    let kinds = [("p", "proc.", all), ("h", "host.", host)];
+    for (kind, counter, programs) in &kinds {
+        let memory = programs
+            .iter()
+            .map(|(n, (_, m))| (format!("{kind}.mem:{n}"), real(*m)));
+        values.extend(top(memory.collect()));
+        for (name, (ticks, _)) in programs {
+            new.insert(format!("{counter}{name}"), *ticks);
+        }
     }
     if let Some((time, old)) = store
         .get("counters")
@@ -449,12 +492,14 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         values.extend(rates(&old, &new, f64::from(seconds)));
         // Percent of one core; a program whose processes ended counts less
         // than before and is left out.
-        let busy = new.iter().filter_map(|(k, v)| {
-            let name = k.strip_prefix("proc.")?;
-            let ran = v.checked_sub(*old.get(k)?)?;
-            Some((format!("p.cpu:{name}"), real(ran) / f64::from(seconds)))
-        });
-        values.extend(top(busy.collect()));
+        for (kind, counter, _) in &kinds {
+            let busy = new.iter().filter_map(|(k, v)| {
+                let name = k.strip_prefix(counter)?;
+                let ran = v.checked_sub(*old.get(k)?)?;
+                Some((format!("{kind}.cpu:{name}"), real(ran) / f64::from(seconds)))
+            });
+            values.extend(top(busy.collect()));
+        }
     }
     store.put(
         "counters",
@@ -535,7 +580,18 @@ mod tests {
             )
             .unwrap();
         }
-        let found = programs(dir.path());
+        fs::write(
+            dir.path().join("proc/1/cgroup"),
+            "0::/system.slice/docker-a.scope\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("proc/2/cgroup"),
+            "0::/system.slice/nginx.service\n",
+        )
+        .unwrap();
+        let (found, host) = programs(dir.path(), &["system.slice/docker-a.scope".to_owned()]);
+        assert_eq!(host["nginx"], (8, 204_800));
         assert_eq!(found["nginx"], (14, 307_200));
         assert_eq!(found["a b)"], (2, 0));
     }

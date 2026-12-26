@@ -396,6 +396,12 @@ pub fn update(env: &Env<'_>) -> Result<()> {
         &feed::Sources {
             places: places.clone(),
             logs: log.stacks.clone(),
+            containers: found
+                .details
+                .iter()
+                .filter(|(_, d)| d.pid > 0)
+                .map(|(n, d)| (n.clone(), (d.pid, d.host_network)))
+                .collect(),
         },
     )?;
     renew_gate(env, &store)?;
@@ -411,8 +417,8 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
     let near = resources::near(env, &store, &found)?;
     write_public(&dir.join("res.json"), near.to_string().as_bytes())?;
-    let fine = seconds::recent(env.paths, env.now, seconds::EVERY, 720);
-    write_public(&dir.join("sec.json"), fine.to_string().as_bytes())?;
+    // Up to 0.20 the values every few seconds were a file of the page.
+    let _ = fs::remove_file(dir.join("sec.json"));
     // The long view changes slowly and grows for years: a file of its own.
     let last = store.get("long").and_then(|t| t.parse::<i64>().ok());
     if !dir.join("long.json").exists()
