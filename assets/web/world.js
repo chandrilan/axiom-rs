@@ -3,7 +3,7 @@
 'use strict';
 {
 const { h, s, put, num, fix, nice, tr, $, sum, color } = AX.ui;
-let shapes = null, asked = false, told = '', what = 0, span = 'day';
+let shapes = null, asked = false, told = '', picked = '', what = 0, span = 'day';
 const names = new Intl.DisplayNames([AX.lang], { type: 'region' });
 const land = c => { try { return c === 'home' ? tr('At home') : c ? names.of(c) : tr('Unknown') } catch { return c } };
 AX.land = land;
@@ -16,11 +16,27 @@ const world = async D => {
   $('wh').textContent = top.length ? tr`${num(sum(top, c => v(c)))} from outside, most from ${land(top[0])}` : tr('Nobody from outside');
   put('wwhat', WHAT.map(([t], i) => h('button', { 'data-world': i, 'data-k': 'ww:' + i, 'aria-pressed': String(what === i) }, t)), [['day', '24 hours'], ['week', '7 days']].map(([k, t]) => h('button', { 'data-world': k, 'data-k': 'ww:' + k, 'aria-pressed': String(span === k) }, t)));
   const fill = c => v(c) ? `color-mix(in oklab, var(${col}) ${Math.round(22 + 78 * Math.sqrt(v(c) / most))}%, var(--lift))` : 'var(--lift)';
+  const pick = c => () => { picked = picked === c ? '' : c; world(AX.ui.data()) };
   const tell = c => () => { told = c; $('wtip').textContent = `${land(c)}: ` + tr`${num(data[c]?.[0] || 0)} requests, ${num(data[c]?.[3] || 0)} addresses, ${num(data[c]?.[2] || 0)} attack attempts, ${num(data[c]?.[1] || 0)} failed` };
-  $('wmap').replaceChildren(...Object.entries(shapes.c).filter(([c, x]) => x[2] || v(c)).map(([c, x]) => x[2] ? s('path', { d: x[2], css: { fill: fill(c) }, on: { pointerenter: tell(c) } }) : s('circle', { cx: x[0], cy: x[1], r: 9, css: { fill: fill(c) }, on: { pointerenter: tell(c) } })));
+  $('wmap').replaceChildren(...Object.entries(shapes.c).filter(([c, x]) => x[2] || v(c)).map(([c, x]) => x[2] ? s('path', { d: x[2], class: picked === c && 'on', css: { fill: fill(c) }, on: { pointerenter: tell(c), click: pick(c) } }) : s('circle', { cx: x[0], cy: x[1], r: 9, class: picked === c && 'on', css: { fill: fill(c) }, on: { pointerenter: tell(c), click: pick(c) } })));
   $('wmap').setAttribute('viewBox', `0 0 ${shapes.w} ${shapes.h}`);
   if (data[told] || top[0]) tell(data[told] ? told : top[0])();
-  put('wtop', top.slice(0, 12).map(c => h('li', {}, h('span', {}, land(c)), h('i', { css: { '--w': v(c) / most * 100 + '%', '--c': `var(${col})` } }), h('b', {}, num(v(c))))), data[''] && v('') > 0 && h('li', {}, h('span', { class: 'dim' }, 'Country unknown'), h('i', { css: { '--w': '0%' } }), h('b', {}, num(v('')))));
+  put('wtop', top.slice(0, 12).map(c => h('li', {}, h('button', { 'data-k': 'wc:' + c, 'aria-pressed': String(picked === c), on: { click: pick(c) } }, land(c)), h('i', { css: { '--w': v(c) / most * 100 + '%', '--c': `var(${col})` } }), h('b', {}, num(v(c))))), data[''] && v('') > 0 && h('li', {}, h('span', { class: 'dim' }, 'Country unknown'), h('i', { css: { '--w': '0%' } }), h('b', {}, num(v('')))));
+  detail(D, data);
+};
+// One country: how much of what, which services, when, and what was tried.
+const detail = (D, data) => {
+  const L = D.traffic.lands?.[span], x = L?.lands[picked], n = data[picked];
+  if (!picked || !x || !n) return put('wland');
+  const [, at, col] = WHAT[what], part = [0, 1, 2].indexOf(at), times = x.times.map(t => t[part]), top = Math.max(1, ...times);
+  const when = i => { const d = new Date((L.from + i * L.step) * 1000); return L.step < 86400 ? d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) };
+  const best = times.indexOf(Math.max(...times));
+  put('wland', h('div', { class: 'head' }, h('div', {}, h('h3', {}, land(picked)), h('p', { class: 'dim' }, tr`${num(n[0])} requests, ${num(n[3])} addresses, ${num(n[2])} attack attempts, ${num(n[1])} failed`)), h('button', { 'data-k': 'wc-close', on: { click: () => { picked = ''; world(AX.ui.data()) } } }, 'Close')),
+    h('h3', { class: 'gap' }, 'When'),
+    h('div', { class: 'wbars' }, times.map((t, i) => h('i', { title: `${when(i)}: ${num(t)}`, css: { height: Math.max(t ? 4 : 1, t / top * 100) + '%', background: `var(${col})` } }))),
+    h('p', { class: 'dim wscale' }, h('span', {}, when(0)), times[best] > 0 && h('span', {}, tr`most ${num(times[best])} at ${when(best)}`), h('span', {}, when(times.length - 1))),
+    h('div', { class: 'grid2' }, h('div', {}, h('h3', { class: 'gap' }, 'Services'), h('ul', { class: 'log' }, x.stacks.map(([id, c]) => h('li', {}, h('span', {}, nice(id)), h('span', { class: 'dim' }, tr`${num(c[0])} requests, ${num(c[2])} attack attempts, ${num(c[1])} failed`))))),
+      x.tried.length > 0 && h('div', {}, h('h3', { class: 'gap' }, 'Tried most often'), h('ul', { class: 'log' }, x.tried.map(([line, c]) => h('li', {}, h('code', {}, document.createTextNode(line)), h('span', { class: 'dim' }, num(c))))))));
 };
 const KINDS = { mail: 'Mail', dns: 'DNS', web: 'Web and package sources', matrix: 'Matrix federation', time: 'Time', ssh: 'SSH', other: 'Other ports' };
 const outside = D => {

@@ -350,6 +350,86 @@ fn world(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     Ok(Value::Object(spans))
 }
 
+/// What one country did in one range.
+#[derive(Default)]
+struct Land {
+    /// Project → all, failed, attack attempts.
+    stacks: BTreeMap<String, [i64; 3]>,
+    /// The same for every step of the range.
+    times: Vec<[i64; 3]>,
+    /// Addresses asked for in attack attempts.
+    tried: BTreeMap<String, i64>,
+}
+
+/// What a click on a country shows: which services, when, and what was tried.
+fn lands(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
+    if seen.land.is_none() {
+        return Ok(Value::Null);
+    }
+    let mut spans = serde_json::Map::new();
+    for (name, step, count) in [("day", 3600, 24), ("week", DAY, 7)] {
+        let from = env.now - step * count;
+        let count = usize::try_from(count).unwrap_or(0);
+        let mut all: BTreeMap<&str, Land> = BTreeMap::new();
+        for row in rows(
+            store,
+            "SELECT ip, stack, (t - ?1) / ?2, COUNT(*), SUM(verdict = 'failed'),
+                    SUM(src = 'scanner') FROM req
+             WHERE t >= ?1 AND src != 'server' GROUP BY 1, 2, 3",
+            &[&from, &step],
+            6,
+        )? {
+            let land = all
+                .entry(country(seen, row[0].as_str().unwrap_or("")))
+                .or_default();
+            land.times.resize(count, [0; 3]);
+            let at = usize::try_from(row[2].as_i64().unwrap_or(0))
+                .unwrap_or(0)
+                .min(count.saturating_sub(1));
+            let stack = row[1].as_str().unwrap_or("").to_owned();
+            let sums = [3, 4, 5].map(|i| row[i].as_i64().unwrap_or(0));
+            for (i, n) in sums.into_iter().enumerate() {
+                land.stacks.entry(stack.clone()).or_default()[i] += n;
+                if let Some(slot) = land.times.get_mut(at) {
+                    slot[i] += n;
+                }
+            }
+        }
+        for row in rows(
+            store,
+            "SELECT ip, line, COUNT(*) FROM req WHERE t >= ?1 AND src = 'scanner' GROUP BY 1, 2",
+            &[&from],
+            3,
+        )? {
+            if let Some(land) = all.get_mut(country(seen, row[0].as_str().unwrap_or(""))) {
+                let line = row[1].as_str().unwrap_or("").to_owned();
+                *land.tried.entry(line).or_default() += row[2].as_i64().unwrap_or(0);
+            }
+        }
+        let all: BTreeMap<&str, Value> = all
+            .into_iter()
+            .filter(|(c, _)| *c != "home")
+            .map(|(c, land)| {
+                let mut stacks: Vec<(String, [i64; 3])> = land.stacks.into_iter().collect();
+                stacks.sort_by(|a, b| b.1[0].cmp(&a.1[0]).then_with(|| a.0.cmp(&b.0)));
+                stacks.truncate(8);
+                let mut tried: Vec<(String, i64)> = land.tried.into_iter().collect();
+                tried.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                tried.truncate(5);
+                (
+                    c,
+                    json!({"stacks": stacks, "times": land.times, "tried": tried}),
+                )
+            })
+            .collect();
+        spans.insert(
+            name.to_owned(),
+            json!({"from": from, "step": step, "lands": all}),
+        );
+    }
+    Ok(Value::Object(spans))
+}
+
 /// The last hour by minute for the moving picture at the top: requests,
 /// failed ones, processor, temperature.
 fn pulse(env: &Env<'_>, store: &Store) -> Result<Value> {
@@ -466,6 +546,7 @@ fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,
         "all": times(store, "'all'", start)?,
         "played": played(env, store, seen)?, "world": world(env, store, seen)?,
+        "lands": lands(env, store, seen)?,
         "logs": log.logs, "unread": log.unread, "unknown": log.unknown,
     }))
 }
