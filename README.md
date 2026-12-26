@@ -67,15 +67,23 @@ Further capabilities:
 
 One machine may hold both roles.
 
-Two systemd timers drive everything: a tick every minute that starts due jobs, and the monitor every ten minutes. Jobs run in their own scope and take locks, so changing runs do not overlap. The nightly run (03:00 by default) proceeds as follows:
+Two systemd timers drive everything: a tick every minute that starts due jobs, and the monitor every ten minutes. Jobs run in their own scope and take locks, so changing runs do not overlap. The nightly run (03:00 by default):
 
-1. recover from an interrupted previous run, if any
-2. pull container images and keep the current ones for rollback
-3. back up per service, then the AIO backup and an optional Timeshift snapshot
-4. apply apt and Compose updates, verify containers and endpoints, roll back failed images
-5. reboot if necessary
+```mermaid
+flowchart LR
+    A[Recover] --> B[Pull images] --> C[Back up] --> D[Update and verify] --> E[Reboot if needed] --> F([One report])
+    classDef step fill:#1B1F27,stroke:#E8743B,stroke-width:2px,color:#F4F1EA
+    classDef key fill:#E8743B,stroke:#BF4A1E,stroke-width:2px,color:#1B1F27
+    class A,B,D,E step
+    class C,F key
+```
 
-A failed step does not stop the others. The run ends with one report.
+- **Recover** an interrupted previous run, if there is one.
+- **Pull** the new container images and keep the current ones for rollback.
+- **Back up** every service, then Nextcloud AIO and an optional Timeshift snapshot.
+- **Update** apt and Compose, verify containers and endpoints, roll back failed images.
+
+A failed step does not stop the others.
 
 ## Safety properties
 
