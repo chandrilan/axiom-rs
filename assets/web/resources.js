@@ -211,6 +211,19 @@ const users = (v, k, group) => {
 const label = (name, group = by) => group === 'project' ? nice(name) : name;
 const tone = c => c.startsWith('--') ? `var(${c})` : c;
 
+// A soft curve through every point that never swings above or below two
+// neighbours (monotone cubic, Fritsch-Carlson): smoother, and no value changes.
+const at = p => p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+const smooth = p => {
+  if (p.length < 3) return p.slice(1).map(q => 'L' + at(q)).join('');
+  const slope = p.slice(1).map((q, i) => (q[1] - p[i][1]) / (q[0] - p[i][0]));
+  const t = p.map((_, i) => !i ? slope[0] : i === p.length - 1 ? slope[i - 1] : slope[i - 1] * slope[i] <= 0 ? 0 : 2 / (1 / slope[i - 1] + 1 / slope[i]));
+  return p.slice(1).map((q, i) => {
+    const d = (q[0] - p[i][0]) / 3;
+    return 'C' + at([p[i][0] + d, p[i][1] + t[i] * d]) + ' ' + at([q[0] - d, q[1] - t[i + 1] * d]) + ' ' + at(q);
+  }).join('');
+};
+
 // The next round number at or above; memory counts in 1024.
 const round_ = (x, base) => {
   const unit = base === 1024 ? 1024 ** Math.floor(Math.log(x) / Math.log(1024)) : 1, m = x / unit, ten = 10 ** Math.floor(Math.log10(m));
@@ -272,19 +285,19 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), now, why, full), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
+    const known_ = x => x !== null && x !== undefined;
+    // The stretches without a gap, as points on the screen.
+    const runs = (line, there) => {
+      const found = [];
+      for (let i = 0; i < v.n; i++) if (there(i)) { if (!i || !there(i - 1)) found.push([]); found.at(-1).push([X(i), Y(line[i] || 0)]) }
+      return found;
+    };
     // A gap in the measurements is a gap in the line.
-    const path = line => line.map((x, i) => x === null || x === undefined ? '' : (i && line[i - 1] !== null && line[i - 1] !== undefined ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(x).toFixed(1)).join('');
-    const under = line => { const idx = line.map((x, i) => x === null ? null : i).filter(i => i !== null); return idx.length < 2 ? '' : `M${X(idx[0])} ${Y(0)}L` + idx.map(i => X(i).toFixed(1) + ' ' + Y(line[i]).toFixed(1)).join('L') + `L${X(idx.at(-1))} ${Y(0)}Z` };
+    const path = line => runs(line, i => known_(line[i])).map(p => 'M' + at(p[0]) + smooth(p)).join('');
+    const under = line => runs(line, i => known_(line[i])).map(p => `M${p[0][0].toFixed(1)} ${Y(0)}L` + at(p[0]) + smooth(p) + `L${p.at(-1)[0].toFixed(1)} ${Y(0)}Z`).join('');
     const area = a => {
-      let d = '', from = null;
-      for (let i = 0; i <= v.n; i++) {
-        if (i < v.n && a.some[i]) { from ??= i; continue }
-        if (from === null) continue;
-        const run = Array.from({ length: i - from }, (_, j) => from + j), at = (line, j) => X(j).toFixed(1) + ' ' + Y(line[j]).toFixed(1);
-        d += 'M' + run.map(j => at(a.high, j)).join('L') + 'L' + run.reverse().map(j => at(a.low, j)).join('L') + 'Z';
-        from = null;
-      }
-      return d;
+      const low = runs(a.low, i => a.some[i]);
+      return runs(a.high, i => a.some[i]).map((p, k) => { const back = low[k].reverse(); return 'M' + at(p[0]) + smooth(p) + 'L' + at(back[0]) + smooth(back) + 'Z' }).join('');
     };
     const mark = s('path', { class: 'cursor' });
     svg.setAttribute('viewBox', `0 0 ${w} ${H}`);
