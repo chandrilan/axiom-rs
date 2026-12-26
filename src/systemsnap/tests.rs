@@ -74,6 +74,9 @@ impl Runner for Fake {
                 fs::remove_dir_all(path).unwrap();
                 String::new()
             }
+            ("btrfs", ["property", "get", .., path, "ro"]) => {
+                format!("ro={}\n", path.ends_with("machines"))
+            }
             ("btrfs", ["subvolume", "list", _]) => {
                 let mut table = String::new();
                 for path in &self.nested {
@@ -196,6 +199,20 @@ fn going_back_turns_the_system_back_and_keeps_the_data() {
     assert_eq!(fake.read("@/opt/docker/web/db"), "new");
     assert_eq!(fake.read("@/srv/data/photo"), "new");
     assert_eq!(fake.read("@/var/lib/machines/c"), "nested");
+    // Read-only, so writable for the moment of the move.
+    let set: Vec<String> = fake
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.contains("property set"))
+        .cloned()
+        .collect();
+    assert!(set[0].ends_with("@/var/lib/machines ro false"), "{set:?}");
+    assert!(
+        set[1].ends_with("@axiom-new/var/lib/machines ro true"),
+        "{set:?}"
+    );
     let replaced = format!("{FOLDER}/replaced-2026-12-10_03-01-40");
     assert_eq!(fake.read(&format!("{replaced}/etc/marker")), "new");
 }

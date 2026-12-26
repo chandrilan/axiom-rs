@@ -254,6 +254,28 @@ fn nested(env: &Env<'_>, top: &Top<'_, '_>, subvolume: &str) -> Result<Vec<Strin
     Ok(outer)
 }
 
+/// A read-only subvolume cannot be moved (the kernel says `EROFS`): it is
+/// writable for the moment of the move.
+fn rename_subvolume(env: &Env<'_>, from: &Path, to: &Path) -> Result<()> {
+    let property = |action: &str, path: &Path, value: &str| {
+        let path = text(path);
+        let mut args = vec!["property", action, "-ts", path.as_str(), "ro"];
+        if !value.is_empty() {
+            args.push(value);
+        }
+        run(env, "btrfs", &args, QUICK)
+    };
+    let read_only = property("get", from, "")?.trim() == "ro=true";
+    if read_only {
+        property("set", from, "false")?;
+    }
+    let moved = fs::rename(from, to);
+    if read_only {
+        property("set", if moved.is_ok() { to } else { from }, "true")?;
+    }
+    Ok(moved?)
+}
+
 /// Moves the subvolumes below `from` to the same place below `to`. A snapshot
 /// shows an empty folder there; anything else in the way is set aside.
 fn move_nested(env: &Env<'_>, top: &Top<'_, '_>, from: &str, to: &str) -> Result<()> {
@@ -267,7 +289,7 @@ fn move_nested(env: &Env<'_>, top: &Top<'_, '_>, from: &str, to: &str) -> Result
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::rename(top.at(from).join(&path), &target)
+        rename_subvolume(env, &top.at(from).join(&path), &target)
             .map_err(|e| Error::failure(format!("The subvolume {path} could not be moved: {e}")))?;
     }
     Ok(())

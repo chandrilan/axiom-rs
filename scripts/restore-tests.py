@@ -172,6 +172,9 @@ check-rollback)
   check "every file of before is back" diff <(files | grep -v /after) $SUMS
   check "the replaced system is listed" grep -q replaced- <(axiom snapshot list)
   run "the next snapshot" axiom snapshot create
+  run "the next backup" axiom backup run
+  check "its copy of the system succeeds" no grep -rq "copy of the system on the data disk failed" /var/log/axiom
+  check "and sends only the difference" no grep -rq "sending all of it" /var/log/axiom
   done_ ;;
 total|disk-only|from-copy)
   # The live system. /dev/vdb is the empty disk, /dev/vdc holds the backup.
