@@ -6,6 +6,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
+- **Web:** the cockpit in a new look, with everything where it was: one kind of card everywhere, more width and short parts side by side on wide screens (V-442).
+- **Web / Map:** the 3D map anew: glass plates with their titles, soft glow, clearer connections, flight from service to service, walking with W A S D Q E and flying through; on a phone the map is as long as it needs to be and every service is named (V-441).
+- **Web / Map:** a slider over the last 24 hours shows the server as it was, play shows the last night in 20 seconds (V-441).
 - The cockpit can start, stop and restart a stack, run a job or the backup now and plan or cancel a restart of the server. An action needs an unlock within the last hour; proxy and login cannot be stopped there (V-325).
 - **Snapshots:** with `/` on Btrfs AXIOM takes the nightly system snapshot itself (three are kept) and `axiom snapshot rollback NAME` goes back to one without turning back data; Timeshift is not used there. Without Btrfs nothing changes. (V-397)
 - `axiom start NAME` and `axiom stop NAME` switch one managed stack; the monitor does not report a stopped one (V-325).

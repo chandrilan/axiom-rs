@@ -1,6 +1,7 @@
 // The map as a scene in space (V-340): zones are plates, services pillars,
-// requests points on arcs. Plain WebGL 2, no library. The labels are
-// buttons of the page, so they can be read aloud and reached by keyboard.
+// requests points of light on arcs, the whole with a soft glow (V-441). Plain
+// WebGL 2, no library. The labels are buttons of the page, so they can be read
+// aloud and reached by keyboard.
 'use strict';
 const AXScene = (() => {
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -21,8 +22,11 @@ const PILLAR = [HEAD + `layout(location=0)in vec4 aRing;layout(location=1)in vec
 uniform mat4 uView;out vec3 vP;out vec3 vN;out vec4 vC;out vec2 vF;
 void main(){vec2 dir=vec2(cos(aRing.x),sin(aRing.x));float r=max(iSize.x-aRing.y,0.);float b=min(1.,iSize.y/.3);float y=aRing.w*iSize.y+aRing.z*b;
 if(aRing.y>8.)r=0.;vP=iPos+vec3(dir.x*r,y,dir.y*r);vN=normalize(vec3(dir.x*aNorm.x,aNorm.y,dir.y*aNorm.x));vC=iColor;vF=vec2(y/max(iSize.y,.001),iSize.z);gl_Position=uView*vec4(vP,1.);}`,
-HEAD + LIGHT + `in vec3 vP;in vec3 vN;in vec4 vC;in vec2 vF;uniform vec3 uShell;out vec4 o;
-void main(){vec3 c=vF.x>vF.y+.004&&vF.y<.999?uShell:vC.rgb;c=lit(c,normalize(vN),vP);o=vec4(c+vC.rgb*vC.a*(.25+.75*vF.x),1.);}`];
+HEAD + LIGHT + `in vec3 vP;in vec3 vN;in vec4 vC;in vec2 vF;uniform float uRim;out vec4 o;
+void main(){vec3 N=normalize(vN);bool used=vF.x<=vF.y+.004||vF.y>=.999;vec3 c=used?vC.rgb:mix(vC.rgb,uFog,.62);c=lit(c,N,vP)*(1.+.12*uRim*(used?1.:0.));
+float rim=pow(1.-abs(dot(N,normalize(uEye-vP))),2.2);c+=vC.rgb*rim*uRim*(used?1.:.7);
+if(vF.y<.999)c+=mix(vC.rgb,vec3(1.),.4)*(1.-smoothstep(.0,.035,abs(vF.x-vF.y)));
+o=vec4(c+vC.rgb*vC.a*(.25+.75*vF.x),1.);}`];
 const PLATE = [HEAD + `layout(location=0)in vec3 aPos;layout(location=1)in vec3 aNorm;uniform mat4 uView;out vec3 vP;out vec3 vN;void main(){vP=aPos;vN=aNorm;gl_Position=uView*vec4(aPos,1.);}`,
 HEAD + LIGHT + `in vec3 vP;in vec3 vN;uniform vec3 uColor;uniform float uAlpha;out vec4 o;void main(){vec2 g=abs(fract(vP.xz*.5)-.5);float line=vN.y>.9?1.-smoothstep(.0,.012,min(g.x,g.y)):0.;o=vec4(lit(uColor,normalize(vN),vP)*(1.+line*.06),uAlpha);}`];
 const DISC = [HEAD + `layout(location=0)in vec2 aQuad;layout(location=2)in vec3 iPos;layout(location=3)in vec4 iSize;layout(location=4)in vec4 iColor;uniform mat4 uView;out vec2 vQ;out vec4 vC;out float vR;
@@ -35,6 +39,12 @@ HEAD + `in vec4 vC;in float vS;out vec4 o;void main(){float a=1.-smoothstep(.55,
 const POINT = [HEAD + `layout(location=0)in vec4 aPos;layout(location=1)in vec4 aColor;uniform mat4 uView;uniform float uScale;out vec4 vC;void main(){gl_Position=uView*vec4(aPos.xyz,1.);gl_PointSize=clamp(aPos.w*uScale/gl_Position.w,2.,60.);vC=aColor;}`,
 HEAD + `in vec4 vC;out vec4 o;void main(){float d=length(gl_PointCoord*2.-1.);float a=(1.-smoothstep(.34,.5,d))+.32*(1.-smoothstep(.3,1.,d));o=vec4(vC.rgb,vC.a*min(a,1.));}`];
 
+// One triangle over the whole picture.
+const FULL = HEAD + `out vec2 uv;void main(){uv=vec2(gl_VertexID<<1&2,gl_VertexID&2);gl_Position=vec4(uv*2.-1.,0.,1.);}`;
+const BLUR = [FULL, HEAD + `in vec2 uv;uniform sampler2D t;uniform vec2 d;uniform float cut;out vec4 o;
+void main(){float w[5]=float[](.227,.195,.122,.054,.016);vec3 s=vec3(0);for(int i=-4;i<=4;i++)s+=max(texture(t,uv+d*float(i)*1.6).rgb-cut,0.)*w[i<0?-i:i];o=vec4(s,1.);}`];
+const GLOW = [FULL, HEAD + `in vec2 uv;uniform sampler2D a,b;uniform float edge;out vec4 o;void main(){vec3 c=texture(a,uv).rgb+texture(b,uv).rgb*1.05;vec2 q=uv-.5;o=vec4(c*(1.-dot(q,q)*edge),1.);}`];
+
 const TIERS = { net: 2.7, proxy: 2.1, auth: 2.1, app: 1.4, db: .7, disk: 0, off: 0 };
 const PITCH = [2.5, 2.15];
 
@@ -42,7 +52,7 @@ const PITCH = [2.5, 2.15];
 const create = (box, o) => {
   const canvas = document.createElement('canvas'), labels = document.createElement('div');
   canvas.className = 'gl'; canvas.tabIndex = 0; canvas.setAttribute('role', 'img'); labels.className = 'labels';
-  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, failIfMajorPerformanceCaveat: !o.force });
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, failIfMajorPerformanceCaveat: !o.force });
   if (!gl) return null;
   box.replaceChildren(canvas, labels);
   const program = ([v, f]) => {
@@ -51,7 +61,7 @@ const create = (box, o) => {
     gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     const at = {}; return { p, at: n => at[n] ??= gl.getUniformLocation(p, n) };
   };
-  const P = { pillar: program(PILLAR), plate: program(PLATE), disc: program(DISC), wire: program(WIRE), point: program(POINT) };
+  const P = { pillar: program(PILLAR), plate: program(PLATE), disc: program(DISC), wire: program(WIRE), point: program(POINT), blur: program(BLUR), glow: program(GLOW) };
   const buffer = (data, use) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); if (data) gl.bufferData(gl.ARRAY_BUFFER, data, use || gl.STATIC_DRAW); return b };
   const attributes = (list, stride, each) => { let off = 0; for (const [at, n] of list) { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, n, gl.FLOAT, false, stride * 4, off * 4); gl.vertexAttribDivisor(at, each ? 1 : 0); off += n } };
 
@@ -68,7 +78,37 @@ const create = (box, o) => {
   const vWire = vao(() => { gl.bindBuffer(gl.ARRAY_BUFFER, wireB); attributes([[0, 3], [1, 3], [2, 2], [3, 4]], 12) });
   const vPoint = vao(() => { gl.bindBuffer(gl.ARRAY_BUFFER, pointB); attributes([[0, 4], [1, 4]], 8) });
 
-  let nodes = [], byId = new Map(), links = [], plates = 0, wires = 0, size = [12, 8], paint = null, C = {}, light = false, dots = [], queue = [], W = 1, H = 1, ratio = 1;
+  // The picture is drawn aside with smooth edges, then shown with its glow.
+  let aside = [];
+  const target = (w, h, smooth) => {
+    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const t = { fb, tex, w, h, ms: null, buffers: [] };
+    if (smooth) {
+      t.ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, t.ms); const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+      for (const [format, where] of [[gl.RGBA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, where, gl.RENDERBUFFER, r); t.buffers.push(r) }
+    }
+    return t;
+  };
+  const targets = () => {
+    for (const t of aside) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); gl.deleteFramebuffer(t.ms); for (const r of t.buffers) gl.deleteRenderbuffer(r) }
+    const w = canvas.width, h = canvas.height, small = [Math.max(1, w >> 2), Math.max(1, h >> 2)];
+    aside = [target(w, h, true), target(...small), target(...small)];
+  };
+  const glow = () => {
+    const [picture, one, two] = aside;
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, picture.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, picture.fb);
+    gl.blitFramebuffer(0, 0, picture.w, picture.h, 0, 0, picture.w, picture.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.useProgram(P.blur.p); gl.viewport(0, 0, one.w, one.h);
+    const pass = (from, to, x, y, cut) => { gl.bindFramebuffer(gl.FRAMEBUFFER, to.fb); gl.bindTexture(gl.TEXTURE_2D, from.tex); gl.uniform2f(P.blur.at('d'), x, y); gl.uniform1f(P.blur.at('cut'), cut); gl.drawArrays(gl.TRIANGLES, 0, 3) };
+    // On a light page a glow would only wash the picture out.
+    pass(picture, one, 1 / one.w, 0, light ? 1 : .55); pass(one, two, 0, 1 / one.h, 0); pass(two, one, 2 / one.w, 0, 0); pass(one, two, 0, 2 / one.h, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.useProgram(P.glow.p); gl.uniform1i(P.glow.at('a'), 0); gl.uniform1i(P.glow.at('b'), 1); gl.uniform1f(P.glow.at('edge'), light ? 0 : .4);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, two.tex); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, picture.tex); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+
+  let narrow = false, edges = [], nodes = [], byId = new Map(), links = [], plates = 0, wires = 0, size = [12, 8], paint = null, C = {}, light = false, dots = [], queue = [], W = 1, H = 1, ratio = 1;
   const cam = { yaw: -.5, pitch: .72, dist: 30, at: [0, 1, 0] }, want = { ...cam, at: [...cam.at] }; let home = null, focus = null;
   // Once somebody moved the view it is theirs: a new size does not put it back.
   let own = false;
@@ -76,41 +116,54 @@ const create = (box, o) => {
     const css = getComputedStyle(document.documentElement), v = n => rgb(css.getPropertyValue(n));
     light = css.colorScheme === 'light';
     C = Object.fromEntries(['bg', 'deep', 'lift', 'foam', 'cell', 'step', 'needs', 'backup', 'traffic', 'gone', 'good', 'warn', 'bad', 'zone', 'line1', 'gone2'].map(n => [n, v('--' + n)]));
-    C.mirror = C.needs; C.floor = light ? [.985, 1, .995] : mix(C.lift, C.deep, .35); C.back = light ? mix(C.bg, C.lift, .35) : C.deep;
+    C.mirror = C.needs; C.floor = light ? [.985, 1, .995] : mix(C.traffic, C.bg, .78); C.back = light ? mix(C.bg, C.lift, .35) : mix(C.bg, [0, 0, 0], .35);
   };
   const tint = n => n.zone === 'db' ? C.needs : n.zone === 'disk' || n.zone === 'off' ? C.backup : n.zone === 'net' ? C.gone : n.zone === 'app' ? C.traffic : C.step;
   const vary = name => C[name.replace(/^var\(--|\)$/g, '')] || C.foam;
 
   // Where everything stands: plates from left to right, each a step lower.
   const layout = zones => {
-    const mesh = []; let x = 0;
+    const mesh = []; let x = 0; edges = [];
+    narrow = W < 600;
+    // A strip of the plate is kept for its title.
+    const [step, per, strip] = narrow ? [2.75, () => 3, 1.5] : [3.3, () => 14, 1.5];
     const wall = (x0, x1, z0, z1, y) => {
       const r = .55, n = 7, edge = [];
       for (const [cx, cz, a] of [[x1 - r, z1 - r, 0], [x0 + r, z1 - r, 1], [x0 + r, z0 + r, 2], [x1 - r, z0 + r, 3]]) for (let i = 0; i <= n; i++) { const w = (a + i / n) * Math.PI / 2; edge.push([cx + Math.cos(w) * r, cz + Math.sin(w) * r, Math.cos(w), Math.sin(w)]) }
       const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, low = y - .42;
-      edge.forEach((a, i) => { const b = edge[(i + 1) % edge.length]; mesh.push(mx, y, mz, 0, 1, 0, a[0], y, a[1], 0, 1, 0, b[0], y, b[1], 0, 1, 0); for (const [p, h] of [[a, y], [a, low], [b, y], [b, y], [a, low], [b, low]]) mesh.push(p[0], h, p[1], p[2], 0, p[3]) });
+      edge.forEach((a, i) => { const b = edge[(i + 1) % edge.length]; edges.push([[a[0], y + .01, a[1]], [b[0], y + .01, b[1]]]); mesh.push(mx, y, mz, 0, 1, 0, a[0], y, a[1], 0, 1, 0, b[0], y, b[1], 0, 1, 0); for (const [p, h] of [[a, y], [a, low], [b, y], [b, y], [a, low], [b, low]]) mesh.push(p[0], h, p[1], p[2], 0, p[3]) });
     };
-    nodes = []; const heads = [], total = zones.map(([z, , all]) => { const l = all.filter(n => !n.of), cols = Math.max(1, Math.ceil(l.length / (z === 'app' ? 5 : 6))); return [cols, Math.ceil(l.length / cols), l.length < all.length ? 2.9 : 0] });
-    const wide = total.reduce((t, [c, , m]) => t + (c + m) * PITCH[0] + .5 + 1.5, -1.5); let deep = 0;
+    nodes = []; const heads = [], total = zones.map(([z, , all]) => { const l = all.filter(n => !n.of), cols = Math.max(1, Math.ceil(l.length / per(z))); return [cols, Math.ceil(l.length / cols), l.length < all.length ? 2.9 : 0] });
+    const before = narrow ? strip : 0, back = narrow ? 0 : strip, apartOf = extra => extra ? step * 1.6 : step;
+    // A wide screen: one row of names for every plate, with room between.
+    const column = narrow ? PITCH[0] : 5.6, span = ([c, , m]) => (c + m) * column + before + .5, depth = ([, rows, extra]) => Math.max((rows - 1) * apartOf(extra) + step + .5, 3);
+    // Services and databases carry the most names: more room between them.
+    const room = narrow ? 0 : 3.4, wide = total.reduce((t, c) => t + span(c) + 1.5, -1.5) + room, deep = Math.max(...total.map(depth));
     zones.forEach(([z, title, list], k) => {
-      const [cols, rows, extra] = total[k], w = (cols + extra) * PITCH[0] + .5, apart = extra ? PITCH[1] * 1.6 : PITCH[1], d = Math.max((rows - 1) * apart + PITCH[1] + .5, 3), x0 = x - wide / 2, y = TIERS[z] ?? 0; deep = Math.max(deep, d);
-      wall(x0, x0 + w, -d / 2, d / 2, y);
-      heads.push({ title, p: [x0 + w / 2, y, d / 2 + .1] });
+      const [cols, rows, extra] = total[k], w = span(total[k]), apart = apartOf(extra), d = depth(total[k]), left = x - wide / 2, x0 = left + before, y = TIERS[z] ?? 0, mid = 0;
+      wall(left, left + w, mid - d / 2, mid + d / 2 + back, y);
+      // The title lies on its plate, on the side one looks from.
+      heads.push({ title, p: narrow ? [left + .6, y, mid] : [left + w / 2, y, mid + d / 2 + back - .45] });
       const own = list.filter(n => !n.of), add = (n, p, r) => nodes.push({ n, id: n.id, zone: z, p, r, h: 1, glow: 0, flash: C.foam, open: 0, off: 0 });
       own.forEach((n, i) => {
-        const c = Math.floor(i / rows), r = i % rows, here = Math.min(rows, own.length - c * rows), at = [x0 + .25 + (c + .5) * PITCH[0], y, (r - (here - 1) / 2) * apart];
-        add(n, at, n.mirror ? .34 : z === 'disk' ? .72 : .56);
+        const c = Math.floor(i / rows), r = i % rows, here = Math.min(rows, own.length - c * rows), // Every second plate stands half a row lower, so that names pass each other.
+        at = [x0 + .25 + (c + .5) * column, y, mid + (r - (here - 1) / 2) * apart + (narrow || here < 4 ? 0 : (k % 2 - .5) * apart * .5)];
+        add(n, at, n.mirror ? .34 : z === 'disk' ? .85 : narrow ? .56 : .72);
+        // Upright, neighbours in a row are named one line apart.
+        nodes.at(-1).lift = narrow ? r % 2 * .8 : 0;
         // The disks of a mirror stand close together on a step of their own.
         const twins = list.filter(m => m.of === n.id);
         if (!twins.length) return;
-        const gap = 3.6, x1 = x0 + .25 + (cols + 1.2) * PITCH[0] - (twins.length - 1) / 2 * gap, half = (twins.length - 1) / 2 * gap;
+        const gap = narrow ? 2.4 : 3.4, x1 = x0 + .25 + (cols + 1.2) * column - (twins.length - 1) / 2 * gap, half = (twins.length - 1) / 2 * gap;
         wall(x1 - .95, x1 + 2 * half + .95, at[2] - .95, at[2] + .95, y + .2);
         // Every second name one line higher, or they would cover each other.
         twins.forEach((m, j) => { add(m, [x1 + j * gap, y + .2, at[2]], .66); nodes.at(-1).lift = j % 2 });
       });
-      x += w + 1.5;
+      x += w + 1.5 + (z === 'app' ? room : 0);
     });
     byId = new Map(nodes.map(n => [n.id, n])); size = [wide, deep];
+    // Upright the map is as long as it needs to be, and the page scrolls through it.
+    box.style.height = narrow && !document.fullscreenElement ? Math.round(wide / (deep + 1.5) * box.clientWidth * .9) + 'px' : '';
     gl.bindBuffer(gl.ARRAY_BUFFER, plateB); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh), gl.STATIC_DRAW); plates = mesh.length / 6;
     return heads;
   };
@@ -129,12 +182,17 @@ const create = (box, o) => {
     for (const l of links) {
       // The two disks of a mirror: not an arc but a solid double bar.
       const bond = l.kind === 'mirror', f = bond ? bar(l.a, l.b) : curve(l.a, l.b); if (!f) continue;
-      const c = [...(l.dead ? C.gone2 : C[l.kind] || C.foam), l.off ? .05 : bond ? 1 : l.hot ? .95 : light ? .42 : .34], w = bond ? 7 : (l.hot ? 2.2 : 1.2) + Math.min(4, l.w || 0);
+      const c = [...(l.dead ? C.gone2 : C[l.kind] || C.foam), l.off ? .06 : bond ? 1 : l.hot ? .95 : light ? .65 : .58], w = bond ? 7 : (l.hot ? 2.8 : 1.8) + Math.min(4, l.w || 0);
       for (const shift of bond ? [-.2, .2] : [0]) {
         const row = [], at = t => { const p = f(t); return [p[0], p[1], p[2] + shift] };
         for (let i = 0; i <= N; i++) { const p = at(i / N), q = i < N ? at((i + 1) / N) : at(1).map((x, k) => x + (x - at(1 - 1 / N)[k])); row.push([p, q]) }
         for (let i = 0; i < N; i++) { const v = (k, s) => out.push(...row[k][0], ...row[k][1], s, w, ...c); v(i, -1); v(i, 1); v(i + 1, -1); v(i + 1, -1); v(i, 1); v(i + 1, 1) }
       }
+    }
+    const rim = [...C.traffic, light ? .35 : .4];
+    for (const [p, q] of edges) {
+      const on = q.map((x, k) => x + (x - p[k])), v = (at, next, side) => out.push(...at, ...next, side, 1.6, ...rim);
+      v(p, q, -1); v(p, q, 1); v(q, on, -1); v(q, on, -1); v(p, q, 1); v(q, on, 1);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, wireB); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.DYNAMIC_DRAW); wires = out.length / 12;
   };
@@ -142,7 +200,7 @@ const create = (box, o) => {
   const el = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls; e.append(...kids); return e };
   const set = (zones, wiresOf, view) => {
     paint = view; colors();
-    const before = new Map(nodes.map(n => [n.id, n])), active = document.activeElement?.dataset?.n, shape = zones.map(z => z[2].map(n => n.id).join()).join('|');
+    const before = new Map(nodes.map(n => [n.id, n])), active = document.activeElement?.dataset?.n, shape = (box.clientWidth < 600) + zones.map(z => z[2].map(n => n.id).join()).join('|');
     const tops = layout(zones), most = Math.max(1, ...nodes.map(n => n.n.load || 0));
     for (const n of nodes) {
       n.h = n.n.mirror ? .35 : n.n.of ? 1.3 : n.zone === 'disk' ? 1.9 : n.zone === 'net' ? .5 : n.zone === 'off' ? 1.2 : .55 + 2.3 * Math.sqrt((n.n.load || 0) / most);
@@ -164,8 +222,8 @@ const create = (box, o) => {
   // ---- the camera
   // Turned so that everything fits with room for the labels.
   const fit = keep => {
-    const tall = W / H < 1.1, c = { yaw: tall ? -1.45 : -.32, pitch: tall ? .85 : .92, dist: 30, at: [0, 1, 0] }, body = nodes.flatMap(n => [-1, 1].flatMap(k => [[n.p[0] + k, n.p[1], n.p[2] + k], [n.p[0] - k, n.p[1] + n.h, n.p[2] + k]]));
-    const sx = 1 - Math.min(.3, 90 / W), sy = 1 - Math.min(.3, 70 / H), f = 1 / Math.tan(.3);
+    const tall = W / H < 1.1, c = { yaw: tall ? -1.5708 : -.06, pitch: tall ? 1.12 : 1.14, dist: 30, at: [0, 1, 0] }, body = nodes.flatMap(n => [-1, 1].flatMap(k => [[n.p[0] + k, n.p[1], n.p[2] + k], [n.p[0] - k, n.p[1] + n.h, n.p[2] + k]]));
+    const sx = 1 - Math.min(.3, (narrow ? 40 : 90) / W), sy = 1 - Math.min(.3, 70 / H), f = 1 / Math.tan(.3);
     for (let k = 0; k < 14 && body.length; k++) {
       const back = [Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), Math.cos(c.yaw) * Math.cos(c.pitch)], right = unit(cross([0, 1, 0], back)), up = cross(back, right);
       const seen = body.map(p => { const d = sub(p, c.at), z = c.dist - dot(d, back); return [dot(d, right) / z * f / (W / H), dot(d, up) / z * f] }), low = i => Math.min(...seen.map(p => p[i])), high = i => Math.max(...seen.map(p => p[i]));
@@ -176,9 +234,19 @@ const create = (box, o) => {
   };
   const fly = id => { const n = byId.get(id); if (!n) return; focus = id; own = true; want.at = [n.p[0], n.p[1] + .6, n.p[2]]; want.dist = 9.5; want.pitch = .62; wake() };
   const near = () => clamp((15 - cam.dist) / 4, 0, 1);
-  const move = (dx, dy) => { own = true; const k = want.dist * 2 * Math.tan(.3) / H, c = Math.cos(want.yaw), s = Math.sin(want.yaw), t = Math.max(.25, Math.abs(Math.sin(want.pitch + .15))); want.at[0] = clamp(want.at[0] - (dx * c + dy * s / t) * k, -size[0], size[0]); want.at[2] = clamp(want.at[2] - (-dx * s + dy * c / t) * k, -size[1] * 2, size[1] * 2); wake() };
+  const move = (dx, dy) => { own = true; const k = want.dist * 2 * Math.tan(.3) / H, c = Math.cos(want.yaw), s = Math.sin(want.yaw), t = Math.max(.25, Math.abs(Math.sin(want.pitch + .15))); const far = size[0] + size[1]; want.at[0] = clamp(want.at[0] - (dx * c + dy * s / t) * k, -far, far); want.at[2] = clamp(want.at[2] - (-dx * s + dy * c / t) * k, -far, far); wake() };
   const turn = (dx, dy) => { own = true; want.yaw -= dx * .006; want.pitch = clamp(want.pitch + dy * .005, -1.5, 1.5); wake() };
-  const zoom = f => { own = true; want.dist = clamp(want.dist * f, 2, (home?.dist || 30) * 4); wake() };
+  // Nearer than the closest distance, the eye flies on through the map.
+  const zoom = f => {
+    own = true; let d = want.dist * f;
+    if (d < 4) { const on = 4 - d; d = 4; const far = size[0] + size[1]; want.at[0] = clamp(want.at[0] - Math.sin(want.yaw) * on, -far, far); want.at[2] = clamp(want.at[2] - Math.cos(want.yaw) * on, -far, far); want.at[1] = clamp(want.at[1] - Math.sin(want.pitch) * on, -4, 8) }
+    want.dist = Math.min(d, (home?.dist || 30) * 4); wake();
+  };
+  // A walk with W, A, S, D, down and up with Q and E.
+  const walk = (ahead, aside_, up) => { own = true; const s = want.dist * .06, far = size[0] + size[1]; want.at[0] = clamp(want.at[0] + (-Math.sin(want.yaw) * ahead + Math.cos(want.yaw) * aside_) * s, -far, far); want.at[2] = clamp(want.at[2] + (-Math.cos(want.yaw) * ahead - Math.sin(want.yaw) * aside_) * s, -far, far); want.at[1] = clamp(want.at[1] + up * s, -4, 8); wake() };
+  // A flight from service to service until somebody takes over.
+  let flight = 0;
+  const tour = on => { flight = on ? .001 : 0; if (!on) return; own = true; wake() };
   // Zooms towards a point of the picture, so that the edges can be reached.
   const toward = (f, [x, y]) => { const was = want.dist; zoom(f); const k = 1 - want.dist / was; move((W / 2 - x) * k, (H / 2 - y) * k) };
   let view = null, eye = [0, 0, 0];
@@ -187,7 +255,7 @@ const create = (box, o) => {
 
   const fingers = new Map(); let moved = 0, span = 0, armed = false;
   const place = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] };
-  canvas.addEventListener('pointerdown', e => { fingers.set(e.pointerId, place(e)); moved = 0; span = 0; armed = true; canvas.setPointerCapture(e.pointerId) });
+  canvas.addEventListener('pointerdown', e => { tour(false); fingers.set(e.pointerId, place(e)); moved = 0; span = 0; armed = true; canvas.setPointerCapture(e.pointerId) });
   canvas.addEventListener('pointermove', e => {
     const was = fingers.get(e.pointerId), now = place(e);
     if (!was) { canvas.style.cursor = pick(...now) ? 'pointer' : 'grab'; return }
@@ -203,8 +271,8 @@ const create = (box, o) => {
   // The wheel belongs to the page until somebody clicked into the scene.
   box.addEventListener('wheel', e => { if (!armed && !e.ctrlKey && !document.fullscreenElement) return; e.preventDefault(); toward(Math.exp(clamp(e.deltaY, -120, 120) * .0022), place(e)) }, { passive: false });
   box.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') armed = false });
-  canvas.addEventListener('keydown', e => { const k = { ArrowLeft: () => turn(-24, 0), ArrowRight: () => turn(24, 0), ArrowUp: () => turn(0, 24), ArrowDown: () => turn(0, -24), '+': () => zoom(.85), '-': () => zoom(1.18), Home: () => reset() }[e.key]; if (k) { e.preventDefault(); k() } });
-  const reset = () => { own = false; fit(); wake() };
+  canvas.addEventListener('keydown', e => { const k = { ArrowLeft: () => turn(-24, 0), ArrowRight: () => turn(24, 0), ArrowUp: () => turn(0, 24), ArrowDown: () => turn(0, -24), '+': () => zoom(.85), '-': () => zoom(1.18), Home: () => reset(), w: () => walk(1, 0, 0), s: () => walk(-1, 0, 0), a: () => walk(0, -1, 0), d: () => walk(0, 1, 0), q: () => walk(0, 0, -1), e: () => walk(0, 0, 1) }[e.key]; if (k) { e.preventDefault(); k() } });
+  const reset = () => { tour(false); own = false; fit(); wake() };
 
   // ---- requests and other travellers
   const send = (path, color, at, kind) => { if (queue.length < 4000) queue.push({ path, color, at, kind }) };
@@ -219,7 +287,7 @@ const create = (box, o) => {
       d.t += dt * d.v; const [a, b] = [d.path[d.leg], d.path[d.leg + 1]];
       if (d.t >= 1) { const n = byId.get(b); if (d.leg + 2 >= d.path.length) { if (n) { n.glow = 1; n.flash = vary(d.color) } return false } d.leg++; d.t = 0; return true }
       const f = way(a, b); if (!f) return false; const c = vary(d.color);
-      for (let i = 0; i < 6; i++) { const t = d.t - i * .02; if (t < 0) break; const p = f(t); out.push(p[0] + d.side, p[1], p[2] + d.side, (d.kind ? .2 : .27) * (1 - i * .13), ...c, (1 - i * .16) * .95) }
+      for (let i = 0; i < 12; i++) { const t = d.t - i * .016; if (t < 0) break; const p = f(t); out.push(p[0] + d.side, p[1], p[2] + d.side, (d.kind ? .22 : .32) * (1 - i * .07), ...c, (1 - i / 12) * .95) }
       return true;
     });
   };
@@ -234,6 +302,10 @@ const create = (box, o) => {
     // A device that cannot follow gets fewer pixels, then the flat map.
     if (gap < 500 && ++frames > 20) { slow += gap > 70 ? 1 : slow > 0 ? -1 : 0; if (slow > 50) { slow = 0; frames = 0; if (ratio > 1) { ratio = 1; resize() } else if (!o.force) { stop(); o.weak(); return } } }
     const ease = 1 - Math.exp(-dt * 7); let moving = queue.length || dots.length;
+    if (flight) {
+      flight += dt; moving = 1; const stops = nodes.filter(n => n.zone === 'app'), n = stops[Math.floor(flight / 4) % stops.length];
+      if (n) { want.at = [n.p[0], n.p[1] + 1, n.p[2]]; want.dist = 9; want.yaw += dt * .16; want.pitch = .45 + .2 * Math.sin(flight * .4) }
+    }
     for (const k of ['yaw', 'pitch', 'dist']) { const d = want[k] - cam[k]; cam[k] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     for (let i = 0; i < 3; i++) { const d = want.at[i] - cam.at[i]; cam.at[i] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     eye = [cam.at[0] + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist, cam.at[1] + Math.sin(cam.pitch) * cam.dist, cam.at[2] + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist];
@@ -255,17 +327,19 @@ const create = (box, o) => {
     }
     const count = all.length / 14, pill = new Float32Array(count * 11), disc = new Float32Array(nodes.length * 11); let k = 0;
     for (let i = 0; i < count; i++) { for (let j = 0; j < 11; j++) pill[i * 11 + j] = all[i * 14 + j]; const isNode = all[i * 14 + 3] > .3; if (isNode && k < nodes.length) { disc.set(pill.subarray(i * 11, i * 11 + 7), k * 11); disc.set(all.slice(i * 14 + 11, i * 14 + 14), k * 11 + 7); disc[k * 11 + 10] = 1; k++ } }
-    gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(...C.back, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aside[0].ms); gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(...C.back, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     uniforms(P.plate); gl.uniform3fv(P.plate.at('uColor'), C.floor); gl.bindVertexArray(vPlate);
-    const under = eye[1] < 0; gl.uniform1f(P.plate.at('uAlpha'), under ? .3 : 1); if (under) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false) } gl.drawArrays(gl.TRIANGLES, 0, plates); gl.depthMask(true);
+    // Glass: from below one looks through it.
+    const under = eye[1] < 0; gl.uniform1f(P.plate.at('uAlpha'), under ? .2 : light ? 1 : .55); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(!under); gl.drawArrays(gl.TRIANGLES, 0, plates); gl.depthMask(true);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     uniforms(P.disc); gl.uniform3fv(P.disc.at('uShade'), light ? [.1, .25, .25] : [0, .03, .04]); gl.bindVertexArray(vDisc); gl.bindBuffer(gl.ARRAY_BUFFER, inst); gl.bufferData(gl.ARRAY_BUFFER, disc, gl.DYNAMIC_DRAW); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, k);
     gl.depthMask(true); gl.disable(gl.BLEND);
-    uniforms(P.pillar); gl.uniform3fv(P.pillar.at('uShell'), mix(C.lift, C.back, .1)); gl.bindVertexArray(vPillar); gl.bindBuffer(gl.ARRAY_BUFFER, inst); gl.bufferData(gl.ARRAY_BUFFER, pill, gl.DYNAMIC_DRAW); gl.drawArraysInstanced(gl.TRIANGLES, 0, tube.length / 6, count);
+    uniforms(P.pillar); gl.uniform1f(P.pillar.at('uRim'), light ? .1 : .7); gl.bindVertexArray(vPillar); gl.bindBuffer(gl.ARRAY_BUFFER, inst); gl.bufferData(gl.ARRAY_BUFFER, pill, gl.DYNAMIC_DRAW); gl.drawArraysInstanced(gl.TRIANGLES, 0, tube.length / 6, count);
     gl.enable(gl.BLEND); gl.depthMask(false);
     if (wires) { uniforms(P.wire); gl.uniform2f(P.wire.at('uSize'), W, H); gl.bindVertexArray(vWire); gl.drawArrays(gl.TRIANGLES, 0, wires) }
     if (points.length) { if (!light) gl.blendFunc(gl.SRC_ALPHA, gl.ONE); uniforms(P.point); gl.uniform1f(P.point.at('uScale'), canvas.height / .62); gl.bindVertexArray(vPoint); gl.bindBuffer(gl.ARRAY_BUFFER, pointB); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.DYNAMIC_DRAW); gl.drawArrays(gl.POINTS, 0, points.length / 8); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA) }
     gl.depthMask(true); gl.bindVertexArray(null);
+    glow();
     name(inner);
     if (moving) still = 0;
     // Nothing moves: the next picture only when something happens.
@@ -274,11 +348,9 @@ const create = (box, o) => {
   // Labels that would cover a more important one step back.
   let parts = [];
   const name = inner => {
-    // On a narrow screen only the symbols stand in the whole map: a name comes
-    // with a tap, with a failure or when one goes near.
-    const bare = W < 600 && cam.dist > (home?.dist || 30) * .65;
-    if (labels.classList.contains('bare') !== bare) { labels.classList.toggle('bare', bare); for (const m of marks) m.w = m.t = undefined }
+    if (labels.classList.contains('narrow') !== narrow) { labels.classList.toggle('narrow', narrow); for (const m of marks) m.w = m.t = undefined }
     const taken = [], free = (x, y, w, h) => { const r = [x - w / 2, y, x + w / 2, y + h]; if (taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) return false; taken.push(r); return true };
+    for (const x of heads) { const p = project(x.p); if (p) { x.w ||= x.e.offsetWidth; taken.push([p[0] - x.w / 2, p[1] - 11, p[0] + x.w / 2, p[1] + 11]) } }
     const list = marks.map(m => { const st = paint.node(m.n.n), p = project([m.n.p[0], m.n.top + .12, m.n.p[2]]); return { m, st, p, rank: (st.selected ? 1e6 : 0) + (st.down ? 1e5 : 0) + (m.n.open > .3 ? 1e7 : 0) + (m.n.zone === 'disk' ? 500 : m.n.zone === 'app' ? 200 : 300) - (p ? p[2] : 1e3) } }).sort((a, b) => b.rank - a.rank);
     for (const { m, st, p } of list) {
       m.w ??= m.e.offsetWidth || 90; m.t ??= m.e.offsetHeight || 38;
@@ -288,19 +360,20 @@ const create = (box, o) => {
       if (m.pressed !== st.selected) { m.pressed = st.selected; m.e.setAttribute('aria-pressed', String(!!st.selected)) }
       if (m.color !== st.color) { m.color = st.color; m.e.style.setProperty('--s', st.color) }
     }
-    for (const x of heads) { const p = project(x.p); if (p) x.e.style.transform = `translate(-50%,0) translate(${p[0].toFixed(1)}px,${(p[1] + 8).toFixed(1)}px)`; x.e.hidden = !p || near() > .6 }
+    for (const x of heads) { const p = project(x.p); if (p) x.e.style.transform = `translate(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px) translate(-50%,-50%)`; x.e.hidden = !p || near() > .6 }
     if (parts.length !== inner.length || parts.some((q, i) => q.id !== inner[i].x.name)) { parts.forEach(q => q.e.remove()); parts = inner.map(i => { const e = el('span', 'part', i.x.name); labels.append(e); return { id: i.x.name, e } }) }
     inner.forEach((i, n) => { const p = project(i.p), e = parts[n].e; if (p) { const w = i.x.name.length * 7 + 12; e.style.transform = `translate(-50%,-100%) translate(${p[0].toFixed(1)}px,${(p[1] - 4).toFixed(1)}px)`; e.classList.toggle('back', !free(p[0], p[1] - 24, w, 20)) } });
   };
-  const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; W = w; H = h; canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); fit(own); wake() };
+  const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; const turned = paint && (w < 600) !== narrow; W = w; H = h; canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); targets(); fit(own); if (turned) o.redraw(); wake() };
   const stop = () => { dead = true; ro.disconnect(); io.disconnect(); gl.getExtension('WEBGL_lose_context')?.loseContext(); box.replaceChildren() };
   ratio = Math.min(2, devicePixelRatio || 1);
   const ro = new ResizeObserver(() => { for (const m of marks) m.w = m.t = undefined; resize() }); ro.observe(box);
   const io = new IntersectionObserver(e => { visible = e[0].isIntersecting; if (visible) wake() }); io.observe(box);
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!dead) { stop(); o.weak() } });
   W = box.clientWidth || 1; H = box.clientHeight || 1; canvas.width = W * ratio; canvas.height = H * ratio;
+  targets();
   colors();
-  return { set, restyle, fly, reset, zoom, send, stop, clear: () => { queue = []; dots = [] }, wake, remeasure: () => { for (const m of marks) m.w = m.t = undefined; wake() } };
+  return { set, restyle, fly, reset, zoom, tour, flying: () => flight > 0, send, stop, clear: () => { queue = []; dots = [] }, wake, remeasure: () => { for (const m of marks) m.w = m.t = undefined; wake() } };
 };
 return { create };
 })();

@@ -173,7 +173,8 @@ const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, IC
 let scene = null, flat = calmed(), played = 0, lastPlayed = 0;
 const nodeButton = n => h('button', { class: n.mirror ? 'node fork' : 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
 // Grey: stopped by a run, or the machine is about to go down.
-const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
+// Looking back (V-441), AX.back holds what was then; else what is now counts.
+const away = n => !!n.containers && (AX.back ? AX.back.away.has(n.inner || n.id) : AX.halting || !!AX.away?.has(n.inner || n.id));
 const look3 = {
   node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n), color: `var(${STATE[n.state][0]})` }),
   link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: l.kind === 'mirror' || busyWay(l.a, l.b) || l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
@@ -181,13 +182,14 @@ const look3 = {
 };
 // While a backup runs the ways to the backup disk are lit, and to the Pi
 // while it fetches.
-const busyWay = (a, b) => (AX.saving && b === 'backup') || (AX.fetching && a === 'backup' && b === 'pi');
+const running = () => AX.back || AX;
+const busyWay = (a, b) => (running().saving && b === 'backup') || (running().fetching && a === 'backup' && b === 'pi');
 const shownLink = (k, a, b) => k === 'mirror' ? layer === 'all' || layer === 'needs' : layer === 'all' ? k !== 'out' || a === sel || b === sel : layer === k;
 const space = zones => {
   if (flat || !$('map').clientWidth) return false;
   if (!scene) {
     $('map').className = 'space';
-    try { scene = AXScene.create($('map'), { label: nodeButton, pick: id => pick(id), calm: calmed(), weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
+    try { scene = AXScene.create($('map'), { label: nodeButton, pick: id => pick(id), calm: calmed(), redraw: () => setTimeout(drawMap), weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
     if (!scene) { flat = true; return false }
     played = 0;
   }
@@ -203,7 +205,7 @@ const routeOf = (src, verdict, stack) => {
 const send = (list, zero) => { for (const [t, src, verdict, stack] of list) { const path = routeOf(src, verdict, stack); if (path.length > 1) (scene || plain).send(path, verdict === 'ok' ? 'foam' : VER[verdict][1], performance.now() + Math.max(0, t - zero + Math.random()) * 1000) } };
 AX.request = r => {
   if (document.hidden) return;
-  if (view === 'live') { send([r], r[0]); (scene || plain).wake() }
+  if (view === 'live' && !AX.back) { send([r], r[0]); (scene || plain).wake() }
   if (view === 'traffic') drop(r);
 };
 // The same on the flat map (V-364): a point runs along the lines. Who wants
@@ -250,7 +252,7 @@ const asking = seconds => {
 // What a run moves to the disks, for as long as it runs.
 const moving = () => {
   if (calm) return;
-  const ways = [AX.saving && ['data', 'backup'], AX.saving && ['system', 'backup'], AX.fetching && ['backup', 'pi']];
+  const now = running(), ways = [now.saving && ['data', 'backup'], now.saving && ['system', 'backup'], now.fetching && ['backup', 'pi']];
   for (const way of ways) if (way && way.every(id => N.some(n => n.id === id))) (scene || plain).send(way, 'backup', performance.now() + Math.random() * 1000, 'work');
   // To each disk of a mirror as much as it is busy, on a logarithmic scale.
   if (AX.streaming) for (const n of N) {
@@ -259,11 +261,22 @@ const moving = () => {
   }
 };
 setInterval(() => { if (D && view === 'live' && !document.hidden) { asking(1); moving(); (scene || plain).wake() } }, 1000);
+// What "then" looked like, from the slider under the map; null is now.
+AX.ui.past = then => {
+  const was = !!AX.back; AX.back = then;
+  if (was !== !!then) (scene || plain).clear();
+  paint();
+};
+// Points for the requests of that moment: [service, how many].
+AX.ui.flows = list => {
+  for (const [stack, many] of list) for (let i = 0; i < many; i++) { const path = routeOf('public', 'ok', stack); if (path.length > 1) (scene || plain).send(path, 'foam', performance.now() + Math.random() * 1000) }
+  moving(); (scene || plain).wake();
+};
 const play = () => {
-  if (!D.traffic || played === D.at || AX.streaming) return;
+  if (!D.traffic || played === D.at || AX.streaming || AX.back) return;
   played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); (scene || plain).wake();
 };
-const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
+const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map'], ['tour', '✈', 'Flight']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
 const legend = () => put('legend', D.traffic && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0])), !calm && D.databases.some(d => d.rate > 0) && h('span', {}, 'Points between a service and its database show how much it is asked, not single queries.')], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
@@ -628,6 +641,7 @@ document.addEventListener('click', e => {
 document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.remeasure() } });
 const tool = k => {
   if (k === 'in' || k === 'out') scene.zoom(k === 'in' ? .8 : 1.25); else if (k === 'home') scene.reset();
+  else if (k === 'tour') { const on = !scene.flying(); scene.tour(on); if (!on) scene.reset() }
   else if (document.fullscreenElement) document.exitFullscreen(); else $('stage').requestFullscreen();
 };
 let wide = 0; const ro = new ResizeObserver(() => { if (D && innerWidth !== wide) { wide = innerWidth; paintView() } }); ro.observe(document.body);

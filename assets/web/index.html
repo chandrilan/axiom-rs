@@ -35,6 +35,7 @@
 <details id="alerts" hidden><summary id="alsum">Alerts</summary><div class="chips" id="albuttons"></div><p id="alsay" class="dim" role="status"></p></details>
 <div class="stage" id="stage"><div class="mapbox"><div class="bar"><div class="chips" id="layers" role="group" aria-label="Connections shown"></div><div class="tools" id="tools" role="group" aria-label="Map"></div></div><div id="map"></div>
 <p class="legend" id="legend"></p></div><aside id="panel"></aside></div>
+<div id="replay" class="box" hidden><button id="rpplay" aria-label="Play the last night">▶</button><div id="rptrack"><svg id="rpcurve" viewBox="0 0 288 34" preserveAspectRatio="none" aria-hidden="true"></svg><i id="rpknob"></i><input id="rpat" type="range" min="0" max="1440" value="1440" aria-label="Moment in the last 24 hours"></div><b id="rpclock"></b><p id="rpwhat" class="dim"></p></div>
 </div>
 <section class="wrap" id="week" data-v="live"><div class="head"><div><h2>The last seven days</h2></div></div><ul class="rows two" id="wklist"></ul></section>
 <section class="wrap" id="conclusions" data-v="live"><div class="head"><div><h2>What AXIOM works out from it</h2><p>Calculated from the data on this page. Nothing here sends an alert or changes anything.</p></div></div><div id="ins"></div></section>
@@ -125,5 +126,6 @@
 <script src="live.js"></script>
 <script src="wish.js"></script>
 <script src="week.js"></script>
+<script src="replay.js"></script>
 </body>
 </html>

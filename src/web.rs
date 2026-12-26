@@ -75,6 +75,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("live.js", include_bytes!("../assets/web/live.js")),
     ("wish.js", include_bytes!("../assets/web/wish.js")),
     ("week.js", include_bytes!("../assets/web/week.js")),
+    ("replay.js", include_bytes!("../assets/web/replay.js")),
     (
         "app.webmanifest",
         include_bytes!("../assets/web/app.webmanifest"),
