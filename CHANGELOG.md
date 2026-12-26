@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.28.0 (2026-12-26)
+
 ### New
 
 - **Web / Map:** the two disks of a mirror stand in one frame named after the volume; only when something is going on do title and colour say it: balance, scrub or rebuild with percent, data on one disk only, a disk missing; while it works, data runs between them (V-441).
