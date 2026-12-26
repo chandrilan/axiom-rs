@@ -135,6 +135,7 @@ const DE = {
   'Rest': 'Rest', 'scrub': 'Scrub', '{0} left': 'noch {0}', 'Last scrub': 'Letzter Scrub', 'Next scrub': 'Nächster Scrub', 'no errors': 'keine Fehler', '{0} repaired': '{0} repariert', '{0} not repairable': '{0} nicht reparierbar', 'aborted': 'abgebrochen', 'interrupted': 'unterbrochen', 'Still to do': 'Steht noch aus', 'balance and scrub after a rejoin': 'Balance und Scrub nach dem Wiedereinbinden', 'Mirroring': 'Spiegelung', 'part of the data is on one disk only': 'ein Teil der Daten liegt nur auf einer Platte', 'Last dropout': 'Letzter Aussetzer',
   'Start page': 'Startseite',
   'On both disks': 'Auf beiden Platten', 'On one disk only': 'Nur auf einer Platte', 'Unallocated on {0}': 'Unbelegt auf {0}',
+  'Percent scale': 'Prozent-Skala', 'Fit to values': 'An Werte angepasst', 'Up to 100 %': 'Bis 100 %', 'Peaks': 'Spitzen',
 };
 const read = k => { try { return localStorage.getItem(k) } catch { return null } };
 let lang = read('axiom-lang');

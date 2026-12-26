@@ -230,7 +230,7 @@ const smooth = p => {
 // The next round number at or above; memory counts in 1024.
 const round_ = (x, base) => {
   const unit = base === 1024 ? 1024 ** Math.floor(Math.log(x) / Math.log(1024)) : 1, m = x / unit, ten = 10 ** Math.floor(Math.log10(m));
-  return [1, 2, 4, 5, 6, 8, 10].find(f => f * ten >= m * .999) * ten * unit;
+  return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(f => f * ten >= m * .999) * ten * unit;
 };
 const STEPS = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 1209600, 2592000, 7776000, 15552000, 31536000];
 // Round times for the axis, in the time of the browser.
@@ -274,19 +274,19 @@ const chart = (v, [id, title, unit, lines, top]) => {
     const rest = small.length > 1 ? small : [];
     if (rest.length) stack(Array.from({ length: v.n }, (_, i) => sum(rest, x => x.line[i] || 0)), 'var(--gone2)', tr('Rest'), false);
     for (const x of split.filter(x => !rest.includes(x)).sort((a, b) => hues.get(b.name) - hues.get(a.name))) stack(x.line, colour(x.name), label(x.name, show), false);
-    // The highest value inside a point must not be lost in its average: of the
-    // server where it is measured, else of the containers added up.
-    if (v.raw) {
-      if (server) { highs = v.max[lines[0][0]]; peak = Math.max(...known(highs)) }
-      else { const each = users(v.raw, k, show); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
-    }
+    // The highest value inside a point is not drawn behind the stack (V-436):
+    // the box at a moment, "peak" and for the processor a strip below say it.
+    if (server) { highs = v.max[lines[0][0]]; peak = Math.max(...known(highs)) }
+    else if (v.raw) { const each = users(v.raw, k, show); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
     shown = [];
     note = BOTH[id] ? tr(BOTH[id]) : '';
   }
   if (!shown.length && !areas.length) return null;
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
-  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), peak || 0, ...known(highs || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
-  const highest = top || round_(most * 1.02, unit === ram ? 1024 : 1000);
+  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  // Percentages fit the values, or always go up to 100: chosen under "View".
+  const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : round_(most * 1.02, unit === ram ? 1024 : 1000));
+  const strip = id === 'cpu' && highs && s('svg', { class: 'rstrip', role: 'img', 'aria-label': tr('Peaks') });
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
@@ -295,7 +295,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const tip = areas.length > 0 && h('div', { class: 'rtip', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), now, why, full), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), now, why, full), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), strip && h('small', { class: 'dim' }, tr('Peaks')), strip, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -321,7 +321,6 @@ const chart = (v, [id, title, unit, lines, top]) => {
       ...[0, .5, 1].map(f => s('path', { class: 'grid', d: `M0 ${Y(highest * f)}H${w}` })),
       ...happened.map(([a, b, name, col]) => s('rect', { x: side(a), y: H - 22, width: Math.max(2, side(b) - side(a)), height: 4, fill: col }, s('title', {}, name))),
       ...(v.before ? shown.map(l => v.before[l[0]] && s('path', { d: path(v.before[l[0]]), fill: 'none', stroke: tone(l[2]), 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: .7 })).filter(Boolean) : []),
-      ...(highs ? [s('path', { d: under(highs), fill: 'var(--foam)', opacity: .12 })] : []),
       ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .6 }, s('title', {}, a.title))),
       // One outline, of the whole.
       ...(areas.length ? [s('path', { d: path(areas.at(-1).high.map((y, i) => areas[0].some[i] ? y : null)), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 1.2, opacity: .7 })] : []),
@@ -330,9 +329,19 @@ const chart = (v, [id, title, unit, lines, top]) => {
       mark,
       ...[.5, 1].map(f => s('text', { x: 0, y: Y(highest * f) - 4 }, unit(highest * f))),
       ...ticks.map(([t, text]) => { const x = X((t - v.start) / v.step); return s('text', { x, y: H - 3, 'text-anchor': x < 30 ? 'start' : x > w - 30 ? 'end' : 'middle' }, text) }));
+    // The highest values of the processor, with a scale of their own.
+    const spot = s('path', { class: 'cursor' });
+    if (strip) {
+      const most = $('scale').value === 'full' ? 100 : round_(Math.max(1e-9, ...known(highs)) * 1.02, 1000), y = x => 58 - Math.min(1, x / most) * 46;
+      const points = [];
+      for (let i = 0; i < v.n; i++) if (known_(highs[i])) { if (!i || !known_(highs[i - 1])) points.push([]); points.at(-1).push([X(i), y(highs[i])]) }
+      strip.setAttribute('viewBox', `0 0 ${w} 60`);
+      strip.replaceChildren(s('path', { class: 'grid', d: `M0 ${y(most)}H${w}M0 ${y(0)}H${w}` }), ...points.map(p => s('path', { d: 'M' + at(p[0]) + smooth(p), fill: 'none', stroke: 'var(--bad)', 'stroke-width': 1.5 })), s('text', { x: 0, y: y(most) - 3 }, unit(most)), spot);
+    }
     return i => {
+      spot.setAttribute('d', i === null ? '' : `M${X(i)} 12V58`);
       mark.setAttribute('d', i === null ? '' : `M${X(i)} 14V${H - 18}`);
-      if (tip) { tip.hidden = i === null || pointed !== id; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i) } }
+      if (tip) { tip.hidden = i === null || pointed !== id; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
       // Under the pointer the value of that moment, else the newest.
       const value = line => i === null ? known(line).at(-1) : line[i];
       const all = [...shown.map(l => v.avg[l[0]]), ...areas.map(a => a.line), ...(overlay ? [overlay[0]] : [])];
@@ -450,6 +459,8 @@ $('resrange').addEventListener('click', () => { load(); address() });
 for (const id of ['rescharts', 'bigbody']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-help]'); if (b) { if (!asked.delete(b.dataset.help)) asked.add(b.dataset.help); paint() } });
 $('rescharts').addEventListener('click', e => { const b = e.target.closest('button[data-big]'); if (!b) return; big = [b.dataset.big]; $('bigdlg').showModal(); paint() });
 $('bigrange').addEventListener('click', () => { load(); address() });
+try { $('scale').value = localStorage.getItem('axiom-scale') === 'full' ? 'full' : 'fit' } catch { $('scale').value = 'fit' }
+$('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value); paint() });
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
 $('bigshut').addEventListener('click', () => $('bigdlg').close());
 $('bigdlg').addEventListener('close', () => { big = []; put('bigbody'); paint() });
