@@ -109,7 +109,7 @@ fn days(store: &Store) -> Result<Value> {
     Ok(written(first, DAY, lines))
 }
 
-fn cores(env: &Env<'_>) -> usize {
+pub(super) fn cores(env: &Env<'_>) -> usize {
     fs::read_to_string(env.paths.root().join("proc/stat"))
         .unwrap_or_default()
         .lines()

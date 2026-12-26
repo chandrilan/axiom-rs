@@ -573,6 +573,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "format": FORMAT,
         "at": env.now,
         "offset": format_epoch(env.now, env.zone, "%:z"),
+        "cores": super::resources::cores(env),
         "host": env.hostname,
         "axiom": crate::version(),
         "source": crate::selfupdate::SOURCE_URL,

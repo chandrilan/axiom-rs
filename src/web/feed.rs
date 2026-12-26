@@ -476,6 +476,9 @@ impl Feed {
             publish(&dir.join("requests"), &text)?;
         }
         let mut state = self.watch.look(env.paths, env.now);
+        if !self.seconds.newest.is_empty() {
+            state["sec"] = json!(self.seconds.newest);
+        }
         let text = state.to_string();
         if text != self.last.1 || env.now - self.last.0 >= ALIVE {
             state["at"] = json!(env.now);

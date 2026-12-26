@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+- **Web:** Resources: ranges of 1, 10 and 30 minutes, 3 and 6 months, and single months or years; with one area per container every container stands at the chart with its value and share. (V-384)
+
+### Changed
+- **Web:** Processor of services and containers is shown as a share of the whole processor, not of one core; memory is written KB, MB, GB (still 1024). (V-384)
+
 ## 0.19.1 (2026-12-26)
 
 ### Before the update

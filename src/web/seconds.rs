@@ -43,6 +43,8 @@ pub struct Seconds {
     last: Option<(i64, BTreeMap<String, u64>)>,
     /// When the present file began.
     began: Option<i64>,
+    /// The newest values for the stream: the time, then [`COLUMNS`].
+    pub newest: Vec<Value>,
 }
 
 impl Seconds {
@@ -79,6 +81,13 @@ impl Seconds {
             values.insert("load".to_owned(), load);
         }
         let mut line = now.to_string();
+        self.newest = std::iter::once(json!(now))
+            .chain(
+                COLUMNS
+                    .iter()
+                    .map(|c| json!(values.get(*c).map(|v| (v * 10.0).round() / 10.0))),
+            )
+            .collect();
         for column in COLUMNS {
             line.push(',');
             if let Some(value) = values.get(column) {
@@ -175,6 +184,7 @@ mod tests {
         seconds.tick(&b.paths, 1002).unwrap();
         seconds.tick(&b.paths, 1005).unwrap();
         let seen = recent(&b.paths, 1009, 10, 2);
+        assert_eq!(seconds.newest[..2], [json!(1005), json!(50.0)]);
         assert_eq!(seen["start"], 990);
         assert_eq!(seen["avg"]["cpu"], json!([null, 50.0]));
         assert_eq!(seen["avg"]["load"], json!([null, 1.5]));
