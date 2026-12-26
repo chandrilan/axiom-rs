@@ -47,25 +47,6 @@ pub enum Mounted {
     Not,
 }
 
-/// Takes away a second mount on top of the first: at boot systemd and AXIOM
-/// can mount the same entry in the same moment, and since the new mount calls
-/// of the kernel neither is refused.
-fn unstack(env: &Env<'_>, target: &str) {
-    let list = ["-r", "-n", "-o", "TARGET", "-M", target];
-    let count = env
-        .runner
-        .run(&Command::new("findmnt", &list, Duration::from_mins(1)))
-        .map_or(1, |out| out.stdout.lines().count());
-    for _ in 1..count {
-        let top = Command::new("umount", &["--", target], Duration::from_mins(1));
-        if !env.runner.run(&top).is_ok_and(|out| out.success()) {
-            env.logger
-                .warn(&format!("{target} is mounted twice, one on the other."));
-            return;
-        }
-    }
-}
-
 /// Mounts the `/etc/fstab` entry of `target`, through its mount unit (V-439):
 /// systemd does one mount at a time, so none ends up on top of another.
 fn mount_fstab(env: &Env<'_>, target: &str, sleep: &dyn Fn(Duration)) -> Mounted {
@@ -89,7 +70,6 @@ fn mount_fstab(env: &Env<'_>, target: &str, sleep: &dyn Fn(Duration)) -> Mounted
         let _ = succeeds("systemctl", &["start", "--no-block", "--", target]);
         for _ in 0..BETWEEN.as_secs() {
             if there() {
-                unstack(env, target);
                 return Mounted::Whole;
             }
             sleep(Duration::from_secs(1));
@@ -97,7 +77,6 @@ fn mount_fstab(env: &Env<'_>, target: &str, sleep: &dyn Fn(Duration)) -> Mounted
     }
     // Where udev never calls the devices ready, systemd does not mount at all.
     if there() || succeeds("mount", &["--", target]) {
-        unstack(env, target);
         Mounted::Whole
     } else if succeeds("mount", &["-o", "degraded", "--", target]) {
         Mounted::Degraded
