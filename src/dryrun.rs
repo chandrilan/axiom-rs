@@ -107,6 +107,7 @@ pub type ListFact = std::result::Result<Vec<String>, String>;
 /// What the caller read from the machine. Nothing here was changed to get
 /// it; locks are only tried and released at once.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Facts {
     /// Required tools that are not installed.
     pub missing_tools: Vec<String>,
@@ -137,6 +138,8 @@ pub struct Facts {
     pub timeshift: Option<bool>,
     /// `AIO_ENABLED` (V-298).
     pub aio: bool,
+    /// `AIO_OWN_BACKUP` (V-411).
+    pub aio_own: bool,
     /// For `backup run`: what a snapshot can hold (V-418).
     pub snapshots: Option<crate::backup::SnapshotPlan>,
     /// For `nightly`: the steps `NIGHTLY_SKIP` switches off.
@@ -166,6 +169,7 @@ impl Facts {
             weekday: None,
             timeshift: None,
             aio: true,
+            aio_own: false,
             snapshots: None,
             skip: Vec::new(),
             keep: (crate::backup::KEEP_DAILY, crate::backup::KEEP_MONTHLY),
@@ -370,6 +374,12 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
     if snapshots.system {
         steps.push(
             "snapshot of / and borg create archive 'system-disk' from it (nothing is stopped)"
+                .to_owned(),
+        );
+    }
+    if facts.aio_own {
+        steps.push(
+            "AIO: fetch the new images, STOP_CONTAINERS, snapshot its volumes, update and start at once (AUTOMATIC_UPDATES), then borg create '<stamp>-nextcloud-aio'"
                 .to_owned(),
         );
     }
@@ -605,6 +615,9 @@ fn nightly_steps(facts: &Facts) -> Vec<String> {
                 Some("disabled or not installed".to_owned())
             }
             Condition::AioEnabled if !facts.aio => Some("AIO_ENABLED = false".to_owned()),
+            Condition::AioEnabled if facts.aio_own => {
+                Some("AIO_OWN_BACKUP: part of the backup step".to_owned())
+            }
             _ => None,
         };
         if let Some(reason) = skipped {

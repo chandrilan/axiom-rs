@@ -204,7 +204,11 @@ pub(in crate::cli) fn nightly_run(
             .logger
             .info(&format!("Health run finished: {alerts} alert(s)."));
     };
-    let skip = crate::nightly::skipped_steps(services.config.text("NIGHTLY_SKIP"));
+    let mut skip = crate::nightly::skipped_steps(services.config.text("NIGHTLY_SKIP"));
+    // V-411: the backup step holds AIO's backup then.
+    if services.config.aio_own_backup() {
+        skip.push("aio-backup".to_owned());
+    }
     let status = Nightly {
         paths,
         logger: &services.logger,

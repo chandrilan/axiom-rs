@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - `axiom start NAME` and `axiom stop NAME` switch one managed stack; the monitor does not report a stopped one (V-325).
 - Every backup keeps the installed program beside it (`server-backup/axiom-binary`, and on the data disk beside the second system copy): a restore needs no download (V-429).
 - `axiom status` shows the age of the second system copy, and the monitor warns when it is older than three days, also when the data disk was not mounted (V-438).
+- **AIO / Backup:** AXIOM can back up Nextcloud AIO itself (`AIO_OWN_BACKUP`, off): one short downtime, the archive in AIO's own layout; `axiom aio backup --own` for the trial and the test restore. Do not switch on before your own test restore (`docs/operations.md`). (V-411)
 
 ### Changed
 

@@ -422,6 +422,11 @@ impl<'a> Updates<'a> {
                 .clone_into(&mut self.aio_reason);
             return 0;
         }
+        if self.own_aio {
+            "AXIOM backs up AIO in 'backup run' and none of today is confirmed; a plan with Docker waits."
+                .clone_into(&mut self.aio_reason);
+            return 1;
+        }
         if self.env.nightly_run_id.is_some() {
             "The AIO backup step of the night did not confirm a backup today; a plan with Docker waits."
                 .clone_into(&mut self.aio_reason);
@@ -488,6 +493,44 @@ impl<'a> Updates<'a> {
             None,
         );
         1
+    }
+
+    /// Around AXIOM's own backup of AIO (V-411): what AIO updated meanwhile
+    /// goes to the night's message like after AIO's daily backup. `run`
+    /// returns its result and what became of AIO.
+    pub fn around_own_backup<T>(
+        &mut self,
+        run: impl FnOnce() -> (T, crate::backup::AioOutcome),
+    ) -> T {
+        let before = self.aio_snapshot();
+        let (result, outcome) = run();
+        if !outcome.touched {
+            return result;
+        }
+        let _ = self.control().wait_until_settled(
+            PATIENT_ATTEMPTS,
+            PATIENT_DELAY,
+            SETTLE_STOPPED_ALLOWED,
+            true,
+        );
+        let after = self.aio_snapshot();
+        let old = self.reconcile_aio(&before, &after);
+        if outcome.archived {
+            // "included": the sizes are part of the backup line.
+            self.env
+                .facts
+                .add(self.env.logger, "aio_backup", "included");
+        }
+        self.record_version_fact(&old, &after.version);
+        self.history(
+            "nc",
+            &[
+                ("v", after.version.clone().into()),
+                ("o", old.clone().into()),
+            ],
+        );
+        self.announce_nextcloud(&old, &after.version);
+        result
     }
 
     /// `axiom aio backup`: the AIO daily backup alone, verified, with the

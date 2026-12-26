@@ -22,7 +22,7 @@ Order:
 0. First: if an old run marker is left over, recovery brings services and AIO back
 1. `pull`: fetch the container images of all running Compose projects (except `[updates] exclude`) and keep the old images as rollback tags; if the pull fails, everything stays as it is (no container update tonight), the backup still runs
 2. `backup`: local Borg backup (per service); the restart of the services afterwards already uses the fetched images
-3. `aio-backup`: the Nextcloud AIO daily backup, a step of its own
+3. `aio-backup`: the Nextcloud AIO daily backup, a step of its own (not with `AIO_OWN_BACKUP`: then AIO is part of `backup`, see [below](#axioms-own-backup-of-nextcloud-aio))
 4. `timeshift`: snapshot (only if active)
 5. `updates`: apt, then `docker compose up -d` for all projects, a check of containers and endpoints, image rollback on errors (never data); the policy demands a confirmed backup; last the Nextcloud apps on their weekday: if that update did not go through, it is repeated every following night until it works; a failure is only a warning
 6. `reboot`: decision; if necessary and safe, a restart followed by recovery
@@ -117,6 +117,22 @@ axiom backup check --full        # full check
 ```
 
 The weekly run (`borg-check`, Sundays 06:00) includes a restore sample from the whole archive (`BORG_RESTORE_SAMPLE`). Practising a **complete restore** by hand remains your job (every six months). The repository on the Pi is a copy of the same repository with the same passphrase (`BORG_PASSPHRASE`); the passphrase itself is not on the Pi.
+
+## AXIOM's own backup of Nextcloud AIO
+
+With `AIO_OWN_BACKUP = true` (default off, V-411) the `backup` step saves AIO itself: newer images are fetched while Nextcloud runs, `STOP_CONTAINERS`, snapshot (Btrfs, or the copy on the backup disk) of AIO's volumes and data directory, `AUTOMATIC_UPDATES=1` at once (update and start), then Borg reads the snapshot. Nextcloud is down only for stop, snapshot and update. The archive is `<stamp>-nextcloud-aio` in AIO's layout, so the AIO interface restores it as before. Where no snapshot can be made (a data disk without Btrfs), Nextcloud stands until Borg has read everything.
+
+AIO is left alone, with an alert, while its own daily backup is switched on or additional backup directories are set. Without a clean stop (database dump of this stop, no `export.failed`) there is no archive and no update; AIO is started again. If the update fails, AIO is started and the update tried once more.
+
+**Before you switch it on, make a trial and restore it yourself:**
+
+1. In the AIO interface: switch the daily backup off (delete its time) and leave "additional backup directories" empty.
+2. `sudo axiom aio backup --own` (stops and updates Nextcloud; the first run reads all data once, which can take hours, with Nextcloud running again where there is a snapshot).
+3. `sudo axiom restore list` shows the new `…-nextcloud-aio`.
+4. **On another machine or a virtual machine**, never on the server: install a fresh AIO, give it a copy of the backup folder (`<backup mount>/<folder>`, or the Pi's copy after its next pull) and the Borg passphrase, and restore that date in the AIO interface ("restore from backup"). Log in, open some files, check the Nextcloud version.
+5. Only then set `AIO_OWN_BACKUP = true` in `/etc/axiom/config.toml`.
+
+Back: set it to `false`; the night uses AIO's daily backup again.
 
 ## Restore the system (root on Btrfs)
 

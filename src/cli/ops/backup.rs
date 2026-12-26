@@ -32,7 +32,24 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
         let now = || Timestamp::now().as_second();
         let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
         let mut backup = Backup::new(env, &settings, &lists, &state, &now, &sleep);
-        backup.run(&proof, &locks)
+        if !settings.aio_own {
+            return backup.run(&proof, &locks);
+        }
+        let none = crate::updates::Lists::default();
+        let mut updates = crate::updates::Updates::new(
+            env,
+            &state,
+            &locks,
+            &none,
+            &now,
+            &sleep,
+            &has_tool,
+            &settings.hostname,
+        );
+        updates.around_own_backup(|| {
+            let result = backup.run(&proof, &locks);
+            (result, backup.aio_outcome().clone())
+        })
     })?;
     match outcome {
         Ok(()) => Ok(()),
@@ -49,11 +66,51 @@ pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clo
     }
 }
 
+/// `axiom aio backup --own` (V-411): AXIOM's own backup of AIO alone.
+pub(in crate::cli) fn aio_own_backup(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+) -> Result<()> {
+    use crate::backup::{Backup, Lists, Settings};
+    if !services.config.aio_enabled() {
+        return Err(Error::config(crate::aio::SWITCHED_OFF));
+    }
+    crate::exec::require_tools(PRODUCTION_PATH, DryCommand::Backup.tools())?;
+    if let Some(reason) = crate::repohold::reason(paths, &clock.zone) {
+        return Err(Error::failure(format!("AIO backup postponed: {reason}.")));
+    }
+    check_private_dirs(paths)?;
+    let mut settings = Settings::from_config(&services.config)?;
+    // A trial writes no freshness marker while the switch is off.
+    settings.aio_own = services.config.aio_own_backup();
+    locked_run(
+        services,
+        paths,
+        "Another AXIOM maintenance run is active; AIO backup was deferred.",
+        |proof, locks, state| {
+            let lists = Lists::default();
+            with_env(services, paths, clock, |env| {
+                let now = || Timestamp::now().as_second();
+                let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+                let mut backup = Backup::new(env, &settings, &lists, state, &now, &sleep);
+                backup.run_aio_only(proof, locks)
+            })
+            .map_err(|error| crate::job::RunFailure { error, safe: true })?
+        },
+    )
+}
+
 /// `axiom aio backup`.
 pub(in crate::cli) fn aio_backup(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
     use crate::updates::Updates;
     if !services.config.aio_enabled() {
         return Err(Error::config(crate::aio::SWITCHED_OFF));
+    }
+    if services.config.aio_own_backup() {
+        return Err(Error::config(
+            "AXIOM backs up Nextcloud AIO itself (AIO_OWN_BACKUP): run 'sudo axiom backup run', or 'sudo axiom aio backup --own' for AIO alone.",
+        ));
     }
     crate::exec::require_tools(PRODUCTION_PATH, DryCommand::AioBackup.tools())?;
     // V-150: a full repository check holds the AIO repository for hours.

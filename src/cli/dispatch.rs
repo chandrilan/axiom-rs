@@ -199,6 +199,7 @@ pub(super) fn dispatch(
             }),
         ),
         ["aio", "status" | "backup"]
+        | ["aio", "backup", "--own"]
         | ["updates", "run" | "pull" | "simulate" | "history" | "check"]
         | ["updates", "run", "--only" | "--skip", _]
         | ["reboot", "evaluate" | "run"]
@@ -690,6 +691,9 @@ pub(super) fn root_command(
         match words {
             ["aio", "status"] => ops::aio_status(&services, out),
             ["aio", "backup"] => ops::aio_backup(&services, paths, clock).map(|()| true),
+            ["aio", "backup", "--own"] => {
+                ops::aio_own_backup(&services, paths, clock).map(|()| true)
+            }
             [verb @ ("start" | "stop"), what] => match ops::Target::parse(what) {
                 Some(target) => ops::switch(&services, paths, clock, *verb == "start", target, out)
                     .map(|()| true),
@@ -746,7 +750,7 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["backup", "run"] => "backup-run".to_owned(),
         ["updates", "run"] => "updates-run".to_owned(),
         ["reboot", "run", ..] if !words.contains(&"--test") => "reboot-run".to_owned(),
-        ["aio", "backup"] => "aio-backup".to_owned(),
+        ["aio", "backup"] | ["aio", "backup", "--own"] => "aio-backup".to_owned(),
         [verb @ ("start" | "stop" | "restart"), what] => format!("{verb}-{what}"),
         ["apps", "update", ..] => "apps-update".to_owned(),
         ["boot", "recover"] => "boot-recover".to_owned(),

@@ -147,6 +147,16 @@ impl<'a> Layout<'a> {
             .collect()
     }
 
+    /// The mount points below `path`.
+    #[must_use]
+    pub fn mounts_below(&self, path: &Path) -> Vec<PathBuf> {
+        self.mounts
+            .iter()
+            .filter(|m| m.target != path && m.target.starts_with(path))
+            .map(|m| m.target.clone())
+            .collect()
+    }
+
     fn btrfs_mount(&self, path: &Path) -> Result<&Mount, String> {
         match self.mount_of(path) {
             Some(mount) if mount.fstype == "btrfs" => Ok(mount),

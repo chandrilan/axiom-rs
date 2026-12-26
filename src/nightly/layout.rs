@@ -220,7 +220,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 );
                 let _ = write!(c.aio_text, "\n■ {name} {tail}");
             }
-            "aio_backup" => c.aio_backup_seen = true,
+            "aio_backup" => c.aio_backup_seen = value != "included",
             "docker_postponed" if !value.is_empty() => value.clone_into(&mut c.docker_postponed),
             "pull_failed" if !value.is_empty() => value.clone_into(&mut c.pull_failed),
             "wordpress_version" => {

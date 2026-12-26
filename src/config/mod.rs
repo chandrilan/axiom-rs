@@ -211,6 +211,13 @@ impl Config {
         self.flag("AIO_ENABLED") != Some(false)
     }
 
+    /// `AIO_OWN_BACKUP` (V-411): AXIOM backs up AIO itself instead of
+    /// AIO's daily backup; off unless switched on.
+    #[must_use]
+    pub fn aio_own_backup(&self) -> bool {
+        self.aio_enabled() && self.flag("AIO_OWN_BACKUP") == Some(true)
+    }
+
     /// The roles of this machine (empty if `ROLES` is missing, which only a
     /// test configuration can be: a real one is rejected by `load`).
     #[must_use]

@@ -1,3 +1,5 @@
+mod aio;
+
 use super::*;
 use crate::exec::{RoutedRunner, Runner};
 use crate::notify::RecordingNotify;
@@ -267,6 +269,7 @@ impl World {
             facts: Facts::none(),
             state,
             settings: Settings {
+                aio_own: false,
                 hostname: "srv".to_owned(),
                 repository: repository.display().to_string(),
                 passphrase: "secret-pass".to_owned(),
@@ -288,9 +291,20 @@ impl World {
     }
 
     fn execute(&self) -> std::result::Result<(), RunFailure> {
+        self.execute_with(&self.fake, |backup, proof, locks| {
+            #[allow(clippy::redundant_closure_for_method_calls)]
+            backup.run(proof, locks)
+        })
+    }
+
+    fn execute_with<R>(
+        &self,
+        runner: &dyn Runner,
+        job: impl FnOnce(&mut Backup<'_>, &MaintenanceLock, &Locks) -> R,
+    ) -> R {
         let env = Env {
             paths: &self.bench.paths,
-            runner: &self.fake,
+            runner,
             logger: &self.bench.logger,
             notify: &self.notify,
             history: Some(&self.bench.history),
@@ -316,7 +330,7 @@ impl World {
             &clock,
             &sleep,
         );
-        backup.run(&proof, &locks)
+        job(&mut backup, &proof, &locks)
     }
 
     fn marker(&self) -> Option<crate::state::Marker> {

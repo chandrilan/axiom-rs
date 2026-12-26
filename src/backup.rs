@@ -1,6 +1,8 @@
 //! The local Borg backup (`axiom backup run`): the managed Compose services
 //! stand still while Borg reads the data, and every way out puts them back.
 
+mod aio;
+pub use aio::Outcome as AioOutcome;
 pub mod manifest;
 pub mod retention;
 #[cfg(test)]
@@ -83,6 +85,8 @@ pub struct Settings {
     /// Snapshots where the data is on Btrfs (V-096); `BACKUP_SNAPSHOT =
     /// false` keeps the services stopped while Borg reads.
     pub snapshot: bool,
+    /// AXIOM backs up Nextcloud AIO in this run (`AIO_OWN_BACKUP`, V-411).
+    pub aio_own: bool,
 }
 
 fn hours(count: u32) -> Duration {
@@ -110,6 +114,7 @@ impl Settings {
         };
         Ok(Self {
             snapshot: config.flag("BACKUP_SNAPSHOT") != Some(false),
+            aio_own: config.aio_own_backup(),
             keep_daily: keep("BACKUP_KEEP_DAILY", KEEP_DAILY)?,
             keep_monthly: keep("BACKUP_KEEP_MONTHLY", KEEP_MONTHLY)?,
             create_limit: hours(keep("BACKUP_CREATE_LIMIT_HOURS", CREATE_HOURS)?),
@@ -362,6 +367,9 @@ pub struct Backup<'a> {
     /// What Borg reads from a snapshot instead of the live tree (V-096):
     /// the binds, and the folder it runs in.
     view: Option<(Vec<(PathBuf, PathBuf)>, PathBuf)>,
+    sleep: &'a dyn Fn(Duration),
+    /// What became of AIO, where this run backs it up (V-411).
+    aio: aio::Outcome,
 }
 
 /// Borg exit status of a call that did not end normally counts as critical.
@@ -457,6 +465,8 @@ impl<'a> Backup<'a> {
             borg_log: String::new(),
             run_stamp: String::new(),
             view: None,
+            sleep,
+            aio: aio::Outcome::default(),
         }
     }
 
@@ -497,6 +507,13 @@ impl<'a> Backup<'a> {
             // a renamed repository folder is a documented operation (V-132)
             .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes")
             .env("BORG_PASSPHRASE", passphrase);
+        // AIO's archive is one of many per night: Borg must not forget its
+        // files meanwhile and read all of them again (V-411).
+        let command = if self.settings.aio_own {
+            command.env("BORG_FILES_CACHE_TTL", "200")
+        } else {
+            command
+        };
         let output = run_or_stop(
             self.env.runner,
             self.env.logger,
@@ -539,7 +556,8 @@ impl<'a> Backup<'a> {
     fn fail(&self, error: Error) -> RunFailure {
         RunFailure {
             error,
-            safe: self.safe.get(),
+            // A stopped AIO keeps the marker for the recovery (V-411).
+            safe: self.safe.get() && !self.aio.stopped,
         }
     }
 
@@ -823,20 +841,11 @@ impl<'a> Backup<'a> {
     /// other, so that the other groups of the night still get their turn
     /// (V-149); the caller restores the services and decides.
     fn create(&mut self, group: &Archive) -> (i32, Option<Created>) {
-        let began = (self.clock)();
-        self.phase("borg-create");
-        let mut args: Vec<String> = ["create", "--json", "--compression", "zstd,3"]
+        let excludes: Vec<String> = EXCLUDES
             .iter()
-            .map(|s| (*s).to_owned())
+            .map(|e| (*e).to_owned())
+            .chain(group.excludes.iter().map(|path| format!("pp:{path}")))
             .collect();
-        for pattern in EXCLUDES {
-            args.push("--exclude".to_owned());
-            args.push(pattern.to_owned());
-        }
-        for path in &group.excludes {
-            args.push("--exclude".to_owned());
-            args.push(format!("pp:{path}"));
-        }
         let suffix = if group.name.is_empty() {
             String::new()
         } else {
@@ -847,8 +856,31 @@ impl<'a> Backup<'a> {
         } else {
             self.run_stamp.clone()
         };
-        args.push(format!("::{stamp}-{}{suffix}", self.settings.hostname));
-        args.extend(group.paths.iter().cloned());
+        let target = format!("{stamp}-{}{suffix}", self.settings.hostname);
+        self.create_archive(&target, &group.name, &excludes, &group.paths)
+    }
+
+    /// `borg create` of the archive `target`; `series` names it in the
+    /// history.
+    fn create_archive(
+        &mut self,
+        target: &str,
+        series: &str,
+        excludes: &[String],
+        paths: &[String],
+    ) -> (i32, Option<Created>) {
+        let began = (self.clock)();
+        self.phase("borg-create");
+        let mut args: Vec<String> = ["create", "--json", "--compression", "zstd,3"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        for pattern in excludes {
+            args.push("--exclude".to_owned());
+            args.push(pattern.clone());
+        }
+        args.push(format!("::{target}"));
+        args.extend(paths.iter().cloned());
         let env = self.env;
         let limit = self.settings.create_limit;
         let extra = String::new;
@@ -864,7 +896,7 @@ impl<'a> Backup<'a> {
         if status < 2 {
             let made = self.parse_created(&output);
             if let Some(made) = &made {
-                self.history_archive(&group.name, made, (self.clock)() - began);
+                self.history_archive(series, made, (self.clock)() - began);
             }
             return (status, made);
         }
@@ -1036,12 +1068,15 @@ impl<'a> Backup<'a> {
             self.incident(reason);
             return Err(self.fail(Error::failure(reason)));
         }
-        self.safe.set(true);
+        self.safe.set(!self.aio.stopped);
         // The restart may have started pulled images (V-136, 6).
         crate::updates::containers::observe_restart(self.env, (self.clock)());
         self.phase("sync");
         let sync = self.sync(SYNC_LIMIT);
         let marker = i32::from(!(sync == 0 && self.record_success()));
+        if sync == 0 {
+            self.record_aio_success();
+        }
         Ok((sync, marker))
     }
 
@@ -1229,14 +1264,15 @@ impl<'a> Backup<'a> {
                 .logger
                 .warn("Attempting to restore managed services before leaving the backup run.");
             if self.restore_services(false) {
-                self.safe.set(true);
+                self.safe.set(!self.aio.stopped);
             }
         }
+        self.start_left_aio(proof);
         // V-421: with the services back; beside the backup, not part of it.
         if outcome.is_ok() {
             crate::systemdisk::copy::run(self.env);
         }
-        outcome
+        outcome.and_then(|()| self.aio_verdict())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1277,7 +1313,7 @@ impl<'a> Backup<'a> {
             return Ok(());
         }
         crate::repohold::clear_foreign(self.env.paths);
-        let Some(_repository) = locks
+        let Some(repository) = locks
             .repository(REPOSITORY_ID, Mode::Exclusive)
             .map_err(early)?
         else {
@@ -1354,6 +1390,14 @@ impl<'a> Backup<'a> {
         let (status, made) = self.system_archive();
         create = create.max(status);
         created.extend(made);
+        // V-411: AIO first, so that its downtime is the only one of the
+        // night for Nextcloud and does not wait for the services.
+        let aio_made = if self.settings.aio_own {
+            let held = crate::aio::control::Held::new(proof, &repository).map_err(early)?;
+            self.aio_backup(held)
+        } else {
+            None
+        };
         for group in self.lists.groups() {
             self.stop_or_abort(&group)?;
             let before = critical.len();
@@ -1393,11 +1437,14 @@ impl<'a> Backup<'a> {
             // unless the repository itself no longer answers: then nothing
             // more is stopped for nothing.
             if critical.len() > before && !self.borg_words(INFO_LIMIT, &["info"]).success() {
+                created.extend(aio_made);
                 self.record_archive_facts(&created);
                 self.confirm_archives(&created);
                 return Err(self.critical_failure(&critical));
             }
         }
+        // Last in the list: the report takes its name from the first.
+        created.extend(aio_made);
         if !critical.is_empty() {
             self.record_archive_facts(&created);
             self.confirm_archives(&created);
@@ -1436,7 +1483,7 @@ impl<'a> Backup<'a> {
             self.env
                 .notify
                 .notify(level, "AXIOM backup completed with warnings", &text, None);
-            let _ = self.state.finish(self.run_id());
+            self.finish_marker();
             return Ok(());
         }
         self.env
@@ -1446,11 +1493,19 @@ impl<'a> Backup<'a> {
         self.env
             .notify
             .notify(Level::Info, "AXIOM backup completed", &result, None);
-        let _ = self.state.finish(self.run_id());
+        self.finish_marker();
         self.env
             .logger
             .info(&format!("Backup run completed: {result}"));
         Ok(())
+    }
+
+    /// The run marker goes, unless AIO still has to be started by the
+    /// recovery.
+    fn finish_marker(&self) {
+        if !self.aio.stopped {
+            let _ = self.state.finish(self.run_id());
+        }
     }
 
     /// The marker ending that matches a failure.

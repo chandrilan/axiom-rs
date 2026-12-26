@@ -6,9 +6,10 @@
 # to start where AXIOM is installed. Needs systemd, Docker with Compose, Borg 1
 # and rsync (with rrsync). .github/workflows/real-tests.yml runs it.
 #
-# Nextcloud AIO is left out. Two places stand in for it: scenario 2 runs small
-# containers that answer AXIOM's questions about AIO (AIO_ENABLED is
-# on, as on a server with AIO), and scenario 7 writes AIO's success marker by hand.
+# Nextcloud AIO itself is left out. Small containers stand in for it: scenario 2
+# answers AXIOM's questions about AIO (AIO_ENABLED is on, as on a server with
+# AIO), scenario 2b has AIO's volumes and a script that stops and starts them,
+# and scenario 7 writes AIO's success marker by hand.
 #
 # Scenario 10 runs with AIO_ENABLED = false, another place for the backup disk
 # and no data disk.
@@ -196,6 +197,75 @@ rm -f "$STACK/data/big.bin"
 check "the next backup succeeds" run backup2b axiom backup run || show backup2b
 check "the repository is sound" run check2b borg check "$REPO" || show check2b
 docker rm -f nextcloud-aio-mastercontainer nextcloud-aio-nextcloud nextcloud-aio-apache >/dev/null
+
+# --- 2b -----------------------------------------------------------------------
+say "2b. AXIOM backs up AIO itself, and a restore as AIO does it (V-411)"
+# The stand-in's script asks the host, which stops and starts the containers
+# as AIO would; volumes, Borg, the copy and the restore are real.
+volume() { docker volume inspect -f '{{.Mountpoint}}' "nextcloud_aio_$1"; }
+docker rm -f nextcloud-aio-mastercontainer nextcloud-aio-nextcloud nextcloud-aio-apache >/dev/null 2>&1
+for name in apache database database_dump elasticsearch mastercontainer nextcloud nextcloud_data; do
+  docker volume create "nextcloud_aio_$name" >/dev/null || exit 1
+done
+mkdir -p "$(volume mastercontainer)/data" "$(volume nextcloud)/config" "$WORK/aio"
+echo '{"domain": "cloud.example", "wasStartButtonClicked": 1}' > "$(volume mastercontainer)/data/configuration.json"
+echo '<?php' > "$(volume nextcloud)/config/config.php"
+echo caddy > "$(volume apache)/file"
+echo 17 > "$(volume database)/PG_VERSION"
+touch "$(volume nextcloud_data)/.ncdata"
+head -c 20M /dev/urandom > "$(volume nextcloud_data)/photo.bin"
+chown 33:0 "$(volume nextcloud_data)/photo.bin"
+echo secret > "$(volume nextcloud)/config/owned"; chown 33:33 "$(volume nextcloud)/config/owned"
+cat > "$WORK/aio/daily-backup.sh" <<'SH'
+#!/bin/sh
+mode=update
+[ "${STOP_CONTAINERS:-}" = 1 ] && mode=stop
+[ "${START_CONTAINERS:-}" = 1 ] && mode=start
+echo "$mode" > /ask/request
+while [ -f /ask/request ]; do sleep 1; done
+echo "Daily backup script has finished"
+SH
+chmod 755 "$WORK/aio/daily-backup.sh"
+aio mastercontainer : -v nextcloud_aio_mastercontainer:/mnt/docker-aio-config \
+  -v "$WORK/aio":/ask -v "$WORK/aio/daily-backup.sh":/daily-backup.sh:ro
+aio nextcloud 'printf "#!/bin/sh\necho \"  - maintenance: false\"\n" > /bin/php && chmod 755 /bin/php' \
+  -v nextcloud_aio_nextcloud_data:/mnt/ncdata
+aio apache : --health-cmd true --health-interval 1s
+aio database :
+(
+  while :; do
+    if mode=$(cat "$WORK/aio/request" 2>/dev/null) && [[ -n $mode ]]; then
+      echo "$mode" >> "$WORK/aio/asked"
+      if [[ $mode == stop ]]; then
+        docker stop nextcloud-aio-apache nextcloud-aio-nextcloud nextcloud-aio-database >/dev/null
+        echo "-- dump of $(date +%s)" > "$(volume database_dump)/database-dump.sql"
+      else
+        docker start nextcloud-aio-database nextcloud-aio-nextcloud nextcloud-aio-apache >/dev/null
+      fi
+      rm -f "$WORK/aio/request"
+    fi
+    sleep 1
+  done
+) & aio_host=$!
+sed -i '/^BORG_REPO/a AIO_OWN_BACKUP = true' /etc/axiom/config.toml
+sleep 3
+check "the backup with AIO succeeds" run backup-aio axiom backup run || show backup-aio 60
+check "AIO was stopped, then updated" is "$(tr '\n' ' ' < "$WORK/aio/asked")" "stop update "
+check "Nextcloud runs again" is "$(docker inspect -f '{{.State.Status}}' nextcloud-aio-nextcloud)" running
+check "AIO's marker is written" test -s /var/lib/axiom/last-successful-aio-backup
+archive=$(borg list --short "$REPO" | grep -- '-nextcloud-aio$' | tail -n 1)
+check "there is an archive with AIO's name" test -n "$archive"
+# As AIO restores from a remote repository: extract, then compare.
+mkdir -p "$WORK/aio-restore"
+check "the archive can be extracted" run extract-aio sh -c 'cd "$1" && borg extract "$2::$3"' sh "$WORK/aio-restore" "$REPO" "$archive"
+for name in apache database database_dump elasticsearch mastercontainer nextcloud nextcloud_data; do
+  check "the volume $name comes back as it was" diff -r "$(volume "$name")" "$WORK/aio-restore/nextcloud_aio_volumes/nextcloud_aio_$name"
+done
+check "with its owners" is "$(stat -c %u:%g "$WORK/aio-restore/nextcloud_aio_volumes/nextcloud_aio_nextcloud/config/owned")" 33:33
+kill "$aio_host"; wait "$aio_host" 2>/dev/null
+sed -i '/^AIO_OWN_BACKUP/d' /etc/axiom/config.toml
+rm -f /var/lib/axiom/last-successful-aio-backup
+docker rm -f nextcloud-aio-mastercontainer nextcloud-aio-nextcloud nextcloud-aio-apache nextcloud-aio-database >/dev/null
 
 # --- 3 ------------------------------------------------------------------------
 say "3. A new image that does not start is put back"

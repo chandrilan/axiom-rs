@@ -19,6 +19,8 @@ use regex::Regex;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+pub mod own;
+
 /// The Compose project of Nextcloud AIO.
 pub(crate) const PROJECT: &str = "nextcloud-aio";
 pub(crate) const MASTER: &str = "nextcloud-aio-mastercontainer";
@@ -276,7 +278,7 @@ impl<'a> Control<'a> {
     }
 
     /// When Nextcloud went away and when it was back, for the web cockpit.
-    fn moved(&self, what: &str) {
+    pub(crate) fn moved(&self, what: &str) {
         crate::services::note_moved(self.env, (self.clock)(), PROJECT, what);
     }
 
@@ -1007,7 +1009,7 @@ impl<'a> Control<'a> {
         Ok(())
     }
 
-    fn record_or_warn(&self) {
+    pub(crate) fn record_or_warn(&self) {
         if self.record_success().is_err() {
             self.env.logger.warn(
                 "The AIO backup is verified, but its freshness marker could not be written; the offsite pull will refuse it.",

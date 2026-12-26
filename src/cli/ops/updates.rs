@@ -92,7 +92,8 @@ pub(in crate::cli) fn updates_run(
                 let mut updates = Updates::new(
                     env, state, locks, &lists, &now, &sleep, &has_tool, &hostname,
                 )
-                .with_kinds(kinds);
+                .with_kinds(kinds)
+                .with_own_aio(services.config.aio_own_backup());
                 updates.run(proof)
             })
             .map_err(|error| crate::job::RunFailure { error, safe: true })?

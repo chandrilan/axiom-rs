@@ -272,7 +272,11 @@ pub(super) const COMMANDS: &[Command] = &[
         [
             ("", "Same as 'aio status'"),
             ("status", "State of AIO (exit 1 unless ready)"),
-            ("backup [--dry-run]", "Run and verify the AIO daily backup")
+            ("backup [--dry-run]", "Run and verify the AIO daily backup"),
+            (
+                "backup --own",
+                "Back up AIO with AXIOM instead (trial for AIO_OWN_BACKUP)"
+            )
         ],
         ["sudo axiom aio status"]
     ),

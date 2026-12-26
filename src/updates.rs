@@ -169,6 +169,7 @@ pub fn freshness(marker: Option<&str>, now: i64, zone: &jiff::tz::TimeZone) -> F
 }
 
 /// Everything one run of the updates owns.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Updates<'a> {
     env: &'a Env<'a>,
     state: &'a RunState,
@@ -203,6 +204,8 @@ pub struct Updates<'a> {
     /// The AIO repository lock during a Docker transaction; it is held
     /// until the recovery is done.
     docker_lock: Option<crate::lock::Lock>,
+    /// `AIO_OWN_BACKUP` (V-411): AIO's backup is part of `backup run`.
+    own_aio: bool,
 }
 
 impl<'a> Updates<'a> {
@@ -242,7 +245,15 @@ impl<'a> Updates<'a> {
             aio_stopped: false,
             apply_reason: "The update was not authorized by the policy.".to_owned(),
             docker_lock: None,
+            own_aio: false,
         }
+    }
+
+    /// Whether AXIOM backs up AIO itself (V-411).
+    #[must_use]
+    pub fn with_own_aio(mut self, own: bool) -> Self {
+        self.own_aio = own;
+        self
     }
 
     /// Limits the run to some kinds of update.

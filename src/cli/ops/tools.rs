@@ -36,6 +36,7 @@ pub(in crate::cli) fn dry_run(
     }
     let locks = Locks::open(paths.lock_dir())?;
     let mut facts = Facts::quiet();
+    facts.aio_own = services.config.aio_own_backup();
     facts.aio = aio;
     facts.missing_tools = command
         .tools()
