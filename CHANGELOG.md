@@ -4,9 +4,17 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+- **Web:** Storage and the map say how much of a Btrfs mirror is on both disks, how much on one only, and what is unallocated on each disk. (V-432)
+
 ### Fixed
 - **Backup:** on a Btrfs root a backup target `/root` no longer fails every backup: the snapshot lay read-only over Borg's own cache. A swap file in a subvolume of its own no longer keeps the system out of the backup. (V-398)
 - **Storage:** a `dm-multipath` mapping without its disk is no longer taken for a returned disk; after ten minutes `btrfs-rejoin` would have stopped the services and mounted again. (V-395)
+
+## Unreleased
+
+### Internal
+- **Release:** the tag points to the commit the files were built from. (V-435)
 
 ## 0.25.1 (2026-12-26)
 

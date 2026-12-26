@@ -102,7 +102,10 @@ AX.mirror = r => {
   const next = s?.state !== 'running' && (D.jobs || []).find(j => j.name === 'storage-scrub');
   if (next && r.scrub !== undefined) rows.push(['Next scrub', stamp(next.at), false]);
   if (r.pending) rows.push(['Still to do', tr('balance and scrub after a rejoin'), true]);
-  if (r.unmirrored) rows.push(['Mirroring', tr('part of the data is on one disk only'), true]);
+  if (r.mirrored) rows.push(['On both disks', size(r.mirrored), false]);
+  if (r.single) rows.push(['On one disk only', size(r.single), true]);
+  else if (r.unmirrored) rows.push(['Mirroring', tr('part of the data is on one disk only'), true]);
+  for (const [disk, bytes] of r.free || []) rows.push([tr`Unallocated on ${disk}`, size(bytes), false]);
   if (r.dropout) rows.push(['Last dropout', stamp(r.dropout[0]) + ', ' + r.dropout[1], false]);
   return rows;
 };

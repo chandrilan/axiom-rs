@@ -120,12 +120,58 @@ fn mirror(env: &Env<'_>, fs: &FileSystem, devices: &[Device]) -> Value {
         _ => None,
     };
     let scrub = btrfs_says(env, &["scrub", "status", &fs.mount]).and_then(|t| scrub(env, &t));
+    let (mirrored, single) = amounts(env, &fs.uuid);
+    let free = btrfs_says(env, &["device", "usage", "-b", &fs.mount])
+        .map(|t| unallocated(&t))
+        .unwrap_or_default();
     json!({
+        "mirrored": mirrored, "single": single, "free": free,
         "unmirrored": unmirrored, "pending": pending, "progress": progress, "scrub": scrub,
         "id": volume(env, &fs.mounts), "name": fs.mount, "active": true,
         "level": (!profiles.is_empty()).then(|| format!("btrfs {}", profiles.join(" + "))),
         "members": names, "state": state, "work": null, "doing": doing, "disks": disks,
     })
+}
+
+/// Bytes of data, metadata and system chunks in use that have a second copy
+/// on another disk, and those that have none (V-432).
+fn amounts(env: &Env<'_>, uuid: &str) -> (u64, u64) {
+    let dir = env
+        .paths
+        .root()
+        .join("sys/fs/btrfs")
+        .join(uuid)
+        .join("allocation");
+    let (mut mirrored, mut single) = (0, 0);
+    for kind in ["data", "metadata", "system"] {
+        for profile in btrfs::profiles(env.paths, uuid, kind) {
+            let used = number(&dir.join(kind).join(&profile).join("used_bytes")).unwrap_or(0);
+            if btrfs::mirrored(&profile) {
+                mirrored += used;
+            } else {
+                single += used;
+            }
+        }
+    }
+    (mirrored, single)
+}
+
+/// The space of each disk that no chunk has taken, from
+/// `btrfs device usage -b`: name of the disk and bytes.
+fn unallocated(text: &str) -> Vec<(String, u64)> {
+    let mut found = Vec::new();
+    let mut disk = None;
+    for line in text.lines() {
+        if let Some((path, _)) = line.split_once(", ID:") {
+            disk = path.rsplit('/').next().map(str::to_owned);
+        } else if let Some(bytes) = line.trim().strip_prefix("Unallocated:")
+            && let Ok(bytes) = bytes.trim().parse()
+            && let Some(name) = disk.take()
+        {
+            found.push((name, bytes));
+        }
+    }
+    found
 }
 
 /// What `btrfs` prints; `balance status` ends with 1 while a balance runs.
@@ -313,6 +359,44 @@ pub fn members(mirrors: &Value) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::testing::Bench;
+
+    #[test]
+    fn what_is_mirrored_and_what_is_free_is_counted() {
+        let b = Bench::new();
+        let settings = super::super::Settings::default();
+        let zone = jiff::tz::TimeZone::UTC;
+        let env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: Some(&b.history),
+            settings: &settings,
+            hostname: "",
+            now: 1_798_000_200,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        for (path, used) in [
+            ("data/raid1", 400),
+            ("data/single", 600),
+            ("metadata/raid1", 5),
+            ("metadata/dup", 7),
+        ] {
+            b.write(
+                &format!("sys/fs/btrfs/0a1b/allocation/{path}/used_bytes"),
+                &format!("{used}\n"),
+            );
+        }
+        assert_eq!(amounts(&env, "0a1b"), (405, 607));
+        let usage = "/dev/sdb, ID: 1\n   Device size:        2000398934016\n   Data,single:         705459191808\n   Unallocated:         819221299200\n\n/dev/sdd, ID: 2\n   Unallocated:        1528000000000\n";
+        assert_eq!(
+            unallocated(usage),
+            [
+                ("sdb".to_owned(), 819_221_299_200),
+                ("sdd".to_owned(), 1_528_000_000_000)
+            ]
+        );
+    }
 
     #[test]
     fn the_scrub_the_balance_and_a_dropout_are_told() {
