@@ -410,7 +410,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
     let near = resources::near(env, &store, &found)?;
     write_public(&dir.join("res.json"), near.to_string().as_bytes())?;
-    let fine = seconds::recent(env.paths, env.now, 10, 360);
+    let fine = seconds::recent(env.paths, env.now, seconds::EVERY, 720);
     write_public(&dir.join("sec.json"), fine.to_string().as_bytes())?;
     // The long view changes slowly and grows for years: a file of its own.
     let last = store.get("long").and_then(|t| t.parse::<i64>().ok());

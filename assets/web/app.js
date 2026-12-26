@@ -26,7 +26,10 @@ const num = n => Math.round(n).toLocaleString(loc);
 const fix = (v, d) => v.toLocaleString(loc, { minimumFractionDigits: d, maximumFractionDigits: d });
 const unit = (b, base, names) => { let i = 0; while (b >= base && i < names.length - 1) { b /= base; i++ } return (b >= 100 || i === 0 ? Math.round(b) : fix(b, 1)) + ' ' + names[i] };
 const size = b => unit(b, 1000, ['B', 'KB', 'MB', 'GB', 'TB']);
-const ram = b => unit(b, 1024, ['B', 'KiB', 'MiB', 'GiB', 'TiB']);
+const ram = b => unit(b, 1024, ['B', 'KB', 'MB', 'GB', 'TB']);
+// Containers are measured in percent of one core; shown is the share of the
+// whole processor.
+const ofAll = v => fix(v / (D?.cores || 1), 1) + ' %';
 const clock = t => new Date(t * 1000).toLocaleTimeString(loc === 'de-DE' ? loc : 'en-GB', { hour: '2-digit', minute: '2-digit' });
 const date = t => new Date(t * 1000).toLocaleDateString(loc === 'de-DE' ? loc : 'en-GB', { day: 'numeric', month: 'short' });
 const stamp = t => (D.at - t < 64800 && t <= D.at ? '' : date(t) + ', ') + clock(t);
@@ -274,7 +277,7 @@ const panel = () => {
     if (f.length) rows.push(['Requests, 24 h', num(sum(f, x => x[3]))], ['Failed', num(sum(f.filter(x => x[1] === 'failed'), x => x[3]))], ['Sent', size(sum(f, x => x[4]))]);
     if (t) rows.push(['Typical answer', t[0] + ' ms'], ['Slowest 5 %', t[1] + ' ms']);
   }
-  if (now['cpu:' + n.id] !== undefined) rows.push(['Processor', tr`${fix(now['cpu:' + n.id], 1)} % of a core`]);
+  if (now['cpu:' + n.id] !== undefined) rows.push(['Processor', ofAll(now['cpu:' + n.id])]);
   if (now['mem:' + n.id] !== undefined) rows.push(['RAM', ram(now['mem:' + n.id])]);
   for (const d of D.databases.filter(d => n.containers?.some(c => c.name === d.container))) { const all = d.sizes.filter(x => x[1] === ''); if (d.rate !== null && d.rate !== undefined) rows.push([tr(AX.WORK(d)), perSecond(d.rate)]); if (d.connections) rows.push([tr`${d.kind}: connections`, d.connections[1] ? tr`${num(d.connections[0])} of ${num(d.connections[1])}` : num(d.connections[0])]); if (all.length) rows.push([d.kind, size(sum(all, x => x[2]))]) }
   for (const [kind, name] of [['restart', 'Restarts by itself, 7 days'], ['memory', 'Out of memory, 7 days']]) { const many = sum(D.server.falls.filter(f => f[1] === n.id && f[2] === kind), f => f[4]); if (many) rows.push([name, num(many)]) }
@@ -515,7 +518,7 @@ const services = () => {
   put('selist', list.map(n => {
     const names = n.containers.map(c => c.name), update = D.versions.filter(v => v.new && names.includes(v.name)), restarts = falls(n.id, 'restart'), memory = falls(n.id, 'memory');
     return h('tr', {}, h('td', {}, symbol(n), ' ', h('a', { href: '#services/' + n.id, 'data-k': 'sv:' + n.id }, nice(n.id))), h('td', {}, h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), STATE[n.state][1])),
-      h('td', {}, now['cpu:' + n.id] === undefined ? '–' : tr`${fix(now['cpu:' + n.id], 1)} % of a core`), h('td', {}, now['mem:' + n.id] === undefined ? '–' : ram(now['mem:' + n.id])),
+      h('td', {}, now['cpu:' + n.id] === undefined ? '–' : ofAll(now['cpu:' + n.id])), h('td', {}, now['mem:' + n.id] === undefined ? '–' : ram(now['mem:' + n.id])),
       h('td', { class: restarts ? 'new' : 'dim' }, num(restarts)), h('td', { class: memory ? 'new' : 'dim' }, num(memory)), h('td', {}, update.length ? document.createTextNode(update.map(v => `${v.name} → ${v.latest}`).join(', ')) : '–'));
   }));
 };

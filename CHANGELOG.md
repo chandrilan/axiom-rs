@@ -6,6 +6,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 - **Storage:** USB disks of a Btrfs mirror can lie on `dm-multipath`: a dropout then needs no unmount and no stop of the services; `BTRFS_REJOIN` only scrubs after a longer one, and the monitor sees a mapping without a disk and a USB disk used directly. Setup: "USB disks of a Btrfs mirror" in `docs/operations.md`. (V-395)
+- **Web:** Resources: ranges of 1, 10 and 30 minutes, 3 and 6 months, and single months or years; with one area per container every container stands at the chart with its value and share. (V-384)
+
+### Changed
+- **Web:** Processor of services and containers is shown as a share of the whole processor, not of one core; memory is written KB, MB, GB (still 1024). (V-384)
 
 ### Fixed
 - **Storage:** A disk that appears after a `degraded` mount was taken for whole, although Btrfs does not write to it; the rejoin never came. (V-379)

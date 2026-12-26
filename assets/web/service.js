@@ -18,7 +18,7 @@ const block = (title, rows) => rows.length > 0 && h('div', {}, h('h3', { class: 
 
 const curves = names => {
   if (!near) return [];
-  return [['cpu', 'Processor', v => tr`${fix(v, v < 10 ? 1 : 0)} % of a core`], ['mem', 'RAM', ram], ['io', 'Disk read and written', v => size(v) + '/s'], ['net', 'Network', v => size(v) + '/s']].map(([k, title, unit]) => {
+  return [['cpu', 'Processor', v => fix(v / near.cores, v / near.cores < 10 ? 1 : 0) + ' %'], ['mem', 'RAM', ram], ['io', 'Disk read and written', v => size(v) + '/s'], ['net', 'Network', v => size(v) + '/s']].map(([k, title, unit]) => {
     const lines = names.map(n => near.day.avg[`c.${k}:${n}`]).filter(Boolean); if (!lines.length) return null;
     const line = lines[0].map((_, i) => lines.some(l => l[i] !== null) ? sum(lines, l => l[i] || 0) : null), known = line.filter(x => x !== null); if (!known.length) return null;
     return h('div', { class: 'res' }, h('h3', {}, title), spark(known, 320, 60), h('p', { class: 'dim' }, text(`${tr('Now')} ${unit(known.at(-1))}, ${tr('peak')} ${unit(Math.max(...known))}`)));
