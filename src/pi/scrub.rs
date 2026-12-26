@@ -70,12 +70,13 @@ impl Status {
     }
 
     /// Errors that remain after the repairs: `(read + csum + verify -
-    /// corrected)` (not below zero) plus the others.
+    /// corrected)` (not below zero) plus the others. Not the super blocks: they
+    /// never count as corrected, and the kernel writes them anew with the next
+    /// commit; a disk that was away always has an old one.
     #[must_use]
     pub fn hard_errors(&self) -> u64 {
         let soft = self.get("read_errors") + self.get("csum_errors") + self.get("verify_errors");
         soft.saturating_sub(self.get("corrected_errors"))
-            + self.get("super_errors")
             + self.get("malloc_errors")
             + self.get("uncorrectable_errors")
             + self.get("unverified_errors")
@@ -304,6 +305,12 @@ impl Pi<'_> {
             warnings.push(format!(
                 "{} errors were corrected",
                 status.get("corrected_errors")
+            ));
+        }
+        if status.get("super_errors") > 0 {
+            warnings.push(format!(
+                "{} super blocks were damaged or old (Btrfs writes them anew)",
+                status.get("super_errors")
             ));
         }
         match after {

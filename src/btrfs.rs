@@ -30,6 +30,8 @@ pub struct Device {
     pub path: Option<String>,
     /// The sum of its error counters.
     pub errors: u64,
+    /// Writes that did not reach it: what it holds there is old.
+    pub lost_writes: u64,
 }
 
 fn answer(runner: &dyn Runner, program: &str, args: &[&str]) -> Option<(i32, String)> {
@@ -102,7 +104,7 @@ fn sys(paths: &Paths, uuid: &str) -> PathBuf {
     paths.root().join("sys/fs/btrfs").join(uuid)
 }
 
-/// The profiles in use for `data` or `metadata`, such as `raid1` or `single`:
+/// The profiles in use for `data`, `metadata` or `system`, such as `raid1` or `single`:
 /// the directories the kernel makes for them.
 #[must_use]
 pub fn profiles(paths: &Paths, uuid: &str, kind: &str) -> Vec<String> {
@@ -179,6 +181,7 @@ pub fn devices(text: &str) -> Result<Vec<Device>, String> {
                 id: number("devid")?,
                 path,
                 errors,
+                lost_writes: number("write_io_errs")? + number("flush_io_errs")?,
             })
         })
         .collect()
@@ -203,7 +206,9 @@ pub fn members(runner: &dyn Runner, mount: &str) -> Result<Vec<Device>, String> 
     }
 }
 
-/// The ids of the members the kernel calls missing.
+/// The ids of the members the kernel calls missing, or does not write to: one
+/// that shows up after a `degraded` mount loses the first flag and is still
+/// not used until the file system is mounted anew.
 #[must_use]
 pub fn missing(paths: &Paths, uuid: &str) -> Vec<u64> {
     let dir = sys(paths, uuid).join("devinfo");
@@ -212,7 +217,10 @@ pub fn missing(paths: &Paths, uuid: &str) -> Vec<u64> {
         .flatten()
         .flatten()
         .filter(|e| {
-            std::fs::read_to_string(e.path().join("missing")).is_ok_and(|t| t.trim() == "1")
+            let flag = |name: &str, value: &str| {
+                std::fs::read_to_string(e.path().join(name)).is_ok_and(|t| t.trim() == value)
+            };
+            flag("missing", "1") || flag("writeable", "0")
         })
         .filter_map(|e| e.file_name().to_str()?.parse().ok())
         .collect();
@@ -220,8 +228,66 @@ pub fn missing(paths: &Paths, uuid: &str) -> Vec<u64> {
     found
 }
 
+/// The `dm-multipath` mappings (V-395): the name below `/dev/mapper`, and
+/// whether a disk is behind it now.
+#[must_use]
+pub fn mappings(paths: &Paths) -> Vec<(String, bool)> {
+    let block = paths.root().join("sys/block");
+    let mut found: Vec<(String, bool)> = std::fs::read_dir(block)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let text = |name: &str| std::fs::read_to_string(dir.join("dm").join(name)).ok();
+            if !text("uuid")?.starts_with("mpath-") {
+                return None;
+            }
+            let filled = std::fs::read_dir(dir.join("slaves"))
+                .is_ok_and(|mut slaves| slaves.next().is_some());
+            Some((text("name")?.trim().to_owned(), filled))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Whether the member is a `dm-multipath` mapping, and if so whether a disk
+/// is behind it. Its device file stays when the disk is gone.
+#[must_use]
+pub fn mapping(paths: &Paths, device: &Device) -> Option<bool> {
+    let name = device.path.as_deref()?.strip_prefix("/dev/mapper/")?;
+    let mut all = mappings(paths).into_iter();
+    all.find(|(n, _)| n == name).map(|(_, filled)| filled)
+}
+
+/// The directory of a block device in `/sys`, also of a partition.
+fn class(paths: &Paths, device: &str) -> Option<PathBuf> {
+    let name = device.strip_prefix("/dev/")?;
+    Some(paths.root().join("sys/class/block").join(name))
+}
+
+/// Members that are USB disks used directly although `/etc/multipath.conf`
+/// is there: a dropout then costs an unmount again (V-395).
+#[must_use]
+pub fn raw_members(paths: &Paths, devices: &[Device]) -> Vec<String> {
+    if devices.len() < 2 || !paths.root().join("etc/multipath.conf").exists() {
+        return Vec::new();
+    }
+    devices
+        .iter()
+        .filter_map(|d| d.path.clone())
+        .filter(|path| {
+            class(paths, path)
+                .and_then(|dir| std::fs::canonicalize(dir).ok())
+                .is_some_and(|dir| dir.to_string_lossy().contains("/usb"))
+        })
+        .collect()
+}
+
 /// Members that are gone although the file system still counts on them: the
-/// kernel calls them missing, or their device file disappeared.
+/// kernel calls them missing, their device file disappeared, or no disk is
+/// behind their mapping.
 #[must_use]
 pub fn gone(paths: &Paths, uuid: &str, devices: &[Device]) -> Vec<u64> {
     let mut out = missing(paths, uuid);
@@ -232,6 +298,7 @@ pub fn gone(paths: &Paths, uuid: &str, devices: &[Device]) -> Vec<u64> {
                 .join(Path::new(path).strip_prefix("/").unwrap_or(Path::new(path)))
                 .exists()
         });
+        let there = there && mapping(paths, device) != Some(false);
         if !there && !out.contains(&device.id) {
             out.push(device.id);
         }
@@ -240,11 +307,17 @@ pub fn gone(paths: &Paths, uuid: &str, devices: &[Device]) -> Vec<u64> {
     out
 }
 
-/// Block devices that carry this file system and are not among its members:
-/// a disk that came back under a new name, which Btrfs does not take back
-/// while it is mounted.
+/// Block devices that carry this file system and are not among the members
+/// that work: a disk that came back under a new name, which Btrfs does not take back
+/// while it is mounted. A disk below a mapping is not one of them.
 #[must_use]
-pub fn returned(runner: &dyn Runner, uuid: &str, devices: &[Device]) -> Vec<String> {
+pub fn returned(runner: &dyn Runner, paths: &Paths, uuid: &str, devices: &[Device]) -> Vec<String> {
+    let gone = gone(paths, uuid, devices);
+    let works = |path: &str| {
+        devices
+            .iter()
+            .any(|d| d.path.as_deref() == Some(path) && !gone.contains(&d.id))
+    };
     let tag = format!("UUID={uuid}");
     let Some((0, text)) = answer(runner, "blkid", &["-t", &tag, "-o", "device"]) else {
         return Vec::new();
@@ -252,7 +325,12 @@ pub fn returned(runner: &dyn Runner, uuid: &str, devices: &[Device]) -> Vec<Stri
     text.lines()
         .map(str::trim)
         .filter(|path| !path.is_empty())
-        .filter(|path| !devices.iter().any(|d| d.path.as_deref() == Some(*path)))
+        .filter(|path| !works(path))
+        .filter(|path| {
+            class(paths, path)
+                .and_then(|dir| std::fs::read_dir(dir.join("holders")).ok())
+                .is_none_or(|mut holders| holders.next().is_none())
+        })
         .map(str::to_owned)
         .collect()
 }

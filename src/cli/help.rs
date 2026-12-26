@@ -336,12 +336,12 @@ pub(super) const COMMANDS: &[Command] = &[
     command!(
         "storage",
         "SECOND COPY (offsite)",
-        PI,
-        "Jobs of the Pi that holds the second copy",
+        BOTH,
+        "Btrfs of every machine; second copy on the Pi",
         [
             (
                 "pull",
-                "Fetch the backup from the server now, then snapshot"
+                "On the Pi: fetch the backup from the server, then snapshot"
             ),
             (
                 "pull --dry-run",

@@ -1,0 +1,60 @@
+# USB disks of a Btrfs mirror that drop out, in a virtual machine with a real
+# Debian (V-395): disks are pulled, the power is cut, disks are missing at boot.
+# Every scenario once after a change of the code behind it and weekly; by hand
+# for as long as wanted, with random times and one seed per machine.
+name: disk tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes of random scenarios per machine (at most 330)"
+        default: "0"
+      machines:
+        description: "How many machines at the same time, as a JSON list of seeds"
+        default: "[1]"
+  push:
+    branches: [main]
+    paths:
+      - src/btrfs.rs
+      - src/rejoin.rs
+      - src/pi/scrub.rs
+      - src/units.rs
+      - scripts/disk-tests.py
+      - .github/workflows/disk-tests.yml
+  schedule:
+    - cron: "17 4 * * 3"
+
+permissions:
+  contents: read
+
+jobs:
+  disks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(inputs.machines || '[1]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache of the dependencies (the compiled ones too)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: disk-tests-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: disk-tests-${{ runner.os }}-
+      - name: Programs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils
+      - name: Build
+        run: cargo build --release --locked
+      - name: Scenarios
+        env:
+          MINUTES: ${{ inputs.minutes || '0' }}
+          SEED: ${{ matrix.seed }}
+        run: sudo python3 -u scripts/disk-tests.py target/release/axiom --work /mnt/disk-tests --minutes "$MINUTES" --seed "$SEED"
