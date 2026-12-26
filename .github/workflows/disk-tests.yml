@@ -13,6 +13,9 @@ on:
       machines:
         description: "How many machines at the same time, as a JSON list of seeds"
         default: "[1]"
+      only:
+        description: "Scenarios to run, separated by commas; empty: all"
+        default: ""
   push:
     branches: [main]
     paths:
@@ -57,4 +60,5 @@ jobs:
         env:
           MINUTES: ${{ inputs.minutes || '0' }}
           SEED: ${{ matrix.seed }}
-        run: sudo python3 -u scripts/disk-tests.py target/release/axiom --work /mnt/disk-tests --minutes "$MINUTES" --seed "$SEED"
+          ONLY: ${{ inputs.only }}
+        run: sudo python3 -u scripts/disk-tests.py target/release/axiom --work /mnt/disk-tests --minutes "$MINUTES" --seed "$SEED" --only "$ONLY"
