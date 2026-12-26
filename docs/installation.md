@@ -7,7 +7,7 @@ AXIOM is a single static binary without runtime dependencies (no `jq`, no Python
 | `axiom-x86_64`, `.sha256`, `.sig` | server (Debian-like, x86_64) |
 | `axiom-aarch64`, `.sha256`, `.sig` | Raspberry Pi |
 
-Read [what AXIOM expects](../README.md#-requirements-and-limits) first.
+Read [what AXIOM expects](../README.md#requirements) first.
 
 ## First installation
 
