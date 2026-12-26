@@ -138,6 +138,65 @@ pub fn read(env: &Env<'_>) -> Value {
     Value::Array(list)
 }
 
+fn number(path: &Path) -> Option<u64> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// What the members of a Btrfs hold together and how much of it is taken, on
+/// the disks (a mirror counts twice).
+fn raw(dir: &Path) -> (Option<u64>, Option<u64>) {
+    let size = fs::read_dir(dir.join("devices"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| number(&e.path().join("size")))
+        .reduce(|a, b| a + b)
+        .map(|sectors| sectors * 512);
+    let used = ["data", "metadata", "system"]
+        .iter()
+        .filter_map(|kind| number(&dir.join("allocation").join(kind).join("disk_used")))
+        .reduce(|a, b| a + b);
+    (size, used)
+}
+
+/// Read, write and checksum errors of one member.
+fn errors(dir: &Path, devid: u64) -> [Option<u64>; 3] {
+    let text =
+        fs::read_to_string(dir.join(format!("devinfo/{devid}/error_stats"))).unwrap_or_default();
+    ["read_errs", "write_errs", "corruption_errs"].map(|name| {
+        text.lines().find_map(|line| {
+            let (key, value) = line.split_once(' ')?;
+            (key == name).then(|| value.trim().parse().ok())?
+        })
+    })
+}
+
+/// Every mounted Btrfs, also one with a single disk, for "Storage" (V-425).
+#[must_use]
+pub fn pools(env: &Env<'_>) -> Value {
+    let mut list = Vec::new();
+    for fs in btrfs::file_systems(env.runner, None).unwrap_or_default() {
+        let devices = btrfs::members(env.runner, &fs.mount).unwrap_or_default();
+        if devices.is_empty() {
+            continue;
+        }
+        let dir = env.paths.root().join("sys/fs/btrfs").join(&fs.uuid);
+        let gone = btrfs::gone(env.paths, &fs.uuid, &devices);
+        let (size, used) = raw(&dir);
+        let disks: Vec<Value> = devices
+            .iter()
+            .map(|d| {
+                let name = d.path.as_deref().and_then(|p| p.rsplit('/').next());
+                let name = name.map_or_else(|| format!("devid {}", d.id), str::to_owned);
+                let [read, write, checksum] = errors(&dir, d.id);
+                json!({"name": name, "gone": gone.contains(&d.id), "read": read, "write": write, "checksum": checksum})
+            })
+            .collect();
+        list.push(json!({"name": fs.mount, "size": size, "used": used, "disks": disks}));
+    }
+    Value::Array(list)
+}
+
 /// The names of the kernel of every member, for the live values.
 #[must_use]
 pub fn members(mirrors: &Value) -> Vec<String> {

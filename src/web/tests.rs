@@ -774,6 +774,16 @@ fn the_page_for_the_browser() {
             "Disk 4TB\n",
         );
     }
+    b.write(
+        "sys/fs/btrfs/0a1b/devinfo/2/error_stats",
+        "write_errs 0\nread_errs 0\nflush_errs 0\ncorruption_errs 3\ngeneration_errs 0\n",
+    );
+    b.write("sys/fs/btrfs/0a1b/devices/sdb/size", "7814037168\n");
+    b.write("sys/fs/btrfs/0a1b/devices/sdc/size", "7814037168\n");
+    b.write(
+        "sys/fs/btrfs/0a1b/allocation/data/disk_used",
+        "1180000000000\n",
+    );
     fs::create_dir_all(b.paths.state_dir()).unwrap();
     let store = Store::open(&b.paths.state_dir().join("web.db")).unwrap();
     let idle = json!({"at": now, "volumes": [["blog_data", "blog", 3_000_000_000_u64]],
@@ -799,6 +809,10 @@ fn the_page_for_the_browser() {
         (&json!("data"), &json!("UU"))
     );
     assert_eq!(data["raid"][0]["disks"][1]["model"], "Disk 4TB");
+    let pool = &data["pools"][0];
+    assert_eq!(pool["size"], 8_001_574_060_032_u64);
+    assert_eq!(pool["used"], 1_180_000_000_000_u64);
+    assert_eq!(pool["disks"][1]["checksum"], 3);
     assert_eq!(data["backups"]["away"].as_array().unwrap().len(), 6);
     assert_eq!(data["fetches"].as_array().unwrap().len(), 6);
     assert_eq!(data["nights"].as_array().unwrap().len(), 18);

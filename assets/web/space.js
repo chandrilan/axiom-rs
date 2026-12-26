@@ -94,6 +94,16 @@ const loads = D => {
 // ---- the disks themselves
 const WORK = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };
 const health = (D, smart) => {
+  const pools = D.pools || [];
+  $('poolsw').hidden = !pools.length;
+  put('pools', pools.map(p => {
+    const lost = p.disks.some(d => d.gone), wrong = p.disks.some(d => d.read || d.write || d.checksum);
+    const count = x => x === null || x === undefined ? '–' : String(x);
+    return h('div', { class: 'scroll' }, h('h3', {}, text(p.name)),
+      h('p', {}, h('b', { class: lost || wrong ? 'lost' : '' }, lost ? tr('a disk is missing') : wrong ? tr('errors counted') : 'ONLINE'), p.size ? ' · ' + tr`${size(p.used || 0)} of ${size(p.size)} used` : ''),
+      h('table', {}, h('tr', {}, ['Disk', 'State', 'Read errors', 'Write errors', 'Checksum errors'].map(x => h('th', {}, tr(x)))),
+        p.disks.map(d => h('tr', {}, h('td', {}, text(d.name)), h('td', { class: d.gone ? 'lost' : '' }, d.gone ? tr('missing') : 'ONLINE'), [d.read, d.write, d.checksum].map(x => h('td', { class: x ? 'lost' : '' }, count(x)))))));
+  }));
   const disks = Object.entries(smart || {}).map(([name, l]) => [name, l, l.at(-1)]).filter(x => D.at - x[2][0] < 30 * 86400), bad = disks.filter(x => x[2][2] > 0 || x[2][3] > 0), broken = D.raid.filter(r => !r.active || !!r.short || (r.state || '').includes('_'));
   $('healthw').hidden = !disks.length && !D.raid.length; if ($('healthw').hidden) return;
   $('heh').textContent = broken.length ? tr`The RAID ${broken[0].name} is missing a disk` : bad.length ? tr`${bad[0][0].replaceAll('_', ' ')} has worn sectors` : tr('The disks are in good health');

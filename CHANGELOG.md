@@ -2,6 +2,11 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### New
+- **Web:** Storage shows every Btrfs pool: size and use on the disks, and per disk its state and the read, write and checksum errors. (V-425)
+
 ## 0.23.0 (2026-12-26)
 
 ### New
