@@ -3,7 +3,7 @@
 use crate::config::Config;
 
 /// (key, default); the ranges stand in the schema (V-260).
-const DEFAULTS: [(&str, u64); 8] = [
+const DEFAULTS: [(&str, u64); 11] = [
     ("MONITOR_THRESHOLD", 2),
     ("MONITOR_REMIND_HOURS", 24),
     ("MONITOR_MAINT_GRACE_MINUTES", 15),
@@ -12,6 +12,9 @@ const DEFAULTS: [(&str, u64); 8] = [
     ("NIGHTLY_RUNTIME_WARN_FACTOR", 3),
     ("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES", 120),
     ("LOAD_MINUTES", 30),
+    ("CPU_BUSY_MINUTES", 60),
+    ("TEMP_CPU_WARN", 85),
+    ("TEMP_DISK_WARN", 60),
 ];
 
 /// A setting outside its allowed range.
@@ -46,6 +49,12 @@ pub struct Settings {
     pub runtime_margin_minutes: u64,
     /// Minutes the load must stay over the limit before an alert (V-107).
     pub load_minutes: u64,
+    /// Minutes the processor must stay above 90 % before an alert; 0 = off.
+    pub cpu_busy_minutes: u64,
+    /// Degrees Celsius of the processor that warn; 0 = off (V-423).
+    pub temp_cpu_warn: u64,
+    /// The same for the warmest disk.
+    pub temp_disk_warn: u64,
 }
 
 impl Default for Settings {
@@ -60,6 +69,9 @@ impl Default for Settings {
             runtime_factor: 3,
             runtime_margin_minutes: 120,
             load_minutes: 30,
+            cpu_busy_minutes: 60,
+            temp_cpu_warn: 85,
+            temp_disk_warn: 60,
         }
     }
 }
@@ -99,6 +111,9 @@ impl Settings {
             runtime_factor: 3,
             runtime_margin_minutes: 120,
             load_minutes: value("LOAD_MINUTES"),
+            cpu_busy_minutes: value("CPU_BUSY_MINUTES"),
+            temp_cpu_warn: value("TEMP_CPU_WARN"),
+            temp_disk_warn: value("TEMP_DISK_WARN"),
         };
         settings.runtime_factor = value("NIGHTLY_RUNTIME_WARN_FACTOR");
         settings.runtime_margin_minutes = value("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES");

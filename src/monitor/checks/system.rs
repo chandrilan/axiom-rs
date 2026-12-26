@@ -619,7 +619,75 @@ pub(super) fn resources(ctx: &Ctx) -> Vec<CheckResult> {
         Some(_) => out.push(CheckResult::ok("res:memory")),
     }
     out.extend(trends(ctx));
+    out.extend(heat(ctx));
+    out.extend(busy(ctx));
     out
+}
+
+/// Processor or a disk too warm (V-423). Without a sensor nothing is checked.
+fn heat(ctx: &Ctx) -> Vec<CheckResult> {
+    let found = crate::web::sample::temperatures(ctx.paths.root());
+    [
+        (
+            "temp:cpu",
+            "processor",
+            "temp.cpu",
+            ctx.settings.temp_cpu_warn,
+        ),
+        (
+            "temp:disk",
+            "warmest disk",
+            "temp.disk",
+            ctx.settings.temp_disk_warn,
+        ),
+    ]
+    .into_iter()
+    .filter(|(.., limit)| *limit > 0)
+    .filter_map(|(check, what, key, limit)| {
+        let degrees = found.iter().find(|(k, _)| k == key)?.1;
+        #[allow(clippy::cast_precision_loss)]
+        let too_warm = degrees >= limit as f64;
+        Some(if too_warm {
+            CheckResult::fail_after(
+                check,
+                &format!("the {what} is at {degrees:.0} °C (limit {limit} °C)"),
+                2,
+            )
+        } else {
+            CheckResult::ok(check)
+        })
+    })
+    .collect()
+}
+
+/// The processor full for a long time (V-423), from the values of the cockpit:
+/// every quarter of the time above 90 percent.
+fn busy(ctx: &Ctx) -> Option<CheckResult> {
+    let minutes = ctx.settings.cpu_busy_minutes;
+    if minutes == 0 {
+        return None;
+    }
+    let step = i64::try_from(minutes * 60 / 4).ok()?;
+    let seen = crate::web::seconds::recent(&ctx.paths, ctx.now, step, 4);
+    let values: Vec<f64> = seen["avg"]["cpu"]
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_f64)
+        .collect();
+    // Without the cockpit there is nothing to judge.
+    if values.is_empty() {
+        return None;
+    }
+    let full = values.len() == 4 && values.iter().all(|v| *v > 90.0);
+    let expected = crate::monitor::expect::active(&ctx.paths, ctx.now).is_some();
+    Some(if full && !expected {
+        CheckResult::fail(
+            "res:cpu",
+            &format!("the processor has been above 90 percent for {minutes} minutes"),
+        )
+    } else {
+        CheckResult::ok("res:cpu")
+    })
 }
 
 /// So far ahead a memory or swap that fills is reported.

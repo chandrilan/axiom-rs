@@ -218,7 +218,7 @@ pub(super) fn memory(root: &Path) -> Vec<(String, f64)> {
 
 /// Every temperature sensor and fan; `temp.cpu` and `temp.disk` are the
 /// hottest of their kind.
-fn temperatures(root: &Path) -> Vec<(String, f64)> {
+pub(crate) fn temperatures(root: &Path) -> Vec<(String, f64)> {
     let mut hottest: BTreeMap<&str, f64> = BTreeMap::new();
     let mut found = Vec::new();
     for chip in fs::read_dir(root.join("sys/class/hwmon"))

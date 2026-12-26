@@ -3411,3 +3411,20 @@ fn rising_btrfs_counters_fail_until_they_are_accepted() {
     checks::accept_disk_values(&b.paths);
     assert!(find(&run_checks(&b, false), "btrfs:/mnt/data:errors").ok);
 }
+
+#[test]
+fn a_hot_processor_or_disk_is_warned_about() {
+    let b = Bench::new();
+    let sensor = |chip: &str, name: &str, degrees: u32| {
+        b.write(&format!("sys/class/hwmon/{chip}/name"), name);
+        b.write(
+            &format!("sys/class/hwmon/{chip}/temp1_input"),
+            &format!("{degrees}000\n"),
+        );
+    };
+    sensor("hwmon0", "coretemp", 91);
+    sensor("hwmon1", "drivetemp", 38);
+    let results = run_checks(&b, false);
+    assert!(detail(&results, "temp:cpu").contains("91 °C (limit 85 °C)"));
+    assert!(find(&results, "temp:disk").ok);
+}
