@@ -2,7 +2,7 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.22.0 (2026-12-26)
 
 ### Before the update
 - If USB disks lie on `dm-multipath`: add the udev rule, step 4 of "USB disks of a Btrfs mirror" in `docs/operations.md`, and restart. Without it a boot can mount the raw disks. (V-395)
