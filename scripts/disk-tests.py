@@ -134,6 +134,13 @@ next() { sync; echo "HOST reboot"; systemctl poweroff --no-block; exit 0; }
 done_() { stop_writer; echo DONE; sync; systemctl poweroff --no-block; exit 0; }
 
 # A file counts only once its fsync succeeded and its sum is on the system disk.
+# Only the newest files stay. The shorter list is on the disk before the first
+# file goes: a power cut in between must not leave a removed file in it.
+trim() {
+  head -n -60 $LOG | cut -d' ' -f2 >/run/old
+  tail -n 60 $LOG >$LOG.new; sync $LOG.new; mv $LOG.new $LOG; sync "$(dirname $LOG)"
+  xargs -r rm -f </run/old
+}
 writer() {
   rm -f /run/stop /run/stopped /run/errors
   (n=$(($(wc -l <$LOG) + 1)); worst=0
@@ -143,7 +150,7 @@ writer() {
     if dd if=/run/part of=$f bs=64k conv=fsync status=none 2>>/run/errors; then stamp "$f" from "$at" to; echo "$sum $f" >>$LOG; sync $LOG /root/times
     else echo "write of $f" >>/run/errors; sleep 1; fi
     took=$(($(cut -d. -f1 /proc/uptime) - at)); [ $took -gt $worst ] && worst=$took; echo $worst >/run/worst
-    n=$((n + 1)); [ $((n % 150)) = 0 ] && { tail -n 60 $LOG >/run/keep; head -n -60 $LOG | cut -d' ' -f2 | while read -r old; do rm -f "$old"; done; cat /run/keep >$LOG; sync $LOG; }
+    n=$((n + 1)); [ $((n % 150)) = 0 ] && trim
     sleep .1
   done; touch /run/stopped) &
 }
@@ -154,7 +161,7 @@ right() {
   local f sum k=0 wrong=0
   while read -r sum f; do
     k=$((k + 1))
-    [ "$(md5sum <"$1/${f#$M/}" 2>/dev/null | cut -c1-32)" = "$sum" ] && continue
+    [ "$( { md5sum <"$1/${f#$M/}"; } 2>/dev/null | cut -c1-32)" = "$sum" ] && continue
     wrong=$((wrong + 1)); [ $wrong -gt 3 ] && continue
     note "wrong: $f, line $k of $(wc -l <$LOG): $(stat -c '%s bytes' "$1/${f#$M/}" 2>&1); $(grep "^$f " /root/times | tail -n 1)"
   done <$LOG
@@ -387,6 +394,7 @@ class Machine:
         self.work, self.name, self.scenario = work, name, scenario
         self.seed, self.limit = seed, limit
         self.fails, self.oks, self.plugs = [], 0, 0
+        self.cuts = []
         self.there = set(SCENARIOS.get(scenario, "ab"))
         self.socket = f"/tmp/axiom-disk-{os.getpid()}-{name}"
 
@@ -461,8 +469,18 @@ class Machine:
             if disk:
                 self.there.add(disk)
             machine.kill()
+            machine.wait()
+            self.superblocks()
             return "cut"
         return None
+
+    def superblocks(self):
+        """What each disk says at the power cut: which one wins the next mount."""
+        for disk in "ab":
+            with open(self.path(f"{disk}.img"), "rb") as file:
+                file.seek(65536 + 72)
+                generation, _, _, log_root = struct.unpack("<4Q", file.read(32))
+            self.cuts.append(f"disk {disk}: generation {generation}, log_root {log_root}")
 
     def kernel(self):
         """What the kernel of each boot said about the disks, also of one that was cut."""
@@ -491,6 +509,7 @@ class Machine:
         if self.fails:
             print(f"FAIL  {self.scenario} (seed {self.seed}): {'; '.join(self.fails)}")
             self.kernel()
+            print("".join(f"      at the cut, {line}\n" for line in self.cuts), end="")
             with open(self.path(".log"), encoding="utf-8") as log:
                 print("".join(f"      {line}" for line in log.readlines()[-60:]), flush=True)
         else:
