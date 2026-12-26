@@ -2,6 +2,11 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Changed
+- **Web:** In the map in space the two disks of a mirror stand side by side and are joined by a double bar.
+
 ## 0.22.0 (2026-12-26)
 
 ### Before the update

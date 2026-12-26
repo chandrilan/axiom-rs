@@ -88,7 +88,7 @@ const create = (box, o) => {
       const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, low = y - .42;
       edge.forEach((a, i) => { const b = edge[(i + 1) % edge.length]; mesh.push(mx, y, mz, 0, 1, 0, a[0], y, a[1], 0, 1, 0, b[0], y, b[1], 0, 1, 0); for (const [p, h] of [[a, y], [a, low], [b, y], [b, y], [a, low], [b, low]]) mesh.push(p[0], h, p[1], p[2], 0, p[3]) });
     };
-    nodes = []; const heads = [], total = zones.map(([z, , all]) => { const l = all.filter(n => !n.of), cols = Math.max(1, Math.ceil(l.length / (z === 'app' ? 5 : 6))); return [cols, Math.ceil(l.length / cols), l.length < all.length ? 1.5 : 0] });
+    nodes = []; const heads = [], total = zones.map(([z, , all]) => { const l = all.filter(n => !n.of), cols = Math.max(1, Math.ceil(l.length / (z === 'app' ? 5 : 6))); return [cols, Math.ceil(l.length / cols), l.length < all.length ? 2.9 : 0] });
     const wide = total.reduce((t, [c, , m]) => t + (c + m) * PITCH[0] + .5 + 1.5, -1.5); let deep = 0;
     zones.forEach(([z, title, list], k) => {
       const [cols, rows, extra] = total[k], w = (cols + extra) * PITCH[0] + .5, apart = extra ? PITCH[1] * 1.6 : PITCH[1], d = Math.max((rows - 1) * apart + PITCH[1] + .5, 3), x0 = x - wide / 2, y = TIERS[z] ?? 0; deep = Math.max(deep, d);
@@ -101,9 +101,10 @@ const create = (box, o) => {
         // The disks of a mirror stand close together on a step of their own.
         const twins = list.filter(m => m.of === n.id);
         if (!twins.length) return;
-        const x1 = x0 + .25 + (cols + .25) * PITCH[0] + PITCH[0] * .6, gap = PITCH[1] * 1.15, half = (twins.length - 1) / 2 * gap;
-        wall(x1 - 1, x1 + 1, at[2] - half - .9, at[2] + half + .9, y + .16);
-        twins.forEach((m, j) => add(m, [x1, y + .16, at[2] + j * gap - half], .66));
+        const gap = 3.6, x1 = x0 + .25 + (cols + 1.2) * PITCH[0] - (twins.length - 1) / 2 * gap, half = (twins.length - 1) / 2 * gap;
+        wall(x1 - .95, x1 + 2 * half + .95, at[2] - .95, at[2] + .95, y + .2);
+        // Every second name one line higher, or they would cover each other.
+        twins.forEach((m, j) => { add(m, [x1 + j * gap, y + .2, at[2]], .66); nodes.at(-1).lift = j % 2 });
       });
       x += w + 1.5;
     });
@@ -116,13 +117,22 @@ const create = (box, o) => {
     const p = [A.p[0], A.p[1] + A.h * .82, A.p[2]], q = [B.p[0], B.p[1] + B.h * .82, B.p[2]], up = Math.max(p[1], q[1]) + .7 + Math.hypot(p[0] - q[0], p[2] - q[2]) * .17;
     return t => { const u = 1 - t, f = (x, m, y) => u * u * u * x + 3 * u * t * (u * m[0] + t * m[1]) + t * t * t * y; return [f(p[0], [p[0] * .78 + q[0] * .22, p[0] * .22 + q[0] * .78], q[0]), f(p[1], [up, up], q[1]), f(p[2], [p[2], q[2]], q[2])] };
   };
+  const bar = (a, b) => {
+    const A = byId.get(a), B = byId.get(b); if (!A || !B) return null;
+    const p = [A.p[0], A.p[1] + A.h * .7, A.p[2]], q = [B.p[0], B.p[1] + B.h * .7, B.p[2]];
+    return t => p.map((x, k) => x + (q[k] - x) * t);
+  };
   const wiring = () => {
     const out = [], N = 26;
     for (const l of links) {
-      const f = curve(l.a, l.b); if (!f) continue;
-      const c = [...(l.dead ? C.gone2 : C[l.kind] || C.foam), l.off ? .05 : l.hot ? .95 : light ? .42 : .34], w = (l.hot ? 2.2 : 1.2) + Math.min(4, l.w || 0), row = [];
-      for (let i = 0; i <= N; i++) { const p = f(i / N), q = i < N ? f((i + 1) / N) : f(1).map((x, k) => x + (x - f(1 - 1 / N)[k])); row.push([p, q]) }
-      for (let i = 0; i < N; i++) { const v = (k, s) => out.push(...row[k][0], ...row[k][1], s, w, ...c); v(i, -1); v(i, 1); v(i + 1, -1); v(i + 1, -1); v(i, 1); v(i + 1, 1) }
+      // The two disks of a mirror: not an arc but a solid double bar.
+      const bond = l.kind === 'mirror', f = bond ? bar(l.a, l.b) : curve(l.a, l.b); if (!f) continue;
+      const c = [...(l.dead ? C.gone2 : C[l.kind] || C.foam), l.off ? .05 : bond ? 1 : l.hot ? .95 : light ? .42 : .34], w = bond ? 7 : (l.hot ? 2.2 : 1.2) + Math.min(4, l.w || 0);
+      for (const shift of bond ? [-.2, .2] : [0]) {
+        const row = [], at = t => { const p = f(t); return [p[0], p[1], p[2] + shift] };
+        for (let i = 0; i <= N; i++) { const p = at(i / N), q = i < N ? at((i + 1) / N) : at(1).map((x, k) => x + (x - at(1 - 1 / N)[k])); row.push([p, q]) }
+        for (let i = 0; i < N; i++) { const v = (k, s) => out.push(...row[k][0], ...row[k][1], s, w, ...c); v(i, -1); v(i, 1); v(i + 1, -1); v(i + 1, -1); v(i, 1); v(i + 1, 1) }
+      }
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, wireB); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.DYNAMIC_DRAW); wires = out.length / 12;
   };
@@ -262,7 +272,7 @@ const create = (box, o) => {
     const list = marks.map(m => { const st = paint.node(m.n.n), p = project([m.n.p[0], m.n.top + .12, m.n.p[2]]); return { m, st, p, rank: (st.selected ? 1e6 : 0) + (st.down ? 1e5 : 0) + (m.n.open > .3 ? 1e7 : 0) + (m.n.zone === 'disk' ? 500 : m.n.zone === 'app' ? 200 : 300) - (p ? p[2] : 1e3) } }).sort((a, b) => b.rank - a.rank);
     for (const { m, st, p } of list) {
       m.w ??= m.e.offsetWidth || 90; m.t ??= m.e.offsetHeight || 38;
-      const inside = p && p[0] > -40 && p[0] < W + 40 && p[1] > -20 && p[1] < H + 40, y = p ? p[1] - m.t - 6 : 0, ok = inside && free(p[0], y, m.w * .94, m.t * .9);
+      const inside = p && p[0] > -40 && p[0] < W + 40 && p[1] > -20 && p[1] < H + 40, y = p ? p[1] - m.t * (1 + (m.n.lift || 0)) - 6 : 0, ok = inside && free(p[0], y, m.w * .94, m.t * .9);
       if (p) m.e.style.transform = `translate(${(p[0] - m.w / 2).toFixed(1)}px,${y.toFixed(1)}px)`;
       const how = 'mark node' + (ok ? '' : inside ? ' back' : ' gone') + (st.off ? ' off' : '') + (st.down ? ' down' : ''); if (m.e.className !== how) m.e.className = how;
       if (m.pressed !== st.selected) { m.pressed = st.selected; m.e.setAttribute('aria-pressed', String(!!st.selected)) }
