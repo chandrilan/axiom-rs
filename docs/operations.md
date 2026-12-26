@@ -118,9 +118,28 @@ axiom backup check --full        # full check
 
 The weekly run (`borg-check`, Sundays 06:00) includes a restore sample from the whole archive (`BORG_RESTORE_SAMPLE`). Practising a **complete restore** by hand remains your job (every six months). The repository on the Pi is a copy of the same repository with the same passphrase (`BORG_PASSPHRASE`); the passphrase itself is not on the Pi.
 
+## Restore the system (root on Btrfs)
+
+For a dead system disk and for a total loss, if `/` was the Btrfs subvolume `@`. From a live system, `axiom restore system` partitions the new disk as AXIOM recorded it every night (same file system UUIDs), brings the system back from the archive `system-disk` and the services from their archives, and writes initramfs and boot loader. It is tested in virtual machines (`scripts/restore-tests.py`), not on real hardware.
+
+1. After a total loss, first do steps 1 and 3 of [Total loss of the server](#total-loss-of-the-server).
+2. Boot a Debian live system of the same release, in the same mode as the server (UEFI or BIOS). In a root shell: `apt-get update && apt-get install -y borgbackup btrfs-progs dosfstools`, then put the AXIOM binary there and check it ([installation.md](installation.md)).
+3. Mount the disk with the repository, for example at `/mnt/backup`. Leave the new system disk unmounted.
+4. A lost data disk is set up by hand (for example `mkfs.btrfs -d raid1 -m raid1 /dev/sda /dev/sdb`) and named with `--data`; existing data disks need nothing.
+5. Restore (`lsblk` shows the disk names; everything on `--disk` is lost, it asks before):
+   ```sh
+   read -rs BORG_PASSPHRASE; export BORG_PASSPHRASE
+   ./axiom restore system --disk /dev/nvme0n1 --repo /mnt/backup/server-backup/borg
+   ./axiom restore system --disk /dev/nvme0n1 --repo /mnt/backup/server-backup/borg --data /mnt/data-raid=/dev/sda   # with a new data disk
+   ```
+   `--state 2026-12-20` takes the backup of another day, `--without /mnt/x` leaves a disk away for good (its `fstab` line is commented out).
+6. Restart without the live system, then `sudo axiom start`, `sudo axiom check` and `sudo axiom setup --enable-timers` (AXIOM does not run by itself before that). Restore Nextcloud in the AIO interface from the existing backup. After a total loss, resume the Pi only after a good night.
+
+What it does not do: a backup target that already has content on a data disk is left as it is (it is newer than the backup); Docker images are pulled again, and volumes come back only if they are backup targets; a root on LUKS, LVM, RAID or several devices cannot be restored; the backup must be from a version of AXIOM that records the layout.
+
 ## Total loss of the server
 
-The server is gone (fire, theft, all disks dead), only the Pi is alive. The steps follow from the design and have not been rehearsed as a whole; practise step 6 in particular.
+The server is gone (fire, theft, all disks dead), only the Pi is alive. With the root on Btrfs, steps 2, 5 and 6 are [Restore the system](#restore-the-system-root-on-btrfs). The rest of the steps follows from the design and has not been rehearsed as a whole.
 
 **What must exist outside the server** (password manager). Check it once a year and set the date as `RECOVERY_KIT_CHECKED`, otherwise `axiom check` reminds you:
 
@@ -143,13 +162,13 @@ The server is gone (fire, theft, all disks dead), only the Pi is alive. The step
 
 ## Only the system disk is dead
 
-Server, data and backup disks are alive, only the disk with `/` is dead. Derived from the code, the exclude list (`timeshift-excludes.list`) and the source of Timeshift (`master`); **never rehearsed**.
+Server, data and backup disks are alive, only the disk with `/` is dead. Without Btrfs the way is by hand: derived from the code, the exclude list (`timeshift-excludes.list`) and the source of Timeshift (`master`); **never rehearsed**.
 
 The folder `.axiom-stage` on the backup disk is the working copy of what the services have on a system disk without Btrfs; it is no backup of its own and may be deleted at any time (the next run makes it anew, with the services stopped for that once).
 
-**With the system on Btrfs** (subvolume `@`) Borg holds the system itself, as the archive `<date>_<time>-<host>-system-disk`; Timeshift's snapshots lie on the dead disk and are gone. Install Debian with `@` and `@home` as before (UEFI or BIOS as before), then from a live stick with `borg`: mount the new `@` with `@home` at `/home`, run `borg extract /path/to/server-backup/borg::ARCHIVE` there, repair `fstab` and `crypttab`, create the folders the archive leaves out (`/var/log`, `/var/cache`, `/var/tmp`, `/tmp`, `/var/lib/docker`), run `update-initramfs -u -k all` and `grub-install` with `update-grub` in the `chroot`, and continue with step 5 below. The archive does not contain the backup targets; they come from their own archives (step 6). Take `/timeshift` out of the targets: there is no rsync copy any more. **Never rehearsed.**
+**With the system on Btrfs** (subvolume `@`): [Restore the system](#restore-the-system-root-on-btrfs).
 
-The rest of this section is for Timeshift in rsync mode. It only works if the Timeshift snapshots do **not** lie on the system disk. Note beforehand, outside the server: UEFI or BIOS, partitions of the system disk, file systems, encryption, and the device with the snapshots.
+The rest of this section is for a system without Btrfs, with Timeshift in rsync mode. It only works if the Timeshift snapshots do **not** lie on the system disk. Note beforehand, outside the server: UEFI or BIOS, partitions of the system disk, file systems, encryption, and the device with the snapshots.
 
 **What Timeshift contains** (rsync mode): the system, including `/etc`, `/usr`, `/boot`, `/var` and `/opt`, each without the exceptions below. The state is the snapshot of the last night (after the backup, before the updates).
 

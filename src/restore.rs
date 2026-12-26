@@ -416,7 +416,7 @@ pub(crate) fn split_name(name: &str) -> Option<(String, String, String)> {
 
 /// The archives of one backup state: the last archive of each series on
 /// the day (`latest` = the newest day with an archive).
-fn state_archives(listed: &str, state: &str) -> Result<Vec<String>> {
+pub(crate) fn state_archives(listed: &str, state: &str) -> Result<Vec<String>> {
     let parsed: Vec<(String, String, String, String)> = listed
         .lines()
         .map(str::trim)

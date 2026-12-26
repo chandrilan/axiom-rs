@@ -243,6 +243,10 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Extract into a directory that is new"
             ),
             (
+                "system --disk DEVICE --repo REPO",
+                "After the loss of the system disk, from a live system: partitions it as before and brings system and services back (Btrfs root; see docs/operations.md)"
+            ),
+            (
                 "mount [DAY] [DIR] [--for 2h]",
                 "Mount all archives of one backup state (DAY = YYYY-MM-DD or latest) as one read-only tree; DIR defaults to /mnt/axiom-stand; --for ends the mount by itself (90m, 2h)"
             ),

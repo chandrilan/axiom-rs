@@ -1,0 +1,44 @@
+# A lost server comes back from its backup (V-398), in virtual machines with a
+# real Debian: restored onto an empty disk, then started by the firmware.
+# After a change of the code behind it, weekly, and by hand.
+name: restore tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - src/systemdisk.rs
+      - src/systemdisk/**
+      - src/snapshot.rs
+      - scripts/restore-tests.py
+      - .github/workflows/restore-tests.yml
+  schedule:
+    - cron: "41 4 * * 4"
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache of the dependencies (the compiled ones too)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: restore-tests-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: restore-tests-${{ runner.os }}-
+      - name: Programs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf fdisk
+      - name: Build
+        run: cargo build --release --locked
+      - name: Scenarios
+        run: sudo python3 -u scripts/restore-tests.py target/release/axiom --work /mnt/restore-tests

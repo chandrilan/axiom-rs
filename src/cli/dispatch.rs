@@ -237,6 +237,11 @@ pub(super) fn dispatch(
                 ops::apps_update(services, paths, clock, words.len() == 3)
             }),
         ),
+        // V-398: from a live system, so without a configuration.
+        ["restore", "system", rest @ ..] => finish(
+            err,
+            require_root(owner).and_then(|()| ops::restore_system(rest, out)),
+        ),
         ["restore", rest @ ..] if crate::restore::parse(rest).is_err() => {
             wrong_usage(err, "restore", rest)
         }
