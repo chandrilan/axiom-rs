@@ -11,6 +11,13 @@
   Backup, patching, monitoring and recovery for your Docker host and its off-site replica, unattended.
 </p>
 
+<p align="center">
+  <a href="https://github.com/chandrilan/axiom-rs/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/chandrilan/axiom-rs?style=flat-square&labelColor=1B1F27&color=E8743B"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/built_with-Rust-E8743B?style=flat-square&labelColor=1B1F27">
+  <img alt="Platforms: x86_64 and aarch64" src="https://img.shields.io/badge/platform-x86__64_%7C_aarch64-E8743B?style=flat-square&labelColor=1B1F27">
+  <a href="LICENSE"><img alt="License: AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-E8743B?style=flat-square&labelColor=1B1F27"></a>
+</p>
+
 ---
 
 AXIOM turns the routine operations of a Debian server into one disciplined, verifiable process: every night it secures the data, patches the system, checks the result and reports it. A single static Rust binary, driven by systemd, runs the Docker Compose host and the Raspberry Pi that holds its off-site copy.
