@@ -85,6 +85,18 @@ TimeoutStartSec=infinity
 WantedBy=multi-user.target
 """
 
+# Stand-in for Docker, which requires the mount as on a real installation
+# (V-416).
+DOCKER_UNIT = """[Unit]
+RequiresMountsFor=/mnt/data
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+[Install]
+WantedBy=multi-user.target
+"""
+
 # Stand-ins: the services do not matter here, the messages are only kept.
 DOCKER = '#!/bin/sh\necho "docker $*" >> /root/docker.log\n'
 MAIL = "#!/bin/sh\ncat >> /root/mails\n"
@@ -204,6 +216,7 @@ long-1)
   alone; done_ ;;
 late-[ab]-1)
   D=${SCENARIO#late-}; start; check "it is mounted degraded" grep -q degraded <(findmnt -no OPTIONS $M)
+  check "Docker runs although it requires the mount" until_true 60 systemctl is-active -q docker.service
   writer; overwrite; sleep 3; plug_wait $D; sleep 3; stop_writer; rejoin
   check "it is no longer degraded" no grep -q degraded <(findmnt -no OPTIONS $M)
   start; alone; done_ ;;
@@ -342,6 +355,7 @@ def install(image, work, axiom, packages):
         root.write("usr/bin/mail", MAIL, 0o755)
         root.write("etc/systemd/system/axiom-mount.service", mount_unit())
         root.write("etc/systemd/system/guest.service", GUEST_UNIT)
+        root.write("etc/systemd/system/docker.service", DOCKER_UNIT)
         root.write("root/guest.sh", GUEST, 0o755)
         for name in ("mnt/data", "mnt/one"):
             os.makedirs(f"{root.dir}/{name}", exist_ok=True)
@@ -349,7 +363,7 @@ def install(image, work, axiom, packages):
             target = f"{root.dir}/etc/systemd/system/{unit}"
             if not os.path.lexists(target):
                 os.symlink("/dev/null", target)
-        sh("chroot", root.dir, "systemctl", "enable", "-q", "guest.service", "axiom-mount.service")
+        sh("chroot", root.dir, "systemctl", "enable", "-q", "guest.service", "axiom-mount.service", "docker.service")
         shutil.copy(glob.glob(f"{root.dir}/boot/vmlinuz-*")[0], f"{work}/vmlinuz")
         shutil.copy(glob.glob(f"{root.dir}/boot/initrd.img-*")[0], f"{work}/initrd")
 

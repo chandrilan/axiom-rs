@@ -254,6 +254,11 @@ fn at_boot_a_missing_mount_is_made_degraded_and_told() {
         .unwrap();
     assert!(all);
     assert_eq!(sim.called("mount -o degraded"), 1);
+    // V-416: Docker may have failed to start without the mount.
+    assert_eq!(
+        sim.called("systemctl start --no-block -- docker.service"),
+        1
+    );
     assert_eq!(rig.told(), ["AXIOM Btrfs runs with a device missing"]);
     let mut gone = Sim::new();
     gone.mount_fails = true;
@@ -273,6 +278,8 @@ fn at_boot_systemd_mounts_first_so_that_the_mappings_are_waited_for() {
             .unwrap()
     );
     assert_eq!(sim.called("systemctl start -- /mnt/data"), 1);
+    // Nothing came late: Docker starts as the boot has it.
+    assert_eq!(sim.called("systemctl start --no-block"), 0);
     assert_eq!(sim.called("btrfs device scan"), 0);
     assert_eq!(sim.called("mount -- /mnt/data"), 0);
 }

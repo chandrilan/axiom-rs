@@ -122,7 +122,7 @@ fn fstab_btrfs(env: &Env<'_>) -> Result<Vec<(String, String)>> {
 /// # Errors
 /// `/etc/fstab` cannot be read.
 pub fn mount_missing(env: &Env<'_>, sleep: &dyn Fn(Duration)) -> Result<bool> {
-    let mut all = true;
+    let (mut all, mut late) = (true, false);
     for (target, options) in fstab_btrfs(env)? {
         let listed = |name: &str| options.split(',').any(|o| o == name);
         if target == "/" || !target.starts_with('/') || listed("noauto") {
@@ -149,7 +149,9 @@ pub fn mount_missing(env: &Env<'_>, sleep: &dyn Fn(Duration)) -> Result<bool> {
             env.logger.info(&format!("{target} is mounted."));
             continue;
         }
-        match mount_fstab(env, &target, sleep) {
+        let mounted = mount_fstab(env, &target, sleep);
+        late |= !matches!(mounted, Mounted::Not);
+        match mounted {
             Mounted::Whole => env.logger.info(&format!("{target} is mounted.")),
             Mounted::Degraded => {
                 // A later rejoin mirrors and scrubs what is written meanwhile.
@@ -177,7 +179,26 @@ pub fn mount_missing(env: &Env<'_>, sleep: &dyn Fn(Duration)) -> Result<bool> {
             }
         }
     }
+    if late {
+        start_docker(env);
+    }
     Ok(all)
+}
+
+/// V-416: where `docker.service` requires the mount, its start job of this boot
+/// has failed with the one of the mount unit, before the file system was there.
+fn start_docker(env: &Env<'_>) {
+    let run = |args: &[&str]| {
+        let command = Command::new("systemctl", args, Duration::from_mins(1));
+        env.runner.run(&command).is_ok_and(|out| out.success())
+    };
+    // Without blocking: Docker is ordered behind the unit this runs in. A
+    // Docker that runs or waits to start is not touched.
+    if run(&["is-enabled", "--quiet", "docker.service"])
+        && !run(&["start", "--no-block", "--", "docker.service"])
+    {
+        env.logger.warn("Docker could not be started.");
+    }
 }
 
 /// `BTRFS_REJOIN = true`, read without any check, like the roles: the tick
