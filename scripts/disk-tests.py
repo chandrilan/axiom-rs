@@ -582,7 +582,8 @@ def main():
         os.environ.update(AXIOM_DISK_TESTS="1", PYTHONUNBUFFERED="1")
         own = ["unshare", "--mount", "--propagation", "private", sys.executable]
         os.execvp("unshare", own + sys.argv)
-    names = [n for n in options.only.split(",") if n] or list(SCENARIOS)
+    # The trials of "btrfs replace" (V-393) test no code of AXIOM: only when named.
+    names = [n for n in options.only.split(",") if n] or [n for n in SCENARIOS if not n.startswith("replace")]
     if unknown := set(names) - set(SCENARIOS):
         sys.exit(f"Unknown: {', '.join(unknown)}. There are: {', '.join(SCENARIOS)}")
     work = os.path.abspath(options.work)
