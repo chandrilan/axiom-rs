@@ -138,7 +138,8 @@ pub(in crate::cli) fn web_enroll(
     crate::web::gate::enroll(paths, services.runner.as_ref(), &settings, anew, out)
 }
 
-/// `axiom web feed` (V-343, V-354): reads no secret, starts no program.
+/// `axiom web feed` (V-343, V-354): reads no secret; starts `docker logs`
+/// only while somebody looks at the logs of a container (V-384).
 pub(in crate::cli) fn web_feed(paths: &Paths, clock: &Clock) -> Result<()> {
     let logger = super::logger(paths, crate::redact::Redactor::new(), false, clock);
     let runner = crate::exec::SystemRunner::with_path(PRODUCTION_PATH);

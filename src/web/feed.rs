@@ -410,6 +410,7 @@ pub struct Feed {
     land_at: Option<SystemTime>,
     round: u32,
     seconds: super::seconds::Seconds,
+    logs: super::logs::Logs,
 }
 
 impl Feed {
@@ -427,6 +428,7 @@ impl Feed {
             land_at: None,
             round: 0,
             seconds: super::seconds::Seconds::default(),
+            logs: super::logs::Logs::default(),
         }
     }
 
@@ -450,6 +452,7 @@ impl Feed {
             }
         }
         self.round = self.round.wrapping_add(1);
+        self.logs.round(env)?;
         let news = self.tail.read(env, &self.sources);
         if !news.is_empty() || !dir.join("requests").exists() {
             for request in &news {

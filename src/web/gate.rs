@@ -492,7 +492,8 @@ pub fn run() -> Result<()> {
         .try_clone_to_owned()
         .map(UnixListener::from)?;
     let gate = Mutex::new(gate);
-    let live = live::Live::new(Path::new(live::PLACE));
+    let live = live::Live::new(Path::new(live::PLACE))
+        .wanting(std::env::var_os("RUNTIME_DIRECTORY").map(PathBuf::from));
     let busy = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         // AXIOM catches SIGTERM; without this the service would hang until

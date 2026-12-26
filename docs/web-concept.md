@@ -24,7 +24,7 @@ The nine sections stand (V-388). Still to come in them:
 
 | Section | Content |
 |---------|---------|
-| Services | one page per service: curves, requests, size, copies, database, disturbances, logs, later actions (V-325) |
+| Services | one page per service: curves, requests, size, copies, database, disturbances, later actions (V-325) |
 | Events | disturbances, updates and what followed, journal, changes by hand in one timeline with filters |
 | Resources | largest processes |
 
@@ -75,5 +75,4 @@ The former list "later" is part of this rebuild (operator 2026-12-25), each item
 ## Stages
 
 2. Seconds, processes.
-3. One page per service; live logs behind the second lock (V-325).
 4. The Pi, the warning from the trend.

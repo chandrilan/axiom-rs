@@ -49,7 +49,8 @@ WantedBy=multi-user.target
 
 /// What happens right now (V-343, V-354): reads as root, writes only to
 /// `/run/axiom`, and nobody can talk to it. The rights are for the access
-/// logs of other users and the counters of their processes.
+/// logs of other users and the counters of their processes. While somebody
+/// looks at the logs of a container it runs `docker logs` (V-384).
 const FEED: &str = "[Unit]
 Description=AXIOM web cockpit, what happens right now
 
@@ -83,7 +84,7 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 MemoryMax=256M
-TasksMax=20
+TasksMax=64
 
 [Install]
 WantedBy=multi-user.target
@@ -105,6 +106,8 @@ StandardError=journal
 DynamicUser=yes
 StateDirectory=axiom-gate
 StateDirectoryMode=0700
+RuntimeDirectory=axiom-gate
+RuntimeDirectoryMode=0700
 UMask=0077
 LoadCredential=gate:/var/lib/axiom/web-gate.json
 BindReadOnlyPaths=-/run/axiom/live:/run/axiom-web/live -/run/axiom/output:/run/axiom-web/output -/var/lib/axiom/web-search:/run/axiom-web/search

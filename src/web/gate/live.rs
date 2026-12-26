@@ -1,7 +1,8 @@
 //! What an unlocked browser gets beyond the files (V-343, V-354): new
 //! requests and the work of AXIOM as a stream of events, what a job says
-//! while it runs, and the search. Everything comes from files that root
-//! wrote and that this service can only read.
+//! while it runs, the logs of a container and the search. Everything comes
+//! from files that root wrote and that this service can only read; for the
+//! logs it says which container it is (V-384), with an empty file.
 
 use super::http::Ask;
 use crate::web::search::{self, Question};
@@ -18,6 +19,8 @@ pub const PLACE: &str = "/run/axiom-web";
 /// Streams at the same time.
 const STREAMS: usize = 24;
 const PAUSE: Duration = Duration::from_millis(300);
+/// How often a stream of logs says that it is still looked at.
+const RENEW: Duration = Duration::from_secs(5);
 /// After this time without news something is sent, so that a browser that
 /// went away is noticed.
 const QUIET: Duration = Duration::from_secs(15);
@@ -30,6 +33,8 @@ const BEFORE: u64 = 128 * 1024;
 
 pub struct Live {
     place: PathBuf,
+    /// Where the wishes for logs go: the own runtime folder.
+    wanted: Option<PathBuf>,
     streams: AtomicUsize,
     /// One question at a time: a search may use the processor, not all of it.
     looking: Mutex<()>,
@@ -129,9 +134,26 @@ impl Live {
     pub fn new(place: &Path) -> Self {
         Self {
             place: place.to_path_buf(),
+            wanted: None,
             streams: AtomicUsize::new(0),
             looking: Mutex::new(()),
         }
+    }
+
+    /// Lets streams ask for the logs of containers.
+    #[must_use]
+    pub fn wanting(mut self, folder: Option<PathBuf>) -> Self {
+        self.wanted = folder.map(|f| f.join("wanted"));
+        self
+    }
+
+    /// Says that somebody looks at this container.
+    fn want(&self, name: &str) -> std::io::Result<()> {
+        let Some(folder) = &self.wanted else {
+            return Ok(());
+        };
+        fs::create_dir_all(folder)?;
+        File::create(folder.join(name))?.set_modified(SystemTime::now())
     }
 
     /// Whether the feed writes: only then the page asks for more.
@@ -167,6 +189,10 @@ impl Live {
         if !job.is_empty() && !crate::scripts::valid_name(&job) {
             return super::http::Answer::empty(400).write(out);
         }
+        let logs = ask.value("logs");
+        if !logs.is_empty() && !crate::web::logs::name_ok(&logs) {
+            return super::http::Answer::empty(400).write(out);
+        }
         out.write_all(
             b"HTTP/1.1 200 -\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nretry: 3000\n\n",
         )?;
@@ -177,6 +203,8 @@ impl Live {
             inode: 0,
             at: 0,
         };
+        let mut log = Whole::new(self.place.join("live/logs").join(&logs));
+        let mut renewed = None::<Instant>;
         // After a break the browser names the last request it got.
         let mut last = ask.header("last-event-id").parse::<i64>().ok();
         let begin = Instant::now();
@@ -189,7 +217,17 @@ impl Live {
                 checked = Instant::now();
             }
             let before = spoke;
-            if job.is_empty() {
+            if !logs.is_empty() {
+                if renewed.is_none_or(|at| at.elapsed() >= RENEW) {
+                    self.want(&logs)?;
+                    renewed = Some(Instant::now());
+                }
+                if let Some(text) = log.news() {
+                    let text = serde_json::Value::from(text).to_string();
+                    event(out, "log", None, &text)?;
+                    spoke = Instant::now();
+                }
+            } else if job.is_empty() {
                 if let Some(text) = requests.news() {
                     let (newest, lines) = after(&text, last);
                     last = Some(newest);
@@ -298,6 +336,30 @@ mod tests {
         assert_eq!(said.news(), Some((false, "half\n".to_owned())));
         fs::write(&file, "new\n").unwrap();
         assert_eq!(said.news(), Some((true, "new\n".to_owned())));
+    }
+
+    #[test]
+    fn logs_are_asked_for_by_name_and_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("live/logs")).unwrap();
+        fs::write(dir.path().join("live/logs/app"), "one\ntwo").unwrap();
+        let live = Live::new(dir.path()).wanting(Some(dir.path().join("own")));
+        let mut browser = Browser {
+            got: String::new(),
+            stay: 1,
+        };
+        live.stream(
+            &ask("/gate/live/stream?logs=app", ""),
+            &mut browser,
+            &|| true,
+        );
+        assert!(browser.got.contains("event: log\ndata: \"one\\ntwo\""));
+        assert!(dir.path().join("own/wanted/app").exists());
+        let mut out = Vec::new();
+        live.stream(&ask("/gate/live/stream?logs=..%2Fx", ""), &mut out, &|| {
+            true
+        });
+        assert!(out.starts_with(b"HTTP/1.1 400"));
     }
 
     #[test]
