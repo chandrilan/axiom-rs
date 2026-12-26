@@ -29,7 +29,7 @@ const SHORT = { m1: 12, m10: 120, m30: 360, fine: 720 };
 const COLUMNS = ['cpu', 'mem.used', 'swap.used', 'disk.read', 'disk.write', 'load'];
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
 const kept = (k, list, other) => { try { const v = localStorage.getItem(k); return list.includes(v) ? v : other } catch { return other } };
-let span = kept('axiom-range', RANGES.map(r => r[0]), 'day'), kind = 'cpu', by = kept('axiom-by', ['container', 'project', 'process'], 'container'), stacked = kept('axiom-stacked', ['1'], '') === '1';
+let span = kept('axiom-range', RANGES.map(r => r[0]), 'hour'), kind = 'cpu', by = kept('axiom-by', ['container', 'project', 'process'], 'container'), stacked = kept('axiom-stacked', ['1'], '') === '1';
 // How far back the dashed line can lie, in seconds.
 const BEFORE = { hour: [[86400, 'One day before'], [604800, 'One week before']], day: [[86400, 'One day before'], [604800, 'One week before']], week: [[604800, 'One week before']] };
 let against = 0, pick = 0, pointed = '', live = [], near = null, far = null, fine = null, chosen = '', cursor = null, drawn = [], loading = false, zoom = 1, centre = 1;

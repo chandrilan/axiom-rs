@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+- **Web:** Resources opens on the last hour instead of 24 hours; a range chosen before stays. (V-400)
+
 ## 0.20.0 (2026-12-26)
 
 ### Before the update
