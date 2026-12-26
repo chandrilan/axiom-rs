@@ -2,7 +2,7 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.21.0 (2026-12-26)
 
 ### Changed
 - **Web:** Resources opens on the last hour instead of 24 hours; a range chosen before stays. (V-400)
