@@ -4,6 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.19.1 (2026-12-26)
+
+### Before the update
+- After the update run `sudo axiom setup --enable-timers` once more.
+
+### Fixed
+- **Storage:** On a server `storage mount`, `storage scrub` and `storage rejoin` were refused as commands of the Pi: `axiom-mount.service` failed, `axiom setup --enable-timers` stopped there, and the jobs `storage-scrub` and `storage-rejoin` would not have run. (V-378, V-379)
+
 ## 0.19.0 (2026-12-25)
 
 ### Before the update

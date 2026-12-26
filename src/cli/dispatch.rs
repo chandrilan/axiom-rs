@@ -47,9 +47,7 @@ pub(super) fn dispatch(
     // The Pi has no AIO and no containers: there `updates` is apt alone.
     let pi_only = roles.has(crate::roles::Role::Storage) && !roles.has(crate::roles::Role::Service);
     // V-086: a command of the other machine says so instead of running.
-    if let Some(first) = words.first()
-        && let Some(text) = help::refusal(first, roles)
-    {
+    if let Some(text) = help::refusal(&words, roles) {
         let _ = writeln!(err, "axiom: ERROR: {text}");
         return 2;
     }
