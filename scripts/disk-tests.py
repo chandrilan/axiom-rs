@@ -125,8 +125,10 @@ until_true() { local n=$1; shift; for _ in $(seq $((n * 4))); do "$@" && return 
 count_is() { [ "$(disks)" = "$1" ]; }
 filled() { [ -n "$(ls /sys/block/$(basename "$(readlink -f "$1")")/slaves 2>/dev/null)" ]; }
 host() { echo "HOST $*"; }
-pull() { local n; n=$(($(disks) - 1)); host unplug "$1"; until_true 30 count_is $n || bad "disk $1 did not go"; }
-plug() { local n; n=$(($(disks) + 1)); host plug "$1"; until_true 30 count_is $n || bad "disk $1 did not come"; }
+# When what happened, on the system disk: for a file that is missing later.
+stamp() { echo "$* $(cut -d' ' -f1 /proc/uptime)" >>/root/times; }
+pull() { local n; n=$(($(disks) - 1)); stamp pull "$1"; host unplug "$1"; until_true 30 count_is $n || bad "disk $1 did not go"; }
+plug() { local n; n=$(($(disks) + 1)); stamp plug "$1"; host plug "$1"; until_true 30 count_is $n || bad "disk $1 did not come"; }
 plug_wait() { plug "$1"; if [ "$1" = a ]; then until_true 60 filled $A; else until_true 60 filled $B; fi || bad "the mapping of $1 stayed empty"; }
 next() { sync; echo "HOST reboot"; systemctl poweroff --no-block; exit 0; }
 done_() { stop_writer; echo DONE; sync; systemctl poweroff --no-block; exit 0; }
@@ -138,7 +140,7 @@ writer() {
   while [ ! -f /run/stop ]; do
     f=$M/f$PHASE-$n at=$(cut -d. -f1 /proc/uptime)
     head -c $((RANDOM * 12 + 4096)) /dev/urandom >/run/part; sum=$(md5sum </run/part | cut -c1-32)
-    if dd if=/run/part of=$f bs=64k conv=fsync status=none 2>>/run/errors; then echo "$sum $f" >>$LOG; sync $LOG
+    if dd if=/run/part of=$f bs=64k conv=fsync status=none 2>>/run/errors; then stamp "$f" from "$at" to; echo "$sum $f" >>$LOG; sync $LOG /root/times
     else echo "write of $f" >>/run/errors; sleep 1; fi
     took=$(($(cut -d. -f1 /proc/uptime) - at)); [ $took -gt $worst ] && worst=$took; echo $worst >/run/worst
     n=$((n + 1)); [ $((n % 150)) = 0 ] && { tail -n 60 $LOG >/run/keep; head -n -60 $LOG | cut -d' ' -f2 | while read -r old; do rm -f "$old"; done; cat /run/keep >$LOG; sync $LOG; }
@@ -148,7 +150,17 @@ writer() {
 stop_writer() { [ -e /run/worst ] || return 0; touch /run/stop; until_true 120 test -e /run/stopped || bad "the writer hangs"; }
 no_errors() { check "no write failed (longest $(cat /run/worst) s)" test ! -s /run/errors; [ -s /run/errors ] && head -n 3 /run/errors | sed 's/^/NOTE /'; }
 overwrite() { for f in plain nocow; do dd if=/dev/urandom of=$M/$f bs=1M count=16 conv=notrunc status=none 2>/dev/null; done; sync -f $M/plain 2>/dev/null; }
-right() { local f sum; while read -r sum f; do [ "$(md5sum <"$1/${f#$M/}" 2>/dev/null | cut -c1-32)" = "$sum" ] || { note "wrong: $f"; return 1; }; done <$LOG; }
+right() {
+  local f sum k=0 wrong=0
+  while read -r sum f; do
+    k=$((k + 1))
+    [ "$(md5sum <"$1/${f#$M/}" 2>/dev/null | cut -c1-32)" = "$sum" ] && continue
+    wrong=$((wrong + 1)); [ $wrong -gt 3 ] && continue
+    note "wrong: $f, line $k of $(wc -l <$LOG): $(stat -c '%s bytes' "$1/${f#$M/}" 2>&1); $(grep "^$f " /root/times | tail -n 1)"
+  done <$LOG
+  [ $wrong = 0 ] || note "$wrong wrong; $(grep -E '^(pull|plug) ' /root/times | tail -n 6 | tr '\n' ';')"
+  return $((wrong > 0))
+}
 counters() { btrfs device stats $M | awk '{n += $2} END {exit n > 0}'; }
 whole() { axiom storage rejoin --dry-run 2>&1 | grep -q "all devices are there"; }
 mirrored() { no grep -qs . <(ls -d /sys/fs/btrfs/*-*/allocation/{data,metadata,system}/single 2>/dev/null); }
@@ -211,7 +223,8 @@ short-1)
   no_errors; check "nothing was missed" counters; alone nocow; done_ ;;
 long-1)
   start; writer; sleep 2; pull b; overwrite; sleep $((35 + RANDOM % 20))
-  check "AXIOM sees that the disk is gone" grep -q "are gone and 0 are back" <(axiom storage rejoin --dry-run 2>&1)
+  axiom storage rejoin --dry-run >/run/dry 2>&1
+  if grep -q "are gone and 0 are back" /run/dry; then ok "AXIOM sees that the disk is gone"; else bad "AXIOM sees that the disk is gone"; { cat /run/dry; multipathd show maps; multipathd show paths; ls /sys/block/dm-*/slaves; btrfs filesystem show $M; } 2>&1 | sed 's/^/NOTE /'; fi
   plug_wait b; sleep 3; rejoin; no_errors; check "the services were not stopped" no grep -qs " stop\| down" /root/docker.log
   alone; done_ ;;
 late-[ab]-1)
@@ -451,6 +464,15 @@ class Machine:
             return "cut"
         return None
 
+    def kernel(self):
+        """What the kernel of each boot said about the disks, also of one that was cut."""
+        words = re.compile(r"BTRFS|multipath|I/O error|\] sd |Buffer|Kernel panic|init:|rror")
+        for path in sorted(glob.glob(self.path("-*.console"))):
+            with open(path, encoding="utf-8", errors="replace") as file:
+                lines = [line.rstrip() for line in file if words.search(line)]
+            print(f"      == {os.path.basename(path)}")
+            print("".join(f"      {line[:200]}\n" for line in lines[-40:]), end="")
+
     def run(self, clean=None):
         if clean:
             for end in (".qcow2", "a.img", "b.img"):
@@ -468,6 +490,7 @@ class Machine:
                     break
         if self.fails:
             print(f"FAIL  {self.scenario} (seed {self.seed}): {'; '.join(self.fails)}")
+            self.kernel()
             with open(self.path(".log"), encoding="utf-8") as log:
                 print("".join(f"      {line}" for line in log.readlines()[-60:]), flush=True)
         else:

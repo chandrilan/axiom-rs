@@ -339,8 +339,9 @@ impl Runner for Mapped {
                     two.replacen("\"write_io_errs\": 0", &lost, 1)
                 )
             }
-            // The disk below the mapping carries the file system, too.
-            l if l.starts_with("blkid") => "/dev/sda1\n/dev/sdc\n".to_owned(),
+            // The disk below the mapping carries the file system, too, and
+            // blkid still lists a mapping from its cache without a disk.
+            l if l.starts_with("blkid") => "/dev/sda1\n/dev/sdc\n/dev/mapper/two\n".to_owned(),
             _ => String::new(),
         };
         Ok(Output::exited(0, &text, ""))
@@ -382,6 +383,24 @@ fn a_disk_below_a_mapping_is_not_a_returned_one() {
     rig.bench.write("sys/class/block/sdc/holders/dm-0", "");
     let step = rig.with(&sim, NOW, |r| r.look(None)).unwrap().remove(0).1;
     assert!(matches!(step, Step::Wait(why) if why.contains("0 are back")));
+}
+
+/// From the long run of the disk tests: the disk was away, `dry-run` said
+/// "/dev/mapper/… is back" and after ten minutes would have stopped all.
+#[test]
+fn a_mapping_without_a_disk_is_not_back_although_blkid_lists_it() {
+    let rig = Rig::new();
+    mapped(&rig, None);
+    let sim = Mapped {
+        lost: 0,
+        calls: Mutex::new(Vec::new()),
+    };
+    rig.bench.write("sys/class/block/sdc/holders/dm-0", "");
+    let step = rig.with(&sim, NOW, |r| r.look(None)).unwrap().remove(0).1;
+    assert_eq!(
+        step,
+        Step::Wait("1 device(s) are gone and 0 are back".to_owned())
+    );
 }
 
 #[test]

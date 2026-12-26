@@ -318,6 +318,12 @@ pub fn returned(runner: &dyn Runner, paths: &Paths, uuid: &str, devices: &[Devic
             .iter()
             .any(|d| d.path.as_deref() == Some(path) && !gone.contains(&d.id))
     };
+    // blkid lists a mapping from its cache although no disk is behind it.
+    let empty: Vec<String> = mappings(paths)
+        .into_iter()
+        .filter(|(_, filled)| !filled)
+        .map(|(name, _)| format!("/dev/mapper/{name}"))
+        .collect();
     let tag = format!("UUID={uuid}");
     let Some((0, text)) = answer(runner, "blkid", &["-t", &tag, "-o", "device"]) else {
         return Vec::new();
@@ -325,7 +331,7 @@ pub fn returned(runner: &dyn Runner, paths: &Paths, uuid: &str, devices: &[Devic
     text.lines()
         .map(str::trim)
         .filter(|path| !path.is_empty())
-        .filter(|path| !works(path))
+        .filter(|path| !works(path) && !empty.iter().any(|e| e == path))
         .filter(|path| {
             class(paths, path)
                 .and_then(|dir| std::fs::read_dir(dir.join("holders")).ok())
