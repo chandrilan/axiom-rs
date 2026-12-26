@@ -1339,6 +1339,8 @@ impl<'a> Backup<'a> {
         self.sweep_snapshots();
         // Before the services: nothing stands for it, and `latest` keeps
         // meaning the newest archive of the data.
+        // V-398: inside the archive, so that it says what it was taken from.
+        crate::systemdisk::layout::record(self.env, &self.lists.targets);
         let (status, made) = self.system_archive();
         create = create.max(status);
         created.extend(made);
