@@ -128,7 +128,8 @@ pub struct Managed<'a> {
     clock: &'a dyn Fn() -> i64,
     sleep: &'a dyn Fn(Duration),
     plan: Plan,
-    /// The backup needs the services away, not the proxy (V-415).
+    /// The backup needs the services away, not the proxy (V-415) and not
+    /// the login (V-428).
     keep_proxy: bool,
 }
 
@@ -164,11 +165,18 @@ impl<'a> Managed<'a> {
         let Some(proxy) = crate::maintenance::proxy_project(self.env) else {
             return todo;
         };
-        let others = todo.iter().any(|f| project_name(f) != proxy);
+        // V-428: for the backup the login stays too, so that the cockpit
+        // can be opened meanwhile.
+        let mut stay = vec![proxy];
+        if self.keep_proxy {
+            stay.extend(crate::maintenance::login_projects(self.env));
+        }
+        let kept = |file: &str| stay.contains(&project_name(file));
+        let others = todo.iter().any(|f| !kept(f));
         let served = others && crate::maintenance::on(self.env, (self.clock)(), true);
         if self.keep_proxy && (served || !others) {
             todo.retain(|file| {
-                if project_name(file) != proxy {
+                if !kept(file) {
                     return true;
                 }
                 // It was never away: the start only looks whether it runs.

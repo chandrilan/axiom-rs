@@ -2,6 +2,12 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Changed
+
+- During the backup the login service in front of the cockpit keeps running, like the proxy: the cockpit can be opened while the services are down (V-428).
+
 ## 0.26.0 (2026-12-26)
 
 ### New

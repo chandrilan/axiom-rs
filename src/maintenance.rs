@@ -126,13 +126,11 @@ fn hosts(route: &Value) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-/// The configuration with the page in place of every site but the cockpit
-/// and its login. `None` if it is none of Caddy, or no site is the cockpit.
-fn with_page(adapted: &str, own: &str, answer: &Value) -> Option<String> {
-    let mut config: Value = serde_json::from_str(adapted).ok()?;
-    let servers = config.pointer_mut("/apps/http/servers")?.as_object_mut()?;
+/// The addresses that are asked before someone may see the cockpit, and
+/// whether there is a cockpit at all.
+fn logins(config: &Value, own: &str) -> Option<BTreeSet<String>> {
+    let servers = config.pointer("/apps/http/servers")?.as_object()?;
     let host = own.split(':').next().unwrap_or(own);
-    let is_own = |route: &Value| hosts(route).any(|h| h == host);
     let mut login = BTreeSet::new();
     let mut cockpit = false;
     for route in servers
@@ -140,15 +138,66 @@ fn with_page(adapted: &str, own: &str, answer: &Value) -> Option<String> {
         .filter_map(|s| s["routes"].as_array())
         .flatten()
     {
-        if is_own(route) {
+        if hosts(route).any(|h| h == host) {
             cockpit = true;
             upstreams(route, true, &mut login);
         }
     }
     login.retain(|dial| !dial.starts_with("unix/"));
-    if !cockpit {
-        return None;
-    }
+    cockpit.then_some(login)
+}
+
+/// The projects among `running` (lines of container, service and project)
+/// that serve one of these addresses.
+fn serving(running: &str, login: &BTreeSet<String>) -> Vec<String> {
+    let names: BTreeSet<&str> = login
+        .iter()
+        .filter_map(|dial| dial.rsplit_once(':'))
+        .map(|(name, _)| name)
+        .collect();
+    let mut projects: Vec<String> = running
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split('\t');
+            let (name, service, project) = (words.next()?, words.next()?, words.next()?);
+            (!project.is_empty() && (names.contains(name) || names.contains(service)))
+                .then(|| project.to_owned())
+        })
+        .collect();
+    projects.sort();
+    projects.dedup();
+    projects
+}
+
+/// The Compose projects of the login in front of the cockpit (V-428).
+#[must_use]
+pub fn login_projects(env: &Env<'_>) -> Vec<String> {
+    let Some((_, host, name)) = proxy(env) else {
+        return Vec::new();
+    };
+    let login = docker(
+        env,
+        &["exec", &name, "caddy", "adapt", "--config", FILE],
+        None,
+    )
+    .and_then(|out| serde_json::from_str(&out.stdout).ok())
+    .and_then(|config| logins(&config, &host));
+    let Some(login) = login.filter(|l| !l.is_empty()) else {
+        return Vec::new();
+    };
+    let format = "{{.Names}}\t{{.Label \"com.docker.compose.service\"}}\t{{.Label \"com.docker.compose.project\"}}";
+    docker(env, &["ps", "--format", format], None)
+        .map_or_else(Vec::new, |out| serving(&out.stdout, &login))
+}
+
+/// The configuration with the page in place of every site but the cockpit
+/// and its login. `None` if it is none of Caddy, or no site is the cockpit.
+fn with_page(adapted: &str, own: &str, answer: &Value) -> Option<String> {
+    let mut config: Value = serde_json::from_str(adapted).ok()?;
+    let login = logins(&config, own)?;
+    let host = own.split(':').next().unwrap_or(own);
+    let is_own = |route: &Value| hosts(route).any(|h| h == host);
+    let servers = config.pointer_mut("/apps/http/servers")?.as_object_mut()?;
     for server in servers.values_mut() {
         for route in server["routes"].as_array_mut().into_iter().flatten() {
             let mut to = BTreeSet::new();
@@ -291,6 +340,16 @@ mod tests {
             site("cloud.example.org", json!([to("cloud:80")])),
         ]}}}}})
         .to_string()
+    }
+
+    #[test]
+    fn the_project_of_the_login_is_found() {
+        // V-428
+        let config: Value = serde_json::from_str(&adapted()).unwrap();
+        let login = logins(&config, "cockpit.example.org").unwrap();
+        let running = "auth-login-1\tlogin\tauth\nphotos\tweb\tphotos\nlogin-db\tdb\tauth\n";
+        assert_eq!(serving(running, &login), ["auth"]);
+        assert!(logins(&config, "other.example.org").is_none());
     }
 
     #[test]
