@@ -35,6 +35,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Monitor:** The error counters of the backup disk of a Pi are checked at every run by the general Btrfs check (`btrfs:<mount>:errors` instead of `pi:btrfs`), no longer once a day. (V-378)
 
 ### Internal
+- **Tests:** The scenarios with real programs expect the services to run while Borg reads the copy, and check the stop for the whole backup with `BACKUP_SNAPSHOT = false`. (V-096)
 - **Tests:** `make check` fails when the scenarios with real programs expect a state file that no longer exists. (V-377)
 
 ## 0.18.1 (2026-12-25)

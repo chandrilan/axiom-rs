@@ -155,6 +155,9 @@ aio nextcloud 'printf "#!/bin/sh\necho \"  - maintenance: false\"\n" > /bin/php 
 aio apache : --health-cmd true --health-interval 1s
 size() { du -sb "$REPO/data" | cut -f1; }
 archives() { borg list --short "$REPO" | wc -l; }
+# The way that stops the services for as long as Borg reads; still used
+# wherever no copy and no snapshot can be made.
+sed -i '/^BORG_REPO/a BACKUP_SNAPSHOT = false' /etc/axiom/config.toml
 head -c 600M /dev/urandom > "$STACK/data/big.bin"
 before=$(archives); start=$(size)
 axiom backup run > "$WORK/killed.log" 2>&1 & pid=$!
@@ -172,6 +175,24 @@ check "the service runs again" runs
 rm -f "$STACK/data/big.bin"
 check "the next backup succeeds, without help" run backup2 axiom backup run || show backup2
 check "the repository is sound" run check2 borg check "$REPO" || show check2
+sed -i '/^BACKUP_SNAPSHOT/d' /etc/axiom/config.toml
+
+# V-096: the services stand only for the copy; Borg reads it afterwards.
+head -c 200M /dev/urandom > "$STACK/data/big.bin"
+before=$(archives); start=$(size)
+axiom backup run > "$WORK/killed-copy.log" 2>&1 & pid=$!
+for _ in $(seq 1200); do
+  (($(size) > start + 30000000)) && break
+  sleep 0.05
+done
+pkill -STOP -f 'borg.* create '
+check "the service runs while Borg reads the copy" runs
+kill -KILL "$pid"; pkill -KILL -f 'borg.* create '; wait "$pid" 2>/dev/null
+check "the archive was not finished" is "$(archives)" "$before"
+check "the recovery succeeds" run recover2b axiom boot recover || show recover2b
+rm -f "$STACK/data/big.bin"
+check "the next backup succeeds" run backup2b axiom backup run || show backup2b
+check "the repository is sound" run check2b borg check "$REPO" || show check2b
 docker rm -f nextcloud-aio-mastercontainer nextcloud-aio-nextcloud nextcloud-aio-apache >/dev/null
 
 # --- 3 ------------------------------------------------------------------------
@@ -372,6 +393,7 @@ REPO=/srv/backup-disk/server-backup/borg
 sed -i -e "s|^BORG_REPO = .*|BORG_REPO = \"$REPO\"|" \
   -e '/^BORG_REPO/a AIO_ENABLED = false\nBACKUP_MOUNT = "/srv/backup-disk"\nDATA_MOUNT = "off"' /etc/axiom/config.toml
 rm -f /var/lib/axiom/last-successful-aio-backup
+sed -i '/^BORG_REPO/a BACKUP_SNAPSHOT = false' /etc/axiom/config.toml
 check "the configuration is valid" run validate10 axiom check --config || show validate10
 head -c 600M /dev/urandom > "$STACK/data/big.bin"
 start=$(size)
@@ -391,6 +413,7 @@ check "the service runs again" runs
 check "no run marker is left" no test -e /var/lib/axiom/active-run
 sleep 61 # snapshot names are to the minute
 head -c 5M /dev/urandom > "$STACK/data/without-aio.bin"
+sed -i '/^BACKUP_SNAPSHOT/d' /etc/axiom/config.toml
 check "the next backup succeeds" run backup10 axiom backup run || show backup10
 newest=$(snapshots | tail -1)
 check "the pull succeeds with only the local backup" run pi10 axiom storage pull || show pi10 80
