@@ -200,6 +200,7 @@ alone() {
 }
 start() {
   if mounted; then ok "the file system is mounted"; else bad "the file system is mounted"; why; fi
+  if [ "$(findmnt -rno TARGET -M $M | wc -l)" = 1 ]; then ok "it is mounted only once"; else bad "it is mounted only once"; why; fi
   if grep -q "path /dev/sd" <(btrfs filesystem show $M); then bad "it uses the mappings"; why; else ok "it uses the mappings"; fi
   # Without the name udev takes the raw disk for an ordinary one, and Btrfs may
   # be mounted on it before multipathd has its mapping.

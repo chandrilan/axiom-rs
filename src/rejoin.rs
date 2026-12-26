@@ -66,14 +66,16 @@ fn unstack(env: &Env<'_>, target: &str) {
     }
 }
 
-/// Mounts the `/etc/fstab` entry of `target`.
+/// Mounts the `/etc/fstab` entry of `target`, through its mount unit (V-439):
+/// systemd does one mount at a time, so none ends up on top of another.
 fn mount_fstab(env: &Env<'_>, target: &str, sleep: &dyn Fn(Duration)) -> Mounted {
     let succeeds = |program: &str, args: &[&str]| {
         env.runner
             .run(&Command::new(program, args, Duration::from_mins(5)))
             .is_ok_and(|out| out.success())
     };
-    for attempt in 1..=ATTEMPTS {
+    let there = || succeeds("mountpoint", &["-q", "--", target]);
+    for _ in 0..ATTEMPTS {
         let _ = succeeds("btrfs", &["device", "scan"]);
         // The last path wins, and the disk below a mapping is busy.
         for (name, filled) in btrfs::mappings(env.paths) {
@@ -82,16 +84,22 @@ fn mount_fstab(env: &Env<'_>, target: &str, sleep: &dyn Fn(Duration)) -> Mounted
                 let _ = succeeds("btrfs", &["device", "scan", &mapping]);
             }
         }
-        // systemd may have mounted it while we waited, or does so right now.
-        if succeeds("mountpoint", &["-q", "--", target]) || succeeds("mount", &["--", target]) {
-            unstack(env, target);
-            return Mounted::Whole;
-        }
-        if attempt < ATTEMPTS {
-            sleep(BETWEEN);
+        // Without blocking: a start that waits for its devices would wait much
+        // longer than this. Asked again, systemd keeps the job it has.
+        let _ = succeeds("systemctl", &["start", "--no-block", "--", target]);
+        for _ in 0..BETWEEN.as_secs() {
+            if there() {
+                unstack(env, target);
+                return Mounted::Whole;
+            }
+            sleep(Duration::from_secs(1));
         }
     }
-    if succeeds("mount", &["-o", "degraded", "--", target]) {
+    // Where udev never calls the devices ready, systemd does not mount at all.
+    if there() || succeeds("mount", &["--", target]) {
+        unstack(env, target);
+        Mounted::Whole
+    } else if succeeds("mount", &["-o", "degraded", "--", target]) {
         Mounted::Degraded
     } else {
         Mounted::Not

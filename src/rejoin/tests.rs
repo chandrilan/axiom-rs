@@ -76,6 +76,13 @@ impl Runner for Sim {
                 Ok(Output::exited(32, "", "no"))
             }
             "findmnt -r -n -o TARGET -M /mnt/data" => ok(&"/mnt/data\n".repeat(self.mounts)),
+            "systemctl start --no-block -- /mnt/data"
+                if !self.mount_fails && !self.degraded_only =>
+            {
+                self.mounted_again.store(true, Ordering::SeqCst);
+                ok("")
+            }
+            "mountpoint -q -- /mnt/data" if self.mounted_again.load(Ordering::SeqCst) => ok(""),
             l if l.starts_with("mountpoint") => Ok(Output::exited(32, "", "")),
             l if l.starts_with("findmnt -n --fstab -t btrfs") => {
                 ok("/mnt/data rw,nofail\n/mnt/old noauto\n/ defaults\n")
@@ -185,7 +192,8 @@ fn a_rejoin_mounts_again_then_mirrors_scrubs_and_resets_the_counters() {
         .write("var/lib/axiom/btrfs-accepted", &format!("{UUID}=3\n"));
     assert!(rig.run(&sim, NOW + 600).is_ok());
     assert_eq!(sim.called("umount -- /mnt/data"), 1);
-    assert_eq!(sim.called("mount -- /mnt/data"), 1);
+    assert_eq!(sim.called("systemctl start --no-block -- /mnt/data"), 1);
+    assert_eq!(sim.called("mount --"), 0);
     assert_eq!(sim.called("umount -l"), 0);
     // What was written meanwhile stands on one device only.
     rig.bench
@@ -239,7 +247,9 @@ fn a_mirror_with_a_missing_disk_is_mounted_degraded_and_the_services_run() {
     sim.degraded_only = true;
     rig.step(&sim, NOW);
     assert!(rig.run(&sim, NOW + 600).is_err());
-    assert_eq!(sim.called("mount -- /mnt/data"), 12);
+    // The unit is asked again and again, mount only once at the end.
+    assert_eq!(sim.called("systemctl start --no-block -- /mnt/data"), 12);
+    assert_eq!(sim.called("mount -- /mnt/data"), 1);
     assert_eq!(sim.called("mount -o degraded -- /mnt/data"), 1);
     // The run is concluded: the services were started again.
     assert!(!rig.bench.paths.run_marker().exists());
@@ -443,6 +453,7 @@ fn a_mount_made_twice_at_boot_is_taken_away_once() {
     assert!(mount(&sim).unwrap());
     assert_eq!(sim.called("umount"), 0);
     sim.mounts = 2;
+    sim.mounted_again.store(false, Ordering::SeqCst);
     assert!(mount(&sim).unwrap());
     assert_eq!(sim.called("umount -- /mnt/data"), 1);
 }

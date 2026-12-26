@@ -18,6 +18,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** the live logs have a full screen and lines can be tapped and copied; with them the short list of requests beside the graphic is gone.
 - **Web:** on "Security" the long lists (browsers, SSH, logins) are folded at the end; on "System" the services of the system stand last; a legend under "The last nights".
 - During the backup the login service in front of the cockpit keeps running, like the proxy: the cockpit can be opened while the services are down (V-428).
+- **Storage:** `storage mount` and `storage rejoin` mount through the systemd mount unit of the `/etc/fstab` entry, so that systemd and AXIOM cannot mount the same one on top of each other (V-439).
 
 ### Fixed
 
