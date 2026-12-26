@@ -45,7 +45,7 @@ const draw = D => {
     own && ['Space', size(own.bytes)],
     ['Restarts by itself, 7 days', num(falls('restart'))], ['Out of memory, 7 days', num(falls('memory'))],
     ...bases.map(d => [text(d.kind), [text(size(sum(d.sizes.filter(x => x[1] === ''), x => x[2]))), AX.support(d)]]),
-    updates.length > 0 && ['Open update', updates.map(v => h('div', {}, text(`${v.name} → ${v.latest} `), v.notes && h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')))],
+    updates.length > 0 && ['Open update', updates.map(v => h('div', {}, text(`${v.name} → ${v.latest} `), v.notes && h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes'), AX.ui.releaseNotes(v)))],
   ].filter(Boolean);
   const safety = [
     domains.length > 0 && ['Domains', domains.map(d => h('div', {}, text(d)))],

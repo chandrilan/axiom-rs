@@ -8,6 +8,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - After the update run `sudo axiom setup --enable-timers` once: the units of the second lock and the feed change. (V-384)
 
 ### New
+- **Web:** Open updates of watched software show the first words of the release notes, on the System page and on the page of the service. (V-388)
 - **Web:** Databases and service pages say when the support of a database version ends, and point it out half a year before. (V-388)
 - **Web:** Live logs of every container on the page of its service, read only and behind the second lock; nothing is kept. (V-384)
 - **Storage:** USB disks of a Btrfs mirror can lie on `dm-multipath`: a dropout then needs no unmount and no stop of the services; `BTRFS_REJOIN` only scrubs after a longer one, and the monitor sees a mapping without a disk and a USB disk used directly. Setup: "USB disks of a Btrfs mirror" in `docs/operations.md`. (V-395)

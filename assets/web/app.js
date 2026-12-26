@@ -27,6 +27,9 @@ const fix = (v, d) => v.toLocaleString(loc, { minimumFractionDigits: d, maximumF
 const unit = (b, base, names) => { let i = 0; while (b >= base && i < names.length - 1) { b /= base; i++ } return (b >= 100 || i === 0 ? Math.round(b) : fix(b, 1)) + ' ' + names[i] };
 const size = b => unit(b, 1000, ['B', 'KB', 'MB', 'GB', 'TB']);
 const ram = b => unit(b, 1024, ['B', 'KB', 'MB', 'GB', 'TB']);
+// What the newest version brings, before the night installs it: the first words
+// of its release notes, read on the server.
+const releaseNotes = v => v.new && v.excerpt && h('details', { class: 'notes' }, h('summary', {}, 'What is new'), h('p', { class: 'dim' }, document.createTextNode(v.excerpt)));
 // Containers are measured in percent of one core; shown is the share of the
 // whole processor.
 const ofAll = v => fix(v / (D?.cores || 1), 1) + ' %';
@@ -70,7 +73,7 @@ const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
 const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const extra = {};
 AX.on = (v, f) => (extra[v] ??= []).push(f);
-AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, symbol: n => symbol(n), view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
+AX.ui = { releaseNotes, h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, symbol: n => symbol(n), view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, night = null;
@@ -508,7 +511,7 @@ const months = () => {
 };
 const history_ = async () => { if (long_ && Date.now() / 1000 - long_.at < 1000) { months(); return long_ } try { const r = await fetch('long.json', { cache: 'no-store', redirect: 'error' }); if (r.ok) { long_ = await r.json(); months() } } catch { /* the next visit asks again */ } return long_ };
 const system = () => {
-  put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
+  put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]), releaseNotes(v))) : h('li', {}, 'No software is watched.'));
 };
 // ---- the services
 const services = () => {

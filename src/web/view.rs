@@ -188,6 +188,7 @@ fn versions(env: &Env<'_>, store: &Store) -> Result<Value> {
                 "latest": row.latest.as_ref().map(|v| &v.text),
                 "new": *status == crate::versions::Status::Update,
                 "notes": row.notes.as_ref().filter(|n| n.starts_with("https://")),
+                "excerpt": row.excerpt.as_ref().filter(|_| *status == crate::versions::Status::Update),
             })
         })
         .collect();
