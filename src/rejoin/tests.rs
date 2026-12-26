@@ -20,6 +20,8 @@ struct Sim {
     mounted_again: AtomicBool,
     busy: bool,
     mount_fails: bool,
+    /// 2: systemd mounted in the same moment.
+    mounts: usize,
     /// Only `-o degraded` works.
     degraded_only: bool,
     calls: Mutex<Vec<String>>,
@@ -31,6 +33,7 @@ impl Sim {
             mounted_again: AtomicBool::new(false),
             busy: false,
             mount_fails: false,
+            mounts: 1,
             degraded_only: false,
             calls: Mutex::new(Vec::new()),
         }
@@ -65,6 +68,7 @@ impl Runner for Sim {
             "mount -o degraded -- /mnt/data" if self.mount_fails => {
                 Ok(Output::exited(32, "", "no"))
             }
+            "findmnt -r -n -o TARGET -M /mnt/data" => ok(&"/mnt/data\n".repeat(self.mounts)),
             l if l.starts_with("mountpoint") => Ok(Output::exited(32, "", "")),
             l if l.starts_with("findmnt -n --fstab -t btrfs") => {
                 ok("/mnt/data rw,nofail\n/mnt/old noauto\n/ defaults\n")
@@ -380,4 +384,15 @@ fn a_disk_that_appears_after_a_degraded_mount_is_not_taken_for_whole() {
         rig.step(&sim, NOW + 600),
         Step::Rejoin(vec!["/dev/sdc1".to_owned()])
     );
+}
+
+#[test]
+fn a_mount_made_twice_at_boot_is_taken_away_once() {
+    let (rig, mut sim) = (Rig::new(), Sim::new());
+    let mount = |sim: &Sim| rig.with(sim, NOW, |r| mount_missing(r.env, &|_| {}));
+    assert!(mount(&sim).unwrap());
+    assert_eq!(sim.called("umount"), 0);
+    sim.mounts = 2;
+    assert!(mount(&sim).unwrap());
+    assert_eq!(sim.called("umount -- /mnt/data"), 1);
 }
