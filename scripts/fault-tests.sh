@@ -64,7 +64,9 @@ for mode in fail half kill; do
     # What the tick does within ten minutes (the job recovery-check).
     check "the recovery succeeds" run recover axiom boot recover
     check "the service runs" runs
-    check "the next backup succeeds" run next axiom backup run
+    # A case that stays broken is counted, then the marker goes, so that it
+    # does not fail every case after it.
+    check "the next backup succeeds" run next axiom backup run || rm -f /var/lib/axiom/active-run
     check "the repository is sound" run borg-check borg check "$REPO"
     # Do not let one broken state fail every case after it.
     docker compose -f "$STACK/compose.yml" up -d >/dev/null 2>&1
