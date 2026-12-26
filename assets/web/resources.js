@@ -10,8 +10,8 @@ const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], sw
 // Chart: title, unit, lines of [key, name, colour].
 const CHARTS = [
   ['cpu', 'Processor', percent, [['cpu', 'Processor', '--line1'], ['iowait', 'Waiting for disks', '--backup']], 100],
-  ['psi', 'Time spent waiting', percent, [['psi.cpu', 'For the processor', '--line1'], ['psi.mem', 'For RAM', '--needs'], ['psi.io', 'For disks', '--backup']]],
   ['mem', 'RAM', ram, [['mem.used', 'Used', '--needs'], ['mem.cache', 'Files kept in RAM', '--line2']]],
+  ['psi', 'Time spent waiting', percent, [['psi.cpu', 'For the processor', '--line1'], ['psi.mem', 'For RAM', '--needs'], ['psi.io', 'For disks', '--backup']]],
   ['swap', 'Swap', ram, [['swap.used', 'Swap used', '--rose']]],
   ['load', 'Load', v => fix(v, 2), [['load', 'Load', '--line1']]],
   ['disk', 'Disk read and written', rate, [['disk.read', 'Read', '--traffic'], ['disk.write', 'Written', '--backup']]],
@@ -25,6 +25,25 @@ const CHARTS = [
   ['req', 'Requests', v => num(Math.round(v)), [['req', 'Requests', '--traffic'], ['req.bad', 'Failed', '--bad']]],
   ['slow', 'Slowest 5 % of answers', v => num(Math.round(v)) + ' ms', [['req.slow', 'Slowest 5 % of answers', '--needs']]],
 ];
+// What a chart shows, behind its question mark.
+const HELP = {
+  cpu: 'How much of all processor cores is at work. "Waiting for disks" is time in which a core had nothing to do but wait for a disk.',
+  mem: 'RAM in use by programs. "Files kept in RAM" speeds up reading and is given back as soon as a program needs it: it counts as free.',
+  psi: 'The share of the time in which at least one program had to wait: for a free core, for RAM, or for a disk. Near 0 % is good; steady high values mean that resource is too small or too slow.',
+  swap: 'RAM contents moved out to disk. A little is normal; if it grows and waiting for RAM rises, there is too little RAM.',
+  load: 'How many tasks run or wait for a core or a disk, on average. Above the number of cores, tasks queue up.',
+  disk: 'What all disks together read and write per second.',
+  busy: 'The share of the time the busiest disk was working. Near 100 % it is the bottleneck.',
+  wait: 'How long one read or write takes on the slowest disk, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
+  net: 'What goes through the network cards of the server: to the internet and the home network. Traffic between containers is not in it.',
+  temp: 'The hottest sensor of the processor and of the disks.',
+  sensors: 'Every temperature sensor the hardware reports.',
+  fans: 'Turns per minute of every fan the hardware reports.',
+  req: 'Requests to the reverse proxy, and how many of them failed.',
+  slow: '95 of 100 answers were faster than this.',
+};
+// The charts whose explanation is open.
+const asked = new Set();
 // The short ranges, in values of five seconds.
 const SHORT = { m1: 12, m10: 120, m30: 360, hour: 720 };
 // What a value of five seconds holds behind its time, then every container.
@@ -148,7 +167,6 @@ const compare = (v, back) => {
 const events = v => {
   const D = AX.ui.data(), T = D?.trouble, end = v.start + v.n * v.step, inside = (a, b) => b > v.start && a < end;
   return [
-    ...(T?.list || []).filter(r => r[4] === null && inside(r[1], r[2] ?? D.at)).map(r => [r[1], r[2] ?? D.at, r[3], 'var(--bad)']),
     ...(T?.updates || []).filter(u => inside(u.at, u.at + 1)).map(u => [u.at, u.at, tr('Update'), 'var(--needs)']),
     ...(D?.server.falls || []).filter(f => inside(f[6], f[6] + 1)).map(f => [f[6], f[6], f[0] + ' ' + tr(f[2] === 'memory' ? 'ran out of memory' : 'was started again'), 'var(--warn)']),
   ];
@@ -232,8 +250,9 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const legend = !single && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
   const tip = areas.length > 0 && h('div', { class: 'rtip', hidden: true });
+  const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), now, full), legend, h('div', { class: 'rbox' }, svg, tip), foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), now, why, full), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     // A gap in the measurements is a gap in the line.
@@ -275,6 +294,10 @@ const chart = (v, [id, title, unit, lines, top]) => {
       values.forEach((e, n) => { e.textContent = text(value(all[n])) });
       // A sum of its own beside the title, where there is no legend for it.
       now.textContent = single ? text(value(all[0])) : areas.length && BOTH[id] ? text(value(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null))) : '';
+      if (id === 'mem') {
+        const size = value(v.avg['mem.all'] || []), used = value(v.avg['mem.used'] || []);
+        if (size && used !== null && used !== undefined) now.textContent = tr`${ram(used)} of ${ram(size)} used · ${ram(size - used)} free`;
+      }
       const at = i === null ? [] : [...marks, ...happened].filter(m => m[0] < v.start + (i + 1) * v.step && m[1] >= v.start + i * v.step).map(m => m[2]);
       const main = shown[0], peaks = main ? known(v.max[main[0]] || v.avg[main[0]]) : areas.at(-1).high;
       const average = main ? middle(v.avg[main[0]]) : middle(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null));
@@ -289,7 +312,6 @@ const chart = (v, [id, title, unit, lines, top]) => {
     const programs = host && id !== 'swap' ? users(v, k, 'host').map(x => [x.name, x.line[i]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5) : [];
     // Of the RAM of the server, or else of what the containers take together.
     const total = id === 'mem' ? v.avg['mem.all']?.[i] : null, all = sum(list, x => x[1]), of = total || all;
-    tip.classList.toggle('many', list.length > 10);
     tip.replaceChildren(h('b', {}, when(v, i) + ' · ' + unit(all) + (total ? ` (${percent(all / total * 100)})` : '')),
       h('ul', {}, list.map(([name, x]) => h('li', {}, h('i', { css: { background: name === null ? 'var(--gone)' : colour(name) } }), h('span', {}, document.createTextNode(name === null ? tr('Host') : label(name, show))), h('em', {}, unit(x)), h('small', {}, of ? percent(x / of * 100) : '')))),
       ...(programs.length ? [h('b', {}, tr('Programs on the host')), h('ul', {}, programs.map(([name, x]) => h('li', {}, h('i'), h('span', {}, document.createTextNode(name)), h('em', {}, unit(x)), h('small', {}, of ? percent(x / of * 100) : ''))))] : []));
@@ -376,6 +398,7 @@ const load = async () => {
 AX.on('resources', () => { paint(); load() });
 $('resrank').addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if (!b) return; chosen = chosen === b.dataset.r ? '' : b.dataset.r; paint(); address() });
 $('resrange').addEventListener('click', () => { load(); address() });
+for (const id of ['rescharts', 'bigbody']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-help]'); if (b) { if (!asked.delete(b.dataset.help)) asked.add(b.dataset.help); paint() } });
 $('rescharts').addEventListener('click', e => { const b = e.target.closest('button[data-big]'); if (!b) return; big = [b.dataset.big]; $('bigdlg').showModal(); paint() });
 $('bigrange').addEventListener('click', () => { load(); address() });
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
