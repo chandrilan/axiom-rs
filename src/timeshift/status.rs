@@ -33,7 +33,7 @@ pub fn status(
 ) -> Result<()> {
     let paths = env.paths;
     let mut report = String::new();
-    if settings.enabled(paths, installed) {
+    if settings.enabled(paths, installed, false) {
         report.push_str("nightly-snapshot: on\n");
     } else {
         report.push_str("nightly-snapshot: off (TIMESHIFT_ENABLED or timeshift not installed)\n");
@@ -72,8 +72,7 @@ pub fn status(
             "stale-mount: {mount} (the Timeshift process is gone; the next snapshot step releases it)"
         );
     }
-    let root = super::layout(env, settings);
-    match super::snapshots(env, settings, root.is_some()) {
+    match super::read_snapshots(&settings.snapshot_dir) {
         Ok(found) => {
             // A directory without a readable info.json is what a crashed or
             // interrupted Timeshift run leaves; Timeshift does not list it,
@@ -103,7 +102,7 @@ pub fn status(
             );
         }
     }
-    let found = super::deviations(paths, settings, root.as_ref());
+    let found = super::deviations(paths, settings);
     if found.is_empty() {
         report.push_str("deviations: none\n");
     } else {

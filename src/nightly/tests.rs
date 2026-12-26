@@ -366,7 +366,7 @@ fn a_failed_timeshift_step_alerts_at_once_but_the_night_stays_ok() {
         (sent[0].0, sent[0].1.as_str()),
         (
             Level::Alert(crate::notify::Why::DataAtRisk),
-            "AXIOM Timeshift snapshot failed"
+            "AXIOM system snapshot failed"
         )
     );
     assert_eq!(
@@ -394,7 +394,7 @@ fn a_failed_cleanup_with_a_snapshot_alerts_on_the_third_night_and_without_reason
         0
     });
     rig.nightly(true).run().unwrap();
-    let title = "AXIOM Timeshift cleanup failed";
+    let title = "AXIOM system snapshot cleanup failed";
     assert!(rig.bench.notify.sent().iter().all(|m| m.1 != title));
     let file = rig.bench.paths.state_dir().join("streaks");
     let line = std::fs::read_to_string(&file).unwrap();

@@ -682,9 +682,10 @@ fn command_exists(ctx: &Ctx, name: &str) -> bool {
     })
 }
 
-fn timeshift_enabled(ctx: &Ctx) -> bool {
+fn timeshift_enabled(ctx: &Ctx, btrfs: bool) -> bool {
     match ctx.options.timeshift_enabled {
         Some(flag) => flag,
+        None if btrfs => true,
         None => {
             command_exists(ctx, "timeshift")
                 && ctx
@@ -714,27 +715,19 @@ fn snapshot_epoch(ctx: &Ctx, name: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_second)
 }
 
-/// Timeshift works in Btrfs mode (V-383).
-fn btrfs_snapshots(ctx: &Ctx) -> bool {
-    fs::read_to_string(ctx.paths.timeshift_conf())
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .is_some_and(|v| v.get("btrfs_mode").and_then(serde_json::Value::as_str) == Some("true"))
-}
-
-/// Btrfs snapshots lie on a file system that is only mounted while Timeshift
-/// runs: the marker of the last checked one stands in.
+/// With Btrfs on `/` AXIOM takes the snapshots itself (V-397); they lie beside
+/// `@`, which is not mounted: the marker of the last one stands in.
 fn btrfs_snapshot_age(ctx: &Ctx, key: &str) -> CheckResult {
     let file = state_file(&ctx.paths, crate::timeshift::MARKER);
     let Some(at) = crate::kv::epoch(&file, "finished_at") else {
-        return CheckResult::not_yet(key, "no Timeshift snapshot has been recorded yet");
+        return CheckResult::not_yet(key, "no system snapshot has been recorded yet");
     };
     let age = ctx.now - at.max(pause_end(ctx, "nightly"));
     if age > ctx.options.limits.backup_max_hours * 3600 && !paused(ctx, "nightly") {
         CheckResult::fail_now(
             key,
             &format!(
-                "the newest Timeshift snapshot is {} h old (limit {} h)",
+                "the newest system snapshot is {} h old (limit {} h)",
                 age / 3600,
                 ctx.options.limits.backup_max_hours
             ),
@@ -746,10 +739,11 @@ fn btrfs_snapshot_age(ctx: &Ctx, key: &str) -> CheckResult {
 
 pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "backup:timeshift";
-    if !timeshift_enabled(ctx) {
+    let btrfs = crate::btrfs::root_layout(ctx.runner.as_ref()).is_some();
+    if !timeshift_enabled(ctx, btrfs) {
         return Vec::new();
     }
-    if btrfs_snapshots(ctx) {
+    if btrfs {
         return vec![btrfs_snapshot_age(ctx, key)];
     }
     let dir = ctx

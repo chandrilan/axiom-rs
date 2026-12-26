@@ -65,6 +65,7 @@ pub mod stateview;
 pub mod storage;
 pub mod streak;
 pub mod systemdisk;
+pub mod systemsnap;
 pub mod tick;
 pub mod timefmt;
 pub mod timeshift;

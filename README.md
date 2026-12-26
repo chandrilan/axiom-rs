@@ -80,7 +80,7 @@ flowchart LR
 
 - **Recover** an interrupted previous run, if there is one.
 - **Pull** the new container images and keep the current ones for rollback.
-- **Back up** every service, then Nextcloud AIO and an optional Timeshift snapshot.
+- **Back up** every service, then Nextcloud AIO and a system snapshot (Btrfs, else Timeshift, optional).
 - **Update** apt and Compose, verify containers and endpoints, roll back failed images.
 
 A failed step does not stop the others.
@@ -103,7 +103,7 @@ A failed step does not stop the others.
 | Nextcloud | AIO is supported and expected; without it set `AIO_ENABLED = false` |
 | Notifications | At least one of Matrix, mail or ntfy |
 | Off-site | Raspberry Pi with a Btrfs disk, pulling over SSH |
-| Snapshots | Timeshift, optional |
+| Snapshots | own ones with a way back on a Btrfs root, else Timeshift (optional) |
 
 ## Installation
 

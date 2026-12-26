@@ -7,7 +7,7 @@ Everything lives in `/etc/axiom/` (root, mode 0700 and 0600, no symlinks):
 | `config.toml` | settings and lists (backup targets, Compose projects, URLs, monitor) |
 | `secrets.toml` | secrets; never shown in logs or messages |
 | `schedule.conf` | changed schedules (only deviations from the default) |
-| `timeshift-excludes.list` | exclude patterns for Timeshift; `axiom setup` creates it with defaults if missing and never overwrites it |
+| `timeshift-excludes.list` | exclude patterns for Timeshift, and what `axiom snapshot rollback` keeps as it is; `axiom setup` creates it with defaults if missing and never overwrites it |
 
 Numbers are TOML integers, yes/no values are TOML booleans, an empty string counts as "not set".
 
@@ -106,7 +106,7 @@ Empty or missing means default. Ranges are checked by `axiom check --config`.
 | Borg | `BORG_RESTORE_SAMPLE` (yes) |
 | Nextcloud AIO | `AIO_ENABLED` (yes), see [Without Nextcloud AIO](#without-nextcloud-aio); `AIO_OWN_BACKUP` (no): AXIOM backs up AIO itself, only after your own test restore, see [operations](operations.md#axioms-own-backup-of-nextcloud-aio) |
 | Timeshift | `TIMESHIFT_ENABLED` (empty: yes if `/etc/timeshift/timeshift.json` exists), `TIMESHIFT_SNAPSHOT_DIR` (`timeshift/snapshots` on the backup disk), `TIMESHIFT_MIN_FREE_GIB` (20), `TIMESHIFT_CREATE_LIMIT_MINUTES` (60; 5–360), `TIMESHIFT_KEEP_DAILY` (3, at least 1), `TIMESHIFT_KEEP_WEEKLY` (0), `TIMESHIFT_RETRY_PAUSES` (`"60,300,900"`: seconds before the 2nd, 3rd, 4th try of `timeshift --create`, at most six values from 1 to 7200) |
-| Timeshift mode | If `/` is the Btrfs subvolume `@`, Timeshift is switched to its Btrfs mode by itself (snapshots on the system disk, no exclude list); `TIMESHIFT_MODE = "rsync"` keeps the rsync snapshots |
+| System snapshots | With `/` on the Btrfs subvolume `@` AXIOM takes them itself and Timeshift is not used: three are kept, `TIMESHIFT_ENABLED = false` switches them off, `TIMESHIFT_MIN_FREE_GIB` does not apply ([going back](operations.md#back-after-a-broken-update-root-on-btrfs)); the other `TIMESHIFT_*` keys are for systems without it |
 | Services | `ADMIN_USER` |
 | Self-update | `GITHUB_TOKEN` (secret), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
 | Tick | `TICK_SYSTEMD_SCOPE` (on; jobs run in their own `systemd-run --scope`) |

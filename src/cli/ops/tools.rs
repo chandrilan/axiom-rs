@@ -100,8 +100,11 @@ pub(in crate::cli) fn dry_run(
                 .map_err(|e| e.message().to_owned());
             facts.skip = crate::nightly::skipped_steps(services.config.text("NIGHTLY_SKIP"));
             facts.timeshift = Some(
-                crate::timeshift::Settings::from_config(&services.config, paths)
-                    .enabled(paths, has_tool("timeshift")),
+                crate::timeshift::Settings::from_config(&services.config, paths).enabled(
+                    paths,
+                    has_tool("timeshift"),
+                    crate::btrfs::root_layout(services.runner.as_ref()).is_some(),
+                ),
             );
             let (set, _) =
                 crate::apps::weekday(services.config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY"));

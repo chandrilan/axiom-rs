@@ -500,7 +500,12 @@ pub fn recovery_kit_warning(confirmed: Option<&str>, today: jiff::civil::Date) -
 /// `axiom check`: everything that must be in place before the first run;
 /// changes nothing. `tool_missing` answers whether a program is absent.
 #[must_use]
-pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool) -> Report {
+pub fn check(
+    paths: &Paths,
+    config: &Config,
+    tool_missing: &dyn Fn(&str) -> bool,
+    btrfs_root: bool,
+) -> Report {
     let mut report = Report::default();
     for dir in [paths.state_dir(), paths.log_dir(), paths.run_dir()] {
         if !dir.is_dir() {
@@ -556,7 +561,9 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
     }
     let timeshift_wanted = config
         .flag("TIMESHIFT_ENABLED")
-        .unwrap_or_else(|| paths.timeshift_conf().is_file());
+        .unwrap_or_else(|| paths.timeshift_conf().is_file())
+        // With Btrfs on `/` AXIOM needs no Timeshift (V-397).
+        && !btrfs_root;
     for tool in SERVICE_USEFUL
         .into_iter()
         .filter(|_| roles.has(Role::Service))

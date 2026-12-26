@@ -11,6 +11,7 @@ on:
       - src/systemdisk.rs
       - src/systemdisk/**
       - src/snapshot.rs
+      - src/systemsnap.rs
       - scripts/restore-tests.py
       - .github/workflows/restore-tests.yml
   schedule:

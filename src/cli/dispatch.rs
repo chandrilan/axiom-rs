@@ -55,6 +55,7 @@ pub(super) fn dispatch(
     if let [name] = words.as_slice()
         && let Some(sub) = match *name {
             "aio" | "timeshift" => Some("status"),
+            "snapshot" => Some("list"),
             "reboot" => Some("evaluate"),
             "updates" => Some(if pi_only { "simulate" } else { "check" }),
             _ => None,
@@ -507,6 +508,20 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
+        ["snapshot", rest @ ..]
+            if !matches!(
+                rest,
+                [] | ["list" | "create"] | ["rollback", _] | ["rollback", _, "--yes"]
+            ) =>
+        {
+            wrong_usage(err, "snapshot", rest)
+        }
+        ["snapshot", rest @ ..] => finish(
+            err,
+            with_root(paths, owner, debug, clock, |services| {
+                ops::snapshot_command(services, paths, clock, rest, out)
+            }),
+        ),
         ["timeshift", rest @ ..]
             if !matches!(
                 rest,
@@ -755,6 +770,7 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["apps", "update", ..] => "apps-update".to_owned(),
         ["boot", "recover"] => "boot-recover".to_owned(),
         ["timeshift", sub @ ("snapshot" | "setup"), ..] => format!("timeshift-{sub}"),
+        ["snapshot", sub @ ("create" | "rollback"), ..] => format!("snapshot-{sub}"),
         ["config", "sync"] => "config-sync".to_owned(),
         ["backup", "check", ..] => "borg-check".to_owned(),
         ["web", "enroll", ..] => "web-enroll".to_owned(),

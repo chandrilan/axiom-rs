@@ -327,6 +327,46 @@ pub(in crate::cli) fn apt_command(
     })?
 }
 
+/// `axiom snapshot list|create|rollback NAME [--yes]`: the way back of the
+/// system (V-397). Without Btrfs on `/` there is only Timeshift.
+pub(in crate::cli) fn snapshot_command(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    words: &[&str],
+    out: &mut dyn Write,
+) -> Result<()> {
+    let Some(root) = crate::btrfs::root_layout(services.runner.as_ref()) else {
+        return Err(Error::failure(
+            "/ is not the Btrfs subvolume @; here Timeshift is the way back ('axiom timeshift status').",
+        ));
+    };
+    with_env(services, paths, clock, |env| {
+        let locks = Locks::open(paths.lock_dir())?;
+        let lock = || {
+            locks.maintenance()?.ok_or_else(|| {
+                Error::busy("Another AXIOM maintenance run is active; nothing was done.")
+            })
+        };
+        match words {
+            [] | ["list"] => crate::systemsnap::list(env, &root, out),
+            ["create"] => crate::systemsnap::snapshot(env, &root, &lock()?).map(drop),
+            ["rollback", name, rest @ ..] => crate::systemsnap::rollback(
+                env,
+                &root,
+                name,
+                rest == ["--yes"],
+                &mut std::io::stdin().lock(),
+                out,
+                &lock()?,
+            ),
+            _ => Err(Error::usage(
+                "Usage: axiom snapshot list|create|rollback NAME",
+            )),
+        }
+    })?
+}
+
 /// `axiom timeshift snapshot|status|setup [--dry-run|--restore FILE]|remove-incomplete NAME`.
 pub(in crate::cli) fn timeshift_command(
     services: &Services,
@@ -358,7 +398,11 @@ pub(in crate::cli) fn timeshift_command(
         Action::Setup(_) => &["jq", "diff", "timeshift"],
         Action::Status | Action::RemoveIncomplete(_) => &[],
     };
-    crate::exec::require_tools(PRODUCTION_PATH, tools)?;
+    // With Btrfs on `/` AXIOM takes the snapshots itself (V-397).
+    let btrfs = crate::btrfs::root_layout(services.runner.as_ref());
+    if btrfs.is_none() {
+        crate::exec::require_tools(PRODUCTION_PATH, tools)?;
+    }
     with_env(services, paths, clock, |env| {
         let settings = timeshift::Settings::from_config(&services.config, paths);
         let locks = Locks::open(paths.lock_dir())?;
@@ -369,6 +413,18 @@ pub(in crate::cli) fn timeshift_command(
                 ))
             })
         };
+        if let Some(root) = &btrfs {
+            return match action {
+                Action::Snapshot => {
+                    let held = lock("the system snapshot")?;
+                    crate::systemsnap::snapshot(env, root, &held).map(drop)
+                }
+                Action::Status => crate::systemsnap::list(env, root, out),
+                Action::Setup(_) | Action::RemoveIncomplete(_) => Err(Error::failure(
+                    "/ is on Btrfs: AXIOM takes the system snapshots itself and Timeshift is not used ('axiom snapshot list').",
+                )),
+            };
+        }
         match action {
             Action::Snapshot => {
                 let held = lock("the Timeshift snapshot")?;

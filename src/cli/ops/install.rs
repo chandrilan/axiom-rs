@@ -94,7 +94,8 @@ pub(in crate::cli) fn config_sync(
 /// `axiom check`: prints every problem; failure if there is an error.
 pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Write) -> Result<()> {
     let missing = |tool: &str| crate::exec::require_tools(PRODUCTION_PATH, &[tool]).is_err();
-    let report = crate::setup::check(paths, &services.config, &missing);
+    let btrfs = crate::btrfs::root_layout(services.runner.as_ref()).is_some();
+    let report = crate::setup::check(paths, &services.config, &missing, btrfs);
     for warning in &report.warnings {
         services.logger.warn(warning);
     }

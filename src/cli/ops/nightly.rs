@@ -166,8 +166,11 @@ pub(in crate::cli) fn nightly_run(
         .text("HOSTNAME")
         .unwrap_or_default()
         .to_owned();
-    let timeshift = crate::timeshift::Settings::from_config(&services.config, paths)
-        .enabled(paths, has_tool("timeshift"));
+    let timeshift = crate::timeshift::Settings::from_config(&services.config, paths).enabled(
+        paths,
+        has_tool("timeshift"),
+        crate::btrfs::root_layout(services.runner.as_ref()).is_some(),
+    );
     let steps = SystemSteps { debug };
     let now = || Timestamp::now().as_second();
     let after = || {

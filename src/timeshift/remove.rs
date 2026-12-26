@@ -42,15 +42,6 @@ pub fn remove_incomplete(
             "{name} has a readable info.json: it is a real snapshot. Remove it with 'timeshift --delete --snapshot {name}'."
         )));
     }
-    let btrfs = std::fs::read_to_string(env.paths.timeshift_conf())
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .is_some_and(|v| v.get("btrfs_mode").and_then(serde_json::Value::as_str) == Some("true"));
-    if btrfs {
-        return Err(Error::failure(
-            "Timeshift works in Btrfs mode: its snapshots are subvolumes; remove this one with 'btrfs subvolume delete'.",
-        ));
-    }
     let dir = settings.snapshot_dir.join(name);
     let shown = dir.display().to_string();
     let mounts = std::fs::read_to_string(env.paths.proc_dir().join("mounts")).unwrap_or_default();

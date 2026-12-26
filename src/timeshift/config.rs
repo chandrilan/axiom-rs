@@ -2,7 +2,6 @@
 //! `axiom timeshift setup [--dry-run | --restore FILE]`.
 
 use super::{LIST_COMMAND_LIMIT, Settings, read_snapshots};
-use crate::btrfs::Root;
 use crate::error::{Error, Result};
 use crate::exec::{Command, LogOptions, run_logged};
 use crate::fsutil;
@@ -59,24 +58,8 @@ pub fn desired(
     current: &Map<String, Value>,
     list: &str,
     settings: &Settings,
-    root: Option<&Root>,
 ) -> Result<Map<String, Value>> {
     let mut map = current.clone();
-    // V-383: a system on `@` is snapshotted by Btrfs itself, on its own disk.
-    if let Some(root) = root {
-        map.insert("btrfs_mode".to_owned(), string_of("true"));
-        map.insert("backup_device_uuid".to_owned(), string_of(&root.uuid));
-        map.insert("parent_device_uuid".to_owned(), string_of(""));
-        for key in [
-            "include_btrfs_home_for_backup",
-            "include_btrfs_home_for_restore",
-        ] {
-            map.insert(
-                key.to_owned(),
-                string_of(if root.home { "true" } else { "false" }),
-            );
-        }
-    }
     for key in SCHEDULES {
         map.insert(key.to_owned(), string_of("false"));
     }
@@ -131,7 +114,7 @@ fn read_object(path: &Path) -> Option<Map<String, Value>> {
 
 /// Where the live configuration differs from AXIOM's.
 #[must_use]
-pub fn deviations(paths: &Paths, settings: &Settings, root: Option<&Root>) -> Vec<String> {
+pub fn deviations(paths: &Paths, settings: &Settings) -> Vec<String> {
     let conf = paths.timeshift_conf();
     if !conf.exists() {
         return vec![format!("{} is missing", conf.display())];
@@ -164,22 +147,7 @@ pub fn deviations(paths: &Paths, settings: &Settings, root: Option<&Root>) -> Ve
     if current.is_none() || text("count_weekly", "") != settings.keep_weekly.to_string() {
         found.push(format!("count_weekly is not {}", settings.keep_weekly));
     }
-    if let Some(root) = root {
-        if text("btrfs_mode", "") != "true" || text("backup_device_uuid", "") != root.uuid {
-            found.push("btrfs_mode is off although / is Btrfs".to_owned());
-        }
-        // What a rollback of `@` must not take back.
-        for dir in KEPT_APART {
-            if is_part_of_its_parent(&paths.root().join(dir)) {
-                found.push(format!(
-                    "/{dir} is no subvolume of its own: a rollback would reset it"
-                ));
-            }
-        }
-    }
-    // Btrfs snapshots know no exclude list.
     let missing = match (&current, fs::read_to_string(excludes_list(paths))) {
-        _ if root.is_some() => String::new(),
         (Some(map), Ok(list)) => {
             let have: Vec<String> = match map.get("exclude") {
                 Some(Value::Array(items)) => items
@@ -209,15 +177,6 @@ pub fn deviations(paths: &Paths, settings: &Settings, root: Option<&Root>) -> Ve
     found
 }
 
-const KEPT_APART: [&str; 3] = ["var/lib/docker", "var/lib/axiom", "var/log"];
-
-/// An existing folder that is not the top of a Btrfs subvolume (those have
-/// the inode 256).
-fn is_part_of_its_parent(dir: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    fs::metadata(dir).is_ok_and(|m| m.is_dir() && m.ino() != 256)
-}
-
 /// What `axiom timeshift setup` does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SetupMode {
@@ -230,7 +189,7 @@ pub enum SetupMode {
 }
 
 /// Checks shared by every mode: the files must be there and valid.
-fn preconditions(paths: &Paths, root: Option<&Root>) -> Result<Map<String, Value>> {
+fn preconditions(paths: &Paths) -> Result<Map<String, Value>> {
     let conf = paths.timeshift_conf();
     let is_file = fs::symlink_metadata(&conf).is_ok_and(|m| m.is_file());
     if !is_file {
@@ -240,7 +199,7 @@ fn preconditions(paths: &Paths, root: Option<&Root>) -> Result<Map<String, Value
         )));
     }
     let list = excludes_list(paths);
-    if root.is_none() && !list.is_file() {
+    if !list.is_file() {
         return Err(Error::config(format!("{} is missing.", list.display())));
     }
     read_object(&conf).ok_or_else(|| {
@@ -297,13 +256,12 @@ pub fn setup(
     out: &mut dyn Write,
 ) -> Result<()> {
     let paths = env.paths;
-    let root = super::layout(env, settings);
-    let current = preconditions(paths, root.as_ref())?;
+    let current = preconditions(paths)?;
     let conf = paths.timeshift_conf();
     if let SetupMode::Restore(file) = mode {
         return restore(env, file, lock.ok_or_else(missing_lock)?);
     }
-    let wanted = wanted(env, settings, &current, root.as_ref())?;
+    let wanted = wanted(env, settings, &current)?;
     if *mode == SetupMode::DryRun {
         let temp = Temp::create(&paths.run_dir(), &wanted)?;
         let shown = conf.display().to_string();
@@ -333,49 +291,13 @@ pub fn setup(
         return Ok(());
     }
     let lock = lock.ok_or_else(missing_lock)?;
-    apply(
-        env,
-        settings,
-        &conf,
-        wanted.as_bytes(),
-        root.is_some(),
-        lock,
-    )
+    apply(env, settings, &conf, wanted.as_bytes(), lock)
 }
 
-fn wanted(
-    env: &Env<'_>,
-    settings: &Settings,
-    current: &Map<String, Value>,
-    root: Option<&Root>,
-) -> Result<String> {
-    let list = fs::read_to_string(excludes_list(env.paths));
-    let list = match list {
-        Ok(list) => list,
-        Err(_) if root.is_some() => String::new(),
-        Err(_) => return Err(Error::failure("Cannot build the Timeshift configuration.")),
-    };
-    render(&desired(current, &list, settings, root)?)
-}
-
-/// The nightly step switches a system on `@` to the Btrfs mode by itself
-/// (V-383), with the same copy of the old file as `setup`.
-pub(super) fn follow_layout(
-    env: &Env<'_>,
-    settings: &Settings,
-    root: &Root,
-    lock: &MaintenanceLock,
-) -> Result<()> {
-    let conf = env.paths.timeshift_conf();
-    let current = preconditions(env.paths, Some(root))?;
-    let is = |key: &str, value: &str| current.get(key).and_then(Value::as_str) == Some(value);
-    if is("btrfs_mode", "true") && is("backup_device_uuid", &root.uuid) {
-        return Ok(());
-    }
-    env.logger
-        .info("The system is on Btrfs: Timeshift is switched to its Btrfs mode.");
-    let wanted = wanted(env, settings, &current, Some(root))?;
-    apply(env, settings, &conf, wanted.as_bytes(), true, lock)
+fn wanted(env: &Env<'_>, settings: &Settings, current: &Map<String, Value>) -> Result<String> {
+    let list = fs::read_to_string(excludes_list(env.paths))
+        .map_err(|_| Error::failure("Cannot build the Timeshift configuration."))?;
+    render(&desired(current, &list, settings)?)
 }
 
 fn missing_lock() -> Error {
@@ -387,7 +309,6 @@ fn apply(
     settings: &Settings,
     conf: &Path,
     wanted: &[u8],
-    btrfs: bool,
     _lock: &MaintenanceLock,
 ) -> Result<()> {
     let paths = env.paths;
@@ -454,11 +375,7 @@ fn apply(
         })?;
     // An unreadable snapshot directory is not "no snapshots" (V-069): status
     // 1 only excuses a directory that was read and is empty.
-    let snapshots = if btrfs {
-        Ok(super::parse_list(&output.stdout))
-    } else {
-        read_snapshots(&settings.snapshot_dir)
-    };
+    let snapshots = read_snapshots(&settings.snapshot_dir);
     let code = super::status_number(&output);
     let empty = matches!(&snapshots, Ok(found) if found.is_empty());
     if code != 0 && !(code == 1 && empty) {

@@ -23,7 +23,7 @@ Order:
 1. `pull`: fetch the container images of all running Compose projects (except `[updates] exclude`) and keep the old images as rollback tags; if the pull fails, everything stays as it is (no container update tonight), the backup still runs
 2. `backup`: local Borg backup (per service); the restart of the services afterwards already uses the fetched images
 3. `aio-backup`: the Nextcloud AIO daily backup, a step of its own (not with `AIO_OWN_BACKUP`: then AIO is part of `backup`, see [below](#axioms-own-backup-of-nextcloud-aio))
-4. `timeshift`: snapshot (only if active)
+4. `timeshift`: system snapshot (with Btrfs on `/` AXIOM's own, else Timeshift if active)
 5. `updates`: apt, then `docker compose up -d` for all projects, a check of containers and endpoints, image rollback on errors (never data); the policy demands a confirmed backup; last the Nextcloud apps on their weekday: if that update did not go through, it is repeated every following night until it works; a failure is only a warning
 6. `reboot`: decision; if necessary and safe, a restart followed by recovery
 
@@ -133,6 +133,18 @@ AIO is left alone, with an alert, while its own daily backup is switched on or a
 5. Only then set `AIO_OWN_BACKUP = true` in `/etc/axiom/config.toml`.
 
 Back: set it to `false`; the night uses AIO's daily backup again.
+
+## Back after a broken update (root on Btrfs)
+
+With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps three; Timeshift is not used and can be removed (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
+
+```sh
+sudo axiom snapshot list
+sudo axiom snapshot rollback 2026-12-26_03-04-05   # asks for the name once more
+sudo systemctl reboot
+```
+
+Only the system goes back. What stays as it is now: subvolumes below `/`, `/home`, `/root`, `/opt/docker`, the data of Docker and containerd, `/var/log`, AXIOM's state, the backup targets outside `/etc` and `/usr`, and the paths in `timeshift-excludes.list`; the command lists them before it asks. Docker is stopped for it and starts again with the restart. The system as it was stays as `replaced-…` for a week and can be named for `rollback` like a snapshot. Go back and restart at once: what the running system writes in between to places that are not kept is lost. A `/boot` of its own is not turned back. If the system does not start at all, this command cannot be run: restore it from a live system (next section).
 
 ## Restore the system (root on Btrfs)
 

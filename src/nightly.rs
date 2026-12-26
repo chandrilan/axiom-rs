@@ -38,7 +38,7 @@ pub enum Condition {
     Always,
     /// A run marker of an unfinished run exists.
     RunMarkerPresent,
-    /// Timeshift is enabled and installed.
+    /// The system snapshot is on (Btrfs on `/`, or Timeshift).
     TimeshiftEnabled,
     /// Nextcloud AIO runs on this machine (`AIO_ENABLED`, V-298).
     AioEnabled,
@@ -533,12 +533,12 @@ impl Nightly<'_> {
             );
             if level.is_alert() {
                 self.step_notify
-                    .notify(level, "AXIOM Timeshift cleanup failed", &text, None);
+                    .notify(level, "AXIOM system snapshot cleanup failed", &text, None);
             }
         } else {
             self.step_notify.notify(
                 Level::Alert(Why::DataAtRisk),
-                "AXIOM Timeshift snapshot failed",
+                "AXIOM system snapshot failed",
                 &format!(
                     "{} The updates run now without a fresh way back; 'axiom timeshift status' shows the snapshots.", crate::error::sentence(&reason)
                 ),

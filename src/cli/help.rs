@@ -323,10 +323,26 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom restart aio"]
     ),
     command!(
+        "snapshot",
+        "BACKUP AND SNAPSHOTS",
+        SERVER,
+        "System snapshots and way back (Btrfs on /)",
+        [
+            ("", "Same as 'snapshot list'"),
+            ("list", "The snapshots, and the systems that were replaced"),
+            ("create", "Create a snapshot now and prune old ones"),
+            (
+                "rollback NAME [--yes]",
+                "Go back to it at the next restart; data stays"
+            )
+        ],
+        ["sudo axiom snapshot list"]
+    ),
+    command!(
         "timeshift",
         "BACKUP AND SNAPSHOTS",
         SERVER,
-        "System snapshots",
+        "Timeshift snapshots (no Btrfs on /)",
         [
             ("", "Same as 'timeshift status'"),
             ("status", "Device, snapshots and deviations"),

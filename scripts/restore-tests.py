@@ -5,7 +5,8 @@ A real Debian on a Btrfs root makes a backup with AXIOM. A live system then
 restores it with `axiom restore system` onto an empty disk, and that disk has
 to start by the firmware alone, with everything on it. Once from Borg after a
 total loss, once from Borg with the data disk left, and once from the copy on
-the data disk (V-421).
+the data disk (V-421). Before that the running server goes back to a system
+snapshot (V-397).
 
 Needs root (loop mount, chroot), qemu-system-x86, qemu-utils, ovmf, fdisk,
 and /dev/kvm to be quick (without it an hour or more).
@@ -147,6 +148,30 @@ server)
   check "there is an archive of the system" grep -q -- -system-disk <(borg list --short $BACKUP/server-backup/borg)
   # What happens after the backup: on the data disk it must survive.
   echo newer >$DATA/photos/after-the-backup
+  done_ ;;
+rollback)
+  # The way back after a broken update (V-397).
+  echo old >/etc/marker.system
+  run "a system snapshot" axiom snapshot create
+  NAME=$(axiom snapshot list | sed -n 's/^  \([0-9].*\)/\1/p' | tail -n 1)
+  check "it is listed" test -n "$NAME"
+  echo new >/etc/marker.system
+  mkdir -p /var/lib/docker
+  echo new >/opt/docker/web/data/after; echo new >/var/lib/docker/after; echo new >/var/lib/machines-test/after
+  if axiom snapshot rollback "$NAME" <<<"$NAME" >/tmp/back.log 2>&1; then ok "going back succeeds"; else bad "going back succeeds"; fi
+  show </tmp/back.log
+  done_ ;;
+check-rollback)
+  check "it runs on the subvolume @" grep -q '\[/@\]' <(findmnt -no SOURCE /)
+  check "the system is the old one" grep -q old /etc/marker.system
+  check "data of a service is kept" grep -q new /opt/docker/web/data/after
+  check "data of Docker is kept" grep -q new /var/lib/docker/after
+  check "the nested subvolume is one still" btrfs subvolume show /var/lib/machines-test
+  check "with what was written to it" grep -q new /var/lib/machines-test/after
+  check "the swap file is in use" grep -q /swap/file /proc/swaps
+  check "every file of before is back" diff <(files | grep -v /after) $SUMS
+  check "the replaced system is listed" grep -q replaced- <(axiom snapshot list)
+  run "the next snapshot" axiom snapshot create
   done_ ;;
 total|disk-only|from-copy)
   # The live system. /dev/vdb is the empty disk, /dev/vdc holds the backup.
@@ -341,6 +366,10 @@ def main():
         server, backup, data = empty("server.img", "6G"), empty("backup.img", "3G"), empty("data.img", "4G")
         boot(work, "build", [server, backup, data], live=live())
         boot(work, "server", [server, backup, data])
+        # The way back to a snapshot, on copies.
+        disks_of = [copy(server, "rollback.img"), copy(backup, "backup-rollback.img"), copy(data, "data-rollback.img")]
+        boot(work, "rollback", disks_of)
+        boot(work, "check-rollback", disks_of)
         # The system disk and the data disk are gone, the backup disk is left.
         target, new_data = empty("total.img", "7G"), empty("new-data.img", "4G")
         kept = copy(backup, "backup-total.img")

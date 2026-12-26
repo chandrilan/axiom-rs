@@ -42,6 +42,7 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 | `job` | `Env`: everything a changing job needs from outside (paths, `Runner`, logger, `Notify`, history, facts, clock, whether AIO is used) |
 | `btrfs` | Which Btrfs file systems there are (`findmnt`, or `BTRFS_MOUNTS`), their devices, profiles (`/sys/fs/btrfs`) and error counters; used by the monitor and the scrub |
 | `storage` | Check of mount point, free space and inodes (`mountpoint`, `df`) |
+| `systemsnap` | With `/` on Btrfs `@`: nightly read-only snapshot beside `@`, `axiom snapshot list/create/rollback` (data and nested subvolumes stay as they are) |
 | `timeshift` | Nightly snapshot (disk check, `timeshift --create`, check on the disk, own retention of the `axiom nightly` snapshots), `status`, `setup` (derive the configuration, copy, `--dry-run`, `--restore`) |
 | `lists` | The lists as tables in `config.toml` and `services.toml`: syntax check, existence check, derived backup targets and start order |
 | `backup` | Local Borg backup: disk check with freeing space (97 %), service plan (`backup-services`), stop, `borg create`, restore with check and wait, freshness marker, maintenance; `Backup::run` brings the services back on every path and says whether the run marker is "safe" |

@@ -309,7 +309,7 @@ fn valid_config(b: &Bench) -> Config {
 #[test]
 fn check_reports_missing_directories_tools_and_lists() {
     let b = Bench::new();
-    let report = check(&b.paths, &service_config(), &|_| true);
+    let report = check(&b.paths, &service_config(), &|_| true, false);
     let joined = report.errors.join("\n");
     assert!(
         joined.contains("is missing; run 'axiom setup'."),
@@ -330,7 +330,7 @@ fn check_reports_missing_directories_tools_and_lists() {
 fn a_missing_systemd_run_is_an_error_unless_the_scope_is_switched_off() {
     let b = Bench::new();
     let only_scope = |tool: &str| tool == "systemd-run";
-    let report = check(&b.paths, &service_config(), &only_scope);
+    let report = check(&b.paths, &service_config(), &only_scope, false);
     assert!(
         report
             .errors
@@ -340,7 +340,7 @@ fn a_missing_systemd_run_is_an_error_unless_the_scope_is_switched_off() {
         report.errors
     );
     b.write("etc/axiom/config.toml", "TICK_SYSTEMD_SCOPE = false\n");
-    let report = check(&b.paths, &service_config(), &only_scope);
+    let report = check(&b.paths, &service_config(), &only_scope, false);
     assert!(
         !report.errors.iter().any(|e| e.contains("systemd-run")),
         "{:?}",
@@ -356,7 +356,7 @@ fn a_prepared_installation_passes_the_check() {
     }
     let config = valid_config(&b);
     crate::units::write(&b.paths, &b.logger, config.roles(), false).unwrap();
-    let report = check(&b.paths, &config, &|_| false);
+    let report = check(&b.paths, &config, &|_| false, false);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }
@@ -367,7 +367,7 @@ fn missing_systemd_units_are_a_warning() {
     for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
         fs::create_dir_all(dir).unwrap();
     }
-    let report = check(&b.paths, &valid_config(&b), &|_| false);
+    let report = check(&b.paths, &valid_config(&b), &|_| false, false);
     assert!(
         report
             .warnings
@@ -386,7 +386,7 @@ fn check_warns_about_timeshift_only_when_it_is_enabled() {
             crate::config::Value::List(vec!["service-node".to_owned()]),
         ),
     ]);
-    let report = check(&b.paths, &config, &|t| t == "timeshift");
+    let report = check(&b.paths, &config, &|t| t == "timeshift", false);
     assert!(
         report
             .warnings
