@@ -31,6 +31,9 @@ check "the configuration is still valid" run validate axiom config validate
 check "the backup succeeds" run backup axiom backup run
 check "the service runs" runs
 check "a file of the backup of the old version comes back" run restore axiom restore get latest "${STACK#/}/data/file.txt" --to "$WORK/back"
+# Failed units of the runner itself would block the updates.
+systemctl reset-failed
+printf '  needrestart says:\n'; needrestart -b 2>&1 | grep -v SVC | sed 's/^/        /'
 check "the nightly run succeeds" run nightly axiom nightly
 check "the monitor runs" run monitor axiom monitor run
 

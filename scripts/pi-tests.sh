@@ -32,6 +32,7 @@ check "setup enables the units" run enable axiom setup --enable-timers
 units_are_up
 
 say "The copy"
+install -d -m 0700 /srv/axiom-offsite-export
 check "the server backs up" run backup axiom backup run
 check "the Pi pulls" run pull axiom storage pull
 snapshot=$(find /mnt/backup/@snapshots -mindepth 1 -maxdepth 1 | head -n 1)
@@ -42,6 +43,8 @@ check "the scrub succeeds" run scrub axiom storage scrub
 check "there is nothing to rejoin" run rejoin axiom storage rejoin
 
 say "The rest of its jobs"
+# Failed units of the runner itself would block the updates.
+systemctl reset-failed
 check "apt" run apt axiom updates run --only system
 check "the monitor runs" run monitor axiom monitor run
 check "the tick plans" run tick axiom tick --dry-run

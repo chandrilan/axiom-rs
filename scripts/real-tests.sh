@@ -441,6 +441,8 @@ job borg-check backup check
 job storage-pull storage pull
 job storage-scrub storage scrub
 job btrfs-rejoin storage rejoin
+# Failed units of the runner itself would block the updates.
+systemctl reset-failed
 job storage-apt updates run --only system
 job nightly nightly
 check "the service runs" runs
