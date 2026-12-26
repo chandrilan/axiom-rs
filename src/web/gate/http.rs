@@ -182,3 +182,20 @@ impl Answer {
         stream.flush()
     }
 }
+
+/// V-406: whatever arrives at the socket, no panic.
+#[cfg(test)]
+mod fuzz {
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn any_request_is_read_without_a_panic(
+            head in "(GET|POST|x)? ?[ -~\r\n:]{0,80}(\r\n\r\n)?",
+            body in proptest::collection::vec(any::<u8>(), 0..200),
+        ) {
+            let _ = super::Ask::parse(&head, &body);
+            let _ = super::read(&mut [head.as_bytes(), &body].concat().as_slice());
+        }
+    }
+}

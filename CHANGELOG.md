@@ -7,8 +7,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Before the update
 - If USB disks lie on `dm-multipath`: add the udev rule, step 4 of "USB disks of a Btrfs mirror" in `docs/operations.md`, and restart. Without it a boot can mount the raw disks. (V-395)
 
+### New
+- **Self-update:** A new version that fails `check` or `tick --dry-run` where the old one passed is taken back by itself, with an alert. Works from the update after this one. (V-409)
+
 ### Fixed
 - **Storage:** at boot `axiom storage mount` lets systemd mount first, which waits for the `dm-multipath` mappings; before, AXIOM could mount the disks below them. (V-395)
+- **Setup:** A unit that does not start no longer keeps `setup --enable-timers` from enabling the others; the failed ones are named. (V-396)
+
+### Internal
+- **Tests:** Before a release also the update from the last release and the Pi's jobs on ARM; weekly faults at every program call of a backup and many random inputs; coverage by hand. (V-396, V-404 to V-407, V-410)
 
 ## 0.21.0 (2026-12-26)
 

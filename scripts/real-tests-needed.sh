@@ -8,7 +8,8 @@ same() {
   git cat-file -e "$1^{commit}" 2>/dev/null || return 1
   # The version stands alone on its line; another crate also changes its checksum.
   [ -z "$(git diff -I '^version = "' "$1" HEAD -- src Cargo.toml Cargo.lock rust-toolchain.toml \
-    scripts/real-tests.sh .github/workflows/real-tests.yml \
+    scripts/real-tests.sh scripts/upgrade-test.sh scripts/pi-tests.sh scripts/test-lib.sh \
+    .github/workflows/real-tests.yml \
     ':!src/web' ':!src/web.rs' ':!src/**/tests.rs')" ]
 }
 runs=$(gh api "repos/$repo/actions/workflows/real-tests.yml/runs?status=success&branch=main&per_page=20" --jq '.workflow_runs[].head_sha')

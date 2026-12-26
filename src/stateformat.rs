@@ -55,6 +55,16 @@ pub fn ensure(paths: &Paths) -> Result<()> {
     }
 }
 
+/// Whether this binary may work with the state as it is now: no number yet,
+/// or one it knows. After a newer version has run, it may not (V-409).
+#[must_use]
+pub fn readable(paths: &Paths) -> bool {
+    match fs::read_to_string(file(paths)) {
+        Ok(text) => text.trim().parse::<u32>().is_ok_and(|n| n <= FORMAT),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +80,17 @@ mod tests {
         let (dir, paths) = paths();
         ensure(&paths).unwrap();
         assert!(!dir.path().join("var").exists());
+    }
+
+    #[test]
+    fn a_newer_or_unreadable_number_is_not_readable() {
+        let (_dir, paths) = paths();
+        assert!(readable(&paths));
+        fs::create_dir_all(paths.state_dir()).unwrap();
+        for (text, expected) in [("1\n", true), ("2\n", false), ("x", false)] {
+            fs::write(file(&paths), text).unwrap();
+            assert_eq!(readable(&paths), expected, "{text:?}");
+        }
     }
 
     #[test]

@@ -170,8 +170,28 @@ pub(in crate::cli) fn self_update(
         source_repo: text("SELF_UPDATE_REPO").map(std::path::PathBuf::from),
         release_key: crate::selfupdate::release_key(),
         unique: format!("{}-{nanos}", std::process::id()),
+        alert: &|subject, text| alert(paths, owner, debug, clock, subject, text),
     }
     .run(mode, out)
+}
+
+/// An alert by the usual channels; without a usable configuration the
+/// terminal has to do.
+fn alert(paths: &Paths, owner: OwnerCheck, debug: bool, clock: &Clock, subject: &str, text: &str) {
+    use crate::notify::{Level, Why};
+    let Ok(services) = super::services(paths, owner, debug, clock) else {
+        return;
+    };
+    let http = crate::notify::UreqHttp::new();
+    let facts = crate::record::Facts::from_env(paths);
+    if let Ok(notifier) = super::notifier(&services, paths, &http, &facts) {
+        notifier.notify(
+            Level::Alert(Why::ActionNeeded("sudo axiom check")),
+            subject,
+            text,
+            None,
+        );
+    }
 }
 
 /// `axiom script NAME`: one own script (V-268), started by the tick.

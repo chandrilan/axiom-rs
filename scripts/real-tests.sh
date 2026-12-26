@@ -420,6 +420,31 @@ check "the pull succeeds with only the local backup" run pi10 axiom storage pull
 check "and leaves a new snapshot" no is "$(snapshots | tail -1)" "$newest"
 check "its repository is sound" run check10 borg check /mnt/backup/@backup/server-backup/borg || show check10
 
+# --- 11 -----------------------------------------------------------------------
+# V-396: what the tests above do by calling a command, the machine does through
+# its units; every job runs once as the command the tick starts.
+say "11. The units and every job"
+apt-get update -qq
+apt list --upgradable 2>/dev/null | sed -n 's|/.*||p' | xargs -r apt-mark hold >/dev/null
+systemctl mask reboot.target >/dev/null 2>&1
+check "setup enables the units" run enable11 axiom setup --enable-timers || show enable11
+for unit in axiom-tick.timer axiom-monitor.timer axiom-mount.service; do
+  check "$unit is enabled" systemctl is-enabled --quiet "$unit"
+done
+for unit in axiom-tick.service axiom-monitor.service axiom-mount.service; do
+  check "$unit starts" run "start11-$unit" systemctl start "$unit"
+done
+# job NAME COMMAND...: the commands of the table in src/tick/conf.rs.
+job() { local name=$1; shift; check "the job $name" run "job-$name" axiom "$@" || show "job-$name"; }
+job recovery-check boot recover
+job borg-check backup check
+job storage-pull storage pull
+job storage-scrub storage scrub
+job btrfs-rejoin storage rejoin
+job storage-apt updates run --only system
+job nightly nightly
+check "the service runs" runs
+
 if [[ $failed -gt 0 ]]; then
   say "$failed check(s) failed; the end of every log"
   for log in "$WORK"/*.log; do printf -- '--- %s\n' "$(basename "$log")"; tail -n 25 "$log"; done

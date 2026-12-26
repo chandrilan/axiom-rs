@@ -1,0 +1,39 @@
+# Tests that take long and find rare things; they block no release
+# (operator 2026-12-26): faults at every call of a backup (V-405) and many more
+# random inputs for the property tests (V-406). Weekly and by hand.
+name: weekly tests
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 2 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  faults:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Programs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq borgbackup rsync
+      - name: Build
+        run: cargo build --release --locked
+      - name: Scenarios
+        run: sudo AXIOM_REAL_TESTS=throwaway-machine scripts/fault-tests.sh target/release/axiom
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Property tests with many cases
+        env:
+          PROPTEST_CASES: "200000"
+        run: |
+          cargo test --release --locked --test properties
+          cargo test --release --locked --lib fuzz::

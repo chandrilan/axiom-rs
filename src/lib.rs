@@ -74,6 +74,8 @@ pub mod versions;
 pub mod web;
 
 #[cfg(test)]
+mod fuzz;
+#[cfg(test)]
 mod testing;
 
 /// Returns the crate version, shown by `axiom --version`.

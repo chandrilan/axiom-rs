@@ -331,13 +331,22 @@ pub fn enable(
         }
     }
     step(&["daemon-reload"])?;
+    // V-396: one unit that does not start must not keep the others off.
     let timers = timers(roles, web);
-    for timer in &timers {
-        step(&["enable", "--now", timer])?;
-    }
+    let failed: Vec<&str> = timers
+        .iter()
+        .copied()
+        .filter(|unit| step(&["enable", "--now", unit]).is_err())
+        .collect();
     if web {
         // They run already, perhaps with the units of before. Sessions stay.
         step(&["try-restart", "axiom-feed.service", "axiom-gate.service"])?;
+    }
+    if !failed.is_empty() {
+        return Err(crate::error::Error::failure(format!(
+            "These units could not be enabled and started (all others are): {}. See 'systemctl status UNIT'.",
+            failed.join(", ")
+        )));
     }
     logger.info(&format!(
         "The timers {} are enabled and started.",
@@ -396,6 +405,26 @@ mod tests {
         let calls: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
         assert_eq!(calls[0], "systemctl daemon-reload");
         assert_eq!(calls.len(), 4);
+    }
+
+    #[test]
+    fn a_unit_that_does_not_start_does_not_stop_the_rest() {
+        let b = Bench::new();
+        for line in [
+            "systemctl daemon-reload",
+            "systemctl enable --now axiom-monitor.timer",
+            "systemctl enable --now axiom-mount.service",
+        ] {
+            b.runner.route(line, Output::exited(0, "", ""));
+        }
+        b.runner.route(
+            "systemctl enable --now axiom-tick.timer",
+            Output::exited(1, "", "broken unit"),
+        );
+        let error = enable(&b.paths, b.runner.as_ref(), &b.logger, Roles::ALL, false).unwrap_err();
+        assert!(error.message().contains("axiom-tick.timer"));
+        assert!(!error.message().contains("axiom-monitor.timer"));
+        assert_eq!(b.runner.calls().len(), 4);
     }
 
     #[test]

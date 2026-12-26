@@ -46,6 +46,7 @@ const MAX_BINARY: u64 = 64 * 1024 * 1024;
 const MAX_TEXT: u64 = 1024 * 1024;
 const TOOL_LIMIT: Duration = Duration::from_mins(1);
 const BUILD_LIMIT: Duration = Duration::from_mins(30);
+const HEALTH_LIMIT: Duration = Duration::from_mins(5);
 
 /// A version `MAJOR.MINOR.PATCH` (a leading `v` is accepted).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -320,6 +321,9 @@ pub struct SelfUpdate<'a> {
     pub release_key: Option<[u8; 32]>,
     /// Makes the names of the temporary files unique (process and time).
     pub unique: String,
+    /// Tells the operator that a new version was taken back, or should be
+    /// (V-409): subject and text.
+    pub alert: &'a dyn Fn(&str, &str),
 }
 
 impl SelfUpdate<'_> {
@@ -567,7 +571,11 @@ impl SelfUpdate<'_> {
                 );
             }
             let before = self.replaced();
+            let healthy_before = self.healthy();
             self.swap_in(candidate)?;
+            if healthy_before && !self.healthy() {
+                self.take_back(version, out)?;
+            }
             Ok((version, before))
         });
         match result {
@@ -587,6 +595,53 @@ impl SelfUpdate<'_> {
                 Err(error)
             }
         }
+    }
+
+    /// V-409: whether the installed binary passes `check` and can plan a
+    /// tick, the entry point of the unit that starts every job. Both only
+    /// read. `false` on a machine without configuration or installation.
+    fn healthy(&self) -> bool {
+        let target = self.target();
+        if !self.paths.config_dir().join("config.toml").exists()
+            || fs::symlink_metadata(&target).is_err()
+        {
+            return false;
+        }
+        let shown = target.display().to_string();
+        [&["check"][..], &["tick", "--dry-run"][..]]
+            .iter()
+            .all(|args| {
+                run_logged(
+                    self.runner,
+                    self.logger,
+                    &Command::new(&shown, args, HEALTH_LIMIT),
+                    LogOptions::default(),
+                )
+                .is_ok_and(|o| o.success())
+            })
+    }
+
+    /// The new `version` fails where the old one passed: the old binary
+    /// comes back, unless it could no longer read the state.
+    fn take_back(&self, version: Version, out: &mut dyn Write) -> Result<()> {
+        const SUBJECT: &str = "AXIOM self-update failed";
+        let failed = format!("axiom {version} fails a check that the version before passed");
+        let back = if crate::stateformat::readable(self.paths) {
+            self.rollback(out)
+        } else {
+            Err(Error::failure(
+                "The state was already written in a newer format; the old version cannot read it.",
+            ))
+        };
+        let text = match &back {
+            Ok(()) => format!("{failed}; the old version is installed again. See 'axiom check'."),
+            Err(error) => format!(
+                "{failed} and stays installed: {} See 'axiom check'.",
+                error.message()
+            ),
+        };
+        (self.alert)(SUBJECT, &text);
+        Err(Error::failure(text))
     }
 
     /// The version that a replacement takes the place of, for the message.
@@ -808,6 +863,7 @@ mod tests {
                 source_repo: None,
                 release_key: Some(public(&self.key)),
                 unique: "t".to_owned(),
+                alert: &|_, _| {},
             }
         }
 
@@ -1049,6 +1105,66 @@ mod tests {
             error.message()
         );
         assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+
+    /// A machine on which `check` passes with the binaries named in `good`.
+    struct Machine {
+        root: PathBuf,
+        good: &'static [&'static str],
+    }
+
+    impl Runner for Machine {
+        fn run(&self, command: &Command) -> Result<Output> {
+            let installed = fs::read_to_string(self.root.join(TARGET)).unwrap_or_default();
+            Ok(
+                match command.display().split_once(' ').map(|(_, args)| args) {
+                    Some("--version") => reply(0, "axiom 0.2.0\n"),
+                    Some("check") if !self.good.contains(&installed.as_str()) => reply(1, ""),
+                    _ => reply(0, ""),
+                },
+            )
+        }
+    }
+
+    /// Updates "old binary" to "new binary" on a configured machine.
+    fn update_on(good: &'static [&'static str]) -> (Setup, Result<()>, Vec<String>) {
+        let setup = Setup::new();
+        setup.bench.write("etc/axiom/config.toml", "");
+        let binary = b"new binary";
+        setup.publish("v0.2.0", binary, &sha256_hex(binary));
+        let machine = Machine {
+            root: setup.bench.dir.path().to_path_buf(),
+            good,
+        };
+        let alerts = RefCell::new(Vec::new());
+        let alert = |_: &str, text: &str| alerts.borrow_mut().push(text.to_owned());
+        let result = SelfUpdate {
+            runner: &machine,
+            alert: &alert,
+            ..setup.update("usr/local/bin/axiom")
+        }
+        .run(Mode::Update, &mut Vec::new());
+        (setup, result, alerts.into_inner())
+    }
+
+    #[test]
+    fn a_version_that_fails_where_the_old_one_passed_is_taken_back() {
+        let (setup, result, alerts) = update_on(&["old binary"]);
+        assert!(result.is_err());
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+        assert_eq!(setup.bench.read("usr/local/bin/axiom.prev"), "new binary");
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].contains("installed again"), "{}", alerts[0]);
+    }
+
+    #[test]
+    fn a_good_version_stays_and_so_does_one_on_an_already_failing_machine() {
+        for good in [&["old binary", "new binary"][..], &[][..]] {
+            let (setup, result, alerts) = update_on(good);
+            result.unwrap();
+            assert_eq!(setup.bench.read("usr/local/bin/axiom"), "new binary");
+            assert!(alerts.is_empty());
+        }
     }
 
     #[test]

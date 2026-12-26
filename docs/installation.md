@@ -58,6 +58,8 @@ axiom self-update --rollback   # back to the previous binary (axiom.prev)
 
 `self-update` runs only by hand, holds the maintenance lock and refuses while a nightly run is active. It logs in with `GITHUB_TOKEN` from `secrets.toml` or, if that is empty, with the token of `gh auth token`. Before anything is replaced, the signature and checksum of the release must match, `--version` must name the version of the release and the new binary must accept the existing configuration.
 
+After the swap, `check` and `tick --dry-run` of the new version run. If they fail where the old version passed, the old binary comes back by itself and an alert says so; with a state the old version cannot read, the new one stays and the alert says that. Long-running services of the web cockpit are not checked.
+
 Without a release: `axiom self-update --build` builds from source (`SELF_UPDATE_REPO` and `SELF_UPDATE_BUILD_USER` in the configuration, Rust under a normal user).
 
 ## Publishing a release
