@@ -20,7 +20,7 @@ const WANT: i64 = 15;
 /// How often Docker is asked.
 const EVERY: i64 = 2;
 /// Containers at the same time.
-const MOST: usize = 4;
+pub const MOST: usize = 8;
 const LINES: usize = 300;
 const LINE: usize = 2000;
 const ALL: usize = 128 * 1024;

@@ -79,7 +79,7 @@ const show = name => {
   shut(); const box = $('logtext'); $('logh').textContent = name; box.textContent = tr('One moment.');
   $('logdlg').showModal();
   tail = new EventSource('/gate/live/stream?logs=' + encodeURIComponent(name));
-  tail.addEventListener('log', e => { const low = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || box.dataset.of !== name; box.textContent = JSON.parse(e.data) || tr('No lines.'); box.dataset.of = name; if (low) box.scrollTop = box.scrollHeight });
+  tail.addEventListener('log', e => { const said = JSON.parse(e.data).t; const low = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || box.dataset.of !== name; box.textContent = said || tr('No lines.'); box.dataset.of = name; if (low) box.scrollTop = box.scrollHeight });
   tail.onerror = () => { if (tail?.readyState === 2) box.textContent = tr('No answer. The second lock has to be open.') };
   delete box.dataset.of;
 };

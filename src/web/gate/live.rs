@@ -195,7 +195,9 @@ impl Live {
             return super::http::Answer::empty(400).write(out);
         }
         let logs = ask.value("logs");
-        if !logs.is_empty() && !crate::web::logs::name_ok(&logs) {
+        let logs: Vec<&str> = logs.split(',').filter(|n| !n.is_empty()).collect();
+        if logs.len() > crate::web::logs::MOST || !logs.iter().all(|n| crate::web::logs::name_ok(n))
+        {
             return super::http::Answer::empty(400).write(out);
         }
         out.write_all(
@@ -208,10 +210,17 @@ impl Live {
             inode: 0,
             at: 0,
         };
-        let mut log = Whole::new(self.place.join("live/logs").join(&logs));
+        let mut log: Vec<(&str, Whole)> = logs
+            .iter()
+            .map(|n| (*n, Whole::new(self.place.join("live/logs").join(n))))
+            .collect();
         let mut renewed = None::<Instant>;
         // After a break the browser names the last request it got.
         let mut last = ask.header("last-event-id").parse::<i64>().ok();
+        // The live view begins with what is still kept (V-414).
+        if ask.value("all") == "1" {
+            last = last.or(Some(0));
+        }
         let begin = Instant::now();
         let (mut spoke, mut checked) = (begin, begin);
         while begin.elapsed() < LONGEST {
@@ -224,13 +233,17 @@ impl Live {
             let before = spoke;
             if !logs.is_empty() {
                 if renewed.is_none_or(|at| at.elapsed() >= RENEW) {
-                    self.want(&logs)?;
+                    for name in &logs {
+                        self.want(name)?;
+                    }
                     renewed = Some(Instant::now());
                 }
-                if let Some(text) = log.news() {
-                    let text = serde_json::Value::from(text).to_string();
-                    event(out, "log", None, &text)?;
-                    spoke = Instant::now();
+                for (name, file) in &mut log {
+                    if let Some(text) = file.news() {
+                        let said = serde_json::json!({ "n": name, "t": text });
+                        event(out, "log", None, &said.to_string())?;
+                        spoke = Instant::now();
+                    }
                 }
             } else if job.is_empty() {
                 if let Some(text) = requests.news() {
@@ -358,13 +371,44 @@ mod tests {
             &mut browser,
             &|| true,
         );
-        assert!(browser.got.contains("event: log\ndata: \"one\\ntwo\""));
+        assert!(
+            browser
+                .got
+                .contains("event: log\ndata: {\"n\":\"app\",\"t\":\"one\\ntwo\"}")
+        );
         assert!(dir.path().join("own/wanted/app").exists());
+        // Several containers in one stream, each with its name.
+        fs::write(dir.path().join("live/logs/db"), "three").unwrap();
+        let mut both = Browser {
+            got: String::new(),
+            stay: 2,
+        };
+        live.stream(
+            &ask("/gate/live/stream?logs=app,db", ""),
+            &mut both,
+            &|| true,
+        );
+        assert!(both.got.contains("\"n\":\"app\"") && both.got.contains("\"n\":\"db\""));
+        assert!(dir.path().join("own/wanted/db").exists());
         let mut out = Vec::new();
         live.stream(&ask("/gate/live/stream?logs=..%2Fx", ""), &mut out, &|| {
             true
         });
         assert!(out.starts_with(b"HTTP/1.1 400"));
+    }
+
+    #[test]
+    fn the_live_view_begins_with_what_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("live")).unwrap();
+        fs::write(dir.path().join("live/requests"), "[7,1]\n").unwrap();
+        let live = Live::new(dir.path());
+        let mut browser = Browser {
+            got: String::new(),
+            stay: 1,
+        };
+        live.stream(&ask("/gate/live/stream?all=1", ""), &mut browser, &|| true);
+        assert!(browser.got.contains("event: requests\ndata: [[7,1]]"));
     }
 
     #[test]

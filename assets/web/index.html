@@ -44,6 +44,9 @@
 <section class="wrap" id="svcpage" data-v="services"></section>
 <section class="wrap" id="services" data-v="services"><div class="head"><div><h2 id="seh">Services</h2><p>Every project with its state. A name opens its page.</p></div></div><div class="scroll"><table><thead><tr><th>Service</th><th>State</th><th>Processor</th><th>RAM</th><th>Restarts, 7 days</th><th>Out of memory, 7 days</th><th>Open update</th></tr></thead><tbody id="selist"></tbody></table></div></section>
 <section class="wrap" id="falls" data-v="services"><div class="head"><div><h2 id="fah">Containers</h2><p id="facap"></p></div></div><ul class="rows" id="falist"></ul></section>
+<section class="wrap" id="follow" data-v="traffic" hidden><div class="head"><div><h2>Live</h2><p>Every request as it comes, or what containers say, merged by time. Nothing is kept. Scroll back to stop.</p></div><div class="chips" id="lvmode"><button data-mode="access" aria-pressed="true">Access logs</button><button data-mode="containers" aria-pressed="false">Containers</button></div></div>
+<div class="chips" id="lvwhat"></div><div class="lvbar"><input id="lvfind" type="search" placeholder="Filter the lines" aria-label="Filter the lines" autocomplete="off"><div class="chips" id="lvstatus"></div><button id="lvpause">Pause</button></div>
+<p id="lvnote" class="dim" role="status"></p><div id="lvbox" class="box" tabindex="0" role="log" aria-label="Live"></div></section>
 <section class="wrap" id="traffic" data-v="traffic">
 <div class="head"><div><h2 id="th">Traffic</h2><p>From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.</p></div><div class="facts" id="tfacts"></div></div>
 <div class="chips" id="wins"></div>
@@ -113,6 +116,7 @@
 <script src="server.js"></script>
 <script src="resources.js"></script>
 <script src="service.js"></script>
+<script src="live.js"></script>
 <script src="week.js"></script>
 </body>
 </html>
