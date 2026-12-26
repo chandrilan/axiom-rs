@@ -96,6 +96,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
   - `btrfs device scan` and `remount` while mounted: refused ("File exists"), the file system keeps one copy (one run).
   - `dm-linear` repointed, then scrub: files with checksum right, the `chattr +C` file wrong in 3 of 3.
   - unmount, mount, scrub, balance (V-379): the same, `+C` wrong in 3 of 3.
+  - `dm-multipath` with one path per disk (V-395; one run per case, 2026-12-26): back within the queue time, nothing was missed and the `+C` file was right; away for longer, scrub repaired everything except the `+C` file; mounted `degraded` before the disk came back, it was not taken up (remount or `replace` needed).
   - `wipefs -a` and `btrfs replace` while mounted: everything right. `replace -f` without `wipefs` is refused ("is mounted"). V-393.
   - `wipefs -a`, `btrfs device add` and `device remove`: everything right; no better than replace and the device id changes.
   - `mdadm` mirror with write bitmap under a single Btrfs, `--re-add`: everything right, without unmount and only changed regions copied, but Btrfs can then only detect a bad block, not repair it from the other disk.
