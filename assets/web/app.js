@@ -97,7 +97,7 @@ const frameOf = r => {
   if (r.unmirrored) return { tone: 'warn', say: tr('part of the data is on one disk only') };
   if (r.pending) return { tone: 'warn', say: tr('balance and scrub after a rejoin') };
   if (s?.errors) return { tone: 'warn', say: tr`${num(s.errors)} errors` };
-  return { tone: 'good', say: tr('in step') };
+  return { tone: 'good' };
 };
 const WORKING = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };
 // What one holds in the hand: the size of the case and, where it hangs on a
@@ -158,7 +158,7 @@ const shape = () => {
     if (!volume || !(r.disks?.length > 1)) continue;
     const used = volume.disk.all ? tr`${Math.round(volume.disk.used / volume.disk.all * 100)} % used` : '';
     const frame = frameOf(r);
-    Object.assign(volume, { frame: { ...frame, say: [nice(r.id), frame.say].join(' · ') }, mirror: r, state: short(r) ? 'part' : volume.state === 'unknown' ? 'up' : volume.state, sub: short(r) ? tr('a disk is missing') : [level(r), used].filter(Boolean).join(', ') });
+    Object.assign(volume, { frame: { ...frame, say: [nice(r.id), frame.say].filter(Boolean).join(' · ') }, mirror: r, state: short(r) ? 'part' : volume.state === 'unknown' ? 'up' : volume.state, sub: short(r) ? tr('a disk is missing') : [level(r), used].filter(Boolean).join(', ') });
     const ids = r.disks.map((m, i) => {
       const id = r.id + '~' + m.name;
       N.push({ id, of: r.id, name: [tr`Disk ${i + 1}`, AX.build(Object.values(D.roles || {}).find(x => x.dev === m.kernel))].filter(Boolean).join(' · '), part: m, zone: 'disk', kind: 'disk', state: m.gone ? 'down' : m.errors ? 'part' : 'up', sub: diskSub(m) });

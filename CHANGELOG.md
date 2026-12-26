@@ -6,7 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
-- **Web / Map:** the two disks of a mirror stand in one frame whose title and colour say how they stand: in step, balance, scrub or rebuild with percent, data on one disk only, a disk missing; while it works, data runs between them (V-441).
+- **Web / Map:** the two disks of a mirror stand in one frame named after the volume; only when something is going on do title and colour say it: balance, scrub or rebuild with percent, data on one disk only, a disk missing; while it works, data runs between them (V-441).
 
 ### Changed
 

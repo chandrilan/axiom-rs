@@ -159,7 +159,7 @@ const create = (box, o) => {
         const frame = n.frame || {};
         nodes.at(-1).r = .05; nodes.at(-1).volume = true;
         const gap = 2.6, first = at[0] - (twins.length - 1) / 2 * gap;
-        wall(first - 1, first + (twins.length - 1) * gap + 1, at[2] - 1, at[2] + 1, y + .15, frame.tone || 'good');
+        wall(first - 1, first + (twins.length - 1) * gap + 1, at[2] - 1, at[2] + 1, y + .15, frame.tone === 'good' ? undefined : frame.tone);
         heads.push({ title: frame.say || '', tone: frame.tone, pick: n.id, p: narrow ? [first - 1, y + .15, at[2]] : [at[0], y + .15, at[2] + 1.15] });
         twins.forEach((m, j) => { add(m, [first + j * gap, y + .15, at[2]], .66); nodes.at(-1).lift = narrow ? 0 : j % 2 * 1.1 });
       });

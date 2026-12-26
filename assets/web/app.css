@@ -196,5 +196,5 @@ main>section.wrap:is(#conclusions,#bootw){width:auto;margin:16px max(10px,1.6vw)
 #rescharts{grid-template-columns:minmax(0,1fr)}@media(min-width:900px){#rescharts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #resw{padding-inline:max(10px,1.6vw)}#resbar{border:1px solid var(--rule);border-radius:18px;padding-inline:8px}
 .rchart .rpeak{fill:none;stroke:var(--dim);stroke-width:1;stroke-dasharray:3 4;opacity:.8}
-.labels button.head.frame{min-height:0;pointer-events:auto;cursor:pointer;background:var(--label);border-width:2px}.labels .head.frame.good{border-color:var(--good)}.labels .head.frame.warn{border-color:var(--warn);color:var(--warn)}.labels .head.frame.bad{border-color:var(--bad);color:var(--bad)}
+.labels button.head.frame{min-height:0;pointer-events:auto;cursor:pointer;background:var(--label);border-width:2px}.labels .head.frame.warn{border-color:var(--warn);color:var(--warn)}.labels .head.frame.bad{border-color:var(--bad);color:var(--bad)}
 .labels.narrow .head.frame{font-size:9px}
