@@ -128,7 +128,8 @@ const line24 = () => {
       return h('li', { class: on ? 'on' : '' }, h('span', {}, h('b', {}, j.name), h('small', {}, on ? tr`running for ${span(now() - mine.start)}` : j.paused ? tr('paused') : j.usual ? tr`usually ${long(j.usual)}` : j.when)),
         h('div', { class: 'track' }, j.often ? h('i', { class: 'often' }) : j.coming.map(t => h('i', { title: clock(t), css: { left: Math.max(0, x(t)) + '%', width: wide + '%' } })), on && h('i', { class: 'now', css: { left: 0, width: Math.max(.6, j.usual ? x(t0 + Math.max(0, j.usual - (now() - mine.start))) : .6) + '%' } })),
         h('span', {}, on ? h('b', {}, 'now') : span(j.at - t0), h('small', { class: j.ok === false ? 'new' : '' }, j.last ? tr(j.ok ? 'good' : 'failed') + ', ' + AX.ui.stamp(j.last) : 'no result yet')),
-        h('button', { 'data-say': j.name, 'data-k': 'say:' + j.name, 'aria-expanded': String(open === j.name), disabled: !mine }, 'Output'),
+        h('span', {}, h('button', { 'data-say': j.name, 'data-k': 'say:' + j.name, 'aria-expanded': String(open === j.name), disabled: !mine }, 'Output'),
+          D().gate && j.name !== 'web' && h('button', { 'data-act': 'job', 'data-key': j.name, 'data-k': 'run:' + j.name }, 'Run now')),
         j.ok === false && j.why && h('small', { class: 'why new' }, document.createTextNode(j.why)));
     }));
   const others = (S?.jobs || []).filter(z => !J.some(j => j.name === z.name)).sort((a, b) => b.start - a.start);

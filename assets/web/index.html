@@ -99,6 +99,7 @@
 <section class="wrap" id="svcw" data-v="system"><div class="head"><div><h2 id="svch">Services of the system</h2><p>Every systemd service on the server. Those that do not run are behind the last line.</p></div></div><ul class="rows two" id="svclist"></ul><details id="svcrest"><summary></summary><ul class="rows two" id="svcoff"></ul></details></section>
 <section class="wrap" id="machine" data-v="system"><h2>Versions</h2><ul class="rows two" id="versions"></ul></section>
 <section class="wrap" id="axiom" data-v="system"><div class="head"><div><h2 id="axh">AXIOM</h2><p>The next 24 hours from now on. A bar is as long as the job usually takes.</p></div></div>
+<div id="acts" class="chips" hidden><button data-act="backup">Back up now</button><label class="resgroup">Restart at <input type="time" id="rebootat" value="04:00"></label><button data-act="reboot" data-at="rebootat">Plan the restart</button><button data-act="reboot" data-key="off">Cancel the planned restart</button><button data-act="reboot">Restart now</button></div>
 <ul id="line24"></ul>
 <div id="sayw" hidden><h3 id="sayh" class="gap"></h3><div id="say" class="says" tabindex="0" role="log" aria-label="Output"></div></div>
 <div id="byhandw" hidden><h3 class="gap">Started by hand since the last restart</h3><ul class="rows" id="byhand"></ul></div>
@@ -122,7 +123,7 @@
 <script src="resources.js"></script>
 <script src="service.js"></script>
 <script src="live.js"></script>
-<script src="mute.js"></script>
+<script src="wish.js"></script>
 <script src="week.js"></script>
 </body>
 </html>

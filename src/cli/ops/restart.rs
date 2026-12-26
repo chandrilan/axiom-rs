@@ -268,6 +268,10 @@ pub(in crate::cli) fn restart(
         .as_ref()
         .map(|lock| Held::new(&proof, lock))
         .transpose()?;
+    // What is restarted is not stopped on purpose any more (V-325).
+    for file in &plan.files {
+        crate::monitor::stopped::set(paths, Some(&project_name(file)), false)?;
+    }
     // A hold of the operator, or of an 'axiom stop' before, is not ours.
     let mine = !crate::monitor::on_hold(paths, clock.now);
     if mine {

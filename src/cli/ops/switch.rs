@@ -148,13 +148,114 @@ pub(in crate::cli) fn switch(
     for line in &lines {
         let _ = writeln!(out, "{line}");
     }
-    hold_or_release(paths, clock, start, target, out);
+    after(paths, clock, (start, failed), target, out)?;
     if failed {
         return Err(Error::failure(if start {
             "Not everything could be started; see the lines above."
         } else {
             "Not everything could be stopped; see the lines above."
         }));
+    }
+    Ok(())
+}
+
+/// The monitor hold of the switch; after a start of all services none is
+/// stopped on purpose any more.
+fn after(
+    paths: &Paths,
+    clock: &Clock,
+    (start, failed): (bool, bool),
+    target: Target,
+    out: &mut dyn Write,
+) -> Result<()> {
+    hold_or_release(paths, clock, start, target, out);
+    if start && !failed && target.services() {
+        crate::monitor::stopped::set(paths, None, false)?;
+    }
+    Ok(())
+}
+
+/// `axiom start NAME` and `axiom stop NAME` (V-325): one managed stack. The
+/// monitor stays on for everything else; the stopped stack is noted.
+pub(in crate::cli) fn switch_one(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    start: bool,
+    name: &str,
+    out: &mut dyn Write,
+) -> Result<()> {
+    crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+    let compose = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;
+    let names: Vec<String> = compose
+        .iter()
+        .map(|f| crate::services::project_name(f))
+        .collect();
+    let Some(file) = compose
+        .iter()
+        .find(|f| crate::services::project_name(f) == name)
+    else {
+        return Err(Error::usage(format!(
+            "There is no managed Compose project '{name}'. Usage: axiom start|stop aio|services|all|NAME; the names: {}.",
+            if names.is_empty() {
+                "none".to_owned()
+            } else {
+                names.join(", ")
+            }
+        )));
+    };
+    let locks = Locks::open(paths.lock_dir())?;
+    let _proof = locks.maintenance()?.ok_or_else(|| {
+        crate::notify::note_known_failure();
+        Error::failure("Another AXIOM maintenance run is active; nothing was switched.")
+    })?;
+    if locks.is_held("nightly") {
+        crate::notify::note_known_failure();
+        return Err(Error::failure(
+            "The nightly run is active; nothing was switched. Try again when it has ended.",
+        ));
+    }
+    check_private_dirs(paths)?;
+    let mut needed = false;
+    let mut done = false;
+    with_env(services, paths, clock, |env| {
+        // Without the proxy or the login nobody gets back into the cockpit.
+        needed = !start
+            && (crate::maintenance::proxy_project(env).as_deref() == Some(name)
+                || crate::maintenance::login_projects(env)
+                    .iter()
+                    .any(|p| p == name));
+        if !needed {
+            // Noted first: the monitor must not report what is being stopped.
+            if !start {
+                let _ = crate::monitor::stopped::set(paths, Some(name), true);
+            }
+            done = env
+                .runner
+                .run(&project(start, file))
+                .is_ok_and(|o| o.success());
+        }
+    })?;
+    if needed {
+        return Err(Error::failure(format!(
+            "{name} serves the cockpit or its login and is not stopped on its own; 'axiom restart {name}' restarts it."
+        )));
+    }
+    if !done {
+        let _ = crate::monitor::stopped::set(paths, Some(name), false);
+        return Err(Error::failure(format!(
+            "{file} could not be {}; see 'docker compose -f {file} ps'.",
+            if start { "started" } else { "stopped" }
+        )));
+    }
+    if start {
+        crate::monitor::stopped::set(paths, Some(name), false)?;
+        let _ = writeln!(out, "ok:     {file} runs.");
+    } else {
+        let _ = writeln!(
+            out,
+            "ok:     {file} is stopped. Start again with 'axiom start {name}'."
+        );
     }
     Ok(())
 }

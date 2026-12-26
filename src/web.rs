@@ -16,7 +16,6 @@ pub mod link;
 pub mod load;
 pub mod logins;
 pub mod logs;
-pub mod mute;
 pub mod outside;
 pub mod own;
 pub mod pack;
@@ -34,6 +33,7 @@ pub mod stacks;
 pub mod store;
 pub mod trouble;
 pub mod view;
+pub mod wish;
 
 use crate::error::{Error, Result};
 use crate::exec::{Command, Runner};
@@ -73,7 +73,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("resources.js", include_bytes!("../assets/web/resources.js")),
     ("service.js", include_bytes!("../assets/web/service.js")),
     ("live.js", include_bytes!("../assets/web/live.js")),
-    ("mute.js", include_bytes!("../assets/web/mute.js")),
+    ("wish.js", include_bytes!("../assets/web/wish.js")),
     ("week.js", include_bytes!("../assets/web/week.js")),
     (
         "app.webmanifest",

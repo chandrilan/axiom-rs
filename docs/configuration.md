@@ -307,6 +307,8 @@ Which ports are open, the Pi finds out: once a day, when there is nothing to fet
 
 After the login of the proxy the page asks for a code or a passkey of its own, once per browser and again after `unlock_days`; using the page does not make it longer. `sudo axiom web enroll` makes the secret for the authenticator app and shows it once. Passkeys are added on the page `/gate/` within ten minutes after unlocking, and deleted there; deleting one also locks the browsers it opened. After five wrong codes every further one has to wait, from 30 seconds up to 15 minutes. `sudo axiom web enroll --new` helps after a lost device: every browser is locked and all passkeys are forgotten. It is also needed after a change of `host` or `unlock_days`. The page "Security" lists all unlocked browsers, those of other accounts too, and locks each on its own.
 
+An unlocked browser can mute alerts. Within an hour of unlocking it can also start, stop and restart a managed stack, run a job or the backup now and restart the server or plan it (`/gate/?again` unlocks anew). The page only notes the wish; the job `web` does it within a minute as root with AXIOM's own commands, notes it in the history and says so by Matrix. Proxy and login cannot be stopped from there.
+
 The service `axiom-gate` listens only on the socket `/var/lib/axiom/web-socket/gate.sock`, which only root can open, so also Caddy in a container of root. The proxy must send the name of the user as `Remote-User` (Authelia does). If the service does not run, the proxy shows nothing.
 
 It also serves the live part of the page under `/gate/live/`, to unlocked browsers only. What it shows is written by the service `axiom-feed`, which runs as root and takes no connection: `systemctl status axiom-feed`.

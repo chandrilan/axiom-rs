@@ -14,7 +14,8 @@ const refused = r => say(r.wait ? t`Not accepted. The next try is possible in ${
 const state = async stay => {
   const r = await fetch('/gate/state', { redirect: 'error', cache: 'no-store' }); if (!r.ok) throw new Error(r.status);
   const s = await r.json(), able = !!window.PublicKeyCredential;
-  $('locked').hidden = !!s.until; $('open').hidden = !s.until; $('key').hidden = !able || !s.passkeys;
+  const again = location.search === '?again';
+  $('locked').hidden = !!s.until && !again; $('open').hidden = !s.until || again; $('key').hidden = !able || !s.passkeys;
   $('how').textContent = t`This browser then stays unlocked for ${s.days} days.`;
   $('keys').replaceChildren(...(s.list || []).map(k => {
     const li = document.createElement('li'), text = document.createElement('span'), more = document.createElement('small'), del = document.createElement('button');

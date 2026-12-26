@@ -179,6 +179,12 @@ pub(crate) fn describe(event: &Event) -> String {
             optional("key", ""),
             optional("by", "?")
         ),
+        "action" => format!(
+            "action    {} {} (cockpit, {})",
+            field("what"),
+            optional("key", ""),
+            optional("by", "?")
+        ),
         "step" => format!(
             "step      {} exit {} after {}s (run {run})",
             field("s"),

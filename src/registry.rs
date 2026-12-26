@@ -145,6 +145,12 @@ pub const ITEMS: &[Item] = &[
         "when the second copy of the system was last made (V-438)",
     ),
     item(
+        "stacks-stopped",
+        State,
+        "monitor",
+        "stacks stopped on purpose with axiom stop NAME (V-325)",
+    ),
+    item(
         "monitor-muted.tsv",
         State,
         "monitor",

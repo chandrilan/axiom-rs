@@ -18,6 +18,7 @@ pub mod muted;
 mod run;
 mod settings;
 pub(crate) mod state;
+pub mod stopped;
 mod undelivered;
 
 pub use list::{HttpEntry, MonitorList, UpstreamWatch};

@@ -199,12 +199,13 @@ pub(super) fn dispatch(
             }),
         ),
         ["aio", "status" | "backup"]
-        | ["start" | "stop", "aio" | "services" | "all"]
         | ["updates", "run" | "pull" | "simulate" | "history" | "check"]
         | ["updates", "run", "--only" | "--skip", _]
         | ["reboot", "evaluate" | "run"]
         | ["reboot", "run", "--test"]
-        | ["restart" | "script", _] => root_command(&words, paths, owner, debug, clock, out, err),
+        | ["start" | "stop" | "restart" | "script", _] => {
+            root_command(&words, paths, owner, debug, clock, out, err)
+        }
         ["backup", "coverage", "--ignore", path, reason] => finish(
             err,
             with_root_text(paths, owner, out, || {
@@ -689,12 +690,12 @@ pub(super) fn root_command(
         match words {
             ["aio", "status"] => ops::aio_status(&services, out),
             ["aio", "backup"] => ops::aio_backup(&services, paths, clock).map(|()| true),
-            [verb @ ("start" | "stop"), what] => {
-                let target = ops::Target::parse(what).ok_or_else(|| {
-                    crate::error::Error::usage("Usage: axiom start|stop aio|services|all")
-                })?;
-                ops::switch(&services, paths, clock, *verb == "start", target, out).map(|()| true)
-            }
+            [verb @ ("start" | "stop"), what] => match ops::Target::parse(what) {
+                Some(target) => ops::switch(&services, paths, clock, *verb == "start", target, out)
+                    .map(|()| true),
+                None => ops::switch_one(&services, paths, clock, *verb == "start", what, out)
+                    .map(|()| true),
+            },
             ["restart", what] => ops::restart(&services, paths, clock, what, out).map(|()| true),
             ["updates", "run", rest @ ..] => {
                 let kinds =

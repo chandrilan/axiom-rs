@@ -284,7 +284,8 @@ pub(super) const COMMANDS: &[Command] = &[
         [
             ("aio", "Start Nextcloud AIO (without updates)"),
             ("services", "Start the managed Compose projects"),
-            ("all", "Both; removes the monitor hold")
+            ("all", "Both; removes the monitor hold"),
+            ("NAME", "Start one managed Compose project")
         ],
         ["sudo axiom start aio"]
     ),
@@ -296,7 +297,11 @@ pub(super) const COMMANDS: &[Command] = &[
         [
             ("aio", "Stop Nextcloud AIO"),
             ("services", "Stop the managed Compose projects"),
-            ("all", "Both")
+            ("all", "Both"),
+            (
+                "NAME",
+                "Stop one managed Compose project; the monitor keeps quiet about it"
+            )
         ],
         ["sudo axiom stop aio"]
     ),

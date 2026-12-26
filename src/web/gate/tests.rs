@@ -389,32 +389,48 @@ fn a_passkey_with_rsa_is_taken_too() {
 }
 
 #[test]
-fn only_an_unlocked_browser_leaves_a_wish_about_alerts() {
+fn only_an_unlocked_browser_leaves_a_wish() {
     let b = Bench::new();
     let mut gate = gate(&b);
     let folder = b.dir.path().join("wishes");
     gate.wishes = Some(folder.clone());
     let pause = json!({"what": "pause", "minutes": "60"});
-    assert_eq!(post(&mut gate, "/gate/mute", "", &pause, NOW).status, 403);
+    assert_eq!(post(&mut gate, "/gate/wish", "", &pause, NOW).status, 403);
     let cookie = enter(&mut gate, NOW);
     assert_eq!(
-        post(&mut gate, "/gate/mute", &cookie, &pause, NOW).status,
+        post(&mut gate, "/gate/wish", &cookie, &pause, NOW).status,
         202
     );
     let days = json!({"what": "pause", "minutes": "99999"});
     assert_eq!(
-        post(&mut gate, "/gate/mute", &cookie, &days, NOW).status,
+        post(&mut gate, "/gate/wish", &cookie, &days, NOW).status,
         400
     );
-    let run = json!({"what": "reboot"});
+    let unknown = json!({"what": "shell", "key": "x"});
     assert_eq!(
-        post(&mut gate, "/gate/mute", &cookie, &run, NOW).status,
+        post(&mut gate, "/gate/wish", &cookie, &unknown, NOW).status,
         400
+    );
+    // An action needs an unlock within the hour, muting does not (V-325).
+    let act = json!({"what": "restart", "key": "blog"});
+    let later = NOW + 3600;
+    assert_eq!(
+        post(&mut gate, "/gate/wish", &cookie, &act, later).status,
+        403
+    );
+    assert_eq!(
+        post(&mut gate, "/gate/wish", &cookie, &pause, later).status,
+        202
+    );
+    let again = enter(&mut gate, later);
+    assert_eq!(
+        post(&mut gate, "/gate/wish", &again, &act, later).status,
+        202
     );
     let left = std::fs::read_dir(folder)
         .unwrap()
         .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(left.len(), 1);
-    assert!(left[0].contains("\"minutes\":60") && left[0].contains("\"by\":\"anna\""));
+    assert_eq!(left.len(), 3);
+    assert!(left.iter().all(|w| w.contains("\"by\":\"anna\"")));
 }

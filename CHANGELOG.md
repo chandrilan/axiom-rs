@@ -6,6 +6,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
+- The cockpit can start, stop and restart a stack, run a job or the backup now and plan or cancel a restart of the server. An action needs an unlock within the last hour; proxy and login cannot be stopped there (V-325).
+- `axiom start NAME` and `axiom stop NAME` switch one managed stack; the monitor does not report a stopped one (V-325).
 - Every backup keeps the installed program beside it (`server-backup/axiom-binary`, and on the data disk beside the second system copy): a restore needs no download (V-429).
 - `axiom status` shows the age of the second system copy, and the monitor warns when it is older than three days, also when the data disk was not mounted (V-438).
 

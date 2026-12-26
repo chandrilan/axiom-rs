@@ -220,6 +220,7 @@ pub(super) fn stacks(ctx: &Ctx) -> Vec<CheckResult> {
     };
     let mut out = Vec::new();
     let mut entries = 0;
+    let stopped = crate::monitor::stopped::list(&ctx.paths);
     for file in files.iter().map(String::as_str) {
         entries += 1;
         let name = std::path::Path::new(file)
@@ -227,6 +228,11 @@ pub(super) fn stacks(ctx: &Ctx) -> Vec<CheckResult> {
             .and_then(|p| p.file_name())
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let key = format!("{STACK}{name}");
+        // V-325: stopped on purpose.
+        if stopped.contains(&name) {
+            out.push(CheckResult::ok(&key));
+            continue;
+        }
         let path = ctx.paths.root().join(file.trim_start_matches('/'));
         if !path.is_file() {
             out.push(CheckResult::fail(

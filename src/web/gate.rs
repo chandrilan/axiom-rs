@@ -34,6 +34,8 @@ const COOKIE: &str = "__Host-axiom-gate";
 const CHALLENGE: i64 = 180;
 /// So soon after unlocking a new passkey may be added.
 const FRESH: i64 = 600;
+/// So long after an unlock a browser may ask for actions (V-325).
+const ACTS: i64 = 3600;
 /// Wrong codes that cost nothing.
 const FREE: u32 = 5;
 /// Connections served at the same time.
@@ -154,7 +156,7 @@ pub struct Gate {
     state: State,
     /// Open challenges: value, user, time.
     asked: Vec<(String, String, i64)>,
-    /// Where wishes about alerts wait for AXIOM (V-325).
+    /// Where wishes wait for AXIOM (V-325).
     wishes: Option<PathBuf>,
 }
 
@@ -182,13 +184,13 @@ impl Gate {
         })
     }
 
-    /// An unlocked browser asks to mute or unmute alerts: only a note for
-    /// AXIOM, which checks it again.
-    fn mute(&self, ask: &Ask, now: i64) -> Result<Answer> {
-        if self.session(ask, now).is_none() {
+    /// An unlocked browser asks for something: only a note for AXIOM, which
+    /// checks it again. What runs something needs an unlock within the hour.
+    fn wish(&self, ask: &Ask, now: i64) -> Result<Answer> {
+        let Some(since) = self.session(ask, now).map(|s| s.since) else {
             return Ok(Answer::empty(403));
-        }
-        let wish = crate::web::mute::Wish {
+        };
+        let wish = crate::web::wish::Wish {
             what: ask.text("what").to_owned(),
             minutes: ask.text("minutes").parse().unwrap_or(0),
             key: ask.text("key").to_owned(),
@@ -197,8 +199,11 @@ impl Gate {
         let Some(folder) = self.wishes.as_ref().filter(|_| wish.valid()) else {
             return Ok(Answer::empty(400));
         };
+        if wish.acts() && now - since >= ACTS {
+            return Ok(Answer::json(403, &json!({"fresh": false})));
+        }
         fs::create_dir_all(folder)?;
-        if fs::read_dir(folder)?.count() >= crate::web::mute::MOST {
+        if fs::read_dir(folder)?.count() >= crate::web::wish::MOST {
             return Ok(Answer::empty(429));
         }
         // In the order they came.
@@ -491,7 +496,7 @@ impl Gate {
             ("POST", "/gate/register") => self.register(ask, now),
             ("POST", "/gate/forget") => self.forget(ask, now),
             ("POST", "/gate/lock") => self.lock(ask, now),
-            ("POST", "/gate/mute") => self.mute(ask, now),
+            ("POST", "/gate/wish") => self.wish(ask, now),
             _ => Ok(Answer::empty(404)),
         }
     }
@@ -520,7 +525,7 @@ pub fn run() -> Result<()> {
     let secret: Secret = serde_json::from_slice(&secret)
         .map_err(|e| Error::config(format!("the secret of the web cockpit is damaged: {e}")))?;
     let mut gate = Gate::new(secret, folder("STATE_DIRECTORY")?.join("state.json"))?;
-    gate.wishes = std::env::var_os("RUNTIME_DIRECTORY").map(|f| PathBuf::from(f).join("mute"));
+    gate.wishes = std::env::var_os("RUNTIME_DIRECTORY").map(|f| PathBuf::from(f).join("wish"));
     let socket = std::io::stdin()
         .as_fd()
         .try_clone_to_owned()
