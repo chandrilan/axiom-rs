@@ -16,6 +16,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Web / Storage:** a shared folder of the data disk (such as `samba`) is a row of its own with the services that use it; the colours say what takes the space, a line says on which disk (V-446).
+- **Web / Storage:** folders of the system disk (not `/home`, `/root`), of shared folders and the top of the backup disk have names (V-447). The new names come with the next night's measurement.
 - **Web:** disks are called by what they are for ("Data disk 1 of 2"), with size and model below (V-448).
 - **Storage:** the forecast fits a line over up to a year since the last cleanup and shows its range; a surge of the last 30 days counts if it ends sooner (V-445).
 - **Web:** no button for the flat map, it is only the fallback; the page "Events" is part of "System" (V-443, V-444).

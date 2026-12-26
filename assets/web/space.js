@@ -3,7 +3,11 @@
 'use strict';
 {
 const { h, s, put, $, num, fix, size, date, tr, sum, nice, spark } = AX.ui;
-const KIND = { data: ['On the data disk', '--traffic'], db: ['Database', '--needs'], image: ['Image', '--backup'], folders: ['On the system disk', '--rose'], own: ['Written by the container, and its log', '--gone'] };
+// What it is; where it lies is said in words below (V-446).
+const KIND = { files: ['Files', '--traffic'], db: ['Database', '--needs'], image: ['Image', '--backup'], own: ['Inside the container, and its log', '--gone'] };
+const ON = { system: 'System disk', data: 'Data disk', backup: 'Backup disk' };
+const whole = (x, k) => k === 'files' ? (x.kinds.data || 0) + (x.kinds.folders || 0) : x.kinds[k] || 0;
+const named = x => x.used_by ? x.id : nice(x.id);
 const signed = g => (g < 0 ? '−' : '+') + size(Math.abs(g)), text = x => document.createTextNode(x);
 const last = p => p.slice(p.lastIndexOf('/') + 1) || '/';
 let map = null, asked = 0, disk = '', at = '', span = 'day', long = null, more = false;
@@ -13,13 +17,13 @@ const services = D => {
   const S = D.space; $('spcap').textContent = S ? tr`Measured on ${date(S.at)}. An image that several services use counts in equal parts; layers that different images have in common count in each.` : tr('The first measurement comes in the next night at 05:30.');
   $('splegend').hidden = !S; if (!S) { $('sph').textContent = tr('Who uses the space'); put('splist'); put('spfacts'); return }
   const list = [...S.services].sort((a, b) => b.bytes - a.bytes), all = sum(list, x => x.bytes), top = list[0]?.bytes || 1, grown = list.filter(x => x.month > 1e8).sort((a, b) => b.month - a.month)[0];
-  $('sph').textContent = list.length ? tr`${nice(list[0].id)} uses the most space, ${size(list[0].bytes)}` : tr('Who uses the space');
-  put('spfacts', [[size(all), 'of all services together'], grown && [tr`${signed(grown.month)} a month`, tr`grows ${nice(grown.id)}, the most`]].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
+  $('sph').textContent = list.length ? tr`${named(list[0])} uses the most space, ${size(list[0].bytes)}` : tr('Who uses the space');
+  put('spfacts', [[size(all), 'of all services together'], grown && [tr`${signed(grown.month)} a month`, tr`grows ${named(grown)}, the most`]].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
   put('splegend', Object.values(KIND).map(k => h('span', {}, h('i', { css: { background: `var(${k[1]})` } }), k[0])));
   put('splist', list.slice(0, more ? 999 : 12).map(x => {
-    const line = (long?.[x.id] || []).map(p => p[1]), notes = [x.day >= 1e8 && (x.folder ? [tr`${signed(x.day)} since the night before, of it ${signed(x.folder[1])} in` + ' ', h('code', {}, text(x.folder[0]))] : tr`${signed(x.day)} since the night before`), x.kinds.shared && tr`and ${size(x.kinds.shared)} together with other services`].filter(Boolean);
-    return h('li', {}, AX.ui.nodes().some(n => n.id === x.id) ? h('button', { 'data-go': x.id, 'data-k': 'sp:' + x.id }, nice(x.id)) : h('b', {}, nice(x.id)),
-      h('div', { class: 'stack', css: { width: Math.max(1, x.bytes / top * 100) + '%' } }, Object.entries(KIND).filter(([k]) => x.kinds[k]).map(([k, d]) => h('i', { title: `${tr(d[0])}: ${size(x.kinds[k])}`, css: { flex: x.kinds[k] / 1e6 + ' 1 0', background: `var(${d[1]})` } }))),
+    const line = (long?.[x.id] || []).map(p => p[1]), notes = [x.day >= 1e8 && (x.folder ? [tr`${signed(x.day)} since the night before, of it ${signed(x.folder[1])} in` + ' ', h('code', {}, text(x.folder[0]))] : tr`${signed(x.day)} since the night before`), x.kinds.shared && tr`and ${size(x.kinds.shared)} together with other services`, x.used_by && tr`a shared folder, used by ${x.used_by.map(nice).join(', ')}`, x.on && Object.entries(x.on).filter(o => o[1] >= 1e7).sort((a, b) => b[1] - a[1]).map(o => size(o[1]) + ' ' + tr(ON[o[0]])).join(' · ')].filter(Boolean);
+    return h('li', {}, !x.used_by && AX.ui.nodes().some(n => n.id === x.id) ? h('button', { 'data-go': x.id, 'data-k': 'sp:' + x.id }, nice(x.id)) : h('b', {}, text(named(x))),
+      h('div', { class: 'stack', css: { width: Math.max(1, x.bytes / top * 100) + '%' } }, Object.entries(KIND).filter(([k]) => whole(x, k)).map(([k, d]) => h('i', { title: `${tr(d[0])}: ${size(whole(x, k))}`, css: { flex: whole(x, k) / 1e6 + ' 1 0', background: `var(${d[1]})` } }))),
       h('span', {}, size(x.bytes)), h('small', {}, x.month === null ? '' : Math.abs(x.month) < 1e8 ? 'steady' : tr`${signed(x.month)} a month`), line.length > 2 ? spark(line, 90, 26) : h('span'),
       notes.length > 0 && h('p', {}, notes.map((n, i) => [i ? ' · ' : '', n])));
   }), list.length > 12 && h('li', {}, h('button', { 'data-k': 'spmore', on: { click: () => { more = !more; services(D) } } }, more ? 'Show less' : tr`Show all ${num(list.length)}`)));
