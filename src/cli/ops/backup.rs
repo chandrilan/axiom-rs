@@ -108,7 +108,10 @@ pub(in crate::cli) fn restore(
 /// `axiom restore system ...` (V-398).
 pub(in crate::cli) fn restore_system(words: &[&str], out: &mut dyn std::io::Write) -> Result<()> {
     let request = crate::systemdisk::restore::parse(words)?;
-    crate::exec::require_tools(PRODUCTION_PATH, &crate::systemdisk::restore::tools())?;
+    crate::exec::require_tools(
+        PRODUCTION_PATH,
+        &crate::systemdisk::restore::tools(&request),
+    )?;
     crate::systemdisk::restore::run(
         &crate::exec::SystemRunner::with_path(PRODUCTION_PATH),
         &request,

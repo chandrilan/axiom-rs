@@ -23,7 +23,7 @@ const LIMIT: Duration = Duration::from_mins(5);
 pub const STAGE: &str = ".axiom-stage";
 
 /// Folders of the system that the system archive leaves out.
-pub const SYSTEM_EXCLUDES: [&str; 8] = [
+pub const SYSTEM_EXCLUDES: [&str; 9] = [
     "var/log",
     "var/cache",
     "var/tmp",
@@ -32,6 +32,8 @@ pub const SYSTEM_EXCLUDES: [&str; 8] = [
     "var/lib/containerd",
     "var/lib/apt/lists",
     "swapfile",
+    // The snapshots of the second copy (V-421).
+    ".axiom-copy",
 ];
 
 #[derive(Clone, Debug)]
@@ -341,7 +343,10 @@ fn join(base: &Path, rest: &Path) -> PathBuf {
 pub(crate) fn is_snapshot(path: &Path) -> bool {
     path.components().any(|c| {
         let name = c.as_os_str();
-        name == FOLDER || name == "timeshift-btrfs"
+        name == FOLDER
+            || name == "timeshift-btrfs"
+            || name == crate::systemdisk::copy::FOLDER
+            || name == crate::systemdisk::copy::SOURCE
     })
 }
 

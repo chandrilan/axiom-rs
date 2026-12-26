@@ -1,3 +1,4 @@
+use super::copy;
 use super::layout::{self, DataMount, Disk, Layout, Partition, Subvolume};
 use super::restore::{self, archives, fstab, node, parse, table};
 use crate::testing::Bench;
@@ -63,7 +64,17 @@ fn the_words_of_the_command() {
         "/mnt/x",
     ])
     .unwrap();
-    assert_eq!(request.state, "latest");
+    assert_eq!(
+        request.source,
+        restore::Source::Repository {
+            repository: "/r".to_owned(),
+            state: "latest".to_owned()
+        }
+    );
+    let copy = parse(&["--disk", "/dev/sda", "--copy", "/mnt/x"]).unwrap();
+    assert_eq!(copy.source, restore::Source::Copy("/mnt/x".into()));
+    assert!(parse(&["--disk", "/dev/sda", "--copy", "/x", "--state", "latest"]).is_err());
+    assert!(parse(&["--disk", "/dev/sda", "--copy", "/x", "--repo", "/r"]).is_err());
     assert_eq!(request.data["/mnt/data"], "/dev/sdb");
     assert_eq!(request.without, ["/mnt/x"]);
     assert!(!request.yes);
@@ -250,4 +261,46 @@ fn the_record_describes_the_system_disk_and_the_other_disks() {
     assert_eq!(found.log_dirs[0].path, "var/log/apt");
     let text = serde_json::to_string(&found).unwrap();
     assert_eq!(Layout::parse(&text).unwrap(), found);
+}
+
+#[test]
+fn a_copy_is_complete_only_with_its_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(copy::FOLDER);
+    for name in ["20261201_020000", "20261202_020000", "20261203_020000"] {
+        std::fs::create_dir_all(folder.join(name)).unwrap();
+    }
+    assert!(restore::copy_set(dir.path()).is_err());
+    let list = r#"[{"name":"root","at":"/"}]"#;
+    for name in ["20261201_020000", "20261202_020000"] {
+        std::fs::write(folder.join(name).join("manifest.json"), list).unwrap();
+    }
+    let newest = folder.join("20261202_020000");
+    assert_eq!(restore::copy_set(dir.path()).unwrap(), newest);
+    assert_eq!(restore::copy_set(&folder).unwrap(), newest);
+    assert_eq!(copy::Part::read(&newest).unwrap()[0].at, "/");
+}
+
+#[test]
+fn without_btrfs_below_the_system_no_copy_is_made() {
+    let bench = Bench::new();
+    machine(
+        &bench,
+        r#"{"filesystems":[{"fstype":"ext4","uuid":"a","fsroot":"/","source":"/dev/sda2"}]}"#,
+    );
+    let facts = crate::record::Facts::none();
+    let env = crate::job::Env {
+        paths: &bench.paths,
+        runner: bench.runner.as_ref(),
+        logger: &bench.logger,
+        notify: &bench.notify,
+        history: None,
+        facts: &facts,
+        now: 0,
+        zone: jiff::tz::TimeZone::UTC,
+        nightly_run_id: None,
+        aio: false,
+    };
+    copy::run(&env);
+    assert!(!bench.paths.root().join(copy::SOURCE).exists());
 }

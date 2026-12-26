@@ -1,11 +1,12 @@
 //! `axiom restore system` (V-398): from a live system, partition the new
 //! system disk as recorded, bring the system back from the Borg archive
-//! `system-disk`, then the services from their archives, and write the boot
-//! loader. Only the named system disk is written over; other disks are only
+//! `system-disk` and the services from their archives, or all of it from the
+//! second copy on a data disk (V-421), and write the boot loader. Only the named system disk is written over; other disks are only
 //! filled where a backup target is missing on them.
 //!
 //! It runs without a configuration: a live system has none.
 
+use super::copy::{self, Part};
 use super::layout::{self, DataMount, Layout, Partition, ask, entries, text_of};
 use crate::error::{Error, Result};
 use crate::exec::{Command, Runner};
@@ -28,15 +29,21 @@ const AIO_SERIES: [&str; 3] = [
 const SYSTEM_SERIES: &str = "-system-disk";
 const QUICK: Duration = Duration::from_mins(5);
 const LONG: Duration = Duration::from_hours(48);
-pub const USAGE: &str = "Usage: axiom restore system --disk DEVICE --repo REPOSITORY [--state DAY] [--data MOUNTPOINT=DEVICE]... [--without MOUNTPOINT]... [--yes]";
+pub const USAGE: &str = "Usage: axiom restore system --disk DEVICE (--repo REPOSITORY [--state DAY] | --copy DIRECTORY) [--data MOUNTPOINT=DEVICE]... [--without MOUNTPOINT]... [--yes]";
+
+/// Where the system comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A Borg repository (`BORG_PASSPHRASE` in the environment).
+    Repository { repository: String, state: String },
+    /// The copy on a data disk (V-421).
+    Copy(PathBuf),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub disk: String,
-    /// The Borg repository (`BORG_PASSPHRASE` in the environment).
-    pub repository: String,
-    /// The day whose archives are used, or `latest`.
-    pub state: String,
+    pub source: Source,
     /// Another device than the recorded one, per mount point.
     pub data: BTreeMap<String, String>,
     /// Mount points that stay away.
@@ -49,7 +56,7 @@ pub struct Request {
 /// A word that does not fit, or one that is missing.
 pub fn parse(words: &[&str]) -> Result<Request> {
     let wrong = || Error::usage(USAGE);
-    let (mut disk, mut repository) = (None, None);
+    let (mut disk, mut repository, mut copy) = (None, None, None);
     let (mut state, mut yes) = (None, false);
     let (mut data, mut without) = (BTreeMap::new(), Vec::new());
     let mut words = words.iter();
@@ -63,6 +70,7 @@ pub fn parse(words: &[&str]) -> Result<Request> {
             "--disk" => disk = Some(value),
             "--repo" => repository = Some(value),
             "--state" => state = Some(value),
+            "--copy" => copy = Some(PathBuf::from(value)),
             "--without" => without.push(value),
             "--data" => {
                 let (mount, device) = value.split_once('=').ok_or_else(wrong)?;
@@ -71,10 +79,17 @@ pub fn parse(words: &[&str]) -> Result<Request> {
             _ => return Err(wrong()),
         }
     }
+    let source = match (repository, copy, state) {
+        (Some(repository), None, state) => Source::Repository {
+            repository,
+            state: state.unwrap_or_else(|| "latest".to_owned()),
+        },
+        (None, Some(copy), None) => Source::Copy(copy),
+        _ => return Err(wrong()),
+    };
     Ok(Request {
         disk: disk.filter(|d| d.starts_with("/dev/")).ok_or_else(wrong)?,
-        repository: repository.ok_or_else(wrong)?,
-        state: state.unwrap_or_else(|| "latest".to_owned()),
+        source,
         data,
         without,
         yes,
@@ -392,7 +407,10 @@ impl Restore<'_> {
                 return refuse(format!("{device} of {mount} lies on it."));
             }
         }
-        let source = Path::new(&self.request.repository);
+        let source = match &self.request.source {
+            Source::Repository { repository, .. } => Path::new(repository),
+            Source::Copy(copy) => copy,
+        };
         // A repository over SSH is no path.
         if source.exists() && holds(&self.device_of(source)?) {
             return refuse("the backup lies on it.".to_owned());
@@ -464,9 +482,17 @@ impl Restore<'_> {
 
     /// The record, from the first archive that holds it.
     fn fetch_layout(&mut self) -> Result<(Layout, Vec<String>)> {
-        let repository = &self.request.repository;
+        let (repository, state) = match &self.request.source {
+            Source::Repository { repository, state } => (repository, state),
+            Source::Copy(copy) => {
+                let file = copy_set(copy)?.join("root").join(layout::FILE);
+                let text = std::fs::read_to_string(&file)
+                    .map_err(|e| Error::failure(format!("{}: {e}", file.display())))?;
+                return Ok((Layout::parse(&text)?, Vec::new()));
+            }
+        };
         let listed = self.call(&self.borg(repository, &["list", "--short"]))?;
-        let found = archives(&listed, &self.request.state)?;
+        let found = archives(&listed, state)?;
         for name in &found {
             let reference = format!("::{name}");
             let args = ["extract", "--stdout", &reference, layout::FILE];
@@ -694,6 +720,65 @@ impl Restore<'_> {
         Ok(left)
     }
 
+    /// From the copy on a data disk (V-421): receive every subvolume and put
+    /// a writable one in its place.
+    fn receive(&mut self, layout: &Layout, copy: &Path, top: &Path, target: &Path) -> Result<()> {
+        let set = copy_set(copy)?;
+        let parts = Part::read(&set)?;
+        let incoming = top.join(".axiom-received");
+        let folder = |at: &Path| {
+            std::fs::create_dir_all(at)
+                .map_err(|e| Error::failure(format!("{}: {e}", at.display())))
+        };
+        folder(&incoming)?;
+        for part in &parts {
+            self.say(&format!("Receiving {}.", part.at));
+            let from = set.join(&part.name).display().to_string();
+            let to = incoming.display().to_string();
+            self.long(
+                "bash",
+                &[
+                    "-c",
+                    r#"set -o pipefail; btrfs send -q "$1" | btrfs receive -q "$2""#,
+                    "axiom",
+                    &from,
+                    &to,
+                ],
+            )?;
+        }
+        let writable = |from: &Path, to: &Path| {
+            let (from, to) = (from.display().to_string(), to.display().to_string());
+            self.run("btrfs", &["subvolume", "snapshot", &from, &to])
+        };
+        // The mounted subvolumes first; a part without a copy stays empty.
+        for m in &layout.mounts {
+            let at = top.join(&m.subvolume);
+            match parts.iter().find(|p| p.at == m.target) {
+                Some(part) => {
+                    folder(at.parent().unwrap_or(top))?;
+                    writable(&incoming.join(&part.name), &at)?;
+                }
+                None => self.create_subvolume(&at)?,
+            }
+        }
+        self.mount_system(layout, target)?;
+        for path in &layout.nested {
+            let at = below(target, path);
+            // The snapshot of its parent holds an empty folder in its place.
+            let _ = std::fs::remove_dir(&at);
+            match parts.iter().find(|p| &p.at == path) {
+                Some(part) => drop(writable(&incoming.join(&part.name), &at)?),
+                None => self.create_subvolume(&at)?,
+            }
+        }
+        for part in &parts {
+            let at = incoming.join(&part.name).display().to_string();
+            self.run("btrfs", &["subvolume", "delete", &at])?;
+        }
+        let _ = std::fs::remove_dir(&incoming);
+        Ok(())
+    }
+
     /// What no archive holds, and what differs on the new machine.
     fn finish(&mut self, layout: &Layout, disks: &Disks, target: &Path) -> Result<()> {
         self.say("Creating the folders and swap files that no archive holds.");
@@ -842,10 +927,14 @@ impl Restore<'_> {
         let (top, target) = (work.join("top"), work.join("target"));
         let device = self.root_node(&layout)?;
         self.mount(&["-o", "subvolid=5", &device], &top)?;
-        let repository = self.request.repository.clone();
-        self.create_subvolumes(&layout, &top)?;
-        self.mount_system(&layout, &target)?;
-        self.extract(&layout, &disks, &repository, &found, &target)?;
+        match self.request.source.clone() {
+            Source::Repository { repository, .. } => {
+                self.create_subvolumes(&layout, &top)?;
+                self.mount_system(&layout, &target)?;
+                self.extract(&layout, &disks, &repository, &found, &target)?;
+            }
+            Source::Copy(copy) => self.receive(&layout, &copy, &top, &target)?,
+        }
         self.finish(&layout, &disks, &target)?;
         self.boot_loader(&layout, &target)
     }
@@ -881,6 +970,22 @@ fn make_folder(at: &Path, mode: u32, owner: Option<(u32, u32)>) -> Result<()> {
     Ok(())
 }
 
+/// The newest complete copy below `dir` (the data disk or its folder).
+///
+/// # Errors
+/// There is none.
+pub fn copy_set(dir: &Path) -> Result<PathBuf> {
+    [dir.join(copy::FOLDER), dir.to_path_buf()]
+        .iter()
+        .find_map(|d| copy::complete(d).pop())
+        .ok_or_else(|| {
+            Error::failure(format!(
+                "{} holds no complete copy of the system.",
+                dir.display()
+            ))
+        })
+}
+
 /// `axiom restore system`: the whole way. `input` answers the question.
 ///
 /// # Errors
@@ -892,13 +997,14 @@ pub fn run(
     input: &mut dyn BufRead,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let passphrase = passphrase
-        .ok_or_else(|| {
-            Error::usage(
+    let passphrase = match (&request.source, passphrase) {
+        (Source::Repository { .. }, None) => {
+            return Err(Error::usage(
                 "Set the passphrase first: read -rs BORG_PASSPHRASE; export BORG_PASSPHRASE",
-            )
-        })?
-        .to_owned();
+            ));
+        }
+        (_, found) => found.unwrap_or_default().to_owned(),
+    };
     let work = Path::new(WORK);
     let mut restore = Restore {
         runner,
@@ -931,9 +1037,12 @@ pub fn run(
 
 /// The programs `run` needs.
 #[must_use]
-pub fn tools() -> [&'static str; 10] {
-    [
-        "borg", "btrfs", "sfdisk", "wipefs", "lsblk", "findmnt", "blkid", "udevadm", "mount",
-        "chroot",
-    ]
+pub fn tools(request: &Request) -> Vec<&'static str> {
+    let mut tools = vec![
+        "btrfs", "sfdisk", "wipefs", "lsblk", "findmnt", "blkid", "udevadm", "mount", "chroot",
+    ];
+    if matches!(request.source, Source::Repository { .. }) {
+        tools.push("borg");
+    }
+    tools
 }

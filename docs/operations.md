@@ -135,6 +135,14 @@ For a dead system disk and for a total loss, if `/` was the Btrfs subvolume `@`.
    `--state 2026-12-20` takes the backup of another day, `--without /mnt/x` leaves a disk away for good (its `fstab` line is commented out).
 6. Restart without the live system, then `sudo axiom start`, `sudo axiom check` and `sudo axiom setup --enable-timers` (AXIOM does not run by itself before that). Restore Nextcloud in the AIO interface from the existing backup. After a total loss, resume the Pi only after a good night.
 
+**Only the system disk is dead, the data disk is alive:** the copy of the system there is much faster than Borg and needs no repository and no passphrase. After every backup AXIOM sends the snapshots of the system with `btrfs send` to `.axiom-system` on the data disk (`DATA_MOUNT`), if that is a Btrfs of its own; only the difference after the first time, the last two are kept. In step 3 mount the data disk instead, for example at `/mnt/copy`, and in step 5:
+
+```sh
+./axiom restore system --disk /dev/nvme0n1 --copy /mnt/copy
+```
+
+The system is then as after that backup; data on the data disks stays as it is. The copy does not help if the whole server is lost. On the system disk one snapshot of the last copy stays in `/.axiom-copy` (the next difference is taken against it).
+
 What it does not do: a backup target that already has content on a data disk is left as it is (it is newer than the backup); Docker images are pulled again, and volumes come back only if they are backup targets; a root on LUKS, LVM, RAID or several devices cannot be restored; the backup must be from a version of AXIOM that records the layout.
 
 ## Total loss of the server

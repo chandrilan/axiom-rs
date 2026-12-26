@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 - **Web:** Storage and the map say how much of a Btrfs mirror is on both disks, how much on one only, and what is unallocated on each disk. (V-432)
+- **Backup:** on a Btrfs root, after the backup, a second copy of the system goes to the Btrfs of the data disk (`btrfs send`, only the difference); `axiom restore system --copy` restores a dead system disk from it. (V-421)
 - **Restore:** `axiom restore system` brings a lost server back from a live system: partitions the new system disk as recorded every night, restores system and services from Borg and writes the boot loader. For a root on Btrfs; tested in virtual machines. (V-398)
 
 ### Changed

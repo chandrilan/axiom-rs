@@ -67,7 +67,7 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 | `timefmt` | Format epoch seconds in a time zone |
 | `apps` | `apps update [--now]`: weekly Nextcloud app updates on the chosen weekday, then daily until they succeed (`apps-last-success`); `updates run` calls it at the end |
 | `snapshot` | Btrfs snapshots and kept copies for the backup (V-096): which subvolumes show a path completely, snapshot, `rsync` of what lies on a system disk without Btrfs, `unshare` with bind mounts so that Borg reads the original paths, removal and sweep |
-| `systemdisk` | The system disk after a total loss (V-398): `layout` records partitions, UUIDs and subvolumes before the system archive, `restore` is `restore system` on a live system |
+| `systemdisk` | The system disk after a total loss (V-398): `layout` records partitions, UUIDs and subvolumes before the system archive, `restore` is `restore system` on a live system, `copy` the second copy of the system on the data disk by `btrfs send` (V-421) |
 | `borgcheck` | `backup check [--full\|--quick]`: check of the Borg repository, then a restore sample |
 | `progress` | Watches long Borg and AIO calls: state from `/proc`, alert after 30 minutes without progress, line in `status` |
 | `offsite` | Server side of the second copy: `offsite serve` (forced SSH command of the pull user, gives `rrsync` the real input and output; takes the result of the Pi with `axiom-result …`, `last-pi-result`) and `offsite check` |
