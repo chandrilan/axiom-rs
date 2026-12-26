@@ -184,7 +184,8 @@ fn a_rejoin_mounts_again_then_mirrors_scrubs_and_resets_the_counters() {
     rig.bench
         .write(&format!("sys/fs/btrfs/{UUID}/allocation/data/single/x"), "");
     assert_eq!(rig.step(&sim, NOW + 700), Step::Check);
-    let clean = |_: &str| 0;
+    // The scrub skips what is not committed, so that comes first.
+    let clean = |_: &str| i32::from(sim.called("btrfs filesystem sync /mnt/data") != 1);
     let fs = rig
         .with(&sim, NOW + 700, |r| r.look(None))
         .unwrap()
