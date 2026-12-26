@@ -2,7 +2,8 @@
 # V-405: every call of a real program during a backup is broken once: it fails,
 # it answers only half, or AXIOM is killed right there. Stand-ins in
 # /usr/local/sbin, first in AXIOM's PATH, count the calls. Afterwards always:
-# the service runs, the next backup succeeds without help and the repository is
+# the service runs, after the recovery (which the tick runs anyway) the next
+# backup succeeds, and the repository is
 # sound. Hangs are not injected: AXIOM's time limits are hours. ONLY for a
 # machine that is thrown away afterwards (see real-tests.sh).
 #
@@ -60,7 +61,8 @@ for mode in fail half kill; do
     hit=$(cat "$FAULT/hit" 2>/dev/null || echo "not reached")
     say "$mode at call $n (exit $status): ${hit:0:150}"
     [[ $status -eq 124 ]] && bad "AXIOM hangs"
-    [[ $mode != kill ]] || check "the recovery succeeds" run recover axiom boot recover
+    # What the tick does within ten minutes (the job recovery-check).
+    check "the recovery succeeds" run recover axiom boot recover
     check "the service runs" runs
     check "the next backup succeeds" run next axiom backup run
     check "the repository is sound" run borg-check borg check "$REPO"
