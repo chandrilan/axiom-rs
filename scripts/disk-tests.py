@@ -303,6 +303,9 @@ def install(image, work, axiom, packages):
             root.programs()
         shutil.copy(axiom, f"{root.dir}/usr/local/bin/axiom")
         os.chmod(f"{root.dir}/usr/local/bin/axiom", 0o755)
+        # Without it systemd takes this for the first boot: it asks questions
+        # and undoes the masks below.
+        root.write("etc/machine-id", "0123456789abcdef0123456789abcdef\n", 0o444)
         root.write("etc/multipath.conf", multipath_conf())
         root.write("etc/axiom/config.toml", CONFIG, 0o600)
         root.write("etc/axiom/secrets.toml", 'BORG_PASSPHRASE = "throwaway"\nMATRIX_TOKEN = "throwaway"\n', 0o600)
