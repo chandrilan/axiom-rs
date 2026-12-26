@@ -247,11 +247,22 @@ impl<'a> Layout<'a> {
     pub fn system(&self) -> Result<Vec<Piece>, String> {
         let top = Path::new("/");
         let uuid = self.btrfs_mount(top)?.uuid.clone();
+        // A subvolume with an active swap file cannot be snapshotted; it is
+        // left out whole. Directly in `/` it still stops the archive.
+        let swaps = std::fs::read_to_string(self.base.join("proc/swaps")).unwrap_or_default();
+        let holds_swap = |at: &Path| {
+            at != top
+                && swaps
+                    .lines()
+                    .filter_map(|line| line.split_whitespace().next())
+                    .any(|file| Path::new(file).starts_with(at))
+        };
         let left_out = |at: &Path| {
             SYSTEM_EXCLUDES
                 .iter()
                 .any(|e| at.starts_with(join(top, Path::new(e))))
                 || is_snapshot(at)
+                || holds_swap(at)
         };
         let mut pieces = vec![self.holder(top)?];
         let mut dirs = vec![top.to_path_buf()];
@@ -283,6 +294,33 @@ impl<'a> Layout<'a> {
         Ok(pieces)
     }
 
+    /// Subvolumes inside the mounted parts of the system that are mounted
+    /// nowhere themselves; what Docker and containerd keep is left out.
+    ///
+    /// # Errors
+    /// `/` is not a Btrfs, or it cannot be listed.
+    pub fn unmounted_subvolumes(&self) -> Result<Vec<String>, String> {
+        let uuid = self.btrfs_mount(Path::new("/"))?.uuid.clone();
+        let mut found: Vec<PathBuf> = Vec::new();
+        for mount in &self.mounts {
+            if mount.fstype != "btrfs" || mount.uuid != uuid || is_snapshot(&mount.target) {
+                continue;
+            }
+            for at in self.nested(&mount.target)? {
+                if !["/var/lib/docker", "/var/lib/containerd"]
+                    .iter()
+                    .any(|left| at.starts_with(left))
+                    && !self.mounts.iter().any(|m| m.target == at)
+                {
+                    found.push(at);
+                }
+            }
+        }
+        found.sort();
+        found.dedup();
+        Ok(found.iter().map(|at| at.display().to_string()).collect())
+    }
+
     /// The folder for snapshots of `subvolume`: on the same file system.
     fn folder(&self, subvolume: &Path) -> Result<PathBuf, String> {
         let target = &self.btrfs_mount(subvolume)?.target;
@@ -300,7 +338,7 @@ fn join(base: &Path, rest: &Path) -> PathBuf {
 }
 
 /// Snapshots of AXIOM and of Timeshift are no data.
-fn is_snapshot(path: &Path) -> bool {
+pub(crate) fn is_snapshot(path: &Path) -> bool {
     path.components().any(|c| {
         let name = c.as_os_str();
         name == FOLDER || name == "timeshift-btrfs"
@@ -465,7 +503,18 @@ pub fn sort_binds(binds: &mut [(PathBuf, PathBuf)]) {
 
 /// The script between `unshare` and the program: binds, changes into the
 /// folder, runs. Every value is an argument, none is part of the text.
-const SCRIPT: &str = r#"set -e; while [ "$1" != -- ]; do mount --bind "$1" "$2"; shift 2; done; shift; cd "$1"; shift; exec "$@""#;
+///
+/// Borg's own cache and configuration stay the live ones: with `/root` among
+/// the targets a snapshot would lie over them, read-only, and `borg create`
+/// failed to lock its cache.
+const SCRIPT: &str = r#"set -e
+own() { n=0; h=${HOME:-/root}; for d in "$h/.cache/borg" "$h/.config/borg"; do n=$((n+1)); if [ -d "$d" ]; then "$1" "$d" /run/axiom-keep/$n; fi; done; }
+save() { mkdir -p "$2"; mount --bind "$1" "$2"; }
+back() { if mountpoint -q "$2"; then mount --bind "$2" "$1"; fi; }
+own save
+while [ "$1" != -- ]; do mount --bind "$1" "$2"; shift 2; done; shift
+own back
+cd "$1"; shift; exec "$@""#;
 
 /// The arguments of `unshare` that run `program` with these binds, inside
 /// `folder`.

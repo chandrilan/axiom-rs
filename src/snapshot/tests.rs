@@ -66,6 +66,24 @@ fn the_system_is_the_root_subvolume_with_every_part_that_belongs_to_it() {
 }
 
 #[test]
+fn a_subvolume_with_an_active_swap_file_stays_out_of_the_system() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("proc")).unwrap();
+    std::fs::write(
+        dir.path().join("proc/swaps"),
+        "Filename Type Size Used Priority\n/data/nested/swapfile file 1 0 -2\n",
+    )
+    .unwrap();
+    let found = [("/", "btrfs", "a", "/@"), ("/home", "btrfs", "a", "/@home")];
+    let runner = routed(&found, &[("/", SYSTEM_LIST), ("/home", SYSTEM_LIST)]);
+    let layout = Layout::read(&runner, dir.path()).unwrap();
+    assert_eq!(
+        layout.system().unwrap(),
+        [piece("/", "", "/"), piece("/home", "", "/home")]
+    );
+}
+
+#[test]
 fn a_path_is_shown_with_what_lies_below_it_or_not_at_all() {
     let found = [
         ("/", "btrfs", "a", "/@"),

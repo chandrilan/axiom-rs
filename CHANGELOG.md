@@ -2,6 +2,11 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Fixed
+- **Backup:** on a Btrfs root a backup target `/root` no longer fails every backup: the snapshot lay read-only over Borg's own cache. A swap file in a subvolume of its own no longer keeps the system out of the backup. (V-398)
+
 ## 0.25.0 (2026-12-26)
 
 ### New
