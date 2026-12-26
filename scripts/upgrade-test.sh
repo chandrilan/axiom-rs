@@ -33,7 +33,7 @@ check "the service runs" runs
 check "a file of the backup of the old version comes back" run restore axiom restore get latest "${STACK#/}/data/file.txt" --to "$WORK/back"
 # Failed units of the runner itself would block the updates.
 # A virtual machine has no microcode: needrestart leaves its line out, and
-# AXIOM does not accept that (V-415).
+# AXIOM does not accept that (V-418).
 cat > /usr/local/sbin/needrestart <<'SH'
 #!/bin/sh
 out=$(/usr/sbin/needrestart "$@"); status=$?

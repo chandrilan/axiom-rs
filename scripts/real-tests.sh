@@ -442,7 +442,7 @@ job storage-pull storage pull
 job storage-scrub storage scrub
 job btrfs-rejoin storage rejoin
 # A virtual machine has no microcode: needrestart leaves its line out, and
-# AXIOM does not accept that (V-415).
+# AXIOM does not accept that (V-418).
 cat > /usr/local/sbin/needrestart <<'SH'
 #!/bin/sh
 out=$(/usr/sbin/needrestart "$@"); status=$?
