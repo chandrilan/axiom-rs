@@ -379,6 +379,12 @@ pub const ITEMS: &[Item] = &[
         "per job: last slot, start, result",
     ),
     item(
+        "schedule-once",
+        State,
+        "tick",
+        "runs moved by `schedule JOB once`",
+    ),
+    item(
         "schedule-state.dry-run",
         State,
         "tick",

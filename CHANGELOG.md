@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+- **Schedule:** `axiom schedule JOB once HH:MM` moves only the next run of a job, for example tonight's nightly run; `once off` takes it back. (V-420)
+
 ### Changed
 - **Web:** In the map in space the two disks of a mirror stand side by side and are joined by a double bar.
 

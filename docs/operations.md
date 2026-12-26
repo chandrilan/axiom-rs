@@ -102,6 +102,7 @@ sudo axiom schedule pause nightly --for 48h       # or with an end
 axiom monitor hold 120                       # monitor completely silent (at most 24 h)
 # ... maintenance ...
 sudo axiom schedule resume all                    # nothing is made up; the next regular run counts
+sudo axiom schedule nightly once 22:00            # only the next run at another time; `once off` takes it back
 axiom monitor release
 ```
 

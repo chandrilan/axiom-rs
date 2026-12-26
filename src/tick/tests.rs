@@ -1,5 +1,6 @@
 //! Tests of the tick with a double for starting programs.
 
+use super::once::Once;
 use super::*;
 use crate::log::memory::Buffer;
 use crate::log::{RunId, Verbosity};
@@ -1006,4 +1007,52 @@ fn a_job_that_met_an_invalid_configuration_is_made_up_within_its_window() {
     rig.run("2026-12-03T06:00:00Z", Mode::Run).unwrap();
     assert_eq!(scrubs(), 1);
     assert_eq!(defer::pending(&rig.bench.paths, "storage-scrub"), None);
+}
+
+#[test]
+fn a_moved_run_starts_at_its_time_and_the_next_regular_slot_gives_way() {
+    let rig = rig();
+    rig.bench
+        .write(STATE_DIR, &state_with(&["nightly|2026-12-10T03:00|||||"]));
+    let pending = format!(
+        "format=1\nnightly|{}|2026-12-11T03:00\n",
+        at("2026-12-10T22:00:00Z")
+    );
+    rig.bench.write("var/lib/axiom/schedule-once", &pending);
+    let nightly = |rig: &Rig| {
+        rig.calls()
+            .iter()
+            .filter(|call| call.2.first().is_some_and(|word| word == "nightly"))
+            .count()
+    };
+    rig.run("2026-12-10T21:59:00Z", Mode::Run).unwrap();
+    assert_eq!(nightly(&rig), 0);
+    rig.run("2026-12-10T22:00:10Z", Mode::Run).unwrap();
+    assert_eq!(nightly(&rig), 1);
+    rig.run("2026-12-11T03:00:10Z", Mode::Run).unwrap();
+    assert_eq!(nightly(&rig), 1, "the regular slot gave way");
+    assert_eq!(rig.state().job("nightly").result, "moved");
+    assert_eq!(Once::read(&rig.bench.paths), Once::default());
+    rig.run("2026-12-12T03:00:10Z", Mode::Run).unwrap();
+    assert_eq!(nightly(&rig), 2, "back on the schedule");
+}
+
+#[test]
+fn a_moved_run_that_is_too_late_is_dropped_and_the_schedule_applies() {
+    let rig = rig();
+    rig.bench
+        .write(STATE_DIR, &state_with(&["nightly|2026-12-09T03:00|||||"]));
+    let pending = format!(
+        "format=1\nnightly|{}|2026-12-11T03:00\n",
+        at("2026-12-10T12:00:00Z")
+    );
+    rig.bench.write("var/lib/axiom/schedule-once", &pending);
+    // Far beyond the catch-up window of the nightly run.
+    rig.run("2026-12-10T23:00:00Z", Mode::Run).unwrap();
+    assert!(
+        rig.log().contains("is not made (too late)"),
+        "{}",
+        rig.log()
+    );
+    assert_eq!(Once::read(&rig.bench.paths), Once::default());
 }

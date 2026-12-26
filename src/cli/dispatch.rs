@@ -752,6 +752,7 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["monitor", sub @ ("hold" | "release"), ..] => format!("monitor-{sub}"),
         ["self-update"] => "self-update".to_owned(),
         ["self-update", "--rollback"] => "self-update-rollback".to_owned(),
+        ["schedule", _, "once", ..] => "schedule-once".to_owned(),
         ["schedule", sub @ ("pause" | "resume" | "run" | "reset"), ..] => {
             format!("schedule-{sub}")
         }

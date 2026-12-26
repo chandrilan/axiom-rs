@@ -54,9 +54,26 @@ pub fn jobs(env: &Env<'_>, store: &Store) -> Result<Value> {
             .compatible()
             .map_or(0, |z| z.timestamp().as_second())
     };
+    let once = crate::tick::once::Once::read(env.paths);
     let mut list = Vec::new();
     for job in &schedule.jobs {
-        let Some(next) = crate::schedule::next_slot(&job.expr, local) else {
+        let pending = once.job(&job.name);
+        // A run moved by `schedule once` (V-420): its slot gives way.
+        let skipped = pending.skip.as_deref().and_then(|s| s.parse().ok());
+        let after = |at| {
+            crate::schedule::next_slot(&job.expr, at).and_then(|next| {
+                if Some(next) == skipped {
+                    crate::schedule::next_slot(&job.expr, next)
+                } else {
+                    Some(next)
+                }
+            })
+        };
+        let moved = pending.at.and_then(|at| {
+            let at = jiff::Timestamp::from_second(at).ok()?;
+            Some(env.zone.to_datetime(at))
+        });
+        let Some(next) = moved.or_else(|| after(local)) else {
             continue;
         };
         // What comes in the next day: the line of time shows all of it.
@@ -64,7 +81,7 @@ pub fn jobs(env: &Env<'_>, store: &Store) -> Result<Value> {
         let mut at = next;
         while coming.len() < 100 && epoch(at) < env.now + DAY {
             coming.push(epoch(at));
-            match crate::schedule::next_slot(&job.expr, at) {
+            match after(at) {
                 Some(then) if then > at => at = then,
                 _ => break,
             }

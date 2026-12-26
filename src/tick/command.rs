@@ -3,6 +3,7 @@
 //! made under `tick.lock`, so the tick never reads a half-written file.
 
 use super::conf::{Config, Job, SPECS};
+use super::once::{Once, Pending};
 use super::state::{JobState, PAUSE_FOREVER, State};
 use super::{Judge, Spawner, Tick};
 use crate::error::{Error, Result};
@@ -231,6 +232,7 @@ impl Schedule<'_> {
                 self.set_catchup(job, value)
             }
             [job, catchup] if catchup.eq_ignore_ascii_case("catchup") => self.set_catchup(job, ""),
+            [job, word, time] if word.eq_ignore_ascii_case("once") => self.once(job, time, out),
             [job, expression @ ..] => self.set(job, &expression.join(" "), force, out),
         }
     }
@@ -280,9 +282,13 @@ impl Schedule<'_> {
 
     fn row(&self, job: &Job, state: &State) -> String {
         let entry = state.job(&job.name);
-        let next = self
-            .pause_text(&entry)
-            .unwrap_or_else(|| self.next_text(job));
+        let moved = Once::read(self.paths).job(&job.name).at;
+        let next = self.pause_text(&entry).unwrap_or_else(|| {
+            moved.map_or_else(
+                || self.next_text(job),
+                |at| format!("once {}", self.stamp(at)),
+            )
+        });
         format!(
             "{:<15} {:<30} {:<26} {}",
             job.name,
@@ -405,6 +411,9 @@ impl Schedule<'_> {
         if let Some(pause) = self.pause_text(&entry) {
             text(out, &format!("pause:      {pause}"));
         }
+        if let Some(once) = self.once_text(&Once::read(self.paths).job(name)) {
+            text(out, &format!("once:       {once}"));
+        }
         let mut at = self.local();
         for i in 1..=5 {
             let Some(next) = schedule::next_slot(&job.expr, at) else {
@@ -474,6 +483,7 @@ impl Schedule<'_> {
                 return Err(error);
             }
         }
+        self.forget_once(&[name.to_owned()])?;
         self.logger.info(&format!(
             "Schedule of {name} changed from '{old}' to '{expression}'."
         ));
@@ -489,6 +499,93 @@ impl Schedule<'_> {
         for note in job.expr.warnings() {
             self.logger.warn(&format!("{name}: {note}"));
             text(out, &format!("Note: {note}"));
+        }
+        Ok(())
+    }
+
+    /// `JOB once HH:MM|off` (V-420).
+    fn once(&self, name: &str, time: &str, out: &mut dyn Write) -> Result<()> {
+        let usage = || {
+            Error::usage(format!(
+                "Usage: axiom schedule {name} once HH:MM|off (the next time the clock shows HH:MM)."
+            ))
+        };
+        let config = Config::load(self.paths);
+        Self::job_named(&config, name)?;
+        let config = self.config_for_show();
+        let job = config.job(name);
+        let cancel = time.eq_ignore_ascii_case("off");
+        let at = if cancel {
+            None
+        } else {
+            if time.len() != 5 || time.as_bytes()[2] != b':' {
+                return Err(usage());
+            }
+            if job.expr.is_every() {
+                return Err(Error::usage(format!(
+                    "{name} runs every few minutes; 'axiom schedule run {name}' starts it now."
+                )));
+            }
+            let daily = schedule::parse(time).map_err(|_| usage())?;
+            let local = schedule::next_slot(&daily, self.local()).ok_or_else(usage)?;
+            Some(schedule::Slot::from_local(&self.zone, local).map_err(Error::failure)?)
+        };
+        let _lock = self.lock()?;
+        let mut once = Once::read(self.paths);
+        let entry = State::read(&State::file(self.paths)).job(name);
+        let pending = match at {
+            None => Pending::default(),
+            Some(at) => {
+                if self.pause_text(&entry).is_some() {
+                    return Err(Error::usage(format!(
+                        "{name} is paused; 'axiom schedule resume {name}' first."
+                    )));
+                }
+                let next = schedule::next_slot(&job.expr, self.local())
+                    .and_then(|local| schedule::Slot::from_local(&self.zone, local).ok());
+                if next.as_ref().is_some_and(|next| next.epoch == at.epoch) {
+                    return Err(Error::usage(format!("{name} runs at that time anyway.")));
+                }
+                Pending {
+                    at: Some(at.epoch),
+                    skip: next.map(|next| next.text),
+                }
+            }
+        };
+        once.set(name, pending.clone());
+        fsutil::create_private_dir(&self.paths.state_dir())?;
+        once.write(self.paths)?;
+        let line = self.once_text(&pending).map_or_else(
+            || format!("{name}: no moved run; next run {}", self.next_text(job)),
+            |text| format!("{name}: {text}"),
+        );
+        self.logger.info(&format!("{line}."));
+        text(out, &line);
+        Ok(())
+    }
+
+    fn once_text(&self, pending: &Pending) -> Option<String> {
+        let skip = pending.skip.as_ref().map(|slot| slot.replace('T', " "));
+        match (pending.at, skip) {
+            (Some(at), Some(skip)) => Some(format!(
+                "runs once at {}, instead of {skip}",
+                self.stamp(at)
+            )),
+            (Some(at), None) => Some(format!("runs once at {}", self.stamp(at))),
+            (None, Some(skip)) => Some(format!("the run of {skip} was moved and gives way")),
+            (None, None) => None,
+        }
+    }
+
+    /// A new schedule or record ends a moved run.
+    fn forget_once(&self, names: &[String]) -> Result<()> {
+        let mut once = Once::read(self.paths);
+        let mut changed = false;
+        for name in names {
+            changed |= once.set(name, Pending::default());
+        }
+        if changed {
+            once.write(self.paths)?;
         }
         Ok(())
     }
@@ -613,6 +710,7 @@ impl Schedule<'_> {
             state.set(job, JobState::default());
         }
         self.write_state(&state)?;
+        self.forget_once(&jobs)?;
         self.logger.info(&format!(
             "Schedule record of {target} reset; the next tick starts counting from its next slot (pauses ended too)."
         ));
@@ -788,6 +886,9 @@ impl Schedule<'_> {
             if let Some(when) = self.pause_text(&entry) {
                 text(out, &format!("  {}: {when}", job.name));
             }
+            if let Some(once) = self.once_text(&Once::read(self.paths).job(&job.name)) {
+                text(out, &format!("  {}: {once}", job.name));
+            }
         }
         Ok(())
     }
@@ -853,6 +954,7 @@ axiom schedule                         all jobs: schedule, next run, last slot a
 axiom schedule JOB                     one job with its next five runs and its default
 axiom schedule JOB EXPRESSION          change the schedule, e.g. axiom schedule nightly 02:30
 axiom schedule JOB default             back to the default; forgets a script that is gone
+axiom schedule JOB once HH:MM|off      move only the next run to the next HH:MM, or take that back
 axiom schedule JOB off [--force]       no runs by schedule (nightly and recovery-check need --force)
 axiom schedule JOB catchup DURATION    catch-up window: 0, 2h, 1d, any or default
 axiom schedule pause JOB|all [--for DURATION] [--reason TEXT]  no runs and no alarm for what is missed, until resume (or for 30m, 2h, 3d)

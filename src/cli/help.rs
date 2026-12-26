@@ -402,6 +402,10 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Forget the record of a job; it counts again from its next slot"
             ),
             ("run JOB", "Start a job now"),
+            (
+                "JOB once HH:MM|off",
+                "Move only the next run to another time"
+            ),
             ("check", "Check the file; show what would run")
         ],
         [

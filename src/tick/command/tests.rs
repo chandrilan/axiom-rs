@@ -564,7 +564,7 @@ fn the_help_is_the_documented_text() {
             "Jobs: nightly, recovery-check, borg-check, web, web-space, storage-pull, storage-scrub, btrfs-rejoin, storage-apt, and your own scripts: "
         )
     );
-    assert_eq!(out.lines().count(), 21);
+    assert_eq!(out.lines().count(), 22);
 }
 
 #[test]
@@ -652,4 +652,47 @@ fn own_scripts_stand_apart_and_a_missing_one_can_be_forgotten() {
     assert!(!fs::read_to_string(&file).unwrap().contains("demo"));
     assert!(!rig.ok(&[]).contains("demo"));
     assert_eq!(rig.err(&["demo", "default"]).exit_code(), 2);
+}
+
+#[test]
+fn a_run_moved_once_is_recorded_shown_and_taken_back() {
+    let rig = rig();
+    // 10:30 now: tonight at 22:00 instead of the next regular run.
+    let out = rig.ok(&["nightly", "once", "22:00"]);
+    assert!(
+        out.contains("runs once at 2026-12-10 22:00, instead of 2026-12-11"),
+        "{out}"
+    );
+    let pending = crate::tick::once::Once::read(&rig.bench.paths).job("nightly");
+    assert!(pending.at.is_some() && pending.skip.is_some());
+    assert!(
+        rig.ok(&["nightly"])
+            .contains("once:       runs once at 2026-12-10 22:00")
+    );
+    assert!(rig.ok(&[]).contains("once 2026-12-10 22:00"));
+    let out = rig.ok(&["nightly", "once", "off"]);
+    assert!(out.contains("no moved run"), "{out}");
+    assert_eq!(
+        crate::tick::once::Once::read(&rig.bench.paths),
+        crate::tick::once::Once::default()
+    );
+}
+
+#[test]
+fn a_new_schedule_ends_a_moved_run_and_wrong_times_are_refused() {
+    let rig = rig();
+    rig.ok(&["nightly", "once", "22:00"]);
+    rig.ok(&["nightly", "04:15"]);
+    assert_eq!(
+        crate::tick::once::Once::read(&rig.bench.paths),
+        crate::tick::once::Once::default()
+    );
+    for words in [
+        &["nightly", "once", "25:00"][..],
+        &["nightly", "once", "soon"],
+        &["nightly", "once", "04:15"],
+        &["recovery-check", "once", "22:00"],
+    ] {
+        assert!(rig.run(words).0.is_err(), "{words:?}");
+    }
 }

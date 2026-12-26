@@ -5,6 +5,7 @@
 
 pub mod command;
 pub mod conf;
+pub mod once;
 pub mod state;
 
 use crate::defer;
@@ -18,6 +19,7 @@ use conf::{Config, Job};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use once::Once;
 use state::{JobState, State};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -353,8 +355,15 @@ impl Tick<'_> {
         };
         let mut state = State::read(&file);
         self.boot_recovery(mode);
+        let mut once = Once::read(self.paths);
+        let before = once.clone();
         for job in &config.jobs {
-            self.evaluate(mode, job, &mut state, &mut cycle);
+            self.moved_run(mode, job, &mut once, &mut state, &mut cycle);
+            self.evaluate(mode, job, &mut once, &mut state, &mut cycle);
+        }
+        if mode == Mode::Run && once != before && once.write(self.paths).is_err() {
+            cycle.word = "failed";
+            self.logger.error("Cannot write the pending one-off runs.");
         }
         self.heal(mode);
         if cycle.changed && state.write(&file).is_err() {
@@ -422,7 +431,67 @@ impl Tick<'_> {
         self.spawner.spawn(exe, &env, &command, Some(held))
     }
 
-    fn evaluate(&self, mode: Mode, job: &Job, state: &mut State, cycle: &mut Cycle) {
+    /// Starts the run that `schedule JOB once` moved to now (V-420).
+    fn moved_run(
+        &self,
+        mode: Mode,
+        job: &Job,
+        once: &mut Once,
+        state: &mut State,
+        cycle: &mut Cycle,
+    ) {
+        let name = job.name.as_str();
+        let mut pending = once.job(name);
+        let Some(at) = pending.at.filter(|at| *at <= self.now) else {
+            return;
+        };
+        let mut entry = state.job(name);
+        // A window of at least some ticks, also for `catchup 0`.
+        let late = self.now - at;
+        let missed = job
+            .catchup
+            .seconds()
+            .is_some_and(|window| late > window.max(300));
+        if entry.paused.unwrap_or(0) > self.now || missed {
+            self.logger.warn(&format!(
+                "Scheduled job {name}: the run moved by 'schedule once' is not made ({}); the normal schedule applies.",
+                if missed { "too late" } else { "paused" }
+            ));
+            once.set(name, once::Pending::default());
+            return;
+        }
+        if self.locks.is_held(&format!("job-{name}")) {
+            return;
+        }
+        if mode == Mode::DryRun {
+            self.logger
+                .info(&format!("Dry run: would start {name} (moved run)."));
+            return;
+        }
+        if self.start(job, true) {
+            "started".clone_into(&mut entry.result);
+            entry.start = Some(self.now);
+            self.logger
+                .info(&format!("Started {name} (moved by 'schedule once')."));
+            pending.at = None;
+            once.set(name, pending);
+            state.set(name, entry);
+            cycle.changed = true;
+        } else {
+            self.logger.error(&format!(
+                "Could not start {name} (moved run): job lock or fork failed."
+            ));
+        }
+    }
+
+    fn evaluate(
+        &self,
+        mode: Mode,
+        job: &Job,
+        once: &mut Once,
+        state: &mut State,
+        cycle: &mut Cycle,
+    ) {
         let name = job.name.as_str();
         let mut entry = state.job(name);
         let judge = Judge {
@@ -471,6 +540,11 @@ impl Tick<'_> {
         entry.slot = Some(slot.clone());
         cycle.changed = true;
         let late = verdict.late;
+        if once.takes(name, &slot) {
+            "moved".clone_into(&mut entry.result);
+            state.set(name, entry);
+            return;
+        }
         match &verdict.decision {
             Decision::Paused => "paused".clone_into(&mut entry.result),
             Decision::Missed { late, window } => {
