@@ -419,17 +419,6 @@ mod tests {
         assert!(all.contains("timeshift") && all.contains("backup check"));
     }
 
-    /// 0.19.0 refused them there, so that the boot and the jobs ended with 2.
-    #[test]
-    fn the_btrfs_commands_exist_on_the_server_too() {
-        let server = "ROLES = [\"service-node\"]\n";
-        for command in ["mount", "scrub", "rejoin"] {
-            let (_, _, err) = run_args_with(&["storage", command], server);
-            assert!(!err.contains("does not exist"), "{command}: {err}");
-            assert!(!err.contains("needs the role"), "{command}: {err}");
-        }
-    }
-
     #[test]
     fn debug_never_changes_what_a_command_of_the_help_does() {
         // V-251: these three act without any installation; all others stop at

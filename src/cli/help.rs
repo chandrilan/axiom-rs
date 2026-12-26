@@ -336,12 +336,12 @@ pub(super) const COMMANDS: &[Command] = &[
     command!(
         "storage",
         "SECOND COPY (offsite)",
-        BOTH,
-        "Btrfs of every machine; second copy on the Pi",
+        PI,
+        "Jobs of the Pi that holds the second copy",
         [
             (
                 "pull",
-                "On the Pi: fetch the backup from the server, then snapshot"
+                "Fetch the backup from the server now, then snapshot"
             ),
             (
                 "pull --dry-run",
@@ -583,8 +583,14 @@ impl Command {
     }
 }
 
-/// Why `name` cannot run on a machine with `roles`, if it cannot (V-086).
-pub(super) fn refusal(name: &str, roles: crate::roles::Roles) -> Option<String> {
+/// Why `words` cannot run on a machine with `roles`, if it cannot (V-086).
+pub(super) fn refusal(words: &[&str], roles: crate::roles::Roles) -> Option<String> {
+    let name = *words.first()?;
+    // The server checks, mounts and rejoins its own Btrfs with these, though
+    // the group belongs to the Pi (V-378, V-379).
+    if matches!(words, ["storage", "scrub" | "rejoin" | "mount", ..]) {
+        return None;
+    }
     let command = find(name)?;
     if command.fits(roles) {
         return None;
@@ -708,4 +714,37 @@ pub(super) fn command(name: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::roles::{Role, Roles};
+
+    /// 0.19.0: `axiom-mount.service` failed on the server, because the group
+    /// `storage` was refused there; the jobs `storage-scrub` and
+    /// `storage-rejoin` would have been refused too.
+    #[test]
+    fn no_job_and_no_unit_calls_a_command_that_its_machine_refuses() {
+        for role in Role::ALL {
+            let roles = Roles::of(&[role]);
+            for spec in crate::tick::conf::SPECS {
+                if spec.roles.contains(&role) {
+                    assert_eq!(refusal(spec.command, roles), None, "{}", spec.name);
+                }
+            }
+        }
+        // The units that run a command of AXIOM; the gate is of the server.
+        let server = Roles::of(&[Role::Service]);
+        for (unit, text) in crate::units::files(server, true) {
+            for line in text.lines() {
+                if let Some(command) = line.strip_prefix("ExecStart=/usr/local/bin/axiom ") {
+                    let words: Vec<&str> = command.split_whitespace().collect();
+                    assert_eq!(refusal(&words, server), None, "{unit}");
+                }
+            }
+        }
+        // The other commands of the group stay with the Pi.
+        assert!(refusal(&["storage", "pull"], server).is_some());
+    }
 }
