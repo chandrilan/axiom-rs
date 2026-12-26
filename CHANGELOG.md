@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.27.0 (2026-12-26)
+
 ### New
 
 - **Web:** the cockpit in a new look, with everything where it was: one kind of card everywhere, more width and short parts side by side on wide screens (V-442).
@@ -24,7 +26,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** disks are called by what they are for ("Data disk 1 of 2"), with size and model below (V-448).
 - **Storage:** the forecast fits a line over up to a year since the last cleanup and shows its range; a surge of the last 30 days counts if it ends sooner (V-445).
 - **Web:** no button for the flat map, it is only the fallback; the page "Events" is part of "System" (V-443, V-444).
-- **Web:** the 3D map can be turned to every angle, also seen from below, and zoomed much further in and out, towards the fingers or the pointer. On a narrow screen the whole map shows symbols only; a name comes with a tap, a failure or when one goes near.
+- **Web:** the 3D map can be turned to every angle, also seen from below, and zoomed much further in and out, towards the fingers or the pointer.
 - **Web:** the live logs have a full screen and lines can be tapped and copied; with them the short list of requests beside the graphic is gone.
 - **Web:** on "Security" the long lists (browsers, SSH, logins) are folded at the end; on "System" the services of the system stand last; a legend under "The last nights".
 - During the backup the login service in front of the cockpit keeps running, like the proxy: the cockpit can be opened while the services are down (V-428).
