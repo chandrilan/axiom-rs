@@ -75,7 +75,6 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("live.js", include_bytes!("../assets/web/live.js")),
     ("wish.js", include_bytes!("../assets/web/wish.js")),
     ("week.js", include_bytes!("../assets/web/week.js")),
-    ("replay.js", include_bytes!("../assets/web/replay.js")),
     (
         "app.webmanifest",
         include_bytes!("../assets/web/app.webmanifest"),
@@ -427,7 +426,12 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     // Up to 0.20 the values every few seconds were a file of the page.
     let _ = fs::remove_file(dir.join("sec.json"));
     // The long view changes slowly and grows for years: a file of its own.
-    let last = store.get("long").and_then(|t| t.parse::<i64>().ok());
+    // A new program writes it at once: it may read the history differently.
+    let same = store.get("long-by").as_deref() == Some(env!("CARGO_PKG_VERSION"));
+    let last = store
+        .get("long")
+        .filter(|_| same)
+        .and_then(|t| t.parse::<i64>().ok());
     if !dir.join("long.json").exists()
         || !dir.join("res-long.json").exists()
         || last.is_none_or(|t| !(0..LONG_EVERY).contains(&(env.now - t)))
@@ -437,6 +441,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
         let far = resources::far(env, &store)?;
         write_public(&dir.join("res-long.json"), far.to_string().as_bytes())?;
         store.put("long", &env.now.to_string())?;
+        store.put("long-by", env!("CARGO_PKG_VERSION"))?;
     }
     // Last, because it can take a minute: the page is written already.
     country::renew(env, &store)

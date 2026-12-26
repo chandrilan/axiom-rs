@@ -56,7 +56,8 @@ const EACH = ['cpu', 'mem', 'swap', 'io', 'net', 'psi'];
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
 const kept = (k, list, other) => { try { const v = localStorage.getItem(k); return list.includes(v) ? v : other } catch { return other } };
 const SHOW = [['total', 'Total'], ['container', 'Per container'], ['project', 'Per project']];
-let span = kept('axiom-range', RANGES.map(r => r[0]), 'hour'), kind = 'cpu', by = kept('axiom-by', ['container', 'project', 'process'], 'container');
+// Every visit begins with the last hour.
+let span = 'hour', kind = 'cpu', by = kept('axiom-by', ['container', 'project', 'process'], 'container');
 // Whether the charts show the server, or what every container or project takes.
 let show = kept('axiom-show', SHOW.map(x => x[0]), kept('axiom-stacked', ['1'], '') ? 'container' : 'total');
 // How far back the dashed line can lie, in seconds.
@@ -76,7 +77,7 @@ const rank = v => {
     list.forEach((x, i) => { if (!hues.has(x.name)) hues.set(x.name, Math.round(320 * i / Math.max(1, list.length - 1))) });
   }
 };
-const colour = name => `hsl(${hues.get(name) ?? [...name].reduce((a, c) => a + c.charCodeAt(0), 0) * 47 % 320} 62% 54%)`;
+const colour = name => `hsl(${hues.get(name) ?? [...name].reduce((a, c) => a + c.charCodeAt(0), 0) * 47 % 320} 68% 56%)`;
 
 // The chosen range as { start, step, n, avg, max }.
 const view = () => {
@@ -283,10 +284,9 @@ const chart = (v, [id, title, unit, lines, top]) => {
   }
   if (!shown.length && !areas.length) return null;
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
-  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), ...known(highs || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
   // Percentages fit the values, or always go up to 100: chosen under "View".
   const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : round_(most * 1.02, unit === ram ? 1024 : 1000));
-  const strip = id === 'cpu' && highs && s('svg', { class: 'rstrip', role: 'img', 'aria-label': tr('Peaks') });
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
@@ -295,7 +295,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const tip = areas.length > 0 && h('div', { class: 'rtip', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), strip && h('small', { class: 'dim' }, tr('Peaks')), strip, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -321,26 +321,19 @@ const chart = (v, [id, title, unit, lines, top]) => {
       ...[0, .5, 1].map(f => s('path', { class: 'grid', d: `M0 ${Y(highest * f)}H${w}` })),
       ...happened.map(([a, b, name, col]) => s('rect', { x: side(a), y: H - 22, width: Math.max(2, side(b) - side(a)), height: 4, fill: col }, s('title', {}, name))),
       ...(v.before ? shown.map(l => v.before[l[0]] && s('path', { d: path(v.before[l[0]]), fill: 'none', stroke: tone(l[2]), 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: .7 })).filter(Boolean) : []),
-      ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .6 }, s('title', {}, a.title))),
-      // One outline, of the whole.
-      ...(areas.length ? [s('path', { d: path(areas.at(-1).high.map((y, i) => areas[0].some[i] ? y : null)), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 1.2, opacity: .7 })] : []),
-      ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && at === 0 && v.max[l[0]] && s('path', { d: under(v.max[l[0]]), fill: col, opacity: .16 }), !areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
+      // Each with a light filling and a line of its own on top, so that one can
+      // follow every single one through the gradient.
+      ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .34 }, s('title', {}, a.title))),
+      ...areas.map(a => s('path', { d: path(a.high.map((y, i) => a.some[i] ? y : null)), fill: 'none', stroke: a.col, 'stroke-width': 1.3 })),
+      ...(highs || (shown.length === 1 && v.max[shown[0][0]]) ? [s('path', { class: 'rpeak', d: path(highs || v.max[shown[0][0]]) }, s('title', {}, tr('Peaks')))] : []),
+      ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
       mark,
       ...[.5, 1].map(f => s('text', { x: 0, y: Y(highest * f) - 4 }, unit(highest * f))),
       ...ticks.map(([t, text]) => { const x = X((t - v.start) / v.step); return s('text', { x, y: H - 3, 'text-anchor': x < 30 ? 'start' : x > w - 30 ? 'end' : 'middle' }, text) }));
-    // The highest values of the processor, with a scale of their own.
-    const spot = s('path', { class: 'cursor' });
-    if (strip) {
-      const most = $('scale').value === 'full' ? 100 : round_(Math.max(1e-9, ...known(highs)) * 1.02, 1000), y = x => 58 - Math.min(1, x / most) * 46;
-      const points = [];
-      for (let i = 0; i < v.n; i++) if (known_(highs[i])) { if (!i || !known_(highs[i - 1])) points.push([]); points.at(-1).push([X(i), y(highs[i])]) }
-      strip.setAttribute('viewBox', `0 0 ${w} 60`);
-      strip.replaceChildren(s('path', { class: 'grid', d: `M0 ${y(most)}H${w}M0 ${y(0)}H${w}` }), ...points.map(p => s('path', { d: 'M' + at(p[0]) + smooth(p), fill: 'none', stroke: 'var(--bad)', 'stroke-width': 1.5 })), s('text', { x: 0, y: y(most) - 3 }, unit(most)), spot);
-    }
     return i => {
-      spot.setAttribute('d', i === null ? '' : `M${X(i)} 12V58`);
-      mark.setAttribute('d', i === null ? '' : `M${X(i)} 14V${H - 18}`);
+      // Where the pointer is, the line stands under it; the values are those of the nearest point.
+      mark.setAttribute('d', i === null ? '' : `M${pointed === id && exact !== null ? exact : X(i)} 14V${H - 18}`);
       if (tip) { tip.hidden = i === null || pointed !== id; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
       // Under the pointer the value of that moment, else the newest.
       const value = line => i === null ? known(line).at(-1) : line[i];
@@ -374,7 +367,13 @@ const chart = (v, [id, title, unit, lines, top]) => {
       h('ul', {}, list.map(([name, x]) => h('li', {}, h('i', { css: { background: name === null ? 'var(--gone)' : colour(name) } }), h('span', {}, document.createTextNode(name === null ? tr('Host') : label(name, show))), h('em', {}, unit(x)), h('small', {}, of ? percent(x / of * 100) : '')))),
       ...(programs.length ? [h('b', {}, tr('Programs on the host')), h('ul', {}, programs.map(([name, x]) => h('li', {}, h('i'), h('span', {}, document.createTextNode(name)), h('em', {}, unit(x)), h('small', {}, of ? percent(x / of * 100) : ''))))] : []));
   };
-  const move = e => { pointed = id; const r = svg.getBoundingClientRect(); point(Math.max(0, Math.min(v.n - 1, Math.round((e.clientX - r.left - 4) / Math.max(1, r.width - 8) * (v.n - 1))))) };
+  const move = e => {
+    pointed = id;
+    // By the matrix of the picture, so that no scaling puts it beside the pointer.
+    const m = svg.getScreenCTM(); if (!m) return;
+    const w = svg.viewBox.baseVal.width; exact = Math.max(4, Math.min(w - 4, (e.clientX - m.e) / m.a));
+    point(Math.max(0, Math.min(v.n - 1, Math.round((exact - 4) / Math.max(1, w - 8) * (v.n - 1)))), true);
+  };
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move); svg.addEventListener('pointerup', address);
   svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { pointed = ''; point(null) } });
   return { box, draw };
@@ -387,7 +386,9 @@ const ranking = v => {
   $('reswhen').textContent = at === null ? tr('On average over this range. Tap a name to lay its curve over the charts.') : when(v, at);
   put('resrank', rows.slice(0, q ? 100 : 25).map(([name, x]) => h('li', {}, h('button', { 'data-r': name, 'data-k': 'res:' + name, 'aria-pressed': String(chosen === name) }, h('span', {}, document.createTextNode(label(name))), h('i', { css: { '--w': x / top * 100 + '%', '--c': colour(name) } }), h('b', {}, unit(x))))), !rows.length && h('li', {}, tr('Nothing measured yet.')));
 };
-const point = i => { if (i === cursor && show === 'total') return; cursor = i; const v = view(); for (const d of drawn) d(cursor); if (v) ranking(v) };
+// Where the pointer is within its chart, in the units of that picture.
+let exact = null;
+const point = (i, moved) => { if (i === cursor && show === 'total' && !moved) return; cursor = i; const v = view(); for (const d of drawn) d(cursor); if (v) ranking(v) };
 // The address holds range, moment and chosen name: a link to this look.
 const address = () => { const v = view(), at = v && cursor !== null ? v.start + cursor * v.step : ''; history.replaceState(null, '', `#resources/${span}/${at}/${encodeURIComponent(chosen)}`) };
 let wanted = null;
@@ -406,7 +407,7 @@ let big = [];
 const paint = () => {
   if (AX.ui.view() !== 'resources') return;
   document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
-  chips('resrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0; keep('axiom-range', k) });
+  chips('resrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0 });
   chips('resshow', SHOW.map(([k, t]) => [k, tr(t)]), show, k => { show = k; keep('axiom-show', k); if (k !== 'total') { by = k; chosen = ''; keep('axiom-by', k) } });
   const list = periods(), go = i => { pick = Math.max(0, Math.min(list.length, i)); cursor = null; zoom = 1; paint() };
   const last = span === 'year' ? tr('The last 365 days') : tr('The last 30 days');
@@ -433,7 +434,7 @@ const paint = () => {
   // The one or two charts shown large are drawn a second time.
   const dialog = $('bigdlg'), large = dialog.open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c)).filter(Boolean) : [];
   if (dialog.open) {
-    chips('bigrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0; keep('axiom-range', k) });
+    chips('bigrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0 });
     const titles = made.length ? CHARTS.filter(c => v.avg && c[0] !== big[0]) : [];
     once('bigtwo', JSON.stringify([big, titles.map(c => c[0])]), () => [['', 'No second chart'], ...titles.map(c => [c[0], c[1]])].map(([k, t]) => h('option', { value: k, selected: k === (big[1] || '') ? '' : null }, tr(t))));
     put('bigbody', large.map(c => c.box));
@@ -468,6 +469,9 @@ $('bigdlg').addEventListener('close', () => { big = []; put('bigbody'); paint() 
 $('bigbody').addEventListener('click', e => { if (e.target.closest('button[data-big]')) $('bigdlg').close() });
 // A finger beside the charts takes the list away.
 addEventListener('pointerdown', e => { if (pointed && !e.target.closest?.('.rchart')) { pointed = ''; point(null) } });
+// A chart that changes its width is drawn anew, or the pointer would be off.
+let width = 0;
+new ResizeObserver(() => { const w = $('rescharts').clientWidth; if (w && w !== width) { width = w; paint() } }).observe($('rescharts'));
 $('reszin').addEventListener('click', () => closer(2));
 $('reszout').addEventListener('click', () => closer(.5));
 $('rescsv').addEventListener('click', () => { $('resmore').open = false; save() });

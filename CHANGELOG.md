@@ -4,6 +4,25 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Web / Map:** the two disks of a mirror stand in one frame whose title and colour say how they stand: in step, balance, scrub or rebuild with percent, data on one disk only, a disk missing; while it works, data runs between them (V-441).
+
+### Changed
+
+- **Web:** Resources begins with the last hour on every visit, always with two charts side by side on a computer; every stacked area has a line in its own colour; the highest values are a dashed line instead of a strip and a band (V-442).
+- **Web:** the power chart says the value under the pointer.
+- **Web / Storage:** a disk says how it is built: 2.5″ or 3.5″, and USB where it hangs on a cable (V-448).
+- **Web / Map:** no slider over the last 24 hours and no flight button.
+- **Web:** "Versions" shows the link to the release notes, no longer an extract of them.
+
+### Fixed
+
+- **Web:** on screens from 1300 px the charts stood one below the other.
+- **Web:** the line at the pointer stands where the pointer is.
+- **Web:** "The last seven days" counts days, not every run started by hand, as nights.
+- **Web:** after an update the long history of the page is written at once; until then it showed disks twice.
+
 ## 0.27.0 (2026-12-26)
 
 ### New

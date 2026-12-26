@@ -127,13 +127,13 @@ const create = (box, o) => {
     narrow = W < 600;
     // A strip of the plate is kept for its title.
     const [step, per, strip] = narrow ? [2.75, () => 3, 1.5] : [3.3, () => 14, 1.5];
-    const wall = (x0, x1, z0, z1, y) => {
+    const wall = (x0, x1, z0, z1, y, tone) => {
       const r = .55, n = 7, edge = [];
       for (const [cx, cz, a] of [[x1 - r, z1 - r, 0], [x0 + r, z1 - r, 1], [x0 + r, z0 + r, 2], [x1 - r, z0 + r, 3]]) for (let i = 0; i <= n; i++) { const w = (a + i / n) * Math.PI / 2; edge.push([cx + Math.cos(w) * r, cz + Math.sin(w) * r, Math.cos(w), Math.sin(w)]) }
       const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, low = y - .42;
-      edge.forEach((a, i) => { const b = edge[(i + 1) % edge.length]; edges.push([[a[0], y + .01, a[1]], [b[0], y + .01, b[1]]]); mesh.push(mx, y, mz, 0, 1, 0, a[0], y, a[1], 0, 1, 0, b[0], y, b[1], 0, 1, 0); for (const [p, h] of [[a, y], [a, low], [b, y], [b, y], [a, low], [b, low]]) mesh.push(p[0], h, p[1], p[2], 0, p[3]) });
+      edge.forEach((a, i) => { const b = edge[(i + 1) % edge.length]; edges.push([[a[0], y + .01, a[1]], [b[0], y + .01, b[1]], tone]); mesh.push(mx, y, mz, 0, 1, 0, a[0], y, a[1], 0, 1, 0, b[0], y, b[1], 0, 1, 0); for (const [p, h] of [[a, y], [a, low], [b, y], [b, y], [a, low], [b, low]]) mesh.push(p[0], h, p[1], p[2], 0, p[3]) });
     };
-    nodes = []; const heads = [], total = zones.map(([z, , all]) => { const l = all.filter(n => !n.of), cols = Math.max(1, Math.ceil(l.length / per(z))); return [cols, Math.ceil(l.length / cols), l.length < all.length ? 2.9 : 0] });
+    nodes = []; const heads = [], total = zones.map(([z, , all]) => { const l = all.filter(n => !n.of), cols = Math.max(1, Math.ceil(l.length / per(z))); return [cols, Math.ceil(l.length / cols), narrow && l.length < all.length ? 1.3 : 0] });
     const before = narrow ? strip : 0, back = narrow ? 0 : strip, apartOf = extra => extra ? step * 1.6 : step;
     // A wide screen: one row of names for every plate, with room between.
     const column = narrow ? PITCH[0] : 5.6, span = ([c, , m]) => (c + m) * column + before + .5, depth = ([, rows, extra]) => Math.max((rows - 1) * apartOf(extra) + step + .5, 3);
@@ -147,17 +147,21 @@ const create = (box, o) => {
       const own = list.filter(n => !n.of), add = (n, p, r) => nodes.push({ n, id: n.id, zone: z, p, r, h: 1, glow: 0, flash: C.foam, open: 0, off: 0 });
       own.forEach((n, i) => {
         const c = Math.floor(i / rows), r = i % rows, here = Math.min(rows, own.length - c * rows), // Every second plate stands half a row lower, so that names pass each other.
-        at = [x0 + .25 + (c + .5) * column, y, mid + (r - (here - 1) / 2) * apart + (narrow || here < 4 ? 0 : (k % 2 - .5) * apart * .5)];
+        at = [x0 + .25 + (c + .5 + extra / 2) * column, y, mid + (r - (here - 1) / 2) * apart + (narrow || here < 4 ? 0 : (k % 2 - .5) * apart * .5)];
         add(n, at, n.mirror ? .34 : z === 'disk' ? .85 : narrow ? .56 : .72);
         // Upright, neighbours in a row are named one line apart.
         nodes.at(-1).lift = narrow ? r % 2 * .8 : 0;
-        // The disks of a mirror stand close together on a step of their own.
+        // A mirror is its two disks, side by side on a step of their own
+        // around the place of the volume, which itself is only their name.
         const twins = list.filter(m => m.of === n.id);
         if (!twins.length) return;
-        const gap = narrow ? 2.4 : 3.4, x1 = x0 + .25 + (cols + 1.2) * column - (twins.length - 1) / 2 * gap, half = (twins.length - 1) / 2 * gap;
-        wall(x1 - .95, x1 + 2 * half + .95, at[2] - .95, at[2] + .95, y + .2);
-        // Every second name one line higher, or they would cover each other.
-        twins.forEach((m, j) => { add(m, [x1 + j * gap, y + .2, at[2]], .66); nodes.at(-1).lift = j % 2 });
+        // One frame around both, its title says how the two stand.
+        const frame = n.frame || {};
+        nodes.at(-1).r = .05; nodes.at(-1).volume = true;
+        const gap = 2.6, first = at[0] - (twins.length - 1) / 2 * gap;
+        wall(first - 1, first + (twins.length - 1) * gap + 1, at[2] - 1, at[2] + 1, y + .15, frame.tone || 'good');
+        heads.push({ title: frame.say || '', tone: frame.tone, pick: n.id, p: narrow ? [first - 1, y + .15, at[2]] : [at[0], y + .15, at[2] + 1.15] });
+        twins.forEach((m, j) => { add(m, [first + j * gap, y + .15, at[2]], .66); nodes.at(-1).lift = narrow ? 0 : j % 2 * 1.1 });
       });
       x += w + 1.5 + (z === 'app' ? room : 0);
     });
@@ -190,8 +194,8 @@ const create = (box, o) => {
       }
     }
     const rim = [...C.traffic, light ? .35 : .4];
-    for (const [p, q] of edges) {
-      const on = q.map((x, k) => x + (x - p[k])), v = (at, next, side) => out.push(...at, ...next, side, 1.6, ...rim);
+    for (const [p, q, tone] of edges) {
+      const framed = tone ? [...C[tone], .95] : rim, on = q.map((x, k) => x + (x - p[k])), v = (at, next, side) => out.push(...at, ...next, side, tone ? 3 : 1.6, ...framed);
       v(p, q, -1); v(p, q, 1); v(q, on, -1); v(q, on, -1); v(p, q, 1); v(q, on, 1);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, wireB); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.DYNAMIC_DRAW); wires = out.length / 12;
@@ -203,15 +207,18 @@ const create = (box, o) => {
     const before = new Map(nodes.map(n => [n.id, n])), active = document.activeElement?.dataset?.n, shape = (box.clientWidth < 600) + zones.map(z => z[2].map(n => n.id).join()).join('|');
     const tops = layout(zones), most = Math.max(1, ...nodes.map(n => n.n.load || 0));
     for (const n of nodes) {
-      n.h = n.n.mirror ? .35 : n.n.of ? 1.3 : n.zone === 'disk' ? 1.9 : n.zone === 'net' ? .5 : n.zone === 'off' ? 1.2 : .55 + 2.3 * Math.sqrt((n.n.load || 0) / most);
+      n.h = n.n.mirror ? .02 : n.n.of ? 1.3 : n.zone === 'disk' ? 1.9 : n.zone === 'net' ? .5 : n.zone === 'off' ? 1.2 : .55 + 2.3 * Math.sqrt((n.n.load || 0) / most);
       n.fill = n.n.disk?.all ? n.n.disk.used / n.n.disk.all : 1; const old = before.get(n.id); if (old) { n.open = old.open; n.glow = old.glow; n.flash = old.flash }
     }
     links = wiresOf;
     if (set.shape !== shape) {
       set.shape = shape; labels.replaceChildren();
-      heads = tops.map(t => { const e = el('span', 'head', t.title); labels.append(e); return { ...t, e } });
       if (!home) { fit(); Object.assign(cam, want, { at: [...want.at] }) } else fit(true);
-    } else heads.forEach((x, i) => { x.p = tops[i].p });
+    }
+    // The titles are made anew each time: that of a mirror changes.
+    const focused = active;
+    heads.forEach(x => x.e.remove());
+    heads = tops.map(t => { const e = el(t.pick ? 'button' : 'span', t.pick ? 'head frame ' + (t.tone || 'good') : 'head', t.title); if (t.pick) { e.dataset.n = t.pick; e.addEventListener('click', () => o.pick(t.pick)) } labels.append(e); return { ...t, e } });
     labels.querySelectorAll('.mark').forEach(e => e.remove());
     marks = nodes.map(n => { const e = o.label(n.n); e.className = 'mark node gone'; labels.append(e); return { n, e, show: null } });
     if (active) labels.querySelector(`[data-n="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
@@ -244,9 +251,6 @@ const create = (box, o) => {
   };
   // A walk with W, A, S, D, down and up with Q and E.
   const walk = (ahead, aside_, up) => { own = true; const s = want.dist * .06, far = size[0] + size[1]; want.at[0] = clamp(want.at[0] + (-Math.sin(want.yaw) * ahead + Math.cos(want.yaw) * aside_) * s, -far, far); want.at[2] = clamp(want.at[2] + (-Math.cos(want.yaw) * ahead - Math.sin(want.yaw) * aside_) * s, -far, far); want.at[1] = clamp(want.at[1] + up * s, -4, 8); wake() };
-  // A flight from service to service until somebody takes over.
-  let flight = 0;
-  const tour = on => { flight = on ? .001 : 0; if (!on) return; own = true; wake() };
   // Zooms towards a point of the picture, so that the edges can be reached.
   const toward = (f, [x, y]) => { const was = want.dist; zoom(f); const k = 1 - want.dist / was; move((W / 2 - x) * k, (H / 2 - y) * k) };
   let view = null, eye = [0, 0, 0];
@@ -255,7 +259,7 @@ const create = (box, o) => {
 
   const fingers = new Map(); let moved = 0, span = 0, armed = false;
   const place = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] };
-  canvas.addEventListener('pointerdown', e => { tour(false); fingers.set(e.pointerId, place(e)); moved = 0; span = 0; armed = true; canvas.setPointerCapture(e.pointerId) });
+  canvas.addEventListener('pointerdown', e => { fingers.set(e.pointerId, place(e)); moved = 0; span = 0; armed = true; canvas.setPointerCapture(e.pointerId) });
   canvas.addEventListener('pointermove', e => {
     const was = fingers.get(e.pointerId), now = place(e);
     if (!was) { canvas.style.cursor = pick(...now) ? 'pointer' : 'grab'; return }
@@ -272,7 +276,7 @@ const create = (box, o) => {
   box.addEventListener('wheel', e => { if (!armed && !e.ctrlKey && !document.fullscreenElement) return; e.preventDefault(); toward(Math.exp(clamp(e.deltaY, -120, 120) * .0022), place(e)) }, { passive: false });
   box.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') armed = false });
   canvas.addEventListener('keydown', e => { const k = { ArrowLeft: () => turn(-24, 0), ArrowRight: () => turn(24, 0), ArrowUp: () => turn(0, 24), ArrowDown: () => turn(0, -24), '+': () => zoom(.85), '-': () => zoom(1.18), Home: () => reset(), w: () => walk(1, 0, 0), s: () => walk(-1, 0, 0), a: () => walk(0, -1, 0), d: () => walk(0, 1, 0), q: () => walk(0, 0, -1), e: () => walk(0, 0, 1) }[e.key]; if (k) { e.preventDefault(); k() } });
-  const reset = () => { tour(false); own = false; fit(); wake() };
+  const reset = () => { own = false; fit(); wake() };
 
   // ---- requests and other travellers
   const send = (path, color, at, kind) => { if (queue.length < 4000) queue.push({ path, color, at, kind }) };
@@ -302,10 +306,6 @@ const create = (box, o) => {
     // A device that cannot follow gets fewer pixels, then the flat map.
     if (gap < 500 && ++frames > 20) { slow += gap > 70 ? 1 : slow > 0 ? -1 : 0; if (slow > 50) { slow = 0; frames = 0; if (ratio > 1) { ratio = 1; resize() } else if (!o.force) { stop(); o.weak(); return } } }
     const ease = 1 - Math.exp(-dt * 7); let moving = queue.length || dots.length;
-    if (flight) {
-      flight += dt; moving = 1; const stops = nodes.filter(n => n.zone === 'app'), n = stops[Math.floor(flight / 4) % stops.length];
-      if (n) { want.at = [n.p[0], n.p[1] + 1, n.p[2]]; want.dist = 9; want.yaw += dt * .16; want.pitch = .45 + .2 * Math.sin(flight * .4) }
-    }
     for (const k of ['yaw', 'pitch', 'dist']) { const d = want[k] - cam[k]; cam[k] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     for (let i = 0; i < 3; i++) { const d = want.at[i] - cam.at[i]; cam.at[i] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     eye = [cam.at[0] + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist, cam.at[1] + Math.sin(cam.pitch) * cam.dist, cam.at[2] + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist];
@@ -354,7 +354,7 @@ const create = (box, o) => {
     const list = marks.map(m => { const st = paint.node(m.n.n), p = project([m.n.p[0], m.n.top + .12, m.n.p[2]]); return { m, st, p, rank: (st.selected ? 1e6 : 0) + (st.down ? 1e5 : 0) + (m.n.open > .3 ? 1e7 : 0) + (m.n.zone === 'disk' ? 500 : m.n.zone === 'app' ? 200 : 300) - (p ? p[2] : 1e3) } }).sort((a, b) => b.rank - a.rank);
     for (const { m, st, p } of list) {
       m.w ??= m.e.offsetWidth || 90; m.t ??= m.e.offsetHeight || 38;
-      const inside = p && p[0] > -40 && p[0] < W + 40 && p[1] > -20 && p[1] < H + 40, y = p ? p[1] - m.t * (1 + (m.n.lift || 0)) - 6 : 0, ok = inside && free(p[0], y, m.w * .94, m.t * .9);
+      const inside = !m.n.volume && p && p[0] > -40 && p[0] < W + 40 && p[1] > -20 && p[1] < H + 40, y = p ? p[1] - m.t * (1 + (m.n.lift || 0)) - 6 : 0, ok = inside && free(p[0], y, m.w * .94, m.t * .9);
       if (p) m.e.style.transform = `translate(${(p[0] - m.w / 2).toFixed(1)}px,${y.toFixed(1)}px)`;
       const how = 'mark node' + (ok ? '' : inside ? ' back' : ' gone') + (st.off ? ' off' : '') + (st.down ? ' down' : ''); if (m.e.className !== how) m.e.className = how;
       if (m.pressed !== st.selected) { m.pressed = st.selected; m.e.setAttribute('aria-pressed', String(!!st.selected)) }
@@ -373,7 +373,7 @@ const create = (box, o) => {
   W = box.clientWidth || 1; H = box.clientHeight || 1; canvas.width = W * ratio; canvas.height = H * ratio;
   targets();
   colors();
-  return { set, restyle, fly, reset, zoom, tour, flying: () => flight > 0, send, stop, clear: () => { queue = []; dots = [] }, wake, remeasure: () => { for (const m of marks) m.w = m.t = undefined; wake() } };
+  return { set, restyle, fly, reset, zoom, send, stop, clear: () => { queue = []; dots = [] }, wake, remeasure: () => { for (const m of marks) m.w = m.t = undefined; wake() } };
 };
 return { create };
 })();

@@ -27,9 +27,6 @@ const fix = (v, d) => v.toLocaleString(loc, { minimumFractionDigits: d, maximumF
 const unit = (b, base, names) => { let i = 0; while (b >= base && i < names.length - 1) { b /= base; i++ } return (b >= 100 || i === 0 ? Math.round(b) : fix(b, 1)) + ' ' + names[i] };
 const size = b => unit(b, 1000, ['B', 'KB', 'MB', 'GB', 'TB']);
 const ram = b => unit(b, 1024, ['B', 'KB', 'MB', 'GB', 'TB']);
-// What the newest version brings, before the night installs it: the first words
-// of its release notes, read on the server.
-const releaseNotes = v => v.new && v.excerpt && h('details', { class: 'notes' }, h('summary', {}, 'What is new'), h('p', { class: 'dim' }, document.createTextNode(v.excerpt)));
 // Containers are measured in percent of one core; shown is the share of the
 // whole processor.
 const ofAll = v => fix(v / (D?.cores || 1), 1) + ' %';
@@ -73,7 +70,7 @@ const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
 const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const extra = {};
 AX.on = (v, f) => (extra[v] ??= []).push(f);
-AX.ui = { releaseNotes, h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, symbol: n => symbol(n), view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
+AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, symbol: n => symbol(n), view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, night = null;
@@ -88,6 +85,24 @@ const short = r => !r.active || !!r.short || (r.state || '').includes('_');
 let counted = null, rates = {};
 const speed = m => { const r = rates[m.kernel]; return r && (r[0] >= 1000 || r[1] >= 1000) ? [r[0] >= 1000 && '↓ ' + size(r[0]) + '/s', r[1] >= 1000 && '↑ ' + size(r[1]) + '/s'].filter(Boolean).join(' ') : '' };
 const diskSub = m => m.gone ? tr('missing') : speed(m) || (m.errors ? tr`${num(m.errors)} errors` : tr('in step'));
+// What the frame around the two disks of a mirror says, its colour, and
+// whether data is being moved between them.
+const frameOf = r => {
+  const part = x => x === null || x === undefined ? '' : ` ${fix(x, 0)} %`, s = r.scrub, work = r.work;
+  if (short(r)) return { tone: 'bad', say: tr('a disk is missing') };
+  if (r.doing) return { tone: 'warn', busy: true, say: tr(r.doing) + part(r.progress) };
+  if (work) return { tone: 'warn', busy: true, say: tr(WORKING[work[0]] || work[0]) + part(work[1]) };
+  if (s?.state === 'running') return { tone: 'warn', busy: true, say: tr('scrub') + part(s.percent) };
+  if (r.single) return { tone: 'warn', say: tr`${size(r.single)} on one disk only` };
+  if (r.unmirrored) return { tone: 'warn', say: tr('part of the data is on one disk only') };
+  if (r.pending) return { tone: 'warn', say: tr('balance and scrub after a rejoin') };
+  if (s?.errors) return { tone: 'warn', say: tr`${num(s.errors)} errors` };
+  return { tone: 'good', say: tr('in step') };
+};
+const WORKING = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };
+// What one holds in the hand: the size of the case and, where it hangs on a
+// cable, USB.
+AX.build = r => r ? [r.inches && fix(+r.inches, 1) + '″', r.usb && 'USB'].filter(Boolean).join(' ') : '';
 // `btrfs raid1` or `raid1` → `RAID 1 · btrfs`.
 const level = r => { const found = /^(btrfs )?raid(\w+)/.exec(r.level || ''); return found ? 'RAID ' + found[2].toUpperCase() + (found[1] ? ' · btrfs' : '') : 'RAID' };
 // What a Btrfs mirror is doing and when it was last checked (V-431).
@@ -142,10 +157,11 @@ const shape = () => {
     const volume = N.find(n => n.id === r.id && n.zone === 'disk');
     if (!volume || !(r.disks?.length > 1)) continue;
     const used = volume.disk.all ? tr`${Math.round(volume.disk.used / volume.disk.all * 100)} % used` : '';
-    Object.assign(volume, { mirror: r, state: short(r) ? 'part' : volume.state === 'unknown' ? 'up' : volume.state, sub: short(r) ? tr('a disk is missing') : [level(r), used].filter(Boolean).join(', ') });
+    const frame = frameOf(r);
+    Object.assign(volume, { frame: { ...frame, say: [nice(r.id), frame.say].join(' · ') }, mirror: r, state: short(r) ? 'part' : volume.state === 'unknown' ? 'up' : volume.state, sub: short(r) ? tr('a disk is missing') : [level(r), used].filter(Boolean).join(', ') });
     const ids = r.disks.map((m, i) => {
       const id = r.id + '~' + m.name;
-      N.push({ id, of: r.id, name: tr`Disk ${i + 1}`, part: m, zone: 'disk', kind: 'disk', state: m.gone ? 'down' : m.errors ? 'part' : 'up', sub: diskSub(m) });
+      N.push({ id, of: r.id, name: [tr`Disk ${i + 1}`, AX.build(Object.values(D.roles || {}).find(x => x.dev === m.kernel))].filter(Boolean).join(' · '), part: m, zone: 'disk', kind: 'disk', state: m.gone ? 'down' : m.errors ? 'part' : 'up', sub: diskSub(m) });
       L.push([r.id, id, 'needs']);
       return id;
     });
@@ -173,8 +189,7 @@ const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, IC
 let scene = null, flat = calmed(), played = 0, lastPlayed = 0;
 const nodeButton = n => h('button', { class: n.mirror ? 'node fork' : 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
 // Grey: stopped by a run, or the machine is about to go down.
-// Looking back (V-441), AX.back holds what was then; else what is now counts.
-const away = n => !!n.containers && (AX.back ? AX.back.away.has(n.inner || n.id) : AX.halting || !!AX.away?.has(n.inner || n.id));
+const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
 const look3 = {
   node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n), color: `var(${STATE[n.state][0]})` }),
   link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: l.kind === 'mirror' || busyWay(l.a, l.b) || l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
@@ -182,8 +197,7 @@ const look3 = {
 };
 // While a backup runs the ways to the backup disk are lit, and to the Pi
 // while it fetches.
-const running = () => AX.back || AX;
-const busyWay = (a, b) => (running().saving && b === 'backup') || (running().fetching && a === 'backup' && b === 'pi');
+const busyWay = (a, b) => (AX.saving && b === 'backup') || (AX.fetching && a === 'backup' && b === 'pi');
 const shownLink = (k, a, b) => k === 'mirror' ? layer === 'all' || layer === 'needs' : layer === 'all' ? k !== 'out' || a === sel || b === sel : layer === k;
 const space = zones => {
   if (flat || !$('map').clientWidth) return false;
@@ -205,7 +219,7 @@ const routeOf = (src, verdict, stack) => {
 const send = (list, zero) => { for (const [t, src, verdict, stack] of list) { const path = routeOf(src, verdict, stack); if (path.length > 1) (scene || plain).send(path, verdict === 'ok' ? 'foam' : VER[verdict][1], performance.now() + Math.max(0, t - zero + Math.random()) * 1000) } };
 AX.request = r => {
   if (document.hidden) return;
-  if (view === 'live' && !AX.back) { send([r], r[0]); (scene || plain).wake() }
+  if (view === 'live') { send([r], r[0]); (scene || plain).wake() }
   if (view === 'traffic') drop(r);
 };
 // The same on the flat map (V-364): a point runs along the lines. Who wants
@@ -252,8 +266,10 @@ const asking = seconds => {
 // What a run moves to the disks, for as long as it runs.
 const moving = () => {
   if (calm) return;
-  const now = running(), ways = [now.saving && ['data', 'backup'], now.saving && ['system', 'backup'], now.fetching && ['backup', 'pi']];
+  const ways = [AX.saving && ['data', 'backup'], AX.saving && ['system', 'backup'], AX.fetching && ['backup', 'pi']];
   for (const way of ways) if (way && way.every(id => N.some(n => n.id === id))) (scene || plain).send(way, 'backup', performance.now() + Math.random() * 1000, 'work');
+  // While a mirror works on itself, data passes between its disks.
+  for (const n of N) if (n.frame?.busy) { const [a, b] = N.filter(m => m.of === n.id).map(m => m.id); if (b) for (const way of [[a, b], [b, a]]) (scene || plain).send(way, 'warn', performance.now() + Math.random() * 1000, 'work') }
   // To each disk of a mirror as much as it is busy, on a logarithmic scale.
   if (AX.streaming) for (const n of N) {
     const r = n.part && rates[n.part.kernel]; if (!r) continue;
@@ -261,22 +277,11 @@ const moving = () => {
   }
 };
 setInterval(() => { if (D && view === 'live' && !document.hidden) { asking(1); moving(); (scene || plain).wake() } }, 1000);
-// What "then" looked like, from the slider under the map; null is now.
-AX.ui.past = then => {
-  const was = !!AX.back; AX.back = then;
-  if (was !== !!then) (scene || plain).clear();
-  paint();
-};
-// Points for the requests of that moment: [service, how many].
-AX.ui.flows = list => {
-  for (const [stack, many] of list) for (let i = 0; i < many; i++) { const path = routeOf('public', 'ok', stack); if (path.length > 1) (scene || plain).send(path, 'foam', performance.now() + Math.random() * 1000) }
-  moving(); (scene || plain).wake();
-};
 const play = () => {
-  if (!D.traffic || played === D.at || AX.streaming || AX.back) return;
+  if (!D.traffic || played === D.at || AX.streaming) return;
   played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); (scene || plain).wake();
 };
-const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map'], ['tour', '✈', 'Flight']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
+const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
 const legend = () => put('legend', D.traffic && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0])), !calm && D.databases.some(d => d.rate > 0) && h('span', {}, 'Points between a service and its database show how much it is asked, not single queries.')], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
@@ -575,6 +580,14 @@ const area = (id, p, col, show, bar) => {
   c.replaceChildren(...[p[0][3] !== undefined && s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[3]).toFixed(1)).join('L') + 'L' + [...p].reverse().map(x => X(x[0]).toFixed(1) + ' ' + Y(x[2]).toFixed(1)).join('L') + 'Z', fill: col, opacity: .18 }),
     ...(bar ? p.map(x => s('rect', { x: Math.min(w - wide, Math.max(0, X(x[0]) - wide / 2)), y: Y(x[1]), width: wide, height: H - 22 - Y(x[1]), rx: Math.min(2, wide / 3), fill: col }, s('title', {}, `${date(x[0])}: ${show(x[1])}`))) : [s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: col, 'stroke-width': 2 })]),
     s('text', { x: 0, y: 14 }, tr`highest ${show(hi)}`), s('text', { x: 0, y: H - 4 }, date(t0)), s('text', { x: w, y: H - 4, 'text-anchor': 'end' }, date(t1))].filter(Boolean));
+  if (bar) return;
+  // Under the pointer: the moment and its value.
+  const short = t1 - t0 < 172800, mark = s('path', { class: 'cursor' }), said = s('text', { x: w, y: 14, 'text-anchor': 'end' });
+  c.append(mark, said);
+  c.onpointermove = c.onpointerdown = e => {
+    const m = c.getScreenCTM(), at = t0 + ((e.clientX - m.e) / m.a - 4) / (w - 8) * (t1 - t0), x = p.reduce((best, q) => Math.abs(q[0] - at) < Math.abs(best[0] - at) ? q : best);
+    mark.setAttribute('d', `M${X(x[0])} 20V${H - 22}`); said.textContent = `${short ? stamp(x[0]) : date(x[0])} · ${show(x[1])}`;
+  };
 };
 const months = () => {
   if (!long_) return;
@@ -587,7 +600,7 @@ const months = () => {
 };
 const history_ = async () => { if (long_ && Date.now() / 1000 - long_.at < 1000) { months(); return long_ } try { const r = await fetch('long.json', { cache: 'no-store', redirect: 'error' }); if (r.ok) { long_ = await r.json(); months() } } catch { /* the next visit asks again */ } return long_ };
 const system = () => {
-  put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]), releaseNotes(v))) : h('li', {}, 'No software is watched.'));
+  put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
 };
 // ---- the services
 const services = () => {
@@ -641,7 +654,6 @@ document.addEventListener('click', e => {
 document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.remeasure() } });
 const tool = k => {
   if (k === 'in' || k === 'out') scene.zoom(k === 'in' ? .8 : 1.25); else if (k === 'home') scene.reset();
-  else if (k === 'tour') { const on = !scene.flying(); scene.tour(on); if (!on) scene.reset() }
   else if (document.fullscreenElement) document.exitFullscreen(); else $('stage').requestFullscreen();
 };
 let wide = 0; const ro = new ResizeObserver(() => { if (D && innerWidth !== wide) { wide = innerWidth; paintView() } }); ro.observe(document.body);

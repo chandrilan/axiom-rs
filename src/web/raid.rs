@@ -359,10 +359,44 @@ fn physical(env: &Env<'_>, kernel: &str) -> Vec<String> {
     vec![disk.flatten().unwrap_or_else(|| kernel.to_owned())]
 }
 
+/// The size of its case as the disk says it ("2.5", "3.5"), asked once and
+/// then remembered; empty when the disk does not say.
+fn form(env: &Env<'_>, store: &Store, name: &str, disk: &str) -> String {
+    let key = format!("form:{name}");
+    if let Some(known) = store.get(&key) {
+        return known;
+    }
+    let device = format!("/dev/{disk}");
+    for extra in [&[][..], &["-d", "sat"][..]] {
+        let mut args = vec!["-j", "-i"];
+        args.extend_from_slice(extra);
+        args.push(&device);
+        let call = Command::new("smartctl", &args, Duration::from_secs(30));
+        let Ok(out) = env.runner.run(&call) else {
+            break;
+        };
+        let Ok(said) = serde_json::from_str::<Value>(&out.stdout) else {
+            continue;
+        };
+        if said.get("model_name").is_none() {
+            continue;
+        }
+        let inches = said["form_factor"]["name"]
+            .as_str()
+            .and_then(|n| n.strip_suffix(" inches"))
+            .unwrap_or_default()
+            .to_owned();
+        // Not kept, it is only asked again.
+        let _ = store.put(&key, &inches);
+        return inches;
+    }
+    String::new()
+}
+
 /// What every physical disk is for (V-448), by the name SMART knows it by:
-/// `{role, n, of, size, dev}`.
+/// `{role, n, of, size, dev, usb, inches}`.
 #[must_use]
-pub fn roles(env: &Env<'_>) -> Value {
+pub fn roles(env: &Env<'_>, store: &Store) -> Value {
     let root = env.paths.root();
     let shown = |path: &Path| format!("/{}", path.strip_prefix(root).unwrap_or(path).display());
     let mut mounts = vec![("system", "/".to_owned())];
@@ -404,9 +438,19 @@ pub fn roles(env: &Env<'_>) -> Value {
             };
             let size = number(&root.join("sys/class/block").join(disk).join("size"));
             // A disk with the system and data on it keeps its first role.
-            found.entry(name).or_insert_with(|| {
-                json!({"role": role, "n": i + 1, "of": disks.len(), "size": size.map(|s| s * 512), "dev": disk})
+            if found.contains_key(&name) {
+                continue;
+            }
+            // Behind which bus it hangs shows in its path below /sys.
+            let usb = fs::canonicalize(root.join("sys/class/block").join(disk)).is_ok_and(|p| {
+                p.components()
+                    .any(|c| c.as_os_str().to_string_lossy().starts_with("usb"))
             });
+            let inches = form(env, store, &name, disk);
+            found.insert(
+                name,
+                json!({"role": role, "n": i + 1, "of": disks.len(), "size": size.map(|s| s * 512), "dev": disk, "usb": usb, "inches": inches}),
+            );
         }
     }
     Value::Object(found)
@@ -555,9 +599,20 @@ mod tests {
             zone: &zone,
             fetch: &|_, _| Ok(()),
         };
-        assert_eq!(
-            roles(&env),
-            json!({"SSD_128-Z3W4": {"role": "system", "n": 1, "of": 1, "size": 512_000, "dev": "sda"}})
+        b.route(
+            "smartctl -j -i /dev/sda",
+            r#"{"model_name": "SSD 128", "form_factor": {"name": "2.5 inches"}}"#,
+        );
+        let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+        let expected = json!({"SSD_128-Z3W4": {"role": "system", "n": 1, "of": 1, "size": 512_000, "dev": "sda", "usb": false, "inches": "2.5"}});
+        assert_eq!(roles(&env, &store), expected);
+        // Asked once: the second time from what was kept.
+        let asked = b.runner.calls().len();
+        assert_eq!(roles(&env, &store), expected);
+        assert!(
+            !b.runner.calls()[asked..]
+                .iter()
+                .any(|c| c.display().starts_with("smartctl"))
         );
     }
 }

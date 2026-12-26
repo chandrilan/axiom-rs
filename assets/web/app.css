@@ -109,7 +109,7 @@ section{padding-top:64px}.head{display:flex;flex-wrap:wrap;gap:16px 24px;justify
 .rhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px}.rhead b{white-space:nowrap}.rchart text{paint-order:stroke;stroke:var(--bg);stroke-width:3px}.rhead small{color:var(--dim);font-size:13px}.rhead b{margin-left:auto;font-size:18px;font-variant-numeric:tabular-nums}.res .legend em{font-style:normal;color:var(--ink);font-variant-numeric:tabular-nums;margin-left:4px}.res .rfoot{margin:2px 0 0;font-size:13px;color:var(--dim);min-height:20px;font-variant-numeric:tabular-nums}.rchart .grid{stroke:var(--rule);stroke-width:1;fill:none}
 #wtop button{background:none;color:inherit;text-align:left;padding:0 4px;min-height:28px;border-radius:6px}#wtop button[aria-pressed=true]{background:var(--lift)}#wmap path,#wmap circle{cursor:pointer}#wmap .on{stroke:var(--foam);stroke-width:4}#wland:empty{display:none}#wland{margin-top:12px}.wbars{display:flex;align-items:flex-end;gap:2px;height:90px}.wbars i{flex:1;border-radius:2px 2px 0 0}.wscale{display:flex;justify-content:space-between;gap:8px}#wland code{overflow-wrap:anywhere}
 #logdlg{width:min(1100px,96vw);height:min(80vh,900px);padding:16px;background:var(--deep);color:inherit;border:1px solid var(--line);border-radius:16px}#logdlg[open]{display:flex;flex-direction:column}#logdlg::backdrop{background:#000a}#logdlg .head{margin:0 0 8px}#logtext{flex:1;overflow:auto;margin:0;font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
-.notes summary{cursor:pointer;color:var(--dim)}.notes p{margin:4px 0 0;max-width:60ch}
+
 .rfull{background:none;border:0;color:var(--dim);font-size:16px;cursor:pointer;padding:0 2px}.rfull:hover,.rfull[aria-expanded=true]{color:var(--ink)}.rhelp{margin:4px 0;font-size:13px;color:var(--dim)}#bigdlg{width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:12px 16px;border:0;background:var(--bg);color:inherit}#bigdlg[open]{display:flex;flex-direction:column;gap:10px}.bighead{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bighead button#bigshut{margin-left:auto}#bigbody{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px}#bigbody .res{flex:1;min-height:0;display:flex;flex-direction:column}#bigbody .rbox{flex:1;min-height:170px}#bigbody .rchart{position:absolute;inset:0;height:100%}
 @media(max-width:640px){.bighead .chips{flex-wrap:nowrap;overflow-x:auto;width:100%}.bighead .chips button{flex:none}}
 .pair{display:flex;align-items:center;justify-content:center;gap:14px;padding:10px 6px;border:2px solid var(--line);border-radius:18px;margin:0 4px}.twins{display:flex;flex-direction:column;gap:26px}.node.fork .disc{width:14px;height:14px}.node.fork .disc svg{display:none}#map>svg .bond .wire{stroke-width:9px;stroke-opacity:.55}
@@ -178,21 +178,23 @@ main>section.wrap:not(#resw,#live,#svcpage),#resuse.wrap{padding:18px 14px;borde
 .wrap{max-width:1760px}
 main>section.wrap:not(#resw,#live,#svcpage),#resuse.wrap{max-width:1728px}
 #ins{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
-#rescharts{grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:18px}
+#rescharts{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px}
 @media(min-width:1181px){.stage{grid-template-columns:minmax(0,1fr) 320px}.stage:not(:fullscreen) #map.space{height:clamp(620px,calc(100vh - 230px),1080px)}}
 @media(min-width:1300px){
 main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;align-items:stretch;max-width:1760px;margin-inline:auto}
 main>*{grid-column:1/-1}
+/* An item of a grid with automatic margins shrinks to its content: say the width, or the charts stand one below the other. */
+main>.wrap:is(#resw,#live,#svcpage){width:100%}
 main>:is(#week,#pkgs){grid-column:1}main>:is(#conclusions,#bootw){grid-column:2}
 main>section.wrap:is(#week,#pkgs){width:auto;margin:16px 8px 0 max(10px,1.6vw)}
 main>section.wrap:is(#conclusions,#bootw){width:auto;margin:16px max(10px,1.6vw) 0 8px}
 #live.busy~#conclusions{display:none}
 }
 .labels:not(.narrow) .node b{max-width:112px;overflow:hidden;text-overflow:ellipsis;font-size:12px}.labels:not(.narrow) .disc{width:18px;height:18px}.labels:not(.narrow) .disc svg{width:11px;height:11px}.labels:not(.narrow) .node[aria-pressed=true] b{max-width:none}
-/* The last 24 hours under the map. */
-#replay{display:grid;grid-template-columns:auto minmax(0,1fr) 4.5em;gap:4px 14px;align-items:center;margin-top:12px;padding:12px 16px}
-#replay[hidden]{display:none}
-/* At hand while one scrolls through the map. */
-#replay{position:sticky;bottom:8px;z-index:6;background:color-mix(in srgb,var(--deep) 90%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}#rpplay{width:44px;padding:0}#rptrack{position:relative;height:40px}#rpcurve{width:100%;height:100%;display:block}#rpcurve path{fill:color-mix(in srgb,var(--line1) 22%,transparent);stroke:var(--line1);stroke-width:1.2;vector-effect:non-scaling-stroke}#rpcurve .work{fill:var(--warn);opacity:.22}
-#rpat{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}#rpat:focus-visible+*,#rptrack:focus-within{outline:2px solid var(--foam);border-radius:8px}#rpknob{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);box-shadow:0 0 10px var(--line1);pointer-events:none}
-#rpclock{text-align:right;font-variant-numeric:tabular-nums}#rpwhat{grid-column:1/-1;font-size:13px}
+.lchart{touch-action:pan-y}.lchart .cursor{stroke:var(--foam);stroke-width:1}
+/* Always two charts side by side where there is room for them, never three. */
+#rescharts{grid-template-columns:minmax(0,1fr)}@media(min-width:900px){#rescharts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#resw{padding-inline:max(10px,1.6vw)}#resbar{border:1px solid var(--rule);border-radius:18px;padding-inline:8px}
+.rchart .rpeak{fill:none;stroke:var(--dim);stroke-width:1;stroke-dasharray:3 4;opacity:.8}
+.labels button.head.frame{min-height:0;pointer-events:auto;cursor:pointer;background:var(--label);border-width:2px}.labels .head.frame.good{border-color:var(--good)}.labels .head.frame.warn{border-color:var(--warn);color:var(--warn)}.labels .head.frame.bad{border-color:var(--bad);color:var(--bad)}
+.labels.narrow .head.frame{font-size:9px}

@@ -9,7 +9,8 @@ const line = (what, said, bad) => h('li', {}, h('span', {}, what), h('span', { c
 AX.on('live', D => {
   const since = D.at - WEEK;
   const own = D.trouble.list.filter(r => r[4] === null && (r[2] ?? D.at) > since), worst = [...own].sort((a, b) => ((b[2] ?? D.at) - b[1]) - ((a[2] ?? D.at) - a[1]))[0];
-  const nights = new Map(); for (const [run, , status, from] of D.nights) if (from > since) nights.set(run, (nights.get(run) ?? true) && status === 0);
+  // A night is a day, however often something was started in it.
+  const nights = new Map(); for (const [, , status, from] of D.nights) if (from > since) { const day = date(from); nights.set(day, (nights.get(day) ?? true) && status === 0) }
   const failed = [...nights.values()].filter(ok => !ok).length;
   const updates = D.trouble.updates.filter(u => u.at > since), changed = sum(updates, u => u.items.length);
   const restarts = sum(D.server.falls, f => f[4]);
