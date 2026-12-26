@@ -683,6 +683,19 @@ pub fn long(env: &Env<'_>, store: &Store) -> Result<Value> {
     )
 }
 
+/// Every systemd service and its state (V-426).
+fn units(env: &Env<'_>) -> Vec<[String; 4]> {
+    let call = crate::exec::Command::new(
+        "systemctl",
+        &crate::failedunits::ALL,
+        std::time::Duration::from_secs(30),
+    );
+    env.runner.run(&call).map_or_else(
+        |_| Vec::new(),
+        |out| crate::failedunits::services(&out.stdout),
+    )
+}
+
 /// Builds the whole snapshot.
 ///
 /// # Errors
@@ -714,7 +727,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         })
         .collect();
     let (doors, domains) = super::door::read(env, store, found)?;
-    Ok(json!({
+    let mut data = json!({
         "format": FORMAT,
         "at": env.now,
         "offset": format_epoch(env.now, env.zone, "%:z"),
@@ -761,9 +774,12 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "unused": super::space::unused(store),
         "load": super::load::read(env, store)?,
         "raid": super::raid::read(env),
-        "pools": super::raid::pools(env),
         "server": super::server::read(env, store, found)?,
-    }))
+    });
+    // Added on their own: one literal more would be too deep for the macro.
+    data["pools"] = super::raid::pools(env);
+    data["units"] = json!(units(env));
+    Ok(data)
 }
 
 pub(super) fn boot_time(root: &Path) -> Option<i64> {

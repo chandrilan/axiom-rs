@@ -763,6 +763,10 @@ fn the_page_for_the_browser() {
             .to_string(),
     );
     b.route(
+        &format!("systemctl {}", crate::failedunits::ALL.join(" ")),
+        &json!([{"unit": "docker.service", "load": "loaded", "active": "active", "sub": "running", "description": "Docker"}, {"unit": "old.service", "load": "loaded", "active": "failed", "sub": "failed", "description": "Old job"}, {"unit": "fstrim.service", "load": "loaded", "active": "inactive", "sub": "dead", "description": "Discard unused blocks"}]).to_string(),
+    );
+    b.route(
         "df -P -B1 -- /mnt/data-raid",
         "h 1 4000000000000 4000000000000 40% /\nx 1600000000000 2400000000000 4000000000000 40% /\n",
     );
@@ -809,6 +813,7 @@ fn the_page_for_the_browser() {
         (&json!("data"), &json!("UU"))
     );
     assert_eq!(data["raid"][0]["disks"][1]["model"], "Disk 4TB");
+    assert_eq!(data["units"][0][0], "old");
     let pool = &data["pools"][0];
     assert_eq!(pool["size"], 8_001_574_060_032_u64);
     assert_eq!(pool["used"], 1_180_000_000_000_u64);

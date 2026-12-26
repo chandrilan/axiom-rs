@@ -32,6 +32,16 @@ const packages = D => {
   put('pklist', [...open].sort((a, b) => b[3] - a[3] || a[0].localeCompare(b[0])).slice(0, 60).map(p => h('li', {}, h('span', {}, h('b', {}, text(p[0])), (p[3] || p[4]) && h('small', {}, [p[3] && tr('Security'), p[4] && tr('Docker, needs all services stopped')].filter(Boolean).join(', '))), h('span', { class: p[3] ? 'new' : 'dim' }, text((p[1] || tr('new')) + ' → ' + p[2])))));
 };
 
+const units = D => {
+  const all = D.units || []; $('svcw').hidden = !all.length; if (!all.length) return;
+  const failed = all.filter(u => u[1] === 'failed'), up = all.filter(u => u[1] === 'failed' || u[2] === 'running'), off = all.filter(u => !up.includes(u));
+  const row = u => h('li', {}, h('span', {}, h('b', {}, text(u[0])), h('small', {}, text(u[3]))), h('span', { class: u[1] === 'failed' ? 'lost' : 'dim' }, u[1] === 'failed' ? '✕ ' + tr('failed') : text(u[2])));
+  $('svch').textContent = failed.length ? tr`${num(failed.length)} system services have failed` : tr`${num(up.length)} system services run`;
+  put('svclist', up.map(row));
+  $('svcrest').hidden = !off.length; $('svcrest').firstElementChild.textContent = tr`${num(off.length)} services do not run`;
+  put('svcoff', off.map(row));
+};
+
 const power = D => {
   const M = D.measured, now = Object.fromEntries(M.now), key = now['power.board'] === undefined ? 'power.cpu' : 'power.board', p = M.series.filter(x => x[0] === key).map(x => [M.start + x[1] * M.bin, x[2]]).sort((a, b) => a[0] - b[0]);
   $('power').hidden = now[key] === undefined && !p.length; if ($('power').hidden) return;
@@ -42,6 +52,6 @@ const power = D => {
 };
 
 AX.on('services', falls);
-AX.on('system', D => { start(D); packages(D) });
+AX.on('system', D => { start(D); packages(D); units(D) });
 AX.on('resources', power);
 }
