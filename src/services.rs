@@ -313,6 +313,76 @@ impl<'a> Managed<'a> {
         }
     }
 
+    /// The names the Compose file does not define (V-417). Without a usable
+    /// answer none is: a doubt drops no service.
+    fn undefined(&self, file: &str, names: &[String]) -> Vec<String> {
+        if names.is_empty() {
+            return Vec::new();
+        }
+        // All profiles: a service of a profile runs but is otherwise not listed.
+        let out = self.compose(
+            PS_LIMIT,
+            &[
+                "compose",
+                "-f",
+                file,
+                "--profile",
+                "*",
+                "config",
+                "--services",
+            ],
+        );
+        let defined: HashSet<&str> = out.stdout.lines().map(str::trim).collect();
+        if !out.success() || defined.iter().all(|s| s.is_empty()) {
+            return Vec::new();
+        }
+        names
+            .iter()
+            .filter(|name| !defined.contains(name.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    fn give_up(&self, file: &str, unknown: &[String]) {
+        if unknown.is_empty() {
+            return;
+        }
+        let text = format!(
+            "{file} does not define the service(s) {}: they are not recorded and will not be started. Check that everything of this project runs.",
+            unknown.join(" ")
+        );
+        self.env.logger.error(&text);
+        self.env.notify.notify(
+            Level::Alert(Why::ServiceDown),
+            "AXIOM dropped an unknown service",
+            &text,
+            None,
+        );
+    }
+
+    /// V-417: what a recorded plan names but no file defines would block
+    /// every recovery, and with it every backup.
+    ///
+    /// # Errors
+    /// The shortened plan could not be written.
+    pub fn drop_undefined(&mut self) -> Result<()> {
+        let mut changed = false;
+        for i in 0..self.plan.entries.len() {
+            let (file, names) = self.plan.entries[i].clone();
+            let unknown = self.undefined(&file, &names);
+            if unknown.is_empty() {
+                continue;
+            }
+            self.give_up(&file, &unknown);
+            self.plan.entries[i].1.retain(|s| !unknown.contains(s));
+            changed = true;
+        }
+        if changed {
+            self.record_plan()?;
+        }
+        Ok(())
+    }
+
     fn record_plan(&self) -> Result<()> {
         let mut text = String::new();
         for (i, (file, services)) in self.plan.entries.iter().enumerate() {
@@ -388,11 +458,22 @@ impl<'a> Managed<'a> {
         self.plan.entries.clear();
         self.plan.steps.clear();
         for file in self.files {
-            let services = self.running_services(file).map_err(|status| {
-                Error::failure(format!(
-                    "Cannot determine running services for {file} (exit status {status})."
-                ))
-            })?;
+            let ps = |this: &Self| {
+                this.running_services(file).map_err(|status| {
+                    Error::failure(format!(
+                        "Cannot determine running services for {file} (exit status {status})."
+                    ))
+                })
+            };
+            let mut services = ps(self)?;
+            // V-417: a name the file does not define may be half an answer:
+            // ask once more before it is given up.
+            if !self.undefined(file, &services).is_empty() {
+                services = ps(self)?;
+                let unknown = self.undefined(file, &services);
+                self.give_up(file, &unknown);
+                services.retain(|s| !unknown.contains(s));
+            }
             if !services.iter().all(|s| valid_service(s)) {
                 return Err(Error::failure(format!(
                     "Compose returned an invalid service name for {file}."

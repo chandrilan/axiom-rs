@@ -10,6 +10,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 - **Web:** In the map in space the two disks of a mirror stand side by side and are joined by a double bar.
 
+### Fixed
+- **Recovery:** a recorded service that the Compose file does not define is named in an alert and dropped, instead of failing every recovery and with it every backup. (V-417)
+
 ## 0.22.0 (2026-12-26)
 
 ### Before the update

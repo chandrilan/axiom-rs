@@ -52,10 +52,12 @@ fn compose_ok(rig: &Rig, running: &str) {
         &format!("docker compose -f {FILE} ps --services --status running --status restarting --status paused"),
         running,
     );
-    rig.bench.route(
-        &format!("docker compose -f {FILE} config --services"),
-        "web\ndb\n",
-    );
+    for profiles in ["", " --profile *"] {
+        rig.bench.route(
+            &format!("docker compose -f {FILE}{profiles} config --services"),
+            "web\ndb\n",
+        );
+    }
 }
 
 fn healthy(rig: &Rig) {
@@ -1189,5 +1191,27 @@ fn without_aio_the_recovery_is_verified_and_does_not_wait_for_it() {
     assert!(
         !calls.iter().any(|c| c.display().contains("nextcloud-aio")),
         "{calls:?}"
+    );
+}
+
+#[test]
+fn a_recorded_service_the_file_does_not_define_is_named_and_the_others_are_restored() {
+    // V-417, found by the fault tests: half an answer of `compose ps`
+    // recorded `w` for `web`, and every recovery then failed.
+    let rig = rig();
+    rig.record_boot(OLD_BOOT);
+    rig.bench
+        .write("var/lib/axiom/backup-services", &format!("{FILE}\tw db\n"));
+    healthy(&rig);
+    rig.bench
+        .route(&format!("docker compose -f {FILE} up -d db"), "");
+    rig.run(false).unwrap();
+    assert!(!rig.bench.paths.backup_services_file().exists());
+    assert!(
+        rig.sent()
+            .iter()
+            .any(|(_, subject)| subject.contains("unknown service")),
+        "{:?}",
+        rig.sent()
     );
 }
