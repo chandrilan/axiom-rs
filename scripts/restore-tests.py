@@ -190,6 +190,7 @@ check-total|check-disk-only|check-from-copy)
   fi
   systemctl --failed --no-legend | show
   run "the next backup runs" axiom backup run
+  grep -rh "copy of the system\|sending only" /var/log/axiom | cut -c1-600 | show
   check "and its copy of the system succeeds" no grep -rq "copy of the system on the data disk failed" /var/log/axiom
   done_ ;;
 *) bad "no role $ROLE"; done_ ;;
