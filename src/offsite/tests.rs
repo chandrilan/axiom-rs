@@ -819,7 +819,14 @@ fn without_aio_the_local_backup_alone_opens_the_gate() {
     let judged = crate::pi::pull::verify_manifest(Some(&text), NOW, &TimeZone::UTC).unwrap();
     assert!(!judged.stale && !judged.detail.contains("AIO"));
     let state = rig.with(|o| o.state_answer(Some(PULL_USER), Some(STATE_REQUEST)));
-    assert_eq!(state.unwrap(), format!("busy=no backup={}", NOW - 3600));
+    assert_eq!(
+        state.unwrap(),
+        format!(
+            "busy=no backup={} version={}",
+            NOW - 3600,
+            env!("CARGO_PKG_VERSION")
+        )
+    );
     let mut out = Vec::new();
     rig.with(|o| o.check(true, &mut out)).unwrap();
     assert!(!String::from_utf8(out).unwrap().contains("aio-borg"));

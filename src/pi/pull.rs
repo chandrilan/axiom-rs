@@ -78,6 +78,8 @@ struct ServerState {
     backup: i64,
     /// The ports that listen there, if it wants to know which are open (V-346).
     ports: Option<BTreeSet<u16>>,
+    /// The AXIOM of the server (V-427).
+    version: Option<crate::selfupdate::Version>,
 }
 
 /// The failed pulls in a row, kept between the starts.
@@ -445,11 +447,13 @@ impl Pi<'_> {
         let mut busy = None;
         let mut backup = None;
         let mut ports = None;
+        let mut version = None;
         for part in line.split_whitespace() {
             match part.split_once('=') {
                 Some(("busy", v)) => busy = Some(v == "yes"),
                 Some(("backup", v)) => backup = v.parse::<i64>().ok(),
                 Some(("ports", v)) => ports = Some(super::ports::list(v)),
+                Some(("version", v)) => version = crate::selfupdate::Version::parse(v),
                 _ => {}
             }
         }
@@ -457,7 +461,43 @@ impl Pi<'_> {
             busy: busy?,
             backup: backup?,
             ports,
+            version,
         })
+    }
+
+    /// V-427: the server runs a newer AXIOM, so this one updates itself:
+    /// the signed release, taken back by itself if it fails the self test.
+    /// Once in six hours at most for one version.
+    fn follow(&self, server: Option<crate::selfupdate::Version>) {
+        let own = crate::selfupdate::Version::parse(env!("CARGO_PKG_VERSION"));
+        let Some(server) = server.filter(|server| own.is_some_and(|own| *server > own)) else {
+            return;
+        };
+        let file = self.at("var/lib/offsite-pull/self-update");
+        let now = (self.clock)();
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let tried = text.split_once(' ').is_some_and(|(version, at)| {
+            version == server.to_string()
+                && at.trim().parse::<i64>().is_ok_and(|at| now - at < 6 * 3600)
+        });
+        let noted = || {
+            file.parent()
+                .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+                && std::fs::write(&file, format!("{server} {now}\n")).is_ok()
+        };
+        // Without the note it could be tried every five minutes.
+        if tried || !noted() {
+            return;
+        }
+        (self.say)(&format!(
+            "offsite-pull: the server runs AXIOM {server}; updating this machine."
+        ));
+        if !self
+            .run("axiom", &["self-update"], 900)
+            .is_some_and(|out| out.success())
+        {
+            (self.say)("offsite-pull: the update did not happen; it is tried again in six hours.");
+        }
     }
 
     fn fetched_stamp_file(&self) -> PathBuf {
@@ -955,10 +995,12 @@ impl Pi<'_> {
             busy,
             backup,
             ports,
+            version,
         }) = state
         {
             served_backup = backup;
             if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                self.follow(version);
                 if busy {
                     (self.say)(
                         "offsite-pull: the server is busy with a run; asking again at the next start.",

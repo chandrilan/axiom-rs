@@ -5,6 +5,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### New
+- **Pi:** when the server runs a newer AXIOM, the Pi updates itself (the signed release, taken back if it fails the self test). From the version after this one; this update itself is still made by hand. (V-427)
 - **Web:** Resources: a question mark on every chart explains it, and RAM shows how much there is and how much is free.
 - **Web:** Resources: read and written and used space per volume (system, data, backup) as curves. (V-424)
 - **Schedule:** `axiom schedule JOB once HH:MM` moves only the next run of a job, for example tonight's nightly run; `once off` takes it back. (V-420)

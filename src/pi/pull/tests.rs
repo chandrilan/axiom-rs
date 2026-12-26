@@ -216,6 +216,7 @@ struct Sim {
     ports: Mutex<Vec<String>>,
     /// How often it was asked.
     asked: Mutex<Vec<String>>,
+    updated: std::sync::atomic::AtomicUsize,
 }
 
 impl Sim {
@@ -266,6 +267,11 @@ impl Runner for Sim {
                     std::fs::write(backup.join(MANIFEST), text).unwrap();
                 }
                 Ok(Output::exited(plan.rsync_exit, STATS, ""))
+            }
+            ("axiom", ["self-update"]) => {
+                self.updated
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(Output::exited(0, "", ""))
             }
             ("ssh", args)
                 if args
@@ -374,6 +380,7 @@ fn rig() -> Rig {
             told: Mutex::default(),
             ports: Mutex::default(),
             asked: Mutex::default(),
+            updated: std::sync::atomic::AtomicUsize::default(),
         }),
         dir,
         sent: Arc::default(),
@@ -1001,4 +1008,18 @@ fn the_ports_of_the_server_are_tried_once_a_day_when_there_is_nothing_to_fetch()
     state("busy=no backup=1000\n");
     assert_eq!(rig.pull_at(NOW + 3 * 86_400), 0);
     assert_eq!(rig.sim.ports.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_newer_server_makes_the_pi_update_itself_once() {
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().state = Some("busy=yes backup=1000 version=999.0.0\n");
+    let updates = || rig.sim.updated.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(rig.pull(), 0);
+    assert_eq!(rig.pull(), 0);
+    assert_eq!(updates(), 1, "once, not at every start");
+    // The same or an older version changes nothing.
+    rig.sim.plan.lock().unwrap().state = Some("busy=yes backup=1000 version=0.1.0\n");
+    assert_eq!(rig.pull(), 0);
+    assert_eq!(updates(), 1);
 }

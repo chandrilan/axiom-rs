@@ -718,7 +718,12 @@ impl Offsite<'_> {
         } else {
             stamp(self.env.paths.backup_success_file(), "axiom-backup")
         };
-        let mut answer = format!("busy={} backup={backup}", if busy { "yes" } else { "no" });
+        // V-427: a Pi with an older version follows this one.
+        let mut answer = format!(
+            "busy={} backup={backup} version={}",
+            if busy { "yes" } else { "no" },
+            env!("CARGO_PKG_VERSION")
+        );
         // V-346: only with the cockpit somebody looks at the answer.
         if let Ok(web) = crate::web::settings_of(self.env.paths)
             && web.enabled
