@@ -7,6 +7,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 - **Web:** Storage shows every Btrfs pool: size and use on the disks, and per disk its state and the read, write and checksum errors. (V-425)
 
+### Changed
+- **Web:** Resources: brighter colours, told apart also with colour blindness, and the area below every curve is filled.
+
 ## 0.23.0 (2026-12-26)
 
 ### New

@@ -20,7 +20,7 @@ const CHARTS = [
   ['busy', 'Busiest disk', percent, [['disk.busy', 'Busiest disk', '--line2']], 100],
   ['wait', 'Slowest disk, time for one read or write', v => fix(v, v < 10 ? 1 : 0) + ' ms', [['disk.wait', 'Slowest disk', '--rose']]],
   ['net', 'Network', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
-  ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--backup']]],
+  ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--line1']]],
   ['sensors', 'All sensors', degrees, 'temp.'],
   ['fans', 'Fans', v => num(Math.round(v)) + ' rpm', 'fan.'],
   // Only the ranges of the last day have these two: at the end, so that no other chart moves.
@@ -296,7 +296,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
       ...happened.map(([a, b, name, col]) => s('rect', { x: side(a), y: H - 22, width: Math.max(2, side(b) - side(a)), height: 4, fill: col }, s('title', {}, name))),
       ...(v.before ? shown.map(l => v.before[l[0]] && s('path', { d: path(v.before[l[0]]), fill: 'none', stroke: tone(l[2]), 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: .7 })).filter(Boolean) : []),
       ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .45, stroke: a.col, 'stroke-width': 1 }, s('title', {}, a.title))),
-      ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && at === 0 && v.max[l[0]] && s('path', { d: under(v.max[l[0]]), fill: col, opacity: .16 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
+      ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && at === 0 && v.max[l[0]] && s('path', { d: under(v.max[l[0]]), fill: col, opacity: .16 }), !areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
       mark,
       ...[.5, 1].map(f => s('text', { x: 0, y: Y(highest * f) - 4 }, unit(highest * f))),
