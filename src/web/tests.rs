@@ -748,6 +748,31 @@ fn the_page_for_the_browser() {
             ],
         );
     }
+    // A mirror of two disks, so that the page has one to show.
+    b.route(
+        "findmnt -J -l -t btrfs -o TARGET,UUID",
+        "{\"filesystems\":[{\"target\":\"/mnt/data-raid\",\"uuid\":\"0a1b\"}]}",
+    );
+    let member = |id: u64, disk: &str| {
+        json!({"device": format!("/dev/{disk}"), "devid": id, "write_io_errs": 0, "read_io_errs": 0,
+            "flush_io_errs": 0, "corruption_errs": 0, "generation_errs": 0})
+    };
+    b.route(
+        "btrfs --format json device stats /mnt/data-raid",
+        &json!({"__header": {"version": "1"}, "device-stats": [member(1, "sdb"), member(2, "sdc")]})
+            .to_string(),
+    );
+    b.route(
+        "df -P -B1 -- /mnt/data-raid",
+        "h 1 4000000000000 4000000000000 40% /\nx 1600000000000 2400000000000 4000000000000 40% /\n",
+    );
+    for disk in ["sdb", "sdc"] {
+        b.write(&format!("dev/{disk}"), "");
+        b.write(
+            &format!("sys/class/block/{disk}/device/model"),
+            "Disk 4TB\n",
+        );
+    }
     fs::create_dir_all(b.paths.state_dir()).unwrap();
     let store = Store::open(&b.paths.state_dir().join("web.db")).unwrap();
     let idle = json!({"at": now, "volumes": [["blog_data", "blog", 3_000_000_000_u64]],
@@ -768,6 +793,11 @@ fn the_page_for_the_browser() {
         .find(|d| d["container"] == "postgres");
     assert_eq!(work.unwrap()["rate"], 40.0);
     assert_eq!(data["unused"], idle);
+    assert_eq!(
+        (&data["raid"][0]["id"], &data["raid"][0]["state"]),
+        (&json!("data"), &json!("UU"))
+    );
+    assert_eq!(data["raid"][0]["disks"][1]["model"], "Disk 4TB");
     assert_eq!(data["backups"]["away"].as_array().unwrap().len(), 6);
     assert_eq!(data["fetches"].as_array().unwrap().len(), 6);
     assert_eq!(data["nights"].as_array().unwrap().len(), 18);

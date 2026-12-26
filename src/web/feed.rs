@@ -42,6 +42,10 @@ pub struct Sources {
     /// network of the host; for the values every few seconds.
     #[serde(default)]
     pub containers: BTreeMap<String, (u32, bool)>,
+    /// The names of the kernel of the disks in a mirror; what each has read
+    /// and written goes into the state.
+    #[serde(default)]
+    pub members: Vec<String>,
 }
 
 /// Where the files for the second lock lie.
@@ -340,6 +344,23 @@ impl Watch {
     }
 }
 
+/// Bytes read and written since the start of each of these disks.
+fn io(proc_dir: &Path, members: &[String]) -> BTreeMap<String, (u64, u64)> {
+    let text = fs::read_to_string(proc_dir.join("diskstats")).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let name = *f.get(2)?;
+            if !members.iter().any(|m| m == name) {
+                return None;
+            }
+            // Sectors of 512 bytes, whatever the disk uses.
+            let bytes = |i: usize| f.get(i)?.parse::<u64>().ok().map(|n| n * 512);
+            Some((name.to_owned(), (bytes(5)?, bytes(9)?)))
+        })
+        .collect()
+}
+
 /// Follows the access logs from their end on.
 #[derive(Default)]
 struct Tail {
@@ -491,6 +512,9 @@ impl Feed {
         if !self.seconds.newest.is_empty() {
             state["sec"] = json!(self.seconds.newest);
         }
+        if !self.sources.members.is_empty() {
+            state["io"] = json!(io(&env.paths.proc_dir(), &self.sources.members));
+        }
         let text = state.to_string();
         if text != self.last.1 || env.now - self.last.0 >= ALIVE {
             state["at"] = json!(env.now);
@@ -562,6 +586,18 @@ pub fn run(
 mod tests {
     use super::*;
     use crate::testing::Bench;
+
+    #[test]
+    fn only_the_disks_of_a_mirror_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("diskstats"),
+            "   8  16 sdb 1 0 4 0 1 0 6 0\n   8   0 sda 1 0 9 0 1 0 9 0\n",
+        )
+        .unwrap();
+        let found = io(dir.path(), &["sdb".to_owned()]);
+        assert_eq!(found, BTreeMap::from([("sdb".to_owned(), (2048, 3072))]));
+    }
 
     #[test]
     fn the_kernel_tells_who_holds_a_lock() {

@@ -80,7 +80,21 @@ let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, night = n
 
 // ---- the parts of the map
 let N = [], L = [];
-const ZONES = [['net', 'Origin'], ['proxy', 'Entrance'], ['auth', 'Login'], ['app', 'Services'], ['db', 'Databases'], ['disk', 'Disks'], ['off', 'Off-site']];
+const ZONES = [['net', 'Origin'], ['proxy', 'Entrance'], ['auth', 'Login'], ['app', 'Services'], ['db', 'Databases'], ['disk', 'Disks'], ['raid', 'RAID'], ['off', 'Off-site']];
+// A member of a mirror has a name of its own; everything else that of its id.
+const called = id => N.find(n => n.id === id)?.name || nice(id);
+const short = r => !r.active || !!r.short || (r.state || '').includes('_');
+// What every disk of a mirror has read and written, and how fast now.
+let counted = null, rates = {};
+const speed = m => { const r = rates[m.kernel]; return r && (r[0] >= 1000 || r[1] >= 1000) ? [r[0] >= 1000 && '↓ ' + size(r[0]) + '/s', r[1] >= 1000 && '↑ ' + size(r[1]) + '/s'].filter(Boolean).join(' ') : '' };
+const diskSub = m => m.gone ? tr('missing') : speed(m) || (m.errors ? tr`${num(m.errors)} errors` : tr('mirror'));
+AX.disks = (io, at) => {
+  if (counted && at <= counted.at) return;
+  if (counted) rates = Object.fromEntries(Object.entries(io).filter(([k]) => counted.io[k]).map(([k, v]) => [k, v.map((x, i) => Math.max(0, x - counted.io[k][i]) / (at - counted.at))]));
+  counted = { at, io };
+  for (const n of N) if (n.part) { n.sub = diskSub(n.part); const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"] em`); if (e) e.textContent = n.sub }
+  if (view === 'live' && N.find(n => n.id === sel)?.part) panel();
+};
 const GROW = { system: 'root', data: 'raid', backup: 'backup' };
 const lastUse = id => { const g = D.growth[GROW[id]]; return g?.length ? g.at(-1)[1] / 10 : null };
 const problems = () => D.problems.filter(p => !p.key.startsWith('versions:'));
@@ -101,6 +115,18 @@ const shape = () => {
     if (own.length) { const id = x.id + '/db'; N.push({ id, inner: x.id, zone: 'db', kind: 'db', containers: own, state: stateOf(own), sub: [...new Set(own.map(c => (['Postgres', 'MariaDB', 'MySQL', 'Valkey', 'Redis', 'Mongo', 'Memcached'].find(k => c.image.toLowerCase().includes(k.toLowerCase())) || 'DB')))].join(' + ') }); L.push([x.id, id, 'needs']); disk(id, own) }
   }
   for (const d of D.disks) N.push({ id: d.id, zone: 'disk', kind: 'disk', disk: d, state: d.all ? (d.used / d.all > .9 ? 'part' : 'up') : 'unknown', sub: d.all ? tr`${Math.round(d.used / d.all * 100)} % used` : lastUse(d.id) !== null ? tr`${Math.round(lastUse(d.id))} % last night` : 'not mounted' });
+  // The disks of every mirror, beside the volume they make up.
+  for (const r of D.raid) {
+    const volume = N.find(n => n.id === r.id && n.zone === 'disk');
+    if (!volume || !r.disks?.length) continue;
+    volume.mirror = r;
+    if (short(r)) Object.assign(volume, { state: 'part', sub: tr('a disk is missing') });
+    for (const m of r.disks) {
+      const id = r.id + '~' + m.name;
+      N.push({ id, name: m.name, part: m, zone: 'raid', kind: 'disk', state: m.gone ? 'down' : m.errors ? 'part' : 'up', sub: diskSub(m) });
+      L.push([r.id, id, 'needs']);
+    }
+  }
   N.push({ id: 'pi', zone: 'off', kind: 'pi', state: !D.copy.at ? 'unknown' : D.at - D.copy.at > 172800 ? 'part' : 'up', sub: D.copy.at ? stamp(D.copy.at) : 'none yet' });
   const auth = N.find(n => n.zone === 'auth')?.id;
   // Where the login stands before a service, the way goes through it: known
@@ -121,7 +147,7 @@ const shape = () => {
 const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
 // In space where the device can do it, flat otherwise or on request.
 let scene = null, flat = calmed() || kept('axiom-flat') === '1', played = 0, lastPlayed = 0;
-const nodeButton = n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, nice(n.id)), h('em', {}, n.sub));
+const nodeButton = n => h('button', { class: 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
 // Grey: stopped by a run, or the machine is about to go down.
 const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
 const look3 = {
@@ -202,6 +228,11 @@ const moving = () => {
   if (calm) return;
   const ways = [AX.saving && ['data', 'backup'], AX.saving && ['system', 'backup'], AX.fetching && ['backup', 'pi']];
   for (const way of ways) if (way && way.every(id => N.some(n => n.id === id))) (scene || plain).send(way, 'backup', performance.now() + Math.random() * 1000, 'work');
+  // To each disk of a mirror as much as it is busy, on a logarithmic scale.
+  if (AX.streaming) for (const n of N) {
+    const r = n.part && rates[n.part.kernel]; if (!r) continue;
+    for (let i = Math.min(5, Math.floor(Math.log10((r[0] + r[1]) / 1e4 + 1) * 2)); i > 0; i--) (scene || plain).send([n.id.split('~')[0], n.id], 'backup', performance.now() + Math.random() * 1000, 'work');
+  }
 };
 setInterval(() => { if (D && view === 'live' && !document.hidden) { asking(1); moving(); (scene || plain).wake() } }, 1000);
 const play = () => {
@@ -287,12 +318,14 @@ const panel = () => {
   const own = D.space?.services.find(x => x.id === n.id); if (own) rows.push(['Space', size(own.bytes)]);
   if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
   if (n.id === 'pi') rows.push(['Last heard of', D.copy.seen ? stamp(D.copy.seen) : 'unknown'], ['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
+  if (n.mirror) { const r = n.mirror; rows.push(['RAID', [r.level, short(r) ? tr('a disk is missing') : tr('all disks present')].filter(Boolean).join(', ')], ['Disks', r.members.join(' + ')]); if (r.doing) rows.push(['Running now', r.doing]) }
+  if (n.part) { const m = n.part, r = rates[m.kernel]; if (m.model) rows.push(['Model', m.model]); if (m.errors !== null) rows.push(['Errors counted', num(m.errors)]); if (r) rows.push(['Read now', size(r[0]) + '/s'], ['Written now', size(r[1]) + '/s']) }
   const outs = D.outside.now.filter(o => o[0] === (n.id === 'self' ? 'server' : n.id)); if (outs.length) rows.push(['Connections to the outside', num(sum(outs, o => o[3]))]);
   if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
   const con = [...new Set(L.filter(l => l[0] === sel || l[1] === sel).map(l => l[0] === sel ? l[1] : l[0]))];
-  put('panel', h('div', {}, h('h2', {}, nice(n.id)), h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), n.disk && n.state === 'part' ? 'Nearly full' : n.disk && n.state === 'up' ? 'Mounted' : STATE[n.state][1])),
+  put('panel', h('div', {}, h('h2', {}, n.name || nice(n.id)), h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), n.part && n.state !== 'up' ? (n.state === 'down' ? 'Missing' : 'Has errors') : n.part ? 'Present' : n.mirror && short(n.mirror) ? 'A disk is missing' : n.disk && n.state === 'part' ? 'Nearly full' : n.disk && n.state === 'up' ? 'Mounted' : STATE[n.state][1])),
     rows.length > 0 && h('dl', {}, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
-    con.length > 0 && h('div', {}, h('p', { class: 'dim' }, 'Connected with'), h('div', { class: 'links' }, con.map(c => h('button', { 'data-n': c, 'data-k': 'p:' + c }, nice(c))))),
+    con.length > 0 && h('div', {}, h('p', { class: 'dim' }, 'Connected with'), h('div', { class: 'links' }, con.map(c => h('button', { 'data-n': c, 'data-k': 'p:' + c }, called(c))))),
     n.containers?.length > 0 && h('ul', { class: 'conts' }, n.containers.map(c => h('li', { css: { '--s': `var(${STATE[c.state][0]})` } }, h('i'), h('span', {}, c.name), h('small', {}, [tech ? c.image : c.version, c.status].filter(Boolean).join(', '))))));
 };
 const pick = (id, jump) => { sel = id; paint(); panel(); if (jump) go('live'); else if (innerWidth <= 1180) $('panel').scrollIntoView({ block: 'nearest' }) };

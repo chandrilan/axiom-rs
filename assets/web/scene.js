@@ -35,7 +35,7 @@ HEAD + `in vec4 vC;in float vS;out vec4 o;void main(){float a=1.-smoothstep(.55,
 const POINT = [HEAD + `layout(location=0)in vec4 aPos;layout(location=1)in vec4 aColor;uniform mat4 uView;uniform float uScale;out vec4 vC;void main(){gl_Position=uView*vec4(aPos.xyz,1.);gl_PointSize=clamp(aPos.w*uScale/gl_Position.w,2.,60.);vC=aColor;}`,
 HEAD + `in vec4 vC;out vec4 o;void main(){float d=length(gl_PointCoord*2.-1.);float a=(1.-smoothstep(.34,.5,d))+.32*(1.-smoothstep(.3,1.,d));o=vec4(vC.rgb,vC.a*min(a,1.));}`];
 
-const TIERS = { net: 2.7, proxy: 2.1, auth: 2.1, app: 1.4, db: .7, disk: 0, off: 0 };
+const TIERS = { net: 2.7, proxy: 2.1, auth: 2.1, app: 1.4, db: .7, disk: 0, raid: 0, off: 0 };
 const PITCH = [2.5, 2.15];
 
 // `box` gets the canvas and the labels; `o` tells it what is chosen.
@@ -76,7 +76,7 @@ const create = (box, o) => {
     C = Object.fromEntries(['bg', 'deep', 'lift', 'foam', 'cell', 'step', 'needs', 'backup', 'traffic', 'gone', 'good', 'warn', 'bad', 'zone', 'line1', 'gone2'].map(n => [n, v('--' + n)]));
     C.floor = light ? [.985, 1, .995] : mix(C.lift, C.deep, .35); C.back = light ? mix(C.bg, C.lift, .35) : C.deep;
   };
-  const tint = n => n.zone === 'db' ? C.needs : n.zone === 'disk' || n.zone === 'off' ? C.backup : n.zone === 'net' ? C.gone : n.zone === 'app' ? C.traffic : C.step;
+  const tint = n => n.zone === 'db' ? C.needs : n.zone === 'disk' || n.zone === 'raid' || n.zone === 'off' ? C.backup : n.zone === 'net' ? C.gone : n.zone === 'app' ? C.traffic : C.step;
   const vary = name => C[name.replace(/^var\(--|\)$/g, '')] || C.foam;
 
   // Where everything stands: plates from left to right, each a step lower.
@@ -123,7 +123,7 @@ const create = (box, o) => {
     const before = new Map(nodes.map(n => [n.id, n])), active = document.activeElement?.dataset?.n, shape = zones.map(z => z[2].map(n => n.id).join()).join('|');
     const tops = layout(zones), most = Math.max(1, ...nodes.map(n => n.n.load || 0));
     for (const n of nodes) {
-      n.h = n.zone === 'disk' ? 1.9 : n.zone === 'net' ? .5 : n.zone === 'off' ? 1.2 : .55 + 2.3 * Math.sqrt((n.n.load || 0) / most);
+      n.h = n.zone === 'disk' ? 1.9 : n.zone === 'raid' ? 1.2 : n.zone === 'net' ? .5 : n.zone === 'off' ? 1.2 : .55 + 2.3 * Math.sqrt((n.n.load || 0) / most);
       n.fill = n.n.disk?.all ? n.n.disk.used / n.n.disk.all : 1; const old = before.get(n.id); if (old) { n.open = old.open; n.glow = old.glow; n.flash = old.flash }
     }
     links = wiresOf;

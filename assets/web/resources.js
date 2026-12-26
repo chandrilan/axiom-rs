@@ -232,9 +232,10 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const legend = !single && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
   const tip = areas.length > 0 && h('div', { class: 'rtip', hidden: true });
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), now), legend, h('div', { class: 'rbox' }, svg, tip), foot);
+  const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), now, full), legend, h('div', { class: 'rbox' }, svg, tip), foot);
   const draw = () => {
-    const w = svg.clientWidth || 320, H = 170, X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
+    const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     // A gap in the measurements is a gap in the line.
     const path = line => line.map((x, i) => x === null || x === undefined ? '' : (i && line[i - 1] !== null && line[i - 1] !== undefined ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(x).toFixed(1)).join('');
     const under = line => { const idx = line.map((x, i) => x === null ? null : i).filter(i => i !== null); return idx.length < 2 ? '' : `M${X(idx[0])} ${Y(0)}L` + idx.map(i => X(i).toFixed(1) + ' ' + Y(line[i]).toFixed(1)).join('L') + `L${X(idx.at(-1))} ${Y(0)}Z` };
@@ -320,6 +321,8 @@ arrive(); addEventListener('hashchange', () => { arrive(); paint(); load() });
 const built = new Map();
 const once = (id, state, make) => { if (built.get(id) !== state) { built.set(id, state); put(id, make()) } };
 const chips = (id, list, on, set) => once(id, JSON.stringify([list, on]), () => list.map(([k, t]) => h('button', { 'data-k': id + k, 'aria-pressed': String(on === k), on: { click: () => { set(k); paint() } } }, t)));
+// The charts shown over the whole window, at most two.
+let big = [];
 const paint = () => {
   if (AX.ui.view() !== 'resources') return;
   document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
@@ -346,7 +349,15 @@ const paint = () => {
   if (cursor !== null && cursor >= v.n) cursor = null;
   const made = CHARTS.map(c => chart(v, c)).filter(Boolean);
   put('rescharts', made.map(c => c.box));
-  drawn = made.map(c => c.draw());
+  // The one or two charts shown large are drawn a second time.
+  const dialog = $('bigdlg'), large = dialog.open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c)).filter(Boolean) : [];
+  if (dialog.open) {
+    chips('bigrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0; keep('axiom-range', k) });
+    const titles = made.length ? CHARTS.filter(c => v.avg && c[0] !== big[0]) : [];
+    once('bigtwo', JSON.stringify([big, titles.map(c => c[0])]), () => [['', 'No second chart'], ...titles.map(c => [c[0], c[1]])].map(([k, t]) => h('option', { value: k, selected: k === (big[1] || '') ? '' : null }, tr(t))));
+    put('bigbody', large.map(c => c.box));
+  }
+  drawn = [...made, ...large].map(c => c.draw());
   for (const d of drawn) d(cursor);
   ranking(v);
 };
@@ -365,6 +376,12 @@ const load = async () => {
 AX.on('resources', () => { paint(); load() });
 $('resrank').addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if (!b) return; chosen = chosen === b.dataset.r ? '' : b.dataset.r; paint(); address() });
 $('resrange').addEventListener('click', () => { load(); address() });
+$('rescharts').addEventListener('click', e => { const b = e.target.closest('button[data-big]'); if (!b) return; big = [b.dataset.big]; $('bigdlg').showModal(); paint() });
+$('bigrange').addEventListener('click', () => { load(); address() });
+$('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
+$('bigshut').addEventListener('click', () => $('bigdlg').close());
+$('bigdlg').addEventListener('close', () => { big = []; put('bigbody'); paint() });
+$('bigbody').addEventListener('click', e => { if (e.target.closest('button[data-big]')) $('bigdlg').close() });
 // A finger beside the charts takes the list away.
 addEventListener('pointerdown', e => { if (pointed && !e.target.closest?.('.rchart')) { pointed = ''; point(null) } });
 $('reszin').addEventListener('click', () => closer(2));

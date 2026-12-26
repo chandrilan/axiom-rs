@@ -755,7 +755,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "space": super::space::read(store),
         "unused": super::space::unused(store),
         "load": super::load::read(env, store)?,
-        "raid": super::load::raid(env),
+        "raid": super::raid::read(env),
         "server": super::server::read(env, store, found)?,
     }))
 }

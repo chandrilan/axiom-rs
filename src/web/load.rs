@@ -1,6 +1,6 @@
 //! What is read from and written to every disk, and by which service (V-341):
 //! the whole disk from `/proc/diskstats`, a container from the `io.stat` of
-//! its cgroup (version 2). Sums per hour. Also the state of the RAID and the
+//! its cgroup (version 2). Sums per hour. Also the arrays of mdadm and the
 //! SMART values since the beginning.
 
 use super::Env;

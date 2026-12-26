@@ -94,10 +94,10 @@ const loads = D => {
 // ---- the disks themselves
 const WORK = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };
 const health = (D, smart) => {
-  const disks = Object.entries(smart || {}).map(([name, l]) => [name, l, l.at(-1)]).filter(x => D.at - x[2][0] < 30 * 86400), bad = disks.filter(x => x[2][2] > 0 || x[2][3] > 0), broken = D.raid.filter(r => !r.active || (r.state || '').includes('_'));
+  const disks = Object.entries(smart || {}).map(([name, l]) => [name, l, l.at(-1)]).filter(x => D.at - x[2][0] < 30 * 86400), bad = disks.filter(x => x[2][2] > 0 || x[2][3] > 0), broken = D.raid.filter(r => !r.active || !!r.short || (r.state || '').includes('_'));
   $('healthw').hidden = !disks.length && !D.raid.length; if ($('healthw').hidden) return;
   $('heh').textContent = broken.length ? tr`The RAID ${broken[0].name} is missing a disk` : bad.length ? tr`${bad[0][0].replaceAll('_', ' ')} has worn sectors` : tr('The disks are in good health');
-  put('raids', D.raid.map(r => { const lost = !r.active || (r.state || '').includes('_'); return h('li', {}, h('span', {}, h('b', {}, tr`RAID ${r.name}`), h('small', {}, [r.level, r.members.join(' + ')].filter(Boolean).join(', '))), h('span', { class: lost ? 'lost' : 'dim' }, (lost ? '✕ ' : '✓ ') + (!r.active ? tr('stopped') : lost ? tr('a disk is missing') : tr('all disks present')) + (r.work ? ', ' + tr(WORK[r.work[0]] || r.work[0]) + ` (${fix(r.work[1], 1)} %)` : ''))) }));
+  put('raids', D.raid.map(r => { const lost = !r.active || !!r.short || (r.state || '').includes('_'); return h('li', {}, h('span', {}, h('b', {}, tr`RAID ${r.name}`), h('small', {}, [r.level, r.members.join(' + ')].filter(Boolean).join(', '))), h('span', { class: lost ? 'lost' : 'dim' }, (lost ? '✕ ' : '✓ ') + (!r.active ? tr('stopped') : lost ? tr('a disk is missing') : tr('all disks present')) + (r.work ? ', ' + tr(WORK[r.work[0]] || r.work[0]) + ` (${fix(r.work[1], 1)} %)` : '') + (r.doing ? ', ' + r.doing : ''))) }));
   put('smarts', disks.map(([name, l, n]) => h('div', {}, h('h3', {}, text(name.replaceAll('_', ' '))), h('dl', {},
     n[1] > 0 && [h('dt', {}, 'Temperature'), h('dd', {}, l.length > 2 && spark(l.slice(-180).map(x => x[1]), 90, 26), num(n[1]) + ' °C')],
     n[4] > 0 && [h('dt', {}, 'Has been running'), h('dd', {}, n[4] >= 8766 ? tr`${fix(n[4] / 8766, 1)} years` : tr`${num(n[4] / 24)} days`)],
