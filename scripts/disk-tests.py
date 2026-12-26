@@ -88,7 +88,7 @@ WantedBy=multi-user.target
 DOCKER = '#!/bin/sh\necho "docker $*" >> /root/docker.log\n'
 MAIL = "#!/bin/sh\ncat >> /root/mails\n"
 
-QUIET = """apparmor.service systemd-networkd-wait-online.service systemd-networkd.service
+QUIET = """systemd-firstboot.service polkit.service e2scrub_reap.service apparmor.service systemd-networkd-wait-online.service systemd-networkd.service
 systemd-resolved.service systemd-timesyncd.service unattended-upgrades.service
 systemd-growfs-root.service systemd-hwdb-update.service apt-daily.timer
 apt-daily-upgrade.timer man-db.timer fstrim.timer e2scrub_all.timer dpkg-db-backup.timer""".split()
@@ -416,6 +416,8 @@ class Machine:
                     break
                 if result is None:
                     self.fails.append(f"phase {phase}: the machine ended or hung without a result")
+                    with open(self.path(f"-{phase}.console"), encoding="utf-8", errors="replace") as file:
+                        log.write("the last lines of the console:\n" + "".join(file.readlines()[-45:]))
                     break
         if self.fails:
             print(f"FAIL  {self.scenario} (seed {self.seed}): {'; '.join(self.fails)}")
