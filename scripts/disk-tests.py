@@ -49,6 +49,11 @@ SCENARIOS = {
     "both": "ab",
     "both-long": "ab",
     "flap": "ab",
+    "replace": "a",
+    "replace-cut": "a",
+    "replace-drop-new": "a",
+    "replace-drop-old": "a",
+    "replace-flap": "a",
 }
 
 CONFIG = """CONFIG_VERSION = 1
@@ -213,6 +218,34 @@ why() {
     journalctl -b -o short-monotonic --no-pager | grep -E "multipath|mnt-data|axiom|[Bb][Tt][Rr][Ff][Ss]|sd [0-9]|\[sd[a-z]\]" | grep -v audit | tail -n 30; } 2>&1 | sed 's/^/NOTE /'
 }
 
+# V-393: the returned disk is wiped and copied anew with "btrfs replace", slowly
+# enough that something can happen during the copy.
+slow() { for f in /sys/fs/btrfs/*-*/devinfo/*/scrub_speed_max; do echo 20000000 >$f; done; }
+state_of() { btrfs replace status -1 $M 2>&1; }
+replace_start() { wipefs -q -a $B && slow && btrfs replace start -f -r 2 $B $M >/run/replace 2>&1 || { sed 's/^/NOTE /' /run/replace; return 1; }; }
+prepare() {
+  for i in 1 2 3 4 5 6; do head -c 100M /dev/urandom >$M/big$i; done; sync -f $M/plain; overwrite
+  plug_wait b; sleep 3; writer; sleep 2
+  check "the replace starts" replace_start; sleep $((3 + RANDOM % 8)); note "$(state_of)"
+}
+# Waits for the end and starts over where the copy gave up.
+replace_done() {
+  local n state tries=0
+  for n in $(seq 600); do
+    state=$(state_of)
+    case $state in
+      *finished*) note "$state"; return 0 ;;
+      *"% done"*) ;;
+      *) tries=$((tries + 1)); note "again: $state"; [ $tries -le 2 ] || return 1; filled $B || plug_wait b; replace_start ;;
+    esac
+    sleep 1
+  done; note "$state"; return 1
+}
+replaced() {
+  check "the replace finishes" replace_done; stop_writer
+  check "every synced file is there" right $M; rejoin; alone "nocow big*"
+}
+
 case $SCENARIO-$PHASE in
 setup-1)
   until_true 60 test -e $A && until_true 60 test -e $B || { multipath -ll; bad "no mappings"; }
@@ -252,6 +285,16 @@ during-scrub-1)
 both-1) start; writer; sleep 2; pull a; pull b; sleep $((RANDOM % 8)); plug_wait a; plug_wait b; sleep 3; no_errors; check "nothing was missed" counters; alone nocow; done_ ;;
 both-long-1) start; writer; sleep 2; pull a; pull b; sleep 45; plug_wait a; plug_wait b; sleep 5; host cut; sleep 1000 ;;
 both-long-2) start; check "every synced file is there" right $M; rejoin; alone; done_ ;;
+replace-1) start; prepare; replaced; done_ ;;
+replace-cut-1) start; prepare; host cut; sleep 1000 ;;
+replace-cut-2) start; note "after the boot: $(state_of)"; replaced; done_ ;;
+replace-drop-new-1) start; prepare; pull b; sleep $((35 + RANDOM % 20)); note "without the new disk: $(state_of)"; plug_wait b; sleep 5; note "back: $(state_of)"; no_errors; replaced; done_ ;;
+replace-drop-old-1) start; prepare; pull a; sleep $((35 + RANDOM % 20)); note "without the old disk: $(state_of); $(findmnt -no OPTIONS $M)"; plug_wait a; sleep 5; note "back: $(state_of); $(findmnt -no OPTIONS $M)"; next ;;
+replace-drop-old-2) start; note "after the boot: $(state_of)"; replaced; done_ ;;
+replace-flap-1)
+  start; prepare
+  for i in $(seq 5); do D=$([ $((RANDOM % 3)) = 0 ] && echo a || echo b); T=$((RANDOM % 25)); note "round $i: $D away for $T s; $(state_of)"; pull $D; sleep $T; plug_wait $D; sleep 3; done
+  no_errors; replaced; done_ ;;
 flap-1)
   start; writer
   for i in $(seq 6); do
