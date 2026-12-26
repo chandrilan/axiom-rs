@@ -387,3 +387,34 @@ fn a_passkey_with_rsa_is_taken_too() {
     ));
     assert!(keys::public(&spki[..spki.len() - 1]).is_none());
 }
+
+#[test]
+fn only_an_unlocked_browser_leaves_a_wish_about_alerts() {
+    let b = Bench::new();
+    let mut gate = gate(&b);
+    let folder = b.dir.path().join("wishes");
+    gate.wishes = Some(folder.clone());
+    let pause = json!({"what": "pause", "minutes": "60"});
+    assert_eq!(post(&mut gate, "/gate/mute", "", &pause, NOW).status, 403);
+    let cookie = enter(&mut gate, NOW);
+    assert_eq!(
+        post(&mut gate, "/gate/mute", &cookie, &pause, NOW).status,
+        202
+    );
+    let days = json!({"what": "pause", "minutes": "99999"});
+    assert_eq!(
+        post(&mut gate, "/gate/mute", &cookie, &days, NOW).status,
+        400
+    );
+    let run = json!({"what": "reboot"});
+    assert_eq!(
+        post(&mut gate, "/gate/mute", &cookie, &run, NOW).status,
+        400
+    );
+    let left = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].contains("\"minutes\":60") && left[0].contains("\"by\":\"anna\""));
+}

@@ -15,6 +15,7 @@ pub mod gate;
 pub mod link;
 pub mod load;
 pub mod logs;
+pub mod mute;
 pub mod outside;
 pub mod own;
 pub mod pack;
@@ -71,6 +72,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("resources.js", include_bytes!("../assets/web/resources.js")),
     ("service.js", include_bytes!("../assets/web/service.js")),
     ("live.js", include_bytes!("../assets/web/live.js")),
+    ("mute.js", include_bytes!("../assets/web/mute.js")),
     ("week.js", include_bytes!("../assets/web/week.js")),
     (
         "app.webmanifest",

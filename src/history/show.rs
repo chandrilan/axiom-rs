@@ -173,6 +173,12 @@ pub(crate) fn describe(event: &Event) -> String {
     };
     let run = event.run.clone().unwrap_or_else(|| "?".to_owned());
     match event.kind.as_str() {
+        "mute" => format!(
+            "alerts    {} {} (cockpit, {})",
+            field("what"),
+            optional("key", ""),
+            optional("by", "?")
+        ),
         "step" => format!(
             "step      {} exit {} after {}s (run {run})",
             field("s"),

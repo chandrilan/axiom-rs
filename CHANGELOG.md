@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 - **Web:** Storage shows every Btrfs pool: size and use on the disks, and per disk its state and the read, write and checksum errors. (V-425)
+- **Web:** an unlocked browser can pause the alerts (at most 24 h), accept the disk error counters and mute one open finding; AXIOM does it within a minute, records it and says so by Matrix. (V-325)
 
 ### Changed
 - **Web:** Resources: brighter colours, told apart also with colour blindness, and the area below every curve is filled.

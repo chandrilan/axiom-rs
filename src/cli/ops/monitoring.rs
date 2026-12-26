@@ -148,6 +148,10 @@ pub(in crate::cli) fn web_feed(paths: &Paths, clock: &Clock) -> Result<()> {
 
 /// `axiom web update` (V-324): page and data of the web cockpit.
 pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
+    // V-325: what was asked in the cockpit, with the rights it does not have.
+    if crate::web::mute::pending(paths) && crate::web::enabled(paths) {
+        with_env(services, paths, clock, crate::web::mute::apply)?;
+    }
     web(
         services,
         paths,

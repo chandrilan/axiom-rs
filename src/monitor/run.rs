@@ -236,7 +236,8 @@ pub fn run(
         }
     }
     let redactor = logger.redactor();
-    let evaluation = store.evaluate(&results, &ctx.settings, ctx.now, &|t| redactor.apply(t));
+    let mut evaluation = store.evaluate(&results, &ctx.settings, ctx.now, &|t| redactor.apply(t));
+    super::muted::Muted::apply(&ctx.paths, &store, &mut evaluation, ctx.now);
     Reporter {
         paths: &ctx.paths,
         notify,

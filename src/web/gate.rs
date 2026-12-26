@@ -154,6 +154,8 @@ pub struct Gate {
     state: State,
     /// Open challenges: value, user, time.
     asked: Vec<(String, String, i64)>,
+    /// Where wishes about alerts wait for AXIOM (V-325).
+    wishes: Option<PathBuf>,
 }
 
 impl Gate {
@@ -176,7 +178,37 @@ impl Gate {
             file,
             state,
             asked: Vec::new(),
+            wishes: None,
         })
+    }
+
+    /// An unlocked browser asks to mute or unmute alerts: only a note for
+    /// AXIOM, which checks it again.
+    fn mute(&self, ask: &Ask, now: i64) -> Result<Answer> {
+        if self.session(ask, now).is_none() {
+            return Ok(Answer::empty(403));
+        }
+        let wish = crate::web::mute::Wish {
+            what: ask.text("what").to_owned(),
+            minutes: ask.text("minutes").parse().unwrap_or(0),
+            key: ask.text("key").to_owned(),
+            by: ask.user().to_owned(),
+        };
+        let Some(folder) = self.wishes.as_ref().filter(|_| wish.valid()) else {
+            return Ok(Answer::empty(400));
+        };
+        fs::create_dir_all(folder)?;
+        if fs::read_dir(folder)?.count() >= crate::web::mute::MOST {
+            return Ok(Answer::empty(429));
+        }
+        // In the order they came.
+        let name = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let part = folder.join(format!(".{name}"));
+        fs::write(&part, serde_json::json!(wish).to_string())?;
+        fs::rename(&part, folder.join(format!("{name}")))?;
+        Ok(Answer::empty(202))
     }
 
     fn save(&self) -> Result<()> {
@@ -459,6 +491,7 @@ impl Gate {
             ("POST", "/gate/register") => self.register(ask, now),
             ("POST", "/gate/forget") => self.forget(ask, now),
             ("POST", "/gate/lock") => self.lock(ask, now),
+            ("POST", "/gate/mute") => self.mute(ask, now),
             _ => Ok(Answer::empty(404)),
         }
     }
@@ -486,7 +519,8 @@ pub fn run() -> Result<()> {
         .map_err(|e| Error::config(format!("no secret (sudo axiom web enroll): {e}")))?;
     let secret: Secret = serde_json::from_slice(&secret)
         .map_err(|e| Error::config(format!("the secret of the web cockpit is damaged: {e}")))?;
-    let gate = Gate::new(secret, folder("STATE_DIRECTORY")?.join("state.json"))?;
+    let mut gate = Gate::new(secret, folder("STATE_DIRECTORY")?.join("state.json"))?;
+    gate.wishes = std::env::var_os("RUNTIME_DIRECTORY").map(|f| PathBuf::from(f).join("mute"));
     let socket = std::io::stdin()
         .as_fd()
         .try_clone_to_owned()

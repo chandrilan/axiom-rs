@@ -14,6 +14,7 @@ pub mod checks;
 pub mod digest;
 pub mod expect;
 mod list;
+pub mod muted;
 mod run;
 mod settings;
 pub(crate) mod state;

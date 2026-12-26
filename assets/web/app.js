@@ -307,7 +307,9 @@ const headline = () => {
   $('subline').textContent = [D.map.problem, D.night && tr`The last night ended at ${clock(D.night.at || 0)}: ${D.night.status === 'ok' ? tr('good') : D.night.status}.`, D.restart && tr('An update becomes active with the next restart.')].filter(Boolean).join(' ');
   const now = Object.fromEntries(D.measured.now);
   put('facts', [[tr`${all - down.length} of ${all}`, 'services up'], D.backup && [long(D.at - D.backup), 'since the last backup'], D.copy.at && [long(D.at - D.copy.at), 'since the second copy'], D.boot && [long(D.at - D.boot), 'since the last start'], now.cpu !== undefined && [Math.round(now.cpu) + ' %', 'processor']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
-  put('problems', problems().map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text)), p.since && h('small', {}, tr`since ${stamp(p.since)}`))));
+  // V-325: an open finding can be muted until it changes.
+  const quiet = k => D.alerts?.muted.includes(k);
+  put('problems', problems().map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text), quiet(p.key) && h('small', { class: 'dim' }, 'muted')), p.since && h('small', {}, tr`since ${stamp(p.since)}`), D.gate && p.since && h('button', { class: 'quiet-btn', 'data-mute': p.key, 'data-how': quiet(p.key) ? 'unmute' : 'mute', 'data-k': 'mu:' + p.key }, quiet(p.key) ? 'Unmute' : 'Mute'))));
 };
 // Every kind of database counts something else.
 AX.WORK = d => /Postgre/.test(d.kind) ? 'Transactions per second' : /Redis|Valkey/.test(d.kind) ? 'Commands per second' : 'Queries per second';

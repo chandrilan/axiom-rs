@@ -728,6 +728,11 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "domains": domains,
         "disks": disks(env),
         "problems": problems(env),
+        "alerts": {
+            "until": crate::kv::epoch(&env.paths.state_dir().join("monitor-hold"), "until")
+                .filter(|until| *until > env.now),
+            "muted": crate::monitor::muted::Muted::load(env.paths).keys().collect::<Vec<_>>(),
+        },
         "restart": env.paths.root().join("run/reboot-required").exists(),
         "boot": boot_time(env.paths.root()),
         "backup": crate::kv::epoch(&env.paths.backup_success_file(), "timestamp"),
