@@ -255,7 +255,14 @@ class Mounted:
         return self
 
     def __exit__(self, *_):
+        os.sync()
         sh("umount", "-R", self.dir)
+        for _ in range(20):
+            held = subprocess.run(["losetup", "-j", self.image], capture_output=True, text=True, check=True).stdout
+            if not held:
+                return
+            time.sleep(0.5)
+        sys.exit(f"The image is still in use after the unmount, the machine would see an old state: {held}")
 
     def write(self, path, text, mode=0o644):
         full = os.path.join(self.dir, path)
@@ -445,6 +452,12 @@ def main():
     options = parser.parse_args()
     if os.geteuid() != 0:
         sys.exit("Must run as root (loop mount and chroot).")
+    # In a mount namespace of its own: elsewhere a service of the host keeps a
+    # copy of the mount, and what was written does not reach the image in time.
+    if "AXIOM_DISK_TESTS" not in os.environ:
+        os.environ.update(AXIOM_DISK_TESTS="1", PYTHONUNBUFFERED="1")
+        own = ["unshare", "--mount", "--propagation", "private", sys.executable]
+        os.execvp("unshare", own + sys.argv)
     names = [n for n in options.only.split(",") if n] or list(SCENARIOS)
     if unknown := set(names) - set(SCENARIOS):
         sys.exit(f"Unknown: {', '.join(unknown)}. There are: {', '.join(SCENARIOS)}")
