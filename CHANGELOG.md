@@ -26,6 +26,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** every disk stood twice on "Storage", once under its old name without the end of the serial number.
 - **Web:** charts on a phone no longer break their buttons into a line of their own; the header is opaque; the end of support of a database names the year.
 
+### Internal
+
+- The scenarios with real programs run after every change of the program, not only weekly and before a release (V-382).
+
 ## 0.26.0 (2026-12-26)
 
 ### New

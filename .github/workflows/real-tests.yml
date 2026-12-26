@@ -1,17 +1,35 @@
 # Scenarios with the real programs (V-274): Docker, Compose, Borg, rsync and
-# mounts on a throwaway GitHub runner. Weekly and by hand, not on every push:
-# `make check` stays the gate, this finds what stand-ins cannot show.
+# mounts on a throwaway GitHub runner. After every change of the program
+# (V-382), weekly and by hand: `make check` stays the gate, this finds what
+# stand-ins cannot show.
 name: real tests
 
 on:
   workflow_dispatch:
   # From `release` (V-373).
   workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - scripts/real-tests.sh
+      - scripts/upgrade-test.sh
+      - scripts/pi-tests.sh
+      - scripts/test-lib.sh
+      - .github/workflows/real-tests.yml
   schedule:
     - cron: "43 3 * * 1"
 
 permissions:
   contents: read
+
+# A newer push makes the run before it pointless; a release is never cancelled.
+concurrency:
+  group: real-tests-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   scenarios:
