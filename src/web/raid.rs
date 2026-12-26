@@ -1,11 +1,13 @@
 //! The mirrors for the map and the page "Storage": the arrays of mdadm and
 //! every Btrfs with more than one device, each with its member disks.
 
-use super::{Env, load};
+use super::{Env, load, store::Store};
 use crate::btrfs::{self, Device, FileSystem};
+use crate::exec::Command;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 /// The name of the kernel for a member (`sdb`, `dm-0`), as `/proc/diskstats`
 /// lists it.
@@ -99,11 +101,105 @@ fn mirror(env: &Env<'_>, fs: &FileSystem, devices: &[Device]) -> Value {
     .ok()
     .map(|t| t.trim().to_owned())
     .filter(|t| !t.is_empty() && t != "none");
+    // Metadata and the system chunks too: one `single` chunk is enough to
+    // lose the file system with a disk.
+    let unmirrored = ["data", "metadata", "system"].iter().any(|kind| {
+        btrfs::profiles(env.paths, &fs.uuid, kind)
+            .iter()
+            .any(|p| !btrfs::mirrored(p))
+    });
+    let rejoin = env.paths.state_dir().join("btrfs-rejoin");
+    let pending =
+        crate::kv::value(&rejoin, &format!("{}.check", fs.uuid)).is_some_and(|v| v == "yes");
+    let progress = match doing.as_deref() {
+        Some("balance") => {
+            btrfs_says(env, &["balance", "status", &fs.mount]).and_then(|t| balance_done(&t))
+        }
+        Some("device replace") => btrfs_says(env, &["replace", "status", "-1", &fs.mount])
+            .and_then(|t| percent_before(&t, "% done")),
+        _ => None,
+    };
+    let scrub = btrfs_says(env, &["scrub", "status", &fs.mount]).and_then(|t| scrub(env, &t));
     json!({
+        "unmirrored": unmirrored, "pending": pending, "progress": progress, "scrub": scrub,
         "id": volume(env, &fs.mounts), "name": fs.mount, "active": true,
         "level": (!profiles.is_empty()).then(|| format!("btrfs {}", profiles.join(" + "))),
         "members": names, "state": state, "work": null, "doing": doing, "disks": disks,
     })
+}
+
+/// What `btrfs` prints; `balance status` ends with 1 while a balance runs.
+fn btrfs_says(env: &Env<'_>, args: &[&str]) -> Option<String> {
+    let command = Command::new("btrfs", args, Duration::from_mins(1));
+    let out = env.runner.run(&command).ok()?;
+    out.code().filter(|code| *code <= 1).map(|_| out.stdout)
+}
+
+/// The number right before `mark`, such as `12.3` in `12.3% done`.
+fn percent_before(text: &str, mark: &str) -> Option<f64> {
+    let before = &text[..text.find(mark)?];
+    let number = before
+        .rsplit(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .next()?;
+    number.parse().ok()
+}
+
+/// How much of a balance is done: `btrfs` says what is left.
+fn balance_done(text: &str) -> Option<f64> {
+    percent_before(text, "% left").map(|left| 100.0 - left)
+}
+
+/// `btrfs scrub status`: the running or the last scrub of a file system,
+/// also one started by hand. Nothing if there never was one.
+fn scrub(env: &Env<'_>, text: &str) -> Option<Value> {
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(':'))
+            .map(str::trim)
+    };
+    let state = field("Status")?;
+    let started = field("Scrub started")
+        .or_else(|| field("Scrub resumed"))
+        .and_then(|t| jiff::civil::DateTime::strptime("%a %b %e %H:%M:%S %Y", t).ok())
+        .and_then(|t| env.zone.to_ambiguous_zoned_datetime(t).compatible().ok())
+        .map(|t| t.timestamp().as_second());
+    let errors = field("Error summary").filter(|e| *e != "no errors found");
+    let number = |name: &str| field(name).and_then(|v| v.parse::<u64>().ok());
+    Some(json!({
+        "state": state, "at": started, "left": field("Time left"),
+        "percent": field("Bytes scrubbed").and_then(|v| percent_before(v, "%")),
+        "errors": errors, "corrected": number("Corrected"),
+        "uncorrectable": number("Uncorrectable"),
+    }))
+}
+
+/// Keeps when a Btrfs mirror last had a member missing: the page is made
+/// every few minutes, so also a dropout that is over by now is seen.
+pub fn dropouts(env: &Env<'_>, store: &Store, mirrors: &mut Value) {
+    for mirror in mirrors.as_array_mut().into_iter().flatten() {
+        if !mirror["level"]
+            .as_str()
+            .is_some_and(|l| l.starts_with("btrfs"))
+        {
+            continue;
+        }
+        let key = format!("dropout:{}", mirror["name"].as_str().unwrap_or_default());
+        let missing: Vec<&str> = mirror["disks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|d| d["gone"] == true)
+            .filter_map(|d| d["name"].as_str())
+            .collect();
+        if !missing.is_empty() {
+            // Not kept, it is only not shown later.
+            let _ = store.put(&key, &json!([env.now, missing.join(", ")]).to_string());
+        }
+        mirror["dropout"] = store
+            .get(&key)
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null);
+    }
 }
 
 /// Every mirror, those of mdadm first.
@@ -211,4 +307,54 @@ pub fn members(mirrors: &Value) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    #[test]
+    fn the_scrub_the_balance_and_a_dropout_are_told() {
+        let b = Bench::new();
+        let settings = super::super::Settings::default();
+        let zone = jiff::tz::TimeZone::UTC;
+        let env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: Some(&b.history),
+            settings: &settings,
+            hostname: "",
+            now: 1_798_000_200,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        let running = "UUID:             0a1b\nScrub started:    Tue Dec  1 06:00:00 2026\nStatus:           running\nDuration:         0:10:00\nTime left:        1:20:00\nTotal to scrub:   1.81TiB\nBytes scrubbed:   200.00GiB  (10.79%)\nRate:             300MiB/s\nError summary:    no errors found\n";
+        assert_eq!(
+            scrub(&env, running).unwrap(),
+            json!({"state": "running", "at": 1_796_104_800, "left": "1:20:00", "percent": 10.79,
+                "errors": null, "corrected": null, "uncorrectable": null})
+        );
+        let bad = "Scrub started:    Tue Dec  1 06:00:00 2026\nStatus:           finished\nError summary:    csum=3\n  Corrected:      2\n  Uncorrectable:  1\n  Unverified:     0\n";
+        let bad = scrub(&env, bad).unwrap();
+        assert_eq!(
+            (&bad["errors"], &bad["corrected"], &bad["uncorrectable"]),
+            (&json!("csum=3"), &json!(2), &json!(1))
+        );
+        assert_eq!(scrub(&env, "UUID: 0a1b\n\tno stats available\n"), None);
+        let balance = "Balance on '/mnt/data' is running\n3 out of about 10 chunks balanced (4 considered),  70% left\n";
+        assert_eq!(balance_done(balance), Some(30.0));
+        assert_eq!(
+            percent_before("12.3% done, 0 write errs, 0 uncorr. read errs", "% done"),
+            Some(12.3)
+        );
+        let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+        let mirror = |gone: bool| json!([{"name": "/mnt/data", "level": "btrfs raid1", "disks": [{"name": "sdb", "gone": gone}]}]);
+        let mut list = mirror(true);
+        dropouts(&env, &store, &mut list);
+        let mut list = mirror(false);
+        dropouts(&env, &store, &mut list);
+        assert_eq!(list[0]["dropout"], json!([1_798_000_200, "sdb"]));
+    }
 }

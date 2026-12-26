@@ -100,13 +100,16 @@ const view = () => {
 };
 // Values of five seconds or minutes make a fur of a long range: so many are
 // put together that about 150 points remain; of the highest values the highest.
+// An hour of them gets one point a minute, on the full minute: load that comes
+// back every minute then falls into every point alike (V-430).
 const coarse = v => {
-  const by = Math.ceil(v.n / 150);
+  const minute = v.step < 60 && v.n * v.step >= 3600;
+  const by = minute ? Math.round(60 / v.step) : Math.ceil(v.n / 150);
   if (by < 2) return v;
-  const n = Math.ceil(v.n / by);
-  const cut = (o, of) => o && Object.fromEntries(Object.entries(o).map(([k, line]) => [k, line && Array.from({ length: n }, (_, i) => { const x = known(line.slice(i * by, (i + 1) * by)); return x.length ? of(x) : null })]));
+  const lead = minute ? Math.round((v.start % 60) / v.step) : 0, n = Math.ceil((v.n + lead) / by);
+  const cut = (o, of) => o && Object.fromEntries(Object.entries(o).map(([k, line]) => [k, line && Array.from({ length: n }, (_, i) => { const x = known(line.slice(Math.max(0, i * by - lead), (i + 1) * by - lead)); return x.length ? of(x) : null })]));
   const mean = x => sum(x, y => y) / x.length;
-  return { start: v.start, step: v.step * by, n, avg: cut(v.avg, mean), max: cut(v.max, x => Math.max(...x)), before: cut(v.before, mean) };
+  return { start: v.start - lead * v.step, step: v.step * by, n, avg: cut(v.avg, mean), max: cut(v.max, x => Math.max(...x)), before: cut(v.before, mean), raw: v };
 };
 // Values of five seconds: the last hour from the second lock, then what the
 // stream brought. What neither has, comes from the values of one minute.
@@ -248,7 +251,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
   } else lines = lines.map(([k, name, col]) => [k, tr(name), col]);
   lines = lines.filter(l => known(v.avg[l[0]] || []).length);
   const k = Object.keys(KINDS).find(k => KINDS[k][2] === id);
-  let shown = lines, areas = [], overlay = null, note = show !== 'total' && !k ? tr('Server only') : '';
+  let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = show !== 'total' && !k ? tr('Server only') : '';
   const split = show !== 'total' && k ? users(v, k, show) : [];
   if (split.length && id === 'psi') {
     // Times spent waiting cannot be added up: a line for each of the worst.
@@ -266,13 +269,23 @@ const chart = (v, [id, title, unit, lines, top]) => {
       const used = Array.from({ length: v.n }, (_, i) => sum(split, x => x.line[i] || 0));
       stack(server.map((x, i) => x === null || x === undefined || !some[i] ? null : Math.max(0, x - used[i])), 'var(--gone)', tr('Host'), true);
     }
-    for (const x of [...split].sort((a, b) => hues.get(b.name) - hues.get(a.name))) stack(x.line, colour(x.name), label(x.name, show), false);
+    // What hardly uses anything is drawn together, at the bottom.
+    const total = sum(split, x => middle(x.line) || 0), small = split.filter(x => (middle(x.line) || 0) < total * .02);
+    const rest = small.length > 1 ? small : [];
+    if (rest.length) stack(Array.from({ length: v.n }, (_, i) => sum(rest, x => x.line[i] || 0)), 'var(--gone2)', tr('Rest'), false);
+    for (const x of split.filter(x => !rest.includes(x)).sort((a, b) => hues.get(b.name) - hues.get(a.name))) stack(x.line, colour(x.name), label(x.name, show), false);
+    // The highest value inside a point must not be lost in its average: of the
+    // server where it is measured, else of the containers added up.
+    if (v.raw) {
+      if (server) { highs = v.max[lines[0][0]]; peak = Math.max(...known(highs)) }
+      else { const each = users(v.raw, k, show); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
+    }
     shown = [];
     note = BOTH[id] ? tr(BOTH[id]) : '';
   }
   if (!shown.length && !areas.length) return null;
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
-  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), peak || 0, ...known(highs || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
   const highest = top || round_(most * 1.02, unit === ram ? 1024 : 1000);
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
@@ -308,7 +321,10 @@ const chart = (v, [id, title, unit, lines, top]) => {
       ...[0, .5, 1].map(f => s('path', { class: 'grid', d: `M0 ${Y(highest * f)}H${w}` })),
       ...happened.map(([a, b, name, col]) => s('rect', { x: side(a), y: H - 22, width: Math.max(2, side(b) - side(a)), height: 4, fill: col }, s('title', {}, name))),
       ...(v.before ? shown.map(l => v.before[l[0]] && s('path', { d: path(v.before[l[0]]), fill: 'none', stroke: tone(l[2]), 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: .7 })).filter(Boolean) : []),
-      ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .45, stroke: a.col, 'stroke-width': 1 }, s('title', {}, a.title))),
+      ...(highs ? [s('path', { d: under(highs), fill: 'var(--foam)', opacity: .12 })] : []),
+      ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .6 }, s('title', {}, a.title))),
+      // One outline, of the whole.
+      ...(areas.length ? [s('path', { d: path(areas.at(-1).high.map((y, i) => areas[0].some[i] ? y : null)), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 1.2, opacity: .7 })] : []),
       ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && at === 0 && v.max[l[0]] && s('path', { d: under(v.max[l[0]]), fill: col, opacity: .16 }), !areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
       mark,
@@ -331,7 +347,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
         if (size && used !== null && used !== undefined) now.textContent = tr`${ram(used)} of ${ram(size)} used · ${ram(size - used)} free`;
       }
       const at = i === null ? [] : [...marks, ...happened].filter(m => m[0] < v.start + (i + 1) * v.step && m[1] >= v.start + i * v.step).map(m => m[2]);
-      const main = shown[0], peaks = main ? known(v.max[main[0]] || v.avg[main[0]]) : areas.at(-1).high;
+      const main = shown[0], peaks = main ? known(v.max[main[0]] || v.avg[main[0]]) : peak === null ? areas.at(-1).high : [peak];
       const average = main ? middle(v.avg[main[0]]) : middle(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null));
       foot.textContent = i !== null ? when(v, i) + (at.length ? ' · ' + at.join(', ') : '') : `${tr('Average')} ${text(average)} · ${tr('peak')} ${text(Math.max(...peaks))}`;
     };

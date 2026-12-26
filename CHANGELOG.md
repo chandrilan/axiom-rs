@@ -2,6 +2,15 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### New
+- **Web:** Storage and the map say what a Btrfs mirror is doing (scrub, balance, replace with progress), the last and next scrub, what is left after a rejoin, the last dropout and data on one disk only. (V-431)
+
+### Changed
+- **Web:** the cockpit starts in the exact view; "Show it simply" switches to the simple one.
+- **Web:** Resources: "1 h" has one point a minute, keeps the highest values visible and draws small containers together as "Rest". (V-430)
+
 ## 0.24.0 (2026-12-26)
 
 ### New

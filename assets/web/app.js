@@ -90,6 +90,22 @@ const speed = m => { const r = rates[m.kernel]; return r && (r[0] >= 1000 || r[1
 const diskSub = m => m.gone ? tr('missing') : speed(m) || (m.errors ? tr`${num(m.errors)} errors` : tr('in step'));
 // `btrfs raid1` or `raid1` → `RAID 1 · btrfs`.
 const level = r => { const found = /^(btrfs )?raid(\w+)/.exec(r.level || ''); return found ? 'RAID ' + found[2].toUpperCase() + (found[1] ? ' · btrfs' : '') : 'RAID' };
+// What a Btrfs mirror is doing and when it was last checked (V-431).
+AX.mirror = r => {
+  const rows = [], part = x => x === null || x === undefined ? '' : ` (${fix(x, 1)} %)`, s = r.scrub;
+  if (r.doing) rows.push(['Running now', r.doing + part(r.progress), false]);
+  if (s?.state === 'running') rows.push(['Running now', tr('scrub') + part(s.percent) + (s.left ? ', ' + tr`${s.left} left` : ''), false]);
+  else if (s) {
+    const found = s.errors ? [s.errors, s.corrected ? tr`${num(s.corrected)} repaired` : '', s.uncorrectable ? tr`${num(s.uncorrectable)} not repairable` : ''].filter(Boolean).join(', ') : tr('no errors');
+    rows.push(['Last scrub', [s.at ? stamp(s.at) : '', s.state === 'finished' ? '' : tr(s.state), found].filter(Boolean).join(', '), !!s.errors || s.state !== 'finished']);
+  } else if (r.scrub === null) rows.push(['Last scrub', tr('none yet'), false]);
+  const next = s?.state !== 'running' && (D.jobs || []).find(j => j.name === 'storage-scrub');
+  if (next && r.scrub !== undefined) rows.push(['Next scrub', stamp(next.at), false]);
+  if (r.pending) rows.push(['Still to do', tr('balance and scrub after a rejoin'), true]);
+  if (r.unmirrored) rows.push(['Mirroring', tr('part of the data is on one disk only'), true]);
+  if (r.dropout) rows.push(['Last dropout', stamp(r.dropout[0]) + ', ' + r.dropout[1], false]);
+  return rows;
+};
 AX.disks = (io, at) => {
   if (counted && at <= counted.at) return;
   if (counted) rates = Object.fromEntries(Object.entries(io).filter(([k]) => counted.io[k]).map(([k, v]) => [k, v.map((x, i) => Math.max(0, x - counted.io[k][i]) / (at - counted.at))]));
@@ -329,7 +345,7 @@ const panel = () => {
   const own = D.space?.services.find(x => x.id === n.id); if (own) rows.push(['Space', size(own.bytes)]);
   if (n.disk?.all) rows.push(['Used', size(n.disk.used)], ['Free', size(n.disk.all - n.disk.used)], ['Size', size(n.disk.all)]);
   if (n.id === 'pi') rows.push(['Last heard of', D.copy.seen ? stamp(D.copy.seen) : 'unknown'], ['Last copy', D.copy.at ? stamp(D.copy.at) : 'none yet'], ['Last session', D.copy.status || 'unknown'], ['AXIOM there', D.copy.version || 'unknown']);
-  if (n.mirror) { const r = n.mirror; rows.push(['RAID', [r.level, short(r) ? tr('a disk is missing') : tr('all disks present')].filter(Boolean).join(', ')]); if (r.doing) rows.push(['Running now', r.doing]) }
+  if (n.mirror) { const r = n.mirror; rows.push(['RAID', [r.level, short(r) ? tr('a disk is missing') : tr('all disks present')].filter(Boolean).join(', ')]); rows.push(...AX.mirror(r).map(x => x.slice(0, 2))) }
   if (n.part) { const m = n.part, r = rates[m.kernel]; rows.push(['Device', m.name]); if (m.model) rows.push(['Model', m.model]); if (m.errors !== null) rows.push(['Errors counted', num(m.errors)]); if (r) rows.push(['Read now', size(r[0]) + '/s'], ['Written now', size(r[1]) + '/s']) }
   const outs = D.outside.now.filter(o => o[0] === (n.id === 'self' ? 'server' : n.id)); if (outs.length) rows.push(['Connections to the outside', num(sum(outs, o => o[3]))]);
   if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
