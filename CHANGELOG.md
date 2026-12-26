@@ -2,6 +2,14 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Before the update
+- If USB disks lie on `dm-multipath`: add the udev rule, step 4 of "USB disks of a Btrfs mirror" in `docs/operations.md`, and restart. Without it a boot can mount the raw disks. (V-395)
+
+### Fixed
+- **Storage:** at boot `axiom storage mount` lets systemd mount first, which waits for the `dm-multipath` mappings; before, AXIOM could mount the disks below them. (V-395)
+
 ## 0.21.0 (2026-12-26)
 
 ### Changed

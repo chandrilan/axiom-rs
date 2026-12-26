@@ -24,6 +24,8 @@ struct Sim {
     mounts: usize,
     /// Only `-o degraded` works.
     degraded_only: bool,
+    /// How `systemctl start` of the mount unit ends while mounting works.
+    unit: i32,
     calls: Mutex<Vec<String>>,
 }
 
@@ -35,6 +37,7 @@ impl Sim {
             mount_fails: false,
             mounts: 1,
             degraded_only: false,
+            unit: 0,
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -62,6 +65,10 @@ impl Runner for Sim {
             l if l.starts_with("umount") && self.busy => {
                 Ok(Output::exited(32, "", "target is busy"))
             }
+            "systemctl start -- /mnt/data" if self.mount_fails || self.degraded_only => {
+                Ok(Output::exited(1, "", "no"))
+            }
+            "systemctl start -- /mnt/data" => Ok(Output::exited(self.unit, "", "")),
             "mount -- /mnt/data" if self.mount_fails || self.degraded_only => {
                 Ok(Output::exited(32, "", "no"))
             }
@@ -256,6 +263,29 @@ fn at_boot_a_missing_mount_is_made_degraded_and_told() {
     );
 }
 
+/// The excerpt of a boot (V-395): AXIOM scanned and mounted the raw disks
+/// while multipathd had no mappings yet, which then found them busy.
+#[test]
+fn at_boot_systemd_mounts_first_so_that_the_mappings_are_waited_for() {
+    let (rig, sim) = (Rig::new(), Sim::new());
+    assert!(
+        rig.with(&sim, NOW, |r| mount_missing(r.env, &|_| {}))
+            .unwrap()
+    );
+    assert_eq!(sim.called("systemctl start -- /mnt/data"), 1);
+    assert_eq!(sim.called("btrfs device scan"), 0);
+    assert_eq!(sim.called("mount -- /mnt/data"), 0);
+}
+
+#[test]
+fn the_manual_names_a_usb_disk_before_multipath_asks_for_it() {
+    let manual = include_str!("../../docs/operations.md");
+    let after = manual.split_once("tee /etc/udev/rules.d/").unwrap().1;
+    let name = after.split_whitespace().next().unwrap();
+    assert!(name < "60-multipath.rules", "{name} runs too late");
+    assert!(after.contains("IMPORT{builtin}=\"usb_id\""));
+}
+
 #[test]
 fn the_system_disk_is_left_to_a_restart() {
     let rig = Rig::new();
@@ -360,7 +390,8 @@ fn a_disk_below_a_mapping_is_not_a_returned_one() {
 fn mounting_names_the_mappings_last() {
     let rig = Rig::new();
     mapped(&rig, Some("sdc"));
-    let sim = Sim::new();
+    let mut sim = Sim::new();
+    sim.degraded_only = true;
     assert!(
         rig.with(&sim, NOW, |r| mount_missing(r.env, &|_| {}))
             .unwrap()
@@ -390,6 +421,7 @@ fn a_disk_that_appears_after_a_degraded_mount_is_not_taken_for_whole() {
 #[test]
 fn a_mount_made_twice_at_boot_is_taken_away_once() {
     let (rig, mut sim) = (Rig::new(), Sim::new());
+    sim.unit = 1;
     let mount = |sim: &Sim| rig.with(sim, NOW, |r| mount_missing(r.env, &|_| {}));
     assert!(mount(&sim).unwrap());
     assert_eq!(sim.called("umount"), 0);

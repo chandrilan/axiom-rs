@@ -223,9 +223,19 @@ A USB disk that drops out comes back under another name, and a mounted Btrfs doe
    }
    ```
 
-4. With the disks unmounted: `sudo systemctl restart multipathd`, then `sudo multipath -ll` shows one mapping per disk.
-5. Use whole disks, without partitions, and only the mappings: `mkfs.btrfs -d raid1 -m raid1 /dev/mapper/NAME-1 /dev/mapper/NAME-2`. An existing Btrfs only has to be mounted anew, nothing on the disks changes.
-6. In `/etc/fstab` with `UUID=` and `nofail`; in `config.toml` `BTRFS_REJOIN = true`.
+4. Let udev know the name of a USB disk before multipath asks for it; without this rule a boot can mount the raw disks instead of the mappings:
+
+   ```bash
+   sudo tee /etc/udev/rules.d/59-axiom-multipath-usb.rules >/dev/null <<'EOF'
+   ACTION!="remove", SUBSYSTEM=="block", KERNEL=="sd*", ENV{DEVTYPE}=="disk", SUBSYSTEMS=="usb", IMPORT{builtin}="usb_id"
+   EOF
+   sudo udevadm control --reload
+   sudo update-initramfs -u
+   ```
+
+5. With the disks unmounted: `sudo systemctl restart multipathd`, then `sudo multipath -ll` shows one mapping per disk.
+6. Use whole disks, without partitions, and only the mappings: `mkfs.btrfs -d raid1 -m raid1 /dev/mapper/NAME-1 /dev/mapper/NAME-2`. An existing Btrfs only has to be mounted anew, nothing on the disks changes.
+7. In `/etc/fstab` with `UUID=` and `nofail`; in `config.toml` `BTRFS_REJOIN = true`.
 
 A disk that was missing at boot is not taken up by the mapping alone: the job `btrfs-rejoin` stops the services for a moment and mounts again. Files with `chattr +C` have no checksum and can stay old on a disk that was away for longer. The monitor reports a USB disk that is used directly although `/etc/multipath.conf` is there.
 
@@ -289,6 +299,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
+| "the Btrfs at … uses /dev/sdX directly and not through dm-multipath" after a boot; `journalctl -b` shows "multipath … failed to get sysfs uid" and "Device or resource busy" | The udev rule of step 4 under "USB disks of a Btrfs mirror" is missing; add it and restart. |
 | "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` is started again once the file is valid, within its catch-up window; after that the message says that the run is lost. A start that finds another run at work ends quietly (by hand: exit code 75) |
 | "the Btrfs at M lost device N" | Check disk, cable and power. The services keep running on the other disk. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart. USB disks: with "USB disks of a Btrfs mirror" above a dropout needs no unmount |
 | `axiom setup` fails at `enable --now axiom-mount.service`, or `axiom storage mount/scrub/rejoin` "does not exist on this machine" | A fault of 0.19.0 on a server. Update to 0.19.1, then `sudo axiom setup --enable-timers` once more |

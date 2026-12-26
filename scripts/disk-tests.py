@@ -38,6 +38,7 @@ MIB = {"a": 1500, "b": 1510}
 # Name: whether the disk A and B are there at the first boot.
 SCENARIOS = {
     "boot": "ab",
+    "slow-usb": "ab",
     "short": "ab",
     "long": "ab",
     "late-b": "a",
@@ -169,6 +170,9 @@ alone() {
 start() {
   if mounted; then ok "the file system is mounted"; else bad "the file system is mounted"; why; fi
   if grep -q "path /dev/sd" <(btrfs filesystem show $M); then bad "it uses the mappings"; why; else ok "it uses the mappings"; fi
+  # Without the name udev takes the raw disk for an ordinary one, and Btrfs may
+  # be mounted on it before multipathd has its mapping.
+  if journalctl -b --no-pager | grep -q "multipath\[[0-9]*\]: sd.*failed to get sysfs uid"; then bad "udev knows the disk when multipath asks"; why; else ok "udev knows the disk when multipath asks"; fi
 }
 # How the raw disks came to be used instead of the mappings.
 why() {
@@ -189,6 +193,7 @@ boot-[123])
   start; check "axiom-mount.service succeeded" no systemctl is-failed -q axiom-mount.service
   check "all devices are there" whole
   [ $PHASE = 3 ] || next; alone nocow; done_ ;;
+slow-usb-1) start; check "all devices are there" whole; alone nocow; done_ ;;
 short-1)
   start; writer; sleep 2; pull b; overwrite & sleep $((RANDOM % 12)); plug_wait b; wait %2; sleep 3
   no_errors; check "nothing was missed" counters; alone nocow; done_ ;;
@@ -304,6 +309,14 @@ def multipath_conf():
     return text
 
 
+def udev_rule():
+    """The one of the manual."""
+    manual = os.path.join(os.path.dirname(__file__), "../docs/operations.md")
+    with open(manual, encoding="utf-8") as file:
+        block = re.search(r"tee /etc/udev/rules\.d/(\S+) >/dev/null <<'EOF'\n(.*?)\n *EOF", file.read(), re.S)
+    return block.group(1), block.group(2).strip() + "\n"
+
+
 def mount_unit():
     source = os.path.join(os.path.dirname(__file__), "../src/units.rs")
     with open(source, encoding="utf-8") as file:
@@ -320,6 +333,8 @@ def install(image, work, axiom, packages):
         # and undoes the masks below.
         root.write("etc/machine-id", "0123456789abcdef0123456789abcdef\n", 0o444)
         root.write("etc/multipath.conf", multipath_conf())
+        name, rule = udev_rule()
+        root.write(f"etc/udev/rules.d/{name}", rule)
         root.write("etc/axiom/config.toml", CONFIG, 0o600)
         root.write("etc/axiom/secrets.toml", 'BORG_PASSPHRASE = "throwaway"\nMATRIX_TOKEN = "throwaway"\n', 0o600)
         root.write("opt/docker/web/compose.yml", "services:\n  web:\n    image: x\n")
@@ -374,6 +389,9 @@ class Machine:
         self.ids = {}
         accel = "kvm" if os.access("/dev/kvm", os.W_OK) else "tcg,thread=multi"
         words = f"root=/dev/vda1 rw console=ttyS0 scenario={self.scenario} phase={phase} seed={self.seed + phase}"
+        if self.scenario == "slow-usb":
+            # The disks appear when multipathd runs already, as on fast machines.
+            words += " usb-storage.delay_use=16"
         command = f"qemu-system-x86_64 -m 1536 -smp 2 -accel {accel} -cpu max -display none -no-reboot -nic none".split()
         command += ["-kernel", f"{self.work}/vmlinuz", "-initrd", f"{self.work}/initrd", "-append", words]
         command += ["-drive", f"if=virtio,file={self.path('.qcow2')},format=qcow2,cache=unsafe"]

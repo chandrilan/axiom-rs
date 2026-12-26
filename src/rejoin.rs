@@ -137,6 +137,18 @@ pub fn mount_missing(env: &Env<'_>, sleep: &dyn Fn(Duration)) -> Result<bool> {
         if env.runner.run(&there).is_ok_and(|out| out.success()) {
             continue;
         }
+        // systemd first: its mount waits until udev has the devices ready,
+        // with dm-multipath the mappings. A mount beside it would take the
+        // disks below mappings that are not there yet.
+        let start = Command::new(
+            "systemctl",
+            &["start", "--", &target],
+            Duration::from_mins(5),
+        );
+        if env.runner.run(&start).is_ok_and(|out| out.success()) {
+            env.logger.info(&format!("{target} is mounted."));
+            continue;
+        }
         match mount_fstab(env, &target, sleep) {
             Mounted::Whole => env.logger.info(&format!("{target} is mounted.")),
             Mounted::Degraded => {
