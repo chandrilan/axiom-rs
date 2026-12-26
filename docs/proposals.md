@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-450.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-451.
 
 ## Active
 
@@ -30,6 +30,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-447 | Other behaviour | Web / Privacy | **Folder names on the system disk are shown** (not `/home` and `/root`); other folders, such as a share, only if listed in a setting. | Operator 2026-12-26: there is little private on the system disk. Today only the main folder of a service has a name (V-359). | open |
 | V-448 | Other behaviour | Web / Storage | **Disks by what they are for:** "Data disk 1 of 2 · 2 TB · ST2000…" instead of the model string, the same names in pool, RAID and SMART. | Operator 2026-12-26: the model names are not recognised. | open |
 | V-449 | New | Tests | **A renamed thing keeps one history:** when AXIOM changes how it names a disk, container or job in the history, a test reads a history with both names. Replaces single repairs such as the one for disk names. | Class of the failure of 2026-12-26: every disk stood twice on the page since disks are named with the end of the serial number. | open |
+| V-450 | New | AIO / Backup | **A safety snapshot of AIO until its archive is there** (with `AIO_OWN_BACKUP`, Btrfs only): keep the snapshot of AIO's volumes when `borg create` fails, instead of removing it; and when the stop is not clean, take one before AIO is started again (crash-consistent, not for the AIO interface). Removed only after the next successful AIO archive, so it needs its own name that the sweep of a new run leaves alone; `status` names it, and `docs/operations.md` says how to copy it back. | Question of the operator 2026-12-26: the update runs before Borg has the archive, and after an unclean stop the newer images may start without a backup of that night. Costs nearly nothing on Btrfs (only what changes afterwards). | open |
 
 ## Later
 
