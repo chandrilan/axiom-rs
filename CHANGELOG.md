@@ -8,11 +8,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - If USB disks lie on `dm-multipath`: add the udev rule, step 4 of "USB disks of a Btrfs mirror" in `docs/operations.md`, and restart. Without it a boot can mount the raw disks. (V-395)
 
 ### New
-- **Web:** The map shows the disks of every mirror (Btrfs or mdadm) beside their volume, with a missing disk or errors, and, with the second lock, what each reads and writes at this moment.
+- **Web:** The map shows the disks of every mirror (Btrfs or mdadm) beside their volume, as two bound disks, with a missing disk or errors, and, with the second lock, what each reads and writes at this moment.
 - **Web:** Resources: every chart can be shown over the whole window, also two at a time.
 - **Self-update:** A new version that fails `check` or `tick --dry-run` where the old one passed is taken back by itself, with an alert. Works from the update after this one. (V-409)
 
 ### Fixed
+- **Storage:** where `docker.service` requires the data mount, Docker is started after a mount that came late, such as a degraded one. (V-416)
 - **Web:** Resources: "Requests" and "Slowest 5 % of answers" (ranges of 6, 12 and 24 hours) stand at the end and no longer push the other charts down.
 - **Storage:** at boot `axiom storage mount` lets systemd mount first, which waits for the `dm-multipath` mappings; before, AXIOM could mount the disks below them. (V-395)
 - **Setup:** A unit that does not start no longer keeps `setup --enable-timers` from enabling the others; the failed ones are named. (V-396)
