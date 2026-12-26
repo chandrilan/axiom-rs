@@ -167,8 +167,14 @@ alone() {
   check "the overwritten file is the same on both${1:+, also without checksums}" test "${sums[0]}" = "${sums[1]}"
 }
 start() {
-  check "the file system is mounted" mounted
-  check "it uses the mappings" no grep -q "path /dev/sd" <(btrfs filesystem show $M)
+  if mounted; then ok "the file system is mounted"; else bad "the file system is mounted"; why; fi
+  if grep -q "path /dev/sd" <(btrfs filesystem show $M); then bad "it uses the mappings"; why; else ok "it uses the mappings"; fi
+}
+# How the raw disks came to be used instead of the mappings.
+why() {
+  { echo "mounted: $(findmnt -rno SOURCE,FSTYPE,OPTIONS -M $M | tr '\n' ';')"; btrfs filesystem show $M; multipathd show maps; cat /etc/multipath/wwids
+    udevadm info -q property /dev/sda | grep -E "MPATH|MULTIPATH|SYSTEMD_READY|ID_FS_TYPE"
+    journalctl -b -o short-monotonic --no-pager | grep -E "multipath|mnt-data|axiom|[Bb][Tt][Rr][Ff][Ss]|sd [0-9]|\[sd[a-z]\]" | grep -v audit | tail -n 30; } 2>&1 | sed 's/^/NOTE /'
 }
 
 case $SCENARIO-$PHASE in
