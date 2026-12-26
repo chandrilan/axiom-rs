@@ -295,7 +295,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const tip = areas.length > 0 && h('div', { class: 'rtip', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), now, why, full), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), strip && h('small', { class: 'dim' }, tr('Peaks')), strip, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), strip && h('small', { class: 'dim' }, tr('Peaks')), strip, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -350,7 +350,8 @@ const chart = (v, [id, title, unit, lines, top]) => {
       // Without a legend the top of the areas is the sum.
       const whole = areas.length ? value(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null)) : null;
       // A sum of its own beside the title, where there is no legend for it.
-      now.textContent = single ? text(value(all[0])) : areas.length ? text(whole) : '';
+      const at_ = x => i === null && x !== '' && x !== '–' ? tr('now') + ' ' + x : x;
+      now.textContent = at_(single ? text(value(all[0])) : areas.length ? text(whole) : '');
       if (id === 'mem') {
         const size = value(v.avg['mem.all'] || []), used = value(v.avg['mem.used'] || []);
         if (size && used !== null && used !== undefined) now.textContent = tr`${ram(used)} of ${ram(size)} used · ${ram(size - used)} free`;

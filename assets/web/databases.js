@@ -13,7 +13,8 @@ const title = (d, all) => { const own = nice(d.stack), twins = all.filter(o => o
 // What the maker still fixes; half a year before the end it is pointed out.
 const support = d => {
   const day = d.support && Date.parse(d.support) / 1000, now = AX.ui.data().at; if (!day) return null;
-  return h('p', { class: day - now < 182 * 86400 ? 'new' : 'dim' }, day < now ? tr`Support of this version ended on ${date(day)}.` : tr`Support of this version ends on ${date(day)}.`);
+  const on = new Date(day * 1000).toLocaleDateString(AX.loc === 'de-DE' ? AX.loc : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  return h('p', { class: day - now < 182 * 86400 ? 'new' : 'dim' }, day < now ? tr`Support of this version ended on ${on}.` : tr`Support of this version ends on ${on}.`);
 };
 AX.support = support;
 const one = (d, all) => {

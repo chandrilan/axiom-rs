@@ -14,7 +14,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Web:** the 3D map can be turned to every angle, also seen from below, and zoomed much further in and out, towards the fingers or the pointer. On a narrow screen the whole map shows symbols only; a name comes with a tap, a failure or when one goes near.
+- **Web:** the live logs have a full screen and lines can be tapped and copied; with them the short list of requests beside the graphic is gone.
+- **Web:** on "Security" the long lists (browsers, SSH, logins) are folded at the end; on "System" the services of the system stand last; a legend under "The last nights".
 - During the backup the login service in front of the cockpit keeps running, like the proxy: the cockpit can be opened while the services are down (V-428).
+
+### Fixed
+
+- **Web:** every disk stood twice on "Storage", once under its old name without the end of the serial number.
+- **Web:** charts on a phone no longer break their buttons into a line of their own; the header is opaque; the end of support of a database names the year.
 
 ## 0.26.0 (2026-12-26)
 

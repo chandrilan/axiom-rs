@@ -47,7 +47,7 @@
 <section class="wrap" id="services" data-v="services"><div class="head"><div><h2 id="seh">Services</h2><p>Every project with its state. A name opens its page.</p></div></div><div class="scroll"><table><thead><tr><th>Service</th><th>State</th><th>Processor</th><th>RAM</th><th>Restarts, 7 days</th><th>Out of memory, 7 days</th><th>Open update</th></tr></thead><tbody id="selist"></tbody></table></div></section>
 <section class="wrap" id="falls" data-v="services"><div class="head"><div><h2 id="fah">Containers</h2><p id="facap"></p></div></div><ul class="rows" id="falist"></ul></section>
 <section class="wrap" id="follow" data-v="traffic" hidden><div class="head"><div><h2>Live</h2><p>Every request as it comes, or what containers say, merged by time. Nothing is kept. Scroll back to stop.</p></div><div class="chips" id="lvmode"><button data-mode="access" aria-pressed="true">Access logs</button><button data-mode="containers" aria-pressed="false">Containers</button></div></div>
-<div class="chips" id="lvwhat"></div><div class="lvbar"><input id="lvfind" type="search" placeholder="Filter the lines" aria-label="Filter the lines" autocomplete="off"><div class="chips" id="lvstatus"></div><button id="lvpause">Pause</button></div>
+<div class="chips" id="lvwhat"></div><div class="lvbar"><input id="lvfind" type="search" placeholder="Filter the lines" aria-label="Filter the lines" autocomplete="off"><div class="chips" id="lvstatus"></div><button id="lvpause">Pause</button><button id="lvwide" aria-pressed="false">Full screen</button><button id="lvcopy" hidden></button></div>
 <p id="lvnote" class="dim" role="status"></p><div id="lvbox" class="box" tabindex="0" role="log" aria-label="Live"></div></section>
 <section class="wrap" id="traffic" data-v="traffic">
 <div class="head"><div><h2 id="th">Traffic</h2><p>From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.</p></div><div class="facts" id="tfacts"></div></div>
@@ -79,7 +79,7 @@
 <section class="wrap" id="night" data-v="backup">
 <div class="head"><div><h2 id="nh">Last night</h2><p id="ncap"></p></div></div>
 <div class="box"><div id="nrows"></div></div>
-<h3 class="gap">The last nights</h3><div id="strip"></div><p class="dim" id="cell">Select a night to see how it went.</p>
+<h3 class="gap">The last nights</h3><div id="strip"></div><p class="legend"><span><i class="ok"></i>went well</span><span><i class="bad"></i>failed</span><span><i class="none"></i>did not run: not due, or no longer a step of its own</span></p><p class="dim" id="cell">Select a night to see how it went.</p>
 <h3 class="gap">How long every step takes</h3><div id="durs"></div>
 </section>
 <section class="wrap" id="copies" data-v="backup"><div class="head"><div><h2 id="coh">Copies</h2><p>Where every service lies and how old each copy is. The second copy holds what was in the backup when its fetch began.</p></div><div class="facts" id="cofacts"></div></div>
@@ -89,14 +89,13 @@
 <div class="bar"><h3 class="gap" id="tlh"></h3><button id="tall" hidden>All days</button></div><div class="chips" id="tkinds"></div><p class="dim">What failed within 24 hours after an update need not come from it.</p><ul class="log" id="tlist"></ul><button id="tmore" hidden>Show more</button></section>
 <section class="wrap" id="security" data-v="security"><h2>Security</h2>
 <div class="grid2"><div><h3 class="gap" id="ph"></h3><p class="dim" id="pcap"></p><ul class="rows" id="plist"></ul></div>
-<div><h3 class="gap">Unlocked browsers</h3><p class="dim">All of them see this page. Locking works after 20 seconds at the latest.</p><p id="bnote" class="dim" role="status"></p><ul class="rows" id="blist"></ul></div></div>
-<div class="grid2"><div><h3 class="gap" id="ch"></h3><p class="dim" id="ccap"></p><ul class="rows" id="clist"></ul></div>
-<div><h3 class="gap">Refused over SSH</h3><p class="dim" id="rcap"></p><div id="rline"></div><ul class="rows" id="slrefused"></ul></div></div>
-<h3 class="gap">Logins over SSH</h3><p class="dim">30 days, one line per user, address and way.</p><ul class="rows two" id="slist"></ul>
-<div id="lsw" hidden><h3 class="gap">Logins at the login service</h3><p class="dim" id="lcap"></p><div id="lline"></div><ul class="rows two" id="lslist"></ul></div></section>
+<div><h3 class="gap" id="ch"></h3><p class="dim" id="ccap"></p><ul class="rows" id="clist"></ul></div></div>
+<details class="fold"><summary>Unlocked browsers</summary><p class="dim">All of them see this page. Locking works after 20 seconds at the latest.</p><p id="bnote" class="dim" role="status"></p><ul class="rows" id="blist"></ul></details>
+<details class="fold"><summary>Refused over SSH</summary><p class="dim" id="rcap"></p><div id="rline"></div><ul class="rows" id="slrefused"></ul></details>
+<details class="fold"><summary>Logins over SSH</summary><p class="dim">30 days, one line per user, address and way.</p><ul class="rows two" id="slist"></ul></details>
+<details class="fold" id="lsw" hidden><summary>Logins at the login service</summary><p class="dim" id="lcap"></p><div id="lline"></div><ul class="rows two" id="lslist"></ul></details></section>
 <section class="wrap" id="pkgs" data-v="system"><div class="head"><div><h2 id="pkh">Packages</h2><p id="pkcap"></p></div></div><ul class="rows two" id="pklist"></ul></section>
 <section class="wrap" id="bootw" data-v="system"><div class="head"><div><h2 id="boh">The last system start</h2><p id="bocap"></p></div></div><ul id="bolist"></ul></section>
-<section class="wrap" id="svcw" data-v="system"><div class="head"><div><h2 id="svch">Services of the system</h2><p>Every systemd service on the server. Those that do not run are behind the last line.</p></div></div><ul class="rows two" id="svclist"></ul><details id="svcrest"><summary></summary><ul class="rows two" id="svcoff"></ul></details></section>
 <section class="wrap" id="machine" data-v="system"><h2>Versions</h2><ul class="rows two" id="versions"></ul></section>
 <section class="wrap" id="axiom" data-v="system"><div class="head"><div><h2 id="axh">AXIOM</h2><p>The next 24 hours from now on. A bar is as long as the job usually takes.</p></div></div>
 <div id="acts" class="chips" hidden><button data-act="backup">Back up now</button><label class="resgroup">Restart at <input type="time" id="rebootat" value="04:00"></label><button data-act="reboot" data-at="rebootat">Plan the restart</button><button data-act="reboot" data-key="off">Cancel the planned restart</button><button data-act="reboot">Restart now</button></div>
@@ -105,6 +104,7 @@
 <div id="byhandw" hidden><h3 class="gap">Started by hand since the last restart</h3><ul class="rows" id="byhand"></ul></div>
 <div class="grid2"><div><h3 class="gap">Locks</h3><ul class="rows" id="locks"></ul><h3 class="gap">Its own pulse</h3><ul class="rows" id="pulses"></ul><h3 class="gap">Its own files</h3><ul class="rows" id="sizes"></ul></div>
 <div><h3 class="gap">Messages of seven days</h3><ul class="rows" id="held"></ul><ul class="log" id="sent"></ul></div></div></section>
+<section class="wrap" id="svcw" data-v="system"><div class="head"><div><h2 id="svch">Services of the system</h2><p>Every systemd service on the server. Those that do not run are behind the last line.</p></div></div><ul class="rows two" id="svclist"></ul><details id="svcrest"><summary></summary><ul class="rows two" id="svcoff"></ul></details></section>
 </main>
 <noscript><p class="wrap">This page needs JavaScript.</p></noscript>
 <script src="lang.js"></script>

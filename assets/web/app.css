@@ -125,3 +125,17 @@ section{padding-top:64px}.head{display:flex;flex-wrap:wrap;gap:16px 24px;justify
 .rstrip{display:block;width:100%;height:60px}.rstrip text{fill:var(--dim);font-size:12px}.rstrip path.grid{stroke:var(--rule)}.rstrip path.cursor{stroke:var(--foam)}
 #bigtwo{min-height:36px;background:var(--deep);color:inherit;border:1px solid var(--line);border-radius:10px;padding:0 10px}
 @media(max-width:640px){#bigdlg .bighead{display:grid;gap:8px}#bigdlg #bigshut{order:-1;justify-self:end;margin:0}#bigdlg #bigrange{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:0;overflow:visible}#bigdlg #bigrange button{padding:0;justify-content:center;font-size:13px;white-space:nowrap}#bigtwo{width:100%}#bigdlg{overflow-y:auto}}
+.fold{border-top:1px solid var(--rule)}.fold summary{font-size:18px;font-weight:600;color:var(--ink);padding:14px 0}
+.legend i.ok{background:var(--cell)}.legend .bad{background:var(--bad)}.legend i.none{background:var(--track)}
+header{background:var(--bg)}
+#tail[hidden]{display:none}.flowbox.alone{grid-template-columns:minmax(0,1fr)}
+#follow.wide{position:fixed;inset:0;z-index:20;margin:0;padding:max(10px,env(safe-area-inset-top)) 8px max(10px,env(safe-area-inset-bottom));max-width:none;background:var(--bg);display:flex;flex-direction:column;overflow:auto}
+#follow.wide .head p{display:none}#follow.wide #lvbox{flex:1;height:auto;min-height:40vh}
+#lvbox>div{cursor:pointer}#lvbox>div.picked{background:var(--hover)}
+.gl:fullscreen,#stage:fullscreen .gl{touch-action:none}
+/* "?" and full screen stand at the top right of every chart, however long its title and value are. */
+.rhead{position:relative;padding-right:60px;row-gap:2px}.rhead b{white-space:normal;text-align:right}.rhead .rfull{position:absolute;top:2px;right:0}.rhead .rfull[data-help]{right:32px}
+@media(max-width:640px){#follow #lvbox{margin:0 -16px;border-radius:0;padding:6px 6px}#follow.wide #lvbox{margin:0}#map.space{height:74vh}}
+.labels.bare .node:not([aria-pressed=true],.down){padding:3px;gap:0;border-radius:50%}
+.labels.bare .node:not([aria-pressed=true],.down) b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.labels.bare .node[aria-pressed=true]{z-index:2}

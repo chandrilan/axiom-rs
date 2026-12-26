@@ -9,6 +9,10 @@ const MOST = 1000, CONTAINERS = 8;
 let mode = 'access', source = null, asked = '', paused = false, missed = 0;
 let requests = [], said = {}, services = new Set(), classes = new Set(), picked = new Set(), find = '';
 const box = () => $('lvbox');
+// Lines a finger or the pointer has picked, to copy them.
+const marked = new Set();
+const copier = () => { $('lvcopy').hidden = !marked.size; $('lvcopy').textContent = tr`Copy ${marked.size} lines` };
+const said_ = e => [...e.children].map(c => c.textContent).filter(Boolean).join(' ');
 const atEnd = () => box().scrollHeight - box().scrollTop - box().clientHeight < 40;
 const toEnd = () => { box().scrollTop = box().scrollHeight };
 // The same name, the same colour, on every visit.
@@ -46,6 +50,7 @@ const state = () => {
 // Everything anew, after a choice or a pause.
 const paint = () => {
   put('lvbox', ...(mode === 'access' ? requests.filter(fits).map(request) : merged().map(entry)));
+  for (const e of box().children) e.classList.toggle('picked', marked.has(said_(e)));
   chips(); state(); toEnd();
 };
 const add = rows => {
@@ -90,7 +95,24 @@ const open = () => {
   source.onerror = () => { if (source?.readyState === 2) { shut(); $('lvnote').textContent = tr('No answer. The second lock has to be open.') } };
 };
 
+const wide = on => { $('follow').classList.toggle('wide', on); $('lvwide').setAttribute('aria-pressed', String(on)); $('lvwide').textContent = tr(on ? 'Leave full screen' : 'Full screen'); document.body.style.overflow = on ? 'hidden' : '' };
+$('lvwide').addEventListener('click', () => { wide(!$('follow').classList.contains('wide')); toEnd() });
+addEventListener('keydown', e => { if (e.key === 'Escape') wide(false) });
+// A tap picks a line and holds the stream; a second tap lets it go.
+$('lvbox').addEventListener('click', e => {
+  const line = e.target.closest('#lvbox > div'); if (!line || !getSelection().isCollapsed) return;
+  const text_ = said_(line); if (line.classList.toggle('picked')) marked.add(text_); else marked.delete(text_);
+  if (marked.size && !paused) { paused = true; missed = 0; state() }
+  copier();
+});
+$('lvcopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText([...box().children].filter(e => e.classList.contains('picked')).map(said_).join('\n')) } catch { $('lvnote').textContent = tr('The browser did not allow copying.'); return }
+  marked.clear(); copier(); paused = false; missed = 0; paint(); $('lvnote').textContent = tr('Copied.');
+});
 const draw = D => {
+  // With the live logs the short list beside the graphic says the same twice.
+  $('tail').hidden = !!D.gate; document.querySelector('.flowbox').classList.toggle('alone', !!D.gate);
+  if (AX.ui.view() !== 'traffic') wide(false);
   $('follow').hidden = !D.gate || AX.ui.view() !== 'traffic';
   if (D.gate && AX.ui.view() === 'traffic') chips();
   open();
@@ -99,7 +121,7 @@ AX.on('*', draw);
 document.addEventListener('visibilitychange', () => open());
 $('lvmode').addEventListener('click', e => {
   const to = e.target.dataset.mode; if (!to || to === mode) return;
-  mode = to; paused = false; missed = 0;
+  mode = to; paused = false; missed = 0; marked.clear(); copier();
   for (const b of $('lvmode').children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   put('lvbox'); paint(); open();
 });

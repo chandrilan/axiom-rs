@@ -24,7 +24,7 @@ if(aRing.y>8.)r=0.;vP=iPos+vec3(dir.x*r,y,dir.y*r);vN=normalize(vec3(dir.x*aNorm
 HEAD + LIGHT + `in vec3 vP;in vec3 vN;in vec4 vC;in vec2 vF;uniform vec3 uShell;out vec4 o;
 void main(){vec3 c=vF.x>vF.y+.004&&vF.y<.999?uShell:vC.rgb;c=lit(c,normalize(vN),vP);o=vec4(c+vC.rgb*vC.a*(.25+.75*vF.x),1.);}`];
 const PLATE = [HEAD + `layout(location=0)in vec3 aPos;layout(location=1)in vec3 aNorm;uniform mat4 uView;out vec3 vP;out vec3 vN;void main(){vP=aPos;vN=aNorm;gl_Position=uView*vec4(aPos,1.);}`,
-HEAD + LIGHT + `in vec3 vP;in vec3 vN;uniform vec3 uColor;out vec4 o;void main(){vec2 g=abs(fract(vP.xz*.5)-.5);float line=vN.y>.9?1.-smoothstep(.0,.012,min(g.x,g.y)):0.;o=vec4(lit(uColor,normalize(vN),vP)*(1.+line*.06),1.);}`];
+HEAD + LIGHT + `in vec3 vP;in vec3 vN;uniform vec3 uColor;uniform float uAlpha;out vec4 o;void main(){vec2 g=abs(fract(vP.xz*.5)-.5);float line=vN.y>.9?1.-smoothstep(.0,.012,min(g.x,g.y)):0.;o=vec4(lit(uColor,normalize(vN),vP)*(1.+line*.06),uAlpha);}`];
 const DISC = [HEAD + `layout(location=0)in vec2 aQuad;layout(location=2)in vec3 iPos;layout(location=3)in vec4 iSize;layout(location=4)in vec4 iColor;uniform mat4 uView;out vec2 vQ;out vec4 vC;out float vR;
 void main(){vQ=aQuad;vC=iColor;vR=iSize.w;float r=(iSize.x+.34)*1.35;gl_Position=uView*vec4(iPos+vec3(aQuad.x*r,.012,aQuad.y*r),1.);}`,
 HEAD + `in vec2 vQ;in vec4 vC;in float vR;uniform vec3 uShade;out vec4 o;void main(){float d=length(vQ)*1.35;if(d>1.35)discard;float w=fwidth(d);float ring=smoothstep(.86-w,.86,d)*(1.-smoothstep(1.-w,1.,d));float shade=(1.-smoothstep(.45,1.35,d))*.38;
@@ -162,7 +162,7 @@ const create = (box, o) => {
   // ---- the camera
   // Turned so that everything fits with room for the labels.
   const fit = keep => {
-    const tall = W / H < 1.1, c = { yaw: tall ? -1.1 : -.32, pitch: tall ? .85 : .92, dist: 30, at: [0, 1, 0] }, body = nodes.flatMap(n => [-1, 1].flatMap(k => [[n.p[0] + k, n.p[1], n.p[2] + k], [n.p[0] - k, n.p[1] + n.h, n.p[2] + k]]));
+    const tall = W / H < 1.1, c = { yaw: tall ? -1.45 : -.32, pitch: tall ? .85 : .92, dist: 30, at: [0, 1, 0] }, body = nodes.flatMap(n => [-1, 1].flatMap(k => [[n.p[0] + k, n.p[1], n.p[2] + k], [n.p[0] - k, n.p[1] + n.h, n.p[2] + k]]));
     const sx = 1 - Math.min(.3, 90 / W), sy = 1 - Math.min(.3, 70 / H), f = 1 / Math.tan(.3);
     for (let k = 0; k < 14 && body.length; k++) {
       const back = [Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), Math.cos(c.yaw) * Math.cos(c.pitch)], right = unit(cross([0, 1, 0], back)), up = cross(back, right);
@@ -174,9 +174,11 @@ const create = (box, o) => {
   };
   const fly = id => { const n = byId.get(id); if (!n) return; focus = id; want.at = [n.p[0], n.p[1] + .6, n.p[2]]; want.dist = 9.5; want.pitch = .62; wake() };
   const near = () => clamp((15 - cam.dist) / 4, 0, 1);
-  const move = (dx, dy) => { const k = want.dist * 2 * Math.tan(.3) / H, c = Math.cos(want.yaw), s = Math.sin(want.yaw); want.at[0] = clamp(want.at[0] - (dx * c + dy * s / Math.sin(want.pitch + .15)) * k, -size[0] / 2, size[0] / 2); want.at[2] = clamp(want.at[2] - (-dx * s + dy * c / Math.sin(want.pitch + .15)) * k, -size[1], size[1]); wake() };
-  const turn = (dx, dy) => { want.yaw -= dx * .006; want.pitch = clamp(want.pitch + dy * .005, .12, 1.45); wake() };
-  const zoom = f => { want.dist = clamp(want.dist * f, 5, (home?.dist || 30) * 1.7); wake() };
+  const move = (dx, dy) => { const k = want.dist * 2 * Math.tan(.3) / H, c = Math.cos(want.yaw), s = Math.sin(want.yaw), t = Math.max(.25, Math.abs(Math.sin(want.pitch + .15))); want.at[0] = clamp(want.at[0] - (dx * c + dy * s / t) * k, -size[0], size[0]); want.at[2] = clamp(want.at[2] - (-dx * s + dy * c / t) * k, -size[1] * 2, size[1] * 2); wake() };
+  const turn = (dx, dy) => { want.yaw -= dx * .006; want.pitch = clamp(want.pitch + dy * .005, -1.5, 1.5); wake() };
+  const zoom = f => { want.dist = clamp(want.dist * f, 2, (home?.dist || 30) * 4); wake() };
+  // Zooms towards a point of the picture, so that the edges can be reached.
+  const toward = (f, [x, y]) => { const was = want.dist; zoom(f); const k = 1 - want.dist / was; move((W / 2 - x) * k, (H / 2 - y) * k) };
   let view = null, eye = [0, 0, 0];
   const project = p => { const m = view, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; if (w <= .1) return null; return [((m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w * .5 + .5) * W, (.5 - (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w * .5) * H, w] };
   const pick = (x, y) => { let best = null, far = 1e9; for (const n of nodes) { const a = project(n.p), b = project([n.p[0], n.p[1] + n.h, n.p[2]]); if (!a || !b) continue; const r = Math.max(14, n.r / a[2] * H / (2 * Math.tan(.3))), dx = b[0] - a[0], dy = b[1] - a[1], t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1); if (Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t) < r && a[2] < far) { far = a[2]; best = n.id } } return best };
@@ -188,15 +190,16 @@ const create = (box, o) => {
     const was = fingers.get(e.pointerId), now = place(e);
     if (!was) { canvas.style.cursor = pick(...now) ? 'pointer' : 'grab'; return }
     const dx = now[0] - was[0], dy = now[1] - was[1]; moved += Math.abs(dx) + Math.abs(dy); fingers.set(e.pointerId, now);
-    if (fingers.size === 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (span) zoom(span / d); span = d; move(dx / 2, dy / 2) }
-    else if (e.buttons & 6 || e.shiftKey) move(dx, dy); else turn(dx, e.pointerType === 'touch' ? 0 : dy);
+    if (fingers.size === 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (span) toward(span / d, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); span = d; move(dx / 2, dy / 2) }
+    else if (e.buttons & 6 || e.shiftKey) move(dx, dy); // Up and down with one finger belongs to the page, except in full screen.
+    else turn(dx, e.pointerType === 'touch' && !document.fullscreenElement ? 0 : dy);
   });
   const up = e => { if (e.type === 'pointerup' && fingers.size === 1 && moved < 6) { const id = pick(...place(e)); if (id) o.pick(id) } fingers.delete(e.pointerId); span = 0 };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('dblclick', e => { const id = pick(...place(e)); if (id) fly(id); else reset() });
   // The wheel belongs to the page until somebody clicked into the scene.
-  box.addEventListener('wheel', e => { if (!armed && !e.ctrlKey && !document.fullscreenElement) return; e.preventDefault(); zoom(Math.exp(clamp(e.deltaY, -120, 120) * .0022)) }, { passive: false });
+  box.addEventListener('wheel', e => { if (!armed && !e.ctrlKey && !document.fullscreenElement) return; e.preventDefault(); toward(Math.exp(clamp(e.deltaY, -120, 120) * .0022), place(e)) }, { passive: false });
   box.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') armed = false });
   canvas.addEventListener('keydown', e => { const k = { ArrowLeft: () => turn(-24, 0), ArrowRight: () => turn(24, 0), ArrowUp: () => turn(0, 24), ArrowDown: () => turn(0, -24), '+': () => zoom(.85), '-': () => zoom(1.18), Home: () => reset() }[e.key]; if (k) { e.preventDefault(); k() } });
   const reset = () => { fit(); wake() };
@@ -222,7 +225,7 @@ const create = (box, o) => {
   // ---- a picture
   let awake = false, visible = true, last = 0, slow = 0, frames = 0, still = 0, dead = false;
   const wake = () => { still = 0; if (!awake && visible && !dead) { awake = true; last = performance.now(); requestAnimationFrame(frame) } };
-  const uniforms = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.at('uView'), false, view); gl.uniform3fv(p.at('uFog'), C.back); gl.uniform1f(p.at('uDim'), 0); gl.uniform3fv(p.at('uEye'), eye); gl.uniform1f(p.at('uFar'), home?.dist || 30) };
+  const uniforms = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.at('uView'), false, view); gl.uniform3fv(p.at('uFog'), C.back); gl.uniform1f(p.at('uDim'), 0); gl.uniform3fv(p.at('uEye'), eye); gl.uniform1f(p.at('uFar'), Math.max(home?.dist || 30, cam.dist)) };
   const frame = now => {
     awake = false; if (dead || !visible || !paint) return;
     const gap = now - last, dt = Math.min(.06, gap / 1000); last = now;
@@ -232,7 +235,7 @@ const create = (box, o) => {
     for (const k of ['yaw', 'pitch', 'dist']) { const d = want[k] - cam[k]; cam[k] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     for (let i = 0; i < 3; i++) { const d = want.at[i] - cam.at[i]; cam.at[i] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     eye = [cam.at[0] + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist, cam.at[1] + Math.sin(cam.pitch) * cam.dist, cam.at[2] + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist];
-    view = mul(lens(.6, W / H, .5, 220), look(eye, cam.at));
+    view = mul(lens(.6, W / H, .3, 900), look(eye, cam.at));
     const points = []; depart(now); travel(dt, points);
     // The service closest to what is looked at opens when one comes near.
     const zoomed = near(), mid = zoomed ? nodes.filter(n => n.n.containers?.length > 1).map(n => [Math.hypot(n.p[0] - cam.at[0], n.p[2] - cam.at[2]), n]).sort((a, b) => a[0] - b[0])[0] : null, inner = [];
@@ -251,7 +254,8 @@ const create = (box, o) => {
     const count = all.length / 14, pill = new Float32Array(count * 11), disc = new Float32Array(nodes.length * 11); let k = 0;
     for (let i = 0; i < count; i++) { for (let j = 0; j < 11; j++) pill[i * 11 + j] = all[i * 14 + j]; const isNode = all[i * 14 + 3] > .3; if (isNode && k < nodes.length) { disc.set(pill.subarray(i * 11, i * 11 + 7), k * 11); disc.set(all.slice(i * 14 + 11, i * 14 + 14), k * 11 + 7); disc[k * 11 + 10] = 1; k++ } }
     gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(...C.back, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-    uniforms(P.plate); gl.uniform3fv(P.plate.at('uColor'), C.floor); gl.bindVertexArray(vPlate); gl.drawArrays(gl.TRIANGLES, 0, plates);
+    uniforms(P.plate); gl.uniform3fv(P.plate.at('uColor'), C.floor); gl.bindVertexArray(vPlate);
+    const under = eye[1] < 0; gl.uniform1f(P.plate.at('uAlpha'), under ? .3 : 1); if (under) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false) } gl.drawArrays(gl.TRIANGLES, 0, plates); gl.depthMask(true);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     uniforms(P.disc); gl.uniform3fv(P.disc.at('uShade'), light ? [.1, .25, .25] : [0, .03, .04]); gl.bindVertexArray(vDisc); gl.bindBuffer(gl.ARRAY_BUFFER, inst); gl.bufferData(gl.ARRAY_BUFFER, disc, gl.DYNAMIC_DRAW); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, k);
     gl.depthMask(true); gl.disable(gl.BLEND);
@@ -268,6 +272,10 @@ const create = (box, o) => {
   // Labels that would cover a more important one step back.
   let parts = [];
   const name = inner => {
+    // On a narrow screen only the symbols stand in the whole map: a name comes
+    // with a tap, with a failure or when one goes near.
+    const bare = W < 600 && cam.dist > (home?.dist || 30) * .65;
+    if (labels.classList.contains('bare') !== bare) { labels.classList.toggle('bare', bare); for (const m of marks) m.w = m.t = undefined }
     const taken = [], free = (x, y, w, h) => { const r = [x - w / 2, y, x + w / 2, y + h]; if (taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) return false; taken.push(r); return true };
     const list = marks.map(m => { const st = paint.node(m.n.n), p = project([m.n.p[0], m.n.top + .12, m.n.p[2]]); return { m, st, p, rank: (st.selected ? 1e6 : 0) + (st.down ? 1e5 : 0) + (m.n.open > .3 ? 1e7 : 0) + (m.n.zone === 'disk' ? 500 : m.n.zone === 'app' ? 200 : 300) - (p ? p[2] : 1e3) } }).sort((a, b) => b.rank - a.rank);
     for (const { m, st, p } of list) {

@@ -249,7 +249,38 @@ pub fn smart(env: &Env<'_>) -> Value {
             ]));
         }
     }
+    join_renamed(&mut lines);
     json!(lines)
+}
+
+/// A disk was once named by its model alone, now by the model and the end of
+/// its serial number (V-056). The old line belongs to the new name: left
+/// alone, the page shows one disk twice. With two disks of one model it
+/// cannot be told whose it was, so it goes.
+fn join_renamed(lines: &mut BTreeMap<String, Vec<Value>>) {
+    let tailed = |name: &str, model: &str| {
+        name.strip_prefix(model)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|tail| tail.len() == 4 && tail.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
+    let at = |v: Option<&Value>| v.and_then(|v| v[0].as_i64());
+    let names: Vec<String> = lines.keys().cloned().collect();
+    for model in &names {
+        let heirs: Vec<&String> = names.iter().filter(|n| tailed(n, model)).collect();
+        let ended = at(lines.get(model).and_then(|l| l.last()));
+        // Only a line that ended before every successor began.
+        if heirs.is_empty() || heirs.iter().any(|h| at(lines[*h].first()) < ended) {
+            continue;
+        }
+        let Some(mut old) = lines.remove(model) else {
+            continue;
+        };
+        if let [heir] = heirs[..] {
+            let new = lines.entry(heir.clone()).or_default();
+            old.append(new);
+            *new = old;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +303,38 @@ mod tests {
             zone: &ZONE,
             fetch: &|_, _| Ok(()),
         }
+    }
+
+    #[test]
+    fn a_disk_that_got_a_new_name_is_one_line() {
+        let line = |times: &[i64]| times.iter().map(|t| json!([t, 40, 0, 0, 1])).collect();
+        let mut lines: BTreeMap<String, Vec<Value>> = [
+            // Renamed: one successor takes the history over.
+            ("TOSHIBA_MQ04UBD200", line(&[1, 2])),
+            ("TOSHIBA_MQ04UBD200-124T", line(&[3])),
+            // A pair of one model: the old line cannot be given to either.
+            ("SSD_128-00000", line(&[1])),
+            ("SSD_128-00000-8256", line(&[2])),
+            ("SSD_128-00000-9HNT", line(&[2])),
+            // Still measured under the short name: another disk.
+            ("ST2000", line(&[1, 9])),
+            ("ST2000-AB12", line(&[5])),
+        ]
+        .into_iter()
+        .map(|(name, l): (&str, Vec<Value>)| (name.to_owned(), l))
+        .collect();
+        join_renamed(&mut lines);
+        assert_eq!(
+            lines.keys().collect::<Vec<_>>(),
+            [
+                "SSD_128-00000-8256",
+                "SSD_128-00000-9HNT",
+                "ST2000",
+                "ST2000-AB12",
+                "TOSHIBA_MQ04UBD200-124T"
+            ]
+        );
+        assert_eq!(lines["TOSHIBA_MQ04UBD200-124T"].len(), 3);
     }
 
     #[test]
