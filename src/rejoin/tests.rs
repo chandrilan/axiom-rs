@@ -427,3 +427,23 @@ fn a_mount_made_twice_at_boot_is_taken_away_once() {
     assert!(mount(&sim).unwrap());
     assert_eq!(sim.called("umount -- /mnt/data"), 1);
 }
+
+#[test]
+fn files_without_a_checksum_are_counted_and_the_first_named() {
+    let bench = crate::testing::Bench::new();
+    for i in 0..7 {
+        bench.write(&format!("data/db/f{i}.ibd"), "x");
+    }
+    bench.write("data/db/empty.ibd", "");
+    bench.write("data/plain.txt", "x");
+    let root = bench.paths.root().join("data");
+    let found = unchecked_files(&root, &|file| file.extension().is_some_and(|e| e == "ibd"));
+    assert_eq!(found.count, 7);
+    assert_eq!(found.named.len(), 5);
+    let note = unchecked_note(&found);
+    assert!(
+        note.contains("7 file(s)") && note.contains("db/f0.ibd"),
+        "{note}"
+    );
+    assert_eq!(unchecked_note(&unchecked_files(&root, &|_| false)), "");
+}

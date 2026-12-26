@@ -608,15 +608,73 @@ impl Rejoin<'_> {
         if memory.store(self.env, &fs.uuid).is_err() {
             return false;
         }
+        let root = self.env.paths.root().join(mount.trim_start_matches('/'));
+        let unchecked = unchecked_note(&unchecked_files(&root, &has_no_checksum));
         self.tell(
             Level::Info,
             "AXIOM Btrfs is whole again",
             &format!(
-                "{mount}: all devices, mirrored, scrub without errors; the counters start again."
+                "{mount}: all devices, mirrored, scrub without errors; the counters start again.{unchecked}"
             ),
         );
         true
     }
+}
+
+/// Files without copy-on-write (`chattr +C`) have no checksum: a scrub
+/// neither finds nor repairs an old copy on a returned disk (V-391).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Unchecked {
+    count: u64,
+    /// The first few, to name.
+    named: Vec<String>,
+}
+
+fn has_no_checksum(file: &std::path::Path) -> bool {
+    std::fs::File::open(file)
+        .ok()
+        .and_then(|open| rustix::fs::ioctl_getflags(&open).ok())
+        .is_some_and(|flags| flags.contains(rustix::fs::IFlags::NOCOW))
+}
+
+fn unchecked_files(root: &std::path::Path, test: &dyn Fn(&std::path::Path) -> bool) -> Unchecked {
+    let mut found = Unchecked::default();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let mut entries: Vec<_> = std::fs::read_dir(&folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            // Of the entry itself: no link is followed, and only a plain
+            // file is opened.
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                folders.push(entry.path());
+            } else if meta.is_file() && meta.len() > 0 && test(&entry.path()) {
+                found.count += 1;
+                if found.named.len() < 5 {
+                    let path = entry.path();
+                    let below = path.strip_prefix(root).unwrap_or(&path);
+                    found.named.push(below.display().to_string());
+                }
+            }
+        }
+    }
+    found
+}
+
+fn unchecked_note(found: &Unchecked) -> String {
+    if found.count == 0 {
+        return String::new();
+    }
+    format!(
+        " But {} file(s) have no checksum (chattr +C): the returned disk may still hold an old copy of them, for example {}.",
+        found.count,
+        found.named.join(", ")
+    )
 }
 
 #[cfg(test)]

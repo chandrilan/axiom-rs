@@ -7,6 +7,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 - **Schedule:** `axiom schedule JOB once HH:MM` moves only the next run of a job, for example tonight's nightly run; `once off` takes it back. (V-420)
 - **Setup:** `axiom setup` writes the udev rule for USB disks under `dm-multipath` where `/etc/multipath.conf` allows them, and `axiom check` warns while it is missing. (V-413)
+- **Storage:** after a rejoin the message names the files without a checksum (`chattr +C`), which a scrub cannot verify. (V-391)
 
 ### Changed
 - **Web:** In the map in space the two disks of a mirror stand side by side and are joined by a double bar.
