@@ -73,6 +73,8 @@ struct Rig {
     lists: Lists,
     /// Run as a step of the night (V-151).
     nightly: std::cell::Cell<bool>,
+    /// Which optional programs are installed (`cscli`).
+    tools: std::cell::Cell<bool>,
 }
 
 impl Rig {
@@ -90,6 +92,7 @@ impl Rig {
             facts: Facts::none(),
             clock: AtomicI64::new(NOW),
             nightly: std::cell::Cell::new(false),
+            tools: std::cell::Cell::new(false),
             lists: Lists {
                 compose: vec!["/srv/a/compose.yml".to_owned()],
                 excluded: Vec::new(),
@@ -118,7 +121,7 @@ impl Rig {
         let env = self.env(self.bench.runner.as_ref());
         let clock = || self.clock.fetch_add(10, Ordering::SeqCst);
         let sleep = |_: Duration| {};
-        let has_tool = |_: &str| false;
+        let has_tool = |_: &str| self.tools.get();
         let mut updates = Updates::new(
             &env,
             &self.state,
@@ -2261,5 +2264,586 @@ mod without_aio {
         assert_eq!(failure.error.message(), crate::aio::SWITCHED_OFF);
         assert!(!rig.marker_exists());
         assert!(rig.calls().is_empty());
+    }
+}
+
+/// V-407: the failure paths of the stages after the packages and of the run.
+mod failures {
+    use super::*;
+
+    const URL: &str = "https://a.example.org/health";
+    const CURL: &str = "curl -fsS -m 10 -o /dev/null https://a.example.org/health";
+    const VERSION_PHP: &str = "docker exec blog cat /var/www/html/wp-includes/version.php";
+
+    fn crowdsec_routes(rig: &Rig) {
+        rig.tools.set(true);
+        for command in [
+            "cscli hub update",
+            "cscli hub upgrade",
+            "systemctl restart crowdsec",
+            "systemctl is-active --quiet crowdsec",
+        ] {
+            answer(&rig.bench.runner, command, 0, "");
+        }
+    }
+
+    #[test]
+    fn a_crowdsec_step_that_fails_is_named_and_ends_the_run() {
+        for (broken, said) in [
+            (
+                "cscli hub update",
+                "cscli hub update failed with exit status 2.",
+            ),
+            (
+                "cscli hub upgrade",
+                "cscli hub upgrade failed with exit status 2.",
+            ),
+            (
+                "systemctl restart crowdsec",
+                "Restarting the CrowdSec service failed with exit status 2.",
+            ),
+            (
+                "systemctl is-active --quiet crowdsec",
+                "CrowdSec is not confirmed active after restart (exit status 2).",
+            ),
+        ] {
+            let rig = Rig::new();
+            simulate(&rig.bench.runner, NONE);
+            crowdsec_routes(&rig);
+            answer(&rig.bench.runner, broken, 2, "");
+            let failure = rig.run().unwrap_err();
+            assert_eq!(
+                failure.error.message(),
+                format!("CrowdSec hub maintenance failed: {said}"),
+                "{broken}"
+            );
+            // Nothing else is broken: the marker does not block the night.
+            assert!(failure.safe, "{broken}");
+            assert!(
+                rig.titles()
+                    .contains(&"AXIOM CrowdSec maintenance failed".to_owned()),
+                "{broken}: {:?}",
+                rig.titles()
+            );
+        }
+    }
+
+    #[test]
+    fn crowdsec_that_works_is_part_of_the_completion_message() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, NONE);
+        crowdsec_routes(&rig);
+        rig.run().unwrap();
+        let (_, _, text) = rig.sent().pop().unwrap();
+        assert!(
+            text.contains("CrowdSec hub update and upgrade completed"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_failed_image_prune_and_apt_cleanup_are_warnings_not_aborts() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, ONE);
+        let r = &rig.bench.runner;
+        answer(r, DIST, 0, "done\n");
+        answer(r, "apt-get -y autoremove", 100, "E: locked\n");
+        answer(r, "apt-get clean", 0, "");
+        answer(r, "docker image prune -f", 1, "");
+        let _busy = rig.busy_aio();
+        rig.run().unwrap();
+        let (_, title, text) = rig.sent().pop().unwrap();
+        assert_eq!(title, "AXIOM apt updates completed with warnings");
+        assert!(
+            text.contains("autoremove exit status 100, clean exit status 0"),
+            "{text}"
+        );
+        assert!(text.contains("docker image prune failed."), "{text}");
+        assert!(!rig.marker_exists());
+    }
+
+    #[test]
+    fn an_endpoint_that_stays_down_ends_the_run_and_is_named() {
+        let mut rig = Rig::new();
+        rig.lists.healthchecks = vec![URL.to_owned()];
+        simulate(&rig.bench.runner, NONE);
+        answer(&rig.bench.runner, CURL, 22, "");
+        let failure = rig.run().unwrap_err();
+        assert!(!failure.safe);
+        assert!(
+            failure.error.message().ends_with(URL),
+            "{}",
+            failure.error.message()
+        );
+        let rounds = rig.calls().iter().filter(|c| *c == CURL).count();
+        assert_eq!(rounds, 12);
+        assert!(
+            rig.titles()
+                .contains(&"AXIOM endpoint health checks failed".to_owned())
+        );
+        assert!(rig.marker_exists());
+    }
+
+    /// Fails the first `times` calls of `command`.
+    struct Late {
+        inner: std::sync::Arc<RoutedRunner>,
+        command: &'static str,
+        times: std::sync::atomic::AtomicU32,
+    }
+
+    impl Runner for Late {
+        fn run(&self, command: &crate::exec::Command) -> crate::error::Result<crate::exec::Output> {
+            let left = self.times.load(Ordering::SeqCst);
+            if command.display() == self.command && left > 0 {
+                self.times.store(left - 1, Ordering::SeqCst);
+                return Ok(crate::exec::Output::exited(7, "", ""));
+            }
+            self.inner.run(command)
+        }
+    }
+
+    #[test]
+    fn an_endpoint_that_answers_late_is_waited_for() {
+        let mut rig = Rig::new();
+        rig.lists.healthchecks = vec![URL.to_owned()];
+        answer(&rig.bench.runner, CURL, 0, "");
+        let runner = Late {
+            inner: rig.bench.runner.clone(),
+            command: CURL,
+            times: 2.into(),
+        };
+        let env = rig.env(&runner);
+        let slept = std::cell::Cell::new(0);
+        let clock = || NOW;
+        let sleep = |_: Duration| slept.set(slept.get() + 1);
+        let has_tool = |_: &str| false;
+        let updates = Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        );
+        assert_eq!(updates.healthchecks(), Ok(()));
+        assert_eq!(slept.get(), 2);
+    }
+
+    fn wordpress(rig: &Rig, version: &str) {
+        let line = serde_json::json!({
+            "Names": "blog", "State": "running", "Image": "wordpress:latest"
+        });
+        let db = serde_json::json!({"Names": "db", "State": "running", "Image": "mariadb:11"});
+        answer(
+            &rig.bench.runner,
+            "docker ps --format json",
+            0,
+            &format!("{line}\n{db}\n"),
+        );
+        answer(
+            &rig.bench.runner,
+            VERSION_PHP,
+            0,
+            &format!("<?php\n$wp_version = '{version}';\n"),
+        );
+    }
+
+    #[test]
+    fn a_new_wordpress_series_is_reported_once_and_a_patch_is_not() {
+        let mut rig = Rig::new();
+        let file = rig.bench.dir.path().join("facts");
+        std::fs::create_dir_all(rig.bench.paths.state_dir()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        rig.facts = Facts::at(file);
+        let check = |version: &str| {
+            wordpress(&rig, version);
+            let env = rig.env(rig.bench.runner.as_ref());
+            let clock = || NOW;
+            let sleep = |_: Duration| {};
+            let has_tool = |_: &str| false;
+            Updates::new(
+                &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+            )
+            .wordpress_check();
+        };
+        check("6.8.1");
+        check("6.8.2");
+        assert!(!rig.facts.read().contains("wordpress_version"));
+        check("6.9");
+        assert_eq!(rig.facts.read(), "wordpress_version\tblog|6.8.2|6.9\n");
+        let record = std::fs::read_to_string(rig.bench.paths.wordpress_versions_file()).unwrap();
+        assert_eq!(record, "blog\t6.9\n");
+        // An unreadable listing or version file keeps the record.
+        answer(&rig.bench.runner, "docker ps --format json", 0, "blog up\n");
+        check("6.9");
+        answer(&rig.bench.runner, VERSION_PHP, 1, "");
+        assert_eq!(
+            std::fs::read_to_string(rig.bench.paths.wordpress_versions_file()).unwrap(),
+            record
+        );
+    }
+
+    #[test]
+    fn the_run_with_only_containers_has_its_own_completion() {
+        let rig = Rig::new();
+        let env = rig.env(rig.bench.runner.as_ref());
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        let mut updates = Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        );
+        updates.kinds = Kinds {
+            system: false,
+            containers: true,
+        };
+        updates.run(&rig.maintenance).unwrap();
+        let (_, title, text) = rig.sent().pop().unwrap();
+        assert_eq!(title, "AXIOM container updates completed");
+        assert_eq!(text, "Only the container update was requested.");
+        assert!(!rig.calls().iter().any(|c| c.starts_with("apt-get -s")));
+        assert!(!rig.marker_exists());
+    }
+
+    /// Answers from `before` until `trigger` ran, then `command` with `code`.
+    struct Breaks {
+        inner: std::sync::Arc<RoutedRunner>,
+        trigger: &'static str,
+        command: &'static str,
+        code: i32,
+        stdout: &'static str,
+        hit: std::sync::atomic::AtomicBool,
+    }
+
+    impl Runner for Breaks {
+        fn run(&self, command: &crate::exec::Command) -> crate::error::Result<crate::exec::Output> {
+            let line = command.display();
+            if line == self.command && self.hit.load(Ordering::SeqCst) {
+                return Ok(crate::exec::Output::exited(self.code, self.stdout, ""));
+            }
+            let out = self.inner.run(command);
+            if line == self.trigger {
+                self.hit.store(true, Ordering::SeqCst);
+            }
+            out
+        }
+    }
+
+    fn run_breaking(rig: &Rig, breaks: &Breaks) -> Result<(), RunFailure> {
+        let env = rig.env(breaks);
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        )
+        .run(&rig.maintenance)
+    }
+
+    #[test]
+    fn a_system_that_is_degraded_after_apt_keeps_the_marker() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, ONE);
+        answer(&rig.bench.runner, DIST, 0, "done\n");
+        let _busy = rig.busy_aio();
+        let failure = run_breaking(
+            &rig,
+            &Breaks {
+                inner: rig.bench.runner.clone(),
+                trigger: DIST,
+                command: "systemctl is-system-running",
+                code: 1,
+                stdout: "degraded\n",
+                hit: false.into(),
+            },
+        )
+        .unwrap_err();
+        assert!(!failure.safe);
+        assert!(
+            failure
+                .error
+                .message()
+                .starts_with("Post-update system health check failed: "),
+            "{}",
+            failure.error.message()
+        );
+        assert!(
+            rig.titles()
+                .contains(&"AXIOM system health degraded after apt".to_owned())
+        );
+        assert!(rig.marker_exists());
+    }
+
+    #[test]
+    fn a_security_update_that_fails_keeps_the_marker() {
+        let rig = Rig::new();
+        simulate(&rig.bench.runner, SECURITY_AND_REMOVAL);
+        answer(&rig.bench.runner, INSTALL_SECURITY, 100, "E: broken\n");
+        answer(
+            &rig.bench.runner,
+            "apt-get -s install openssl",
+            0,
+            SECURITY_ALONE,
+        );
+        let _busy = rig.busy_aio();
+        let failure = rig.run().unwrap_err();
+        assert!(!failure.safe);
+        assert!(
+            failure
+                .error
+                .message()
+                .starts_with("apt transaction failed: "),
+            "{}",
+            failure.error.message()
+        );
+        assert!(rig.marker_exists());
+    }
+}
+
+/// V-407: the AIO part with a backup that runs.
+mod aio_backup {
+    use super::*;
+
+    const BACKUP: &str = "docker exec --env DAILY_BACKUP=1 --env AUTOMATIC_UPDATES=1 --env SEND_SUCCESS_NOTIFICATIONS=0 nextcloud-aio-mastercontainer /daily-backup.sh";
+    const BORG: &str = "docker inspect --format {{.State.Running}} {{.State.ExitCode}} {{.State.FinishedAt}} nextcloud-aio-borgbackup";
+    const LOGS: &str = "docker logs --since 1796000000 --tail all nextcloud-aio-borgbackup";
+    const START: &str =
+        "docker exec --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh";
+
+    /// A backup that AIO finishes, with `log` as the output of Borg.
+    fn backup_routes(rig: &Rig, script: &str, log: &str) {
+        let r = &rig.bench.runner;
+        disk(&rig.bench, 40);
+        answer(
+            r,
+            "docker inspect --format {{.Id}} nextcloud-aio-mastercontainer",
+            0,
+            &format!("{}\n", "1".repeat(64)),
+        );
+        answer(r, BACKUP, 0, script);
+        let finished = jiff::Timestamp::from_second(NOW + 200).unwrap();
+        answer(r, BORG, 0, &format!("false 0 {finished}\n"));
+        answer(r, LOGS, 0, log);
+    }
+
+    fn with<R>(rig: &Rig, job: impl FnOnce(&mut Updates<'_>) -> R) -> R {
+        let env = rig.env(rig.bench.runner.as_ref());
+        let clock = || NOW;
+        let sleep = |_: Duration| {};
+        let has_tool = |_: &str| false;
+        let mut updates = Updates::new(
+            &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+        );
+        job(&mut updates)
+    }
+
+    fn with_facts() -> Rig {
+        let mut rig = Rig::new();
+        let file = rig.bench.dir.path().join("facts");
+        std::fs::create_dir_all(rig.bench.paths.state_dir()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        rig.facts = Facts::at(file);
+        rig
+    }
+
+    const DONE: &str = "Daily backup script has finished\n";
+
+    #[test]
+    fn a_backup_that_read_everything_again_is_named_with_its_sizes() {
+        let rig = with_facts();
+        // Three hours for 1 MB of new data.
+        backup_routes(
+            &rig,
+            DONE,
+            "This archive: 500.00 GB 400.00 GB 1.00 MB\nBackup finished successfully on Thu (03 hours 00 minutes 00 seconds)\n",
+        );
+        with(&rig, |u| u.aio_backup_run(&rig.maintenance)).unwrap();
+        assert!(
+            rig.titles()
+                .contains(&"AIO backup read everything again".to_owned()),
+            "{:?}",
+            rig.titles()
+        );
+        assert!(
+            rig.titles()
+                .contains(&"Nextcloud AIO backup completed".to_owned())
+        );
+        let facts = rig.facts.read();
+        assert!(facts.contains("aio_backup\tconfirmed"), "{facts}");
+        assert!(
+            facts.contains("aio_backup_stats\t500000000000|1000000|10800|1"),
+            "{facts}"
+        );
+        assert!(!rig.marker_exists());
+        assert!(rig.bench.paths.aio_success_file().exists());
+    }
+
+    #[test]
+    fn a_backup_without_statistics_is_still_recorded() {
+        let rig = with_facts();
+        backup_routes(&rig, DONE, "Backup finished successfully on Thu\n");
+        with(&rig, |u| u.aio_backup_run(&rig.maintenance)).unwrap();
+        let facts = rig.facts.read();
+        assert!(facts.contains("aio_backup\tconfirmed"), "{facts}");
+        assert!(!facts.contains("aio_backup_stats"), "{facts}");
+    }
+
+    #[test]
+    fn the_images_of_the_aio_containers_are_read_and_a_new_nextcloud_is_announced() {
+        let rig = with_facts();
+        let image = format!("sha256:{}", "a".repeat(64));
+        rig.bench.write(
+            "var/lib/axiom/aio-record",
+            &format!("nextcloud\t30.0.0\nimage\tnextcloud-aio-nextcloud\t{image}\n"),
+        );
+        backup_routes(&rig, DONE, "Backup finished successfully on Thu\n");
+        answer(
+            &rig.bench.runner,
+            "docker ps -a --format {{.Names}}",
+            0,
+            "nextcloud-aio-nextcloud\nmatrix\n",
+        );
+        answer(
+            &rig.bench.runner,
+            "docker inspect --format {{.Name}} {{.Image}} {{index .Config.Labels \"org.opencontainers.image.version\"}} nextcloud-aio-nextcloud",
+            0,
+            &format!(
+                "/nextcloud-aio-nextcloud sha256:{} 31.0.1\n",
+                "b".repeat(64)
+            ),
+        );
+        with(&rig, |u| {
+            assert_eq!(u.aio_snapshot().images.len(), 1);
+            u.aio_backup_run(&rig.maintenance)
+        })
+        .unwrap();
+        assert!(
+            rig.titles()
+                .iter()
+                .any(|t| t.starts_with("Nextcloud updated: 30.0.0 → ")),
+            "{:?}",
+            rig.titles()
+        );
+    }
+
+    #[test]
+    fn a_busy_repository_defers_the_backup_command_without_a_marker() {
+        let rig = Rig::new();
+        let _busy = rig.busy_aio();
+        let failure = with(&rig, |u| u.aio_backup_run(&rig.maintenance)).unwrap_err();
+        assert!(failure.safe);
+        assert_eq!(
+            failure.error.message(),
+            "The AIO Borg repository is busy; backup was deferred."
+        );
+        assert!(!rig.marker_exists());
+        assert!(rig.calls().is_empty());
+    }
+
+    /// Idle until the backup script ran; then only the master container runs,
+    /// until `START_CONTAINERS`, which answers with `start`.
+    struct Stops {
+        idle: std::sync::Arc<RoutedRunner>,
+        stopped: RoutedRunner,
+        ran: std::sync::atomic::AtomicBool,
+        started: std::sync::atomic::AtomicBool,
+        start: i32,
+    }
+
+    impl Runner for Stops {
+        fn run(&self, command: &crate::exec::Command) -> crate::error::Result<crate::exec::Output> {
+            let line = command.display();
+            if line == START {
+                self.started.store(self.start == 0, Ordering::SeqCst);
+                return Ok(crate::exec::Output::exited(self.start, "", ""));
+            }
+            let stopped = self.ran.load(Ordering::SeqCst) && !self.started.load(Ordering::SeqCst);
+            let out = if stopped && line.starts_with("docker ps") {
+                self.stopped.run(command)
+            } else {
+                self.idle.run(command)
+            };
+            if line == BACKUP {
+                self.ran.store(true, Ordering::SeqCst);
+            }
+            out
+        }
+    }
+
+    /// V-176: AIO stopped by the failed backup is started again.
+    #[test]
+    fn a_failed_backup_that_left_aio_stopped_says_how_the_start_went() {
+        for (start, said, safe) in [
+            (0, "AIO was started again without updates.", true),
+            (1, "AIO is stopped and could not be started again", false),
+        ] {
+            let rig = Rig::new();
+            backup_routes(&rig, DONE, "Backup failed\n");
+            let stopped = RoutedRunner::new();
+            crate::aio::tests::stopped_routes(&stopped);
+            answer(
+                &stopped,
+                "docker ps --filter status=restarting --format {{.Names}}",
+                0,
+                "",
+            );
+            answer(
+                &stopped,
+                "docker ps --filter health=starting --format {{.Names}}",
+                0,
+                "",
+            );
+            answer(
+                &stopped,
+                "docker ps --filter health=unhealthy --format {{.Names}}",
+                0,
+                "",
+            );
+            let runner = Stops {
+                idle: rig.bench.runner.clone(),
+                stopped,
+                ran: false.into(),
+                started: false.into(),
+                start,
+            };
+            let env = rig.env(&runner);
+            let clock = || NOW;
+            let sleep = |_: Duration| {};
+            let has_tool = |_: &str| false;
+            let failure = Updates::new(
+                &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+            )
+            .aio_backup_run(&rig.maintenance)
+            .unwrap_err();
+            let text = failure.error.message();
+            assert!(text.contains(said), "{text}");
+            assert_eq!(failure.safe, safe, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_unconfirmed_backup_of_a_healthy_aio_only_delays_what_needs_it() {
+        let rig = with_facts();
+        backup_routes(&rig, DONE, "Backup failed\n");
+        let status = with(&rig, |u| {
+            let status = u.attempt_aio_backup(&rig.maintenance);
+            assert_eq!(u.aio_status, AioBackup::Unconfirmed);
+            status
+        });
+        assert_eq!(status, 1);
+        assert!(
+            rig.titles()
+                .contains(&"Nextcloud AIO backup not confirmed".to_owned())
+        );
+        assert!(rig.facts.read().contains("nextcloud_version\t"));
+        assert!(!rig.bench.paths.aio_success_file().exists());
+    }
+
+    #[test]
+    fn a_confirmed_backup_of_the_run_is_used_for_the_updates() {
+        let rig = with_facts();
+        backup_routes(&rig, DONE, "Backup finished successfully on Thu\n");
+        let status = with(&rig, |u| {
+            let status = u.attempt_aio_backup(&rig.maintenance);
+            assert_eq!(u.aio_status, AioBackup::Confirmed);
+            status
+        });
+        assert_eq!(status, 0);
+        assert!(rig.facts.read().contains("aio_backup\tconfirmed"));
     }
 }

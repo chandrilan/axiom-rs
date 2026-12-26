@@ -1021,3 +1021,292 @@ fn without_aio_nothing_is_asked_stopped_started_or_waited_for() {
     assert!(!rig.bench.paths.aio_success_file().exists());
     assert!(rig.bench.notify.sent().is_empty());
 }
+
+// --- V-407: the failure paths that no test reached ---
+
+/// Only the master container runs, one service container still does.
+fn half_stopped(r: &RoutedRunner) {
+    idle_routes(r);
+    answer(
+        r,
+        PS_ALL,
+        0,
+        &crate::testing::ps_json(
+            "nextcloud-aio-mastercontainer running\nnextcloud-aio-nextcloud exited\n",
+        ),
+    );
+    answer(
+        r,
+        PS,
+        0,
+        "nextcloud-aio-mastercontainer\nnextcloud-aio-database\n",
+    );
+}
+
+#[test]
+fn a_stopped_state_with_a_running_service_container_is_not_stopped() {
+    let rig = Rig::new();
+    half_stopped(&rig.bench.runner);
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| {
+        (c.stop(held), c.start(held.maintenance()))
+    });
+    assert_eq!(
+        got.0,
+        Err("AIO reports stopped, but at least one service container is still running.".to_owned())
+    );
+    assert_eq!(
+        got.1,
+        Err("AIO service containers were not all stopped before the start request.".to_owned())
+    );
+    assert!(
+        !rig.bench
+            .runner
+            .calls()
+            .iter()
+            .any(|c| c.display() == START || c.display() == STOP)
+    );
+}
+
+#[test]
+fn the_list_of_running_containers_must_be_readable_and_show_the_mastercontainer() {
+    for (code, names) in [(1, ""), (0, "matrix\n")] {
+        let rig = Rig::new();
+        answer(&rig.bench.runner, PS, code, names);
+        assert!(!rig.with(rig.bench.runner.as_ref(), |c, _| c.services_stopped()));
+    }
+}
+
+#[test]
+fn a_stop_that_does_not_reach_the_stopped_state_says_how_it_ended() {
+    let rig = Rig::new();
+    idle_routes(&rig.bench.runner);
+    answer(&rig.bench.runner, STOP, 1, "done\n");
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.stop(held));
+    assert_eq!(
+        got,
+        Err("AIO did not reach the stopped state (state: idle; command status: 1).".to_owned())
+    );
+}
+
+/// A stopped AIO whose `START_CONTAINERS` prints `output` and changes nothing.
+fn stuck(r: &RoutedRunner, output: &str) {
+    idle_routes(r);
+    crate::aio::tests::stopped_routes(r);
+    answer(r, START, 3, output);
+}
+
+#[test]
+fn a_start_with_an_error_or_without_a_healthy_aio_is_not_confirmed() {
+    for (output, said) in [
+        (
+            "Something seems to be wrong\n",
+            "The AIO start script output contains an error indication.",
+        ),
+        (
+            "started\n",
+            "AIO did not reach a healthy idle state after start (command status: 3).",
+        ),
+    ] {
+        let rig = Rig::new();
+        stuck(&rig.bench.runner, output);
+        let got = rig.with(rig.bench.runner.as_ref(), |c, held| {
+            c.start(held.maintenance())
+        });
+        assert_eq!(got, Err(said.to_owned()));
+    }
+}
+
+#[test]
+fn restoring_a_stopped_aio_that_does_not_start_alerts() {
+    for held_too in [true, false] {
+        let rig = Rig::new();
+        stuck(&rig.bench.runner, "started\n");
+        let got = rig.with(rig.bench.runner.as_ref(), |c, held| {
+            c.restore_aio(held_too.then_some(held)).0
+        });
+        assert!(!got);
+        let sent = rig.bench.notify.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, "Nextcloud AIO restart not confirmed");
+    }
+}
+
+#[test]
+fn an_aio_in_an_unverified_state_is_not_started() {
+    let rig = Rig::new();
+    // The mastercontainer never comes up.
+    idle_routes(&rig.bench.runner);
+    answer(
+        &rig.bench.runner,
+        "docker inspect --format {{.State.Running}} nextcloud-aio-mastercontainer",
+        0,
+        "false\n",
+    );
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| {
+        c.restore_aio(Some(held))
+    });
+    assert!(!got.0);
+    assert_eq!(got.1.state, State::Unavailable);
+    assert!(
+        !rig.bench
+            .runner
+            .calls()
+            .iter()
+            .any(|c| c.display() == START)
+    );
+    assert_eq!(
+        rig.bench.notify.sent()[0].1,
+        "Nextcloud AIO restart deferred"
+    );
+}
+
+#[test]
+fn the_quiescence_check_names_what_still_runs() {
+    let rig = Rig::new();
+    let files = vec!["/srv/a/compose.yml".to_owned()];
+    let services = "docker compose -f /srv/a/compose.yml ps --services --status running --status restarting --status paused";
+    answer(&rig.bench.runner, services, 0, "web\n");
+    let state = crate::state::RunState::new(rig.bench.paths.run_marker());
+    let verdict = |rig: &Rig| {
+        rig.with(rig.bench.runner.as_ref(), |c, _| {
+            let managed = crate::services::Managed::new(c.env, &state, &files, c.clock, c.sleep);
+            c.verify_quiescence(&managed).1
+        })
+    };
+    idle_routes(&rig.bench.runner);
+    assert_eq!(
+        verdict(&rig),
+        Err("AIO service state is idle, not confirmed stopped.".to_owned())
+    );
+    half_stopped(&rig.bench.runner);
+    assert_eq!(
+        verdict(&rig),
+        Err(
+            "At least one AIO service container is still running or could not be inspected."
+                .to_owned()
+        )
+    );
+    answer(&rig.bench.runner, PS, 0, "nextcloud-aio-mastercontainer\n");
+    assert_eq!(
+        verdict(&rig),
+        Err(
+            "At least one managed Compose service is still running or could not be inspected."
+                .to_owned()
+        )
+    );
+    answer(&rig.bench.runner, services, 0, "");
+    assert_eq!(verdict(&rig), Ok(()));
+}
+
+#[test]
+fn nothing_is_started_while_docker_does_not_answer() {
+    let rig = Rig::new();
+    let files = Vec::new();
+    let state = crate::state::RunState::new(rig.bench.paths.run_marker());
+    answer(&rig.bench.runner, "docker info", 1, "");
+    let mut aio_stopped = true;
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| {
+        let mut managed = crate::services::Managed::new(c.env, &state, &files, c.clock, c.sleep);
+        c.restore_all(&mut managed, &mut aio_stopped, Some(held))
+    });
+    assert!(!got);
+    assert!(aio_stopped);
+    assert_eq!(
+        rig.bench.notify.sent()[0].1,
+        "AXIOM Docker recovery deferred"
+    );
+}
+
+/// The mastercontainer was interrupted for its own update; `after` answers
+/// from then on. Returns why the backup is not confirmed.
+fn self_update(prepare: impl FnOnce(&RoutedRunner)) -> String {
+    let rig = Rig::new();
+    let before = Arc::new(RoutedRunner::new());
+    healthy(&before);
+    answer(&before, BACKUP, 137, "Starting mastercontainer update...\n");
+    let after = Arc::new(RoutedRunner::new());
+    healthy(&after);
+    answer(&after, MASTER_ID, 0, &format!("{ID2}\n"));
+    answer(
+        &after,
+        "docker inspect --format {{.State.Running}} {{.Id}} nextcloud-aio-mastercontainer",
+        0,
+        &format!("true {ID2}\n"),
+    );
+    answer(
+        &after,
+        "docker exec nextcloud-aio-mastercontainer true",
+        0,
+        "",
+    );
+    prepare(&after);
+    disk(&rig.bench, 40);
+    let mount = rig.bench.paths.backup_mount();
+    let df = format!("df -P -- {}", mount.display());
+    let reply =
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 50 50 40% /m\n";
+    answer(&before, &df, 0, reply);
+    let runner = Phased {
+        before,
+        after: after.clone(),
+        trigger: BACKUP,
+        switched: AtomicBool::new(false),
+    };
+    let got = rig.with(&runner, |c, held| c.daily_backup(held));
+    assert!(
+        !after.calls().iter().any(|c| c.display() == BACKUP),
+        "no second call"
+    );
+    assert!(!rig.bench.paths.aio_success_file().exists());
+    got.unwrap_err()
+}
+
+#[test]
+fn a_self_update_that_does_not_come_through_is_not_followed_by_a_retry() {
+    // No replacement: the id stays.
+    let got = self_update(|after| answer(after, MASTER_ID, 0, &format!("{ID1}\n")));
+    assert!(
+        got.contains("did not produce a replacement that answers"),
+        "{got}"
+    );
+    // A replacement, but whether AIO resumes by itself cannot be told.
+    let got = self_update(|after| answer(after, SCHEDULE, 1, ""));
+    assert!(
+        got.contains("could not be determined whether AIO resumes"),
+        "{got}"
+    );
+    // No own schedule and the Borg container of the first attempt stays.
+    let got = self_update(|after| {
+        answer(after, SCHEDULE, 0, "absent\n");
+        answer(after, PS, 0, "nextcloud-aio-borgbackup\n");
+    });
+    assert!(got.contains("the Borg container did not stop"), "{got}");
+    // AIO resumes by itself, but its backup fails.
+    let got = self_update(|after| {
+        answer(after, SCHEDULE, 0, "present\n");
+        answer(after, RUNNING, 0, "absent\n");
+        answer(
+            after,
+            BORG,
+            0,
+            &format!("false 2 {}\n", borg_time(NOW + 200)),
+        );
+    });
+    assert!(
+        got.starts_with("After the AIO mastercontainer self-update: "),
+        "{got}"
+    );
+}
+
+#[test]
+fn a_mastercontainer_that_cannot_be_read_stops_the_backup() {
+    let rig = Rig::new();
+    healthy(&rig.bench.runner);
+    disk(&rig.bench, 40);
+    answer(&rig.bench.runner, MASTER_ID, 1, "");
+    let got = rig.with(rig.bench.runner.as_ref(), |c, held| c.daily_backup(held));
+    assert_eq!(
+        got,
+        Err("The AIO mastercontainer ID could not be read before backup attempt 1.".to_owned())
+    );
+}

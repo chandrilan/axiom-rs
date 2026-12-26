@@ -257,3 +257,95 @@ fn a_status_is_complete_only_with_all_counters() {
     }
     assert!(!Status::parse("Status: finished\n").complete());
 }
+
+/// V-407: every way a scrub cannot be done is said, never "OK".
+#[test]
+fn a_scrub_that_cannot_run_or_be_read_is_a_failure() {
+    let start = |m: &str| format!("ionice -c3 btrfs scrub start -B -R {m}");
+    let status = |m: &str| format!("btrfs scrub status -R {m}");
+    #[allow(clippy::type_complexity)]
+    let cases: [(&dyn Fn(&Rig), &str); 6] = [
+        (
+            &|r| {
+                r.base.route(
+                    &format!("findmnt -no FSTYPE -- {}", r.m()),
+                    Output::exited(0, "ext4\n", ""),
+                );
+            },
+            "is not a Btrfs file system.",
+        ),
+        (
+            &|r| r.base.route_error(&start(&r.m()), "no ionice"),
+            "btrfs scrub could not be started.",
+        ),
+        (
+            &|r| {
+                r.base
+                    .route(&start(&r.m()), Output::exited(1, "", "ERROR: busy"));
+            },
+            "btrfs scrub start ended with status 1.",
+        ),
+        (
+            &|r| {
+                r.base
+                    .route(&status(&r.m()), Output::exited(0, "Status: aborted\n", ""));
+            },
+            "btrfs scrub status does not report a finished scrub.",
+        ),
+        (
+            &|r| {
+                r.base
+                    .route(&status(&r.m()), Output::exited(0, "Status: finished\n", ""));
+            },
+            "lacks error counters",
+        ),
+        (
+            &|r| {
+                r.base.route(
+                    &format!("mountpoint -q -- {}", r.m()),
+                    Output::exited(32, "", ""),
+                );
+            },
+            "the backup disk is not mounted at",
+        ),
+    ];
+    for (prepare, said) in cases {
+        let rig = rig();
+        prepare(&rig);
+        assert_eq!(rig.run(&[]), 1, "{said}");
+        let sent = rig.sent.lock().unwrap().clone();
+        assert!(
+            sent[0].starts_with("⚠️ Offsite scrub FAILED: ") && sent[0].contains(said),
+            "{sent:?}"
+        );
+    }
+}
+
+/// A dry run says why it cannot look and sends nothing.
+#[test]
+fn a_dry_run_without_the_disk_is_an_error_without_a_message() {
+    for (command, reply) in [
+        ("findmnt -no FSTYPE -- ", Output::exited(0, "ext4\n", "")),
+        ("mountpoint -q -- ", Output::exited(32, "", "")),
+    ] {
+        let rig = rig();
+        rig.base.route(&format!("{command}{}", rig.m()), reply);
+        assert_eq!(rig.run(&["--dry-run"]), 2);
+        assert!(rig.sent.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn counters_of_the_devices_that_cannot_be_read_are_a_warning() {
+    let rig = rig();
+    rig.base.route(
+        &format!("btrfs --format json device stats {}", rig.m()),
+        Output::exited(1, "", ""),
+    );
+    assert_eq!(rig.run(&[]), 0);
+    let sent = rig.sent.lock().unwrap().clone();
+    assert!(
+        sent[0].contains("the device error counters cannot be read"),
+        "{sent:?}"
+    );
+}
