@@ -47,8 +47,11 @@ disks() {
 # web_service: one Compose project "web" with data, from a public image.
 web_service() {
   local try
+  # Either registry may refuse an anonymous pull for a while.
   for try in 1 2 3 4 5 6 7 8; do
-    docker pull -q public.ecr.aws/docker/library/busybox:stable >/dev/null && break
+    docker pull -q public.ecr.aws/docker/library/busybox:stable >/dev/null &&
+      docker tag public.ecr.aws/docker/library/busybox:stable local/busybox && break
+    docker pull -q busybox:stable >/dev/null && docker tag busybox:stable local/busybox && break
     sleep $((try * 15))
   done
   mkdir -p "$STACK/data"
@@ -56,7 +59,8 @@ web_service() {
   cat > "$STACK/compose.yml" <<YML
 services:
   web:
-    image: public.ecr.aws/docker/library/busybox:stable
+    image: local/busybox
+    pull_policy: never
     container_name: web
     restart: always
     command: ["sh", "-c", "trap exit TERM; while :; do sleep 1; done"]
