@@ -220,12 +220,13 @@ why() {
 
 # V-393: the returned disk is wiped and copied anew with "btrfs replace", slowly
 # enough that something can happen during the copy.
-slow() { for f in /sys/fs/btrfs/*-*/devinfo/*/scrub_speed_max; do echo 20000000 >$f; done; }
+slow() { for f in /sys/fs/btrfs/*-*/devinfo/*/scrub_speed_max; do echo 8000000 >$f; done; }
 state_of() { btrfs replace status -1 $M 2>&1; }
 replace_start() { wipefs -q -a $B && slow && btrfs replace start -f -r 2 $B $M >/run/replace 2>&1 || { sed 's/^/NOTE /' /run/replace; return 1; }; }
 prepare() {
-  for i in 1 2 3 4 5 6; do head -c 100M /dev/urandom >$M/big$i; done; sync -f $M/plain; overwrite
+  for i in 1 2 3 4 5 6; do head -c 40M /dev/urandom >$M/big$i; done; sync -f $M/plain; overwrite
   plug_wait b; sleep 3; writer; sleep 2
+  btrfs filesystem usage $M 2>&1 | grep -E "unallocated|,(single|RAID1)" | sed 's/^/NOTE /'
   check "the replace starts" replace_start; sleep $((3 + RANDOM % 8)); note "$(state_of)"
 }
 # Waits for the end and starts over where the copy gave up.
