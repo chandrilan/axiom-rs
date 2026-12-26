@@ -17,10 +17,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 - **Recovery:** a recorded service that the Compose file does not define is named in an alert and dropped, instead of failing every recovery and with it every backup. (V-417)
+- **Reboot:** `needrestart` without a microcode line (virtual machines) is a warning, no longer a failed nightly run. (V-419)
 
 ### Internal
 - **Tests:** The failure paths of the updates run (CrowdSec, image care, endpoints, WordPress, AIO backup, health after apt), of the control of AIO and of the Pi scrub are tested. (V-407)
-
 
 ## 0.22.0 (2026-12-26)
 

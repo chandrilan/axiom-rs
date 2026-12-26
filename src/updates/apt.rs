@@ -345,6 +345,8 @@ pub fn evaluate(refresh_valid: bool, plan: Option<&Plan>) -> Policy {
 pub struct Restart {
     pub kernel: bool,
     pub microcode: bool,
+    /// needrestart said nothing about the microcode.
+    pub microcode_unknown: bool,
     pub services: Vec<String>,
 }
 
@@ -385,15 +387,17 @@ impl Restart {
 /// Parses `needrestart -b`.
 ///
 /// # Errors
-/// The reason the output cannot be used (the kernel and microcode lines
-/// are mandatory and numeric).
+/// The reason the output cannot be used: the kernel line is mandatory and
+/// both lines must be numeric. A virtual machine has no microcode line
+/// (V-419); that is "unknown", never a failure.
 pub fn parse_needrestart(text: &str) -> Result<Restart, String> {
     let mut restart = Restart {
         kernel: false,
         microcode: false,
+        microcode_unknown: true,
         services: Vec::new(),
     };
-    let (mut kernel_seen, mut microcode_seen) = (false, false);
+    let mut kernel_seen = false;
     let number = |value: &str| -> Option<u64> {
         let digits: String = value.chars().filter(|c| !c.is_whitespace()).collect();
         (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
@@ -408,7 +412,7 @@ pub fn parse_needrestart(text: &str) -> Result<Restart, String> {
         } else if let Some(value) = line.strip_prefix("NEEDRESTART-UCSTA:") {
             let n = number(value)
                 .ok_or_else(|| "needrestart returned an invalid microcode status.".to_owned())?;
-            microcode_seen = true;
+            restart.microcode_unknown = false;
             restart.microcode |= n == 2;
         } else if let Some(value) = line.strip_prefix("NEEDRESTART-SVC:") {
             let value = value.strip_prefix(' ').unwrap_or(value);
@@ -417,10 +421,8 @@ pub fn parse_needrestart(text: &str) -> Result<Restart, String> {
             }
         }
     }
-    if !kernel_seen || !microcode_seen {
-        return Err(
-            "needrestart output is incomplete (kernel or microcode status is missing).".to_owned(),
-        );
+    if !kernel_seen {
+        return Err("needrestart output is incomplete (kernel status is missing).".to_owned());
     }
     Ok(restart)
 }
@@ -610,9 +612,12 @@ mod tests {
             "needrestart returned an invalid microcode status."
         );
         assert_eq!(
-            parse_needrestart("NEEDRESTART-KSTA: 1\n").unwrap_err(),
-            "needrestart output is incomplete (kernel or microcode status is missing)."
+            parse_needrestart("NEEDRESTART-UCSTA: 1\n").unwrap_err(),
+            "needrestart output is incomplete (kernel status is missing)."
         );
+        // V-419: a virtual machine has no microcode line.
+        let virtual_machine = parse_needrestart("NEEDRESTART-KSTA: 1\n").unwrap();
+        assert!(virtual_machine.microcode_unknown && !virtual_machine.required());
     }
 
     #[test]

@@ -81,6 +81,11 @@ pub fn evaluate(env: &Env<'_>, state: &RunState, has_docker: bool) -> Result<Eva
             "needrestart could not evaluate the reboot state: {reason}"
         ))
     })?;
+    if restart.microcode_unknown {
+        env.logger.warn(
+            "needrestart says nothing about the CPU microcode (usual on a virtual machine); no restart for microcode is planned.",
+        );
+    }
     let mut found = Evaluation::default();
     if restart.kernel {
         found.reasons.push("kernel".to_owned());
