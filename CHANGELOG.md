@@ -15,6 +15,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 - **Web:** In the map in space the two disks of a mirror stand side by side and are joined by a double bar.
 - **Web:** Resources: RAM is the second chart; the list at the pointer is one column; disturbances are no longer drawn under the curves.
+- **Backup:** the dry run shows the snapshots, and per group whether the services wait for Borg and why. (V-418)
 
 ### Fixed
 - **Recovery:** a recorded service that the Compose file does not define is named in an alert and dropped, instead of failing every recovery and with it every backup. (V-417)

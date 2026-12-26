@@ -70,6 +70,7 @@ pub(in crate::cli) fn dry_run(
             facts.settings = crate::backup::Settings::from_config(&services.config)
                 .map(|_| ())
                 .map_err(|e| e.message().to_owned());
+            facts.snapshots = snapshot_plan(services, paths, clock, &facts)?;
         }
         Command::UpdatesRun { .. } => {
             facts.compose = load(List::ManagedCompose, true);
@@ -112,6 +113,32 @@ pub(in crate::cli) fn dry_run(
         }
     }
     Ok(crate::dryrun::build(command, &facts).print(out))
+}
+
+/// What the backup would do with snapshots; `None` without usable lists
+/// or settings (the checks above say why).
+fn snapshot_plan(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    facts: &crate::dryrun::Facts,
+) -> Result<Option<crate::backup::SnapshotPlan>> {
+    let (Some(Ok(targets)), Some(Ok(compose))) = (&facts.targets, &facts.compose) else {
+        return Ok(None);
+    };
+    let Ok(settings) = crate::backup::Settings::from_config(&services.config) else {
+        return Ok(None);
+    };
+    let lists = crate::backup::Lists {
+        targets: targets.clone(),
+        compose: compose.clone(),
+        services: facts.services.clone(),
+    };
+    with_env(services, paths, clock, |env| {
+        Some(crate::backup::snapshot_plan(
+            env, &settings, &lists, clock.now,
+        ))
+    })
 }
 
 /// `axiom self-update [--check|--build|--rollback]` (V-018, V-030). The

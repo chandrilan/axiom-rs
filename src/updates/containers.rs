@@ -189,6 +189,19 @@ pub fn has_pulled(env: &Env<'_>, files: &[String], now: i64) -> bool {
     rollback.load_pending(now, PENDING_MAX_AGE).is_ok() && rollback.touches(files)
 }
 
+/// [`has_pulled`] for a dry run: it never removes an outdated record.
+#[must_use]
+pub fn would_update(env: &Env<'_>, files: &[String], now: i64) -> bool {
+    let fresh = std::fs::read_to_string(env.paths.image_pending_file()).is_ok_and(|text| {
+        text.lines()
+            .next()
+            .and_then(|l| l.strip_prefix("# pulled "))
+            .and_then(|n| n.trim().parse::<i64>().ok())
+            .is_some_and(|pulled| now - pulled <= PENDING_MAX_AGE)
+    });
+    fresh && has_pulled(env, files, now)
+}
+
 /// V-212, in the backup: a group whose archive failed must not start with the
 /// image that was pulled for tonight. Before its services start again, the
 /// image references of its containers point back to the old images (the

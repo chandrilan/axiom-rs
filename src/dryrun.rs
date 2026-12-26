@@ -137,6 +137,8 @@ pub struct Facts {
     pub timeshift: Option<bool>,
     /// `AIO_ENABLED` (V-298).
     pub aio: bool,
+    /// For `backup run`: what a snapshot can hold (V-418).
+    pub snapshots: Option<crate::backup::SnapshotPlan>,
     /// For `nightly`: the steps `NIGHTLY_SKIP` switches off.
     pub skip: Vec<String>,
     /// The retention of the backup: daily and monthly states kept.
@@ -164,6 +166,7 @@ impl Facts {
             weekday: None,
             timeshift: None,
             aio: true,
+            snapshots: None,
             skip: Vec::new(),
             keep: (crate::backup::KEEP_DAILY, crate::backup::KEEP_MONTHLY),
             mounts: vec!["/mnt/data-raid".to_owned(), "/mnt/data-backup".to_owned()],
@@ -345,6 +348,7 @@ fn checks(command: Command, facts: &Facts) -> Vec<Check> {
 
 /// The plan of `backup run`: with `[[service]]` entries the run goes group
 /// by group exactly as `Lists::groups` forms them (V-155), else all at once.
+#[allow(clippy::too_many_lines)] // one plan, in the order of the run
 fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
     let mut steps = vec![
         "take the maintenance lock and the exclusive lock of the Borg repository".to_owned(),
@@ -357,55 +361,94 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
             names(compose)
         ),
     ];
-    if facts.services.is_empty() {
-        steps.extend([
-            format!("stop them in reverse order ({})", names(&reversed(compose))),
-            format!(
-                "borg create for the targets ({})",
-                names(entries(facts.targets.as_ref()))
-            ),
-            "restore the services in list order and wait until they run".to_owned(),
-        ]);
-    } else {
-        let lists = crate::backup::Lists {
-            targets: entries(facts.targets.as_ref()).to_vec(),
-            compose: compose.to_vec(),
-            services: facts.services.clone(),
+    let lists = crate::backup::Lists {
+        targets: entries(facts.targets.as_ref()).to_vec(),
+        compose: compose.to_vec(),
+        services: facts.services.clone(),
+    };
+    let snapshots = facts.snapshots.clone().unwrap_or_default();
+    if snapshots.system {
+        steps.push(
+            "snapshot of / and borg create archive 'system-disk' from it (nothing is stopped)"
+                .to_owned(),
+        );
+    }
+    let groups = lists.groups();
+    let total = groups.len();
+    for (n, group) in groups.iter().enumerate() {
+        let plain = facts.services.is_empty();
+        let place = if plain {
+            String::new()
+        } else {
+            format!("group {}/{total}: ", n + 1)
         };
-        let groups = lists.groups();
-        let total = groups.len();
-        for (n, group) in groups.iter().enumerate() {
-            let place = format!("group {}/{total}", n + 1);
-            if group.compose.is_empty() {
-                steps.push(format!("{place}: nothing is stopped"));
+        let taken = snapshots.groups.get(n);
+        if !group.compose.is_empty() {
+            steps.push(if plain {
+                format!("stop them in reverse order ({})", names(&reversed(compose)))
             } else {
-                steps.push(format!(
-                    "{place}: stop in reverse order ({})",
+                format!(
+                    "{place}stop in reverse order ({})",
                     names(&reversed(&group.compose))
-                ));
+                )
+            });
+        } else if !plain {
+            steps.push(format!("{place}nothing is stopped"));
+        }
+        let start = if plain {
+            "restore the services in list order and wait until they run".to_owned()
+        } else {
+            format!(
+                "{place}start in list order ({}) and wait until they run",
+                names(&group.compose)
+            )
+        };
+        let starts = !group.compose.is_empty() || plain;
+        if let Some(Ok(copies)) = taken {
+            let copied = if copies.is_empty() {
+                String::new()
+            } else {
+                let list: Vec<String> = copies.iter().map(|p| p.display().to_string()).collect();
+                format!(", with a copy of {} on the backup disk", list.join(", "))
+            };
+            steps.push(format!("{place}take the snapshot{copied}"));
+            if starts {
+                steps.push(format!("{start}; Borg reads afterwards"));
             }
+        }
+        let waits = match taken {
+            Some(Err(reason)) if starts => format!(" (the services wait for Borg: {reason})"),
+            _ => String::new(),
+        };
+        let from = match taken {
+            Some(Ok(_)) => " from the snapshot",
+            _ => "",
+        };
+        if plain {
+            steps.push(format!(
+                "borg create for the targets ({}){from}{waits}",
+                names(entries(facts.targets.as_ref()))
+            ));
+        } else {
             for archive in &group.archives {
                 let left_out = if archive.excludes.is_empty() {
                     String::new()
                 } else {
                     format!(", without {}", archive.excludes.join(", "))
                 };
+                let name = if archive.name.is_empty() {
+                    "(whole)"
+                } else {
+                    &archive.name
+                };
                 steps.push(format!(
-                    "{place}: borg create archive '{}' for {}{left_out}",
-                    if archive.name.is_empty() {
-                        "(whole)"
-                    } else {
-                        &archive.name
-                    },
+                    "{place}borg create archive '{name}' for {}{left_out}{from}{waits}",
                     names(&archive.paths)
                 ));
             }
-            if !group.compose.is_empty() {
-                steps.push(format!(
-                    "{place}: start in list order ({}) and wait until they run",
-                    names(&group.compose)
-                ));
-            }
+        }
+        if starts && !matches!(taken, Some(Ok(_))) {
+            steps.push(start);
         }
     }
     let (daily, monthly) = facts.keep;
@@ -762,6 +805,41 @@ mod tests {
             !text.contains("borg create for the targets"),
             "not the old plan: {text}"
         );
+    }
+
+    #[test]
+    fn a_snapshot_starts_the_services_before_borg_and_a_waiting_group_says_why() {
+        // V-418: the plan read as if the services stood while Borg reads.
+        let service = |name: &str| crate::lists::ServiceDef {
+            name: name.to_owned(),
+            compose: Some(format!("/opt/docker/{name}/c.yml")),
+            paths: vec![format!("/srv/{name}")],
+            needs: Vec::new(),
+        };
+        let mut facts = Facts::quiet();
+        facts.targets = Some(listed(&["/srv/a", "/srv/b"]));
+        facts.compose = Some(listed(&["/opt/docker/a/c.yml", "/opt/docker/b/c.yml"]));
+        facts.services = vec![service("a"), service("b")];
+        facts.snapshots = Some(crate::backup::SnapshotPlan {
+            system: true,
+            groups: vec![
+                Ok(vec!["/etc/a".into()]),
+                Err("/srv/b is neither on Btrfs nor on the system disk".to_owned()),
+            ],
+        });
+        let text = build(Command::Backup, &facts).render();
+        let at = |what: &str| {
+            text.find(what)
+                .unwrap_or_else(|| panic!("{what} in:\n{text}"))
+        };
+        assert!(at("archive 'system-disk'") < at("group 1/2: stop"));
+        let taken = at("group 1/2: take the snapshot, with a copy of /etc/a on the backup disk");
+        let start = at("group 1/2: start in list order (/opt/docker/a/c.yml)");
+        let read = at("group 1/2: borg create archive 'a' for /srv/a from the snapshot");
+        assert!(taken < start && start < read, "{text}");
+        let read =
+            at("group 2/2: borg create archive 'b' for /srv/b (the services wait for Borg: /srv/b");
+        assert!(read < at("group 2/2: start in list order"), "{text}");
     }
 
     #[test]

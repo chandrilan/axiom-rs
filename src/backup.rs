@@ -276,6 +276,70 @@ impl Lists {
 
 pub use crate::job::RunFailure;
 
+/// What a snapshot of a group is made of, or why Borg has to read the live
+/// data while the services stand.
+fn group_parts(
+    layout: &snapshot::Layout<'_>,
+    group: &Group,
+) -> std::result::Result<snapshot::Parts, String> {
+    let mut parts = snapshot::Parts::default();
+    for archive in &group.archives {
+        for path in &archive.paths {
+            if !Path::new(path).exists() {
+                return Err(format!("{path} does not exist"));
+            }
+            let found = layout.parts(Path::new(path))?;
+            parts.pieces.extend(found.pieces);
+            parts.copies.extend(found.copies);
+        }
+    }
+    snapshot::sort(&mut parts.pieces);
+    parts.pieces.dedup();
+    parts.copies.sort();
+    parts.copies.dedup();
+    // Where nothing stands, nothing is gained by a copy.
+    if group.compose.is_empty() && !parts.copies.is_empty() {
+        return Err("no service stands for it".to_owned());
+    }
+    Ok(parts)
+}
+
+/// What the next run will do with snapshots, for the dry run (V-418).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SnapshotPlan {
+    /// The system disk is saved from a snapshot of `/`.
+    pub system: bool,
+    /// Per group of [`Lists::groups`]: the paths that are copied beside the
+    /// snapshot, or why the services stand while Borg reads.
+    pub groups: Vec<std::result::Result<Vec<PathBuf>, String>>,
+}
+
+/// Looks only: which groups a snapshot can hold at this moment.
+#[must_use]
+pub fn snapshot_plan(env: &Env<'_>, settings: &Settings, lists: &Lists, now: i64) -> SnapshotPlan {
+    let layout = snapshot::Layout::read(env.runner, env.paths.root());
+    let system = settings.snapshot
+        && crate::btrfs::root_layout(env.runner).is_some()
+        && layout.as_ref().is_ok_and(|l| l.system().is_ok());
+    let groups = lists
+        .groups()
+        .iter()
+        .map(|group| {
+            if !settings.snapshot {
+                return Err("snapshots are switched off (BACKUP_SNAPSHOT)".to_owned());
+            }
+            if crate::updates::containers::would_update(env, &group.compose, now) {
+                return Err("a pulled update waits for this archive".to_owned());
+            }
+            match &layout {
+                Ok(layout) => group_parts(layout, group).map(|parts| parts.copies),
+                Err(reason) => Err(reason.clone()),
+            }
+        })
+        .collect();
+    SnapshotPlan { system, groups }
+}
+
 /// Everything one backup run owns.
 pub struct Backup<'a> {
     env: &'a Env<'a>,
@@ -653,25 +717,7 @@ impl<'a> Backup<'a> {
         }
         let taken =
             snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
-                let mut parts = snapshot::Parts::default();
-                for archive in &group.archives {
-                    for path in &archive.paths {
-                        if !Path::new(path).exists() {
-                            return Err(format!("{path} does not exist"));
-                        }
-                        let found = layout.parts(Path::new(path))?;
-                        parts.pieces.extend(found.pieces);
-                        parts.copies.extend(found.copies);
-                    }
-                }
-                snapshot::sort(&mut parts.pieces);
-                parts.pieces.dedup();
-                parts.copies.sort();
-                parts.copies.dedup();
-                // Where nothing stands, nothing is gained by a copy.
-                if group.compose.is_empty() && !parts.copies.is_empty() {
-                    return Err("no service stands for it".to_owned());
-                }
+                let parts = group_parts(&layout, group)?;
                 // The copies first: they can fail for lack of room.
                 let stage = self.mount().join(snapshot::STAGE);
                 let copies = parts
