@@ -11,6 +11,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Self-update:** A new version that fails `check` or `tick --dry-run` where the old one passed is taken back by itself, with an alert. Works from the update after this one. (V-409)
 
 ### Fixed
+- **Web:** Resources: "Requests" and "Slowest 5 % of answers" (ranges of 6, 12 and 24 hours) stand at the end and no longer push the other charts down.
 - **Storage:** at boot `axiom storage mount` lets systemd mount first, which waits for the `dm-multipath` mappings; before, AXIOM could mount the disks below them. (V-395)
 - **Setup:** A unit that does not start no longer keeps `setup --enable-timers` from enabling the others; the failed ones are named. (V-396)
 

@@ -9,8 +9,6 @@ const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', 
 const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], net: ['Network', rate, 'net'], psi: ['Waiting', percent, 'psi'] };
 // Chart: title, unit, lines of [key, name, colour].
 const CHARTS = [
-  ['req', 'Requests', v => num(Math.round(v)), [['req', 'Requests', '--traffic'], ['req.bad', 'Failed', '--bad']]],
-  ['slow', 'Slowest 5 % of answers', v => num(Math.round(v)) + ' ms', [['req.slow', 'Slowest 5 % of answers', '--needs']]],
   ['cpu', 'Processor', percent, [['cpu', 'Processor', '--line1'], ['iowait', 'Waiting for disks', '--backup']], 100],
   ['psi', 'Time spent waiting', percent, [['psi.cpu', 'For the processor', '--line1'], ['psi.mem', 'For RAM', '--needs'], ['psi.io', 'For disks', '--backup']]],
   ['mem', 'RAM', ram, [['mem.used', 'Used', '--needs'], ['mem.cache', 'Files kept in RAM', '--line2']]],
@@ -23,6 +21,9 @@ const CHARTS = [
   ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--backup']]],
   ['sensors', 'All sensors', degrees, 'temp.'],
   ['fans', 'Fans', v => num(Math.round(v)) + ' rpm', 'fan.'],
+  // Only the ranges of the last day have these two: at the end, so that no other chart moves.
+  ['req', 'Requests', v => num(Math.round(v)), [['req', 'Requests', '--traffic'], ['req.bad', 'Failed', '--bad']]],
+  ['slow', 'Slowest 5 % of answers', v => num(Math.round(v)) + ' ms', [['req.slow', 'Slowest 5 % of answers', '--needs']]],
 ];
 // The short ranges, in values of five seconds.
 const SHORT = { m1: 12, m10: 120, m30: 360, hour: 720 };
