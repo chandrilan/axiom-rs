@@ -2,7 +2,7 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.26.0 (2026-12-26)
 
 ### New
 - **Web:** Storage and the map say how much of a Btrfs mirror is on both disks, how much on one only, and what is unallocated on each disk. (V-432)
