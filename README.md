@@ -31,6 +31,17 @@ AXIOM is a single static Rust binary, scheduled by systemd, that runs the routin
 | Reporting | Matrix, mail or ntfy, with a local file as last resort; event and measurement history in SQLite |
 | Web cockpit | Optional, off by default: status, traffic and capacity, served by your reverse proxy behind your login |
 
+Further capabilities:
+
+| Capability | Behaviour |
+|------------|-----------|
+| Own jobs | `*.sh` and `*.py` scripts run on the built-in scheduler, with timeout, catch-up window and failure alerts |
+| Version watcher | Reports new releases of the configured software; compares image lines with upstream Compose files |
+| Btrfs mirrors | Monthly scrub, device and error monitoring, optional rejoin of a returned disk, `dm-multipath` for USB disks |
+| Nextcloud apps | Weekly app updates after a confirmed AIO backup |
+| Dead man's switch | Optional heartbeat to an external service on every monitor run |
+| Diagnostics | `axiom diagnose` (redacted export), `axiom backup coverage` (container mounts no backup target covers) |
+
 ## Operating model
 
 | Role | Host | Responsibility |
@@ -69,7 +80,6 @@ A failed step does not stop the others. The run ends with one report.
 | Notifications | At least one of Matrix, mail or ntfy |
 | Off-site | Raspberry Pi with a Btrfs disk, pulling over SSH |
 | Snapshots | Timeshift, optional |
-| Language | Program output and documentation in English |
 
 ## Installation
 
