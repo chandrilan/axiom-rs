@@ -400,3 +400,39 @@ fn check_warns_about_timeshift_only_when_it_is_enabled() {
             .any(|w| w.contains("Timeshift is enabled but"))
     );
 }
+
+#[test]
+fn the_udev_rule_for_usb_disks_is_written_once_multipath_allows_them() {
+    let bench = crate::testing::Bench::new();
+    let log = crate::log::memory::Buffer::default();
+    let logger = Logger::new(
+        crate::log::RunId::from_string("s1".to_owned()),
+        crate::redact::Redactor::new(),
+        crate::log::Verbosity::default(),
+        Some(Box::new(log.clone())),
+        Box::new(crate::log::memory::Buffer::default()),
+        Box::new(|| "2026-12-10T03:00:00+01:00[Europe/Berlin]".parse().unwrap()),
+    );
+    // Without multipath, or with USB disks left out, nothing is written.
+    assert!(!write_usb_rule(&bench.paths, &logger).unwrap());
+    bench.write(
+        "etc/multipath.conf",
+        "defaults {\n    # allow_usb_devices yes\n}\n",
+    );
+    assert!(!usb_rule_missing(&bench.paths));
+    bench.write(
+        "etc/multipath.conf",
+        "defaults {\n    allow_usb_devices yes\n}\n",
+    );
+    assert!(usb_rule_missing(&bench.paths));
+    assert!(write_usb_rule(&bench.paths, &logger).unwrap());
+    let file = bench.paths.root().join(USB_RULE_FILE);
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("IMPORT{builtin}=\"usb_id\"")
+    );
+    assert!(!write_usb_rule(&bench.paths, &logger).unwrap());
+    // It has to run before the rule of multipath.
+    assert!(USB_RULE_FILE.rsplit('/').next().unwrap() < "60-multipath.rules");
+}

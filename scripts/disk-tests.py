@@ -323,11 +323,10 @@ def multipath_conf():
 
 
 def udev_rule():
-    """The one of the manual."""
-    manual = os.path.join(os.path.dirname(__file__), "../docs/operations.md")
-    with open(manual, encoding="utf-8") as file:
-        block = re.search(r"tee /etc/udev/rules\.d/(\S+) >/dev/null <<'EOF'\n(.*?)\n *EOF", file.read(), re.S)
-    return block.group(1), block.group(2).strip() + "\n"
+    """The one `axiom setup` writes."""
+    name = "59-axiom-multipath-usb.rules"
+    with open(os.path.join(os.path.dirname(__file__), "../assets/udev", name), encoding="utf-8") as file:
+        return name, file.read()
 
 
 def mount_unit():

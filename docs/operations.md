@@ -224,7 +224,7 @@ A USB disk that drops out comes back under another name, and a mounted Btrfs doe
    }
    ```
 
-4. Let udev know the name of a USB disk before multipath asks for it; without this rule a boot can mount the raw disks instead of the mappings:
+4. `sudo axiom setup` writes the udev rule that lets udev know the name of a USB disk before multipath asks for it (without it a boot can mount the raw disks instead of the mappings), and `axiom check` warns while it is missing. AXIOM 0.22.0 does not do this yet; there, by hand:
 
    ```bash
    sudo tee /etc/udev/rules.d/59-axiom-multipath-usb.rules >/dev/null <<'EOF'
@@ -300,7 +300,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
-| "the Btrfs at … uses /dev/sdX directly and not through dm-multipath" after a boot; `journalctl -b` shows "multipath … failed to get sysfs uid" and "Device or resource busy" | The udev rule of step 4 under "USB disks of a Btrfs mirror" is missing; add it and restart. |
+| "the Btrfs at … uses /dev/sdX directly and not through dm-multipath" after a boot; `journalctl -b` shows "multipath … failed to get sysfs uid" and "Device or resource busy" | The udev rule of step 4 under "USB disks of a Btrfs mirror" is missing; `sudo axiom setup` writes it. Then restart. |
 | "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` is started again once the file is valid, within its catch-up window; after that the message says that the run is lost. A start that finds another run at work ends quietly (by hand: exit code 75) |
 | "the Btrfs at M lost device N" | Check disk, cable and power. The services keep running on the other disk. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart. USB disks: with "USB disks of a Btrfs mirror" above a dropout needs no unmount |
 | `axiom setup` fails at `enable --now axiom-mount.service`, or `axiom storage mount/scrub/rejoin` "does not exist on this machine" | A fault of 0.19.0 on a server. Update to 0.19.1, then `sudo axiom setup --enable-timers` once more |

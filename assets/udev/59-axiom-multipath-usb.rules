@@ -1,0 +1,3 @@
+# Written by "axiom setup" (V-413). Lets udev know the name of a USB disk before
+# multipath asks for it; without it a boot can mount the raw disks.
+ACTION!="remove", SUBSYSTEM=="block", KERNEL=="sd*", ENV{DEVTYPE}=="disk", SUBSYSTEMS=="usb", IMPORT{builtin}="usb_id"

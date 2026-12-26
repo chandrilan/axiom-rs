@@ -12,6 +12,47 @@ use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+/// The udev rule for USB disks under `dm-multipath` (V-413).
+const USB_RULE: &str = include_str!("../assets/udev/59-axiom-multipath-usb.rules");
+const USB_RULE_FILE: &str = "etc/udev/rules.d/59-axiom-multipath-usb.rules";
+
+/// `/etc/multipath.conf` lets USB disks in, and the rule that goes with it
+/// is not there.
+#[must_use]
+pub fn usb_rule_missing(paths: &Paths) -> bool {
+    let conf = fs::read_to_string(paths.root().join("etc/multipath.conf")).unwrap_or_default();
+    let usb = conf.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("allow_usb_devices")
+            && words.next().is_some_and(|w| w.trim_matches('"') == "yes")
+    });
+    usb && !paths.root().join(USB_RULE_FILE).exists()
+}
+
+/// Writes the rule where it is missing; `true` if it was written, so that
+/// udev and the initramfs have to take it up.
+///
+/// # Errors
+/// The file cannot be written.
+pub fn write_usb_rule(paths: &Paths, logger: &Logger) -> Result<bool> {
+    if !usb_rule_missing(paths) {
+        return Ok(false);
+    }
+    let file = paths.root().join(USB_RULE_FILE);
+    let written = file
+        .parent()
+        .is_some_and(|dir| fs::create_dir_all(dir).is_ok())
+        && fsutil::write_atomic(&file, USB_RULE.as_bytes(), 0o644).is_ok();
+    if !written {
+        return Err(Error::failure(format!("Cannot write {}.", file.display())));
+    }
+    logger.info(&format!(
+        "Wrote {}: udev now knows USB disks before multipath asks.",
+        file.display()
+    ));
+    Ok(true)
+}
+
 /// What the first lines of a new `config.toml` show about the lists.
 const LISTS_TEMPLATE: &str = r#"
 # The lists (see the README). Uncomment and fill in.

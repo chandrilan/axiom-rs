@@ -25,12 +25,32 @@ pub(in crate::cli) fn setup(
     });
     crate::setup::setup(paths, &logger, &locks, owner, role)?;
     let roles = crate::roles::Roles::read(paths);
+    if crate::setup::write_usb_rule(paths, &logger)? {
+        take_up_usb_rule(&logger);
+    }
     if enable_timers {
         crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
         crate::units::enable(paths, &runner, &logger, roles, crate::web::enabled(paths))?;
     }
     Ok(())
+}
+
+/// The rule counts from the next event and, for the boot, from the initramfs.
+fn take_up_usb_rule(logger: &crate::log::Logger) {
+    let runner = SystemRunner::with_path(PRODUCTION_PATH);
+    for (program, args) in [
+        ("udevadm", &["control", "--reload"][..]),
+        ("update-initramfs", &["-u"]),
+    ] {
+        let command = crate::exec::Command::new(program, args, std::time::Duration::from_mins(10));
+        if !crate::exec::Runner::run(&runner, &command).is_ok_and(|out| out.success()) {
+            logger.warn(&format!(
+                "\"{program} {}\" failed; run it by hand.",
+                args.join(" ")
+            ));
+        }
+    }
 }
 
 /// Asks at a terminal what this machine is; `None` without a terminal or
@@ -108,6 +128,9 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
                 services.logger.warn(&warning);
             }
         }
+    }
+    if crate::setup::usb_rule_missing(paths) {
+        services.logger.warn("/etc/multipath.conf allows USB disks, but the udev rule for them is missing: a boot can mount the raw disks instead of the mappings. \"sudo axiom setup\" writes it.");
     }
     if let Some(warning) = crate::borgcheck::old_keys_warning(&services.config) {
         services.logger.warn(&warning);

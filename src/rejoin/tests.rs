@@ -285,15 +285,6 @@ fn at_boot_systemd_mounts_first_so_that_the_mappings_are_waited_for() {
 }
 
 #[test]
-fn the_manual_names_a_usb_disk_before_multipath_asks_for_it() {
-    let manual = include_str!("../../docs/operations.md");
-    let after = manual.split_once("tee /etc/udev/rules.d/").unwrap().1;
-    let name = after.split_whitespace().next().unwrap();
-    assert!(name < "60-multipath.rules", "{name} runs too late");
-    assert!(after.contains("IMPORT{builtin}=\"usb_id\""));
-}
-
-#[test]
 fn the_system_disk_is_left_to_a_restart() {
     let rig = Rig::new();
     let sim = Sim::new();
