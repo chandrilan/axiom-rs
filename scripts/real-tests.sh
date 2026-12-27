@@ -320,11 +320,16 @@ pkill -STOP -f 'borg.* create '
 check "Borg is still reading" pgrep -f 'borg.* create ' >/dev/null
 side=$(docker inspect -f '{{.State.Status}}' side 2>/dev/null)
 check "the service with a snapshot runs meanwhile" is "$side" running
-# `check` reports success to the shell either way: ask again.
-[[ $side == running ]] || { show backup4b 60; docker ps -a --format '        {{.Names}} {{.Status}}'; findmnt -t btrfs; }
 pkill -CONT -f 'borg.* create '
 wait "$pid"; status=$?
-check "the backup succeeds" is "$status" 0 || show backup4b 60
+check "the backup succeeds" is "$status" 0
+# `check` reports success to the shell either way: ask again. The log names
+# why a service had no snapshot or was not started.
+if [[ $side != running ]]; then
+    show backup4b 80
+    grep -h -A0 . /var/log/axiom/axiom.log | grep -i -E 'snapshot|stand|start|stop|pull|image|second|side|/mnt/snap' | tail -n 60 | sed 's/^/        /'
+    find /var/lib/axiom -name "*pending*" -exec cat {} + | sed 's/^/        /'
+fi
 docker compose -f /mnt/snap/two/compose.yml down >/dev/null 2>&1
 cp "$WORK/config.one" /etc/axiom/config.toml
 rm -f /mnt/snap/two/data/big.bin
