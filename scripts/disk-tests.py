@@ -191,8 +191,15 @@ alone() {
   stop_writer; sync; umount $M || { bad "umount"; return; }
   local disk sums=()
   for disk in $A $B; do
-    btrfs device scan --forget >/dev/null 2>&1
-    if ! mount -o ro,degraded,device=$disk $disk /mnt/one; then bad "${disk: -12} cannot be mounted alone"; continue; fi
+    # Another mount of this file system (systemd, seen once in about 1500 runs)
+    # can run in the same moment and makes this one busy: try again.
+    local try mounted=
+    for try in 1 2 3 4 5; do
+      btrfs device scan --forget >/dev/null 2>&1
+      mount -o ro,degraded,device=$disk $disk /mnt/one && { mounted=1; break; }
+      sleep 2
+    done
+    if [ -z "$mounted" ]; then bad "${disk: -12} cannot be mounted alone"; continue; fi
     check "${disk: -12} alone has all $(wc -l <$LOG) files" right /mnt/one
     sums+=("$(cd /mnt/one && md5sum plain $1 | md5sum)")
     umount /mnt/one
