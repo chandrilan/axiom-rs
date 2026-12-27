@@ -205,13 +205,15 @@ after() {
   check "$night: every message was delivered" all_delivered
   check "$night: no lost history, no crash" quiet_log
 }
+# The newest archive; their number says nothing, as pruning keeps one a day.
+newest() { borg list --last 1 --format '{id}' "$REPO"; }
 # The night after, without any disturbance: it needs no help.
 next_night() {
   local before
-  before=$(borg list --short "$REPO" | wc -l)
+  before=$(newest)
   night_starts "$1-next"; night_ends
   check "$night: the night succeeds" test "$night_status" = 0
-  check "$night: it wrote an archive" test "$(borg list --short "$REPO" | wc -l)" -gt "$before"
+  check "$night: it wrote an archive" test "$(newest)" != "$before"
   check "$night: it reported" said "AXIOM nightly run"
   check "$night: the new image runs" test "$(docker exec web cat /version 2>/dev/null)" = "$version"
   after
