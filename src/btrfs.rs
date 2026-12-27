@@ -254,6 +254,8 @@ pub struct Usage {
 
 /// Room a disk should keep for new chunks; a tenth of a small one (V-456).
 const ROOM: u64 = 10 << 30;
+/// Below this a disk takes no new chunk any more (V-467).
+const CHUNK: u64 = 1 << 30;
 
 impl Usage {
     #[must_use]
@@ -292,11 +294,23 @@ impl Usage {
     /// shows free space.
     #[must_use]
     pub fn tight(&self) -> bool {
+        self.lacks(ROOM)
+    }
+
+    /// Btrfs can make no new chunk at all (V-467).
+    #[must_use]
+    pub fn exhausted(&self) -> bool {
+        self.lacks(CHUNK)
+    }
+
+    /// Fewer disks than a new chunk needs have `room` left, or a tenth of
+    /// their size on a small one.
+    fn lacks(&self, room: u64) -> bool {
         let needed = if self.mirrored { 2 } else { 1 };
         let roomy = self
             .disks
             .iter()
-            .filter(|d| d.unallocated >= ROOM.min(d.size / 10))
+            .filter(|d| d.unallocated >= room.min(d.size / 10))
             .count();
         !self.disks.is_empty() && roomy < needed
     }
@@ -542,7 +556,9 @@ mod tests {
         assert_eq!(both.unallocated_text(), "sdb 700GB, sdd 11GB");
         // A mirror needs room on two disks.
         let one = Usage::parse(&(disk("sdb", big, 700 << 30) + &disk("sdd", big, 1 << 30)));
-        assert!(one.tight());
+        assert!(one.tight() && !one.exhausted());
+        let full = Usage::parse(&(disk("sdb", big, 700 << 30) + &disk("sdd", big, 1 << 20)));
+        assert!(full.exhausted());
         let single = |free: u64| {
             Usage::parse(&format!(
                 "/dev/sda2, ID: 1\n   Device size: {}\n   Data,single: 1\n   Unallocated: {free}\n",

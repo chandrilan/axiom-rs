@@ -156,7 +156,8 @@ fn check(
 }
 
 /// The monthly scrub balances a tight file system and reports what stays
-/// tight; only what outlasts that is an alert here (V-456).
+/// tight; only what outlasts that is an alert here (V-456). One that can make
+/// no new chunk is an alert at once (V-467).
 const SPACE_QUIET: i64 = 32 * 86_400;
 
 /// `None` while `btrfs` does not tell; the check `stats` covers a broken one.
@@ -168,7 +169,15 @@ fn space(ctx: &Ctx, mount: &str, key: &str) -> Option<CheckResult> {
     );
     let out = ctx.runner.run(&command).ok().filter(Output::success)?;
     let usage = btrfs::Usage::parse(&out.stdout);
-    Some(if usage.tight() {
+    Some(if usage.exhausted() {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "the Btrfs at {mount} can make no new chunk ({}), writes can fail; btrfs balance start -dusage=75 {mount}; if it stays, delete data or add space",
+                usage.unallocated_text()
+            ),
+        )
+    } else if usage.tight() {
         CheckResult::fail(
             key,
             &format!(

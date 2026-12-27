@@ -3366,6 +3366,33 @@ fn rising_btrfs_counters_fail_until_they_are_accepted() {
 }
 
 #[test]
+fn little_space_waits_for_the_scrub_but_no_space_at_all_does_not() {
+    let b = mirror();
+    let usage = |free: u64| {
+        let disk = |name: &str| {
+            format!(
+                "/dev/{name}, ID: 1\n   Device size: {}\n   Data,RAID1: 1\n   Unallocated: {free}\n\n",
+                2000_u64 << 30
+            )
+        };
+        b.runner.route(
+            "btrfs device usage -b /mnt/data",
+            crate::exec::Output::exited(0, &(disk("sda1") + &disk("sdb1")), ""),
+        );
+    };
+    let key = "btrfs:/mnt/data:space";
+    usage(5 << 30);
+    let little = run_checks(&b, false);
+    assert_eq!(find(&little, key).quiet_for, 32 * 86_400);
+    assert_eq!(find(&little, key).threshold, None);
+    usage(0);
+    let none = run_checks(&b, false);
+    assert!(detail(&none, key).contains("can make no new chunk"));
+    assert_eq!(find(&none, key).quiet_for, 0);
+    assert_eq!(find(&none, key).threshold, Some(1));
+}
+
+#[test]
 fn a_hot_processor_or_disk_is_warned_about() {
     let b = Bench::new();
     let sensor = |chip: &str, name: &str, degrees: u32| {

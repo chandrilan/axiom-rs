@@ -15,6 +15,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Storage:** `axiom setup` writes a second udev rule with `ata_id`, so that a USB disk has its own name and not the one of its enclosure; only where no name in `multipath.conf` changes by it (V-453).
 - **Storage:** every April and October the job `storage-defrag` defragments every Btrfs at night, only while 30 % are free; by hand `axiom storage defrag [--dry-run]` (V-462).
 - **Storage:** every night a read-only snapshot of each subvolume in `SNAPSHOT_PATHS`, kept for 1 to 3 nights (`SNAPSHOT_KEEP_NIGHTS`, default 2); job `data-snapshot`, by hand `axiom storage snapshot` (V-457).
+- **Monitor:** a Btrfs that can make no new chunk at all (less than 1 GiB unallocated on the disks it needs) is an alert at once (V-467).
 
 ### Changed
 
