@@ -139,6 +139,10 @@ jobs:
   scenarios:
     needs: proven
     if: needs.proven.outputs.again == 'true'
+    # The called workflow asks for this in its first job.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/real-tests.yml
 
   publish:
