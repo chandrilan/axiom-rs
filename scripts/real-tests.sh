@@ -318,8 +318,10 @@ for _ in $(seq 2400); do
 done
 pkill -STOP -f 'borg.* create '
 check "Borg is still reading" pgrep -f 'borg.* create ' >/dev/null
-check "the service with a snapshot runs meanwhile" is "$(docker inspect -f '{{.State.Status}}' side)" running ||
-    { show backup4b 60; docker ps -a --format '        {{.Names}} {{.Status}}'; findmnt -t btrfs; }
+side=$(docker inspect -f '{{.State.Status}}' side 2>/dev/null)
+check "the service with a snapshot runs meanwhile" is "$side" running
+# `check` reports success to the shell either way: ask again.
+[[ $side == running ]] || { show backup4b 60; docker ps -a --format '        {{.Names}} {{.Status}}'; findmnt -t btrfs; }
 pkill -CONT -f 'borg.* create '
 wait "$pid"; status=$?
 check "the backup succeeds" is "$status" 0 || show backup4b 60
@@ -350,8 +352,8 @@ sleep 2
 run monitor1 axiom monitor run; run monitor2 axiom monitor run
 run monitorstate axiom monitor status; show monitorstate
 check "the alert names Docker" said "docker daemon"
-check "the containers are no problems of their own" quiet "  - container"
-check "the stacks are no problems of their own" quiet "  - stack"
+check "the containers are no problems of their own" quiet "• Container"
+check "the stacks are no problems of their own" quiet "• Stack"
 systemctl start docker
 check "the service is back with Docker" runs
 
