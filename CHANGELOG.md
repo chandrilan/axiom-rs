@@ -13,6 +13,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **AIO / Backup:** AIO's restore of an archive of AXIOM's own AIO backup failed for an AIO without full-text search; AXIOM now makes the empty volume as AIO does (V-411, found by V-440).
 
+### Internal
+
+- **Tests:** `scripts/aio-test.sh` (workflow `aio tests`) backs a real Nextcloud AIO up with AXIOM and restores it with AIO's restore (V-440).
+
 ## 0.30.0 (2026-12-27)
 
 ### Before the update
