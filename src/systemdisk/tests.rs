@@ -282,6 +282,24 @@ fn a_copy_is_complete_only_with_its_list() {
 }
 
 #[test]
+fn a_file_of_a_copy_is_read_from_the_part_of_its_subvolume() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |list: &str| std::fs::write(dir.path().join("manifest.json"), list).unwrap();
+    write(r#"[{"name":"root","at":"/"}]"#);
+    assert_eq!(
+        restore::in_copy(dir.path(), layout::FILE).unwrap(),
+        dir.path().join("root").join(layout::FILE)
+    );
+    write(
+        r#"[{"name":"root","at":"/"},{"name":"s1","at":"/var"},{"name":"s2","at":"/var/lib/axiom"}]"#,
+    );
+    assert_eq!(
+        restore::in_copy(dir.path(), layout::FILE).unwrap(),
+        dir.path().join("s2/system-layout.json")
+    );
+}
+
+#[test]
 fn without_btrfs_below_the_system_no_copy_is_made() {
     let bench = Bench::new();
     machine(

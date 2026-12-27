@@ -8,6 +8,10 @@ total loss, once from Borg with the data disk left, and once from the copy on
 the data disk (V-421). Before that the running server goes back to a system
 snapshot (V-397).
 
+A second server has more subvolumes, as a converted installation does (V-455):
+`@docker`, `@containerd`, `@axiom`, `@log`, `@swap`. It goes back to a snapshot
+and is restored after a total loss and from the copy.
+
 Needs root (loop mount, chroot), qemu-system-x86, qemu-utils, ovmf, fdisk,
 and /dev/kvm to be quick (without it an hour or more).
 
@@ -67,9 +71,21 @@ TimeoutStartSec=infinity
 WantedBy=multi-user.target
 """
 
-# The role of a machine is the serial number of its mainboard.
+# What a converted installation mounts beside `@` and `@home` (V-455).
+MORE = {
+    "@docker": "/var/lib/docker",
+    "@containerd": "/var/lib/containerd",
+    "@axiom": "/var/lib/axiom",
+    "@log": "/var/log",
+    "@swap": "/swap",
+}
+
+# The role of a machine is the serial number of its mainboard; `.more` behind it
+# names the server with more subvolumes.
 GUEST = r"""#!/bin/bash
 ROLE=$(cat /sys/class/dmi/id/product_serial)
+MORE=
+case $ROLE in *.more) ROLE=${ROLE%.more} MORE="@MORE@" ;; esac
 export BORG_PASSPHRASE=throwaway PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ok() { echo "OK $*"; }
 bad() { echo "FAIL $*"; }
@@ -79,13 +95,15 @@ note() { echo "NOTE [$(cut -d. -f1 /proc/uptime)s] $*"; }
 show() { sed 's/^/NOTE /'; }
 # run TEXT COMMAND...: shows the output only when it fails.
 run() { local text=$1; shift; if "$@" >/tmp/run.log 2>&1; then ok "$text"; else bad "$text"; tail -n 30 /tmp/run.log | show; fi; }
+# Every subvolume of MORE is mounted where it belongs.
+subvolumes() { local part; for part in $MORE; do findmnt -no SOURCE ${part#*:} | grep -q "\[/${part%:*}\]" || return 1; done; }
 done_() { echo DONE; sync; systemctl poweroff --no-block; exit 0; }
 PART_ESP=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 PART_LINUX=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 DATA=/mnt/data-raid BACKUP=/mnt/data-backup SUMS=/mnt/data-backup/sums
 
 # Files whose content must come back.
-files() { find /etc/marker /root/marker /home/someone /opt/docker/web /var/lib/marker /var/lib/machines-test $DATA/photos -type f -print0 | sort -z | xargs -0 md5sum; }
+files() { find /etc/marker /root/marker /var/lib/axiom/marker /home/someone /opt/docker/web /var/lib/marker /var/lib/machines-test $DATA/photos -type f -print0 | sort -z | xargs -0 md5sum; }
 
 case $ROLE in
 build)
@@ -97,6 +115,11 @@ build)
   udevadm settle
   mkdir -p /mnt/new && mount /dev/vdb2 /mnt/new && btrfs subvolume create /mnt/new/@ >/dev/null && btrfs subvolume create /mnt/new/@home >/dev/null && umount /mnt/new
   mount -o subvol=@ /dev/vdb2 /mnt/new && mkdir /mnt/new/home && mount -o subvol=@home /dev/vdb2 /mnt/new/home
+  mount -o subvolid=5 /dev/vdb2 /mnt/top --mkdir
+  for part in $MORE; do
+    btrfs subvolume create /mnt/top/${part%:*} >/dev/null && mount --mkdir -o subvol=${part%:*} /dev/vdb2 /mnt/new${part#*:} || bad "the subvolume ${part%:*}"
+  done
+  umount /mnt/top
   note "copying the system"
   run "the system is copied" cp -ax / /mnt/new/
   rm -rf /mnt/new/mnt/new
@@ -110,6 +133,7 @@ UUID=$(id /dev/vdb1) /boot/efi vfat umask=0077 0 1
 UUID=$(id /dev/vdc) $BACKUP ext4 defaults,nofail 0 2
 UUID=$(id /dev/vdd) $DATA btrfs defaults,nofail 0 0
 FSTAB
+  for part in $MORE; do echo "UUID=$(id /dev/vdb2) ${part#*:} btrfs defaults,subvol=${part%:*} 0 0" >>/mnt/new/etc/fstab; done
   for d in dev sys; do mount --rbind /$d /mnt/new/$d; mount --make-rslave /mnt/new/$d; done
   mount -t proc proc /mnt/new/proc; mount -t tmpfs tmpfs /mnt/new/run
   note "boot loader"
@@ -122,11 +146,12 @@ server)
   # The life of the server before it is lost.
   check "it runs on the subvolume @" grep -q '\[/@\]' <(findmnt -no SOURCE /)
   check "the disks are mounted" bash -c "findmnt -n $DATA >/dev/null && findmnt -n $BACKUP >/dev/null"
-  btrfs subvolume create /swap >/dev/null && btrfs filesystem mkswapfile --size 64m /swap/file >/dev/null && swapon /swap/file && echo "/swap/file none swap sw 0 0" >>/etc/fstab || bad swapfile
+  check "the subvolumes of this server are mounted" subvolumes
+  { [ -n "$MORE" ] || btrfs subvolume create /swap >/dev/null; } && btrfs filesystem mkswapfile --size 64m /swap/file >/dev/null && swapon /swap/file && echo "/swap/file none swap sw 0 0" >>/etc/fstab || bad swapfile
   btrfs subvolume create /var/lib/machines-test >/dev/null
-  mkdir -p /etc/axiom /home/someone /opt/docker/web/data $DATA/photos /var/log/own/deep
+  mkdir -p /etc/axiom /home/someone /opt/docker/web/data $DATA/photos /var/log/own/deep /var/lib/axiom
   chown 33:33 /var/log/own
-  for f in /etc/marker /root/marker /home/someone/a /opt/docker/web/compose.yml /opt/docker/web/data/b /var/lib/marker /var/lib/machines-test/c $DATA/photos/d; do head -c 200000 /dev/urandom >$f; done
+  for f in /etc/marker /root/marker /var/lib/axiom/marker /home/someone/a /opt/docker/web/compose.yml /opt/docker/web/data/b /var/lib/marker /var/lib/machines-test/c $DATA/photos/d; do head -c 200000 /dev/urandom >$f; done
   chown -R 1234:1234 /home/someone
   printf 'services:\n  web:\n    image: x\n' >/opt/docker/web/compose.yml
   files >$SUMS
@@ -164,6 +189,7 @@ rollback)
 check-rollback)
   check "it runs on the subvolume @" grep -q '\[/@\]' <(findmnt -no SOURCE /)
   check "the system is the old one" grep -q old /etc/marker.system
+  check "the subvolumes of this server are mounted" subvolumes
   check "data of a service is kept" grep -q new /opt/docker/web/data/after
   check "data of Docker is kept" grep -q new /var/lib/docker/after
   check "the nested subvolume is one still" btrfs subvolume show /var/lib/machines-test
@@ -202,6 +228,8 @@ check-total|check-disk-only|check-from-copy)
   # The restored disk, started by the firmware alone.
   check "it runs on the subvolume @" grep -q '\[/@\]' <(findmnt -no SOURCE /)
   check "/home is the subvolume @home" grep -q '\[/@home\]' <(findmnt -no SOURCE /home)
+  check "the subvolumes of this server are mounted" subvolumes
+  [ -z "$MORE" ] || check "Docker's folders keep their mode" test "$(stat -c %a /var/lib/docker /var/lib/containerd | tr '\n' ' ')" = "710 711 "
   check "the data disk is mounted" findmnt -n $DATA
   check "the backup disk is mounted" findmnt -n $BACKUP
   check "the EFI partition is mounted" findmnt -n /boot/efi
@@ -278,7 +306,7 @@ def prepare(work, axiom):
         root.write("usr/local/bin/docker", disks.DOCKER, 0o755)
         root.write("usr/bin/mail", disks.MAIL, 0o755)
         root.write("etc/systemd/system/guest.service", UNIT)
-        root.write("root/guest.sh", GUEST, 0o755)
+        root.write("root/guest.sh", GUEST.replace("@MORE@", " ".join(f"{k}:{v}" for k, v in MORE.items())), 0o755)
         for unit in disks.QUIET:
             target = f"{root.dir}/etc/systemd/system/{unit}"
             if not os.path.lexists(target):
@@ -365,33 +393,44 @@ def main():
         sh("cp", "--sparse=always", source, path(name))
         return path(name)
 
-    try:
+    def server_and_losses(more):
+        """A server, its way back to a snapshot and its losses."""
+
+        def run(role, drives, **options):
+            boot(work, role + more, drives, **options)
+
         server, backup, data = empty("server.img", "6G"), empty("backup.img", "3G"), empty("data.img", "4G")
-        boot(work, "build", [server, backup, data], live=live())
-        boot(work, "server", [server, backup, data])
+        run("build", [server, backup, data], live=live())
+        run("server", [server, backup, data])
         # The way back to a snapshot, on copies.
         disks_of = [copy(server, "rollback.img"), copy(backup, "backup-rollback.img"), copy(data, "data-rollback.img")]
-        boot(work, "rollback", disks_of)
-        boot(work, "check-rollback", disks_of)
+        run("rollback", disks_of)
+        run("check-rollback", disks_of)
         # The system disk and the data disk are gone, the backup disk is left.
         target, new_data = empty("total.img", "7G"), empty("new-data.img", "4G")
         kept = copy(backup, "backup-total.img")
-        boot(work, "total", [target, kept, new_data], live=live())
-        boot(work, "check-total", [target, kept, new_data])
-        # Only the system disk is gone.
-        target = empty("disk-only.img", "7G")
-        kept, old_data = copy(backup, "backup-disk.img"), copy(data, "data-disk.img")
-        boot(work, "disk-only", [target, kept, old_data], live=live())
-        boot(work, "check-disk-only", [target, kept, old_data])
+        run("total", [target, kept, new_data], live=live())
+        run("check-total", [target, kept, new_data])
+        # Only the system disk is gone. The way through Borg is the same as
+        # above, so the second server leaves it out.
+        if not more:
+            target = empty("disk-only.img", "7G")
+            kept, old_data = copy(backup, "backup-disk.img"), copy(data, "data-disk.img")
+            run("disk-only", [target, kept, old_data], live=live())
+            run("check-disk-only", [target, kept, old_data])
         # The same from the copy on the data disk, without the repository.
         target = empty("from-copy.img", "7G")
         kept, old_data = copy(backup, "backup-copy.img"), copy(data, "data-copy.img")
-        boot(work, "from-copy", [target, kept, old_data], live=live())
-        boot(work, "check-from-copy", [target, kept, old_data])
+        run("from-copy", [target, kept, old_data], live=live())
+        run("check-from-copy", [target, kept, old_data])
+
+    try:
+        server_and_losses("")
+        server_and_losses(".more")
     except Failed as failed:
         print(f"FAIL  {failed}")
         sys.exit(1)
-    print("ok    the server came back")
+    print("ok    both servers came back")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 
 - **Removed:** the copy of a system disk without Btrfs and the switch `BACKUP_SNAPSHOT`; what has no snapshot is read while its services stand (V-389).
+- **Tests:** `restore-tests` also runs a server with the subvolumes `@docker`, `@containerd`, `@axiom`, `@log` and `@swap` (V-455).
+
+### Fixed
+
+- **Restore:** `axiom restore system --copy` finds the record of the system disk also where `/var/lib/axiom` is a subvolume of its own; before, it stopped before anything was written (V-455).
 
 ## 0.29.0 (2026-12-27)
 

@@ -485,7 +485,7 @@ impl Restore<'_> {
         let (repository, state) = match &self.request.source {
             Source::Repository { repository, state } => (repository, state),
             Source::Copy(copy) => {
-                let file = copy_set(copy)?.join("root").join(layout::FILE);
+                let file = in_copy(&copy_set(copy)?, layout::FILE)?;
                 let text = std::fs::read_to_string(&file)
                     .map_err(|e| Error::failure(format!("{}: {e}", file.display())))?;
                 return Ok((Layout::parse(&text)?, Vec::new()));
@@ -938,6 +938,21 @@ impl Restore<'_> {
         self.finish(&layout, &disks, &target)?;
         self.boot_loader(&layout, &target)
     }
+}
+
+/// Where the copy `set` holds the file `path` of the old system: in the part
+/// of the innermost subvolume above it (V-455).
+///
+/// # Errors
+/// The list of the parts is unreadable.
+pub fn in_copy(set: &Path, path: &str) -> Result<PathBuf> {
+    let path = Path::new("/").join(path);
+    Part::read(set)?
+        .iter()
+        .filter_map(|part| Some((part, path.strip_prefix(&part.at).ok()?)))
+        .max_by_key(|(part, _)| part.at.len())
+        .map(|(part, rest)| set.join(&part.name).join(rest))
+        .ok_or_else(|| Error::failure(format!("{} has no part for /.", set.display())))
 }
 
 /// `path` of the old system below `target`.
