@@ -89,7 +89,7 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 Four parts form one sequence, not a set of independent functions:
 
 1. **Definition.** `services.toml` is the only source: per service a name, optionally a Compose project, paths, `needs`. `lists::read_config` derives the backup targets and the start order of the Compose files from it; all other parts read only these derived lists (`lists::entries`, `lists::service_defs_of`), nobody knows a second definition.
-2. **Sequence.** `backup::Lists::groups` builds groups from `needs`. Per group: stop, save one archive per service, start. An error of one service does not stop the others, and the service is started again.
+2. **Sequence.** `backup::Lists::groups` builds groups from `needs`. All groups stop, a snapshot of each is taken, all start; then one archive per service is made from the snapshots (a group without a snapshot stands until its archives are there). An error of one service does not stop the others, and the service is started again.
 3. **State.** The plan (`backup-services`) records for each Compose file how far it is (`found` … `started`), before and after each action; it is the only truth about what must be started again after a crash (boot recovery). It uses the same names as the definition.
 4. **Check.** The expected archives follow from the definition; after the run the manifest `last-backup-archives` records what was saved, a missing or empty archive is an incident, and the monitor checks `backup:archives`. Retention works per backup state (all archives of a run stay or go together).
 

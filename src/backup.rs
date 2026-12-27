@@ -691,30 +691,52 @@ impl<'a> Backup<'a> {
 
     fn start_or_fail(
         &mut self,
-        group: &Group,
+        files: &[String],
         reason: &str,
     ) -> std::result::Result<(), RunFailure> {
-        if self.services.start_files(&group.compose) {
+        if self.services.start_files(files) {
             return Ok(());
         }
         self.incident(reason);
         Err(self.fail(Error::failure(reason)))
     }
 
-    /// Starts a group whose snapshot is taken. With a pulled update it starts
-    /// with the old images (V-459); `false`: that is not possible, the group
-    /// stands while Borg reads (V-212).
-    fn start_after_snapshot(&mut self, group: &Group) -> std::result::Result<bool, RunFailure> {
+    /// Starts every group whose snapshot is taken. With a pulled update they
+    /// start with the old images (V-459); where those cannot be held, the
+    /// group loses its snapshot and stands while Borg reads (V-212).
+    fn start_after_snapshots(
+        &mut self,
+        groups: &[Group],
+        views: &mut [Option<snapshot::View>],
+    ) -> std::result::Result<(), RunFailure> {
         const REASON: &str = "A service did not start again after its snapshot.";
+        let files = |views: &[Option<snapshot::View>]| -> Vec<String> {
+            groups
+                .iter()
+                .zip(views)
+                .filter(|(_, view)| view.is_some())
+                .flat_map(|(group, _)| group.compose.iter().cloned())
+                .collect()
+        };
         let (env, now) = (self.env, (self.clock)());
-        if !crate::updates::containers::has_pulled(env, &group.compose, now) {
-            self.start_or_fail(group, REASON)?;
-            return Ok(true);
+        let started = files(views);
+        if crate::updates::containers::has_pulled(env, &started, now) {
+            let done =
+                crate::updates::containers::start_with_old_images(env, &started, now, || {
+                    self.start_or_fail(&started, REASON)
+                });
+            if let Some(done) = done {
+                return done;
+            }
+            for (group, view) in groups.iter().zip(views.iter_mut()) {
+                if crate::updates::containers::has_pulled(env, &group.compose, now)
+                    && let Some(mut view) = view.take()
+                {
+                    self.remove_snapshots(&mut view);
+                }
+            }
         }
-        crate::updates::containers::start_with_old_images(env, &group.compose, now, || {
-            self.start_or_fail(group, REASON)
-        })
-        .map_or(Ok(false), |started| started.map(|()| true))
+        self.start_or_fail(&files(views), REASON)
     }
 
     /// Snapshots an interrupted run left behind.
@@ -733,11 +755,12 @@ impl<'a> Backup<'a> {
     }
 
     /// The snapshots of a stopped group; `None`: Borg reads it as it stands.
-    fn snapshot_group(&self, group: &Group) -> Option<snapshot::View> {
+    fn snapshot_group(&self, group: &Group, n: usize) -> Option<snapshot::View> {
         let taken =
             snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
                 let parts = group_parts(&layout, group)?;
-                snapshot::View::take(&layout, &parts.pieces, self.run_id())
+                // The snapshots of all groups exist side by side.
+                snapshot::View::take(&layout, &parts.pieces, &format!("{}-{n}", self.run_id()))
             });
         match taken {
             Ok(view) => Some(view),
@@ -1402,18 +1425,24 @@ impl<'a> Backup<'a> {
         } else {
             None
         };
-        for group in self.lists.groups() {
-            self.stop_or_abort(&group)?;
+        // V-458: all services stop, all snapshots are taken, all start again.
+        let groups = self.lists.groups();
+        for group in &groups {
+            self.stop_or_abort(group)?;
+        }
+        let mut views: Vec<Option<snapshot::View>> = groups
+            .iter()
+            .enumerate()
+            .map(|(n, group)| self.snapshot_group(group, n))
+            .collect();
+        self.start_after_snapshots(&groups, &mut views)?;
+        // Whoever still stands comes first, so that it is back early.
+        let mut order: Vec<usize> = (0..groups.len()).collect();
+        order.sort_by_key(|&n| views[n].is_some());
+        for (done, &n) in order.iter().enumerate() {
+            let group = &groups[n];
             let before = critical.len();
-            let mut snapshots = self.snapshot_group(&group);
-            if snapshots.is_some() {
-                // V-096: the snapshot holds the data, the services go on.
-                if !self.start_after_snapshot(&group)?
-                    && let Some(mut view) = snapshots.take()
-                {
-                    self.remove_snapshots(&mut view);
-                }
-            }
+            let mut snapshots = views[n].take();
             if let Some(view) = &snapshots {
                 self.view = Some((view.binds.clone(), PathBuf::from("/")));
             }
@@ -1441,12 +1470,23 @@ impl<'a> Backup<'a> {
             }
             if !on_snapshot {
                 let reason = "Borg create finished, but service restoration was incomplete.";
-                self.start_or_fail(&group, reason)?;
+                self.start_or_fail(&group.compose, reason)?;
             }
             // A failure of one service must not stop the others (V-149),
             // unless the repository itself no longer answers: then nothing
             // more is stopped for nothing.
             if critical.len() > before && !self.borg_words(INFO_LIMIT, &["info"]).success() {
+                for &later in &order[done + 1..] {
+                    // What still stands comes back without its new image.
+                    match views[later].take() {
+                        Some(mut view) => self.remove_snapshots(&mut view),
+                        None => crate::updates::containers::hold_old_images(
+                            self.env,
+                            &groups[later].compose,
+                            (self.clock)(),
+                        ),
+                    }
+                }
                 created.extend(aio_made);
                 self.record_archive_facts(&created);
                 self.confirm_archives(&created);

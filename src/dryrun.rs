@@ -385,49 +385,63 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
     }
     let groups = lists.groups();
     let total = groups.len();
-    for (n, group) in groups.iter().enumerate() {
-        let plain = facts.services.is_empty();
-        let place = if plain {
+    // V-458: all stop, all snapshots are taken, all start; Borg reads after.
+    let plain = facts.services.is_empty();
+    let place = |n: usize| {
+        if plain {
             String::new()
         } else {
             format!("group {}/{total}: ", n + 1)
-        };
-        let taken = snapshots.groups.get(n);
+        }
+    };
+    let taken = |n: usize| snapshots.groups.get(n);
+    let held = |n: usize| matches!(taken(n), Some(Ok(())));
+    let starts = |group: &crate::backup::Group| !group.compose.is_empty() || plain;
+    let start = |n: usize, group: &crate::backup::Group| {
+        if plain {
+            "restore the services in list order and wait until they run".to_owned()
+        } else {
+            format!(
+                "{}start in list order ({}) and wait until they run",
+                place(n),
+                names(&group.compose)
+            )
+        }
+    };
+    for (n, group) in groups.iter().enumerate() {
         if !group.compose.is_empty() {
             steps.push(if plain {
                 format!("stop them in reverse order ({})", names(&reversed(compose)))
             } else {
                 format!(
-                    "{place}stop in reverse order ({})",
+                    "{}stop in reverse order ({})",
+                    place(n),
                     names(&reversed(&group.compose))
                 )
             });
         } else if !plain {
-            steps.push(format!("{place}nothing is stopped"));
+            steps.push(format!("{}nothing is stopped", place(n)));
         }
-        let start = if plain {
-            "restore the services in list order and wait until they run".to_owned()
-        } else {
-            format!(
-                "{place}start in list order ({}) and wait until they run",
-                names(&group.compose)
-            )
-        };
-        let starts = !group.compose.is_empty() || plain;
-        if let Some(Ok(())) = taken {
-            steps.push(format!("{place}take the snapshot"));
-            if starts {
-                steps.push(format!("{start}; Borg reads afterwards"));
+    }
+    for n in (0..total).filter(|&n| held(n)) {
+        steps.push(format!("{}take the snapshot", place(n)));
+    }
+    for (n, group) in groups.iter().enumerate() {
+        if held(n) && starts(group) {
+            steps.push(format!("{}; Borg reads afterwards", start(n, group)));
+        }
+    }
+    let mut order: Vec<usize> = (0..total).collect();
+    order.sort_by_key(|&n| held(n));
+    for n in order {
+        let group = &groups[n];
+        let waits = match taken(n) {
+            Some(Err(reason)) if starts(group) => {
+                format!(" (the services wait for Borg: {reason})")
             }
-        }
-        let waits = match taken {
-            Some(Err(reason)) if starts => format!(" (the services wait for Borg: {reason})"),
             _ => String::new(),
         };
-        let from = match taken {
-            Some(Ok(())) => " from the snapshot",
-            _ => "",
-        };
+        let from = if held(n) { " from the snapshot" } else { "" };
         if plain {
             steps.push(format!(
                 "borg create for the targets ({}){from}{waits}",
@@ -446,13 +460,14 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
                     &archive.name
                 };
                 steps.push(format!(
-                    "{place}borg create archive '{name}' for {}{left_out}{from}{waits}",
+                    "{}borg create archive '{name}' for {}{left_out}{from}{waits}",
+                    place(n),
                     names(&archive.paths)
                 ));
             }
         }
-        if starts && !matches!(taken, Some(Ok(()))) {
-            steps.push(start);
+        if starts(group) && !held(n) {
+            steps.push(start(n, group));
         }
     }
     let (daily, monthly) = facts.keep;

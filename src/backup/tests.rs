@@ -1044,7 +1044,7 @@ fn a_repository_that_stops_answering_after_a_failure_ends_the_night_at_once() {
 }
 
 #[test]
-fn each_group_is_stopped_saved_and_started_on_its_own_with_its_own_archive_series() {
+fn all_groups_stop_together_and_each_keeps_its_own_archive_series() {
     let mut w = World::new();
     w.lists.targets = vec!["/etc".to_owned(), "/home".to_owned()];
     w.lists.services = vec![
@@ -1071,17 +1071,13 @@ fn each_group_is_stopped_saved_and_started_on_its_own_with_its_own_archive_serie
     assert!(creates[1].contains("-chat /home/chat"), "{creates:?}");
     assert!(creates[2].contains("-rest /etc /home"), "{creates:?}");
     assert!(creates[2].contains("--exclude pp:/home/db"), "{creates:?}");
-    // The second project keeps running while the first one is saved.
+    // V-458: all projects stand before the first archive is made.
     let first_create = calls
         .iter()
         .position(|c| c.starts_with("borg create"))
         .unwrap();
     assert!(at(&format!("-f {COMPOSE_A} down --timeout 300")) < first_create);
-    assert!(
-        calls[..first_create]
-            .iter()
-            .all(|c| !c.contains(&format!("-f {COMPOSE_B} down --timeout 300")))
-    );
+    assert!(at(&format!("-f {COMPOSE_B} down --timeout 300")) < first_create);
     // With services the retention works per backup state (V-141).
     assert!(
         calls.iter().all(|c| !c.starts_with("borg prune")),
@@ -1357,7 +1353,10 @@ fn on_btrfs_borg_reads_a_snapshot_while_the_services_run_again() {
         .strip_prefix("/")
         .map(|d| root.join(d).join(snapshot::FOLDER).join("run-0"))
         .unwrap();
-    for (from, to, run) in [("/", &system, "-system-0"), (data.as_str(), &service, "-0")] {
+    for (from, to, run) in [
+        ("/", &system, "-system-0"),
+        (data.as_str(), &service, "-0-0"),
+    ] {
         let to = to
             .display()
             .to_string()
