@@ -2906,3 +2906,44 @@ fn a_group_with_a_pulled_update_starts_with_its_old_images_and_keeps_the_new_one
     let env = failing.env(failing.bench.runner.as_ref());
     assert!(containers::start_with_old_images(&env, &files, NOW, || ()).is_none());
 }
+
+#[test]
+fn only_an_image_that_was_really_pulled_is_held_or_counted() {
+    // Incident 2026-12-27: the record holds every running container, so every
+    // group counted as updated and stood while Borg read.
+    let rig = Rig::new();
+    let r = &rig.bench.runner;
+    let old = format!("sha256:{}", "a".repeat(64));
+    let new = format!("sha256:{}", "b".repeat(64));
+    let pinned = "redis:7@sha256:0123";
+    rig.bench.write(
+        "var/lib/axiom/image-pending.tsv",
+        &format!(
+            "# pulled {NOW}\nweb\timg:1\t{old}\t/srv/a/compose.yml\tweb\ta\ndb\t{pinned}\t{old}\t/srv/b/compose.yml\tdb\tb\n"
+        ),
+    );
+    answer(r, "docker image inspect --format {{.Id}} img:1", 0, &new);
+    answer(
+        r,
+        &format!("docker image inspect --format {{{{.Id}}}} {pinned}"),
+        0,
+        &old,
+    );
+    answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+    answer(r, &format!("docker tag {new} img:1"), 0, "");
+    let env = rig.env(r.as_ref());
+    let updated = ["/srv/a/compose.yml".to_owned()];
+    let unchanged = ["/srv/b/compose.yml".to_owned()];
+    assert!(containers::has_pulled(&env, &updated, NOW));
+    assert!(!containers::has_pulled(&env, &unchanged, NOW));
+    // Together they are held: the unchanged one needs no tag.
+    let both = [updated[0].clone(), unchanged[0].clone()];
+    assert!(containers::start_with_old_images(&env, &both, NOW, || ()).is_some());
+    let calls = rig.calls();
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with("docker tag ") && c.contains("redis")),
+        "{calls:?}"
+    );
+}

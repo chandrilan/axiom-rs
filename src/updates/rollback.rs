@@ -505,14 +505,34 @@ impl<'a> Rollback<'a> {
         found
     }
 
-    /// Whether the loaded record holds a pulled image for one of these files.
+    /// The recorded containers of these files whose reference no longer points
+    /// to the image they ran: name, reference and the image it points to now
+    /// (`None`: Docker did not say). The record holds every running container,
+    /// so only these have a pulled image.
+    fn moved(&self, files: &[String]) -> Vec<(String, String, Option<String>)> {
+        if !self.active {
+            return Vec::new();
+        }
+        let mut now: BTreeMap<&str, Option<String>> = BTreeMap::new();
+        self.before
+            .iter()
+            .filter(|(_, seen)| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
+            .filter_map(|(name, seen)| {
+                let id = now.entry(&seen.reference).or_insert_with(|| {
+                    let args = ["image", "inspect", "--format", "{{.Id}}", &seen.reference];
+                    let id = self.run(TAG_LIMIT, &args)?.stdout.trim().to_owned();
+                    (!id.is_empty()).then_some(id)
+                });
+                (id.as_deref() != Some(seen.id.as_str()))
+                    .then(|| (name.clone(), seen.reference.clone(), id.clone()))
+            })
+            .collect()
+    }
+
+    /// Whether an image was pulled for one of these files that it does not run.
     #[must_use]
     pub fn touches(&self, files: &[String]) -> bool {
-        self.active
-            && self
-                .before
-                .values()
-                .any(|seen| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
+        !self.moved(files).is_empty()
     }
 
     /// V-459: points the references of these files back to the old images for
@@ -520,31 +540,15 @@ impl<'a> Rollback<'a> {
     /// Returns what [`Self::release`] needs to point them to the pulled images
     /// again; `None` if not every one could be held, then nothing is changed.
     pub fn hold_for_start(&mut self, files: &[String]) -> Option<Vec<(String, String)>> {
-        let wanted: Vec<String> = self
-            .before
-            .values()
-            .filter(|seen| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
-            .map(|seen| seen.reference.clone())
-            .collect();
-        let mut pulled = Vec::new();
-        for reference in wanted {
-            if pulled.iter().any(|(r, _)| *r == reference) {
-                continue;
+        let moved = self.moved(files);
+        let mut pulled: Vec<(String, String)> = Vec::new();
+        for (_, reference, id) in &moved {
+            let id = id.clone()?;
+            if !pulled.iter().any(|(r, _)| r == reference) {
+                pulled.push((reference.clone(), id));
             }
-            let args = ["image", "inspect", "--format", "{{.Id}}", &reference];
-            let id = self.run(TAG_LIMIT, &args)?.stdout.trim().to_owned();
-            if id.is_empty() {
-                return None;
-            }
-            pulled.push((reference, id));
         }
-        let held = self.hold_old(files);
-        let all = self
-            .before
-            .values()
-            .filter(|seen| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
-            .count();
-        if held.len() < all {
+        if self.tag_old(&moved).len() < moved.len() {
             self.release(&pulled);
             return None;
         }
@@ -568,24 +572,20 @@ impl<'a> Rollback<'a> {
     /// containers. The record of the pull must be loaded. Returns the
     /// containers held back.
     pub fn hold_old(&mut self, files: &[String]) -> Vec<String> {
+        self.tag_old(&self.moved(files))
+    }
+
+    /// Points these references to their `candidate` tags; the names it worked for.
+    fn tag_old(&self, moved: &[(String, String, Option<String>)]) -> Vec<String> {
         let mut held = Vec::new();
-        if !self.active {
-            return held;
-        }
-        let todo: Vec<(String, String)> = self
-            .before
-            .iter()
-            .filter(|(_, seen)| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
-            .map(|(name, seen)| (name.clone(), seen.reference.clone()))
-            .collect();
-        for (name, reference) in todo {
-            let candidate = format!("{}:candidate", repository(&name));
+        for (name, reference, _) in moved {
+            let candidate = format!("{}:candidate", repository(name));
             if !reference.is_empty()
                 && self
-                    .run(TAG_LIMIT, &["tag", &candidate, &reference])
+                    .run(TAG_LIMIT, &["tag", &candidate, reference])
                     .is_some()
             {
-                held.push(name);
+                held.push(name.clone());
             }
         }
         held
