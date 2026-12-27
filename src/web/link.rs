@@ -41,7 +41,7 @@ fn place(causes: &Causes, subject: &str) -> String {
         "system"
     } else if has(&["service", "container", "docker", "endpoint"]) {
         "live"
-    } else if has(&["backup", "borg", "timeshift", "offsite", "restore", "pull"]) {
+    } else if has(&["backup", "borg", "snapshot", "offsite", "restore", "pull"]) {
         "backup"
     } else if has(&["storage", "disk", "health", "smart"]) {
         "storage"

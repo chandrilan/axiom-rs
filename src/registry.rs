@@ -87,8 +87,8 @@ pub const ITEMS: &[Item] = &[
     item(
         "last-successful-snapshot",
         State,
-        "timeshift",
-        "name and time of the last checked snapshot (the monitor reads it in Btrfs mode)",
+        "systemsnap",
+        "name and time of the last system snapshot (read by the monitor and the night)",
     ),
     item(
         "btrfs-rejoin",
@@ -474,24 +474,6 @@ pub const ITEMS: &[Item] = &[
         State,
         "borgcheck",
         "result of the last check of one Borg repository",
-    ),
-    item(
-        "timeshift.json.*",
-        State,
-        "timeshift",
-        "copy of timeshift.json made by 'timeshift setup'",
-    ),
-    item(
-        "timeshift-hourly.*",
-        State,
-        "timeshift",
-        "copy of a Timeshift cron file made by 'timeshift setup'",
-    ),
-    item(
-        "timeshift-boot.*",
-        State,
-        "timeshift",
-        "copy of a Timeshift cron file made by 'timeshift setup'",
     ),
     item(
         "web",

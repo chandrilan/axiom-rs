@@ -339,30 +339,6 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom snapshot list"]
     ),
     command!(
-        "timeshift",
-        "BACKUP AND SNAPSHOTS",
-        SERVER,
-        "Timeshift snapshots (no Btrfs on /)",
-        [
-            ("", "Same as 'timeshift status'"),
-            ("status", "Device, snapshots and deviations"),
-            ("snapshot", "Create a snapshot now and prune old ones"),
-            (
-                "remove-incomplete NAME",
-                "Remove a directory without info.json (a crashed run); only the one you name"
-            ),
-            (
-                "setup [--dry-run]",
-                "Configure Timeshift the way AXIOM needs it"
-            ),
-            (
-                "setup --restore FILE",
-                "Restore a saved Timeshift configuration"
-            )
-        ],
-        ["sudo axiom timeshift status"]
-    ),
-    command!(
         "storage",
         "SECOND COPY (offsite)",
         PI,

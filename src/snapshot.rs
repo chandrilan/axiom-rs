@@ -324,13 +324,12 @@ fn join(base: &Path, rest: &Path) -> PathBuf {
     }
 }
 
-/// Snapshots of AXIOM and of Timeshift are no data.
+/// Snapshots are no data.
 pub(crate) fn is_snapshot(path: &Path) -> bool {
     path.components().any(|c| {
         let name = c.as_os_str();
         name == FOLDER
             || name == KEPT
-            || name == "timeshift-btrfs"
             || name == crate::systemdisk::copy::FOLDER
             || name == crate::systemdisk::copy::SOURCE
     })

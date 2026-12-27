@@ -68,7 +68,6 @@ pub mod systemdisk;
 pub mod systemsnap;
 pub mod tick;
 pub mod timefmt;
-pub mod timeshift;
 pub mod ui;
 pub mod units;
 pub mod updates;

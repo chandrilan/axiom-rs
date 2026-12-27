@@ -249,7 +249,7 @@ mod tests {
         assert!(!needs_alert(&job, false, 0, 0), "a person sees the error");
         assert!(!needs_alert(&["backup", "run", "--dry-run"], true, 0, 0));
         assert!(!needs_alert(&["status"], true, 0, 0), "not a job");
-        assert!(!needs_alert(&["timeshift", "status"], true, 0, 0));
+        assert!(!needs_alert(&["snapshot", "list"], true, 0, 0));
         assert!(!needs_alert(&["help"], true, 0, 0));
         for words in [
             vec!["nightly"],
@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn a_command_of_the_other_machine_says_so_and_the_help_follows_the_role() {
         let storage = "ROLES = [\"storage-node\"]\n";
-        let (code, _, err) = run_args_with(&["timeshift", "status"], storage);
+        let (code, _, err) = run_args_with(&["snapshot", "list"], storage);
         assert_eq!(code, 2);
         assert!(
             err.contains("storage-node") && err.contains("does not exist"),
@@ -412,11 +412,11 @@ mod tests {
         assert_eq!(code, 2, "{err}");
         let (_, out, _) = run_args_with(&["help"], storage);
         assert!(
-            out.contains("storage") && !out.contains("timeshift"),
+            out.contains("storage") && !out.contains("snapshot list"),
             "{out}"
         );
         let (_, all, _) = run_args_with(&["help", "--all"], storage);
-        assert!(all.contains("timeshift") && all.contains("backup check"));
+        assert!(all.contains("snapshot") && all.contains("backup check"));
     }
 
     #[test]
@@ -890,21 +890,6 @@ mod tests {
     }
 
     #[test]
-    fn timeshift_checks_its_words_before_anything_else() {
-        for words in [
-            &["timeshift", "frobnicate"][..],
-            &["timeshift", "setup", "--restore"],
-            &["timeshift", "setup", "--dry-run", "x"],
-        ] {
-            let (code, out, err) = run_args(words);
-            assert_eq!((code, out.as_str()), (2, ""), "{words:?}");
-            assert!(err.contains("Usage: axiom timeshift ..."), "{err}");
-        }
-        let (code, _, err) = run_args(&["timeshift", "status"]);
-        assert_eq!(code, 3, "{err}");
-    }
-
-    #[test]
     fn config_validate_names_a_number_outside_its_range() {
         // V-260: it said "valid", and the backup failed at night.
         use std::os::unix::fs::PermissionsExt;
@@ -946,9 +931,8 @@ mod tests {
             (&["backup", "run"][..], Some("backup-run")),
             (&["nightly", "--x"], Some("nightly")),
             (&["setup"], Some("setup")),
-            (&["timeshift", "setup", "--dry-run"], None),
             (&["nightly", "--dry-run"], None),
-            (&["timeshift", "status"], None),
+            (&["snapshot", "list"], None),
             (&["schedule", "pause", "x"], Some("schedule-pause")),
             (&["schedule"], None),
             (&["reboot", "run", "--test"], None),

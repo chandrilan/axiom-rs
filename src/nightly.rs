@@ -1,5 +1,5 @@
 //! The nightly run (`axiom nightly`): backup,
-//! Timeshift snapshot, updates, app updates and the reboot decision as
+//! system snapshot, updates, app updates and the reboot decision as
 //! steps, each in a child process, then one summary message, the result in
 //! `last-nightly` and the history.
 
@@ -38,8 +38,8 @@ pub enum Condition {
     Always,
     /// A run marker of an unfinished run exists.
     RunMarkerPresent,
-    /// The system snapshot is on (Btrfs on `/`, or Timeshift).
-    TimeshiftEnabled,
+    /// `/` is Btrfs, so there are system snapshots.
+    SnapshotRoot,
     /// Nextcloud AIO runs on this machine (`AIO_ENABLED`, V-298).
     AioEnabled,
 }
@@ -62,7 +62,7 @@ pub struct StepDef {
 /// this one list. A failed step never skips a later one: the update policy
 /// itself requires a confirmed backup where one is needed; recovery comes
 /// first because a leftover marker would stop the backup and everything
-/// after it; Timeshift sits right before the updates so each has a way back.
+/// after it; the snapshot sits right before the updates so each has a way back.
 pub const STEPS: [StepDef; 7] = [
     StepDef {
         name: "recovery",
@@ -91,9 +91,9 @@ pub const STEPS: [StepDef; 7] = [
         limit: Some(Duration::from_hours(8)),
     },
     StepDef {
-        name: "timeshift",
-        args: &["timeshift", "snapshot"],
-        condition: Condition::TimeshiftEnabled,
+        name: "snapshot",
+        args: &["snapshot", "create"],
+        condition: Condition::SnapshotRoot,
         limit: Some(Duration::from_hours(3)),
     },
     StepDef {
@@ -114,7 +114,7 @@ pub const STEPS: [StepDef; 7] = [
 /// Steps `NIGHTLY_SKIP` may switch off (V-119 stage 2). Recovery, pull,
 /// backup and updates stay: the protections (backup before updates) are
 /// fixed.
-pub const SKIPPABLE: [&str; 2] = ["timeshift", "reboot"];
+pub const SKIPPABLE: [&str; 2] = ["snapshot", "reboot"];
 
 /// The step names of `NIGHTLY_SKIP` (comma separated) that may be skipped;
 /// anything else is ignored.
@@ -131,7 +131,7 @@ pub fn skipped_steps(setting: Option<&str>) -> Vec<String> {
 
 /// Steps that only warn: a missing snapshot must not stop the updates or
 /// mark the night as failed (operator 2026-11-19).
-const WARN_ONLY: [&str; 1] = ["timeshift"];
+const WARN_ONLY: [&str; 1] = ["snapshot"];
 
 /// Steps that need the Borg repository (V-150).
 const POSTPONED_BY_REPOSITORY_CHECK: [&str; 4] = ["backup", "aio-backup", "updates", "reboot"];
@@ -272,8 +272,8 @@ pub struct Nightly<'a> {
     pub steps: &'a dyn Steps,
     pub locks: &'a Locks,
     pub hostname: &'a str,
-    /// Whether the Timeshift step runs.
-    pub timeshift: bool,
+    /// Whether there are system snapshots.
+    pub snapshots: bool,
     /// Whether the AIO backup step runs.
     pub aio: bool,
     /// Steps switched off by `NIGHTLY_SKIP`.
@@ -322,16 +322,6 @@ impl Drop for FactsFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
     }
-}
-
-/// The value of the last line `key<TAB>value` in a facts text.
-fn last_fact<'t>(facts: &'t str, key: &str) -> Option<&'t str> {
-    facts
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .filter(|(k, _)| *k == key)
-        .map(|(_, v)| v.trim_matches('\t'))
-        .next_back()
 }
 
 impl Nightly<'_> {
@@ -485,9 +475,6 @@ impl Nightly<'_> {
         }
     }
 
-    /// A failed Timeshift step is a warning for the night, but it is alerted
-    /// at once: the updates run next without a fresh way back. The nightly
-    /// run alerts, not the step, so every way to fail is covered.
     /// Whether a step runs tonight: its condition holds and `NIGHTLY_SKIP`
     /// does not name it.
     fn wanted(&self, def: &StepDef) -> bool {
@@ -497,54 +484,28 @@ impl Nightly<'_> {
         match def.condition {
             Condition::Always => true,
             Condition::RunMarkerPresent => self.marker_exists(),
-            Condition::TimeshiftEnabled => self.timeshift,
+            Condition::SnapshotRoot => self.snapshots,
             Condition::AioEnabled => self.aio,
         }
     }
 
-    fn timeshift_alert(&self, last: &StepResult, facts: &str) {
-        if last.name != "timeshift" || last.status == 0 {
+    /// A failed snapshot step is a warning for the night, but it is alerted
+    /// at once: the updates run next without a fresh way back. The nightly
+    /// run alerts, not the step, so every way to fail is covered.
+    fn snapshot_alert(&self, last: &StepResult) {
+        if last.name != "snapshot" || last.status == 0 {
             return;
         }
-        let reason = last_fact(facts, "timeshift_warning")
-            .filter(|r| !r.is_empty())
-            .map_or_else(
-                || {
-                    format!(
-                        "exit status {}, see {}",
-                        last.status,
-                        self.paths.log_file().display()
-                    )
-                },
-                str::to_owned,
-            );
-        if let Some(snapshot) = last_fact(facts, "timeshift_snapshot").filter(|s| !s.is_empty()) {
-            // V-230: the way back exists; the report names the warning, the
-            // third night in a row is an alert.
-            let (level, text) = crate::streak::level(
-                self.paths,
-                "timeshift-cleanup",
-                self.now(),
-                &format!(
-                    "{} The snapshot {snapshot} of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').",
-                    crate::error::sentence(&reason)
-                ),
-                Why::ActionNeeded("axiom timeshift status"),
-            );
-            if level.is_alert() {
-                self.step_notify
-                    .notify(level, "AXIOM system snapshot cleanup failed", &text, None);
-            }
-        } else {
-            self.step_notify.notify(
-                Level::Alert(Why::DataAtRisk),
-                "AXIOM system snapshot failed",
-                &format!(
-                    "{} The updates run now without a fresh way back; 'axiom timeshift status' shows the snapshots.", crate::error::sentence(&reason)
-                ),
-                None,
-            );
-        }
+        self.step_notify.notify(
+            Level::Alert(Why::DataAtRisk),
+            "AXIOM system snapshot failed",
+            &format!(
+                "Exit status {}, see {}. The updates run now without a fresh way back; 'axiom snapshot list' shows the snapshots.",
+                last.status,
+                self.paths.log_file().display()
+            ),
+            None,
+        );
     }
 
     /// True only for a planned-reboot marker that the reboot step of this
@@ -807,7 +768,7 @@ impl Nightly<'_> {
             }
             position += 1;
             // V-460: the backup kept its snapshot of `/` as the way back.
-            if def.name == "timeshift" && crate::systemsnap::kept_by_backup(self.paths, started) {
+            if def.name == "snapshot" && crate::systemsnap::kept_by_backup(self.paths, started) {
                 self.logger
                     .info("No snapshot of its own: the one of the backup stays.");
                 continue;
@@ -845,10 +806,10 @@ impl Nightly<'_> {
                 &base_env,
                 def.limit,
             );
-            if def.name == "timeshift"
+            if def.name == "snapshot"
                 && let Some(last) = results.last()
             {
-                self.timeshift_alert(last, &facts_text());
+                self.snapshot_alert(last);
             }
         }
 

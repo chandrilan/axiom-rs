@@ -88,7 +88,7 @@ impl Rig {
             steps: &self.steps,
             locks: &self.locks,
             hostname: "debian-server",
-            timeshift,
+            snapshots: timeshift,
             aio: self.bench.aio(),
             skip: &[],
             maintenance_wait: Duration::from_millis(50),
@@ -142,7 +142,7 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
             "updates pull",
             "backup run",
             "aio backup",
-            "timeshift snapshot",
+            "snapshot create",
             "updates run",
             "reboot run"
         ]
@@ -155,7 +155,7 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
     );
     assert!(sent[0].2.starts_with("AXIOM nightly run · all up to date"));
     assert!(sent[0].2.contains(
-        "Steps: pull 1 s · backup 1 s · aio-backup 1 s · timeshift 1 s · updates 1 s · reboot 1 s"
+        "Steps: pull 1 s · backup 1 s · aio-backup 1 s · snapshot 1 s · updates 1 s · reboot 1 s"
     ));
     let last = state::read(&rig.bench.paths).unwrap();
     assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 6));
@@ -182,7 +182,7 @@ fn a_running_full_repository_check_postpones_the_steps_that_need_it_quietly() {
     let status = rig.nightly(true).run().unwrap();
     assert_eq!(status, Status::Ok);
     let names: Vec<String> = rig.calls().iter().map(|c| c.join(" ")).collect();
-    assert_eq!(names, ["updates pull", "timeshift snapshot"]);
+    assert_eq!(names, ["updates pull", "snapshot create"]);
     let sent = rig.bench.notify.sent();
     assert!(sent.iter().all(|(level, ..)| !level.is_alert()), "{sent:?}");
     // V-204: its own line with the count, not an "ok"
@@ -350,10 +350,9 @@ fn a_failed_night_with_a_leftover_marker_tells_how_to_continue() {
 }
 
 #[test]
-fn a_failed_timeshift_step_alerts_at_once_but_the_night_stays_ok() {
-    let rig = rig(|args, env| {
-        if args == ["timeshift", "snapshot"] {
-            append_fact(env, "timeshift_warning", "No space left");
+fn a_failed_snapshot_step_alerts_at_once_but_the_night_stays_ok() {
+    let rig = rig(|args, _env| {
+        if args == ["snapshot", "create"] {
             return 1;
         }
         0
@@ -369,53 +368,13 @@ fn a_failed_timeshift_step_alerts_at_once_but_the_night_stays_ok() {
             "AXIOM system snapshot failed"
         )
     );
-    assert_eq!(
-        sent[0].2,
-        "No space left. The updates run now without a fresh way back; 'axiom timeshift status' shows the snapshots."
-    );
+    assert!(sent[0].2.starts_with("Exit status 1, see"));
     assert_eq!(
         (sent[1].0, sent[1].1.as_str()),
         (Level::Info, "AXIOM nightly run completed with a warning")
     );
-    assert!(sent[1].2.contains("⚠ timeshift warning (exit 1) 1 s"));
-    assert!(sent[1].2.contains(
-        "Timeshift snapshot failed: No space left. The updates ran without a fresh way back."
-    ));
+    assert!(sent[1].2.contains("⚠ snapshot warning (exit 1) 1 s"));
     assert_eq!(state::read(&rig.bench.paths).unwrap().status, "ok");
-}
-
-#[test]
-fn a_failed_cleanup_with_a_snapshot_alerts_on_the_third_night_and_without_reason_names_the_log() {
-    let rig = rig(|args, env| {
-        if args == ["timeshift", "snapshot"] {
-            append_fact(env, "timeshift_snapshot", "2026-12-10_03-00-01");
-            return 2;
-        }
-        0
-    });
-    rig.nightly(true).run().unwrap();
-    let title = "AXIOM system snapshot cleanup failed";
-    assert!(rig.bench.notify.sent().iter().all(|m| m.1 != title));
-    let file = rig.bench.paths.state_dir().join("streaks");
-    let line = std::fs::read_to_string(&file).unwrap();
-    let day: i64 = line.split('\t').nth(1).unwrap().parse().unwrap();
-    std::fs::write(&file, format!("2\t{}\ttimeshift-cleanup\n", day - 1)).unwrap();
-    rig.nightly(true).run().unwrap();
-    let sent: Vec<_> = rig
-        .bench
-        .notify
-        .sent()
-        .into_iter()
-        .filter(|m| m.1 == title)
-        .collect();
-    assert_eq!(sent.len(), 1);
-    let log = rig.bench.paths.log_file().display().to_string();
-    assert_eq!(
-        sent[0].2,
-        format!(
-            "exit status 2, see {log}. The snapshot 2026-12-10_03-00-01 of this night exists; older AXIOM snapshots were not removed ('axiom timeshift status').\n\nThis is the 3rd night in a row."
-        )
-    );
 }
 
 fn write_marker(rig: &Rig, boot: &str, created_at: i64) {
@@ -525,7 +484,7 @@ fn the_summary_marks_warnings_and_failures() {
             postponed: 0,
         },
         StepResult {
-            name: "timeshift".into(),
+            name: "snapshot".into(),
             status: 4,
             seconds: 5,
             postponed: 0,
@@ -540,7 +499,7 @@ fn the_summary_marks_warnings_and_failures() {
     let summary = summarize(&results);
     assert_eq!(
         summary.text,
-        "backup: ok, 1 min 40 s; timeshift: WARNING (exit status 4), 5 s; updates: FAILED (exit status 1), 1 h 2 min"
+        "backup: ok, 1 min 40 s; snapshot: WARNING (exit status 4), 5 s; updates: FAILED (exit status 1), 1 h 2 min"
     );
     assert_eq!((summary.failed, summary.warned), (1, 1));
     assert_eq!(summarize(&[]).text, "");
@@ -634,7 +593,7 @@ fn nightly_skip_switches_off_only_the_steps_that_may_go() {
     assert!(skipped_steps(None).is_empty());
 
     let rig = rig(|_, _| 0);
-    let skip = skipped_steps(Some("timeshift,apps,backup"));
+    let skip = skipped_steps(Some("snapshot,apps,backup"));
     let mut nightly = rig.nightly(true);
     nightly.skip = &skip;
     assert_eq!(nightly.run().unwrap(), Status::Ok);
@@ -884,7 +843,7 @@ fn without_aio_the_night_has_no_aio_step() {
         [
             "updates pull",
             "backup run",
-            "timeshift snapshot",
+            "snapshot create",
             "updates run",
             "reboot run"
         ]

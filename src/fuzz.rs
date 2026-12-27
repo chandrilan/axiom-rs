@@ -58,7 +58,6 @@ never_panics! {
     failed_units: |t| crate::failedunits::parse(t);
     pending_apps: |t| crate::apps::parse_pending(t);
     key_value: |t| (crate::kv::pairs(t).count(), crate::kv::number(t, "a"));
-    timeshift_pauses: |t| crate::timeshift::parse_pauses(t);
     release: |t| crate::selfupdate::parse_release(t, "x86_64");
     smartctl: |t| crate::smartctl::parse(t);
     docker_ps: |t| crate::dockerps::parse(t);

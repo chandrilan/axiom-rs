@@ -544,18 +544,17 @@ pub fn setup(
             "This machine has no role yet: nothing was installed that runs jobs. Run 'axiom setup --role service-node' or '--role storage-node' (both words together for both), or set ROLES in config.toml.",
         ));
     }
-    write_default_excludes(paths, logger)?;
+    write_default_kept(paths, logger)?;
     crate::units::write(paths, logger, roles, crate::web::enabled(paths))?;
     logger.info("Setup finished. Fill in the required settings, then run 'axiom check'.");
     Ok(())
 }
 
-/// Paths that never go into the nightly Timeshift snapshot: what has a
-/// life of its own stays out, and a restore leaves them untouched.
-pub(crate) const DEFAULT_EXCLUDES: &str = "\
-# Paths that never go into the nightly Timeshift snapshot. Read by
-# 'axiom timeshift setup' (rsync filter patterns, one per line). Setup
-# creates this file once and never overwrites it.
+/// The paths a way back keeps besides data and state: what has a life of its
+/// own is not turned back.
+pub(crate) const DEFAULT_KEPT: &str = "\
+# Paths that 'axiom snapshot rollback' does not turn back, besides data and
+# state. Setup creates this file once and never overwrites it.
 /var/log/**
 /opt/docker/**
 /var/lib/axiom/**
@@ -566,13 +565,24 @@ pub(crate) const DEFAULT_EXCLUDES: &str = "\
 /var/lib/apt/lists/**
 ";
 
-/// Creates `timeshift-excludes.list` with the defaults when it is absent.
-fn write_default_excludes(paths: &Paths, logger: &Logger) -> Result<()> {
-    let file = paths.config_dir().join("timeshift-excludes.list");
+/// Creates the list with the defaults when it is absent; a list of the time of
+/// Timeshift is taken over under its new name (V-389).
+fn write_default_kept(paths: &Paths, logger: &Logger) -> Result<()> {
+    let file = paths.config_dir().join(crate::systemsnap::KEEP_LIST);
     if fs::symlink_metadata(&file).is_ok() {
         return Ok(());
     }
-    fsutil::write_atomic(&file, DEFAULT_EXCLUDES.as_bytes(), 0o640)?;
+    let old = paths.config_dir().join("timeshift-excludes.list");
+    if fs::symlink_metadata(&old).is_ok() {
+        fs::rename(&old, &file)?;
+        logger.info(&format!(
+            "{}: renamed from {}.",
+            file.display(),
+            old.display()
+        ));
+        return Ok(());
+    }
+    fsutil::write_atomic(&file, DEFAULT_KEPT.as_bytes(), 0o640)?;
     logger.info(&format!("{}: created.", file.display()));
     Ok(())
 }
@@ -588,7 +598,7 @@ pub struct Report {
 /// missing tool of another role is no news).
 const SERVICE_TOOLS: [&str; 3] = ["borg", "docker", "mail"];
 const STORAGE_TOOLS: [&str; 5] = ["btrfs", "rsync", "mountpoint", "findmnt", "smartctl"];
-const SERVICE_USEFUL: [&str; 3] = ["smartctl", "needrestart", "timeshift"];
+const SERVICE_USEFUL: [&str; 2] = ["smartctl", "needrestart"];
 
 /// The way back after a total loss of the server hangs on a few things that
 /// must lie elsewhere (V-240): the operator confirms with a date that they do,
@@ -616,12 +626,7 @@ pub fn recovery_kit_warning(confirmed: Option<&str>, today: jiff::civil::Date) -
 /// `axiom check`: everything that must be in place before the first run;
 /// changes nothing. `tool_missing` answers whether a program is absent.
 #[must_use]
-pub fn check(
-    paths: &Paths,
-    config: &Config,
-    tool_missing: &dyn Fn(&str) -> bool,
-    btrfs_root: bool,
-) -> Report {
+pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool) -> Report {
     let mut report = Report::default();
     for dir in [paths.state_dir(), paths.log_dir(), paths.run_dir()] {
         if !dir.is_dir() {
@@ -675,17 +680,12 @@ pub fn check(
                 .to_owned(),
         );
     }
-    let timeshift_wanted = config
-        .flag("TIMESHIFT_ENABLED")
-        .unwrap_or_else(|| paths.timeshift_conf().is_file())
-        // With Btrfs on `/` AXIOM needs no Timeshift (V-397).
-        && !btrfs_root;
     for tool in SERVICE_USEFUL
         .into_iter()
         .filter(|_| roles.has(Role::Service))
         .filter(|tool| !(roles.has(Role::Storage) && STORAGE_TOOLS.contains(tool)))
     {
-        if tool_missing(tool) && (tool != "timeshift" || timeshift_wanted) {
+        if tool_missing(tool) {
             report.warnings.push(format!("{tool} is not installed."));
         }
     }
@@ -694,12 +694,6 @@ pub fn check(
             if let Err(error) = lists::entries_quiet(paths, list, true) {
                 report.errors.push(error.message().to_owned());
             }
-        }
-        if timeshift_wanted && !paths.timeshift_conf().is_file() {
-            report.warnings.push(format!(
-                "Timeshift is enabled but {} does not exist; run 'axiom timeshift setup'.",
-                paths.timeshift_conf().display()
-            ));
         }
     }
     report.errors.extend(config.out_of_range());

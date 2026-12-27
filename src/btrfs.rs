@@ -425,7 +425,7 @@ pub fn returned(runner: &dyn Runner, paths: &Paths, uuid: &str, devices: &[Devic
         .collect()
 }
 
-/// The system disk in the layout Timeshift and the snapshot backup know:
+/// The system disk in the layout the snapshots and the backup know:
 /// `/` is the subvolume `@` of a Btrfs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Root {

@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Before the update
 
+- Run `sudo axiom setup` after the update: it renames `timeshift-excludes.list` to `rollback-keep.list`. The Timeshift package and its old snapshots can be removed by hand (V-389).
 - A `.axiom-stage` folder on the backup disk is a leftover of the copy without Btrfs and can be deleted (V-389).
 
 ### New
@@ -15,6 +16,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Removed:** Timeshift and everything around it: the command `axiom timeshift`, the `TIMESHIFT_*` settings, its monitor check and the restore by hand for a system without Btrfs. The night step is `snapshot` (V-389).
 - **Removed:** the copy of a system disk without Btrfs and the switch `BACKUP_SNAPSHOT`; what has no snapshot is read while its services stand (V-389).
 - **Tests:** `restore-tests` also runs a server with the subvolumes `@docker`, `@containerd`, `@axiom`, `@log` and `@swap` (V-455).
 

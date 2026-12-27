@@ -30,7 +30,7 @@ const TITLE_WIDTH: usize = 90;
 /// What the jobs that protect the server would lose.
 fn guarded(job: &str) -> Option<&'static str> {
     match job {
-        "nightly" => Some("no backup, no Timeshift snapshot, no updates and no reboot"),
+        "nightly" => Some("no backup, no system snapshot, no updates and no reboot"),
         "recovery-check" => {
             Some("no check every 10 minutes that restarts what an interrupted run left stopped")
         }

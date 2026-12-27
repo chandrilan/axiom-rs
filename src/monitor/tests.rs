@@ -363,10 +363,6 @@ fn server() -> Bench {
     let lines: Vec<&str> = proc_misc.lines().collect();
     b.write("proc/loadavg", &format!("{}\n", lines[0]));
     b.write("proc/meminfo", &format!("{}\n", lines[1..6].join("\n")));
-    b.write(
-        "mnt/data-backup/timeshift/snapshots/2026-12-10_03-00-02/info.json",
-        "{}",
-    );
     let compose = fixture("compose-ps");
     let mut list = String::new();
     for line in compose.lines().filter(|l| l.starts_with("== ")) {
@@ -511,7 +507,6 @@ fn context(b: &Bench, now: i64, started_by_tick: bool) -> std::sync::Arc<Ctx> {
         settings: Settings::default(),
         list: MonitorList::from_config(&crate::lists::config_file(&b.paths)),
         options: Options {
-            timeshift_enabled: Some(true),
             hostname: "srv".to_owned(),
             long_run_limit: 43_200,
             ..Options::default()
@@ -554,7 +549,12 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
     let mut expected = expected;
     // The second repository (V-122) and the tool review (V-309) are gone.
     // And the arrays of mdadm (V-389).
-    expected.retain(|k| !matches!(*k, "borgcheck:manual-borg" | "tools:review" | "raid:mdstat"));
+    expected.retain(|k| {
+        !matches!(
+            *k,
+            "borgcheck:manual-borg" | "tools:review" | "raid:mdstat" | "backup:timeshift"
+        )
+    });
     expected.sort_unstable();
     assert_eq!(keys, expected);
 }
@@ -976,25 +976,6 @@ fn tick_problems_and_missing_status() {
     std::fs::remove_file(b.dir.path().join("run/axiom/tick-status")).unwrap();
     let results = run_checks(&b, false);
     assert!(detail(&results, "tick:heartbeat").starts_with("the tick has not run since the boot"));
-}
-
-#[test]
-fn timeshift_old_snapshot_and_missing_dir() {
-    let b = server();
-    let snapshots = b.dir.path().join("mnt/data-backup/timeshift/snapshots");
-    std::fs::rename(
-        snapshots.join("2026-12-10_03-00-02"),
-        snapshots.join("2026-12-07_03-00-02"),
-    )
-    .unwrap();
-    let results = run_checks(&b, false);
-    assert_eq!(
-        detail(&results, "backup:timeshift"),
-        "the newest Timeshift snapshot (2026-12-07_03-00-02) is 80 h old (limit 36 h)"
-    );
-    std::fs::remove_dir_all(&snapshots).unwrap();
-    let results = run_checks(&b, false);
-    assert!(detail(&results, "backup:timeshift").contains("is missing (backup disk not mounted?)"));
 }
 
 #[test]
@@ -2423,7 +2404,6 @@ fn a_long_run_is_fine_while_borg_reads_and_an_alarm_when_it_stands_still() {
             settings: Settings::default(),
             list: MonitorList::from_config(&crate::lists::config_file(&b.paths)),
             options: Options {
-                timeshift_enabled: Some(true),
                 hostname: "srv".to_owned(),
                 long_run_limit: 3600,
                 ..Options::default()

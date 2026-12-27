@@ -241,42 +241,6 @@ impl Offsite<'_> {
         Ok(())
     }
 
-    /// Timeshift must not copy the exported repositories.
-    ///
-    /// # Errors
-    /// The reason it would.
-    fn timeshift_excludes_export(&self) -> std::result::Result<(), Refusal> {
-        let conf = self.env.paths.timeshift_conf();
-        let text = match std::fs::read_to_string(&conf) {
-            Ok(text) => text,
-            // No Timeshift configuration: nothing to exclude.
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => {
-                return Err(blocked(format!(
-                    "The Timeshift configuration {} cannot be read ({err}); whether it excludes the exported repositories is unknown.",
-                    conf.display()
-                )));
-            }
-        };
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        if value["btrfs_mode"] == "true" {
-            return Ok(());
-        }
-        let export = self.export().display().to_string();
-        let wanted = [format!("- {export}/**"), format!("{export}/**")];
-        let excluded = value["exclude"]
-            .as_array()
-            .is_some_and(|list| list.iter().any(|e| wanted.iter().any(|w| e == w.as_str())));
-        if excluded {
-            Ok(())
-        } else {
-            Err(blocked(format!(
-                "Timeshift does not exclude {export} (see {}): its hourly run would copy the exported repositories and keep the mounts busy.",
-                conf.display()
-            )))
-        }
-    }
-
     fn run_marker_allows(&self) -> std::result::Result<(), Refusal> {
         let state = RunState::new(self.env.paths.run_marker());
         let path = state.path().to_path_buf();
@@ -307,7 +271,6 @@ impl Offsite<'_> {
     /// The reason, and whether waiting may help.
     pub fn try_acquire(&self) -> std::result::Result<Granted, Refusal> {
         self.check_mounts()?;
-        self.timeshift_excludes_export()?;
         if self.locks.is_held("maintenance") {
             return Err(busy("A maintenance run is active."));
         }
@@ -992,7 +955,7 @@ impl Offsite<'_> {
         evidence.add_text("mounts now", &self.export_mounts());
         evidence.add_text(
             "kernel messages during the session",
-            &crate::timeshift::kernel_excerpt_since(env, out.elapsed.as_secs() / 60 + 2),
+            &crate::diagnose::kernel_excerpt_since(env, out.elapsed.as_secs() / 60 + 2),
         );
         evidence.add_system_state(env.runner, None, &[env.paths.backup_mount().as_path()]);
         let _ = env.recorder().keep_evidence("offsite", evidence);
@@ -1370,10 +1333,6 @@ impl Offsite<'_> {
                 "ok",
                 format!("the export mount point is ready: {}", target.display()),
             );
-        }
-        match self.timeshift_excludes_export() {
-            Ok(()) => add("ok", "Timeshift does not copy the export".to_owned()),
-            Err(r) => add("FAIL", r.reason),
         }
         if has_rrsync {
             add("ok", "rrsync is installed".to_owned());

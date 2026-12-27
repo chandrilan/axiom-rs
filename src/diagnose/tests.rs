@@ -97,12 +97,12 @@ fn the_configuration_section_names_keys_but_never_values() {
     let config = Config::with_values(vec![
         ("CONFIG_VERSION", Value::Integer(1)),
         ("HOSTNAME", Value::Text("srv.example.org".to_owned())),
-        ("TIMESHIFT_ENABLED", Value::Bool(true)),
+        ("AIO_ENABLED", Value::Bool(true)),
     ]);
     let text = config_section(&config);
     assert!(text.contains("set    CONFIG_VERSION = 1\n"));
     assert!(text.contains("set    HOSTNAME (hostname)\n"));
-    assert!(text.contains("set    TIMESHIFT_ENABLED (yesno)\n"));
+    assert!(text.contains("set    AIO_ENABLED (yesno)\n"));
     assert!(text.contains("unset  BORG_REPO (local, required for service-node)\n"));
     assert!(text.contains("unset  MATRIX_TOKEN (secret, optional)\n"));
     assert!(text.contains("unset  SELF_UPDATE_REPO (local, optional)\n"));

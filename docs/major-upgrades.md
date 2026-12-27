@@ -23,7 +23,7 @@ AXIOM does not change the release; the nightly run only does a `dist-upgrade` wi
 
 Before
 - Read the section "Upgrading" of the release notes.
-- Fresh Timeshift snapshot and Borg backup; keep the nightly run from running in the meantime (`sudo axiom schedule pause`).
+- Fresh system snapshot (`sudo axiom snapshot create`) and Borg backup; keep the nightly run from running in the meantime (`sudo axiom schedule pause`).
 - Third-party sources (Docker, CrowdSec): does the repository support the new release? Adapt the suite name in the sources.
 
 After
@@ -41,7 +41,7 @@ After
 | borg | repository format and compatibility between major lines; do not put server and Pi (offsite) on incompatible lines; read the passphrase and the list of archives once |
 | docker / compose | output format of `compose ps`, `config --services`, `inspect`; behaviour when stopping and starting the managed services |
 | rsync / rrsync | format of `--stats`; how `rrsync` is called on the offsite path |
-| btrfs-progs, timeshift | output of the `btrfs` commands and the list of snapshots (offsite, retention) |
+| btrfs-progs | output of the `btrfs` commands and the list of snapshots (system, offsite, retention) |
 | smartmontools | output of `smartctl`; the baseline of the disks (`smart-baseline`) stays comparable |
 | cscli (CrowdSec) | hub calls (`hub update`, `hub upgrade`) and the restart of the service |
 | needrestart | output of `needrestart -b -r l` (reboot decision) |

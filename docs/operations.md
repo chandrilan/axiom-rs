@@ -23,7 +23,7 @@ Order:
 1. `pull`: fetch the container images of all running Compose projects (except `[updates] exclude`) and keep the old images as rollback tags; if the pull fails, everything stays as it is (no container update tonight), the backup still runs
 2. `backup`: local Borg backup (per service); the restart of the services afterwards already uses the fetched images
 3. `aio-backup`: the Nextcloud AIO daily backup, a step of its own (not with `AIO_OWN_BACKUP`: then AIO is part of `backup`, see [below](#axioms-own-backup-of-nextcloud-aio))
-4. `timeshift`: system snapshot (with Btrfs on `/` AXIOM's own, else Timeshift if active)
+4. `snapshot`: system snapshot (Btrfs on `/`; left out if the backup's own already stays)
 5. `updates`: apt, then `docker compose up -d` for all projects, a check of containers and endpoints, image rollback on errors (never data); the policy demands a confirmed backup; last the Nextcloud apps on their weekday: if that update did not go through, it is repeated every following night until it works; a failure is only a warning
 6. `reboot`: decision; if necessary and safe, a restart followed by recovery
 
@@ -106,7 +106,7 @@ sudo axiom schedule nightly once 22:00            # only the next run at another
 axiom monitor release
 ```
 
-Changing commands (`backup run`, `updates run`, `reboot run`, `aio backup`, `start`, `stop`, `timeshift snapshot`, …) hold the maintenance lock. If something is running, they say so and do nothing. `start` and `stop` also refuse during the nightly run. `stop` pauses the monitor for 60 minutes (a longer pause stays longer), `start` only ends that pause.
+Changing commands (`backup run`, `updates run`, `reboot run`, `aio backup`, `start`, `stop`, `snapshot create`, …) hold the maintenance lock. If something is running, they say so and do nothing. `start` and `stop` also refuse during the nightly run. `stop` pauses the monitor for 60 minutes (a longer pause stays longer), `start` only ends that pause.
 
 ## Checking backups
 
@@ -140,7 +140,7 @@ Back: set it to `false`; the night uses AIO's daily backup again. Kept snapshots
 
 ## Back after a broken update (root on Btrfs)
 
-With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps three (the backup's snapshot of `/` is the one; the step `timeshift` takes its own only if the backup left none); Timeshift is not used and can be removed (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
+With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps three (the backup's snapshot of `/` is the one; the step `timeshift` takes its own only if the backup left none); Timeshift is not used and can be removed with its old snapshots (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
 
 ```sh
 sudo axiom snapshot list
@@ -148,7 +148,7 @@ sudo axiom snapshot rollback 2026-12-26_03-04-05   # asks for the name once more
 sudo systemctl reboot
 ```
 
-Only the system goes back. What stays as it is now: subvolumes below `/`, `/home`, `/root`, `/opt/docker`, the data of Docker and containerd, `/var/log`, AXIOM's state, the backup targets outside `/etc` and `/usr`, and the paths in `timeshift-excludes.list`; the command lists them before it asks. Docker is stopped for it and starts again with the restart. The system as it was stays as `replaced-…` for a week and can be named for `rollback` like a snapshot. Go back and restart at once: what the running system writes in between to places that are not kept is lost. A `/boot` of its own is not turned back. If the system does not start at all, this command cannot be run: restore it from a live system (next section).
+Only the system goes back. What stays as it is now: subvolumes below `/`, `/home`, `/root`, `/opt/docker`, the data of Docker and containerd, `/var/log`, AXIOM's state, the backup targets outside `/etc` and `/usr`, and the paths in `rollback-keep.list`; the command lists them before it asks. Docker is stopped for it and starts again with the restart. The system as it was stays as `replaced-…` for a week and can be named for `rollback` like a snapshot. Go back and restart at once: what the running system writes in between to places that are not kept is lost. A `/boot` of its own is not turned back. If the system does not start at all, this command cannot be run: restore it from a live system (next section).
 
 ## Restore the system (root on Btrfs)
 
@@ -195,44 +195,9 @@ The server is gone (fire, theft, all disks dead), only the Pi is alive. With the
 3. Copy the repository back to the path of `BORG_REPO`. Over a slow line it is faster to fetch the Pi's disk and connect it (Btrfs, mount read only).
 4. Check: `sudo borg list /mnt/data-backup/server-backup/borg` (asks for the passphrase; answer the question about the new location of the repository with `y`).
 5. Install AXIOM ([installation.md](installation.md)), then first get `/etc/axiom` from the archive that contains `/etc`: `sudo borg extract /mnt/data-backup/server-backup/borg::ARCHIVE etc/axiom` in an empty directory. With this configuration `axiom restore list` and `axiom restore mount` work.
-   **System from Timeshift (rsync mode):** if `<backup mount>/timeshift` is a backup target, Borg also holds the system snapshots. Instead of setting up the system by hand, restore them to their old place (`cd /` and `sudo borg extract /mnt/data-backup/server-backup/borg::ARCHIVE mnt/data-backup/timeshift`) and follow [Only the system disk is dead](#only-the-system-disk-is-dead) with them. They are one night older than the archive. Never rehearsed.
 6. Bring the services back: `sudo axiom restore mount` shows the newest day as one tree; copy the paths of the services from there to their place with `cp -a` while no service runs. AIO restores Nextcloud itself (AIO interface, restore from an existing backup, same path and same passphrase).
 7. `sudo axiom restore umount`, start the Compose projects in the order of `services.toml`, `sudo axiom check`, then `sudo axiom setup --enable-timers`.
 8. Only after a good night, on the Pi: `sudo axiom schedule resume storage-pull`.
-
-## Only the system disk is dead
-
-Server, data and backup disks are alive, only the disk with `/` is dead. Without Btrfs the way is by hand: derived from the code, the exclude list (`timeshift-excludes.list`) and the source of Timeshift (`master`); **never rehearsed**.
-
-**With the system on Btrfs** (subvolume `@`): [Restore the system](#restore-the-system-root-on-btrfs).
-
-The rest of this section is for a system without Btrfs, with Timeshift in rsync mode. It only works if the Timeshift snapshots do **not** lie on the system disk. Note beforehand, outside the server: UEFI or BIOS, partitions of the system disk, file systems, encryption, and the device with the snapshots.
-
-**What Timeshift contains** (rsync mode): the system, including `/etc`, `/usr`, `/boot`, `/var` and `/opt`, each without the exceptions below. The state is the snapshot of the last night (after the backup, before the updates).
-
-| Missing in the snapshot | Reason | Where from |
-|-------------------------|--------|------------|
-| `/opt/docker` | AXIOM's list | Borg |
-| `/var/lib/docker` (with all volumes) | Timeshift's default | pull images again; volumes only from Borg if they are in `services.toml`; Nextcloud through AIO |
-| `/var/lib/containerd` | AXIOM's list | pull images again |
-| `/root`, `/home/*` (contents) | Timeshift's default, unless `timeshift.json` includes them | Borg, if a backup target (a Borg key in `/root/.config/borg` is then missing too: see [Total loss of the server](#total-loss-of-the-server)) |
-| `/var/lib/axiom` (state, history) | AXIOM's list | Borg, if a backup target; otherwise lost. Use `history.db.copy` and `web.db.copy`: rename them to `history.db` and `web.db` and delete the `-wal` and `-shm` files beside them |
-| `/var/log`, `/var/lib/crowdsec/data`, `/var/lib/smartmontools`, `/var/lib/apt/lists`, caches, `/swapfile` | both lists | not needed or created anew (CrowdSec data only from Borg, if a target) |
-| `/mnt`, `/media`, `/srv/axiom-offsite-export` | both lists | lies on other disks or is created anew |
-
-Borg contains only the backup targets from `services.toml` or `[backup] targets`. Always excluded are `/opt/docker/*/log`, `/opt/docker/caddy/not-cs-log`, `/home/backup-puller/backup` and the tldr caches.
-
-**Order:**
-
-1. Boot from a live stick (for example Linux Mint, with a Timeshift not older than the server's) in the same mode as the server (UEFI or BIOS).
-2. Partition and format the new disk like the old one (for UEFI: GPT, an EFI partition with vfat, the rest for `/`); Timeshift does not do that. Do not touch the other disks.
-3. In Timeshift choose the device with the snapshots, the newest snapshot and the new disk as target: `/`, if needed `/boot` and `/boot/efi`, GRUB on the new disk.
-4. Before the restart check in the target: `/etc/fstab` and `/etc/crypttab` (new UUIDs, entries of the data disks still there, swap). Timeshift reinstalls GRUB but, except on Fedora, creates no new initramfs. The swap file is missing in the snapshot: create `/swapfile` again (`fallocate`, `chmod 600`, `mkswap`). Then run `update-initramfs -u -k all` and `update-grub` in the `chroot`, and there also `systemctl disable axiom-tick.timer axiom-monitor.timer`, so that AXIOM does not run on half a state.
-5. Start the new system. Docker is empty, `/var/lib/axiom` is missing: `sudo axiom setup` (without `--enable-timers`).
-6. `sudo axiom restore mount`, copy `/opt/docker` and everything else from the table back with `cp -a` while no service runs. Then `sudo axiom restore umount`.
-7. Start the Compose projects in the order of `services.toml`, restore Nextcloud in the AIO interface from the existing backup. Then `sudo axiom check` and `sudo axiom setup --enable-timers`.
-
-**Never rehearsed:** restoring a snapshot at all, let alone from a live stick onto an empty disk; booting from it (GRUB, UEFI, initramfs); copying whole services back from Borg; restoring AIO on an empty Docker. Only a sample of single files from Borg is checked automatically.
 
 ## The Raspberry Pi
 

@@ -114,10 +114,9 @@ impl Settings {
         };
         Ok(Self {
             aio_own: config.aio_own_backup(),
-            way_back: config.flag("TIMESHIFT_ENABLED") != Some(false)
-                && !crate::nightly::skipped_steps(config.text("NIGHTLY_SKIP"))
-                    .iter()
-                    .any(|step| step == "timeshift"),
+            way_back: !crate::nightly::skipped_steps(config.text("NIGHTLY_SKIP"))
+                .iter()
+                .any(|step| step == "snapshot"),
             keep_daily: keep("BACKUP_KEEP_DAILY", KEEP_DAILY)?,
             keep_monthly: keep("BACKUP_KEEP_MONTHLY", KEEP_MONTHLY)?,
             create_limit: hours(keep("BACKUP_CREATE_LIMIT_HOURS", CREATE_HOURS)?),
@@ -745,8 +744,8 @@ impl<'a> Backup<'a> {
         }
     }
 
-    /// The system disk on `@` as an archive of its own (V-096): Timeshift's
-    /// Btrfs snapshots stay on that disk, so this is the copy elsewhere.
+    /// The system disk on `@` as an archive of its own (V-096): the
+    /// system snapshots stay on that disk, so this is the copy elsewhere.
     fn system_archive(&mut self, proof: &MaintenanceLock) -> (i32, Option<Created>) {
         let taken = self.services_layout().map(|_| {
             snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {

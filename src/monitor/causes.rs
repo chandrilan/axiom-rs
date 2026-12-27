@@ -34,7 +34,7 @@ const FIXED: [(&str, &[&str]); 2] = [
 const BACKUPS: [&str; 5] = [
     "backup:manual-borg",
     "backup:aio-borg",
-    "backup:timeshift",
+    "backup:snapshot",
     "backup:archives",
     "borgcheck:",
 ];

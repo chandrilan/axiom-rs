@@ -3,7 +3,5 @@ AXIOM nightly run · completed with a warning
 Containers · 3 scanned, none updated
 1 failed · 0 old images kept
 
-Timeshift cleanup failed: cleanup went wrong. The snapshot of this night exists.
-
 S3
 debian-server · 2026-12-10 03:04 · took 7 min

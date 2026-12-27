@@ -254,13 +254,13 @@ fn guarded_jobs_need_force_to_go_off() {
     }
     assert_eq!(
         rig.err(&["nightly", "off"]).message(),
-        "Taking nightly off the schedule means no backup, no Timeshift snapshot, no updates and no reboot. Add --force if that is really wanted."
+        "Taking nightly off the schedule means no backup, no system snapshot, no updates and no reboot. Add --force if that is really wanted."
     );
     rig.ok(&["borg-check", "off"]);
     let out = rig.ok(&["nightly", "off", "--force"]);
     assert_eq!(out, "nightly: off; next run never (off)\n");
     assert!(rig.log.text().contains(
-        "WARN  [r1] nightly is off: no backup, no Timeshift snapshot, no updates and no reboot."
+        "WARN  [r1] nightly is off: no backup, no system snapshot, no updates and no reboot."
     ));
 }
 

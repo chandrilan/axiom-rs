@@ -10,7 +10,7 @@ use crate::record::{Facts, Recorder};
 use crate::state::Ending;
 use jiff::tz::TimeZone;
 
-/// The context of one job (Timeshift snapshot, backup, updates, …). The
+/// The context of one job (system snapshot, backup, updates, …). The
 /// outside world is behind [`Runner`] and [`Notify`], so tests replay
 /// recorded outputs and read the messages afterwards.
 pub struct Env<'a> {

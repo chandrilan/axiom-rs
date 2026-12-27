@@ -107,9 +107,8 @@ pub struct Options {
     pub limits: Limits,
     /// `BORG_REPO`.
     pub borg_repo: Option<PathBuf>,
-    /// `TIMESHIFT_ENABLED`; `None` = on if Timeshift is installed and configured.
-    pub timeshift_enabled: Option<bool>,
-    pub timeshift_snapshot_dir: Option<PathBuf>,
+    /// `NIGHTLY_SKIP` names the snapshot step.
+    pub snapshot_skipped: bool,
     /// `HOSTNAME`.
     pub hostname: String,
     /// Run time limit for a nightly run (seconds), from the archive.
@@ -147,8 +146,9 @@ impl Options {
                 .text("BORG_REPO")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            timeshift_enabled: config.flag("TIMESHIFT_ENABLED"),
-            timeshift_snapshot_dir: config.text("TIMESHIFT_SNAPSHOT_DIR").map(PathBuf::from),
+            snapshot_skipped: crate::nightly::skipped_steps(config.text("NIGHTLY_SKIP"))
+                .iter()
+                .any(|step| step == "snapshot"),
             hostname: config.text("HOSTNAME").unwrap_or_default().to_owned(),
             long_run_limit: LONG_RUN_SECONDS,
             warn_at: config
@@ -219,7 +219,7 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("offsite-pull".into(), Box::new(files::offsite_pull)),
         ("ports".into(), Box::new(files::open_ports)),
         ("mishaps".into(), Box::new(system::mishaps)),
-        ("timeshift".into(), Box::new(files::timeshift)),
+        ("snapshot".into(), Box::new(files::snapshot)),
         ("system-copy".into(), Box::new(files::system_copy)),
         ("jobs".into(), Box::new(files::job_results)),
         ("health".into(), Box::new(files::health)),

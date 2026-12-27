@@ -11,7 +11,6 @@ const JOBS: &[(&str, &[&str])] = &[
     ("disk-check", &["--boot"]),
     ("health", &[]),
     ("snapshot", &[]),
-    ("timeshift", &[]),
     ("storage", &[]),
     ("script", &[]),
     ("aio", &["backup"]),
@@ -23,11 +22,7 @@ const JOBS: &[(&str, &[&str])] = &[
 ];
 
 /// Read-only or setup forms of a job that stay silent when they fail.
-const QUIET: &[&[&str]] = &[
-    &["snapshot", "list"],
-    &["timeshift", "status"],
-    &["timeshift", "setup"],
-];
+const QUIET: &[&[&str]] = &[&["snapshot", "list"]];
 
 /// The first words of the table, for the check against the help.
 #[cfg(test)]

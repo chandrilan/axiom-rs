@@ -105,11 +105,11 @@ fn only_config_version_one_is_accepted() {
 
 #[test]
 fn negative_integers_and_wrong_yesno_types_are_rejected() {
-    let local = format!("{LOCAL}\nMISSED_RUN_HOURS = -1\nTIMESHIFT_ENABLED = \"yes\"\n");
+    let local = format!("{LOCAL}\nMISSED_RUN_HOURS = -1\nAIO_ENABLED = \"yes\"\n");
     let err = Config::from_tables(&table(&local), &table(SECRET)).unwrap_err();
     let text = err.to_string();
     assert!(text.contains("MISSED_RUN_HOURS: must not be negative"));
-    assert!(text.contains("TIMESHIFT_ENABLED: must be true or false"));
+    assert!(text.contains("AIO_ENABLED: must be true or false"));
 }
 
 fn write_installation(root: &Path, local: &str, secret: &str) -> Paths {

@@ -34,7 +34,7 @@ const WATCHED: [(&str, &str); 15] = [
     ("updates", "run"),
     ("updates", "pull"),
     ("apps", "update"),
-    ("timeshift", "snapshot"),
+    ("snapshot", "create"),
     ("reboot", "run"),
     ("boot", "recover"),
     ("health", "run"),

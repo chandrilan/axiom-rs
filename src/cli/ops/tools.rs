@@ -3,7 +3,7 @@
 use super::{
     Clock, Config, Error, Locks, OwnerCheck, PRODUCTION_PATH, Paths, Redactor, Result, Services,
     SystemRunner, UreqHttp, Write, check_private_dirs, has_tool, logger, notifier, schedule,
-    status, timeshift_command, with_env,
+    snapshot_command, status, with_env,
 };
 
 pub(in crate::cli) fn eprintln_line(line: &str) {
@@ -99,13 +99,8 @@ pub(in crate::cli) fn dry_run(
                 .map(|_| ())
                 .map_err(|e| e.message().to_owned());
             facts.skip = crate::nightly::skipped_steps(services.config.text("NIGHTLY_SKIP"));
-            facts.timeshift = Some(
-                crate::timeshift::Settings::from_config(&services.config, paths).enabled(
-                    paths,
-                    has_tool("timeshift"),
-                    crate::btrfs::root_layout(services.runner.as_ref()).is_some(),
-                ),
-            );
+            facts.snapshot_root =
+                Some(crate::btrfs::root_layout(services.runner.as_ref()).is_some());
             let (set, _) =
                 crate::apps::weekday(services.config.integer("NEXTCLOUD_APP_UPDATE_WEEKDAY"));
             let today = clock
@@ -323,8 +318,8 @@ pub(in crate::cli) fn diagnose(
             buffer,
         );
     });
-    let timeshift_text = text_of(&mut |buffer| {
-        let _ = timeshift_command(services, paths, clock, &["status"], buffer);
+    let snapshot_text = text_of(&mut |buffer| {
+        let _ = snapshot_command(services, paths, clock, &["list"], buffer);
     });
     let own_names: Vec<String> = [&["hostname"][..], &["hostname", "-f"]]
         .into_iter()
@@ -361,9 +356,9 @@ pub(in crate::cli) fn diagnose(
             text: status,
         },
         Section {
-            title: "Schedule and Timeshift",
+            title: "Schedule and snapshots",
             limit: 3000,
-            text: format!("{schedule_text}\n{timeshift_text}"),
+            text: format!("{schedule_text}\n{snapshot_text}"),
         },
         Section {
             title: "Incidents",

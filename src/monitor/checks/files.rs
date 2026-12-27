@@ -1,11 +1,9 @@
 //! Checks that read the marker files of the other AXIOM parts.
 
 use super::{BORG_CHECK_MAX_DAYS, Ctx, REBOOT_PENDING_GRACE, STALE_RUN_SECONDS, TICK_MAX_AGE};
-use crate::exec::PRODUCTION_PATH;
 use crate::monitor::CheckResult;
 use crate::monitor::state::state_file;
 use crate::state::{RunState, RunStatus};
-use crate::timeshift::is_snapshot_name;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -672,53 +670,10 @@ fn recent_file(dir: &Path, depth: u32, window: Duration) -> bool {
     false
 }
 
-fn command_exists(ctx: &Ctx, name: &str) -> bool {
-    PRODUCTION_PATH.split(':').any(|dir| {
-        ctx.paths
-            .root()
-            .join(dir.trim_start_matches('/'))
-            .join(name)
-            .is_file()
-    })
-}
-
-fn timeshift_enabled(ctx: &Ctx, btrfs: bool) -> bool {
-    match ctx.options.timeshift_enabled {
-        Some(flag) => flag,
-        None if btrfs => true,
-        None => {
-            command_exists(ctx, "timeshift")
-                && ctx
-                    .paths
-                    .root()
-                    .join("etc/timeshift/timeshift.json")
-                    .is_file()
-        }
-    }
-}
-
-fn snapshot_epoch(ctx: &Ctx, name: &str) -> Option<i64> {
-    let n = |range: std::ops::Range<usize>| name.get(range)?.parse::<i16>().ok();
-    let date = jiff::civil::DateTime::new(
-        n(0..4)?,
-        i8::try_from(n(5..7)?).ok()?,
-        i8::try_from(n(8..10)?).ok()?,
-        i8::try_from(n(11..13)?).ok()?,
-        i8::try_from(n(14..16)?).ok()?,
-        i8::try_from(n(17..19)?).ok()?,
-        0,
-    )
-    .ok()?;
-    ctx.zone
-        .to_timestamp(date)
-        .ok()
-        .map(jiff::Timestamp::as_second)
-}
-
 /// With Btrfs on `/` AXIOM takes the snapshots itself (V-397); they lie beside
 /// `@`, which is not mounted: the marker of the last one stands in.
 fn btrfs_snapshot_age(ctx: &Ctx, key: &str) -> CheckResult {
-    let file = state_file(&ctx.paths, crate::timeshift::MARKER);
+    let file = state_file(&ctx.paths, crate::systemsnap::MARKER);
     let Some(at) = crate::kv::epoch(&file, "finished_at") else {
         return CheckResult::not_yet(key, "no system snapshot has been recorded yet");
     };
@@ -737,76 +692,11 @@ fn btrfs_snapshot_age(ctx: &Ctx, key: &str) -> CheckResult {
     }
 }
 
-pub(super) fn timeshift(ctx: &Ctx) -> Vec<CheckResult> {
-    let key = "backup:timeshift";
-    let btrfs = crate::btrfs::root_layout(ctx.runner.as_ref()).is_some();
-    if !timeshift_enabled(ctx, btrfs) {
+pub(super) fn snapshot(ctx: &Ctx) -> Vec<CheckResult> {
+    if ctx.options.snapshot_skipped || crate::btrfs::root_layout(ctx.runner.as_ref()).is_none() {
         return Vec::new();
     }
-    if btrfs {
-        return vec![btrfs_snapshot_age(ctx, key)];
-    }
-    let dir = ctx
-        .options
-        .timeshift_snapshot_dir
-        .clone()
-        .unwrap_or_else(|| {
-            let dir = ctx.paths.backup_mount().join("timeshift/snapshots");
-            let inside = dir.strip_prefix(ctx.paths.root()).unwrap_or(&dir);
-            Path::new("/").join(inside)
-        });
-    let shown = dir.display().to_string();
-    let dir = ctx.paths.root().join(dir.strip_prefix("/").unwrap_or(&dir));
-    if !dir.is_dir() {
-        return vec![CheckResult::fail_now(
-            key,
-            &format!(
-                "the Timeshift snapshot directory {shown} is missing (backup disk not mounted?)"
-            ),
-        )];
-    }
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return vec![CheckResult::fail_now(
-            key,
-            "the Timeshift snapshot directory cannot be read within 30 s",
-        )];
-    };
-    let newest = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| is_snapshot_name(n))
-        .max();
-    let Some(newest) = newest else {
-        return vec![CheckResult::fail_now(
-            key,
-            &format!("no Timeshift snapshot exists in {shown}"),
-        )];
-    };
-    let Some(epoch) = snapshot_epoch(ctx, &newest) else {
-        return vec![CheckResult::fail_now(
-            key,
-            &format!("the newest Timeshift snapshot name {newest} cannot be read"),
-        )];
-    };
-    let age = ctx.now - epoch.max(pause_end(ctx, "nightly"));
-    vec![if epoch > ctx.now + 3600 {
-        CheckResult::fail_now(
-            key,
-            &format!("the newest Timeshift snapshot ({newest}) is dated in the future"),
-        )
-    } else if age > ctx.options.limits.backup_max_hours * 3600 && !paused(ctx, "nightly") {
-        CheckResult::fail_now(
-            key,
-            &format!(
-                "the newest Timeshift snapshot ({newest}) is {} h old (limit {} h)",
-                age / 3600,
-                ctx.options.limits.backup_max_hours
-            ),
-        )
-    } else {
-        CheckResult::ok(key)
-    }]
+    vec![btrfs_snapshot_age(ctx, "backup:snapshot")]
 }
 
 pub(super) fn borg_results(ctx: &Ctx) -> Vec<CheckResult> {

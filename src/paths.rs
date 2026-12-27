@@ -122,12 +122,6 @@ impl Paths {
             .collect()
     }
 
-    /// The Timeshift configuration (`/etc/timeshift/timeshift.json`).
-    #[must_use]
-    pub fn timeshift_conf(&self) -> PathBuf {
-        self.join("etc/timeshift/timeshift.json")
-    }
-
     /// Cron drop-in directory (`/etc/cron.d`).
     #[must_use]
     pub fn cron_dir(&self) -> PathBuf {

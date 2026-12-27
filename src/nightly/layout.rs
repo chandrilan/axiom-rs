@@ -150,8 +150,6 @@ struct Collected {
     backup_count: u64,
     backup_repository: String,
     aio_stats: String,
-    snapshot: String,
-    snapshot_warning: String,
     /// `ok|AGE`, `late|AGE` or `failed|AGE` (V-082).
     offsite: String,
     other: String,
@@ -371,8 +369,6 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
             "backup_repository" => value.clone_into(&mut c.backup_repository),
             "aio_backup_stats" => value.clone_into(&mut c.aio_stats),
             "offsite_state" => value.clone_into(&mut c.offsite),
-            "timeshift_snapshot" => value.clone_into(&mut c.snapshot),
-            "timeshift_warning" => value.clone_into(&mut c.snapshot_warning),
             "alert" => {
                 let (subject, text) = value.split_once('|').unwrap_or((value, ""));
                 c.alerts.push((subject.to_owned(), text.to_owned()));
@@ -472,7 +468,7 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         let _ = write!(text, "\n\n■ {subject}\n{what}");
     }
 
-    // Containers first, then Nextcloud, WordPress, Timeshift, apt, apps.
+    // Containers first, then Nextcloud, WordPress, apt, apps.
     if let Some(counts) = c.counts {
         let kept = format!(
             "{} old image{} kept",
@@ -627,23 +623,6 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     for hint in &c.hints {
         let _ = write!(html, "{} {}<br/>", font(BLUE, "ⓘ"), escape(hint));
         let _ = write!(text, "\nⓘ {hint}");
-    }
-
-    if !c.snapshot_warning.is_empty() {
-        // With a snapshot of the night only the cleanup failed.
-        let line = if c.snapshot.is_empty() {
-            format!(
-                "Timeshift snapshot failed: {}. The updates ran without a fresh way back.",
-                c.snapshot_warning
-            )
-        } else {
-            format!(
-                "Timeshift cleanup failed: {}. The snapshot of this night exists.",
-                c.snapshot_warning
-            )
-        };
-        let _ = write!(html, "{} <b>{}</b><br/>", font(YELLOW, "■"), escape(&line));
-        let _ = write!(text, "\n\n{line}");
     }
 
     let mut apt_shown = c.apt_names.clone();

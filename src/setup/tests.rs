@@ -169,7 +169,7 @@ fn setup_makes_the_private_directories_and_then_syncs() {
 }
 
 #[test]
-fn setup_creates_the_timeshift_excludes_once_and_keeps_an_edited_list() {
+fn setup_creates_the_list_of_kept_paths_once_and_takes_over_the_old_one() {
     let b = Bench::new();
     let (logger, _) = chatty_logger();
     let locks = Locks::open(b.paths.lock_dir()).unwrap();
@@ -181,8 +181,8 @@ fn setup_creates_the_timeshift_excludes_once_and_keeps_an_edited_list() {
         Some(Roles::ALL),
     )
     .unwrap();
-    let file = b.paths.config_dir().join("timeshift-excludes.list");
-    assert_eq!(fs::read_to_string(&file).unwrap(), DEFAULT_EXCLUDES);
+    let file = b.paths.config_dir().join("rollback-keep.list");
+    assert_eq!(fs::read_to_string(&file).unwrap(), DEFAULT_KEPT);
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,
         0o640
@@ -206,10 +206,7 @@ fn sync_adds_only_the_settings_of_the_role() {
     let (text, added) = synced_for(Kind::Local, None, storage).unwrap();
     assert!(added.contains(&"STORAGE_MOUNT".to_owned()), "{added:?}");
     assert!(!added.contains(&"BORG_REPO".to_owned()), "{added:?}");
-    assert!(
-        !added.contains(&"TIMESHIFT_ENABLED".to_owned()),
-        "{added:?}"
-    );
+    assert!(!added.contains(&"AIO_ENABLED".to_owned()), "{added:?}");
     assert!(
         added
             .iter()
@@ -219,7 +216,7 @@ fn sync_adds_only_the_settings_of_the_role() {
     let service = Roles::of(&[crate::roles::Role::Service]);
     let (text, added) = synced_for(Kind::Local, None, service).unwrap();
     assert!(!added.contains(&"STORAGE_MOUNT".to_owned()), "{added:?}");
-    assert!(added.contains(&"TIMESHIFT_ENABLED".to_owned()));
+    assert!(added.contains(&"AIO_ENABLED".to_owned()));
     assert!(text.contains("[backup]"));
     // Lines that are there stay, also those of another role.
     let (kept, none) = synced_for(Kind::Local, Some("STORAGE_MOUNT = \"/x\"\n"), service).unwrap();
@@ -309,7 +306,7 @@ fn valid_config(b: &Bench) -> Config {
 #[test]
 fn check_reports_missing_directories_tools_and_lists() {
     let b = Bench::new();
-    let report = check(&b.paths, &service_config(), &|_| true, false);
+    let report = check(&b.paths, &service_config(), &|_| true);
     let joined = report.errors.join("\n");
     assert!(
         joined.contains("is missing; run 'axiom setup'."),
@@ -330,7 +327,7 @@ fn check_reports_missing_directories_tools_and_lists() {
 fn a_missing_systemd_run_is_an_error_unless_the_scope_is_switched_off() {
     let b = Bench::new();
     let only_scope = |tool: &str| tool == "systemd-run";
-    let report = check(&b.paths, &service_config(), &only_scope, false);
+    let report = check(&b.paths, &service_config(), &only_scope);
     assert!(
         report
             .errors
@@ -340,7 +337,7 @@ fn a_missing_systemd_run_is_an_error_unless_the_scope_is_switched_off() {
         report.errors
     );
     b.write("etc/axiom/config.toml", "TICK_SYSTEMD_SCOPE = false\n");
-    let report = check(&b.paths, &service_config(), &only_scope, false);
+    let report = check(&b.paths, &service_config(), &only_scope);
     assert!(
         !report.errors.iter().any(|e| e.contains("systemd-run")),
         "{:?}",
@@ -356,7 +353,7 @@ fn a_prepared_installation_passes_the_check() {
     }
     let config = valid_config(&b);
     crate::units::write(&b.paths, &b.logger, config.roles(), false).unwrap();
-    let report = check(&b.paths, &config, &|_| false, false);
+    let report = check(&b.paths, &config, &|_| false);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }
@@ -367,37 +364,12 @@ fn missing_systemd_units_are_a_warning() {
     for dir in [b.paths.state_dir(), b.paths.log_dir(), b.paths.run_dir()] {
         fs::create_dir_all(dir).unwrap();
     }
-    let report = check(&b.paths, &valid_config(&b), &|_| false, false);
+    let report = check(&b.paths, &valid_config(&b), &|_| false);
     assert!(
         report
             .warnings
             .iter()
             .any(|w| w.starts_with("systemd units not in place: axiom-tick.service"))
-    );
-}
-
-#[test]
-fn check_warns_about_timeshift_only_when_it_is_enabled() {
-    let b = Bench::new();
-    let config = Config::with_values(vec![
-        ("TIMESHIFT_ENABLED", crate::config::Value::Bool(true)),
-        (
-            "ROLES",
-            crate::config::Value::List(vec!["service-node".to_owned()]),
-        ),
-    ]);
-    let report = check(&b.paths, &config, &|t| t == "timeshift", false);
-    assert!(
-        report
-            .warnings
-            .iter()
-            .any(|w| w == "timeshift is not installed.")
-    );
-    assert!(
-        report
-            .warnings
-            .iter()
-            .any(|w| w.contains("Timeshift is enabled but"))
     );
 }
 

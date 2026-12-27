@@ -613,47 +613,6 @@ fn a_mount_left_over_from_a_killed_session_is_released() {
 }
 
 #[test]
-fn timeshift_must_exclude_the_export() {
-    let rig = rig();
-    let conf = rig.bench.write(
-        "etc/timeshift/timeshift.json",
-        r#"{"btrfs_mode":"false","exclude":[]}"#,
-    );
-    assert!(conf.exists());
-    let refusal = rig.with(|o| o.try_acquire().err().unwrap());
-    assert!(
-        refusal.reason.starts_with("Timeshift does not exclude"),
-        "{refusal:?}"
-    );
-    assert!(!refusal.retry);
-    let export = rig.bench.paths.offsite_export_dir().display().to_string();
-    rig.bench.write(
-        "etc/timeshift/timeshift.json",
-        &format!(r#"{{"btrfs_mode":"false","exclude":["- {export}/**"]}}"#),
-    );
-    assert!(rig.with(|o| o.try_acquire()).is_ok());
-    rig.bench.write(
-        "etc/timeshift/timeshift.json",
-        r#"{"btrfs_mode":"true","exclude":[]}"#,
-    );
-    assert!(rig.with(|o| o.try_acquire()).is_ok());
-}
-
-#[test]
-fn an_unreadable_timeshift_configuration_blocks_but_a_missing_one_does_not() {
-    let rig = rig();
-    assert!(rig.with(|o| o.try_acquire()).is_ok());
-    // A directory in place of the file: reading fails with another error.
-    std::fs::create_dir_all(rig.bench.dir.path().join("etc/timeshift/timeshift.json")).unwrap();
-    let refusal = rig.with(|o| o.try_acquire().err().unwrap());
-    assert!(
-        refusal.reason.starts_with("The Timeshift configuration"),
-        "{refusal:?}"
-    );
-    assert!(refusal.reason.contains("is unknown"), "{refusal:?}");
-}
-
-#[test]
 fn the_check_reports_each_item_and_counts_problems() {
     let rig = rig();
     let mut out = Vec::new();

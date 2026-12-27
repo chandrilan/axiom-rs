@@ -62,7 +62,7 @@ const listen = (job, box) => {
 };
 
 // ---- a larger run on the first page
-const BIG = /^(nightly|backup|aio-backup|updates|apps|restore|borg-check|timeshift|reboot|storage)/;
+const BIG = /^(nightly|backup|aio-backup|updates|apps|restore|borg-check|snapshot|timeshift|reboot|storage)/;
 const TITLE = { nightly: 'The night is running', 'backup-run': 'The backup is running', 'aio-backup': 'The backup of Nextcloud is running', 'borg-check': 'The backup is being checked', 'updates-run': 'Updates are running', 'updates-pull': 'New images are being fetched' };
 const STEP = { 'backup-run': 'backup', 'updates-run': 'updates', 'updates-pull': 'pull' };
 const STEPS = AX.STEPS;

@@ -134,8 +134,8 @@ pub struct Facts {
     pub settings: std::result::Result<(), String>,
     /// For `apps update`: the configured ISO weekday (0 = off) and today's.
     pub weekday: Option<(u8, u8)>,
-    /// For `nightly`: whether the Timeshift step is part of the night.
-    pub timeshift: Option<bool>,
+    /// For `nightly`: whether there are system snapshots.
+    pub snapshot_root: Option<bool>,
     /// `AIO_ENABLED` (V-298).
     pub aio: bool,
     /// `AIO_OWN_BACKUP` (V-411).
@@ -167,7 +167,7 @@ impl Facts {
             services: Vec::new(),
             settings: Ok(()),
             weekday: None,
-            timeshift: None,
+            snapshot_root: None,
             aio: true,
             aio_own: false,
             snapshots: None,
@@ -605,8 +605,8 @@ fn nightly_steps(facts: &Facts) -> Vec<String> {
             Condition::RunMarkerPresent if facts.marker.0 == RunKind::None => {
                 Some("no run marker is left over".to_owned())
             }
-            Condition::TimeshiftEnabled if facts.timeshift != Some(true) => {
-                Some("disabled or not installed".to_owned())
+            Condition::SnapshotRoot if facts.snapshot_root != Some(true) => {
+                Some("/ is not on Btrfs".to_owned())
             }
             Condition::AioEnabled if !facts.aio => Some("AIO_ENABLED = false".to_owned()),
             Condition::AioEnabled if facts.aio_own => {
@@ -624,7 +624,7 @@ fn nightly_steps(facts: &Facts) -> Vec<String> {
                 facts.marker.1
             ),
             "backup" => format!("{command}: a failure does not skip the later steps"),
-            "timeshift" => format!("{command}: runs; a failure only warns"),
+            "snapshot" => format!("{command}: runs; a failure only warns"),
             "updates" => match facts.weekday {
                 _ if !facts.aio => format!("{command}: runs"),
                 Some((0, _)) => format!(
@@ -716,14 +716,14 @@ mod tests {
     #[test]
     fn the_nightly_plan_names_skipped_steps_and_a_running_night_blocks() {
         let mut facts = Facts::quiet();
-        facts.timeshift = Some(false);
+        facts.snapshot_root = Some(false);
         facts.weekday = Some((3, 5));
         facts.marker = (RunKind::Stale, "status=failed".to_owned());
         let report = build(Command::Nightly, &facts);
         let text = report.render();
         assert!(report.passed());
         assert!(text.contains("recovery ('boot recover'): runs first because a run marker exists"));
-        assert!(text.contains("timeshift: skipped (disabled or not installed)"));
+        assert!(text.contains("snapshot: skipped (/ is not on Btrfs)"));
         assert!(
             text.contains("the Nextcloud apps follow on ISO weekday 3 (today 5)"),
             "{text}"
@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn the_nightly_plan_names_every_step_of_the_list() {
         let mut facts = Facts::quiet();
-        facts.timeshift = Some(true);
+        facts.snapshot_root = Some(true);
         facts.weekday = Some((3, 3));
         let text = build(Command::Nightly, &facts).render();
         for step in crate::nightly::STEPS {

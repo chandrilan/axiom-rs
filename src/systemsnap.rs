@@ -1,4 +1,4 @@
-//! The system snapshots on a root of Btrfs (V-397), in place of Timeshift:
+//! The system snapshots on a root of Btrfs (V-397):
 //! one read-only snapshot of `@` per night, before the updates, and a way back
 //! to one of them.
 //!
@@ -22,6 +22,10 @@ use std::time::Duration;
 #[cfg(test)]
 mod tests;
 
+/// The record of the last snapshot, in the state folder.
+pub const MARKER: &str = "last-successful-snapshot";
+/// The user's own list of paths that a way back keeps, in the config folder.
+pub const KEEP_LIST: &str = "rollback-keep.list";
 /// The folder of the snapshots, at the top of the file system.
 pub const FOLDER: &str = "@axiom-snapshots";
 /// The copy of `@` as it was, after a way back.
@@ -177,7 +181,7 @@ pub fn keep(
 /// Whether the backup left the way back of the night that began at `since`.
 #[must_use]
 pub fn kept_by_backup(paths: &crate::paths::Paths, since: i64) -> bool {
-    let file = paths.state_dir().join(crate::timeshift::MARKER);
+    let file = paths.state_dir().join(MARKER);
     let text = fs::read_to_string(file).unwrap_or_default();
     let field = |key: &str| text.lines().find_map(|line| line.strip_prefix(key));
     text.contains(FROM_BACKUP)
@@ -203,10 +207,10 @@ fn add(env: &Env<'_>, top: &Top<'_, '_>, of: &Path, origin: &str) -> Result<Stri
             "btrfs reported success, but the snapshot {name} does not exist."
         )));
     }
-    env.facts.add(env.logger, "timeshift_snapshot", &name);
+    env.facts.add(env.logger, "system_snapshot", &name);
     env.logger.info(&format!("System snapshot {name} created."));
     let marker = format!("name={name}\nfinished_at={}\n{origin}", env.now);
-    let file = env.paths.state_dir().join(crate::timeshift::MARKER);
+    let file = env.paths.state_dir().join(MARKER);
     if let Err(error) = crate::fsutil::write_atomic(&file, marker.as_bytes(), 0o600) {
         env.logger.warn(error.message());
     }
@@ -255,7 +259,7 @@ fn kept(extra: &[String]) -> Vec<String> {
 
 /// What the exclude list and the backup targets add to [`KEPT`].
 fn configured(env: &Env<'_>) -> Result<Vec<String>> {
-    let list = env.paths.config_dir().join("timeshift-excludes.list");
+    let list = env.paths.config_dir().join(KEEP_LIST);
     let mut extra: Vec<String> = fs::read_to_string(list)
         .unwrap_or_default()
         .lines()

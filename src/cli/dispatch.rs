@@ -54,7 +54,7 @@ pub(super) fn dispatch(
     // A bare command with a read-only answer gives it.
     if let [name] = words.as_slice()
         && let Some(sub) = match *name {
-            "aio" | "timeshift" => Some("status"),
+            "aio" => Some("status"),
             "snapshot" => Some("list"),
             "reboot" => Some("evaluate"),
             "updates" => Some(if pi_only { "simulate" } else { "check" }),
@@ -522,23 +522,6 @@ pub(super) fn dispatch(
                 ops::snapshot_command(services, paths, clock, rest, out)
             }),
         ),
-        ["timeshift", rest @ ..]
-            if !matches!(
-                rest,
-                ["snapshot" | "status" | "setup"]
-                    | ["remove-incomplete", _]
-                    | ["setup", "--dry-run"]
-                    | ["setup", "--restore", _]
-            ) =>
-        {
-            wrong_usage(err, "timeshift", rest)
-        }
-        ["timeshift", rest @ ..] => finish(
-            err,
-            with_root(paths, owner, debug, clock, |services| {
-                ops::timeshift_command(services, paths, clock, rest, out)
-            }),
-        ),
         ["health"] | ["health", "status"] => match crate::health::show(paths, &clock.zone, out) {
             Ok(()) => 0,
             Err(error) => fail(err, &crate::error::Error::failure(error.to_string())),
@@ -769,7 +752,6 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         [verb @ ("start" | "stop" | "restart"), what] => format!("{verb}-{what}"),
         ["apps", "update", ..] => "apps-update".to_owned(),
         ["boot", "recover"] => "boot-recover".to_owned(),
-        ["timeshift", sub @ ("snapshot" | "setup"), ..] => format!("timeshift-{sub}"),
         ["snapshot", sub @ ("create" | "rollback"), ..] => format!("snapshot-{sub}"),
         ["config", "sync"] => "config-sync".to_owned(),
         ["backup", "check", ..] => "borg-check".to_owned(),

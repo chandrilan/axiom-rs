@@ -308,6 +308,48 @@ pub fn system_section(runner: &dyn Runner, paths: &Paths) -> String {
     text
 }
 
+/// The kernel messages of the last `minutes` minutes that can explain a
+/// crash (segfault, memory, disk, USB); a note if there are none or the log
+/// cannot be read (offsite evidence, V-113).
+pub(crate) fn kernel_excerpt_since(env: &crate::job::Env<'_>, minutes: u64) -> String {
+    let since = format!("-{minutes}min");
+    let command = Command::new(
+        "journalctl",
+        &["-k", "--no-pager", "--since", &since],
+        Duration::from_secs(30),
+    );
+    let Ok(out) = env.runner.run(&command) else {
+        return "the kernel log could not be read".to_owned();
+    };
+    let wanted = [
+        "segfault",
+        "general protection",
+        "oom",
+        "out of memory",
+        "killed process",
+        "i/o error",
+        "blk_update_request",
+        "uas",
+        "usb",
+        "reset",
+        "btrfs",
+        "ext4",
+    ];
+    let lines: Vec<&str> = out
+        .stdout
+        .lines()
+        .filter(|line| {
+            let lower = line.to_ascii_lowercase();
+            wanted.iter().any(|word| lower.contains(word))
+        })
+        .collect();
+    if lines.is_empty() {
+        return format!("no matching kernel messages in the last {minutes} minutes");
+    }
+    let skip = lines.len().saturating_sub(40);
+    lines[skip..].join("\n")
+}
+
 /// Docker server version and the containers.
 #[must_use]
 pub fn docker_section(runner: &dyn Runner, has_docker: bool) -> String {

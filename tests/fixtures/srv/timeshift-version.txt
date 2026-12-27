@@ -1,3 +1,0 @@
-$ timeshift --version
-Timeshift 24.06.6
-[exit 0]
