@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-468.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-469.
 
 ## Active
 
@@ -21,6 +21,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-440 | New | Tests / AIO | **A scenario with a real Nextcloud AIO:** the workflow starts the mastercontainer (`SKIP_DOMAIN_VALIDATION`), lets AIO create its containers, runs `aio backup --own` and restores the archive with AIO's own restore container into empty volumes; Nextcloud must answer afterwards. | Noticed 2026-12-26 while building V-411: the scenario there has stand-ins for AIO's script and restore. Price: large images, a slow and possibly fragile job. | in progress (approved, operator 2026-12-27; `scripts/aio-test.sh`, workflow `aio tests`; open: a green run) |
 | V-459 | Other behaviour | Backup / Updates | **Keeping the snapshot of a group whose Borg failed** (the rest of V-459 is built). Proposed to drop it: without a confirmed archive the group keeps its old images, so no update changes its data, unlike AIO (V-450). | Noticed 2026-12-27 while building. | open (drop, or build as approved before) |
 | V-461 | Other implementation | Backup | **One Borg archive per night** for everything instead of one per service and one for the system; with AXIOM's own AIO backup, AIO included. To solve: retention, manifest, monitor and restore rest on the archives per service; AIO's own restore expects its archive layout (V-411), so with one archive either AIO stays a second one or `axiom restore` restores AIO itself. | Operator 2026-12-27: with all services stopped together (V-458) the archives are collective too. | approved (operator 2026-12-27; not implemented yet; AIO stays a second archive, restored by AIO) |
+| V-468 | Other behaviour | Web | **The page "Traffic" leaves out the requests to the cockpit itself by default** (its own access logs). | Wish of the operator 2026-12-27: they drown out the traffic of the services. Recommendation: yes, with a switch to show them. | open |
 
 ## Later
 
