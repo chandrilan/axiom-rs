@@ -632,6 +632,10 @@ pub const LOCKS: &[(&str, &str)] = &[
     ("offsite-pull", "Pi: one pull at a time"),
     ("offsite-scrub", "Pi: one scrub at a time"),
     ("offsite-disk-check", "Pi: one disk check at a time"),
+    (
+        "storage-snapshot",
+        "one run of the daily snapshots at a time (V-457)",
+    ),
     ("storage-defrag", "one defragment run at a time (V-462)"),
 ];
 

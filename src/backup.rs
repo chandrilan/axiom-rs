@@ -46,7 +46,7 @@ const EMERGENCY_KEEP_MONTHLY: u32 = 3;
 const REPOSITORY_ID: &str = "aio-borg";
 /// The series of the system archive (V-096).
 const SYSTEM_ARCHIVE: &str = "system-disk";
-const EXCLUDES: [&str; 7] = [
+const EXCLUDES: [&str; 8] = [
     "*/.cache/tealdeer",
     "*/.local/share/tldr",
     "/home/backup-puller/backup",
@@ -57,6 +57,8 @@ const EXCLUDES: [&str; 7] = [
     "*/.axiom-system",
     // Snapshots that wait for AIO's archive (V-450).
     "*/.axiom-kept",
+    // The daily snapshots of chosen data (V-457).
+    "*/.axiom-daily",
 ];
 
 /// The repository is shared with AIO (V-121): wait for the other writer's Borg

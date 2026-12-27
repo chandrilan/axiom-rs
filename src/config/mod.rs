@@ -28,7 +28,7 @@ pub enum Value {
     Text(String),
     Integer(u64),
     Bool(bool),
-    /// The role names of `ROLES`.
+    /// The role names of `ROLES`, or the paths of a list setting.
     List(Vec<String>),
 }
 
@@ -204,6 +204,15 @@ impl Config {
         }
     }
 
+    /// The entries of a list of paths; empty if unset.
+    #[must_use]
+    pub fn paths(&self, key: &str) -> &[String] {
+        match self.values.get(key) {
+            Some(Value::List(entries)) => entries,
+            _ => &[],
+        }
+    }
+
     /// `AIO_ENABLED` (V-298): whether this machine runs Nextcloud AIO; yes
     /// unless switched off.
     #[must_use]
@@ -287,6 +296,28 @@ fn roles_of(raw: Option<&toml::Value>) -> std::result::Result<crate::roles::Role
     Ok(crate::roles::Roles::of(&found))
 }
 
+/// A list of paths; unset, `""` and `[]` mean none.
+fn paths_of(raw: Option<&toml::Value>) -> std::result::Result<Option<Value>, String> {
+    let items = match raw {
+        None => return Ok(None),
+        Some(toml::Value::String(text)) if text.is_empty() => return Ok(None),
+        Some(toml::Value::Array(items)) => items,
+        Some(_) => return Err("must be a list of paths, for example [\"/srv/photos\"]".to_owned()),
+    };
+    let mut found: Vec<String> = Vec::new();
+    for item in items {
+        let path = item
+            .as_str()
+            .filter(|p| validate::check_text(Type::Mount, p).is_ok())
+            .ok_or("every entry must be an absolute path without spaces, not \"/\"")?;
+        if found.iter().any(|f| f == path) {
+            return Err("a path is listed twice".to_owned());
+        }
+        found.push(path.to_owned());
+    }
+    Ok(Some(Value::List(found)))
+}
+
 fn check_setting(
     setting: &Setting,
     raw: Option<&toml::Value>,
@@ -304,6 +335,9 @@ fn check_setting(
                 .unwrap_or_default();
             Some(Value::List(names))
         });
+    }
+    if setting.ty == Type::Paths {
+        return paths_of(raw);
     }
     let empty = match raw {
         None => true,

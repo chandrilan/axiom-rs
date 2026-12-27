@@ -13,6 +13,7 @@ pub mod btrfs;
 pub mod cli;
 pub mod config;
 pub mod coverage;
+pub mod dailysnap;
 pub mod defer;
 pub mod defrag;
 pub mod diagnose;

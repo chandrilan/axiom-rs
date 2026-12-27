@@ -39,7 +39,7 @@ pub const WEB: &str = "web";
 pub const REJOIN: &str = "btrfs-rejoin";
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 10] = [
+pub const SPECS: [Spec; 11] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -93,6 +93,14 @@ pub const SPECS: [Spec; 10] = [
         command: &["storage", "scrub"],
         // V-378: a server checks its own Btrfs; without one it does nothing.
         roles: BOTH,
+    },
+    Spec {
+        // V-457: before the night changes anything.
+        name: "data-snapshot",
+        default_expr: "02:40",
+        default_catchup: "6h",
+        command: &["storage", "snapshot"],
+        roles: SERVICE,
     },
     Spec {
         // V-462: twice a year, after the night.

@@ -358,6 +358,10 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             ("scrub --dry-run", "Show what the scrub would do"),
             (
+                "snapshot [--dry-run]",
+                "Take the daily snapshots of SNAPSHOT_PATHS, drop old ones"
+            ),
+            (
                 "defrag [--dry-run]",
                 "Defragment every Btrfs, only with 30 % free space"
             ),
@@ -603,7 +607,11 @@ pub(super) fn refusal(words: &[&str], roles: crate::roles::Roles) -> Option<Stri
     // the group belongs to the Pi (V-378, V-379).
     if matches!(
         words,
-        ["storage", "scrub" | "rejoin" | "mount" | "defrag", ..]
+        [
+            "storage",
+            "scrub" | "rejoin" | "mount" | "defrag" | "snapshot",
+            ..
+        ]
     ) {
         return None;
     }

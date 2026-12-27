@@ -208,6 +208,7 @@ The Pi holds the second copy, ideally in another building. It needs no open port
 | `axiom storage pull` (job `storage-pull`) | pulls the backup from the server (with a snapshot); unattended it first asks the server ("is a run active? is there a newer backup?") and ends at once if there is nothing to fetch; runs every 5 minutes by default (`every 5m at :02`), `sudo axiom schedule storage-pull 04:30` sets a daily slot |
 | `axiom updates run [--dry-run]` on the Pi (job `storage-apt`) | apt updates without a restart; removals only for packages the same plan replaces |
 | `axiom storage scrub [--dry-run]` (job `storage-scrub`) | Btrfs scrub of the backup disk and of every other Btrfs (also on a server), evaluation of the device counters; after a clean scrub a balance when little space is unallocated, and every January, April, July and October one of the data chunks that are less than half full (a message only if space stays short) |
+| `axiom storage snapshot [--dry-run]` (job `data-snapshot`, 02:40) | the [daily snapshots](#daily-snapshots) of `SNAPSHOT_PATHS`; drops those older than `SNAPSHOT_KEEP_NIGHTS` |
 | `axiom storage defrag [--dry-run]` (job `storage-defrag`, 15 April and October at 04:30) | writes extents smaller than 32 MiB anew, subvolume by subvolume and without snapshots; only while 30 % are free, at most 4 hours, not during maintenance. Snapshots keep the old blocks until they go |
 | `axiom storage mount` (unit `axiom-mount.service` at boot) | Mounts every Btrfs of `/etc/fstab` that is missing; after two minutes of tries with `-o degraded` |
 | `axiom storage rejoin [--dry-run]` (job `btrfs-rejoin`, only with `BTRFS_REJOIN = true`) | Takes up a Btrfs device that dropped out and is back under another name |
@@ -307,6 +308,17 @@ The environment `release` holds the signing key. In a public repository also set
 `sudo axiom restore mount [DAY] [DIRECTORY]` mounts the archives of one day (AXIOM's per service and AIO's) as one tree, read only and under the original paths; without arguments the newest day (`latest`) under `/mnt/axiom-stand`, for example `sudo axiom restore mount 2026-12-18 /mnt/state`. `sudo axiom restore mount --all` shows all days at once, one tree per day `/mnt/axiom-stand/<YYYY-MM-DD>/`. Every single archive is under `<DIRECTORY>.parts/repo/<archive>`; archives created later appear only after mounting again.
 
 Afterwards run `sudo axiom restore umount [DIRECTORY]`: while something is mounted, the repository is locked for writers and the nightly run waits. `--for 2h` unmounts by itself; if a program is still in the tree then, it stays mounted. The monitor alerts two hours before the nightly run or after 24 h (`backup:restore-mount`).
+
+## Daily snapshots
+
+For every subvolume in `SNAPSHOT_PATHS` a read-only snapshot is taken each night and kept for `SNAPSHOT_KEEP_NIGHTS` nights (1 to 3, default 2), to fetch a deleted or damaged file back at once. It lies at the top of the mounted file system and only root can read it:
+
+```
+sudo ls /mnt/data-raid/.axiom-daily/
+sudo cp -a /mnt/data-raid/.axiom-daily/2026-12-27/photos/<file> /mnt/data-raid/photos/
+```
+
+The name is the path below the mount point with `+` for `/`. A path has to be a subvolume of its own; a subvolume inside it is not part of its snapshot and has to be named too. It is no backup (same disks), and a database that was running is in it as after a power cut: restore databases from the backup. What is deleted keeps its space until the last snapshot with it is gone. The backup leaves the folder out.
 
 ## Common problems
 

@@ -84,7 +84,7 @@ pub(in crate::cli) fn storage(
     let storage_node = roles.has(crate::roles::Role::Storage);
     if !matches!(
         command,
-        "disk-check" | "scrub" | "rejoin" | "mount" | "defrag"
+        "disk-check" | "scrub" | "rejoin" | "mount" | "defrag" | "snapshot"
     ) && !storage_node
     {
         let _ = writeln!(
@@ -252,6 +252,13 @@ pub(in crate::cli) fn storage(
             let _ = writeln!(err, "axiom: ERROR: storage rejoin takes only --dry-run.");
             2
         }
+        "snapshot" if rest.is_empty() || rest == ["--dry-run"] => {
+            snapshot(&services, paths, clock, !rest.is_empty(), &say)
+        }
+        "snapshot" => {
+            let _ = writeln!(err, "axiom: ERROR: storage snapshot takes only --dry-run.");
+            2
+        }
         "defrag" if rest.is_empty() || rest == ["--dry-run"] => {
             defrag(&services, paths, !rest.is_empty(), &say)
         }
@@ -273,6 +280,46 @@ pub(in crate::cli) fn storage(
         crate::log::note_error(&crate::redact::Redactor::new().apply(&reason.borrow()));
     }
     code
+}
+
+/// `axiom storage snapshot [--dry-run]` (V-457).
+fn snapshot(
+    services: &super::Services,
+    paths: &Paths,
+    clock: &Clock,
+    dry: bool,
+    say: &dyn Fn(&str),
+) -> i32 {
+    let locks = match Locks::open(paths.lock_dir()) {
+        Ok(locks) => locks,
+        Err(error) => {
+            say(error.message());
+            return i32::from(error.exit_code());
+        }
+    };
+    let Ok(Some(_own)) = locks.acquire(
+        "storage-snapshot",
+        crate::lock::Mode::Exclusive,
+        std::time::Duration::ZERO,
+    ) else {
+        say("storage snapshot: another run is still active; this start does nothing.");
+        return crate::pi::EXIT_BUSY;
+    };
+    let keep = match services.config.ranged("SNAPSHOT_KEEP_NIGHTS") {
+        Ok(keep) => keep.unwrap_or(crate::dailysnap::KEEP),
+        Err(error) => {
+            say(error.message());
+            return i32::from(error.exit_code());
+        }
+    };
+    crate::dailysnap::Snapshots {
+        runner: services.runner.as_ref(),
+        root: paths.root(),
+        zone: &clock.zone,
+        now: Timestamp::now().as_second(),
+        say,
+    }
+    .run(services.config.paths("SNAPSHOT_PATHS"), keep, dry)
 }
 
 /// `axiom storage defrag [--dry-run]` (V-462). It waits for maintenance to

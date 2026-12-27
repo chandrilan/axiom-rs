@@ -346,8 +346,31 @@ impl<'a> Layout<'a> {
         Ok(found.iter().map(|at| at.display().to_string()).collect())
     }
 
+    /// Where the file system of `path` is mounted; `path` must be a
+    /// subvolume of its own (V-457).
+    ///
+    /// # Errors
+    /// It is not on Btrfs, not a subvolume, or the subvolumes cannot be listed.
+    pub fn mount_of_subvolume(&self, path: &Path) -> Result<PathBuf, String> {
+        let piece = self.holder(path)?;
+        if piece.subvolume != path || !piece.inner.as_os_str().is_empty() {
+            return Err(format!("{} is not a subvolume", path.display()));
+        }
+        Ok(self.btrfs_mount(path)?.target.clone())
+    }
+
+    /// The mount points of every mounted Btrfs.
+    #[must_use]
+    pub fn btrfs_targets(&self) -> Vec<PathBuf> {
+        self.mounts
+            .iter()
+            .filter(|m| m.fstype == "btrfs" && !is_snapshot(&m.target))
+            .map(|m| m.target.clone())
+            .collect()
+    }
+
     /// The folder for snapshots of `subvolume`: on the same file system.
-    fn folder(&self, subvolume: &Path, name: &str) -> Result<PathBuf, String> {
+    pub(crate) fn folder(&self, subvolume: &Path, name: &str) -> Result<PathBuf, String> {
         let target = &self.btrfs_mount(subvolume)?.target;
         let relative = target.strip_prefix("/").unwrap_or(target);
         Ok(join(&self.base, relative).join(name))
@@ -368,6 +391,7 @@ pub(crate) fn is_snapshot(path: &Path) -> bool {
         let name = c.as_os_str();
         name == FOLDER
             || name == KEPT
+            || name == crate::dailysnap::FOLDER
             || name == crate::systemdisk::copy::FOLDER
             || name == crate::systemdisk::copy::SOURCE
     })

@@ -219,6 +219,8 @@ fn default_line(key: &str) -> String {
     } else if key == "ROLES" {
         // No default: the operator must say what this machine is.
         format!("{key} = []   # [\"service-node\"], [\"storage-node\"] or both")
+    } else if key == "SNAPSHOT_PATHS" {
+        format!("{key} = []")
     } else {
         format!("{key} = \"\"")
     }

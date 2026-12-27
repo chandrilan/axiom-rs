@@ -14,6 +14,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Storage / Monitor:** after the monthly scrub AXIOM balances a Btrfs with little unallocated space, and every quarter its half empty data chunks; a message and a monitor alert only if space stays short (V-456).
 - **Storage:** `axiom setup` writes a second udev rule with `ata_id`, so that a USB disk has its own name and not the one of its enclosure; only where no name in `multipath.conf` changes by it (V-453).
 - **Storage:** every April and October the job `storage-defrag` defragments every Btrfs at night, only while 30 % are free; by hand `axiom storage defrag [--dry-run]` (V-462).
+- **Storage:** every night a read-only snapshot of each subvolume in `SNAPSHOT_PATHS`, kept for 1 to 3 nights (`SNAPSHOT_KEEP_NIGHTS`, default 2); job `data-snapshot`, by hand `axiom storage snapshot` (V-457).
 
 ### Changed
 

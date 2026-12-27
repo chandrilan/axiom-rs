@@ -36,6 +36,8 @@ pub enum Type {
     Secret,
     /// A TOML array of role names (`service-node`, `storage-node`).
     Roles,
+    /// A TOML array of absolute, normalized paths, not `/`.
+    Paths,
 }
 
 /// One entry of the schema.
@@ -165,6 +167,8 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("DATA_MOUNT", Type::MountOrOff),
     local("BTRFS_MOUNTS", false, Type::String),
     service_opt("BTRFS_REJOIN", Type::YesNo),
+    service_opt("SNAPSHOT_PATHS", Type::Paths),
+    service_opt("SNAPSHOT_KEEP_NIGHTS", Type::Integer),
     service("BORG_REPO", Type::Path),
     service_secret("BORG_PASSPHRASE"),
     secret("MATRIX_TOKEN", false),
@@ -221,6 +225,7 @@ pub const RANGES: &[(&str, u64, u64)] = &[
     ("MONITOR_REMIND_HOURS", 0, 168),
     ("MONITOR_MAINT_GRACE_MINUTES", 0, 120),
     ("MISSED_RUN_HOURS", 25, 168),
+    ("SNAPSHOT_KEEP_NIGHTS", 1, 3),
     ("MONITOR_BACKUP_MAX_HOURS", 6, 720),
     ("MONITOR_TLS_MIN_DAYS", 1, 60),
     ("MONITOR_MEMORY_MIN_MB", 50, 8_192),

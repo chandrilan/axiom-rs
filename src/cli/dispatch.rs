@@ -437,10 +437,13 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["storage", "pull" | "scrub" | "rejoin" | "mount" | "defrag"]
+        [
+            "storage",
+            "pull" | "scrub" | "rejoin" | "mount" | "defrag" | "snapshot",
+        ]
         | [
             "storage",
-            "pull" | "scrub" | "rejoin" | "defrag",
+            "pull" | "scrub" | "rejoin" | "defrag" | "snapshot",
             "--dry-run",
         ]
         | ["disk-check", "--boot"] => {

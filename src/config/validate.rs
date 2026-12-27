@@ -24,7 +24,9 @@ pub fn check_text(ty: Type, value: &str) -> Result<(), &'static str> {
         // Goes into a curl configuration, and "?hostname=…" is appended.
         Type::Username => is_username(value),
         Type::String | Type::Secret => true,
-        Type::Integer | Type::YesNo | Type::Roles => return Err("has the wrong TOML type"),
+        Type::Integer | Type::YesNo | Type::Roles | Type::Paths => {
+            return Err("has the wrong TOML type");
+        }
     };
     if ok {
         Ok(())

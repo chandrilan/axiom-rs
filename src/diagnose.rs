@@ -145,6 +145,7 @@ const fn type_word(ty: Type) -> &'static str {
         Type::String => "string",
         Type::Secret => "secret",
         Type::Roles => "roles",
+        Type::Paths => "paths",
     }
 }
 
@@ -157,6 +158,7 @@ pub fn config_section(config: &Config) -> String {
             Type::Integer => config.integer(setting.key).is_some(),
             Type::YesNo => config.flag(setting.key).is_some(),
             Type::Roles => !config.roles().is_empty(),
+            Type::Paths => !config.paths(setting.key).is_empty(),
             _ => config.text(setting.key).is_some_and(|v| !v.is_empty()),
         };
         let kind = if setting.kind == Kind::Secret {
