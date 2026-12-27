@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-455.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-456.
 
 ## Active
 
@@ -19,6 +19,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-440 | New | Tests / AIO | **A scenario with a real Nextcloud AIO:** the workflow starts the mastercontainer (`SKIP_DOMAIN_VALIDATION`), lets AIO create its containers, runs `aio backup --own` and restores the archive with AIO's own restore container into empty volumes; Nextcloud must answer afterwards. | Noticed 2026-12-26 while building V-411: the scenario there has stand-ins for AIO's script and restore. Price: large images, a slow and possibly fragile job. | in progress (approved, operator 2026-12-27; `scripts/aio-test.sh`, workflow `aio tests`; open: a green run) |
 | V-453 | Other behaviour | Storage | **`axiom setup` writes a udev rule with `ata_id`** for USB disks, so that `multipath.conf` names the disk and not the enclosure. | Left from V-452: it works on the server by a rule of its own; written by AXIOM it would rename the disks of an installation that uses the enclosure names, and the VM cannot test it (no ATA pass-through). Recommendation: only if a second machine needs it. | open |
 | V-454 | Other behaviour | Storage / Setup | **`axiom check` says when `/` is on Btrfs but not as `@`** (the Debian installer names it `@rootfs`): own snapshots, the archive `system-disk`, the second system copy and `restore system` need `@` (and `/home` as `@home` to be taken along) and are silently left out otherwise. The finding names the steps to rename, and `docs/installation.md` states the layout. | Noticed 2026-12-27 on the question whether AXIOM is ready for a Btrfs system: `root_layout` accepts only `/@`. Alternative: accept any subvolume name for `/`. | open |
+| V-455 | New | Tests / Restore | **`restore-tests` also with a root that has more subvolumes:** `@docker`, `@containerd`, `@axiom` (holds the record of the system disk), `@log`, `@swap` with an active swap file, made by `btrfs-convert` from ext4 or set up directly. | Noticed 2026-12-27: the VM tests only `@` and `@home`; a converted installation has these too, and from reading the code they are handled but never restored. | open |
 
 ## Later
 
