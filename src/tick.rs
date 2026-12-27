@@ -29,8 +29,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// A tick that takes longer than this is an overrun.
+/// A tick that takes longer than this is slow.
 pub const MAX_SECONDS: u64 = 20;
+/// So many slow ticks within an hour are an overrun; one is not (V-478).
+const SLOW_TICKS: usize = 3;
+/// A single tick that takes longer than this is an overrun by itself.
+const HUNG_SECONDS: u64 = 60;
 /// A monitor heartbeat older than this makes the tick start the monitor.
 pub const HEAL_SECONDS: i64 = 1800;
 /// How long an overrun keeps the state word `overrun`.
@@ -325,14 +329,38 @@ impl Tick<'_> {
         result
     }
 
+    /// The locks other runs hold now, for the message about a slow tick.
+    fn held_locks(&self) -> String {
+        let mut names: Vec<String> = fs::read_dir(self.paths.lock_dir())
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().into_string().ok()?;
+                let name = name.strip_suffix(".lock")?;
+                (name != "tick" && self.locks.is_held(name)).then(|| name.to_owned())
+            })
+            .collect();
+        names.sort();
+        if names.is_empty() {
+            "no other run".to_owned()
+        } else {
+            names.join(", ")
+        }
+    }
+
     fn cycle(&self, mode: Mode, elapsed_ms: &dyn Fn() -> u64) -> Result<()> {
         let (mut previous, mut last_overrun) = (String::new(), String::new());
+        let (mut slow, mut overrun) = (Vec::new(), String::new());
         if let Ok(text) = fs::read_to_string(self.run_file("tick-status")) {
             for line in text.lines() {
                 if let Some(v) = line.strip_prefix("state=") {
                     v.clone_into(&mut previous);
                 } else if let Some(v) = line.strip_prefix("last_overrun=") {
                     v.clone_into(&mut last_overrun);
+                } else if let Some(v) = line.strip_prefix("slow=") {
+                    slow = v.split(',').filter_map(epoch_of).collect();
+                } else if let Some(v) = line.strip_prefix("overrun=") {
+                    v.clone_into(&mut overrun);
                 }
             }
         }
@@ -373,9 +401,20 @@ impl Tick<'_> {
         }
         let busy = fs::read_to_string(self.run_file("tick-busy")).map_or(0, |t| t.lines().count());
         let elapsed = elapsed_ms();
+        slow.retain(|t| self.now - t < OVERRUN_MEMORY);
         if elapsed > MAX_SECONDS * 1000 {
-            last_overrun = self.now.to_string();
-            self.logger.warn(&format!("The tick took {elapsed} ms."));
+            slow.push(self.now);
+            let held = self.held_locks();
+            self.logger
+                .warn(&format!("The tick took {elapsed} ms (busy: {held})."));
+            if slow.len() >= SLOW_TICKS || elapsed > HUNG_SECONDS * 1000 {
+                last_overrun = self.now.to_string();
+                overrun = format!(
+                    "a tick took {} s (limit {MAX_SECONDS} s), {} slow in the last hour; busy then: {held}",
+                    elapsed / 1000,
+                    slow.len()
+                );
+            }
         }
         if cycle.word == "ok"
             && epoch_of(&last_overrun).is_some_and(|t| self.now - t < OVERRUN_MEMORY)
@@ -392,10 +431,14 @@ impl Tick<'_> {
                 .info(&format!("Tick state: {} (was {was}).", cycle.word));
         }
         let status = format!(
-            "format=1\nlast_tick={}\nstate={}\nmode={}\nbusy_ticks={busy}\nduration_ms={elapsed}\nlast_overrun={last_overrun}\n",
+            "format=1\nlast_tick={}\nstate={}\nmode={}\nbusy_ticks={busy}\nduration_ms={elapsed}\nlast_overrun={last_overrun}\nslow={}\noverrun={overrun}\n",
             self.now,
             cycle.word,
-            mode.as_str()
+            mode.as_str(),
+            slow.iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
         );
         fsutil::write_atomic(&self.run_file("tick-status"), status.as_bytes(), 0o600)
     }

@@ -677,7 +677,7 @@ fn the_status_file_has_the_documented_lines() {
     assert_eq!(
         rig.bench.read("run/axiom/tick-status"),
         format!(
-            "format=1\nlast_tick={}\nstate=ok\nmode=run\nbusy_ticks=2\nduration_ms=3\nlast_overrun=\n",
+            "format=1\nlast_tick={}\nstate=ok\nmode=run\nbusy_ticks=2\nduration_ms=3\nlast_overrun=\nslow=\noverrun=\n",
             at("2026-12-10T03:00:30Z")
         )
     );
@@ -691,17 +691,44 @@ fn the_status_file_has_the_documented_lines() {
 }
 
 #[test]
-fn a_slow_tick_is_an_overrun_for_an_hour() {
+fn one_slow_tick_is_logged_and_no_overrun() {
+    // Incident 2026-12-27: one tick of 27 s during a defrag alerted.
     let rig = rig();
     rig.tick("2026-12-10T03:00:30Z")
-        .run(Mode::Run, &|| 21_000)
+        .run(Mode::Run, &|| 27_339)
         .unwrap();
     let status = rig.bench.read("run/axiom/tick-status");
+    assert!(status.contains("state=ok"), "{status}");
     assert!(
-        status.contains("state=overrun") && status.contains("duration_ms=21000"),
+        rig.log()
+            .contains("The tick took 27339 ms (busy: no other run).")
+    );
+}
+
+#[test]
+fn three_slow_ticks_within_an_hour_are_an_overrun() {
+    let rig = rig();
+    for time in ["03:00:30", "03:10:30", "03:20:30"] {
+        rig.tick(&format!("2026-12-10T{time}Z"))
+            .run(Mode::Run, &|| 21_000)
+            .unwrap();
+    }
+    let status = rig.bench.read("run/axiom/tick-status");
+    assert!(
+        status.contains("state=overrun")
+            && status.contains("overrun=a tick took 21 s (limit 20 s), 3 slow in the last hour"),
         "{status}"
     );
-    assert!(rig.log().contains("The tick took 21000 ms."));
+    rig.run("2026-12-10T04:21:00Z", Mode::Run).unwrap();
+    assert!(rig.bench.read("run/axiom/tick-status").contains("state=ok"));
+}
+
+#[test]
+fn a_hung_tick_is_an_overrun_for_an_hour() {
+    let rig = rig();
+    rig.tick("2026-12-10T03:00:30Z")
+        .run(Mode::Run, &|| 61_000)
+        .unwrap();
     rig.run("2026-12-10T03:30:00Z", Mode::Run).unwrap();
     assert!(
         rig.bench

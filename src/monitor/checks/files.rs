@@ -888,7 +888,9 @@ pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {
         ),
         "overrun" => CheckResult::fail(
             "tick:state",
-            "a tick took longer than its time limit within the last hour",
+            &crate::kv::value(&status, "overrun")
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| "ticks took longer than their time limit".to_owned()),
         ),
         other => CheckResult::fail(
             "tick:state",

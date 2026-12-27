@@ -944,7 +944,7 @@ fn tick_problems_and_missing_status() {
     let b = server();
     b.write(
         "run/axiom/tick-status",
-        "format=1\nlast_tick=1796898000\nstate=overrun\n",
+        "format=1\nlast_tick=1796898000\nstate=overrun\noverrun=a tick took 75 s (limit 20 s)\n",
     );
     b.write(
         "var/lib/axiom/schedule-state",
@@ -957,7 +957,7 @@ fn tick_problems_and_missing_status() {
     );
     assert_eq!(
         detail(&results, "tick:state"),
-        "a tick took longer than its time limit within the last hour"
+        "a tick took 75 s (limit 20 s)"
     );
     assert!(
         detail(&results, "schedule:nightly")
