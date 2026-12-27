@@ -351,7 +351,12 @@ pub fn synced_for(
         if !out.is_empty() {
             ensure_blank_line(&mut out);
         }
-        out.push_str("# added by 'axiom config sync'\n");
+        // V-493: several such lines then say which update brought what.
+        let _ = writeln!(
+            out,
+            "# added by AXIOM {} (config sync)",
+            env!("CARGO_PKG_VERSION")
+        );
         out.push_str(&block);
         if at < text.len() {
             out.push('\n');

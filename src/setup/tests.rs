@@ -523,3 +523,15 @@ fn sync_adds_yes_no_settings_as_commented_lines() {
     let table: toml::Table = on.parse().unwrap();
     assert_eq!(table["AIO_OWN_BACKUP"].as_bool(), Some(true));
 }
+
+/// V-493: the comment above new settings names the version that added them.
+#[test]
+fn sync_names_the_version_in_its_comment() {
+    let (text, _) = synced(Kind::Local, Some("CONFIG_VERSION = 1\n")).unwrap();
+    let line = format!(
+        "# added by AXIOM {} (config sync)\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(text.matches(&line).count(), 1, "{text}");
+    assert_eq!(synced(Kind::Local, Some(&text)).unwrap().0, text);
+}
