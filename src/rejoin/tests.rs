@@ -244,7 +244,7 @@ fn a_mirror_with_a_missing_disk_is_mounted_degraded_and_the_services_run() {
     rig.step(&sim, NOW);
     assert!(rig.run(&sim, NOW + 600).is_err());
     // The unit is asked again and again, mount only once at the end.
-    assert_eq!(sim.called("systemctl start --no-block -- /mnt/data"), 12);
+    assert_eq!(sim.called("systemctl start --no-block -- /mnt/data"), 6);
     assert_eq!(sim.called("mount -- /mnt/data"), 1);
     assert_eq!(sim.called("mount -o degraded -- /mnt/data"), 1);
     // The run is concluded: the services were started again.
@@ -266,6 +266,18 @@ fn at_boot_a_missing_mount_is_made_degraded_and_told() {
         1
     );
     assert_eq!(rig.told(), ["AXIOM Btrfs runs with a device missing"]);
+    // V-484: 60 s of tries by default, or as set.
+    let tries = "systemctl start --no-block -- /mnt/data";
+    assert_eq!(sim.called(tries), 6);
+    rig.bench.write(
+        "etc/axiom/config.toml",
+        "BTRFS_DEGRADED_AFTER_SECONDS = 20\n",
+    );
+    let mut again = Sim::new();
+    again.degraded_only = true;
+    rig.with(&again, NOW, |r| mount_missing(r.env, &|_| {}))
+        .unwrap();
+    assert_eq!(again.called(tries), 2);
     let mut gone = Sim::new();
     gone.mount_fails = true;
     assert!(

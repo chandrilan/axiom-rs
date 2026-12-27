@@ -19,7 +19,7 @@
 use crate::aio::control::{Control, Held};
 use crate::btrfs::{self, FileSystem};
 use crate::error::{Error, Result};
-use crate::exec::Command;
+use crate::exec::{Command, Output};
 use crate::job::{Env, RunFailure};
 use crate::lock::{Locks, MaintenanceLock, Mode};
 use crate::notify::{Level, Why};
@@ -33,10 +33,23 @@ const FILE: &str = "btrfs-rejoin";
 pub const SETTLE: i64 = 600;
 const PAUSE: i64 = 86_400;
 const HINT: Why = Why::ActionNeeded("axiom storage rejoin --dry-run");
-/// So often mounting is tried before `degraded`, with this pause: a slow disk
-/// (USB) has two minutes to appear.
-const ATTEMPTS: u32 = 12;
+/// The pause between two tries to mount.
 const BETWEEN: Duration = Duration::from_secs(10);
+
+/// `BTRFS_DEGRADED_AFTER_SECONDS` (V-484): so long a late disk has to appear
+/// before the file system is mounted `degraded`; read like [`enabled`].
+fn degraded_after(paths: &crate::paths::Paths) -> Duration {
+    let set = setting(paths, "BTRFS_DEGRADED_AFTER_SECONDS").and_then(|v| v.as_integer());
+    let seconds = set.and_then(|v| u64::try_from(v).ok()).unwrap_or(60);
+    Duration::from_secs(seconds.clamp(10, 600))
+}
+
+fn setting(paths: &crate::paths::Paths, key: &str) -> Option<toml::Value> {
+    std::fs::read_to_string(paths.config_dir().join("config.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|mut table| table.remove(key))
+}
 
 /// How a mount came about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,14 +62,15 @@ pub enum Mounted {
 
 /// Mounts the `/etc/fstab` entry of `target`, through its mount unit (V-439):
 /// systemd does one mount at a time, so none ends up on top of another.
-fn mount_fstab(env: &Env<'_>, target: &str, sleep: &dyn Fn(Duration)) -> Mounted {
+fn mount_fstab(env: &Env<'_>, target: &str, wait: Duration, sleep: &dyn Fn(Duration)) -> Mounted {
     let succeeds = |program: &str, args: &[&str]| {
         env.runner
             .run(&Command::new(program, args, Duration::from_mins(5)))
             .is_ok_and(|out| out.success())
     };
     let there = || succeeds("mountpoint", &["-q", "--", target]);
-    for _ in 0..ATTEMPTS {
+    // At least one try: it is the one that shows btrfs the mappings.
+    for _ in 0..wait.as_secs().div_ceil(BETWEEN.as_secs()).max(1) {
         let _ = succeeds("btrfs", &["device", "scan"]);
         // The last path wins, and the disk below a mapping is busy.
         for (name, filled) in btrfs::mappings(env.paths) {
@@ -127,16 +141,16 @@ pub fn mount_missing(env: &Env<'_>, sleep: &dyn Fn(Duration)) -> Result<bool> {
         // systemd first: its mount waits until udev has the devices ready,
         // with dm-multipath the mappings. A mount beside it would take the
         // disks below mappings that are not there yet.
-        let start = Command::new(
-            "systemctl",
-            &["start", "--", &target],
-            Duration::from_mins(5),
-        );
-        if env.runner.run(&start).is_ok_and(|out| out.success()) {
+        let wait = degraded_after(env.paths);
+        let start = Command::new("systemctl", &["start", "--", &target], wait);
+        let started = env.runner.run(&start);
+        if started.as_ref().is_ok_and(Output::success) {
             env.logger.info(&format!("{target} is mounted."));
             continue;
         }
-        let mounted = mount_fstab(env, &target, sleep);
+        // What systemd has waited already counts.
+        let spent = started.map_or(Duration::ZERO, |out| out.elapsed);
+        let mounted = mount_fstab(env, &target, wait.saturating_sub(spent), sleep);
         late |= !matches!(mounted, Mounted::Not);
         match mounted {
             Mounted::Whole => env.logger.info(&format!("{target} is mounted.")),
@@ -192,11 +206,7 @@ fn start_docker(env: &Env<'_>) {
 /// must know which jobs there are.
 #[must_use]
 pub fn enabled(paths: &crate::paths::Paths) -> bool {
-    std::fs::read_to_string(paths.config_dir().join("config.toml"))
-        .ok()
-        .and_then(|text| text.parse::<toml::Table>().ok())
-        .and_then(|table| table.get("BTRFS_REJOIN")?.as_bool())
-        == Some(true)
+    setting(paths, "BTRFS_REJOIN").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// What is remembered between the runs, per file system.
@@ -472,7 +482,7 @@ impl Rejoin<'_> {
         // Also after a failure: what was unmounted has to be there again.
         let mut missing = Vec::new();
         for mount in unmounted.iter().rev() {
-            match mount_fstab(self.env, mount, self.sleep) {
+            match mount_fstab(self.env, mount, degraded_after(self.env.paths), self.sleep) {
                 Mounted::Whole => {}
                 Mounted::Degraded => {
                     failure.get_or_insert_with(|| {

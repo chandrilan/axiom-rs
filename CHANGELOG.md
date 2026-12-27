@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Storage:** a Btrfs with a disk missing is mounted `degraded` after 60 s instead of two minutes and more; setting `BTRFS_DEGRADED_AFTER_SECONDS` (V-484).
 - **`axiom self-update`:** runs `axiom setup` of the version now in place, also after `--rollback` (V-483).
 - **Web:** Resources: after a click the list below the chart follows the mouse, a second click holds the moment (V-486).
 - **Web:** Resources: the dashed peaks no longer widen the scale; "View" can hide the peak line (V-487).
