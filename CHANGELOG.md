@@ -11,6 +11,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Internal
 
 - Disk tests: damaged blocks, no chunk left, the dead disk by the manual, defrag beside a backup (V-481).
+- Night tests: whole nights with the real programs on a busy disk, each with one disturbance; weekly (V-480).
 - **CI:** `real tests` no longer run on every push: at night if the program changed, on Mondays in any case, by hand and in `release` (V-489).
 
 ## 0.34.1 (2026-12-27)
