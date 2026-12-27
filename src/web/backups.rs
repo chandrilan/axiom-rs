@@ -124,6 +124,26 @@ pub fn read(env: &Env<'_>, found: &Found) -> Value {
         })
         .collect();
     let whole = kv::epoch(&env.paths.backup_success_file(), "timestamp");
+    // V-461: one archive a night for all services; its sizes are of all.
+    let night: Vec<&Event> = archives
+        .iter()
+        .filter(|e| word(e, "n").is_empty())
+        .collect();
+    let shown = |events: &[&Event]| {
+        events
+            .iter()
+            .map(|e| {
+                json!([
+                    e.time,
+                    number(e, "o"),
+                    number(e, "c"),
+                    number(e, "w"),
+                    number(e, "f"),
+                    number(e, "d"),
+                ])
+            })
+            .collect::<Vec<_>>()
+    };
     if services.is_empty() {
         // One archive with everything.
         if whole.is_some() {
@@ -143,7 +163,16 @@ pub fn read(env: &Env<'_>, found: &Found) -> Value {
         .iter()
         .map(|(name, stack)| {
             let nights: Vec<&Event> = archives.iter().filter(|e| word(e, "n") == name).collect();
+            // A service of its own has no sizes: the nights up to the last
+            // one that held it are its times (older ones carry its name).
+            let own = (name == AIO || services.is_empty()).then_some(&nights);
             let mut times: BTreeSet<i64> = nights.iter().map(|e| e.time).collect();
+            if own.is_none()
+                && let Some(last) = manifest.get(name).copied()
+            {
+                times.extend(night.iter().map(|e| e.time).filter(|t| *t <= last));
+                times.insert(last);
+            }
             // Before the first event only the marker of the last one is known.
             if times.is_empty() {
                 times.extend(match name.as_str() {
@@ -155,13 +184,16 @@ pub fn read(env: &Env<'_>, found: &Found) -> Value {
             let there = fetched.and_then(|t| times.range(..=t).next_back());
             json!({
                 "name": name, "stack": stack, "borg": times.last(), "pi": there,
-                "nights": nights.iter().map(|e| json!([
-                    e.time, number(e, "o"), number(e, "c"), number(e, "w"), number(e, "f"), number(e, "d"),
-                ])).collect::<Vec<_>>(),
+                "nights": own.map_or_else(Vec::new, |found| shown(found)),
             })
         })
         .collect();
-    json!({"services": list, "away": away(env, found, DAYS), "speed": speed(env)})
+    let night = if services.is_empty() {
+        Vec::new()
+    } else {
+        shown(&night)
+    };
+    json!({"services": list, "night": night, "away": away(env, found, DAYS), "speed": speed(env)})
 }
 
 #[cfg(test)]
@@ -258,7 +290,7 @@ mod tests {
                 at,
                 "arc",
                 &[
-                    ("n", json!("blog")),
+                    ("n", json!("")),
                     ("o", json!(100)),
                     ("c", json!(50)),
                     ("w", json!(new)),
@@ -267,6 +299,13 @@ mod tests {
                 ],
             );
         }
+        // The last night held "blog"; "new" was never there.
+        crate::backup::manifest::record(
+            &b.paths.backup_archives_file(),
+            &["blog".to_owned()],
+            NOW - 50,
+        )
+        .unwrap();
         b.write(
             "var/lib/axiom/last-offsite-pull",
             &format!(
@@ -304,9 +343,10 @@ mod tests {
         let list = seen["services"].as_array().unwrap();
         assert_eq!(list.len(), 3);
         assert_eq!(list[0]["name"], "blog");
-        assert_eq!(list[0]["borg"], NOW - 60);
+        assert_eq!(list[0]["borg"], NOW - 50);
         assert_eq!(list[0]["pi"], NOW - day);
-        assert_eq!(list[0]["nights"][2], json!([NOW - 60, 100, 50, 5, 3, 20]));
+        assert_eq!(list[0]["nights"], json!([]));
+        assert_eq!(seen["night"][2], json!([NOW - 60, 100, 50, 5, 3, 20]));
         // Configured but never saved: that must be visible.
         assert_eq!(
             (&list[1]["name"], &list[1]["borg"]),

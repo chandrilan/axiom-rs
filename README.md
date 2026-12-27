@@ -37,7 +37,7 @@ AXIOM turns the routine operations of a Debian server into one disciplined, veri
 
 | Area | Behaviour |
 |------|-----------|
-| Backup | Borg archives per service, the Nextcloud AIO daily backup, repository checks with restore samples. Data on Btrfs is read from a read-only snapshot, so services stop only until it exists |
+| Backup | One Borg archive per night for the system and all services, the Nextcloud AIO daily backup, repository checks with restore samples. Data on Btrfs is read from a read-only snapshot, so services stop only until it exists |
 | Updates | apt by policy. Container images are pulled before the backup and applied after it; on failure the image is rolled back (never data). apt updates require a confirmed backup |
 | Reboot | Only when required and safe, followed by boot recovery |
 | Off-site copy | The Pi pulls the repository over SSH, scrubs and monitors its disk; the server holds no credentials for it |

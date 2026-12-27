@@ -6,6 +6,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Backup:** one Borg archive per night for the system and all services (`<date>_<time>-<host>-full`) instead of one per service and one for the system; AIO's stays a second one. Older archives stay restorable and expire by days and months (V-461).
+- **Web:** backup sizes and nightly growth are of the whole night's archive, no longer per service (V-461).
 - **Web:** the page "Traffic" leaves out the requests to the cockpit itself (those to `host`); a switch shows them. Requests logged before the update stay counted under their log (V-468).
 - **Storage / Backup:** the snapshots the backup reads stay for 1 to 30 nights (`SNAPSHOT_KEEP_NIGHTS`, default 3, now also for the system snapshots); `SNAPSHOT_PATHS` only names what else to save at that moment; with `AIO_OWN_BACKUP` the snapshots of Nextcloud stay too. The job `data-snapshot` and `axiom storage snapshot` are gone (V-470).
 

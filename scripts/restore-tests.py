@@ -171,7 +171,7 @@ server)
   cat /tmp/run.log | show; grep -rh -i -E "system" /var/lib/axiom/incident* /var/log/axiom | grep -v "added settings" | tail -n 20 | show
   run "the record is written" test -s /var/lib/axiom/system-layout.json
   borg list --short $BACKUP/server-backup/borg | show
-  check "there is an archive of the system" grep -q -- -system-disk <(borg list --short $BACKUP/server-backup/borg)
+  check "there is one archive with the system" grep -q -- -full <(borg list --short $BACKUP/server-backup/borg)
   # What happens after the backup: on the data disk it must survive.
   echo newer >$DATA/photos/after-the-backup
   done_ ;;

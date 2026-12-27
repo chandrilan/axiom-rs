@@ -5,6 +5,9 @@
 
 use std::collections::BTreeSet;
 
+/// The suffix of the archive of a night that holds the system too (V-461).
+pub const FULL: &str = "-full";
+
 /// The sortable stamp `YYYYMMDD_HHMMSS` of one of this host's archives:
 /// `<stamp>-<host>[-<name>]` (V-146) or the older
 /// `<host>-YYYY-MM-DD_HH-MM[-<name>]`. Anything else (AIO's archives, test
@@ -16,7 +19,7 @@ pub fn stamp_of(archive: &str, host: &str) -> Option<String> {
 
 /// Stamp and series name of one of this host's archives: `20261218_030012-srv-chat`
 /// is `("20261218_030012", "-chat")`, `20261218_030012-srv` is
-/// `("20261218_030012", "")`. Each service is a series of its own, so that
+/// `("20261218_030012", "")`. Each suffix is a series of its own, so that
 /// archives with different stamps of one run never replace each other.
 #[must_use]
 pub fn series_of(archive: &str, host: &str) -> Option<(String, String)> {
@@ -73,10 +76,15 @@ fn old_stamp(archive: &str, host: &str) -> Option<String> {
 /// What stays, for several archive series that share their backup states
 /// (AXIOM's and AIO's, V-141): the `daily` newest days and `monthly`
 /// newest months are chosen over all series together; in each series the
-/// last state of each of those days and months stays, and always the newest
-/// state of the series. Returns the kept stamps per series.
+/// last state of each of those days and months stays, and the newest state
+/// of the series unless it has `ended`. Returns the kept stamps per series.
 #[must_use]
-pub fn keep(series: &[Vec<String>], daily: usize, monthly: usize) -> Vec<BTreeSet<String>> {
+pub fn keep(
+    series: &[Vec<String>],
+    ended: &[bool],
+    daily: usize,
+    monthly: usize,
+) -> Vec<BTreeSet<String>> {
     let mut all: Vec<&String> = series.iter().flatten().collect();
     all.sort();
     all.dedup();
@@ -97,11 +105,12 @@ pub fn keep(series: &[Vec<String>], daily: usize, monthly: usize) -> Vec<BTreeSe
     let months = newest(6, monthly);
     series
         .iter()
-        .map(|stamps| {
+        .enumerate()
+        .map(|(n, stamps)| {
             let mut sorted: Vec<&String> = stamps.iter().collect();
             sorted.sort();
             let mut kept = BTreeSet::new();
-            if let Some(last) = sorted.last() {
+            if let Some(last) = sorted.last().filter(|_| !ended.get(n).is_some_and(|e| *e)) {
                 kept.insert((*last).clone());
             }
             for (width, periods) in [(8, &days), (6, &months)] {
@@ -185,7 +194,7 @@ mod tests {
             "20261201_150000",
             "20261202_030000",
         ]);
-        let kept = &keep(&[all], 2, 2)[0];
+        let kept = &keep(&[all], &[], 2, 2)[0];
         // two newest days: 12-02 and 12-01 (its later state); months: 12 and 11.
         assert_eq!(
             kept.iter().cloned().collect::<Vec<_>>(),
@@ -197,7 +206,7 @@ mod tests {
     fn days_are_chosen_over_all_series_and_each_series_keeps_its_newest() {
         let ours = stamps(&["20261201_030000", "20261203_030000"]);
         let aio = stamps(&["20261101_020000", "20261202_020000", "20261203_020000"]);
-        let kept = keep(&[ours, aio], 2, 0);
+        let kept = keep(&[ours, aio], &[], 2, 0);
         // days: 12-03 and 12-02. Ours has no state on 12-02, so only 12-03
         // stays; AIO keeps both of its states on those days.
         assert_eq!(
@@ -209,11 +218,15 @@ mod tests {
             ["20261202_020000", "20261203_020000"]
         );
         // A series that stopped long ago still keeps its newest state.
+        let old = [stamps(&["20260101_030000"]), stamps(&["20261203_020000"])];
+        // V-461: a series that has ended keeps nothing beyond the days.
+        assert!(keep(&old, &[true, false], 1, 0)[0].is_empty());
         let stale = keep(
             &[
                 stamps(&["20260101_030000", "20260102_030000"]),
                 stamps(&["20261203_020000"]),
             ],
+            &[],
             1,
             0,
         );

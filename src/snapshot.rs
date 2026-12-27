@@ -143,6 +143,38 @@ impl<'a> Layout<'a> {
             .collect()
     }
 
+    /// What of `path` a view of `system` (the pieces of [`Self::system`])
+    /// does not show, so that Borg has to read it beside it (V-461): the path
+    /// itself, or the other disks and left out subvolumes below it.
+    #[must_use]
+    pub fn outside(&self, system: &[Piece], path: &Path) -> Vec<PathBuf> {
+        let shown = |at: &Path| {
+            self.mount_of(at)
+                .is_some_and(|m| system.iter().any(|piece| piece.at == m.target))
+        };
+        if !shown(path) {
+            return vec![path.to_path_buf()];
+        }
+        let mut found: Vec<PathBuf> = self
+            .mounts_below(path)
+            .into_iter()
+            .filter(|at| !shown(at))
+            .collect();
+        // Subvolumes that no mount shows and the system leaves out.
+        if let Ok(parts) = self.parts(path) {
+            found.extend(
+                parts
+                    .pieces
+                    .into_iter()
+                    .filter(|p| !system.iter().any(|s| s.subvolume == p.subvolume))
+                    .map(|p| p.at),
+            );
+        }
+        found.sort();
+        found.dedup();
+        found
+    }
+
     fn btrfs_mount(&self, path: &Path) -> Result<&Mount, String> {
         match self.mount_of(path) {
             Some(mount) if mount.fstype == "btrfs" => Ok(mount),

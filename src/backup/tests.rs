@@ -935,7 +935,7 @@ fn service(
 }
 
 #[test]
-fn services_that_need_each_other_stand_together_but_keep_their_own_archives() {
+fn services_that_need_each_other_stand_together() {
     let lists = Lists {
         targets: vec!["/etc".to_owned(), "/opt/docker".to_owned()],
         compose: vec![
@@ -952,145 +952,125 @@ fn services_that_need_each_other_stand_together_but_keep_their_own_archives() {
     let groups = lists.groups();
     assert_eq!(groups.len(), 3);
     assert_eq!(groups[0].compose, ["/a.yml", "/b.yml"]);
-    let names: Vec<&str> = groups[0].archives.iter().map(|a| a.name.as_str()).collect();
+    let names: Vec<&str> = groups[0].saved.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(names, ["web", "db"]);
     assert_eq!(groups[1].compose, ["/c.yml"]);
     assert!(groups[2].compose.is_empty());
-    let rest = &groups[2].archives[0];
+    let rest = &groups[2].saved[0];
     assert_eq!(rest.paths, ["/etc", "/opt/docker"]);
-    assert_eq!(
-        rest.excludes,
-        ["/opt/docker/web", "/opt/docker/db", "/opt/docker/chat"]
-    );
+    // One archive: what lies inside another path is named once.
+    assert_eq!(lists.paths(), ["/etc", "/opt/docker"]);
     let plain = Lists {
         services: Vec::new(),
         ..lists
     };
     assert_eq!(plain.groups().len(), 1);
-    assert!(plain.groups()[0].archives[0].name.is_empty());
+    assert!(plain.groups()[0].saved[0].name.is_empty());
+}
+
+/// Two services with data of their own below the bench.
+fn two_services(w: &mut World) -> [String; 2] {
+    let paths = ["db", "chat"].map(|name| {
+        w.bench.write(&format!("srv/{name}/data"), "x");
+        w.bench
+            .paths
+            .root()
+            .join("srv")
+            .join(name)
+            .display()
+            .to_string()
+    });
+    w.lists.targets = paths.to_vec();
+    w.lists.services = vec![
+        service("db", Some(COMPOSE_A), &[&paths[0]], &[]),
+        service("chat", Some(COMPOSE_B), &[&paths[1]], &[]),
+    ];
+    paths
+}
+
+fn creates(w: &World) -> Vec<String> {
+    w.fake
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("borg create"))
+        .collect()
+}
+
+fn saved_services(w: &World) -> Vec<String> {
+    manifest::read(&w.bench.paths.backup_archives_file())
+        .unwrap_or_default()
+        .into_keys()
+        .collect()
 }
 
 #[test]
-fn a_critical_failure_of_one_service_does_not_stop_the_other_groups() {
+fn one_archive_holds_all_services_and_all_stand_before_it() {
+    // V-461, V-458.
     let mut w = World::new();
-    w.lists.targets = vec!["/etc".to_owned(), "/home".to_owned()];
-    w.lists.services = vec![
-        service("db", Some(COMPOSE_A), &["/home/db"], &[]),
-        service("chat", Some(COMPOSE_B), &["/home/chat"], &[]),
-    ];
-    w.fake
-        .create_fails
-        .lock()
+    let [db, chat] = two_services(&mut w);
+    w.execute().unwrap();
+    let made = creates(&w);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert!(
+        made[0].ends_with(&format!("::20261210_020431-srv {db} {chat}")),
+        "{made:?}"
+    );
+    let calls = w.fake.calls();
+    let first_create = calls
+        .iter()
+        .position(|c| c.starts_with("borg create"))
+        .unwrap();
+    for file in [COMPOSE_A, COMPOSE_B] {
+        let down = format!("-f {file} down --timeout 300");
+        assert!(calls.iter().position(|c| c.contains(&down)).unwrap() < first_create);
+    }
+    assert_eq!(saved_services(&w), ["chat", "db"]);
+    assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
+}
+
+#[test]
+fn a_service_without_data_is_named_and_not_counted_as_saved() {
+    // V-140 with one archive: the archive is there, the service is not in it.
+    let mut w = World::new();
+    let [_, chat] = two_services(&mut w);
+    std::fs::remove_file(std::path::Path::new(&chat).join("data")).unwrap();
+    w.execute().unwrap();
+    assert_eq!(saved_services(&w), ["db"]);
+    let incidents: String = std::fs::read_dir(w.bench.paths.state_dir())
         .unwrap()
-        .push("-srv-db".to_owned());
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("incident-"))
+        .map(|e| std::fs::read_to_string(e.path()).unwrap())
+        .collect();
+    assert!(
+        incidents.contains("have no data in the archive (a path is missing or empty): chat."),
+        "{incidents}"
+    );
+}
+
+#[test]
+fn a_critical_failure_saves_no_service_and_starts_all_of_them() {
+    let mut w = World::new();
+    two_services(&mut w);
+    w.fake.borg_status("create", 2);
     let failure = w.execute().unwrap_err();
     assert_eq!(
         failure.error.message(),
         "Borg create failed with critical exit status 2."
     );
     assert!(failure.safe);
-    let creates: Vec<String> = w
-        .fake
-        .calls()
-        .into_iter()
-        .filter(|c| c.starts_with("borg create"))
-        .collect();
-    assert_eq!(
-        creates.len(),
-        3,
-        "the other groups were still saved: {creates:?}"
-    );
-    let borg = borg_calls(&w);
+    assert!(saved_services(&w).is_empty());
     assert!(
-        borg.iter()
+        borg_calls(&w)
+            .iter()
             .all(|c| !c.starts_with("borg prune") && !c.starts_with("borg compact"))
     );
     assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
     assert_eq!(w.fake.running_of(COMPOSE_B), ["synapse", "nginx"]);
-    let sent = w.notify.sent();
-    assert!(
-        sent[0]
-            .2
-            .starts_with("borg create exited with status 2 for db."),
-        "{sent:?}"
-    );
 }
 
 #[test]
-fn a_repository_that_stops_answering_after_a_failure_ends_the_night_at_once() {
-    let mut w = World::new();
-    w.lists.targets = vec!["/etc".to_owned(), "/home".to_owned()];
-    w.lists.services = vec![
-        service("db", Some(COMPOSE_A), &["/home/db"], &[]),
-        service("chat", Some(COMPOSE_B), &["/home/chat"], &[]),
-    ];
-    w.fake
-        .create_fails
-        .lock()
-        .unwrap()
-        .push("-srv-db".to_owned());
-    *w.fake.dies_with_create.lock().unwrap() = true;
-    let failure = w.execute().unwrap_err();
-    assert_eq!(
-        failure.error.message(),
-        "Borg create failed with critical exit status 2."
-    );
-    let creates = w
-        .fake
-        .calls()
-        .into_iter()
-        .filter(|c| c.starts_with("borg create"))
-        .count();
-    assert_eq!(creates, 1, "no further group is stopped for nothing");
-    assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
-}
-
-#[test]
-fn all_groups_stop_together_and_each_keeps_its_own_archive_series() {
-    let mut w = World::new();
-    w.lists.targets = vec!["/etc".to_owned(), "/home".to_owned()];
-    w.lists.services = vec![
-        service("db", Some(COMPOSE_A), &["/home/db"], &[]),
-        service("chat", Some(COMPOSE_B), &["/home/chat"], &[]),
-    ];
-    w.execute().unwrap();
-    let calls = w.fake.calls.lock().unwrap().clone();
-    let at = |needle: &str| {
-        calls
-            .iter()
-            .position(|c| c.contains(needle))
-            .unwrap_or_else(|| panic!("{needle}: {calls:?}"))
-    };
-    let creates: Vec<&String> = calls
-        .iter()
-        .filter(|c| c.starts_with("borg create"))
-        .collect();
-    assert_eq!(creates.len(), 3, "{creates:?}");
-    assert!(
-        creates[0].contains("::20261210_020431-srv-db /home/db"),
-        "{creates:?}"
-    );
-    assert!(creates[1].contains("-chat /home/chat"), "{creates:?}");
-    assert!(creates[2].contains("-rest /etc /home"), "{creates:?}");
-    assert!(creates[2].contains("--exclude pp:/home/db"), "{creates:?}");
-    // V-458: all projects stand before the first archive is made.
-    let first_create = calls
-        .iter()
-        .position(|c| c.starts_with("borg create"))
-        .unwrap();
-    assert!(at(&format!("-f {COMPOSE_A} down --timeout 300")) < first_create);
-    assert!(at(&format!("-f {COMPOSE_B} down --timeout 300")) < first_create);
-    // With services the retention works per backup state (V-141).
-    assert!(
-        calls.iter().all(|c| !c.starts_with("borg prune")),
-        "{calls:?}"
-    );
-    assert!(calls.iter().any(|c| c.starts_with("borg list")));
-    assert_eq!(w.fake.running_of(COMPOSE_A), ["db"]);
-}
-
-#[test]
-fn the_manifest_remembers_what_each_run_saved_and_names_what_is_missing() {
+fn the_manifest_remembers_when_each_service_was_last_saved() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("last-backup-archives");
     assert!(manifest::read(&file).is_none());
@@ -1099,14 +1079,6 @@ fn the_manifest_remembers_what_each_run_saved_and_names_what_is_missing() {
     let times = manifest::read(&file).unwrap();
     assert_eq!(times.get("db"), Some(&200));
     assert_eq!(times.get("chat"), Some(&100));
-    let made = ["20261218_030000-srv-db".to_owned()];
-    let expected = ["db".to_owned(), "chat".to_owned()];
-    assert_eq!(manifest::missing("srv", &expected, &made), ["chat"]);
-    let lookalike = ["20261218_030000-srv-old-chat".to_owned()];
-    assert_eq!(
-        manifest::missing("srv", &expected, &lookalike),
-        ["db", "chat"]
-    );
 }
 
 #[test]
@@ -1164,6 +1136,33 @@ fn service_archives_of_one_night_with_different_stamps_all_survive() {
             "borg delete --list ::20261202_020030-srv-chat",
             "borg delete --list ::20261202_020100-srv-rest",
         ]
+    );
+}
+
+#[test]
+fn the_newest_archive_of_a_service_expires_once_the_night_archive_holds_it() {
+    // V-461: without this, the last archive of every service and of the
+    // system of older nights would stay for ever.
+    let mut w = World::new();
+    w.settings.keep_daily = 1;
+    w.settings.keep_monthly = 0;
+    let old = "20261202_020001-srv-db\n20261202_020030-srv-system-disk\n";
+    // Nights without the system: the system's last archive stays.
+    *w.fake.listing.lock().unwrap() = format!("{old}20261203_030000-srv\n");
+    w.execute().unwrap();
+    let deleted = |w: &World| -> Vec<String> {
+        borg_calls(w)
+            .into_iter()
+            .filter_map(|c| c.strip_prefix("borg delete --list ::").map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(deleted(&w), ["20261202_020001-srv-db"]);
+    w.fake.calls.lock().unwrap().clear();
+    *w.fake.listing.lock().unwrap() = format!("{old}20261204_030000-srv-full\n");
+    w.execute().unwrap();
+    assert_eq!(
+        deleted(&w),
+        ["20261202_020001-srv-db", "20261202_020030-srv-system-disk"]
     );
 }
 
@@ -1226,7 +1225,7 @@ fn a_service_called_rest_takes_the_leftover_paths_instead_of_a_second_archive() 
     let names: Vec<(String, Vec<String>)> = lists
         .groups()
         .iter()
-        .flat_map(|g| g.archives.iter())
+        .flat_map(|g| g.saved.iter())
         .map(|a| (a.name.clone(), a.paths.clone()))
         .collect();
     assert_eq!(
@@ -1248,7 +1247,7 @@ fn a_service_called_rest_takes_the_leftover_paths_instead_of_a_second_archive() 
     let names: Vec<String> = lists
         .groups()
         .iter()
-        .flat_map(|g| g.archives.iter())
+        .flat_map(|g| g.saved.iter())
         .map(|a| a.name.clone())
         .collect();
     assert_eq!(names, ["web", "rest"]);
@@ -1375,11 +1374,24 @@ fn on_btrfs_borg_reads_a_snapshot_while_the_services_run_again() {
             .unwrap_or_else(|| panic!("{wanted} in {calls:#?}"))
     };
     let created: Vec<&String> = calls.iter().filter(|c| c.starts_with("unshare ")).collect();
-    assert_eq!(created.len(), 2, "{calls:#?}");
-    assert!(created[0].contains("-srv-system-disk") && created[0].contains("pp:var/lib/docker"));
-    assert!(created[1].contains(&app));
-    // the system first, then stop, snapshot, start, and only then Borg
-    assert!(at("-srv-system-disk") < at("down --timeout"));
+    // V-461: the system and the data in one archive, shown at a folder that
+    // is the same every night; the data on another disk beside the system.
+    assert_eq!(created.len(), 1, "{calls:#?}");
+    let view = world.bench.paths.run_dir().join("backup-view");
+    let line = created[0];
+    assert!(
+        line.contains(&format!(" -- {} borg ", view.display())),
+        "{line}"
+    );
+    let relative = app.trim_start_matches('/');
+    assert!(
+        line.contains(&format!("--pattern=+pp:{relative} ")),
+        "{line}"
+    );
+    assert!(line.contains("--exclude var/lib/docker "), "{line}");
+    assert!(line.ends_with(&format!("-srv-full . {app}")), "{line}");
+    // stop, snapshot of / and of the data, start, and only then Borg
+    assert!(at("down --timeout") < at("btrfs subvolume snapshot -r / "));
     let snapshot = at(&format!("btrfs subvolume snapshot -r {data} "));
     let started = at("up -d");
     let read = calls

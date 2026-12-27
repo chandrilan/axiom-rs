@@ -506,7 +506,7 @@ pub fn root_name_warnings(runner: &dyn Runner) -> Vec<String> {
     let mut warnings = Vec::new();
     if root.subvolume != "/@" {
         warnings.push(format!(
-            "/ is on Btrfs as {}, not as @: own snapshots, the archive system-disk, the second copy of the system and \"restore system\" are left out. Move it to @, change subvol= in /etc/fstab, run update-grub and grub-install, restart ({PAGE}).",
+            "/ is on Btrfs as {}, not as @: own snapshots, the system in the backup, the second copy of the system and \"restore system\" are left out. Move it to @, change subvol= in /etc/fstab, run update-grub and grub-install, restart ({PAGE}).",
             name(&root.subvolume)
         ));
     }
@@ -515,7 +515,7 @@ pub fn root_name_warnings(runner: &dyn Runner) -> Vec<String> {
         && home.subvolume != "/@home"
     {
         warnings.push(format!(
-            "/home is on the Btrfs of the system as {}, not as @home: the snapshots and the archive system-disk leave it out ({PAGE}).",
+            "/home is on the Btrfs of the system as {}, not as @home: the snapshots and the backup of the system leave it out ({PAGE}).",
             name(&home.subvolume)
         ));
     }

@@ -33,7 +33,7 @@ pub struct Layout {
     pub swapfiles: Vec<Swapfile>,
     /// Entries of `/etc/fstab` on other disks.
     pub data: Vec<DataMount>,
-    /// The backup targets: they are not in the system archive.
+    /// The backup targets.
     pub targets: Vec<String>,
     /// The folders below `/var/log`, which no archive holds.
     pub log_dirs: Vec<Folder>,

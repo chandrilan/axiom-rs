@@ -160,6 +160,67 @@ fn the_system_comes_first_and_aio_is_left_to_aio() {
 }
 
 #[test]
+fn archives_of_the_time_before_one_a_night_stay_restorable() {
+    // V-461: a repository holds both forms for as long as the retention says.
+    let listed = "\
+20261201_020000-srv-system-disk
+20261201_020000-srv-db
+20261201_020000-srv-rest
+20261201_021500-nextcloud-aio
+20261202_020000-srv-system-disk
+20261202_020000-srv-db
+20261202_090000-srv-full
+20261203_020000-srv-full
+20261203_021500-nextcloud-aio
+";
+    assert_eq!(
+        archives(listed, "2026-12-01").unwrap(),
+        [
+            "20261201_020000-srv-system-disk",
+            "20261201_020000-srv-db",
+            "20261201_020000-srv-rest"
+        ]
+    );
+    // The day of the change: the newer one holds everything.
+    assert_eq!(
+        archives(listed, "2026-12-02").unwrap(),
+        ["20261202_090000-srv-full"]
+    );
+    assert_eq!(
+        archives(listed, "latest").unwrap(),
+        ["20261203_020000-srv-full"]
+    );
+    // Old states are mounted and listed like before.
+    assert_eq!(
+        crate::restore::state_archives(listed, "2026-12-01")
+            .unwrap()
+            .len(),
+        4
+    );
+    // A service of that name, saved with the system of the same run.
+    let named = "20261201_020000-srv-system-disk\n20261201_020000-srv-full\n";
+    assert_eq!(
+        archives(named, "latest").unwrap()[0],
+        "20261201_020000-srv-system-disk"
+    );
+}
+
+#[test]
+fn the_one_archive_brings_the_data_disks_after_the_system() {
+    let mut record = record();
+    record.targets = vec![
+        "/opt/docker".to_owned(),
+        "/mnt/data/photos".to_owned(),
+        "/mnt/data/files".to_owned(),
+    ];
+    assert_eq!(restore::held_back(&record), ["mnt/data/*"]);
+    assert_eq!(
+        restore::brought_later(&record, &["/mnt/data/files".to_owned()]),
+        ["mnt/data/photos"]
+    );
+}
+
+#[test]
 fn a_target_belongs_to_a_data_disk_unless_the_system_mounts_closer() {
     let record = record();
     let of = |path: &str| restore::data_mount_of(&record, path).map(|d| d.target.as_str());

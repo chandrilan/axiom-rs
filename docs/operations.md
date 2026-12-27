@@ -21,7 +21,7 @@ Order:
 
 0. First: if an old run marker is left over, recovery brings services and AIO back
 1. `pull`: fetch the container images of all running Compose projects (except `[updates] exclude`) and keep the old images as rollback tags; if the pull fails, everything stays as it is (no container update tonight), the backup still runs
-2. `backup`: local Borg backup (per service); the restart of the services afterwards already uses the fetched images
+2. `backup`: local Borg backup (one archive); the restart of the services afterwards already uses the fetched images
 3. `aio-backup`: the Nextcloud AIO daily backup, a step of its own (not with `AIO_OWN_BACKUP`: then AIO is part of `backup`, see [below](#axioms-own-backup-of-nextcloud-aio))
 4. `snapshot`: system snapshot (Btrfs on `/`; left out if the backup's own already stays)
 5. `updates`: apt, then `docker compose up -d` for all projects, a check of containers and endpoints, image rollback on errors (never data); the policy demands a confirmed backup; last the Nextcloud apps on their weekday: if that update did not go through, it is repeated every following night until it works; a failure is only a warning
@@ -152,7 +152,7 @@ Only the system goes back. What stays as it is now: subvolumes below `/`, `/home
 
 ## Restore the system (root on Btrfs)
 
-For a dead system disk and for a total loss, if `/` was the Btrfs subvolume `@`. From a live system, `axiom restore system` partitions the new disk as AXIOM recorded it every night (same file system UUIDs), brings the system back from the archive `system-disk` and the services from their archives, and writes initramfs and boot loader. It is tested in virtual machines (`scripts/restore-tests.py`), not on real hardware.
+For a dead system disk and for a total loss, if `/` was the Btrfs subvolume `@`. From a live system, `axiom restore system` partitions the new disk as AXIOM recorded it every night (same file system UUIDs), brings everything back from the night's archive (`…-full`; for a day before 0.31.0 from the archive `system-disk` and those of the services), and writes initramfs and boot loader. It is tested in virtual machines (`scripts/restore-tests.py`), not on real hardware.
 
 1. After a total loss, first do steps 1 and 3 of [Total loss of the server](#total-loss-of-the-server).
 2. Boot a Debian live system of the same release, in the same mode as the server (UEFI or BIOS). In a root shell: `apt-get update && apt-get install -y borgbackup btrfs-progs dosfstools`, then put the AXIOM binary there: every backup keeps the installed one as `server-backup/axiom-binary` on the backup disk (and `axiom-binary` on the data disk that holds the second system copy), so nothing has to be downloaded (`install -m 755 /mnt/backup/server-backup/axiom-binary ./axiom`). Without it, fetch and check a release ([installation.md](installation.md)).
@@ -304,7 +304,7 @@ The environment `release` holds the signing key. In a public repository also set
 
 ## Looking through a backup state
 
-`sudo axiom restore mount [DAY] [DIRECTORY]` mounts the archives of one day (AXIOM's per service and AIO's) as one tree, read only and under the original paths; without arguments the newest day (`latest`) under `/mnt/axiom-stand`, for example `sudo axiom restore mount 2026-12-18 /mnt/state`. `sudo axiom restore mount --all` shows all days at once, one tree per day `/mnt/axiom-stand/<YYYY-MM-DD>/`. Every single archive is under `<DIRECTORY>.parts/repo/<archive>`; archives created later appear only after mounting again.
+`sudo axiom restore mount [DAY] [DIRECTORY]` mounts the archives of one day (AXIOM's and AIO's) as one tree, read only and under the original paths; without arguments the newest day (`latest`) under `/mnt/axiom-stand`, for example `sudo axiom restore mount 2026-12-18 /mnt/state`. `sudo axiom restore mount --all` shows all days at once, one tree per day `/mnt/axiom-stand/<YYYY-MM-DD>/`. Every single archive is under `<DIRECTORY>.parts/repo/<archive>`; archives created later appear only after mounting again.
 
 Afterwards run `sudo axiom restore umount [DIRECTORY]`: while something is mounted, the repository is locked for writers and the nightly run waits. `--for 2h` unmounts by itself; if a program is still in the tree then, it stays mounted. The monitor alerts two hours before the nightly run or after 24 h (`backup:restore-mount`).
 
@@ -356,7 +356,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | Symptom | Look at / do |
 |---------|--------------|
 | "backup:coverage": N paths in no backup target | `sudo axiom backup coverage` names paths and service; add each path to `services.toml` or the backup targets, or exclude it with `sudo axiom backup coverage --ignore /path "reason"`. An empty anonymous volume of an image (`VOLUME` line) is no finding as long as the volume below it is covered; if it contains a file, data lies where no backup reaches it |
-| "Archive … already exists" | The archive names of one run must be unique; `sudo axiom backup run --dry-run` shows the archives per group |
+| "Archive … already exists" | The archive names of one run must be unique; `sudo axiom backup run --dry-run` shows what the run makes |
 | Backup, updates and pull "pause", `AXIOM Borg data verification started` in the info room | A full check is running (up to 72 h); `axiom backup check` shows it, the nightly report calls the steps "postponed". Nothing to do; the next night catches up. If it hangs, "borg is taking very long" names the limit |
 | `AXIOM backup waits for a foreign process` | A `borg` started by hand holds the repository (the process is in the message); AXIOM waits, reminds after 6 h and alerts after 24 h. End it or let it finish |
 | The AIO backup fails with "Did not find borg.config file in the mastercontainer volume" | `borg.config` is AIO's copy of the repository file `config`, under `/mnt/docker-aio-config/data/` in the master container; without it AIO refuses every backup |

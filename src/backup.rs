@@ -44,8 +44,6 @@ pub(crate) const KEEP_MONTHLY: u32 = 6;
 const EMERGENCY_KEEP_DAILY: u32 = 15;
 const EMERGENCY_KEEP_MONTHLY: u32 = 3;
 const REPOSITORY_ID: &str = "aio-borg";
-/// The series of the system archive (V-096).
-const SYSTEM_ARCHIVE: &str = "system-disk";
 const EXCLUDES: [&str; 8] = [
     "*/.cache/tealdeer",
     "*/.local/share/tldr",
@@ -150,23 +148,21 @@ pub struct Lists {
     pub services: Vec<crate::lists::ServiceDef>,
 }
 
-/// One archive of a run (V-123 A): its name suffix and what goes in.
+/// One service of the configuration and what it keeps; all of them lie in
+/// the one archive of a night (V-461).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Archive {
-    /// Archive suffix; empty for the one archive of a setup without services.
+pub struct Saved {
+    /// Name in the manifest; empty for a setup without services.
     pub name: String,
     pub paths: Vec<String>,
-    /// Paths of services that lie below `paths` and are left out.
-    pub excludes: Vec<String>,
 }
 
-/// What is stopped and started together (V-134), with the archives saved
-/// while it stands.
+/// What is stopped and started together (V-134).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
     /// Compose files to stop and start, in startup order.
     pub compose: Vec<String>,
-    pub archives: Vec<Archive>,
+    pub saved: Vec<Saved>,
 }
 
 fn find_root(parent: &mut [usize], mut i: usize) -> usize {
@@ -178,33 +174,45 @@ fn find_root(parent: &mut [usize], mut i: usize) -> usize {
 }
 
 impl Lists {
-    /// The archive suffixes this setup expects every run to make; none
-    /// without `[[service]]`.
+    /// The names this setup expects in every night's archive (the manifest);
+    /// none without `[[service]]`.
     #[must_use]
     pub fn expected_archives(&self) -> Vec<String> {
         self.groups()
             .into_iter()
-            .flat_map(|g| g.archives)
+            .flat_map(|g| g.saved)
             .map(|a| a.name)
             .filter(|n| !n.is_empty())
             .collect()
     }
 
+    /// Everything one night saves: the paths of all groups, without those
+    /// that lie inside another one.
+    #[must_use]
+    pub fn paths(&self) -> Vec<String> {
+        outermost(
+            &self
+                .groups()
+                .into_iter()
+                .flat_map(|g| g.saved)
+                .flat_map(|s| s.paths)
+                .collect::<Vec<_>>(),
+        )
+    }
+
     /// The groups of one run. Without `[[service]]`: one group with all
     /// targets and all files. Otherwise services joined by `needs` (both
     /// directions) are stopped together, so that dependent data stays
-    /// consistent, and each of them still gets its own archive; a service
-    /// that several others need is stopped and saved once. What no service
-    /// owns is saved as `rest` without stopping anything.
+    /// consistent; a service that several others need is stopped once. What
+    /// no service owns is `rest`, which stops nothing.
     #[must_use]
     pub fn groups(&self) -> Vec<Group> {
         if self.services.is_empty() {
             return vec![Group {
                 compose: self.compose.clone(),
-                archives: vec![Archive {
+                saved: vec![Saved {
                     name: String::new(),
                     paths: self.targets.clone(),
-                    excludes: Vec::new(),
                 }],
             }];
         }
@@ -242,12 +250,11 @@ impl Lists {
                     })
                     .cloned()
                     .collect(),
-                archives: ids
+                saved: ids
                     .iter()
-                    .map(|i| Archive {
+                    .map(|i| Saved {
                         name: self.services[*i].name.clone(),
                         paths: self.services[*i].paths.clone(),
-                        excludes: Vec::new(),
                     })
                     .collect(),
             })
@@ -264,27 +271,20 @@ impl Lists {
             .cloned()
             .collect();
         if !rest.is_empty() {
-            let excludes: Vec<String> = owned
-                .into_iter()
-                .filter(|o| rest.iter().any(|t| o.starts_with(&format!("{t}/"))))
-                .collect();
-            // A service of the operator may be called `rest` itself; a second
-            // archive of that name would make Borg refuse it ("already
-            // exists", 2026-12-20): what no service owns joins that archive.
+            // A service of the operator may be called `rest` itself: what no
+            // service owns joins it, so that the manifest names it once.
             let taken = groups
                 .iter_mut()
-                .flat_map(|g| g.archives.iter_mut())
+                .flat_map(|g| g.saved.iter_mut())
                 .find(|a| a.name == "rest");
-            if let Some(archive) = taken {
-                archive.paths.extend(rest);
-                archive.excludes.extend(excludes);
+            if let Some(saved) = taken {
+                saved.paths.extend(rest);
             } else {
                 groups.push(Group {
                     compose: Vec::new(),
-                    archives: vec![Archive {
+                    saved: vec![Saved {
                         name: "rest".to_owned(),
                         paths: rest,
-                        excludes,
                     }],
                 });
             }
@@ -293,7 +293,87 @@ impl Lists {
     }
 }
 
+/// `paths` without repetitions and without what lies inside another of them.
+fn outermost(paths: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for path in paths {
+        let inside = paths
+            .iter()
+            .any(|other| other != path && Path::new(path).starts_with(other));
+        if !inside && !out.contains(path) {
+            out.push(path.clone());
+        }
+    }
+    out
+}
+
+/// Whether there is anything but folders at or below `path`; what cannot be
+/// looked into counts as something.
+fn holds_files(path: &Path) -> bool {
+    let Ok(found) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !found.is_dir() {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return true;
+    };
+    entries.flatten().any(|entry| holds_files(&entry.path()))
+}
+
+/// The exclude rules of the archive with the system: the general ones, then
+/// the targets, which stay whole, then what the system leaves out. A folder
+/// with a target inside is only left out itself, Borg still looks into it
+/// (`-pp:`; `--exclude` would not).
+fn system_rules(targets: &[String]) -> Vec<String> {
+    let targets: Vec<&str> = targets.iter().map(|t| t.trim_start_matches('/')).collect();
+    EXCLUDES
+        .iter()
+        .map(|e| (*e).to_owned())
+        .chain(targets.iter().map(|t| format!("+pp:{t}")))
+        .chain(snapshot::SYSTEM_EXCLUDES.iter().map(|e| {
+            if targets.iter().any(|t| Path::new(t).starts_with(e)) {
+                format!("-pp:{e}")
+            } else {
+                (*e).to_owned()
+            }
+        }))
+        .collect()
+}
+
+/// The snapshot of the system, and the paths it does not show.
+struct System {
+    view: snapshot::View,
+    outside: Vec<String>,
+}
+
 pub use crate::job::RunFailure;
+
+/// V-461: the series of the time with an archive per service (and one of the
+/// system) end with the first night archive that holds their data; their
+/// newest state then expires like the others. The system's only ends with an
+/// archive that holds the system.
+fn ended(keys: &[String], series: &[Vec<String>]) -> Vec<bool> {
+    let newest = |key: &str| {
+        keys.iter()
+            .position(|k| k == key)
+            .and_then(|i| series[i].iter().max())
+    };
+    let full = format!("host{}", retention::FULL);
+    keys.iter()
+        .zip(series)
+        .map(|(key, stamps)| {
+            let Some(suffix) = key.strip_prefix("host") else {
+                return false;
+            };
+            let last = stamps.iter().max();
+            suffix != retention::FULL
+                && (newest(&full) > last
+                    || (!suffix.is_empty() && suffix != "-system-disk" && newest("host") > last))
+        })
+        .collect()
+}
 
 /// What a snapshot of a group is made of, or why Borg has to read the live
 /// data while the services stand.
@@ -302,8 +382,8 @@ fn group_parts(
     group: &Group,
 ) -> std::result::Result<snapshot::Parts, String> {
     let mut parts = snapshot::Parts::default();
-    for archive in &group.archives {
-        for path in &archive.paths {
+    for saved in &group.saved {
+        for path in &saved.paths {
             if !Path::new(path).exists() {
                 return Err(format!("{path} does not exist"));
             }
@@ -355,7 +435,7 @@ pub struct Backup<'a> {
     safe: Cell<bool>,
     /// What each Borg call said, for the evidence file.
     borg_log: String,
-    /// The time stamp of this run's archives: one for all of them, so that
+    /// The time stamp of this run's archives, AIO's too, so that
     /// the archives of one run are one backup state (V-141). Fixed at the
     /// start of the run; Borg's own placeholder would give each archive its
     /// own second.
@@ -808,57 +888,39 @@ impl<'a> Backup<'a> {
         }
     }
 
-    /// The system disk on `@` as an archive of its own (V-096): the
-    /// system snapshots stay on that disk, so this is the copy elsewhere.
-    fn system_archive(&mut self, proof: &MaintenanceLock) -> (i32, Option<Created>) {
-        let taken = self.services_layout().map(|_| {
+    /// The system disk on `@` (V-096): the system snapshots stay on that
+    /// disk, so the night's archive is the copy elsewhere. Taken while the
+    /// services stand, so it holds what they keep there as they left it.
+    fn snapshot_system(&self) -> (i32, Option<System>) {
+        if self.services_layout().is_none() {
+            return (0, None);
+        }
+        let taken =
             snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
                 let pieces = layout.system()?;
-                snapshot::View::take(&layout, &pieces, &format!("{}-system", self.run_id()))
-            })
-        });
-        let view = match taken {
-            None => return (0, None),
-            Some(Ok(view)) => view,
-            Some(Err(reason)) => {
+                let view =
+                    snapshot::View::take(&layout, &pieces, &format!("{}-system", self.run_id()))?;
+                let outside = self
+                    .lists
+                    .paths()
+                    .iter()
+                    .flat_map(|path| layout.outside(&pieces, Path::new(path)))
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>();
+                Ok(System {
+                    view,
+                    outside: outermost(&outside),
+                })
+            });
+        match taken {
+            Ok(system) => (0, Some(system)),
+            Err(reason) => {
                 self.incident(&format!(
                     "The system was not saved: no snapshot of / ({reason}). A swap file in / prevents it; give it a subvolume of its own."
                 ));
-                return (1, None);
+                (1, None)
             }
-        };
-        // Run inside the snapshot of `/`, the rest bound into it: the paths
-        // in the archive are the ones of the system.
-        let top = view.binds.first().map(|(from, _)| from.clone());
-        let Some(top) = top else {
-            return (0, None);
-        };
-        self.keep_way_back(&top, proof);
-        let binds = view.binds[1..]
-            .iter()
-            .map(|(from, at)| (from.clone(), top.join(at.strip_prefix("/").unwrap_or(at))))
-            .collect();
-        self.view = Some((binds, top));
-        let archive = Archive {
-            name: SYSTEM_ARCHIVE.to_owned(),
-            paths: vec![".".to_owned()],
-            excludes: snapshot::SYSTEM_EXCLUDES
-                .iter()
-                .map(|e| (*e).to_owned())
-                // What a service saves itself is in its own archive.
-                .chain(
-                    self.lists
-                        .targets
-                        .iter()
-                        .map(|t| t.trim_start_matches('/').to_owned()),
-                )
-                .collect(),
-        };
-        let (status, made) = self.create(&archive);
-        self.view = None;
-        self.system_view = Some(view);
-        // A failure here is a warning: the archives of the services stand.
-        (status.min(1), made)
+        }
     }
 
     /// V-460: before Borg, so that the way back is there if it fails.
@@ -893,27 +955,64 @@ impl<'a> Backup<'a> {
         self.services.restore(keep_plan)
     }
 
-    /// One `borg create`. A critical status (2 or more) is returned like any
-    /// other, so that the other groups of the night still get their turn
-    /// (V-149); the caller restores the services and decides.
-    fn create(&mut self, group: &Archive) -> (i32, Option<Created>) {
-        let excludes: Vec<String> = EXCLUDES
+    /// The one `borg create` of the night (V-461): `<stamp>-<host>-full` with
+    /// the system in it, `<stamp>-<host>` without.
+    fn create_night(
+        &mut self,
+        system: Option<&System>,
+        views: &[Option<snapshot::View>],
+    ) -> (i32, Option<Created>) {
+        let mut data: Vec<(PathBuf, PathBuf)> = views
             .iter()
-            .map(|e| (*e).to_owned())
-            .chain(group.excludes.iter().map(|path| format!("pp:{path}")))
+            .flatten()
+            .flat_map(|view| view.binds.clone())
             .collect();
-        let suffix = if group.name.is_empty() {
-            String::new()
-        } else {
-            format!("-{}", group.name)
-        };
+        snapshot::sort_binds(&mut data);
+        let targets = self.lists.paths();
+        let host = &self.settings.hostname;
         let stamp = if self.run_stamp.is_empty() {
             "{utcnow:%Y%m%d_%H%M%S}".to_owned()
         } else {
             self.run_stamp.clone()
         };
-        let target = format!("{stamp}-{}{suffix}", self.settings.hostname);
-        self.create_archive(&target, &group.name, &excludes, &group.paths)
+        let Some((system, top)) =
+            system.and_then(|s| Some((s, s.view.binds.first().map(|(from, _)| from.clone())?)))
+        else {
+            let target = format!("{stamp}-{host}");
+            let excludes: Vec<String> = EXCLUDES.iter().map(|e| (*e).to_owned()).collect();
+            if !data.is_empty() {
+                self.view = Some((data, PathBuf::from("/")));
+            }
+            let made = self.create_archive(&target, "", &excludes, &targets);
+            self.view = None;
+            return made;
+        };
+        let target = format!("{stamp}-{host}{}", retention::FULL);
+        // The snapshot's own path differs every night, and Borg would read
+        // every file again: it is shown at one that does not change.
+        let folder = self.env.paths.run_dir().join("backup-view");
+        if let Err(error) = fsutil::create_private_dir(&folder) {
+            self.incident(&format!(
+                "Cannot create {}: {}",
+                folder.display(),
+                error.message()
+            ));
+            return (2, None);
+        }
+        let mut binds = vec![(top, folder.clone())];
+        binds.extend(system.view.binds[1..].iter().map(|(from, at)| {
+            (
+                from.clone(),
+                folder.join(at.strip_prefix("/").unwrap_or(at)),
+            )
+        }));
+        binds.extend(data);
+        let mut paths = vec![".".to_owned()];
+        paths.extend(system.outside.iter().cloned());
+        self.view = Some((binds, folder));
+        let made = self.create_archive(&target, "", &system_rules(&targets), &paths);
+        self.view = None;
+        made
     }
 
     /// `borg create` of the archive `target`; `series` names it in the
@@ -932,8 +1031,12 @@ impl<'a> Backup<'a> {
             .map(|s| (*s).to_owned())
             .collect();
         for pattern in excludes {
-            args.push("--exclude".to_owned());
-            args.push(pattern.clone());
+            if pattern.starts_with("+pp:") || pattern.starts_with("-pp:") {
+                args.push(format!("--pattern={pattern}"));
+            } else {
+                args.push("--exclude".to_owned());
+                args.push(pattern.clone());
+            }
         }
         args.push(format!("::{target}"));
         args.extend(paths.iter().cloned());
@@ -959,9 +1062,9 @@ impl<'a> Backup<'a> {
         (status, None)
     }
 
-    /// The end of a night in which `borg create` failed critically for one
-    /// or more archives: everything is restored, nothing is pruned.
-    fn critical_failure(&mut self, failed: &[(String, i32)]) -> RunFailure {
+    /// The end of a night in which `borg create` failed critically:
+    /// everything is restored, nothing is pruned.
+    fn critical_failure(&mut self, status: i32) -> RunFailure {
         self.phase("restoring-services");
         if !self.restore_services(false) {
             let reason = "Borg create failed and service restoration was incomplete.";
@@ -969,25 +1072,14 @@ impl<'a> Backup<'a> {
             return self.fail(Error::failure(reason));
         }
         self.safe.set(true);
-        let status = failed.iter().map(|(_, s)| *s).max().unwrap_or(2);
-        let names: Vec<&str> = failed
-            .iter()
-            .map(|(n, _)| n.as_str())
-            .filter(|n| !n.is_empty())
-            .collect();
-        let which = if names.is_empty() {
-            String::new()
-        } else {
-            format!(" for {}", names.join(", "))
-        };
         self.incident(&format!(
-            "borg create failed with critical exit status {status}{which}; prune and compact were not run."
+            "borg create failed with critical exit status {status}; prune and compact were not run."
         ));
         self.env.notify.notify(
             Level::Alert(Why::DataAtRisk),
             "AXIOM Borg backup failed",
             &format!(
-                "borg create exited with status {status}{which}. Prune and compact were not run; updates are not part of this package."
+                "borg create exited with status {status}. Prune and compact were not run; updates are not part of this package."
             ),
             None,
         );
@@ -996,31 +1088,40 @@ impl<'a> Backup<'a> {
         )))
     }
 
-    /// V-140: every archive the configuration expects was made; an absent
-    /// one is an incident, the rest is written to the manifest.
-    fn confirm_archives(&self, created: &[Created]) {
-        // An archive without a single file means a target that was not there.
-        let empty: Vec<&str> = created
+    /// The configured services of which the night's archive holds nothing
+    /// to speak of: a path is missing or without any file.
+    fn without_data(&self) -> Vec<String> {
+        self.lists
+            .groups()
             .iter()
-            .filter(|c| c.files == Some(0))
-            .map(|c| c.name.as_str())
-            .collect();
-        if !empty.is_empty() {
+            .flat_map(|group| &group.saved)
+            .filter(|saved| !saved.name.is_empty())
+            .filter(|saved| !saved.paths.iter().all(|p| holds_files(Path::new(p))))
+            .map(|saved| saved.name.clone())
+            .collect()
+    }
+
+    /// V-140: every service the configuration expects is in the night's
+    /// archive; one that is not is an incident, the rest goes to the
+    /// manifest.
+    fn confirm_archives(&self, night: Option<&Created>, without: &[String]) {
+        let Some(night) = night else {
+            return;
+        };
+        // An archive without a single file means a target that was not there.
+        if night.files == Some(0) {
             self.incident(&format!(
-                "Borg created archives without any file: {}. A configured target may be missing or empty.",
-                empty.join(", ")
+                "Borg created an archive without any file: {}. A configured target may be missing or empty.",
+                night.name
             ));
         }
         let expected = self.lists.expected_archives();
         if expected.is_empty() {
             return;
         }
-        let made: Vec<String> = created.iter().map(|c| c.name.clone()).collect();
-        let missing = manifest::missing(&self.settings.hostname, &expected, &made);
         let confirmed: Vec<String> = expected
-            .iter()
-            .filter(|name| !missing.contains(name))
-            .cloned()
+            .into_iter()
+            .filter(|name| !without.contains(name))
             .collect();
         if let Err(error) = manifest::record(
             &self.env.paths.backup_archives_file(),
@@ -1032,10 +1133,10 @@ impl<'a> Backup<'a> {
                 error.message()
             ));
         }
-        if !missing.is_empty() {
+        if !without.is_empty() {
             self.incident(&format!(
-                "Borg did not confirm these configured archives: {}.",
-                missing.join(", ")
+                "These configured services have no data in the archive (a path is missing or empty): {}.",
+                without.join(", ")
             ));
         }
     }
@@ -1053,7 +1154,7 @@ impl<'a> Backup<'a> {
     }
 
     /// For the nightly message: archive name and sizes of `create --json`;
-    /// several groups are one line with the summed sizes.
+    /// with AIO's one line with the summed sizes.
     fn record_archive_facts(&self, created: &[Created]) {
         let facts = self.env.facts;
         let Some(first) = created.first() else {
@@ -1062,7 +1163,7 @@ impl<'a> Backup<'a> {
         let name = if created.len() == 1 {
             first.name.clone()
         } else {
-            // Without the group suffix: `<date>_<time>-<host>`.
+            // Without a suffix: `<date>_<time>-<host>`.
             let stem = retention::stamp_of(&first.name, &self.settings.hostname)
                 .unwrap_or_else(|| first.name.clone());
             format!(
@@ -1196,10 +1297,11 @@ impl<'a> Backup<'a> {
         self.prune_states_with(self.settings.keep_daily, self.settings.keep_monthly)
     }
 
-    /// The same with a given retention (the emergency one). Every service is a
-    /// series of its own, so that archives of one run with different stamps
-    /// never replace each other; the states are the days and months over all
-    /// series. Returns the worst status of the list and delete calls.
+    /// The same with a given retention (the emergency one). Every suffix is a
+    /// series of its own, the services of older nights too, so that archives
+    /// of one run with different stamps never replace each other; the states
+    /// are the days and months over all series. Returns the worst status of
+    /// the list and delete calls.
     fn prune_states_with(&mut self, daily: u32, monthly: u32) -> i32 {
         let host = self.settings.hostname.clone();
         // Every archive of the repository; what is not ours has no stamp
@@ -1210,7 +1312,7 @@ impl<'a> Backup<'a> {
             return status;
         }
         let names: Vec<String> = listed.stdout.lines().map(|n| n.trim().to_owned()).collect();
-        // (series, stamp) of an archive: this host's services, AIO's three.
+        // (series, stamp) of an archive: this host's, AIO's three.
         let classify = |name: &str| -> Option<(String, String)> {
             if let Some((stamp, suffix)) = retention::series_of(name, &host) {
                 return Some((format!("host{suffix}"), stamp));
@@ -1236,7 +1338,12 @@ impl<'a> Backup<'a> {
                     .collect()
             })
             .collect();
-        let kept = retention::keep(&series, daily as usize, monthly as usize);
+        let kept = retention::keep(
+            &series,
+            &ended(&keys, &series),
+            daily as usize,
+            monthly as usize,
+        );
         let mut worst = status;
         for name in &names {
             let Some((key, stamp)) = classify(name) else {
@@ -1439,21 +1546,13 @@ impl<'a> Backup<'a> {
 
         crate::web::store::copies(self.env.paths, self.env.logger);
         self.begin_services()?;
-        let mut create = 0;
-        let mut created = Vec::new();
-        let mut critical: Vec<(String, i32)> = Vec::new();
         self.sweep_snapshots();
-        // Before the services: nothing stands for it, and `latest` keeps
-        // meaning the newest archive of the data.
         // V-398: inside the archive, so that it says what it was taken from.
         crate::systemdisk::layout::record(self.env, &self.lists.targets);
         // V-429: beside the repository.
         if let Some(beside) = Path::new(self.settings.repository.trim_end_matches('/')).parent() {
             crate::systemdisk::copy::keep_binary(self.env, beside);
         }
-        let (status, made) = self.system_archive(proof);
-        create = create.max(status);
-        created.extend(made);
         // V-411: AIO first, so that its downtime is the only one of the
         // night for Nextcloud and does not wait for the services.
         let aio_made = if self.settings.aio_own {
@@ -1467,6 +1566,8 @@ impl<'a> Backup<'a> {
         for group in &groups {
             self.stop_or_abort(group)?;
         }
+        let without = self.without_data();
+        let (mut create, system) = self.snapshot_system();
         let mut views: Vec<Option<snapshot::View>> = groups
             .iter()
             .enumerate()
@@ -1474,72 +1575,33 @@ impl<'a> Backup<'a> {
             .collect();
         self.start_after_snapshots(&groups, &mut views)?;
         self.keep_daily_snapshots(views.iter().flatten());
-        // Whoever still stands comes first, so that it is back early.
-        let mut order: Vec<usize> = (0..groups.len()).collect();
-        order.sort_by_key(|&n| views[n].is_some());
-        for (done, &n) in order.iter().enumerate() {
-            let group = &groups[n];
-            let before = critical.len();
-            let mut snapshots = views[n].take();
-            if let Some(view) = &snapshots {
-                self.view = Some((view.binds.clone(), PathBuf::from("/")));
-            }
-            for archive in &group.archives {
-                let (status, made) = self.create(archive);
-                if status >= 2 {
-                    critical.push((archive.name.clone(), status));
-                } else {
-                    create = create.max(status);
-                    created.extend(made);
-                }
-            }
-            self.view = None;
-            let on_snapshot = snapshots.is_some();
-            if let Some(view) = &mut snapshots {
-                self.remove_snapshots(view);
-            }
-            if critical.len() > before {
-                // V-212: no new image without a confirmed backup of the group.
+        if let Some((top, _)) = system.as_ref().and_then(|s| s.view.binds.first()) {
+            self.keep_way_back(top, proof);
+        }
+        let (status, made) = self.create_night(system.as_ref(), &views);
+        self.system_view = system.map(|system| system.view);
+        for view in views.iter_mut().flatten() {
+            self.remove_snapshots(view);
+        }
+        if status >= 2 {
+            // V-212: no new image without a confirmed backup.
+            for group in &groups {
                 crate::updates::containers::hold_old_images(
                     self.env,
                     &group.compose,
                     (self.clock)(),
                 );
             }
-            if !on_snapshot {
-                let reason = "Borg create finished, but service restoration was incomplete.";
-                self.start_or_fail(&group.compose, reason)?;
-            }
-            // A failure of one service must not stop the others (V-149),
-            // unless the repository itself no longer answers: then nothing
-            // more is stopped for nothing.
-            if critical.len() > before && !self.borg_words(INFO_LIMIT, &["info"]).success() {
-                for &later in &order[done + 1..] {
-                    // What still stands comes back without its new image.
-                    match views[later].take() {
-                        Some(mut view) => self.remove_snapshots(&mut view),
-                        None => crate::updates::containers::hold_old_images(
-                            self.env,
-                            &groups[later].compose,
-                            (self.clock)(),
-                        ),
-                    }
-                }
-                created.extend(aio_made);
-                self.record_archive_facts(&created);
-                self.confirm_archives(&created);
-                return Err(self.critical_failure(&critical));
-            }
+        } else {
+            create = create.max(status);
         }
-        // Last in the list: the report takes its name from the first.
-        created.extend(aio_made);
-        if !critical.is_empty() {
-            self.record_archive_facts(&created);
-            self.confirm_archives(&created);
-            return Err(self.critical_failure(&critical));
-        }
+        self.confirm_archives(made.as_ref(), &without);
+        // AIO's last: the report takes its name from the first.
+        let created: Vec<Created> = made.into_iter().chain(aio_made).collect();
         self.record_archive_facts(&created);
-        self.confirm_archives(&created);
+        if status >= 2 {
+            return Err(self.critical_failure(status));
+        }
         let (sync, marker) = self.after_create()?;
         let (prune, compact, final_sync) = self.housekeeping();
 

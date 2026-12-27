@@ -1,13 +1,15 @@
 //! `axiom restore system` (V-398): from a live system, partition the new
-//! system disk as recorded, bring the system back from the Borg archive
-//! `system-disk` and the services from their archives, or all of it from the
-//! second copy on a data disk (V-421), and write the boot loader. Only the named system disk is written over; other disks are only
+//! system disk as recorded, bring everything back from the night's Borg
+//! archive (`…-full`, V-461; of older days the archive `system-disk` and the
+//! services from theirs), or all of it from the second copy on a data disk
+//! (V-421), and write the boot loader. Only the named system disk is written over; other disks are only
 //! filled where a backup target is missing on them.
 //!
 //! It runs without a configuration: a live system has none.
 
 use super::copy::{self, Part};
 use super::layout::{self, DataMount, Layout, Partition, ask, entries, text_of};
+use crate::backup::retention::FULL;
 use crate::error::{Error, Result};
 use crate::exec::{Command, Runner};
 use serde_json::Value;
@@ -240,22 +242,39 @@ pub fn fstab(text: &str, renamed: &BTreeMap<String, String>, without: &[String])
     out
 }
 
-/// The archives to extract, the system first, and the name of the host.
+/// Whether `name` is a night's archive with everything in it (V-461).
+fn is_full(name: &str) -> bool {
+    crate::restore::split_name(name).is_some_and(|(_, _, s)| s.ends_with(FULL))
+}
+
+/// The archives to extract, the one with the system first: the night's one
+/// archive, or those of a day before there was one.
 ///
 /// # Errors
 /// The day has no system archive.
 pub fn archives(listed: &str, state: &str) -> Result<Vec<String>> {
     let all = crate::restore::state_archives(listed, state)?;
     let series = |name: &str| crate::restore::split_name(name).map(|(_, _, s)| s);
-    let system = all
-        .iter()
-        .find(|a| series(a).is_some_and(|s| s.ends_with(SYSTEM_SERIES)))
-        .cloned()
-        .ok_or_else(|| {
-            Error::failure(
-                "That day has no archive of the system ('system-disk'); choose another with --state ('axiom restore list').",
-            )
-        })?;
+    let stamp = |name: &str| crate::restore::split_name(name).map(|(_, s, _)| s);
+    let newest = |suffix: &str| {
+        all.iter()
+            .filter(|a| series(a).is_some_and(|s| s.ends_with(suffix)))
+            .max_by_key(|a| stamp(a))
+            .cloned()
+    };
+    let system = newest(SYSTEM_SERIES);
+    // Strictly newer: a day with `system-disk` of the same run is an old one,
+    // with a service that happens to be called `full`.
+    if let Some(full) = newest(FULL)
+        && system.as_ref().is_none_or(|s| stamp(s) < stamp(&full))
+    {
+        return Ok(vec![full]);
+    }
+    let system = system.ok_or_else(|| {
+        Error::failure(
+            "That day has no archive with the system; choose another with --state ('axiom restore list').",
+        )
+    })?;
     let host = series(&system)
         .and_then(|s| s.strip_suffix(SYSTEM_SERIES).map(str::to_owned))
         .unwrap_or_default();
@@ -267,6 +286,34 @@ pub fn archives(listed: &str, state: &str) -> Result<Vec<String>> {
         })
     });
     Ok(std::iter::once(system).chain(others).collect())
+}
+
+/// How the night's one archive is extracted (V-461): first everything but
+/// what belongs on the data disks, then, with these mounted, the targets on
+/// them that are not left as they are.
+#[must_use]
+pub fn held_back(layout: &Layout) -> Vec<String> {
+    let mut found: Vec<String> = layout
+        .targets
+        .iter()
+        .filter_map(|t| data_mount_of(layout, t))
+        // The content only: the mount point itself is part of the system.
+        .map(|d| format!("{}/*", d.target.trim_start_matches('/')))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The targets of the second step; `left` stay as they are.
+#[must_use]
+pub fn brought_later(layout: &Layout, left: &[String]) -> Vec<String> {
+    layout
+        .targets
+        .iter()
+        .filter(|t| data_mount_of(layout, t).is_some() && !left.contains(t))
+        .map(|t| t.trim_start_matches('/').to_owned())
+        .collect()
 }
 
 /// The mount of the record that holds `path`, if it is on another disk.
@@ -617,7 +664,42 @@ impl Restore<'_> {
         std::fs::remove_dir_all(&aside).map_err(failed)
     }
 
-    /// From the repository: the system, then the services.
+    /// `borg extract` of `paths` (none: all) of one archive into `target`.
+    fn extract_one(
+        &mut self,
+        repository: &str,
+        name: &str,
+        target: &Path,
+        paths: &[String],
+        excludes: &[String],
+    ) -> Result<()> {
+        self.say(&format!("Extracting {name}."));
+        let reference = format!("::{name}");
+        let mut args = vec!["extract", "--numeric-ids", "--sparse", "--progress"];
+        for pattern in excludes {
+            args.extend(["--exclude", pattern]);
+        }
+        args.push(&reference);
+        args.extend(paths.iter().map(String::as_str));
+        let command = self.borg(repository, &args).cwd(target).inherit_stdio();
+        let out = self
+            .runner
+            .run(&command)
+            .map_err(|e| Error::failure(format!("borg could not be started: {e}")))?;
+        // 1: a warning, such as an extended attribute that was refused.
+        if out.status_number() > 1 {
+            return Err(Error::failure(format!(
+                "borg extract of {name} failed with exit status {}.",
+                out.status_number()
+            )));
+        }
+        if out.status_number() == 1 {
+            self.say(&format!("Borg warned while extracting {name}; see above."));
+        }
+        Ok(())
+    }
+
+    /// From the repository: the system, then the data.
     fn extract(
         &mut self,
         layout: &Layout,
@@ -626,40 +708,31 @@ impl Restore<'_> {
         found: &[String],
         target: &Path,
     ) -> Result<()> {
+        let excluded = |left: &[String]| -> Vec<String> {
+            left.iter()
+                .map(|t| format!("pp:{}", t.trim_start_matches('/')))
+                .collect()
+        };
         let mut left: Vec<String> = Vec::new();
-        for (index, name) in found.iter().enumerate() {
-            if index == 1 {
+        if let [night] = found
+            && is_full(night)
+        {
+            self.extract_one(repository, night, target, &[], &held_back(layout))?;
+            left = self.mount_data(layout, disks, target)?;
+            let later = brought_later(layout, &left);
+            if !later.is_empty() {
+                self.extract_one(repository, night, target, &later, &excluded(&left))?;
+            }
+        } else {
+            for (index, name) in found.iter().enumerate() {
+                if index == 1 {
+                    left = self.mount_data(layout, disks, target)?;
+                }
+                self.extract_one(repository, name, target, &[], &excluded(&left))?;
+            }
+            if found.len() == 1 {
                 left = self.mount_data(layout, disks, target)?;
             }
-            self.say(&format!("Extracting {name}."));
-            let reference = format!("::{name}");
-            let mut args = vec!["extract", "--numeric-ids", "--sparse", "--progress"];
-            let excludes: Vec<String> = left
-                .iter()
-                .map(|t| format!("pp:{}", t.trim_start_matches('/')))
-                .collect();
-            for pattern in &excludes {
-                args.extend(["--exclude", pattern]);
-            }
-            args.push(&reference);
-            let command = self.borg(repository, &args).cwd(target).inherit_stdio();
-            let out = self
-                .runner
-                .run(&command)
-                .map_err(|e| Error::failure(format!("borg could not be started: {e}")))?;
-            // 1: a warning, such as an extended attribute that was refused.
-            if out.status_number() > 1 {
-                return Err(Error::failure(format!(
-                    "borg extract of {name} failed with exit status {}.",
-                    out.status_number()
-                )));
-            }
-            if out.status_number() == 1 {
-                self.say(&format!("Borg warned while extracting {name}; see above."));
-            }
-        }
-        if found.len() == 1 {
-            left = self.mount_data(layout, disks, target)?;
         }
         // Only now: borg replaces an empty folder, an empty subvolume with it.
         for path in &layout.nested {

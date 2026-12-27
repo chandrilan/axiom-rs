@@ -67,7 +67,7 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 | `timefmt` | Format epoch seconds in a time zone |
 | `apps` | `apps update [--now]`: weekly Nextcloud app updates on the chosen weekday, then daily until they succeed (`apps-last-success`); `updates run` calls it at the end |
 | `snapshot` | Btrfs snapshots for the backup (V-096): which subvolumes show a path completely, snapshot, `unshare` with bind mounts so that Borg reads the original paths, removal and sweep |
-| `systemdisk` | The system disk after a total loss (V-398): `layout` records partitions, UUIDs and subvolumes before the system archive, `restore` is `restore system` on a live system, `copy` the second copy of the system on the data disk by `btrfs send` (V-421) |
+| `systemdisk` | The system disk after a total loss (V-398): `layout` records partitions, UUIDs and subvolumes before the backup, `restore` is `restore system` on a live system, `copy` the second copy of the system on the data disk by `btrfs send` (V-421) |
 | `borgcheck` | `backup check [--full\|--quick]`: check of the Borg repository, then a restore sample |
 | `progress` | Watches long Borg and AIO calls: state from `/proc`, alert after 30 minutes without progress, line in `status` |
 | `offsite` | Server side of the second copy: `offsite serve` (forced SSH command of the pull user, gives `rrsync` the real input and output; takes the result of the Pi with `axiom-result …`, `last-pi-result`) and `offsite check` |
@@ -89,11 +89,11 @@ Every domain module gets its outside world (programs, HTTP, clock, sleep, file r
 Four parts form one sequence, not a set of independent functions:
 
 1. **Definition.** `services.toml` is the only source: per service a name, optionally a Compose project, paths, `needs`. `lists::read_config` derives the backup targets and the start order of the Compose files from it; all other parts read only these derived lists (`lists::entries`, `lists::service_defs_of`), nobody knows a second definition.
-2. **Sequence.** `backup::Lists::groups` builds groups from `needs`. All groups stop, a snapshot of each is taken, all start; then one archive per service is made from the snapshots (a group without a snapshot stands until its archives are there). An error of one service does not stop the others, and the service is started again.
+2. **Sequence.** `backup::Lists::groups` builds groups from `needs`. All groups stop, a snapshot of each and of `/` is taken, all start; then one archive is made from the snapshots, `<stamp>-<host>-full` with the system in it, `<stamp>-<host>` where there is no snapshot of `/` (a group without a snapshot stands until the archive is there).
 3. **State.** The plan (`backup-services`) records for each Compose file how far it is (`found` … `started`), before and after each action; it is the only truth about what must be started again after a crash (boot recovery). It uses the same names as the definition.
-4. **Check.** The expected archives follow from the definition; after the run the manifest `last-backup-archives` records what was saved, a missing or empty archive is an incident, and the monitor checks `backup:archives`. Retention works per backup state (all archives of a run stay or go together).
+4. **Check.** The expected services follow from the definition; after the run the manifest `last-backup-archives` records which of them the archive holds, a service with a missing or empty path is an incident and is not recorded, and the monitor checks `backup:archives`. Retention works per backup state (all archives of a run stay or go together).
 
-Deliberately not: a check per path (`borg list` over large archives is expensive; a path without files shows as an empty archive).
+Deliberately not: a check per path (`borg list` over large archives is expensive; a path without any file is noticed before the archive is made).
 
 ## Flow of a changing run
 

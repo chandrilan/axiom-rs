@@ -371,12 +371,6 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
         services: facts.services.clone(),
     };
     let snapshots = facts.snapshots.clone().unwrap_or_default();
-    if snapshots.system {
-        steps.push(
-            "snapshot of / and borg create archive 'system-disk' from it (nothing is stopped)"
-                .to_owned(),
-        );
-    }
     if facts.aio_own {
         steps.push(
             "AIO: fetch the new images, STOP_CONTAINERS, snapshot its volumes, update and start at once (AUTOMATIC_UPDATES), then borg create '<stamp>-nextcloud-aio'; a snapshot stays until an archive is there"
@@ -423,6 +417,9 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
             steps.push(format!("{}nothing is stopped", place(n)));
         }
     }
+    if snapshots.system {
+        steps.push("take the snapshot of /".to_owned());
+    }
     for n in (0..total).filter(|&n| held(n)) {
         steps.push(format!("{}take the snapshot", place(n)));
     }
@@ -431,41 +428,39 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
             steps.push(format!("{}; Borg reads afterwards", start(n, group)));
         }
     }
-    let mut order: Vec<usize> = (0..total).collect();
-    order.sort_by_key(|&n| held(n));
-    for n in order {
-        let group = &groups[n];
-        let waits = match taken(n) {
-            Some(Err(reason)) if starts(group) => {
-                format!(" (the services wait for Borg: {reason})")
-            }
-            _ => String::new(),
-        };
-        let from = if held(n) { " from the snapshot" } else { "" };
-        if plain {
-            steps.push(format!(
-                "borg create for the targets ({}){from}{waits}",
-                names(entries(facts.targets.as_ref()))
-            ));
-        } else {
-            for archive in &group.archives {
-                let left_out = if archive.excludes.is_empty() {
-                    String::new()
-                } else {
-                    format!(", without {}", archive.excludes.join(", "))
-                };
-                let name = if archive.name.is_empty() {
-                    "(whole)"
-                } else {
-                    &archive.name
-                };
-                steps.push(format!(
-                    "{}borg create archive '{name}' for {}{left_out}{from}{waits}",
-                    place(n),
-                    names(&archive.paths)
-                ));
-            }
-        }
+    let mut read = if snapshots.system {
+        "the system".to_owned()
+    } else {
+        String::new()
+    };
+    let targets = names(&lists.paths());
+    if !read.is_empty() && !targets.is_empty() {
+        read.push_str(" and ");
+    }
+    read.push_str(&targets);
+    let waiting: Vec<String> = (0..total)
+        .filter_map(|n| match taken(n) {
+            Some(Err(reason)) if starts(&groups[n]) => Some(reason.clone()),
+            _ => None,
+        })
+        .collect();
+    let waits = if waiting.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " (services without a snapshot wait for Borg: {})",
+            waiting.join(", ")
+        )
+    };
+    let suffix = if snapshots.system {
+        crate::backup::retention::FULL
+    } else {
+        ""
+    };
+    steps.push(format!(
+        "borg create the one archive '<stamp>-<host>{suffix}' of {read}{waits}"
+    ));
+    for (n, group) in groups.iter().enumerate() {
         if starts(group) && !held(n) {
             steps.push(start(n, group));
         }
@@ -810,23 +805,12 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(
-            text.contains("group 1/2: borg create archive 'a' for /srv/a"),
-            "{text}"
-        );
-        assert!(
-            text.contains("group 1/2: borg create archive 'b' for /srv/b"),
-            "{text}"
-        );
         assert!(text.contains("group 2/2: nothing is stopped"), "{text}");
         assert!(
-            text.contains("group 2/2: borg create archive 'rest' for /etc"),
+            text.contains("borg create the one archive '<stamp>-<host>' of /srv/a, /srv/b, /etc"),
             "{text}"
         );
-        assert!(
-            !text.contains("borg create for the targets"),
-            "not the old plan: {text}"
-        );
+        assert_eq!(text.matches("borg create").count(), 1, "{text}");
     }
 
     #[test]
@@ -851,13 +835,13 @@ mod tests {
             text.find(what)
                 .unwrap_or_else(|| panic!("{what} in:\n{text}"))
         };
-        assert!(at("archive 'system-disk'") < at("group 1/2: stop"));
+        assert!(at("group 2/2: stop") < at("take the snapshot of /"));
         let taken = at("group 1/2: take the snapshot");
         let start = at("group 1/2: start in list order (/opt/docker/a/c.yml)");
-        let read = at("group 1/2: borg create archive 'a' for /srv/a from the snapshot");
+        let read = at(
+            "borg create the one archive '<stamp>-<host>-full' of the system and /srv/a, /srv/b (services without a snapshot wait for Borg: /srv/b",
+        );
         assert!(taken < start && start < read, "{text}");
-        let read =
-            at("group 2/2: borg create archive 'b' for /srv/b (the services wait for Borg: /srv/b");
         assert!(read < at("group 2/2: start in list order"), "{text}");
     }
 

@@ -118,6 +118,31 @@ ID 257 gen 7 top level 256 path <FS_TREE>/app/db
     assert!(refused.contains("is not on Btrfs"), "{refused}");
 }
 
+/// V-461: what Borg has to read beside the snapshot of the system.
+#[test]
+fn outside_the_system_are_other_disks_and_left_out_subvolumes() {
+    let found = [
+        ("/", "btrfs", "a", "/@"),
+        ("/home", "btrfs", "a", "/@home"),
+        ("/mnt/data", "btrfs", "b", "/"),
+        ("/srv/media", "ext4", "c", "/"),
+    ];
+    let runner = routed(&found, &[("/", SYSTEM_LIST), ("/home", SYSTEM_LIST)]);
+    let layout = Layout::read(&runner, Path::new("/")).unwrap();
+    let system = layout.system().unwrap();
+    let outside = |path: &str| layout.outside(&system, Path::new(path));
+    let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
+    assert_eq!(outside("/opt/docker"), paths(&[]));
+    assert_eq!(outside("/home/user"), paths(&[]));
+    assert_eq!(outside("/mnt/data/app"), paths(&["/mnt/data/app"]));
+    assert_eq!(outside("/srv"), paths(&["/srv/media"]));
+    // Docker's folder is a subvolume of its own here: empty in the snapshot.
+    assert_eq!(
+        outside("/var/lib/docker/volumes/x"),
+        paths(&["/var/lib/docker/volumes/x"])
+    );
+}
+
 /// V-389: what is not on Btrfs has no snapshot; the services stand for it.
 #[test]
 fn what_lies_on_a_disk_without_btrfs_has_no_snapshot() {

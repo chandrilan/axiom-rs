@@ -749,7 +749,7 @@ fn the_page_for_the_browser() {
             ("f", 4000),
             ("d", 600),
         ];
-        let mut fields = vec![("n", json!("matrix"))];
+        let mut fields = vec![("n", json!(""))];
         fields.extend(sizes.map(|(k, v)| (k, json!(v + night * 1000))));
         note(start + 850, "arc", &fields);
         note(at + 300, "offg", &[("st", json!("ok"))]);
