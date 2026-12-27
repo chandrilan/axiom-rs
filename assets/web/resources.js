@@ -345,8 +345,8 @@ const chart = (v, [id, title, unit, lines, top]) => {
     return i => {
       // Where the pointer is, the line stands under it; the values are those of the nearest point.
       mark.setAttribute('d', i === null ? '' : `M${pointed === id && exact !== null ? exact : X(i)} 14V${H - 18}`);
-      // Not over the list at the moment it already shows.
-      if (tip) { tip.hidden = i === null || pointed !== id || held?.id === id && heldAt(v) === i; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
+      // Never a second box while a list is open: the two would lie over each other.
+      if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
       if (listed) {
         const n = held?.id === id ? heldAt(v) : null; listed.hidden = n === null;
         if (n !== null) { fill(listed, n, true); listed.style.top = svg.parentNode.offsetTop + svg.parentNode.offsetHeight + 'px' }

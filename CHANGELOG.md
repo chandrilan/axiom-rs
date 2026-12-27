@@ -15,6 +15,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 
 - **Web:** Resources: the box beside the pointer shows the 15 largest and the sum of the rest, one value per line, names in full; on a narrow screen there is no floating box (V-475).
+- **Web:** full screen of the 3D view on a phone is the model on black and nothing else; the back gesture or key leaves it (V-476).
 
 ### Fixed
 

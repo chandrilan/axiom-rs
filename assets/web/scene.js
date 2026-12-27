@@ -117,6 +117,8 @@ const create = (box, o) => {
     light = css.colorScheme === 'light';
     C = Object.fromEntries(['bg', 'deep', 'lift', 'foam', 'cell', 'step', 'needs', 'backup', 'traffic', 'gone', 'good', 'warn', 'bad', 'zone', 'line1', 'gone2'].map(n => [n, v('--' + n)]));
     C.mirror = C.needs; C.floor = light ? [.985, 1, .995] : mix(C.traffic, C.bg, .78); C.back = light ? mix(C.bg, C.lift, .35) : mix(C.bg, [0, 0, 0], .35);
+    // Full screen on a phone is black around the model (V-476).
+    if (document.fullscreenElement && matchMedia('(max-width:860px),(pointer:coarse)').matches) C.back = [0, 0, 0];
   };
   const tint = n => n.zone === 'db' ? C.needs : n.zone === 'disk' || n.zone === 'off' ? C.backup : n.zone === 'net' ? C.gone : n.zone === 'app' ? C.traffic : C.step;
   const vary = name => C[name.replace(/^var\(--|\)$/g, '')] || C.foam;

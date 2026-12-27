@@ -653,7 +653,7 @@ document.addEventListener('click', e => {
   else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }
   else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; choose(r.start); document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }
 });
-document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.remeasure() } });
+document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.restyle(); scene?.remeasure() } });
 const tool = k => {
   if (k === 'in' || k === 'out') scene.zoom(k === 'in' ? .8 : 1.25); else if (k === 'home') scene.reset();
   else if (document.fullscreenElement) document.exitFullscreen(); else $('stage').requestFullscreen();
