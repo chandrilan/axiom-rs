@@ -8,6 +8,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **Storage:** `axiom check` warns when a disk name in `/etc/multipath.conf` matches no connected disk; the manual reads the names only after the udev rule is there (V-452).
 
+### Internal
+
+- History: a renamed disk is carried over once when the history is opened, instead of being joined each time the page is built (V-449).
+
 ## 0.28.1 (2026-12-26)
 
 ### Changed

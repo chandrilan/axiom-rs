@@ -5,6 +5,7 @@
 //! otherwise stays silent. Reading returns errors normally.
 
 mod analysis;
+mod migrate;
 pub(crate) mod show;
 mod status;
 
@@ -106,6 +107,7 @@ impl History {
         connection
             .pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(db_error)?;
+        migrate::run(&connection).map_err(db_error)?;
         Ok(Self {
             connection: Mutex::new(connection),
             warned: AtomicBool::new(false),

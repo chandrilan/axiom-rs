@@ -180,3 +180,4 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **Before a release (V-404, V-410):** the update from the last release and the jobs of the Pi on ARM run beside the scenarios, so a release takes no longer. The disk tests are not waited for (operator 2026-12-26).
 - **Weekly (V-405, V-406):** faults at every program call and many random inputs block nothing; a red run becomes a proposal.
 - **Back after an update (V-409):** only if the old version passed the same checks and can still read the state.
+- **Renames in the history are migrated, not repaired when shown (V-449, operator 2026-12-27):** whoever changes how a disk, container or job is named there adds a step in `src/history/migrate.rs` with a test that starts from both names. The steps leave the schema version alone, so that a rollback still works.
