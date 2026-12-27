@@ -120,6 +120,8 @@ build)
     btrfs subvolume create /mnt/top/${part%:*} >/dev/null && mount --mkdir -o subvol=${part%:*} /dev/vdb2 /mnt/new${part#*:} || bad "the subvolume ${part%:*}"
   done
   umount /mnt/top
+  # As AXIOM makes its folder; a new subvolume is open to all.
+  [ -z "$MORE" ] || chmod 700 /mnt/new/var/lib/axiom
   note "copying the system"
   run "the system is copied" cp -ax / /mnt/new/
   rm -rf /mnt/new/mnt/new
