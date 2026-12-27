@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Internal
+
+- **CI:** `real tests` no longer run on every push: at night if the program changed, on Mondays in any case, by hand and in `release` (V-489).
+
 ## 0.34.1 (2026-12-27)
 
 ### Fixed

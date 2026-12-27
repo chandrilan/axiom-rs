@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Whether a release needs the scenarios with real programs again (V-373).
+# Whether a release or a night needs the scenarios with real programs again (V-373).
 # Prints again=false if they passed for a commit whose program is the same,
 # apart from the cockpit, the unit tests and the version number.
 set -euo pipefail
