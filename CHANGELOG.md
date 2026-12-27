@@ -6,7 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
-- **Storage / Backup:** the snapshots the backup reads stay for 1 to 3 nights (`SNAPSHOT_KEEP_NIGHTS`, default 2); `SNAPSHOT_PATHS` only names what else to save at that moment; with `AIO_OWN_BACKUP` the snapshots of Nextcloud stay too. The job `data-snapshot` and `axiom storage snapshot` are gone (V-470).
+- **Storage / Backup:** the snapshots the backup reads stay for 1 to 3 nights (`SNAPSHOT_KEEP_NIGHTS`, default 3, now also for the system snapshots); `SNAPSHOT_PATHS` only names what else to save at that moment; with `AIO_OWN_BACKUP` the snapshots of Nextcloud stay too. The job `data-snapshot` and `axiom storage snapshot` are gone (V-470).
 
 ### Fixed
 

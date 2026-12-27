@@ -87,7 +87,7 @@ pub struct Settings {
     pub prune_limit: Duration,
     pub compact_limit: Duration,
     pub aio_own: bool,
-    /// V-470: so many nights the snapshots of the data stay.
+    /// `SNAPSHOT_KEEP_NIGHTS`: so many nights the snapshots stay.
     pub daily_nights: u64,
     /// Subvolumes saved with them though the backup does not read them.
     pub daily_paths: Vec<String>,
@@ -866,7 +866,9 @@ impl<'a> Backup<'a> {
         let Some(root) = self.services_layout().filter(|_| self.settings.way_back) else {
             return;
         };
-        if let Err(error) = crate::systemsnap::keep(self.env, &root, snapshot, proof) {
+        if let Err(error) =
+            crate::systemsnap::keep(self.env, &root, snapshot, proof, self.settings.daily_nights)
+        {
             self.env.logger.warn(&format!(
                 "The snapshot of / was not kept as the way back: {}",
                 crate::error::sentence(error.message())

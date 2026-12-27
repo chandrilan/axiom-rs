@@ -146,7 +146,7 @@ fn three_snapshots_are_kept_and_the_last_one_is_recorded() {
     fake.write("@/etc/marker", "one");
     for day in 0..5 {
         with(&bench, &fake, NOW + day * 86_400, |env, lock| {
-            snapshot(env, &root(), lock).unwrap()
+            snapshot(env, &root(), lock, 3).unwrap()
         });
     }
     let (snapshots, _) = names(&fake.top.join(FOLDER));
@@ -177,7 +177,7 @@ fn going_back_turns_the_system_back_and_keeps_the_data() {
     fake.write("@/opt/docker/web/db", "old");
     fake.write("@/srv/data/photo", "old");
     let name = with(&bench, &fake, NOW, |env, lock| {
-        snapshot(env, &root(), lock).unwrap()
+        snapshot(env, &root(), lock, 3).unwrap()
     });
     fake.write("@/etc/marker", "new");
     fake.write("@/opt/docker/web/db", "new");
@@ -224,7 +224,7 @@ fn nothing_is_changed_while_it_cannot_be_done_completely() {
     let mut fake = Fake::new(&bench);
     fake.write("@/etc/marker", "now");
     let name = with(&bench, &fake, NOW, |env, lock| {
-        snapshot(env, &root(), lock).unwrap()
+        snapshot(env, &root(), lock, 3).unwrap()
     });
     let (result, _) = go(&bench, &fake, NOW, "2026-01-01_00-00-00", "");
     assert!(result.unwrap_err().message().contains("no snapshot"));
@@ -272,7 +272,7 @@ fn the_backup_keeps_its_snapshot_once_a_day() {
     let of = fake.top.join("@");
     let keep_at = |at: i64| {
         with(&bench, &fake, at, |env, lock| {
-            keep(env, &root(), &of, lock).unwrap()
+            keep(env, &root(), &of, lock, 3).unwrap()
         })
     };
     assert!(keep_at(NOW).is_some());
@@ -280,7 +280,7 @@ fn the_backup_keeps_its_snapshot_once_a_day() {
     assert!(!kept_by_backup(&bench.paths, NOW + 60));
     assert!(keep_at(NOW + 3600).is_none());
     with(&bench, &fake, NOW + 86_400, |env, lock| {
-        snapshot(env, &root(), lock).unwrap()
+        snapshot(env, &root(), lock, 3).unwrap()
     });
     assert!(!kept_by_backup(&bench.paths, NOW));
 }

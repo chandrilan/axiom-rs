@@ -140,7 +140,7 @@ Back: set it to `false`; the night uses AIO's daily backup again. Kept snapshots
 
 ## Back after a broken update (root on Btrfs)
 
-With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps three (the backup's snapshot of `/` is the one; the step `timeshift` takes its own only if the backup left none); Timeshift is not used and can be removed with its old snapshots (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
+With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps `SNAPSHOT_KEEP_NIGHTS` of them (1 to 3, default 3, the same for the data) (the backup's snapshot of `/` is the one; the step `timeshift` takes its own only if the backup left none); Timeshift is not used and can be removed with its old snapshots (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
 
 ```sh
 sudo axiom snapshot list
@@ -310,7 +310,7 @@ Afterwards run `sudo axiom restore umount [DIRECTORY]`: while something is mount
 
 ## Daily snapshots
 
-What the nightly backup reads stays afterwards as read-only snapshots for `SNAPSHOT_KEEP_NIGHTS` nights (1 to 3, default 2), to fetch a deleted or damaged file back at once. It lies at the top of the mounted file system and only root can read it: A subvolume the backup does not read is saved at the same moment if `SNAPSHOT_PATHS` names it. Deleted data keeps its space that long.
+What the nightly backup reads stays afterwards as read-only snapshots for `SNAPSHOT_KEEP_NIGHTS` nights (1 to 3, default 3), to fetch a deleted or damaged file back at once. It lies at the top of the mounted file system and only root can read it: A subvolume the backup does not read is saved at the same moment if `SNAPSHOT_PATHS` names it. Deleted data keeps its space that long.
 
 ```
 sudo ls /mnt/data-raid/.axiom-daily/

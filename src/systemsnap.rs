@@ -32,8 +32,6 @@ pub const FOLDER: &str = "@axiom-snapshots";
 const REPLACED: &str = "replaced-";
 /// The line of the record that says the backup took the snapshot.
 const FROM_BACKUP: &str = "source=backup\n";
-/// So many snapshots stay (operator 2026-12-26).
-const KEEP: usize = 3;
 /// So long the replaced system stays.
 const REPLACED_DAYS: i64 = 7;
 /// Below `/`: data and state that a way back never turns back.
@@ -152,9 +150,14 @@ fn delete(env: &Env<'_>, subvolume: &Path) {
 ///
 /// # Errors
 /// The snapshot does not exist afterwards; nothing was removed then.
-pub fn snapshot(env: &Env<'_>, root: &Root, _lock: &MaintenanceLock) -> Result<String> {
+pub fn snapshot(
+    env: &Env<'_>,
+    root: &Root,
+    _lock: &MaintenanceLock,
+    nights: u64,
+) -> Result<String> {
     let top = Top::mount(env, root)?;
-    add(env, &top, &top.at("@"), "")
+    add(env, &top, &top.at("@"), "", nights)
 }
 
 /// V-460: keeps the snapshot of `/` that the backup reads (`of`) as the way
@@ -168,6 +171,7 @@ pub fn keep(
     root: &Root,
     of: &Path,
     _lock: &MaintenanceLock,
+    nights: u64,
 ) -> Result<Option<String>> {
     let top = Top::mount(env, root)?;
     let today = stamp(env, env.now)[..10].to_owned();
@@ -175,7 +179,7 @@ pub fn keep(
     if snapshots.iter().any(|name| name.starts_with(&today)) {
         return Ok(None);
     }
-    add(env, &top, of, FROM_BACKUP).map(Some)
+    add(env, &top, of, FROM_BACKUP, nights).map(Some)
 }
 
 /// Whether the backup left the way back of the night that began at `since`.
@@ -191,7 +195,7 @@ pub fn kept_by_backup(paths: &crate::paths::Paths, since: i64) -> bool {
 }
 
 /// A read-only snapshot of `of` in the folder, the record, and the old ones go.
-fn add(env: &Env<'_>, top: &Top<'_, '_>, of: &Path, origin: &str) -> Result<String> {
+fn add(env: &Env<'_>, top: &Top<'_, '_>, of: &Path, origin: &str, nights: u64) -> Result<String> {
     let folder = top.at(FOLDER);
     fs::create_dir_all(&folder)?;
     let name = stamp(env, env.now);
@@ -215,7 +219,10 @@ fn add(env: &Env<'_>, top: &Top<'_, '_>, of: &Path, origin: &str) -> Result<Stri
         env.logger.warn(error.message());
     }
     let (snapshots, replaced) = names(&folder);
-    for old in &snapshots[..snapshots.len().saturating_sub(KEEP)] {
+    for old in &snapshots[..snapshots
+        .len()
+        .saturating_sub(usize::try_from(nights).unwrap_or(3))]
+    {
         delete(env, &folder.join(old));
     }
     let limit = format!("{REPLACED}{}", stamp(env, env.now - REPLACED_DAYS * 86_400));
@@ -533,11 +540,11 @@ pub fn rollback(
 ///
 /// # Errors
 /// The file system cannot be mounted, or the output cannot be written.
-pub fn list(env: &Env<'_>, root: &Root, out: &mut dyn Write) -> Result<()> {
+pub fn list(env: &Env<'_>, root: &Root, nights: u64, out: &mut dyn Write) -> Result<()> {
     let top = Top::mount(env, root)?;
     let (snapshots, replaced) = names(&top.at(FOLDER));
     let mut report = String::new();
-    let _ = writeln!(report, "snapshots: {} (kept: {KEEP})", snapshots.len());
+    let _ = writeln!(report, "snapshots: {} (kept: {nights})", snapshots.len());
     for name in snapshots.iter().chain(&replaced) {
         let _ = writeln!(report, "  {name}");
     }

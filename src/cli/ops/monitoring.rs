@@ -341,6 +341,10 @@ pub(in crate::cli) fn snapshot_command(
             "/ is not the Btrfs subvolume @: there are no system snapshots here ('axiom check' says more).",
         ));
     };
+    let nights = services
+        .config
+        .ranged("SNAPSHOT_KEEP_NIGHTS")?
+        .unwrap_or(crate::dailysnap::KEEP);
     with_env(services, paths, clock, |env| {
         let locks = Locks::open(paths.lock_dir())?;
         let lock = || {
@@ -349,8 +353,8 @@ pub(in crate::cli) fn snapshot_command(
             })
         };
         match words {
-            [] | ["list"] => crate::systemsnap::list(env, &root, out),
-            ["create"] => crate::systemsnap::snapshot(env, &root, &lock()?).map(drop),
+            [] | ["list"] => crate::systemsnap::list(env, &root, nights, out),
+            ["create"] => crate::systemsnap::snapshot(env, &root, &lock()?, nights).map(drop),
             ["rollback", name, rest @ ..] => crate::systemsnap::rollback(
                 env,
                 &root,

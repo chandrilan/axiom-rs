@@ -14,8 +14,8 @@ use std::time::Duration;
 
 /// The folder of the daily snapshots.
 pub const FOLDER: &str = ".axiom-daily";
-/// `SNAPSHOT_KEEP_NIGHTS` unless set (V-457).
-pub const KEEP: u64 = 2;
+/// `SNAPSHOT_KEEP_NIGHTS` unless set, for the system snapshots too (V-457).
+pub const KEEP: u64 = 3;
 const LIMIT: Duration = Duration::from_mins(5);
 
 /// What keeping them needs from the outside.
@@ -149,7 +149,7 @@ impl Snapshots<'_> {
                 complete = false;
             }
         }
-        let back = i64::try_from(keep).unwrap_or(2) * 86_400;
+        let back = i64::try_from(keep).unwrap_or(3) * 86_400;
         let last = format_epoch(self.now - back, self.zone, "%F");
         for mount in layout.btrfs_targets() {
             let relative = mount.strip_prefix("/").unwrap_or(&mount);
