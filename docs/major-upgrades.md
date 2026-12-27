@@ -29,7 +29,7 @@ Before
 After
 - Configuration files: check `.dpkg-dist`/`.dpkg-new` under `/etc` (the nightly run keeps the old file when asked).
 - Look at the new versions of borg, docker, compose, needrestart, rsync, btrfs, smartctl, cscli.
-- `axiom health run`: RAID, SMART, `smartd` active, mounts, Docker service.
+- `axiom health run`: SMART, `smartd` active, mounts, Docker service.
 - `axiom updates simulate`: does the parser understand the new `apt` output?
 - Fixtures: record the read-only output of the tools again and compare it with `tests/fixtures/srv`; differences are new parser tests.
 - The same for the Pi, at another time than the server.

@@ -288,12 +288,6 @@ impl Paths {
         self.state_dir().join("health-kernel-cursor")
     }
 
-    /// The kernel's RAID status (`/proc/mdstat`).
-    #[must_use]
-    pub fn mdstat(&self) -> PathBuf {
-        self.join("proc/mdstat")
-    }
-
     /// Stable device names (`/dev/disk/by-id`).
     #[must_use]
     pub fn disk_by_id_dir(&self) -> PathBuf {

@@ -137,7 +137,6 @@ fn a_tool_that_fails_is_reported_in_the_text_and_never_stops_the_export() {
 fn the_system_section_reads_proc_and_runs_the_read_only_tools() {
     let bench = Bench::new();
     bench.write("proc/loadavg", "0.10 0.20 0.30 1/200 999\n");
-    bench.write("proc/mdstat", "Personalities : [raid1]\n");
     bench.route("free -m", "Mem: 1\n");
     bench.route(
         "df -hT -x tmpfs -x devtmpfs -x squashfs -x overlay",
@@ -152,7 +151,7 @@ fn the_system_section_reads_proc_and_runs_the_read_only_tools() {
     let text = system_section(bench.runner.as_ref(), &bench.paths);
     assert_eq!(
         text,
-        "--- load\n0.10 0.20 0.30 1/200 999\n--- memory (MiB)\nMem: 1\n--- disk space\n/dev/md0 ext4\n--- inodes\ninodes\n--- block devices\nsda\n--- RAID\nPersonalities : [raid1]\n--- failed systemd units\n\n"
+        "--- load\n0.10 0.20 0.30 1/200 999\n--- memory (MiB)\nMem: 1\n--- disk space\n/dev/md0 ext4\n--- inodes\ninodes\n--- block devices\nsda\n--- failed systemd units\n\n"
     );
 }
 

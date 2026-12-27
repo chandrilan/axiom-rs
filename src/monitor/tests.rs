@@ -363,7 +363,6 @@ fn server() -> Bench {
     let lines: Vec<&str> = proc_misc.lines().collect();
     b.write("proc/loadavg", &format!("{}\n", lines[0]));
     b.write("proc/meminfo", &format!("{}\n", lines[1..6].join("\n")));
-    b.write("proc/mdstat", &fixture("mdstat"));
     b.write(
         "mnt/data-backup/timeshift/snapshots/2026-12-10_03-00-02/info.json",
         "{}",
@@ -554,7 +553,8 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
         .collect();
     let mut expected = expected;
     // The second repository (V-122) and the tool review (V-309) are gone.
-    expected.retain(|k| *k != "borgcheck:manual-borg" && *k != "tools:review");
+    // And the arrays of mdadm (V-389).
+    expected.retain(|k| !matches!(*k, "borgcheck:manual-borg" | "tools:review" | "raid:mdstat"));
     expected.sort_unstable();
     assert_eq!(keys, expected);
 }
@@ -712,20 +712,6 @@ fn storage_problems() {
         "95% used (limit 90%)"
     );
     assert_eq!(find(&results, "disk:/mnt/data-raid").threshold, Some(1));
-}
-
-#[test]
-fn raid_degraded_and_inactive() {
-    let b = server();
-    b.write(
-        "proc/mdstat",
-        "Personalities : [raid1]\nmd0 : active raid1 sda1[0]\n      100 blocks [2/1] [U_]\nmd1 : inactive sdb1[0](S)\n      100 blocks\n",
-    );
-    let results = run_checks(&b, false);
-    assert_eq!(
-        detail(&results, "raid:mdstat"),
-        "RAID problem: md0(degraded) md1(inactive) "
-    );
 }
 
 #[test]
@@ -1269,13 +1255,14 @@ fn active_run_and_maintenance_grace_keep_the_monitor_quiet() {
 #[test]
 fn a_failure_that_maintenance_does_not_explain_is_still_checked() {
     // V-189: an active run or AIO busy (up to 8 h) silenced every check; a
-    // degraded RAID in that time was reported by nobody. The stopped
-    // containers stay quiet, the RAID does not.
+    // full disk in that time was reported by nobody. The stopped
+    // containers stay quiet, the disk does not.
     let b = server();
     b.write("proc/uptime", "116249.21 400202.95\n");
-    b.write(
-        "proc/mdstat",
-        "Personalities : [raid1]\nmd0 : active raid1 sda1[0]\n      100 blocks [2/1] [U_]\n",
+    let raid = b.dir.path().join("mnt/data-raid").display().to_string();
+    b.route(
+        &format!("df -P {raid}"),
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sdb 100 99 1 99% /x\n",
     );
     b.write(
         "var/lib/axiom/active-run",
@@ -1288,7 +1275,7 @@ fn a_failure_that_maintenance_does_not_explain_is_still_checked() {
         "{outcome:?}"
     );
     let state = b.read("var/lib/axiom/monitor-state.tsv");
-    assert!(state.contains("raid:mdstat"), "{state}");
+    assert!(state.contains("disk:"), "{state}");
     assert!(!state.contains("container:"), "{state}");
     assert!(!state.contains("docker:"), "{state}");
 }
@@ -1337,7 +1324,7 @@ fn a_blocked_check_is_reported_as_hang_after_the_deadline() {
     );
     assert_eq!(find(&results, "hang:docker").threshold, Some(1));
     assert!(
-        find(&results, "raid:mdstat").ok,
+        results.iter().any(|r| r.ok),
         "the other checks still report"
     );
 }
@@ -1439,20 +1426,6 @@ fn the_inode_format_helpers_read_the_fifth_field_of_the_second_line() {
     assert!(!df_has_no_inodes(""));
     assert_eq!(df_percent(ext4), Some(12));
     assert_eq!(df_percent(btrfs), None);
-}
-
-#[test]
-fn an_unreadable_mdstat_is_a_finding_but_a_missing_one_is_not() {
-    let b = server();
-    std::fs::remove_file(b.dir.path().join("proc/mdstat")).unwrap();
-    let results = run_checks(&b, false);
-    assert!(results.iter().all(|r| r.key != "raid:mdstat"));
-    std::fs::create_dir(b.dir.path().join("proc/mdstat")).unwrap();
-    let results = run_checks(&b, false);
-    assert_eq!(
-        detail(&results, "raid:mdstat"),
-        "/proc/mdstat cannot be read; the RAID state is unknown"
-    );
 }
 
 #[test]

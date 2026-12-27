@@ -1,7 +1,7 @@
-//! The mirrors for the map and the page "Storage": the arrays of mdadm and
-//! every Btrfs with more than one device, each with its member disks.
+//! The mirrors for the map and the page "Storage": every Btrfs with more than
+//! one device, each with its member disks.
 
-use super::{Env, load, store::Store};
+use super::{Env, store::Store};
 use crate::btrfs::{self, Device, FileSystem};
 use crate::exec::Command;
 use serde_json::{Value, json};
@@ -56,22 +56,6 @@ fn volume(env: &Env<'_>, mounts: &[String]) -> Option<&'static str> {
     } else {
         has("/").then_some("system")
     }
-}
-
-/// Where the arrays of mdadm are mounted.
-fn mounted(env: &Env<'_>, array: &str) -> Vec<String> {
-    let root = env.paths.root();
-    let Ok(node) = fs::read_to_string(root.join("sys/block").join(array).join("dev")) else {
-        return Vec::new();
-    };
-    fs::read_to_string(root.join("proc/self/mountinfo"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let fields: Vec<&str> = line.split(' ').collect();
-            (*fields.get(2)? == node.trim()).then(|| (*fields.get(4).unwrap_or(&"")).to_owned())
-        })
-        .collect()
 }
 
 fn mirror(env: &Env<'_>, fs: &FileSystem, devices: &[Device]) -> Value {
@@ -248,28 +232,10 @@ pub fn dropouts(env: &Env<'_>, store: &Store, mirrors: &mut Value) {
     }
 }
 
-/// Every mirror, those of mdadm first.
+/// Every mirror.
 #[must_use]
 pub fn read(env: &Env<'_>) -> Value {
-    let mut list = match load::raid(env) {
-        Value::Array(list) => list,
-        _ => Vec::new(),
-    };
-    for array in &mut list {
-        let name = array["name"].as_str().unwrap_or_default().to_owned();
-        let state = array["state"].as_str().unwrap_or_default().to_owned();
-        let disks: Vec<Value> = array["members"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(|m| member(env, m, None, false))
-            .collect();
-        array["id"] = json!(volume(env, &mounted(env, &name)));
-        // mdadm does not say which one is missing.
-        array["short"] = json!(state.matches('_').count());
-        array["disks"] = json!(disks);
-    }
+    let mut list = Vec::new();
     let systems = btrfs::file_systems(env.runner, None).unwrap_or_default();
     for fs in &systems {
         let devices = btrfs::members(env.runner, &fs.mount).unwrap_or_default();

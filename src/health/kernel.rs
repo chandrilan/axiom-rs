@@ -30,7 +30,7 @@ fn rule(pattern: &str) -> Regex {
 /// only as "info").
 static DISK_INFO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"usb [0-9.-]+: (USB disconnect|reset )|uas_eh_|usb-storage|ata[0-9.]+: (hard resetting|failed command|exception)|md/raid|md: .*degraded",
+        r"usb [0-9.-]+: (USB disconnect|reset )|uas_eh_|usb-storage|ata[0-9.]+: (hard resetting|failed command|exception)",
     )
     .expect("valid pattern")
 });
@@ -56,11 +56,6 @@ static RULES: LazyLock<Vec<(&'static str, Severity, Regex)>> = LazyLock::new(|| 
             rule(
                 r"(EXT4-fs error|Remounting filesystem read-only|Aborting journal|EXT4-fs.* remount.*read-only)",
             ),
-        ),
-        (
-            "raid",
-            Severity::Critical,
-            rule(r"(md/raid.*(Disk failure|Operation continuing)|md:.*degraded)"),
         ),
         (
             "hardware",

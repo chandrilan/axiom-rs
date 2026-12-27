@@ -80,7 +80,7 @@ let N = [], L = [];
 const ZONES = [['net', 'Origin'], ['proxy', 'Entrance'], ['auth', 'Login'], ['app', 'Services'], ['db', 'Databases'], ['disk', 'Disks'], ['off', 'Off-site']];
 // A member of a mirror has a name of its own; everything else that of its id.
 const called = id => N.find(n => n.id === id)?.name || nice(id);
-const short = r => !r.active || !!r.short || (r.state || '').includes('_');
+const short = r => !r.active || (r.state || '').includes('_');
 // What every disk of a mirror has read and written, and how fast now.
 let counted = null, rates = {};
 const speed = m => { const r = rates[m.kernel]; return r && (r[0] >= 1000 || r[1] >= 1000) ? [r[0] >= 1000 && '↓ ' + size(r[0]) + '/s', r[1] >= 1000 && '↑ ' + size(r[1]) + '/s'].filter(Boolean).join(' ') : '' };

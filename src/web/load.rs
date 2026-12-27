@@ -1,6 +1,6 @@
 //! What is read from and written to every disk, and by which service (V-341):
 //! the whole disk from `/proc/diskstats`, a container from the `io.stat` of
-//! its cgroup (version 2). Sums per hour. Also the arrays of mdadm and the
+//! its cgroup (version 2). Sums per hour. Also the
 //! SMART values since the beginning.
 
 use super::Env;
@@ -186,52 +186,6 @@ pub fn read(env: &Env<'_>, store: &Store) -> Result<Value> {
     }))
 }
 
-/// The arrays of `/proc/mdstat`: name, level, members, state (`UU`), and
-/// what runs with its percentage.
-#[must_use]
-pub fn raid(env: &Env<'_>) -> Value {
-    let mut list: Vec<Value> = Vec::new();
-    for line in text(&env.paths.mdstat()).lines() {
-        if let Some((name, rest)) = line.split_once(" : ")
-            && name.starts_with("md")
-        {
-            let words: Vec<&str> = rest.split_whitespace().collect();
-            let members: Vec<&str> = words
-                .iter()
-                .filter_map(|w| w.split_once('[').map(|(disk, _)| disk))
-                .collect();
-            let level = words.iter().find(|w| w.starts_with("raid"));
-            list.push(
-                json!({"name": name, "active": words.first() == Some(&"active"),
-                "level": level, "members": members, "state": null, "work": null}),
-            );
-            continue;
-        }
-        let Some(array) = list.last_mut() else {
-            continue;
-        };
-        let inside = |w: &str| Some(w.strip_prefix('[')?.strip_suffix(']')?.to_owned());
-        if let Some(state) = line
-            .split_whitespace()
-            .filter_map(inside)
-            .find(|s| !s.is_empty() && s.bytes().all(|b| matches!(b, b'U' | b'_')))
-        {
-            array["state"] = json!(state);
-        }
-        for kind in ["resync", "recovery", "check", "reshape"] {
-            if let Some((_, rest)) = line.split_once(&format!("{kind} ="))
-                && let Some(percent) = rest
-                    .split('%')
-                    .next()
-                    .and_then(|p| p.trim().parse::<f64>().ok())
-            {
-                array["work"] = json!([kind, percent]);
-            }
-        }
-    }
-    Value::Array(list)
-}
-
 /// The SMART values of every night: disk → time, temperature, reallocated
 /// and pending sectors, hours of operation.
 #[must_use]
@@ -343,21 +297,6 @@ mod tests {
         turn(NOW + 9000, (9000, 9000), (0, 9000));
         let seen = read(&env(&b, &settings, NOW + 9000), &store).unwrap();
         assert_eq!(seen["day"][0][2], 51_200);
-    }
-
-    #[test]
-    fn the_raid_is_read_with_what_it_is_doing() {
-        let b = Bench::new();
-        b.write(
-            "proc/mdstat",
-            "Personalities : [raid1]\nmd127 : active raid1 sdb1[1] sdd1[0](F)\n      1953381376 blocks super 1.2 [2/1] [U_]\n      [==>..]  recovery = 12.6% (1/2) finish=9min\n      bitmap: 0/15 pages [0KB], 65536KB chunk\n\nunused devices: <none>\n",
-        );
-        let settings = super::super::Settings::default();
-        assert_eq!(
-            raid(&env(&b, &settings, NOW)),
-            json!([{"name": "md127", "active": true, "level": "raid1", "members": ["sdb1", "sdd1"],
-                "state": "U_", "work": ["recovery", 12.6]}])
-        );
     }
 
     #[test]

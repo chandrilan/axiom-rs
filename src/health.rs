@@ -9,7 +9,6 @@
 
 mod kernel;
 mod nextcloud;
-mod raid;
 mod smart;
 pub(crate) use smart::model_from_by_id;
 mod state;
@@ -205,7 +204,6 @@ fn domain_of(key: &str) -> String {
 pub fn run(env: &Env) -> u32 {
     let mut run = Run::new(env, false);
     smart::run(&mut run);
-    raid::run(&mut run);
     kernel::run(&mut run);
     nextcloud::run(&mut run);
     run.close_findings();

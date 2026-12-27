@@ -7,7 +7,6 @@ use crate::fsutil;
 use crate::monitor::state::state_file;
 use crate::monitor::{CheckResult, HttpEntry};
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::fs;
 use std::time::Duration;
 
@@ -482,50 +481,6 @@ fn space(ctx: &Ctx, specs: &[(String, u64)]) -> Vec<CheckResult> {
         }
     }
     out
-}
-
-pub(super) fn raid(ctx: &Ctx) -> Vec<CheckResult> {
-    let text = match fs::read_to_string(ctx.paths.mdstat()) {
-        Ok(text) => text,
-        // No RAID support in the kernel: the mount checks cover the rest.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-        Err(_) => {
-            return vec![CheckResult::fail(
-                "raid:mdstat",
-                "/proc/mdstat cannot be read; the RAID state is unknown",
-            )];
-        }
-    };
-    let mut bad = String::new();
-    let mut device = "";
-    for line in text.lines() {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        if words.len() >= 3 && words[0].starts_with("md") && words[1] == ":" {
-            device = words[0];
-            if words[2] == "inactive" {
-                let _ = write!(bad, "{device}(inactive) ");
-            }
-        }
-        if let Some(last) = words.last()
-            && last.starts_with('[')
-            && last.ends_with(']')
-            && last.len() > 2
-            && last[1..last.len() - 1]
-                .chars()
-                .all(|c| c == 'U' || c == '_')
-            && last.contains('_')
-        {
-            let _ = write!(bad, "{device}(degraded) ");
-        }
-    }
-    if bad.is_empty() {
-        vec![CheckResult::ok("raid:mdstat")]
-    } else {
-        vec![CheckResult::fail_now(
-            "raid:mdstat",
-            &format!("RAID problem: {bad}"),
-        )]
-    }
 }
 
 /// Whether the machine suffers from its load: little memory available or

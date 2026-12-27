@@ -209,7 +209,6 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
         ("stacks".into(), Box::new(system::stacks)),
         ("systemd".into(), Box::new(system::systemd)),
         ("storage".into(), Box::new(system::storage)),
-        ("raid".into(), Box::new(system::raid)),
         ("btrfs".into(), Box::new(btrfs::btrfs)),
         ("resources".into(), Box::new(system::resources)),
         ("backups".into(), Box::new(files::backups)),
@@ -260,11 +259,10 @@ fn jobs(ctx: &Ctx) -> Vec<(String, Job)> {
 /// (V-189): they do not depend on containers, Docker, the backup or the load
 /// of the run. Reachability (`http:`, `tls:`) is not among them: Caddy and
 /// Nextcloud are the very services a backup stops.
-const INDEPENDENT_JOBS: [&str; 9] = [
+const INDEPENDENT_JOBS: [&str; 8] = [
     "btrfs",
     "systemd",
     "storage",
-    "raid",
     "tick",
     "pi",
     "disk",

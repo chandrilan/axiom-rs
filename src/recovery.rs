@@ -246,9 +246,6 @@ impl Recovery<'_> {
             short,
             &["lsblk", "-o", "NAME,SIZE,FSTYPE,MOUNTPOINT"],
         );
-        if let Ok(mdstat) = fs::read_to_string(self.env.paths.mdstat()) {
-            evidence.add_text("/proc/mdstat", &crate::exec::tail_lines(&mdstat, 50));
-        }
         let long = Duration::from_secs(20);
         evidence.add_command(
             runner,
@@ -309,13 +306,6 @@ impl Recovery<'_> {
             };
             output = output.trim_end_matches('\n').to_owned();
             let _ = write!(details, "--- lsblk\n{output}\n");
-        }
-        if let Ok(mdstat) = fs::read_to_string(self.env.paths.mdstat()) {
-            let _ = write!(
-                details,
-                "--- /proc/mdstat\n{}\n",
-                mdstat.trim_end_matches('\n')
-            );
         }
         details
     }

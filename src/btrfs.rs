@@ -2,8 +2,8 @@
 //! devices, profiles and error counters. Found by itself; `BTRFS_MOUNTS` in
 //! `config.toml` names them instead, or `off`.
 //!
-//! Btrfs keeps running on one device of a mirror and `/proc/mdstat` knows
-//! nothing about it, so a device that drops out is only seen here.
+//! Btrfs keeps running on one device of a mirror and the kernel reports nothing by
+//! itself, so a device that drops out is only seen here.
 
 use crate::exec::{Command, Runner};
 use crate::paths::Paths;

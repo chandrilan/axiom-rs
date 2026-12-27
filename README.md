@@ -41,7 +41,7 @@ AXIOM turns the routine operations of a Debian server into one disciplined, veri
 | Updates | apt by policy. Container images are pulled before the backup and applied after it; on failure the image is rolled back (never data). apt updates require a confirmed backup |
 | Reboot | Only when required and safe, followed by boot recovery |
 | Off-site copy | The Pi pulls the repository over SSH, scrubs and monitors its disk; the server holds no credentials for it |
-| Monitoring | Services, containers, endpoints and failed systemd units every ten minutes; SMART, RAID, Btrfs and kernel log. Alerts for new or worsening incidents, not repeated noise |
+| Monitoring | Services, containers, endpoints and failed systemd units every ten minutes; SMART, Btrfs and kernel log. Alerts for new or worsening incidents, not repeated noise |
 | Recovery | After a boot or an aborted run, restores Docker, mounts, AIO and services |
 | Restore | `axiom restore` extracts files or folders from an archive into a new directory; existing data is not overwritten |
 | Reporting | Matrix, mail or ntfy, with a local file as last resort; event and measurement history in SQLite |

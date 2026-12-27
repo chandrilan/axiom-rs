@@ -1,7 +1,7 @@
 use super::kernel::{Kind, classify};
 use super::*;
 use crate::history::Query;
-use crate::testing::{Bench, fixture, json_fixture};
+use crate::testing::{Bench, json_fixture};
 use serde_json::{Value, json};
 
 const NOW: i64 = 1_796_868_241; // 2026-12-10 03:04:01 Europe/Berlin
@@ -188,7 +188,6 @@ fn a_healthy_server_is_quiet_and_leaves_one_smart_event_per_disk() {
     let bench = Bench::new();
     server(&bench);
     journal(&bench, SINCE_DEFAULT, "", "");
-    bench.write("proc/mdstat", &fixture("mdstat"));
     let alerts = run(&env(&bench, NOW));
     assert_eq!(alerts, 0);
     assert!(open(&bench).is_empty());
@@ -495,104 +494,6 @@ fn details_are_single_line_and_at_most_300_characters() {
 }
 
 #[test]
-fn an_unreadable_mdstat_is_a_finding_and_a_missing_one_is_silent() {
-    let bench = Bench::new();
-    journal(&bench, SINCE_DEFAULT, "", "");
-    bench
-        .runner
-        .route_error("smartctl --version", "no smartctl");
-    let _ = std::fs::remove_file(bench.dir.path().join("proc/mdstat"));
-    let _ = run(&env(&bench, NOW));
-    let quiet = std::fs::read_to_string(bench.dir.path().join("var/lib/axiom/health-state.tsv"))
-        .unwrap_or_default();
-    assert!(!quiet.contains("raid:mdstat"), "{quiet}");
-    std::fs::create_dir_all(bench.dir.path().join("proc/mdstat")).unwrap();
-    journal(&bench, NOW, "", "");
-    let _ = run(&env(&bench, NOW + 86_400));
-    let state = std::fs::read_to_string(bench.dir.path().join("var/lib/axiom/health-state.tsv"))
-        .unwrap_or_default();
-    assert!(state.contains("raid:mdstat"), "{state}");
-}
-
-#[test]
-fn the_raid_status_is_judged_and_closed_only_when_readable() {
-    let bench = Bench::new();
-    journal(&bench, SINCE_DEFAULT, "", "");
-    bench
-        .runner
-        .route_error("smartctl --version", "no smartctl");
-    bench.write(
-        "proc/mdstat",
-        "Personalities : [raid1]\nmd127 : active raid1 sdb1[1]\n      1953381376 blocks super 1.2 [2/1] [U_]\n\nmd1 : inactive sdc1[0](S)\n      100 blocks\n\nunused devices: <none>\n",
-    );
-    assert_eq!(run(&env(&bench, NOW)), 2);
-    assert_eq!(
-        open(&bench),
-        [
-            "critical raid:md127: The RAID md127 is degraded (U_); a member is missing.",
-            "critical raid:md1: The RAID md1 is inactive (it is not running)."
-        ]
-    );
-
-    // Unreadable mdstat: nothing is judged, nothing is closed.
-    std::fs::remove_file(bench.dir.path().join("proc/mdstat")).unwrap();
-    journal(&bench, NOW, "", "");
-    let _ = run(&env(&bench, NOW + 86_400));
-    assert!(
-        bench
-            .read("var/lib/axiom/health-state.tsv")
-            .contains("raid:md127")
-    );
-
-    // Healthy again: closed.
-    bench.write("proc/mdstat", &fixture("mdstat"));
-    journal(&bench, NOW + 86_400, "", "");
-    let _ = run(&env(&bench, NOW + 2 * 86_400));
-    assert!(
-        !bench
-            .read("var/lib/axiom/health-state.tsv")
-            .contains("raid:")
-    );
-}
-
-#[test]
-fn a_running_sync_is_only_a_notice() {
-    let bench = Bench::new();
-    bench
-        .runner
-        .route_error("smartctl --version", "no smartctl");
-    journal(&bench, SINCE_DEFAULT, "", "");
-    bench.write(
-        "proc/mdstat",
-        "md127 : active raid1 sdb1[1] sdd1[0]\n      1953381376 blocks super 1.2 [2/2] [UU]\n      [=>...................]  resync = 12.6% (246/1953) finish=1.0min\n",
-    );
-    assert_eq!(run(&env(&bench, NOW)), 0);
-    let state = bench.read("var/lib/axiom/health-state.tsv");
-    assert!(state.contains("raid:md127-sync\tnotice\t"), "{state}");
-    assert!(state.contains("The RAID md127 is resyncing (12.6 %)."));
-}
-
-#[test]
-fn a_running_recovery_reads_recovering() {
-    let bench = Bench::new();
-    bench
-        .runner
-        .route_error("smartctl --version", "no smartctl");
-    journal(&bench, SINCE_DEFAULT, "", "");
-    bench.write(
-        "proc/mdstat",
-        "md127 : active raid1 sdb1[1] sdd1[0]\n      1953381376 blocks super 1.2 [2/1] [U_]\n      [=>...................]  recovery = 3.0% (60/1953) finish=1.0min\n",
-    );
-    // A rebuilding array is degraded, so this run also alerts; only the text counts here.
-    let _ = run(&env(&bench, NOW));
-    let state = bench.read("var/lib/axiom/health-state.tsv");
-    assert!(
-        state.contains("The RAID md127 is recovering (3.0 %)."),
-        "{state}"
-    );
-}
-
-#[test]
 fn kernel_lines_are_classified_by_the_first_matching_rule() {
     let cases = [
         (
@@ -602,10 +503,6 @@ fn kernel_lines_are_classified_by_the_first_matching_rule() {
         (
             "EXT4-fs error (device md127): ext4_find_entry",
             Kind::Rule("fs-error", Severity::Critical),
-        ),
-        (
-            "md/raid1:md127: Disk failure on sdb1, disabling device.",
-            Kind::Rule("raid", Severity::Critical),
         ),
         (
             "mce: [Hardware Error]: Machine check events logged",

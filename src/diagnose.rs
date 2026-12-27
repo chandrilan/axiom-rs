@@ -297,9 +297,6 @@ pub fn system_section(runner: &dyn Runner, paths: &Paths) -> String {
         "block devices",
         &tool(runner, "lsblk", &["-o", "NAME,SIZE,FSTYPE,MOUNTPOINT"]),
     );
-    if let Ok(mdstat) = fs::read_to_string(paths.mdstat()) {
-        part("RAID", &mdstat);
-    }
     part(
         "failed systemd units",
         &tool(
