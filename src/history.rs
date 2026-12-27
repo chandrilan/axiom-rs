@@ -27,7 +27,7 @@ use std::time::Duration;
 const SCHEMA_VERSION: i32 = 1;
 
 /// How long a writer waits for another writer.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One stored event.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +65,25 @@ pub struct History {
     warned: AtomicBool,
 }
 
+/// Whether the tables are there and no event has an old name.
+fn up_to_date(connection: &Connection) -> rusqlite::Result<bool> {
+    connection
+        .query_row(
+            "SELECT COUNT(*) = 2 FROM sqlite_master
+         WHERE name IN ('events_kind_time', 'events_time')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .and_then(|there| {
+            Ok(there
+                && !connection.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM events WHERE kind = 'wtc')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )?)
+        })
+}
+
 impl History {
     /// Opens (and if needed creates) the database at `path`; the directory
     /// is created with mode 0700 and the file gets mode 0600.
@@ -90,23 +109,28 @@ impl History {
                 "history database has schema version {version}; this program knows {SCHEMA_VERSION}"
             )));
         }
-        connection
-            .execute_batch(
-                "CREATE TABLE IF NOT EXISTS events (
-                     id   INTEGER PRIMARY KEY,
-                     time INTEGER NOT NULL,
-                     kind TEXT    NOT NULL,
-                     run  TEXT,
-                     data TEXT    NOT NULL
-                 );
-                 CREATE INDEX IF NOT EXISTS events_kind_time ON events (kind, time);
-                 CREATE INDEX IF NOT EXISTS events_time ON events (time);
-                 UPDATE events SET kind = 'ctu' WHERE kind = 'wtc';",
-            )
-            .map_err(db_error)?;
-        connection
-            .pragma_update(None, "user_version", SCHEMA_VERSION)
-            .map_err(db_error)?;
+        // Opening writes only where something is to do: every write here has
+        // to wait for the other runs, and on a busy disk that lost their
+        // events (V-479).
+        if version < SCHEMA_VERSION || !up_to_date(&connection).map_err(db_error)? {
+            connection
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS events (
+                         id   INTEGER PRIMARY KEY,
+                         time INTEGER NOT NULL,
+                         kind TEXT    NOT NULL,
+                         run  TEXT,
+                         data TEXT    NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS events_kind_time ON events (kind, time);
+                     CREATE INDEX IF NOT EXISTS events_time ON events (time);
+                     UPDATE events SET kind = 'ctu' WHERE kind = 'wtc';",
+                )
+                .map_err(db_error)?;
+            connection
+                .pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(db_error)?;
+        }
         migrate::run(&connection).map_err(db_error)?;
         Ok(Self {
             connection: Mutex::new(connection),
@@ -504,6 +528,21 @@ mod tests {
         let restored = History::open(&copy).unwrap();
         assert_eq!(restored.events(&Query::default()).unwrap().len(), 1);
         assert!(history.snapshot_to(&copy).is_err(), "never overwrite");
+    }
+
+    #[test]
+    fn opening_does_not_wait_for_another_writer() {
+        // Incident 2026-12-27: during a defrag and a scrub many runs said
+        // "history database: database is locked" and lost their events.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        drop(History::open(&path).unwrap());
+        let writer = Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let before = std::time::Instant::now();
+        let history = History::open(&path).unwrap();
+        assert!(history.events(&Query::default()).unwrap().is_empty());
+        assert!(before.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

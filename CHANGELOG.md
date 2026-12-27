@@ -21,6 +21,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **History:** opening it writes nothing when nothing is to do, and a writer waits 30 s instead of 5 s: on a busy disk runs said "database is locked" and their events were lost (V-479).
 - **Check:** `axiom check` no longer calls `system-layout.json` and `.axiom-snapshot` unknown, and names the command that removes the copies the Timeshift setup had made (V-389).
 
 ## 0.31.0 (2026-12-27)
