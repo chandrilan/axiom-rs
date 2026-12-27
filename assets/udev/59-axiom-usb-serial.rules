@@ -1,0 +1,3 @@
+# Written by "axiom setup" (V-453). Names a USB disk by its own serial number
+# instead of the one of its enclosure, where the enclosure passes ATA through.
+ACTION!="remove", SUBSYSTEM=="block", KERNEL=="sd*", ENV{DEVTYPE}=="disk", SUBSYSTEMS=="usb", IMPORT{program}="ata_id --export $devnode"

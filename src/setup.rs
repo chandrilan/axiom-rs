@@ -17,6 +17,11 @@ use std::time::Duration;
 /// The udev rule for USB disks under `dm-multipath` (V-413).
 const USB_RULE: &str = include_str!("../assets/udev/59-axiom-multipath-usb.rules");
 const USB_RULE_FILE: &str = "etc/udev/rules.d/59-axiom-multipath-usb.rules";
+/// Names a USB disk by its own serial number (V-453); it sorts after
+/// [`USB_RULE_FILE`], so that `ata_id` has the last word.
+const SERIAL_RULE: &str = include_str!("../assets/udev/59-axiom-usb-serial.rules");
+const SERIAL_RULE_FILE: &str = "etc/udev/rules.d/59-axiom-usb-serial.rules";
+const ATA_ID: &str = "/usr/lib/udev/ata_id";
 
 fn multipath_conf(paths: &Paths) -> String {
     fs::read_to_string(paths.root().join("etc/multipath.conf")).unwrap_or_default()
@@ -37,20 +42,17 @@ pub fn usb_rule_missing(paths: &Paths) -> bool {
     allows_usb(&multipath_conf(paths)) && !paths.root().join(USB_RULE_FILE).exists()
 }
 
-/// The disk names `/etc/multipath.conf` lists for USB disks that no connected
-/// disk has (V-452): such a disk gets no mapping. The name is asked of udev,
-/// so it is the one the rules of this machine give.
-#[must_use]
-pub fn unknown_multipath_names(paths: &Paths, runner: &dyn Runner) -> Vec<String> {
-    let conf = multipath_conf(paths);
-    if !allows_usb(&conf) {
-        return Vec::new();
-    }
-    let listed = conf.lines().filter_map(|line| {
+/// The disk names `/etc/multipath.conf` lists, without patterns.
+fn listed_names(conf: &str) -> impl Iterator<Item = &str> {
+    conf.lines().filter_map(|line| {
         let name = line.trim().strip_prefix("wwid")?.trim().trim_matches('"');
-        (!name.is_empty() && !name.contains('*')).then(|| name.to_owned())
-    });
-    let found: Vec<String> = fs::read_dir(paths.root().join("sys/block"))
+        (!name.is_empty() && !name.contains('*')).then_some(name)
+    })
+}
+
+/// Every connected `sdX` disk with the name udev gives it.
+fn disk_names(paths: &Paths, runner: &dyn Runner) -> Vec<(String, String)> {
+    fs::read_dir(paths.root().join("sys/block"))
         .into_iter()
         .flatten()
         .flatten()
@@ -66,38 +68,105 @@ pub fn unknown_multipath_names(paths: &Paths, runner: &dyn Runner) -> Vec<String
                 .run(&command)
                 .ok()
                 .filter(crate::exec::Output::success)?;
-            Some(out.stdout.trim().to_owned())
+            Some((device, out.stdout.trim().to_owned()))
         })
-        .collect();
+        .collect()
+}
+
+/// The disk names `/etc/multipath.conf` lists for USB disks that no connected
+/// disk has (V-452): such a disk gets no mapping. The name is asked of udev,
+/// so it is the one the rules of this machine give.
+#[must_use]
+pub fn unknown_multipath_names(paths: &Paths, runner: &dyn Runner) -> Vec<String> {
+    let conf = multipath_conf(paths);
+    if !allows_usb(&conf) {
+        return Vec::new();
+    }
+    let found = disk_names(paths, runner);
     // Without any answer nothing can be said.
     if found.is_empty() {
         return Vec::new();
     }
-    listed.filter(|name| !found.contains(name)).collect()
+    listed_names(&conf)
+        .filter(|name| !found.iter().any(|(_, n)| n == name))
+        .map(str::to_owned)
+        .collect()
 }
 
-/// Writes the rule where it is missing; `true` if it was written, so that
-/// udev and the initramfs have to take it up.
-///
-/// # Errors
-/// The file cannot be written.
-pub fn write_usb_rule(paths: &Paths, logger: &Logger) -> Result<bool> {
-    if !usb_rule_missing(paths) {
-        return Ok(false);
+/// Why the rule with `ata_id` would change a name in `/etc/multipath.conf`,
+/// or cannot be said not to (V-453).
+fn renamed_by_ata_id(paths: &Paths, runner: &dyn Runner) -> Option<String> {
+    let conf = multipath_conf(paths);
+    let disks = disk_names(paths, runner);
+    for listed in listed_names(&conf) {
+        let mut held = disks.iter().filter(|(_, name)| name == listed).peekable();
+        if held.peek().is_none() {
+            return Some(format!("no connected disk has the name \"{listed}\""));
+        }
+        for (device, _) in held {
+            let args = ["--export", device.as_str()];
+            let command = Command::new(ATA_ID, &args, Duration::from_mins(1));
+            let Ok(out) = runner.run(&command) else {
+                return Some(format!("{ATA_ID} cannot be run"));
+            };
+            // It fails where no ATA command comes through: the name stays.
+            let own = out
+                .stdout
+                .lines()
+                .find_map(|line| line.strip_prefix("ID_SERIAL="))
+                .filter(|_| out.success());
+            if let Some(own) = own
+                && own != listed
+            {
+                return Some(format!("\"{listed}\" would become \"{own}\""));
+            }
+        }
     }
-    let file = paths.root().join(USB_RULE_FILE);
+    None
+}
+
+fn write_rule(paths: &Paths, logger: &Logger, file: &str, rule: &str, why: &str) -> Result<()> {
+    let file = paths.root().join(file);
     let written = file
         .parent()
         .is_some_and(|dir| fs::create_dir_all(dir).is_ok())
-        && fsutil::write_atomic(&file, USB_RULE.as_bytes(), 0o644).is_ok();
+        && fsutil::write_atomic(&file, rule.as_bytes(), 0o644).is_ok();
     if !written {
         return Err(Error::failure(format!("Cannot write {}.", file.display())));
     }
-    logger.info(&format!(
-        "Wrote {}: udev now knows USB disks before multipath asks.",
-        file.display()
-    ));
-    Ok(true)
+    logger.info(&format!("Wrote {}: {why}.", file.display()));
+    Ok(())
+}
+
+/// Writes the rules for USB disks where they are missing; `true` if one was
+/// written, so that udev and the initramfs have to take it up. The one with
+/// `ata_id` only where no name in `/etc/multipath.conf` changes by it.
+///
+/// # Errors
+/// A file cannot be written.
+pub fn write_usb_rules(paths: &Paths, runner: &dyn Runner, logger: &Logger) -> Result<bool> {
+    if !allows_usb(&multipath_conf(paths)) {
+        return Ok(false);
+    }
+    let mut written = false;
+    if usb_rule_missing(paths) {
+        let why = "udev now knows USB disks before multipath asks";
+        write_rule(paths, logger, USB_RULE_FILE, USB_RULE, why)?;
+        written = true;
+    }
+    if !paths.root().join(SERIAL_RULE_FILE).exists() {
+        if let Some(reason) = renamed_by_ata_id(paths, runner) {
+            logger.info(&format!(
+                "USB disks keep their names, the rule with ata_id is not written: {reason}."
+            ));
+        } else {
+            let why =
+                "USB disks are named by their own serial number where the enclosure allows it";
+            write_rule(paths, logger, SERIAL_RULE_FILE, SERIAL_RULE, why)?;
+            written = true;
+        }
+    }
+    Ok(written)
 }
 
 /// What the first lines of a new `config.toml` show about the lists.

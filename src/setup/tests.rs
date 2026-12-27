@@ -414,7 +414,7 @@ fn the_udev_rule_for_usb_disks_is_written_once_multipath_allows_them() {
         Box::new(|| "2026-12-10T03:00:00+01:00[Europe/Berlin]".parse().unwrap()),
     );
     // Without multipath, or with USB disks left out, nothing is written.
-    assert!(!write_usb_rule(&bench.paths, &logger).unwrap());
+    assert!(!write_usb_rules(&bench.paths, &bench.runner, &logger).unwrap());
     bench.write(
         "etc/multipath.conf",
         "defaults {\n    # allow_usb_devices yes\n}\n",
@@ -425,16 +425,64 @@ fn the_udev_rule_for_usb_disks_is_written_once_multipath_allows_them() {
         "defaults {\n    allow_usb_devices yes\n}\n",
     );
     assert!(usb_rule_missing(&bench.paths));
-    assert!(write_usb_rule(&bench.paths, &logger).unwrap());
+    assert!(write_usb_rules(&bench.paths, &bench.runner, &logger).unwrap());
     let file = bench.paths.root().join(USB_RULE_FILE);
     assert!(
         fs::read_to_string(&file)
             .unwrap()
             .contains("IMPORT{builtin}=\"usb_id\"")
     );
-    assert!(!write_usb_rule(&bench.paths, &logger).unwrap());
-    // It has to run before the rule of multipath.
-    assert!(USB_RULE_FILE.rsplit('/').next().unwrap() < "60-multipath.rules");
+    assert!(!write_usb_rules(&bench.paths, &bench.runner, &logger).unwrap());
+    // Both run before the rule of multipath, `ata_id` after `usb_id`.
+    assert!(USB_RULE_FILE < SERIAL_RULE_FILE);
+    assert!(SERIAL_RULE_FILE.rsplit('/').next().unwrap() < "60-multipath.rules");
+}
+
+#[test]
+fn the_rule_with_ata_id_is_written_only_where_no_listed_name_changes() {
+    let bench = Bench::new();
+    let logger = Logger::new(
+        crate::log::RunId::from_string("s1".to_owned()),
+        crate::redact::Redactor::new(),
+        crate::log::Verbosity::default(),
+        Some(Box::new(crate::log::memory::Buffer::default())),
+        Box::new(crate::log::memory::Buffer::default()),
+        Box::new(|| "2026-12-10T03:00:00+01:00[Europe/Berlin]".parse().unwrap()),
+    );
+    let conf = |name: &str| {
+        bench.write(
+            "etc/multipath.conf",
+            &format!(
+                "defaults {{\n allow_usb_devices yes\n}}\nblacklist {{\n wwid \".*\"\n}}\nblacklist_exceptions {{\n {name}\n}}\n"
+            ),
+        );
+    };
+    let written = || bench.paths.root().join(SERIAL_RULE_FILE).exists();
+    let write = || write_usb_rules(&bench.paths, &bench.runner, &logger).unwrap();
+    bench.write("sys/block/sda/size", "1");
+    bench.route(
+        "udevadm info -q property --property=ID_SERIAL --value /dev/sda",
+        "ENCLOSURE_A-0:0\n",
+    );
+    let ata = "/usr/lib/udev/ata_id --export /dev/sda";
+    // A listed disk that is not connected, and a name that would change.
+    conf("wwid \"ST_OLD\"");
+    write();
+    assert!(!written());
+    conf("wwid \"ENCLOSURE_A-0:0\"");
+    bench.route(ata, "ID_ATA=1\nID_SERIAL=MODEL_X1\n");
+    write();
+    assert!(!written());
+    // Without a listed name nothing can change.
+    conf("property \"ID_SERIAL\"");
+    assert!(write());
+    assert!(written());
+    assert!(!write());
+    assert!(
+        std::fs::read_to_string(bench.paths.root().join(SERIAL_RULE_FILE))
+            .unwrap()
+            .contains("ata_id --export $devnode")
+    );
 }
 
 #[test]

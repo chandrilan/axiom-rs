@@ -259,7 +259,7 @@ On the server `axiom offsite check` checks the gate (read only); `axiom offsite 
 A USB disk that drops out comes back under another name, and a mounted Btrfs does not take it up again. With `dm-multipath` below each disk (V-395) the name stays: a short dropout (30 seconds) only makes writes wait, after a longer one the disk is taken up without an unmount, and the job `btrfs-rejoin` scrubs what it missed.
 
 1. `sudo apt install multipath-tools`
-2. Write `/etc/multipath.conf`, at first with the placeholders. Every other disk stays as it is:
+2. Write `/etc/multipath.conf`, at first **without** the two lines `wwid "NAME-OF-DISK-…"` (with them step 3 cannot name the disks by their own serial number). Every other disk stays as it is:
 
    ```
    defaults {
@@ -280,8 +280,10 @@ A USB disk that drops out comes back under another name, and a mounted Btrfs doe
    }
    ```
 
-3. `sudo axiom setup` writes the udev rule that lets udev know the name of a USB disk before multipath asks for it (without it a boot can mount the raw disks instead of the mappings), and `axiom check` warns while it is missing.
-4. Only now read the name of each disk of the mirror, and put them in the place of `NAME-OF-DISK-1` and `-2`: `udevadm info -q property --property=ID_SERIAL --value /dev/sdX`. A name read before the rule matches nothing afterwards. It must be unique, and the same after the disk was plugged in again. With this rule it is the name of the **enclosure** (`VENDOR_MODEL_SERIAL-0:0`): a disk in another enclosure needs the new one. Where the enclosure passes ATA through, a rule of your own that runs `ata_id` after AXIOM's gives the disk's own name (`MODEL_SERIAL`) instead. `axiom check` warns when a name matches no connected disk.
+3. `sudo axiom setup` writes two udev rules:
+   - `59-axiom-multipath-usb.rules` lets udev know the name of a USB disk before multipath asks for it (without it a boot can mount the raw disks instead of the mappings); `axiom check` warns while it is missing.
+   - `59-axiom-usb-serial.rules` runs `ata_id` after it: where the enclosure passes ATA through, a disk has its own name (`MODEL_SERIAL`) and keeps it in another enclosure; else the name of the **enclosure** stays (`VENDOR_MODEL_SERIAL-0:0`). It is written only when no name in `/etc/multipath.conf` changes by it: every listed name belongs to a connected disk, and `ata_id` gives no other. The links of a disk in `/dev/disk/by-id` then start with `ata-` instead of `usb-`.
+4. Only now read the name of each disk of the mirror and add it as a line `wwid "…"` under `blacklist_exceptions`: `sudo udevadm trigger --settle /dev/sdX && udevadm info -q property --property=ID_SERIAL --value /dev/sdX`. A name read before the rules matches nothing afterwards. It must be unique, and the same after the disk was plugged in again. A disk that only has the name of its enclosure needs the new one in another enclosure. `axiom check` warns when a name matches no connected disk.
 5. With the disks unmounted: `sudo systemctl restart multipathd`, then `sudo multipath -ll` shows one mapping per disk.
 6. Use whole disks, without partitions, and only the mappings: `mkfs.btrfs -d raid1 -m raid1 /dev/mapper/NAME-1 /dev/mapper/NAME-2`. An existing Btrfs only has to be mounted anew, nothing on the disks changes.
 7. In `/etc/fstab` with `UUID=` and `nofail`; in `config.toml` `BTRFS_REJOIN = true`.
@@ -349,7 +351,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | Symptom | Look at / do |
 |---------|--------------|
 | The page "Storage" shows every disk twice, once without the last four characters of the name | Disks were named by model alone before; the history of both names is one line since this version. Nothing to do. |
-| "the Btrfs at … uses /dev/sdX directly and not through dm-multipath" after a boot; `journalctl -b` shows "multipath … failed to get sysfs uid" and "Device or resource busy" | The udev rule of step 3 under "USB disks of a Btrfs mirror" is missing; `sudo axiom setup` writes it. Then restart. |
+| "the Btrfs at … uses /dev/sdX directly and not through dm-multipath" after a boot; `journalctl -b` shows "multipath … failed to get sysfs uid" and "Device or resource busy" | The udev rule `59-axiom-multipath-usb.rules` of step 3 under "USB disks of a Btrfs mirror" is missing; `sudo axiom setup` writes it. Then restart. |
 | "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` is started again once the file is valid, within its catch-up window; after that the message says that the run is lost. A start that finds another run at work ends quietly (by hand: exit code 75) |
 | "the Btrfs at M lost device N" | Check disk, cable and power. The services keep running on the other disk. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart. USB disks: with "USB disks of a Btrfs mirror" above a dropout needs no unmount |
 | `axiom setup` fails at `enable --now axiom-mount.service`, or `axiom storage mount/scrub/rejoin` "does not exist on this machine" | A fault of 0.19.0 on a server. Update to 0.19.1, then `sudo axiom setup --enable-timers` once more |

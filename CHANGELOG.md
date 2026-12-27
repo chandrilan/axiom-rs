@@ -11,6 +11,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 
 - **Storage / Monitor:** after the monthly scrub AXIOM balances a Btrfs with little unallocated space, and every quarter its half empty data chunks; a message and a monitor alert only if space stays short (V-456).
+- **Storage:** `axiom setup` writes a second udev rule with `ata_id`, so that a USB disk has its own name and not the one of its enclosure; only where no name in `multipath.conf` changes by it (V-453).
 
 ### Changed
 

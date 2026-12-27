@@ -25,7 +25,8 @@ pub(in crate::cli) fn setup(
     });
     crate::setup::setup(paths, &logger, &locks, owner, role)?;
     let roles = crate::roles::Roles::read(paths);
-    if crate::setup::write_usb_rule(paths, &logger)? {
+    let runner = SystemRunner::with_path(PRODUCTION_PATH);
+    if crate::setup::write_usb_rules(paths, &runner, &logger)? {
         take_up_usb_rule(&logger);
     }
     if enable_timers {
