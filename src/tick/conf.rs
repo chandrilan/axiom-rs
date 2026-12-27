@@ -39,7 +39,7 @@ pub const WEB: &str = "web";
 pub const REJOIN: &str = "btrfs-rejoin";
 
 /// All jobs, in the order the tick looks at them.
-pub const SPECS: [Spec; 10] = [
+pub const SPECS: [Spec; 11] = [
     Spec {
         name: "nightly",
         default_expr: "03:00",
@@ -100,6 +100,14 @@ pub const SPECS: [Spec; 10] = [
         default_expr: "day 15 04:30 apr,oct",
         default_catchup: "7d",
         command: &["storage", "defrag"],
+        roles: BOTH,
+    },
+    Spec {
+        // V-474: does nothing until a Btrfs can make no new chunk.
+        name: "storage-balance",
+        default_expr: "every 10m at :04",
+        default_catchup: "0",
+        command: &["storage", "balance"],
         roles: BOTH,
     },
     Spec {

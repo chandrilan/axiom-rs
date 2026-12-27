@@ -130,6 +130,24 @@ pub fn mirrored(profile: &str) -> bool {
     )
 }
 
+/// A Btrfs on one device that keeps its metadata only once (V-473).
+#[must_use]
+pub fn metadata_warnings(runner: &dyn Runner, paths: &Paths, chosen: Option<&str>) -> Vec<String> {
+    // What cannot be read is the monitor's to report.
+    file_systems(runner, chosen)
+        .unwrap_or_default()
+        .iter()
+        .filter(|fs| members(runner, &fs.mount).is_ok_and(|d| d.len() == 1))
+        .filter(|fs| profiles(paths, &fs.uuid, "metadata").iter().any(|p| p == "single"))
+        .map(|fs| {
+            format!(
+                "The Btrfs at {0} keeps its metadata only once: one bad block there can cost the whole file system. \"sudo btrfs balance start -mconvert=dup {0}\" keeps it twice.",
+                fs.mount
+            )
+        })
+        .collect()
+}
+
 /// The arguments of `btrfs device stats` with JSON output.
 #[must_use]
 pub fn device_stats_args(mount: &str) -> [&str; 5] {
@@ -526,6 +544,33 @@ pub fn root_name_warnings(runner: &dyn Runner) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::testing::Bench;
+
+    #[test]
+    fn one_disk_with_its_metadata_once_is_warned_about() {
+        let bench = Bench::new();
+        bench.route(
+            "findmnt -J -l -t btrfs -o TARGET,UUID",
+            r#"{"filesystems":[{"target":"/","uuid":"a"}]}"#,
+        );
+        let device = |id: u32| {
+            format!(
+                r#"{{"device":"/dev/sda{id}","devid":{id},"write_io_errs":0,"read_io_errs":0,"flush_io_errs":0,"corruption_errs":0,"generation_errs":0}}"#
+            )
+        };
+        let stats = |devices: &str| {
+            bench.route(
+                "btrfs --format json device stats /",
+                &format!(r#"{{"__header":{{"version":"1"}},"device-stats":[{devices}]}}"#),
+            );
+        };
+        let warnings = || metadata_warnings(bench.runner.as_ref(), &bench.paths, None);
+        bench.write("sys/fs/btrfs/a/allocation/metadata/single/total_bytes", "1");
+        stats(&device(1));
+        assert!(warnings()[0].contains("-mconvert=dup /"));
+        // Two disks are the check of the mirror's.
+        stats(&format!("{},{}", device(1), device(2)));
+        assert!(warnings().is_empty());
+    }
 
     fn warnings(root: &str, home: Option<&str>) -> Vec<String> {
         let bench = Bench::new();

@@ -358,6 +358,10 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             ("scrub --dry-run", "Show what the scrub would do"),
             (
+                "balance [--dry-run]",
+                "Balance a Btrfs that can make no new chunk (every 10 minutes)"
+            ),
+            (
                 "defrag [--dry-run]",
                 "Defragment every Btrfs, only with 30 % free space"
             ),
@@ -609,7 +613,7 @@ pub(super) fn refusal(words: &[&str], roles: crate::roles::Roles) -> Option<Stri
         words,
         [
             "storage",
-            "scrub" | "rejoin" | "mount" | "superblocks" | "defrag" | "snapshot",
+            "scrub" | "rejoin" | "mount" | "superblocks" | "defrag" | "balance" | "snapshot",
             ..
         ]
     ) {

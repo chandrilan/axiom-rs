@@ -451,10 +451,13 @@ pub(super) fn dispatch(
                 }
             }
         }
-        ["storage", "pull" | "scrub" | "rejoin" | "mount" | "defrag"]
+        [
+            "storage",
+            "pull" | "scrub" | "rejoin" | "mount" | "defrag" | "balance",
+        ]
         | [
             "storage",
-            "pull" | "scrub" | "rejoin" | "defrag",
+            "pull" | "scrub" | "rejoin" | "defrag" | "balance",
             "--dry-run",
         ]
         | ["disk-check", "--boot"] => {
@@ -548,7 +551,7 @@ pub(super) fn dispatch(
         ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
         ["history"] | ["history", "status"] => history_status(paths, owner, clock, out, err),
         // The job names of `axiom schedule` are no commands; say what is meant.
-        [job @ ("storage-pull" | "storage-scrub" | "storage-defrag")] => {
+        [job @ ("storage-pull" | "storage-scrub" | "storage-defrag" | "storage-balance")] => {
             let command = job.replacen('-', " ", 1);
             let _ = writeln!(
                 err,

@@ -84,7 +84,7 @@ pub(in crate::cli) fn storage(
     let storage_node = roles.has(crate::roles::Role::Storage);
     if !matches!(
         command,
-        "disk-check" | "scrub" | "rejoin" | "mount" | "defrag"
+        "disk-check" | "scrub" | "rejoin" | "mount" | "defrag" | "balance"
     ) && !storage_node
     {
         let _ = writeln!(
@@ -260,6 +260,41 @@ pub(in crate::cli) fn storage(
             2
         }
         "mount" if rest.is_empty() => mount_missing(&services, paths, clock, &say),
+        "balance" if rest.is_empty() || rest == ["--dry-run"] => {
+            // Every Btrfs of this machine; none, none to do.
+            let chosen = services
+                .config
+                .text("BTRFS_MOUNTS")
+                .filter(|v| !v.is_empty());
+            match crate::btrfs::file_systems(services.runner.as_ref(), chosen) {
+                Ok(list) => {
+                    for fs in &list {
+                        crate::pi::Pi {
+                            root: paths.root().to_path_buf(),
+                            mount: &fs.mount,
+                            runner: services.runner.as_ref(),
+                            zone: clock.zone.clone(),
+                            clock: &now,
+                            sleep: &sleep,
+                            link: link.clone(),
+                            knock: &crate::pi::ports::knock,
+                            send: &send,
+                            say: &say,
+                        }
+                        .balance_exhausted(!rest.is_empty());
+                    }
+                    0
+                }
+                Err(reason) => {
+                    say(&format!("storage balance: {reason}"));
+                    1
+                }
+            }
+        }
+        "balance" => {
+            let _ = writeln!(err, "axiom: ERROR: storage balance takes only --dry-run.");
+            2
+        }
         "accept" => {
             crate::monitor::checks::accept_disk_values(paths);
             eprintln_line(

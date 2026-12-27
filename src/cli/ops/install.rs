@@ -111,6 +111,13 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     for warning in crate::btrfs::root_name_warnings(services.runner.as_ref()) {
         services.logger.warn(&warning);
     }
+    let chosen = services
+        .config
+        .text("BTRFS_MOUNTS")
+        .filter(|v| !v.is_empty());
+    for warning in crate::btrfs::metadata_warnings(services.runner.as_ref(), paths, chosen) {
+        services.logger.warn(&warning);
+    }
     if crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"]).is_ok() {
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
         for warning in crate::units::timer_warnings(

@@ -183,7 +183,7 @@ fn space(ctx: &Ctx, mount: &str, key: &str) -> Option<CheckResult> {
         CheckResult::fail_now(
             key,
             &format!(
-                "the Btrfs at {mount} can make no new chunk ({}), writes can fail; btrfs balance start -dusage=75 {mount}; if it stays, delete data or add space",
+                "the Btrfs at {mount} can make no new chunk ({}), writes can fail; AXIOM balances it within ten minutes (by hand: axiom storage balance); if it stays, delete data or add space",
                 usage.unallocated_text()
             ),
         )

@@ -6,6 +6,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
+- **Storage:** AXIOM balances by itself, within ten minutes, a Btrfs that can make no new chunk, and says what that freed (V-474; job `storage-balance`).
+- **`axiom check`:** warns while a Btrfs on one disk keeps its metadata only once (V-473).
 - **Monitor:** a message when a service stands longer than `MONITOR_STOPPED_MINUTES` (default 15) while a run holds the maintenance, Nextcloud too with `AIO_OWN_BACKUP` (V-469).
 
 ### Fixed

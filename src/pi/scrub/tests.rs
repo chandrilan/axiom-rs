@@ -444,3 +444,52 @@ fn no_balance_in_a_dry_run_or_with_one_already_there() {
     assert_eq!(busy.call(DECEMBER, |pi| pi.scrub_and_balance(&[])), 0);
     assert!(busy.balances().is_empty());
 }
+
+// --- a Btrfs that can make no new chunk (V-474) ----------------------------
+
+fn exhausted(rig: &Rig, at: i64, free: u64) {
+    let m = rig.m();
+    rig.unallocated(free);
+    rig.base.route(
+        &format!("btrfs balance status {m}"),
+        Output::exited(0, "No balance found\n", ""),
+    );
+    for usage in [0, 10, 25, 50] {
+        rig.base.route(
+            &format!("ionice -c3 btrfs balance start -dusage={usage} {m}"),
+            Output::exited(0, "Done\n", ""),
+        );
+    }
+    rig.call(at, |pi| {
+        pi.balance_exhausted(false);
+        0
+    });
+}
+
+#[test]
+fn a_btrfs_with_no_room_for_a_chunk_is_balanced_in_steps_and_says_so() {
+    let rig_ = rig();
+    exhausted(&rig_, DECEMBER, 36 << 20);
+    assert_eq!(
+        rig_.balances(),
+        ["-dusage=0", "-dusage=10", "-dusage=25", "-dusage=50"]
+    );
+    {
+        let sent = rig_.sent.lock().unwrap();
+        assert!(
+            sent.last().unwrap().contains("delete data or add space"),
+            "{sent:?}"
+        );
+    }
+    // It could not help: not again every ten minutes, but a day later.
+    exhausted(&rig_, DECEMBER + 600, 36 << 20);
+    assert_eq!(rig_.balances().len(), 4);
+    exhausted(&rig_, DECEMBER + 90_000, 36 << 20);
+    assert_eq!(rig_.balances().len(), 8);
+
+    // With room it does nothing.
+    let rig_ = rig();
+    exhausted(&rig_, DECEMBER, 500 << 30);
+    assert!(rig_.balances().is_empty());
+    assert!(rig_.sent.lock().unwrap().is_empty());
+}
