@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.32.0 (2026-12-27)
+
 ### New
 
 - **Web:** Resources: a click or tap on a chart split by containers lists every one of the moment below it; on a narrow screen ten and "All" (V-475).
