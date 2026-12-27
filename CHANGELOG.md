@@ -4,6 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Docs
+
+- Manual: how to replace a dead disk of a Btrfs mirror.
+
+### Internal
+
+- Disk tests: damaged blocks, no chunk left, the dead disk by the manual, defrag beside a backup (V-481).
+
 ## 0.33.0 (2026-12-27)
 
 ### Before the update
