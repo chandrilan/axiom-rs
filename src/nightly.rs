@@ -806,6 +806,12 @@ impl Nightly<'_> {
                 continue;
             }
             position += 1;
+            // V-460: the backup kept its snapshot of `/` as the way back.
+            if def.name == "timeshift" && crate::systemsnap::kept_by_backup(self.paths, started) {
+                self.logger
+                    .info("No snapshot of its own: the one of the backup stays.");
+                continue;
+            }
             let place = || (position, wanted_steps);
             if def.name == "recovery" {
                 self.logger.warn(

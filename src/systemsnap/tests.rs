@@ -263,3 +263,24 @@ fn what_is_kept_does_not_reach_into_the_system() {
     );
     assert!(!found.contains(&"opt/docker/web".to_owned()));
 }
+
+#[test]
+fn the_backup_keeps_its_snapshot_once_a_day() {
+    let bench = Bench::new();
+    let fake = Fake::new(&bench);
+    fake.write("@/etc/marker", "one");
+    let of = fake.top.join("@");
+    let keep_at = |at: i64| {
+        with(&bench, &fake, at, |env, lock| {
+            keep(env, &root(), &of, lock).unwrap()
+        })
+    };
+    assert!(keep_at(NOW).is_some());
+    assert!(kept_by_backup(&bench.paths, NOW - 60));
+    assert!(!kept_by_backup(&bench.paths, NOW + 60));
+    assert!(keep_at(NOW + 3600).is_none());
+    with(&bench, &fake, NOW + 86_400, |env, lock| {
+        snapshot(env, &root(), lock).unwrap()
+    });
+    assert!(!kept_by_backup(&bench.paths, NOW));
+}

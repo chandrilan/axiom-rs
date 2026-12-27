@@ -89,6 +89,8 @@ pub struct Settings {
     pub snapshot: bool,
     /// AXIOM backs up Nextcloud AIO in this run (`AIO_OWN_BACKUP`, V-411).
     pub aio_own: bool,
+    /// V-460: the snapshot of `/` stays as the way back.
+    pub way_back: bool,
 }
 
 fn hours(count: u32) -> Duration {
@@ -117,6 +119,10 @@ impl Settings {
         Ok(Self {
             snapshot: config.flag("BACKUP_SNAPSHOT") != Some(false),
             aio_own: config.aio_own_backup(),
+            way_back: config.flag("TIMESHIFT_ENABLED") != Some(false)
+                && !crate::nightly::skipped_steps(config.text("NIGHTLY_SKIP"))
+                    .iter()
+                    .any(|step| step == "timeshift"),
             keep_daily: keep("BACKUP_KEEP_DAILY", KEEP_DAILY)?,
             keep_monthly: keep("BACKUP_KEEP_MONTHLY", KEEP_MONTHLY)?,
             create_limit: hours(keep("BACKUP_CREATE_LIMIT_HOURS", CREATE_HOURS)?),
@@ -769,7 +775,7 @@ impl<'a> Backup<'a> {
 
     /// The system disk on `@` as an archive of its own (V-096): Timeshift's
     /// Btrfs snapshots stay on that disk, so this is the copy elsewhere.
-    fn system_archive(&mut self) -> (i32, Option<Created>) {
+    fn system_archive(&mut self, proof: &MaintenanceLock) -> (i32, Option<Created>) {
         let taken = self
             .services_layout()
             .filter(|_| self.settings.snapshot)
@@ -795,6 +801,7 @@ impl<'a> Backup<'a> {
         let Some(top) = top else {
             return (0, None);
         };
+        self.keep_way_back(&top, proof);
         let binds = view.binds[1..]
             .iter()
             .map(|(from, at)| (from.clone(), top.join(at.strip_prefix("/").unwrap_or(at))))
@@ -820,6 +827,19 @@ impl<'a> Backup<'a> {
         self.remove_snapshots(&mut view);
         // A failure here is a warning: the archives of the services stand.
         (status.min(1), made)
+    }
+
+    /// V-460: before Borg, so that the way back is there if it fails.
+    fn keep_way_back(&self, snapshot: &Path, proof: &MaintenanceLock) {
+        let Some(root) = self.services_layout().filter(|_| self.settings.way_back) else {
+            return;
+        };
+        if let Err(error) = crate::systemsnap::keep(self.env, &root, snapshot, proof) {
+            self.env.logger.warn(&format!(
+                "The snapshot of / was not kept as the way back: {}",
+                crate::error::sentence(error.message())
+            ));
+        }
     }
 
     fn services_layout(&self) -> Option<crate::btrfs::Root> {
@@ -1389,7 +1409,7 @@ impl<'a> Backup<'a> {
         if let Some(beside) = Path::new(self.settings.repository.trim_end_matches('/')).parent() {
             crate::systemdisk::copy::keep_binary(self.env, beside);
         }
-        let (status, made) = self.system_archive();
+        let (status, made) = self.system_archive(proof);
         create = create.max(status);
         created.extend(made);
         // V-411: AIO first, so that its downtime is the only one of the

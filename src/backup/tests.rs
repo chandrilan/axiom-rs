@@ -270,6 +270,7 @@ impl World {
             state,
             settings: Settings {
                 aio_own: false,
+                way_back: true,
                 hostname: "srv".to_owned(),
                 repository: repository.display().to_string(),
                 passphrase: "secret-pass".to_owned(),

@@ -26,6 +26,8 @@ mod tests;
 pub const FOLDER: &str = "@axiom-snapshots";
 /// The copy of `@` as it was, after a way back.
 const REPLACED: &str = "replaced-";
+/// The line of the record that says the backup took the snapshot.
+const FROM_BACKUP: &str = "source=backup\n";
 /// So many snapshots stay (operator 2026-12-26).
 const KEEP: usize = 3;
 /// So long the replaced system stays.
@@ -148,6 +150,44 @@ fn delete(env: &Env<'_>, subvolume: &Path) {
 /// The snapshot does not exist afterwards; nothing was removed then.
 pub fn snapshot(env: &Env<'_>, root: &Root, _lock: &MaintenanceLock) -> Result<String> {
     let top = Top::mount(env, root)?;
+    add(env, &top, &top.at("@"), "")
+}
+
+/// V-460: keeps the snapshot of `/` that the backup reads (`of`) as the way
+/// back of this night, so that no second one is taken. `None` if today has a
+/// snapshot already: backups by hand shall not push out the older ones.
+///
+/// # Errors
+/// The top of the file system cannot be mounted, or `btrfs` failed.
+pub fn keep(
+    env: &Env<'_>,
+    root: &Root,
+    of: &Path,
+    _lock: &MaintenanceLock,
+) -> Result<Option<String>> {
+    let top = Top::mount(env, root)?;
+    let today = stamp(env, env.now)[..10].to_owned();
+    let (snapshots, _) = names(&top.at(FOLDER));
+    if snapshots.iter().any(|name| name.starts_with(&today)) {
+        return Ok(None);
+    }
+    add(env, &top, of, FROM_BACKUP).map(Some)
+}
+
+/// Whether the backup left the way back of the night that began at `since`.
+#[must_use]
+pub fn kept_by_backup(paths: &crate::paths::Paths, since: i64) -> bool {
+    let file = paths.state_dir().join(crate::timeshift::MARKER);
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let field = |key: &str| text.lines().find_map(|line| line.strip_prefix(key));
+    text.contains(FROM_BACKUP)
+        && field("finished_at=")
+            .and_then(|at| at.parse::<i64>().ok())
+            .is_some_and(|at| at >= since)
+}
+
+/// A read-only snapshot of `of` in the folder, the record, and the old ones go.
+fn add(env: &Env<'_>, top: &Top<'_, '_>, of: &Path, origin: &str) -> Result<String> {
     let folder = top.at(FOLDER);
     fs::create_dir_all(&folder)?;
     let name = stamp(env, env.now);
@@ -155,13 +195,7 @@ pub fn snapshot(env: &Env<'_>, root: &Root, _lock: &MaintenanceLock) -> Result<S
     run(
         env,
         "btrfs",
-        &[
-            "subvolume",
-            "snapshot",
-            "-r",
-            &text(&top.at("@")),
-            &text(&target),
-        ],
+        &["subvolume", "snapshot", "-r", &text(of), &text(&target)],
         QUICK,
     )?;
     if !target.is_dir() {
@@ -171,7 +205,7 @@ pub fn snapshot(env: &Env<'_>, root: &Root, _lock: &MaintenanceLock) -> Result<S
     }
     env.facts.add(env.logger, "timeshift_snapshot", &name);
     env.logger.info(&format!("System snapshot {name} created."));
-    let marker = format!("name={name}\nfinished_at={}\n", env.now);
+    let marker = format!("name={name}\nfinished_at={}\n{origin}", env.now);
     let file = env.paths.state_dir().join(crate::timeshift::MARKER);
     if let Err(error) = crate::fsutil::write_atomic(&file, marker.as_bytes(), 0o600) {
         env.logger.warn(error.message());

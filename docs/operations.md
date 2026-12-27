@@ -140,7 +140,7 @@ Back: set it to `false`; the night uses AIO's daily backup again. Kept snapshots
 
 ## Back after a broken update (root on Btrfs)
 
-With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps three; Timeshift is not used and can be removed (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
+With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps three (the backup's snapshot of `/` is the one; the step `timeshift` takes its own only if the backup left none); Timeshift is not used and can be removed (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
 
 ```sh
 sudo axiom snapshot list

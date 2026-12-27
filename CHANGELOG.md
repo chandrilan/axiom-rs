@@ -9,6 +9,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Storage:** `axiom check` warns when a disk name in `/etc/multipath.conf` matches no connected disk; the manual reads the names only after the udev rule is there (V-452).
 - **Storage:** `axiom check` says when the system is on Btrfs but not as `@` (or `/home` not as `@home`), so that the snapshot functions are left out; the manual names the steps to rename (V-454).
 
+### Changed
+
+- **Backup:** with Btrfs on `/` there is one snapshot of the system per night: the one the backup reads stays as the way back (V-460).
+
 ### Internal
 
 - History: a renamed disk is carried over once when the history is opened, instead of being joined each time the page is built (V-449).
