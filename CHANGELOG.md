@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **CLI:** progress and result lines no longer cut a command after 72 characters; the live line uses the width of the terminal, result lines wrap.
+
 ## 0.34.0 (2026-12-27)
 
 ### Changed
