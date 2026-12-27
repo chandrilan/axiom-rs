@@ -306,8 +306,22 @@ services:
 YML
 check "the second service starts" run up4b docker compose -f /mnt/snap/two/compose.yml up -d || show up4b
 cp /etc/axiom/config.toml "$WORK/config.one"
-sed -i 's|^targets = .*|targets = ["'"$STACK"'", "/mnt/snap/two"]|' /etc/axiom/config.toml
-printf '\n[[compose]]\nfile = "/mnt/snap/two/compose.yml"\n' >> /etc/axiom/config.toml
+# Two services: without them all targets are one group, and one of them off
+# Btrfs keeps all of them standing.
+sed -i '/^targets = /d; /^\[\[compose\]\]$/d; /^file = /d' /etc/axiom/config.toml
+cat >> /etc/axiom/config.toml <<TOML
+
+[[service]]
+name = "web"
+compose = "$STACK/compose.yml"
+paths = ["$STACK"]
+
+[[service]]
+name = "side"
+compose = "/mnt/snap/two/compose.yml"
+paths = ["/mnt/snap/two"]
+TOML
+check "the configuration with two services is valid" run validate4b axiom config validate || show validate4b
 head -c 600M /dev/urandom > /mnt/snap/two/data/big.bin
 check "the pull succeeds" run pull4b axiom updates pull || show pull4b
 start=$(du -sb "$REPO/data" | cut -f1)
@@ -323,13 +337,8 @@ check "the service with a snapshot runs meanwhile" is "$side" running
 pkill -CONT -f 'borg.* create '
 wait "$pid"; status=$?
 check "the backup succeeds" is "$status" 0
-# `check` reports success to the shell either way: ask again. The log names
-# why a service had no snapshot or was not started.
-if [[ $side != running ]]; then
-    show backup4b 80
-    grep -h -A0 . /var/log/axiom/axiom.log | grep -i -E 'snapshot|stand|start|stop|pull|image|second|side|/mnt/snap' | tail -n 60 | sed 's/^/        /'
-    find /var/lib/axiom -name "*pending*" -exec cat {} + | sed 's/^/        /'
-fi
+# `check` reports success to the shell either way: ask again.
+[[ $side == running ]] || show backup4b 80
 docker compose -f /mnt/snap/two/compose.yml down >/dev/null 2>&1
 cp "$WORK/config.one" /etc/axiom/config.toml
 rm -f /mnt/snap/two/data/big.bin
