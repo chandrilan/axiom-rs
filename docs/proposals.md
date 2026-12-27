@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-463.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-464.
 
 ## Active
 
@@ -27,6 +27,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-460 | Other implementation | Backup / Snapshots | **One snapshot of the system per night:** the one the backup takes of `/` stays as the way back (`axiom snapshot rollback`), instead of a second one in the step `timeshift`. | Question of the operator 2026-12-27: why both. To keep: there is a way back even if the backup fails. | approved (operator 2026-12-27; not implemented yet) |
 | V-461 | Other implementation | Backup | **One Borg archive per night** for everything instead of one per service and one for the system; with AXIOM's own AIO backup, AIO included. To solve: retention, manifest, monitor and restore rest on the archives per service; AIO's own restore expects its archive layout (V-411), so with one archive either AIO stays a second one or `axiom restore` restores AIO itself. | Operator 2026-12-27: with all services stopped together (V-458) the archives are collective too. | approved (operator 2026-12-27; not implemented yet; how AIO is restored then is still to be decided) |
 | V-462 | New | Storage | **Defragment every six months at night** (`btrfs filesystem defragment -r -t 32M`, subvolume by subvolume), only with enough free space; small extents alone are rewritten, so later runs are short. Price: snapshots and reflinks stop sharing the rewritten blocks until they are gone; large rewrites are slow on SMR disks. | Question of the operator 2026-12-27: small gains at a time nobody notices. | approved (operator 2026-12-27: only with enough free space; not implemented yet) |
+| V-463 | Other implementation | Backup / Snapshots | **The second copy of the system (V-421) is made from the night's system snapshot** instead of taking one of its own after the run. With V-460 one snapshot of `/` then serves the archive, the way back and the copy. | Noticed 2026-12-27 while reading for V-460: one moment for all three, and less to take and sweep. | open |
 
 ## Later
 
