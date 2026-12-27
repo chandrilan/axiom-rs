@@ -114,9 +114,18 @@ impl Runner for Aio<'_> {
             ["exec", MASTER, "grep" | "true", ..] | ["ps", "--filter", ..] | ["pull", ..] => {
                 say(0, "")
             }
-            ["volume", "inspect", _, _, "nextcloud_aio_elasticsearch"] if self.no_search => Ok(
-                Output::exited(1, "", "Error response from daemon: no such volume"),
-            ),
+            ["volume", "inspect", _, _, "nextcloud_aio_elasticsearch"]
+                if self.no_search
+                    && !(self.world.fake.calls.lock().unwrap().iter())
+                        .any(|c| c.starts_with("docker volume create ")) =>
+            {
+                Ok(Output::exited(
+                    1,
+                    "",
+                    "Error response from daemon: no such volume",
+                ))
+            }
+            ["volume", "create", _] => say(0, ""),
             ["volume", "inspect", _, _, name] => {
                 say(0, &format!("{}\n", self.volume(name).display()))
             }
@@ -371,8 +380,11 @@ fn an_aio_without_full_text_search_is_backed_up() {
         })
         .unwrap();
     let calls = world.fake.calls();
+    let made = "docker volume create nextcloud_aio_elasticsearch";
+    let made = calls.iter().position(|c| c == made).expect("the volume");
     let create = &calls[aio_create(&calls)];
     assert!(create.ends_with("nextcloud_aio_volumes"), "{create}");
+    assert!(made < aio_create(&calls));
 }
 
 #[test]

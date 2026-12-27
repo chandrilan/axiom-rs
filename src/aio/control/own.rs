@@ -25,7 +25,7 @@ pub const VOLUMES: [&str; 6] = [
     "nextcloud_aio_mastercontainer",
     "nextcloud_aio_nextcloud",
 ];
-/// The one of [`VOLUMES`] that an AIO may be without.
+/// The one of [`VOLUMES`] that an AIO without full-text search leaves empty.
 const SEARCH: &str = "nextcloud_aio_elasticsearch";
 /// The name AIO's archive gives the data directory.
 pub const DATA: &str = "nextcloud_aio_nextcloud_data";
@@ -173,16 +173,18 @@ impl Control<'_> {
     pub fn own_sources(&self) -> Result<Vec<(&'static str, PathBuf)>, String> {
         let mut sources = Vec::new();
         for name in VOLUMES {
-            let out = self.docker(
-                SHORT,
-                &["volume", "inspect", "--format", "{{.Mountpoint}}", name],
-            );
-            let path = PathBuf::from(out.stdout.trim());
-            // Full-text search is optional; its volume is made only with it or
-            // by AIO's own backup container.
+            let inspect = ["volume", "inspect", "--format", "{{.Mountpoint}}", name];
+            let mut out = self.docker(SHORT, &inspect);
+            // Without full-text search AIO has no such volume until its own
+            // backup container makes it. It is made here as AIO does: its
+            // restore expects the folder and fails on an archive without it.
             if name == SEARCH && !out.success() && out.combined().contains("no such volume") {
-                continue;
+                out = self.docker(SHORT, &["volume", "create", SEARCH]);
+                if out.success() {
+                    out = self.docker(SHORT, &inspect);
+                }
             }
+            let path = PathBuf::from(out.stdout.trim());
             if !out.success() || !path.is_absolute() {
                 return Err(format!("the volume {name} could not be inspected"));
             }

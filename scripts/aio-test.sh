@@ -114,7 +114,7 @@ check "the restore container starts" run restore-start docker exec -u www-data $
 code=$(timeout 900 docker wait nextcloud-aio-borgbackup)
 docker logs nextcloud-aio-borgbackup >"$WORK/restore.log" 2>&1
 check "the restore succeeds" test "$code" = 0
-[[ $code == 0 ]] || tail -n 40 "$WORK/restore.log"
+[[ $code == 0 ]] || { grep -E '^rsync|failed|rror' "$WORK/restore.log" | head -n 30; tail -n 15 "$WORK/restore.log"; }
 check "the images are there" step pull2 pull_images
 check "the containers start" step start2 containers_up
 check "Nextcloud answers again" online

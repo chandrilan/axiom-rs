@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **AIO / Backup:** AIO's restore of an archive of AXIOM's own AIO backup failed for an AIO without full-text search; AXIOM now makes the empty volume as AIO does (V-411, found by V-440).
+
 ## 0.30.0 (2026-12-27)
 
 ### Before the update
@@ -32,9 +36,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **AIO / Backup:** AXIOM's own AIO backup no longer refuses an AIO without full-text search, which has no volume for it (V-411, found by V-440).
 - **Web:** the maintenance page covers only the sites of the services that are stopped; before, every site got it as long as any service stood (V-415). Only `axiom stop`, which stops everything, covers all.
 - **Backup:** after a night with a pull, only the services that really got a new image count as updated; before, every group did, so services stood while Borg read (0.29.0), and one image that could not be held would still have done that to all of them.
-- **AIO / Backup:** AXIOM's own AIO backup no longer refuses an AIO without full-text search, which has no volume for it (V-411, found by V-440).
 - **Restore:** `axiom restore system --copy` finds the record of the system disk also where `/var/lib/axiom` is a subvolume of its own; before, it stopped before anything was written (V-455).
 
 ## 0.29.0 (2026-12-27)
