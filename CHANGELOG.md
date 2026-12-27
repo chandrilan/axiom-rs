@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.34.0 (2026-12-27)
+
 ### Changed
 
 - **Web:** Traffic, Live: each request shows its whole path (still without the query; share and reset links stay hidden) and, for Nextcloud, who was logged in.
