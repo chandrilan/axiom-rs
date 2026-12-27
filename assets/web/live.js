@@ -20,15 +20,17 @@ const hue = name => `hsl(${[...name].reduce((n, c) => (n * 31 + c.charCodeAt(0))
 const clockOf = t => new Date(t).toLocaleTimeString('de-DE');
 
 // ---- access logs
-// [number, time, source, who, ip, verdict, service, line, status, ms, program, country, bytes]
+// [number, time, source, who, ip, verdict, service, line, status, ms, program, country, bytes, user]
 const origin = r => [r[3] || r[4], !r[3] && r[11]].filter(Boolean).join(' ');
 const fits = r => AX.shows(r[6]) && (!services.size || services.has(r[6])) && (!classes.size || classes.has(String(r[8])[0]))
-  && (!find || `${r[6]} ${r[8]} ${r[7]} ${origin(r)} ${r[10]}`.toLowerCase().includes(find));
+  && (!find || `${r[6]} ${r[8]} ${r[7]} ${origin(r)} ${r[10]} ${r[13] || ''}`.toLowerCase().includes(find));
+// Names with spaces or umlauts as they are written.
+const readable = path => { try { return decodeURI(path) } catch { return path } };
 const request = r => {
   const space = r[7].indexOf(' ');
   return h('div', { class: 'lvreq s' + String(r[8])[0], css: { '--s': hue(r[6]) } },
     h('time', {}, text(clockOf(r[1] * 1000))), h('b', {}, text(r[6])), h('em', {}, text(String(r[8]))),
-    h('i', {}, text(r[7].slice(0, space))), h('span', {}, text(r[7].slice(space + 1))),
+    h('i', {}, text(r[7].slice(0, space))), h('span', {}, text(readable(r[7].slice(space + 1)))), h('u', { title: tr('User') }, text(r[13] || '')),
     h('small', { title: [r[10], r[9] === null ? '' : r[9] + ' ms'].filter(Boolean).join(', ') }, text(origin(r))));
 };
 
@@ -95,7 +97,15 @@ const open = () => {
   source.onerror = () => { if (source?.readyState === 2) { shut(); $('lvnote').textContent = tr('No answer. The second lock has to be open.') } };
 };
 
-const wide = on => { $('follow').classList.toggle('wide', on); $('lvwide').setAttribute('aria-pressed', String(on)); $('lvwide').textContent = tr(on ? 'Leave full screen' : 'Full screen'); document.body.style.overflow = on ? 'hidden' : '' };
+// Where the browser can, without its own bars too; the CSS alone covers the page.
+const wide = on => {
+  const panel = $('follow');
+  if (panel.classList.contains('wide') === on) return;
+  if (on) panel.requestFullscreen?.().catch(() => {}); else if (document.fullscreenElement === panel) document.exitFullscreen();
+  $('follow').classList.toggle('wide', on); $('lvwide').setAttribute('aria-pressed', String(on)); $('lvwide').textContent = tr(on ? 'Leave full screen' : 'Full screen'); document.body.style.overflow = on ? 'hidden' : '';
+};
+// Left with Esc or the button of the browser.
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) wide(false) });
 $('lvwide').addEventListener('click', () => { wide(!$('follow').classList.contains('wide')); toEnd() });
 addEventListener('keydown', e => { if (e.key === 'Escape') wide(false) });
 // A tap picks a line and holds the stream; a second tap lets it go.

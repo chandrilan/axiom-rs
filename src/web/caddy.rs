@@ -43,6 +43,9 @@ struct Line {
     request: Head,
     #[serde(default)]
     resp_headers: HashMap<String, Vec<String>>,
+    /// Set if Caddy itself asked for the login.
+    #[serde(default)]
+    user_id: String,
 }
 
 #[derive(Deserialize)]
@@ -214,9 +217,85 @@ fn bare(host: &str) -> &str {
         .map_or(host, |(name, _)| name)
 }
 
+/// What only the live view shows, because nothing there is kept.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Live {
+    /// Method and the whole path, without the query.
+    pub line: String,
+    /// Who was logged in, as far as the answer says it.
+    pub user: String,
+}
+
+/// The most characters of a path the live view shows.
+const WHOLE: usize = 600;
+
+/// The path as asked for; only what opens a link by itself becomes `…`.
+fn whole(uri: &str) -> String {
+    let path = uri.split(['?', '#']).next().unwrap_or("");
+    let mut out = String::new();
+    // `link`: the next part opens a share. `rest`: all that follows does.
+    let (mut link, mut rest) = (false, false);
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        out.push('/');
+        // Share links, password resets and long random names.
+        let random = part.len() >= 15
+            && !part.contains(['.', '%'])
+            && part.bytes().any(|b| b.is_ascii_digit())
+            && part.bytes().any(|b| b.is_ascii_uppercase())
+            && part.bytes().any(|b| b.is_ascii_lowercase());
+        out.push_str(if link || rest || random { "…" } else { part });
+        link = part == "s" || (part == "files" && out.contains("/public.php/dav/"));
+        rest |= matches!(part, "reset" | "verify" | "invite" | "token");
+    }
+    if out.is_empty() {
+        out.push('/');
+    }
+    out.chars()
+        .filter(|c| !c.is_control())
+        .take(WHOLE)
+        .collect()
+}
+
+/// Nextcloud names the user in every answer; where it does not, a `WebDAV`
+/// path that was let through does.
+fn user(line: &Line) -> String {
+    let said = line
+        .resp_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-user-id"))
+        .and_then(|(_, v)| v.first())
+        .map(String::as_str);
+    let asked = || {
+        if line.status >= 400 {
+            return None;
+        }
+        let path = line.request.uri.split('?').next().unwrap_or("");
+        let (_, dav) = path.split_once("/remote.php/dav/")?;
+        let mut parts = dav.split('/');
+        match parts.next()? {
+            "files" | "uploads" | "versions" | "trashbin" | "calendars" => parts.next(),
+            "addressbooks" => (parts.next()? == "users").then(|| parts.next())?,
+            _ => None,
+        }
+    };
+    said.or(Some(line.user_id.as_str()).filter(|u| !u.is_empty()))
+        .or_else(asked)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect()
+}
+
 /// One line of an access log.
 #[must_use]
 pub fn parse(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<Request> {
+    parse_live(text, stack, rules).map(|(request, _)| request)
+}
+
+/// The same, with what the live view shows besides.
+#[must_use]
+pub fn parse_live(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<(Request, Live)> {
     let line: Line = serde_json::from_slice(text).ok()?;
     #[allow(clippy::cast_possible_truncation)] // a time in seconds
     let time = (1.0e9..1.0e11)
@@ -239,7 +318,18 @@ pub fn parse(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<Request> {
         .map_or("", String::as_str);
     let waits =
         matches!(line.status, 0 | 101 | 499) || path.ends_with("/sync") || path.ends_with("/ws");
-    Some(Request {
+    let method: String = line
+        .request
+        .method
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .take(10)
+        .collect();
+    let seen = Live {
+        line: format!("{method} {}", whole(&line.request.uri)),
+        user: user(&line),
+    };
+    let request = Request {
         time,
         stack: match &rules.settings.host {
             Some(own) if bare(own).eq_ignore_ascii_case(bare(&line.request.host)) => COCKPIT,
@@ -251,20 +341,12 @@ pub fn parse(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<Request> {
         ip: ip.clone(),
         program: program(agent),
         verdict: verdict(&line, probe).to_owned(),
-        line: format!(
-            "{} {}",
-            line.request
-                .method
-                .chars()
-                .filter(char::is_ascii_alphabetic)
-                .take(10)
-                .collect::<String>(),
-            short(&line.request.uri)
-        ),
+        line: format!("{method} {}", short(&line.request.uri)),
         status: line.status,
         ms: if waits { None } else { millis(line.duration) },
         bytes: line.size,
-    })
+    };
+    Some((request, seen))
 }
 
 /// The project a log belongs to: the configuration first, then a project or

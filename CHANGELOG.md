@@ -12,6 +12,22 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - Disk tests: damaged blocks, no chunk left, the dead disk by the manual, defrag beside a backup (V-481).
 
+## 0.34.1 (2026-12-27)
+
+### Fixed
+
+- **CLI:** progress and result lines no longer cut a command after 72 characters; the live line uses the width of the terminal, result lines wrap.
+
+## 0.34.0 (2026-12-27)
+
+### Changed
+
+- **Web:** Traffic, Live: each request shows its whole path (still without the query; share and reset links stay hidden) and, for Nextcloud, who was logged in.
+
+### Fixed
+
+- **Web:** Traffic, Live: "Full screen" shows the log and its controls only, on the whole screen; before, the page showed through and around it.
+
 ## 0.33.0 (2026-12-27)
 
 ### Before the update

@@ -758,6 +758,20 @@ fn docker_changes(args: &[String]) -> bool {
     }
 }
 
+/// The most characters of a title; a script given to a shell can be long.
+const TITLE: usize = 600;
+
+/// A title on one line, as the live display needs it. It is not cut to a
+/// width here: that line takes what the terminal has, result lines wrap.
+fn one_line(title: &str) -> String {
+    let line = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= TITLE {
+        line
+    } else {
+        line.chars().take(TITLE - 1).collect::<String>() + "…"
+    }
+}
+
 /// The title of a call in the live display: `docker compose -f
 /// /opt/docker/x/compose.yml down --timeout 300` reads `docker compose down
 /// x`.
@@ -830,10 +844,7 @@ pub fn run_logged(
         command.timeout.as_secs(),
         command.display()
     ));
-    let mut title = tool_title(command);
-    if title.chars().count() > 72 {
-        title = title.chars().take(71).collect::<String>() + "…";
-    }
+    let title = one_line(&tool_title(command));
     // V-216: what changes something is always shown, however short; only
     // reading calls stay quiet when they are quick.
     let live = logger.tool(&title, changes_state(command) && !options.quiet_ok);
@@ -1268,6 +1279,20 @@ mod tests {
         for command in &reading {
             assert!(!changes_state(command), "{}", command.display());
         }
+    }
+
+    #[test]
+    fn a_title_is_one_line_and_not_cut_to_a_fixed_width() {
+        let script = "if [ -e /x ]; then\n  echo a very long line of a script; fi";
+        let title = one_line(&tool_title(&cmd(
+            "docker",
+            &["exec", "nextcloud-aio-mastercontainer", "sh", "-c", script],
+        )));
+        assert_eq!(
+            title,
+            "docker exec nextcloud-aio-mastercontainer sh -c if [ -e /x ]; then echo a very long line of a script; fi"
+        );
+        assert_eq!(one_line(&"x".repeat(700)).chars().count(), TITLE);
     }
 
     #[test]

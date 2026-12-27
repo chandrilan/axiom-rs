@@ -114,8 +114,9 @@ section{padding-top:64px}.head{display:flex;flex-wrap:wrap;gap:16px 24px;justify
 @media(max-width:640px){.bighead .chips{flex-wrap:nowrap;overflow-x:auto;width:100%}.bighead .chips button{flex:none}}
 .pair{display:flex;align-items:center;justify-content:center;gap:14px;padding:10px 6px;border:2px solid var(--line);border-radius:18px;margin:0 4px}.twins{display:flex;flex-direction:column;gap:26px}.node.fork .disc{width:14px;height:14px}.node.fork .disc svg{display:none}#map>svg .bond .wire{stroke-width:9px;stroke-opacity:.55}
 #follow .head{margin-bottom:8px}#lvwhat{max-height:104px;overflow:auto}#lvwhat i{display:inline-block;width:10px;height:10px;border-radius:5px;background:var(--s);margin-right:6px}.lvbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}#lvfind{flex:1 1 220px;height:44px;background:var(--deep);border:1px solid var(--line);border-radius:12px;padding:0 14px}#lvstatus{margin:0}
-#lvbox{height:min(52vh,560px);overflow:auto;padding:6px 10px;font:12px/1.5 ui-monospace,monospace;overflow-anchor:none}.lvreq,.lvline{display:grid;grid-template-columns:64px 130px minmax(0,1fr);gap:0 10px;padding:1px 0 1px 6px;border-left:3px solid var(--s);overflow-wrap:anywhere}.lvreq{grid-template-columns:64px 130px 34px 68px minmax(0,1fr) minmax(0,190px)}#lvbox time{color:var(--dim)}#lvbox b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#lvbox em{font-style:normal;color:var(--good)}#lvbox i{font-style:normal}#lvbox small{font-size:12px;color:var(--dim);text-align:right}.lvreq.s3 em{color:var(--dim)}.lvreq.s4 em,.lvreq.s4 span{color:var(--warn)}.lvreq.s5 em,.lvreq.s5 span{color:var(--bad)}
-@media(max-width:700px){.lvreq,.lvline{display:flex;flex-wrap:wrap;gap:0 8px;padding-block:3px}.lvreq span{flex:1 0 100%;order:9}.lvreq small{margin-left:auto}.lvline span{flex:1 0 100%}#lvbox b{max-width:40vw}}
+#lvbox{height:min(52vh,560px);overflow:auto;padding:6px 10px;font:12px/1.5 ui-monospace,monospace;overflow-anchor:none}.lvreq,.lvline{display:grid;grid-template-columns:64px 130px minmax(0,1fr);gap:0 10px;padding:1px 0 1px 6px;border-left:3px solid var(--s);overflow-wrap:anywhere}.lvreq{grid-template-columns:64px 130px 34px 68px minmax(0,1fr) 110px minmax(0,330px)}#lvbox u{text-decoration:none;color:var(--foam)}#lvbox time{color:var(--dim)}#lvbox b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#lvbox em{font-style:normal;color:var(--good)}#lvbox i{font-style:normal}#lvbox small{font-size:12px;color:var(--dim);text-align:right}.lvreq.s3 em{color:var(--dim)}.lvreq.s4 em,.lvreq.s4 span{color:var(--warn)}.lvreq.s5 em,.lvreq.s5 span{color:var(--bad)}
+@media(max-width:1100px){.lvreq{display:flex;flex-wrap:wrap;gap:0 8px;padding-block:3px}.lvreq span{flex:1 0 100%;order:9}.lvreq small{margin-left:auto}}
+@media(max-width:700px){.lvline{display:flex;flex-wrap:wrap;gap:0 8px;padding-block:3px}.lvline span{flex:1 0 100%}#lvbox b{max-width:40vw}}
 .quiet-btn{min-height:36px;font-size:14px;align-self:center;flex:none}#alerts{margin:0 0 16px}#alerts .chips{margin:0}
 #navbtn{display:none}
 @media(max-width:640px){header .wrap{gap:0 8px;padding-bottom:8px}.brand{font-size:0;gap:0}#age{font-size:13px}#navbtn{display:block;min-height:36px;padding:0 14px;border-radius:12px;font-size:15px}#navbtn::after{content:" ▾";color:var(--dim)}header.open #navbtn::after{content:" ▴"}nav{display:none}header.open nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0;padding-top:8px}header.open nav a{text-align:center;padding:12px 4px;background:var(--deep)}header.open nav a[aria-current]{background:var(--lift)}
@@ -129,15 +130,17 @@ section{padding-top:64px}.head{display:flex;flex-wrap:wrap;gap:16px 24px;justify
 .legend i.ok{background:var(--cell)}.legend .bad{background:var(--bad)}.legend i.none{background:var(--track)}
 header{background:var(--bg)}
 #tail[hidden]{display:none}.flowbox.alone{grid-template-columns:minmax(0,1fr)}
-#follow.wide{position:fixed;inset:0;z-index:20;margin:0;padding:max(10px,env(safe-area-inset-top)) 8px max(10px,env(safe-area-inset-bottom));max-width:none;background:var(--bg);display:flex;flex-direction:column;overflow:auto}
-#follow.wide .head p{display:none}#follow.wide #lvbox{flex:1;height:auto;min-height:40vh}
+/* The whole screen and nothing else; the long selector beats the card of a section. */
+body main>section#follow.wide{position:fixed;inset:0;z-index:50;width:auto;max-width:none;margin:0;padding:max(8px,env(safe-area-inset-top)) 0 env(safe-area-inset-bottom);border:0;border-radius:0;background:var(--bg);display:flex;flex-direction:column;overflow:auto}
+#follow.wide>:not(#lvbox){margin-inline:8px}#follow.wide .head h2,#follow.wide .head p{display:none}#follow.wide #lvnote:empty{display:none}
+#follow.wide #lvbox{flex:1;height:auto;min-height:40vh;margin:0;border:0;border-radius:0}
 #lvbox>div{cursor:pointer}#lvbox>div.picked{background:var(--hover)}
 .gl:fullscreen,#stage:fullscreen .gl{touch-action:none}
 /* On a phone, full screen is the model on black and nothing else: the back gesture or key leaves it (V-476). */
 @media(max-width:860px),(pointer:coarse){#stage:fullscreen{display:block;overflow:hidden;border:0;background:#000}#stage:fullscreen .mapbox{height:100%;padding:0;background:none}#stage:fullscreen #map.space{height:100%;min-height:0;border:0;border-radius:0;background:#000}#stage:fullscreen :is(aside,#legend,.bar){display:none}}
 /* "?" and full screen stand at the top right of every chart, however long its title and value are. */
 .rhead{position:relative;padding-right:60px;row-gap:2px}.rhead b{white-space:normal;text-align:right}.rhead .rfull{position:absolute;top:2px;right:0}.rhead .rfull[data-help]{right:32px}
-@media(max-width:640px){#follow #lvbox{margin:0 -16px;border-radius:0;padding:6px 6px}#follow.wide #lvbox{margin:0}#map.space{height:74vh}}
+@media(max-width:640px){#follow #lvbox{margin:0 -16px;border-radius:0;padding:6px 6px}#map.space{height:74vh}}
 /* Beside the map the panel takes the height of the map and scrolls, instead of stretching the whole tile. */
 @media(min-width:1181px){.stage:not(:fullscreen)>aside{contain:size;overflow:auto;overscroll-behavior:contain}.stage:not(:fullscreen) #map.space{height:clamp(480px,72vh,820px)}}
 
