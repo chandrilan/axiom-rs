@@ -15,6 +15,7 @@ use crate::exec::{Command, LogOptions, Runner, run_logged};
 use crate::log::Logger;
 use crate::paths::Paths;
 use sha2::{Digest, Sha256};
+use std::cell::Cell;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -47,6 +48,8 @@ const MAX_TEXT: u64 = 1024 * 1024;
 const TOOL_LIMIT: Duration = Duration::from_mins(1);
 const BUILD_LIMIT: Duration = Duration::from_mins(30);
 const HEALTH_LIMIT: Duration = Duration::from_mins(5);
+/// `setup` may rebuild the initramfs.
+const SETUP_LIMIT: Duration = Duration::from_mins(20);
 
 /// A version `MAJOR.MINOR.PATCH` (a leading `v` is accepted).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -324,6 +327,8 @@ pub struct SelfUpdate<'a> {
     /// Tells the operator that a new version was taken back, or should be
     /// (V-409): subject and text.
     pub alert: &'a dyn Fn(&str, &str),
+    /// Another binary stands in place since this run started.
+    pub replaced_binary: Cell<bool>,
 }
 
 impl SelfUpdate<'_> {
@@ -369,6 +374,30 @@ impl SelfUpdate<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// V-483: the program now in place sets up what it brings (units, udev
+    /// rules, Tab completion, dropped settings). To be called without the
+    /// maintenance lock, which `setup` may take itself. Nothing on a machine
+    /// that is not set up yet.
+    ///
+    /// # Errors
+    /// `setup` failed; the program stays installed.
+    pub fn set_up(&self, out: &mut dyn Write) -> Result<()> {
+        if !self.replaced_binary.get() || crate::roles::Roles::read(self.paths).is_empty() {
+            return Ok(());
+        }
+        let _ = writeln!(out, "Running 'axiom setup' of the version now in place.");
+        let _ = out.flush();
+        let target = self.target().display().to_string();
+        let mut command = Command::new(&target, &["setup"], SETUP_LIMIT);
+        command.inherit_stdio = true;
+        match self.runner.run(&command) {
+            Ok(done) if done.success() => Ok(()),
+            _ => Err(Error::failure(
+                "The program is installed, but 'axiom setup' failed: run 'sudo axiom setup' and see what it says.",
+            )),
         }
     }
 
@@ -540,6 +569,7 @@ impl SelfUpdate<'_> {
             }
             return Err(fail("Cannot put the new binary in place", e));
         }
+        self.replaced_binary.set(true);
         if let Some(spare) = spare
             && let Err(e) = fs::rename(&spare, self.previous())
         {
@@ -691,6 +721,7 @@ impl SelfUpdate<'_> {
                 .map_err(|e| fail("Cannot keep the current binary", e))?;
         }
         fs::rename(&previous, &target).map_err(|e| fail("Cannot put the old binary back", e))?;
+        self.replaced_binary.set(true);
         if fs::symlink_metadata(&spare).is_ok() {
             fs::rename(&spare, &previous)
                 .map_err(|e| fail("Cannot keep the replaced binary", e))?;
@@ -864,6 +895,7 @@ mod tests {
                 release_key: Some(public(&self.key)),
                 unique: "t".to_owned(),
                 alert: &|_, _| {},
+                replaced_binary: Cell::new(false),
             }
         }
 
@@ -913,6 +945,44 @@ mod tests {
         assert_eq!(runner.calls()[0].display(), "gh auth token");
         assert_eq!(gh_token(&runner, Some("a b")), None);
         assert_eq!(runner.calls().len(), 1);
+    }
+
+    #[test]
+    fn the_version_now_in_place_is_set_up_and_a_failure_is_said() {
+        let setup = Setup::new();
+        setup
+            .bench
+            .write("usr/local/bin/.axiom-new-t", "built binary");
+        setup.selftest_ok("0.1.0");
+        setup
+            .bench
+            .write("etc/axiom/config.toml", "ROLES = [\"service-node\"]\n");
+        setup
+            .bench
+            .route(&format!("{} config validate", setup.candidate()), "");
+        let line = format!("{} setup", setup.update("x").target().display());
+        let calls = || {
+            let all = setup.bench.runner.calls();
+            all.iter().filter(|c| c.args == ["setup"]).count()
+        };
+        let update = setup.update("x");
+        let mut out = Vec::new();
+        update.set_up(&mut out).unwrap();
+        assert_eq!(calls(), 0, "nothing was replaced");
+        update
+            .install_candidate(Path::new(&setup.candidate()), None, &mut out)
+            .unwrap();
+        setup.bench.route(&line, "");
+        update.set_up(&mut out).unwrap();
+        assert_eq!(calls(), 1);
+        setup.bench.runner.route(&line, reply(1, ""));
+        let error = update.set_up(&mut out).unwrap_err();
+        assert!(
+            error.message().contains("sudo axiom setup"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(setup.bench.read("usr/local/bin/axiom"), "built binary");
     }
 
     #[test]

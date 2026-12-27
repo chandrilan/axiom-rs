@@ -150,7 +150,7 @@ pub(in crate::cli) fn self_update(
     let config = Config::load(paths, owner, &redactor).ok();
     let logger = logger(paths, redactor, debug, clock);
     let locks = Locks::open(paths.lock_dir())?;
-    let _held = if mode == Mode::Check {
+    let held = if mode == Mode::Check {
         None
     } else {
         if locks.is_held("nightly") {
@@ -177,7 +177,7 @@ pub(in crate::cli) fn self_update(
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    SelfUpdate {
+    let update = SelfUpdate {
         paths,
         runner: &runner,
         logger: &logger,
@@ -192,8 +192,11 @@ pub(in crate::cli) fn self_update(
         release_key: crate::selfupdate::release_key(),
         unique: format!("{}-{nanos}", std::process::id()),
         alert: &|subject, text| alert(paths, owner, debug, clock, subject, text),
-    }
-    .run(mode, out)
+        replaced_binary: std::cell::Cell::new(false),
+    };
+    update.run(mode, out)?;
+    drop(held);
+    update.set_up(out)
 }
 
 /// An alert by the usual channels; without a usable configuration the

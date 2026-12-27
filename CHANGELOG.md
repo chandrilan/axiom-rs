@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **`axiom self-update`:** runs `axiom setup` of the version now in place, also after `--rollback` (V-483).
 - **Web:** Resources: after a click the list below the chart follows the mouse, a second click holds the moment (V-486).
 - **Web:** Resources: the dashed peaks no longer widen the scale; "View" can hide the peak line (V-487).
 - **Storage:** defragmentation runs through without the 4 h limit and needs 15 % and 20 GiB free instead of 30 % (V-485).

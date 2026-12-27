@@ -69,6 +69,7 @@ The same binary for `aarch64`, used the same way: `axiom setup`, `config.toml` w
 axiom self-update --check      # is there something newer?
 sudo axiom self-update         # fetch the release, verify signature and SHA-256, self test, atomic swap
 axiom self-update --rollback   # back to the previous binary (axiom.prev)
+# after either, the version now in place runs 'axiom setup' itself
 ```
 
 `self-update` runs only by hand, holds the maintenance lock and refuses while a nightly run is active. It logs in with `GITHUB_TOKEN` from `secrets.toml` or, if that is empty, with the token of `gh auth token`. Before anything is replaced, the signature and checksum of the release must match, `--version` must name the version of the release and the new binary must accept the existing configuration.
