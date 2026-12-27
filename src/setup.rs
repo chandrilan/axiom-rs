@@ -12,6 +12,7 @@ use crate::roles::{Role, Roles};
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 
 /// The udev rule for USB disks under `dm-multipath` (V-413).
@@ -387,6 +388,64 @@ pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCh
     sync_with_role(paths, logger, locks, owner, None)
 }
 
+/// Settings of `config.toml` that a version dropped (V-472): whoever removes
+/// one adds it here.
+const DROPPED: [&str; 9] = [
+    "BACKUP_SNAPSHOT",
+    "TIMESHIFT_CREATE_LIMIT_MINUTES",
+    "TIMESHIFT_ENABLED",
+    "TIMESHIFT_KEEP_DAILY",
+    "TIMESHIFT_KEEP_WEEKLY",
+    "TIMESHIFT_MIN_FREE_GIB",
+    "TIMESHIFT_MODE",
+    "TIMESHIFT_RETRY_PAUSES",
+    "TIMESHIFT_SNAPSHOT_DIR",
+];
+/// The file as it was before [`DROPPED`] settings left it.
+const BEFORE_DROPPED: &str = "config.toml.before-dropped-settings";
+
+/// `text` without the lines of [`DROPPED`] settings at the top level, and
+/// their names; `None` if there is none, or the rest would not say the same.
+fn without_dropped(text: &str) -> Option<(String, Vec<&'static str>)> {
+    let mut table = text.parse::<toml::Table>().ok()?;
+    let mut out = String::new();
+    let (mut gone, mut top) = (Vec::new(), true);
+    for line in text.split_inclusive('\n') {
+        top &= !line.trim_start().starts_with('[');
+        let key = line.split_once('=').map(|(key, _)| key.trim());
+        match DROPPED.iter().find(|d| top && key == Some(**d)) {
+            Some(found) => gone.push(*found),
+            None => out.push_str(line),
+        }
+    }
+    for key in &gone {
+        table.remove(*key);
+    }
+    // A value over several lines would leave its rest behind.
+    (!gone.is_empty() && out.parse::<toml::Table>().ok() == Some(table)).then_some((out, gone))
+}
+
+/// Takes the [`DROPPED`] settings out of `config.toml`, after a copy of it;
+/// the text it then has.
+fn remove_dropped(file: &Path, old: String, logger: &Logger) -> Result<String> {
+    let Some((text, gone)) = without_dropped(&old) else {
+        return Ok(old);
+    };
+    let copy = file.with_file_name(BEFORE_DROPPED);
+    // The first copy is the one worth having.
+    if fs::symlink_metadata(&copy).is_err() {
+        fsutil::write_atomic(&copy, old.as_bytes(), 0o600)?;
+    }
+    fsutil::write_atomic(file, text.as_bytes(), 0o600)?;
+    logger.info(&format!(
+        "{}: removed settings that no longer exist: {} (the file before: {}).",
+        file.display(),
+        gone.join(", "),
+        copy.display()
+    ));
+    Ok(text)
+}
+
 /// `config sync`, and with `role` (`setup --role`) also writes `ROLES`.
 fn sync_with_role(
     paths: &Paths,
@@ -434,6 +493,10 @@ fn sync_with_role(
                     file.display()
                 )));
             }
+        };
+        let existing = match existing {
+            Some(text) if kind == Kind::Local => Some(remove_dropped(&file, text, logger)?),
+            other => other,
         };
         // The roles decide which settings are added (V-081): the chosen one,
         // else the one in the file, else (none named yet) all.

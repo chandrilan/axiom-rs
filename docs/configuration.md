@@ -13,7 +13,7 @@ Numbers are TOML integers, yes/no values are TOML booleans, an empty string coun
 
 ```sh
 axiom setup            # create missing directories and files
-axiom config sync      # add new keys; existing content stays byte for byte
+axiom config sync      # add new keys, take out dropped ones (a copy stays); the rest stays byte for byte
 axiom check --config   # syntax, permissions, types, ranges (names only, never values) and the lists with their paths
 ```
 
