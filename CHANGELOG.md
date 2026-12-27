@@ -14,6 +14,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Web:** the frame of a mirror on the map said "NaN errors" after a scrub that found something.
 - **Storage:** a defragmentation that maintenance held back was never started again (V-485).
 
 ## 0.32.0 (2026-12-27)

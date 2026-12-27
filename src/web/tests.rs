@@ -787,6 +787,12 @@ fn the_page_for_the_browser() {
         "h 1 4000000000000 4000000000000 40% /\nx 1600000000000 2400000000000 4000000000000 40% /\n",
     );
     b.write("sys/fs/btrfs/0a1b/allocation/data/raid1/total_bytes", "1\n");
+    // A scrub that repaired something: its error summary is text, and the
+    // map once showed "NaN errors" for it.
+    b.route(
+        "btrfs scrub status /mnt/data-raid",
+        "UUID: 0a1b\nScrub started:    Sun Dec 27 12:17:00 2026\nStatus:           finished\nError summary:    super=3 verify=404 csum=461\n  Corrected:      865\n  Uncorrectable:  0\n",
+    );
     for disk in ["sdb", "sdc"] {
         b.write(&format!("dev/{disk}"), "");
         b.write(
