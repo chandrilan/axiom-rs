@@ -6,9 +6,11 @@ mod btrfs;
 mod disk;
 mod files;
 pub mod logs;
+mod standing;
 pub(crate) mod system;
 pub(crate) mod upstream;
 mod versions;
+pub use standing::standing;
 
 use super::{CheckResult, MonitorList, Settings};
 use crate::config::Config;
@@ -125,6 +127,8 @@ pub struct Options {
     /// `AIO_ENABLED = false` (V-298): no AIO containers, no AIO backup and
     /// no Nextcloud apps to watch.
     pub without_aio: bool,
+    /// `AIO_OWN_BACKUP`: AXIOM stops AIO only as long as its own services.
+    pub aio_own: bool,
 }
 
 impl Options {
@@ -163,6 +167,7 @@ impl Options {
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned),
             without_aio: !config.aio_enabled(),
+            aio_own: config.aio_own_backup(),
         }
     }
 }

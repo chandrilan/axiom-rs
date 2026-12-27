@@ -3435,3 +3435,82 @@ fn a_second_system_copy_that_got_old_is_told() {
         late.detail
     );
 }
+
+// --- services that stand too long (V-469) ----------------------------------
+
+/// Answers for every managed project what runs of it.
+fn projects_run(b: &Bench, text: &str) {
+    let files = crate::lists::entries_quiet(
+        &context(b, NOW, false).paths,
+        crate::lists::List::ManagedCompose,
+        false,
+    )
+    .unwrap();
+    for file in files {
+        b.route(
+            &format!("docker compose -f {file} ps --services --status running"),
+            text,
+        );
+    }
+}
+
+#[test]
+fn a_service_that_stands_too_long_during_a_run_is_reported() {
+    let b = server();
+    let at = |now: i64, quiet: bool| checks::standing(&context(&b, now, false), quiet);
+    let first = at(NOW, true);
+    let stacks: Vec<&str> = first.iter().map(|r| r.key.as_str()).collect();
+    assert!(!stacks.is_empty(), "the server has managed projects");
+    // Every project answers with running services on the bench.
+    assert!(first.iter().all(|r| r.ok));
+
+    // Now none of them answers with a running service.
+    projects_run(&b, "");
+    assert!(at(NOW, true).iter().all(|r| r.ok), "only the clock starts");
+    assert!(at(NOW + 600, true).iter().all(|r| r.ok));
+    let late = at(NOW + 900, true);
+    assert!(late.iter().all(|r| !r.ok && r.threshold == Some(1)));
+    assert!(late[0].detail.starts_with("stopped for 15 minutes or more"));
+    // Outside maintenance the checks of the stacks report it.
+    assert!(at(NOW + 1500, false).is_empty());
+
+    // Running again: passed, and the clock is gone.
+    projects_run(&b, "web\n");
+    assert!(at(NOW + 2100, true).iter().all(|r| r.ok));
+    assert!(!b.dir.path().join("var/lib/axiom/stopped-since").exists());
+}
+
+#[test]
+fn a_look_long_ago_and_an_update_of_docker_start_nothing() {
+    let b = server();
+    projects_run(&b, "");
+    let at = |now: i64| checks::standing(&context(&b, now, false), true);
+    at(NOW);
+    // Nothing was looked at for hours: that says nothing about the time between.
+    assert!(at(NOW + 40_000).iter().all(|r| r.ok));
+    b.write(
+        "var/lib/axiom/active-run",
+        &format!(
+            "format = 1\nrun_id = \"r\"\nboot_id = \"unknown\"\npid = 1\nstarted_at = {NOW}\nphase = \"docker-install\"\nstatus = \"running\"\n"
+        ),
+    );
+    assert!(at(NOW + 40_900).is_empty());
+}
+
+#[test]
+fn aio_counts_only_with_the_own_backup_and_not_while_it_updates() {
+    let b = server();
+    projects_run(&b, "web\n");
+    let aio = |names: &str, own: bool| {
+        b.route("docker ps --format {{.Names}}", names);
+        let mut ctx = context(&b, NOW, false);
+        Arc::get_mut(&mut ctx).unwrap().options.aio_own = own;
+        checks::standing(&ctx, true)
+            .into_iter()
+            .any(|r| r.key == "standing:aio")
+    };
+    let down = "caddy\nnextcloud-aio-mastercontainer\n";
+    assert!(!aio(down, false));
+    assert!(aio(down, true));
+    assert!(!aio("caddy\nnextcloud-aio-watchtower\n", true));
+}

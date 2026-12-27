@@ -145,6 +145,12 @@ pub const ITEMS: &[Item] = &[
         "when the second copy of the system was last made (V-438)",
     ),
     item(
+        "stopped-since",
+        State,
+        "monitor",
+        "since when each stopped service has been seen stopped (V-469)",
+    ),
+    item(
         "stacks-stopped",
         State,
         "monitor",

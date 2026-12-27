@@ -208,6 +208,7 @@ pub fn run(
     } else {
         checks::collect(ctx)
     };
+    results.extend(checks::standing(ctx, focused));
     let first_run = first_run(ctx, logger);
     let graced = checks::apply_fresh_grace(&mut results, first_run, ctx.now);
     if graced > 0 {

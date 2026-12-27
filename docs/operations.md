@@ -356,6 +356,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | Symptom | Look at / do |
 |---------|--------------|
 | "backup:coverage": N paths in no backup target | `sudo axiom backup coverage` names paths and service; add each path to `services.toml` or the backup targets, or exclude it with `sudo axiom backup coverage --ignore /path "reason"`. An empty anonymous volume of an image (`VOLUME` line) is no finding as long as the volume below it is covered; if it contains a file, data lies where no backup reaches it |
+| `standing:…` "stopped for N minutes" | A run holds the services stopped longer than a snapshot takes (a path not on Btrfs, a failed snapshot, or a hang): `axiom log show backup` names the cause |
 | "Archive … already exists" | The archive names of one run must be unique; `sudo axiom backup run --dry-run` shows what the run makes |
 | Backup, updates and pull "pause", `AXIOM Borg data verification started` in the info room | A full check is running (up to 72 h); `axiom backup check` shows it, the nightly report calls the steps "postponed". Nothing to do; the next night catches up. If it hangs, "borg is taking very long" names the limit |
 | `AXIOM backup waits for a foreign process` | A `borg` started by hand holds the repository (the process is in the message); AXIOM waits, reminds after 6 h and alerts after 24 h. End it or let it finish |

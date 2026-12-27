@@ -291,6 +291,42 @@ check "the backup of the night succeeds" run backup4 axiom backup run || show ba
 check "the update run succeeds" run update4 axiom updates run --only containers || show update4 60
 check "the new version runs" is "$(version)" three
 
+# --- 4b -----------------------------------------------------------------------
+say "4b. A pull that brings nothing new: a service with a snapshot runs while Borg reads (V-469)"
+truncate -s 2G "$WORK/snap.img" && mkfs.btrfs -q "$WORK/snap.img"
+mkdir -p /mnt/snap && mount -o loop "$WORK/snap.img" /mnt/snap
+btrfs subvolume create /mnt/snap/two >/dev/null && mkdir /mnt/snap/two/data
+cat > /mnt/snap/two/compose.yml <<YML
+services:
+  side:
+    image: $IMAGE
+    container_name: side
+    restart: always
+    volumes: ["/mnt/snap/two/data:/data"]
+YML
+docker compose -f /mnt/snap/two/compose.yml up -d >/dev/null 2>&1
+cp /etc/axiom/config.toml "$WORK/config.one"
+sed -i 's|^targets = .*|targets = ["'"$STACK"'", "/mnt/snap/two"]|' /etc/axiom/config.toml
+printf '\n[[compose]]\nfile = "/mnt/snap/two/compose.yml"\n' >> /etc/axiom/config.toml
+head -c 600M /dev/urandom > /mnt/snap/two/data/big.bin
+check "the pull succeeds" run pull4b axiom updates pull || show pull4b
+start=$(du -sb "$REPO/data" | cut -f1)
+axiom backup run > "$WORK/backup4b.log" 2>&1 & pid=$!
+for _ in $(seq 2400); do
+  (($(du -sb "$REPO/data" | cut -f1) > start + 30000000)) && break
+  sleep 0.05
+done
+pkill -STOP -f 'borg.* create '
+check "Borg is still reading" pgrep -f 'borg.* create ' >/dev/null
+check "the service with a snapshot runs meanwhile" is "$(docker inspect -f '{{.State.Status}}' side)" running
+pkill -CONT -f 'borg.* create '
+wait "$pid"; status=$?
+check "the backup succeeds" is "$status" 0 || show backup4b 60
+docker compose -f /mnt/snap/two/compose.yml down >/dev/null 2>&1
+cp "$WORK/config.one" /etc/axiom/config.toml
+rm -f /mnt/snap/two/data/big.bin
+umount /mnt/snap
+
 # --- 5 ------------------------------------------------------------------------
 say "5. The backup disk is full"
 : > "$WORK/matrix.log"

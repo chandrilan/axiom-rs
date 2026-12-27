@@ -3,7 +3,7 @@
 use crate::config::Config;
 
 /// (key, default); the ranges stand in the schema (V-260).
-const DEFAULTS: [(&str, u64); 11] = [
+const DEFAULTS: [(&str, u64); 12] = [
     ("MONITOR_THRESHOLD", 2),
     ("MONITOR_REMIND_HOURS", 24),
     ("MONITOR_MAINT_GRACE_MINUTES", 15),
@@ -15,6 +15,7 @@ const DEFAULTS: [(&str, u64); 11] = [
     ("CPU_BUSY_MINUTES", 60),
     ("TEMP_CPU_WARN", 85),
     ("TEMP_DISK_WARN", 60),
+    ("MONITOR_STOPPED_MINUTES", 15),
 ];
 
 /// A setting outside its allowed range.
@@ -55,6 +56,8 @@ pub struct Settings {
     pub temp_cpu_warn: u64,
     /// The same for the warmest disk.
     pub temp_disk_warn: u64,
+    /// Minutes a service may stand during maintenance; 0 = off (V-469).
+    pub stopped_minutes: u64,
 }
 
 impl Default for Settings {
@@ -72,6 +75,7 @@ impl Default for Settings {
             cpu_busy_minutes: 60,
             temp_cpu_warn: 85,
             temp_disk_warn: 60,
+            stopped_minutes: 15,
         }
     }
 }
@@ -114,6 +118,7 @@ impl Settings {
             cpu_busy_minutes: value("CPU_BUSY_MINUTES"),
             temp_cpu_warn: value("TEMP_CPU_WARN"),
             temp_disk_warn: value("TEMP_DISK_WARN"),
+            stopped_minutes: value("MONITOR_STOPPED_MINUTES"),
         };
         settings.runtime_factor = value("NIGHTLY_RUNTIME_WARN_FACTOR");
         settings.runtime_margin_minutes = value("NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES");

@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Monitor:** a message when a service stands longer than `MONITOR_STOPPED_MINUTES` (default 15) while a run holds the maintenance, Nextcloud too with `AIO_OWN_BACKUP` (V-469).
+
 ## 0.31.0 (2026-12-27)
 
 ### Changed
