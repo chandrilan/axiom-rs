@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.33.0 (2026-12-27)
+
+### Before the update
+
+- Run `sudo axiom setup` once after the update; from this version on `self-update` does it itself.
+
 ### New
 
 - **CLI:** the Tab key completes commands, subcommands, options and the names of jobs, scripts and Compose projects; `axiom setup` installs it for bash (V-482).
