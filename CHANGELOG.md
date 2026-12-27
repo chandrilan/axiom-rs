@@ -4,21 +4,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
-### Before the update
-
-- Run `sudo axiom setup` after the update: it writes the udev rule that compares the disks of a mirror (V-466).
-
-### New
-
-- **Storage / Monitor:** before a Btrfs mirror is mounted, its superblocks are compared; disks with the same generation and a different log are reported, as files saved just before the last crash may be gone (V-466, V-464).
-- **Boot:** `axiom check` warns while the kernel command line has no `panic=` (V-465).
-
 ## 0.30.0 (2026-12-27)
 
 ### Before the update
 
 - Run `sudo axiom setup` after the update: it renames `timeshift-excludes.list` to `rollback-keep.list`. The Timeshift package and its old snapshots can be removed by hand (V-389).
 - A `.axiom-stage` folder on the backup disk is a leftover of the copy without Btrfs and can be deleted (V-389).
+- Run `sudo axiom setup` after the update: it writes the udev rule that compares the disks of a mirror (V-466).
 
 ### New
 
@@ -27,6 +19,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Storage:** every April and October the job `storage-defrag` defragments every Btrfs at night, only while 30 % are free; by hand `axiom storage defrag [--dry-run]` (V-462).
 - **Storage:** every night a read-only snapshot of each subvolume in `SNAPSHOT_PATHS`, kept for 1 to 3 nights (`SNAPSHOT_KEEP_NIGHTS`, default 2); job `data-snapshot`, by hand `axiom storage snapshot` (V-457).
 - **Monitor:** a Btrfs that can make no new chunk at all (less than 1 GiB unallocated on the disks it needs) is an alert at once (V-467).
+- **Storage / Monitor:** before a Btrfs mirror is mounted, its superblocks are compared; disks with the same generation and a different log are reported, as files saved just before the last crash may be gone (V-466, V-464).
+- **Boot:** `axiom check` warns while the kernel command line has no `panic=` (V-465).
 
 ### Changed
 
