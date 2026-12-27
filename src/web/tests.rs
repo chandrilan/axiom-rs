@@ -186,6 +186,22 @@ fn requests_are_told_apart() {
 }
 
 #[test]
+fn requests_to_the_cockpit_are_counted_apart() {
+    let text = line(NOW, "10.0.0.5", "/data.json", 200, FIREFOX);
+    let stack = |host: &str| {
+        let settings = Settings {
+            host: Some(host.to_owned()),
+            ..on()
+        };
+        parse(text.trim().as_bytes(), "x", &settings).unwrap().stack
+    };
+    // The log says x.example.org.
+    assert_eq!(stack("x.example.org"), "cockpit");
+    assert_eq!(stack("x.example.org:8443"), "cockpit");
+    assert_eq!(stack("axiom.example.org"), "x");
+}
+
+#[test]
 fn neither_queries_nor_secrets_in_paths_are_kept() {
     let shown = |uri: &str| {
         parse(

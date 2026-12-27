@@ -290,7 +290,7 @@ home = ["/opt/docker/caddy/conf/own_ip.list"]  # also at home: addresses, networ
 "blog" = "wordpress-alpha"
 ```
 
-After switching it on: `sudo axiom setup --enable-timers`. An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. What counts as home comes from the networks of the interfaces, also with public IPv6 addresses; what reaches the proxy with the changing IPv4 address of the router needs `home`. The networks of Docker are the server itself. The map needs no configuration: a project in the network of another project uses it.
+After switching it on: `sudo axiom setup --enable-timers`. An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. Requests to `host` itself are counted as the service `cockpit`; the page "Traffic" leaves them out until switched on. What counts as home comes from the networks of the interfaces, also with public IPv6 addresses; what reaches the proxy with the changing IPv4 address of the router needs `home`. The networks of Docker are the server itself. The map needs no configuration: a project in the network of another project uses it.
 
 ### Security
 

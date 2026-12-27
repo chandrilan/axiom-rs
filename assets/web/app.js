@@ -65,11 +65,13 @@ const ICON = {
 const ORIGIN = { server: 'self', home: 'home', device: 'home' }, originOf = src => ORIGIN[src] || 'net';
 const icon = n => n.kind || (Object.entries({ nextcloud: 'cloud', immich: 'photo', photo: 'photo', matrix: 'chat', element: 'chat', signal: 'chat', vault: 'key', signup: 'key', search: 'search', searx: 'search', beszel: 'chart', grafana: 'chart', word: 'page', web: 'page' }).find(([k]) => n.id.includes(k)) || [0, 'box'])[1];
 
-let long_ = null, view = 'live', hide = false, svc = '';
+let long_ = null, view = 'live', hide = false, cockpit = false, svc = '';
 const tech = AX.tech, both = (simple, exact) => tech ? exact : simple;
 const color = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const extra = {};
 AX.on = (v, f) => (extra[v] ??= []).push(f);
+// The requests to the cockpit itself are left out unless asked for (V-468).
+AX.shows = s => cockpit || s !== 'cockpit';
 AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, symbol: n => symbol(n), view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
@@ -381,7 +383,7 @@ const pick = (id, jump) => { sel = id; paint(); panel(); if (jump) go('live'); e
 // ---- traffic
 let G = null, dots = [], seen = false, last = 0;
 const cv = $('river'), cx = cv.getContext('2d'), calm = calmed();
-const flows = () => { const a = (win === 'day' ? D.traffic.flows : D.traffic.hour).filter(f => !hide || f[0] !== 'server'), big = Object.entries(a.reduce((m, f) => (m[f[2]] = (m[f[2]] || 0) + f[3], m), {})).sort((x, y) => y[1] - x[1]).slice(0, 11).map(x => x[0]); return a.map(f => ({ src: f[0], v: f[1], s: big.includes(f[2]) ? f[2] : '*', n: f[3], b: f[4] })) };
+const flows = () => { const a = (win === 'day' ? D.traffic.flows : D.traffic.hour).filter(f => (!hide || f[0] !== 'server') && AX.shows(f[2])), big = Object.entries(a.reduce((m, f) => (m[f[2]] = (m[f[2]] || 0) + f[3], m), {})).sort((x, y) => y[1] - x[1]).slice(0, 11).map(x => x[0]); return a.map(f => ({ src: f[0], v: f[1], s: big.includes(f[2]) ? f[2] : '*', n: f[3], b: f[4] })) };
 const fits = f => Object.keys(F).every(k => k === 'ip' || !F[k] || f[k] === F[k]);
 let PAL = {};
 const river = () => {
@@ -418,7 +420,7 @@ const draw = () => {
   cx.globalAlpha = 1;
 };
 // With the stream every point is a request, otherwise they are drawn by lot.
-const drop = r => { if (!seen || !G || dots.length > 300 || (hide && r[1] === 'server')) return; const f = { src: r[1], v: r[2], s: G.nodes['2' + r[3]] ? r[3] : '*' }; if (fits(f)) dots.push({ f, t: 0, leg: 0, o: Math.random() - .5, v: .35 + Math.random() * .3 }) };
+const drop = r => { if (!seen || !G || dots.length > 300 || (hide && r[1] === 'server') || !AX.shows(r[3])) return; const f = { src: r[1], v: r[2], s: G.nodes['2' + r[3]] ? r[3] : '*' }; if (fits(f)) dots.push({ f, t: 0, leg: 0, o: Math.random() - .5, v: .35 + Math.random() * .3 }) };
 const step = t => {
   if (!seen || !G) return;
   const dt = Math.min(.05, (t - last) / 1000); last = t;
@@ -434,7 +436,7 @@ const change = (now, column) => {
   if (win !== 'day' || F.v || F.ip) return null;
   return ['day', 'week'].map(k => {
     const old = D.traffic.before[k]; if (!old) return null;
-    const was = sum(old.filter(o => (!hide || o[0] !== 'server') && (!F.src || o[0] === F.src) && (!F.s || F.s === '*' || o[1] === F.s)), o => o[column]);
+    const was = sum(old.filter(o => (!hide || o[0] !== 'server') && AX.shows(o[1]) && (!F.src || o[0] === F.src) && (!F.s || F.s === '*' || o[1] === F.s)), o => o[column]);
     if (!was || F.s === '*') return null;
     const p = Math.round((now / was - 1) * 100), much = p > 999 ? tr`${fix(now / was, 0)} times` : (p > 0 ? '+' : p < 0 ? '−' : '±') + Math.abs(p) + ' %';
     return h('small', {}, k === 'day' ? tr`${much} to yesterday` : tr`${much} to last week`);
@@ -469,21 +471,21 @@ const follow = () => {
 };
 const tail = () => {
   const T = D?.traffic; if (!T) return;
-  const rows = [...(AX.fresh || []).filter(later), ...T.tail].filter(r => (!hide || r[1] !== 'server') && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
+  const rows = [...(AX.fresh || []).filter(later), ...T.tail].filter(r => (!hide || r[1] !== 'server') && AX.shows(r[5]) && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
   put('tail', rows.length ? rows.map(r => tech ? h('li', { class: 'exact', css: { '--s': VER[r[4]][1] } }, h('time', {}, new Date(r[0] * 1000).toLocaleTimeString('de-DE')), h('i'), h('span', {}, `${r[7]} ${r[6]}`, h('small', {}, [r[5], r[2] || r[3], r[1], r[9]].filter(Boolean).join(' · '))), h('small', {}, r[8] === null ? '–' : r[8] + ' ms')) : h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
 };
 const traffic = () => {
   const T = D.traffic; if (!T) { $('th').textContent = tr('No access logs are set up'); return }
-  const seenBy = T.flows.filter(f => !hide || f[0] !== 'server'), a = flows().filter(fits), all = sum(seenBy, f => f[3]), own = sum(T.flows.filter(f => PEOPLE.includes(f[0])), f => f[3]);
+  const seenBy = T.flows.filter(f => (!hide || f[0] !== 'server') && AX.shows(f[2])), a = flows().filter(fits), all = sum(seenBy, f => f[3]), own = sum(seenBy.filter(f => PEOPLE.includes(f[0])), f => f[3]);
   $('th').textContent = all ? tr`${num(all)} requests in a day, ${Math.round(own / all * 100)} % from people and their apps` : tr('No requests in the last day');
   const t = win === 'day' && !F.src && !F.v && F.s !== '*' ? T.times[F.s] || (!F.s && T.all.all) : null;
   put('tfacts', [[num(sum(a, f => f.n)), 'requests', change(sum(a, f => f.n), 2)], [size(sum(a, f => f.b)), 'sent out', change(sum(a, f => f.b), 4)], [num(sum(a.filter(f => f.v === 'failed'), f => f.n)), 'failed', change(sum(a.filter(f => f.v === 'failed'), f => f.n), 3)], t && [t[0] + ' ms', 'typical answer'], t && [t[1] + ' ms', 'slowest 5 %'], T.unread > 0 && [num(T.unread), 'unreadable lines']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]), f[2])));
-  put('wins', [['day', '24 hours'], ['hour', 'Last hour']].map(([k, x]) => h('button', { 'data-w': k, 'data-k': 'w:' + k, 'aria-pressed': String(win === k) }, x)), T.flows.some(f => f[0] === 'server') && h('button', { 'data-w': 'hide', 'data-k': 'w:hide', 'aria-pressed': String(hide) }, 'Without the server itself'), Object.values(F).some(Boolean) && h('button', { 'data-w': 'clear', 'data-k': 'w:clear' }, 'Show all again'));
+  put('wins', [['day', '24 hours'], ['hour', 'Last hour']].map(([k, x]) => h('button', { 'data-w': k, 'data-k': 'w:' + k, 'aria-pressed': String(win === k) }, x)), T.flows.some(f => f[0] === 'server') && h('button', { 'data-w': 'hide', 'data-k': 'w:hide', 'aria-pressed': String(hide) }, 'Without the server itself'), T.flows.some(f => f[2] === 'cockpit') && h('button', { 'data-w': 'cockpit', 'data-k': 'w:cockpit', 'aria-pressed': String(cockpit) }, 'With the cockpit itself'), Object.values(F).some(Boolean) && h('button', { 'data-w': 'clear', 'data-k': 'w:clear' }, 'Show all again'));
   river();
   tail();
-  put('groups', Object.keys(SRC).filter(k => T.flows.some(f => f[0] === k)).map(k => h('li', {}, h('span', {}, h('b', {}, SRC[k]), h('small', {}, WHY[k])), h('small', { class: 'who' }, T.programs.filter(p => p[0] === k).map(p => `${p[1] || tr('unnamed')} ${num(p[2])}`).join(', ')))));
+  put('groups', Object.keys(SRC).filter(k => T.flows.some(f => f[0] === k && AX.shows(f[2]))).map(k => h('li', {}, h('span', {}, h('b', {}, SRC[k]), h('small', {}, WHY[k])), h('small', { class: 'who' }, T.programs.filter(p => p[0] === k).map(p => `${p[1] || tr('unnamed')} ${num(p[2])}`).join(', ')))));
   const mine = l => (F.s && F.s !== '*' ? l.filter(x => x[0] === F.s) : l);
-  const errs = mine(T.errors.filter(e => !hide || !e[6])), slows = mine(T.slowest.filter(e => !hide || !e[2]));
+  const errs = mine(T.errors.filter(e => (!hide || !e[6]) && AX.shows(e[0]))), slows = mine(T.slowest.filter(e => (!hide || !e[2]) && AX.shows(e[0])));
   put('errors', errs.length ? errs.slice(0, 12).map(e => h('li', {}, h('span', {}, h('b', {}, `${nice(e[0])}: ${e[1]}`), h('small', {}, (e[4] === e[5] ? tr`once, ${stamp(e[5])}` : tr`first ${stamp(e[4])}, last ${stamp(e[5])}`) + (e[6] ? ', ' + tr('asked by the server itself') : ''))), h('span', {}, h('b', { class: 'new' }, `${num(e[3])} ×`), h('small', {}, 'HTTP ' + e[2])))) : h('li', {}, 'No failed request in seven days.'));
   put('slowest', slows.length ? slows.slice(0, 12).map(e => h('li', {}, h('span', {}, h('b', {}, `${nice(e[0])}: ${e[1]}`), h('small', {}, tr`${num(e[3])} requests, slowest ${num(e[5])} ms`)), h('b', {}, num(e[4]) + ' ms'))) : h('li', {}, 'Nothing was asked for three times.'));
   const ids = [...new Set(seenBy.map(f => f[2]))].map(id => [id, sum(seenBy.filter(f => f[2] === id), f => f[3])]).sort((x, y) => y[1] - x[1]);
@@ -592,8 +594,8 @@ const area = (id, p, col, show, bar) => {
 const months = () => {
   if (!long_) return;
   if (view === 'traffic') {
-    const mine = long_.days.filter(d => (!hide || !d[2]) && (!svc || d[1] === svc)), by = new Map(); for (const d of mine) by.set(d[0], (by.get(d[0]) || 0) + d[3]);
-    put('lts', ['', ...new Set(long_.days.map(d => d[1]))].map(x => h('button', { 'data-svc': x, 'data-k': 'l:' + x, 'aria-pressed': String(svc === x) }, x ? nice(x) : 'All')));
+    const mine = long_.days.filter(d => (!hide || !d[2]) && AX.shows(d[1]) && (!svc || d[1] === svc)), by = new Map(); for (const d of mine) by.set(d[0], (by.get(d[0]) || 0) + d[3]);
+    put('lts', ['', ...new Set(long_.days.map(d => d[1]).filter(AX.shows))].map(x => h('button', { 'data-svc': x, 'data-k': 'l:' + x, 'aria-pressed': String(svc === x) }, x ? nice(x) : 'All')));
     $('ltcap').textContent = tr`${num(sum(mine, d => d[3]))} requests so far. Nothing is deleted, old days are packed; all data together take ${size(long_.bytes)}.`;
     area('ltc', [...by].sort((a, b) => a[0] - b[0]), 'var(--traffic)', num, true);
   }
@@ -642,11 +644,11 @@ const go = (v, stay) => { if (view !== v) { history.pushState(null, '', '#' + v)
 addEventListener('hashchange', () => { show(); scrollTo(0, 0) });
 addEventListener('popstate', show);
 const render = () => { shape(); nights(); show() };
-try { hide = localStorage.getItem('axiom-hide') === '1' } catch { /* no storage */ }
+try { hide = localStorage.getItem('axiom-hide') === '1'; cockpit = localStorage.getItem('axiom-cockpit') === '1' } catch { /* no storage */ }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !D) return; const d = b.dataset;
   if (d.n) pick(d.n); else if (d.t) tool(d.t); else if (d.go) pick(d.go, true); else if (d.svc !== undefined) { svc = d.svc; months() } else if (d.y) { layer = d.y; paint() }
-  else if (d.w) { if (d.w === 'clear') F = {}; else if (d.w === 'hide') { hide = !hide; keep('axiom-hide', hide ? '1' : ''); if (hide && F.src === 'server') F = {} } else win = d.w; traffic() }
+  else if (d.w) { if (d.w === 'clear') F = {}; else if (d.w === 'cockpit') { cockpit = !cockpit; keep('axiom-cockpit', cockpit ? '1' : ''); if (!cockpit) { if (F.s === 'cockpit') F = {}; if (svc === 'cockpit') svc = '' } for (const f of extra.cockpit || []) f(); history_() } else if (d.w === 'hide') { hide = !hide; keep('axiom-hide', hide ? '1' : ''); if (hide && F.src === 'server') F = {} } else win = d.w; traffic() }
   else if (d.f) { const i = d.f.indexOf(':'), k = d.f.slice(0, i), v = d.f.slice(i + 1); F = { ...F, [k]: F[k] === v ? '' : v, ip: '' }; traffic() }
   else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }
   else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; choose(r.start); document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }

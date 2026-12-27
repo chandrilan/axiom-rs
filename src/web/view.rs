@@ -225,8 +225,15 @@ pub(super) fn rows(
 
 /// Answer times: the middle and the slowest five percent, per key.
 fn times(store: &Store, by: &str, since: i64) -> Result<BTreeMap<String, Value>> {
-    let sql =
-        format!("SELECT CAST({by} AS TEXT), class, SUM(n) FROM lat WHERE t >= ?1 GROUP BY 1, 2");
+    // Times over all services are without the cockpit's own requests (V-468).
+    let without = if by == "stack" {
+        String::new()
+    } else {
+        format!(" AND stack != '{}'", super::caddy::COCKPIT)
+    };
+    let sql = format!(
+        "SELECT CAST({by} AS TEXT), class, SUM(n) FROM lat WHERE t >= ?1{without} GROUP BY 1, 2"
+    );
     let mut counts: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     for row in rows(store, &sql, &[&since], 3)? {
         let (Some(key), Some(class), Some(n)) = (row[0].as_str(), row[1].as_u64(), row[2].as_u64())

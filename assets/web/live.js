@@ -22,7 +22,7 @@ const clockOf = t => new Date(t).toLocaleTimeString('de-DE');
 // ---- access logs
 // [number, time, source, who, ip, verdict, service, line, status, ms, program, country, bytes]
 const origin = r => [r[3] || r[4], !r[3] && r[11]].filter(Boolean).join(' ');
-const fits = r => (!services.size || services.has(r[6])) && (!classes.size || classes.has(String(r[8])[0]))
+const fits = r => AX.shows(r[6]) && (!services.size || services.has(r[6])) && (!classes.size || classes.has(String(r[8])[0]))
   && (!find || `${r[6]} ${r[8]} ${r[7]} ${origin(r)} ${r[10]}`.toLowerCase().includes(find));
 const request = r => {
   const space = r[7].indexOf(' ');
@@ -71,7 +71,7 @@ const chip = (set, x, label, colour) => {
 };
 let drawn = '';
 const chips = () => {
-  const names = mode === 'access' ? [...new Set([...services, ...requests.map(r => r[6])])].sort() : [...new Set(AX.ui.nodes().flatMap(n => (n.containers || []).map(c => c.name)))].sort();
+  const names = mode === 'access' ? [...new Set([...services, ...requests.map(r => r[6])])].filter(AX.shows).sort() : [...new Set(AX.ui.nodes().flatMap(n => (n.containers || []).map(c => c.name)))].sort();
   const chosen = mode === 'access' ? services : picked, key = [mode, ...names, '|', ...chosen, '|', ...classes, AX.lang].join();
   if (key === drawn) return; drawn = key;
   put('lvwhat', ...names.map(n => chip(chosen, n, n, hue(n))));
@@ -118,6 +118,7 @@ const draw = D => {
   open();
 };
 AX.on('*', draw);
+AX.on('cockpit', () => { services.delete('cockpit'); paint() });
 document.addEventListener('visibilitychange', () => open());
 $('lvmode').addEventListener('click', e => {
   const to = e.target.dataset.mode; if (!to || to === mode) return;

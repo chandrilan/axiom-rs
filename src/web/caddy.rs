@@ -54,6 +54,8 @@ struct Head {
     method: String,
     uri: String,
     #[serde(default)]
+    host: String,
+    #[serde(default)]
     headers: HashMap<String, Vec<String>>,
 }
 
@@ -201,6 +203,17 @@ fn millis(seconds: f64) -> Option<u32> {
     (0.0..4_000_000_000.0).contains(&ms).then_some(ms as u32)
 }
 
+/// The service the requests to the cockpit itself are counted under, whatever
+/// log they stand in, so that the page can leave them out (V-468).
+pub const COCKPIT: &str = "cockpit";
+
+/// A host name without its port.
+fn bare(host: &str) -> &str {
+    host.rsplit_once(':')
+        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(host, |(name, _)| name)
+}
+
 /// One line of an access log.
 #[must_use]
 pub fn parse(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<Request> {
@@ -228,7 +241,11 @@ pub fn parse(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<Request> {
         matches!(line.status, 0 | 101 | 499) || path.ends_with("/sync") || path.ends_with("/ws");
     Some(Request {
         time,
-        stack: stack.to_owned(),
+        stack: match &rules.settings.host {
+            Some(own) if bare(own).eq_ignore_ascii_case(bare(&line.request.host)) => COCKPIT,
+            _ => stack,
+        }
+        .to_owned(),
         source: source(rules, ip, path, agent, probe).to_owned(),
         who: rules.settings.devices.get(ip).cloned().unwrap_or_default(),
         ip: ip.clone(),
