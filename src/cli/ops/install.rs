@@ -99,6 +99,9 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     for warning in &report.warnings {
         services.logger.warn(warning);
     }
+    for warning in crate::btrfs::root_name_warnings(services.runner.as_ref()) {
+        services.logger.warn(&warning);
+    }
     if crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"]).is_ok() {
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
         for warning in crate::units::timer_warnings(

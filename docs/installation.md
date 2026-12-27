@@ -44,6 +44,21 @@ axiom status
 
 The tick and the monitor are two systemd timers (every minute and every 10 minutes). Everything else, including the nightly run, hangs off the tick.
 
+## Names of the subvolumes
+
+With the system on Btrfs, AXIOM expects `/` as the subvolume `@` and `/home`, if it is a subvolume of its own, as `@home`. Under other names the own snapshots, the archive `system-disk`, the second copy of the system and `restore system` are left out; `axiom check` says so. The Debian installer names the root `@rootfs`. To rename it on the running system (never rehearsed; have a way to boot a live system):
+
+```bash
+sudo mount -o subvolid=5 "$(findmnt -no SOURCE / | cut -d'[' -f1)" /mnt
+sudo mv /mnt/@rootfs /mnt/@          # for /home under another name likewise, to @home
+sudo sed -i 's/subvol=@rootfs\b/subvol=@/' /etc/fstab
+sudo update-grub
+sudo grub-install                    # BIOS: sudo grub-install /dev/sdX (the system disk)
+sudo umount /mnt && sudo reboot
+```
+
+A system installed directly into the top level of the Btrfs has no subvolume to rename; it has to be moved into a new one from a live system.
+
 ## Raspberry Pi
 
 The same binary for `aarch64`, used the same way: `axiom setup`, `config.toml` with `ROLES = ["storage-node"]` and `OFFSITE_TARGET`, a [message channel](configuration.md#message-channels), then `axiom setup --enable-timers`. The tick starts `storage-pull` (every 5 minutes), `storage-scrub` (on the 1st at 06:00) and `storage-apt` (06:00, apt updates without reboot; switch Debian's own updater off afterwards: `sudo systemctl disable --now unattended-upgrades.service apt-daily-upgrade.timer`; `axiom check` warns while one of them is on). After a reboot, `disk-check --boot` reports the last state before it. The monitor also watches the backup disk; there is no nightly run on the Pi. It needs no open ports and never reboots on its own.

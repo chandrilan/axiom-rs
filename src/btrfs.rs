@@ -355,24 +355,103 @@ pub struct Root {
 /// `None` for every other layout, and when `findmnt` does not answer.
 #[must_use]
 pub fn root_layout(runner: &dyn Runner) -> Option<Root> {
-    let look = |target: &str| -> Option<(String, String, String)> {
-        let args = ["-J", "-o", "FSTYPE,UUID,FSROOT,SOURCE", "-M", target];
-        let (code, text) = answer(runner, "findmnt", &args)?;
-        let root: serde_json::Value = serde_json::from_str(&text).ok()?;
-        let entry = root.pointer("/filesystems/0")?;
-        let field = |name: &str| entry.get(name)?.as_str().map(str::to_owned);
-        if code != 0 || field("fstype")? != "btrfs" {
-            return None;
-        }
-        // `/dev/sda2[/@]`
-        let source = field("source")?;
-        let device = source.split('[').next().unwrap_or_default().to_owned();
-        Some((field("uuid")?, field("fsroot")?, device))
-    };
-    let (uuid, subvolume, device) = look("/")?;
-    if subvolume != "/@" {
+    let root = btrfs_mount(runner, "/")?;
+    if root.subvolume != "/@" {
         return None;
     }
-    let home = look("/home").is_some_and(|(u, s, _)| u == uuid && s == "/@home");
-    Some(Root { uuid, device, home })
+    let home = btrfs_mount(runner, "/home")
+        .is_some_and(|home| home.uuid == root.uuid && home.subvolume == "/@home");
+    Some(Root {
+        uuid: root.uuid,
+        device: root.device,
+        home,
+    })
+}
+
+/// A Btrfs mounted at `target`.
+struct BtrfsMount {
+    uuid: String,
+    subvolume: String,
+    device: String,
+}
+
+fn btrfs_mount(runner: &dyn Runner, target: &str) -> Option<BtrfsMount> {
+    let args = ["-J", "-o", "FSTYPE,UUID,FSROOT,SOURCE", "-M", target];
+    let (code, text) = answer(runner, "findmnt", &args)?;
+    let found: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let entry = found.pointer("/filesystems/0")?;
+    let field = |name: &str| entry.get(name)?.as_str().map(str::to_owned);
+    if code != 0 || field("fstype")? != "btrfs" {
+        return None;
+    }
+    // `/dev/sda2[/@]`
+    let source = field("source")?;
+    Some(BtrfsMount {
+        uuid: field("uuid")?,
+        subvolume: field("fsroot")?,
+        device: source.split('[').next().unwrap_or_default().to_owned(),
+    })
+}
+
+/// V-454: a system on Btrfs whose subvolumes have other names than the ones
+/// `root_layout` knows loses the snapshot functions without a word.
+#[must_use]
+pub fn root_name_warnings(runner: &dyn Runner) -> Vec<String> {
+    const PAGE: &str = "\"Names of the subvolumes\" in docs/installation.md";
+    let Some(root) = btrfs_mount(runner, "/") else {
+        return Vec::new();
+    };
+    let name = |subvolume: &str| match subvolume.trim_start_matches('/') {
+        "" => "the top level".to_owned(),
+        other => format!("the subvolume {other}"),
+    };
+    let mut warnings = Vec::new();
+    if root.subvolume != "/@" {
+        warnings.push(format!(
+            "/ is on Btrfs as {}, not as @: own snapshots, the archive system-disk, the second copy of the system and \"restore system\" are left out. Move it to @, change subvol= in /etc/fstab, run update-grub and grub-install, restart ({PAGE}).",
+            name(&root.subvolume)
+        ));
+    }
+    if let Some(home) = btrfs_mount(runner, "/home")
+        && home.uuid == root.uuid
+        && home.subvolume != "/@home"
+    {
+        warnings.push(format!(
+            "/home is on the Btrfs of the system as {}, not as @home: the snapshots and the archive system-disk leave it out ({PAGE}).",
+            name(&home.subvolume)
+        ));
+    }
+    warnings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    fn warnings(root: &str, home: Option<&str>) -> Vec<String> {
+        let bench = Bench::new();
+        let at = |subvolume: &str| {
+            format!(
+                r#"{{"filesystems":[{{"fstype":"btrfs","uuid":"a","fsroot":"{subvolume}","source":"/dev/sda2[{subvolume}]"}}]}}"#
+            )
+        };
+        let call = "findmnt -J -o FSTYPE,UUID,FSROOT,SOURCE -M";
+        bench.route(&format!("{call} /"), &at(root));
+        match home {
+            Some(home) => bench.route(&format!("{call} /home"), &at(home)),
+            None => bench.route_exit(&format!("{call} /home"), 1, ""),
+        }
+        root_name_warnings(bench.runner.as_ref())
+    }
+
+    #[test]
+    fn other_subvolume_names_of_the_system_are_named() {
+        assert!(warnings("/@", None).is_empty());
+        assert!(warnings("/@", Some("/@home")).is_empty());
+        let debian = warnings("/@rootfs", None);
+        assert!(debian[0].contains("the subvolume @rootfs"), "{debian:?}");
+        assert!(warnings("/", None)[0].contains("the top level"));
+        assert!(warnings("/@", Some("/home"))[0].contains("not as @home"));
+    }
 }
