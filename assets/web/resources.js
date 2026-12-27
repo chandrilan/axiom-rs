@@ -70,8 +70,9 @@ let against = 0, pick = 0, pointed = '', live = [], near = null, far = null, fin
 // processor, the largest red: stacked, the areas form a gradient, and a name
 // has the same colour in every chart and list.
 let hues = new Map();
-// The moment whose containers are listed below a chart, as { id, t }, and
-// whether a narrow screen shows all of them (V-475).
+// The moment whose containers are listed below a chart, as { id, t, follow },
+// and whether a narrow screen shows all of them (V-475). With `follow` the
+// list wanders with the mouse until a click holds it (V-486).
 let held = null, every = false;
 const narrow = matchMedia('(max-width:640px)');
 const heldAt = v => { const i = held ? Math.round((held.t - v.start) / v.step) : -1; return i >= 0 && i < v.n ? i : null };
@@ -289,13 +290,11 @@ const chart = (v, [id, title, unit, lines, top]) => {
   }
   if (!shown.length && !areas.length) return null;
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
-  const most = Math.max(1e-9, ...shown.flatMap(l => known(shown.length === 1 ? v.avg[l[0]] : v.max[l[0]] || v.avg[l[0]])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
-  // The dashed peaks widen the scale by a third at most: a higher one leaves
-  // the picture at the top, the curves stay readable.
-  const tops = highs || (shown.length === 1 && v.max[shown[0][0]]) || [];
-  const reach = Math.max(most, Math.min(Math.max(1e-9, ...known(tops)), most * 1.33));
+  // The scale follows the areas and lines alone: a higher dashed peak leaves
+  // the picture at the top (V-487).
+  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
   // Percentages fit the values, or always go up to 100: chosen under "View".
-  const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : round_(reach * 1.02, unit === ram ? 1024 : 1000));
+  const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : round_(most * 1.02, unit === ram ? 1024 : 1000));
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
@@ -323,7 +322,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
       const low = runs(a.low, i => a.some[i]);
       return runs(a.high, i => a.some[i]).map((p, k) => { const back = low[k].reverse(); return 'M' + at(p[0]) + smooth(p) + 'L' + at(back[0]) + smooth(back) + 'Z' }).join('');
     };
-    const mark = s('path', { class: 'cursor' });
+    const mark = s('path', { class: 'cursor' }), pin = s('path', { class: 'pin' });
     svg.setAttribute('viewBox', `0 0 ${w} ${H}`);
     const marks = work(v), happened = events(v), side = t => Math.max(4, Math.min(w - 4, X((t - v.start) / v.step)));
     const ticks = times(v, Math.max(2, Math.floor(w / 100)));
@@ -336,15 +335,18 @@ const chart = (v, [id, title, unit, lines, top]) => {
       // follow every single one through the gradient.
       ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .34 }, s('title', {}, a.title))),
       ...areas.map(a => s('path', { d: path(a.high.map((y, i) => a.some[i] ? y : null)), fill: 'none', stroke: a.col, 'stroke-width': 1.3 })),
-      ...(highs || (shown.length === 1 && v.max[shown[0][0]]) ? [s('path', { class: 'rpeak', d: path(highs || v.max[shown[0][0]]) }, s('title', {}, tr('Peaks')))] : []),
+      ...($('peaks').value !== 'off' && (highs || (shown.length === 1 && v.max[shown[0][0]])) ? [s('path', { class: 'rpeak', d: path(highs || v.max[shown[0][0]]) }, s('title', {}, tr('Peaks')))] : []),
       ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
-      mark,
+      pin, mark,
       ...[.5, 1].map(f => s('text', { x: 0, y: Y(highest * f) - 4 }, unit(highest * f))),
       ...ticks.map(([t, text]) => { const x = X((t - v.start) / v.step); return s('text', { x, y: H - 3, 'text-anchor': x < 30 ? 'start' : x > w - 30 ? 'end' : 'middle' }, text) }));
     return i => {
       // Where the pointer is, the line stands under it; the values are those of the nearest point.
       mark.setAttribute('d', i === null ? '' : `M${pointed === id && exact !== null ? exact : X(i)} 14V${H - 18}`);
+      // The held moment keeps its mark while the pointer goes on.
+      const kept_ = held?.id === id && !held.follow ? heldAt(v) : null;
+      pin.setAttribute('d', kept_ === null ? '' : `M${X(kept_)} 14V${H - 18}`);
       // Never a second box while a list is open: the two would lie over each other.
       if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
       if (listed) {
@@ -400,15 +402,22 @@ const chart = (v, [id, title, unit, lines, top]) => {
     const w = svg.viewBox.baseVal.width; exact = Math.max(4, Math.min(w - 4, (e.clientX - m.e) / m.a));
     const i = Math.max(0, Math.min(v.n - 1, Math.round((exact - 4) / Math.max(1, w - 8) * (v.n - 1))));
     if (e.type === 'pointerdown') down = e.clientX;
+    if (e.type === 'pointerdown') mouse = e.pointerType === 'mouse';
     if (areas.length && e.type === 'pointermove' && e.pointerType !== 'mouse' && Math.abs(e.clientX - down) > 8) held = { id, t: v.start + i * v.step };
+    if (e.type === 'pointermove' && e.pointerType === 'mouse' && held?.id === id && held.follow) held.t = v.start + i * v.step;
     point(i, true);
   };
-  // A click or tap keeps the moment; a second click on it lets it go.
+  // With the mouse the first click opens the list, which follows; the next
+  // holds the moment, another lets it follow again. A finger keeps the moment
+  // and, on a wide screen, lets it go with a second tap on it.
   svg.addEventListener('click', e => {
     if (!areas.length) return;
     move(e);
-    const t = v.start + cursor * v.step;
-    hold(!narrow.matches && held?.id === id && held.t === t ? null : { id, t });
+    // A click holds the moment the list shows, not one a pixel beside it.
+    const following = mouse && held?.id === id && held.follow;
+    const t = following ? held.t : v.start + cursor * v.step;
+    if (mouse && !narrow.matches) hold({ id, t, follow: !following });
+    else hold(!narrow.matches && held?.id === id && held.t === t ? null : { id, t });
   });
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move); svg.addEventListener('pointerup', address);
   svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { pointed = ''; point(null) } });
@@ -424,6 +433,8 @@ const ranking = v => {
 };
 // Where the pointer is within its chart, in the units of that picture.
 let exact = null;
+// Whether the last press on a chart was made with a mouse.
+let mouse = false;
 const point = (i, moved) => { if (i === cursor && show === 'total' && !moved) return; const v = view(); cursor = i ?? (v ? heldAt(v) : null); for (const d of drawn) d(cursor); if (v) ranking(v) };
 // Lists the containers of a moment below a chart, or takes the list away.
 const hold = x => { held = x; if (!x) every = false; point(pointed ? cursor : null, true) };
@@ -504,6 +515,8 @@ $('rescharts').addEventListener('click', e => { const b = e.target.closest('butt
 $('bigrange').addEventListener('click', () => { load(); address() });
 try { $('scale').value = localStorage.getItem('axiom-scale') === 'full' ? 'full' : 'fit' } catch { $('scale').value = 'fit' }
 $('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value); paint() });
+try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'off' ? 'off' : 'on' } catch { $('peaks').value = 'on' }
+$('peaks').addEventListener('change', e => { keep('axiom-peaks', e.target.value); paint() });
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
 $('bigshut').addEventListener('click', () => $('bigdlg').close());
 $('bigdlg').addEventListener('close', () => { big = []; put('bigbody'); paint() });
