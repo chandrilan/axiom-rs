@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""USB disks of a Btrfs mirror that drop out, in a virtual machine (V-395).
+"""Btrfs mirrors on USB disks that go wrong, in a virtual machine (V-395, V-481).
 
 A real Debian boots with AXIOM and a mirror over dm-multipath. The disks are
 pulled and plugged, the power is cut, and afterwards each disk alone must hold
-every file whose fsync succeeded. `scripts/real-tests.sh` is for everything
-that works without a boot and without pulling disks.
+every file whose fsync succeeded. Further scenarios damage blocks of a disk,
+use up the unallocated space, replace a dead disk by the manual and defrag
+beside snapshots and a backup. `scripts/real-tests.sh` is for everything that
+works without a boot and without pulling disks.
 
 Needs root (loop mount, chroot), qemu-system-x86, qemu-utils, and /dev/kvm to
 be quick.
@@ -33,8 +35,10 @@ import urllib.request
 
 IMAGE = "debian-13-nocloud-amd64.qcow2"
 URL = "https://cloud.debian.org/images/cloud/trixie/latest/"
-SERIAL = {"a": "DISKAAA1", "b": "DISKBBB2"}
-MIB = {"a": 1500, "b": 1510}
+SERIAL = {"a": "DISKAAA1", "b": "DISKBBB2", "c": "DISKCCC3"}
+MIB = {"a": 1500, "b": 1510, "c": 1600}
+# `storage defrag` asks for 20 GiB free: sparse disks, grown by the guest.
+LARGE = {"defrag": 25000}
 # Name: whether the disk A and B are there at the first boot.
 SCENARIOS = {
     "boot": "ab",
@@ -50,6 +54,10 @@ SCENARIOS = {
     "both-long": "ab",
     "cut-a-dropped": "ab",
     "flap": "ab",
+    "damaged": "ab",
+    "full": "ab",
+    "replace": "ab",
+    "defrag": "ab",
 }
 
 CONFIG = """CONFIG_VERSION = 1
@@ -100,7 +108,7 @@ WantedBy=multi-user.target
 
 # Stand-ins: the services do not matter here, the messages are only kept.
 DOCKER = '#!/bin/sh\necho "docker $*" >> /root/docker.log\n'
-MAIL = "#!/bin/sh\ncat >> /root/mails\n"
+MAIL = '#!/bin/sh\necho "$*" >>/root/mails\ncat >>/root/mails\necho >>/root/mails\n'
 
 QUIET = """systemd-firstboot.service polkit.service e2scrub_reap.service apparmor.service systemd-networkd-wait-online.service systemd-networkd.service
 systemd-resolved.service systemd-timesyncd.service unattended-upgrades.service
@@ -114,6 +122,7 @@ word() { sed -n "s/.*\b$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
 SCENARIO=$(word scenario) PHASE=$(word phase) RANDOM=$(word seed)
 M=/mnt/data STATE=/var/lib/axiom/btrfs-rejoin LOG=/root/written
 A=/dev/mapper/QEMU_QEMU_HARDDISK_DISKAAA1-0:0 B=/dev/mapper/QEMU_QEMU_HARDDISK_DISKBBB2-0:0
+C=/dev/mapper/QEMU_QEMU_HARDDISK_DISKCCC3-0:0
 mkdir -p /var/lib/axiom; touch $LOG
 
 note() { echo "NOTE [$(cut -d. -f1 /proc/uptime)s] $*"; }
@@ -186,11 +195,34 @@ rejoin() {
   check "everything is mirrored" mirrored
 }
 
+# The monitor is quiet for ten minutes after a boot: tell it the machine is
+# older. Its messages end up in /root/mails: there is no Matrix here.
+monitor() {
+  echo "99999.00 99999.00" >/run/uptime; mount --bind /run/uptime /proc/uptime
+  : >/root/mails; axiom monitor run >/run/monitor 2>&1; umount /proc/uptime
+}
+told() { grep -qF -- "$1" /root/mails; }
+# FILES: that many files of 8 MiB, written and noted as the writer does.
+files() {
+  local f i
+  for i in $(seq $1); do
+    f=$M/g$PHASE-$(wc -l <$LOG)-$i; dd if=/dev/urandom of=$f bs=1M count=8 status=none 2>/dev/null || { rm -f $f; return 1; }
+    echo "$(md5sum <$f | cut -c1-32) $f" >>$LOG
+  done; sync
+}
+unallocated() { btrfs device usage -b $M | awk '/Unallocated:/ {n += $2} END {print n}'; }
+# The block of the manual under "A disk of a Btrfs mirror is dead".
+by_the_manual() {
+  sed -e 's/^ *sudo //' -e "s#NEW#$1#g" -e "s#DEVID#$2#g" -e "s#/mnt/data#$M#g" /root/manual.sh >/run/manual.sh
+  note "the manual: $(tr '\n' ';' </run/manual.sh)"
+  bash -e /run/manual.sh >/run/manual 2>&1 || { sed 's/^/NOTE /' /run/manual; return 1; }
+}
+
 # Each disk alone. With "nocow" also the file without checksums.
 alone() {
   stop_writer; sync; umount $M || { bad "umount"; return; }
   local disk sums=()
-  for disk in $A $B; do
+  for disk in ${DISKS:-$A $B}; do
     # Another mount of this file system (systemd, seen once in about 1500 runs)
     # can run in the same moment and makes this one busy: try again.
     local try mounted=
@@ -275,6 +307,103 @@ flap-1)
     D=$([ $((RANDOM % 2)) = 0 ] && echo a || echo b); T=$((RANDOM % 50)); note "round $i: $D away for $T s"
     pull $D; overwrite & sleep $T; plug_wait $D; wait %2; sleep 3; sed -i '/checked=/d' $STATE 2>/dev/null; rejoin
   done; no_errors; alone; done_ ;;
+damaged-1)
+  # Blocks of disk B overwritten behind the back of Btrfs (V-481).
+  start; files 40; monitor; check "the monitor is quiet about the counters" no told "error counters"
+  umount $M; dd if=/dev/urandom of=$B bs=1M seek=140 count=250 conv=notrunc,fsync status=none; mount $M || bad mount
+  : >/root/mails; axiom storage scrub >/run/scrub 2>&1; check "the scrub succeeds" test $? = 0
+  sed 's/^/NOTE /' /run/scrub
+  check "the message names the corrected errors" told "errors were corrected"
+  monitor; check "the monitor reports the counters" told "error counters of the Btrfs at $M rose"
+  axiom health accept >/run/accept 2>&1; check "health accept succeeds" test $? = 0
+  monitor; check "then the monitor is quiet about them" no told "error counters"
+  : >/root/mails; axiom storage scrub >/run/scrub 2>&1; check "a second scrub finds nothing" no told "errors were corrected"
+  check "every file is right" right $M; alone; done_ ;;
+full-1)
+  # No new chunk can be made until `storage balance` frees one (V-481).
+  start; btrfs filesystem resize 1:700m $M; btrfs filesystem resize 2:700m $M
+  files 200; sync
+  i=0; : >/run/keep
+  while read -r sum f; do i=$((i + 1)); if [ $((i % 4)) = 0 ]; then echo "$sum $f" >>/run/keep; else rm -f "$f"; fi; done <$LOG
+  cp /run/keep $LOG; sync
+  note "unallocated: $(unallocated) B"; btrfs filesystem usage -b $M | sed 's/^/NOTE /'
+  monitor; check "the monitor says that no new chunk can be made" told "can make no new chunk"
+  check "a new chunk cannot be made" test "$(unallocated)" -lt 150000000
+  : >/root/mails; axiom storage balance >/run/balance 2>&1; check "storage balance succeeds" test $? = 0
+  sed 's/^/NOTE /' /run/balance
+  check "it says that new chunks can be made again" told "it can make new chunks again"
+  check "there is room for chunks again" test "$(unallocated)" -gt 200000000
+  monitor; check "the monitor is quiet about it" no told "can make no new chunk"
+  check "writing works" files 10; check "every file is right" right $M; alone; done_ ;;
+replace-1) start; writer; sleep 5; pull b; sleep 40; stop_writer; sync; next ;;
+replace-2)
+  # Disk B is dead: the machine starts degraded and goes on (V-481).
+  until_true 90 mounted; check "it is mounted degraded" grep -q degraded <(findmnt -no OPTIONS $M)
+  writer; sleep 8; stop_writer
+  monitor; check "the monitor says that a disk is gone" told "lost device"
+  plug c; udevadm settle
+  sed -i 's/QEMU_QEMU_HARDDISK_DISKBBB2-0:0/QEMU_QEMU_HARDDISK_DISKCCC3-0:0/' /etc/multipath.conf
+  multipathd reconfigure >/dev/null; until_true 60 filled $C || bad "no mapping for the new disk"
+  devid=$(btrfs filesystem show $M | awk '/devid/ && /MISSING/ {print $2}'); devid=${devid:-2}
+  check "the manual works" by_the_manual $C $devid
+  check "it uses the mappings" no grep -q "path /dev/sd" <(btrfs filesystem show $M)
+  # The job notes the degraded mount: it balances and scrubs once more.
+  rejoin
+  monitor; check "the monitor is quiet about the disks" no told "Btrfs at $M"
+  check "every synced file is there" right $M; next ;;
+replace-3)
+  # The next boot needs nothing from anyone.
+  start; check "it is not degraded" no grep -q degraded <(findmnt -no OPTIONS $M)
+  check "all devices are there" whole
+  DISKS="$A $C" alone; done_ ;;
+defrag-1)
+  hostname vm
+  # Defrag beside snapshots and a backup (V-481). The wrappers only hold the
+  # real programs where the test wants them to overlap.
+  btrfs filesystem resize 1:max $M; btrfs filesystem resize 2:max $M
+  btrfs subvolume create $M/files >/dev/null; btrfs subvolume create $M/more >/dev/null
+  # Small extents: each block of its own.
+  for d in files more; do
+    for i in $(seq 4); do for j in $(seq 40); do dd if=/dev/urandom of=$M/$d/f$i bs=64k seek=$((j * 2)) count=1 conv=notrunc,fsync status=none; done; done
+  done; sync
+  find $M/files $M/more -type f -print0 | xargs -0 md5sum >/root/before
+  btrfs subvolume snapshot -r $M/files $M/snap >/dev/null
+  mkfs.ext4 -q /dev/vdb && mkdir -p /mnt/data-backup && mount /dev/vdb /mnt/data-backup || bad "the backup disk"
+  sed -i -e 's#^targets = .*#targets = ["/mnt/data/files"]#' -e 's#^BORG_REPO = .*#BORG_REPO = "/mnt/data-backup/server/borg"#' /etc/axiom/config.toml
+  axiom check --config >/run/config 2>&1 || sed 's/^/NOTE /' /run/config
+  mkdir -p /mnt/data-backup/server; BORG_PASSPHRASE=throwaway borg init -e repokey /mnt/data-backup/server/borg >/dev/null 2>&1 || bad "borg init"
+  cat >/usr/local/sbin/ionice <<'SH'
+#!/bin/sh
+case "$*" in *defragment*) touch /run/in-defrag; while [ -e /run/hold-defrag ]; do sleep 1; done ;; esac
+exec /usr/bin/ionice "$@"
+SH
+  cat >/usr/local/sbin/borg <<'SH'
+#!/bin/sh
+/usr/bin/borg "$@"; status=$?
+case " $* " in *" create "*) touch /run/backed-up; while [ -e /run/hold-borg ]; do sleep 1; done ;; esac
+exit $status
+SH
+  chmod 755 /usr/local/sbin/ionice /usr/local/sbin/borg
+  # A backup that runs: defrag waits for it.
+  touch /run/hold-borg; axiom backup run >/run/backup 2>&1 & backup=$!
+  until_true 240 test -e /run/backed-up || { bad "no backup"; sed 's/^/NOTE /' /run/backup; }
+  axiom storage defrag >/run/waits 2>&1; check "beside a backup defrag waits" grep -q "storage defrag: not now" /run/waits
+  rm /run/hold-borg; wait $backup; check "the backup succeeds" test $? = 0; tail -n 5 /run/backup | sed 's/^/NOTE /'
+  # A defrag that runs when a backup starts: it ends its folder, then stops.
+  rm -f /run/backed-up; touch /run/hold-defrag /run/hold-borg
+  axiom storage defrag >/run/first 2>&1 & defrag=$!
+  until_true 60 test -e /run/in-defrag || bad "defrag does not start"
+  axiom backup run >/run/backup2 2>&1 & backup=$!
+  sleep 5; rm /run/hold-defrag; wait $defrag; sed 's/^/NOTE /' /run/first
+  check "defrag stops for the backup" grep -q "storage defrag: stopped" /run/first
+  check "the unfinished pass is noted" test -s /var/lib/axiom/defrag-left
+  rm /run/hold-borg; wait $backup; check "the backup beside the defrag succeeds" test $? = 0
+  axiom storage defrag >/run/second 2>&1; check "defrag goes on and ends" test $? = 0; sed 's/^/NOTE /' /run/second
+  check "nothing is left of the pass" no test -e /var/lib/axiom/defrag-left
+  check "no file changed" md5sum --quiet -c /root/before
+  check "the snapshot is as it was" test "$(cd $M/snap && md5sum f* )" = "$(sed -n "s#  $M/files/#  #p" /root/before)"
+  check "the repository is sound" env BORG_PASSPHRASE=throwaway borg check /mnt/data-backup/server/borg
+  check "the error counters are at 0" counters; done_ ;;
 *) bad "no scenario $SCENARIO-$PHASE"; done_ ;;
 esac
 """
@@ -343,7 +472,7 @@ class Mounted:
         self.write("usr/sbin/policy-rc.d", "#!/bin/sh\nexit 101\n", 0o755)
         env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
         sh("chroot", self.dir, "apt-get", "update", "-qq", env=env)
-        install = "apt-get install -y -qq --no-install-recommends multipath-tools btrfs-progs"
+        install = "apt-get install -y -qq --no-install-recommends multipath-tools btrfs-progs borgbackup"
         sh("chroot", self.dir, *install.split(), env=env, stdout=subprocess.DEVNULL)
         os.remove(f"{self.dir}/usr/sbin/policy-rc.d")
         os.rename(resolv + ".kept", resolv)
@@ -365,6 +494,14 @@ def udev_rules():
     for name in ("59-axiom-multipath-usb.rules", "65-axiom-btrfs-superblocks.rules"):
         with open(os.path.join(os.path.dirname(__file__), "../assets/udev", name), encoding="utf-8") as file:
             yield name, file.read()
+
+
+def replace_commands():
+    """The commands of the manual for a dead disk."""
+    manual = os.path.join(os.path.dirname(__file__), "../docs/operations.md")
+    with open(manual, encoding="utf-8") as file:
+        block = re.search(r"## A disk of a Btrfs mirror is dead.*?```\n(.*?)```", file.read(), re.S)
+    return block.group(1)
 
 
 def mount_unit():
@@ -394,6 +531,7 @@ def install(image, work, axiom, packages):
         root.write("etc/systemd/system/guest.service", GUEST_UNIT)
         root.write("etc/systemd/system/docker.service", DOCKER_UNIT)
         root.write("root/guest.sh", GUEST, 0o755)
+        root.write("root/manual.sh", replace_commands())
         for name in ("mnt/data", "mnt/one"):
             os.makedirs(f"{root.dir}/{name}", exist_ok=True)
         for unit in QUIET:
@@ -449,6 +587,8 @@ class Machine:
         command += ["-drive", f"if=virtio,file={self.path('.qcow2')},format=qcow2,cache=unsafe"]
         command += ["-monitor", f"unix:{self.socket},server,nowait", "-device", "qemu-xhci,id=x"]
         command += ["-serial", f"file:{self.path('')}-{phase}.console", "-serial", "stdio"]
+        if self.scenario == "defrag":
+            command += ["-drive", f"if=virtio,file={self.path('backup.img')},format=raw,cache=unsafe"]
         for disk in sorted(self.there):
             drive, device = self.drive(disk)
             command += ["-drive", drive, "-device", device]
@@ -513,6 +653,14 @@ class Machine:
         if clean:
             for end in (".qcow2", "a.img", "b.img"):
                 sh("cp", "--sparse=always", clean.path(end), self.path(end))
+            if size := LARGE.get(self.scenario):
+                for disk in "ab":
+                    os.truncate(self.path(f"{disk}.img"), size << 20)
+                with open(self.path("backup.img"), "wb") as file:
+                    file.truncate(1 << 30)
+            if self.scenario == "replace":
+                with open(self.path("c.img"), "wb") as file:
+                    file.truncate(MIB["c"] << 20)
         started = time.time()
         with open(self.path(".log"), "w", encoding="utf-8") as log:
             for phase in range(1, 9):
@@ -532,8 +680,8 @@ class Machine:
                 print("".join(f"      {line}" for line in log.readlines()[-60:]), flush=True)
         else:
             print(f"ok    {self.scenario} (seed {self.seed}): {self.oks} checks, {time.time() - started:.0f} s", flush=True)
-            for end in (".qcow2", "a.img", "b.img"):
-                if clean:
+            for end in (".qcow2", "a.img", "b.img", "c.img", "backup.img"):
+                if clean and os.path.exists(self.path(end)):
                     os.remove(self.path(end))
         return not self.fails
 
@@ -567,7 +715,7 @@ def main():
 
     clean = Machine(work, "clean", "setup", 1, 400)
     sh("qemu-img", "create", "-q", "-f", "qcow2", "-b", system, "-F", "raw", clean.path(".qcow2"))
-    for disk, size in MIB.items():
+    for disk, size in ((d, MIB[d]) for d in "ab"):
         with open(clean.path(f"{disk}.img"), "wb") as file:
             file.truncate(size << 20)
     if not clean.run():

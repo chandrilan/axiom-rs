@@ -257,6 +257,25 @@ A USB disk that drops out comes back under another name, and a mounted Btrfs doe
 
 A disk that was missing at boot is not taken up by the mapping alone: the job `btrfs-rejoin` stops the services for a moment and mounts again. Files with `chattr +C` have no checksum and can stay old on a disk that was away for longer. The monitor reports a USB disk that is used directly although `/etc/multipath.conf` is there.
 
+## A disk of a Btrfs mirror is dead
+
+The services keep running on the other disk; after a restart it is mounted `degraded`. The new disk must be at least as large as the dead one. It is tested with this text in a virtual machine (`scripts/disk-tests.py`, scenario `replace`).
+
+1. `sudo btrfs filesystem show /mnt/data` names the missing disk: `devid N` marked `MISSING`, or `*** Some devices missing` (then the number that is not listed).
+2. Connect the new disk. With USB disks on `dm-multipath`: read its name as in step 4 above, put it in place of the dead one's line in `/etc/multipath.conf`, then `sudo multipathd reconfigure`; `sudo multipath -ll` shows its mapping. `NEW` below is that mapping (`/dev/mapper/…`), else the disk (`/dev/sdX`).
+3. With `DEVID` from step 1. **`wipefs` destroys what is on `NEW`: check the name twice.**
+
+   ```
+   sudo wipefs -a NEW
+   sudo btrfs replace start -B -r DEVID NEW /mnt/data
+   sudo btrfs filesystem resize DEVID:max /mnt/data
+   sudo btrfs balance start -dconvert=raid1,soft -mconvert=raid1,soft /mnt/data
+   sudo btrfs scrub start -B /mnt/data
+   sudo axiom health accept
+   ```
+
+   The balance mirrors what was written while only one disk was there. `/etc/fstab` stays as it is: it names the file system, not the disk.
+
 ## Retention of the backups
 
 AXIOM alone decides what stays: `BACKUP_KEEP_DAILY` (30) and `BACKUP_KEEP_MONTHLY` (6). The archives of AXIOM and of AIO lie in the same repository, count as one backup state and expire together (`borg delete`, then `borg compact`). To keep AIO from cleaning up on its own, set `BORG_APPEND_ONLY=true` on the master container: AIO then only adds archives and runs neither `prune` nor `compact` (AIO source, `Containers/borgbackup/backupscript.sh`, checked 2026-12-19). `axiom check` warns while this is missing and AIO's own rule (default: 7 days, weekly, monthly) keeps less than AXIOM's. On the server:
@@ -343,7 +362,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | "history database: database is locked" in the log, runs missing in the history (up to 0.31.0) | Every start wrote to the database and gave up after 5 s on a busy disk (defrag, scrub). Fixed in 0.32.0; the events lost then stay lost. |
 | The map says "NaN errors" at a mirror (up to 0.32.0) | A scrub found something and the page read its error summary as a number; the disks were not affected by it. Fixed after 0.32.0; the values are under the mirror and in `btrfs scrub status` |
 | "job NAME ended with exit code N (…): …" | The reason stands after the colon; without one see `job:<name>` below. A job that met an invalid `config.toml` is started again once the file is valid, within its catch-up window; after that the message says that the run is lost. A start that finds another run at work ends quietly (by hand: exit code 75) |
-| "the Btrfs at M lost device N" | Check disk, cable and power. The services keep running on the other disk. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart. USB disks: with "USB disks of a Btrfs mirror" above a dropout needs no unmount |
+| "the Btrfs at M lost device N" | Check disk, cable and power. The services keep running on the other disk. It is taken up again only after an unmount: by hand, by a restart, or by itself with `BTRFS_REJOIN = true` (see `axiom storage rejoin --dry-run`). The system disk needs a restart. USB disks: with "USB disks of a Btrfs mirror" above a dropout needs no unmount. Dead: "A disk of a Btrfs mirror is dead" |
 | `axiom setup` fails at `enable --now axiom-mount.service`, or `axiom storage mount/scrub/rejoin` "does not exist on this machine" | A fault of 0.19.0 on a server. Update to 0.19.1, then `sudo axiom setup --enable-timers` once more |
 | Services are not up after the night | `axiom status`, then `axiom boot recover`; incident and evidence are in the state directory |
 | The web cockpit answers 502 or "data stands still" | `sudo axiom schedule web`, `systemctl status axiom-gate.socket axiom-gate.service`; without a secret (`sudo axiom web enroll`) the second lock does not start and the page stays closed. Is the clock of the phone right, if no code is accepted? |

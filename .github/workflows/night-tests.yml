@@ -1,0 +1,43 @@
+# A "bad night" with the real programs (V-480): the whole night with jobs and
+# monitor beside it on a busy disk, then with one disturbance each. It takes
+# long, so weekly, after a change of the scenario and by hand.
+name: night tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/night-tests.sh
+      - scripts/test-lib.sh
+      - .github/workflows/night-tests.yml
+  schedule:
+    - cron: "41 2 * * 5"
+
+permissions:
+  contents: read
+
+jobs:
+  nights:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache of the dependencies (the compiled ones too)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: night-tests-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: night-tests-${{ runner.os }}-
+      - name: Programs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq borgbackup rsync btrfs-progs
+          docker compose version && borg --version
+      - name: Build
+        run: cargo build --release --locked
+      - name: Nights
+        run: sudo AXIOM_REAL_TESTS=throwaway-machine scripts/night-tests.sh target/release/axiom

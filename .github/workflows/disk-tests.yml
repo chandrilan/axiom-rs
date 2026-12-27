@@ -1,5 +1,6 @@
-# USB disks of a Btrfs mirror that drop out, in a virtual machine with a real
-# Debian (V-395): disks are pulled, the power is cut, disks are missing at boot.
+# Btrfs mirrors on USB disks in a virtual machine with a real Debian: disks are
+# pulled, the power is cut, disks are missing at boot (V-395); blocks are
+# damaged, no chunk is left, a dead disk is replaced, defrag runs (V-481).
 # Every scenario once after a change of the code behind it and weekly; by hand
 # for as long as wanted, with random times and one seed per machine.
 name: disk tests
@@ -24,6 +25,10 @@ on:
       - src/superblocks.rs
       - assets/udev/**
       - src/pi/scrub.rs
+      - src/pi/balance.rs
+      - src/defrag.rs
+      - src/monitor/checks/btrfs.rs
+      - docs/operations.md
       - src/units.rs
       - scripts/disk-tests.py
       - .github/workflows/disk-tests.yml
