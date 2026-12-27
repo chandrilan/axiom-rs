@@ -14,6 +14,7 @@ pub mod cli;
 pub mod config;
 pub mod coverage;
 pub mod defer;
+pub mod defrag;
 pub mod diagnose;
 pub mod dockerps;
 pub mod dryrun;

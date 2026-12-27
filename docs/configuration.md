@@ -66,7 +66,7 @@ sudo axiom nightly --dry-run      # changes nothing
 | `BORG_REPO`, `BORG_PASSPHRASE` (secret) | `service-node` only: local Borg repository and its passphrase |
 | `OFFSITE_TARGET` | `storage-node` only: account and server the Pi pulls the backup from (`user@server`) |
 
-**Roles:** `service-node` runs services, maintenance, monitor and backup of the machine (nightly run, Borg check …). `storage-node` keeps the second copy and checks the disks (`storage-pull`, `storage-scrub`, `disk-check`); `storage-scrub` also runs on a `service-node` and does nothing without a Btrfs. The role decides which keys are required, which jobs run by default, which timers exist and what `axiom check` and `axiom status` show; it never changes how a job works.
+**Roles:** `service-node` runs services, maintenance, monitor and backup of the machine (nightly run, Borg check …). `storage-node` keeps the second copy and checks the disks (`storage-pull`, `storage-scrub`, `disk-check`); `storage-scrub` and `storage-defrag` also run on a `service-node` and do nothing without a Btrfs. The role decides which keys are required, which jobs run by default, which timers exist and what `axiom check` and `axiom status` show; it never changes how a job works.
 
 ## Message channels
 

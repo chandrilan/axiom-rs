@@ -512,6 +512,7 @@ job recovery-check boot recover
 job borg-check backup check
 job storage-pull storage pull
 job storage-scrub storage scrub
+job storage-defrag storage defrag
 job btrfs-rejoin storage rejoin
 # Failed units of the runner itself would block the updates.
 systemctl reset-failed

@@ -193,6 +193,44 @@ impl<'a> Layout<'a> {
             .collect())
     }
 
+    /// Every subvolume of the file system `uuid` that can be reached and is no
+    /// snapshot, once each: a command that stays inside one subvolume sees
+    /// every file this way (V-462). What is mounted counts even if it was
+    /// made as a snapshot, as a restored system is.
+    ///
+    /// # Errors
+    /// A subvolume cannot be listed.
+    pub fn subvolume_folders(&self, uuid: &str) -> Result<Vec<PathBuf>, String> {
+        let (mut folders, mut seen) = (Vec::new(), Vec::new());
+        let own = |m: &&Mount| m.fstype == "btrfs" && m.uuid == uuid && !is_snapshot(&m.target);
+        for mount in self.mounts.iter().filter(own) {
+            let target = mount.target.display().to_string();
+            let args = ["subvolume", "list", "-a", "-s", &target];
+            let snapshots: Vec<PathBuf> = run(self.runner, "btrfs", &args)?
+                .lines()
+                .filter_map(|line| line.split_once(" path "))
+                .map(|(_, p)| PathBuf::from(p.strip_prefix("<FS_TREE>/").unwrap_or(p)))
+                .collect();
+            let mut add = |inside: PathBuf, at: PathBuf| {
+                if !seen.contains(&inside) {
+                    seen.push(inside);
+                    folders.push(at);
+                }
+            };
+            add(mount.root.clone(), mount.target.clone());
+            for at in self.nested(&mount.target)? {
+                let Ok(rest) = at.strip_prefix(&mount.target) else {
+                    continue;
+                };
+                let inside = mount.root.join(rest);
+                if !snapshots.contains(&inside) && !self.mounts.iter().any(|m| m.target == at) {
+                    add(inside, at);
+                }
+            }
+        }
+        Ok(folders)
+    }
+
     /// What `path` is made of, as a snapshot shows it.
     ///
     /// # Errors

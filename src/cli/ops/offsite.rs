@@ -82,7 +82,11 @@ pub(in crate::cli) fn storage(
     };
     let roles = services.config.roles();
     let storage_node = roles.has(crate::roles::Role::Storage);
-    if !matches!(command, "disk-check" | "scrub" | "rejoin" | "mount") && !storage_node {
+    if !matches!(
+        command,
+        "disk-check" | "scrub" | "rejoin" | "mount" | "defrag"
+    ) && !storage_node
+    {
         let _ = writeln!(
             err,
             "axiom: ERROR: storage {command} needs the role storage-node; this machine has: {roles}."
@@ -248,6 +252,13 @@ pub(in crate::cli) fn storage(
             let _ = writeln!(err, "axiom: ERROR: storage rejoin takes only --dry-run.");
             2
         }
+        "defrag" if rest.is_empty() || rest == ["--dry-run"] => {
+            defrag(&services, paths, !rest.is_empty(), &say)
+        }
+        "defrag" => {
+            let _ = writeln!(err, "axiom: ERROR: storage defrag takes only --dry-run.");
+            2
+        }
         "mount" if rest.is_empty() => mount_missing(&services, paths, clock, &say),
         "accept" => {
             crate::monitor::checks::accept_disk_values(paths);
@@ -262,6 +273,48 @@ pub(in crate::cli) fn storage(
         crate::log::note_error(&crate::redact::Redactor::new().apply(&reason.borrow()));
     }
     code
+}
+
+/// `axiom storage defrag [--dry-run]` (V-462). It waits for maintenance to
+/// end; the tick tries a deferred run again.
+fn defrag(services: &super::Services, paths: &Paths, dry: bool, say: &dyn Fn(&str)) -> i32 {
+    let locks = match Locks::open(paths.lock_dir()) {
+        Ok(locks) => locks,
+        Err(error) => {
+            say(error.message());
+            return i32::from(error.exit_code());
+        }
+    };
+    let Ok(Some(_own)) = locks.acquire(
+        "storage-defrag",
+        crate::lock::Mode::Exclusive,
+        std::time::Duration::ZERO,
+    ) else {
+        say("storage defrag: another run is still active; this start does nothing.");
+        return crate::pi::EXIT_BUSY;
+    };
+    let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
+    if !dry && let Some(reason) = busy() {
+        let tick = std::env::var("AXIOM_TICK_JOB").ok();
+        let new_slot = std::env::var_os("AXIOM_TICK_NEW_SLOT").is_some();
+        let now = Timestamp::now().as_second();
+        let _ = crate::defer::mark(paths, "storage-defrag", tick.as_deref(), new_slot, now);
+        say(&format!("storage defrag: not now, {reason}."));
+        return 0;
+    }
+    let chosen = services
+        .config
+        .text("BTRFS_MOUNTS")
+        .filter(|v| !v.is_empty());
+    let now = || Timestamp::now().as_second();
+    crate::defrag::Defrag {
+        runner: services.runner.as_ref(),
+        root: paths.root(),
+        clock: &now,
+        say,
+        busy: &busy,
+    }
+    .run(chosen, dry)
 }
 
 /// `axiom storage mount`: run by `axiom-mount.service` before Docker.

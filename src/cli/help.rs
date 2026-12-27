@@ -358,6 +358,10 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             ("scrub --dry-run", "Show what the scrub would do"),
             (
+                "defrag [--dry-run]",
+                "Defragment every Btrfs, only with 30 % free space"
+            ),
+            (
                 "rejoin [--dry-run]",
                 "Take up a Btrfs device that is back (BTRFS_REJOIN)"
             ),
@@ -597,7 +601,10 @@ pub(super) fn refusal(words: &[&str], roles: crate::roles::Roles) -> Option<Stri
     let name = *words.first()?;
     // The server checks, mounts and rejoins its own Btrfs with these, though
     // the group belongs to the Pi (V-378, V-379).
-    if matches!(words, ["storage", "scrub" | "rejoin" | "mount", ..]) {
+    if matches!(
+        words,
+        ["storage", "scrub" | "rejoin" | "mount" | "defrag", ..]
+    ) {
         return None;
     }
     let command = find(name)?;

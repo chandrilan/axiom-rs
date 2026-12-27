@@ -632,6 +632,7 @@ pub const LOCKS: &[(&str, &str)] = &[
     ("offsite-pull", "Pi: one pull at a time"),
     ("offsite-scrub", "Pi: one scrub at a time"),
     ("offsite-disk-check", "Pi: one disk check at a time"),
+    ("storage-defrag", "one defragment run at a time (V-462)"),
 ];
 
 /// State files of features that are gone: nothing reads them any more, so

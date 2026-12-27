@@ -61,7 +61,7 @@ A system installed directly into the top level of the Btrfs has no subvolume to 
 
 ## Raspberry Pi
 
-The same binary for `aarch64`, used the same way: `axiom setup`, `config.toml` with `ROLES = ["storage-node"]` and `OFFSITE_TARGET`, a [message channel](configuration.md#message-channels), then `axiom setup --enable-timers`. The tick starts `storage-pull` (every 5 minutes), `storage-scrub` (on the 1st at 06:00) and `storage-apt` (06:00, apt updates without reboot; switch Debian's own updater off afterwards: `sudo systemctl disable --now unattended-upgrades.service apt-daily-upgrade.timer`; `axiom check` warns while one of them is on). After a reboot, `disk-check --boot` reports the last state before it. The monitor also watches the backup disk; there is no nightly run on the Pi. It needs no open ports and never reboots on its own.
+The same binary for `aarch64`, used the same way: `axiom setup`, `config.toml` with `ROLES = ["storage-node"]` and `OFFSITE_TARGET`, a [message channel](configuration.md#message-channels), then `axiom setup --enable-timers`. The tick starts `storage-pull` (every 5 minutes), `storage-scrub` (on the 1st at 06:00), `storage-defrag` (15 April and October) and `storage-apt` (06:00, apt updates without reboot; switch Debian's own updater off afterwards: `sudo systemctl disable --now unattended-upgrades.service apt-daily-upgrade.timer`; `axiom check` warns while one of them is on). After a reboot, `disk-check --boot` reports the last state before it. The monitor also watches the backup disk; there is no nightly run on the Pi. It needs no open ports and never reboots on its own.
 
 ## Updating
 

@@ -437,8 +437,12 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["storage", "pull" | "scrub" | "rejoin" | "mount"]
-        | ["storage", "pull" | "scrub" | "rejoin", "--dry-run"]
+        ["storage", "pull" | "scrub" | "rejoin" | "mount" | "defrag"]
+        | [
+            "storage",
+            "pull" | "scrub" | "rejoin" | "defrag",
+            "--dry-run",
+        ]
         | ["disk-check", "--boot"] => {
             if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
                 let _ = writeln!(err, "axiom: ERROR: This operation must be run as root.");
@@ -530,7 +534,7 @@ pub(super) fn dispatch(
         ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
         ["history"] | ["history", "status"] => history_status(paths, owner, clock, out, err),
         // The job names of `axiom schedule` are no commands; say what is meant.
-        [job @ ("storage-pull" | "storage-scrub")] => {
+        [job @ ("storage-pull" | "storage-scrub" | "storage-defrag")] => {
             let command = job.replacen('-', " ", 1);
             let _ = writeln!(
                 err,
