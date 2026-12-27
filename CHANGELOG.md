@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.30.0 (2026-12-27)
+
 ### Before the update
 
 - Run `sudo axiom setup` after the update: it renames `timeshift-excludes.list` to `rollback-keep.list`. The Timeshift package and its old snapshots can be removed by hand (V-389).
