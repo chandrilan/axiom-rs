@@ -66,6 +66,7 @@ pub mod stateformat;
 pub mod stateview;
 pub mod storage;
 pub mod streak;
+pub mod superblocks;
 pub mod systemdisk;
 pub mod systemsnap;
 pub mod tick;

@@ -1,0 +1,3 @@
+# Written by "axiom setup" (V-466). Compares the superblocks of a Btrfs mirror
+# before it is mounted: the mount of the last device waits for its event.
+ACTION!="remove", SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="btrfs", ENV{ID_FS_UUID}=="?*", RUN+="/usr/local/bin/axiom storage superblocks $env{ID_FS_UUID}"

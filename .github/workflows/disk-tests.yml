@@ -21,6 +21,8 @@ on:
     paths:
       - src/btrfs.rs
       - src/rejoin.rs
+      - src/superblocks.rs
+      - assets/udev/**
       - src/pi/scrub.rs
       - src/units.rs
       - scripts/disk-tests.py

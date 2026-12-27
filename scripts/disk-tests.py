@@ -48,6 +48,7 @@ SCENARIOS = {
     "during-scrub": "ab",
     "both": "ab",
     "both-long": "ab",
+    "cut-a-dropped": "ab",
     "flap": "ab",
 }
 
@@ -222,6 +223,7 @@ setup-1)
   check "the configuration is valid" axiom check --config
   done_ ;;
 boot-[123])
+  check "no disagreement of the disks is reported" no compgen -G "/run/axiom/superblocks-*"
   start; check "axiom-mount.service succeeded" no systemctl is-failed -q axiom-mount.service
   check "all devices are there" whole
   [ $PHASE = 3 ] || next; alone nocow; done_ ;;
@@ -252,6 +254,14 @@ during-scrub-1)
 both-1) start; writer; sleep 2; pull a; pull b; sleep $((RANDOM % 8)); plug_wait a; plug_wait b; sleep 3; no_errors; check "nothing was missed" counters; alone nocow; done_ ;;
 both-long-1) start; writer; sleep 2; pull a; pull b; sleep 45; plug_wait a; plug_wait b; sleep 5; host cut; sleep 1000 ;;
 both-long-2) start; check "every synced file is there" right $M; rejoin; alone; done_ ;;
+cut-a-dropped-1)
+  # The fsync of V-464: devid 1 refuses it, devid 2 takes it, no commit follows.
+  start; mount -o remount,commit=300 $M; echo old >$M/last; sync -f $M; pull a
+  check "the fsync succeeds" dd if=/etc/os-release of=$M/last conv=fsync status=none
+  host plugged-cut a; sleep 1000 ;;
+cut-a-dropped-2)
+  check "the disagreement of the disks is reported" compgen -G "/run/axiom/superblocks-*"
+  start; note "the fsynced file is $(cmp -s /etc/os-release $M/last && echo there || echo "lost (V-464)")"; done_ ;;
 flap-1)
   start; writer
   for i in $(seq 6); do
@@ -343,11 +353,11 @@ def multipath_conf():
     return text
 
 
-def udev_rule():
-    """The one `axiom setup` writes."""
-    name = "59-axiom-multipath-usb.rules"
-    with open(os.path.join(os.path.dirname(__file__), "../assets/udev", name), encoding="utf-8") as file:
-        return name, file.read()
+def udev_rules():
+    """Those `axiom setup` writes."""
+    for name in ("59-axiom-multipath-usb.rules", "65-axiom-btrfs-superblocks.rules"):
+        with open(os.path.join(os.path.dirname(__file__), "../assets/udev", name), encoding="utf-8") as file:
+            yield name, file.read()
 
 
 def mount_unit():
@@ -366,8 +376,8 @@ def install(image, work, axiom, packages):
         # and undoes the masks below.
         root.write("etc/machine-id", "0123456789abcdef0123456789abcdef\n", 0o444)
         root.write("etc/multipath.conf", multipath_conf())
-        name, rule = udev_rule()
-        root.write(f"etc/udev/rules.d/{name}", rule)
+        for name, rule in udev_rules():
+            root.write(f"etc/udev/rules.d/{name}", rule)
         root.write("etc/axiom/config.toml", CONFIG, 0o600)
         root.write("etc/axiom/secrets.toml", 'BORG_PASSPHRASE = "throwaway"\nMATRIX_TOKEN = "throwaway"\n', 0o600)
         root.write("opt/docker/web/compose.yml", "services:\n  web:\n    image: x\n")

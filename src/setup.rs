@@ -23,6 +23,40 @@ const SERIAL_RULE: &str = include_str!("../assets/udev/59-axiom-usb-serial.rules
 const SERIAL_RULE_FILE: &str = "etc/udev/rules.d/59-axiom-usb-serial.rules";
 const ATA_ID: &str = "/usr/lib/udev/ata_id";
 
+/// Compares the superblocks of a mirror before its mount (V-466).
+const SUPERBLOCK_RULE: &str = include_str!("../assets/udev/65-axiom-btrfs-superblocks.rules");
+const SUPERBLOCK_RULE_FILE: &str = "etc/udev/rules.d/65-axiom-btrfs-superblocks.rules";
+
+#[must_use]
+pub fn superblock_rule_missing(paths: &Paths) -> bool {
+    !fs::read_to_string(paths.root().join(SUPERBLOCK_RULE_FILE))
+        .is_ok_and(|text| text == SUPERBLOCK_RULE)
+}
+
+/// Writes it where it is missing; `true` if udev has to read its rules again.
+///
+/// # Errors
+/// The file cannot be written.
+pub fn write_superblock_rule(paths: &Paths, logger: &Logger) -> Result<bool> {
+    if !superblock_rule_missing(paths) {
+        return Ok(false);
+    }
+    let why = "a mirror whose disks disagree is noticed before the mount";
+    write_rule(paths, logger, SUPERBLOCK_RULE_FILE, SUPERBLOCK_RULE, why)?;
+    Ok(true)
+}
+
+/// The kernel command line has no `panic=`, so a panic, in the initramfs too,
+/// stops the machine until someone switches it off (V-465).
+#[must_use]
+pub fn stays_after_panic(paths: &Paths) -> bool {
+    fs::read_to_string(paths.root().join("proc/cmdline")).is_ok_and(|line| {
+        !line
+            .split_whitespace()
+            .any(|w| w.strip_prefix("panic=").is_some_and(|v| v != "0"))
+    })
+}
+
 fn multipath_conf(paths: &Paths) -> String {
     fs::read_to_string(paths.root().join("etc/multipath.conf")).unwrap_or_default()
 }

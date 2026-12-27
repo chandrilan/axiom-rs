@@ -437,6 +437,20 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
+        // From udev, before anything is mounted: no configuration, no log.
+        ["storage", "superblocks", uuid] => {
+            if owner == OwnerCheck::Root && !rustix::process::geteuid().is_root() {
+                let _ = writeln!(err, "axiom: ERROR: This operation must be run as root.");
+                return 2;
+            }
+            match crate::superblocks::record(paths, uuid) {
+                Ok(()) => 0,
+                Err(error) => {
+                    let _ = writeln!(err, "axiom: ERROR: {error}.");
+                    1
+                }
+            }
+        }
         [
             "storage",
             "pull" | "scrub" | "rejoin" | "mount" | "defrag" | "snapshot",

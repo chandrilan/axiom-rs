@@ -4,6 +4,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- Run `sudo axiom setup` after the update: it writes the udev rule that compares the disks of a mirror (V-466).
+
+### New
+
+- **Storage / Monitor:** before a Btrfs mirror is mounted, its superblocks are compared; disks with the same generation and a different log are reported, as files saved just before the last crash may be gone (V-466, V-464).
+- **Boot:** `axiom check` warns while the kernel command line has no `panic=` (V-465).
+
 ## 0.30.0 (2026-12-27)
 
 ### Before the update

@@ -26,8 +26,17 @@ pub(in crate::cli) fn setup(
     crate::setup::setup(paths, &logger, &locks, owner, role)?;
     let roles = crate::roles::Roles::read(paths);
     let runner = SystemRunner::with_path(PRODUCTION_PATH);
+    let superblocks = crate::setup::write_superblock_rule(paths, &logger)?;
     if crate::setup::write_usb_rules(paths, &runner, &logger)? {
         take_up_usb_rule(&logger);
+    } else if superblocks {
+        // Only for the disks, not for the initramfs.
+        let args = ["control", "--reload"];
+        let command =
+            crate::exec::Command::new("udevadm", &args, std::time::Duration::from_mins(1));
+        if !crate::exec::Runner::run(&runner, &command).is_ok_and(|out| out.success()) {
+            logger.warn("\"udevadm control --reload\" failed; run it by hand.");
+        }
     }
     if enable_timers {
         crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
@@ -135,6 +144,12 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     }
     for name in crate::setup::unknown_multipath_names(paths, services.runner.as_ref()) {
         services.logger.warn(&format!("/etc/multipath.conf names the disk \"{name}\", but no connected disk has that name: it gets no mapping. Read the names once the udev rule is there (\"USB disks of a Btrfs mirror\" in docs/operations.md)."));
+    }
+    if crate::setup::superblock_rule_missing(paths) {
+        services.logger.warn("The udev rule that compares the disks of a Btrfs mirror before its mount is missing: \"sudo axiom setup\" writes it.");
+    }
+    if crate::setup::stays_after_panic(paths) {
+        services.logger.warn("The kernel command line has no \"panic=\": after a kernel panic the machine stands until it is switched off and on (\"Common problems\" in docs/operations.md).");
     }
     if crate::setup::usb_rule_missing(paths) {
         services.logger.warn("/etc/multipath.conf allows USB disks, but the udev rule for them is missing: a boot can mount the raw disks instead of the mappings. \"sudo axiom setup\" writes it.");

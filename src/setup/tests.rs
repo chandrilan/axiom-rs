@@ -474,3 +474,17 @@ fn a_name_in_multipath_conf_that_no_disk_has_is_named() {
         ["ST_OLD"]
     );
 }
+
+#[test]
+fn only_a_command_line_with_panic_lets_a_panic_restart() {
+    let bench = Bench::new();
+    assert!(!stays_after_panic(&bench.paths));
+    for (line, stays) in [
+        ("root=/dev/sda1 quiet", true),
+        ("root=/dev/sda1 panic=0", true),
+        ("root=/dev/sda1 panic=30 quiet", false),
+    ] {
+        bench.write("proc/cmdline", line);
+        assert_eq!(stays_after_panic(&bench.paths), stays, "{line}");
+    }
+}

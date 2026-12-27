@@ -113,6 +113,16 @@ fn check(
         )
     });
 
+    out.push(match crate::superblocks::found(&ctx.paths, &fs.uuid) {
+        None => CheckResult::ok(&key("superblocks")),
+        Some(finding) => CheckResult::fail_now(
+            &key("superblocks"),
+            &format!(
+                "before the Btrfs at {mount} was mounted, {finding}: files saved just before the last power cut or crash may be missing or old; check them, or get them from the backup"
+            ),
+        ),
+    });
+
     out.extend(space(ctx, mount, &key("space")));
 
     let sum: u64 = devices.iter().map(|d| d.errors).sum();

@@ -372,6 +372,10 @@ pub(super) const COMMANDS: &[Command] = &[
             (
                 "mount",
                 "Mount a missing Btrfs, if need be degraded (run at boot)"
+            ),
+            (
+                "superblocks UUID",
+                "Compare the superblocks of a Btrfs mirror before its mount (run by udev)"
             )
         ],
         ["sudo axiom storage pull"]
@@ -609,7 +613,7 @@ pub(super) fn refusal(words: &[&str], roles: crate::roles::Roles) -> Option<Stri
         words,
         [
             "storage",
-            "scrub" | "rejoin" | "mount" | "defrag" | "snapshot",
+            "scrub" | "rejoin" | "mount" | "superblocks" | "defrag" | "snapshot",
             ..
         ]
     ) {
