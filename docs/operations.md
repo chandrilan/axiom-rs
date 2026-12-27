@@ -328,6 +328,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
+| Every website shows the maintenance page while only one service is stopped (up to 0.29.0) | Fixed in 0.30.0. At once: `sudo docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile` (with the name of your Caddy container). |
 | All services are down while the backup runs (0.29.0, "No snapshot" or no start after the snapshot) | A night with a pull counted every group as updated; fixed in 0.30.0: `sudo axiom self-update`. The running backup starts each group again after its archive. |
 | The machine does not come back after a boot; the screen shows "Kernel panic", for example after `run-init: nuking initramfs contents` | Switch it off and on. So that it restarts by itself: add `panic=30` to `GRUB_CMDLINE_LINUX` in `/etc/default/grub` and run `sudo update-grub` (Raspberry Pi: append it to the line in `/boot/firmware/cmdline.txt`). The initramfs then restarts on its own errors too instead of giving a shell. |
 | "before the Btrfs at … was mounted, devid … had the same generation … and a different log" | A disk refused writes just before a power cut or crash, and the file system was mounted from the older state (V-464). Check the files saved in those minutes, or get them from the backup. The message stays until the next restart. |

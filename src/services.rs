@@ -173,7 +173,13 @@ impl<'a> Managed<'a> {
         }
         let kept = |file: &str| stay.contains(&project_name(file));
         let others = todo.iter().any(|f| !kept(f));
-        let served = others && crate::maintenance::on(self.env, (self.clock)(), true);
+        let stopping: Vec<String> = todo
+            .iter()
+            .filter(|f| !kept(f))
+            .map(|f| project_name(f))
+            .collect();
+        let served =
+            others && crate::maintenance::on(self.env, (self.clock)(), true, Some(&stopping));
         if self.keep_proxy && (served || !others) {
             todo.retain(|file| {
                 if !kept(file) {

@@ -134,7 +134,7 @@ pub(in crate::cli) fn switch(
                 let mut reversed: Vec<String> = compose.iter().rev().cloned().collect();
                 // V-415: the proxy stays to say that the server is stopped.
                 if let Some(proxy) = crate::maintenance::proxy_project(env)
-                    && crate::maintenance::on(env, now(), false)
+                    && crate::maintenance::on(env, now(), false, None)
                 {
                     reversed.retain(|file| crate::services::project_name(file) != proxy);
                     lines.push(format!(

@@ -1,6 +1,6 @@
-//! The maintenance page (V-415): while AXIOM holds the services down, the
-//! proxy (Caddy) answers every site with 503 and says when it is expected
-//! back. The cockpit and the site of its login stay as they are. The normal
+//! The maintenance page (V-415): while AXIOM holds services down, the proxy
+//! (Caddy) answers their sites with 503 and says when they are expected back.
+//! Every other site, the cockpit and its login stay as they are. The normal
 //! configuration comes back before the services start, after an abort too; a
 //! restart of the proxy loads it anyway. It needs the cockpit, which names
 //! the proxy and the own host (`[web]`).
@@ -190,21 +190,108 @@ pub fn login_projects(env: &Env<'_>) -> Vec<String> {
         .map_or_else(Vec::new, |out| serving(&out.stdout, &login))
 }
 
-/// The configuration with the page in place of every site but the cockpit
-/// and its login. `None` if it is none of Caddy, or no site is the cockpit.
-fn with_page(adapted: &str, own: &str, answer: &Value) -> Option<String> {
-    let mut config: Value = serde_json::from_str(adapted).ok()?;
-    let login = logins(&config, own)?;
-    let host = own.split(':').next().unwrap_or(own);
-    let is_own = |route: &Value| hosts(route).any(|h| h == host);
-    let servers = config.pointer_mut("/apps/http/servers")?.as_object_mut()?;
-    for server in servers.values_mut() {
-        for route in server["routes"].as_array_mut().into_iter().flatten() {
-            let mut to = BTreeSet::new();
-            upstreams(route, false, &mut to);
-            if is_own(route) || !to.is_disjoint(&login) {
-                continue;
+/// What the stop of some projects takes away: the names of their containers
+/// and services, and the ports they publish on the host.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Gone {
+    names: BTreeSet<String>,
+    ports: BTreeSet<String>,
+}
+
+/// Reads lines of container, service, project and published ports.
+fn gone(running: &str, projects: &[String]) -> Gone {
+    let mut gone = Gone::default();
+    // A name a running project has too says nothing.
+    let mut others = BTreeSet::new();
+    for line in running.lines() {
+        let mut words = line.split('\t');
+        let (Some(name), Some(service), Some(project)) = (words.next(), words.next(), words.next())
+        else {
+            continue;
+        };
+        if !projects.iter().any(|p| p == project) {
+            others.extend([name, service]);
+            continue;
+        }
+        gone.names.insert(name.to_owned());
+        gone.names.insert(service.to_owned());
+        // "0.0.0.0:8096->8096/tcp, [::]:8096->8096/tcp"
+        for port in words.next().unwrap_or_default().split(", ") {
+            if let Some((host, _)) = port.split_once("->")
+                && let Some((_, port)) = host.rsplit_once(':')
+            {
+                gone.ports.insert(port.to_owned());
             }
+        }
+    }
+    gone.names.retain(|n| !others.contains(n.as_str()));
+    gone
+}
+
+impl Gone {
+    /// The marker of the page: the proxy, then what is covered so far.
+    fn written(&self, proxy: &str) -> String {
+        let names = self.names.iter().map(|n| format!("\nname {n}"));
+        let ports = self.ports.iter().map(|p| format!("\nport {p}"));
+        std::iter::once(proxy.to_owned())
+            .chain(names)
+            .chain(ports)
+            .collect()
+    }
+
+    /// Adds what earlier stops of this run took away: their containers are no
+    /// longer listed.
+    fn and_noted(mut self, marker: &str) -> Self {
+        for line in marker.lines() {
+            match line.split_once(' ') {
+                Some(("name", n)) => self.names.insert(n.to_owned()),
+                Some(("port", p)) => self.ports.insert(p.to_owned()),
+                _ => false,
+            };
+        }
+        self
+    }
+
+    /// Whether the address `dial` of an upstream leads to one of them. An
+    /// address by name counts only by its name, one of the host by its port.
+    fn takes(&self, dial: &str) -> bool {
+        let Some((host, port)) = dial.rsplit_once(':') else {
+            return false;
+        };
+        if self.names.contains(host) {
+            return true;
+        }
+        let of_the_host = host == "localhost"
+            || host.starts_with("host.")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok();
+        of_the_host && self.ports.contains(port)
+    }
+}
+
+/// The routes inside this one that name hosts of their own (a wildcard site).
+fn has_sites(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| {
+            (key == "routes"
+                && inner
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|route| hosts(route).next().is_some())))
+                || has_sites(inner)
+        }),
+        Value::Array(list) => list.iter().any(has_sites),
+        _ => false,
+    }
+}
+
+/// Puts `answer` in place of the sites among `routes` that `hit` names.
+fn cover(routes: &mut [Value], hit: &dyn Fn(&Value) -> bool, answer: &Value) {
+    for route in routes {
+        if has_sites(route) {
+            inside(route, hit, answer);
+        } else if hit(route) {
             let mut page = json!({"handle": [answer], "terminal": true});
             // The names stay, so that their certificates do.
             if let Some(names) = route.get("match") {
@@ -213,7 +300,48 @@ fn with_page(adapted: &str, own: &str, answer: &Value) -> Option<String> {
             *route = page;
         }
     }
-    Some(config.to_string())
+}
+
+fn inside(value: &mut Value, hit: &dyn Fn(&Value) -> bool, answer: &Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                match inner.as_array_mut() {
+                    Some(routes) if key == "routes" => cover(routes, hit, answer),
+                    _ => inside(inner, hit, answer),
+                }
+            }
+        }
+        Value::Array(list) => list.iter_mut().for_each(|v| inside(v, hit, answer)),
+        _ => {}
+    }
+}
+
+/// The configuration with the page in place of the sites whose services are
+/// away: with `stopped` those that lead to one of them, without it (all are
+/// stopped) every one. The cockpit and its login always stay. `None` if it is
+/// no configuration of Caddy, no site is the cockpit, or nothing changes.
+fn with_page(adapted: &str, own: &str, answer: &Value, stopped: Option<&Gone>) -> Option<String> {
+    let mut config: Value = serde_json::from_str(adapted).ok()?;
+    let login = logins(&config, own)?;
+    let host = own.split(':').next().unwrap_or(own);
+    let hit = |route: &Value| {
+        let (mut to, mut asked) = (BTreeSet::new(), BTreeSet::new());
+        upstreams(route, false, &mut to);
+        upstreams(route, true, &mut asked);
+        if hosts(route).any(|h| h == host) || !to.is_disjoint(&login) {
+            return false;
+        }
+        stopped.is_none_or(|gone| to.iter().chain(&asked).any(|dial| gone.takes(dial)))
+    };
+    let before = config.clone();
+    let servers = config.pointer_mut("/apps/http/servers")?.as_object_mut()?;
+    for server in servers.values_mut() {
+        if let Some(routes) = server["routes"].as_array_mut() {
+            cover(routes, &hit, answer);
+        }
+    }
+    (config != before).then(|| config.to_string())
 }
 
 /// What a visitor gets. No braces: Caddy would take them for placeholders.
@@ -254,34 +382,69 @@ fn answer(env: &Env<'_>, now: i64, estimate: bool) -> Value {
     })
 }
 
-/// Puts the page up; `true` if the proxy serves it now. `estimate`: the page
-/// says when it is expected back. A failure is only a warning: the night goes
-/// on without a page.
+/// Puts the page up for the sites of the projects about to stop (`None`: all
+/// services stop, every site gets it). `true` if the proxy is fine to stay:
+/// it serves the page, or no site needs one. `estimate`: the page says when
+/// they are expected back. A failure is only a warning: the night goes on
+/// without a page.
 #[allow(clippy::must_use_candidate)] // the page goes up either way
-pub fn on(env: &Env<'_>, now: i64, estimate: bool) -> bool {
+pub fn on(env: &Env<'_>, now: i64, estimate: bool, stopping: Option<&[String]>) -> bool {
     let Some((_, host, name)) = proxy(env) else {
         return false;
     };
-    let loaded = docker(
+    let stopped = match stopping {
+        None => None,
+        Some(projects) => {
+            let format = "{{.Names}}\t{{.Label \"com.docker.compose.service\"}}\t{{.Label \"com.docker.compose.project\"}}\t{{.Ports}}";
+            let Some(out) = docker(env, &["ps", "--format", format], None) else {
+                env.logger
+                    .warn("The containers could not be listed; no maintenance page.");
+                return false;
+            };
+            let noted = std::fs::read_to_string(marker(env)).unwrap_or_default();
+            Some(gone(&out.stdout, projects).and_noted(&noted))
+        }
+    };
+    let adapted = docker(
         env,
         &["exec", &name, "caddy", "adapt", "--config", FILE],
         None,
-    )
-    .and_then(|out| with_page(&out.stdout, &host, &answer(env, now, estimate)))
-    .is_some_and(|config| {
-        // Noted first: whatever happens now, `off` takes it back.
-        if crate::fsutil::write_atomic(&marker(env), name.as_bytes(), 0o600).is_err() {
-            return false;
+    );
+    let answer = answer(env, now, estimate);
+    let config = adapted
+        .as_ref()
+        .and_then(|out| with_page(&out.stdout, &host, &answer, stopped.as_ref()));
+    let Some(config) = config else {
+        // Nothing to cover is no failure.
+        let fine = adapted.is_some_and(|out| {
+            serde_json::from_str(&out.stdout)
+                .ok()
+                .and_then(|c| logins(&c, &host))
+                .is_some()
+        });
+        if !fine {
+            env.logger
+                .warn("The maintenance page could not be put up; the run goes on without it.");
         }
-        docker(
+        return fine;
+    };
+    // Noted first: whatever happens now, `off` takes it back.
+    let noted = stopped
+        .as_ref()
+        .map_or_else(|| name.clone(), |gone| gone.written(&name));
+    let loaded = crate::fsutil::write_atomic(&marker(env), noted.as_bytes(), 0o600).is_ok()
+        && docker(
             env,
             &["exec", "-i", &name, "caddy", "reload", "--config", "-"],
             Some(config.into_bytes()),
         )
-        .is_some()
-    });
+        .is_some();
     if loaded {
-        env.logger.info("The proxy serves the maintenance page.");
+        env.logger.info(if stopping.is_some() {
+            "The proxy serves the maintenance page for the stopped services."
+        } else {
+            "The proxy serves the maintenance page."
+        });
     } else {
         env.logger
             .warn("The maintenance page could not be put up; the run goes on without it.");
@@ -296,7 +459,7 @@ pub fn off(env: &Env<'_>) {
     let Ok(name) = std::fs::read_to_string(&file) else {
         return;
     };
-    let name = name.trim();
+    let name = name.lines().next().unwrap_or_default().trim();
     let reload = [
         "exec",
         name,
@@ -355,7 +518,7 @@ mod tests {
     #[test]
     fn only_the_cockpit_and_its_login_stay_as_they_are() {
         let page = json!({"handler": "static_response", "status_code": 503});
-        let made = with_page(&adapted(), "cockpit.example.org", &page).unwrap();
+        let made = with_page(&adapted(), "cockpit.example.org", &page, None).unwrap();
         let made: Value = serde_json::from_str(&made).unwrap();
         let routes = made["apps"]["http"]["servers"]["srv0"]["routes"]
             .as_array()
@@ -367,8 +530,62 @@ mod tests {
         assert_eq!(handler(2), "static_response");
         assert_eq!(handler(3), "static_response");
         assert_eq!(routes[3]["match"][0]["host"][0], "cloud.example.org");
-        assert_eq!(with_page(&adapted(), "other.example.org", &page), None);
-        assert_eq!(with_page("{}", "cockpit.example.org", &page), None);
+        assert_eq!(
+            with_page(&adapted(), "other.example.org", &page, None),
+            None
+        );
+        assert_eq!(with_page("{}", "cockpit.example.org", &page, None), None);
+    }
+
+    #[test]
+    fn only_the_sites_of_what_stops_get_the_page() {
+        // Incident 2026-12-27: while one service stood, every site was away.
+        let running = "photos\tweb\tphotos\t\ncloud-1\tcloud\tcloud\t0.0.0.0:8080->80/tcp, [::]:8080->80/tcp\nlogin\tlogin\tauth\t\n";
+        let page = json!({"handler": "static_response", "status_code": 503});
+        let made = |stopped: &Gone| {
+            with_page(&adapted(), "cockpit.example.org", &page, Some(stopped)).map(|made| {
+                let made: Value = serde_json::from_str(&made).unwrap();
+                (0..4)
+                    .filter(|i| {
+                        made["apps"]["http"]["servers"]["srv0"]["routes"][*i]["handle"][0]
+                            ["handler"]
+                            == "static_response"
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let photos = gone(running, &["photos".to_owned()]);
+        assert_eq!(made(&photos), Some(vec![2]));
+        // A published port counts for an address of the host only.
+        let cloud = gone(running, &["cloud".to_owned()]);
+        assert!(cloud.takes("172.17.0.1:8080") && cloud.takes("host.docker.internal:8080"));
+        assert!(!cloud.takes("elsewhere:8080"));
+        // Nothing of the proxy leads to it: no site is touched.
+        assert_eq!(made(&gone(running, &["other".to_owned()])), None);
+        // A later stop of the run keeps the earlier ones covered.
+        let later = gone("", &[]).and_noted(&photos.written("caddy"));
+        assert_eq!(made(&later), Some(vec![2]));
+    }
+
+    #[test]
+    fn a_wildcard_site_is_covered_by_its_hosts() {
+        let site = |host: &str, dial: &str| {
+            json!({"match": [{"host": [host]}], "handle": [{"handler": "reverse_proxy",
+                "upstreams": [{"dial": dial}]}]})
+        };
+        let config = json!({"apps": {"http": {"servers": {"srv0": {"routes": [
+            site("cockpit.example.org", "unix//run/gate.sock"),
+            {"match": [{"host": ["*.example.net"]}], "handle": [{"handler": "subroute",
+                "routes": [site("a.example.net", "a:80"), site("b.example.net", "b:80")]}]}
+        ]}}}}})
+        .to_string();
+        let page = json!({"handler": "static_response"});
+        let stopped = gone("a\ta\ta\t\n", &["a".to_owned()]);
+        let made = with_page(&config, "cockpit.example.org", &page, Some(&stopped)).unwrap();
+        let made: Value = serde_json::from_str(&made).unwrap();
+        let inner = &made["apps"]["http"]["servers"]["srv0"]["routes"][1]["handle"][0]["routes"];
+        assert_eq!(inner[0]["handle"][0]["handler"], "static_response");
+        assert_eq!(inner[1]["handle"][0]["handler"], "reverse_proxy");
     }
 
     #[test]
@@ -423,7 +640,7 @@ mod tests {
         };
         assert_eq!(usual(&env, now), Some(1800));
         assert_eq!(proxy_project(&env).as_deref(), Some("caddy"));
-        assert!(on(&env, now, true));
+        assert!(on(&env, now, true, None));
         assert!(marker(&env).exists());
         let sent = b
             .runner
@@ -458,6 +675,10 @@ mod tests {
         b.route(
             "docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile",
             "",
+        );
+        b.route(
+            "docker ps --format {{.Names}}\t{{.Label \"com.docker.compose.service\"}}\t{{.Label \"com.docker.compose.project\"}}\t{{.Ports}}",
+            "cloud\tweb\tapp\t\n",
         );
         let files = [
             "/opt/caddy/compose.yml".to_owned(),
