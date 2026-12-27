@@ -304,7 +304,7 @@ services:
     restart: always
     volumes: ["/mnt/snap/two/data:/data"]
 YML
-docker compose -f /mnt/snap/two/compose.yml up -d >/dev/null 2>&1
+check "the second service starts" run up4b docker compose -f /mnt/snap/two/compose.yml up -d || show up4b
 cp /etc/axiom/config.toml "$WORK/config.one"
 sed -i 's|^targets = .*|targets = ["'"$STACK"'", "/mnt/snap/two"]|' /etc/axiom/config.toml
 printf '\n[[compose]]\nfile = "/mnt/snap/two/compose.yml"\n' >> /etc/axiom/config.toml
@@ -318,7 +318,8 @@ for _ in $(seq 2400); do
 done
 pkill -STOP -f 'borg.* create '
 check "Borg is still reading" pgrep -f 'borg.* create ' >/dev/null
-check "the service with a snapshot runs meanwhile" is "$(docker inspect -f '{{.State.Status}}' side)" running
+check "the service with a snapshot runs meanwhile" is "$(docker inspect -f '{{.State.Status}}' side)" running ||
+    { show backup4b 60; docker ps -a --format '        {{.Names}} {{.Status}}'; findmnt -t btrfs; }
 pkill -CONT -f 'borg.* create '
 wait "$pid"; status=$?
 check "the backup succeeds" is "$status" 0 || show backup4b 60
