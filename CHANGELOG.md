@@ -8,6 +8,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - A `.axiom-stage` folder on the backup disk is a leftover of the copy without Btrfs and can be deleted (V-389).
 
+### New
+
+- **Storage / Monitor:** after the monthly scrub AXIOM balances a Btrfs with little unallocated space, and every quarter its half empty data chunks; a message and a monitor alert only if space stays short (V-456).
+
 ### Changed
 
 - **Removed:** the copy of a system disk without Btrfs and the switch `BACKUP_SNAPSHOT`; what has no snapshot is read while its services stand (V-389).

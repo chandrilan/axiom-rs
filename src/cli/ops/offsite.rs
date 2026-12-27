@@ -180,7 +180,7 @@ pub(in crate::cli) fn storage(
                 send: &named,
                 say: &say,
             };
-            worst = worst.max(other.scrub(args));
+            worst = worst.max(other.scrub_and_balance(args));
         }
         worst
     };
@@ -205,7 +205,7 @@ pub(in crate::cli) fn storage(
         if !storage_node {
             return scrub_rest(args, "");
         }
-        let own = pi.scrub(args);
+        let own = pi.scrub_and_balance(args);
         // A wrong option is said once.
         if own == 2 {
             own

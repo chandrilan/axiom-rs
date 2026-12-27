@@ -228,6 +228,90 @@ pub fn missing(paths: &Paths, uuid: &str) -> Vec<u64> {
     found
 }
 
+/// The space of one disk, from `btrfs device usage -b`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// The device without its folder.
+    pub name: String,
+    pub size: u64,
+    /// What no chunk has taken.
+    pub unallocated: u64,
+}
+
+/// The arguments of `btrfs device usage` in bytes.
+#[must_use]
+pub fn device_usage_args(mount: &str) -> [&str; 4] {
+    ["device", "usage", "-b", mount]
+}
+
+/// How the chunks of a file system are laid out over its disks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub disks: Vec<Room>,
+    /// Data is kept on two disks: a new chunk needs room on two.
+    pub mirrored: bool,
+}
+
+/// Room a disk should keep for new chunks; a tenth of a small one (V-456).
+const ROOM: u64 = 10 << 30;
+
+impl Usage {
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut usage = Self::default();
+        let (mut name, mut size) = (None, 0);
+        for line in text.lines() {
+            if let Some((path, _)) = line.split_once(", ID:") {
+                name = path.rsplit('/').next().map(str::to_owned);
+                size = 0;
+                continue;
+            }
+            let Some((key, value)) = line.trim().split_once(':') else {
+                continue;
+            };
+            let number = value.trim().parse::<u64>();
+            if let Some(profile) = key.strip_prefix("Data,") {
+                usage.mirrored |= mirrored(&profile.to_ascii_lowercase());
+            } else if key == "Device size" {
+                size = number.unwrap_or(0);
+            } else if key == "Unallocated"
+                && let Ok(unallocated) = number
+                && let Some(name) = name.take()
+            {
+                usage.disks.push(Room {
+                    name,
+                    size,
+                    unallocated,
+                });
+            }
+        }
+        usage
+    }
+
+    /// Btrfs can soon make no new chunk and reports "no space" although `df`
+    /// shows free space.
+    #[must_use]
+    pub fn tight(&self) -> bool {
+        let needed = if self.mirrored { 2 } else { 1 };
+        let roomy = self
+            .disks
+            .iter()
+            .filter(|d| d.unallocated >= ROOM.min(d.size / 10))
+            .count();
+        !self.disks.is_empty() && roomy < needed
+    }
+
+    /// `sda 1.2 GiB, sdb 0 B`
+    #[must_use]
+    pub fn unallocated_text(&self) -> String {
+        self.disks
+            .iter()
+            .map(|d| format!("{} {}", d.name, crate::pi::iec(d.unallocated)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 /// The `dm-multipath` mappings (V-395): the name below `/dev/mapper`, and
 /// whether a disk is behind it now.
 #[must_use]
@@ -443,6 +527,32 @@ mod tests {
             None => bench.route_exit(&format!("{call} /home"), 1, ""),
         }
         root_name_warnings(bench.runner.as_ref())
+    }
+
+    #[test]
+    fn unallocated_space_is_read_and_judged() {
+        let disk = |name: &str, size: u64, free: u64| {
+            format!(
+                "/dev/{name}, ID: 1\n   Device size: {size}\n   Data,RAID1: 1\n   Unallocated: {free}\n\n"
+            )
+        };
+        let big = 2000 << 30;
+        let both = Usage::parse(&(disk("sdb", big, 700 << 30) + &disk("sdd", big, 11 << 30)));
+        assert!(both.mirrored && !both.tight());
+        assert_eq!(both.unallocated_text(), "sdb 700GB, sdd 11GB");
+        // A mirror needs room on two disks.
+        let one = Usage::parse(&(disk("sdb", big, 700 << 30) + &disk("sdd", big, 1 << 30)));
+        assert!(one.tight());
+        let single = |free: u64| {
+            Usage::parse(&format!(
+                "/dev/sda2, ID: 1\n   Device size: {}\n   Data,single: 1\n   Unallocated: {free}\n",
+                64_u64 << 30
+            ))
+        };
+        // A tenth is enough on a small disk.
+        assert!(!single(7 << 30).tight());
+        assert!(single(6 << 30).tight());
+        assert!(!Usage::parse("").tight());
     }
 
     #[test]

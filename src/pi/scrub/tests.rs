@@ -62,15 +62,43 @@ impl Rig {
     }
 
     fn run(&self, args: &[&str]) -> i32 {
+        self.call(1_797_069_600, |pi| pi.scrub(args))
+    }
+
+    /// The `btrfs device usage` of a disk of 1 TiB.
+    fn unallocated(&self, bytes: u64) {
+        self.base.route(
+            &format!("btrfs device usage -b {}", self.m()),
+            Output::exited(
+                0,
+                &format!(
+                    "/dev/sda1, ID: 1\n   Device size: {}\n   Data,single: 1\n   Unallocated: {bytes}\n",
+                    1_u64 << 40
+                ),
+                "",
+            ),
+        );
+    }
+
+    fn balances(&self) -> Vec<String> {
+        self.base
+            .calls()
+            .iter()
+            .filter(|c| c.args.iter().any(|a| a.starts_with("-dusage=")))
+            .map(|c| c.args[c.args.len() - 2].clone())
+            .collect()
+    }
+
+    fn call(&self, at: i64, run: impl FnOnce(&Pi<'_>) -> i32) -> i32 {
         let (sent, said) = (self.sent.clone(), self.said.clone());
         let send = move |m: &str| {
             sent.lock().unwrap().push(m.to_owned());
             true
         };
         let say = move |m: &str| said.lock().unwrap().push(m.to_owned());
-        let clock = || 1_797_069_600;
+        let clock = || at;
         let sleep = |_: Duration| {};
-        Pi {
+        run(&Pi {
             mount: crate::pi::MOUNT,
             root: self.dir.path().to_path_buf(),
             runner: self.base.as_ref(),
@@ -81,8 +109,7 @@ impl Rig {
             knock: &|_, _, _| None,
             send: &send,
             say: &say,
-        }
-        .scrub(args)
+        })
     }
 }
 
@@ -348,4 +375,72 @@ fn counters_of_the_devices_that_cannot_be_read_are_a_warning() {
         sent[0].contains("the device error counters cannot be read"),
         "{sent:?}"
     );
+}
+
+const DECEMBER: i64 = 1_797_069_600;
+const JANUARY: i64 = 1_798_970_400;
+
+fn balancing(rig: &Rig, at: i64, free: u64) -> i32 {
+    let m = rig.m();
+    rig.unallocated(free);
+    rig.base.route(
+        &format!("btrfs balance status {m}"),
+        Output::exited(0, "No balance found\n", ""),
+    );
+    for usage in [50, 75] {
+        rig.base.route(
+            &format!("ionice -c3 btrfs balance start -dusage={usage} {m}"),
+            Output::exited(0, "Done\n", ""),
+        );
+    }
+    rig.call(at, |pi| pi.scrub_and_balance(&[]))
+}
+
+#[test]
+fn a_balance_follows_the_scrub_when_space_is_short_or_a_quarter_begins() {
+    let rig_ = rig();
+    assert_eq!(balancing(&rig_, DECEMBER, 500 << 30), 0);
+    assert!(rig_.balances().is_empty());
+
+    let rig_ = rig();
+    assert_eq!(balancing(&rig_, JANUARY, 500 << 30), 0);
+    assert_eq!(rig_.balances(), ["-dusage=50"]);
+    assert!(
+        !rig_
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.contains("balance"))
+    );
+
+    // Still short afterwards: the only case with a message.
+    let rig_ = rig();
+    assert_eq!(balancing(&rig_, DECEMBER, 1 << 30), 0);
+    assert_eq!(rig_.balances(), ["-dusage=75"]);
+    let sent = rig_.sent.lock().unwrap();
+    assert!(
+        sent.last().unwrap().contains("also after a balance"),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn no_balance_in_a_dry_run_or_with_one_already_there() {
+    let dry = rig();
+    dry.unallocated(1 << 30);
+    assert_eq!(
+        dry.call(DECEMBER, |pi| pi.scrub_and_balance(&["--dry-run"])),
+        0
+    );
+    assert!(dry.balances().is_empty());
+
+    let busy = rig();
+    busy.unallocated(1 << 30);
+    busy.base.route(
+        &format!("btrfs balance status {}", busy.m()),
+        Output::exited(1, "Balance is paused\n", ""),
+    );
+    assert_eq!(busy.call(DECEMBER, |pi| pi.scrub_and_balance(&[])), 0);
+    assert!(busy.balances().is_empty());
 }

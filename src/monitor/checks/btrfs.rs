@@ -4,10 +4,12 @@
 
 use super::Ctx;
 use crate::btrfs::{self, FileSystem};
+use crate::exec::{Command, Output};
 use crate::monitor::CheckResult;
 use crate::monitor::state::state_file;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::time::Duration;
 
 /// The accepted sum of the error counters per file system; `health accept`
 /// removes it, and the next run takes what it then finds.
@@ -111,6 +113,8 @@ fn check(
         )
     });
 
+    out.extend(space(ctx, mount, &key("space")));
+
     let sum: u64 = devices.iter().map(|d| d.errors).sum();
     let known = accepted.get(&fs.uuid).copied();
     // Counters that were reset lower the accepted value, too.
@@ -149,4 +153,31 @@ fn check(
             ),
         )
     });
+}
+
+/// The monthly scrub balances a tight file system and reports what stays
+/// tight; only what outlasts that is an alert here (V-456).
+const SPACE_QUIET: i64 = 32 * 86_400;
+
+/// `None` while `btrfs` does not tell; the check `stats` covers a broken one.
+fn space(ctx: &Ctx, mount: &str, key: &str) -> Option<CheckResult> {
+    let command = Command::new(
+        "btrfs",
+        &btrfs::device_usage_args(mount),
+        Duration::from_mins(1),
+    );
+    let out = ctx.runner.run(&command).ok().filter(Output::success)?;
+    let usage = btrfs::Usage::parse(&out.stdout);
+    Some(if usage.tight() {
+        CheckResult::fail(
+            key,
+            &format!(
+                "the Btrfs at {mount} has little unallocated space ({}); the monthly scrub balances it, by hand: btrfs balance start -dusage=75 {mount}; if it stays, delete data or add space",
+                usage.unallocated_text()
+            ),
+        )
+        .quiet_for(SPACE_QUIET)
+    } else {
+        CheckResult::ok(key)
+    })
 }

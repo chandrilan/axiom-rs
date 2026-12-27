@@ -105,9 +105,12 @@ fn mirror(env: &Env<'_>, fs: &FileSystem, devices: &[Device]) -> Value {
     };
     let scrub = btrfs_says(env, &["scrub", "status", &fs.mount]).and_then(|t| scrub(env, &t));
     let (mirrored, single) = amounts(env, &fs.uuid);
-    let free = btrfs_says(env, &["device", "usage", "-b", &fs.mount])
-        .map(|t| unallocated(&t))
-        .unwrap_or_default();
+    let free: Vec<(String, u64)> = btrfs_says(env, &btrfs::device_usage_args(&fs.mount))
+        .map(|t| btrfs::Usage::parse(&t).disks)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| (d.name, d.unallocated))
+        .collect();
     json!({
         "mirrored": mirrored, "single": single, "free": free,
         "unmirrored": unmirrored, "pending": pending, "progress": progress, "scrub": scrub,
@@ -138,24 +141,6 @@ fn amounts(env: &Env<'_>, uuid: &str) -> (u64, u64) {
         }
     }
     (mirrored, single)
-}
-
-/// The space of each disk that no chunk has taken, from
-/// `btrfs device usage -b`: name of the disk and bytes.
-fn unallocated(text: &str) -> Vec<(String, u64)> {
-    let mut found = Vec::new();
-    let mut disk = None;
-    for line in text.lines() {
-        if let Some((path, _)) = line.split_once(", ID:") {
-            disk = path.rsplit('/').next().map(str::to_owned);
-        } else if let Some(bytes) = line.trim().strip_prefix("Unallocated:")
-            && let Ok(bytes) = bytes.trim().parse()
-            && let Some(name) = disk.take()
-        {
-            found.push((name, bytes));
-        }
-    }
-    found
 }
 
 /// What `btrfs` prints; `balance status` ends with 1 while a balance runs.
@@ -471,14 +456,6 @@ mod tests {
             );
         }
         assert_eq!(amounts(&env, "0a1b"), (405, 607));
-        let usage = "/dev/sdb, ID: 1\n   Device size:        2000398934016\n   Data,single:         705459191808\n   Unallocated:         819221299200\n\n/dev/sdd, ID: 2\n   Unallocated:        1528000000000\n";
-        assert_eq!(
-            unallocated(usage),
-            [
-                ("sdb".to_owned(), 819_221_299_200),
-                ("sdd".to_owned(), 1_528_000_000_000)
-            ]
-        );
     }
 
     #[test]

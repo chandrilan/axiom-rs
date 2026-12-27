@@ -4,6 +4,7 @@
 
 #![allow(clippy::must_use_candidate)]
 
+mod balance;
 pub mod disk;
 pub mod message;
 pub mod ports;
