@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-473.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-474.
 
 ## Active
 
@@ -19,6 +19,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-469 | New | Backup / tests | **A night notices services that stand longer than they should:** the real tests run a night with a pull that brings nothing new and fail if a service with a snapshot is down while Borg reads; on the machine, a message when a service stood longer than N minutes. | Incident 2026-12-27: every service stood during `borg create` and neither a test nor the monitor said so. | approved (operator 2026-12-27: AXIOM keeps services stopped only for the shortest time, with `AIO_OWN_BACKUP` Nextcloud too, except during an update; the message is for a stop by AXIOM or by hand that lasts longer, not for one the operator made with `axiom stop`) |
 ## Later
 | V-472 | New | Configuration | **`axiom setup` removes settings that a version dropped** from `config.toml`, once, like the history migrations (V-449), and keeps a copy of the file; a setting AXIOM never knew stays and is only warned about. | Update to 0.31.0 on 2026-12-27: nine `Unknown setting` warnings for `BACKUP_SNAPSHOT` and `TIMESHIFT_*`, to be removed by hand. | open |
+| V-473 | New | Storage / Monitor | **`axiom check` warns while a Btrfs on one disk keeps its metadata only once** (`single`), and names `btrfs balance start -mconvert=dup`. | Seen 2026-12-27 on a system disk after the conversion to Btrfs: one bad block in the metadata can cost the whole file system, and `dup` costs a few GiB. | open |
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
