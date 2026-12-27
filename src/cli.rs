@@ -6,6 +6,7 @@ use crate::paths::Paths;
 use jiff::tz::TimeZone;
 use std::io::Write;
 
+mod completion;
 mod dispatch;
 mod help;
 mod jobs;

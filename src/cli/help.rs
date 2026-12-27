@@ -529,6 +529,14 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom self-update --check"]
     ),
     command!(
+        "completion",
+        "SETUP AND MAINTENANCE",
+        BOTH,
+        "The Tab key completes commands and names",
+        [("bash", "Print the script; 'axiom setup' installs it")],
+        ["source <(axiom completion bash)"]
+    ),
+    command!(
         "version",
         "SETUP AND MAINTENANCE",
         BOTH,
@@ -595,6 +603,11 @@ impl Command {
             PI => Some(crate::roles::Role::Storage),
             _ => None,
         }
+    }
+
+    /// False for the commands that only timers, jobs and SSH start.
+    pub(super) fn is_public(&self) -> bool {
+        self.kind == Kind::Normal
     }
 
     /// True if a machine with `roles` can use the command; a machine without

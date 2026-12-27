@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **CLI:** the Tab key completes commands, subcommands, options and the names of jobs, scripts and Compose projects; `axiom setup` installs it for bash (V-482).
+
 ### Changed
 
 - **Storage:** defragmentation runs through without the 4 h limit and needs 15 % and 20 GiB free instead of 30 % (V-485).

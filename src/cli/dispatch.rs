@@ -100,6 +100,7 @@ pub(super) fn dispatch(
             let _ = write!(out, "{}", help::overview(crate::roles::Roles::read(paths)));
             0
         }
+        ["completion", "bash"] => super::completion::print(paths, out),
         ["help", "--all"] => {
             let _ = write!(out, "{}", help::all());
             0

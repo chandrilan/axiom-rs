@@ -38,6 +38,9 @@ pub(in crate::cli) fn setup(
             logger.warn("\"udevadm control --reload\" failed; run it by hand.");
         }
     }
+    if crate::cli::completion::install(paths)? {
+        logger.info("Tab completion written; a new shell knows it.");
+    }
     if enable_timers {
         crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
