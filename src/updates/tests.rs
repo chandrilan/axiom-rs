@@ -2847,3 +2847,62 @@ mod aio_backup {
         assert!(rig.facts.read().contains("aio_backup\tconfirmed"));
     }
 }
+
+#[test]
+fn a_group_with_a_pulled_update_starts_with_its_old_images_and_keeps_the_new_ones() {
+    // V-459: held for the one start, then pointed to the pulled image again.
+    let rig = Rig::new();
+    let r = &rig.bench.runner;
+    let old = format!("sha256:{}", "a".repeat(64));
+    let new = format!("sha256:{}", "b".repeat(64));
+    rig.bench.write(
+        "var/lib/axiom/image-pending.tsv",
+        &format!("# pulled {NOW}\nweb\timg:1\t{old}\t/srv/a/compose.yml\tweb\ta\n"),
+    );
+    answer(r, "docker image inspect --format {{.Id}} img:1", 0, &new);
+    answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+    answer(r, &format!("docker tag {new} img:1"), 0, "");
+    let env = rig.env(r.as_ref());
+    let files = ["/srv/a/compose.yml".to_owned()];
+    let during = containers::start_with_old_images(&env, &files, NOW, || rig.calls());
+    let during = during.expect("the images can be held");
+    let tags = |calls: &[String]| {
+        calls
+            .iter()
+            .filter(|c| c.starts_with("docker tag "))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        tags(&during),
+        ["docker tag axiom-rollback/web:candidate img:1"]
+    );
+    assert_eq!(tags(&rig.calls())[1], format!("docker tag {new} img:1"));
+
+    // An image that cannot be held: nothing is started, nothing stays moved.
+    let failing = Rig::new();
+    failing.bench.write(
+        "var/lib/axiom/image-pending.tsv",
+        &format!("# pulled {NOW}\nweb\timg:1\t{old}\t/srv/a/compose.yml\tweb\ta\n"),
+    );
+    answer(
+        &failing.bench.runner,
+        "docker image inspect --format {{.Id}} img:1",
+        0,
+        &new,
+    );
+    answer(
+        &failing.bench.runner,
+        "docker tag axiom-rollback/web:candidate img:1",
+        1,
+        "",
+    );
+    answer(
+        &failing.bench.runner,
+        &format!("docker tag {new} img:1"),
+        0,
+        "",
+    );
+    let env = failing.env(failing.bench.runner.as_ref());
+    assert!(containers::start_with_old_images(&env, &files, NOW, || ()).is_none());
+}

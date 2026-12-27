@@ -131,7 +131,7 @@ fn snapshot_plan(
         services: facts.services.clone(),
     };
     with_env(services, paths, clock, |env| {
-        Some(crate::backup::snapshot_plan(env, &lists, clock.now))
+        Some(crate::backup::snapshot_plan(env, &lists))
     })
 }
 

@@ -515,6 +515,53 @@ impl<'a> Rollback<'a> {
                 .any(|seen| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
     }
 
+    /// V-459: points the references of these files back to the old images for
+    /// one start, so that the services run what they ran before the backup.
+    /// Returns what [`Self::release`] needs to point them to the pulled images
+    /// again; `None` if not every one could be held, then nothing is changed.
+    pub fn hold_for_start(&mut self, files: &[String]) -> Option<Vec<(String, String)>> {
+        let wanted: Vec<String> = self
+            .before
+            .values()
+            .filter(|seen| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
+            .map(|seen| seen.reference.clone())
+            .collect();
+        let mut pulled = Vec::new();
+        for reference in wanted {
+            if pulled.iter().any(|(r, _)| *r == reference) {
+                continue;
+            }
+            let args = ["image", "inspect", "--format", "{{.Id}}", &reference];
+            let id = self.run(TAG_LIMIT, &args)?.stdout.trim().to_owned();
+            if id.is_empty() {
+                return None;
+            }
+            pulled.push((reference, id));
+        }
+        let held = self.hold_old(files);
+        let all = self
+            .before
+            .values()
+            .filter(|seen| seen.files.split(',').any(|f| files.iter().any(|g| g == f)))
+            .count();
+        if held.len() < all {
+            self.release(&pulled);
+            return None;
+        }
+        Some(pulled)
+    }
+
+    /// Points the references to the pulled images again.
+    pub fn release(&self, pulled: &[(String, String)]) {
+        for (reference, id) in pulled {
+            if self.run(TAG_LIMIT, &["tag", id, reference]).is_none() {
+                self.env.logger.warn(&format!(
+                    "{reference} could not be pointed to the pulled image again; it is pulled anew tomorrow."
+                ));
+            }
+        }
+    }
+
     /// V-212: the services of a Compose file whose backup failed start
     /// again with the old image: the reference (`image:tag`) points to the
     /// image of the `candidate` tag before `compose up` creates the

@@ -16,6 +16,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Backup:** a group with a pulled update starts right after its snapshot, with the images it ran before; the new ones come after the confirmed archive (V-459).
 - **Removed:** Timeshift and everything around it: the command `axiom timeshift`, the `TIMESHIFT_*` settings, its monitor check and the restore by hand for a system without Btrfs. The night step is `snapshot` (V-389).
 - **Removed:** the copy of a system disk without Btrfs and the switch `BACKUP_SNAPSHOT`; what has no snapshot is read while its services stand (V-389).
 - **Tests:** `restore-tests` also runs a server with the subvolumes `@docker`, `@containerd`, `@axiom`, `@log` and `@swap` (V-455).

@@ -202,6 +202,24 @@ pub fn would_update(env: &Env<'_>, files: &[String], now: i64) -> bool {
     fresh && has_pulled(env, files, now)
 }
 
+/// V-459, in the backup: a group starts right after its snapshot with the
+/// images it ran before; the pulled ones come in the update stage, after the
+/// confirmed archive. `start` runs with the old images. `false`: the images
+/// cannot be held, `start` did not run.
+pub fn start_with_old_images<T>(
+    env: &Env<'_>,
+    files: &[String],
+    now: i64,
+    start: impl FnOnce() -> T,
+) -> Option<T> {
+    let mut rollback = super::rollback::Rollback::new(env);
+    rollback.load_pending(now, PENDING_MAX_AGE).ok()?;
+    let pulled = rollback.hold_for_start(files)?;
+    let started = start();
+    rollback.release(&pulled);
+    Some(started)
+}
+
 /// V-212, in the backup: a group whose archive failed must not start with the
 /// image that was pulled for tonight. Before its services start again, the
 /// image references of its containers point back to the old images (the

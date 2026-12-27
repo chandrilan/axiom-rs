@@ -318,21 +318,16 @@ pub struct SnapshotPlan {
 
 /// Looks only: which groups a snapshot can hold at this moment.
 #[must_use]
-pub fn snapshot_plan(env: &Env<'_>, lists: &Lists, now: i64) -> SnapshotPlan {
+pub fn snapshot_plan(env: &Env<'_>, lists: &Lists) -> SnapshotPlan {
     let layout = snapshot::Layout::read(env.runner, env.paths.root());
     let system = crate::btrfs::root_layout(env.runner).is_some()
         && layout.as_ref().is_ok_and(|l| l.system().is_ok());
     let groups = lists
         .groups()
         .iter()
-        .map(|group| {
-            if crate::updates::containers::would_update(env, &group.compose, now) {
-                return Err("a pulled update waits for this archive".to_owned());
-            }
-            match &layout {
-                Ok(layout) => group_parts(layout, group).map(drop),
-                Err(reason) => Err(reason.clone()),
-            }
+        .map(|group| match &layout {
+            Ok(layout) => group_parts(layout, group).map(drop),
+            Err(reason) => Err(reason.clone()),
         })
         .collect();
     SnapshotPlan { system, groups }
@@ -706,6 +701,22 @@ impl<'a> Backup<'a> {
         Err(self.fail(Error::failure(reason)))
     }
 
+    /// Starts a group whose snapshot is taken. With a pulled update it starts
+    /// with the old images (V-459); `false`: that is not possible, the group
+    /// stands while Borg reads (V-212).
+    fn start_after_snapshot(&mut self, group: &Group) -> std::result::Result<bool, RunFailure> {
+        const REASON: &str = "A service did not start again after its snapshot.";
+        let (env, now) = (self.env, (self.clock)());
+        if !crate::updates::containers::has_pulled(env, &group.compose, now) {
+            self.start_or_fail(group, REASON)?;
+            return Ok(true);
+        }
+        crate::updates::containers::start_with_old_images(env, &group.compose, now, || {
+            self.start_or_fail(group, REASON)
+        })
+        .map_or(Ok(false), |started| started.map(|()| true))
+    }
+
     /// Snapshots an interrupted run left behind.
     fn sweep_snapshots(&self) {
         if let Ok(layout) = snapshot::Layout::read(self.env.runner, self.env.paths.root()) {
@@ -723,11 +734,6 @@ impl<'a> Backup<'a> {
 
     /// The snapshots of a stopped group; `None`: Borg reads it as it stands.
     fn snapshot_group(&self, group: &Group) -> Option<snapshot::View> {
-        // V-212: no new image before the archive is there, so a group with a
-        // pulled update stands until then.
-        if crate::updates::containers::has_pulled(self.env, &group.compose, (self.clock)()) {
-            return None;
-        }
         let taken =
             snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
                 let parts = group_parts(&layout, group)?;
@@ -1400,10 +1406,16 @@ impl<'a> Backup<'a> {
             self.stop_or_abort(&group)?;
             let before = critical.len();
             let mut snapshots = self.snapshot_group(&group);
-            if let Some(view) = &snapshots {
+            if snapshots.is_some() {
                 // V-096: the snapshot holds the data, the services go on.
+                if !self.start_after_snapshot(&group)?
+                    && let Some(mut view) = snapshots.take()
+                {
+                    self.remove_snapshots(&mut view);
+                }
+            }
+            if let Some(view) = &snapshots {
                 self.view = Some((view.binds.clone(), PathBuf::from("/")));
-                self.start_or_fail(&group, "A service did not start again after its snapshot.")?;
             }
             for archive in &group.archives {
                 let (status, made) = self.create(archive);
@@ -1419,7 +1431,7 @@ impl<'a> Backup<'a> {
             if let Some(view) = &mut snapshots {
                 self.remove_snapshots(view);
             }
-            if critical.len() > before && !on_snapshot {
+            if critical.len() > before {
                 // V-212: no new image without a confirmed backup of the group.
                 crate::updates::containers::hold_old_images(
                     self.env,
