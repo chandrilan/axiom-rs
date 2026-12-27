@@ -6,10 +6,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
+- **Web:** Resources: a click or tap on a chart split by containers lists every one of the moment below it; on a narrow screen ten and "All" (V-475).
 - **`axiom setup`:** removes from `config.toml` the settings a version dropped and keeps the file as it was (`config.toml.before-dropped-settings`) (V-472).
 - **Storage:** AXIOM balances by itself, within ten minutes, a Btrfs that can make no new chunk, and says what that freed (V-474; job `storage-balance`).
 - **`axiom check`:** warns while a Btrfs on one disk keeps its metadata only once (V-473).
 - **Monitor:** a message when a service stands longer than `MONITOR_STOPPED_MINUTES` (default 15) while a run holds the maintenance, Nextcloud too with `AIO_OWN_BACKUP` (V-469).
+
+### Changed
+
+- **Web:** Resources: the box beside the pointer shows the 15 largest and the sum of the rest, one value per line, names in full; on a narrow screen there is no floating box (V-475).
 
 ### Fixed
 

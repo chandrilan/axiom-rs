@@ -70,6 +70,11 @@ let against = 0, pick = 0, pointed = '', live = [], near = null, far = null, fin
 // processor, the largest red: stacked, the areas form a gradient, and a name
 // has the same colour in every chart and list.
 let hues = new Map();
+// The moment whose containers are listed below a chart, as { id, t }, and
+// whether a narrow screen shows all of them (V-475).
+let held = null, every = false;
+const narrow = matchMedia('(max-width:640px)');
+const heldAt = v => { const i = held ? Math.round((held.t - v.start) / v.step) : -1; return i >= 0 && i < v.n ? i : null };
 const rank = v => {
   hues = new Map();
   for (const group of ['container', 'project', 'process']) {
@@ -296,10 +301,12 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
   const legend = !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
-  const tip = areas.length > 0 && h('div', { class: 'rtip', hidden: true });
+  // On a narrow screen nothing floats over the chart: the list below is all.
+  const tip = areas.length > 0 && !narrow.matches && h('div', { class: 'rtip', hidden: true });
+  const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -338,7 +345,12 @@ const chart = (v, [id, title, unit, lines, top]) => {
     return i => {
       // Where the pointer is, the line stands under it; the values are those of the nearest point.
       mark.setAttribute('d', i === null ? '' : `M${pointed === id && exact !== null ? exact : X(i)} 14V${H - 18}`);
-      if (tip) { tip.hidden = i === null || pointed !== id; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
+      // Not over the list at the moment it already shows.
+      if (tip) { tip.hidden = i === null || pointed !== id || held?.id === id && heldAt(v) === i; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
+      if (listed) {
+        const n = held?.id === id ? heldAt(v) : null; listed.hidden = n === null;
+        if (n !== null) { fill(listed, n, true); listed.style.top = svg.parentNode.offsetTop + svg.parentNode.offsetHeight + 'px' }
+      }
       // Under the pointer the value of that moment, else the newest.
       const value = line => i === null ? known(line).at(-1) : line[i];
       const all = [...shown.map(l => v.avg[l[0]]), ...areas.map(a => a.line), ...(overlay ? [overlay[0]] : [])];
@@ -359,25 +371,45 @@ const chart = (v, [id, title, unit, lines, top]) => {
       foot.textContent = i !== null ? when(v, i) + (at.length ? ' · ' + at.join(', ') : '') : `${tr('Average')} ${text(average)} · ${tr('peak')} ${text(Math.max(...peaks))}`;
     };
   };
-  // Every container at the moment under the pointer.
-  const fill = (tip, i) => {
+  // Every container at a moment: short in the box beside the pointer, all of
+  // them in the list, whose moment stays.
+  const fill = (into, i, all) => {
     const host = areas.find(a => a.host)?.line[i];
-    const list = [...split.map(x => [x.name, x.line[i]]), ...(host ? [[null, host]] : [])].filter(x => x[1] !== null && x[1] !== undefined && x[1] > 0).sort((a, b) => b[1] - a[1]);
+    const rows = [...split.map(x => [x.name, x.line[i]]), ...(host ? [[null, host]] : [])].filter(x => x[1] !== null && x[1] !== undefined && x[1] > 0).sort((a, b) => b[1] - a[1]);
     // The largest programs of the host, of each minute.
     const programs = host && id !== 'swap' ? users(v, k, 'host').map(x => [x.name, x.line[i]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5) : [];
-    // Of the RAM of the server, or else of what the containers take together.
-    const total = id === 'mem' ? v.avg['mem.all']?.[i] : null, all = sum(list, x => x[1]), of = total || all;
-    tip.replaceChildren(h('b', {}, when(v, i) + ' · ' + unit(all) + (total ? ` (${percent(all / total * 100)})` : '')),
-      h('ul', {}, list.map(([name, x]) => h('li', {}, h('i', { css: { background: name === null ? 'var(--gone)' : colour(name) } }), h('span', {}, document.createTextNode(name === null ? tr('Host') : label(name, show))), h('em', {}, unit(x)), h('small', {}, of ? percent(x / of * 100) : '')))),
-      ...(programs.length ? [h('b', {}, tr('Programs on the host')), h('ul', {}, programs.map(([name, x]) => h('li', {}, h('i'), h('span', {}, document.createTextNode(name)), h('em', {}, unit(x)), h('small', {}, of ? percent(x / of * 100) : ''))))] : []));
+    // Of the RAM of the server the share of the sum.
+    const total = id === 'mem' ? v.avg['mem.all']?.[i] : null, added = sum(rows, x => x[1]);
+    const li = (dot, name, x) => h('li', {}, h('i', dot ? { css: { background: dot } } : {}), h('span', {}, document.createTextNode(name)), h('em', {}, unit(x)));
+    const count = !all ? 15 : narrow.matches && !every ? 10 : rows.length, rest = rows.slice(count);
+    const head = h('b', {}, when(v, i) + ' · ' + unit(added) + (total ? ` (${percent(added / total * 100)})` : ''));
+    into.replaceChildren(...[
+      all ? h('div', { class: 'rtop' }, head, h('button', { class: 'rfull', 'data-k': 'shut:' + id, title: tr('Close'), 'aria-label': tr('Close'), on: { click: () => { pointed = ''; hold(null) } } }, '✕')) : head,
+      h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, show), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
+      all && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
+      programs.length > 0 && h('b', {}, tr('Programs on the host')),
+      programs.length > 0 && h('ul', {}, programs.map(([name, x]) => li('', name, x))),
+    ].filter(Boolean));
   };
+  // Where the finger went down: a drag sideways lists the moment, scrolling does not.
+  let down = 0;
   const move = e => {
     pointed = id;
     // By the matrix of the picture, so that no scaling puts it beside the pointer.
     const m = svg.getScreenCTM(); if (!m) return;
     const w = svg.viewBox.baseVal.width; exact = Math.max(4, Math.min(w - 4, (e.clientX - m.e) / m.a));
-    point(Math.max(0, Math.min(v.n - 1, Math.round((exact - 4) / Math.max(1, w - 8) * (v.n - 1)))), true);
+    const i = Math.max(0, Math.min(v.n - 1, Math.round((exact - 4) / Math.max(1, w - 8) * (v.n - 1))));
+    if (e.type === 'pointerdown') down = e.clientX;
+    if (areas.length && e.type === 'pointermove' && e.pointerType !== 'mouse' && Math.abs(e.clientX - down) > 8) held = { id, t: v.start + i * v.step };
+    point(i, true);
   };
+  // A click or tap keeps the moment; a second click on it lets it go.
+  svg.addEventListener('click', e => {
+    if (!areas.length) return;
+    move(e);
+    const t = v.start + cursor * v.step;
+    hold(!narrow.matches && held?.id === id && held.t === t ? null : { id, t });
+  });
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move); svg.addEventListener('pointerup', address);
   svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { pointed = ''; point(null) } });
   return { box, draw };
@@ -392,7 +424,9 @@ const ranking = v => {
 };
 // Where the pointer is within its chart, in the units of that picture.
 let exact = null;
-const point = (i, moved) => { if (i === cursor && show === 'total' && !moved) return; cursor = i; const v = view(); for (const d of drawn) d(cursor); if (v) ranking(v) };
+const point = (i, moved) => { if (i === cursor && show === 'total' && !moved) return; const v = view(); cursor = i ?? (v ? heldAt(v) : null); for (const d of drawn) d(cursor); if (v) ranking(v) };
+// Lists the containers of a moment below a chart, or takes the list away.
+const hold = x => { held = x; if (!x) every = false; point(pointed ? cursor : null, true) };
 // The address holds range, moment and chosen name: a link to this look.
 const address = () => { const v = view(), at = v && cursor !== null ? v.start + cursor * v.step : ''; history.replaceState(null, '', `#resources/${span}/${at}/${encodeURIComponent(chosen)}`) };
 let wanted = null;
@@ -433,6 +467,9 @@ const paint = () => {
   if (!v || !near) return put('rescharts', h('p', { class: 'dim' }, tr('The first measurements come within a minute.')));
   if (wanted) { const i = Math.round((wanted - v.start) / v.step); cursor = i >= 0 && i < v.n ? i : null; wanted = null }
   if (cursor !== null && cursor >= v.n) cursor = null;
+  // A listed moment that left the range takes its list along.
+  if (held && heldAt(v) === null) { held = null; every = false }
+  if (held && !pointed) cursor = heldAt(v);
   const made = CHARTS.map(c => chart(v, c)).filter(Boolean);
   put('rescharts', made.map(c => c.box));
   // The one or two charts shown large are drawn a second time.
@@ -472,7 +509,11 @@ $('bigshut').addEventListener('click', () => $('bigdlg').close());
 $('bigdlg').addEventListener('close', () => { big = []; put('bigbody'); paint() });
 $('bigbody').addEventListener('click', e => { if (e.target.closest('button[data-big]')) $('bigdlg').close() });
 // A finger beside the charts takes the list away.
-addEventListener('pointerdown', e => { if (pointed && !e.target.closest?.('.rchart')) { pointed = ''; point(null) } });
+addEventListener('pointerdown', e => { if (pointed && !e.target.closest?.('.rchart, .rall')) { pointed = ''; point(null) } });
+// A click or tap beside the charts and the list closes it, and so does Escape.
+addEventListener('click', e => { if (held && !e.composedPath().some(x => x.matches?.('.rchart, .rall'))) hold(null) });
+addEventListener('keydown', e => { if (held && e.key === 'Escape' && AX.ui.view() === 'resources') { e.preventDefault(); hold(null) } });
+narrow.addEventListener('change', () => paint());
 // A chart that changes its width is drawn anew, or the pointer would be off.
 let width = 0;
 new ResizeObserver(() => { const w = $('rescharts').clientWidth; if (w && w !== width) { width = w; paint() } }).observe($('rescharts'));
