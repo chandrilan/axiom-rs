@@ -4,9 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.34.2 (2026-12-27)
+
 ### Fixed
 
 - **CLI:** the live line stays one line whatever the title holds; a line break in it made every tick add a line.
+
 ### Docs
 
 - Manual: how to replace a dead disk of a Btrfs mirror.
