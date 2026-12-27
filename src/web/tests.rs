@@ -1,4 +1,4 @@
-use super::caddy::{Rules, follow, parse as parse_line, stack_of};
+use super::caddy::{Rules, follow, parse as parse_line, parse_live, stack_of};
 use super::place::Places;
 use super::stacks::{Found, links, parse as parse_ps};
 use super::store::{Store, quantile};
@@ -95,6 +95,55 @@ fn found() -> Found {
         stacks,
         details: BTreeMap::new(),
         problem: None,
+    }
+}
+
+#[test]
+fn the_live_view_shows_the_whole_path_and_the_user() {
+    let settings = on();
+    let places = Places::default();
+    let rules = Rules {
+        settings: &settings,
+        places: &places,
+    };
+    let live = |uri: &str, status: u16, header: Option<&str>| {
+        let mut entry: Value = serde_json::from_str(&line(NOW, FAR, uri, status, FIREFOX)).unwrap();
+        if let Some(user) = header {
+            entry["resp_headers"]["X-User-Id"] = json!([user]);
+        }
+        parse_live(entry.to_string().as_bytes(), "nextcloud-aio", &rules)
+            .unwrap()
+            .1
+    };
+    let seen = live(
+        "/remote.php/dav/files/anna/Photos/2026/a%20b.jpg?x=1",
+        207,
+        None,
+    );
+    assert_eq!(
+        seen.line,
+        "GET /remote.php/dav/files/anna/Photos/2026/a%20b.jpg"
+    );
+    assert_eq!(seen.user, "anna");
+    assert_eq!(live("/apps/files/", 200, Some("ben")).user, "ben");
+    // A name nobody has proven is not shown.
+    assert_eq!(live("/remote.php/dav/files/anna/", 401, None).user, "");
+    // What opens a link by itself stays hidden.
+    for (uri, shown) in [
+        (
+            "/index.php/s/AbCdEf123456/download",
+            "/index.php/s/…/download",
+        ),
+        (
+            "/public.php/dav/files/AbCdEf123456/x.pdf",
+            "/public.php/dav/files/…/x.pdf",
+        ),
+        (
+            "/lostpassword/reset/form/abc123/anna",
+            "/lostpassword/reset/…/…/…",
+        ),
+    ] {
+        assert_eq!(live(uri, 200, None).line, format!("GET {shown}"));
     }
 }
 

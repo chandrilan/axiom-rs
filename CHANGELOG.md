@@ -4,6 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Web:** Traffic, Live: each request shows its whole path (still without the query; share and reset links stay hidden) and, for Nextcloud, who was logged in.
+
+### Fixed
+
+- **Web:** Traffic, Live: "Full screen" shows the log and its controls only, on the whole screen; before, the page showed through and around it.
+
 ## 0.33.0 (2026-12-27)
 
 ### Before the update

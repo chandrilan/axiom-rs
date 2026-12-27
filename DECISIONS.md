@@ -179,6 +179,11 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **SMART exit 32** (a value was once over its threshold) is not an error. A USB bridge without a table gets a second call with `-d sat`.
 - **`--version` prints one line** outside a terminal, because `self-update` and scripts read it.
 
+## Live view: whole lines and users
+
+- **The live view shows more than what is stored** (operator 2026-12-27): the whole path and the user. It is behind the second lock and kept only in memory. The database, search and the rest of the cockpit keep the shortened path and no user.
+- **The user comes from the answer:** Nextcloud sends `X-User-Id`, which Caddy logs among the response headers; else Caddy's `user_id`, else the name in a `WebDAV` path that was not refused. Addresses are never used to guess a user.
+
 ## Tests that block a release, and tests that do not
 
 - **Before a release (V-404, V-410):** the update from the last release and the jobs of the Pi on ARM run beside the scenarios, so a release takes no longer. The disk tests are not waited for (operator 2026-12-26).

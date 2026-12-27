@@ -5,7 +5,7 @@
 //!
 //! The files are for one moment: `web.db` and `data.json` stay what counts.
 
-use super::caddy::{self, Rules};
+use super::caddy::{self, Live, Rules};
 use super::country::Countries;
 use super::place::{Place, Places};
 use super::store::Request;
@@ -369,7 +369,7 @@ struct Tail {
 }
 
 impl Tail {
-    fn read(&mut self, env: &Env<'_>, sources: &Sources) -> Vec<Request> {
+    fn read(&mut self, env: &Env<'_>, sources: &Sources) -> Vec<(Request, Live)> {
         let rules = Rules {
             settings: env.settings,
             places: &sources.places,
@@ -395,22 +395,23 @@ impl Tail {
             found.extend(
                 data.split(|b| *b == b'\n')
                     .filter(|l| !l.is_empty())
-                    .filter_map(|l| caddy::parse(l, stack, &rules)),
+                    .filter_map(|l| caddy::parse_live(l, stack, &rules)),
             );
             self.at.insert(file, (inode, end));
         }
         self.began = true;
-        found.sort_by_key(|r| r.time);
+        found.sort_by_key(|(r, _)| r.time);
         found
     }
 }
 
 /// The columns of a request for the page: a number that only grows, then the
-/// ones of `traffic.tail`, then the country and the bytes.
-fn row(number: i64, r: &Request, country: &str) -> Value {
+/// ones of `traffic.tail`, then the country, the bytes and the user. Unlike
+/// there, the path is whole.
+fn row(number: i64, r: &Request, live: &Live, country: &str) -> Value {
     json!([
-        number, r.time, r.source, r.who, r.ip, r.verdict, r.stack, r.line, r.status, r.ms,
-        r.program, country, r.bytes
+        number, r.time, r.source, r.who, r.ip, r.verdict, r.stack, live.line, r.status, r.ms,
+        r.program, country, r.bytes, live.user
     ])
 }
 
@@ -482,7 +483,7 @@ impl Feed {
         self.logs.round(env)?;
         let news = self.tail.read(env, &self.sources);
         if !news.is_empty() || !dir.join("requests").exists() {
-            for request in &news {
+            for (request, live) in &news {
                 self.number += 1;
                 let country = if self.sources.places.of(&request.ip) == Place::Outside {
                     self.land
@@ -493,7 +494,7 @@ impl Feed {
                     "home"
                 };
                 self.list
-                    .push_back(row(self.number, request, country).to_string());
+                    .push_back(row(self.number, request, live, country).to_string());
             }
             while self.list.len() > KEPT {
                 self.list.pop_front();
