@@ -115,55 +115,20 @@ ID 257 gen 7 top level 256 path <FS_TREE>/app/db
     let refused = layout.parts(Path::new("/mnt/data")).unwrap_err();
     assert!(refused.contains("/mnt/data/media"), "{refused}");
     let refused = layout.parts(Path::new("/mnt/data/media/x")).unwrap_err();
-    assert!(refused.contains("neither on Btrfs"), "{refused}");
+    assert!(refused.contains("is not on Btrfs"), "{refused}");
 }
 
-/// The system disk is not Btrfs yet: what lies on it is copied, the data
-/// mounted below it comes from a snapshot.
+/// V-389: what is not on Btrfs has no snapshot; the services stand for it.
 #[test]
-fn what_lies_on_a_system_disk_without_btrfs_is_copied() {
+fn what_lies_on_a_disk_without_btrfs_has_no_snapshot() {
     let found = [
         ("/", "ext4", "s", "/"),
         ("/srv/app/data", "btrfs", "b", "/"),
     ];
     let runner = routed(&found, &[("/srv/app/data", "")]);
     let layout = Layout::read(&runner, Path::new("/")).unwrap();
-    let parts = layout.parts(Path::new("/srv/app")).unwrap();
-    assert_eq!(parts.copies, [PathBuf::from("/srv/app")]);
-    assert_eq!(parts.pieces, [piece("/srv/app/data", "", "/srv/app/data")]);
-}
-
-#[test]
-fn a_copy_keeps_what_did_not_change_and_needs_room_only_when_new() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("app");
-    std::fs::create_dir_all(&source).unwrap();
-    let stage = dir.path().join(STAGE);
-    let kept = stage.join(source.strip_prefix("/").unwrap());
-    let (from, to) = (source.display().to_string(), kept.display().to_string());
-    let runner = RoutedRunner::default();
-    runner.route(
-        &format!("du -sxB1 -- {from}"),
-        Output::exited(0, "1000\t/x\n", ""),
-    );
-    let df = format!(
-        "df -B1 --output=avail -- {}",
-        kept.parent().unwrap().display()
-    );
-    runner.route(&df, Output::exited(0, "Avail\n500\n", ""));
-    let refused = copy(&runner, &stage, &source).unwrap_err();
-    assert!(refused.contains("no room"), "{refused}");
-    // With the copy there, only what changed is written.
-    std::fs::create_dir_all(&kept).unwrap();
-    let rsync = format!("rsync -aHAXx --numeric-ids --delete --sparse -- {from}/ {to}/");
-    runner.route(&rsync, Output::exited(0, "", ""));
-    assert_eq!(
-        copy(&runner, &stage, &source).unwrap(),
-        (kept.clone(), source.clone())
-    );
-    runner.route(&rsync, Output::exited(23, "", "boom"));
-    assert!(copy(&runner, &stage, &source).is_err());
-    assert!(!kept.exists(), "a half copy is not kept");
+    let refused = layout.parts(Path::new("/srv/app")).unwrap_err();
+    assert_eq!(refused, "/srv/app is not on Btrfs");
 }
 
 #[test]

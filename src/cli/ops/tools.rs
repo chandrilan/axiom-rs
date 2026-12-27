@@ -130,18 +130,13 @@ fn snapshot_plan(
     let (Some(Ok(targets)), Some(Ok(compose))) = (&facts.targets, &facts.compose) else {
         return Ok(None);
     };
-    let Ok(settings) = crate::backup::Settings::from_config(&services.config) else {
-        return Ok(None);
-    };
     let lists = crate::backup::Lists {
         targets: targets.clone(),
         compose: compose.clone(),
         services: facts.services.clone(),
     };
     with_env(services, paths, clock, |env| {
-        Some(crate::backup::snapshot_plan(
-            env, &settings, &lists, clock.now,
-        ))
+        Some(crate::backup::snapshot_plan(env, &lists, clock.now))
     })
 }
 

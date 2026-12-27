@@ -414,14 +414,8 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
             )
         };
         let starts = !group.compose.is_empty() || plain;
-        if let Some(Ok(copies)) = taken {
-            let copied = if copies.is_empty() {
-                String::new()
-            } else {
-                let list: Vec<String> = copies.iter().map(|p| p.display().to_string()).collect();
-                format!(", with a copy of {} on the backup disk", list.join(", "))
-            };
-            steps.push(format!("{place}take the snapshot{copied}"));
+        if let Some(Ok(())) = taken {
+            steps.push(format!("{place}take the snapshot"));
             if starts {
                 steps.push(format!("{start}; Borg reads afterwards"));
             }
@@ -431,7 +425,7 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
             _ => String::new(),
         };
         let from = match taken {
-            Some(Ok(_)) => " from the snapshot",
+            Some(Ok(())) => " from the snapshot",
             _ => "",
         };
         if plain {
@@ -457,7 +451,7 @@ fn backup_steps(facts: &Facts, compose: &[String]) -> Vec<String> {
                 ));
             }
         }
-        if starts && !matches!(taken, Some(Ok(_))) {
+        if starts && !matches!(taken, Some(Ok(()))) {
             steps.push(start);
         }
     }
@@ -835,10 +829,7 @@ mod tests {
         facts.services = vec![service("a"), service("b")];
         facts.snapshots = Some(crate::backup::SnapshotPlan {
             system: true,
-            groups: vec![
-                Ok(vec!["/etc/a".into()]),
-                Err("/srv/b is neither on Btrfs nor on the system disk".to_owned()),
-            ],
+            groups: vec![Ok(()), Err("/srv/b is not on Btrfs".to_owned())],
         });
         let text = build(Command::Backup, &facts).render();
         let at = |what: &str| {
@@ -846,7 +837,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{what} in:\n{text}"))
         };
         assert!(at("archive 'system-disk'") < at("group 1/2: stop"));
-        let taken = at("group 1/2: take the snapshot, with a copy of /etc/a on the backup disk");
+        let taken = at("group 1/2: take the snapshot");
         let start = at("group 1/2: start in list order (/opt/docker/a/c.yml)");
         let read = at("group 1/2: borg create archive 'a' for /srv/a from the snapshot");
         assert!(taken < start && start < read, "{text}");

@@ -165,29 +165,17 @@ impl<'a> Backup<'a> {
         sources: &[(&str, PathBuf)],
         clean: bool,
     ) -> std::result::Result<snapshot::View, String> {
-        if !self.settings.snapshot {
-            return Err("snapshots are switched off (BACKUP_SNAPSHOT)".to_owned());
-        }
         let layout = snapshot::Layout::read(self.env.runner, self.env.paths.root())?;
         let mut parts = snapshot::Parts::default();
         for (_, path) in sources {
             let found = layout.parts(path)?;
             parts.pieces.extend(found.pieces);
-            parts.copies.extend(found.copies);
         }
         snapshot::sort(&mut parts.pieces);
-        let stage = self.mount().join(snapshot::STAGE);
-        let copies = parts
-            .copies
-            .iter()
-            .filter(|_| clean)
-            .map(|source| snapshot::copy(self.env.runner, &stage, source))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
         // The time in the name: these outlive their run.
         let name = format!("{}-{}", self.run_stamp, self.run_id());
-        let mut view = snapshot::View::take_in(&layout, &parts.pieces, &name, snapshot::KEPT)?;
+        let view = snapshot::View::take_in(&layout, &parts.pieces, &name, snapshot::KEPT)?;
         kept::keep(self.env, &view, (self.clock)(), clean);
-        view.binds.extend(copies);
         Ok(view)
     }
 

@@ -84,10 +84,6 @@ pub struct Settings {
     pub create_limit: Duration,
     pub prune_limit: Duration,
     pub compact_limit: Duration,
-    /// Snapshots where the data is on Btrfs (V-096); `BACKUP_SNAPSHOT =
-    /// false` keeps the services stopped while Borg reads.
-    pub snapshot: bool,
-    /// AXIOM backs up Nextcloud AIO in this run (`AIO_OWN_BACKUP`, V-411).
     pub aio_own: bool,
     /// V-460: the snapshot of `/` stays as the way back.
     pub way_back: bool,
@@ -117,7 +113,6 @@ impl Settings {
                 .unwrap_or(default))
         };
         Ok(Self {
-            snapshot: config.flag("BACKUP_SNAPSHOT") != Some(false),
             aio_own: config.aio_own_backup(),
             way_back: config.flag("TIMESHIFT_ENABLED") != Some(false)
                 && !crate::nightly::skipped_steps(config.text("NIGHTLY_SKIP"))
@@ -305,17 +300,10 @@ fn group_parts(
             }
             let found = layout.parts(Path::new(path))?;
             parts.pieces.extend(found.pieces);
-            parts.copies.extend(found.copies);
         }
     }
     snapshot::sort(&mut parts.pieces);
     parts.pieces.dedup();
-    parts.copies.sort();
-    parts.copies.dedup();
-    // Where nothing stands, nothing is gained by a copy.
-    if group.compose.is_empty() && !parts.copies.is_empty() {
-        return Err("no service stands for it".to_owned());
-    }
     Ok(parts)
 }
 
@@ -324,30 +312,26 @@ fn group_parts(
 pub struct SnapshotPlan {
     /// The system disk is saved from a snapshot of `/`.
     pub system: bool,
-    /// Per group of [`Lists::groups`]: the paths that are copied beside the
-    /// snapshot, or why the services stand while Borg reads.
-    pub groups: Vec<std::result::Result<Vec<PathBuf>, String>>,
+    /// Per group of [`Lists::groups`]: whether a snapshot holds it, or why the
+    /// services stand while Borg reads.
+    pub groups: Vec<std::result::Result<(), String>>,
 }
 
 /// Looks only: which groups a snapshot can hold at this moment.
 #[must_use]
-pub fn snapshot_plan(env: &Env<'_>, settings: &Settings, lists: &Lists, now: i64) -> SnapshotPlan {
+pub fn snapshot_plan(env: &Env<'_>, lists: &Lists, now: i64) -> SnapshotPlan {
     let layout = snapshot::Layout::read(env.runner, env.paths.root());
-    let system = settings.snapshot
-        && crate::btrfs::root_layout(env.runner).is_some()
+    let system = crate::btrfs::root_layout(env.runner).is_some()
         && layout.as_ref().is_ok_and(|l| l.system().is_ok());
     let groups = lists
         .groups()
         .iter()
         .map(|group| {
-            if !settings.snapshot {
-                return Err("snapshots are switched off (BACKUP_SNAPSHOT)".to_owned());
-            }
             if crate::updates::containers::would_update(env, &group.compose, now) {
                 return Err("a pulled update waits for this archive".to_owned());
             }
             match &layout {
-                Ok(layout) => group_parts(layout, group).map(|parts| parts.copies),
+                Ok(layout) => group_parts(layout, group).map(drop),
                 Err(reason) => Err(reason.clone()),
             }
         })
@@ -725,9 +709,6 @@ impl<'a> Backup<'a> {
 
     /// Snapshots an interrupted run left behind.
     fn sweep_snapshots(&self) {
-        if !self.settings.snapshot {
-            return;
-        }
         if let Ok(layout) = snapshot::Layout::read(self.env.runner, self.env.paths.root()) {
             for reason in snapshot::sweep(&layout) {
                 self.env.logger.warn(&reason);
@@ -745,25 +726,13 @@ impl<'a> Backup<'a> {
     fn snapshot_group(&self, group: &Group) -> Option<snapshot::View> {
         // V-212: no new image before the archive is there, so a group with a
         // pulled update stands until then.
-        if !self.settings.snapshot
-            || crate::updates::containers::has_pulled(self.env, &group.compose, (self.clock)())
-        {
+        if crate::updates::containers::has_pulled(self.env, &group.compose, (self.clock)()) {
             return None;
         }
         let taken =
             snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
                 let parts = group_parts(&layout, group)?;
-                // The copies first: they can fail for lack of room.
-                let stage = self.mount().join(snapshot::STAGE);
-                let copies = parts
-                    .copies
-                    .iter()
-                    .map(|source| snapshot::copy(self.env.runner, &stage, source))
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                let mut view = snapshot::View::take(&layout, &parts.pieces, self.run_id())?;
-                view.binds.extend(copies);
-                snapshot::sort_binds(&mut view.binds);
-                Ok(view)
+                snapshot::View::take(&layout, &parts.pieces, self.run_id())
             });
         match taken {
             Ok(view) => Some(view),
@@ -779,15 +748,12 @@ impl<'a> Backup<'a> {
     /// The system disk on `@` as an archive of its own (V-096): Timeshift's
     /// Btrfs snapshots stay on that disk, so this is the copy elsewhere.
     fn system_archive(&mut self, proof: &MaintenanceLock) -> (i32, Option<Created>) {
-        let taken = self
-            .services_layout()
-            .filter(|_| self.settings.snapshot)
-            .map(|_| {
-                snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
-                    let pieces = layout.system()?;
-                    snapshot::View::take(&layout, &pieces, &format!("{}-system", self.run_id()))
-                })
-            });
+        let taken = self.services_layout().map(|_| {
+            snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
+                let pieces = layout.system()?;
+                snapshot::View::take(&layout, &pieces, &format!("{}-system", self.run_id()))
+            })
+        });
         let view = match taken {
             None => return (0, None),
             Some(Ok(view)) => view,

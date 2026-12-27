@@ -279,7 +279,6 @@ impl World {
                 create_limit: Duration::from_hours(6),
                 prune_limit: Duration::from_hours(2),
                 compact_limit: Duration::from_hours(6),
-                snapshot: true,
             },
             lists: Lists {
                 targets: vec!["/etc".to_owned(), "/home".to_owned()],
@@ -1399,36 +1398,20 @@ fn on_btrfs_borg_reads_a_snapshot_while_the_services_run_again() {
     );
 }
 
-/// V-096: a system disk without Btrfs is copied while the services stand;
-/// Borg reads the copy at the original path after they are back.
+/// V-389: without a snapshot the services stand while Borg reads.
 #[test]
-fn on_an_ext4_system_disk_the_services_stand_only_for_the_copy() {
+fn without_btrfs_the_services_stand_while_borg_reads() {
     let mut world = World::new();
     let app = world.bench.paths.root().join("opt/app");
     std::fs::create_dir_all(&app).unwrap();
-    let app = app.display().to_string();
-    world.lists.targets = vec![app.clone()];
-    let bench = &world.bench;
-    bench.route(
+    world.lists.targets = vec![app.display().to_string()];
+    world.bench.route(
         "findmnt -J -l -o TARGET,FSTYPE,UUID,FSROOT",
         r#"{"filesystems":[{"target":"/","fstype":"ext4","uuid":"a","fsroot":"/"}]}"#,
     );
-    bench.route_exit("findmnt -J -o FSTYPE,UUID,FSROOT,SOURCE -M /", 1, "");
-    let stage = bench.paths.backup_mount().join(snapshot::STAGE);
-    let kept = stage.join(app.trim_start_matches('/'));
-    bench.route(&format!("du -sxB1 -- {app}"), "4096\t/app\n");
-    bench.route(
-        &format!(
-            "df -B1 --output=avail -- {}",
-            kept.parent().unwrap().display()
-        ),
-        "Avail\n1000000\n",
-    );
-    let rsync = format!(
-        "rsync -aHAXx --numeric-ids --delete --sparse -- {app}/ {}/",
-        kept.display()
-    );
-    bench.route(&rsync, "");
+    world
+        .bench
+        .route_exit("findmnt -J -o FSTYPE,UUID,FSROOT,SOURCE -M /", 1, "");
     world.execute().unwrap();
     let calls = world.fake.calls();
     let at = |wanted: &str| {
@@ -1437,11 +1420,8 @@ fn on_an_ext4_system_disk_the_services_stand_only_for_the_copy() {
             .position(|c| c.contains(wanted))
             .unwrap_or_else(|| panic!("{wanted} in {calls:#?}"))
     };
-    let read = at("unshare ");
-    assert!(calls[read].contains(&format!("{} {app}", kept.display())));
-    let copied = at("rsync -aHAXx");
     assert!(
-        at("down --timeout") < copied && copied < at("up -d") && at("up -d") < read,
+        at("down --timeout") < at("borg create") && at("borg create") < at("up -d"),
         "{calls:#?}"
     );
 }

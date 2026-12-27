@@ -4,6 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- A `.axiom-stage` folder on the backup disk is a leftover of the copy without Btrfs and can be deleted (V-389).
+
+### Changed
+
+- **Removed:** the copy of a system disk without Btrfs and the switch `BACKUP_SNAPSHOT`; what has no snapshot is read while its services stand (V-389).
+
 ## 0.29.0 (2026-12-27)
 
 ### New

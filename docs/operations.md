@@ -120,7 +120,7 @@ The weekly run (`borg-check`, Sundays 06:00) includes a restore sample from the 
 
 ## AXIOM's own backup of Nextcloud AIO
 
-With `AIO_OWN_BACKUP = true` (default off, V-411) the `backup` step saves AIO itself: newer images are fetched while Nextcloud runs, `STOP_CONTAINERS`, snapshot (Btrfs, or the copy on the backup disk) of AIO's volumes and data directory, `AUTOMATIC_UPDATES=1` at once (update and start), then Borg reads the snapshot. Nextcloud is down only for stop, snapshot and update. The archive is `<stamp>-nextcloud-aio` in AIO's layout, so the AIO interface restores it as before. Where no snapshot can be made (a data disk without Btrfs), Nextcloud stands until Borg has read everything.
+With `AIO_OWN_BACKUP = true` (default off, V-411) the `backup` step saves AIO itself: newer images are fetched while Nextcloud runs, `STOP_CONTAINERS`, Btrfs snapshot of AIO's volumes and data directory, `AUTOMATIC_UPDATES=1` at once (update and start), then Borg reads the snapshot. Nextcloud is down only for stop, snapshot and update. The archive is `<stamp>-nextcloud-aio` in AIO's layout, so the AIO interface restores it as before. Where no snapshot can be made (a data disk without Btrfs), Nextcloud stands until Borg has read everything.
 
 AIO is left alone, with an alert, while its own daily backup is switched on or additional backup directories are set. Without a clean stop (database dump of this stop, no `export.failed`) there is no archive and no update; AIO is started again. If the update fails, AIO is started and the update tried once more.
 
@@ -203,8 +203,6 @@ The server is gone (fire, theft, all disks dead), only the Pi is alive. With the
 ## Only the system disk is dead
 
 Server, data and backup disks are alive, only the disk with `/` is dead. Without Btrfs the way is by hand: derived from the code, the exclude list (`timeshift-excludes.list`) and the source of Timeshift (`master`); **never rehearsed**.
-
-The folder `.axiom-stage` on the backup disk is the working copy of what the services have on a system disk without Btrfs; it is no backup of its own and may be deleted at any time (the next run makes it anew, with the services stopped for that once).
 
 **With the system on Btrfs** (subvolume `@`): [Restore the system](#restore-the-system-root-on-btrfs).
 
