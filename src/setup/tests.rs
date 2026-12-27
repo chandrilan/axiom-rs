@@ -509,3 +509,17 @@ fn sync_removes_settings_a_version_dropped_and_keeps_the_file_before() {
     assert!(log.text().contains("removed settings that no longer exist"));
     assert_eq!(read(&b, "config.toml.before-dropped-settings"), old);
 }
+
+/// V-492: a yes/no setting is added commented out, once.
+#[test]
+fn sync_adds_yes_no_settings_as_commented_lines() {
+    let (text, _) = synced(Kind::Local, Some("CONFIG_VERSION = 1\n[monitor]\n")).unwrap();
+    assert!(text.contains("\n# AIO_OWN_BACKUP = false\n"), "{text}");
+    assert!(text.contains("\n# AIO_ENABLED = true\n"), "{text}");
+    let (again, added) = synced(Kind::Local, Some(&text)).unwrap();
+    assert_eq!(again, text);
+    assert!(added.is_empty(), "{added:?}");
+    let on = text.replace("# AIO_OWN_BACKUP = false", "AIO_OWN_BACKUP = true");
+    let table: toml::Table = on.parse().unwrap();
+    assert_eq!(table["AIO_OWN_BACKUP"].as_bool(), Some(true));
+}

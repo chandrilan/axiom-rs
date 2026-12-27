@@ -1,6 +1,6 @@
 //! `axiom setup`, `axiom config sync` and `axiom check`.
 
-use crate::config::{CONFIG_VERSION, Config, Kind, SCHEMA};
+use crate::config::{CONFIG_VERSION, Config, Kind, SCHEMA, Type};
 use crate::error::{Error, Result};
 use crate::exec::{Command, Runner};
 use crate::fsutil::{self, OwnerCheck};
@@ -256,9 +256,34 @@ fn default_line(key: &str) -> String {
         format!("{key} = []   # [\"service-node\"], [\"storage-node\"] or both")
     } else if key == "SNAPSHOT_PATHS" {
         format!("{key} = []")
+    } else if let Some(default) = yes_no_default(key) {
+        // V-492: commented out, so that nobody fills quotes with a word.
+        format!("# {key} = {default}")
     } else {
         format!("{key} = \"\"")
     }
+}
+
+/// What a yes/no setting means while it is not set; `None` for any other key.
+fn yes_no_default(key: &str) -> Option<bool> {
+    SCHEMA
+        .iter()
+        .any(|s| s.key == key && s.ty == Type::YesNo)
+        .then_some(matches!(
+            key,
+            "AIO_ENABLED" | "BORG_RESTORE_SAMPLE" | "TICK_SYSTEMD_SCOPE"
+        ))
+}
+
+/// Whether `text` already has the commented line of a yes/no setting.
+fn has_commented(text: &str, key: &str) -> bool {
+    yes_no_default(key).is_some()
+        && text.lines().any(|line| {
+            line.trim_start()
+                .strip_prefix('#')
+                .and_then(|rest| rest.trim_start().strip_prefix(key))
+                .is_some_and(|rest| rest.trim_start().starts_with('='))
+        })
 }
 
 /// The text of `kind` with the missing settings added. Existing text stays
@@ -289,6 +314,7 @@ pub fn synced_for(
     let missing: Vec<&str> = SCHEMA
         .iter()
         .filter(|s| s.kind == kind && s.belongs_to(roles) && !table.contains_key(s.key))
+        .filter(|s| !existing.is_some_and(|text| has_commented(text, s.key)))
         .map(|s| s.key)
         .collect();
     let mut block = String::new();
@@ -331,7 +357,15 @@ pub fn synced_for(
             out.push('\n');
             out.push_str(&text[at..]);
         }
-        let Ok(check) = out.parse::<toml::Table>() else {
+        // The place must hold for an uncommented line, too: a comment inside
+        // a multi-line value would parse, the setting later would not count.
+        let mut probe = out.clone();
+        for key in &missing {
+            if yes_no_default(key).is_some() {
+                probe = probe.replacen(&format!("\n# {key} = "), &format!("\n{key} = "), 1);
+            }
+        }
+        let Ok(check) = probe.parse::<toml::Table>() else {
             continue;
         };
         let kept = table

@@ -361,6 +361,9 @@ fn check_setting(
             .map_err(|_| "must not be negative".to_owned()),
         (Type::YesNo, toml::Value::Boolean(b)) => Ok(Some(Value::Bool(*b))),
         (Type::Integer, _) => Err("must be an integer".to_owned()),
+        (Type::YesNo, toml::Value::String(text)) if text == "true" || text == "false" => Err(
+            format!("must be true or false without quotes: write {text}, not \"{text}\""),
+        ),
         (Type::YesNo, _) => Err("must be true or false".to_owned()),
         (ty, toml::Value::String(text)) => validate::check_text(ty, text)
             .map(|()| Some(Value::Text(text.clone())))

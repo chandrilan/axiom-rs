@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Config:** `config sync` adds a yes/no setting as a commented line with its default; a quoted `"true"` is refused with the way to write it (V-492).
+
 ## 0.34.2 (2026-12-27)
 
 ### Fixed
