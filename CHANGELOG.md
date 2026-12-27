@@ -16,6 +16,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Monitor:** messages read as one block per problem with a title, what happened, the commands to run on their own lines and since when; formatted in Matrix, no Host and Time head; the other open problems as one line each (V-477).
 - **Monitor:** one slow tick is no alert any more; three within an hour or one over 60 s are, and the message says how long it took and what else ran (V-478).
 - **Web:** Resources: the box beside the pointer shows the 15 largest and the sum of the rest, one value per line, names in full; on a narrow screen there is no floating box (V-475).
 - **Web:** full screen of the 3D view on a phone is the model on black and nothing else; the back gesture or key leaves it (V-476).

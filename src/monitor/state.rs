@@ -2,6 +2,7 @@
 //! delivery of the messages; plus `status`, `hold` and `release`.
 
 use super::causes::Causes;
+use super::layout;
 use super::{CheckResult, Settings};
 use crate::error::{Error, Result};
 use crate::fsutil;
@@ -392,7 +393,7 @@ fn open_roots(store: &Store, now: i64) -> Vec<String> {
 }
 
 impl Reporter<'_> {
-    fn deliver(&self, level: Level, subject: &str, body: &str) -> bool {
+    fn deliver(&self, level: Level, subject: &str, body: &str, html: Option<&str>) -> bool {
         let file = state_file(self.paths, "monitor-delivery-failed");
         if let Some(last) = crate::kv::epoch(&file, "failed_at")
             && self.now - last < DELIVERY_RETRY
@@ -401,7 +402,7 @@ impl Reporter<'_> {
                 .debug("The previous delivery failed recently; the next attempt waits.");
             return false;
         }
-        let channel = self.notify.notify(level, subject, body, None);
+        let channel = self.notify.notify(level, subject, body, html);
         if channel == Channel::None {
             if fsutil::write_atomic(&file, format!("failed_at={}\n", self.now).as_bytes(), 0o600)
                 .is_err()
@@ -414,13 +415,45 @@ impl Reporter<'_> {
         true
     }
 
-    fn alert_body(&self, store: &Store, eval: &Evaluation, versions: bool) -> String {
+    /// The message of the version watcher: new, reminded and known ones.
+    fn versions_body(&self, store: &Store, lists: &[Vec<String>; 3], tail: &str) -> String {
         let at = |t: i64, p: &str| format_epoch(t, self.zone, p);
+        let entries = store.entries();
         let mut body = format!(
             "Host: {}\nTime: {}\n",
             self.hostname,
             at(self.now, "%Y-%m-%d %H:%M:%S %Z")
         );
+        let headings = ["Versions:", "Still open (reminder):", "Reported before:"];
+        for (n, (heading, keys)) in headings.iter().zip(lists).enumerate() {
+            if keys.is_empty() {
+                continue;
+            }
+            let _ = writeln!(body, "\n{heading}");
+            for key in keys {
+                let e = &entries[key];
+                let _ = write!(body, "  - {}: {}", key.replace(':', " "), e.detail);
+                if n == 0 {
+                    let _ = write!(body, " (since {})", at(e.first, "%d.%m. %H:%M"));
+                }
+                body.push('\n');
+            }
+        }
+        if !tail.is_empty() {
+            let _ = writeln!(body, "\n{tail}");
+        }
+        body
+    }
+
+    /// The message about new and open problems: plain text and, for the
+    /// server's own problems, HTML (V-477). Versions stay a plain list.
+    fn alert_body(
+        &self,
+        store: &Store,
+        eval: &Evaluation,
+        versions: bool,
+    ) -> (String, Option<String>) {
+        let at = |t: i64, p: &str| format_epoch(t, self.zone, p);
         let entries = store.entries();
         // One cause, one entry: the consequences stand below it.
         let all: Vec<String> = eval.new.iter().chain(&eval.remind).cloned().collect();
@@ -429,90 +462,88 @@ impl Reporter<'_> {
         let is_follow_up = |key: &String| follow.contains(&key);
         let new: Vec<&String> = eval.new.iter().filter(|k| !is_follow_up(k)).collect();
         let remind: Vec<&String> = eval.remind.iter().filter(|k| !is_follow_up(k)).collect();
-        let consequences = |body: &mut String, cause: &str| {
+        let item = |key: &String, when: String| {
             let own: Vec<String> = follow
                 .iter()
-                .filter(|k| causes.explains(cause, k))
+                .filter(|k| causes.explains(key, k))
                 .map(|k| (*k).clone())
                 .collect();
-            if !own.is_empty() {
-                let _ = writeln!(
-                    body,
-                    "    Consequences of the same cause ({}): {}",
-                    cause.replace(':', " "),
-                    join_keys(&own)
-                );
+            let also = if own.is_empty() {
+                String::new()
+            } else {
+                format!("Also because of it: {}", join_keys(&own))
+            };
+            layout::Item {
+                key: key.clone(),
+                detail: entries[key].detail.clone(),
+                when,
+                also,
             }
         };
-        if !new.is_empty() {
-            body.push_str(if versions {
-                "\nVersions:\n"
-            } else {
-                "\nNew problems:\n"
-            });
-            for key in &new {
-                let e = &entries[*key];
-                let _ = writeln!(
-                    body,
-                    "  - {}: {} (since {})",
-                    key.replace(':', " "),
-                    e.detail,
-                    at(e.first, "%d.%m. %H:%M")
-                );
-                consequences(&mut body, key);
-            }
-        }
-        if !remind.is_empty() {
-            body.push_str("\nStill open (reminder):\n");
-            for key in &remind {
-                let e = &entries[*key];
-                let _ = writeln!(
-                    body,
-                    "  - {}: {} (open for {})",
-                    key.replace(':', " "),
-                    e.detail,
-                    crate::timefmt::duration(self.now - e.first)
-                );
-                consequences(&mut body, key);
-            }
-        }
         // V-242: without a nightly report nobody else names what was held back.
         let roles = crate::roles::Roles::read(self.paths);
+        let mut tail = String::new();
         if !remind.is_empty()
             && roles.has(crate::roles::Role::Storage)
             && !roles.has(crate::roles::Role::Service)
         {
             let held = crate::notify::take_suppressed(self.paths);
             if !held.is_empty() {
-                let _ = writeln!(body, "\nAlerts not repeated: {held}");
+                tail = format!("Alerts not repeated: {held}");
             }
         }
-        let others: Vec<_> = entries
-            .iter()
-            .filter(|(k, e)| {
-                e.open()
-                    && !eval.new.contains(k)
-                    && !eval.remind.contains(k)
-                    // A problem that recovers in this very run is no open one
-                    // (2026-12-20: a reminder named Immich, which was up).
-                    && !eval.recovered.contains(k)
-                    && k.starts_with(VERSIONS_PREFIX) == versions
-                    && !entries
-                        .iter()
-                        .any(|(root, e)| e.open() && causes.explains(root, k))
-            })
-            .collect();
-        if !others.is_empty() {
-            body.push_str(if versions {
-                "\nReported before:\n"
-            } else {
-                "\nOther open problems:\n"
-            });
-            for (key, e) in others {
-                let _ = writeln!(body, "  - {}: {}", key.replace(':', " "), e.detail);
-            }
+        let others = entries.iter().filter(|(k, e)| {
+            e.open()
+                && !eval.new.contains(k)
+                && !eval.remind.contains(k)
+                // A problem that recovers in this very run is no open one
+                // (2026-12-20: a reminder named Immich, which was up).
+                && !eval.recovered.contains(k)
+                && k.starts_with(VERSIONS_PREFIX) == versions
+                && !entries
+                    .iter()
+                    .any(|(root, e)| e.open() && causes.explains(root, k))
+        });
+        let others: Vec<(&String, &Entry)> = others.collect();
+        if versions {
+            let part = |keys: &[&String]| keys.iter().map(|k| (*k).clone()).collect();
+            let others: Vec<&String> = others.iter().map(|(k, _)| *k).collect();
+            let lists = [part(&new), part(&remind), part(&others)];
+            return (self.versions_body(store, &lists, &tail), None);
         }
-        body
+        let sections = [
+            layout::Section {
+                heading: "⚠️ New",
+                items: new
+                    .iter()
+                    .map(|k| {
+                        item(
+                            k,
+                            format!("since {}", at(entries[*k].first, "%d.%m. %H:%M")),
+                        )
+                    })
+                    .collect(),
+                brief: false,
+            },
+            layout::Section {
+                heading: "⏳ Still open (reminder)",
+                items: remind
+                    .iter()
+                    .map(|k| {
+                        let age = crate::timefmt::duration(self.now - entries[*k].first);
+                        item(k, format!("open for {age}"))
+                    })
+                    .collect(),
+                brief: false,
+            },
+            layout::Section {
+                heading: "Also open",
+                items: others.iter().map(|(k, _)| item(k, String::new())).collect(),
+                brief: true,
+            },
+        ];
+        let (text, html) = layout::render(self.hostname, &sections, &tail);
+        (text, Some(html))
     }
 
     /// Reports new problems and recoveries; the state changes only for what
@@ -565,8 +596,8 @@ impl Reporter<'_> {
             let (main, _) = causes.split(&keys, &[]);
             let main: Vec<String> = main.into_iter().cloned().collect();
             let subject = subject_of(&main, versions);
-            let body = self.alert_body(store, eval, versions);
-            if self.deliver(alert_level, &subject, &body) {
+            let (body, html) = self.alert_body(store, eval, versions);
+            if self.deliver(alert_level, &subject, &body, html.as_deref()) {
                 for key in &eval.new {
                     if let Some(e) = store.entries.get_mut(key) {
                         e.alerted = self.now;
@@ -609,17 +640,22 @@ impl Reporter<'_> {
         }
         if !eval.recovered.is_empty() {
             let subject = format!("Monitoring: recovered - {}", join_keys(&eval.recovered));
-            let mut body = format!("Host: {}\n", self.hostname);
-            for key in &eval.recovered {
-                let first = store.entries.get(key).map_or(self.now, |e| e.first);
-                let _ = writeln!(
-                    body,
-                    "  - {} (problem lasted {})",
-                    key.replace(':', " "),
-                    crate::timefmt::duration(self.now - first)
-                );
-            }
-            if self.deliver(recovery_level, &subject, &body) {
+            let lines: Vec<(String, String)> = eval
+                .recovered
+                .iter()
+                .map(|key| {
+                    let first = store.entries.get(key).map_or(self.now, |e| e.first);
+                    (
+                        layout::title(key),
+                        format!(
+                            "problem lasted {}",
+                            crate::timefmt::duration(self.now - first)
+                        ),
+                    )
+                })
+                .collect();
+            let (body, html) = layout::solved(self.hostname, &lines);
+            if self.deliver(recovery_level, &subject, &body, Some(&html)) {
                 for key in &eval.recovered {
                     store.close(key, self.now);
                 }

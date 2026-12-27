@@ -90,14 +90,12 @@ fn reminder_after_the_remind_period_and_recovery() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, Level::Alert(crate::notify::Why::DataAtRisk));
     assert_eq!(sent[0].1, "Monitoring: mount /srv");
-    assert!(sent[0].2.contains(
-        "New problems:\n  - mount /srv: the systemd unit is not active (since 10.12. 11:38)"
-    ));
     assert!(
-        sent[0]
-            .2
-            .starts_with("Host: srv\nTime: 2026-12-10 11:38:20 CET\n")
+        sent[0].2.contains(
+            "⚠️ New\n• Mount /srv\n  The systemd unit is not active\n  since 10.12. 11:38"
+        )
     );
+    assert!(sent[0].2.starts_with("srv\n"));
     // No reminder before 24 h, one after.
     let eval = store.evaluate(&down, &settings, NOW + 3600, &redact);
     assert!(eval.remind.is_empty());
@@ -107,7 +105,7 @@ fn reminder_after_the_remind_period_and_recovery() {
     reporter(later).report(&mut store, &eval);
     let sent = bench.notify.sent();
     assert!(sent[1].2.contains(
-        "Still open (reminder):\n  - mount /srv: the systemd unit is not active (open for 1 d 1 h)"
+        "Still open (reminder)\n• Mount /srv\n  The systemd unit is not active\n  open for 1 d 1 h"
     ));
     // Recovery.
     let eval = store.evaluate(
@@ -123,7 +121,7 @@ fn reminder_after_the_remind_period_and_recovery() {
     assert_eq!(sent[2].1, "Monitoring: recovered - mount /srv");
     assert_eq!(
         sent[2].2,
-        "Host: srv\n  - mount /srv (problem lasted 1 d 1 h)\n"
+        "srv\n\n✅ Solved\n• Mount /srv (problem lasted 1 d 1 h)\n"
     );
     // V-226: remembered for a while, but no longer open.
     assert!(!store.entries()["mount:/srv"].open());
@@ -315,7 +313,7 @@ fn a_consequence_of_an_open_cause_gets_no_message_of_its_own() {
     );
     let sent = bench.notify.sent();
     assert_eq!(sent.len(), 2, "one message for the disk only: {sent:?}");
-    assert!(sent[1].2.contains("disk /") && !sent[1].2.contains("aio-borg: "));
+    assert!(sent[1].2.contains("Space on /") && !sent[1].2.contains("aio-borg"));
     assert!(
         store.entries()["backup:aio-borg"].alerted > 0,
         "counts as reported"
@@ -1465,7 +1463,7 @@ fn the_consequences_of_a_docker_failure_stand_below_their_cause() {
     assert!(
         sent[0]
             .2
-            .contains("Consequences of the same cause (docker daemon): stack caddy, http cloud"),
+            .contains("Also because of it: stack caddy, http cloud"),
         "{}",
         sent[0].2
     );
@@ -1493,7 +1491,7 @@ fn without_a_failing_root_cause_nothing_is_bundled() {
         now: NOW,
     }
     .report(&mut store, &eval);
-    assert!(bench.notify.sent()[0].2.contains("  - stack caddy:"));
+    assert!(bench.notify.sent()[0].2.contains("• Stack caddy\n"));
 }
 
 #[test]
@@ -2521,7 +2519,7 @@ fn a_reminder_does_not_list_a_problem_that_recovers_in_the_same_run() {
     let sent = bench.notify.sent();
     let reminder = sent
         .iter()
-        .find(|m| m.2.contains("Still open (reminder)"))
+        .find(|m| m.2.contains("Still open (reminder)\n"))
         .unwrap();
     assert!(!reminder.2.contains("service cron"), "{}", reminder.2);
     assert!(
@@ -3232,9 +3230,7 @@ fn a_database_that_is_down_is_one_message_and_what_stays_down_speaks_up_later() 
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].1, "Monitoring: container postgres");
     assert!(
-        sent[0]
-            .2
-            .contains("Consequences of the same cause (container postgres): http photos"),
+        sent[0].2.contains("Also because of it: http photos"),
         "{}",
         sent[0].2
     );

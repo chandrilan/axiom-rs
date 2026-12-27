@@ -13,6 +13,7 @@ pub(crate) mod causes;
 pub mod checks;
 pub mod digest;
 pub mod expect;
+mod layout;
 mod list;
 pub mod muted;
 mod run;
