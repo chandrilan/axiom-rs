@@ -87,6 +87,10 @@ pub struct Settings {
     pub prune_limit: Duration,
     pub compact_limit: Duration,
     pub aio_own: bool,
+    /// V-470: so many nights the snapshots of the data stay.
+    pub daily_nights: u64,
+    /// Subvolumes saved with them though the backup does not read them.
+    pub daily_paths: Vec<String>,
     /// V-460: the snapshot of `/` stays as the way back.
     pub way_back: bool,
 }
@@ -116,6 +120,10 @@ impl Settings {
         };
         Ok(Self {
             aio_own: config.aio_own_backup(),
+            daily_nights: config
+                .ranged("SNAPSHOT_KEEP_NIGHTS")?
+                .unwrap_or(crate::dailysnap::KEEP),
+            daily_paths: config.paths("SNAPSHOT_PATHS").to_vec(),
             way_back: !crate::nightly::skipped_steps(config.text("NIGHTLY_SKIP"))
                 .iter()
                 .any(|step| step == "snapshot"),
@@ -772,6 +780,31 @@ impl<'a> Backup<'a> {
                 ));
                 None
             }
+        }
+    }
+
+    /// V-470: what Borg is about to read stays as the snapshots of the day.
+    fn keep_daily_snapshots<'v>(&self, views: impl Iterator<Item = &'v snapshot::View>) {
+        let taken: Vec<(PathBuf, PathBuf)> = views
+            .flat_map(snapshot::View::pairs)
+            .map(|(from, at)| (from.to_path_buf(), at.to_path_buf()))
+            .collect();
+        let env = self.env;
+        let complete = crate::dailysnap::Snapshots {
+            runner: env.runner,
+            root: env.paths.root(),
+            zone: &env.zone,
+            now: env.now,
+            say: &|text| env.logger.info(text),
+        }
+        .keep(
+            &taken,
+            &self.settings.daily_paths,
+            self.settings.daily_nights,
+        );
+        if !complete {
+            env.logger
+                .warn("Not every daily snapshot of the data is there; the log says which.");
         }
     }
 
@@ -1438,6 +1471,7 @@ impl<'a> Backup<'a> {
             .map(|(n, group)| self.snapshot_group(group, n))
             .collect();
         self.start_after_snapshots(&groups, &mut views)?;
+        self.keep_daily_snapshots(views.iter().flatten());
         // Whoever still stands comes first, so that it is back early.
         let mut order: Vec<usize> = (0..groups.len()).collect();
         order.sort_by_key(|&n| views[n].is_some());

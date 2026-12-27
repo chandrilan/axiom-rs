@@ -1,6 +1,6 @@
-//! `axiom storage snapshot [--dry-run]` (V-457): every night a read-only
-//! snapshot of each subvolume in `SNAPSHOT_PATHS`, kept for a few nights, to
-//! fetch a deleted or damaged file back without Borg.
+//! The daily snapshots of the data (V-457, V-470): what the backup reads
+//! stays for a few nights, to fetch a deleted or damaged file back without
+//! Borg, and every subvolume in `SNAPSHOT_PATHS` is saved at the same moment.
 //!
 //! They lie at the top of the mounted file system,
 //! `<mount>/.axiom-daily/<day>/<name>`, readable by root only: a service that
@@ -18,7 +18,7 @@ pub const FOLDER: &str = ".axiom-daily";
 pub const KEEP: u64 = 2;
 const LIMIT: Duration = Duration::from_mins(5);
 
-/// What a run needs from the outside.
+/// What keeping them needs from the outside.
 pub struct Snapshots<'a> {
     pub runner: &'a dyn Runner,
     /// `/` in production, a temporary directory in tests.
@@ -68,20 +68,14 @@ impl Snapshots<'_> {
         }
     }
 
-    /// Takes today's snapshot of `path`; an existing one stays.
-    fn take(&self, layout: &Layout<'_>, path: &Path, day: &str, dry: bool) -> Result<(), String> {
+    /// Today's snapshot of the subvolume `path`, taken from `from` (the
+    /// subvolume itself or a snapshot of it); an existing one stays.
+    fn take(&self, layout: &Layout<'_>, path: &Path, from: &Path, day: &str) -> Result<(), String> {
         let mount = layout.mount_of_subvolume(path)?;
         let folder = layout.folder(path, FOLDER)?;
         let target = folder.join(day).join(name(&mount, path));
         let shown = target.display().to_string();
         if target.exists() {
-            return Ok(());
-        }
-        if dry {
-            (self.say)(&format!(
-                "A real run would now snapshot {} to {shown}",
-                path.display()
-            ));
             return Ok(());
         }
         std::fs::create_dir_all(folder.join(day)).map_err(|e| e.to_string())?;
@@ -91,14 +85,14 @@ impl Snapshots<'_> {
             std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))
                 .map_err(|e| e.to_string())?;
         }
-        let from = path.display().to_string();
+        let from = from.display().to_string();
         self.btrfs(&["subvolume", "snapshot", "-r", &from, &shown])?;
-        (self.say)(&format!("storage snapshot: {shown}"));
+        (self.say)(&format!("Daily snapshot: {shown}"));
         Ok(())
     }
 
     /// Removes the days up to `last` below `folder`.
-    fn expire(&self, folder: &Path, last: &str, dry: bool) -> Result<(), String> {
+    fn expire(&self, folder: &Path, last: &str) -> Result<(), String> {
         let Ok(days) = std::fs::read_dir(folder) else {
             return Ok(());
         };
@@ -112,10 +106,6 @@ impl Snapshots<'_> {
             .collect();
         old.sort();
         for day in old {
-            if dry {
-                (self.say)(&format!("A real run would now remove {}", day.display()));
-                continue;
-            }
             for entry in std::fs::read_dir(&day)
                 .map_err(|e| e.to_string())?
                 .flatten()
@@ -126,45 +116,50 @@ impl Snapshots<'_> {
             std::fs::remove_dir(&day).map_err(|e| format!("{}: {e}", day.display()))?;
         }
         // Gone with the last day; not empty is fine.
-        if !dry {
-            let _ = std::fs::remove_dir(folder);
-        }
+        let _ = std::fs::remove_dir(folder);
         Ok(())
     }
 
-    /// The exit status: 1 if a path has no snapshot or an old one stays.
+    /// Keeps the snapshots of the backup (`taken`: subvolume and its
+    /// snapshot), saves every path of `paths`, and removes what is older than
+    /// `keep` nights. `false`: something is missing or stays.
     #[must_use]
-    pub fn run(&self, paths: &[String], keep: u64, dry: bool) -> i32 {
-        let fail = |what: &str| (self.say)(&format!("storage snapshot FAILED: {what}"));
+    pub fn keep(&self, taken: &[(PathBuf, PathBuf)], paths: &[String], keep: u64) -> bool {
+        let fail = |what: &str| (self.say)(&format!("Daily snapshot FAILED: {what}"));
         let layout = match Layout::read(self.runner, self.root) {
             Ok(layout) => layout,
-            // Nothing chosen: a machine without `findmnt` answers is none to tell about.
-            Err(_) if paths.is_empty() => return 0,
+            // Nothing to keep: a machine without `findmnt` answers is none to tell about.
+            Err(_) if paths.is_empty() && taken.is_empty() => return true,
             Err(reason) => {
                 fail(&reason);
-                return 1;
+                return false;
             }
         };
         let day = format_epoch(self.now, self.zone, "%F");
-        let mut code = 0;
-        for path in paths {
-            if let Err(reason) = self.take(&layout, Path::new(path), &day, dry) {
-                fail(&format!("{path}: {reason}"));
-                code = 1;
+        let mut complete = true;
+        let chosen = paths.iter().map(|p| (Path::new(p), Path::new(p)));
+        // The system has its own way back (V-460).
+        let read = taken
+            .iter()
+            .filter(|(path, _)| path != Path::new("/"))
+            .map(|(path, from)| (path.as_path(), from.as_path()));
+        for (path, from) in read.chain(chosen) {
+            if let Err(reason) = self.take(&layout, path, from, &day) {
+                fail(&format!("{}: {reason}", path.display()));
+                complete = false;
             }
         }
-        // Also with an empty list: what was taken before still ends.
         let back = i64::try_from(keep).unwrap_or(2) * 86_400;
         let last = format_epoch(self.now - back, self.zone, "%F");
         for mount in layout.btrfs_targets() {
             let relative = mount.strip_prefix("/").unwrap_or(&mount);
             let folder = self.root.join(relative).join(FOLDER);
-            if let Err(reason) = self.expire(&folder, &last, dry) {
+            if let Err(reason) = self.expire(&folder, &last) {
                 fail(&reason);
-                code = 1;
+                complete = false;
             }
         }
-        code
+        complete
     }
 }
 

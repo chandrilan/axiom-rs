@@ -271,6 +271,8 @@ impl World {
             settings: Settings {
                 aio_own: false,
                 way_back: true,
+                daily_nights: 2,
+                daily_paths: Vec::new(),
                 hostname: "srv".to_owned(),
                 repository: repository.display().to_string(),
                 passphrase: "secret-pass".to_owned(),

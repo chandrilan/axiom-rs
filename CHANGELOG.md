@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Storage / Backup:** the snapshots the backup reads stay for 1 to 3 nights (`SNAPSHOT_KEEP_NIGHTS`, default 2); `SNAPSHOT_PATHS` only names what else to save at that moment; with `AIO_OWN_BACKUP` the snapshots of Nextcloud stay too. The job `data-snapshot` and `axiom storage snapshot` are gone (V-470).
+
 ### Fixed
 
 - **AIO / Backup:** AIO's restore of an archive of AXIOM's own AIO backup failed for an AIO without full-text search; AXIOM now makes the empty volume as AIO does (V-411, found by V-440).

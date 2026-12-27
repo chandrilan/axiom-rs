@@ -40,7 +40,7 @@ impl Rig {
         );
     }
 
-    fn run(&self, paths: &[&str], keep: u64, dry: bool) -> (i32, Vec<String>) {
+    fn run(&self, paths: &[&str], keep: u64) -> (bool, Vec<String>) {
         let said = RefCell::new(Vec::new());
         let say = |text: &str| said.borrow_mut().push(text.to_owned());
         let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
@@ -51,7 +51,7 @@ impl Rig {
             now: NOW,
             say: &say,
         }
-        .run(&paths, keep, dry);
+        .keep(&[], &paths, keep);
         (code, said.into_inner())
     }
 
@@ -70,8 +70,8 @@ fn each_chosen_subvolume_gets_a_snapshot_at_the_top_of_its_mount() {
     let rig = rig();
     rig.allow("/data/photos", "photos");
     rig.allow("/data/a/docs", "a+docs");
-    let (code, said) = rig.run(&["/data/photos", "/data/a/docs"], KEEP, false);
-    assert_eq!(code, 0, "{said:?}");
+    let (code, said) = rig.run(&["/data/photos", "/data/a/docs"], KEEP);
+    assert!(code, "{said:?}");
     assert_eq!(rig.btrfs_calls("snapshot").len(), 2);
 }
 
@@ -79,8 +79,8 @@ fn each_chosen_subvolume_gets_a_snapshot_at_the_top_of_its_mount() {
 fn a_plain_folder_is_named_and_the_others_are_still_saved() {
     let rig = rig();
     rig.allow("/data/photos", "photos");
-    let (code, said) = rig.run(&["/data/a", "/data/photos"], KEEP, false);
-    assert_eq!(code, 1);
+    let (code, said) = rig.run(&["/data/a", "/data/photos"], KEEP);
+    assert!(!code);
     assert!(said[0].contains("/data/a is not a subvolume"), "{said:?}");
     assert_eq!(rig.btrfs_calls("snapshot").len(), 1);
 }
@@ -98,11 +98,31 @@ fn days_older_than_the_kept_nights_are_removed_even_with_an_empty_list() {
         &format!("btrfs subvolume delete {}", old.display()),
         Output::exited(0, "", ""),
     );
-    let (code, said) = rig.run(&[], 1, true);
-    assert_eq!((code, said.len()), (0, 3), "{said:?}");
-    let (code, _) = rig.run(&[], 2, false);
-    assert_eq!(code, 1);
+    let (complete, said) = rig.run(&[], 2);
+    assert!(!complete, "{said:?}");
     assert_eq!(rig.btrfs_calls("delete"), [old.display().to_string()]);
     assert!(!rig.daily().join("2026-12-24").exists());
     assert!(rig.daily().join("2026-12-26").exists() && rig.daily().join("notes").exists());
+}
+
+#[test]
+fn the_snapshot_of_the_backup_is_kept_under_the_name_of_its_subvolume() {
+    let rig = rig();
+    rig.allow("/data/.axiom-snapshot/run-0", "photos");
+    let said = RefCell::new(Vec::new());
+    let say = |text: &str| said.borrow_mut().push(text.to_owned());
+    let taken = [(
+        PathBuf::from("/data/photos"),
+        PathBuf::from("/data/.axiom-snapshot/run-0"),
+    )];
+    let complete = Snapshots {
+        runner: &rig.runner,
+        root: rig.dir.path(),
+        zone: &TimeZone::UTC,
+        now: NOW,
+        say: &say,
+    }
+    .keep(&taken, &[], KEEP);
+    assert!(complete, "{:?}", said.borrow());
+    assert_eq!(rig.btrfs_calls("snapshot").len(), 1);
 }

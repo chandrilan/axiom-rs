@@ -21,7 +21,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-471 | Removal | Repository | **Delete the screenshots `v-*.png` in the repository root** and ignore them in `.gitignore`. | Noticed 2026-12-27: they came in with 9ca39b3 (V-384, V-388), apparently by mistake, and show an old cockpit. | open |
 | V-468 | Other behaviour | Web | **The page "Traffic" leaves out the requests to the cockpit itself by default** (its own access logs). | Wish of the operator 2026-12-27: they drown out the traffic of the services. Recommendation: yes, with a switch to show them. | approved (operator 2026-12-27) |
 | V-469 | New | Backup / tests | **A night notices services that stand longer than they should:** the real tests run a night with a pull that brings nothing new and fail if a service with a snapshot is down while Borg reads; on the machine, a message when a service stood longer than N minutes. | Incident 2026-12-27: every service stood during `borg create` and neither a test nor the monitor said so. | open |
-| V-470 | Other implementation | Storage / Backup | **The daily data snapshots (V-457) are the ones the backup takes** instead of a run of their own at 02:40: they stay for 1 to 3 nights, so there is one moment per night for the archive and the way back to a file. | Question of the operator 2026-12-27: one snapshot at night with everything in it. Across several disks there cannot be one snapshot, but there can be one moment. | open |
 ## Later
 
 | ID | Kind | Area | Proposal | Reason | Status |

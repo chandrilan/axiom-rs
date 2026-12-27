@@ -176,6 +176,8 @@ impl<'a> Backup<'a> {
         let name = format!("{}-{}", self.run_stamp, self.run_id());
         let view = snapshot::View::take_in(&layout, &parts.pieces, &name, snapshot::KEPT)?;
         kept::keep(self.env, &view, (self.clock)(), clean);
+        // V-470: AXIOM saves AIO itself, so its data is a snapshot of the day.
+        self.keep_daily_snapshots(std::iter::once(&view));
         Ok(view)
     }
 

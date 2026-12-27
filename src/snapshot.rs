@@ -406,6 +406,8 @@ pub fn sort(pieces: &mut [Piece]) {
 #[derive(Debug, Default)]
 pub struct View {
     taken: Vec<PathBuf>,
+    /// The subvolume each of `taken` shows.
+    sources: Vec<PathBuf>,
     /// Source in a snapshot, target in the original tree.
     pub binds: Vec<(PathBuf, PathBuf)>,
 }
@@ -470,6 +472,7 @@ impl View {
             &["subvolume", "snapshot", "-r", &from, &to],
         )?;
         self.taken.push(at.clone());
+        self.sources.push(subvolume.to_path_buf());
         Ok(at)
     }
 
@@ -479,9 +482,18 @@ impl View {
         &self.taken
     }
 
+    /// Each subvolume with its snapshot.
+    pub fn pairs(&self) -> impl Iterator<Item = (&Path, &Path)> {
+        self.sources
+            .iter()
+            .zip(&self.taken)
+            .map(|(from, at)| (from.as_path(), at.as_path()))
+    }
+
     /// Removes the snapshots; what cannot be removed is named.
     pub fn drop_all(&mut self, runner: &dyn Runner) -> Vec<String> {
         self.binds.clear();
+        self.sources.clear();
         self.taken
             .drain(..)
             .filter_map(|at| {

@@ -451,13 +451,10 @@ pub(super) fn dispatch(
                 }
             }
         }
-        [
-            "storage",
-            "pull" | "scrub" | "rejoin" | "mount" | "defrag" | "snapshot",
-        ]
+        ["storage", "pull" | "scrub" | "rejoin" | "mount" | "defrag"]
         | [
             "storage",
-            "pull" | "scrub" | "rejoin" | "defrag" | "snapshot",
+            "pull" | "scrub" | "rejoin" | "defrag",
             "--dry-run",
         ]
         | ["disk-check", "--boot"] => {

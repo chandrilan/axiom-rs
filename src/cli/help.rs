@@ -358,10 +358,6 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             ("scrub --dry-run", "Show what the scrub would do"),
             (
-                "snapshot [--dry-run]",
-                "Take the daily snapshots of SNAPSHOT_PATHS, drop old ones"
-            ),
-            (
                 "defrag [--dry-run]",
                 "Defragment every Btrfs, only with 30 % free space"
             ),
