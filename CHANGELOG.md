@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **CLI:** the live line stays one line whatever the title holds; a line break in it made every tick add a line.
+
 ### Internal
 
 - **CI:** `real tests` no longer run on every push: at night if the program changed, on Mondays in any case, by hand and in `release` (V-489).

@@ -513,7 +513,9 @@ fn live_line(style: Style, live: &Live, frame: usize, run: Duration, width: usiz
     let took = ui::elapsed(live.since.elapsed());
     let indent = "  ".repeat(live.depth);
     let fixed = clock.chars().count() + 1 + indent.len() + 2 + 2 + took.chars().count() + 1;
-    let title = ui::fit(&live.title, width.saturating_sub(fixed));
+    // Exactly one line: a line break would make every tick add lines.
+    let title = live.title.replace(char::is_control, " ");
+    let title = ui::fit(&title, width.saturating_sub(fixed));
     let title = if live.depth == 0 {
         style.bold(&title)
     } else {
@@ -880,6 +882,21 @@ mod tests {
         assert!(last.contains("✔") && last.contains("Backup"), "{last:?}");
         assert!(file.text().contains("Backup: done in"));
         assert!(!file.text().contains('\x1b') && !file.text().contains('\r'));
+    }
+
+    #[test]
+    fn a_title_with_line_breaks_stays_one_live_line() {
+        let live = Live {
+            id: 1,
+            title: "sh -c 'set -e\n\tmount x\r\nborg create'".to_owned(),
+            since: Instant::now(),
+            depth: 0,
+            delay: Duration::ZERO,
+        };
+        for width in [40, 200] {
+            let drawn = live_line(PRETTY, &live, 0, Duration::ZERO, width);
+            assert!(!drawn.contains(['\n', '\r', '\t']), "{drawn:?}");
+        }
     }
 
     #[test]
