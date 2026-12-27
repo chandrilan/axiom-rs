@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.31.0 (2026-12-27)
+
 ### Changed
 
 - **Backup:** one Borg archive per night for the system and all services (`<date>_<time>-<host>-full`) instead of one per service and one for the system; AIO's stays a second one. Older archives stay restorable and expire by days and months (V-461).
