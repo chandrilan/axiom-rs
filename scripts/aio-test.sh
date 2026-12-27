@@ -41,7 +41,9 @@ set_config() {
   new=$( (config 2>/dev/null || echo '{}') | jq "$1") || exit 1
   docker exec -i -u www-data $MASTER sh -c "cat > $CONFIG" <<<"$new"
 }
-cron() { docker exec -u www-data $MASTER php "/var/www/docker-aio/php/src/Cron/$1.php"; }
+pull_images() {
+  docker exec -u www-data $MASTER php /var/www/docker-aio/php/src/Cron/PullContainerImages.php
+}
 containers_up() {
   docker exec -e START_CONTAINERS=1 -e STOP_CONTAINERS=1 $MASTER /daily-backup.sh
 }
@@ -56,6 +58,14 @@ online() {
   docker logs --tail 40 nextcloud-aio-nextcloud
   return 1
 }
+# step NAME FUNCTION...: like run, which only takes programs.
+step() {
+  local name=$1 status; shift
+  "$@" >"$WORK/$name.log" 2>&1; status=$?
+  printf '  ran   %s (exit %s)\n' "$*" "$status"
+  [[ $status -eq 0 ]] || tail -n 30 "$WORK/$name.log" | sed 's/^/        /'
+  return "$status"
+}
 data() { docker volume inspect -f '{{.Mountpoint}}' nextcloud_aio_nextcloud_data; }
 # Without the office suites and other parts that only cost time and space.
 SMALL='{"isCollaboraEnabled":false,"isOnlyofficeEnabled":false,"isEuroofficeEnabled":false,"officeSuite":"","isTalkEnabled":false,"isImaginaryEnabled":false,"isWhiteboardEnabled":false}'
@@ -67,8 +77,8 @@ configure '["service-node"]'
 sed -i 's/^AIO_ENABLED = false$/AIO_ENABLED = true/' /etc/axiom/config.toml
 master
 set_config ". + $SMALL + {\"domain\":\"cloud.example.org\",\"wasStartButtonClicked\":1}"
-check "its images are there" run pull cron PullContainerImages
-check "its containers start" run start containers_up
+check "its images are there" step pull pull_images
+check "its containers start" step start containers_up
 check "Nextcloud is installed" online
 check "a user is made" run user docker exec -u www-data -e OC_PASS=Marker-Passw0rd-7Kq nextcloud-aio-nextcloud \
   php /var/www/html/occ user:add --password-from-env marker
@@ -77,7 +87,7 @@ mkdir -p "$(data)/marker/files"
 head -c 5M /dev/urandom >"$(data)/marker/files/kept.bin"
 chown -R 33:0 "$(data)/marker"
 sum=$(md5sum <"$(data)/marker/files/kept.bin")
-check "its file is known" run scan occ files:scan marker
+check "its file is known" step scan occ files:scan marker
 
 say "AXIOM backs it up"
 check "the backup succeeds" run backup axiom aio backup --own
@@ -105,9 +115,9 @@ code=$(timeout 900 docker wait nextcloud-aio-borgbackup)
 docker logs nextcloud-aio-borgbackup >"$WORK/restore.log" 2>&1
 check "the restore succeeds" test "$code" = 0
 [[ $code == 0 ]] || tail -n 40 "$WORK/restore.log"
-check "the images are there" run pull2 cron PullContainerImages
-check "the containers start" run start2 containers_up
+check "the images are there" step pull2 pull_images
+check "the containers start" step start2 containers_up
 check "Nextcloud answers again" online
-check "the user is back" run user2 occ user:info marker
+check "the user is back" step user2 occ user:info marker
 check "the file is back" test "$(md5sum <"$(data)/marker/files/kept.bin")" = "$sum"
 finish
