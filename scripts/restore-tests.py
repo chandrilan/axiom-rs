@@ -120,8 +120,6 @@ build)
     btrfs subvolume create /mnt/top/${part%:*} >/dev/null && mount --mkdir -o subvol=${part%:*} /dev/vdb2 /mnt/new${part#*:} || bad "the subvolume ${part%:*}"
   done
   umount /mnt/top
-  # As AXIOM makes its folder; a new subvolume is open to all.
-  [ -z "$MORE" ] || chmod 700 /mnt/new/var/lib/axiom
   note "copying the system"
   run "the system is copied" cp -ax / /mnt/new/
   rm -rf /mnt/new/mnt/new
@@ -151,7 +149,8 @@ server)
   check "the subvolumes of this server are mounted" subvolumes
   { [ -n "$MORE" ] || btrfs subvolume create /swap >/dev/null; } && btrfs filesystem mkswapfile --size 64m /swap/file >/dev/null && swapon /swap/file && echo "/swap/file none swap sw 0 0" >>/etc/fstab || bad swapfile
   btrfs subvolume create /var/lib/machines-test >/dev/null
-  mkdir -p /etc/axiom /home/someone /opt/docker/web/data $DATA/photos /var/log/own/deep /var/lib/axiom
+  mkdir -p /etc/axiom /home/someone /opt/docker/web/data $DATA/photos /var/log/own/deep
+  install -d -m 700 /var/lib/axiom  # as AXIOM makes it, also where it is a subvolume
   chown 33:33 /var/log/own
   for f in /etc/marker /root/marker /var/lib/axiom/marker /home/someone/a /opt/docker/web/compose.yml /opt/docker/web/data/b /var/lib/marker /var/lib/machines-test/c $DATA/photos/d; do head -c 200000 /dev/urandom >$f; done
   chown -R 1234:1234 /home/someone
