@@ -52,6 +52,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", 8099), H).serve_forever()
 PY
 : > "$WORK/matrix.log"
 python3 "$WORK/matrix.py" "$WORK/matrix.log" & matrix=$!
+# The health check asks a local service: a network that drops leaves it there.
+python3 -m http.server --bind 127.0.0.1 --directory "$WORK" 8098 >/dev/null 2>&1 & web_up=$!
 
 fetch() {
   local try from
@@ -101,7 +103,7 @@ AIO_ENABLED = false
 BORG_REPO = "$REPO"
 
 [healthcheck]
-urls = ["http://127.0.0.1:5000/v2/"]
+urls = ["http://127.0.0.1:8098/"]
 
 [[service]]
 name = "web"
@@ -147,6 +149,8 @@ night_starts() {
   : > "$WORK/matrix.log"; : > "$WORK/beside.log"
   docker events --filter container=web --filter container=side --filter event=die --filter event=start \
     --format '{{.TimeNano}} {{.Actor.Attributes.name}} {{.Action}}' >"$WORK/$night.events" & events=$!
+  # A unit of the runner that failed would block the updates.
+  systemctl reset-failed
   busy
   touch "$WORK/night.on"
   beside & beside_pid=$!
@@ -255,7 +259,7 @@ fi
 night_ends
 check "$night: the night does not report success" test "$night_status" != 0
 after
-check "$night: a message says that the backup failed" said "FAILED"
+check "$night: a message says that the backup failed" said "backup failed"
 report
 # What the operator does: the disk is back, unmounted, checked and mounted.
 umount /mnt/data-backup || { bad "the vanished disk cannot be unmounted"; umount -l /mnt/data-backup; }
@@ -273,7 +277,7 @@ fi
 night_ends
 check "$night: the night does not report success" test "$night_status" != 0
 after
-check "$night: a message says that the backup failed" said "FAILED"
+check "$night: a message says that the backup failed" said "backup failed"
 report
 rm -f /mnt/data-backup/filler
 next_night full
@@ -290,6 +294,5 @@ after; report
 next_night killed
 
 check "the repository is sound" run borgcheck borg check "$REPO"
-kill "$matrix" 2>/dev/null
-dmsetup ls >/dev/null
+kill "$matrix" "$web_up" 2>/dev/null
 finish
