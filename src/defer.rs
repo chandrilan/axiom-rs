@@ -77,6 +77,15 @@ pub fn mark(paths: &Paths, job: &str, tick_job: Option<&str>, new_slot: bool, no
 /// The time of the first deferral, if one is pending.
 #[must_use]
 pub fn pending(paths: &Paths, job: &str) -> Option<i64> {
+    noted(paths, job).or_else(|| {
+        // V-485: an unfinished defragmentation also goes on after a restart,
+        // which takes the note in the run directory with it.
+        (job == "storage-defrag" && paths.state_dir().join(crate::defrag::RECORD).exists())
+            .then_some(0)
+    })
+}
+
+fn noted(paths: &Paths, job: &str) -> Option<i64> {
     let file = note(paths, job);
     if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
         return None;

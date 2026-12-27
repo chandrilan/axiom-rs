@@ -127,10 +127,12 @@ pub fn run(
     code
 }
 
-/// The job ran: a retry that was pending is settled. An own script does that
-/// itself, because it may ask for another one.
+/// The job ran: a retry that was pending is settled. An own script and the
+/// defragmentation do that themselves, because they may ask for another one.
 fn settle_deferral(paths: &Paths, args: &[String], job: &str) {
-    if args.first().is_none_or(|word| word != "script") {
+    let asks_itself = args.first().is_some_and(|word| word == "script")
+        || args.starts_with(&["storage".to_owned(), "defrag".to_owned()]);
+    if !asks_itself {
         crate::defer::clear(paths, job);
     }
 }

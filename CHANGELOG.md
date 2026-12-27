@@ -4,6 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Storage:** defragmentation runs through without the 4 h limit and needs 15 % and 20 GiB free instead of 30 % (V-485).
+
+### Fixed
+
+- **Storage:** a defragmentation that maintenance held back was never started again (V-485).
+
 ## 0.32.0 (2026-12-27)
 
 ### New

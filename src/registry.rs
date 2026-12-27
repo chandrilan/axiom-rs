@@ -331,6 +331,12 @@ pub const ITEMS: &[Item] = &[
         "images recorded by the pull of the container updates, read by the restart",
     ),
     item(
+        crate::defrag::RECORD,
+        State,
+        "storage",
+        "folders done by an unfinished defragmentation (V-485)",
+    ),
+    item(
         "image-rollback.tsv",
         State,
         "updates",

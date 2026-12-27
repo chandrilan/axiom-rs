@@ -329,27 +329,38 @@ fn defrag(services: &super::Services, paths: &Paths, dry: bool, say: &dyn Fn(&st
         return crate::pi::EXIT_BUSY;
     };
     let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
-    if !dry && let Some(reason) = busy() {
+    let later = || {
         let tick = std::env::var("AXIOM_TICK_JOB").ok();
         let new_slot = std::env::var_os("AXIOM_TICK_NEW_SLOT").is_some();
         let now = Timestamp::now().as_second();
         let _ = crate::defer::mark(paths, "storage-defrag", tick.as_deref(), new_slot, now);
+    };
+    if !dry && let Some(reason) = busy() {
+        later();
         say(&format!("storage defrag: not now, {reason}."));
         return 0;
+    }
+    if !dry {
+        crate::defer::clear(paths, "storage-defrag");
     }
     let chosen = services
         .config
         .text("BTRFS_MOUNTS")
         .filter(|v| !v.is_empty());
-    let now = || Timestamp::now().as_second();
-    crate::defrag::Defrag {
+    let record = paths.state_dir().join(crate::defrag::RECORD);
+    let code = crate::defrag::Defrag {
         runner: services.runner.as_ref(),
         root: paths.root(),
-        clock: &now,
+        record: &record,
         say,
         busy: &busy,
     }
-    .run(chosen, dry)
+    .run(chosen, dry);
+    // Still noted: maintenance cut the pass off.
+    if !dry && record.exists() {
+        later();
+    }
+    code
 }
 
 /// `axiom storage mount`: run by `axiom-mount.service` before Docker.
