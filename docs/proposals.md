@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-490.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-491.
 
 ## Active
 
@@ -14,6 +14,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 | V-411 | Other implementation | AIO / Backup | **AXIOM backs up Nextcloud AIO itself, the rest.** Implemented behind `AIO_OWN_BACKUP` (off), with `axiom aio backup --own` for the trial: see `docs/operations.md`. Open: the switch; once it has run for a while, remove AIO's daily backup from AXIOM with its Borg log check, the `aio-borg` lock as a lock of its own, the freshness marker and the `aio-backup` step, and let `axiom restore` restore AIO by itself (see V-398). | Question of the operator 2026-12-26: only one downtime, and short, because Nextcloud no longer waits for Borg. | in progress; a test restore is no condition for the switch, but the operator wants to test first (operator 2026-12-27) |
+| V-490 | Other behaviour | CI / Release | **A push to `main` that changes workflows does not break a running release:** `release` creates the tag at its start (and removes it if it fails), so that publishing needs nothing the token of the run lacks. | 2026-12-27: 0.34.1 passed all tests and failed at `Publish` with HTTP 403; most likely because workflow files on `main` had changed meanwhile, which the token may not tag an older commit across. To be confirmed before the change. | open |
 
 ## Later
 
