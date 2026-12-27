@@ -506,6 +506,18 @@ pub const ITEMS: &[Item] = &[
         "one packed file of requests per day, for the search of the web cockpit (directory)",
     ),
     item(
+        "system-layout.json",
+        State,
+        "backup",
+        "layout of the system disk, saved with the archive (V-398)",
+    ),
+    item(
+        ".axiom-snapshot",
+        State,
+        "backup",
+        "where the snapshot of /var/lib/axiom lies while Borg reads it (directory)",
+    ),
+    item(
         "web-countries.bin",
         State,
         "web",
@@ -647,7 +659,13 @@ pub const LOCKS: &[(&str, &str)] = &[
 
 /// State files of features that are gone: nothing reads them any more, so
 /// `axiom check` names the command that removes them (V-294).
-const LEFTOVERS: &[&str] = &["versions"];
+const LEFTOVERS: &[&str] = &[
+    "versions",
+    // Copies `timeshift setup` made (V-389).
+    "timeshift.json.*",
+    "timeshift-hourly.*",
+    "timeshift-boot.*",
+];
 
 fn matches(pattern: &str, name: &str) -> bool {
     pattern
@@ -678,13 +696,33 @@ pub fn unknown_in_state_dir(paths: &Paths) -> (Vec<String>, Vec<String>) {
     found.sort();
     found
         .into_iter()
-        .partition(|name| !LEFTOVERS.contains(&name.as_str()))
+        .partition(|name| !LEFTOVERS.iter().any(|p| matches(p, name)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_real_state_directory_holds_nothing_unknown() {
+        // `axiom check` on the server, 2026-12-27: two files of AXIOM itself
+        // and copies of the removed Timeshift setup counted as unknown.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        fs::create_dir_all(paths.state_dir()).unwrap();
+        for name in [
+            ".axiom-snapshot",
+            "system-layout.json",
+            "timeshift-hourly.20261129T010419",
+            "timeshift.json.20261129T010419",
+        ] {
+            fs::write(paths.state_dir().join(name), "").unwrap();
+        }
+        let (strange, leftovers) = unknown_in_state_dir(&paths);
+        assert!(strange.is_empty(), "{strange:?}");
+        assert_eq!(leftovers.len(), 2, "{leftovers:?}");
+    }
 
     /// Every literal name given to the helpers that build a state or run
     /// path appears in the table: a new file must be described here.

@@ -319,6 +319,12 @@ sudo cp -a /mnt/data-raid/.axiom-daily/2026-12-27/photos/<file> /mnt/data-raid/p
 
 The name is the path below the mount point with `+` for `/`. A path has to be a subvolume of its own; a subvolume inside it is not part of its snapshot and has to be named too. It is no backup (same disks), and a database that was running is in it as after a power cut: restore databases from the backup. What is deleted keeps its space until the last snapshot with it is gone. The backup leaves the folder out.
 
+## Known risks
+
+Known, not solved, and accepted for now.
+
+- **A file saved just before a crash can be gone on a Btrfs mirror** (V-464, a fault of btrfs, reported upstream, not fixed): a disk drops out while a program saves (`fsync`), and the power fails or the machine crashes within about 30 seconds. At the next mount btrfs may take the disk with the older state. AXIOM reports disks that disagree (V-466); check the files of those minutes or take them from the backup. The mount option `notreelog` would close it and was not taken: every `fsync` would become much slower.
+
 ## Common problems
 
 Every message about an error names its evidence file (`evidence/…`) and the incident (`incident-…`) in the state directory at the end; the incident names the evidence and the state of the machine at that time (load, free memory, uptime). If a message reached nobody, AXIOM sends it again at the next run.
