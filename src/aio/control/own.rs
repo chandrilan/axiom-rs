@@ -25,6 +25,8 @@ pub const VOLUMES: [&str; 6] = [
     "nextcloud_aio_mastercontainer",
     "nextcloud_aio_nextcloud",
 ];
+/// The one of [`VOLUMES`] that an AIO may be without.
+const SEARCH: &str = "nextcloud_aio_elasticsearch";
 /// The name AIO's archive gives the data directory.
 pub const DATA: &str = "nextcloud_aio_nextcloud_data";
 /// The folder in the archive that holds all of them.
@@ -84,7 +86,7 @@ pub fn clean_stop(sources: &[(&str, PathBuf)], stopped_at: i64) -> Result<(), St
     };
     for (name, path) in sources {
         let empty = fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
-        if !path.is_dir() || (empty && *name != "nextcloud_aio_elasticsearch") {
+        if !path.is_dir() || (empty && *name != SEARCH) {
             return Err(format!("the volume {name} is missing or empty"));
         }
     }
@@ -176,6 +178,11 @@ impl Control<'_> {
                 &["volume", "inspect", "--format", "{{.Mountpoint}}", name],
             );
             let path = PathBuf::from(out.stdout.trim());
+            // Full-text search is optional; its volume is made only with it or
+            // by AIO's own backup container.
+            if name == SEARCH && !out.success() && out.combined().contains("no such volume") {
+                continue;
+            }
             if !out.success() || !path.is_absolute() {
                 return Err(format!("the volume {name} could not be inspected"));
             }

@@ -29,6 +29,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **AIO / Backup:** AXIOM's own AIO backup no longer refuses an AIO without full-text search, which has no volume for it (V-411, found by V-440).
 - **Restore:** `axiom restore system --copy` finds the record of the system disk also where `/var/lib/axiom` is a subvolume of its own; before, it stopped before anything was written (V-455).
 
 ## 0.29.0 (2026-12-27)

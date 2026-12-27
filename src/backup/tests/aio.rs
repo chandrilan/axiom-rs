@@ -12,6 +12,7 @@ fn say(code: i32, text: &str) -> Result<Output> {
     Ok(Output::exited(code, text, ""))
 }
 
+#[allow(clippy::struct_excessive_bools)] // one switch per case
 struct Aio<'a> {
     world: &'a World,
     running: AtomicBool,
@@ -23,6 +24,8 @@ struct Aio<'a> {
     export_fails: bool,
     /// So many update calls end with an error.
     update_fails: AtomicU32,
+    /// An AIO without full-text search: its volume was never made.
+    no_search: bool,
 }
 
 impl<'a> Aio<'a> {
@@ -34,6 +37,7 @@ impl<'a> Aio<'a> {
             export_fails: false,
             stop_fails: false,
             update_fails: AtomicU32::new(0),
+            no_search: false,
         };
         for name in VOLUMES.iter().chain([&DATA]) {
             std::fs::create_dir_all(aio.volume(name)).unwrap();
@@ -110,6 +114,9 @@ impl Runner for Aio<'_> {
             ["exec", MASTER, "grep" | "true", ..] | ["ps", "--filter", ..] | ["pull", ..] => {
                 say(0, "")
             }
+            ["volume", "inspect", _, _, "nextcloud_aio_elasticsearch"] if self.no_search => Ok(
+                Output::exited(1, "", "Error response from daemon: no such volume"),
+            ),
             ["volume", "inspect", _, _, name] => {
                 say(0, &format!("{}\n", self.volume(name).display()))
             }
@@ -349,6 +356,23 @@ fn the_trial_saves_only_aio_and_writes_no_marker_while_the_switch_is_off() {
     );
     assert!(!marked(&world));
     assert!(world.marker().is_none());
+}
+
+/// The first run of `aio tests` against a real AIO (V-440): without
+/// full-text search there is no volume for it.
+#[test]
+fn an_aio_without_full_text_search_is_backed_up() {
+    let world = World::new();
+    let mut aio = Aio::new(&world);
+    aio.no_search = true;
+    world
+        .execute_with(&aio, |backup, proof, locks| {
+            backup.run_aio_only(proof, locks)
+        })
+        .unwrap();
+    let calls = world.fake.calls();
+    let create = &calls[aio_create(&calls)];
+    assert!(create.ends_with("nextcloud_aio_volumes"), "{create}");
 }
 
 #[test]
