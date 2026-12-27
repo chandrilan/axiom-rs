@@ -378,6 +378,8 @@ pub struct Backup<'a> {
     sleep: &'a dyn Fn(Duration),
     /// What became of AIO, where this run backs it up (V-411).
     aio: aio::Outcome,
+    /// V-463: the snapshots of the system, for the second copy after the run.
+    system_view: Option<snapshot::View>,
 }
 
 /// Borg exit status of a call that did not end normally counts as critical.
@@ -475,6 +477,7 @@ impl<'a> Backup<'a> {
             view: None,
             sleep,
             aio: aio::Outcome::default(),
+            system_view: None,
         }
     }
 
@@ -782,10 +785,10 @@ impl<'a> Backup<'a> {
             .map(|_| {
                 snapshot::Layout::read(self.env.runner, self.env.paths.root()).and_then(|layout| {
                     let pieces = layout.system()?;
-                    snapshot::View::take(&layout, &pieces, self.run_id())
+                    snapshot::View::take(&layout, &pieces, &format!("{}-system", self.run_id()))
                 })
             });
-        let mut view = match taken {
+        let view = match taken {
             None => return (0, None),
             Some(Ok(view)) => view,
             Some(Err(reason)) => {
@@ -824,7 +827,7 @@ impl<'a> Backup<'a> {
         };
         let (status, made) = self.create(&archive);
         self.view = None;
-        self.remove_snapshots(&mut view);
+        self.system_view = Some(view);
         // A failure here is a warning: the archives of the services stand.
         (status.min(1), made)
     }
@@ -1291,8 +1294,16 @@ impl<'a> Backup<'a> {
         }
         self.start_left_aio(proof);
         // V-421: with the services back; beside the backup, not part of it.
+        let mut view = self.system_view.take();
         if outcome.is_ok() {
-            crate::systemdisk::copy::run(self.env);
+            let root = view
+                .as_ref()
+                .and_then(|view| view.binds.first())
+                .map(|(from, _)| from.as_path());
+            crate::systemdisk::copy::run(self.env, root);
+        }
+        if let Some(view) = &mut view {
+            self.remove_snapshots(view);
         }
         outcome.and_then(|()| self.aio_verdict())
     }

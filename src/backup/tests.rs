@@ -1358,11 +1358,11 @@ fn on_btrfs_borg_reads_a_snapshot_while_the_services_run_again() {
         .strip_prefix("/")
         .map(|d| root.join(d).join(snapshot::FOLDER).join("run-0"))
         .unwrap();
-    for (from, to) in [("/", &system), (data.as_str(), &service)] {
+    for (from, to, run) in [("/", &system, "-system-0"), (data.as_str(), &service, "-0")] {
         let to = to
             .display()
             .to_string()
-            .replace("run-0", &format!("{}-0", bench.logger.run_id().as_str()));
+            .replace("run-0", &format!("{}{run}", bench.logger.run_id().as_str()));
         bench.route(&format!("btrfs subvolume snapshot -r {from} {to}"), "");
         bench.route(&format!("btrfs subvolume delete {to}"), "");
     }

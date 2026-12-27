@@ -12,6 +12,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 
 - **Backup:** with Btrfs on `/` there is one snapshot of the system per night: the one the backup reads stays as the way back (V-460).
+- **Backup:** the second copy of the system on the data disk is made from the same snapshot of `/` (V-463).
 
 ### Internal
 

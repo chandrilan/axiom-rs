@@ -301,7 +301,7 @@ fn without_btrfs_below_the_system_no_copy_is_made() {
         nightly_run_id: None,
         aio: false,
     };
-    copy::run(&env);
+    copy::run(&env, None);
     assert!(!bench.paths.root().join(copy::SOURCE).exists());
 }
 

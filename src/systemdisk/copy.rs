@@ -157,6 +157,7 @@ fn target(env: &Env<'_>, system: &str) -> Option<PathBuf> {
 fn fill(
     env: &Env<'_>,
     pieces: &[snapshot::Piece],
+    system: Option<&Path>,
     source: &Path,
     destination: &Path,
     stamp: &str,
@@ -187,10 +188,12 @@ fn fill(
             at: piece.at.display().to_string(),
         };
         let at = here.join(&part.name);
-        let (from, to) = (
-            piece.subvolume.display().to_string(),
-            at.display().to_string(),
-        );
+        // V-463: `/` as the backup read it, so that the archive, the way
+        // back and this copy are of one moment.
+        let of = system
+            .filter(|_| piece.at == Path::new("/"))
+            .unwrap_or(&piece.subvolume);
+        let (from, to) = (of.display().to_string(), at.display().to_string());
         ask(env.runner, "btrfs", &["subvolume", "snapshot", &from, &to])?;
         if piece.at == Path::new("/") {
             thin(&at)?;
@@ -229,7 +232,7 @@ fn fill(
 }
 
 /// Makes one copy; `None`: nothing to do on this machine.
-fn copy(env: &Env<'_>) -> Result<Option<String>> {
+fn copy(env: &Env<'_>, system: Option<&Path>) -> Result<Option<String>> {
     if env.paths.data_mount().is_none() {
         // No data disk any more: an old copy is nothing to warn about.
         let _ = std::fs::remove_file(env.paths.state_dir().join(MADE));
@@ -261,7 +264,7 @@ fn copy(env: &Env<'_>) -> Result<Option<String>> {
     keep_binary(env, &data);
     crate::fsutil::create_private_dir(&here)?;
     crate::fsutil::create_private_dir(&there)?;
-    if let Err(error) = fill(env, &pieces, &source, &destination, &stamp) {
+    if let Err(error) = fill(env, &pieces, system, &source, &destination, &stamp) {
         // Half a copy would take room on the data disk until the next night.
         for set in [&there, &here] {
             if let Err(left) = delete(env.runner, set) {
@@ -312,8 +315,8 @@ pub fn keep_binary(env: &Env<'_>, dir: &Path) {
 }
 
 /// The copy of this night. A failure is a warning: the backup itself stands.
-pub fn run(env: &Env<'_>) {
-    match copy(env) {
+pub fn run(env: &Env<'_>, system: Option<&Path>) {
+    match copy(env, system) {
         Ok(None) => {}
         Ok(Some(set)) => env
             .logger
