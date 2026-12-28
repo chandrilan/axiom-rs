@@ -203,3 +203,6 @@ main>section.wrap:is(#conclusions,#bootw){width:auto;margin:16px max(10px,1.6vw)
 .rchart .rpeak{fill:none;stroke:var(--dim);stroke-width:1;stroke-dasharray:3 4;opacity:.8}
 .labels button.head.frame{min-height:0;pointer-events:auto;cursor:pointer;background:var(--label);border-width:2px}.labels .head.frame.warn{border-color:var(--warn);color:var(--warn)}.labels .head.frame.bad{border-color:var(--bad);color:var(--bad)}
 .labels.narrow .head.frame{font-size:9px}
+.pool{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 110px 100px minmax(120px,1fr) 100px 110px;gap:12px;align-items:center;min-height:52px;padding:6px 0}
+.pool.head{color:var(--dim);font-size:14px;min-height:0}.pool b{font-weight:600;overflow-wrap:anywhere}.pool small{display:block;font-weight:400;color:var(--dim)}#pools details{border-top:1px solid var(--rule)}#pools summary{color:inherit}#pools .up{color:var(--good)}#pools td small{display:block}.pool .fill{display:flex;flex-direction:column;gap:4px}.pool .track{display:block;height:8px}
+@media(max-width:860px){.pool{grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0}.pool.head{display:none}.pool>:nth-child(4),.pool>:nth-child(6){display:none}.pool .fill{grid-column:1/-1}}

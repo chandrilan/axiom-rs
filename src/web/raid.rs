@@ -282,10 +282,18 @@ pub fn pools(env: &Env<'_>) -> Value {
                 let name = d.path.as_deref().and_then(|p| p.rsplit('/').next());
                 let name = name.map_or_else(|| format!("devid {}", d.id), str::to_owned);
                 let [read, write, checksum] = errors(&dir, d.id);
-                json!({"name": name, "gone": gone.contains(&d.id), "read": read, "write": write, "checksum": checksum})
+                let bytes = number(&dir.join("devices").join(&name).join("size")).map(|s| s * 512);
+                json!({"name": name, "size": bytes, "model": kernel(env, &name).and_then(|k| model(env, &k)),
+                    "gone": gone.contains(&d.id), "read": read, "write": write, "checksum": checksum})
             })
             .collect();
-        list.push(json!({"name": fs.mount, "size": size, "used": used, "disks": disks}));
+        let profiles = btrfs::profiles(env.paths, &fs.uuid, "data");
+        let level = (!profiles.is_empty()).then(|| profiles.join(" + "));
+        let scrub = btrfs_says(env, &["scrub", "status", &fs.mount]).and_then(|t| scrub(env, &t));
+        list.push(
+            json!({"name": fs.mount, "id": volume(env, &fs.mounts), "level": level,
+            "scrub": scrub, "size": size, "used": used, "disks": disks}),
+        );
     }
     Value::Array(list)
 }

@@ -889,6 +889,11 @@ fn the_page_for_the_browser() {
     assert_eq!(pool["size"], 8_001_574_060_032_u64);
     assert_eq!(pool["used"], 1_180_000_000_000_u64);
     assert_eq!(pool["disks"][1]["checksum"], 3);
+    assert_eq!(pool["disks"][1]["model"], "Disk 4TB");
+    assert_eq!(
+        (&pool["id"], &pool["level"], &pool["scrub"]["state"]),
+        (&json!("data"), &json!("raid1"), &json!("finished"))
+    );
     assert_eq!(data["backups"]["away"].as_array().unwrap().len(), 6);
     assert_eq!(data["fetches"].as_array().unwrap().len(), 6);
     assert_eq!(data["nights"].as_array().unwrap().len(), 18);

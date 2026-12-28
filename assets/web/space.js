@@ -98,20 +98,34 @@ const loads = D => {
 // ---- the disks themselves
 const ROLE = { system: 'System disk', data: 'Data disk', backup: 'Backup disk' };
 const WORK = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };
+// One line per pool (V-521); a tap opens its disks.
+const openPools = new Set();
+const pools = (D, smart, called, by_dev) => {
+  const list = D.pools || [];
+  $('poolsw').hidden = !list.length; if (!list.length) return;
+  const count = x => x === null || x === undefined ? '–' : String(x);
+  const scrubbed = c => !c ? tr('never') : c.state === 'running' ? tr('running') + (c.percent !== null ? ` ${fix(c.percent, 0)} %` : '') : (c.at ? date(c.at) : tr(c.state)) + (c.uncorrectable ? ' ✕' : c.errors ? ' ⚠' : '');
+  put('pools', h('div', { class: 'pool head' }, ['Pool', 'Type', 'State', 'Size', 'Used', 'Free', 'Last scrub'].map(x => h('span', {}, tr(x)))), list.map(p => {
+    const lost = p.disks.some(d => d.gone), wrong = p.disks.some(d => d.read || d.write || d.checksum) || p.scrub?.uncorrectable;
+    // The usable space as `df` sees it; of a pool that is no volume only what lies on the disks.
+    const vol = D.disks.find(d => d.id === p.id && d.all), used = vol ? vol.used : p.used, all = vol ? vol.all : p.size, raw = !vol && p.disks.length > 1;
+    const bytes = x => x === null || x === undefined ? '–' : size(x) + (raw ? ' ' + tr('(raw)') : '');
+    const share = all ? (used || 0) / all : 0;
+    return h('details', { open: openPools.has(p.name), on: { toggle: e => e.target.open ? openPools.add(p.name) : openPools.delete(p.name) } },
+      h('summary', { class: 'pool', 'data-k': 'pool:' + p.name }, h('b', {}, text(p.id ? nice(p.id) : p.name), h('small', {}, text(p.name))), h('span', { class: 'dim' }, text('Btrfs' + (p.level ? ' ' + p.level : ''))),
+        h('span', { class: lost || wrong ? 'lost' : 'up' }, lost ? tr('a disk is missing') : wrong ? tr('errors counted') : 'ONLINE'), h('span', {}, bytes(all)),
+        h('span', { class: 'fill' }, h('span', {}, bytes(used)), h('span', { class: 'track' }, h('i', { class: share > .9 ? 'bad' : '', css: { left: 0, width: Math.min(100, share * 100) + '%' } }))),
+        h('span', {}, bytes(all ? all - (used || 0) : null)), h('span', { class: p.scrub?.uncorrectable ? 'lost' : 'dim' }, scrubbed(p.scrub))),
+      h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Disk', 'State', 'Size', 'Temperature', 'Read errors', 'Write errors', 'Checksum errors'].map(x => h('th', {}, tr(x)))),
+        p.disks.map(d => { const id = by_dev(d.name), temp = smart?.[id]?.at(-1)?.[1]; return h('tr', {}, h('td', {}, text(id ? `${called(id)} (${d.name})` : d.name), h('small', { class: 'dim' }, text(d.model || ''))), h('td', { class: d.gone ? 'lost' : '' }, d.gone ? tr('missing') : 'ONLINE'), h('td', {}, d.size ? size(d.size) : '–'), h('td', {}, temp > 0 ? num(temp) + ' °C' : '–'), [d.read, d.write, d.checksum].map(x => h('td', { class: x ? 'lost' : '' }, count(x)))) }))),
+      p.scrub?.errors && h('p', { class: 'dim' }, text(tr`The last scrub found: ${p.scrub.errors}` + (p.scrub.corrected ? ', ' + tr`${num(p.scrub.corrected)} corrected` : '') + (p.scrub.uncorrectable ? ', ' + tr`${num(p.scrub.uncorrectable)} uncorrectable` : ''))));
+  }));
+};
 const health = (D, smart) => {
   // A disk is called by what it is for; its model stands below (V-448).
   const role = id => D.roles?.[id], called = id => { const r = role(id); return r ? tr(ROLE[r.role]) + (r.of > 1 ? ' ' + tr`${r.n} of ${r.of}` : '') : id.replaceAll('_', ' ') };
   const by_dev = dev => Object.keys(D.roles || {}).find(id => D.roles[id].dev === dev);
-  const pools = D.pools || [];
-  $('poolsw').hidden = !pools.length;
-  put('pools', pools.map(p => {
-    const lost = p.disks.some(d => d.gone), wrong = p.disks.some(d => d.read || d.write || d.checksum);
-    const count = x => x === null || x === undefined ? '–' : String(x);
-    return h('div', { class: 'scroll' }, h('h3', {}, text(p.name)),
-      h('p', {}, h('b', { class: lost || wrong ? 'lost' : '' }, lost ? tr('a disk is missing') : wrong ? tr('errors counted') : 'ONLINE'), p.size ? ' · ' + tr`${size(p.used || 0)} of ${size(p.size)} used` : ''),
-      h('table', {}, h('tr', {}, ['Disk', 'State', 'Read errors', 'Write errors', 'Checksum errors'].map(x => h('th', {}, tr(x)))),
-        p.disks.map(d => h('tr', {}, h('td', {}, text(by_dev(d.name) ? `${called(by_dev(d.name))} (${d.name})` : d.name)), h('td', { class: d.gone ? 'lost' : '' }, d.gone ? tr('missing') : 'ONLINE'), [d.read, d.write, d.checksum].map(x => h('td', { class: x ? 'lost' : '' }, count(x)))))));
-  }));
+  pools(D, smart, called, by_dev);
   const disks = Object.entries(smart || {}).map(([name, l]) => [name, l, l.at(-1)]).filter(x => D.at - x[2][0] < 30 * 86400), // The headline is for news: sectors that wait, or more replaced ones than
   // 30 days ago. A count that stays is only on the disk's card.
   waiting = disks.filter(x => x[2][3] > 0), grown = disks.filter(x => x[2][2] > (x[1].find(v => D.at - v[0] < 30 * 86400)?.[2] ?? x[2][2])), broken = D.raid.filter(r => !r.active || (r.state || '').includes('_'));

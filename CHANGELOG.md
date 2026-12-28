@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
+- **Pools** on top of "Storage" (V-521): one line per Btrfs with type, state, size, used, free and last scrub; a tap opens the disks with size, temperature and error counters.
 - **Monitor:** a finding can be dismissed ("Delete" in the cockpit, `monitor dismiss KEY`); it comes back as soon as it says something new (V-526).
 - **Monitor:** `monitor mute KEY` and `unmute KEY` (V-513).
 
