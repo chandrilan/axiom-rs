@@ -10,6 +10,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
+| V-533 | New feature | Web / Storage | **Growth per service, per way of the forecast:** a tap on a way under "Compare the ways" lists what each service adds a day by it and its share, with "Rest" for what belongs to no service; all three ways, from the nightly space measurement. No days until full and no score per service; the way in use is still chosen for the disk as a whole. | The forecast says when a disk is full, not who fills it, and a cleanup of one service hides the growth of the others. 2026-12-28: the operator's idea. | open |
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 
