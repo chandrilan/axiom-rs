@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **Cockpit:** the question mark and the full screen button of a chart are squares of the same size (V-525).
+
 ## 0.36.3 (2026-12-28)
 
 ### Changed
