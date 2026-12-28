@@ -13,7 +13,7 @@ use crate::exec::{Command, LogOptions, run_or_stop};
 use crate::job::Env;
 use crate::lists::{self, List};
 use crate::lock::Mode;
-use crate::services::{STOP_TIMEOUT, note_moved, project_name};
+use crate::services::{STOP_TIMEOUT, groups_of, note_moved, project_name, side_by_side};
 use crate::signals::CleanupGuard;
 use std::io::Write;
 use std::time::Duration;
@@ -102,6 +102,26 @@ fn master_project(env: &Env<'_>) -> std::result::Result<Option<Vec<String>>, Str
     Ok(Some(args))
 }
 
+fn compose(env: &Env<'_>, project: &[String], verb: &[&str]) -> std::result::Result<(), String> {
+    let args: Vec<&str> = project
+        .iter()
+        .map(String::as_str)
+        .chain(verb.iter().copied())
+        .collect();
+    let out = run_or_stop(
+        env.runner,
+        env.logger,
+        &Command::new("docker", &args, LIMIT),
+        LogOptions::default(),
+    );
+    if out.success() {
+        return Ok(());
+    }
+    let said = out.combined();
+    let last = said.lines().rev().find(|l| !l.trim().is_empty());
+    Err(last.unwrap_or("no answer").trim().to_owned())
+}
+
 struct Restart<'a> {
     env: &'a Env<'a>,
     control: &'a Control<'a>,
@@ -121,23 +141,7 @@ impl Restart<'_> {
     }
 
     fn compose(&self, project: &[String], verb: &[&str]) -> std::result::Result<(), String> {
-        let args: Vec<&str> = project
-            .iter()
-            .map(String::as_str)
-            .chain(verb.iter().copied())
-            .collect();
-        let out = run_or_stop(
-            self.env.runner,
-            self.env.logger,
-            &Command::new("docker", &args, LIMIT),
-            LogOptions::default(),
-        );
-        if out.success() {
-            return Ok(());
-        }
-        let said = out.combined();
-        let last = said.lines().rev().find(|l| !l.trim().is_empty());
-        Err(last.unwrap_or("no answer").trim().to_owned())
+        compose(self.env, project, verb)
     }
 
     fn run(&mut self, plan: &Plan, held: Option<Held<'_>>) {
@@ -166,14 +170,40 @@ impl Restart<'_> {
             self.lines.push("Nothing was stopped.".to_owned());
             return;
         }
-        let stopped = held.map(|held| self.control.stop(held));
+        // V-546: AIO and the service groups stop side by side. A busy AIO is
+        // waited for before anything goes down.
+        let control = self.control;
+        let ready = held.map(|held| control.ready_to_stop().map(|()| held));
+        let mut lanes = groups_of(self.env, &plan.files);
+        for lane in &mut lanes {
+            lane.reverse();
+        }
+        for file in lanes.iter().flatten() {
+            note_moved(self.env, self.now(), &project_name(file), "stop");
+        }
+        let env = self.env;
+        let (down, stopped) = std::thread::scope(|scope| {
+            let down = scope.spawn(|| {
+                side_by_side(&lanes, |lane| {
+                    lane.iter()
+                        .map(|file| {
+                            let verb = ["down", "--timeout", STOP_TIMEOUT];
+                            (file.clone(), compose(env, &of(file), &verb).is_ok())
+                        })
+                        .collect()
+                })
+            });
+            let stopped = ready.map(|held| held.and_then(|held| control.stop(held)));
+            (down.join().unwrap_or_default(), stopped)
+        });
         if let Some(Err(reason)) = &stopped {
             self.note(Err(reason.clone()));
         }
-        for file in plan.files.iter().rev() {
-            note_moved(self.env, self.now(), &project_name(file), "stop");
-            if let Err(reason) = self.compose(&of(file), &["down", "--timeout", STOP_TIMEOUT]) {
-                self.note(Err(format!("stop {file}: {reason}")));
+        for (file, ok) in down {
+            if !ok {
+                self.note(Err(format!(
+                    "stop {file}: see 'docker compose -f {file} ps'."
+                )));
             }
         }
         // From here on also after a signal.
@@ -446,10 +476,14 @@ mod tests {
         let aio = Aio::new();
         let (lines, failed) = go(&aio, &all());
         assert!(!failed, "{lines:?}");
+        // V-546: AIO stops beside the services, at no fixed place among them.
+        let mut calls = aio.changes();
+        let at = calls.iter().position(|c| *c == script("STOP")).unwrap();
+        assert!(at < 3, "{calls:?}");
+        calls.remove(at);
         assert_eq!(
-            aio.changes(),
+            calls,
             [
-                script("STOP"),
                 format!("docker compose -f {CHAT} down --timeout 300"),
                 format!("docker compose -f {BLOG} down --timeout 300"),
                 format!("docker compose -f {BLOG} up -d"),

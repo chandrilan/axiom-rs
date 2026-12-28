@@ -309,6 +309,22 @@ impl<'a> Control<'a> {
         )
     }
 
+    /// V-546: waits, before anything else stops, until AIO accepts a stop:
+    /// beside the services the wait of [`Self::stop`] would keep them away.
+    ///
+    /// # Errors
+    /// AIO did not reach idle.
+    pub fn ready_to_stop(&self) -> std::result::Result<(), String> {
+        let state = self.inspect().state;
+        if state == State::Off
+            || state == State::Stopped
+            || self.wait_until_idle(60, Duration::from_secs(30), 0).ready
+        {
+            return Ok(());
+        }
+        Err("AIO did not reach idle before the stop request.".to_owned())
+    }
+
     /// `STOP_CONTAINERS`, accepted only from an idle AIO and successful only
     /// when every service container is stopped. `Err` carries the reason.
     ///

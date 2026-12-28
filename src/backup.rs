@@ -1568,13 +1568,10 @@ impl<'a> Backup<'a> {
         let lanes: Vec<Vec<String>> = groups.iter().map(|g| g.compose.clone()).collect();
         let lanes = self.services.begin_stop(&lanes);
         let env = self.env;
-        let (mut aio, done) = std::thread::scope(|scope| {
-            let down = lanes
-                .as_deref()
-                .map(|lanes| scope.spawn(move || crate::services::down_all(env, lanes)));
-            let aio = held.and_then(|held| self.aio_halt(held));
-            (aio, down.and_then(|down| down.join().ok()))
-        });
+        let (done, mut aio) =
+            crate::services::beside(lanes.as_deref().map(|lanes| (env, lanes)), || {
+                held.and_then(|held| self.aio_halt(held))
+            });
         let stopped = done.is_some_and(|done| self.services.end_stop(&done));
         if let Err(mut failure) = self.stopped_or_abort(stopped) {
             // AIO must not wait for the recovery.

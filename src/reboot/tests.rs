@@ -9,6 +9,8 @@ use crate::testing::Bench;
 use jiff::tz::TimeZone;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 const NOW: i64 = 1_796_000_000;
 const BOOT: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -29,6 +31,12 @@ struct Sim {
     reboot_status: i32,
     /// `STOP` answers with an error text instead of stopping.
     stop_fails: bool,
+    /// `compose down` fails.
+    down_fails: bool,
+    /// V-546: `STOP` answers only once `compose down` was called: seen is
+    /// whether it was, within a few seconds.
+    together: Option<(Sender<()>, Mutex<Receiver<()>>)>,
+    met: AtomicBool,
     /// `START` answers with an error text and AIO stays stopped.
     start_fails: bool,
     /// What `systemctl is-system-running` says.
@@ -44,6 +52,9 @@ impl Sim {
             compose_down: AtomicBool::new(false),
             reboot_status: 0,
             stop_fails: false,
+            down_fails: false,
+            together: None,
+            met: AtomicBool::new(false),
             start_fails: false,
             system: Mutex::new("running\n".to_owned()),
             calls: Mutex::new(Vec::new()),
@@ -61,6 +72,19 @@ impl Runner for Sim {
         self.calls.lock().unwrap().push(line.clone());
         let ok = |text: &str| Ok(Output::exited(0, text, ""));
         let stopped = self.aio_stopped.load(Ordering::SeqCst);
+        let down = line == format!("docker compose -f {COMPOSE} down --timeout 300");
+        if let Some((called, seen)) = &self.together {
+            if down {
+                called.send(()).unwrap();
+            }
+            if line == STOP {
+                let wait = seen.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                self.met.store(wait.is_ok(), Ordering::SeqCst);
+            }
+        }
+        if down && self.down_fails {
+            return Ok(Output::exited(1, "", "no"));
+        }
         match line.as_str() {
             STOP if self.stop_fails => ok("Something seems to be wrong\n"),
             STOP => {
@@ -326,7 +350,8 @@ fn a_planned_reboot_stops_everything_writes_the_marker_and_reboots() {
     result.unwrap();
     let calls = sim.calls();
     let position = |needle: &str| calls.iter().position(|c| c == needle).unwrap();
-    assert!(position(STOP) < position(&format!("docker compose -f {COMPOSE} down --timeout 300")));
+    // V-546: AIO and the services stop side by side, both before the reboot.
+    assert!(position(STOP) < position("systemctl reboot"));
     assert!(
         position(&format!("docker compose -f {COMPOSE} down --timeout 300"))
             < position("systemctl reboot")
@@ -596,4 +621,45 @@ fn by_hand_nothing_is_evaluated_and_the_next_boot_knows_it_was_wanted() {
         rig.titles()
             .contains(&"AXIOM is powering off the server".to_owned())
     );
+}
+
+#[test]
+fn aio_and_the_services_stop_side_by_side() {
+    let (rig, base) = Rig::new(KERNEL);
+    let mut sim = Sim::new(base);
+    let (called, seen) = channel();
+    sim.together = Some((called, Mutex::new(seen)));
+    rig.run(&sim, false, true, None).0.unwrap();
+    assert!(
+        sim.met.load(Ordering::SeqCst),
+        "the services did not stop while AIO was stopping"
+    );
+}
+
+#[test]
+fn a_failed_aio_stop_leaves_the_services_running_again() {
+    let (rig, base) = Rig::new(KERNEL);
+    let mut sim = Sim::new(base);
+    sim.stop_fails = true;
+    rig.run(&sim, false, true, None).0.unwrap_err();
+    let calls = sim.calls();
+    let up = format!("docker compose -f {COMPOSE} up -d");
+    assert!(calls.iter().any(|c| c.starts_with(&up)), "{calls:?}");
+}
+
+#[test]
+fn a_failed_service_stop_starts_aio_again_and_does_not_reboot() {
+    let (rig, base) = Rig::new(KERNEL);
+    let mut sim = Sim::new(base);
+    sim.down_fails = true;
+    let (result, _) = rig.run(&sim, false, true, None);
+    assert_eq!(
+        result.unwrap_err().error.message(),
+        "Planned reboot aborted: A managed service could not be stopped safely."
+    );
+    let calls = sim.calls();
+    assert!(calls.iter().any(|c| c == STOP));
+    assert!(calls.iter().any(|c| c == START), "{calls:?}");
+    assert!(!calls.iter().any(|c| c == "systemctl reboot"));
+    assert!(rig.marker().is_empty());
 }

@@ -610,15 +610,31 @@ impl<'a> Reboot<'a> {
         // Set before the stop so a partially failed stop is restored by the
         // exit hook.
         self.aio_stopped = self.env.aio;
-        let stopped = match self.repository.as_ref().map(|lock| Held::new(proof, lock)) {
-            Some(Ok(held)) => self.control().stop(held),
+        let control = self.control();
+        let held = match self.repository.as_ref().map(|lock| Held::new(proof, lock)) {
+            Some(Ok(held)) => control.ready_to_stop().map(|()| held),
             _ => Err("AIO stop requires the AXIOM maintenance lock and exclusive aio-borg repository lock.".to_owned()),
+        };
+        let held = match held {
+            Ok(held) => held,
+            Err(reason) => {
+                return Err(self.abort(&format!("AIO could not be stopped safely: {reason}")));
+            }
+        };
+        // V-546: AIO and the services stop side by side; both end first.
+        let (services, stopped) = match self.managed.stop_beside(|| control.stop(held)) {
+            Ok(done) => done,
+            Err(error) => {
+                return Err(self.abort(&format!(
+                    "A managed service could not be stopped safely: {}",
+                    error.message()
+                )));
+            }
         };
         if let Err(reason) = stopped {
             return Err(self.abort(&format!("AIO could not be stopped safely: {reason}")));
         }
-        self.phase("reboot-managed-stop");
-        if !matches!(self.managed.stop(), Ok(true)) {
+        if !services {
             return Err(self.abort("A managed service could not be stopped safely."));
         }
         self.phase("reboot-quiescence-check");

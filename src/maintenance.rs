@@ -1127,8 +1127,7 @@ mod tests {
         let sleep = |_: Duration| {};
         let mut managed = crate::services::Managed::new(&env, &state, &files, &clock, &sleep);
         managed.keep_proxy();
-        managed.begin().unwrap();
-        assert!(managed.stop_files(&files), "{}", b.log.text());
+        assert!(managed.stop_beside(|| ()).unwrap().0, "{}", b.log.text());
         assert!(marker(&env).exists());
         assert!(managed.restore(false));
         assert!(!marker(&env).exists());

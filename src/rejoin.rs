@@ -697,12 +697,22 @@ impl Rejoin<'_> {
         let mut aio_stopped = self.env.aio;
 
         phase("rejoin-stop");
+        // V-546: AIO and the services stop side by side. What else uses the
+        // file system is looked for only afterwards: before, their
+        // containers would be among it.
         let stopped = held()
             .map_err(|e| e.message().to_owned())
-            .and_then(|held| control.stop(held))
-            .and_then(|_| match managed.stop() {
-                Ok(true) => Ok(()),
-                _ => Err("a service could not be stopped".to_owned()),
+            .and_then(|held| control.ready_to_stop().map(|()| held))
+            .and_then(|held| {
+                let (services, aio) = managed
+                    .stop_beside(|| control.stop(held))
+                    .map_err(|e| e.message().to_owned())?;
+                aio?;
+                if services {
+                    Ok(())
+                } else {
+                    Err("a service could not be stopped".to_owned())
+                }
             })
             .and_then(|()| self.stop_others(fs));
         let mut failure = stopped.err();

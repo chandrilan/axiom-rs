@@ -487,7 +487,7 @@ fn steps(command: Command, facts: &Facts) -> Vec<String> {
                 "take the exclusive lock 'aio-borg' (busy: alert and retry next run)".to_owned(),
                 "announce the restart before anything stops".to_owned(),
                 if facts.aio {
-                    "stop AIO, then the managed services".to_owned()
+                    "stop AIO and the managed services side by side".to_owned()
                 } else {
                     "stop the managed services".to_owned()
                 },

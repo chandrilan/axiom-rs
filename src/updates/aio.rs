@@ -627,6 +627,7 @@ impl<'a> Updates<'a> {
     /// every managed Compose project stopped and verified, under the AIO
     /// repository lock. `Err(Busy)` means nothing was stopped, `Err(Failed)`
     /// leaves the recovery to the caller.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn docker_transaction(
         &mut self,
         proof: &MaintenanceLock,
@@ -645,17 +646,29 @@ impl<'a> Updates<'a> {
         };
         self.phase("docker-stop");
         self.aio_stopped = self.env.aio;
-        let stopped = match self.docker_lock.as_ref().map(|lock| Held::new(proof, lock)) {
-            Some(Ok(held)) => self.control().stop(held),
+        let control = self.control();
+        let held = match self.docker_lock.as_ref().map(|lock| Held::new(proof, lock)) {
+            Some(Ok(held)) => control.ready_to_stop().map(|()| held),
             _ => Err("AIO stop requires the AXIOM maintenance lock and exclusive aio-borg repository lock.".to_owned()),
         };
-        if let Err(reason) = stopped {
-            return fail(
-                self,
-                format!("Could not safely stop AIO before Docker/containerd updates: {reason}"),
-            );
-        }
-        if !matches!(self.managed.stop(), Ok(true)) {
+        // V-546: AIO and the services stop side by side; both end first.
+        let stopped = held.and_then(|held| {
+            let (services, aio) = self
+                .managed
+                .stop_beside(|| control.stop(held))
+                .map_err(|e| e.message().to_owned())?;
+            Ok((services, aio?))
+        });
+        let services = match stopped {
+            Ok((services, _)) => services,
+            Err(reason) => {
+                return fail(
+                    self,
+                    format!("Could not safely stop AIO before Docker/containerd updates: {reason}"),
+                );
+            }
+        };
+        if !services {
             return fail(
                 self,
                 "Could not safely stop all managed Compose services; recovery will restore the previously running set."

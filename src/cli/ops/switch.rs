@@ -49,6 +49,7 @@ impl Target {
 }
 
 /// `axiom start ...` and `axiom stop ...`.
+#[allow(clippy::too_many_lines)]
 pub(in crate::cli) fn switch(
     services: &Services,
     paths: &Paths,
@@ -103,31 +104,9 @@ pub(in crate::cli) fn switch(
                 start_aio(env, &control, &proof, &mut lines, &mut failed);
             }
         } else {
-            if aio {
-                let stopped = (|| {
-                    let lock = locks
-                        .repository("aio-borg", Mode::Exclusive)
-                        .map_err(|e| e.message().to_owned())?
-                        .ok_or_else(|| {
-                            "The AIO Borg repository is busy (a backup or check runs); AIO was not stopped."
-                                .to_owned()
-                        })?;
-                    let held = Held::new(&proof, &lock).map_err(|e| e.message().to_owned())?;
-                    control.stop(held)
-                })();
-                match stopped {
-                    Ok(text) => {
-                        crate::maintenance::keep(env, &[PROJECT.to_owned()]);
-                        lines.push(format!("ok:     {text}"));
-                    }
-                    Err(reason) => {
-                        failed = true;
-                        lines.push(format!("FAILED: {reason}"));
-                    }
-                }
-            }
+            let mut reversed: Vec<String> = Vec::new();
             if target.services() {
-                let mut reversed: Vec<String> = compose.iter().rev().cloned().collect();
+                reversed = compose.iter().rev().cloned().collect();
                 // V-415: the proxy stays to say that the services are stopped.
                 if let Some(proxy) = crate::maintenance::proxy_project(env)
                     && crate::maintenance::possible(env)
@@ -139,7 +118,54 @@ pub(in crate::cli) fn switch(
                         "ok:     {proxy} keeps running and serves the maintenance page."
                     ));
                 }
-                failed |= projects(&reversed, &mut lines);
+            }
+            // V-546: AIO and the service groups stop side by side.
+            let mut groups = crate::services::groups_of(env, &compose);
+            for lane in &mut groups {
+                lane.reverse();
+                lane.retain(|file| reversed.contains(file));
+            }
+            let (down, stopped) = std::thread::scope(|scope| {
+                let down = scope.spawn(|| {
+                    crate::services::side_by_side(&groups, |lane| {
+                        lane.iter()
+                            .map(|file| {
+                                let ok = env
+                                    .runner
+                                    .run(&project(false, file))
+                                    .is_ok_and(|o| o.success());
+                                (file.clone(), ok)
+                            })
+                            .collect()
+                    })
+                });
+                let stopped = aio.then(|| {
+                    let lock = locks
+                        .repository("aio-borg", Mode::Exclusive)
+                        .map_err(|e| e.message().to_owned())?
+                        .ok_or_else(|| {
+                            "The AIO Borg repository is busy (a backup or check runs); AIO was not stopped."
+                                .to_owned()
+                        })?;
+                    let held = Held::new(&proof, &lock).map_err(|e| e.message().to_owned())?;
+                    control.stop(held)
+                });
+                (down.join().unwrap_or_default(), stopped)
+            });
+            match stopped {
+                Some(Ok(text)) => {
+                    crate::maintenance::keep(env, &[PROJECT.to_owned()]);
+                    lines.push(format!("ok:     {text}"));
+                }
+                Some(Err(reason)) => {
+                    failed = true;
+                    lines.push(format!("FAILED: {reason}"));
+                }
+                None => {}
+            }
+            for (file, ok) in down {
+                lines.push(format!("{} {file}", if ok { "ok:    " } else { "FAILED:" }));
+                failed |= !ok;
             }
         }
         crate::maintenance::end_run(env);

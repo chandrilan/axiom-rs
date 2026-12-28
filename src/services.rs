@@ -537,20 +537,6 @@ impl<'a> Managed<'a> {
         self.record_plan()
     }
 
-    /// Stops the whole project of every file that has running services, in
-    /// reverse order; containers and networks go, volumes stay. `Ok(false)`
-    /// means that a stop failed (the caller restores); once this returns
-    /// anything but an error, [`Self::stopped`] is true.
-    ///
-    /// # Errors
-    /// The plan could not be recorded or an old plan exists; nothing was
-    /// stopped then.
-    pub fn stop(&mut self) -> Result<bool> {
-        self.begin()?;
-        let all: Vec<String> = self.files.to_vec();
-        Ok(self.stop_files(&all))
-    }
-
     /// Records what runs and takes the services as stopped from now on: the
     /// exit hook and boot recovery start them from the plan, whatever
     /// [`Self::stop_files`] got to do (V-134).
@@ -564,48 +550,21 @@ impl<'a> Managed<'a> {
         Ok(())
     }
 
-    /// Stops the projects of these files (those with running services), in
-    /// reverse startup order; `false` if a stop failed. Needs [`Self::begin`].
-    pub fn stop_files(&mut self, files: &[String]) -> bool {
-        let todo: Vec<String> = self
-            .plan
-            .entries
-            .iter()
-            .rev()
-            .filter(|(f, s)| !s.is_empty() && files.contains(f))
-            .map(|(f, _)| f.clone())
-            .collect();
-        let mut stopped = Vec::new();
-        for file in self.announce(todo) {
-            self.phase("stopping-services");
-            if !self.step(&file, Step::Stopping) {
-                return false;
-            }
-            if !self
-                .compose(
-                    COMPOSE_LIMIT,
-                    &["compose", "-f", &file, "down", "--timeout", STOP_TIMEOUT],
-                )
-                .success()
-            {
-                self.env.logger.warn(&format!(
-                    "Stopping managed services failed for {file}; backup will not start."
-                ));
-                return false;
-            }
-            if !self.step(&file, Step::Stopped) {
-                return false;
-            }
-            stopped.push(project_name(&file));
-        }
-        if !stopped.is_empty() {
-            self.env.logger.info(&format!(
-                "Stopped {} Compose project(s): {}.",
-                stopped.len(),
-                stopped.join(", ")
-            ));
-        }
-        true
+    /// V-546: stops AIO (through `aio`) and the projects with running
+    /// services side by side, the groups of [`groups_of`] beside each other.
+    /// Both run to their end; `false` means that a project did not stop (the
+    /// caller restores, whatever `aio` said). Once this returns anything but
+    /// an error, [`Self::stopped`] is true.
+    ///
+    /// # Errors
+    /// The plan could not be recorded or an old plan exists; nothing was
+    /// stopped then, and `aio` was not called.
+    pub fn stop_beside<T>(&mut self, aio: impl FnOnce() -> T) -> Result<(bool, T)> {
+        self.begin()?;
+        let groups = groups_of(self.env, self.files);
+        let lanes = self.begin_stop(&groups);
+        let (done, aio) = beside(lanes.as_deref().map(|lanes| (self.env, lanes)), aio);
+        Ok((done.is_some_and(|done| self.end_stop(&done)), aio))
     }
 
     /// V-507: what [`down_all`] is to stop, noted as being stopped. Groups
@@ -644,9 +603,9 @@ impl<'a> Managed<'a> {
         let mut all = true;
         for (file, ok) in done {
             if !ok {
-                self.env.logger.warn(&format!(
-                    "Stopping managed services failed for {file}; backup will not start."
-                ));
+                self.env
+                    .logger
+                    .warn(&format!("Stopping managed services failed for {file}."));
                 all = false;
             } else if self.step(file, Step::Stopped) {
                 stopped.push(project_name(file));
@@ -885,29 +844,77 @@ fn docker(env: &Env<'_>, limit: Duration, args: &[&str]) -> Output {
 /// per file whether it worked; a lane ends at its first failure.
 #[must_use]
 pub fn down_all(env: &Env<'_>, lanes: &[Vec<String>]) -> Vec<(String, bool)> {
+    side_by_side(lanes, |lane| {
+        let mut done = Vec::new();
+        for file in lane {
+            let args = ["compose", "-f", file, "down", "--timeout", STOP_TIMEOUT];
+            let ok = docker(env, COMPOSE_LIMIT, &args).success();
+            done.push((file.clone(), ok));
+            if !ok {
+                break;
+            }
+        }
+        done
+    })
+}
+
+/// Works on the lanes side by side and says per file whether it worked.
+pub fn side_by_side(
+    lanes: &[Vec<String>],
+    work: impl Fn(&[String]) -> Vec<(String, bool)> + Sync,
+) -> Vec<(String, bool)> {
+    let work = &work;
     std::thread::scope(|scope| {
         let running: Vec<_> = lanes
             .iter()
-            .map(|lane| {
-                scope.spawn(move || {
-                    let mut done = Vec::new();
-                    for file in lane {
-                        let args = ["compose", "-f", file, "down", "--timeout", STOP_TIMEOUT];
-                        let ok = docker(env, COMPOSE_LIMIT, &args).success();
-                        done.push((file.clone(), ok));
-                        if !ok {
-                            break;
-                        }
-                    }
-                    done
-                })
-            })
+            .map(|lane| scope.spawn(move || work(lane)))
             .collect();
         running
             .into_iter()
             .flat_map(|lane| lane.join().unwrap_or_default())
             .collect()
     })
+}
+
+/// Stops the lanes while `other` (the stop of AIO) runs; both to their end.
+/// `None` for the lanes: there were none to stop or one died.
+pub fn beside<T>(
+    stop: Option<(&Env<'_>, &[Vec<String>])>,
+    other: impl FnOnce() -> T,
+) -> (Option<Vec<(String, bool)>>, T) {
+    std::thread::scope(|scope| {
+        let down = stop.map(|(env, lanes)| scope.spawn(move || down_all(env, lanes)));
+        let other = other();
+        (down.and_then(|down| down.join().ok()), other)
+    })
+}
+
+/// V-546: the Compose files that may stop beside each other, as in the backup
+/// (V-507): services joined by `needs` in one group, its files in startup
+/// order. Without `[[service]]`, or if they cannot be read, one group with all
+/// files, which stops one after the other.
+#[must_use]
+pub fn groups_of(env: &Env<'_>, files: &[String]) -> Vec<Vec<String>> {
+    let lists = crate::backup::Lists {
+        targets: Vec::new(),
+        compose: files.to_vec(),
+        services: crate::lists::service_defs_of(env.paths).unwrap_or_default(),
+    };
+    let mut groups: Vec<Vec<String>> = lists
+        .groups()
+        .into_iter()
+        .map(|g| g.compose)
+        .filter(|g| !g.is_empty())
+        .collect();
+    let left: Vec<String> = files
+        .iter()
+        .filter(|file| !groups.iter().any(|g| g.contains(file)))
+        .cloned()
+        .collect();
+    if !left.is_empty() {
+        groups.push(left);
+    }
+    groups
 }
 
 /// The name of a Compose project for the log: the folder of its file.
@@ -918,4 +925,53 @@ pub(crate) fn project_name(file: &str) -> String {
         .and_then(|name| name.to_str())
         .unwrap_or(file)
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn services_without_needs_between_them_stop_beside_each_other() {
+        let b = crate::testing::Bench::new();
+        for folder in ["a", "b", "c"] {
+            b.write(&format!("opt/{folder}/compose.yml"), "services: {}\n");
+            b.write(&format!("srv/{folder}/x"), "x");
+        }
+        let service = |name: &str, folder: &str, needs: &str| {
+            format!(
+                "[[service]]\nname = \"{name}\"\ncompose = \"/opt/{folder}/compose.yml\"\npaths = [\"/srv/{folder}\"]\n{needs}"
+            )
+        };
+        b.write(
+            "etc/axiom/config.toml",
+            &[
+                service("db", "a", ""),
+                service("web", "b", "needs = [\"db\"]\n"),
+                service("solo", "c", ""),
+            ]
+            .concat(),
+        );
+        let files: Vec<String> = ["a", "b", "c", "other"]
+            .iter()
+            .map(|f| format!("/opt/{f}/compose.yml"))
+            .collect();
+        let facts = crate::record::Facts::none();
+        let env = Env {
+            paths: &b.paths,
+            runner: &b.runner,
+            logger: &b.logger,
+            notify: &b.notify,
+            history: None,
+            facts: &facts,
+            now: 0,
+            zone: jiff::tz::TimeZone::UTC,
+            nightly_run_id: None,
+            aio: false,
+        };
+        assert_eq!(
+            groups_of(&env, &files),
+            [&files[0..2], &files[2..3], &files[3..4]]
+        );
+    }
 }
