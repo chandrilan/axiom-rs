@@ -260,6 +260,16 @@ fn problems(env: &Env<'_>) -> Value {
             .filter(|(_, key, _)| !known.contains(&format!("health:{key}")))
             .map(|(_, key, text)| json!({"key": format!("health:{key}"), "text": text, "since": null})),
     );
+    let lines = crate::health::finding_lines(env.paths);
+    for finding in &mut list {
+        let kept = finding["key"]
+            .as_str()
+            .and_then(|k| k.strip_prefix("health:"))
+            .and_then(|k| lines.get(k));
+        if let Some(kept) = kept {
+            finding["lines"] = json!(kept);
+        }
+    }
     Value::Array(list)
 }
 

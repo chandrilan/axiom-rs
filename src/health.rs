@@ -235,6 +235,15 @@ pub fn open_findings(paths: &Paths) -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// The log lines behind findings, by the key of the finding (V-545).
+#[must_use]
+pub fn finding_lines(paths: &Paths) -> std::collections::BTreeMap<String, Vec<String>> {
+    std::fs::read(paths.state_dir().join(kernel::LINES_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default()
+}
+
 /// `axiom health [status]`: the open findings (read only).
 ///
 /// # Errors

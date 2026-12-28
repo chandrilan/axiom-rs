@@ -27,6 +27,43 @@ const MISHAPS: &str = "mishaps";
 const BOOT: &str = "boot";
 const PACKAGES: &str = "packages";
 const ENERGY: &str = "energy";
+/// The last starts, the newest last (V-542).
+const STARTS: &str = "starts";
+const MOST_STARTS: usize = 10;
+
+/// Whether the system before this start was shut down properly: journald then
+/// writes that it stops. `None` if the journal cannot say.
+fn ended_properly(env: &Env<'_>) -> Option<bool> {
+    let command = Command::new(
+        "journalctl",
+        &["-b", "-1", "-n", "20", "-o", "cat", "--no-pager"],
+        Duration::from_secs(20),
+    );
+    let out = env.runner.run(&command).ok()?;
+    (out.success() && !out.stdout.trim().is_empty()).then(|| out.stdout.contains("Journal stopped"))
+}
+
+/// Every start with how the one before ended, told apart by the restarts
+/// AXIOM planned itself.
+fn starts(env: &Env<'_>, store: &Store) -> Value {
+    let planned = super::view::events(env, "rbt", 400);
+    let list: Vec<(i64, Option<bool>)> = kept(store, STARTS).unwrap_or_default();
+    list.iter()
+        .rev()
+        .map(|(at, proper)| {
+            let ours = planned
+                .iter()
+                .any(|e| (*at - 300..*at + 3600).contains(&e.time));
+            let how = match proper {
+                _ if ours => "planned",
+                Some(true) => "ordered",
+                Some(false) => "unexpected",
+                None => "",
+            };
+            json!([at, how])
+        })
+        .collect()
+}
 
 fn text(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
@@ -238,6 +275,12 @@ fn start(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     let mut boot = kept::<Boot>(store, BOOT)
         .filter(|b| b.id == id)
         .unwrap_or(Boot { id, at, asked: 0 });
+    let mut list: Vec<(i64, Option<bool>)> = kept(store, STARTS).unwrap_or_default();
+    if !list.iter().any(|(at, _)| *at == boot.at) {
+        list.push((boot.at, ended_properly(env)));
+        list.drain(..list.len().saturating_sub(MOST_STARTS));
+        store.put(STARTS, &json!(list).to_string())?;
+    }
     let known = !rows(
         store,
         "SELECT 1 FROM bootphase WHERE boot = ?1 LIMIT 1",
@@ -455,7 +498,7 @@ pub fn read(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
     pending.dedup();
     Ok(json!({
         "since": since, "falls": falls,
-        "boot": last_start(store, found)?,
+        "boot": last_start(store, found)?, "starts": starts(env, store),
         "packages": kept::<Value>(store, PACKAGES), "pending": pending,
     }))
 }

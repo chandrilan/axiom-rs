@@ -217,3 +217,4 @@ main>section.wrap:is(#conclusions,#bootw){width:auto;margin:16px max(10px,1.6vw)
 @media(max-width:640px){#disks .ways .byway{font-size:12px}#disks .ways .byway th,#disks .ways .byway td{padding:6px 2px;white-space:nowrap}#disks .byway .pickway{padding:4px 2px;font-size:12px}}
 #disks .whatis p{margin:10px 0}
 .course{margin:8px 0;max-width:420px}.course svg{display:block;width:100%}
+pre.behind{font-size:.75rem;white-space:pre-wrap;word-break:break-all;max-height:16rem;overflow:auto}

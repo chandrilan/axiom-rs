@@ -24,6 +24,12 @@ const start = D => {
   put('bolist', rows.map(([name, a, b, id]) => h('li', {}, id ? go(id) : h('span', { class: 'dim' }, text(name)), h('div', { class: 'track' }, h('i', { css: { left: a / end * 100 + '%', width: Math.max(.6, ((b ?? a) - a) / end * 100) + '%', background: id ? 'var(--traffic)' : 'var(--gone)' } })), h('span', {}, id && b === null ? [long(a), h('small', {}, 'start only')] : long(b ?? a)))));
 };
 
+const HOW = { planned: 'planned by AXIOM', ordered: 'shut down properly, not by AXIOM', unexpected: 'unexpected: crash or power cut', '': 'not known' };
+const starts = D => {
+  const list = D.server.starts || []; $('rsh').hidden = $('rslist').hidden = !list.length;
+  put('rslist', ...list.map(([at, how]) => h('li', {}, h('span', {}, stamp(at) || date(at)), h('span', { class: how === 'unexpected' ? 'late' : 'dim' }, tr(HOW[how])))));
+};
+
 const packages = D => {
   const P = D.server.packages, wait = D.server.pending; $('pkgs').hidden = !P; if (!P) return;
   const open = P.open || [], safe = open.filter(p => p[3]).length;
@@ -52,6 +58,6 @@ const power = D => {
 };
 
 AX.on('services', falls);
-AX.on('system', D => { start(D); packages(D); units(D) });
+AX.on('system', D => { start(D); starts(D); packages(D); units(D) });
 AX.on('resources', power);
 }

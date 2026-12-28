@@ -1,0 +1,158 @@
+//! Once a month a short message about the slow changes (V-544): how the disks
+//! filled, the backups, the second copy and one line about the incidents.
+
+use super::{History, Query, storage_measured, storage_outlook};
+use crate::notify::{Level, Notify};
+use crate::paths::Paths;
+use crate::timefmt::format_epoch;
+use jiff::tz::TimeZone;
+use serde_json::Value;
+use std::fmt::Write as _;
+
+/// The month the last message was sent in, or AXIOM first looked.
+const FILE: &str = "monthly";
+
+/// Sends the report of the past month on the first night of a new one. With
+/// nothing remembered yet the month only starts to count.
+pub fn monthly(
+    history: &History,
+    paths: &Paths,
+    notify: &dyn Notify,
+    now: i64,
+    zone: &TimeZone,
+    open: &[String],
+) {
+    let month = format_epoch(now, zone, "%Y-%m");
+    let file = paths.state_dir().join(FILE);
+    let last = std::fs::read_to_string(&file).ok();
+    let last = last.as_deref().map(str::trim);
+    if last == Some(month.as_str()) {
+        return;
+    }
+    if crate::fsutil::write_atomic(&file, month.as_bytes(), 0o600).is_err() {
+        return;
+    }
+    let Some(past) = last else {
+        return;
+    };
+    let text = report(history, now, zone, past, open);
+    notify.notify(Level::Info, &format!("AXIOM in {past}"), &text, None);
+}
+
+fn report(history: &History, now: i64, zone: &TimeZone, month: &str, open: &[String]) -> String {
+    let of_month = |kind: &str| {
+        let mut events = history
+            .events(&Query {
+                kind: Some(kind.to_owned()),
+                since: Some(now - 40 * 86_400),
+                until: None,
+            })
+            .unwrap_or_default();
+        events.retain(|e| format_epoch(e.time, zone, "%Y-%m") == month);
+        events
+    };
+    let mut text = String::new();
+    let measured = of_month("mnt");
+    for (name, label) in [
+        ("root", "System disk"),
+        ("raid", "Data disk"),
+        ("backup", "Backup disk"),
+        ("pi", "Backup disk of the Pi"),
+    ] {
+        let full: Vec<f64> = measured
+            .iter()
+            .filter(|e| e.data.get("p").and_then(Value::as_str) == Some(name))
+            .filter_map(|e| {
+                let used = e.data.get("u")?.as_f64()?;
+                let free = e.data.get("f")?.as_f64()?;
+                (used + free > 0.0).then(|| used / (used + free) * 100.0)
+            })
+            .collect();
+        let (Some(first), Some(last)) = (full.first(), full.last()) else {
+            continue;
+        };
+        let _ = write!(
+            text,
+            "{label}: {last:.0} % full ({:+.0} points)",
+            last - first
+        );
+        if let Some(days) = storage_outlook(history, now, name).and_then(|o| o.ways[0].days) {
+            let _ = write!(text, ", full in about {days} days");
+        }
+        text.push_str(".\n");
+    }
+    let backups = of_month("bkp");
+    let good = backups
+        .iter()
+        .filter(|e| e.data.get("st").and_then(Value::as_str) == Some("ok"))
+        .count();
+    let _ = writeln!(text, "Backups: {good} of {} succeeded.", backups.len());
+    if let Some(at) = storage_measured(history, "pi") {
+        let _ = writeln!(
+            text,
+            "Second copy: last on {}.",
+            format_epoch(at, zone, "%d.%m.")
+        );
+    }
+    let _ = write!(text, "Incidents: {}", of_month("inc").len());
+    if open.is_empty() {
+        text.push_str(", nothing open.");
+    } else {
+        let _ = write!(text, ", still open: {}.", open.join(", "));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notify::{Channel, RecordingNotify};
+    use crate::testing::Bench;
+    use serde_json::json;
+
+    const DAY: i64 = 86_400;
+    const NOW: i64 = 1_796_868_241; // 2026-12-10
+
+    #[test]
+    fn the_report_comes_once_in_the_first_night_of_a_month() {
+        let b = Bench::new();
+        std::fs::create_dir_all(b.paths.state_dir()).unwrap();
+        let history = History::open(&b.dir.path().join("h/history.db")).unwrap();
+        let record = |t: i64, kind: &str, data: &[(&str, Value)]| {
+            history.try_record(t, kind, None, data).unwrap();
+        };
+        for (t, used) in [(NOW - 8 * DAY, 40), (NOW, 50)] {
+            record(
+                t,
+                "mnt",
+                &[
+                    ("p", json!("raid")),
+                    ("u", json!(used)),
+                    ("f", json!(100 - used)),
+                ],
+            );
+        }
+        record(NOW, "bkp", &[("st", json!("ok"))]);
+        record(NOW, "bkp", &[("st", json!("failed"))]);
+        record(NOW, "inc", &[("c", json!("boot"))]);
+        let zone = TimeZone::UTC;
+        let notify = RecordingNotify::new(Channel::Matrix);
+        let night = |t: i64| monthly(&history, &b.paths, &notify, t, &zone, &[]);
+        night(NOW);
+        night(NOW + DAY);
+        assert!(notify.sent().is_empty());
+        night(NOW + 30 * DAY);
+        night(NOW + 31 * DAY);
+        let sent = notify.sent();
+        assert_eq!(sent.len(), 1);
+        let text = format!("{sent:?}");
+        for part in [
+            "AXIOM in 2026-12",
+            "Data disk: 50 % full (+10 points)",
+            "Backups: 1 of 2 succeeded.",
+            "Incidents: 1, nothing open.",
+        ] {
+            assert!(text.contains(part), "{part} not in {text}");
+        }
+    }
+}

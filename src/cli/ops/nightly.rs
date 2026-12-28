@@ -208,6 +208,11 @@ pub(in crate::cli) fn nightly_run(
             let monday = Timestamp::from_second(at)
                 .is_ok_and(|t| clock.zone.to_datetime(t).weekday() == jiff::civil::Weekday::Monday);
             crate::history::storage_forecast(history, &notifier, at, monday);
+            let open: Vec<String> = health::open_findings(paths)
+                .into_iter()
+                .map(|(_, key, _)| key)
+                .collect();
+            crate::history::monthly(history, paths, &notifier, at, &clock.zone, &open);
         }
         let env = health::Env {
             paths,

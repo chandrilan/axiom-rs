@@ -12,12 +12,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 |----|------|------|----------|--------|--------|
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
-| V-540 | New | Health | The finding of a USB disk that dropped out says how often that happened in 30 days and what to check (cable, port, power). | A port or cable that fails shows only by repeating; single findings do not say so. | proposed |
-| V-541 | Behaviour | Health / Self-update | After a `self-update` the health check runs once. | Findings made by old rules stay until the next run. | proposed |
-| V-542 | New | Web | "System" lists the last restarts with their reason: planned, by hand, unexpected. | Four restarts in one night are only visible in the journal. | proposed |
-| V-543 | New | Health | **Disk test:** one switch before pulling a disk on purpose; the findings of that time are marked as a test and go by themselves. | Tests of the mirror leave critical findings that look like real faults. | proposed |
-| V-544 | New | Monitor | A short monthly message: growth of the disks and when they are full, backups and second copy, incidents of the month. | The slow changes are only seen by whoever opens the cockpit. | proposed |
-| V-545 | New | Web | A finding shows the log lines behind it, ready to copy. | Looking into a finding needs commands on the server. | proposed |
 
 ## Later
 
@@ -30,6 +24,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 |----|------|----------|--------------------------|
 | V-534 | Web | Count per container what goes outside the server. | Operator 2026-12-28: not needed and costly; the real total is drawn over the containers instead. |
 | V-537 | Storage | At boot wait longer for a missing disk on USB before the mirror is mounted degraded. | Operator 2026-12-28: a disk is there within seconds or not at all; waiting only adds downtime. |
+| V-540 | Health | Say in the finding of a dropped USB disk how often that happened. | 2026-12-28: not wanted. |
+| V-543 | Health | A switch "disk test" before pulling a disk on purpose. | 2026-12-28: such tests are too rare. |
 | V-507 | Backup | Rest of V-507: AIO updates while the services start. | 2026-12-28, on the advice of the AI: AIO cleans up untagged images and could remove the just pulled ones (V-459); the gain is a few minutes at night. |
 | V-508 | Updates | Start with the new images right after the snapshots; on failure image and data go back. | 2026-12-28: not worth losing what was written since. |
 | V-392 | Storage | Take up a returned Btrfs device only when the nightly run has the services stopped anyway. | 2026-12-26: it shall be taken up at once; `dm-multipath` does that without a stop (V-395) |

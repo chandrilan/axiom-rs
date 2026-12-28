@@ -110,7 +110,13 @@ struct Dropout {
     /// When it went and, if seen, when it was back.
     times: Vec<(i64, Option<i64>)>,
     errors: u64,
+    lines: Vec<String>,
 }
+
+/// So many log lines are kept behind a finding, the newest.
+const SHOWN: usize = 20;
+/// The log lines behind the open kernel findings, for the cockpit (V-545).
+pub const LINES_FILE: &str = "finding-lines.json";
 
 fn time_of(line: &str) -> Option<i64> {
     let stamp = line.split(' ').next()?;
@@ -140,6 +146,7 @@ fn dropouts(lines: &mut Vec<String>) -> BTreeMap<String, Dropout> {
             .filter(|back| back - from <= AWAY);
         let until = back.unwrap_or(from + AWAY);
         let mut errors = 0;
+        let mut seen = vec![line.clone()];
         for (other, line) in lines.iter().enumerate().skip(at + 1) {
             if !taken[other]
                 && matches!(classify(line), Kind::Rule("io-error", _))
@@ -147,6 +154,7 @@ fn dropouts(lines: &mut Vec<String>) -> BTreeMap<String, Dropout> {
             {
                 taken[other] = true;
                 errors += 1;
+                seen.push(line.clone());
             }
         }
         if errors > 0 {
@@ -154,6 +162,7 @@ fn dropouts(lines: &mut Vec<String>) -> BTreeMap<String, Dropout> {
             let dropout = found.entry(gone).or_default();
             dropout.times.push((from, back));
             dropout.errors += errors;
+            dropout.lines.extend(seen);
         }
     }
     let mut taken = taken.into_iter();
@@ -231,6 +240,20 @@ fn report_dropouts(run: &mut Run, found: &BTreeMap<String, Dropout>) {
         Severity::Critical,
         &format!("{}. Check cable, hub and power supply.", parts.join("; ")),
     );
+}
+
+fn keep_lines(run: &Run, mut behind: BTreeMap<String, Vec<String>>) {
+    for lines in behind.values_mut() {
+        lines.drain(..lines.len().saturating_sub(SHOWN));
+    }
+    let file = run.env.paths.state_dir().join(LINES_FILE);
+    if let Ok(text) = serde_json::to_vec(&behind)
+        && crate::fsutil::write_atomic(&file, &text, 0o600).is_err()
+    {
+        run.env
+            .logger
+            .warn("The log lines behind the findings could not be kept.");
+    }
 }
 
 static NOISE: LazyLock<Regex> = LazyLock::new(|| {
@@ -408,6 +431,13 @@ pub(super) fn run(run: &mut Run) {
     };
     let away = dropouts(&mut lines);
     report_dropouts(run, &away);
+    let mut behind: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if !away.is_empty() {
+        behind.insert(
+            "kernel:usb-dropout".to_owned(),
+            away.values().flat_map(|d| d.lines.clone()).collect(),
+        );
+    }
     let mut counts: BTreeMap<&'static str, (u64, Severity, String)> = BTreeMap::new();
     for line in lines.iter().filter(|line| !line.is_empty()) {
         match classify(line) {
@@ -424,9 +454,14 @@ pub(super) fn run(run: &mut Run) {
                     (0, severity, text.chars().take(FIRST_LINE_CHARS).collect())
                 });
                 entry.0 += 1;
+                behind
+                    .entry(format!("kernel:{name}"))
+                    .or_default()
+                    .push(line.clone());
             }
         }
     }
+    keep_lines(run, behind);
     let since_text = format_epoch(since, &run.env.zone, "%F %H:%M");
     for (name, (count, severity, first)) in counts {
         run.event(

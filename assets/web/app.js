@@ -349,8 +349,14 @@ const headline = () => {
   put('facts', [[tr`${all - down.length} of ${all}`, 'services up'], D.backup && [long(D.at - D.backup), 'since the last backup'], D.copy.at && [long(D.at - D.copy.at), 'since the second copy'], D.boot && [long(D.at - D.boot), 'since the last start'], now.cpu !== undefined && [Math.round(now.cpu) + ' %', 'processor']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
   // V-325: an open finding can be muted until it changes.
   const quiet = k => D.alerts?.muted.includes(k);
-  put('problems', problems().map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text), quiet(p.key) && h('small', { class: 'dim' }, 'muted')), p.since && h('small', {}, tr`since ${stamp(p.since)}`), D.gate && p.since && h('button', { class: 'quiet-btn', 'data-mute': p.key, 'data-how': quiet(p.key) ? 'unmute' : 'mute', 'data-k': 'mu:' + p.key }, quiet(p.key) ? 'Unmute' : 'Mute'), D.gate && p.since && h('button', { class: 'quiet-btn', 'data-mute': p.key, 'data-how': 'dismiss', 'data-k': 'di:' + p.key }, tr('Delete')))));
+  put('problems', problems().map(p => h('li', {}, h('span', {}, h('b', {}, p.key), h('small', {}, p.text), quiet(p.key) && h('small', { class: 'dim' }, 'muted'), p.lines && behind(p)), p.since && h('small', {}, tr`since ${stamp(p.since)}`), D.gate && p.since && h('button', { class: 'quiet-btn', 'data-mute': p.key, 'data-how': quiet(p.key) ? 'unmute' : 'mute', 'data-k': 'mu:' + p.key }, quiet(p.key) ? 'Unmute' : 'Mute'), D.gate && p.since && h('button', { class: 'quiet-btn', 'data-mute': p.key, 'data-how': 'dismiss', 'data-k': 'di:' + p.key }, tr('Delete')))));
 };
+// The log lines behind a finding (V-545), to copy. A new look for data must
+// not close what was opened.
+const opened = new Set();
+const behind = p => h('details', { open: opened.has(p.key), on: { toggle: e => { if (e.target.open) opened.add(p.key); else opened.delete(p.key) } } },
+  h('summary', { 'data-k': 'ln:' + p.key }, tr('Log lines')), h('pre', { class: 'behind' }, p.lines.join('\n')),
+  h('button', { class: 'quiet-btn', 'data-k': 'cp:' + p.key, on: { click: e => navigator.clipboard?.writeText(p.lines.join('\n')).then(() => { e.target.textContent = tr('Copied') }) } }, tr('Copy')));
 // Every kind of database counts something else.
 AX.WORK = d => /Postgre/.test(d.kind) ? 'Transactions per second' : /Redis|Valkey/.test(d.kind) ? 'Commands per second' : 'Queries per second';
 const perSecond = v => fix(v, v < 10 ? 1 : 0);

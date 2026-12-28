@@ -400,11 +400,34 @@ impl SelfUpdate<'_> {
         let mut command = Command::new(&target, &["setup"], SETUP_LIMIT);
         command.inherit_stdio = true;
         match self.runner.run(&command) {
-            Ok(done) if done.success() => Ok(()),
+            Ok(done) if done.success() => {
+                self.check_health_soon(&target);
+                Ok(())
+            }
             _ => Err(Error::failure(
                 "The program is installed, but 'axiom setup' failed: run 'sudo axiom setup' and see what it says.",
             )),
         }
+    }
+
+    /// Findings made by the rules of the old version would stay until the
+    /// next night: one health check in two minutes, on its own (V-541).
+    fn check_health_soon(&self, target: &str) {
+        let command = Command::new(
+            "systemd-run",
+            &[
+                "--collect",
+                "--quiet",
+                "--on-active=2min",
+                target,
+                "--quiet",
+                "health",
+                "run",
+            ],
+            std::time::Duration::from_secs(30),
+        );
+        // Without it the next night does it.
+        let _ = self.runner.run(&command);
     }
 
     /// The running file is the system installation.

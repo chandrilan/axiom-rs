@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Monthly message** on the first night of a month: how the disks filled, backups, second copy, one line about the incidents (V-544).
+- **Cockpit:** a kernel finding shows its log lines, to copy (V-545); "System" lists the last restarts: planned by AXIOM, shut down properly, unexpected (V-542).
+- **Self-update:** two minutes afterwards one health check runs, so that findings come from the rules of the new version (V-541).
+
 ### Changed
 
 - **Cockpit job** takes less processor time: indexes for the queries of the page, the databases read once for all, the finished steps of the last day kept (V-536, V-539). The country statistics are up to 10 minutes old; the databases, the comparisons, slowest and failed paths up to 5 minutes.
