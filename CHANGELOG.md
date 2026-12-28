@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.35.2 (2026-12-28)
+
 ### Changed
 
 - **Storage:** a returned Btrfs disk is taken up after one to two minutes instead of up to twenty (V-499).
