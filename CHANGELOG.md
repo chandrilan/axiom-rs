@@ -16,6 +16,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Pi:** no `axiom-mount.service` on a storage node; `axiom setup` removes the one written before (V-529).
 - **Monitor:** new kernel messages and a new failure of a job are told although the finding is muted (V-512); a failed run that no schedule repeats, like the recovery after the boot, goes after a day (V-526).
 - **Cockpit:** the question mark and the full screen button of a chart are squares of the same size (V-525).
 

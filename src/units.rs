@@ -8,7 +8,7 @@ use crate::exec::{Command, LogOptions, Runner, run_logged};
 use crate::fsutil;
 use crate::log::Logger;
 use crate::paths::Paths;
-use crate::roles::Roles;
+use crate::roles::{Role, Roles};
 use std::fmt::Write as _;
 use std::fs;
 use std::time::Duration;
@@ -20,8 +20,11 @@ pub const EXE: &str = "/usr/local/bin/axiom";
 /// Every role has the tick and the monitor; the role selects the checks of
 /// the monitor (V-085). `web`: the web cockpit is on (V-324).
 #[must_use]
-pub fn timers(_roles: Roles, web: bool) -> Vec<&'static str> {
-    let mut timers = vec!["axiom-tick.timer", "axiom-monitor.timer", MOUNT_UNIT];
+pub fn timers(roles: Roles, web: bool) -> Vec<&'static str> {
+    let mut timers = vec!["axiom-tick.timer", "axiom-monitor.timer"];
+    if mounts(roles) {
+        timers.push(MOUNT_UNIT);
+    }
     if web {
         timers.extend(["axiom-gate.socket", "axiom-feed.service"]);
     }
@@ -29,6 +32,12 @@ pub fn timers(_roles: Roles, web: bool) -> Vec<&'static str> {
 }
 
 const MOUNT_UNIT: &str = "axiom-mount.service";
+
+/// Whether a machine with `roles` can have a Btrfs mirror (V-529): the Pi has
+/// one backup disk, which is off after a restart until a person switches it on.
+fn mounts(roles: Roles) -> bool {
+    roles.has(Role::Service)
+}
 
 /// A mirror with a disk missing is mounted degraded before the containers
 /// start, so that they find their data.
@@ -173,7 +182,7 @@ fn timer(description: &str, boot: bool, calendar: &str) -> String {
 
 /// The unit files of a machine with `roles`: name and text.
 #[must_use]
-pub fn files(_roles: Roles, web: bool) -> Vec<(&'static str, String)> {
+pub fn files(roles: Roles, web: bool) -> Vec<(&'static str, String)> {
     let mut files = vec![
         (
             "axiom-tick.service",
@@ -204,7 +213,9 @@ pub fn files(_roles: Roles, web: bool) -> Vec<(&'static str, String)> {
             timer("AXIOM monitor every 10 minutes", false, "*:0/10"),
         ));
     }
-    files.push((MOUNT_UNIT, MOUNT.to_owned()));
+    if mounts(roles) {
+        files.push((MOUNT_UNIT, MOUNT.to_owned()));
+    }
     if web {
         files.push(("axiom-feed.service", FEED.to_owned()));
         files.push(("axiom-gate.service", GATE.to_owned()));
@@ -229,6 +240,19 @@ pub fn write(paths: &Paths, logger: &Logger, roles: Roles, web: bool) -> Result<
     let dir = directory(paths);
     fs::create_dir_all(&dir)?;
     let mut changed = false;
+    if !mounts(roles) {
+        // The unit and the link that enabled it, written before (V-529).
+        for file in [
+            dir.join(MOUNT_UNIT),
+            dir.join("multi-user.target.wants").join(MOUNT_UNIT),
+        ] {
+            if fs::symlink_metadata(&file).is_ok() {
+                fs::remove_file(&file)?;
+                logger.info(&format!("{}: removed.", file.display()));
+                changed = true;
+            }
+        }
+    }
     for (name, text) in files(roles, web) {
         let file = dir.join(name);
         if fs::read_to_string(&file).is_ok_and(|current| current == text) {
@@ -331,6 +355,12 @@ pub fn enable(
         }
     }
     step(&["daemon-reload"])?;
+    if !mounts(roles) {
+        // A failed start of the removed unit would stay listed until a boot.
+        // It fails where there never was such a unit, which is fine.
+        let args = ["reset-failed", MOUNT_UNIT];
+        let _ = runner.run(&Command::new("systemctl", &args, Duration::from_mins(1)));
+    }
     // V-396: one unit that does not start must not keep the others off.
     let timers = timers(roles, web);
     let failed: Vec<&str> = timers
@@ -388,6 +418,24 @@ mod tests {
             b.read("etc/systemd/system/axiom-monitor.service")
                 .contains("monitor run")
         );
+    }
+
+    #[test]
+    fn the_pi_has_no_mount_unit_and_setup_removes_an_old_one() {
+        let b = Bench::new();
+        let pi = Roles::of(&[Role::Storage]);
+        write(&b.paths, &b.logger, Roles::ALL, false).unwrap();
+        b.write(
+            "etc/systemd/system/multi-user.target.wants/axiom-mount.service",
+            "",
+        );
+        assert!(write(&b.paths, &b.logger, pi, false).unwrap());
+        for place in ["", "multi-user.target.wants/"] {
+            let file = directory(&b.paths).join(format!("{place}{MOUNT_UNIT}"));
+            assert!(!file.exists(), "{}", file.display());
+        }
+        assert!(missing(&b.paths, pi, false).is_empty());
+        assert!(!timers(pi, false).contains(&MOUNT_UNIT));
     }
 
     #[test]
