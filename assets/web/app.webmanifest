@@ -22,6 +22,17 @@
    "src": "icon-512.png",
    "sizes": "512x512",
    "type": "image/png"
+  },
+  {
+   "src": "icon-maskable.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
   }
+ ],
+ "shortcuts": [
+  { "name": "Resources", "url": "/#resources", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+  { "name": "Storage", "url": "/#storage", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+  { "name": "Backup", "url": "/#backup", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
  ]
 }

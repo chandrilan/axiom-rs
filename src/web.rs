@@ -81,6 +81,10 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("favicon.svg", include_bytes!("../assets/logo/favicon.svg")),
     ("icon-192.png", include_bytes!("../assets/web/icon-192.png")),
     ("icon-512.png", include_bytes!("../assets/web/icon-512.png")),
+    (
+        "icon-maskable.png",
+        include_bytes!("../assets/web/icon-maskable.png"),
+    ),
     ("title.woff2", include_bytes!("../assets/web/title.woff2")),
     ("text.woff2", include_bytes!("../assets/web/text.woff2")),
 ];
