@@ -118,11 +118,10 @@ pub fn run(
                 };
                 crate::jobresult::record(paths, &job, end, clock.now);
             }
-        } else if code == 0
-            && std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_none()
-            && let Some(job) = repaired_job(args, paths, clock.now)
-        {
-            crate::jobresult::clear_failure(paths, &job, clock.now);
+        } else if code == 0 && std::env::var_os("AXIOM_NIGHTLY_RUN_ID").is_none() {
+            for job in repaired_jobs(args, paths, clock.now) {
+                crate::jobresult::clear_failure(paths, &job, clock.now);
+            }
         }
     }
     code
@@ -138,25 +137,33 @@ fn settle_deferral(paths: &Paths, args: &[String], job: &str) {
     }
 }
 
-/// The job whose command was just run by hand and succeeded (V-223).
-fn repaired_job(args: &[String], paths: &Paths, started: i64) -> Option<String> {
+/// The jobs whose command was just run by hand and succeeded (V-223).
+fn repaired_jobs(args: &[String], paths: &Paths, started: i64) -> Vec<String> {
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
         .filter(|w| *w != "--debug")
         .collect();
-    let name = crate::tick::conf::Config::load(paths)
+    let mut names: Vec<String> = crate::tick::conf::Config::load(paths)
         .jobs
         .into_iter()
-        .find(|job| job.command == words)?
-        .name;
+        .filter(|job| job.command == words)
+        .map(|job| job.name)
+        .collect();
+    // V-514: the first tick after a boot runs it too, under a name that is
+    // no schedule entry.
+    if words == ["boot", "recover"] {
+        names.push("boot-recovery".to_owned());
+    }
     // "Not started." at the question of the night is a success as well, but
     // no night ran.
-    let ran = name != "nightly"
-        || crate::nightly::state::read(paths)
-            .and_then(|last| last.finished_at)
-            .is_some_and(|at| at >= started);
-    ran.then_some(name)
+    names.retain(|name| {
+        name != "nightly"
+            || crate::nightly::state::read(paths)
+                .and_then(|last| last.finished_at)
+                .is_some_and(|at| at >= started)
+    });
+    names
 }
 
 /// How much of the end of the error output is kept at least.
@@ -186,9 +193,6 @@ impl Write for Tee<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::dispatch::*;
-    use super::*;
-
     #[test]
     fn debug_never_changes_which_command_runs() {
         // V-246: `--debug storage pull` ran the disk check, and
@@ -275,20 +279,23 @@ mod tests {
         std::fs::create_dir_all(paths.state_dir()).unwrap();
         let job = |words: &[&str]| {
             let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
-            repaired_job(&args, &paths, 1000)
+            repaired_jobs(&args, &paths, 1000)
         };
-        assert_eq!(job(&["backup", "check"]), Some("borg-check".into()));
+        assert_eq!(job(&["backup", "check"]), ["borg-check"]);
+        assert_eq!(job(&["--debug", "backup", "check"]), ["borg-check"]);
+        assert_eq!(job(&["backup", "check", "--quick"]), [""; 0]);
+        assert_eq!(job(&["status"]), [""; 0]);
         assert_eq!(
-            job(&["--debug", "backup", "check"]),
-            Some("borg-check".into())
+            job(&["nightly"]),
+            [""; 0],
+            "the question was answered with no"
         );
-        assert_eq!(job(&["backup", "check", "--quick"]), None);
-        assert_eq!(job(&["status"]), None);
-        assert_eq!(job(&["nightly"]), None, "the question was answered with no");
         crate::nightly::state::write(&paths, 900, "ok", 5, "x").unwrap();
-        assert_eq!(job(&["nightly"]), None, "an older night");
+        assert_eq!(job(&["nightly"]), [""; 0], "an older night");
         crate::nightly::state::write(&paths, 1500, "ok", 5, "x").unwrap();
-        assert_eq!(job(&["nightly"]), Some("nightly".into()));
+        assert_eq!(job(&["nightly"]), ["nightly"]);
+        // V-514
+        assert!(job(&["boot", "recover"]).contains(&"boot-recovery".to_owned()));
     }
 
     #[test]

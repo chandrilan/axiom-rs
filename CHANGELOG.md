@@ -12,6 +12,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **Removed:** the copy of the system on the data disk and `restore system --copy`; after a dead system disk Borg brings the system back. Delete the old copies once: `sudo sh -c 'btrfs subvolume delete /.axiom-copy/*/root /.axiom-copy/*/s* /mnt/data-raid/.axiom-system/*/root /mnt/data-raid/.axiom-system/*/s*; rm -r /.axiom-copy /mnt/data-raid/.axiom-system /mnt/data-raid/axiom-binary'` (V-509).
 
+### Fixed
+
+- **Monitor:** a successful `boot recover` by hand also ends the report of a failed recovery after the boot (V-514).
+
 ## 0.36.0 (2026-12-28)
 
 ### Changed
