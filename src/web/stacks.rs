@@ -99,10 +99,12 @@ pub struct Detail {
     pub capabilities: Vec<String>,
     /// The user its processes run as; empty is what the image says, mostly root.
     pub user: String,
+    /// What Docker does after it ended (`no`, `always`, …); empty if unknown.
+    pub restart: String,
 }
 
 /// Only named fields: the full answer holds the environment and so secrets.
-const DETAIL: &str = "{{.Name}}|{{.Id}}|{{.State.Pid}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.HostConfig.NetworkMode}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}|{{.HostConfig.Privileged}}|{{range .HostConfig.CapAdd}}{{.}} {{end}}|{{.Config.User}}";
+const DETAIL: &str = "{{.Name}}|{{.Id}}|{{.State.Pid}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.HostConfig.NetworkMode}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}|{{.HostConfig.Privileged}}|{{range .HostConfig.CapAdd}}{{.}} {{end}}|{{.Config.User}}|{{.HostConfig.RestartPolicy.Name}}";
 
 /// Reads the lines of [`DETAIL`]; an unknown line is left out.
 fn details(text: &str) -> BTreeMap<String, Detail> {
@@ -143,6 +145,7 @@ fn details(text: &str) -> BTreeMap<String, Detail> {
                         .map(|c| c.split_whitespace().map(str::to_owned).collect())
                         .unwrap_or_default(),
                     user: rights.get(2).map_or("", |u| u.trim()).to_owned(),
+                    restart: rights.get(3).map_or("", |p| p.trim()).to_owned(),
                 },
             ))
         })
@@ -287,6 +290,22 @@ fn inspect(env: &Env<'_>, stacks: &BTreeMap<String, Stack>) -> BTreeMap<String, 
         .unwrap_or_default()
 }
 
+/// V-516: a one-shot that ended with status 0 and is not to be started again
+/// has done its work and is not missing. A stack of nothing else stays, so
+/// that it does not turn into one that was taken down.
+fn leave_out_finished(stacks: &mut BTreeMap<String, Stack>, details: &BTreeMap<String, Detail>) {
+    let finished = |c: &Container| {
+        c.state == "down"
+            && c.status.starts_with("Exited (0)")
+            && details.get(&c.name).is_some_and(|d| d.restart == "no")
+    };
+    for stack in stacks.values_mut() {
+        if !stack.containers.iter().all(finished) {
+            stack.containers.retain(|c| !finished(c));
+        }
+    }
+}
+
 /// Reads the containers; adds what the configuration knows and Docker does
 /// not show (a project that was taken down).
 #[must_use]
@@ -310,6 +329,7 @@ pub fn read(env: &Env<'_>) -> Found {
         }
     }
     found.details = inspect(env, &found.stacks);
+    leave_out_finished(&mut found.stacks, &found.details);
     let services = crate::lists::service_defs_of(env.paths).unwrap_or_default();
     for service in &services {
         let Some(file) = &service.compose else {
@@ -396,5 +416,38 @@ mod tests {
         let old = &all["old"];
         assert_eq!((old.started, old.oom, old.host_network), (None, true, true));
         assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn a_finished_one_shot_is_not_missing() {
+        let line = |name: &str, status: &str| {
+            let state = if status.starts_with("Up") {
+                "running"
+            } else {
+                "exited"
+            };
+            serde_json::json!({"Names": name, "State": state, "Status": status, "Image": "x/y",
+                "Networks": "a",
+                "Labels": "com.docker.compose.project=a,com.docker.compose.service=s"})
+            .to_string()
+                + "\n"
+        };
+        let restart = |name: &str, policy: &str| {
+            format!("/{name}|id|0|0|false|0001-01-01T00:00:00Z|a| |false||1000|{policy}\n")
+        };
+        let left = |ps: &str, inspect: &str| {
+            let mut stacks = parse(ps).unwrap();
+            leave_out_finished(&mut stacks, &details(inspect));
+            (stacks["a"].containers.len(), stacks["a"].state())
+        };
+        let ps = line("app", "Up 2 hours") + &line("setup", "Exited (0) 2 hours ago");
+        assert_eq!(left(&ps, &restart("setup", "no")), (1, "up"));
+        assert_eq!(left(&ps, &restart("setup", "unless-stopped")), (2, "part"));
+        // Docker did not tell: every doubt counts.
+        assert_eq!(left(&ps, ""), (2, "part"));
+        let failed = line("app", "Up 2 hours") + &line("setup", "Exited (1) 2 hours ago");
+        assert_eq!(left(&failed, &restart("setup", "no")), (2, "part"));
+        let alone = line("setup", "Exited (0) 2 hours ago");
+        assert_eq!(left(&alone, &restart("setup", "no")), (1, "down"));
     }
 }
