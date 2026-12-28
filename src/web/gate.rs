@@ -184,6 +184,29 @@ impl Gate {
         })
     }
 
+    /// V-536: an open, visible page says so with every look for new data.
+    /// AXIOM then makes the page every minute. After a pause, `wake` starts
+    /// it at once.
+    fn looking(&self, ask: &Ask, now: i64) -> Result<Answer> {
+        if self.session(ask, now).is_none() {
+            return Ok(Answer::empty(403));
+        }
+        if let Some(run) = self.wishes.as_ref().and_then(|w| w.parent()) {
+            let look = run.join(crate::web::LOOK);
+            let paused = !fs::metadata(&look)
+                .and_then(|m| m.modified())
+                .is_ok_and(|at| {
+                    at.elapsed()
+                        .is_ok_and(|since| since.as_secs() < crate::web::LOOKED)
+                });
+            fs::write(&look, "")?;
+            if paused {
+                fs::write(run.join(crate::web::WAKE), "")?;
+            }
+        }
+        Ok(Answer::empty(204))
+    }
+
     /// An unlocked browser asks for something: only a note for AXIOM, which
     /// checks it again. What runs something needs an unlock within the hour.
     fn wish(&self, ask: &Ask, now: i64) -> Result<Answer> {
@@ -497,6 +520,7 @@ impl Gate {
             ("POST", "/gate/forget") => self.forget(ask, now),
             ("POST", "/gate/lock") => self.lock(ask, now),
             ("POST", "/gate/wish") => self.wish(ask, now),
+            ("POST", "/gate/looking") => self.looking(ask, now),
             _ => Ok(Answer::empty(404)),
         }
     }

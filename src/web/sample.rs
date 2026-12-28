@@ -661,6 +661,14 @@ pub(super) fn since_boot(env: &Env<'_>) -> BTreeMap<String, u64> {
 /// # Errors
 /// The database cannot be written.
 pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
+    // An extra run between two minutes (V-536) measures nothing: rates over a
+    // few seconds would stand beside those of whole minutes.
+    let last = store
+        .get("counters")
+        .and_then(|t| serde_json::from_str::<(i64, serde::de::IgnoredAny)>(&t).ok());
+    if last.is_some_and(|(at, _)| (0..30).contains(&(env.now - at))) {
+        return Ok(());
+    }
     let root = env.paths.root();
     let mut new = counters(root);
     new.extend(disks(root));

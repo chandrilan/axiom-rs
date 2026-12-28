@@ -26,7 +26,7 @@ pub fn timers(roles: Roles, web: bool) -> Vec<&'static str> {
         timers.push(MOUNT_UNIT);
     }
     if web {
-        timers.extend(["axiom-gate.socket", "axiom-feed.service"]);
+        timers.extend(["axiom-gate.socket", "axiom-feed.service", "axiom-look.path"]);
     }
     timers
 }
@@ -141,6 +141,17 @@ MemoryMax=384M
 TasksMax=80
 ";
 
+/// V-536: somebody opened the cockpit after a pause; the second lock notes it.
+const LOOK_PATH: &str = "[Unit]
+Description=AXIOM web cockpit, somebody opened it
+
+[Path]
+PathChanged=/run/axiom-gate/wake
+
+[Install]
+WantedBy=paths.target
+";
+
 const GATE_SOCKET: &str = "[Unit]
 Description=AXIOM web cockpit, second lock (socket for the reverse proxy)
 
@@ -220,6 +231,16 @@ pub fn files(roles: Roles, web: bool) -> Vec<(&'static str, String)> {
         files.push(("axiom-feed.service", FEED.to_owned()));
         files.push(("axiom-gate.service", GATE.to_owned()));
         files.push(("axiom-gate.socket", GATE_SOCKET.to_owned()));
+        files.push((
+            "axiom-look.service",
+            service(
+                "AXIOM web cockpit, the page for who just opened it",
+                "web update",
+                120,
+                true,
+            ),
+        ));
+        files.push(("axiom-look.path", LOOK_PATH.to_owned()));
     }
     files
 }
@@ -484,8 +505,9 @@ mod tests {
         assert_eq!(all[6].0, "axiom-gate.service");
         assert_eq!(
             timers(Roles::ALL, true)[3..],
-            ["axiom-gate.socket", "axiom-feed.service"]
+            ["axiom-gate.socket", "axiom-feed.service", "axiom-look.path"]
         );
+        assert!(LOOK_PATH.contains(crate::web::WAKE));
         assert!(FEED.contains(&format!("ExecStart={EXE} web feed\n")));
         // The folders the second lock reads are the ones that are written.
         for name in ["live", "output"] {

@@ -356,6 +356,39 @@ fn renew_gate(env: &Env<'_>, store: &store::Store) -> Result<()> {
 /// So long a run packs old days; the next one goes on.
 const PACKING: Duration = Duration::from_secs(10);
 
+/// Written by the second lock while a page is open and visible, in its run
+/// folder; `WAKE` when somebody opens one after a pause.
+pub(crate) const LOOK: &str = "look";
+pub(crate) const WAKE: &str = "wake";
+/// So long after the last sign somebody still looks, in seconds.
+pub(crate) const LOOKED: u64 = 90;
+/// Without anybody looking the page is made this often, in seconds.
+const PAGE_EVERY: i64 = 600;
+const PAGE_MADE: &str = "page-made";
+
+/// Whether this run makes the page: at a terminal, without a second lock
+/// (nobody can tell then), while somebody looks, after an update and else
+/// every ten minutes.
+fn page_due(env: &Env<'_>, dir: &Path, store: &store::Store, asked: bool) -> bool {
+    if asked || !gate::in_use(env.paths) || !dir.join("data.json").exists() {
+        return true;
+    }
+    let looked = fs::metadata(env.paths.root().join("run/axiom-gate").join(LOOK))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|at| i64::try_from(at.as_secs()).ok())
+        .is_some_and(|at| env.now - at < LOOKED.cast_signed());
+    looked
+        || store.get(PAGE_MADE).is_none_or(|made| {
+            let (at, version) = made.split_once(' ').unwrap_or_default();
+            version != env!("CARGO_PKG_VERSION")
+                || at
+                    .parse::<i64>()
+                    .is_ok_and(|at| !(0..PAGE_EVERY).contains(&(env.now - at)))
+        })
+}
+
 /// Says at a terminal how long each part of a job took.
 struct Stopwatch {
     last: std::time::Instant,
@@ -440,19 +473,26 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     renew_gate(env, &store)?;
     let outside = outside::record(env, &store, &found, &places, land.as_ref())?;
     watch.lap("safety, trouble, feed, outside");
-    let seen = view::Seen {
-        found: &found,
-        log: &log,
-        places: &places,
-        land: land.as_ref(),
-        outside,
-    };
-    let data = view::build(env, &store, &seen, &mut |part| watch.lap(part))?;
-    write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
-    watch.lap("page data");
-    let near = resources::near(env, &store, &found)?;
-    write_public(&dir.join("res.json"), near.to_string().as_bytes())?;
-    watch.lap("resources data");
+    // V-536: the page is the expensive part and only for somebody who looks.
+    if page_due(env, &dir, &store, watch.shown) {
+        let seen = view::Seen {
+            found: &found,
+            log: &log,
+            places: &places,
+            land: land.as_ref(),
+            outside,
+        };
+        let data = view::build(env, &store, &seen, &mut |part| watch.lap(part))?;
+        write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
+        watch.lap("page data");
+        let near = resources::near(env, &store, &found)?;
+        write_public(&dir.join("res.json"), near.to_string().as_bytes())?;
+        watch.lap("resources data");
+        store.put(
+            PAGE_MADE,
+            &format!("{} {}", env.now, env!("CARGO_PKG_VERSION")),
+        )?;
+    }
     // Up to 0.20 the values every few seconds were a file of the page.
     let _ = fs::remove_file(dir.join("sec.json"));
     // The long view changes slowly and grows for years: a file of its own.

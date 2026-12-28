@@ -749,20 +749,25 @@ let wide = 0; const ro = new ResizeObserver(() => { if (D && innerWidth !== wide
 document.fonts.ready.then(() => D && wires());
 
 let lost = 0;
+let visible = Date.now();
 const age = () => {
-  if (!D) return; const old = Date.now() / 1000 - D.at, e = $('age'); e.className = old > 240 || lost > 2 ? 'late' : '';
+  // Just opened, the data may be some minutes old: the new one is on its way.
+  if (!D) return; const old = Date.now() / 1000 - D.at, due = old > (D.gate ? 660 : 240) || old > 240 && Date.now() - visible > 90000, e = $('age'); e.className = due || lost > 2 ? 'late' : '';
   if (lost > 2) e.replaceChildren(tr('No connection, or locked'), h('button', { on: { click: () => location.reload() } }, 'Load again'));
-  else e.textContent = AX.streaming && old <= 240 ? tr('Live') : old > 240 ? tr`Data stands still since ${clock(D.at)}` : tr`As of ${clock(D.at)}`;
+  else e.textContent = due ? tr`Data stands still since ${clock(D.at)}` : AX.streaming && old <= 240 ? tr('Live') : tr`As of ${clock(D.at)}`;
 };
 const load = async () => {
   try {
     const r = await fetch('data.json', { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status);
     const next = await r.json(); lost = 0;
     if (D && (next.format !== FORMAT || next.axiom !== D.axiom)) return location.reload();
+    // V-536: AXIOM makes the page every minute only while one is looked at.
+    if (next.gate && !document.hidden) fetch('/gate/looking', { method: 'POST', redirect: 'error', cache: 'no-store' }).catch(() => { /* then every ten minutes */ });
     if (!D || next.at !== D.at) { const first = !D; D = next; count(AX.fresh || []); $('lock').hidden = !D.gate; if (D.source) { $('source').href = D.source; $('source').hidden = false; $('source').textContent = tr`Source code of AXIOM ${D.axiom}` } render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
   } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See sudo axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();
 };
 load(); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);
-document.addEventListener('visibilitychange', () => document.hidden || load());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { visible = Date.now(); load(); setTimeout(load, 12000) } });
+setTimeout(load, 12000);
 }

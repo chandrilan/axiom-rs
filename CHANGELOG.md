@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Cockpit job:** the page is made every minute only while it is open and visible (with the second lock), else every ten minutes, and at once when somebody opens it (new unit `axiom-look.path`). Measuring goes on every minute (V-536).
 - **Cockpit:** an unlocked browser goes from the lock page straight to the cockpit, without "Open the cockpit". "Lock" in "View" still shows the page with passkeys and locking.
 
 ## 0.39.0 (2026-12-28)
