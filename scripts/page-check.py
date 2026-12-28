@@ -40,7 +40,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
         else:
             if self.path.startswith("/gate/"):
-                self.path = "/gate.html" if self.path == "/gate/" else self.path[5:]
+                self.path = "/gate.html" if self.path.split("?")[0] == "/gate/" else self.path[5:]
             super().do_GET()
 
     def log_message(self, *_):
@@ -82,7 +82,9 @@ def main():
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), functools.partial(Handler, directory=folder))
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    pages = [("gate/", "1200,900", "en")] + [
+    # Unlocked, only "Lock" (?manage) shows the lock page; without it the
+    # browser goes on to the cockpit.
+    pages = [("gate/?manage", "1200,900", "en")] + [
         (f"index.html#{view}", size, lang)
         for view in views for size, lang in [("1400,1000", "en"), ("500,900", "de")]]
     with ThreadPoolExecutor(4) as pool:
