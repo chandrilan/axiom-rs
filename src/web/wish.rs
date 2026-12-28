@@ -18,7 +18,7 @@ pub const MOST: usize = 20;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Wish {
-    /// `pause`, `release`, `accept`, `mute`, `unmute`, `start`, `stop`,
+    /// `pause`, `release`, `accept`, `mute`, `unmute`, `dismiss`, `start`, `stop`,
     /// `restart`, `job`, `backup` or `reboot`.
     pub what: String,
     #[serde(default)]
@@ -54,7 +54,7 @@ impl Wish {
     pub fn acts(&self) -> bool {
         !matches!(
             self.what.as_str(),
-            "pause" | "release" | "accept" | "mute" | "unmute"
+            "pause" | "release" | "accept" | "mute" | "unmute" | "dismiss"
         )
     }
 
@@ -67,7 +67,7 @@ impl Wish {
         match self.what.as_str() {
             "pause" => (1..=1440).contains(&self.minutes),
             "release" | "accept" | "backup" => true,
-            "mute" | "unmute" => key,
+            "mute" | "unmute" | "dismiss" => key,
             "start" | "stop" | "restart" => {
                 name(&self.key) && !["aio", "services", "all"].contains(&self.key.as_str())
             }
@@ -123,6 +123,14 @@ fn perform(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
             crate::monitor::checks::accept_disk_values(env.paths);
             Ok("The disk error counters are accepted as they are now.".to_owned())
         }
+        "dismiss" => match Muted::dismiss(env.paths, &wish.key) {
+            Ok(true) => Ok(format!(
+                "{} is off the list until it says something new.",
+                wish.key
+            )),
+            Ok(false) => Err(format!("{} is not an open finding.", wish.key)),
+            Err(e) => Err(said(&e)),
+        },
         "mute" => match Muted::add(env.paths, &wish.key, env.now) {
             Ok(true) => Ok(format!(
                 "No more reminders about {} until it changes or ends, at most 7 days.",
@@ -381,7 +389,8 @@ mod tests {
                 ..Evaluation::default()
             };
             Muted::apply(&b.paths, &store, &mut found, NOW + 60);
-            found.remind.len()
+            // Told again as news.
+            found.new.len() + found.remind.len()
         };
         assert_eq!(check("disk 97 % full"), 0);
         assert_eq!(check("disk cannot be read"), 1);

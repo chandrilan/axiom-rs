@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Monitor:** a finding can be dismissed ("Delete" in the cockpit, `monitor dismiss KEY`); it comes back as soon as it says something new (V-526).
+- **Monitor:** `monitor mute KEY` and `unmute KEY` (V-513).
+
 ### Changed
 
 - **Storage forecast:** from the whole history, newer changes counting more; a cleanup no longer cuts off what came before; a number from 2 days of data on, and without growth the daily rate and the earliest full date (V-523).
@@ -11,6 +16,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Monitor:** new kernel messages and a new failure of a job are told although the finding is muted (V-512); a failed run that no schedule repeats, like the recovery after the boot, goes after a day (V-526).
 - **Cockpit:** the question mark and the full screen button of a chart are squares of the same size (V-525).
 
 ## 0.36.3 (2026-12-28)

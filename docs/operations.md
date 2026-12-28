@@ -71,6 +71,7 @@ axiom notify test info "Hello"     # check the delivery
 axiom notify test alert "Hello"
 axiom monitor hold 120             # no alerts for 2 hours (default 60, at most 1440 minutes)
 axiom monitor release              # end the silence
+axiom monitor dismiss KEY          # take a finding off the list until it says something new (mute KEY, unmute KEY)
 ```
 
 ## Setting up a dead man's switch

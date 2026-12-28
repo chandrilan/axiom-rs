@@ -984,7 +984,8 @@ pub(super) fn monitor_command(
             | ["hold" | "log-sample" | "expect-load", _]
             | ["expect-load", _, "--reason", _]
             | ["run", "--dry-run"]
-    ) {
+    ) && !matches!(args, ["mute" | "unmute" | "dismiss", _, ..])
+    {
         return wrong_usage(err, "monitor", args);
     }
     let result = (|| -> crate::error::Result<()> {
@@ -996,6 +997,13 @@ pub(super) fn monitor_command(
                     "{}",
                     crate::monitor::status(paths, &clock.zone, clock.now)
                 );
+            }
+            [verb @ ("mute" | "unmute" | "dismiss"), words @ ..] => {
+                require_root(owner)?;
+                // As `monitor status` prints a key, with spaces, or as one.
+                let key = words.join(":");
+                let text = crate::monitor::muted::command(paths, verb, &key, clock.now)?;
+                let _ = writeln!(out, "{text}");
             }
             ["hold"] | ["hold", _] => {
                 require_root(owner)?;

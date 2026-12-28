@@ -501,6 +501,15 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             ("release", "End the silence"),
             (
+                "mute KEY",
+                "No reminders about one finding until it says something new"
+            ),
+            ("unmute KEY", "Reminders about it again"),
+            (
+                "dismiss KEY",
+                "Take a finding off the list until it says something new"
+            ),
+            (
                 "expect-load DURATION|off [--reason TEXT]",
                 "Wanted high load (an import): alarm only above twice the limit"
             ),

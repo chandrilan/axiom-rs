@@ -152,6 +152,7 @@ fn growth(env: &Env<'_>) -> Value {
 }
 
 fn problems(env: &Env<'_>) -> Value {
+    let muted = crate::monitor::muted::Muted::load(env.paths);
     let (store, _) = crate::monitor::state::Store::load(&crate::monitor::state::state_file(
         env.paths,
         "monitor-state.tsv",
@@ -159,7 +160,7 @@ fn problems(env: &Env<'_>) -> Value {
     let mut list: Vec<Value> = store
         .entries()
         .iter()
-        .filter(|(_, e)| e.open())
+        .filter(|(key, e)| e.open() && !muted.dismissed(key))
         .map(|(key, e)| json!({"key": key, "text": e.detail, "since": e.first}))
         .collect();
     let known: Vec<String> = store.entries().keys().cloned().collect();

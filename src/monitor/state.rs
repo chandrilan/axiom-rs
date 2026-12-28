@@ -702,6 +702,29 @@ pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
     text
 }
 
+/// An open problem as the status lists it.
+fn problem_line(
+    key: &str,
+    e: &Entry,
+    indent: &str,
+    muted: &super::muted::Muted,
+    zone: &TimeZone,
+) -> String {
+    let quiet = if muted.dismissed(key) {
+        " (dismissed)"
+    } else if muted.keys().any(|k| k == key) {
+        " (muted)"
+    } else {
+        ""
+    };
+    format!(
+        "{indent}{}{quiet} since {}: {}",
+        key.replace(':', " "),
+        format_epoch(e.first, zone, "%F %H:%M"),
+        e.detail
+    )
+}
+
 /// The text of `axiom monitor status` (read-only).
 #[must_use]
 pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
@@ -735,14 +758,9 @@ pub fn status(paths: &Paths, zone: &TimeZone, now: i64) -> String {
         out.push_str("monitor-open-problems: none\n");
     } else {
         let _ = writeln!(out, "monitor-open-problems: {}", open.len());
-        let line = |key: &String, e: &Entry, indent: &str| {
-            format!(
-                "{indent}{} since {}: {}",
-                key.replace(':', " "),
-                format_epoch(e.first, zone, "%F %H:%M"),
-                e.detail
-            )
-        };
+        let muted = super::muted::Muted::load(paths);
+        let line =
+            |key: &String, e: &Entry, indent: &str| problem_line(key, e, indent, &muted, zone);
         // V-163: what only follows from an open cause stands below it.
         let running = fs::symlink_metadata(paths.run_marker()).is_ok();
         let keys: Vec<String> = open.iter().map(|(k, _)| (*k).clone()).collect();

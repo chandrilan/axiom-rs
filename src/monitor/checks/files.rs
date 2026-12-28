@@ -297,6 +297,7 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
 pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
     use crate::schedule::Expr;
     const FORGET_AFTER: i64 = 7 * 24 * 3600;
+    const FORGET_UNPLANNED: i64 = 24 * 3600;
     let schedule = crate::tick::conf::Config::load(&ctx.paths);
     let planned = |job: &str| {
         schedule
@@ -306,7 +307,15 @@ pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
     };
     crate::jobresult::all(&ctx.paths)
         .into_iter()
-        .filter(|r| ctx.now - r.when < FORGET_AFTER || (r.code != 0 && planned(&r.job).is_some()))
+        .filter(|r| {
+            // V-526: what no schedule runs again goes after a day without news.
+            let after = if r.code != 0 && planned(&r.job).is_none() {
+                FORGET_UNPLANNED
+            } else {
+                FORGET_AFTER
+            };
+            ctx.now - r.when < after || (r.code != 0 && planned(&r.job).is_some())
+        })
         .map(|r| {
             let key = format!("job:{}", r.job);
             let lost = planned(&r.job).is_some_and(|expr| !expr.is_every())
@@ -325,10 +334,10 @@ pub fn job_results(ctx: &Ctx) -> Vec<CheckResult> {
             CheckResult::fail(
                 &key,
                 &format!(
-                    "job {} ended with exit code {} ({} h ago){why}",
+                    "job {} ended with exit code {} on {}{why}",
                     r.job,
                     r.code,
-                    (ctx.now - r.when).max(0) / 3600
+                    crate::timefmt::format_epoch(r.when, &ctx.zone, "%F %H:%M")
                 ),
             )
             .told_if(r.told)

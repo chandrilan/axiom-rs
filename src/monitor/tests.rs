@@ -2080,12 +2080,18 @@ fn a_job_that_failed_the_last_time_is_reported_until_it_succeeds() {
     let results = run_checks(&b, false);
     let text = detail(&results, "job:borg-check");
     assert!(
-        text.contains("exit code 1") && text.contains("2 h ago"),
+        text.contains("exit code 1") && text.contains(" on 20"),
         "{text}"
     );
     assert!(find(&results, "job:previews").ok);
     crate::jobresult::record(&b.paths, "borg-check", ended(0, false), NOW - 10);
     assert!(find(&run_checks(&b, false), "job:borg-check").ok);
+    // V-526: a job that no schedule runs again goes after a day.
+    crate::jobresult::record(&b.paths, "boot-recovery", ended(1, false), NOW - 3600);
+    assert!(!find(&run_checks(&b, false), "job:boot-recovery").ok);
+    crate::jobresult::record(&b.paths, "boot-recovery", ended(1, false), NOW - 90_000);
+    let results = run_checks(&b, false);
+    assert!(results.iter().all(|r| r.key != "job:boot-recovery"));
 }
 
 #[test]
@@ -2104,9 +2110,10 @@ fn a_failed_job_names_its_reason_and_a_repaired_configuration_is_no_failure() {
     crate::jobresult::record(&b.paths, "storage-pull", end(false), NOW - 60);
     let results = run_checks(&b, false);
     let text = detail(&results, "job:storage-pull");
-    assert_eq!(
-        text,
-        format!("job storage-pull ended with exit code 3 (0 h ago): {reason}")
+    assert!(
+        text.starts_with("job storage-pull ended with exit code 3 on 20")
+            && text.ends_with(&format!(": {reason}")),
+        "{text}"
     );
     crate::jobresult::record(&b.paths, "storage-pull", end(true), NOW - 60);
     assert!(find(&run_checks(&b, false), "job:storage-pull").ok);
