@@ -260,17 +260,31 @@ pub struct Snapshot {
     pub stale: bool,
 }
 
-/// The date and time in a snapshot name `YYYY-MM-DD_HHMM`.
+/// The date and time in a snapshot name `YYYY-MM-DD_HHMM`, with seconds
+/// (`HHMMSS`) for a second snapshot of the same minute (V-502).
 #[must_use]
 pub fn parse_name(name: &str) -> Option<jiff::civil::DateTime> {
     let (date, time) = name.split_once('_')?;
-    if time.len() != 4 || !time.bytes().all(|b| b.is_ascii_digit()) {
+    if !matches!(time.len(), 4 | 6) || !time.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let date: jiff::civil::Date = date.parse().ok()?;
     let hour: i8 = time[..2].parse().ok()?;
-    let minute: i8 = time[2..].parse().ok()?;
-    jiff::civil::DateTime::new(date.year(), date.month(), date.day(), hour, minute, 0, 0).ok()
+    let minute: i8 = time[2..4].parse().ok()?;
+    let second: i8 = match &time[4..] {
+        "" => 0,
+        seconds => seconds.parse().ok()?,
+    };
+    jiff::civil::DateTime::new(
+        date.year(),
+        date.month(),
+        date.day(),
+        hour,
+        minute,
+        second,
+        0,
+    )
+    .ok()
 }
 
 /// `2026-12-12_1001` as people read it: `2026-12-12 10:01`.
@@ -422,11 +436,19 @@ impl Pi<'_> {
             )));
         }
         if std::fs::symlink_metadata(snaps.join(name)).is_ok() {
-            return Err(fail(format!(
-                "the snapshot {name} already exists (second start within a minute?)."
-            )));
+            return Err(fail(format!("the snapshot {name} already exists.")));
         }
         Ok(())
+    }
+
+    /// The name of a snapshot taken at `at`: to the minute, and with the
+    /// seconds where that one is taken already (V-502).
+    fn free_name(&self, at: i64) -> String {
+        let name = crate::timefmt::format_epoch(at, &self.zone, "%Y-%m-%d_%H%M");
+        if std::fs::symlink_metadata(self.snapshots_dir().join(&name)).is_ok() {
+            return crate::timefmt::format_epoch(at, &self.zone, "%Y-%m-%d_%H%M%S");
+        }
+        name
     }
 
     /// V-125: what the server says about the backups; if it does not answer,
@@ -877,7 +899,7 @@ impl Pi<'_> {
                 return 1;
             }
         };
-        let name = crate::timefmt::format_epoch((self.clock)(), &self.zone, "%Y-%m-%d_%H%M");
+        let name = self.free_name((self.clock)());
         let say = |line: &str| (self.say)(line);
         say("Dry run: nothing is transferred, no snapshot is made, nothing is reported.");
         let mut problems = 0;
@@ -1019,7 +1041,7 @@ impl Pi<'_> {
             }
         }
         let started = (self.clock)();
-        let name = crate::timefmt::format_epoch(started, &self.zone, "%Y-%m-%d_%H%M");
+        let name = self.free_name(started);
         self.step(&format!("pull {name}: no other pull is running"));
         let failed = |failure: &Failure| self.failed(&name, started, failure);
         if let Err(failure) = self.checks(&name) {

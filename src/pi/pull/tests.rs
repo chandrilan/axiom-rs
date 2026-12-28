@@ -726,10 +726,14 @@ fn a_missing_disk_is_reported_with_the_block_devices() {
 }
 
 #[test]
-fn a_second_start_within_a_minute_does_not_overwrite_a_snapshot() {
+fn a_second_start_within_a_minute_gets_its_seconds_in_the_name() {
     let rig = rig();
     rig.add_snapshot("2026-12-12_1001", false);
-    rig.fails_with("already exists (second start within a minute?)");
+    assert_eq!(rig.pull(), 0);
+    let names = rig.snapshots();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names[1].starts_with("2026-12-12_1001") && names[1].len() == 17);
+    assert!(parse_name(&names[1]).is_some());
 }
 
 #[test]

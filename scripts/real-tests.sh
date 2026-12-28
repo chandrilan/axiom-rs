@@ -436,7 +436,6 @@ check "it leaves one snapshot" is "$(count)" 1
 first=$(snapshots)
 check "which is read-only" is "$(btrfs property get -ts "/mnt/backup/@snapshots/$first" ro)" ro=true
 check "its repository is sound" run check8 borg check /mnt/backup/@backup/server-backup/borg || show check8
-sleep 61 # snapshot names are to the minute
 head -c 100M /dev/urandom > "$STACK/data/more.bin"
 check "the server backs up again" run backup8 axiom backup run || show backup8
 aio_marker # the Pi fetches only what is newer than its last pull
@@ -519,7 +518,6 @@ check "the recovery succeeds" run recover10 axiom boot recover || show recover10
 check "and does not wait for AIO" test $((SECONDS - began)) -lt 180
 check "the service runs again" runs
 check "no run marker is left" no test -e /var/lib/axiom/active-run
-sleep 61 # snapshot names are to the minute
 head -c 5M /dev/urandom > "$STACK/data/without-aio.bin"
 check "the next backup succeeds" run backup10 axiom backup run || show backup10
 newest=$(snapshots | tail -1)
@@ -638,7 +636,6 @@ done
 job() { local name=$1; shift; check "the job $name" run "job-$name" axiom "$@" || show "job-$name"; }
 job recovery-check boot recover
 job borg-check backup check
-sleep 61 # snapshot names are to the minute (V-502)
 job storage-pull storage pull
 job storage-scrub storage scrub
 job storage-defrag storage defrag

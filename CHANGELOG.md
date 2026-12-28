@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Offsite:** a second pull within the same minute succeeds; its snapshot name carries the seconds (V-502).
+
 ## 0.35.3 (2026-12-28)
 
 ### New
