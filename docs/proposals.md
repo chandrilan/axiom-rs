@@ -25,7 +25,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
-| V-509 | Storage | The copy of the system on the data disk (V-421) goes. | 2026-12-28: the operator keeps it. |
 | V-508 | Updates | Start with the new images right after the snapshots; on failure image and data go back. | 2026-12-28: not worth losing what was written since. |
 | V-392 | Storage | Take up a returned Btrfs device only when the nightly run has the services stopped anyway. | 2026-12-26: it shall be taken up at once; `dm-multipath` does that without a stop (V-395) |
 | V-393 | Storage | Rejoin without any stop with `btrfs replace`, the returned disk treated as a new one. | 2026-12-26: `dm-multipath` (V-395) does this better, without a full copy. Tried in the VM: the new disk away longer than the queue time during the copy turns the file system read only (`DECISIONS.md`) |

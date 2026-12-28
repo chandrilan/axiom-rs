@@ -371,3 +371,24 @@ pub fn record(env: &Env<'_>, targets: &[String]) {
         ));
     }
 }
+
+/// The name of the program beside a backup.
+pub const BINARY: &str = "axiom-binary";
+
+/// V-429: the installed program beside a backup, so that a restore needs no
+/// download and fits what it restores. A failure is a warning.
+pub fn keep_binary(env: &Env<'_>, dir: &Path) {
+    let Ok(program) = std::fs::read(env.paths.root().join("usr/local/bin/axiom")) else {
+        return;
+    };
+    let file = dir.join(BINARY);
+    if std::fs::read(&file).is_ok_and(|there| there == program) {
+        return;
+    }
+    if let Err(error) = crate::fsutil::write_atomic(&file, &program, 0o755) {
+        env.logger.warn(&format!(
+            "Cannot keep a copy of AXIOM as {}: {error}.",
+            file.display()
+        ));
+    }
+}

@@ -593,7 +593,7 @@ pub fn root_name_warnings(runner: &dyn Runner) -> Vec<String> {
     let mut warnings = Vec::new();
     if root.subvolume != "/@" {
         warnings.push(format!(
-            "/ is on Btrfs as {}, not as @: own snapshots, the system in the backup, the second copy of the system and \"restore system\" are left out. Move it to @, change subvol= in /etc/fstab, run update-grub and grub-install, restart ({PAGE}).",
+            "/ is on Btrfs as {}, not as @: own snapshots, the system in the backup and \"restore system\" are left out. Move it to @, change subvol= in /etc/fstab, run update-grub and grub-install, restart ({PAGE}).",
             name(&root.subvolume)
         ));
     }

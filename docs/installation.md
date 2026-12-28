@@ -46,7 +46,7 @@ The tick and the monitor are two systemd timers (every minute and every 10 minut
 
 ## Names of the subvolumes
 
-With the system on Btrfs, AXIOM expects `/` as the subvolume `@` and `/home`, if it is a subvolume of its own, as `@home`. Under other names the own snapshots, the system in the backup, the second copy of the system and `restore system` are left out; `axiom check` says so. The Debian installer names the root `@rootfs`. To rename it on the running system (never rehearsed; have a way to boot a live system):
+With the system on Btrfs, AXIOM expects `/` as the subvolume `@` and `/home`, if it is a subvolume of its own, as `@home`. Under other names the own snapshots, the system in the backup and `restore system` are left out; `axiom check` says so. The Debian installer names the root `@rootfs`. To rename it on the running system (never rehearsed; have a way to boot a live system):
 
 ```bash
 sudo mount -o subvolid=5 "$(findmnt -no SOURCE / | cut -d'[' -f1)" /mnt

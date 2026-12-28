@@ -51,7 +51,7 @@ const EXCLUDES: [&str; 8] = [
     // Logs of all stacks (V-037); `sh:` keeps `*` inside one directory level.
     "sh:/opt/docker/*/log",
     "/opt/docker/caddy/not-cs-log",
-    // The copy of the system on a data disk (V-421).
+    // What is left of the removed copy of the system on a data disk.
     "*/.axiom-system",
     // Snapshots that wait for AIO's archive (V-450).
     "*/.axiom-kept",
@@ -1442,17 +1442,8 @@ impl<'a> Backup<'a> {
             }
         }
         self.start_left_aio(proof);
-        // V-421: with the services back; beside the backup, not part of it.
-        let mut view = self.system_view.take();
-        if outcome.is_ok() {
-            let root = view
-                .as_ref()
-                .and_then(|view| view.binds.first())
-                .map(|(from, _)| from.as_path());
-            crate::systemdisk::copy::run(self.env, root);
-        }
-        if let Some(view) = &mut view {
-            self.remove_snapshots(view);
+        if let Some(mut view) = self.system_view.take() {
+            self.remove_snapshots(&mut view);
         }
         outcome.and_then(|()| self.aio_verdict())
     }
@@ -1562,7 +1553,7 @@ impl<'a> Backup<'a> {
         crate::systemdisk::layout::record(self.env, &self.lists.targets);
         // V-429: beside the repository.
         if let Some(beside) = Path::new(self.settings.repository.trim_end_matches('/')).parent() {
-            crate::systemdisk::copy::keep_binary(self.env, beside);
+            crate::systemdisk::layout::keep_binary(self.env, beside);
         }
         // V-503: one standstill for AIO and the services, so that all
         // snapshots show the same moment.

@@ -266,8 +266,8 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Extract into a directory that is new"
             ),
             (
-                "system --disk DEVICE --repo REPO|--copy DIR",
-                "After the loss of the system disk, from a live system: partitions it as before and brings system and services back, from Borg or from the copy on a data disk (Btrfs root; see docs/operations.md)"
+                "system --disk DEVICE --repo REPO",
+                "After the loss of the system disk, from a live system: partitions it as before and brings system and services back, from Borg (Btrfs root; see docs/operations.md)"
             ),
             (
                 "nextcloud [ARCHIVE]",

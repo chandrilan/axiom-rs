@@ -4,13 +4,12 @@
 A real Debian on a Btrfs root makes a backup with AXIOM. A live system then
 restores it with `axiom restore system` onto an empty disk, and that disk has
 to start by the firmware alone, with everything on it. Once from Borg after a
-total loss, once from Borg with the data disk left, and once from the copy on
-the data disk (V-421). Before that the running server goes back to a system
+total loss and once from Borg with the data disk left. Before that the running server goes back to a system
 snapshot (V-397).
 
 A second server has more subvolumes, as a converted installation does (V-455):
 `@docker`, `@containerd`, `@axiom`, `@log`, `@swap`. It goes back to a snapshot
-and is restored after a total loss and from the copy.
+and is restored after a total loss.
 
 Needs root (loop mount, chroot), qemu-system-x86, qemu-utils, ovmf, fdisk,
 and /dev/kvm to be quick (without it an hour or more).
@@ -161,13 +160,8 @@ server)
   mkdir -p $BACKUP/server-backup; run "borg init" borg init --encryption=repokey $BACKUP/server-backup/borg
   run "the configuration is valid" axiom check --config
   run "the backup" axiom backup run
-  check "there is a copy of the system on the data disk" ls $DATA/.axiom-system/*/manifest.json
   echo more >/etc/marker.second && sleep 1
   run "a second backup" axiom backup run
-  check "two copies are kept" test "$(ls $DATA/.axiom-system/*/manifest.json | wc -l)" = 2
-  check "one snapshot stays for the difference" test "$(ls /.axiom-copy/*/manifest.json | wc -l)" = 1
-  check "only the difference was sent" no grep -rq "sending all of it" /var/log/axiom
-  check "the copy succeeded" no grep -rq "copy of the system on the data disk failed" /var/log/axiom
   cat /tmp/run.log | show; grep -rh -i -E "system" /var/lib/axiom/incident* /var/log/axiom | grep -v "added settings" | tail -n 20 | show
   run "the record is written" test -s /var/lib/axiom/system-layout.json
   borg list --short $BACKUP/server-backup/borg | show
@@ -200,21 +194,14 @@ check-rollback)
   check "the replaced system is listed" grep -q replaced- <(axiom snapshot list)
   run "the next snapshot" axiom snapshot create
   run "the next backup" axiom backup run
-  check "its copy of the system succeeds" no grep -rq "copy of the system on the data disk failed" /var/log/axiom
-  check "and sends only the difference" no grep -rq "sending all of it" /var/log/axiom
   done_ ;;
-total|disk-only|from-copy)
+total|disk-only)
   # The live system. /dev/vdb is the empty disk, /dev/vdc holds the backup.
   mkdir -p /mnt/repo && mount /dev/vdc /mnt/repo || bad "the backup disk"
   extra=() from=(--repo /mnt/repo/server-backup/borg)
   if [ $ROLE = total ]; then
     mkfs.btrfs -q -f /dev/vdd || bad mkfs
     extra=(--data $DATA=/dev/vdd)
-  fi
-  if [ $ROLE = from-copy ]; then
-    unset BORG_PASSPHRASE
-    mkdir -p /mnt/copy && mount /dev/vdd /mnt/copy || bad "the data disk"
-    from=(--copy /mnt/copy)
   fi
   note "restoring"
   if echo wrong | axiom restore system --disk /dev/vdb "${from[@]}" "${extra[@]}" >/tmp/no.log 2>&1; then bad "a wrong answer is refused"; else ok "a wrong answer is refused"; fi
@@ -225,7 +212,7 @@ total|disk-only|from-copy)
   check "the restore succeeds" test "${PIPESTATUS[1]}" = 0
   check "nothing is left mounted" no grep -q axiom-restore /proc/mounts
   done_ ;;
-check-total|check-disk-only|check-from-copy)
+check-total|check-disk-only)
   # The restored disk, started by the firmware alone.
   check "it runs on the subvolume @" grep -q '\[/@\]' <(findmnt -no SOURCE /)
   check "/home is the subvolume @home" grep -q '\[/@home\]' <(findmnt -no SOURCE /home)
@@ -247,8 +234,6 @@ check-total|check-disk-only|check-from-copy)
   fi
   systemctl --failed --no-legend | show
   run "the next backup runs" axiom backup run
-  grep -rh "copy of the system\|sending only" /var/log/axiom | cut -c1-600 | show
-  check "and its copy of the system succeeds" no grep -rq "copy of the system on the data disk failed" /var/log/axiom
   done_ ;;
 *) bad "no role $ROLE"; done_ ;;
 esac
@@ -419,11 +404,6 @@ def main():
             kept, old_data = copy(backup, "backup-disk.img"), copy(data, "data-disk.img")
             run("disk-only", [target, kept, old_data], live=live())
             run("check-disk-only", [target, kept, old_data])
-        # The same from the copy on the data disk, without the repository.
-        target = empty("from-copy.img", "7G")
-        kept, old_data = copy(backup, "backup-copy.img"), copy(data, "data-copy.img")
-        run("from-copy", [target, kept, old_data], live=live())
-        run("check-from-copy", [target, kept, old_data])
 
     try:
         server_and_losses("")

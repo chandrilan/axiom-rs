@@ -167,7 +167,7 @@ Only the system goes back. What stays as it is now: subvolumes below `/`, `/home
 For a dead system disk and for a total loss, if `/` was the Btrfs subvolume `@`. From a live system, `axiom restore system` partitions the new disk as AXIOM recorded it every night (same file system UUIDs), brings everything back from the night's archive (`…-full`; for a day before 0.31.0 from the archive `system-disk` and those of the services), and writes initramfs and boot loader. It is tested in virtual machines (`scripts/restore-tests.py`), not on real hardware.
 
 1. After a total loss, first do steps 1 and 3 of [Total loss of the server](#total-loss-of-the-server).
-2. Boot a Debian live system of the same release, in the same mode as the server (UEFI or BIOS). In a root shell: `apt-get update && apt-get install -y borgbackup btrfs-progs dosfstools`, then put the AXIOM binary there: every backup keeps the installed one as `server-backup/axiom-binary` on the backup disk (and `axiom-binary` on the data disk that holds the second system copy), so nothing has to be downloaded (`install -m 755 /mnt/backup/server-backup/axiom-binary ./axiom`). Without it, fetch and check a release ([installation.md](installation.md)).
+2. Boot a Debian live system of the same release, in the same mode as the server (UEFI or BIOS). In a root shell: `apt-get update && apt-get install -y borgbackup btrfs-progs dosfstools`, then put the AXIOM binary there: every backup keeps the installed one as `server-backup/axiom-binary` on the backup disk, so nothing has to be downloaded (`install -m 755 /mnt/backup/server-backup/axiom-binary ./axiom`). Without it, fetch and check a release ([installation.md](installation.md)).
 3. Mount the disk with the repository, for example at `/mnt/backup`. Leave the new system disk unmounted.
 4. A lost data disk is set up by hand (for example `mkfs.btrfs -d raid1 -m raid1 /dev/sda /dev/sdb`) and named with `--data`; existing data disks need nothing.
 5. Restore (`lsblk` shows the disk names; everything on `--disk` is lost, it asks before):
@@ -178,14 +178,6 @@ For a dead system disk and for a total loss, if `/` was the Btrfs subvolume `@`.
    ```
    `--state 2026-12-20` takes the backup of another day, `--without /mnt/x` leaves a disk away for good (its `fstab` line is commented out).
 6. Restart without the live system, then `sudo axiom start`, `sudo axiom check` and `sudo axiom setup --enable-timers` (AXIOM does not run by itself before that). Restore Nextcloud with `sudo axiom restore nextcloud` (with its master container running; [below](#restore-nextcloud)) or in the AIO interface. After a total loss, resume the Pi only after a good night.
-
-**Only the system disk is dead, the data disk is alive:** the copy of the system there is much faster than Borg and needs no repository and no passphrase. After every backup AXIOM sends the snapshots of the system (`/` as the backup read it) with `btrfs send` to `.axiom-system` on the data disk (`DATA_MOUNT`), if that is a Btrfs of its own; only the difference after the first time, the last two are kept. In step 3 mount the data disk instead, for example at `/mnt/copy`, and in step 5:
-
-```sh
-./axiom restore system --disk /dev/nvme0n1 --copy /mnt/copy
-```
-
-The system is then as after that backup; data on the data disks stays as it is. The copy does not help if the whole server is lost. On the system disk one snapshot of the last copy stays in `/.axiom-copy` (the next difference is taken against it).
 
 What it does not do: a backup target that already has content on a data disk is left as it is (it is newer than the backup); Docker images are pulled again, and volumes come back only if they are backup targets; a root on LUKS, LVM, RAID or several devices cannot be restored; the backup must be from a version of AXIOM that records the layout.
 

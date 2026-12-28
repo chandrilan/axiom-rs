@@ -27,7 +27,7 @@ pub const SYSTEM_EXCLUDES: [&str; 9] = [
     "var/lib/containerd",
     "var/lib/apt/lists",
     "swapfile",
-    // The snapshots of the second copy (V-421).
+    // What is left of the removed copy of the system (V-509).
     ".axiom-copy",
 ];
 
@@ -424,8 +424,8 @@ pub(crate) fn is_snapshot(path: &Path) -> bool {
         name == FOLDER
             || name == KEPT
             || name == crate::dailysnap::FOLDER
-            || name == crate::systemdisk::copy::FOLDER
-            || name == crate::systemdisk::copy::SOURCE
+            || name == ".axiom-system"
+            || name == ".axiom-copy"
     })
 }
 

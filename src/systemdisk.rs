@@ -3,7 +3,6 @@
 //! again from a live system (`restore`), from Borg or from the second copy on
 //! the data disk (`copy`, V-421).
 
-pub mod copy;
 pub mod layout;
 pub mod restore;
 #[cfg(test)]

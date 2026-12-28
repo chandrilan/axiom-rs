@@ -3453,33 +3453,6 @@ fn a_hot_processor_or_disk_is_warned_about() {
     assert!(find(&results, "temp:disk").ok);
 }
 
-#[test]
-fn a_second_system_copy_that_got_old_is_told() {
-    // V-438
-    let b = server();
-    let made = |days: i64| {
-        b.write(
-            "var/lib/axiom/system-copy",
-            &format!("timestamp={}\n", NOW - days * 86_400),
-        );
-    };
-    let found = |b: &Bench| {
-        run_checks(b, false)
-            .into_iter()
-            .find(|r| r.key == "backup:system-copy")
-    };
-    assert!(found(&b).is_none(), "no copy was ever made here");
-    made(2);
-    assert!(found(&b).unwrap().ok);
-    made(5);
-    let late = found(&b).unwrap();
-    assert!(
-        !late.ok && late.detail.contains("5 days old"),
-        "{}",
-        late.detail
-    );
-}
-
 // --- services that stand too long (V-469) ----------------------------------
 
 /// Answers for every managed project what runs of it.

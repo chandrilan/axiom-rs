@@ -139,12 +139,6 @@ pub const ITEMS: &[Item] = &[
         "what the proxy was told about the maintenance page, also the one set by hand (V-415)",
     ),
     item(
-        "system-copy",
-        State,
-        "backup",
-        "when the second copy of the system was last made (V-438)",
-    ),
-    item(
         "stopped-since",
         State,
         "monitor",
@@ -672,6 +666,7 @@ pub const LOCKS: &[(&str, &str)] = &[
 /// State files of features that are gone: nothing reads them any more, so
 /// `axiom check` names the command that removes them (V-294).
 const LEFTOVERS: &[&str] = &[
+    "system-copy",
     "versions",
     // Copies `timeshift setup` made (V-389).
     "timeshift.json.*",
