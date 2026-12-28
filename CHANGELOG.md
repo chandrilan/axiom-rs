@@ -18,6 +18,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Processor of the services on the host:** a job that runs for some seconds a minute (the cockpit, counted as `axiom-tick`) is averaged over the whole minute, no longer only over the seconds it ran.
+- **Compare the ways:** the three column heads look alike; while the comparison is open the chart draws the line of each way, the tapped one bold.
 - **Forecast:** what had been added shortly before a cleanup no longer counts as growth; a disk emptier than before is not forecast to fill up.
 - **Cockpit on a phone:** moving a finger over a chart shows one line, not two, and lags less.
 - **Cockpit:** "Waiting for disks" and "Files kept in RAM" are measured every 5 s like the lines beside them and no longer end earlier.

@@ -564,6 +564,8 @@ const durations = () => {
 const bars = () => { const t = Math.max(1, night.until - night.start); put('nrows', night.parts.map(x => h('div', { class: 'nr' }, h('span', {}, stepName(x)), h('div', { class: 'track' }, h('i', { class: x.status ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
 // ---- storage, machine, values
 const unfolded = new Set(), picked = new Map();
+// One colour for each way, in the curves and the forecast lines.
+const WAY_COLS = ['var(--line1)', 'var(--needs)', 'var(--warn)'];
 const storage = () => {
   const list = D.disks.filter(d => d.all);
   const full = [...list].sort((a, b) => b.used / b.all - a.used / a.all)[0];
@@ -582,7 +584,8 @@ const storage = () => {
   // The two ways to forecast (V-531): which one is used, what they are, and
   // how close each came when the past is replayed.
   const WAYS = { average: 'Average', simulation: 'Simulation', theilsen: 'Theil-Sen' };
-  const fold = (key, cls, head, ...inside) => h('details', { class: cls, open: unfolded.has(key), on: { toggle: e => e.target.open ? unfolded.add(key) : unfolded.delete(key) } }, h('summary', { 'data-k': key, title: cls === 'whatis' ? tr('What is this?') : null }, head), ...inside);
+  // While the ways are compared, the chart shows each of them.
+  const fold = (key, cls, head, ...inside) => h('details', { class: cls, open: unfolded.has(key), on: { toggle: e => { if (e.target.open === unfolded.has(key)) return; e.target.open ? unfolded.add(key) : unfolded.delete(key); if (cls === 'ways') storage() } } }, h('summary', { 'data-k': key, title: cls === 'whatis' ? tr('What is this?') : null }, head), ...inside);
   // One column per way: two fit beside each other on a phone.
   const compare = d => {
     const { all, used } = d.ways, open = picked.get(d.id) ?? used;
@@ -598,7 +601,7 @@ const storage = () => {
     const lines = d.ways.course || [], most = Math.max(1, ...lines.flat().map(x => x[1])), times = lines.flat().map(x => x[0]);
     const from = Math.min(...times), to = Math.max(...times);
     if (!(to > from)) return h('p', { class: 'dim' }, tr('How far each way misses is shown from the second judged night on.'));
-    const X = t => 4 + (t - from) / (to - from) * 292, Y = v => 66 - v / most * 52, COLS = ['var(--line1)', 'var(--needs)', 'var(--dim)'];
+    const X = t => 4 + (t - from) / (to - from) * 292, Y = v => 66 - v / most * 52, COLS = WAY_COLS;
     return h('figure', { class: 'course' }, h('figcaption', { class: 'dim' }, tr`"Missed by", night by night, from ${num(Math.max(...lines.map(l => l.length)))} judged nights; lower is better`),
       s('svg', { viewBox: '0 0 300 84', role: 'img', 'aria-label': tr('Missed by') }, s('text', { x: 0, y: 11 }, size(most)), lines.map((l, i) => s('path', { d: 'M' + l.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: COLS[i], 'stroke-width': 2 })), s('text', { x: 0, y: 82 }, date(from)), s('text', { x: 300, y: 82, 'text-anchor': 'end' }, date(to))),
       h('p', { class: 'legend' }, d.ways.all.map((w, i) => h('span', {}, h('i', { css: { background: COLS[i] } }), document.createTextNode(tr(WAYS[w.method]))))));
@@ -624,9 +627,15 @@ const storage = () => {
   for (const c of document.querySelectorAll('.chart')) {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
-    const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), left = fullIn(id), v1 = left === null ? null : Math.min(100, e[1] + (100 - e[1]) * span * .4 / 86400 / Math.max(1, left));
+    const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), left = fullIn(id);
+    // Where the line of a forecast ends at the right edge.
+    const reach = n => n === null ? null : Math.min(100, e[1] + (100 - e[1]) * span * .4 / 86400 / Math.max(1, n));
+    const d = D.disks.find(x => x.id === id), all = unfolded.has('ways:' + id) && d?.ways?.all, shown = all ? picked.get(id) ?? d.ways.used : null;
+    const v1 = reach(all ? all[shown].days : left);
+    const ahead_ = (to, col, width, opacity) => to === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(to)}`, stroke: col, 'stroke-width': width, 'stroke-opacity': opacity, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round', fill: 'none' })];
+    const forecasts = all ? all.flatMap((w_, i) => ahead_(reach(w_.days), WAY_COLS[i], i === shown ? 3 : 1.5, i === shown ? 1 : .6)) : ahead_(v1, 'var(--line1)', 2, 1);
     c.onpointermove = c.onpointerdown = null;
-    c.replaceChildren(...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? 'var(--bad)' : 'var(--rule)' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: 'var(--line1)', 'stroke-width': 2.5 }), ...(v1 === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(v1)}`, stroke: 'var(--line1)', 'stroke-width': 2, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round' })]), s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: 'var(--foam)' }), s('text', { x: 38, y: H - 6 }, date(t0)), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': 'middle' }, 'today'));
+    c.replaceChildren(...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? 'var(--bad)' : 'var(--rule)' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: 'var(--line1)', 'stroke-width': 2.5 }), ...forecasts, s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: 'var(--foam)' }), s('text', { x: 38, y: H - 6 }, date(t0)), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': 'middle' }, 'today'));
     // Under the pointer or finger: the day and how full, measured or forecast.
     const mark = s('path', { class: 'cursor' }), said = s('text', { x: w, y: 12, 'text-anchor': 'end' });
     c.append(mark, said);

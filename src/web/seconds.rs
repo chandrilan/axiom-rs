@@ -266,6 +266,8 @@ fn steps<'a>(lines: impl Iterator<Item = &'a str>, now: i64, step: i64, count: u
     let start = now - now.rem_euclid(step) + step - span;
     let mut server = vec![Line::new(count); COLUMNS.len()];
     let mut containers: BTreeMap<String, Line> = BTreeMap::new();
+    // How many samples each step has.
+    let mut samples = vec![0.0_f64; count];
     for line in lines {
         let mut fields = line.split(',');
         let Some(at) = fields
@@ -276,6 +278,7 @@ fn steps<'a>(lines: impl Iterator<Item = &'a str>, now: i64, step: i64, count: u
         else {
             continue;
         };
+        samples[at] += 1.0;
         for (column, field) in fields.enumerate() {
             if let Some((name, values)) = field.split_once('=') {
                 let (prefix, name, kinds): (_, _, &[&str]) = match name.strip_prefix('@') {
@@ -292,6 +295,16 @@ fn steps<'a>(lines: impl Iterator<Item = &'a str>, now: i64, step: i64, count: u
                 }
             } else if let Some(of) = server.get_mut(column) {
                 of.add(at, field);
+            }
+        }
+    }
+    // A service that is started anew each time is only there while it works:
+    // its processor time counts over every sample of the step, not only over
+    // those, or a job of seconds would look as busy as one that never ends.
+    for (name, line) in &mut containers {
+        if name.starts_with("u.cpu:") {
+            for (of, taken) in line.of.iter_mut().zip(&samples) {
+                of.1 = *taken;
             }
         }
     }
@@ -345,6 +358,20 @@ mod tests {
         );
         assert_eq!(host["avg"]["u.cpu:docker"], json!([2.5]));
         assert_eq!(host["avg"]["u.mem:docker"], json!([100.0]));
+        // There in one of four samples: a quarter of what it took meanwhile.
+        let brief = steps(
+            [
+                "1000,1",
+                "1002,1,,,,,,,,,,,@tick=40;100",
+                "1004,1",
+                "1006,1",
+            ]
+            .into_iter(),
+            1009,
+            10,
+            1,
+        );
+        assert_eq!(brief["avg"]["u.cpu:tick"], json!([10.0]));
         // Lines of older versions have six columns and no containers.
         let old = steps(["1001,1,2,3,4,5,6"].into_iter(), 1009, 10, 1);
         assert_eq!(old["avg"]["load"], json!([6.0]));
