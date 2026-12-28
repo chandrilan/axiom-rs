@@ -99,21 +99,32 @@ const loads = D => {
 const ROLE = { system: 'System disk', data: 'Data disk', backup: 'Backup disk' };
 const WORK = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };
 // One line per pool (V-521); a tap opens its disks.
+// The signs of the column heads, drawn on a grid of 16.
+const SIGNS = {
+  Pool: 'M3 4a5 2 0 1 0 10 0a5 2 0 1 0-10 0v8a5 2 0 0 0 10 0V4M3 8a5 2 0 0 0 10 0',
+  Type: 'M3 2v11h4M3 6h4M9 4h5v4H9zM9 11h5v4H9z',
+  State: 'M1 8h3l2-5 4 10 2-5h3',
+  Size: 'M2 5h12v6H2zM5 5v3M8 5v2M11 5v3',
+  Used: 'M8 2a6 6 0 1 0 6 6H8z',
+  Free: 'M2 8a6 6 0 1 0 12 0a6 6 0 1 0-12 0',
+  'Last scrub': 'M13 8a5 5 0 1 1-2-4M11 1v3.5H7.5',
+};
+const sign = d => s('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, s('path', { d }));
 const openPools = new Set();
 const pools = (D, smart, called, by_dev) => {
   const list = D.pools || [];
   $('poolsw').hidden = !list.length; if (!list.length) return;
   const count = x => x === null || x === undefined ? '–' : String(x);
   const scrubbed = c => !c ? tr('never') : c.state === 'running' ? tr('running') + (c.percent !== null ? ` ${fix(c.percent, 0)} %` : '') : (c.at ? date(c.at) : tr(c.state)) + (c.uncorrectable ? ' ✕' : c.errors ? ' ⚠' : '');
-  put('pools', h('div', { class: 'pool head' }, ['Pool', 'Type', 'State', 'Size', 'Used', 'Free', 'Last scrub'].map(x => h('span', {}, tr(x)))), list.map(p => {
+  put('pools', h('div', { class: 'pool cols' }, Object.entries(SIGNS).map(([x, d]) => h('span', {}, sign(d), tr(x)))), list.map(p => {
     const lost = p.disks.some(d => d.gone), wrong = p.disks.some(d => d.read || d.write || d.checksum) || p.scrub?.uncorrectable;
     // The usable space as `df` sees it; of a pool that is no volume only what lies on the disks.
     const vol = D.disks.find(d => d.id === p.id && d.all), used = vol ? vol.used : p.used, all = vol ? vol.all : p.size, raw = !vol && p.disks.length > 1;
     const bytes = x => x === null || x === undefined ? '–' : size(x) + (raw ? ' ' + tr('(raw)') : '');
     const share = all ? (used || 0) / all : 0;
     return h('details', { open: openPools.has(p.name), on: { toggle: e => e.target.open ? openPools.add(p.name) : openPools.delete(p.name) } },
-      h('summary', { class: 'pool', 'data-k': 'pool:' + p.name }, h('b', {}, text(p.id ? nice(p.id) : p.name), h('small', {}, text(p.name))), h('span', { class: 'dim' }, text('Btrfs' + (p.level ? ' ' + p.level : ''))),
-        h('span', { class: lost || wrong ? 'lost' : 'up' }, lost ? tr('a disk is missing') : wrong ? tr('errors counted') : 'ONLINE'), h('span', {}, bytes(all)),
+      h('summary', { class: 'pool', 'data-k': 'pool:' + p.name }, h('b', {}, text(p.id ? nice(p.id) : p.name), h('small', {}, text(p.name))), h('span', {}, h('span', { class: 'pill type' }, text('Btrfs' + (p.level ? ' ' + p.level : '')))),
+        h('span', {}, h('span', { class: 'pill ' + (lost || wrong ? 'lost' : 'up') }, lost ? tr('a disk is missing') : wrong ? tr('errors counted') : 'ONLINE')), h('span', {}, bytes(all)),
         h('span', { class: 'fill' }, h('span', {}, bytes(used)), h('span', { class: 'track' }, h('i', { class: share > .9 ? 'bad' : '', css: { left: 0, width: Math.min(100, share * 100) + '%' } }))),
         h('span', {}, bytes(all ? all - (used || 0) : null)), h('span', { class: p.scrub?.uncorrectable ? 'lost' : 'dim' }, scrubbed(p.scrub))),
       h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Disk', 'State', 'Size', 'Temperature', 'Read errors', 'Write errors', 'Checksum errors'].map(x => h('th', {}, tr(x)))),
