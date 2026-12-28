@@ -27,9 +27,6 @@ pub struct Context<'a> {
     pub run_active: bool,
     /// This run stopped managed services (the plan file is its own).
     pub services_stopped: bool,
-    /// Failed systemd units that do not block the updates
-    /// (`updates.ignore_units`, V-199).
-    pub ignored_units: &'a [String],
 }
 
 /// The result of the gate.
@@ -173,7 +170,6 @@ fn critical_errors(env: &Env<'_>, context: &Context<'_>) -> (Vec<String>, Vec<St
     // V-199: a failed unit the operator listed does not stop the updates;
     // every other one is named in the report.
     let mut blocking = Vec::new();
-    let mut ignored = Vec::new();
     let mut unrelated = Vec::new();
     let mut inspected = false;
     match call(env, 60, "systemctl", &crate::failedunits::ARGS) {
@@ -183,9 +179,7 @@ fn critical_errors(env: &Env<'_>, context: &Context<'_>) -> (Vec<String>, Vec<St
             Ok(units) => {
                 inspected = true;
                 for unit in units {
-                    if context.ignored_units.contains(&unit) {
-                        ignored.push(unit);
-                    } else if needed(env, &unit) {
+                    if needed(env, &unit) {
                         blocking.push(unit);
                     } else {
                         unrelated.push(unit);
@@ -193,12 +187,6 @@ fn critical_errors(env: &Env<'_>, context: &Context<'_>) -> (Vec<String>, Vec<St
                 }
             }
         },
-    }
-    if !ignored.is_empty() {
-        env.logger.warn(&format!(
-            "Tolerating the failed systemd unit(s) {} (updates.ignore_units).",
-            ignored.join(" ")
-        ));
     }
     if !unrelated.is_empty() {
         env.logger.warn(&format!(
@@ -210,7 +198,7 @@ fn critical_errors(env: &Env<'_>, context: &Context<'_>) -> (Vec<String>, Vec<St
     // counts the state is as good as "running".
     let degraded_by_others_only = inspected
         && blocking.is_empty()
-        && !(ignored.is_empty() && unrelated.is_empty())
+        && !unrelated.is_empty()
         && state.as_deref() == Some("degraded");
     if state.as_deref() != Some("running") && !degraded_by_others_only {
         errors.insert(0, "systemd is not fully running".to_owned());

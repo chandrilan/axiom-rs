@@ -851,7 +851,6 @@ mod tests {
             compose: files(compose),
             excluded: files(excluded),
             healthchecks: Vec::new(),
-            ignored_units: Vec::new(),
         }
     }
 
@@ -938,7 +937,6 @@ f|/opt/f/compose.yml|bad name
             compose: files(&["/a/c.yml", "/b/c.yml"]),
             excluded: files(&["/b/c.yml"]),
             healthchecks: Vec::new(),
-            ignored_units: Vec::new(),
         };
         assert_eq!(updated_files(&lists), vec![&"/a/c.yml".to_owned()]);
     }

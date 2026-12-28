@@ -28,17 +28,22 @@ pub struct Snapshots<'a> {
     pub say: &'a dyn Fn(&str),
 }
 
-/// `sub/dir` below the mount as one name; `top` for the mount itself.
+/// `sub/dir` below the mount as one name; the mount itself is named after its
+/// folder, `root` for `/` (V-506).
 fn name(mount: &Path, path: &Path) -> String {
     let rest = path.strip_prefix(mount).unwrap_or(path);
     let words: Vec<_> = rest
         .components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect();
-    if words.is_empty() {
-        "top".to_owned()
-    } else {
-        words.join("+")
+    let own = mount
+        .file_name()
+        .map_or_else(|| "root".to_owned(), |n| n.to_string_lossy().into_owned());
+    match words.join("+") {
+        joined if joined.is_empty() => own,
+        // A subvolume with the name of the mount must not take its place.
+        joined if joined == own => format!("{own}+{joined}"),
+        joined => joined,
     }
 }
 

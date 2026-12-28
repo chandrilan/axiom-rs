@@ -133,7 +133,6 @@ file = "/opt/docker/nextcloud/compose.yml"
 
 [updates]
 exclude = ["/opt/docker/example/compose.yml"]     # Compose projects (managed or not) the container update leaves alone
-ignore_units = ["backup-old.timer"]               # failed units the services need that shall not stop the updates; others never do
 
 [monitor]
 containers = ["caddy"]                            # more keys: services, ignore_container,

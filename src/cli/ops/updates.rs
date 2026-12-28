@@ -24,12 +24,10 @@ pub(in crate::cli) fn update_lists(
             Vec::new()
         });
     let excluded = lists::update_exclusions_of(paths)?;
-    let ignored_units = lists::update_ignored_units_of(paths)?;
     Ok(crate::updates::Lists {
         compose,
         excluded,
         healthchecks,
-        ignored_units,
     })
 }
 

@@ -97,7 +97,6 @@ impl Rig {
                 compose: vec!["/srv/a/compose.yml".to_owned()],
                 excluded: Vec::new(),
                 healthchecks: Vec::new(),
-                ignored_units: Vec::new(),
             },
         }
     }
@@ -240,15 +239,6 @@ fn a_failed_unit_beside_the_services_is_named_and_holds_nothing_up() {
         "{:?}",
         rig.bench.notify.sent()
     );
-}
-
-#[test]
-fn a_needed_unit_from_the_operators_list_does_not_stop_the_run() {
-    let mut rig = Rig::new();
-    failed_unit(&rig, "docker.service");
-    rig.lists.ignored_units = vec!["docker.service".to_owned()];
-    simulate(&rig.bench.runner, NONE);
-    rig.run().unwrap();
 }
 
 #[test]

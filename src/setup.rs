@@ -429,7 +429,8 @@ pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCh
 
 /// Settings of `config.toml` that a version dropped (V-472): whoever removes
 /// one adds it here.
-const DROPPED: [&str; 9] = [
+const DROPPED: [&str; 10] = [
+    "updates.ignore_units",
     "BACKUP_SNAPSHOT",
     "TIMESHIFT_CREATE_LIMIT_MINUTES",
     "TIMESHIFT_ENABLED",
@@ -443,24 +444,51 @@ const DROPPED: [&str; 9] = [
 /// The file as it was before [`DROPPED`] settings left it.
 const BEFORE_DROPPED: &str = "config.toml.before-dropped-settings";
 
-/// `text` without the lines of [`DROPPED`] settings at the top level, and
-/// their names; `None` if there is none, or the rest would not say the same.
+/// `text` without the lines of [`DROPPED`] settings (`table.key` in a table),
+/// and their names; `None` if there is none, or the rest would not say the
+/// same.
 fn without_dropped(text: &str) -> Option<(String, Vec<&'static str>)> {
     let mut table = text.parse::<toml::Table>().ok()?;
     let mut out = String::new();
-    let (mut gone, mut top) = (Vec::new(), true);
+    let (mut gone, mut section) = (Vec::new(), String::new());
+    // Inside the array of a dropped setting that runs over several lines.
+    let mut open = false;
     for line in text.split_inclusive('\n') {
-        top &= !line.trim_start().starts_with('[');
-        let key = line.split_once('=').map(|(key, _)| key.trim());
-        match DROPPED.iter().find(|d| top && key == Some(**d)) {
-            Some(found) => gone.push(*found),
+        let trimmed = line.trim();
+        if open {
+            open = !trimmed.starts_with(']');
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            trimmed.trim_matches(['[', ']']).clone_into(&mut section);
+        }
+        let found = line.split_once('=').and_then(|(key, value)| {
+            let name = match section.as_str() {
+                "" => key.trim().to_owned(),
+                table => format!("{table}.{}", key.trim()),
+            };
+            let dropped = DROPPED.iter().find(|d| **d == name)?;
+            open = value.trim_start().starts_with('[') && !value.contains(']');
+            Some(*dropped)
+        });
+        match found {
+            Some(name) => gone.push(name),
             None => out.push_str(line),
         }
     }
-    for key in &gone {
-        table.remove(*key);
+    for name in &gone {
+        match name.split_once('.') {
+            Some((of, key)) => {
+                if let Some(of) = table.get_mut(of).and_then(toml::Value::as_table_mut) {
+                    of.remove(key);
+                }
+            }
+            None => {
+                table.remove(*name);
+            }
+        }
     }
-    // A value over several lines would leave its rest behind.
+    // A value that ends otherwise would leave its rest behind.
     (!gone.is_empty() && out.parse::<toml::Table>().ok() == Some(table)).then_some((out, gone))
 }
 

@@ -43,6 +43,12 @@ use Place::{Log, Run, State};
 /// carry their own number; the directory as a whole has `format` (V-030).
 pub const ITEMS: &[Item] = &[
     item(
+        crate::dailysnap::FOLDER,
+        State,
+        "storage",
+        "the daily snapshots, where the state directory is a mount of its own (V-527, directory)",
+    ),
+    item(
         "job-result-*",
         State,
         "jobresult",
