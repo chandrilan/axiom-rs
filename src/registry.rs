@@ -548,6 +548,12 @@ pub const ITEMS: &[Item] = &[
         "a value every five seconds for about a day, for the time before a crash (directory)",
     ),
     item(
+        "web-start",
+        State,
+        "web",
+        "the start page of the web cockpit, chosen for all browsers",
+    ),
+    item(
         "web.db*",
         State,
         "web",

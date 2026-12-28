@@ -12,7 +12,6 @@ pub mod databases;
 pub mod door;
 pub mod feed;
 pub mod gate;
-pub mod link;
 pub mod load;
 pub mod logins;
 pub mod logs;
@@ -357,12 +356,36 @@ fn renew_gate(env: &Env<'_>, store: &store::Store) -> Result<()> {
 /// So long a run packs old days; the next one goes on.
 const PACKING: Duration = Duration::from_secs(10);
 
+/// Says at a terminal how long each part of a job took.
+struct Stopwatch {
+    last: std::time::Instant,
+    shown: bool,
+}
+
+impl Stopwatch {
+    fn new() -> Self {
+        Self {
+            last: std::time::Instant::now(),
+            shown: std::io::IsTerminal::is_terminal(&std::io::stdout()),
+        }
+    }
+
+    fn lap(&mut self, part: &str) {
+        if self.shown {
+            println!("{:>7.2} s  {part}", self.last.elapsed().as_secs_f64());
+        }
+        self.last = std::time::Instant::now();
+    }
+}
+
 /// Measures, reads the access logs and writes page and data.
 ///
 /// # Errors
 /// The directory, the database or a file cannot be written. A source that
 /// cannot be read is only missing in the data.
 pub fn update(env: &Env<'_>) -> Result<()> {
+    // V-537: at a terminal, what each part took.
+    let mut watch = Stopwatch::new();
     let dir = dir(env.paths);
     fsutil::create_private_dir(&dir)?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
@@ -372,14 +395,17 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     }
     let store = store::Store::open(&env.paths.state_dir().join("web.db"))?;
     let found = stacks::read(env);
+    watch.lap("containers");
     let places = place::read(env);
     let land = country::read(env);
     let log = caddy::follow(env, &store, &found, &places)?;
+    watch.lap("places and access logs");
     sample::record(env, &store, &found)?;
     databases::record(env, &store, &found)?;
     databases::count(env, &store, &found)?;
     load::record(env, &store, &found)?;
     server::record(env, &store, &found)?;
+    watch.lap("measurements and databases");
     store.summarize(env.now, env.zone)?;
     // After the sums per day: it adds to them.
     rotated::read(env, &store, &found, &places)?;
@@ -392,6 +418,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     }
     pack::anonymize(&store, env.now)?;
     search::export(env, &store)?;
+    watch.lap("sums, packing, search");
     own::record(env, &store)?;
     safety::record(env, &store, &places)?;
     space::forget_names(env, &store)?;
@@ -412,6 +439,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     )?;
     renew_gate(env, &store)?;
     let outside = outside::record(env, &store, &found, &places, land.as_ref())?;
+    watch.lap("safety, trouble, feed, outside");
     let seen = view::Seen {
         found: &found,
         log: &log,
@@ -421,8 +449,10 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     };
     let data = view::build(env, &store, &seen)?;
     write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
+    watch.lap("page data");
     let near = resources::near(env, &store, &found)?;
     write_public(&dir.join("res.json"), near.to_string().as_bytes())?;
+    watch.lap("resources data");
     // Up to 0.20 the values every few seconds were a file of the page.
     let _ = fs::remove_file(dir.join("sec.json"));
     // The long view changes slowly and grows for years: a file of its own.

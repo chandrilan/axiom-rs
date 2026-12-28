@@ -318,6 +318,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     else if (v.raw) { const each = users(v.raw, k, mode); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
     shown = [];
     note = BOTH[id] ? tr(BOTH[id]) : '';
+    if (id === 'net') note = tr('Inside Docker: also between containers, counted at both ends. What really leaves the server is under "Total".');
   }
   if (!shown.length && !areas.length) return null;
   // What has moved since the start of the server, where the chart is of that.
@@ -326,7 +327,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   // The scale follows the areas and lines alone: a higher dashed peak leaves
   // the picture at the top (V-487).
   const most = Math.max(1e-9, ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
-  // Percentages fit the values, or always go up to 100: chosen under "View".
+  // Percentages fit the values, or always go up to 100: chosen under "⋯".
   const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : round_(most * 1.02, unit === ram ? 1024 : 1000));
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
@@ -383,9 +384,10 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       ...ticks.map(([t, text]) => { const x = X((t - v.start) / v.step); return s('text', { x, y: H - 3, 'text-anchor': x < 30 ? 'start' : x > w - 30 ? 'end' : 'middle' }, text) }));
     return i => {
       // Where the pointer is, the line stands under it; the values are those of the nearest point.
-      mark.setAttribute('d', i === null ? '' : `M${pointed === id && exact !== null ? exact : X(i)} 14V${H - 18}`);
-      // The held moment keeps its mark while the pointer goes on.
+      // A finger has one line only: on the point, the held one where they meet.
       const kept_ = held?.id === id && !held.follow ? heldAt(v) : null;
+      mark.setAttribute('d', i === null || (!mouse && kept_ === i) ? '' : `M${mouse && pointed === id && exact !== null ? exact : X(i)} 14V${H - 18}`);
+      // The held moment keeps its mark while the pointer goes on.
       pin.setAttribute('d', kept_ === null ? '' : `M${X(kept_)} 14V${H - 18}`);
       // Never a second box while a list is open: the two would lie over each other.
       if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (!q && top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
@@ -442,6 +444,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   // Where the finger went down: a drag sideways lists the moment, scrolling does not.
   let down = 0;
   const move = e => {
+    const same = pointed === id;
     pointed = id;
     // By the matrix of the picture, so that no scaling puts it beside the pointer.
     const m = svg.getScreenCTM(); if (!m) return;
@@ -451,7 +454,11 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     if (e.type === 'pointerdown') mouse = e.pointerType === 'mouse';
     if (areas.length && e.type === 'pointermove' && e.pointerType !== 'mouse' && Math.abs(e.clientX - down) > 8) held = { id, t: v.start + i * v.step };
     if (e.type === 'pointermove' && e.pointerType === 'mouse' && held?.id === id && held.follow) held.t = v.start + i * v.step;
-    point(i, true);
+    if (e.type !== 'pointermove') return point(i, true);
+    // A finger on the same point changes nothing; lists are slow to rebuild.
+    if (!mouse && same && i === cursor) return;
+    moved_to = i;
+    frame ||= requestAnimationFrame(() => { frame = 0; if (pointed) point(moved_to, true) });
   };
   // With the mouse the first click opens the list, which follows; the next
   // holds the moment, another lets it follow again. A finger keeps the moment
@@ -479,6 +486,8 @@ const ranking = v => {
 };
 // Where the pointer is within its chart, in the units of that picture.
 let exact = null;
+// The next drawing of a moving pointer.
+let frame = 0, moved_to = null;
 // Whether the last press on a chart was made with a mouse.
 let mouse = false;
 const point = (i, moved) => { if (i === cursor && show === 'total' && !moved) return; const v = view(); cursor = i ?? (v ? heldAt(v) : null); for (const d of drawn) d(cursor); if (v) ranking(v) };
@@ -579,7 +588,7 @@ $('rescharts').addEventListener('click', e => {
 $('bigrange').addEventListener('click', () => { load(); address() });
 try { $('scale').value = localStorage.getItem('axiom-scale') === 'full' ? 'full' : 'fit' } catch { $('scale').value = 'fit' }
 $('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value); paint() });
-try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'off' ? 'off' : 'on' } catch { $('peaks').value = 'on' }
+try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'on' ? 'on' : 'off' } catch { $('peaks').value = 'off' }
 $('peaks').addEventListener('change', e => { keep('axiom-peaks', e.target.value); paint() });
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
 $('bigshut').addEventListener('click', () => $('bigdlg').close());

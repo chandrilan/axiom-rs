@@ -9,8 +9,16 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Backup disk of the Pi:** the Pi tells the server how much is used and free after each new copy. "Storage" shows it with the same forecast as the other disks, and the night warns before it is full. Needs this version on both machines; the line appears after the first new copy.
 - **The Pi follows the server more reliably:** it installs exactly the server's version (`axiom self-update --version X.Y.Z`), tries again after an hour instead of six, finishes a `setup` that did not get through, and alerts from the third failed try.
 
+### Changed
+
+- **Cockpit:** the start page is chosen for all devices (within a minute, with the second lock). "Percent scale" and "Peak line" moved from "View" to "⋯" on "Resources"; the peak line is hidden unless chosen. "Network" per container says that this is traffic inside Docker, not the upload. The chart under "Storage" says day and value under the pointer or finger.
+- **Messages** no longer end with a link into the cockpit.
+- `sudo axiom web update` at a terminal says how long each part took.
+
 ### Fixed
 
+- **Forecast:** what had been added shortly before a cleanup no longer counts as growth; a disk emptier than before is not forecast to fill up.
+- **Cockpit on a phone:** moving a finger over a chart shows one line, not two, and lags less.
 - **Cockpit:** "Waiting for disks" and "Files kept in RAM" are measured every 5 s like the lines beside them and no longer end earlier.
 - **Pools:** a disk behind `dm-multipath` shows its size, temperature and role instead of "–".
 

@@ -80,7 +80,8 @@ pub struct Outlook {
 
 /// The changes of `name` and its free bytes now. A cleanup (used space fell
 /// by more than 10 %) or a disk swap (the total size changed by more than
-/// 5 %) is a step and no growth: it is left out, what came before stays.
+/// 5 %) is a step and no growth: it is left out, what came before stays; a
+/// cleanup also takes back what had been added shortly before it.
 fn changes(history: &History, name: &str) -> Option<(Vec<Change>, i64)> {
     let events = history
         .events(&Query {
@@ -103,11 +104,16 @@ fn changes(history: &History, name: &str) -> Option<(Vec<Change>, i64)> {
         };
         if let Some((time, before, was_free)) = last {
             #[allow(clippy::cast_precision_loss)]
-            let step = {
+            let (swapped, cleaned) = {
                 let (total, was) = ((used + free) as f64, (before + was_free) as f64);
-                (used as f64) < (before as f64) * 0.9 || total > was * 1.05 || total < was * 0.95
+                (
+                    total > was * 1.05 || total < was * 0.95,
+                    (used as f64) < (before as f64) * 0.9,
+                )
             };
-            if !step && event.time > time {
+            if cleaned && !swapped {
+                forecast::take_back(&mut found, event.time, before - used);
+            } else if !swapped && event.time > time {
                 found.push(Change {
                     end: event.time,
                     seconds: event.time - time,
@@ -330,6 +336,18 @@ mod tests {
             surge.days.unwrap() < 100 && surge.days < calm.days,
             "{surge:?}"
         );
+    }
+
+    #[test]
+    fn what_came_and_went_again_is_no_growth() {
+        // Server 2026-12-28: emptier than 19 days before, yet "full in 107 days".
+        let (_dir, history) = open();
+        for (day, used) in [(19, 6500), (9, 6500), (6, 7100), (5, 6200), (0, 5900)] {
+            mnt(&history, NOW - day * DAY, "raid", used, 10_000 - used);
+        }
+        let seen = storage_outlook(&history, NOW, "raid").unwrap();
+        assert!(seen.per_day <= 0, "{}", seen.per_day);
+        assert_eq!(seen.days, None);
     }
 
     #[test]

@@ -40,6 +40,30 @@ fn name(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
+/// The pages one of which can be the start page.
+const PAGES: [&str; 8] = [
+    "live",
+    "resources",
+    "services",
+    "traffic",
+    "storage",
+    "backup",
+    "security",
+    "system",
+];
+
+/// Where the start page chosen for all browsers is kept.
+fn start_file(paths: &Paths) -> PathBuf {
+    paths.state_dir().join("web-start")
+}
+
+#[must_use]
+pub fn start_page(paths: &Paths) -> Option<String> {
+    let text = fs::read_to_string(start_file(paths)).ok()?;
+    let page = text.trim();
+    PAGES.contains(&page).then(|| page.to_owned())
+}
+
 /// `HH:MM`.
 fn time(text: &str) -> Option<jiff::civil::Time> {
     (text.len() == 5)
@@ -54,7 +78,7 @@ impl Wish {
     pub fn acts(&self) -> bool {
         !matches!(
             self.what.as_str(),
-            "pause" | "release" | "accept" | "mute" | "unmute" | "dismiss"
+            "pause" | "release" | "accept" | "mute" | "unmute" | "dismiss" | "startpage"
         )
     }
 
@@ -72,6 +96,7 @@ impl Wish {
                 name(&self.key) && !["aio", "services", "all"].contains(&self.key.as_str())
             }
             "job" => name(&self.key),
+            "startpage" => PAGES.contains(&self.key.as_str()),
             "reboot" => self.key.is_empty() || self.key == "off" || time(&self.key).is_some(),
             _ => false,
         }
@@ -229,6 +254,15 @@ pub fn apply(env: &Env<'_>) {
         let Some(wish) = wish else {
             continue;
         };
+        // A choice of looks: no message and no line in the history.
+        if wish.what == "startpage" {
+            if crate::fsutil::write_atomic(&start_file(env.paths), wish.key.as_bytes(), 0o600)
+                .is_err()
+            {
+                env.logger.warn("The start page could not be kept.");
+            }
+            continue;
+        }
         match perform(env, &wish) {
             Ok(text) => {
                 if let Some(history) = env.history {

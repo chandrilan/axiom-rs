@@ -14,6 +14,33 @@
 use serde::{Deserialize, Serialize};
 
 const DAY: f64 = 86_400.0;
+/// What rose this shortly before a drop was only there for a while.
+const PASSING: i64 = 14 * 86_400;
+
+/// A drop left out as a cleanup first takes back what had been added shortly
+/// before it, newest first: otherwise a file that came and went would count as
+/// growth, and a disk emptier than before would be forecast to fill up. Only
+/// what rose above the usual (middle) pace is taken back, so that steady
+/// growth between two cleanups stays.
+pub(crate) fn take_back(changes: &mut [Change], now: i64, mut bytes: i64) {
+    let pace = |c: &Change| c.bytes.max(0).saturating_mul(86_400) / c.seconds.max(1);
+    let mut paces: Vec<i64> = changes.iter().map(pace).collect();
+    paces.sort_unstable();
+    let usual = paces
+        .get(paces.len().saturating_sub(1) / 2)
+        .copied()
+        .unwrap_or(0);
+    for change in changes.iter_mut().rev() {
+        if bytes <= 0 || change.end < now - PASSING {
+            break;
+        }
+        let above = change.bytes - usual.saturating_mul(change.seconds) / 86_400;
+        let back = above.clamp(0, bytes);
+        change.bytes -= back;
+        bytes -= back;
+    }
+}
+
 /// The half-lives tried, in days; the second one is the usual.
 const HALF_LIVES: [u16; 4] = [30, 90, 180, 365];
 const USUAL: usize = 1;
@@ -416,19 +443,21 @@ fn way(changes: &[Change], now: i64, free: i64, method: Method) -> Way {
 /// with less than 2 days of data. No replay: the way in use is chosen for
 /// the disk as a whole.
 pub(crate) fn per_day(points: &[(i64, i64)]) -> Option<[i64; 3]> {
-    let changes: Vec<Change> = points
-        .windows(2)
-        .filter_map(|pair| {
-            let ((from, was), (end, is)) = (pair[0], pair[1]);
-            #[allow(clippy::cast_precision_loss)]
-            let cleanup = (is as f64) < was as f64 * 0.9;
-            (end > from && !cleanup).then_some(Change {
+    let mut changes: Vec<Change> = Vec::new();
+    for pair in points.windows(2) {
+        let ((from, was), (end, is)) = (pair[0], pair[1]);
+        #[allow(clippy::cast_precision_loss)]
+        let cleanup = (is as f64) < was as f64 * 0.9;
+        if cleanup {
+            take_back(&mut changes, end, was - is);
+        } else if end > from {
+            changes.push(Change {
                 end,
                 seconds: end - from,
                 bytes: is - was,
-            })
-        })
-        .collect();
+            });
+        }
+    }
     if span(&changes) < 2 * 86_400 {
         return None;
     }

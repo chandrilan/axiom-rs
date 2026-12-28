@@ -614,7 +614,21 @@ const storage = () => {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
     const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), left = fullIn(id), v1 = left === null ? null : Math.min(100, e[1] + (100 - e[1]) * span * .4 / 86400 / Math.max(1, left));
+    c.onpointermove = c.onpointerdown = null;
     c.replaceChildren(...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? 'var(--bad)' : 'var(--rule)' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: 'var(--line1)', 'stroke-width': 2.5 }), ...(v1 === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(v1)}`, stroke: 'var(--line1)', 'stroke-width': 2, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round' })]), s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: 'var(--foam)' }), s('text', { x: 38, y: H - 6 }, date(t0)), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': 'middle' }, 'today'));
+    // Under the pointer or finger: the day and how full, measured or forecast.
+    const mark = s('path', { class: 'cursor' }), said = s('text', { x: w, y: 12, 'text-anchor': 'end' });
+    c.append(mark, said);
+    const bytes = (D.growth[GROW[id]] || []).map(x => x[2]);
+    c.onpointermove = c.onpointerdown = ev => {
+      const m = c.getScreenCTM(); if (!m) return;
+      const t = t0 + (Math.max(38, Math.min(w - 6, (ev.clientX - m.e) / m.a)) - 38) / (w - 44) * (t1 - t0);
+      const ahead = v1 !== null && t > e[0];
+      const i = p.reduce((best, q, n) => Math.abs(q[0] - t) < Math.abs(p[best][0] - t) ? n : best, 0);
+      const at = ahead ? t : p[i][0], v = ahead ? e[1] + (v1 - e[1]) * (t - e[0]) / (t1 - e[0]) : p[i][1];
+      mark.setAttribute('d', `M${X(at)} 16V${H - 28}`);
+      said.textContent = `${date(at)} · ${Math.round(v)} %` + (ahead ? ' · ' + tr('forecast') : ' · ' + size(bytes[i]));
+    };
   }
 };
 // ---- since the beginning
@@ -672,10 +686,20 @@ const pages = open => { document.querySelector('header').classList.toggle('open'
 $('navbtn').addEventListener('click', () => pages(!document.querySelector('header').classList.contains('open')));
 document.querySelector('nav').addEventListener('click', e => { if (e.target.closest('a')) pages(false) });
 addEventListener('keydown', e => { if (e.key === 'Escape') pages(false) });
-// The page that opens without one in the address, of this browser (V-434).
+// The page that opens without one in the address (V-434): one for all devices,
+// this browser keeps a copy to open it before the data is there.
 for (const a of document.querySelectorAll('nav a')) $('start').append(h('option', { value: a.hash.slice(1) }, a.textContent));
 try { $('start').value = localStorage.getItem('axiom-start') || 'live' } catch { $('start').value = 'live' }
-$('start').addEventListener('change', e => { try { localStorage.setItem('axiom-start', e.target.value) } catch { /* then only until the page is closed */ } });
+// What was chosen here and AXIOM has not taken over yet.
+let chosenStart = null;
+$('start').addEventListener('change', e => {
+  chosenStart = e.target.value; keep('axiom-start', chosenStart);
+  if (D?.gate) fetch('/gate/wish', { method: 'POST', body: JSON.stringify({ what: 'startpage', key: chosenStart }), redirect: 'error', cache: 'no-store' }).catch(() => { /* kept here only */ });
+});
+const startPage = () => {
+  if (D.start === chosenStart) chosenStart = null;
+  if (D.start && !chosenStart) { $('start').value = D.start; keep('axiom-start', D.start) }
+};
 const show = () => {
   // #live/nextcloud opens the overview with this service.
   const [asked, id] = location.hash.slice(1).split('/'), v = OLD[asked] || asked || $('start').value; view = VIEWS.includes(v) ? v : 'live';
@@ -686,7 +710,7 @@ const show = () => {
 const go = (v, stay) => { if (view !== v) { history.pushState(null, '', '#' + v); show() } if (!stay) scrollTo(0, 0) };
 addEventListener('hashchange', () => { show(); scrollTo(0, 0) });
 addEventListener('popstate', show);
-const render = () => { shape(); nights(); show() };
+const render = () => { startPage(); shape(); nights(); show() };
 try { hide = localStorage.getItem('axiom-hide') === '1'; cockpit = localStorage.getItem('axiom-cockpit') === '1' } catch { /* no storage */ }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !D) return; const d = b.dataset;

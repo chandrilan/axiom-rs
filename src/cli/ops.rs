@@ -106,7 +106,7 @@ pub(super) fn notifier<'a>(
     http: &'a UreqHttp,
     facts: &crate::record::Facts,
 ) -> Result<Notifier<'a>> {
-    let mut notifier = Notifier::new(
+    let notifier = Notifier::new(
         NotifySettings::from_config(&services.config)?,
         http,
         &services.runner,
@@ -120,9 +120,6 @@ pub(super) fn notifier<'a>(
         let database = paths.history_db();
         move |level, subject, channel| crate::sent::record(&database, level, subject, channel)
     });
-    if let Some(link) = crate::web::link::into(paths) {
-        notifier = notifier.with_link(link);
-    }
     if !facts.active() {
         return Ok(notifier);
     }
