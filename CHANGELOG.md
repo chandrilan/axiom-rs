@@ -24,6 +24,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **Scheduled jobs:** a process that a run leaves behind no longer blocks all later runs of the job (on a Pi no copy was fetched for 33 h after a self-update). Every start has a systemd scope of its own name.
 
+### Docs
+
+- **New:** concepts, every run step by step with flowcharts, a generated command list and cockpit pictures; long table cells are split up.
+
 ## 0.41.0 (2026-12-28)
 
 ### Before the update

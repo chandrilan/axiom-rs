@@ -843,4 +843,47 @@ mod tests {
         // The other commands of the group stay with the Pi.
         assert!(refusal(&["storage", "pull"], server).is_some());
     }
+
+    /// `docs/commands.md`: the same table as the help, for reading in the
+    /// repository.
+    fn markdown() -> String {
+        let cell = |text: &str| text.replace('|', "\\|");
+        let mut out = "# Commands\n\n<!-- Generated from src/cli/help.rs: do not edit. \
+Renew with `AXIOM_BLESS=1 cargo test --lib the_command_list`. -->\n\n\
+The same as `axiom help`. `--dry-run` shows the plan and changes nothing. \
+What the runs do step by step: [runs.md](runs.md).\n"
+            .to_owned();
+        for group in GROUPS {
+            let _ = writeln!(out, "\n## {group}");
+            for command in COMMANDS.iter().filter(|c| c.group == group) {
+                let note = match command.kind {
+                    Kind::Normal => "",
+                    Kind::Internal => ", started by AXIOM itself",
+                };
+                let _ = writeln!(
+                    out,
+                    "\n### `axiom {}`\n\n{} ({}{note})\n\n| Command | Does |\n|---|---|",
+                    command.name, command.summary, command.machine
+                );
+                for (args, what) in command.usage {
+                    let left = format!("axiom {} {args}", command.name);
+                    let _ = writeln!(out, "| `{}` | {} |", cell(left.trim_end()), cell(what));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_command_list_in_docs_is_current() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/commands.md");
+        if std::env::var_os("AXIOM_BLESS").is_some() {
+            std::fs::write(&file, markdown()).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(file).unwrap(),
+            markdown(),
+            "run: AXIOM_BLESS=1 cargo test --lib the_command_list"
+        );
+    }
 }
