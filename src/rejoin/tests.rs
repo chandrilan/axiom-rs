@@ -527,3 +527,16 @@ fn a_file_system_the_kernel_still_holds_is_reported_with_its_holder() {
         failed.error.message()
     );
 }
+
+/// 2026-12-28 (V-505): the tick started balance and scrub while a rejoin by
+/// hand still restored the services.
+#[test]
+fn only_one_run_works_on_a_file_system_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let locks = Locks::open(dir.path().join("locks")).unwrap();
+    let first = claim(&locks, UUID).unwrap();
+    assert!(first.is_some());
+    assert!(claim(&locks, UUID).unwrap().is_none());
+    drop(first);
+    assert!(claim(&locks, UUID).unwrap().is_some());
+}

@@ -385,6 +385,7 @@ fn mount_missing(
 }
 
 /// `axiom storage rejoin [--dry-run]` (V-379).
+#[allow(clippy::too_many_lines)]
 fn rejoin(
     services: &super::Services,
     paths: &Paths,
@@ -435,7 +436,26 @@ fn rejoin(
                 say("Containers that a rejoin stopped could not be started yet.");
             }
             let mut code = 0;
-            for (fs, step) in job.look(chosen)? {
+            for (fs, mut step) in job.look(chosen)? {
+                // Held to the end of this file system's turn.
+                let _claimed = if matches!(step, Step::Rejoin(_) | Step::Check) {
+                    let Some(claim) = crate::rejoin::claim(&locks, &fs.uuid)? else {
+                        say(&format!(
+                            "{}: another rejoin run is at work on it; nothing to do here.",
+                            fs.mount
+                        ));
+                        continue;
+                    };
+                    // The other one may just have finished.
+                    step = job
+                        .look(chosen)?
+                        .into_iter()
+                        .find(|(f, _)| *f == fs)
+                        .map_or(Step::Nothing, |(_, s)| s);
+                    Some(claim)
+                } else {
+                    None
+                };
                 let ready = match step {
                     Step::Nothing => false,
                     Step::Wait(why) => {

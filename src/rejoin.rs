@@ -277,6 +277,24 @@ impl Memory {
     }
 }
 
+/// V-505: one run at a time works on a file system, from the rejoin to the
+/// end of its scrub. `None`: another one does.
+///
+/// # Errors
+/// Fails if the lock file cannot be opened.
+pub fn claim(locks: &Locks, uuid: &str) -> Result<Option<crate::lock::Lock>> {
+    let short: String = uuid
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    locks.acquire(
+        &format!("btrfs-rejoin-{short}"),
+        Mode::Exclusive,
+        Duration::ZERO,
+    )
+}
+
 /// What a run has to do with one file system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {

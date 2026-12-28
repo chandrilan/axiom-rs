@@ -734,7 +734,11 @@ impl Recovery<'_> {
                 names
             };
             for service in names {
-                if !running.contains(&service) {
+                // V-504: without a recorded state a one-shot service is
+                // expected too; having done its work, it is fine.
+                if !running.contains(&service)
+                    && (wanted.is_some() || !self.ran_to_its_end(file, &service))
+                {
                     logger.warn(&format!(
                         "Service {service} in {file} is not running after recovery."
                     ));
@@ -743,6 +747,42 @@ impl Recovery<'_> {
             }
         }
         true
+    }
+
+    /// Whether `service` is a one-shot that ended well: its container exited
+    /// with status 0 and Compose is not told to restart it. Every doubt is no.
+    fn ran_to_its_end(&self, file: &str, service: &str) -> bool {
+        let limit = Duration::from_secs(30);
+        let json = |args: &[&str]| {
+            let out = self.command(limit, args);
+            out.success().then_some(out.stdout)
+        };
+        let Some(ps) = json(&[
+            "compose", "-f", file, "ps", "-a", "--format", "json", service,
+        ]) else {
+            return false;
+        };
+        // One object per line, or one list (older Compose).
+        let containers: Vec<serde_json::Value> = serde_json::from_str(ps.trim())
+            .ok()
+            .and_then(|v: serde_json::Value| v.as_array().cloned())
+            .unwrap_or_else(|| {
+                ps.lines()
+                    .filter_map(|l| serde_json::from_str(l).ok())
+                    .collect()
+            });
+        let ended = !containers.is_empty()
+            && containers
+                .iter()
+                .all(|c| c["State"] == "exited" && c["ExitCode"] == 0);
+        ended
+            && json(&["compose", "-f", file, "config", "--format", "json"])
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .is_some_and(|config| {
+                    let restart = &config["services"][service]["restart"];
+                    config["services"][service].is_object()
+                        && (restart.is_null() || restart == "no")
+                })
     }
 
     /// Mounts, AIO health and the started services.

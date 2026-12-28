@@ -12,6 +12,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Fixed
 
 - **Web:** the running night names the phases of Nextcloud and its app step, and says "longer than usual" instead of an end time once a step is overdue.
+- **Recovery:** after a boot without a recorded service state a one-shot service that ended with status 0 no longer fails the check (V-504).
+- **Storage:** a second `storage rejoin` leaves a file system alone while one is at work on it (V-505).
 
 ## 0.35.3 (2026-12-28)
 

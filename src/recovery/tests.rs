@@ -1215,3 +1215,29 @@ fn a_recorded_service_the_file_does_not_define_is_named_and_the_others_are_resto
         rig.sent()
     );
 }
+
+/// 2026-12-28 (V-504): an install helper that ends with status 0 made the
+/// fallback recovery fail and keep the run marker.
+#[test]
+fn a_one_shot_that_ended_well_does_not_fail_the_fallback_recovery() {
+    for (restart, code, fine) in [
+        ("\"no\"", 0, true),
+        ("\"no\"", 1, false),
+        ("\"always\"", 0, false),
+    ] {
+        let rig = rig();
+        rig.record_boot(OLD_BOOT);
+        idle_routes(&rig.bench.runner);
+        mounts_ok(&rig);
+        compose_ok(&rig, "web\n");
+        rig.bench.route(
+            &format!("docker compose -f {FILE} ps -a --format json db"),
+            &format!("{{\"Service\":\"db\",\"State\":\"exited\",\"ExitCode\":{code}}}\n"),
+        );
+        rig.bench.route(
+            &format!("docker compose -f {FILE} config --format json"),
+            &format!("{{\"services\":{{\"db\":{{\"restart\":{restart}}}}}}}"),
+        );
+        assert_eq!(rig.run(false).is_ok(), fine, "{restart} {code}");
+    }
+}
