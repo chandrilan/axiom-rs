@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.35.0 (2026-12-28)
+
 ### New
 
 - **Restore:** `axiom restore nextcloud` puts Nextcloud AIO back by itself, with AIO's own restore container (V-411).
