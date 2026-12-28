@@ -12,6 +12,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 |----|------|------|----------|--------|--------|
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
+| V-539 | Way of implementation | Web | **Slow parts less often:** the databases and the comparisons of the traffic page (slowest paths, errors, guests) are made every 5 minutes, not every minute. Live values, logs and new requests stay as they are. | Processor time of the cockpit job; these hardly move within minutes. | proposed |
 
 ## Later
 

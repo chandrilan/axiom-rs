@@ -236,6 +236,10 @@ impl Gate {
         let part = folder.join(format!(".{name}"));
         fs::write(&part, serde_json::json!(wish).to_string())?;
         fs::rename(&part, folder.join(format!("{name}")))?;
+        // Done at once, not with the next run of the minute.
+        if let Some(run) = folder.parent() {
+            fs::write(run.join(crate::web::WAKE), "")?;
+        }
         Ok(Answer::empty(202))
     }
 
