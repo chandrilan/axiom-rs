@@ -10,7 +10,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-530 | Other behaviour | Web / Resources | **"Resources" shows the main charts, the related ones behind "Details":** in this order processor (waiting, load), RAM (swap), network (requests, slowest answers), disks (busy, time per access, queue depth, I/O time, all disks together), space used, temperature (sensors, fans); a button opens the related charts in a window over the page. A quiet link leads to all charts at once, ordered by these areas. | 18 charts below one another, in the order they were added. 2026-12-28: chosen by the operator from three designs; arranging the charts oneself is not wanted for now. | approved |
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 

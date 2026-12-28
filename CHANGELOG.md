@@ -18,6 +18,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **"Resources" shows one chart per area** (V-530): processor, RAM, network, disks, space used, temperature; the related ones open behind "Details", and "All charts at once" at the bottom lays them all out by area.
 - **`config.toml` is kept in order by topic** (V-511): each setting stands below the heading of its group with the comments above it; the lines "added by AXIOM …" go. Values and own comments stay, tables are not touched; the file as it was is kept as `config.toml.before-order`.
 - **Removed:** `[updates] ignore_units` (V-495): only Docker, containerd and the mounts of the services hold the updates up anyway.
 - **Daily snapshots:** the mounted folder itself is named after it (`home`, `root` for `/`), not `top` (V-506).

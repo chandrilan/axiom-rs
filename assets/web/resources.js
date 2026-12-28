@@ -30,6 +30,19 @@ const CHARTS = [
   ['req', 'Requests', v => num(Math.round(v)), [['req', 'Requests', '--traffic'], ['req.bad', 'Failed', '--bad']]],
   ['slow', 'Slowest 5 % of answers', v => num(Math.round(v)) + ' ms', [['req.slow', 'Slowest 5 % of answers', '--needs']]],
 ];
+// The page shows one chart of each area (V-530); what belongs to it opens
+// behind "Details". "All charts" lays every one out, by area. Under a split by
+// container the disks are the chart of all of them, which can be split.
+const AREAS = [
+  ['Processor', 'cpu', ['psi', 'load']],
+  ['RAM', 'mem', ['swap']],
+  ['Network', 'net', ['req', 'slow']],
+  ['Disks', 'volio', ['busy', 'wait', 'queue', 'iotime', 'disk']],
+  ['Space used', 'use', []],
+  ['Temperature', 'temp', ['sensors', 'fans']],
+];
+const areas_of = () => show === 'total' ? AREAS : AREAS.map(a => a[1] === 'volio' ? [a[0], 'disk', ['volio', ...a[2].filter(x => x !== 'disk')]] : a);
+let every_chart = false, detail = '';
 // What a chart shows, behind its question mark.
 const HELP = {
   cpu: 'How much of all processor cores is at work. "Waiting for disks" is time in which a core had nothing to do but wait for a disk.',
@@ -506,13 +519,23 @@ const paint = () => {
   // A listed moment that left the range takes its list along.
   if (held && heldAt(v) === null) { held = null; every = false }
   if (held && !pointed) cursor = heldAt(v);
-  const made = CHARTS.map(c => chart(v, c)).filter(Boolean);
-  put('rescharts', made.map(c => c.box));
-  // The one or two charts shown large are drawn a second time.
+  const built = new Map(CHARTS.map(c => [c[0], chart(v, c)]).filter(x => x[1]));
+  const areas = areas_of(), made = [];
+  const take = id => { const c = built.get(id); if (c) made.push(c); return c?.box };
+  const kids = every_chart
+    ? areas.flatMap(([name, main, more]) => { const boxes = [main, ...more].map(take).filter(Boolean); return boxes.length ? [h('h3', { class: 'rarea' }, tr(name)), ...boxes] : [] })
+    : areas.map(([, main, more]) => {
+      const box = take(main);
+      if (box && more.some(id => built.has(id))) box.append(h('button', { class: 'rmore', 'data-detail': main, 'data-k': 'detail:' + main }, tr('Details') + ' ›'));
+      return box;
+    });
+  put('rescharts', kids.filter(Boolean), h('button', { class: 'rswitch', 'data-every': '', 'data-k': 'every' }, tr(every_chart ? 'Only the main charts' : 'All charts at once')));
+  // The charts shown large are drawn a second time.
   const dialog = $('bigdlg'), large = dialog.open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c)).filter(Boolean) : [];
   if (dialog.open) {
     chips('bigrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0 });
-    const titles = made.length ? CHARTS.filter(c => v.avg && c[0] !== big[0]) : [];
+    $('bigtwo').hidden = !!detail;
+    const titles = CHARTS.filter(c => built.has(c[0]) && c[0] !== big[0]);
     once('bigtwo', JSON.stringify([big, titles.map(c => c[0])]), () => [['', 'No second chart'], ...titles.map(c => [c[0], c[1]])].map(([k, t]) => h('option', { value: k, selected: k === (big[1] || '') ? '' : null }, tr(t))));
     put('bigbody', large.map(c => c.box));
   }
@@ -536,7 +559,15 @@ AX.on('resources', () => { paint(); load() });
 $('resrank').addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if (!b) return; chosen = chosen === b.dataset.r ? '' : b.dataset.r; paint(); address() });
 $('resrange').addEventListener('click', () => { load(); address() });
 for (const id of ['rescharts', 'bigbody']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-help]'); if (b) { if (!asked.delete(b.dataset.help)) asked.add(b.dataset.help); paint() } });
-$('rescharts').addEventListener('click', e => { const b = e.target.closest('button[data-big]'); if (!b) return; big = [b.dataset.big]; $('bigdlg').showModal(); paint() });
+$('rescharts').addEventListener('click', e => {
+  const b = e.target.closest('button[data-big], button[data-detail], button[data-every]'); if (!b) return;
+  if (b.dataset.every !== undefined) { every_chart = !every_chart; paint(); return }
+  detail = b.dataset.detail || '';
+  const area = areas_of().find(a => a[1] === detail);
+  big = area ? [area[1], ...area[2]] : [b.dataset.big];
+  $('bigdlg').classList.toggle('details', !!area);
+  $('bigdlg').showModal(); paint();
+});
 $('bigrange').addEventListener('click', () => { load(); address() });
 try { $('scale').value = localStorage.getItem('axiom-scale') === 'full' ? 'full' : 'fit' } catch { $('scale').value = 'fit' }
 $('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value); paint() });
@@ -544,7 +575,7 @@ try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'off' ? 'off' :
 $('peaks').addEventListener('change', e => { keep('axiom-peaks', e.target.value); paint() });
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
 $('bigshut').addEventListener('click', () => $('bigdlg').close());
-$('bigdlg').addEventListener('close', () => { big = []; put('bigbody'); paint() });
+$('bigdlg').addEventListener('close', () => { big = []; detail = ''; put('bigbody'); paint() });
 $('bigbody').addEventListener('click', e => { if (e.target.closest('button[data-big]')) $('bigdlg').close() });
 // A finger beside the charts takes the list away.
 addEventListener('pointerdown', e => { if (pointed && !e.target.closest?.('.rchart, .rall')) { pointed = ''; point(null) } });
