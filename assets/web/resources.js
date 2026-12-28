@@ -333,10 +333,10 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
   // Of the disks a table (a line each, read and written beside each other).
   const disks = () => {
-    const cell = new Map(shown.map(l => { const value = h('em', {}); values.push(value); return [l[0], h('td', {}, h('i', { css: { background: tone(l[2]) } }), value, near?.boot?.[l[0]] !== undefined && h('small', {}, size(near.boot[l[0]])))] }));
+    const cell = new Map(shown.map(l => { const value = h('em', {}); values.push(value); return [l[0], h('td', {}, h('i', { css: { background: tone(l[2]) } }), value, near?.boot?.[l[0]] !== undefined && h('small', {}, tr(l[0].startsWith('vol.read.') ? 'read in all' : 'written in all') + ' ' + size(near.boot[l[0]])))] }));
     return h('table', { class: 'dlegend' }, h('tr', {}, ['Disk', 'Read', 'Written'].map(x => h('th', {}, tr(x)))),
       [['system', 'System disk'], ['data', 'Data disk'], ['backup', 'Backup disk']].filter(([d]) => cell.has('vol.read.' + d) || cell.has('vol.write.' + d)).map(([d, name]) => h('tr', {}, h('th', {}, tr(name)), cell.get('vol.read.' + d) || h('td'), cell.get('vol.write.' + d) || h('td'))),
-      near?.boot && h('caption', {}, tr('Small below: in all since the start')));
+      near?.boot && h('caption', {}, tr('Small below: moved since the start of the server, not how full the disk is')));
   };
   const legend = !single && !areas.length && id === 'volio' ? disks() : !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
