@@ -256,6 +256,7 @@ A USB disk that drops out comes back under another name, and a mounted Btrfs doe
 5. With the disks unmounted: `sudo systemctl restart multipathd`, then `sudo multipath -ll` shows one mapping per disk.
 6. Use whole disks, without partitions, and only the mappings: `mkfs.btrfs -d raid1 -m raid1 /dev/mapper/NAME-1 /dev/mapper/NAME-2`. An existing Btrfs only has to be mounted anew, nothing on the disks changes.
 7. In `/etc/fstab` with `UUID=` and `nofail`; in `config.toml` `BTRFS_REJOIN = true`.
+8. Where `/etc/smartd.conf` names the disks of the mirror one by one, give each line `-d removable` (besides a `-d sat` it may have), then `sudo systemctl restart smartmontools`. Else `smartd` exits when one disk is missing at boot and watches none; `axiom check` warns.
 
 A disk that was missing at boot is not taken up by the mapping alone: the job `btrfs-rejoin` stops the services for a moment and mounts again. Files with `chattr +C` have no checksum and can stay old on a disk that was away for longer. The monitor reports a USB disk that is used directly although `/etc/multipath.conf` is there.
 

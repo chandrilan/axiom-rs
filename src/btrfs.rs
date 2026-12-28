@@ -148,6 +148,75 @@ pub fn metadata_warnings(runner: &dyn Runner, paths: &Paths, chosen: Option<&str
         .collect()
 }
 
+/// The disks `smartd.conf` names without `-d removable`: `smartd` exits when
+/// one of them is missing at its start.
+fn smartd_required(conf: &str) -> Vec<String> {
+    let mut default = false;
+    let mut found = Vec::new();
+    for line in conf.replace("\\\n", " ").lines() {
+        let line = line.split('#').next().unwrap_or_default();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let removable = words.windows(2).any(|w| w == ["-d", "removable"]);
+        match words.first() {
+            Some(&"DEFAULT") => default = removable,
+            // It takes only what is there, and reads no further.
+            Some(&"DEVICESCAN") => break,
+            Some(device) if !removable && !default => found.push((*device).to_owned()),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The kernel name behind a device file, its links followed.
+fn kernel_name(paths: &Paths, device: &str) -> Option<String> {
+    let file = paths.root().join(device.strip_prefix('/')?);
+    let real = std::fs::canonicalize(file).ok()?;
+    Some(real.file_name()?.to_str()?.to_owned())
+}
+
+/// A disk of a mirror for which `smartd` needs `-d removable` (V-496): else one
+/// missing disk at boot leaves every disk unwatched.
+#[must_use]
+pub fn smartd_warnings(runner: &dyn Runner, paths: &Paths, chosen: Option<&str>) -> Vec<String> {
+    let conf = std::fs::read_to_string(paths.root().join("etc/smartd.conf")).unwrap_or_default();
+    let listed = smartd_required(&conf);
+    if listed.is_empty() {
+        return Vec::new();
+    }
+    let mut disks = Vec::new();
+    for fs in file_systems(runner, chosen).unwrap_or_default() {
+        if !["data", "metadata"]
+            .iter()
+            .any(|kind| profiles(paths, &fs.uuid, kind).iter().any(|p| mirrored(p)))
+        {
+            continue;
+        }
+        for device in members(runner, &fs.mount).unwrap_or_default() {
+            let Some(name) = device.path.as_deref().and_then(|p| kernel_name(paths, p)) else {
+                continue;
+            };
+            // Below a `dm-multipath` mapping is the disk `smartd` watches.
+            let below = paths.root().join("sys/class/block").join(&name);
+            disks.extend(
+                std::fs::read_dir(below.join("slaves"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned()),
+            );
+            disks.push(name);
+        }
+    }
+    listed
+        .iter()
+        .filter(|line| kernel_name(paths, line).is_some_and(|name| disks.contains(&name)))
+        .map(|line| {
+            format!("/etc/smartd.conf lists {line}, a disk of a Btrfs mirror, without \"-d removable\": if it is missing when smartd starts, smartd exits and watches no disk at all. Add \"-d removable\" to its line, then \"sudo systemctl restart smartmontools\".")
+        })
+        .collect()
+}
+
 /// The arguments of `btrfs device stats` with JSON output.
 #[must_use]
 pub fn device_stats_args(mount: &str) -> [&str; 5] {
@@ -570,6 +639,46 @@ mod tests {
         // Two disks are the check of the mirror's.
         stats(&format!("{},{}", device(1), device(2)));
         assert!(warnings().is_empty());
+    }
+
+    #[test]
+    fn a_mirror_disk_smartd_insists_on_is_warned_about() {
+        let bench = Bench::new();
+        bench.route(
+            "findmnt -J -l -t btrfs -o TARGET,UUID",
+            r#"{"filesystems":[{"target":"/srv","uuid":"a"}]}"#,
+        );
+        let device = |name: &str, id: u32| {
+            format!(
+                r#"{{"device":"/dev/{name}","devid":{id},"write_io_errs":0,"read_io_errs":0,"flush_io_errs":0,"corruption_errs":0,"generation_errs":0}}"#
+            )
+        };
+        bench.route(
+            "btrfs --format json device stats /srv",
+            &format!(
+                r#"{{"__header":{{"version":"1"}},"device-stats":[{},{}]}}"#,
+                device("dm-0", 1),
+                device("sdc", 2)
+            ),
+        );
+        bench.write("sys/fs/btrfs/a/allocation/data/raid1/total_bytes", "1");
+        for file in ["dev/dm-0", "dev/sdb", "dev/sdc", "dev/sdd"] {
+            bench.write(file, "");
+        }
+        bench.write("sys/class/block/dm-0/slaves/sdb", "");
+        let warnings = |conf: &str| {
+            bench.write("etc/smartd.conf", conf);
+            smartd_warnings(bench.runner.as_ref(), &bench.paths, None)
+        };
+        // The disk below a mapping and a disk used directly; another disk not.
+        let found = warnings("# /dev/sdc -a\n/dev/sdb -a \\\n  -d sat\n/dev/sdc -a\n/dev/sdd -a\n");
+        assert_eq!(found.len(), 2);
+        assert!(found[0].contains("/dev/sdb,") && found[1].contains("/dev/sdc,"));
+        assert!(
+            warnings("/dev/sdb -d sat -d removable\nDEFAULT -d removable\n/dev/sdc -a\n")
+                .is_empty()
+        );
+        assert!(warnings("DEVICESCAN -a\n/dev/sdc -a\n").is_empty());
     }
 
     fn warnings(root: &str, home: Option<&str>) -> Vec<String> {

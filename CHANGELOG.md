@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
+- **CLI:** `axiom check` warns when `smartd.conf` lists a disk of a Btrfs mirror without `-d removable` (V-496).
 - **CLI:** `axiom reboot now` and `axiom poweroff` stop AIO and the services cleanly and note the restart as wanted (V-494).
 - **Messages:** what went out only by e-mail or ntfy because Matrix was not reachable is handed on to Matrix when it is back, with the time it was sent.
 - **Web:** `axiom maintenance on|off` sets the maintenance page by hand, also in front of running services (V-415).
