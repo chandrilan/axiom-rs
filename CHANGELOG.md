@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.40.0 (2026-12-28)
+
+### Before the update
+
+- Nothing to do. `self-update` installs the new unit `axiom-look.path` by itself.
+
 ### New
 
 - **Home screen app:** a long press offers "Resources", "Storage" and "Backup"; an icon that Android can cut to its shape (V-538). An already installed app takes it over after a while or when installed again.
