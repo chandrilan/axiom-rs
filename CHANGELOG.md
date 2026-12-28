@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.42.0 (2026-12-29)
+
+### Before the update
+
+- Nothing to do. A Pi whose scheduled jobs are stuck: `sudo systemctl stop axiom-job-storage-pull.scope` there.
+
 ### New
 
 - **Monitor:** a warning when the Pi has not asked the server for 12 hours (`offsite:silent`, V-547).
