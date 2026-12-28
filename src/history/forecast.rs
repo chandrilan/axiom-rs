@@ -269,6 +269,12 @@ fn actual(changes: &[Change], known: usize, days: usize) -> Option<f64> {
 
 /// How far a forecast was off. Too little growth said counts double: a disk
 /// that is full sooner than announced is the worse surprise.
+///
+/// The bias this brings, on purpose: the best score no longer goes to the
+/// number that is right in the middle case, but to one that growth stays
+/// below in two of three cases. Ways that say the middle case (simulation,
+/// Theil-Sen) look worse than they are next to one that says more, such as
+/// the average with its surge.
 fn miss(said: f64, came: f64) -> f64 {
     if came > said {
         2.0 * (came - said)

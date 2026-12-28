@@ -597,7 +597,7 @@ const storage = () => {
       h('p', { class: 'dim' }, h('b', {}, tr('Theil-Sen')), ' ', tr('For comparison only, never chosen: the pace between every two nights a week or more apart, and of all these the middle one. Single jumps hardly move it, but growth that comes rarely can look like a jump to it, then it says too little.')),
       h('p', {}, tr('Every night AXIOM looks back at what each would have said and compares it with what really came. The simulation is used only when it was clearly closer.'))),
     fold('ways:' + d.id, 'ways', tr('Compare the ways'), compare(d.ways),
-      h('p', { class: 'dim' }, tr('"Missed by": how far off the replayed forecasts for 7 and 30 days were, on average; too little growth counts double. "Held": how often the disk did not grow more than the careful bound said.'))),
+      h('p', { class: 'dim' }, tr('"Missed by": how far off the replayed forecasts for 7 and 30 days were, on average; too little growth counts double, so a careful way scores better than one that only hits the middle. "Held": how often the disk did not grow more than the careful bound said.'))),
   ];
   put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + forecast(d) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : ''), d.ways && h('small', { class: 'way' }, tr`Forecast: ${tr(WAYS[d.ways.all[d.ways.used].method])}`)), ways(d), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
   for (const c of document.querySelectorAll('.chart')) {
