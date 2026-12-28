@@ -22,11 +22,40 @@ env:
   # Without debug information `target` is a fraction of the size.
   CARGO_PROFILE_DEV_DEBUG: "0"
 
-# Only `publish` may write (V-371): the other jobs run foreign code.
+# Only `tag`, `publish` and `untag` may write (V-371): the other jobs run
+# foreign code.
 permissions:
   contents: read
 
+# Two runs would fight over the tag.
+concurrency:
+  group: release
+
 jobs:
+  # V-490: the tag is made now, while the commit is the head of `main`. Once
+  # workflow files changed there, the token of the run may no longer tag this
+  # commit, and publishing would fail after the tests (HTTP 403).
+  tag:
+    permissions:
+      contents: write
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    outputs:
+      made: ${{ steps.tag.outputs.made }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Not a version: $VERSION" >&2; exit 1; }
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "The release v$VERSION exists already" >&2; exit 1; fi
+          # A tag without a release is left over from a run that died.
+          gh api -X DELETE "repos/$GH_REPO/git/refs/tags/v$VERSION" >/dev/null 2>&1 || true
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" >/dev/null
+          echo "made=true" >> "$GITHUB_OUTPUT"
+
   verify:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -146,10 +175,11 @@ jobs:
     uses: ./.github/workflows/real-tests.yml
 
   publish:
-    needs: [verify, build, proven, scenarios]
+    needs: [tag, verify, build, proven, scenarios]
     # A skipped job would skip this one too: say what must have happened.
     if: >-
-      !cancelled() && needs.verify.result == 'success' && needs.build.result == 'success'
+      !cancelled() && needs.tag.result == 'success'
+      && needs.verify.result == 'success' && needs.build.result == 'success'
       && needs.proven.result == 'success'
       && (needs.scenarios.result == 'success' || needs.proven.outputs.again == 'false')
     permissions:
@@ -192,4 +222,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "AXIOM $VERSION" --notes-file notes.md
+        run: gh release create "v$VERSION" dist/* --verify-tag --title "AXIOM $VERSION" --notes-file notes.md
+
+  # A run that published nothing leaves no tag behind.
+  untag:
+    needs: [tag, publish]
+    if: always() && needs.tag.outputs.made == 'true' && needs.publish.result != 'success'
+    permissions:
+      contents: write
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release view "v$VERSION" >/dev/null 2>&1 || gh api -X DELETE "repos/$GH_REPO/git/refs/tags/v$VERSION"
