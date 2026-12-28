@@ -13,7 +13,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-495 | Removal | Updates / Config | **`[updates] ignore_units` goes:** since V-491 only Docker, containerd and the mounts under the services' paths hold the updates up, so there is hardly anything left that one would want to ignore. `config sync` removes the setting. | One special switch less (CLAUDE.md rule 9). | open |
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
-| V-497 | New | AIO / Restore | **Before `axiom restore nextcloud`, keep a snapshot of the current volumes and data directory** (Btrfs, as for the kept snapshots of V-450): a restore of the wrong archive can then be undone. | The restore replaces data and database; whoever picks the wrong archive loses what was written since. | open |
 
 ## Later
 

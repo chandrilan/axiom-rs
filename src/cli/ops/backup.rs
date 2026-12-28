@@ -203,7 +203,7 @@ pub(in crate::cli) fn restore_nextcloud(
     let archive = crate::restore::aio_archive(services.runner.as_ref(), &settings, wanted)?;
     let _ = writeln!(
         out,
-        "Nextcloud's data, database and settings are replaced by the state of {archive}; what was written since is lost.\nType 'restore' to go on:"
+        "Nextcloud's data, database and settings are replaced by the state of {archive}; what was written since is lost. On Btrfs the state of now is kept as a snapshot for at least 3 days.\nType 'restore' to go on:"
     );
     let _ = out.flush();
     let mut answer = String::new();

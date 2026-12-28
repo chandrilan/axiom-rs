@@ -6,7 +6,9 @@
 //! the documented way back.
 
 use super::{Control, Held, MASTER, SHORT};
+use crate::aio::kept;
 use crate::exec::{Command, Output, tail_lines};
+use crate::snapshot;
 use std::time::Duration;
 
 const CONFIG: &str = "/mnt/docker-aio-config/data/configuration.json";
@@ -67,6 +69,26 @@ impl Control<'_> {
         }
     }
 
+    /// A snapshot of the volumes and the data directory as they are (V-497),
+    /// kept like the one of a failed backup.
+    fn keep_present_state(&self) -> Result<(), String> {
+        let sources = self.own_sources()?;
+        let layout = snapshot::Layout::read(self.env.runner, self.env.paths.root())?;
+        let mut parts = snapshot::Parts::default();
+        for (_, path) in &sources {
+            parts.pieces.extend(layout.parts(path)?.pieces);
+        }
+        snapshot::sort(&mut parts.pieces);
+        let now = (self.clock)();
+        let name = format!("restore-{now}");
+        let view = snapshot::View::take_in(&layout, &parts.pieces, &name, snapshot::KEPT)?;
+        if view.taken().is_empty() {
+            return Err("nothing of it lies on Btrfs".to_owned());
+        }
+        kept::keep_before_restore(self.env, &view, now);
+        Ok(())
+    }
+
     /// Stops AIO, lets it restore `archive` out of the Borg repository in
     /// `location`/borg and starts it again.
     ///
@@ -92,6 +114,18 @@ impl Control<'_> {
             say("Stopping Nextcloud AIO.");
             self.stop(held)?;
         }
+        // Before the configuration is changed: it is part of the state.
+        let kept = match self.keep_present_state() {
+            Ok(()) => {
+                " The state before is kept as a snapshot ('axiom status', docs/operations.md)."
+            }
+            Err(reason) => {
+                self.env.logger.warn(&format!(
+                    "The state before the restore is not kept: {reason}."
+                ));
+                ""
+            }
+        };
         let read = format!("cat {CONFIG} 2>/dev/null || echo '{{}}'");
         let config = self.call(&Command::new(
             "docker",
@@ -149,7 +183,7 @@ impl Control<'_> {
             PULL_LIMIT,
         ))?;
         say("Starting Nextcloud AIO.");
-        self.start(held.maintenance())
+        Ok(format!("{}{kept}", self.start(held.maintenance())?))
     }
 }
 

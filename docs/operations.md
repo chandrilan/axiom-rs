@@ -124,6 +124,8 @@ The weekly run (`borg-check`, Sundays 06:00) includes a restore sample from the 
 
 `sudo axiom restore nextcloud [ARCHIVE]` puts Nextcloud AIO back to the newest archive, or to one that `sudo axiom restore list` shows (`…-nextcloud-aio`). It **replaces** data, database and settings; what was written since is lost, so it asks you to type `restore`. AXIOM stops AIO, lets AIO's own restore container do the work (hours for a large data directory; `docker logs -f nextcloud-aio-borgbackup`), fetches the images of that state and starts AIO. It needs the running master container and a local repository in a folder named `borg`.
 
+On Btrfs, AXIOM takes a snapshot of AIO's volumes and data directory after the stop and before the restore (V-497). Picked the wrong archive? Go back to it as under "Kept snapshots" below (`axiom status` shows it as `before a restore`). It stays at least 3 days, until the next AIO archive after that, and needs room for what the restore rewrites. Without Btrfs a warning says that nothing is kept.
+
 AXIOM starts that container through an inside of AIO which an update may change (the weekly `aio tests` try it). If it fails, restore in the AIO interface ("restore from backup", same folder and passphrase): that way always works.
 
 ## AXIOM's own backup of Nextcloud AIO
@@ -140,7 +142,7 @@ AIO is left alone, with an alert, while its own daily backup is switched on or a
 4. **On another machine or a virtual machine**, never on the server: install a fresh AIO, give it a copy of the backup folder (`<backup mount>/<folder>`, or the Pi's copy after its next pull) and the Borg passphrase, and restore that date in the AIO interface ("restore from backup"). Log in, open some files, check the Nextcloud version.
 5. Only then set `AIO_OWN_BACKUP = true` in `/etc/axiom/config.toml`.
 
-**Kept snapshots (Btrfs only, V-450).** AIO's snapshot is taken into `.axiom-kept` at the top of each file system and removed once the archive is there. If Borg fails, or the run dies (power cut), it stays; after an unclean stop one is taken before AIO starts again (as after a power cut: the database replays its log). Of repeated failures the first and the newest stay. `sudo axiom status` shows them as `kept-aio-snapshot`; `/var/lib/axiom/aio-kept-snapshots` lists per line time, kind, subvolume, the part inside it and where that belongs.
+**Kept snapshots (Btrfs only, V-450).** AIO's snapshot is taken into `.axiom-kept` at the top of each file system and removed once the archive is there. If Borg fails, or the run dies (power cut), it stays; after an unclean stop one is taken before AIO starts again (as after a power cut: the database replays its log). Of repeated failures the first and the newest stay; the state before a restore stays 3 days at least. `sudo axiom status` shows them as `kept-aio-snapshot`; `/var/lib/axiom/aio-kept-snapshots` lists per line time, kind, subvolume, the part inside it and where that belongs.
 
 To go back to one, after an update broke something (the AIO interface cannot restore it): stop AIO there, then for each line of that time `sudo rsync -aHAXx --numeric-ids --delete <part inside>/ <where it belongs>/`, and start AIO **without** an update (`sudo axiom start aio`). A kept snapshot lies on the same disks as the data: it is no backup against a dead disk.
 

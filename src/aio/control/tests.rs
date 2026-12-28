@@ -1358,3 +1358,26 @@ fn a_start_before_apache_was_ever_made_is_no_error() {
         "error: no such object: nextcloud-aio-database\n"
     ));
 }
+
+#[test]
+fn the_state_before_a_restore_outlives_the_next_archive() {
+    let rig = Rig::new();
+    let day = 86_400;
+    let line = |at: i64, kind: &str| format!("{at}\t{kind}\t/gone/{at}\t/gone/{at}/x\t/x");
+    std::fs::create_dir_all(rig.bench.paths.aio_kept_file().parent().unwrap()).unwrap();
+    std::fs::write(
+        rig.bench.paths.aio_kept_file(),
+        format!(
+            "{}\n{}\n{}\n",
+            line(NOW - 4 * day, "restore"),
+            line(NOW - day, "restore"),
+            line(NOW - day + 1, "clean")
+        ),
+    )
+    .unwrap();
+    let runner = RoutedRunner::new();
+    rig.with(&runner, |control, _| crate::aio::kept::release(control.env));
+    let left = crate::aio::kept::sets(&rig.bench.paths);
+    assert_eq!(left.len(), 1);
+    assert!(left[0].before_restore && left[0].at == NOW - day);
+}

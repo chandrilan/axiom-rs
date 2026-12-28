@@ -193,9 +193,15 @@ impl Status<'_> {
         for set in crate::aio::kept::sets(paths) {
             let _ = writeln!(
                 out,
-                "kept-aio-snapshot: {}s ago ({} stop) {}",
+                "kept-aio-snapshot: {}s ago ({}) {}",
                 (self.now - set.at).max(0),
-                if set.clean { "clean" } else { "unclean" },
+                if set.before_restore {
+                    "before a restore"
+                } else if set.clean {
+                    "clean stop"
+                } else {
+                    "unclean stop"
+                },
                 set.folders.join(" ")
             );
         }
