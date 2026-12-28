@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.39.0 (2026-12-28)
+
+### Before the update
+
+- Nothing to do. The Pi follows the server by itself.
+
 ### New
 
 - **Backup disk of the Pi:** the Pi tells the server how much is used and free after each new copy. "Storage" shows it with the same forecast as the other disks, and the night warns before it is full. Needs this version on both machines; the line appears after the first new copy.
