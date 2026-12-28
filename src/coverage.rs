@@ -3,8 +3,9 @@
 //!
 //! The backup lists are checked for entries that do not exist; this is the
 //! other direction. It reads the mounts of the running containers, the
-//! Compose directories and the mount points below `/srv` (and the RAID),
-//! and names every path that no target contains. Deliberate exclusions go
+//! Compose directories, the mount points below `/srv` (and the RAID) and the
+//! folders on the data disk (V-510), and names every path that no target
+//! contains. Deliberate exclusions go
 //! into `coverage-ignore.list` in the configuration directory, one per
 //! line as `<path>  # <reason>`; a line without a reason is an error.
 
@@ -234,6 +235,46 @@ fn has_only_directories(dir: &std::path::Path, depth: u32) -> bool {
     true
 }
 
+/// Where AIO's containers see Nextcloud's data directory.
+const AIO_DATA: &str = "/mnt/ncdata";
+
+/// V-510: the folders on the data disk that no path of `known` contains. One
+/// with a known path inside is looked into, so that the rest of it is named.
+/// Empty folders and AXIOM's own are left out.
+fn data_folders(paths: &Paths, known: &[&str]) -> Vec<String> {
+    let Some(mount) = paths.data_mount() else {
+        return Vec::new();
+    };
+    let Ok(relative) = mount.strip_prefix(paths.root()) else {
+        return Vec::new();
+    };
+    let mut todo = vec![format!("/{}", relative.display())];
+    let top = todo[0].clone();
+    let mut out = Vec::new();
+    while let Some(folder) = todo.pop() {
+        let on_disk = paths.root().join(folder.trim_start_matches('/'));
+        for entry in std::fs::read_dir(on_disk).into_iter().flatten().flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let own = name.starts_with(".axiom") || (folder == top && name == "lost+found");
+            if own || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let path = format!("{folder}/{name}");
+            if known.iter().any(|k| within(&path, k)) {
+                // Named by the caller if it is only an exclusion.
+                out.push(path);
+            } else if known.iter().any(|k| within(k, &path)) {
+                todo.push(path);
+            } else if !has_only_directories(&entry.path(), 16) {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
 /// Mount points below `/srv` and the RAID, from `/proc/mounts`.
 fn mount_points(paths: &Paths) -> Vec<String> {
     let text = std::fs::read_to_string(paths.proc_dir().join("mounts")).unwrap_or_default();
@@ -282,8 +323,11 @@ pub fn scan(runner: &dyn Runner, paths: &Paths) -> Result<Report> {
     let explained = |path: &str| {
         targets.iter().any(|t| within(path, t)) || ignore.iter().any(|(i, _)| within(path, i))
     };
+    let mut aio_data: Vec<String> = Vec::new();
     for (name, mounts) in container_mounts(runner)? {
         if name.starts_with(AIO_PREFIX) {
+            let data = mounts.iter().filter(|m| m.destination == AIO_DATA);
+            aio_data.extend(data.map(|m| m.source.clone()));
             continue;
         }
         for mount in &mounts {
@@ -311,6 +355,18 @@ pub fn scan(runner: &dyn Runner, paths: &Paths) -> Result<Report> {
     }
     for point in mount_points(paths) {
         add(&point, Kind::Data, "mount point".to_owned());
+    }
+    let known: Vec<&str> = targets
+        .iter()
+        .chain(&aio_data)
+        .map(String::as_str)
+        .chain(ignore.iter().map(|(path, _)| path.as_str()))
+        .collect();
+    for folder in data_folders(paths, &known) {
+        // AIO's own backup holds its data directory.
+        if !aio_data.iter().any(|d| within(&folder, d)) {
+            add(&folder, Kind::Data, "folder on the data disk".to_owned());
+        }
     }
     let mut report = Report {
         checked: found.len(),
@@ -525,6 +581,31 @@ mod tests {
             found.contains(&format!("/var/lib/docker/volumes/{HEX}/_data").as_str()),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn a_folder_on_the_data_disk_without_a_target_is_named() {
+        // V-510: nothing mounts it, so only the disk itself tells.
+        let b = server(
+            "\"/opt/docker\", \"/srv/data\", \"/var/lib/docker\", \"/mnt/data-raid/photos\", \"/mnt/data-raid/site/inbox\"",
+        );
+        for file in [
+            "photos/a",
+            "site/inbox/a",
+            "site/pages/a",
+            "share/a",
+            ".axiom-daily/day/a",
+            "lost+found/a",
+        ] {
+            b.write(&format!("mnt/data-raid/{file}"), "x");
+        }
+        std::fs::create_dir_all(b.paths.root().join("mnt/data-raid/empty/deeper")).unwrap();
+        let report = scan(b.runner.as_ref(), &b.paths).unwrap();
+        assert_eq!(
+            paths_of(&report),
+            ["/mnt/data-raid/share", "/mnt/data-raid/site/pages"]
+        );
+        assert_eq!(report.findings[0].used_by, ["folder on the data disk"]);
     }
 
     #[test]
