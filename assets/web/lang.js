@@ -16,7 +16,7 @@ const DE = {
     'State': 'Zustand',
   'Restarts, 7 days': 'Neustarts, 7 Tage',
   'Open update': 'Offenes Update',
-  'Search a name': 'Namen suchen',
+  'Filter names': 'Namen filtern',
   'Time spent waiting': 'Wartezeit',
   'For the processor': 'Auf den Prozessor',
   'For RAM': 'Auf RAM',

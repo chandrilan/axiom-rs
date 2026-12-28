@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.36.3 (2026-12-28)
+
+### Changed
+
+- **Cockpit:** one text filter beside the ranges of Resources works on every chart, the full screen and the list below, as in Beszel: what does not fit is faded, several words mean any of them; under "Total" the charts show the containers while it is filled (V-518).
+
 ## 0.36.2 (2026-12-28)
 
 ### Fixed

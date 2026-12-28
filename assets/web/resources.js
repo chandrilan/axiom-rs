@@ -219,6 +219,10 @@ const users = (v, k, group) => {
     .sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0));
 };
 const label = (name, group = by) => group === 'project' ? nice(name) : name;
+// The words of the filter; a name fits if it contains one of them. With no
+// word, every name fits.
+const words = () => $('resq').value.toLowerCase().split(/\s+/).filter(Boolean);
+const fits = (name, group = by) => { const w = words(), text = label(name, group).toLowerCase(); return !w.length || w.some(x => text.includes(x)) };
 const tone = c => c.startsWith('--') ? `var(${c})` : c;
 
 // A soft curve through every point that never swings above or below two
@@ -258,33 +262,37 @@ const chart = (v, [id, title, unit, lines, top]) => {
   } else lines = lines.map(([k, name, col]) => [k, tr(name), col]);
   lines = lines.filter(l => known(v.avg[l[0]] || []).length);
   const k = Object.keys(KINDS).find(k => KINDS[k][2] === id);
-  let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = show !== 'total' && !k ? tr('Server only') : '';
-  const split = show !== 'total' && k ? users(v, k, show) : [];
+  // A filter needs the single ones: under "Total" it shows the containers.
+  const q = words().length > 0, mode = show === 'total' && q ? (by === 'project' ? 'project' : 'container') : show;
+  let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = mode !== 'total' && !k ? tr('Server only') : '';
+  const split = mode !== 'total' && k ? users(v, k, mode) : [];
   if (split.length && id === 'psi') {
     // Times spent waiting cannot be added up: a line for each of the worst.
-    shown = split.slice(0, 5).map(x => { const key = 'of:' + x.name; v.avg[key] = x.line; return [key, label(x.name, show), colour(x.name)] });
+    const found = split.filter(x => fits(x.name, mode));
+    shown = (found.length ? found : split).slice(0, 5).map(x => { const key = 'of:' + x.name; v.avg[key] = x.line; return [key, label(x.name, mode), colour(x.name), !found.length] });
     note = tr('The five that waited most');
   } else if (split.length) {
     // Where nothing was measured, the areas have a gap.
     const some = Array.from({ length: v.n }, (_, i) => split.some(x => x.line[i] !== null && x.line[i] !== undefined));
     let floor = Array(v.n).fill(0);
-    const stack = (line, col, title, host) => { const low = floor; floor = floor.map((y, i) => y + (line[i] || 0)); areas.push({ low, high: floor, some, line, col, title, host }) };
+    // What does not fit the filter stays in the stack, but faded.
+    const stack = (line, col, title, host, dim) => { const low = floor; floor = floor.map((y, i) => y + (line[i] || 0)); areas.push({ low, high: floor, some, line, col, title, host, dim }) };
     // What the server takes and no container does, runs on the host itself:
     // at the bottom, then the containers, the largest on top.
     const server = !BOTH[id] && lines[0] && v.avg[lines[0][0]];
     if (server) {
       const used = Array.from({ length: v.n }, (_, i) => sum(split, x => x.line[i] || 0));
-      stack(server.map((x, i) => x === null || x === undefined || !some[i] ? null : Math.max(0, x - used[i])), 'var(--gone)', tr('Host'), true);
+      stack(server.map((x, i) => x === null || x === undefined || !some[i] ? null : Math.max(0, x - used[i])), 'var(--gone)', tr('Host'), true, !fits(tr('Host'), mode));
     }
     // What hardly uses anything is drawn together, at the bottom.
-    const total = sum(split, x => middle(x.line) || 0), small = split.filter(x => (middle(x.line) || 0) < total * .02);
+    const total = sum(split, x => middle(x.line) || 0), small = split.filter(x => (middle(x.line) || 0) < total * .02 && !(q && fits(x.name, mode)));
     const rest = small.length > 1 ? small : [];
-    if (rest.length) stack(Array.from({ length: v.n }, (_, i) => sum(rest, x => x.line[i] || 0)), 'var(--gone2)', tr('Rest'), false);
-    for (const x of split.filter(x => !rest.includes(x)).sort((a, b) => hues.get(b.name) - hues.get(a.name))) stack(x.line, colour(x.name), label(x.name, show), false);
+    if (rest.length) stack(Array.from({ length: v.n }, (_, i) => sum(rest, x => x.line[i] || 0)), 'var(--gone2)', tr('Rest'), false, q);
+    for (const x of split.filter(x => !rest.includes(x)).sort((a, b) => hues.get(b.name) - hues.get(a.name))) stack(x.line, colour(x.name), label(x.name, mode), false, !fits(x.name, mode));
     // The highest value inside a point is not drawn behind the stack (V-436):
     // the box at a moment, "peak" and for the processor a strip below say it.
     if (server) { highs = v.max[lines[0][0]]; peak = Math.max(...known(highs)) }
-    else if (v.raw) { const each = users(v.raw, k, show); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
+    else if (v.raw) { const each = users(v.raw, k, mode); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
     shown = [];
     note = BOTH[id] ? tr(BOTH[id]) : '';
   }
@@ -333,10 +341,10 @@ const chart = (v, [id, title, unit, lines, top]) => {
       ...(v.before ? shown.map(l => v.before[l[0]] && s('path', { d: path(v.before[l[0]]), fill: 'none', stroke: tone(l[2]), 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: .7 })).filter(Boolean) : []),
       // Each with a light filling and a line of its own on top, so that one can
       // follow every single one through the gradient.
-      ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': .34 }, s('title', {}, a.title))),
-      ...areas.map(a => s('path', { d: path(a.high.map((y, i) => a.some[i] ? y : null)), fill: 'none', stroke: a.col, 'stroke-width': 1.3 })),
+      ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': a.dim ? .05 : q ? .55 : .34 }, s('title', {}, a.title))),
+      ...areas.map(a => s('path', { d: path(a.high.map((y, i) => a.some[i] ? y : null)), fill: 'none', stroke: a.col, 'stroke-width': 1.3, 'stroke-opacity': a.dim ? .15 : 1 })),
       ...($('peaks').value !== 'off' && (highs || (shown.length === 1 && v.max[shown[0][0]])) ? [s('path', { class: 'rpeak', d: path(highs || v.max[shown[0][0]]) }, s('title', {}, tr('Peaks')))] : []),
-      ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8 })].filter(Boolean) }),
+      ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8, 'stroke-opacity': l[3] ? .15 : 1 })].filter(Boolean) }),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
       pin, mark,
       ...[.5, 1].map(f => s('text', { x: 0, y: Y(highest * f) - 4 }, unit(highest * f))),
@@ -348,7 +356,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
       const kept_ = held?.id === id && !held.follow ? heldAt(v) : null;
       pin.setAttribute('d', kept_ === null ? '' : `M${X(kept_)} 14V${H - 18}`);
       // Never a second box while a list is open: the two would lie over each other.
-      if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
+      if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (!q && top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
       if (listed) {
         const n = held?.id === id ? heldAt(v) : null; listed.hidden = n === null;
         if (n !== null) { fill(listed, n, true); listed.style.top = svg.parentNode.offsetTop + svg.parentNode.offsetHeight + 'px' }
@@ -376,8 +384,8 @@ const chart = (v, [id, title, unit, lines, top]) => {
   // Every container at a moment: short in the box beside the pointer, all of
   // them in the list, whose moment stays.
   const fill = (into, i, all) => {
-    const host = areas.find(a => a.host)?.line[i];
-    const rows = [...split.map(x => [x.name, x.line[i]]), ...(host ? [[null, host]] : [])].filter(x => x[1] !== null && x[1] !== undefined && x[1] > 0).sort((a, b) => b[1] - a[1]);
+    const host = areas.find(a => a.host && !a.dim)?.line[i];
+    const rows = [...split.filter(x => fits(x.name, mode)).map(x => [x.name, x.line[i]]), ...(host ? [[null, host]] : [])].filter(x => x[1] !== null && x[1] !== undefined && x[1] > 0).sort((a, b) => b[1] - a[1]);
     // The largest programs of the host, of each minute.
     const programs = host && id !== 'swap' ? users(v, k, 'host').map(x => [x.name, x.line[i]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5) : [];
     // Of the RAM of the server the share of the sum.
@@ -387,7 +395,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
     const head = h('b', {}, when(v, i) + ' · ' + unit(added) + (total ? ` (${percent(added / total * 100)})` : ''));
     into.replaceChildren(...[
       all ? h('div', { class: 'rtop' }, head, h('button', { class: 'rfull', 'data-k': 'shut:' + id, title: tr('Close'), 'aria-label': tr('Close'), on: { click: () => { pointed = ''; hold(null) } } }, '✕')) : head,
-      h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, show), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
+      h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, mode), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
       all && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
       programs.length > 0 && h('b', {}, tr('Programs on the host')),
       programs.length > 0 && h('ul', {}, programs.map(([name, x]) => li('', name, x))),
@@ -425,7 +433,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
 };
 
 const ranking = v => {
-  const q = $('resq').value.toLowerCase(), list = users(v, kind, by).filter(x => label(x.name).toLowerCase().includes(q)), at = cursor;
+  const q = words().length > 0, list = users(v, kind, by).filter(x => fits(x.name)), at = cursor;
   const rows = list.map(x => [x.name, at === null ? middle(x.line) : x.line[at]]).filter(x => x[1] !== null && x[1] !== undefined).sort((a, b) => b[1] - a[1]);
   const top = rows[0]?.[1] || 1, unit = KINDS[kind][1];
   $('reswhen').textContent = at === null ? tr('On average over this range. Tap a name to lay its curve over the charts.') : when(v, at);
@@ -535,5 +543,6 @@ $('reszout').addEventListener('click', () => closer(.5));
 $('rescsv').addEventListener('click', () => { $('resmore').open = false; save() });
 $('resback').addEventListener('change', e => { against = +e.target.value; paint(); load() });
 addEventListener('pointerdown', e => { if (!e.target.closest?.('#resmore')) $('resmore').open = false });
-$('resq').addEventListener('input', () => { const v = view(); if (v && near) ranking(v) });
+// One filter for every chart, the full screen and the list below.
+$('resq').addEventListener('input', paint);
 }
