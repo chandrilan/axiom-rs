@@ -15,6 +15,10 @@ const state = async stay => {
   const r = await fetch('/gate/state', { redirect: 'error', cache: 'no-store' }); if (!r.ok) throw new Error(r.status);
   const s = await r.json(), able = !!window.PublicKeyCredential;
   const again = location.search === '?again';
+  // Unlocked, there is nothing to do here: straight to the cockpit, also from
+  // a home screen icon made on this page. "Lock" in the cockpit comes with
+  // ?manage and stays.
+  if (s.until && !stay && !again && location.search !== '?manage') return location.replace('/' + location.hash);
   $('locked').hidden = !!s.until && !again; $('open').hidden = !s.until || again; $('key').hidden = !able || !s.passkeys;
   $('how').textContent = t`This browser then stays unlocked for ${s.days} days.`;
   $('keys').replaceChildren(...(s.list || []).map(k => {
