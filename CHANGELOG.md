@@ -4,9 +4,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.35.1 (2026-12-28)
+
 ### New
 
 - **Restore:** before `axiom restore nextcloud` the state of now is kept as a Btrfs snapshot for at least 3 days (V-497).
+
+### Fixed
+
+- **Storage:** the rejoin of a returned Btrfs disk also stops containers outside the service list that use the file system, and says who still holds it (V-498).
 
 ## 0.35.0 (2026-12-28)
 
