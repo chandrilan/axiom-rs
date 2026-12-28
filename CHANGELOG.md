@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.41.0 (2026-12-28)
+
+### Before the update
+
+- Nothing to do.
+
 ### New
 
 - **Monthly message** on the first night of a month: how the disks filled, backups, second copy, one line about the incidents (V-544).
