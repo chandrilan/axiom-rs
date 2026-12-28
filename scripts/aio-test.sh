@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# V-440: a real Nextcloud AIO, backed up by AXIOM itself and restored by AIO's
-# own restore container into empty volumes. ONLY for a machine that is thrown
+# V-440: a real Nextcloud AIO, backed up by AXIOM itself and restored by AXIOM,
+# which starts AIO's own restore container, into empty volumes. ONLY for a machine that is thrown
 # away afterwards (see real-tests.sh); needs about 10 GB and the network.
 # .github/workflows/aio-tests.yml runs it; it holds no release.
 #
@@ -95,28 +95,17 @@ check "Nextcloud runs again" online
 archive=$(borg list --short "$REPO" | grep -- '-nextcloud-aio$' | tail -n 1)
 check "there is an archive with AIO's name" test -n "$archive"
 
-say "AIO restores it into empty volumes"
+say "AXIOM lets AIO restore it into empty volumes"
 # shellcheck disable=SC2046
 docker rm -f $(docker ps -aq --filter name=nextcloud-aio-) >/dev/null
 # shellcheck disable=SC2046
 docker volume rm $(docker volume ls -q --filter name=nextcloud_aio_) >/dev/null || exit 1
 master
-set_config ". + $SMALL + {\"borg_backup_host_location\":\"$(dirname "$REPO")\",\"borg_restore_password\":\"$BORG_PASSPHRASE\",\"backup-mode\":\"restore\",\"selected_restore_time\":\"\"}"
-# What the button "restore" of the interface does.
-docker exec -i $MASTER sh -c 'cat > /tmp/restore.php' <<'PHP'
-<?php
-require '/var/www/docker-aio/php/vendor/autoload.php';
-$controller = \AIO\DependencyInjection::GetContainer()->get(\AIO\Controller\DockerController::class);
-$start = new ReflectionMethod($controller, 'PerformRecursiveContainerStart');
-$start->invoke($controller, 'nextcloud-aio-borgbackup', true);
-PHP
-check "the restore container starts" run restore-start docker exec -u www-data $MASTER php /tmp/restore.php
-code=$(timeout 900 docker wait nextcloud-aio-borgbackup)
-docker logs nextcloud-aio-borgbackup >"$WORK/restore.log" 2>&1
-check "the restore succeeds" test "$code" = 0
-[[ $code == 0 ]] || { grep -E '^rsync|failed|rror' "$WORK/restore.log" | head -n 30; tail -n 15 "$WORK/restore.log"; }
-check "the images are there" step pull2 pull_images
-check "the containers start" step start2 containers_up
+# V-411: images and start are part of it.
+restore_it() { echo restore | axiom restore nextcloud; }
+check "the restore succeeds" step restore restore_it
+[[ $(docker inspect -f '{{.State.ExitCode}}' nextcloud-aio-borgbackup) == 0 ]] ||
+  docker logs --tail 30 nextcloud-aio-borgbackup
 check "Nextcloud answers again" online
 check "the user is back" step user2 occ user:info marker
 check "the file is back" test "$(md5sum <"$(data)/marker/files/kept.bin")" = "$sum"

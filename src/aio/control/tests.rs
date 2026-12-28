@@ -1310,3 +1310,41 @@ fn a_mastercontainer_that_cannot_be_read_stops_the_backup() {
         Err("The AIO mastercontainer ID could not be read before backup attempt 1.".to_owned())
     );
 }
+
+#[test]
+fn a_restore_runs_aios_own_container_and_starts_aio_again() {
+    let rig = Rig::new();
+    let before = Arc::new(RoutedRunner::new());
+    idle_routes(&before);
+    // A fresh AIO: only the mastercontainer, nothing to stop.
+    answer(&before, PS, 0, "nextcloud-aio-mastercontainer\n");
+    answer(
+        &before,
+        "docker exec -u www-data nextcloud-aio-mastercontainer sh -c cat /mnt/docker-aio-config/data/configuration.json 2>/dev/null || echo '{}'",
+        0,
+        "{}\n",
+    );
+    answer(
+        &before,
+        "docker exec -i -u www-data nextcloud-aio-mastercontainer sh -c cat > /mnt/docker-aio-config/data/configuration.json",
+        0,
+        "",
+    );
+    answer(
+        &before,
+        "docker exec -i -u www-data nextcloud-aio-mastercontainer php",
+        0,
+        "",
+    );
+    answer(&before, "docker wait nextcloud-aio-borgbackup", 0, "2\n");
+    answer(
+        &before,
+        "docker logs --tail 20 nextcloud-aio-borgbackup",
+        0,
+        "Failed to extract backup archive.\n",
+    );
+    let failed = rig.with(before.as_ref(), |control, held| {
+        control.restore_from(held, "/mnt/backup/aio", "secret", "x-nextcloud-aio")
+    });
+    assert!(failed.unwrap_err().contains("Failed to extract"));
+}

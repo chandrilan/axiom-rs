@@ -168,6 +168,46 @@ fn archive_name(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._:+@-".contains(c))
 }
 
+/// The archive of AIO that `wanted` names (`latest`: the newest), as it is in
+/// the repository (V-411).
+///
+/// # Errors
+/// Borg fails, or there is no such archive.
+pub fn aio_archive(runner: &dyn Runner, settings: &Settings, wanted: &str) -> Result<String> {
+    let command = Command::new("borg", &["list", "--short"], QUICK)
+        .env(
+            "BORG_REPO",
+            settings.repository_for(REPOSITORY).unwrap_or(""),
+        )
+        .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes")
+        .env("BORG_PASSPHRASE", settings.passphrase_for(REPOSITORY));
+    let output = runner
+        .run(&command)
+        .map_err(|e| Error::failure(format!("borg could not be started: {e}")))?;
+    if !output.success() || output.is_truncated() {
+        return Err(Error::failure(format!(
+            "borg could not list the archives: {}",
+            tail_lines(&output.combined(), 5)
+        )));
+    }
+    let mut all: Vec<&str> = output
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|name| archive_name(name) && name.ends_with("-nextcloud-aio"))
+        .collect();
+    all.sort_unstable();
+    let found = match wanted {
+        "latest" => all.last(),
+        _ => all.iter().find(|name| **name == wanted),
+    };
+    found.map(|name| (*name).to_owned()).ok_or_else(|| {
+        Error::failure(
+            "There is no such archive of Nextcloud AIO ('axiom restore list' shows them).",
+        )
+    })
+}
+
 /// Runs the request.
 ///
 /// # Errors

@@ -20,6 +20,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub mod own;
+mod restore;
 
 /// The Compose project of Nextcloud AIO.
 pub(crate) const PROJECT: &str = "nextcloud-aio";

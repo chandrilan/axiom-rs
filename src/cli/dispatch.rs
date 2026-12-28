@@ -248,6 +248,19 @@ pub(super) fn dispatch(
             err,
             require_root(owner).and_then(|()| ops::restore_system(rest, out)),
         ),
+        ["restore", "nextcloud"] | ["restore", "nextcloud", _] => finish(
+            err,
+            with_root(paths, owner, debug, clock, |services| {
+                ops::restore_nextcloud(
+                    services,
+                    paths,
+                    clock,
+                    words.get(2).copied().unwrap_or("latest"),
+                    &mut std::io::stdin().lock(),
+                    out,
+                )
+            }),
+        ),
         ["restore", rest @ ..] if crate::restore::parse(rest).is_err() => {
             wrong_usage(err, "restore", rest)
         }
@@ -784,6 +797,7 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["reboot", "run", ..] if !words.contains(&"--test") => "reboot-run".to_owned(),
         ["reboot", "now"] => "reboot-now".to_owned(),
         ["poweroff"] => "poweroff".to_owned(),
+        ["restore", "nextcloud", ..] => "restore-nextcloud".to_owned(),
         ["aio", "backup"] | ["aio", "backup", "--own"] => "aio-backup".to_owned(),
         [verb @ ("start" | "stop" | "restart"), what] => format!("{verb}-{what}"),
         ["apps", "update", ..] => "apps-update".to_owned(),

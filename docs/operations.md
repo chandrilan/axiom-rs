@@ -120,6 +120,12 @@ axiom backup check --full        # full check
 
 The weekly run (`borg-check`, Sundays 06:00) includes a restore sample from the whole archive (`BORG_RESTORE_SAMPLE`). Practising a **complete restore** by hand remains your job (every six months). The repository on the Pi is a copy of the same repository with the same passphrase (`BORG_PASSPHRASE`); the passphrase itself is not on the Pi.
 
+## Restore Nextcloud
+
+`sudo axiom restore nextcloud [ARCHIVE]` puts Nextcloud AIO back to the newest archive, or to one that `sudo axiom restore list` shows (`…-nextcloud-aio`). It **replaces** data, database and settings; what was written since is lost, so it asks you to type `restore`. AXIOM stops AIO, lets AIO's own restore container do the work (hours for a large data directory; `docker logs -f nextcloud-aio-borgbackup`), fetches the images of that state and starts AIO. It needs the running master container and a local repository in a folder named `borg`.
+
+AXIOM starts that container through an inside of AIO which an update may change (the weekly `aio tests` try it). If it fails, restore in the AIO interface ("restore from backup", same folder and passphrase): that way always works.
+
 ## AXIOM's own backup of Nextcloud AIO
 
 With `AIO_OWN_BACKUP = true` (default off, V-411) the `backup` step saves AIO itself: newer images are fetched while Nextcloud runs, `STOP_CONTAINERS`, Btrfs snapshot of AIO's volumes and data directory, `AUTOMATIC_UPDATES=1` at once (update and start), then Borg reads the snapshot. Nextcloud is down only for stop, snapshot and update. The archive is `<stamp>-nextcloud-aio` in AIO's layout, so the AIO interface restores it as before. Where no snapshot can be made (a data disk without Btrfs), Nextcloud stands until Borg has read everything.
@@ -167,7 +173,7 @@ For a dead system disk and for a total loss, if `/` was the Btrfs subvolume `@`.
    ./axiom restore system --disk /dev/nvme0n1 --repo /mnt/backup/server-backup/borg --data /mnt/data-raid=/dev/sda   # with a new data disk
    ```
    `--state 2026-12-20` takes the backup of another day, `--without /mnt/x` leaves a disk away for good (its `fstab` line is commented out).
-6. Restart without the live system, then `sudo axiom start`, `sudo axiom check` and `sudo axiom setup --enable-timers` (AXIOM does not run by itself before that). Restore Nextcloud in the AIO interface from the existing backup. After a total loss, resume the Pi only after a good night.
+6. Restart without the live system, then `sudo axiom start`, `sudo axiom check` and `sudo axiom setup --enable-timers` (AXIOM does not run by itself before that). Restore Nextcloud with `sudo axiom restore nextcloud` (with its master container running; [below](#restore-nextcloud)) or in the AIO interface. After a total loss, resume the Pi only after a good night.
 
 **Only the system disk is dead, the data disk is alive:** the copy of the system there is much faster than Borg and needs no repository and no passphrase. After every backup AXIOM sends the snapshots of the system (`/` as the backup read it) with `btrfs send` to `.axiom-system` on the data disk (`DATA_MOUNT`), if that is a Btrfs of its own; only the difference after the first time, the last two are kept. In step 3 mount the data disk instead, for example at `/mnt/copy`, and in step 5:
 
@@ -197,7 +203,7 @@ The server is gone (fire, theft, all disks dead), only the Pi is alive. With the
 3. Copy the repository back to the path of `BORG_REPO`. Over a slow line it is faster to fetch the Pi's disk and connect it (Btrfs, mount read only).
 4. Check: `sudo borg list /mnt/data-backup/server-backup/borg` (asks for the passphrase; answer the question about the new location of the repository with `y`).
 5. Install AXIOM ([installation.md](installation.md)), then first get `/etc/axiom` from the archive that contains `/etc`: `sudo borg extract /mnt/data-backup/server-backup/borg::ARCHIVE etc/axiom` in an empty directory. With this configuration `axiom restore list` and `axiom restore mount` work.
-6. Bring the services back: `sudo axiom restore mount` shows the newest day as one tree; copy the paths of the services from there to their place with `cp -a` while no service runs. AIO restores Nextcloud itself (AIO interface, restore from an existing backup, same path and same passphrase).
+6. Bring the services back: `sudo axiom restore mount` shows the newest day as one tree; copy the paths of the services from there to their place with `cp -a` while no service runs. Nextcloud: start its master container, then [`sudo axiom restore nextcloud`](#restore-nextcloud).
 7. `sudo axiom restore umount`, start the Compose projects in the order of `services.toml`, `sudo axiom check`, then `sudo axiom setup --enable-timers`.
 8. Only after a good night, on the Pi: `sudo axiom schedule resume storage-pull`.
 
