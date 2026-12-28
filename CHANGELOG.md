@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.38.0 (2026-12-28)
+
+### Before the update
+
+- Nothing to do.
+
 ### New
 
 - **Storage forecast in two ways** (V-531): next to the average a simulation; each night both are compared with what really came, the closer one is shown by name, "Compare the ways" lists their hits and a "?" explains them; Theil-Sen is listed for comparison only (V-532). In their score too little growth counts double. A tap on a way shows what each service adds a day by it, and the rest (V-533).
