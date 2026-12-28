@@ -108,6 +108,8 @@ sudo axiom schedule nightly once 22:00            # only the next run at another
 axiom monitor release
 ```
 
+**What is running?** `sudo axiom watch` shows which run holds the maintenance, since when, and follows its log and the progress of long calls; Ctrl+C ends only the look. the line `running now` of `axiom status` names it, and a command that is refused because of it says so too.
+
 Changing commands (`backup run`, `updates run`, `reboot run`, `aio backup`, `start`, `stop`, `snapshot create`, …) hold the maintenance lock. If something is running, they say so and do nothing. `start` and `stop` also refuse during the nightly run. `stop` pauses the monitor for 60 minutes (a longer pause stays longer), `start` only ends that pause.
 
 ## Checking backups

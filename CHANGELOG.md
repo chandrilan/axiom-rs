@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **CLI:** `axiom watch` shows the active run and follows its log; `status` and the message "another run is active" name it (V-501).
+
 ## 0.35.2 (2026-12-28)
 
 ### Changed

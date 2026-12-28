@@ -76,6 +76,17 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom status"]
     ),
     command!(
+        "watch",
+        "LOOK (changes nothing unless said)",
+        BOTH,
+        "Look into the run that is active now",
+        [(
+            "",
+            "Which one, since when, and its log as it grows; Ctrl+C ends only the look"
+        )],
+        ["sudo axiom watch"]
+    ),
+    command!(
         "check",
         "LOOK (changes nothing unless said)",
         BOTH,

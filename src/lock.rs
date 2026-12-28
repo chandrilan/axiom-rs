@@ -70,7 +70,16 @@ impl Lock {
     }
 }
 
-/// Writes `started=<epoch>` into a freshly locked file (V-118).
+/// The command this process runs, for the lock files it takes (V-501).
+static JOB: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Names the command of this process; the first call counts.
+pub fn name_job(command: &str) {
+    let _ = JOB.set(command.replace('\n', " "));
+}
+
+/// Writes `started=<epoch>`, the process and its command into a freshly
+/// locked file (V-118, V-501).
 fn stamp(mut file: &File) -> bool {
     use std::io::Write as _;
     let now = std::time::SystemTime::now()
@@ -78,7 +87,14 @@ fn stamp(mut file: &File) -> bool {
         .map_or(0, |d| d.as_secs());
     file.set_len(0).is_ok()
         && file
-            .write_all(format!("started={now}\n").as_bytes())
+            .write_all(
+                format!(
+                    "started={now}\npid={}\njob={}\n",
+                    std::process::id(),
+                    JOB.get().map_or("", String::as_str)
+                )
+                .as_bytes(),
+            )
             .is_ok()
 }
 
@@ -190,6 +206,17 @@ impl Locks {
             .find_map(|l| l.strip_prefix("started="))?
             .parse()
             .ok()
+    }
+
+    /// What the holder of the named exclusive lock noted under `key`.
+    #[must_use]
+    pub fn noted(&self, name: &str, key: &str) -> Option<String> {
+        check_name(name).ok()?;
+        let text = fs::read_to_string(self.dir.join(format!("{name}.lock"))).ok()?;
+        text.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
     }
 
     /// Whether another process holds the named lock right now (a shared

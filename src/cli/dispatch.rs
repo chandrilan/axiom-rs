@@ -23,6 +23,8 @@ pub(super) fn dispatch(
     if debug {
         words.remove(0);
     }
+    crate::lock::name_job(&words.join(" "));
+    crate::watch::remember(paths);
     // Hidden commands answer only a person at an interactive terminal.
     if let [word] = words.as_slice()
         && let Some(text) = crate::egg::hidden(
@@ -431,6 +433,18 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
+        ["watch"] => match require_root(owner) {
+            Ok(()) => {
+                crate::watch::follow(
+                    paths,
+                    out,
+                    &|| jiff::Timestamp::now().as_second(),
+                    &std::thread::sleep,
+                );
+                0
+            }
+            Err(error) => fail(err, &error),
+        },
         ["status"] | ["status", "--json"] => {
             let json = words.len() == 2;
             let mut buffer = Vec::new();
@@ -779,6 +793,15 @@ pub(super) fn root_command(
 /// Exit code and message of a failed command.
 pub(super) fn fail(err: &mut dyn Write, error: &crate::error::Error) -> u8 {
     let _ = writeln!(err, "axiom: ERROR: {error}");
+    // V-501: "another run is active" says which one.
+    if error.to_string().contains("run is active")
+        && let Some(job) = crate::watch::running_here()
+    {
+        let _ = writeln!(
+            err,
+            "axiom: Running now: {job}. Look into it: sudo axiom watch"
+        );
+    }
     error.exit_code()
 }
 

@@ -38,15 +38,19 @@ fn is_held_in(dir: &std::path::Path, name: &str) -> bool {
 
 /// The words for a held lock with how long it has been running, if known.
 fn with_age(dir: &std::path::Path, name: &str, what: &str, now: i64) -> String {
-    let started = Locks::open(dir.to_path_buf())
-        .ok()
-        .and_then(|locks| locks.started(name));
+    let locks = Locks::open(dir.to_path_buf()).ok();
+    // V-501: the command itself, where the holder noted it.
+    let what = match locks.as_ref().and_then(|l| l.noted(name, "job")) {
+        Some(job) => format!("\"{job}\": {what}"),
+        None => what.to_owned(),
+    };
+    let started = locks.and_then(|locks| locks.started(name));
     match started {
         Some(at) => format!(
             "{what} (running for {})",
             crate::timefmt::duration(now - at)
         ),
-        None => what.to_owned(),
+        None => what,
     }
 }
 
