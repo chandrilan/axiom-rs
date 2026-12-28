@@ -384,7 +384,7 @@ impl Stopwatch {
 /// The directory, the database or a file cannot be written. A source that
 /// cannot be read is only missing in the data.
 pub fn update(env: &Env<'_>) -> Result<()> {
-    // V-537: at a terminal, what each part took.
+    // At a terminal, what each part took.
     let mut watch = Stopwatch::new();
     let dir = dir(env.paths);
     fsutil::create_private_dir(&dir)?;
