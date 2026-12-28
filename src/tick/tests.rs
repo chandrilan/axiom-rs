@@ -787,20 +787,21 @@ fn the_launcher_uses_a_systemd_scope_only_when_the_switch_is_on() {
         spawner.launcher(&[("AXIOM_TICK_JOB", "backup")]),
         ["setsid", "-f", "env"]
     );
+    // Incident 2026-12-27 (Pi): a `dbus-daemon` stayed in the scope of
+    // `storage-pull`, and for 33 h every start ended with "Failed to start
+    // transient scope unit: Unit axiom-job-storage-pull.scope was already
+    // loaded or has a fragment file." Each start has a name of its own.
     let scoped = spawner.with_scope(true);
+    let words = scoped.launcher(&[("AXIOM_TICK_JOB", "storage-pull")]);
     assert_eq!(
-        scoped.launcher(&[("AXIOM_TICK_JOB", "backup")]),
-        [
-            "setsid",
-            "-f",
-            "systemd-run",
-            "--scope",
-            "--quiet",
-            "--collect",
-            "--unit=axiom-job-backup",
-            "env"
-        ]
+        words[..5],
+        ["setsid", "-f", "systemd-run", "--scope", "--quiet"]
     );
+    let unit = &words[6];
+    let rest = unit.strip_prefix("--unit=axiom-job-storage-pull-").unwrap();
+    let (at, process) = rest.split_once('-').unwrap();
+    assert!(at.parse::<u64>().unwrap() > 0 && process == std::process::id().to_string());
+    assert_eq!(words[7], "env");
 }
 
 #[test]

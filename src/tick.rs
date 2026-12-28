@@ -136,7 +136,16 @@ impl SystemSpawner {
         // fill the journal.
         if self.scope && job != conf::WEB {
             words.extend(["systemd-run", "--scope", "--quiet", "--collect"].map(str::to_owned));
-            words.push(format!("--unit=axiom-job-{job}"));
+            // A name of its own for every start: a process a run leaves
+            // behind keeps its scope, and under the same name no later run
+            // could start.
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            words.push(format!(
+                "--unit=axiom-job-{job}-{at}-{}",
+                std::process::id()
+            ));
         }
         words.push("env".to_owned());
         words

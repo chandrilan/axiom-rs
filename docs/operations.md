@@ -361,6 +361,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
+| A job shows "started" in `axiom schedule` but does nothing; `cron.log`: "Failed to start transient scope unit" (up to 0.41.0) | A process of an earlier run keeps its unit: `sudo systemctl stop axiom-job-NAME.scope` |
 | Every website shows the maintenance page while only one service is stopped (up to 0.29.0) | Fixed in 0.30.0. At once: `sudo docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile` (with the name of your Caddy container). |
 | A running service stood behind the maintenance page (up to 0.34.2: before a stop, or after a run that died) | Fixed: the page is only Caddy's answer for a stopped service that cannot be reached. One set with `axiom maintenance on` stays until `sudo axiom maintenance off`. |
 | A message came by mail but is missing in Matrix (up to 0.34.2) | Matrix on the same server was not up yet. Now the monitor hands it on when Matrix is back. |
