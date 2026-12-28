@@ -23,7 +23,7 @@ const SHOWN: usize = 720;
 const HOUR_EVERY: i64 = 60;
 /// The columns behind the time. New ones only at the end: the first six are
 /// all that older lines have.
-const COLUMNS: [&str; 11] = [
+const COLUMNS: [&str; 13] = [
     "cpu",
     "mem.used",
     "swap.used",
@@ -35,6 +35,8 @@ const COLUMNS: [&str; 11] = [
     "psi.cpu",
     "psi.mem",
     "psi.io",
+    "iowait",
+    "mem.cache",
 ];
 /// What follows for every container as `name=a;b;…`.
 const PER_CONTAINER: [&str; 6] = ["cpu", "mem", "swap", "io", "net", "psi"];
@@ -332,7 +334,7 @@ mod tests {
         assert_eq!(seen["max"]["mem.used"], json!([null, 614_400.0]));
         assert_eq!(seen["avg"]["c.mem:app"], json!([null, 2048.0]));
         assert_eq!(seen["max"]["c.mem:app"], Value::Null);
-        assert_eq!(seconds.newest[12]["app"][1], json!(2048.0));
+        assert_eq!(seconds.newest[14]["app"][1], json!(2048.0));
         assert_eq!(seconds.due(1009).unwrap()["avg"]["c.mem:app"][719], 2048.0);
         assert!(seconds.due(1010).is_none());
         let host = steps(

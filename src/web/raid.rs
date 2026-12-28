@@ -274,6 +274,28 @@ fn errors(dir: &Path, devid: u64) -> [Option<u64>; 3] {
     })
 }
 
+/// What lies below a member as `btrfs` names it.
+struct Below {
+    bytes: Option<u64>,
+    /// The disk, as the page names it (`sda`).
+    disk: Option<String>,
+    model: Option<String>,
+}
+
+/// Behind a mapping (`dm-multipath`) the member has another name in `/sys`
+/// than the one `btrfs` says.
+fn below(env: &Env<'_>, dir: &Path, name: &str) -> Below {
+    let kernel = kernel(env, name);
+    let kernel = kernel.as_deref();
+    Below {
+        bytes: kernel
+            .and_then(|k| number(&dir.join("devices").join(k).join("size")))
+            .map(|sectors| sectors * 512),
+        disk: kernel.and_then(|k| physical(env, k).into_iter().next()),
+        model: kernel.and_then(|k| model(env, k)),
+    }
+}
+
 /// Every mounted Btrfs, also one with a single disk, for "Storage" (V-425).
 #[must_use]
 pub fn pools(env: &Env<'_>) -> Value {
@@ -292,8 +314,8 @@ pub fn pools(env: &Env<'_>) -> Value {
                 let name = d.path.as_deref().and_then(|p| p.rsplit('/').next());
                 let name = name.map_or_else(|| format!("devid {}", d.id), str::to_owned);
                 let [read, write, checksum] = errors(&dir, d.id);
-                let bytes = number(&dir.join("devices").join(&name).join("size")).map(|s| s * 512);
-                json!({"name": name, "size": bytes, "model": kernel(env, &name).and_then(|k| model(env, &k)),
+                let below = below(env, &dir, &name);
+                json!({"name": name, "size": below.bytes, "dev": below.disk, "model": below.model,
                     "gone": gone.contains(&d.id), "read": read, "write": write, "checksum": checksum})
             })
             .collect();
@@ -577,6 +599,34 @@ mod tests {
             !b.runner.calls()[asked..]
                 .iter()
                 .any(|c| c.display().starts_with("smartctl"))
+        );
+    }
+
+    #[test]
+    fn a_mapped_member_is_measured_and_found_below_its_mapping() {
+        let b = crate::testing::Bench::new();
+        b.write("sys/block/dm-0/dm/name", "EXAMPLE_DISK_1\n");
+        b.write("sys/class/block/dm-0/slaves/sdb/dev", "8:16\n");
+        b.write("sys/class/block/sdb/size", "100\n");
+        b.write("sys/fs/btrfs/0a1b/devices/dm-0/size", "100\n");
+        let settings = super::super::Settings::default();
+        let zone = jiff::tz::TimeZone::UTC;
+        let env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now: 0,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        let dir = b.paths.root().join("sys/fs/btrfs/0a1b");
+        let found = below(&env, &dir, "EXAMPLE_DISK_1");
+        assert_eq!(
+            (found.bytes, found.disk.as_deref()),
+            (Some(51_200), Some("sdb"))
         );
     }
 }

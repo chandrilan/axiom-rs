@@ -70,7 +70,7 @@ const asked = new Set();
 // The short ranges, in values of five seconds.
 const SHORT = { m1: 12, m10: 120, m30: 360, hour: 720 };
 // What a value of five seconds holds behind its time, then every container.
-const COLUMNS = ['cpu', 'mem.used', 'swap.used', 'disk.read', 'disk.write', 'load', 'net.in', 'net.out', 'psi.cpu', 'psi.mem', 'psi.io'];
+const COLUMNS = ['cpu', 'mem.used', 'swap.used', 'disk.read', 'disk.write', 'load', 'net.in', 'net.out', 'psi.cpu', 'psi.mem', 'psi.io', 'iowait', 'mem.cache'];
 const EACH = ['cpu', 'mem', 'swap', 'io', 'net', 'psi'];
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
 const kept = (k, list, other) => { try { const v = localStorage.getItem(k); return list.includes(v) ? v : other } catch { return other } };

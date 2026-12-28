@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **Cockpit:** "Waiting for disks" and "Files kept in RAM" are measured every 5 s like the lines beside them and no longer end earlier.
+- **Pools:** a disk behind `dm-multipath` shows its size, temperature and role instead of "–".
+
 ## 0.38.0 (2026-12-28)
 
 ### Before the update
