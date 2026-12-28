@@ -45,6 +45,8 @@ pub(in crate::cli) fn setup(
         crate::exec::require_tools(PRODUCTION_PATH, &["systemctl"])?;
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
         crate::units::enable(paths, &runner, &logger, roles, crate::web::enabled(paths))?;
+    } else {
+        crate::units::enable_added(&runner, &logger, crate::web::enabled(paths));
     }
     Ok(())
 }

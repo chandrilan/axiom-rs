@@ -342,6 +342,34 @@ pub fn second_updater(runner: &dyn Runner, paths: &Paths) -> Option<String> {
     })
 }
 
+/// A unit that a newer version added to a cockpit that is already switched
+/// on, which `setup` after an update has to start itself (V-536): without
+/// `--enable-timers` nothing else would.
+pub fn enable_added(runner: &dyn Runner, logger: &Logger, web: bool) {
+    let systemctl = |args: &[&str]| {
+        let command = Command::new("systemctl", args, Duration::from_mins(1));
+        runner.run(&command).ok()
+    };
+    let enabled = |unit: &str| {
+        systemctl(&["is-enabled", unit])
+            .is_some_and(|o| o.success() && o.stdout.trim() == "enabled")
+    };
+    if !web || !enabled("axiom-gate.socket") || enabled("axiom-look.path") {
+        return;
+    }
+    let done = [
+        &["daemon-reload"][..],
+        &["enable", "--now", "axiom-look.path"],
+    ]
+    .iter()
+    .all(|args| systemctl(args).is_some_and(|o| o.success()));
+    if done {
+        logger.info("axiom-look.path: enabled.");
+    } else {
+        logger.warn("axiom-look.path could not be enabled; run 'axiom setup --enable-timers'.");
+    }
+}
+
 /// Removes units of older versions, `daemon-reload`, then `enable --now` for the timers.
 ///
 /// # Errors
@@ -494,6 +522,26 @@ mod tests {
         assert!(error.message().contains("axiom-tick.timer"));
         assert!(!error.message().contains("axiom-monitor.timer"));
         assert_eq!(b.runner.calls().len(), 4);
+    }
+
+    #[test]
+    fn a_unit_added_to_a_running_cockpit_is_enabled_by_setup() {
+        let b = crate::testing::Bench::new();
+        b.route("systemctl is-enabled axiom-gate.socket", "enabled\n");
+        b.route("systemctl is-enabled axiom-look.path", "disabled\n");
+        b.route("systemctl daemon-reload", "");
+        enable_added(b.runner.as_ref(), &b.logger, true);
+        let calls: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c == "systemctl enable --now axiom-look.path"),
+            "{calls:?}"
+        );
+        // Without the cockpit nothing is asked at all.
+        let asked = b.runner.calls().len();
+        enable_added(b.runner.as_ref(), &b.logger, false);
+        assert_eq!(b.runner.calls().len(), asked);
     }
 
     #[test]
