@@ -38,6 +38,8 @@ pub struct Container {
     /// Folders of the host and names of volumes.
     pub mounts: Vec<String>,
     pub(super) networks: Vec<String>,
+    /// Another service of its project starts only after it ended well.
+    pub awaited: bool,
 }
 
 impl Container {
@@ -183,12 +185,29 @@ fn label<'a>(labels: &'a str, key: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
+/// V-517: the services a container waits for until they ended well. The list
+/// (`a:service_started:false,b:…`) has the comma that also parts the labels,
+/// so every part of the labels is looked at.
+fn awaited_services(labels: &str) -> impl Iterator<Item = &str> {
+    labels.split(',').filter_map(|part| {
+        let part = part
+            .strip_prefix("com.docker.compose.depends_on=")
+            .unwrap_or(part);
+        let (service, rest) = part.split_once(':')?;
+        rest.starts_with("service_completed_successfully:")
+            .then_some(service)
+    })
+}
+
 /// Reads `docker ps -a --format json`.
 ///
 /// # Errors
 /// A line is no JSON object with the expected fields.
 pub fn parse(text: &str) -> Result<BTreeMap<String, Stack>, String> {
     let mut stacks: BTreeMap<String, Stack> = BTreeMap::new();
+    // Project and service that something waits for, and what each container is.
+    let mut waited = BTreeSet::new();
+    let mut services = BTreeMap::new();
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
@@ -217,9 +236,12 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, Stack>, String> {
         } else {
             "up"
         };
-        let stack = stacks
-            .entry(label(labels, PROJECT).unwrap_or(name).to_owned())
-            .or_default();
+        let project = label(labels, PROJECT).unwrap_or(name);
+        waited.extend(awaited_services(labels).map(|s| (project.to_owned(), s.to_owned())));
+        if let Some(service) = label(labels, SERVICE) {
+            services.insert(name.to_owned(), service.to_owned());
+        }
+        let stack = stacks.entry(project.to_owned()).or_default();
         if stack.compose.is_none() {
             stack.compose = label(labels, CONFIG).map(str::to_owned);
         }
@@ -240,9 +262,15 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, Stack>, String> {
                 .map(str::to_owned)
                 .collect(),
             networks: field("Networks")?.split(',').map(str::to_owned).collect(),
+            awaited: false,
         });
     }
-    for stack in stacks.values_mut() {
+    for (project, stack) in &mut stacks {
+        for container in &mut stack.containers {
+            container.awaited = services
+                .get(&container.name)
+                .is_some_and(|s| waited.contains(&(project.clone(), s.clone())));
+        }
         stack.containers.sort_by(|a, b| a.name.cmp(&b.name));
     }
     Ok(stacks)
@@ -290,12 +318,13 @@ fn inspect(env: &Env<'_>, stacks: &BTreeMap<String, Stack>) -> BTreeMap<String, 
         .unwrap_or_default()
 }
 
-/// V-516: a one-shot that ended with status 0 and is not to be started again
-/// has done its work and is not missing. A stack of nothing else stays, so
+/// V-516, V-517: a one-shot that something waited for, that ended with status 0
+/// and is not to be started again, has done its work and is not missing. A stack of nothing else stays, so
 /// that it does not turn into one that was taken down.
 fn leave_out_finished(stacks: &mut BTreeMap<String, Stack>, details: &BTreeMap<String, Detail>) {
     let finished = |c: &Container| {
-        c.state == "down"
+        c.awaited
+            && c.state == "down"
             && c.status.starts_with("Exited (0)")
             && details.get(&c.name).is_some_and(|d| d.restart == "no")
     };
@@ -428,7 +457,8 @@ mod tests {
             };
             serde_json::json!({"Names": name, "State": state, "Status": status, "Image": "x/y",
                 "Networks": "a",
-                "Labels": "com.docker.compose.project=a,com.docker.compose.service=s"})
+                "Labels": format!("com.docker.compose.depends_on={},com.docker.compose.project=a,com.docker.compose.service={name}",
+                    if name == "app" { "db:service_healthy:false,setup:service_completed_successfully:false" } else { "" })})
             .to_string()
                 + "\n"
         };
@@ -449,5 +479,8 @@ mod tests {
         assert_eq!(left(&failed, &restart("setup", "no")), (2, "part"));
         let alone = line("setup", "Exited (0) 2 hours ago");
         assert_eq!(left(&alone, &restart("setup", "no")), (1, "down"));
+        // Stopped by hand, nothing waits for it: it is missing.
+        let stopped = line("app", "Up 2 hours") + &line("web", "Exited (0) 2 hours ago");
+        assert_eq!(left(&stopped, &restart("web", "no")), (2, "part"));
     }
 }

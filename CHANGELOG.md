@@ -4,9 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.36.2 (2026-12-28)
+
 ### Fixed
 
-- **Cockpit:** a one-shot service that ended with status 0 and is not to be restarted no longer shows as missing (V-516).
+- **Cockpit:** a one-shot service that another one waits for no longer shows as missing once it ended with status 0 (V-516, V-517).
 - **Cockpit:** long disk names no longer squeeze the values on a phone into one letter per line (V-515).
 
 ## 0.36.1 (2026-12-28)
