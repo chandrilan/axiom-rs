@@ -10,10 +10,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-537 | Behaviour | Storage | At boot wait longer for a missing disk on USB before the mirror is mounted degraded (for example up to 10 minutes, then as today). | 2026-12-28: the disk appeared 4.5 minutes after the degraded mount; a rejoin with stopped services and a repair followed. Docker would start that much later on such a night. | proposed |
-| V-534 | Feature | Web | Count per container what goes outside the server (nftables or conntrack counters), shown apart from the traffic inside Docker. | 2026-12-28: "Network" per container mixes both, and the upload of one service cannot be seen. | proposed |
-| V-535 | Behaviour | Monitor | A USB disconnect and the I/O errors of the same minutes become one finding that names the disk by model and serial, not two counts of kernel messages. | 2026-12-28: "usb-reset" and "io-error on dm-0" do not say which disk, and read like noise. | proposed |
-| V-536 | Change | Web | Make the cockpit job of every minute cheaper (for example build the page data less often while nobody looks), after `sudo axiom web update` showed where the time goes. | 2026-12-28: `axiom-tick` took up to 16 % of a core; that is the cockpit job. | proposed |
+| V-536 | Change | Web | Make the cockpit job of every minute cheaper (for example build the page data less often while nobody looks), after `sudo axiom web update` showed where the time goes (talk it over with the operator first). | 2026-12-28: 9.5 s and 7.2 s of processor time every minute on the server; counted as `axiom-tick`. | approved |
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 
@@ -26,6 +23,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-534 | Web | Count per container what goes outside the server. | Operator 2026-12-28: not needed and costly; the real total is drawn over the containers instead. |
+| V-537 | Storage | At boot wait longer for a missing disk on USB before the mirror is mounted degraded. | Operator 2026-12-28: a disk is there within seconds or not at all; waiting only adds downtime. |
 | V-507 | Backup | Rest of V-507: AIO updates while the services start. | 2026-12-28, on the advice of the AI: AIO cleans up untagged images and could remove the just pulled ones (V-459); the gain is a few minutes at night. |
 | V-508 | Updates | Start with the new images right after the snapshots; on failure image and data go back. | 2026-12-28: not worth losing what was written since. |
 | V-392 | Storage | Take up a returned Btrfs device only when the nightly run has the services stopped anyway. | 2026-12-26: it shall be taken up at once; `dm-multipath` does that without a stop (V-395) |

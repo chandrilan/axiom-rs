@@ -30,7 +30,7 @@ fn rule(pattern: &str) -> Regex {
 /// only as "info").
 static DISK_INFO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"usb [0-9.-]+: (USB disconnect|reset )|uas_eh_|usb-storage|ata[0-9.]+: (hard resetting|failed command|exception)",
+        r"usb [0-9.-]+: (USB disconnect|reset |new .*USB device number)|uas_eh_|usb-storage|ata[0-9.]+: (hard resetting|failed command|exception)",
     )
     .expect("valid pattern")
 });
@@ -96,6 +96,142 @@ static RULES: LazyLock<Vec<(&'static str, Severity, Regex)>> = LazyLock::new(|| 
         ),
     ]
 });
+
+/// A USB device that went away, and one that is there (again).
+static GONE: LazyLock<Regex> = LazyLock::new(|| rule(r" usb ([0-9.-]+): USB disconnect"));
+static BACK: LazyLock<Regex> = LazyLock::new(|| rule(r" usb ([0-9.-]+): new .*USB device number"));
+/// So long after a disconnect its I/O errors still belong to it, if the
+/// device does not come back before.
+const AWAY: i64 = 15 * 60;
+
+/// The times one USB port was without its device while I/O failed (V-535).
+#[derive(Default)]
+struct Dropout {
+    /// When it went and, if seen, when it was back.
+    times: Vec<(i64, Option<i64>)>,
+    errors: u64,
+}
+
+fn time_of(line: &str) -> Option<i64> {
+    let stamp = line.split(' ').next()?;
+    jiff::fmt::strtime::parse("%Y-%m-%dT%H:%M:%S%z", stamp)
+        .ok()?
+        .to_timestamp()
+        .ok()
+        .map(jiff::Timestamp::as_second)
+}
+
+/// A disconnect with I/O errors while the device was away is one event, not
+/// two counts of kernel messages. Returns those events by port and takes
+/// their lines out of `lines`.
+fn dropouts(lines: &mut Vec<String>) -> BTreeMap<String, Dropout> {
+    let port =
+        |pattern: &Regex, line: &str| Some(pattern.captures(line)?.get(1)?.as_str().to_owned());
+    let mut found: BTreeMap<String, Dropout> = BTreeMap::new();
+    let mut taken = vec![false; lines.len()];
+    for (at, line) in lines.iter().enumerate() {
+        let (Some(gone), Some(from)) = (port(&GONE, line), time_of(line)) else {
+            continue;
+        };
+        let back = lines[at + 1..]
+            .iter()
+            .find(|l| port(&BACK, l).as_ref() == Some(&gone))
+            .and_then(|l| time_of(l))
+            .filter(|back| back - from <= AWAY);
+        let until = back.unwrap_or(from + AWAY);
+        let mut errors = 0;
+        for (other, line) in lines.iter().enumerate().skip(at + 1) {
+            if !taken[other]
+                && matches!(classify(line), Kind::Rule("io-error", _))
+                && time_of(line).is_some_and(|t| t <= until)
+            {
+                taken[other] = true;
+                errors += 1;
+            }
+        }
+        if errors > 0 {
+            taken[at] = true;
+            let dropout = found.entry(gone).or_default();
+            dropout.times.push((from, back));
+            dropout.errors += errors;
+        }
+    }
+    let mut taken = taken.into_iter();
+    // A device that is there is no finding by itself.
+    lines.retain(|line| !taken.next().unwrap_or(false) && !BACK.is_match(line));
+    found
+}
+
+/// What the disk behind a USB port is called, as far as the system still
+/// knows it: the name of the cockpit, else what the device says of itself.
+fn device_name(run: &Run, port: &str) -> String {
+    let root = run.env.paths.root();
+    let inside = format!("/{port}/");
+    let of_port = format!("/{port}:");
+    let disk = std::fs::read_dir(root.join("sys/class/block"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let below = std::fs::canonicalize(e.path()).ok()?;
+            let below = below.to_string_lossy();
+            (below.contains(&inside) || below.contains(&of_port))
+                .then(|| e.file_name().to_string_lossy().into_owned())
+        })
+        .find_map(|name| super::smart::model_from_by_id(&run.env.paths.disk_by_id_dir(), &name));
+    if let Some((_, name)) = disk {
+        return name;
+    }
+    let says = |file: &str| {
+        std::fs::read_to_string(root.join("sys/bus/usb/devices").join(port).join(file))
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    let own = format!("{} {}", says("manufacturer"), says("product"));
+    match own.trim() {
+        "" => format!("The USB device at port {port}"),
+        own => format!("{own} (USB port {port})"),
+    }
+}
+
+fn report_dropouts(run: &mut Run, found: &BTreeMap<String, Dropout>) {
+    if found.is_empty() {
+        return;
+    }
+    let zone = run.env.zone.clone();
+    let when = |t: i64| format_epoch(t, &zone, "%d.%m. %H:%M");
+    let mut parts = Vec::new();
+    for (port, dropout) in found {
+        let times: Vec<String> = dropout
+            .times
+            .iter()
+            .map(|(from, back)| match back {
+                Some(back) => format!("{} to {}", when(*from), when(*back)),
+                None => format!("since {}", when(*from)),
+            })
+            .collect();
+        parts.push(format!(
+            "{} was away {} ({} I/O errors meanwhile)",
+            device_name(run, port),
+            times.join(", "),
+            dropout.errors
+        ));
+    }
+    let count: usize = found.values().map(|d| d.times.len()).sum();
+    run.event(
+        "kern",
+        &[
+            ("r", Value::from("usb-dropout")),
+            ("n", Value::from(i64::try_from(count).unwrap_or(i64::MAX))),
+        ],
+    );
+    run.report(
+        "kernel:usb-dropout",
+        Severity::Critical,
+        &format!("{}. Check cable, hub and power supply.", parts.join("; ")),
+    );
+}
 
 static NOISE: LazyLock<Regex> = LazyLock::new(|| {
     rule(
@@ -261,7 +397,7 @@ fn read_cursor(run: &Run) -> i64 {
 pub(super) fn run(run: &mut Run) {
     let now = run.env.now;
     let since = read_cursor(run).max(now - MAX_LOOKBACK);
-    let (lines, cut) = match journal(run, since) {
+    let (mut lines, cut) = match journal(run, since) {
         Ok(found) => found,
         Err(sentence) => {
             // Not readable: the cursor stays, the finding stays open until a
@@ -270,6 +406,8 @@ pub(super) fn run(run: &mut Run) {
             return;
         }
     };
+    let away = dropouts(&mut lines);
+    report_dropouts(run, &away);
     let mut counts: BTreeMap<&'static str, (u64, Severity, String)> = BTreeMap::new();
     for line in lines.iter().filter(|line| !line.is_empty()) {
         match classify(line) {

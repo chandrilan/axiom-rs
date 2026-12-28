@@ -984,3 +984,36 @@ fn a_stopped_nextcloud_is_not_checked_and_stays_due() {
             .any(|f| f.1 == "nextcloud:owner")
     );
 }
+
+#[test]
+fn a_usb_dropout_is_one_finding_that_names_the_disk() {
+    // Server 2026-12-27: two counts of kernel messages, neither said which disk.
+    let bench = Bench::new();
+    bench
+        .runner
+        .route_error("smartctl --version", "no smartctl");
+    bench.write("sys/bus/usb/devices/2-3.4/manufacturer", "EXAMPLE\n");
+    bench.write("sys/bus/usb/devices/2-3.4/product", "USB_DISK\n");
+    let warning = "\
+2026-12-10T02:00:31+0100 srv kernel: Buffer I/O error on dev dm-0, logical block 16, async page read
+2026-12-10T02:01:00+0100 srv kernel: Buffer I/O error on dev dm-0, logical block 0, async page read
+";
+    let info = "\
+2026-12-10T02:00:00+0100 srv kernel: usb 2-3.4: USB disconnect, device number 4
+2026-12-10T02:05:00+0100 srv kernel: usb 2-3.4: new SuperSpeed USB device number 7 using xhci_hcd
+2026-12-10T02:30:00+0100 srv kernel: usb 1-1: USB disconnect, device number 2
+";
+    journal(&bench, SINCE_DEFAULT, warning, info);
+    assert_eq!(run(&env(&bench, NOW)), 2);
+    let found = open(&bench).join("\n");
+    assert!(
+        found.contains("kernel:usb-dropout: EXAMPLE USB_DISK (USB port 2-3.4) was away 10.12. 02:00 to 10.12. 02:05 (2 I/O errors meanwhile)"),
+        "{found}"
+    );
+    assert!(!found.contains("kernel:io-error"), "{found}");
+    // A disconnect without failed I/O stays what it was.
+    assert!(
+        found.contains("kernel:usb-reset: 1 kernel message(s)"),
+        "{found}"
+    );
+}
