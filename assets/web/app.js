@@ -567,7 +567,18 @@ const storage = () => {
   const list = D.disks.filter(d => d.all);
   const full = [...list].sort((a, b) => b.used / b.all - a.used / a.all)[0];
   $('sh').textContent = full ? tr`${nice(full.id)} is the fullest, ${Math.round(full.used / full.all * 100)} %` : tr('No disk can be read');
-  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + (d.full_in === null ? tr('no steady growth, so no forecast') : tr`full in about ${num(d.full_in)} days` + (d.range && d.range[1] && d.range[0] < d.range[1] ? ' ' + tr`(between ${num(d.range[0])} and ${num(d.range[1])})` : '')) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : '')), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
+  const far = n => n > 3650 ? '> ' + num(3650) : num(n);
+  // The days until full, or that there is no date and why.
+  const forecast = d => {
+    if (!d.trend) return tr('forecast after two days of data');
+    const [per_day, days] = d.trend, [least, most] = d.range;
+    const rate = (per_day < 0 ? '−' : '+') + size(Math.abs(per_day));
+    const basis = tr`${rate} a day, from ${num(days)} days of data` + (days < 7 ? ', ' + tr('still rough') : '');
+    if (d.full_in === null) return tr('not growing') + ' (' + basis + ')' + (least !== null ? ', ' + tr`at the earliest full in ${far(least)} days` : '');
+    const range = least !== null && most !== null && least < most ? ' ' + tr`(between ${far(least)} and ${far(most)})` : least !== null && least < d.full_in ? ' ' + tr`(at the earliest in ${far(least)} days)` : '';
+    return tr`full in about ${far(d.full_in)} days` + range + ', ' + basis;
+  };
+  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + forecast(d) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : '')), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
   for (const c of document.querySelectorAll('.chart')) {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }

@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Storage forecast:** from the whole history, newer changes counting more; a cleanup no longer cuts off what came before; a number from 2 days of data on, and without growth the daily rate and the earliest full date (V-523).
 - **Cockpit:** what the host takes is listed by systemd service, measured from its cgroup every 5 s, with "Kernel and short-lived" for the rest, so that it adds up to "Host" (V-524, V-522).
 
 ### Fixed

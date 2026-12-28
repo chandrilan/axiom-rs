@@ -82,14 +82,15 @@ fn disks(env: &Env<'_>) -> Value {
                 let outlook = env
                     .history
                     .and_then(|h| crate::history::storage_outlook(h, env.now, name));
-                let full_in = outlook.map(|o| o.days);
+                let full_in = outlook.and_then(|o| o.days);
                 let range = outlook.map(|o| (o.at_least, o.at_most));
+                let trend = outlook.map(|o| (o.per_day, o.data_days));
                 // Files that can still be made, in percent used.
                 let inodes = rustix::fs::statvfs(&mount)
                     .ok()
                     .filter(|s| s.f_files > 0)
                     .map(|s| 100 - s.f_ffree.saturating_mul(100) / s.f_files);
-                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "inodes": inodes})
+                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "inodes": inodes})
             })
             .collect(),
     )
