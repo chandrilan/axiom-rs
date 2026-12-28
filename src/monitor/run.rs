@@ -253,6 +253,7 @@ pub fn run(
     // What no channel accepted earlier goes out again now that one works;
     // last, because it may take a while and the state must be safe (V-239).
     super::undelivered::resend(&ctx.paths, notify, logger);
+    super::undelivered::catch_up(&ctx.paths, notify, logger);
     logger.debug(&format!(
         "Monitor run finished: {} new, {} repeated, {} recovered.",
         evaluation.new.len(),

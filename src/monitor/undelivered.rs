@@ -7,10 +7,11 @@ use crate::notify::{Channel, Level, Notify, Why};
 use crate::paths::Paths;
 use std::fmt::Write as _;
 use std::fs;
+use std::path::Path;
 
-/// The kept messages: file name and content, oldest names first.
-fn kept(paths: &Paths) -> Vec<(String, String)> {
-    let Ok(entries) = fs::read_dir(paths.undelivered_dir()) else {
+/// The kept messages of a folder: file name and content, oldest names first.
+fn kept(folder: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = fs::read_dir(folder) else {
         return Vec::new();
     };
     let mut files: Vec<(String, String)> = entries
@@ -49,6 +50,29 @@ struct Group {
     files: Vec<String>,
 }
 
+/// Hands on to Matrix what went out another way, oldest first, up to the
+/// first failure.
+pub fn catch_up(paths: &Paths, notify: &dyn Notify, logger: &Logger) {
+    let folder = paths.matrix_later_dir();
+    for (name, text) in kept(&folder) {
+        let Some((level, subject, body)) = parse(&text) else {
+            logger.warn(&format!(
+                "The kept message {name} has an unknown format; it stays."
+            ));
+            continue;
+        };
+        if !notify.catch_up(level, &format!("{LATE}{subject}"), &body) {
+            return;
+        }
+        if fs::remove_file(folder.join(&name)).is_err() {
+            logger.warn(&format!(
+                "The message {name} was sent but cannot be removed."
+            ));
+            return;
+        }
+    }
+}
+
 /// Sends the kept messages again, alerts first, equal ones once; what was
 /// delivered is removed. Ends at the first failure (V-239): the channels are
 /// down, and every further attempt would only cost time. Returns how many
@@ -56,7 +80,7 @@ struct Group {
 pub fn resend(paths: &Paths, notify: &dyn Notify, logger: &Logger) -> usize {
     let mut left = 0;
     let mut groups: Vec<Group> = Vec::new();
-    for (name, text) in kept(paths) {
+    for (name, text) in kept(&paths.undelivered_dir()) {
         let Some((level, subject, body)) = parse(&text) else {
             logger.warn(&format!(
                 "The kept message {name} has an unknown format; it stays."

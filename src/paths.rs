@@ -264,6 +264,12 @@ impl Paths {
         self.state_dir().join("undelivered")
     }
 
+    /// Messages sent without Matrix, waiting for it.
+    #[must_use]
+    pub fn matrix_later_dir(&self) -> PathBuf {
+        self.state_dir().join(crate::notify::MATRIX_LATER)
+    }
+
     /// Open findings of the health checks.
     #[must_use]
     pub fn health_state(&self) -> PathBuf {

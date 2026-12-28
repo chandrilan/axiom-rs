@@ -345,6 +345,12 @@ pub trait Notify: Send + Sync {
         self.notify(level, subject, text, None)
     }
 
+    /// Hands a message that got out another way on to Matrix alone; `false`
+    /// if Matrix does not take it.
+    fn catch_up(&self, level: Level, subject: &str, text: &str) -> bool {
+        self.notify(level, subject, text, None) != Channel::None
+    }
+
     /// Announces on both channels at once, even during the nightly run.
     /// Tests record it as an info message.
     fn notify_both(&self, subject: &str, text: &str) -> Channel {
@@ -380,6 +386,16 @@ impl Notify for Notifier<'_> {
 
     fn notify_both(&self, subject: &str, text: &str) -> Channel {
         Notifier::notify_both(self, subject, text)
+    }
+
+    fn catch_up(&self, level: Level, subject: &str, text: &str) -> bool {
+        let _cleanup = crate::signals::CleanupGuard::begin();
+        let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let sent = self.send_matrix(level, subject, text, None, number);
+        if sent {
+            self.note(level, subject, Channel::Matrix);
+        }
+        sent
     }
 
     fn notify_direct(
@@ -561,6 +577,9 @@ impl Damping {
         self.write(&entries);
     }
 }
+
+/// Beside `undelivered/`: messages Matrix still has to get.
+pub(crate) const MATRIX_LATER: &str = "matrix-later";
 
 /// Sends notifications.
 pub struct Notifier<'a> {
@@ -916,6 +935,9 @@ impl<'a> Notifier<'a> {
         // to the independent push stage as well; twice is better than never.
         // Without Matrix it also carries what the mail did not (V-302).
         let push = (level.is_alert() || (!matrix && !mail)) && self.send_push(level, subject, text);
+        if matrix && (mail || push) {
+            self.keep_for_matrix(level, subject, text, number, mail);
+        }
         if mail {
             Channel::Mail
         } else if push {
@@ -970,6 +992,9 @@ impl<'a> Notifier<'a> {
         if !mail && !self.settings.email.is_empty() {
             self.logger
                 .warn("The announcement could not be delivered by e-mail.");
+        }
+        if mail && !first && self.settings.has_matrix() {
+            self.keep_for_matrix(Level::Info, &subject, &text, number, true);
         }
         let channel = match (first, mail) {
             (true, true) => Channel::Both,
@@ -1073,6 +1098,32 @@ impl<'a> Notifier<'a> {
                     .warn(&format!("The mailer could not run: {err}"));
                 false
             }
+        }
+    }
+
+    /// A message that got out without Matrix is handed on to Matrix later,
+    /// with the time it was sent (the monitor, when Matrix is back).
+    fn keep_for_matrix(&self, level: Level, subject: &str, text: &str, number: u32, mail: bool) {
+        let folder = self.undelivered_dir.with_file_name(MATRIX_LATER);
+        let name = format!("{}-{number}.txt", self.logger.run_id());
+        let content = format!(
+            "{}: {subject}\n\n{text}\n\n(Sent {} at {}, because Matrix could not be reached then.)\n",
+            level.label(),
+            if mail {
+                "by e-mail"
+            } else {
+                "as a push message"
+            },
+            jiff::Timestamp::now()
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
+        );
+        let saved = fsutil::create_private_dir(&folder)
+            .and_then(|()| fsutil::write_atomic(&folder.join(name), content.as_bytes(), 0o600));
+        if let Err(error) = saved {
+            self.logger.warn(&format!(
+                "The message \"{subject}\" cannot be kept for Matrix: {error}"
+            ));
         }
     }
 

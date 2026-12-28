@@ -58,7 +58,7 @@ Failed changing runs leave **incidents** (`incident-*.txt` in the state director
 
 ## Messages
 
-Matrix (directly over HTTP) → mail → file in `undelivered/`; an alert that Matrix does not accept also goes to ntfy (`NTFY_URL`, optional). Without Matrix: mail, then ntfy ([message channels](configuration.md#message-channels)). The monitor resends what lies in `undelivered/` as soon as a way works again. In Matrix there are two rooms: info and alert.
+Matrix (directly over HTTP) → mail → file in `undelivered/`; an alert that Matrix does not accept also goes to ntfy (`NTFY_URL`, optional). Without Matrix: mail, then ntfy ([message channels](configuration.md#message-channels)). The monitor resends what lies in `undelivered/` as soon as a way works again. What went out only by e-mail or ntfy because Matrix did not take it is handed on to Matrix later, marked "(late)" with the time it was sent. In Matrix there are two rooms: info and alert.
 
 - The monitor reports only after a number of failures in a row (`MONITOR_THRESHOLD`).
 - It reminds only when data is at risk, all in one message at most once per `MONITOR_REMIND_HOURS`; the rest appears as "Still open" in the nightly report (without version findings; Pi: a weekly reminder).
@@ -355,6 +355,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 |---------|--------------|
 | Every website shows the maintenance page while only one service is stopped (up to 0.29.0) | Fixed in 0.30.0. At once: `sudo docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile` (with the name of your Caddy container). |
 | A running service stood behind the maintenance page (up to 0.34.2: before a stop, or after a run that died) | Fixed: the page is only Caddy's answer for a stopped service that cannot be reached. One set with `axiom maintenance on` stays until `sudo axiom maintenance off`. |
+| A message came by mail but is missing in Matrix (up to 0.34.2) | Matrix on the same server was not up yet. Now the monitor hands it on when Matrix is back. |
 | All services are down while the backup runs (0.29.0, "No snapshot" or no start after the snapshot) | A night with a pull counted every group as updated; fixed in 0.30.0: `sudo axiom self-update`. The running backup starts each group again after its archive. |
 | The machine does not come back after a boot; the screen shows "Kernel panic", for example after `run-init: nuking initramfs contents` | Switch it off and on. So that it restarts by itself: add `panic=30` to `GRUB_CMDLINE_LINUX` in `/etc/default/grub` and run `sudo update-grub` (Raspberry Pi: append it to the line in `/boot/firmware/cmdline.txt`). The initramfs then restarts on its own errors too instead of giving a shell. |
 | "before the Btrfs at … was mounted, devid … had the same generation … and a different log" | A disk refused writes just before a power cut or crash, and the file system was mounted from the older state (V-464). Check the files saved in those minutes, or get them from the backup. The message stays until the next restart. |

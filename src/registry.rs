@@ -469,6 +469,12 @@ pub const ITEMS: &[Item] = &[
         "messages that could not be delivered",
     ),
     item(
+        "matrix-later",
+        State,
+        "notify",
+        "messages sent without Matrix, handed on to it when it is back",
+    ),
+    item(
         "evidence",
         State,
         "record",

@@ -2880,6 +2880,54 @@ mod undelivered {
     }
 
     #[test]
+    fn what_went_out_by_mail_reaches_matrix_later() {
+        // Incident 2026-12-28: "Btrfs runs with a device missing" came at
+        // boot, Matrix on the same server was not up yet, only a mail went.
+        let b = server();
+        let net = Net(AtomicBool::new(false));
+        b.route(
+            "mail -s [axiom pi] ALERT: Btrfs device missing nobody@example.org",
+            "",
+        );
+        let notifier = Notifier::new(
+            NotifySettings {
+                hostname: "pi".to_owned(),
+                email: "nobody@example.org".to_owned(),
+                matrix_url: "https://matrix.example.org".to_owned(),
+                room_info: "!i:example.org".to_owned(),
+                room_alert: "!a:example.org".to_owned(),
+                room_versions: String::new(),
+                matrix_token: "token-123".to_owned(),
+                ntfy_url: String::new(),
+                ntfy_token: String::new(),
+            },
+            &net,
+            b.runner.as_ref(),
+            &b.logger,
+            b.paths.undelivered_dir(),
+        )
+        .with_sleep(|_| {});
+        let alert = Level::Alert(crate::notify::Why::DataAtRisk);
+        assert_eq!(
+            notifier.notify(alert, "Btrfs device missing", "sdb is gone", None),
+            Channel::Mail
+        );
+        let waiting = || {
+            std::fs::read_dir(b.paths.matrix_later_dir())
+                .unwrap()
+                .count()
+        };
+        assert_eq!(waiting(), 1);
+        crate::monitor::undelivered::catch_up(&b.paths, &notifier, &b.logger);
+        assert_eq!(waiting(), 1, "Matrix is still down");
+        net.0.store(true, Ordering::Relaxed);
+        let mails = b.runner.calls().len();
+        crate::monitor::undelivered::catch_up(&b.paths, &notifier, &b.logger);
+        assert_eq!(waiting(), 0);
+        assert_eq!(b.runner.calls().len(), mails, "no second mail");
+    }
+
+    #[test]
     fn equal_messages_go_out_once_and_alerts_come_first() {
         let b = server();
         let dir = b.paths.undelivered_dir();
