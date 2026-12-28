@@ -411,6 +411,39 @@ fn way(changes: &[Change], now: i64, free: i64, method: Method) -> Way {
     }
 }
 
+/// What each way says a day of the sizes `points` (time, bytes) of one
+/// service (V-533): a fall of more than 10 % is a cleanup and left out. None
+/// with less than 2 days of data. No replay: the way in use is chosen for
+/// the disk as a whole.
+pub(crate) fn per_day(points: &[(i64, i64)]) -> Option<[i64; 3]> {
+    let changes: Vec<Change> = points
+        .windows(2)
+        .filter_map(|pair| {
+            let ((from, was), (end, is)) = (pair[0], pair[1]);
+            #[allow(clippy::cast_precision_loss)]
+            let cleanup = (is as f64) < was as f64 * 0.9;
+            (end > from && !cleanup).then_some(Change {
+                end,
+                seconds: end - from,
+                bytes: is - was,
+            })
+        })
+        .collect();
+    if span(&changes) < 2 * 86_400 {
+        return None;
+    }
+    let now = changes.last()?.end;
+    let month = Days::new(&changes, now, HALF_LIVES[USUAL]).sums(RUNS)[1].clone();
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    let found = [
+        average(&changes, now, HALF_LIVES[USUAL]).by * DAY,
+        quantile(&month, 5).unwrap_or(0.0) / AHEAD[1] as f64,
+        theil_sen(&changes).map_or(0.0, |rate| rate.by * DAY),
+    ]
+    .map(|by| by.round() as i64);
+    Some(found)
+}
+
 /// All ways, the average first, and which one to show: the simulation only
 /// after a clear lead over enough replayed nights.
 #[allow(clippy::cast_precision_loss)]
@@ -467,6 +500,15 @@ mod tests {
             simulation.at_least < simulation.days && simulation.days < simulation.at_most,
             "{simulation:?}"
         );
+    }
+
+    #[test]
+    fn a_service_grows_a_day_and_its_cleanup_is_left_out() {
+        let points: Vec<(i64, i64)> = (0..30)
+            .map(|n| (n * 86_400, if n < 15 { 100 + n } else { n } * GB))
+            .collect();
+        assert_eq!(per_day(&points), Some([GB, GB, GB]));
+        assert_eq!(per_day(&points[..2]), None);
     }
 
     #[test]

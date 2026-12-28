@@ -990,6 +990,49 @@ pub fn read(store: &Store) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// What every service adds a day by each way of the forecast (V-533), by the
+/// disk most of it lies on.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn growth(store: &Store) -> Result<BTreeMap<String, Vec<Value>>> {
+    let mut points: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
+    for row in rows(
+        store,
+        "SELECT stack, t, SUM(bytes) FROM space WHERE kind != 'shared' GROUP BY 1, 2 ORDER BY 2",
+        &[],
+        3,
+    )? {
+        if let (Some(stack), Some(at), Some(bytes)) =
+            (row[0].as_str(), row[1].as_i64(), row[2].as_i64())
+        {
+            points
+                .entry(stack.to_owned())
+                .or_default()
+                .push((at, bytes));
+        }
+    }
+    let newest = read(store);
+    let mut found: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for service in newest["services"].as_array().into_iter().flatten() {
+        let disk = service["on"].as_object().and_then(|on| {
+            on.iter()
+                .max_by_key(|(_, bytes)| bytes.as_u64())
+                .map(|(disk, _)| disk.clone())
+        });
+        let id = service["id"].as_str().unwrap_or_default();
+        if let (Some(disk), Some(per_day)) = (
+            disk,
+            points
+                .get(id)
+                .and_then(|p| crate::history::growth_per_day(p)),
+        ) {
+            found.entry(disk).or_default().push(json!([id, per_day]));
+        }
+    }
+    Ok(found)
+}
+
 /// Every night since the beginning: service → time and bytes.
 ///
 /// # Errors

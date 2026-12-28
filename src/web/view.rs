@@ -811,6 +811,11 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     });
     // Added on their own: one literal more would be too deep for the macro.
     data["pools"] = super::raid::pools(env);
+    let mut growth = super::space::growth(store)?;
+    for disk in data["disks"].as_array_mut().into_iter().flatten() {
+        let id = disk["id"].as_str().unwrap_or_default().to_owned();
+        disk["services"] = json!(growth.remove(&id));
+    }
     data["roles"] = super::raid::roles(env, store);
     super::raid::dropouts(env, store, &mut data["raid"]);
     data["units"] = json!(units(env));

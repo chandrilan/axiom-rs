@@ -6,6 +6,7 @@
 
 mod analysis;
 mod forecast;
+pub(crate) use forecast::per_day as growth_per_day;
 mod migrate;
 pub(crate) mod show;
 mod status;

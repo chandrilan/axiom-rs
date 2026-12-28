@@ -563,7 +563,7 @@ const durations = () => {
 };
 const bars = () => { const t = Math.max(1, night.until - night.start); put('nrows', night.parts.map(x => h('div', { class: 'nr' }, h('span', {}, stepName(x)), h('div', { class: 'track' }, h('i', { class: x.status ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
 // ---- storage, machine, values
-const unfolded = new Set();
+const unfolded = new Set(), picked = new Map();
 const storage = () => {
   const list = D.disks.filter(d => d.all);
   const full = [...list].sort((a, b) => b.used / b.all - a.used / a.all)[0];
@@ -584,11 +584,21 @@ const storage = () => {
   const WAYS = { average: 'Average', simulation: 'Simulation', theilsen: 'Theil-Sen' };
   const fold = (key, cls, head, ...inside) => h('details', { class: cls, open: unfolded.has(key), on: { toggle: e => e.target.open ? unfolded.add(key) : unfolded.delete(key) } }, h('summary', { 'data-k': key, title: cls === 'whatis' ? tr('What is this?') : null }, head), ...inside);
   // One column per way: two fit beside each other on a phone.
-  const compare = ({ all, used }) => {
+  const compare = d => {
+    const { all, used } = d.ways, open = picked.get(d.id) ?? used;
     const span = n => n === null ? '–' : tr`${far(n)} days`;
     const rows = [['Full in', w => span(w.days)], ['At least', w => span(w.at_least)], ['A day', w => (w.per_day < 0 ? '−' : '+') + size(Math.abs(w.per_day))], ['Missed by', w => w.missed === null ? '–' : size(w.missed)], ['Held', w => w.inside === null ? '–' : num(w.inside) + ' %']];
     const cell = (tag, i, ...x) => h(tag, { class: i === used ? 'used' : all[i].method === 'theilsen' ? 'aside' : '' }, ...x);
-    return h('table', {}, h('tr', {}, h('th'), all.map((w, i) => cell('th', i, tr(WAYS[w.method]), i === used && h('small', {}, tr('in use'))))), rows.map(([name, of]) => h('tr', {}, h('td', {}, tr(name)), all.map((w, i) => cell('td', i, of(w))))));
+    const head = (w, i) => cell('th', i, h('button', { class: 'pickway', 'data-k': 'way:' + d.id + i, 'aria-pressed': String(i === open), on: { click: () => { picked.set(d.id, i); storage() } } }, tr(WAYS[w.method])), i === used && h('small', {}, tr('in use')));
+    return [h('table', {}, h('tr', {}, h('th'), all.map(head)), rows.map(([name, of]) => h('tr', {}, h('td', {}, tr(name)), all.map((w, i) => cell('td', i, of(w)))))), services(d, open)];
+  };
+  // Who adds it, by the way tapped above; what belongs to no service is the rest.
+  const services = (d, way) => {
+    if (!d.services?.length) return null;
+    const total = d.ways.all[way].per_day, list = d.services.map(([id, by]) => [nice(id), by[way]]).filter(x => Math.abs(x[1]) >= 1e5).sort((a, b) => b[1] - a[1]);
+    const rest = total - list.reduce((a, x) => a + x[1], 0), rate = v => (v < 0 ? '−' : '+') + size(Math.abs(v));
+    return h('table', {}, h('caption', {}, tr`Per service, by ${tr(WAYS[d.ways.all[way].method])}`), h('tr', {}, ['Service', 'A day', 'Share'].map(x => h('th', {}, tr(x)))),
+      [...list, [tr('Rest'), rest]].map(([name, by]) => h('tr', {}, h('td', {}, name), h('td', {}, rate(by)), h('td', {}, total > 0 && by >= 0 ? num(Math.min(100, by / total * 100)) + ' %' : '–'))));
   };
   const ways = d => d.ways && [
     fold('what:' + d.id, 'whatis', '?',
@@ -596,7 +606,7 @@ const storage = () => {
       h('p', {}, h('b', {}, tr('Simulation')), ' ', tr('The coming days are drawn at random from the measured ones, a thousand times over. Shown is the middle case, and how long the disk lasts in 9 of 10 cases. A rare large upload happens there as often as it really did.')),
       h('p', { class: 'dim' }, h('b', {}, tr('Theil-Sen')), ' ', tr('For comparison only, never chosen: the pace between every two nights a week or more apart, and of all these the middle one. Single jumps hardly move it, but growth that comes rarely can look like a jump to it, then it says too little.')),
       h('p', {}, tr('Every night AXIOM looks back at what each would have said and compares it with what really came. The simulation is used only when it was clearly closer.'))),
-    fold('ways:' + d.id, 'ways', tr('Compare the ways'), compare(d.ways),
+    fold('ways:' + d.id, 'ways', tr('Compare the ways'), compare(d),
       h('p', { class: 'dim' }, tr('"Missed by": how far off the replayed forecasts for 7 and 30 days were, on average; too little growth counts double, so a careful way scores better than one that only hits the middle. "Held": how often the disk did not grow more than the careful bound said.'))),
   ];
   put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + forecast(d) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : ''), d.ways && h('small', { class: 'way' }, tr`Forecast: ${tr(WAYS[d.ways.all[d.ways.used].method])}`)), ways(d), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
