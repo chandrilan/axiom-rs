@@ -4,12 +4,13 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-522.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-523.
 
 ## Active
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
+| V-522 | Other behaviour | Web / Resources | **The box at the newest moments names the programs on the host too:** where their values of the minute are not there yet, the last known ones, with their time. | 2026-12-28: the operator saw the box once with and once without "Programs on the host". The values of five seconds hold containers only; programs are measured each minute and reach the page later (read from the code, not reproduced). | open |
 | V-520 | New feature | Web / Measurements | **Network per card, and bytes received and sent since boot.** With one physical card the curves stay as they are. | 2026-12-28: the operator showed both from another tool. Today the cockpit adds all cards up and shows rates only. | open |
 | V-521 | Other behaviour | Web / Storage | **One line per pool on top of Storage:** state, size, used, free, last scrub; a tap opens the disks with their error counters. | 2026-12-28: the operator liked such a table. The values are all there, but free space is not named and the scrub stands further down, at the RAID. | open |
 | V-519 | New feature | Web / Measurements | **Disk curves as in Beszel, for each volume (system, data, backup):** I/O utilization, I/O time (may pass 100 %), queue depth, time per operation, and bytes read and written since boot. All from `/proc/diskstats`. | 2026-12-28: the operator asked whether the cockpit has them. Today only read and written exist per volume; utilization and time per operation only for the worst disk; I/O time, queue depth and the totals are not shown. It would replace the charts "Busiest disk" and "Slowest disk". | open |
