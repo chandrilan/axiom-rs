@@ -184,6 +184,8 @@ pub struct Updates<'a> {
     rollback: rollback::Rollback<'a>,
     /// Problems of cleanups; they turn the final info into an alert.
     warnings: Vec<String>,
+    /// Failed units beside the services, for the report (V-491).
+    unrelated_units: Vec<String>,
     aio_status: AioBackup,
     aio_reason: String,
     /// The last AIO state seen, for evidence files.
@@ -232,6 +234,7 @@ impl<'a> Updates<'a> {
             managed: Managed::new(env, state, &lists.compose, clock, sleep),
             rollback: rollback::Rollback::new(env),
             warnings: Vec::new(),
+            unrelated_units: Vec::new(),
             aio_status: AioBackup::NotRun,
             aio_reason: "AIO backup has not been attempted.".to_owned(),
             aio_seen: "unknown".to_owned(),

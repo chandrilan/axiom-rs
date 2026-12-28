@@ -10,6 +10,7 @@ use crate::job::RunFailure;
 use crate::lock::MaintenanceLock;
 use crate::notify::{Level, Why};
 use serde_json::Value;
+use std::fmt::Write as _;
 use std::time::Duration;
 
 impl Updates<'_> {
@@ -122,6 +123,15 @@ impl Updates<'_> {
                 ("ctr", Value::from(self.containers_updated)),
             ],
         );
+        let mut body = body.to_owned();
+        if !self.unrelated_units.is_empty() {
+            let _ = write!(
+                body,
+                " Failed systemd unit(s) that do not concern the services: {} ('systemctl status' says why).",
+                self.unrelated_units.join(" ")
+            );
+        }
+        let body = body.as_str();
         if self.warnings.is_empty() {
             self.env.notify.notify(Level::Info, title, body, None);
         } else {
@@ -238,6 +248,7 @@ impl Updates<'_> {
                 health.reason
             )));
         }
+        self.unrelated_units = health.unrelated;
         self.begin_marker(proof)
             .map_err(|error| RunFailure { error, safe: true })?;
         if !self.kinds.system {

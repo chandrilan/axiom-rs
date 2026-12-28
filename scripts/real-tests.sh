@@ -288,7 +288,11 @@ say "4. A new image that works stays"
 build three "$good"
 check "the pull succeeds" run pull4 axiom updates pull || show pull4
 check "the backup of the night succeeds" run backup4 axiom backup run || show backup4
+# V-491: a failed unit beside the services holds nothing up.
+systemd-run -q --unit=axiom-test-beside false; sleep 1
+check "the unit beside the services is failed" systemctl is-failed --quiet axiom-test-beside
 check "the update run succeeds" run update4 axiom updates run --only containers || show update4 60
+systemctl reset-failed axiom-test-beside
 check "the new version runs" is "$(version)" three
 
 # --- 4b -----------------------------------------------------------------------

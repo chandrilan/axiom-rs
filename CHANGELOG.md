@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Updates:** only a failed systemd unit the services need (Docker, containerd, a mount one of their paths lies on) holds the updates up; others are named in the report (V-491).
 - **Web:** the maintenance page is only the answer of the proxy for a stopped service it cannot reach, per service; a running service is never behind it, also after an abort or a failed start. `axiom stop NAME` and a stop of Nextcloud AIO show it too, sites of services AXIOM does not manage never (V-415).
 
 - **Config:** `config sync` adds a yes/no setting as a commented line with its default; a quoted `"true"` is refused with the way to write it (V-492).

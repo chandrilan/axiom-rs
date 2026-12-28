@@ -201,42 +201,54 @@ fn one_failed_unit(rig: &Rig) {
     );
 }
 
+fn failed_unit(rig: &Rig, name: &str) {
+    one_failed_unit(rig);
+    let list = serde_json::json!([{"unit": name}]).to_string();
+    answer(
+        &rig.bench.runner,
+        "systemctl --failed --output=json",
+        0,
+        &list,
+    );
+}
+
 #[test]
-fn a_failed_unit_stops_the_run_and_is_named() {
-    // V-199: one unimportant unit stopped every update and the report did
-    // not say which.
+fn a_failed_unit_the_services_need_stops_the_run_and_is_named() {
+    // V-199: the report has to say which. V-491: only what concerns them.
+    for unit in ["docker.service", "containerd.service"] {
+        let rig = Rig::new();
+        failed_unit(&rig, unit);
+        let failure = rig.run().unwrap_err();
+        assert!(failure.safe);
+        let text = failure.error.message().to_owned();
+        assert!(text.contains(unit), "{text}");
+        assert!(text.contains("systemd units are failed"), "{text}");
+    }
+}
+
+#[test]
+fn a_failed_unit_beside_the_services_is_named_and_holds_nothing_up() {
+    // V-491: a failed mnt.mount of the runner blocked every night.
     let rig = Rig::new();
     one_failed_unit(&rig);
-    let failure = rig.run().unwrap_err();
-    assert!(failure.safe);
-    let text = failure.error.message().to_owned();
-    assert!(text.contains("axiom-fixture-fail.service"), "{text}");
-    assert!(text.contains("systemd units are failed"), "{text}");
-}
-
-#[test]
-fn a_failed_unit_from_the_operators_list_does_not_stop_the_run() {
-    let mut rig = Rig::new();
-    one_failed_unit(&rig);
-    rig.lists.ignored_units = vec!["axiom-fixture-fail.service".to_owned()];
     simulate(&rig.bench.runner, NONE);
     rig.run().unwrap();
+    assert!(
+        rig.bench.notify.sent().iter().any(|m| m
+            .2
+            .contains("do not concern the services: axiom-fixture-fail.service")),
+        "{:?}",
+        rig.bench.notify.sent()
+    );
 }
 
 #[test]
-fn another_failed_unit_still_stops_the_run_next_to_a_tolerated_one() {
+fn a_needed_unit_from_the_operators_list_does_not_stop_the_run() {
     let mut rig = Rig::new();
-    one_failed_unit(&rig);
-    rig.lists.ignored_units = vec!["other.timer".to_owned()];
-    let failure = rig.run().unwrap_err();
-    assert!(
-        failure
-            .error
-            .message()
-            .contains("axiom-fixture-fail.service"),
-        "{}",
-        failure.error.message()
-    );
+    failed_unit(&rig, "docker.service");
+    rig.lists.ignored_units = vec!["docker.service".to_owned()];
+    simulate(&rig.bench.runner, NONE);
+    rig.run().unwrap();
 }
 
 #[test]
