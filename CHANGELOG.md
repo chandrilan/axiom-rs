@@ -6,7 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
-- **Cockpit job** takes less processor time: indexes for the queries of the page, the databases read once for all, the finished steps of the last day kept (V-536). The country statistics are up to 10 minutes old.
+- **Cockpit job** takes less processor time: indexes for the queries of the page, the databases read once for all, the finished steps of the last day kept (V-536, V-539). The country statistics are up to 10 minutes old; the databases, the comparisons, slowest and failed paths up to 5 minutes.
 
 ### Fixed
 

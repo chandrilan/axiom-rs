@@ -683,7 +683,8 @@ fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         &[&(env.now - DAY)],
         6,
     )?;
-    let looked = closer(env, store, start)?;
+    // Comparisons, slowest paths, errors: five minutes old is as good (V-539).
+    let looked = kept_for(env, store, "kept:closer", 300, || closer(env, store, start))?;
     let mut tried = store
         .db
         .prepare_cached(
@@ -878,7 +879,7 @@ pub fn build(
         "pulse": timed(lap, "pulse", pulse(env, store)?),
         "outside": seen.outside,
         "trouble": timed(lap, "trouble", super::trouble::read(env, store, found)?),
-        "databases": timed(lap, "databases", super::databases::read(env, store, found)?),
+        "databases": timed(lap, "databases", kept_for(env, store, "kept:databases", 300, || super::databases::read(env, store, found))?),
         "safety": timed(lap, "safety", super::safety::read(env, store, &|ip| country(seen, ip).to_owned())?),
         "space": super::space::read(store),
         "unused": super::space::unused(store),
