@@ -193,6 +193,9 @@ impl Write for Tee<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::dispatch::*;
+    use super::*;
+
     #[test]
     fn debug_never_changes_which_command_runs() {
         // V-246: `--debug storage pull` ran the disk check, and
