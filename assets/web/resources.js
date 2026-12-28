@@ -8,6 +8,7 @@ const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', 
 // What a container has: the unit, and the chart of the server it belongs on.
 const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], net: ['Network', rate, 'net'], psi: ['Waiting', percent, 'psi'] };
 const per_volume = what => [[`vol.${what}.system`, 'System disk', '--line1'], [`vol.${what}.data`, 'Data disk', '--traffic'], [`vol.${what}.backup`, 'Backup disk', '--backup']];
+const light = col => `color-mix(in srgb, var(${col}) 45%, var(--foam))`;
 // Chart: title, unit, lines of [key, name, colour].
 const CHARTS = [
   ['cpu', 'Processor', percent, [['cpu', 'Processor', '--line1'], ['iowait', 'Waiting for disks', '--backup']]],
@@ -16,7 +17,7 @@ const CHARTS = [
   ['swap', 'Swap', ram, [['swap.used', 'Swap used', '--rose']]],
   ['load', 'Load', v => fix(v, 2), [['load', 'Load', '--line1']]],
   ['disk', 'Disk read and written', rate, [['disk.read', 'Read', '--traffic'], ['disk.write', 'Written', '--backup']]],
-  ['volio', 'Read and written per volume', rate, [['vol.read.system', 'System: read', '--line1'], ['vol.write.system', 'System: written', '--line2'], ['vol.read.data', 'Data: read', '--traffic'], ['vol.write.data', 'Data: written', '--backup'], ['vol.read.backup', 'Backup: read', '--needs'], ['vol.write.backup', 'Backup: written', '--rose']]],
+  ['volio', 'Disks: read and written', rate, [['vol.read.system', 'System: read', '--line1'], ['vol.write.system', 'System: written', light('--line1')], ['vol.read.data', 'Data: read', '--traffic'], ['vol.write.data', 'Data: written', light('--traffic')], ['vol.read.backup', 'Backup: read', '--backup'], ['vol.write.backup', 'Backup: written', light('--backup')]]],
   ['use', 'Space used', percent, [['use.system', 'System disk', '--line1'], ['use.data', 'Data disk', '--traffic'], ['use.backup', 'Backup disk', '--backup']], 100],
   ['busy', 'Disk in use', percent, per_volume('busy'), 100],
   ['iotime', 'Time of reads and writes', percent, per_volume('time')],
@@ -51,9 +52,9 @@ const HELP = {
   swap: 'RAM contents moved out to disk. A little is normal; if it grows and waiting for RAM rises, there is too little RAM.',
   load: 'How many tasks run or wait for a core or a disk, on average. Above the number of cores, tasks queue up.',
   disk: 'What all disks together read and write per second.',
-  volio: 'What each volume reads and writes per second. For a mirror both disks count: a write goes to both.',
-  use: 'How full each volume is.',
-  busy: 'The share of the time in which a volume had something to read or write. Near 100 % it is the bottleneck. Of a mirror the busier disk counts.',
+  volio: 'What each disk reads and writes per second, and below it in all since the start of the server. For a mirror both disks count: a write goes to both.',
+  use: 'How full each disk is.',
+  busy: 'The share of the time in which a disk had something to read or write. Near 100 % it is the bottleneck. Of a mirror the busier disk counts.',
   iotime: 'The time all reads and writes took together, against the time that passed. Above 100 % several ran at once.',
   queue: 'How many reads and writes were under way or waiting at once, on average.',
   wait: 'How long one read or write takes, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
@@ -320,7 +321,7 @@ const chart = (v, [id, title, unit, lines, top]) => {
   }
   if (!shown.length && !areas.length) return null;
   // What has moved since the start of the server, where the chart is of that.
-  if (!note) note = shown.filter(l => near?.boot?.[l[0]] !== undefined).map(l => `${tr(l[1])} ${size(near.boot[l[0]])}`).join(' · ').replace(/^./, x => tr('Since the start') + ': ' + x);
+  if (!note && id !== 'volio') note = shown.filter(l => near?.boot?.[l[0]] !== undefined).map(l => `${tr(l[1])} ${size(near.boot[l[0]])}`).join(' · ').replace(/^./, x => tr('Since the start') + ': ' + x);
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
   // The scale follows the areas and lines alone: a higher dashed peak leaves
   // the picture at the top (V-487).
@@ -330,7 +331,14 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
-  const legend = !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
+  // Of the disks a table (a line each, read and written beside each other).
+  const disks = () => {
+    const cell = new Map(shown.map(l => { const value = h('em', {}); values.push(value); return [l[0], h('td', {}, h('i', { css: { background: tone(l[2]) } }), value, near?.boot?.[l[0]] !== undefined && h('small', {}, size(near.boot[l[0]])))] }));
+    return h('table', { class: 'dlegend' }, h('tr', {}, ['Disk', 'Read', 'Written'].map(x => h('th', {}, tr(x)))),
+      [['system', 'System disk'], ['data', 'Data disk'], ['backup', 'Backup disk']].filter(([d]) => cell.has('vol.read.' + d) || cell.has('vol.write.' + d)).map(([d, name]) => h('tr', {}, h('th', {}, tr(name)), cell.get('vol.read.' + d) || h('td'), cell.get('vol.write.' + d) || h('td'))),
+      near?.boot && h('caption', {}, tr('Small below: in all since the start')));
+  };
+  const legend = !single && !areas.length && id === 'volio' ? disks() : !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
   // On a narrow screen nothing floats over the chart: the list below is all.
   const tip = areas.length > 0 && !narrow.matches && h('div', { class: 'rtip', hidden: true });
