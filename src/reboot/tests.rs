@@ -560,3 +560,40 @@ fn without_aio_a_failed_reboot_request_restores_the_services() {
         "{text}"
     );
 }
+
+#[test]
+fn by_hand_nothing_is_evaluated_and_the_next_boot_knows_it_was_wanted() {
+    // V-494: a plain 'systemctl poweroff' raised "unplanned reboot".
+    let (rig, base) = Rig::new("unused");
+    answer(&base, "systemctl poweroff", 0, "");
+    let sim = Sim::new(base);
+    let env = rig.env(&sim);
+    let clock = || NOW;
+    let sleep = |_: Duration| {};
+    let has_tool = |_: &str| true;
+    let mut reboot = Reboot::new(
+        &env,
+        &rig.state,
+        &rig.locks,
+        &rig.compose,
+        &clock,
+        &sleep,
+        &has_tool,
+        None,
+    );
+    let mut out = Vec::new();
+    let result = reboot.run_by_hand(&rig.maintenance, Power::Off, &mut out);
+    assert!(result.is_ok(), "{}", rig.bench.log.text());
+    let calls = sim.calls();
+    assert!(!calls.iter().any(|c| c.starts_with("needrestart")));
+    assert!(calls.iter().any(|c| c == STOP) && calls.iter().any(|c| c == "systemctl poweroff"));
+    assert!(
+        rig.marker().contains("reason=power off by hand"),
+        "{}",
+        rig.marker()
+    );
+    assert!(
+        rig.titles()
+            .contains(&"AXIOM is powering off the server".to_owned())
+    );
+}

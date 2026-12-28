@@ -57,3 +57,43 @@ pub(in crate::cli) fn reboot_run(
         },
     )
 }
+
+/// `axiom reboot now` and `axiom poweroff` (V-494).
+pub(in crate::cli) fn power(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    power: crate::reboot::Power,
+    out: &mut dyn Write,
+) -> Result<()> {
+    use crate::lists::{self, List};
+    use crate::reboot::Reboot;
+    crate::exec::require_tools(PRODUCTION_PATH, &["docker", "systemctl"])?;
+    locked_run(
+        services,
+        paths,
+        "Another AXIOM maintenance run is active; nothing was stopped. Try again when it has ended.",
+        |proof, locks, state| {
+            // V-257: between two steps of the night the maintenance lock is free.
+            if locks.is_held("nightly") {
+                crate::notify::note_known_failure();
+                return Err(crate::job::RunFailure {
+                    error: crate::error::Error::failure(
+                        "The nightly run is active; nothing was stopped. Try again when it has ended.",
+                    ),
+                    safe: true,
+                });
+            }
+            let compose = lists::entries(paths, &services.logger, List::ManagedCompose, true)
+                .map_err(|error| crate::job::RunFailure { error, safe: true })?;
+            with_env(services, paths, clock, |env| {
+                let now = || Timestamp::now().as_second();
+                let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
+                let mut reboot =
+                    Reboot::new(env, state, locks, &compose, &now, &sleep, &has_tool, None);
+                reboot.run_by_hand(proof, power, out)
+            })
+            .map_err(|error| crate::job::RunFailure { error, safe: true })?
+        },
+    )
+}

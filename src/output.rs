@@ -25,7 +25,7 @@ const LINE: usize = 2000;
 
 /// Commands that change something or take long, by their first two words
 /// (an empty second word: every one).
-const WATCHED: [(&str, &str); 15] = [
+const WATCHED: [(&str, &str); 17] = [
     ("nightly", ""),
     ("backup", "run"),
     ("backup", "check"),
@@ -36,6 +36,8 @@ const WATCHED: [(&str, &str); 15] = [
     ("apps", "update"),
     ("snapshot", "create"),
     ("reboot", "run"),
+    ("reboot", "now"),
+    ("poweroff", ""),
     ("boot", "recover"),
     ("health", "run"),
     ("storage", ""),

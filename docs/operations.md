@@ -96,6 +96,8 @@ This only reads; an existing target directory is refused, nothing is overwritten
 
 ## Before maintenance
 
+Restart or switch off the server with `sudo axiom reboot now` or `sudo axiom poweroff`, not with `systemctl`: AXIOM stops AIO and the services cleanly and notes it as wanted, so the next boot starts everything and reports no unplanned reboot. Both refuse while a run is active.
+
 ```sh
 sudo axiom schedule pause all --reason "Import"   # no jobs, no alerts about missed ones, until resume
 sudo axiom schedule pause nightly --for 48h       # or with an end

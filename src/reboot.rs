@@ -188,6 +188,38 @@ pub fn boot_id(paths: &crate::paths::Paths) -> Option<String> {
     valid_boot_id(&id).then_some(id)
 }
 
+/// What the operator asks for by hand (V-494).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Power {
+    Restart,
+    Off,
+}
+
+impl Power {
+    const fn command(self) -> &'static str {
+        match self {
+            Self::Restart => "reboot",
+            Self::Off => "poweroff",
+        }
+    }
+
+    const fn reason(self) -> &'static str {
+        match self {
+            Self::Restart => "restart by hand",
+            Self::Off => "power off by hand",
+        }
+    }
+}
+
+/// Why this run restarts the machine.
+#[derive(Clone, Copy)]
+enum Request {
+    /// The night and `reboot run`: only if something calls for it.
+    Needed { test: bool },
+    /// The operator said so; nothing is evaluated.
+    Hand(Power),
+}
+
 /// Everything one reboot run owns.
 pub struct Reboot<'a> {
     env: &'a Env<'a>,
@@ -204,6 +236,8 @@ pub struct Reboot<'a> {
     summary: Option<String>,
     /// The host name for the layout of the announcement inside a nightly run.
     hostname: Option<String>,
+    /// Restart or power off.
+    power: Power,
 }
 
 impl<'a> Reboot<'a> {
@@ -231,6 +265,7 @@ impl<'a> Reboot<'a> {
             repository: None,
             summary,
             hostname: None,
+            power: Power::Restart,
         }
     }
 
@@ -355,11 +390,15 @@ impl<'a> Reboot<'a> {
     /// The message before the restart: the Matrix server runs on this host,
     /// so a message after the stop could only go out by e-mail.
     fn announce(&self) {
+        let (now, subject) = if self.power == Power::Off {
+            ("Powering off now", "AXIOM is powering off the server")
+        } else {
+            ("Restarting now", "AXIOM is restarting the server")
+        };
         let note = format!(
-            "Restarting now; {}the services start again after boot.",
+            "{now}; {}the services start again after boot.",
             self.env.aio_and()
         );
-        let subject = "AXIOM is restarting the server";
         if self.env.facts.active() {
             // The facts file lies below /run and is gone after the restart, so
             // the announcement goes out at once and carries the night's report.
@@ -399,7 +438,31 @@ impl<'a> Reboot<'a> {
         test: bool,
         out: &mut dyn Write,
     ) -> std::result::Result<(), RunFailure> {
-        let outcome = self.run_inner(proof, test, out);
+        self.run_request(proof, Request::Needed { test }, out)
+    }
+
+    /// `axiom reboot now` and `axiom poweroff` (V-494): the same way down
+    /// as a planned reboot, so that the next boot knows it was wanted.
+    ///
+    /// # Errors
+    /// As [`Self::run`].
+    pub fn run_by_hand(
+        &mut self,
+        proof: &MaintenanceLock,
+        power: Power,
+        out: &mut dyn Write,
+    ) -> std::result::Result<(), RunFailure> {
+        self.power = power;
+        self.run_request(proof, Request::Hand(power), out)
+    }
+
+    fn run_request(
+        &mut self,
+        proof: &MaintenanceLock,
+        request: Request,
+        out: &mut dyn Write,
+    ) -> std::result::Result<(), RunFailure> {
+        let outcome = self.run_inner(proof, request, out);
         let mut restored = true;
         if self.managed.stopped() || self.aio_stopped {
             self.env.logger.warn(
@@ -426,20 +489,17 @@ impl<'a> Reboot<'a> {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn run_inner(
+    /// The reasons for a reboot that is needed; `None` if none is.
+    ///
+    /// # Errors
+    /// It is blocked.
+    fn reasons(
         &mut self,
-        proof: &MaintenanceLock,
         test: bool,
         out: &mut dyn Write,
-    ) -> std::result::Result<(), RunFailure> {
+    ) -> std::result::Result<Option<String>, RunFailure> {
         let early = |error: Error| RunFailure { error, safe: true };
         let logger = self.env.logger;
-        let Some(boot_id) = read_boot_id(self.env) else {
-            return Err(early(Error::config(
-                "Cannot read the current boot id; no reboot is prepared.",
-            )));
-        };
         let mut found = evaluate(self.env, self.state, (self.has_tool)("docker")).map_err(early)?;
         found.print(out);
         if !found.required() && test {
@@ -451,7 +511,7 @@ impl<'a> Reboot<'a> {
         }
         if !found.required() {
             logger.info("No reboot is required.");
-            return Ok(());
+            return Ok(None);
         }
         let reasons = found.reasons.join("; ");
         if found.blocked() {
@@ -472,11 +532,40 @@ impl<'a> Reboot<'a> {
                 "The reboot is blocked by critical errors: {blockers}"
             ))));
         }
+        Ok(Some(reasons))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn run_inner(
+        &mut self,
+        proof: &MaintenanceLock,
+        request: Request,
+        out: &mut dyn Write,
+    ) -> std::result::Result<(), RunFailure> {
+        let early = |error: Error| RunFailure { error, safe: true };
+        let logger = self.env.logger;
+        let Some(boot_id) = read_boot_id(self.env) else {
+            return Err(early(Error::config(
+                "Cannot read the current boot id; no reboot is prepared.",
+            )));
+        };
+        let reasons = match request {
+            Request::Hand(power) => power.reason().to_owned(),
+            Request::Needed { test } => match self.reasons(test, out)? {
+                Some(reasons) => reasons,
+                None => return Ok(()),
+            },
+        };
         let reasons = sanitize(self.env, &reasons);
         self.summary = self.summary.take().map(|s| sanitize(self.env, &s));
 
         match self.locks.repository("aio-borg", Mode::Exclusive) {
             Ok(Some(lock)) => self.repository = Some(lock),
+            Ok(None) if matches!(request, Request::Hand(_)) => {
+                return Err(early(Error::failure(
+                    "The AIO Borg repository is busy (a backup or check runs); nothing was stopped.",
+                )));
+            }
             Ok(None) => {
                 // V-157: a busy repository resolves itself; an alert only when it repeats.
                 let (urgency, note) = crate::streak::level(
@@ -555,12 +644,13 @@ impl<'a> Reboot<'a> {
         // hook must not start them in the middle of the shutdown.
         self.managed.leave_stopped();
         self.aio_stopped = false;
-        let command = Command::new("systemctl", &["reboot"], Duration::from_mins(2));
+        let verb = self.power.command();
+        let command = Command::new("systemctl", &[verb], Duration::from_mins(2));
         let mut status = run_logged(self.env.runner, logger, &command, LogOptions::default())
             .map_or(127, |o| o.status_number());
         if status != 0 && self.shutdown_in_progress() {
             logger.info(&format!(
-                "systemctl reboot ended with status {status}, but the shutdown is under way."
+                "systemctl {verb} ended with status {status}, but the shutdown is under way."
             ));
             status = 0;
         }
@@ -578,14 +668,14 @@ impl<'a> Reboot<'a> {
                 );
             }
             self.incident(
-                &format!("The reboot request failed with exit status {status}."),
+                &format!("The {verb} request failed with exit status {status}."),
                 "stopped for the reboot",
             );
             self.env.notify.notify(
-                Level::Alert(Why::ActionNeeded("systemctl reboot")),
+                Level::Alert(Why::ActionNeeded("axiom reboot evaluate")),
                 "AXIOM reboot request failed",
                 &format!(
-                    "systemctl reboot exited with status {status}. {} managed services are being restored.{}",
+                    "systemctl {verb} exited with status {status}. {} managed services are being restored.{}",
                     if self.env.aio { "AIO and the" } else { "The" },
                     if marker_left {
                         " The planned-reboot marker could not be removed; the next recovery check removes it."
@@ -597,12 +687,12 @@ impl<'a> Reboot<'a> {
             );
             return Err(RunFailure {
                 error: Error::failure(format!(
-                    "The reboot request failed with exit status {status}."
+                    "The {verb} request failed with exit status {status}."
                 )),
                 safe: false,
             });
         }
-        logger.info(&format!("Reboot requested ({reasons})."));
+        logger.info(&format!("Requested: {verb} ({reasons})."));
         Ok(())
     }
 

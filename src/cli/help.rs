@@ -201,9 +201,21 @@ pub(super) const COMMANDS: &[Command] = &[
             ("", "Same as 'reboot evaluate'"),
             ("evaluate", "Show reasons and blockers; never reboots"),
             ("run [--dry-run]", "REBOOTS if needed and safe"),
-            ("run --test", "REBOOTS even if not needed")
+            ("run --test", "REBOOTS even if not needed"),
+            (
+                "now",
+                "Restart by hand: stops the services cleanly, then REBOOTS"
+            )
         ],
         ["sudo axiom reboot evaluate"]
+    ),
+    command!(
+        "poweroff",
+        "NIGHTLY RUN AND UPDATES",
+        SERVER,
+        "Power off by hand, with the services stopped cleanly",
+        [("", "Stops the services and Nextcloud AIO, then POWERS OFF")],
+        ["sudo axiom poweroff"]
     ),
     command!(
         "backup",

@@ -204,10 +204,10 @@ pub(super) fn dispatch(
         | ["aio", "backup", "--own"]
         | ["updates", "run" | "pull" | "simulate" | "history" | "check"]
         | ["updates", "run", "--only" | "--skip", _]
-        | ["reboot", "evaluate" | "run"]
+        | ["reboot", "evaluate" | "run" | "now"]
         | ["reboot", "run", "--test"]
         | ["start" | "stop" | "restart" | "script", _]
-        | ["maintenance"]
+        | ["poweroff" | "maintenance"]
         | ["maintenance", "on" | "off", ..] => {
             root_command(&words, paths, owner, debug, clock, out, err)
         }
@@ -733,6 +733,13 @@ pub(super) fn root_command(
             }
             ["updates", "pull"] => ops::updates_pull(&services, paths, clock).map(|()| true),
             ["script", name] => ops::script_run(&services, paths, clock, owner, name),
+            ["reboot", "now"] => {
+                ops::power(&services, paths, clock, crate::reboot::Power::Restart, out)
+                    .map(|()| true)
+            }
+            ["poweroff"] => {
+                ops::power(&services, paths, clock, crate::reboot::Power::Off, out).map(|()| true)
+            }
             ["reboot", "evaluate"] => {
                 ops::reboot_evaluate(&services, paths, clock, out).map(|()| true)
             }
@@ -775,6 +782,8 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["backup", "run"] => "backup-run".to_owned(),
         ["updates", "run"] => "updates-run".to_owned(),
         ["reboot", "run", ..] if !words.contains(&"--test") => "reboot-run".to_owned(),
+        ["reboot", "now"] => "reboot-now".to_owned(),
+        ["poweroff"] => "poweroff".to_owned(),
         ["aio", "backup"] | ["aio", "backup", "--own"] => "aio-backup".to_owned(),
         [verb @ ("start" | "stop" | "restart"), what] => format!("{verb}-{what}"),
         ["apps", "update", ..] => "apps-update".to_owned(),
