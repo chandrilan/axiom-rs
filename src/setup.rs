@@ -287,7 +287,7 @@ fn has_commented(text: &str, key: &str) -> bool {
 }
 
 /// The text of `kind` with the missing settings added. Existing text stays
-/// byte for byte; the new lines go before the first table so that they stay
+/// byte for byte here (`config sync` then orders `config.toml`); the new lines go before the first table so that they stay
 /// top-level keys. Returns the new text and the added keys.
 ///
 /// # Errors
@@ -352,11 +352,14 @@ pub fn synced_for(
             ensure_blank_line(&mut out);
         }
         // V-493: several such lines then say which update brought what.
-        let _ = writeln!(
-            out,
-            "# added by AXIOM {} (config sync)",
-            env!("CARGO_PKG_VERSION")
-        );
+        // `config.toml` has headings by topic instead (V-511).
+        if kind == Kind::Secret {
+            let _ = writeln!(
+                out,
+                "# added by AXIOM {} (config sync)",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
         out.push_str(&block);
         if at < text.len() {
             out.push('\n');
@@ -514,6 +517,28 @@ fn remove_dropped(file: &Path, old: String, logger: &Logger) -> Result<String> {
 }
 
 /// `config sync`, and with `role` (`setup --role`) also writes `ROLES`.
+/// The file as it was before its settings were first put in order.
+const BEFORE_ORDER: &str = "config.toml.before-order";
+
+/// `text` by topic (V-511); a copy of the file that was there stays.
+fn in_order(file: &Path, old: Option<&str>, text: String, logger: &Logger) -> Result<String> {
+    let Some(new) = order::ordered(&text).filter(|new| *new != text) else {
+        return Ok(text);
+    };
+    let copy = file.with_file_name(BEFORE_ORDER);
+    if let Some(old) = old
+        && fs::symlink_metadata(&copy).is_err()
+    {
+        fsutil::write_atomic(&copy, old.as_bytes(), 0o600)?;
+        logger.info(&format!(
+            "{}: settings put in order by topic (the file before: {}).",
+            file.display(),
+            copy.display()
+        ));
+    }
+    Ok(new)
+}
+
 fn sync_with_role(
     paths: &Paths,
     logger: &Logger,
@@ -575,6 +600,9 @@ fn sync_with_role(
         let (mut text, added) = synced_for(kind, existing.as_deref(), wanted)?;
         if let (Kind::Local, Some(chosen)) = (kind, role) {
             text = with_roles(&text, chosen)?;
+        }
+        if kind == Kind::Local {
+            text = in_order(&file, existing.as_deref(), text, logger)?;
         }
         if existing.as_deref() != Some(text.as_str()) {
             fsutil::write_atomic(&file, text.as_bytes(), 0o600)?;
@@ -882,5 +910,6 @@ pub fn check(paths: &Paths, config: &Config, tool_missing: &dyn Fn(&str) -> bool
     report
 }
 
+mod order;
 #[cfg(test)]
 mod tests;

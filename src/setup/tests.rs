@@ -111,8 +111,12 @@ fn sync_adds_only_what_is_missing_and_says_so() {
         text.contains("config.toml: added settings: ROLES, EMAIL_ADDRESS,"),
         "{text}"
     );
+    // Both stay, now below the heading of their group.
+    let new = read(&b, "config.toml");
     assert!(
-        read(&b, "config.toml").starts_with("CONFIG_VERSION = 1\nHOSTNAME = \"srv.example.org\"\n")
+        new.starts_with("# --- This machine ---\nCONFIG_VERSION = 1\n")
+            && new.contains("\nHOSTNAME = \"srv.example.org\"\n"),
+        "{new}"
     );
 }
 
@@ -241,7 +245,12 @@ fn setup_for_a_storage_node_writes_a_short_configuration() {
         text.contains("STORAGE_MOUNT") && !text.contains("BORG_REPO"),
         "{text}"
     );
-    assert!(text.lines().count() < 40, "{}", text.lines().count());
+    // Without the headings of the groups and the blank lines between them.
+    let lines = text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with("# ---"))
+        .count();
+    assert!(lines < 40, "{lines}");
 }
 
 #[test]
@@ -523,16 +532,4 @@ fn sync_adds_yes_no_settings_as_commented_lines() {
     let on = text.replace("# AIO_OWN_BACKUP = false", "AIO_OWN_BACKUP = true");
     let table: toml::Table = on.parse().unwrap();
     assert_eq!(table["AIO_OWN_BACKUP"].as_bool(), Some(true));
-}
-
-/// V-493: the comment above new settings names the version that added them.
-#[test]
-fn sync_names_the_version_in_its_comment() {
-    let (text, _) = synced(Kind::Local, Some("CONFIG_VERSION = 1\n")).unwrap();
-    let line = format!(
-        "# added by AXIOM {} (config sync)\n",
-        env!("CARGO_PKG_VERSION")
-    );
-    assert_eq!(text.matches(&line).count(), 1, "{text}");
-    assert_eq!(synced(Kind::Local, Some(&text)).unwrap().0, text);
 }
