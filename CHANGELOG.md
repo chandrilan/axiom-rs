@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.36.0 (2026-12-28)
+
 ### Changed
 
 - **Backup:** with `AIO_OWN_BACKUP`, AIO and the services stand once, together; all snapshots show the same stopped state (V-503).
