@@ -4,12 +4,13 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-496.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-497.
 
 ## Active
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
+| V-496 | Other behaviour | Check / SMART | **`axiom check` warns when a disk of a Btrfs mirror is listed in `smartd.conf` without `-d removable`** (and `docs/operations.md` names it with the mirror setup). | Test 2026-12-28, boot with one disk of the mirror missing: `smartd` could not register the missing disk, exited, and no disk was monitored any more. | open |
 | V-494 | New | CLI / Recovery | **A planned restart or power-off by hand through AXIOM** (for example `axiom reboot now` and `axiom poweroff`): refuses while a run is active, stops the services and Nextcloud AIO cleanly, notes the restart as planned, then restarts or powers off; the next boot starts everything and reports no unplanned reboot. | Operator 2026-12-27: `systemctl poweroff` for a planned disk test raised the alert "unplanned reboot" and left stopping the services to Docker. | approved |
 | V-495 | Removal | Updates / Config | **`[updates] ignore_units` goes:** since V-491 only Docker, containerd and the mounts under the services' paths hold the updates up, so there is hardly anything left that one would want to ignore. `config sync` removes the setting. | One special switch less (CLAUDE.md rule 9). | open |
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
