@@ -314,7 +314,7 @@ const wires = () => {
   }));
   paint();
 };
-const STEPS = { recovery: 'Put right what was left', pull: 'Fetch new images', backup: 'Backup', 'aio-backup': 'Backup of Nextcloud', snapshot: 'Snapshot', timeshift: 'Snapshot of the system', updates: 'Updates', reboot: 'Restart if needed', offsite: 'The Pi fetches the copy' };
+const STEPS = { recovery: 'Put right what was left', pull: 'Fetch new images', backup: 'Backup', 'aio-backup': 'Backup of Nextcloud', snapshot: 'Snapshot', timeshift: 'Snapshot of the system', updates: 'Updates', apps: 'Nextcloud apps', reboot: 'Restart if needed', offsite: 'The Pi fetches the copy' };
 AX.STEPS = STEPS;
 const stepName = x => tr(STEPS[x.name] || x.name);
 const paint = () => {

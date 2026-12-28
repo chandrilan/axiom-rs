@@ -1,6 +1,7 @@
-//! Nextcloud AIO in AXIOM's own backup (V-411): stop, snapshot, update and
-//! start at once, then Borg reads the snapshot. The archive has the name and
-//! the layout of AIO's own, so that AIO's interface restores it.
+//! Nextcloud AIO in AXIOM's own backup (V-411): stop and snapshot in the one
+//! standstill of the night (V-503), update and start, then Borg reads the
+//! snapshot. The archive has the name and the layout of AIO's own, so that
+//! AIO's interface restores it.
 
 use super::{Backup, Created, INFO_LIMIT, REPOSITORY_ID, RunFailure, SYNC_LIMIT};
 use crate::aio::control::own::{self, ROOT};
@@ -31,6 +32,16 @@ pub struct Outcome {
 
 /// Where Borg finds each part: `(source on the host, place in the view)`.
 type Binds = Vec<(PathBuf, PathBuf)>;
+
+/// AIO stopped and not yet saved (V-503): the services stop beside it, and
+/// its snapshot is taken in the same standstill.
+pub(super) struct Halted {
+    sources: Vec<(&'static str, PathBuf)>,
+    folder: PathBuf,
+    /// Its snapshot; without one Borg reads AIO while it stands.
+    pub(super) view: Option<snapshot::View>,
+    binds: Binds,
+}
 
 /// The binds that show the parts of `sources` below `view/`[`ROOT`], from the
 /// snapshots and copies in `taken` or, without them, live with every mount
@@ -176,8 +187,6 @@ impl<'a> Backup<'a> {
         let name = format!("{}-{}", self.run_stamp, self.run_id());
         let view = snapshot::View::take_in(&layout, &parts.pieces, &name, snapshot::KEPT)?;
         kept::keep(self.env, &view, (self.clock)(), clean);
-        // V-470: AXIOM saves AIO itself, so its data is a snapshot of the day.
-        self.keep_daily_snapshots(std::iter::once(&view));
         Ok(view)
     }
 
@@ -193,9 +202,9 @@ impl<'a> Backup<'a> {
         Ok(view)
     }
 
-    /// Stops AIO, saves it and starts it updated. Returns its archive; what
-    /// failed is in [`Self::aio_outcome`], the services are saved anyway.
-    pub(super) fn aio_backup(&mut self, held: Held<'_>) -> Option<Created> {
+    /// Stops AIO cleanly; `None`: not to be saved. What failed is in
+    /// [`Self::aio_outcome`], the services are saved anyway.
+    pub(super) fn aio_halt(&mut self, held: Held<'_>) -> Option<Halted> {
         self.phase("aio-preflight");
         let control = self.control();
         let found = control.own_preflight().and_then(|()| control.own_sources());
@@ -242,7 +251,17 @@ impl<'a> Backup<'a> {
             return None;
         }
 
-        let taken = self.snapshot_aio(&sources, true);
+        Some(Halted {
+            sources,
+            folder,
+            view: None,
+            binds: Vec::new(),
+        })
+    }
+
+    /// The snapshot of the halted AIO, taken while everything stands.
+    pub(super) fn aio_snapshot_halted(&self, aio: &mut Halted) {
+        let taken = self.snapshot_aio(&aio.sources, true);
         let layout = snapshot::Layout::read(self.env.runner, self.env.paths.root()).ok();
         let below = |path: &Path| {
             layout
@@ -250,18 +269,29 @@ impl<'a> Backup<'a> {
                 .map(|l| l.mounts_below(path))
                 .unwrap_or_default()
         };
-        let (mut view, binds) = match taken {
+        match taken {
             Ok(view) => {
-                let binds = place(&sources, &folder, Some(&view.binds), &below);
-                (Some(view), binds)
+                aio.binds = place(&aio.sources, &aio.folder, Some(&view.binds), &below);
+                aio.view = Some(view);
             }
             Err(reason) => {
                 self.env.logger.info(&format!(
                     "No snapshot, Nextcloud stands while Borg reads: {reason}."
                 ));
-                (None, place(&sources, &folder, None, &below))
+                aio.binds = place(&aio.sources, &aio.folder, None, &below);
             }
-        };
+        }
+    }
+
+    /// Starts AIO updated, if it has a snapshot, and lets Borg read it; without
+    /// one AIO starts after Borg. Returns its archive.
+    pub(super) fn aio_save(&mut self, held: Held<'_>, aio: Halted) -> Option<Created> {
+        let Halted {
+            sources,
+            folder,
+            mut view,
+            binds,
+        } = aio;
         if view.is_some() {
             self.update_aio(held);
         }
@@ -350,7 +380,10 @@ impl<'a> Backup<'a> {
             .to_string();
         self.safe.set(true);
         self.sweep_snapshots();
-        let made = self.aio_backup(held);
+        let made = self.aio_halt(held).and_then(|mut aio| {
+            self.aio_snapshot_halted(&mut aio);
+            self.aio_save(held, aio)
+        });
         self.start_left_aio(proof);
         self.phase("sync");
         if self.sync(SYNC_LIMIT) != 0 {

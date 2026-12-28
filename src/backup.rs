@@ -1553,20 +1553,28 @@ impl<'a> Backup<'a> {
         if let Some(beside) = Path::new(self.settings.repository.trim_end_matches('/')).parent() {
             crate::systemdisk::copy::keep_binary(self.env, beside);
         }
-        // V-411: AIO first, so that its downtime is the only one of the
-        // night for Nextcloud and does not wait for the services.
-        let aio_made = if self.settings.aio_own {
-            let held = crate::aio::control::Held::new(proof, &repository).map_err(early)?;
-            self.aio_backup(held)
+        // V-503: one standstill for AIO and the services, so that all
+        // snapshots show the same moment.
+        let held = if self.settings.aio_own {
+            Some(crate::aio::control::Held::new(proof, &repository).map_err(early)?)
         } else {
             None
         };
+        let mut aio = held.and_then(|held| self.aio_halt(held));
         // V-458: all services stop, all snapshots are taken, all start again.
         let groups = self.lists.groups();
         for group in &groups {
-            self.stop_or_abort(group)?;
+            if let Err(mut failure) = self.stop_or_abort(group) {
+                // AIO must not wait for the recovery.
+                self.start_left_aio(proof);
+                failure.safe = !self.aio.stopped && !self.services.stopped();
+                return Err(failure);
+            }
         }
         let without = self.without_data();
+        if let Some(aio) = &mut aio {
+            self.aio_snapshot_halted(aio);
+        }
         let (mut create, system) = self.snapshot_system();
         let mut views: Vec<Option<snapshot::View>> = groups
             .iter()
@@ -1574,10 +1582,19 @@ impl<'a> Backup<'a> {
             .map(|(n, group)| self.snapshot_group(group, n))
             .collect();
         self.start_after_snapshots(&groups, &mut views)?;
-        self.keep_daily_snapshots(views.iter().flatten());
+        // V-470: what AXIOM saves itself is a snapshot of the day.
+        self.keep_daily_snapshots(
+            views
+                .iter()
+                .flatten()
+                .chain(aio.as_ref().and_then(|aio| aio.view.as_ref())),
+        );
         if let Some((top, _)) = system.as_ref().and_then(|s| s.view.binds.first()) {
             self.keep_way_back(top, proof);
         }
+        let aio_made = held
+            .zip(aio)
+            .and_then(|(held, aio)| self.aio_save(held, aio));
         let (status, made) = self.create_night(system.as_ref(), &views);
         self.system_view = system.map(|system| system.view);
         for view in views.iter_mut().flatten() {

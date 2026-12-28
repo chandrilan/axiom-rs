@@ -221,8 +221,9 @@ fn on_btrfs_aio_is_updated_at_once_and_borg_reads_the_snapshot() {
     let updated = position(&calls, "AUTOMATIC_UPDATES=1");
     let read = aio_create(&calls);
     let services = position(&calls, "down --timeout");
+    // V-503: one standstill; no snapshot while anything still runs.
     assert!(
-        pull < stop && stop < taken && taken < updated && updated < read && read < services,
+        pull < stop && stop < services && services < taken && taken < updated && updated < read,
         "{calls:#?}"
     );
     // Only the database is left to AIO.
@@ -261,7 +262,8 @@ fn without_a_snapshot_borg_reads_before_aio_is_started_again() {
     run(&world, &aio).unwrap();
     let calls = world.fake.calls();
     assert!(
-        position(&calls, "STOP_CONTAINERS=1") < aio_create(&calls)
+        position(&calls, "STOP_CONTAINERS=1") < position(&calls, "down --timeout")
+            && position(&calls, "down --timeout") < aio_create(&calls)
             && aio_create(&calls) < position(&calls, "AUTOMATIC_UPDATES=1"),
         "{calls:#?}"
     );

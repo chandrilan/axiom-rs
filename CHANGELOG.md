@@ -6,7 +6,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Backup:** with `AIO_OWN_BACKUP`, AIO and the services stand once, together; all snapshots show the same stopped state (V-503).
 - **Offsite:** a second pull within the same minute succeeds; its snapshot name carries the seconds (V-502).
+
+### Fixed
+
+- **Web:** the running night names the phases of Nextcloud and its app step, and says "longer than usual" instead of an end time once a step is overdue.
 
 ## 0.35.3 (2026-12-28)
 

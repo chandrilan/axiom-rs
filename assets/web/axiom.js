@@ -66,7 +66,7 @@ const BIG = /^(nightly|backup|aio-backup|updates|apps|restore|borg-check|snapsho
 const TITLE = { nightly: 'The night is running', 'backup-run': 'The backup is running', 'aio-backup': 'The backup of Nextcloud is running', 'borg-check': 'The backup is being checked', 'updates-run': 'Updates are running', 'updates-pull': 'New images are being fetched' };
 const STEP = { 'backup-run': 'backup', 'updates-run': 'updates', 'updates-pull': 'pull' };
 const STEPS = AX.STEPS;
-const PHASE = { 'borg-create': 'data goes into the backup', 'borg-prune': 'old backups are cleaned out', 'borg-compact': 'the backup gives space back', 'stopping-services': 'services are being stopped', 'restoring-services': 'services are being started', 'backup-preflight': 'checks before the backup', 'final-sync': 'everything is written to the disk', sync: 'everything is written to the disk', 'aio-daily-backup': 'Nextcloud makes its backup', 'apt-install': 'system packages are installed', 'containers-up': 'containers get their new image', 'containers-check': 'containers are watched after the change', healthchecks: 'services are checked', 'image-prune': 'old images are removed', reporting: 'the result is written' };
+const PHASE = { 'borg-create': 'data goes into the backup', 'borg-prune': 'old backups are cleaned out', 'borg-compact': 'the backup gives space back', 'stopping-services': 'services are being stopped', 'restoring-services': 'services are being started', 'backup-preflight': 'checks before the backup', 'final-sync': 'everything is written to the disk', sync: 'everything is written to the disk', 'aio-daily-backup': 'Nextcloud makes its backup', 'aio-preflight': 'checks before the backup', 'aio-stop': 'Nextcloud is being stopped', 'aio-update': 'Nextcloud is updated and started', 'borg-prune-disk-full': 'old backups are cleaned out', 'apt-install': 'system packages are installed', 'containers-up': 'containers get their new image', 'containers-check': 'containers are watched after the change', healthchecks: 'services are checked', 'image-prune': 'old images are removed', reporting: 'the result is written' };
 let past = [];
 // From the first number after the last one that was missing or fell (another program).
 const rate = i => { let k = past.length - 1; while (k > 0 && past[k - 1][i] !== null && past[k][i] >= past[k - 1][i]) k--; const a = past[k], b = past.at(-1); return a && b[i] !== null && a[i] !== null && b[0] - a[0] >= 5 ? (b[i] - a[i]) / (b[0] - a[0]) : null };
@@ -84,6 +84,8 @@ const stepsOf = j => {
 const rest = (j, steps) => {
   if (j.name !== 'nightly') { const u = usual(STEP[j.name] || j.name) ?? D().jobs.find(x => x.name === j.name)?.usual; return u ? Math.max(0, u - (now() - j.start)) : null }
   if (!steps.length || steps.every(x => x.usual === null)) return null;
+  // A step past its usual time: nobody knows when it ends.
+  if (steps.some(x => x.a && !x.b && x.usual !== null && now() - x.a > x.usual)) return 0;
   return sum(steps, x => x.b ? 0 : x.a ? Math.max(0, (x.usual || 0) - (now() - x.a)) : x.usual || 0);
 };
 const run = () => {
