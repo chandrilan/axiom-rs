@@ -113,7 +113,7 @@ pub const SPECS: [Spec; 11] = [
     Spec {
         // V-379: only with `BTRFS_REJOIN`, see `Config::load`.
         name: REJOIN,
-        default_expr: "every 1m",
+        default_expr: "every 3m",
         default_catchup: "0",
         command: &["storage", "rejoin"],
         roles: SERVICE,

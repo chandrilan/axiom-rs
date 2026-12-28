@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Btrfs rejoin:** the job `btrfs-rejoin` runs every 3 minutes instead of every minute; an own line in the schedule stays.
 - **Pools:** each disk is named by its serial number, with model, device and USB port; a missing disk says what was last in its place (not for one already missing at the update).
 - **Shutting down is faster:** AIO and the service groups stop side by side also for the planned restart, `axiom poweroff` and `reboot now`, Docker updates, the Btrfs rejoin, `axiom restart` and `axiom stop all`, as in the backup. A busy AIO is still waited for before anything goes down.
 
