@@ -638,6 +638,7 @@ done
 job() { local name=$1; shift; check "the job $name" run "job-$name" axiom "$@" || show "job-$name"; }
 job recovery-check boot recover
 job borg-check backup check
+sleep 61 # snapshot names are to the minute (V-502)
 job storage-pull storage pull
 job storage-scrub storage scrub
 job storage-defrag storage defrag
