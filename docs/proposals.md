@@ -10,6 +10,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
+| V-531 | Other behaviour | History / Forecast | **Storage forecast robust against single jumps:** a Theil-Sen estimate (median of the growth between all pairs of days at least 7 days apart, the older the lighter), alone or as the measure that caps single outliers before today's weighted rate. Which of the two is decided by a test on example histories (steady, in bursts, one big upload, small cleanups) and, if the operator sends it, the real one: the one that predicts later days best from earlier ones. | Today one big upload counts fully as growth, and a cleanup of less than 10 % as negative growth (V-523). 2026-12-28: the operator wants it in a release after 0.37.0. | open |
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 
