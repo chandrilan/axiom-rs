@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- Nothing to do. `[updates] ignore_units` is gone; `axiom setup` / `config sync` takes it out of `config.toml` (the file before is kept).
+
 ### New
 
 - **Monitor:** a finding can be dismissed ("Delete" in the cockpit, `monitor dismiss KEY`); it comes back as soon as it says something new (V-526).
@@ -11,11 +15,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Removed:** `[updates] ignore_units` (V-495): only Docker, containerd and the mounts of the services hold the updates up anyway.
+- **Daily snapshots:** the mounted folder itself is named after it (`home`, `root` for `/`), not `top` (V-506).
 - **Storage forecast:** from the whole history, newer changes counting more; a cleanup no longer cuts off what came before; a number from 2 days of data on, and without growth the daily rate and the earliest full date (V-523).
 - **Cockpit:** what the host takes is listed by systemd service, measured from its cgroup every 5 s, with "Kernel and short-lived" for the rest, so that it adds up to "Host" (V-524, V-522).
 
 ### Fixed
 
+- **Check:** `.axiom-daily` in the state directory is no unknown file (V-527).
 - **Pi:** no `axiom-mount.service` on a storage node; `axiom setup` removes the one written before (V-529).
 - **Monitor:** new kernel messages and a new failure of a job are told although the finding is muted (V-512); a failed run that no schedule repeats, like the recovery after the boot, goes after a day (V-526).
 - **Cockpit:** the question mark and the full screen button of a chart are squares of the same size (V-525).

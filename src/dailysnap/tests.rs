@@ -76,6 +76,14 @@ fn each_chosen_subvolume_gets_a_snapshot_at_the_top_of_its_mount() {
 }
 
 #[test]
+fn the_mount_itself_is_named_after_its_folder() {
+    let mount = Path::new("/home");
+    assert_eq!(name(mount, mount), "home");
+    assert_eq!(name(Path::new("/"), Path::new("/")), "root");
+    assert_eq!(name(mount, Path::new("/home/home")), "home+home");
+}
+
+#[test]
 fn a_plain_folder_is_named_and_the_others_are_still_saved() {
     let rig = rig();
     rig.allow("/data/photos", "photos");
