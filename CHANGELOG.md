@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.36.1 (2026-12-28)
+
 ### New
 
 - **Backup:** `backup coverage` (and its alert) also names folders on the data disk that no target contains (V-510).
