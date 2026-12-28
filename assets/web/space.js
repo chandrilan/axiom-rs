@@ -99,6 +99,7 @@ const loads = D => {
 const ROLE = { system: 'System disk', data: 'Data disk', backup: 'Backup disk' };
 const WORK = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };
 // One line per pool (V-521); a tap opens its disks.
+const BUSY = { balance: 'Balance', 'device replace': 'Disk being replaced', 'device add': 'Disk being added', 'device remove': 'Disk being removed', resize: 'Resize', scrub: 'Scrub' };
 // The signs of the column heads, drawn on a grid of 16.
 const SIGNS = {
   Pool: 'M3 4a5 2 0 1 0 10 0a5 2 0 1 0-10 0v8a5 2 0 0 0 10 0V4M3 8a5 2 0 0 0 10 0',
@@ -115,6 +116,8 @@ const pools = (D, smart, called, by_dev) => {
   const list = D.pools || [];
   $('poolsw').hidden = !list.length; if (!list.length) return;
   const count = x => x === null || x === undefined ? '–' : String(x);
+  // What runs on the pool now, with how much is done.
+  const running = p => [[p.doing, p.progress], [p.scrub?.state === 'running' && 'scrub', p.scrub?.percent]].filter(x => x[0]).map(([what, done]) => h('span', { class: 'pill doing' }, text((BUSY[what] ? tr(BUSY[what]) : what) + (done === null || done === undefined ? '' : ` ${fix(done, 0)} %`))));
   const scrubbed = c => !c ? tr('never') : c.state === 'running' ? tr('running') + (c.percent !== null ? ` ${fix(c.percent, 0)} %` : '') : (c.at ? date(c.at) : tr(c.state)) + (c.uncorrectable ? ' ✕' : c.errors ? ' ⚠' : '');
   put('pools', h('div', { class: 'pool cols' }, Object.entries(SIGNS).map(([x, d]) => h('span', {}, sign(d), tr(x)))), list.map(p => {
     const lost = p.disks.some(d => d.gone), wrong = p.disks.some(d => d.read || d.write || d.checksum) || p.scrub?.uncorrectable;
@@ -124,7 +127,7 @@ const pools = (D, smart, called, by_dev) => {
     const share = all ? (used || 0) / all : 0;
     return h('details', { open: openPools.has(p.name), on: { toggle: e => e.target.open ? openPools.add(p.name) : openPools.delete(p.name) } },
       h('summary', { class: 'pool', 'data-k': 'pool:' + p.name }, h('b', {}, text(p.id ? nice(p.id) : p.name), h('small', {}, text(p.name))), h('span', {}, h('span', { class: 'pill type' }, text('Btrfs' + (p.level ? ' ' + p.level : '')))),
-        h('span', {}, h('span', { class: 'pill ' + (lost || wrong ? 'lost' : 'up') }, lost ? tr('a disk is missing') : wrong ? tr('errors counted') : 'ONLINE')), h('span', {}, bytes(all)),
+        h('span', { class: 'pills' }, h('span', { class: 'pill ' + (lost || wrong ? 'lost' : p.unmirrored ? 'type' : 'up') }, lost ? tr('a disk is missing') : wrong ? tr('errors counted') : p.unmirrored ? tr('not all mirrored') : 'ONLINE'), running(p)), h('span', {}, bytes(all)),
         h('span', { class: 'fill' }, h('span', {}, bytes(used)), h('span', { class: 'track' }, h('i', { class: share > .9 ? 'bad' : '', css: { left: 0, width: Math.min(100, share * 100) + '%' } }))),
         h('span', {}, bytes(all ? all - (used || 0) : null)), h('span', { class: p.scrub?.uncorrectable ? 'lost' : 'dim' }, scrubbed(p.scrub))),
       h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Disk', 'State', 'Size', 'Temperature', 'Read errors', 'Write errors', 'Checksum errors'].map(x => h('th', {}, tr(x)))),

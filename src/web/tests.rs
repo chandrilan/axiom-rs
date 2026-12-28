@@ -891,6 +891,10 @@ fn the_page_for_the_browser() {
     assert_eq!(pool["disks"][1]["checksum"], 3);
     assert_eq!(pool["disks"][1]["model"], "Disk 4TB");
     assert_eq!(
+        (&pool["unmirrored"], &pool["doing"]),
+        (&json!(false), &Value::Null)
+    );
+    assert_eq!(
         (&pool["id"], &pool["level"], &pool["scrub"]["state"]),
         (&json!("data"), &json!("raid1"), &json!("finished"))
     );

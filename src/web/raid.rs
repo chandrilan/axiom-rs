@@ -74,35 +74,11 @@ fn mirror(env: &Env<'_>, fs: &FileSystem, devices: &[Device]) -> Value {
         .map(|d| if gone.contains(&d.id) { '_' } else { 'U' })
         .collect();
     let profiles = btrfs::profiles(env.paths, &fs.uuid, "data");
-    // A balance or the replacement of a disk, as the kernel names it.
-    let doing = fs::read_to_string(
-        env.paths
-            .root()
-            .join("sys/fs/btrfs")
-            .join(&fs.uuid)
-            .join("exclusive_operation"),
-    )
-    .ok()
-    .map(|t| t.trim().to_owned())
-    .filter(|t| !t.is_empty() && t != "none");
-    // Metadata and the system chunks too: one `single` chunk is enough to
-    // lose the file system with a disk.
-    let unmirrored = ["data", "metadata", "system"].iter().any(|kind| {
-        btrfs::profiles(env.paths, &fs.uuid, kind)
-            .iter()
-            .any(|p| !btrfs::mirrored(p))
-    });
+    let unmirrored = unmirrored(env, &fs.uuid);
     let rejoin = env.paths.state_dir().join("btrfs-rejoin");
     let pending =
         crate::kv::value(&rejoin, &format!("{}.check", fs.uuid)).is_some_and(|v| v == "yes");
-    let progress = match doing.as_deref() {
-        Some("balance") => {
-            btrfs_says(env, &["balance", "status", &fs.mount]).and_then(|t| balance_done(&t))
-        }
-        Some("device replace") => btrfs_says(env, &["replace", "status", "-1", &fs.mount])
-            .and_then(|t| percent_before(&t, "% done")),
-        _ => None,
-    };
+    let (doing, progress) = activity(env, fs);
     let scrub = btrfs_says(env, &["scrub", "status", &fs.mount]).and_then(|t| scrub(env, &t));
     let (mirrored, single) = amounts(env, &fs.uuid);
     let free: Vec<(String, u64)> = btrfs_says(env, &btrfs::device_usage_args(&fs.mount))
@@ -117,6 +93,40 @@ fn mirror(env: &Env<'_>, fs: &FileSystem, devices: &[Device]) -> Value {
         "id": volume(env, &fs.mounts), "name": fs.mount, "active": true,
         "level": (!profiles.is_empty()).then(|| format!("btrfs {}", profiles.join(" + "))),
         "members": names, "state": state, "work": null, "doing": doing, "disks": disks,
+    })
+}
+
+/// What runs on a file system besides a scrub, and how much of it is done.
+fn activity(env: &Env<'_>, fs: &FileSystem) -> (Option<String>, Option<f64>) {
+    // A balance or the replacement of a disk, as the kernel names it.
+    let doing = fs::read_to_string(
+        env.paths
+            .root()
+            .join("sys/fs/btrfs")
+            .join(&fs.uuid)
+            .join("exclusive_operation"),
+    )
+    .ok()
+    .map(|t| t.trim().to_owned())
+    .filter(|t| !t.is_empty() && t != "none");
+    let progress = match doing.as_deref() {
+        Some("balance") => {
+            btrfs_says(env, &["balance", "status", &fs.mount]).and_then(|t| balance_done(&t))
+        }
+        Some("device replace") => btrfs_says(env, &["replace", "status", "-1", &fs.mount])
+            .and_then(|t| percent_before(&t, "% done")),
+        _ => None,
+    };
+    (doing, progress)
+}
+
+/// Whether anything has no second copy. Metadata and the system chunks too:
+/// one `single` chunk is enough to lose the file system with a disk.
+fn unmirrored(env: &Env<'_>, uuid: &str) -> bool {
+    ["data", "metadata", "system"].iter().any(|kind| {
+        btrfs::profiles(env.paths, uuid, kind)
+            .iter()
+            .any(|p| !btrfs::mirrored(p))
     })
 }
 
@@ -290,9 +300,12 @@ pub fn pools(env: &Env<'_>) -> Value {
         let profiles = btrfs::profiles(env.paths, &fs.uuid, "data");
         let level = (!profiles.is_empty()).then(|| profiles.join(" + "));
         let scrub = btrfs_says(env, &["scrub", "status", &fs.mount]).and_then(|t| scrub(env, &t));
+        // A single disk is not expected to be a mirror.
+        let unmirrored = devices.len() > 1 && unmirrored(env, &fs.uuid);
+        let (doing, progress) = activity(env, &fs);
         list.push(
             json!({"name": fs.mount, "id": volume(env, &fs.mounts), "level": level,
-            "scrub": scrub, "size": size, "used": used, "disks": disks}),
+            "unmirrored": unmirrored, "doing": doing, "progress": progress, "scrub": scrub, "size": size, "used": used, "disks": disks}),
         );
     }
     Value::Array(list)

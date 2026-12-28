@@ -60,24 +60,6 @@ pub(super) fn counters(root: &Path) -> BTreeMap<String, u64> {
     }
     found.insert("net.in".to_owned(), received);
     found.insert("net.out".to_owned(), sent);
-    for line in text(&root.join("proc/diskstats")).lines() {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let number = |at: usize| fields.get(at).and_then(|v| v.parse::<u64>().ok());
-        if let Some(name) = fields.get(2)
-            && root.join("sys/block").join(name).join("device").exists()
-        {
-            if let Some(busy) = number(12) {
-                found.insert(format!("busy.{name}"), busy);
-            }
-            // Reads and writes done, and the milliseconds they took.
-            if let (Some(reads), Some(read_ms), Some(writes), Some(write_ms)) =
-                (number(3), number(6), number(7), number(10))
-            {
-                found.insert(format!("done.{name}"), reads + writes);
-                found.insert(format!("took.{name}"), read_ms + write_ms);
-            }
-        }
-    }
     for (kind, key) in PRESSURES {
         if let Some(waited) = waited(&root.join("proc/pressure").join(kind)) {
             found.insert(key.to_owned(), waited);
@@ -165,31 +147,51 @@ pub(super) fn rates(
         }
     }
     found.extend(most.into_iter().map(|(n, v)| (format!("c.psi:{n}"), v)));
-    // The slowest disk: milliseconds per read or write.
-    let slowest = new
-        .keys()
-        .filter_map(|k| k.strip_prefix("done."))
-        .filter_map(|disk| {
-            let done = step(&format!("done.{disk}"))?;
-            (done > 0.0).then(|| step(&format!("took.{disk}")).map(|ms| ms / done))?
-        })
-        .fold(None, |most: Option<f64>, ms| {
-            Some(most.map_or(ms, |m| m.max(ms)))
-        });
-    if let Some(ms) = slowest {
-        found.push(("disk.wait".to_owned(), ms));
-    }
-    let busiest = new
-        .keys()
-        .filter(|k| k.starts_with("busy."))
-        .filter_map(|k| step(k))
-        .fold(None, |most: Option<f64>, ms| {
-            Some(most.map_or(ms, |m| m.max(ms)))
-        });
-    if let Some(ms) = busiest {
-        found.push(("disk.busy".to_owned(), (ms / 10.0 / seconds).min(100.0)));
-    }
+    found.extend(volume_rates(old, new, seconds));
     found
+}
+
+/// Of every volume how busy it is (V-519), from the members below it: of a
+/// mirror the busier disk counts, the time per operation is that of all.
+fn volume_rates(
+    old: &BTreeMap<String, u64>,
+    new: &BTreeMap<String, u64>,
+    seconds: f64,
+) -> Vec<(String, f64)> {
+    let mut most: BTreeMap<String, f64> = BTreeMap::new();
+    let mut spent: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+    for (key, now) in new {
+        let Some((volume, rest)) = key.strip_prefix("vd.").and_then(|k| k.split_once('.')) else {
+            continue;
+        };
+        let (Some((_, what)), Some(passed)) = (
+            rest.rsplit_once('.'),
+            old.get(key).and_then(|before| now.checked_sub(*before)),
+        ) else {
+            continue;
+        };
+        let passed = real(passed);
+        let (curve, value) = match what {
+            "busy" => ("busy", (passed / 10.0 / seconds).min(100.0)),
+            "ms" => {
+                spent.entry(volume).or_default().0 += passed;
+                ("time", passed / 10.0 / seconds)
+            }
+            "queue" => ("queue", passed / 1000.0 / seconds),
+            _ => {
+                spent.entry(volume).or_default().1 += passed;
+                continue;
+            }
+        };
+        let so_far = most.entry(format!("vol.{curve}.{volume}")).or_default();
+        *so_far = so_far.max(value);
+    }
+    for (volume, (ms, done)) in spent {
+        if done > 0.0 {
+            most.insert(format!("vol.await.{volume}"), ms / done);
+        }
+    }
+    most.into_iter().collect()
 }
 
 pub(super) fn memory(root: &Path) -> Vec<(String, f64)> {
@@ -359,24 +361,46 @@ fn volume_values(
     counters: &mut BTreeMap<String, u64>,
 ) -> Vec<(String, f64)> {
     let table = text(&root.join("proc/diskstats"));
-    let sectors = |disk: &str| {
-        table.lines().find_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            if *fields.get(2)? != disk {
-                return None;
-            }
-            Some((
-                fields.get(5)?.parse::<u64>().ok()?,
-                fields.get(9)?.parse::<u64>().ok()?,
-            ))
-        })
+    let line = |disk: &str| {
+        table
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .find(|fields| fields.get(2) == Some(&disk))
     };
     let mut values = Vec::new();
     for (name, mount, members) in volumes(root, mounts) {
         for disk in &members {
-            if let Some((read, written)) = sectors(disk) {
+            let Some(fields) = line(disk) else { continue };
+            let number = |at: usize| fields.get(at).and_then(|v| v.parse::<u64>().ok());
+            if let (Some(read), Some(written)) = (number(5), number(9)) {
                 *counters.entry(format!("vol.read.{name}")).or_insert(0) += read * 512;
                 *counters.entry(format!("vol.write.{name}")).or_insert(0) += written * 512;
+            }
+            // Operations done, the milliseconds they took, the milliseconds
+            // with anything in flight and those of the whole queue.
+            if let (
+                Some(reads),
+                Some(read_ms),
+                Some(writes),
+                Some(write_ms),
+                Some(busy),
+                Some(queue),
+            ) = (
+                number(3),
+                number(6),
+                number(7),
+                number(10),
+                number(12),
+                number(13),
+            ) {
+                for (what, value) in [
+                    ("done", reads + writes),
+                    ("ms", read_ms + write_ms),
+                    ("busy", busy),
+                    ("queue", queue),
+                ] {
+                    counters.insert(format!("vd.{name}.{disk}.{what}"), value);
+                }
             }
         }
         if let Some(percent) = used_percent(&root.join(mount.trim_start_matches('/'))) {
@@ -603,6 +627,35 @@ fn projects(values: &[(String, f64)], found: &Found) -> Vec<(String, f64)> {
     sums.into_iter().collect()
 }
 
+/// The volumes of the server and where they are mounted.
+fn mounts(env: &Env<'_>) -> Vec<(&'static str, String)> {
+    let root = env.paths.root();
+    let shown = |path: &Path| format!("/{}", path.strip_prefix(root).unwrap_or(path).display());
+    let mut mounts = vec![
+        ("system", "/".to_owned()),
+        ("backup", shown(&env.paths.backup_mount())),
+    ];
+    if let Some(data) = env.paths.data_mount() {
+        mounts.push(("data", shown(&data)));
+    }
+    mounts
+}
+
+/// Bytes received, sent, read and written since the start of the server
+/// (V-520, V-519), by the name of the curve they belong to.
+pub(super) fn since_boot(env: &Env<'_>) -> BTreeMap<String, u64> {
+    let root = env.paths.root();
+    let mut all = counters(root);
+    all.extend(disks(root));
+    volume_values(root, &mounts(env), &mut all);
+    all.retain(|key, _| {
+        ["net.", "disk.", "vol."]
+            .iter()
+            .any(|kind| key.starts_with(kind))
+    });
+    all
+}
+
 /// Takes one measurement.
 ///
 /// # Errors
@@ -613,15 +666,7 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     new.extend(disks(root));
     let mut values = memory(root);
     values.extend(temperatures(root));
-    let shown = |path: &Path| format!("/{}", path.strip_prefix(root).unwrap_or(path).display());
-    let mut mounts = vec![
-        ("system", "/".to_owned()),
-        ("backup", shown(&env.paths.backup_mount())),
-    ];
-    if let Some(data) = env.paths.data_mount() {
-        mounts.push(("data", shown(&data)));
-    }
-    values.extend(volume_values(root, &mounts, &mut new));
+    values.extend(volume_values(root, &mounts(env), &mut new));
     let running = found
         .details
         .iter()
@@ -712,9 +757,10 @@ mod tests {
             ("cpu.idle".to_owned(), 800),
             ("cpu.wait".to_owned(), 10),
             ("net.in".to_owned(), 5000),
-            ("busy.sda".to_owned(), 100),
-            ("done.sda".to_owned(), 10),
-            ("took.sda".to_owned(), 50),
+            ("vd.data.sda.busy".to_owned(), 100),
+            ("vd.data.sda.done".to_owned(), 10),
+            ("vd.data.sda.ms".to_owned(), 50),
+            ("vd.data.sda.queue".to_owned(), 900),
             ("psi.io".to_owned(), 0),
             ("c.psi.cpu:app".to_owned(), 0),
             ("c.psi.io:app".to_owned(), 0),
@@ -724,9 +770,10 @@ mod tests {
             ("cpu.idle".to_owned(), 1550),
             ("cpu.wait".to_owned(), 30),
             ("net.in".to_owned(), 11_000),
-            ("busy.sda".to_owned(), 30_100),
-            ("done.sda".to_owned(), 110),
-            ("took.sda".to_owned(), 450),
+            ("vd.data.sda.busy".to_owned(), 30_100),
+            ("vd.data.sda.done".to_owned(), 110),
+            ("vd.data.sda.ms".to_owned(), 450),
+            ("vd.data.sda.queue".to_owned(), 120_900),
             ("psi.io".to_owned(), 6_000_000),
             ("c.psi.cpu:app".to_owned(), 600_000),
             ("c.psi.io:app".to_owned(), 1_200_000),
@@ -744,8 +791,10 @@ mod tests {
                 "net.in=100.0",
                 "psi.io=10.0",
                 "c.psi:app=2.0",
-                "disk.wait=4.0",
-                "disk.busy=50.0"
+                "vol.await.data=4.0",
+                "vol.busy.data=50.0",
+                "vol.queue.data=2.0",
+                "vol.time.data=0.7"
             ]
         );
         assert!(rates(&new, &old, 60.0).is_empty());

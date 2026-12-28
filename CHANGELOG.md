@@ -10,7 +10,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
-- **Pools** on top of "Storage" (V-521): one line per Btrfs with type, state, size, used, free and last scrub; a tap opens the disks with size, temperature and error counters.
+- **Disk curves per volume** (V-519): how busy, time of reads and writes, queue depth and time for one read or write; they replace "Busiest disk" and "Slowest disk".
+- **Since the start** (V-520): the network and disk charts say how much has moved since the server started.
+- **Pools** on top of "Storage" (V-521): one line per Btrfs with type, state, size, used, free and last scrub; a tap opens the disks with size, temperature and error counters. "ONLINE" is green only if no disk is missing or has errors and, with several disks, everything is mirrored; a running scrub, balance or disk replacement shows with its progress.
 - **Monitor:** a finding can be dismissed ("Delete" in the cockpit, `monitor dismiss KEY`); it comes back as soon as it says something new (V-526).
 - **Monitor:** `monitor mute KEY` and `unmute KEY` (V-513).
 

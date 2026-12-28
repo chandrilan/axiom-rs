@@ -14,7 +14,7 @@ const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
 /// Projects and databases have charts of their own.
 const LEFT_OUT: &str = "k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'cpu:%' AND k NOT LIKE 'mem:%'\
-     AND k NOT LIKE 'h.%'";
+     AND k NOT LIKE 'h.%' AND k NOT IN ('disk.busy', 'disk.wait')";
 
 /// Three significant digits are all a chart shows.
 fn short(value: f64) -> Value {
@@ -146,6 +146,7 @@ pub fn near(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
         "at": env.now,
         "cores": cores(env),
         "projects": projects(found),
+        "boot": super::sample::since_boot(env),
         "hour": range(store, minute - HOUR + 60, 60, 60)?,
         "day": range(store, five - DAY + 300, 300, 288)?,
     }))

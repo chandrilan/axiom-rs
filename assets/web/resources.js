@@ -7,6 +7,7 @@ const RANGES = [['m1', '1 min'], ['m10', '10 min'], ['m30', '30 min'], ['hour', 
 const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', degrees = v => fix(v, 0) + ' °C';
 // What a container has: the unit, and the chart of the server it belongs on.
 const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], net: ['Network', rate, 'net'], psi: ['Waiting', percent, 'psi'] };
+const per_volume = what => [[`vol.${what}.system`, 'System disk', '--line1'], [`vol.${what}.data`, 'Data disk', '--traffic'], [`vol.${what}.backup`, 'Backup disk', '--backup']];
 // Chart: title, unit, lines of [key, name, colour].
 const CHARTS = [
   ['cpu', 'Processor', percent, [['cpu', 'Processor', '--line1'], ['iowait', 'Waiting for disks', '--backup']]],
@@ -17,8 +18,10 @@ const CHARTS = [
   ['disk', 'Disk read and written', rate, [['disk.read', 'Read', '--traffic'], ['disk.write', 'Written', '--backup']]],
   ['volio', 'Read and written per volume', rate, [['vol.read.system', 'System: read', '--line1'], ['vol.write.system', 'System: written', '--line2'], ['vol.read.data', 'Data: read', '--traffic'], ['vol.write.data', 'Data: written', '--backup'], ['vol.read.backup', 'Backup: read', '--needs'], ['vol.write.backup', 'Backup: written', '--rose']]],
   ['use', 'Space used', percent, [['use.system', 'System disk', '--line1'], ['use.data', 'Data disk', '--traffic'], ['use.backup', 'Backup disk', '--backup']], 100],
-  ['busy', 'Busiest disk', percent, [['disk.busy', 'Busiest disk', '--line2']], 100],
-  ['wait', 'Slowest disk, time for one read or write', v => fix(v, v < 10 ? 1 : 0) + ' ms', [['disk.wait', 'Slowest disk', '--rose']]],
+  ['busy', 'Disk in use', percent, per_volume('busy'), 100],
+  ['iotime', 'Time of reads and writes', percent, per_volume('time')],
+  ['queue', 'Queue depth', v => fix(v, v < 10 ? 2 : 0), per_volume('queue')],
+  ['wait', 'Time for one read or write', v => fix(v, v < 10 ? 1 : 0) + ' ms', per_volume('await')],
   ['net', 'Network', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
   ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--line1']]],
   ['sensors', 'All sensors', degrees, 'temp.'],
@@ -37,8 +40,10 @@ const HELP = {
   disk: 'What all disks together read and write per second.',
   volio: 'What each volume reads and writes per second. For a mirror both disks count: a write goes to both.',
   use: 'How full each volume is.',
-  busy: 'The share of the time the busiest disk was working. Near 100 % it is the bottleneck.',
-  wait: 'How long one read or write takes on the slowest disk, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
+  busy: 'The share of the time in which a volume had something to read or write. Near 100 % it is the bottleneck. Of a mirror the busier disk counts.',
+  iotime: 'The time all reads and writes took together, against the time that passed. Above 100 % several ran at once.',
+  queue: 'How many reads and writes were under way or waiting at once, on average.',
+  wait: 'How long one read or write takes, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
   net: 'What goes through the network cards of the server: to the internet and the home network. Traffic between containers is not in it.',
   temp: 'The hottest sensor of the processor and of the disks.',
   sensors: 'Every temperature sensor the hardware reports.',
@@ -301,6 +306,8 @@ const chart = (v, [id, title, unit, lines, top]) => {
     note = BOTH[id] ? tr(BOTH[id]) : '';
   }
   if (!shown.length && !areas.length) return null;
+  // What has moved since the start of the server, where the chart is of that.
+  if (!note) note = shown.filter(l => near?.boot?.[l[0]] !== undefined).map(l => `${tr(l[1])} ${size(near.boot[l[0]])}`).join(' · ').replace(/^./, x => tr('Since the start') + ': ' + x);
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
   // The scale follows the areas and lines alone: a higher dashed peak leaves
   // the picture at the top (V-487).
