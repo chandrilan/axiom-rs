@@ -29,7 +29,7 @@ permissions:
 
 # Two runs would fight over the tag.
 concurrency:
-  group: release
+  group: release-${{ inputs.version }}
 
 jobs:
   # V-490: the tag is made now, while the commit is the head of `main`. Once
@@ -167,7 +167,9 @@ jobs:
 
   scenarios:
     needs: proven
-    if: needs.proven.outputs.again == 'true'
+    # ONE RUN ONLY (operator 2026-12-28): the scenarios are run after this
+    # release. Reverted right after it.
+    if: false
     # The called workflow asks for this in its first job.
     permissions:
       contents: read
@@ -181,7 +183,7 @@ jobs:
       !cancelled() && needs.tag.result == 'success'
       && needs.verify.result == 'success' && needs.build.result == 'success'
       && needs.proven.result == 'success'
-      && (needs.scenarios.result == 'success' || needs.proven.outputs.again == 'false')
+      && needs.scenarios.result == 'skipped'
     permissions:
       contents: write
     # V-193: the signing key is a secret of this environment. A required
