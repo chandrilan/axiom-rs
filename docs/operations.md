@@ -435,6 +435,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | The monitor is silent although something is broken | `axiom monitor status`: is there a `hold`? `axiom monitor release` |
 | The monitor reports `script:<name>` | An own script has a bad `# axiom:` line, a name that cannot be used or is gone; the message says which. Gone on purpose: `sudo axiom schedule <name> default` ([rules](configuration.md#own-scripts)) |
 | The monitor reports `restarts:<container>` or `oom:<container>` | `docker logs --tail 100 <container>`; out of memory: raise its `mem_limit` or find out what grew. The finding ends by itself once it has been quiet for some hours |
+| The monitor reports `offsite:silent` | The Pi has not asked for 12 hours. There: `sudo axiom schedule`, `sudo tail /var/log/axiom/cron.log`, `systemctl status axiom-job-storage-pull.scope`; `sudo axiom storage pull` fetches by hand |
 | The monitor reports `ports:open` | Close the port (router, firewall, `ports:` of the stack) or add it to `ports` in `[web]`. "Too old": `cat /var/lib/offsite-pull/last-ports` on the Pi |
 | The monitor status says "waiting for the first backup" | A service was added to the backup and no backup has begun since. Nothing to do; if the next one leaves it out, the alert comes |
 | Show the maintenance page for a site yourself | `sudo axiom maintenance on NAME` (or `all`, or the host name), later `sudo axiom maintenance off` |

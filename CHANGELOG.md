@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Monitor:** a warning when the Pi has not asked the server for 12 hours (`offsite:silent`, V-547).
+
 ### Changed
 
 - **Btrfs rejoin:** the job `btrfs-rejoin` runs every 3 minutes instead of every minute; an own line in the schedule stays.

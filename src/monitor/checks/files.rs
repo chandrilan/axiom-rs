@@ -728,7 +728,35 @@ fn borg_result(ctx: &Ctx) -> CheckResult {
     }
 }
 
+/// The Pi asks every five minutes; so long without a question is a fault
+/// (V-547).
+const PI_SILENT: i64 = 12 * 3600;
+
+/// Whether the Pi still asks at all: it may be off, or its job does not run.
+fn offsite_silent(ctx: &Ctx) -> Option<CheckResult> {
+    let key = "offsite:silent";
+    let (_, asked) = crate::offsite::pi_version(&ctx.paths)?;
+    let age = ctx.now - asked;
+    Some(if age > PI_SILENT {
+        CheckResult::fail_now(
+            key,
+            &format!(
+                "the Pi has not asked for {} h (it asks every 5 minutes); no new backup copy is fetched. Check the Pi, then there 'sudo axiom schedule' and /var/log/axiom/cron.log",
+                age / 3600
+            ),
+        )
+    } else {
+        CheckResult::ok(key)
+    })
+}
+
 pub(super) fn offsite_pull(ctx: &Ctx) -> Vec<CheckResult> {
+    let mut out: Vec<CheckResult> = offsite_silent(ctx).into_iter().collect();
+    out.extend(offsite_served(ctx));
+    out
+}
+
+fn offsite_served(ctx: &Ctx) -> Vec<CheckResult> {
     let key = "offsite:pull";
     let file = state_file(&ctx.paths, "last-offsite-pull");
     let Ok(meta) = fs::symlink_metadata(&file) else {

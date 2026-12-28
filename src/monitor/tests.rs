@@ -3538,3 +3538,19 @@ fn aio_counts_only_with_the_own_backup_and_not_while_it_updates() {
     assert!(aio(down, true));
     assert!(!aio("caddy\nnextcloud-aio-watchtower\n", true));
 }
+
+#[test]
+fn a_pi_that_asks_no_more_is_told_after_twelve_hours() {
+    let b = server();
+    let asked = |ago: i64| {
+        b.write(
+            "var/lib/axiom/pi-version",
+            &format!("version=0.40.0\nseen_at={}\n", NOW - ago),
+        );
+        run_checks(&b, false)
+    };
+    assert!(find(&asked(12 * 3600), "offsite:silent").ok);
+    assert!(
+        detail(&asked(13 * 3600), "offsite:silent").starts_with("the Pi has not asked for 13 h")
+    );
+}

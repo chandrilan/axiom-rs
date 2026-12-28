@@ -12,7 +12,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 |----|------|------|----------|--------|--------|
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
-| V-547 | New | Monitor / Pi | The server warns when the Pi has not asked for two hours (it asks every five minutes), with the time of its last question. | Incident 2026-12-27: after a self-update the Pi stopped asking; only an old version number showed it. | proposed |
 
 ## Later
 
