@@ -751,9 +751,8 @@ impl<'a> Backup<'a> {
         storage::require_available_space(self.env.runner, &mount, 1, 1).map_err(Error::failure)
     }
 
-    /// Stops the services; on failure restores them and aborts.
-    fn stop_or_abort(&mut self, group: &Group) -> std::result::Result<(), RunFailure> {
-        let stopped = self.services.stop_files(&group.compose);
+    /// After the stop of the services; on a failure restores them and aborts.
+    fn stopped_or_abort(&mut self, stopped: bool) -> std::result::Result<(), RunFailure> {
         if self.services.stopped() {
             self.safe.set(false);
         }
@@ -808,11 +807,22 @@ impl<'a> Backup<'a> {
                 .flat_map(|(group, _)| group.compose.iter().cloned())
                 .collect()
         };
+        let lanes = |views: &[Option<snapshot::View>]| -> Vec<Vec<String>> {
+            groups
+                .iter()
+                .zip(views)
+                .filter(|(_, view)| view.is_some())
+                .map(|(group, _)| group.compose.clone())
+                .collect()
+        };
         let (env, now) = (self.env, (self.clock)());
         let started = files(views);
         if crate::updates::containers::has_pulled(env, &started, now) {
+            let up = lanes(views);
             let done =
                 crate::updates::containers::start_with_old_images(env, &started, now, || {
+                    // V-507: inside the window of the old images.
+                    self.services.raise(&up);
                     self.start_or_fail(&started, REASON)
                 });
             if let Some(done) = done {
@@ -826,6 +836,7 @@ impl<'a> Backup<'a> {
                 }
             }
         }
+        self.services.raise(&lanes(views));
         self.start_or_fail(&files(views), REASON)
     }
 
@@ -1560,16 +1571,25 @@ impl<'a> Backup<'a> {
         } else {
             None
         };
-        let mut aio = held.and_then(|held| self.aio_halt(held));
         // V-458: all services stop, all snapshots are taken, all start again.
+        // V-507: AIO and the groups stop side by side.
         let groups = self.lists.groups();
-        for group in &groups {
-            if let Err(mut failure) = self.stop_or_abort(group) {
-                // AIO must not wait for the recovery.
-                self.start_left_aio(proof);
-                failure.safe = !self.aio.stopped && !self.services.stopped();
-                return Err(failure);
-            }
+        let lanes: Vec<Vec<String>> = groups.iter().map(|g| g.compose.clone()).collect();
+        let lanes = self.services.begin_stop(&lanes);
+        let env = self.env;
+        let (mut aio, done) = std::thread::scope(|scope| {
+            let down = lanes
+                .as_deref()
+                .map(|lanes| scope.spawn(move || crate::services::down_all(env, lanes)));
+            let aio = held.and_then(|held| self.aio_halt(held));
+            (aio, down.and_then(|down| down.join().ok()))
+        });
+        let stopped = done.is_some_and(|done| self.services.end_stop(&done));
+        if let Err(mut failure) = self.stopped_or_abort(stopped) {
+            // AIO must not wait for the recovery.
+            self.start_left_aio(proof);
+            failure.safe = !self.aio.stopped && !self.services.stopped();
+            return Err(failure);
         }
         let without = self.without_data();
         if let Some(aio) = &mut aio {

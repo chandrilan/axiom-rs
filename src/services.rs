@@ -608,6 +608,100 @@ impl<'a> Managed<'a> {
         true
     }
 
+    /// V-507: what [`down_all`] is to stop, noted as being stopped. Groups
+    /// stop side by side, the files of one group in reverse start order.
+    /// `None`: it could not be recorded.
+    pub fn begin_stop(&mut self, groups: &[Vec<String>]) -> Option<Vec<Vec<String>>> {
+        let todo: Vec<String> = self
+            .plan
+            .entries
+            .iter()
+            .rev()
+            .filter(|(f, s)| !s.is_empty() && groups.iter().any(|g| g.contains(f)))
+            .map(|(f, _)| f.clone())
+            .collect();
+        let todo = self.announce(todo);
+        let mut lanes = Vec::new();
+        for group in groups {
+            let lane: Vec<String> = todo.iter().filter(|f| group.contains(f)).cloned().collect();
+            if lane.is_empty() {
+                continue;
+            }
+            self.phase("stopping-services");
+            for file in &lane {
+                if !self.step(file, Step::Stopping) {
+                    return None;
+                }
+            }
+            lanes.push(lane);
+        }
+        Some(lanes)
+    }
+
+    /// V-507: notes what [`down_all`] did; `false` if anything did not stop.
+    pub fn end_stop(&mut self, done: &[(String, bool)]) -> bool {
+        let mut stopped = Vec::new();
+        let mut all = true;
+        for (file, ok) in done {
+            if !ok {
+                self.env.logger.warn(&format!(
+                    "Stopping managed services failed for {file}; backup will not start."
+                ));
+                all = false;
+            } else if self.step(file, Step::Stopped) {
+                stopped.push(project_name(file));
+            } else {
+                all = false;
+            }
+        }
+        if !stopped.is_empty() {
+            self.env.logger.info(&format!(
+                "Stopped {} Compose project(s): {}.",
+                stopped.len(),
+                stopped.join(", ")
+            ));
+        }
+        all
+    }
+
+    /// V-507: brings the groups up side by side. [`Self::start_files`]
+    /// verifies them afterwards and retries what is missing.
+    pub fn raise(&mut self, groups: &[Vec<String>]) {
+        let mut lanes: Vec<Vec<(String, Vec<String>)>> = Vec::new();
+        for group in groups {
+            let lane: Vec<(String, Vec<String>)> = self
+                .plan
+                .entries
+                .iter()
+                .filter(|(f, s)| {
+                    !s.is_empty() && group.contains(f) && self.step_of(f) != Step::Started
+                })
+                .cloned()
+                .collect();
+            if !lane.is_empty() {
+                lanes.push(lane);
+            }
+        }
+        for (file, _) in lanes.iter().flatten() {
+            let _ = self.step(file, Step::Starting);
+        }
+        let env = self.env;
+        for some in lanes.chunks(UP_AT_ONCE) {
+            std::thread::scope(|scope| {
+                for lane in some {
+                    scope.spawn(move || {
+                        for (file, names) in lane {
+                            let mut up = vec!["compose", "-f", file.as_str(), "up", "-d"];
+                            up.extend(names.iter().map(String::as_str));
+                            // What does not come up is found by the check.
+                            let _ = docker(env, COMPOSE_LIMIT, &up);
+                        }
+                    });
+                }
+            });
+        }
+    }
+
     /// Starts and verifies the services of these files only; the plan file
     /// stays until the final [`Self::restore`].
     pub fn start_files(&mut self, files: &[String]) -> bool {
@@ -776,6 +870,44 @@ impl<'a> Managed<'a> {
         }
         true
     }
+}
+
+/// So many groups come up at the same time (V-507): more would only fight
+/// for the disk.
+const UP_AT_ONCE: usize = 4;
+
+fn docker(env: &Env<'_>, limit: Duration, args: &[&str]) -> Output {
+    let command = Command::new("docker", args, limit);
+    run_or_stop(env.runner, env.logger, &command, LogOptions::default())
+}
+
+/// V-507: stops the lanes of [`Managed::begin_stop`] side by side and says
+/// per file whether it worked; a lane ends at its first failure.
+#[must_use]
+pub fn down_all(env: &Env<'_>, lanes: &[Vec<String>]) -> Vec<(String, bool)> {
+    std::thread::scope(|scope| {
+        let running: Vec<_> = lanes
+            .iter()
+            .map(|lane| {
+                scope.spawn(move || {
+                    let mut done = Vec::new();
+                    for file in lane {
+                        let args = ["compose", "-f", file, "down", "--timeout", STOP_TIMEOUT];
+                        let ok = docker(env, COMPOSE_LIMIT, &args).success();
+                        done.push((file.clone(), ok));
+                        if !ok {
+                            break;
+                        }
+                    }
+                    done
+                })
+            })
+            .collect();
+        running
+            .into_iter()
+            .flat_map(|lane| lane.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 /// The name of a Compose project for the log: the folder of its file.

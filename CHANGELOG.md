@@ -7,6 +7,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 
 - **Backup:** with `AIO_OWN_BACKUP`, AIO and the services stand once, together; all snapshots show the same stopped state (V-503).
+- **Backup:** the service groups stop and start side by side, and AIO stops at the same time (V-507).
 - **Offsite:** a second pull within the same minute succeeds; its snapshot name carries the seconds (V-502).
 
 ### Fixed

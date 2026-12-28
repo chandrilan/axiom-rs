@@ -4,14 +4,14 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-509.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-510.
 
 ## Active
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-507 | Other behaviour | Backup | **Stop and start side by side:** AIO and the service groups stop at the same time, the groups among each other too; afterwards the services start while AIO updates. | Asked by the operator 2026-12-28: a shorter standstill. Snapshots themselves take about a second, nothing to gain there. | open |
-| V-508 | Other behaviour | Updates | **The restart after the snapshots already uses the new images;** if the Borg backup or the check fails, the old image **and** the data from the snapshot go back. | Asked by the operator 2026-12-28: one restart less for updated containers. Price: a new version may migrate data before Borg has confirmed, and going back loses what was written since. | open |
+| V-507 | Other behaviour | Backup | **Rest of V-507: AIO updates while the services start.** | Stop and start of the groups and the stop of AIO run side by side already. Left: during the start the pulled images carry no tag (V-459), and AIO's own clean-up in its update may remove them. | open |
+| V-509 | Removal | Storage | **The copy of the system on the data disk (V-421) goes**, `.axiom-system` and `/.axiom-copy` with it; after a dead system disk Borg brings the system back. | The operator doubts its worth (2026-12-28). It saves time only when the system disk alone dies. | open |
 | V-506 | Other behaviour | Snapshots | **A daily snapshot is named after what it shows, not `top`:** the subvolume mounted at the mount point itself gets the name of that folder (`/home/.axiom-daily/<day>/home`, `root` for `/`). | 2026-12-28: the operator did not understand `top`. | open |
 | V-495 | Removal | Updates / Config | **`[updates] ignore_units` goes:** since V-491 only Docker, containerd and the mounts under the services' paths hold the updates up, so there is hardly anything left that one would want to ignore. `config sync` removes the setting. | One special switch less (CLAUDE.md rule 9). | open |
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
@@ -26,6 +26,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-508 | Updates | Start with the new images right after the snapshots; on failure image and data go back. | 2026-12-28: not worth losing what was written since. |
 | V-392 | Storage | Take up a returned Btrfs device only when the nightly run has the services stopped anyway. | 2026-12-26: it shall be taken up at once; `dm-multipath` does that without a stop (V-395) |
 | V-393 | Storage | Rejoin without any stop with `btrfs replace`, the returned disk treated as a new one. | 2026-12-26: `dm-multipath` (V-395) does this better, without a full copy. Tried in the VM: the new disk away longer than the queue time during the copy turns the file system read only (`DECISIONS.md`) |
 | V-394 | Web / Pi | A page in the cockpit for the Pi: processor, memory, temperature and SMART of its disk, measured and sent by the Pi. | Operator 2026-12-27: not wanted. |
