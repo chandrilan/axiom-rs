@@ -447,7 +447,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
         land: land.as_ref(),
         outside,
     };
-    let data = view::build(env, &store, &seen)?;
+    let data = view::build(env, &store, &seen, &mut |part| watch.lap(part))?;
     write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
     watch.lap("page data");
     let near = resources::near(env, &store, &found)?;

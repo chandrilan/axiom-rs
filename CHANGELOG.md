@@ -12,6 +12,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 
 - **Cockpit:** the start page is chosen for all devices (within a minute, with the second lock). "Percent scale" and "Peak line" moved from "View" to "⋯" on "Resources"; the peak line is hidden unless chosen. "Network" per container says that this is traffic inside Docker, not the upload. The chart under "Storage" says day and value under the pointer or finger.
+- **Forecast:** "Compare the ways" shows from the second judged night how far each way missed, night by night. `sudo axiom web update` also times the parts of the page.
 - **Messages** no longer end with a link into the cockpit.
 - `sudo axiom web update` at a terminal says how long each part took.
 

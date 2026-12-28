@@ -69,28 +69,51 @@ fn map(env: &Env<'_>, found: &Found, settings: &Settings) -> Value {
     json!({"proxy": settings.proxy, "stacks": list, "links": found.links, "problem": found.problem})
 }
 
-/// The forecast of a disk, worked out once for every measurement: replaying
-/// the past takes too long for every minute.
+/// Worked out once for every measurement and version: replaying the past
+/// takes too long for every minute.
+fn once<T: serde::Serialize + serde::de::DeserializeOwned>(
+    store: &Store,
+    key: &str,
+    measured: i64,
+    work: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    let of = format!("{measured}/{}", crate::version());
+    let kept = store
+        .get(key)
+        .and_then(|t| serde_json::from_str::<(String, T)>(&t).ok());
+    if let Some((kept_of, found)) = kept
+        && kept_of == of
+    {
+        return Some(found);
+    }
+    let found = work()?;
+    // Not kept, it is only worked out again.
+    let _ = store.put(key, &json!([of, found]).to_string());
+    Some(found)
+}
+
+/// The forecast of a disk.
 fn outlook(
     now: i64,
     history: &crate::history::History,
     store: &Store,
     name: &str,
 ) -> Option<crate::history::Outlook> {
-    let key = format!("outlook:{name}");
     let measured = crate::history::storage_measured(history, name)?;
-    let kept = store
-        .get(&key)
-        .and_then(|t| serde_json::from_str::<(i64, crate::history::Outlook)>(&t).ok());
-    if let Some((of, found)) = kept
-        && of == measured
-    {
-        return Some(found);
-    }
-    let found = crate::history::storage_outlook(history, now, name)?;
-    // Not kept, it is only worked out again.
-    let _ = store.put(&key, &json!([measured, found]).to_string());
-    Some(found)
+    once(store, &format!("outlook:{name}"), measured, || {
+        crate::history::storage_outlook(history, now, name)
+    })
+}
+
+/// The ways of the forecast as the page shows them.
+fn ways(env: &Env<'_>, store: &Store, name: &str, found: &crate::history::Outlook) -> Value {
+    let course = env.history.and_then(|history| {
+        let measured = crate::history::storage_measured(history, name)?;
+        once(store, &format!("course:{name}"), measured, || {
+            Some(crate::history::storage_course(history, name, found))
+        })
+    });
+    json!({"used": found.used, "all": found.ways, "course": course})
 }
 
 fn disks(env: &Env<'_>, store: &Store) -> Value {
@@ -108,7 +131,7 @@ fn disks(env: &Env<'_>, store: &Store) -> Value {
                 let full_in = outlook.and_then(|o| o.days);
                 let range = outlook.map(|o| (o.at_least, o.at_most));
                 let trend = outlook.map(|o| (o.per_day, o.data_days));
-                let ways = outlook.map(|o| json!({"used": o.used, "all": o.ways}));
+                let ways = outlook.map(|o| ways(env, store, name, &o));
                 // Files that can still be made, in percent used.
                 let inodes = rustix::fs::statvfs(&mount)
                     .ok()
@@ -135,7 +158,7 @@ fn pi_disk(env: &Env<'_>, store: &Store) -> Option<Value> {
         "full_in": outlook.and_then(|o| o.days),
         "range": outlook.map(|o| (o.at_least, o.at_most)),
         "trend": outlook.map(|o| (o.per_day, o.data_days)),
-        "ways": outlook.map(|o| json!({"used": o.used, "all": o.ways})),
+        "ways": outlook.map(|o| ways(env, store, "pi", &o)),
         "told": last.time,
     }))
 }
@@ -754,7 +777,12 @@ fn units(env: &Env<'_>) -> Vec<[String; 4]> {
 ///
 /// # Errors
 /// The database cannot be read.
-pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
+pub fn build(
+    env: &Env<'_>,
+    store: &Store,
+    seen: &Seen<'_>,
+    lap: &mut dyn FnMut(&str),
+) -> Result<Value> {
     let found = seen.found;
     let night = crate::nightly::state::read(env.paths);
     let (copied, copy) = stacks::second_copy(env);
@@ -790,10 +818,10 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "axiom": crate::version(),
         "source": crate::selfupdate::SOURCE_URL,
         "gate": super::gate::in_use(env.paths),
-        "map": map(env, found, env.settings),
+        "map": timed(lap, "map", map(env, found, env.settings)),
         "doors": doors,
         "domains": domains,
-        "disks": disks(env, store),
+        "disks": timed(lap, "disks", disks(env, store)),
         "problems": problems(env),
         "alerts": {
             "until": crate::kv::epoch(&env.paths.state_dir().join("monitor-hold"), "until")
@@ -807,28 +835,28 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
             "at": n.finished_at, "status": n.status, "seconds": n.duration_seconds,
         })),
         "copy": {"at": copied, "status": copy, "version": pi.as_ref().map(|p| &p.0), "seen": pi.as_ref().map(|p| p.1)},
-        "nights": nights(env),
-        "backups": super::backups::read(env, found),
+        "nights": timed(lap, "nights", nights(env)),
+        "backups": timed(lap, "backups", super::backups::read(env, found)),
         "fetches": super::backups::fetches(env, super::backups::DAYS),
-        "growth": growth(env),
+        "growth": timed(lap, "growth", growth(env)),
         "jobs": super::own::jobs(env, store)?,
         "own": super::own::read(env),
         // Until the stream is there, and without it once a minute.
         "live": super::feed::Watch::default().look(env.paths, env.now),
-        "versions": versions(env, store)?,
+        "versions": timed(lap, "versions", versions(env, store)?),
         "journal": journal,
-        "traffic": traffic(env, store, seen)?,
-        "measured": measured(env, store)?,
-        "pulse": pulse(env, store)?,
+        "traffic": timed(lap, "traffic", traffic(env, store, seen)?),
+        "measured": timed(lap, "measured", measured(env, store)?),
+        "pulse": timed(lap, "pulse", pulse(env, store)?),
         "outside": seen.outside,
-        "trouble": super::trouble::read(env, store, found)?,
-        "databases": super::databases::read(env, store, found)?,
-        "safety": super::safety::read(env, store, &|ip| country(seen, ip).to_owned())?,
+        "trouble": timed(lap, "trouble", super::trouble::read(env, store, found)?),
+        "databases": timed(lap, "databases", super::databases::read(env, store, found)?),
+        "safety": timed(lap, "safety", super::safety::read(env, store, &|ip| country(seen, ip).to_owned())?),
         "space": super::space::read(store),
         "unused": super::space::unused(store),
-        "load": super::load::read(env, store)?,
+        "load": timed(lap, "load", super::load::read(env, store)?),
         "raid": super::raid::read(env),
-        "server": super::server::read(env, store, found)?,
+        "server": timed(lap, "server", super::server::read(env, store, found)?),
     });
     // Added on their own: one literal more would be too deep for the macro.
     data["pools"] = super::raid::pools(env);
@@ -842,6 +870,12 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     super::raid::dropouts(env, store, &mut data["raid"]);
     data["units"] = json!(units(env));
     Ok(data)
+}
+
+/// `value`, once `lap` has heard that it is worked out.
+fn timed<T>(lap: &mut dyn FnMut(&str), part: &str, value: T) -> T {
+    lap(&format!("  {part}"));
+    value
 }
 
 pub(super) fn boot_time(root: &Path) -> Option<i64> {

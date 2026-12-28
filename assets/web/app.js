@@ -590,7 +590,18 @@ const storage = () => {
     const rows = [['Full in', w => span(w.days)], ['At least', w => span(w.at_least)], ['A day', w => (w.per_day < 0 ? '−' : '+') + size(Math.abs(w.per_day))], ['Missed by', w => w.missed === null ? '–' : size(w.missed)], ['Held', w => w.inside === null ? '–' : num(w.inside) + ' %']];
     const cell = (tag, i, ...x) => h(tag, { class: i === used ? 'used' : all[i].method === 'theilsen' ? 'aside' : '' }, ...x);
     const head = (w, i) => cell('th', i, h('button', { class: 'pickway', 'data-k': 'way:' + d.id + i, 'aria-pressed': String(i === open), on: { click: () => { picked.set(d.id, i); storage() } } }, tr(WAYS[w.method])), i === used && h('small', {}, tr('in use')));
-    return [h('table', { class: 'byway' }, h('tr', {}, h('th'), all.map(head)), rows.map(([name, of]) => h('tr', {}, h('td', {}, tr(name)), all.map((w, i) => cell('td', i, of(w)))))), services(d, open)];
+    const course = missed(d);
+    return [h('table', { class: 'byway' }, h('tr', {}, h('th'), all.map(head)), rows.map(([name, of]) => h('tr', {}, h('td', {}, tr(name)), all.map((w, i) => cell('td', i, of(w)))))), course, services(d, open)];
+  };
+  // How the miss of each way moved as more nights could be judged.
+  const missed = d => {
+    const lines = d.ways.course || [], most = Math.max(1, ...lines.flat().map(x => x[1])), times = lines.flat().map(x => x[0]);
+    const from = Math.min(...times), to = Math.max(...times);
+    if (!(to > from)) return h('p', { class: 'dim' }, tr('How far each way misses is shown from the second judged night on.'));
+    const X = t => 4 + (t - from) / (to - from) * 292, Y = v => 66 - v / most * 52, COLS = ['var(--line1)', 'var(--needs)', 'var(--dim)'];
+    return h('figure', { class: 'course' }, h('figcaption', { class: 'dim' }, tr`"Missed by", night by night, from ${num(Math.max(...lines.map(l => l.length)))} judged nights; lower is better`),
+      s('svg', { viewBox: '0 0 300 84', role: 'img', 'aria-label': tr('Missed by') }, s('text', { x: 0, y: 11 }, size(most)), lines.map((l, i) => s('path', { d: 'M' + l.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: COLS[i], 'stroke-width': 2 })), s('text', { x: 0, y: 82 }, date(from)), s('text', { x: 300, y: 82, 'text-anchor': 'end' }, date(to))),
+      h('p', { class: 'legend' }, d.ways.all.map((w, i) => h('span', {}, h('i', { css: { background: COLS[i] } }), document.createTextNode(tr(WAYS[w.method]))))));
   };
   // Who adds it, by the way tapped above; what belongs to no service is the rest.
   const services = (d, way) => {

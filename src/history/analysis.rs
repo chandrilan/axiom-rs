@@ -126,6 +126,17 @@ fn changes(history: &History, name: &str) -> Option<(Vec<Change>, i64)> {
     Some((found, last?.2))
 }
 
+/// For each way of `outlook` how its mean miss moved, night by night.
+#[must_use]
+pub fn storage_course(history: &History, name: &str, outlook: &Outlook) -> Vec<Vec<(i64, i64)>> {
+    let all = changes(history, name).map_or_else(Vec::new, |(all, _)| all);
+    outlook
+        .ways
+        .iter()
+        .map(|way| forecast::course(&all, way.method, way.half_life))
+        .collect()
+}
+
 /// The forecast (V-445, V-523, V-531) from the whole history. `None` with
 /// less than 2 days of data.
 #[must_use]

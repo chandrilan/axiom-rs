@@ -310,14 +310,20 @@ fn miss(said: f64, came: f64) -> f64 {
     }
 }
 
-/// Replays the past nights with what was known then.
+/// Replays the past nights with what was known then; `judged` hears of each
+/// night what its forecasts missed, how many of its bounds held and how many
+/// could be compared.
 #[allow(clippy::cast_precision_loss)]
-fn replay(changes: &[Change], method: Method, half_life: u16) -> Option<Score> {
+fn each_night(
+    changes: &[Change],
+    method: Method,
+    half_life: u16,
+    mut judged: impl FnMut(i64, f64, f64, f64),
+) -> usize {
     let nights: Vec<usize> = (1..changes.len())
         .filter(|k| span(&changes[..*k]) >= MIN_SPAN && actual(changes, *k, AHEAD[0]).is_some())
         .collect();
     let nights = &nights[nights.len().saturating_sub(REPLAYED)..];
-    let (mut missed, mut inside, mut said) = (0.0, 0.0, 0.0);
     for &known in nights {
         let (past, now) = (&changes[..known], changes[known - 1].end);
         // For each horizon the number and the careful bound.
@@ -342,6 +348,7 @@ fn replay(changes: &[Change], method: Method, half_life: u16) -> Option<Score> {
                 })
             }
         };
+        let (mut missed, mut inside, mut said) = (0.0, 0.0, 0.0);
         for (days, (number, bound)) in AHEAD.into_iter().zip(forecast) {
             if let Some(came) = actual(changes, known, days) {
                 missed += miss(number, came);
@@ -350,12 +357,38 @@ fn replay(changes: &[Change], method: Method, half_life: u16) -> Option<Score> {
                 said += 1.0;
             }
         }
+        judged(now, missed, inside, said);
     }
+    nights.len()
+}
+
+fn replay(changes: &[Change], method: Method, half_life: u16) -> Option<Score> {
+    let (mut missed, mut inside, mut said) = (0.0, 0.0, 0.0);
+    let nights = each_night(changes, method, half_life, |_, miss, held, of| {
+        missed += miss;
+        inside += held;
+        said += of;
+    });
     (said > 0.0).then(|| Score {
         missed: missed / said,
         inside: inside / said,
-        nights: nights.len(),
+        nights,
     })
+}
+
+/// How the mean miss moved: for every replayed night its time and the mean of
+/// all nights up to it, in bytes.
+#[allow(clippy::cast_possible_truncation)]
+pub(super) fn course(changes: &[Change], method: Method, half_life: u16) -> Vec<(i64, i64)> {
+    let (mut missed, mut said, mut found) = (0.0, 0.0, Vec::new());
+    each_night(changes, method, half_life, |end, miss, _, of| {
+        missed += miss;
+        said += of;
+        if said > 0.0 {
+            found.push((end, (missed / said).round() as i64));
+        }
+    });
+    found
 }
 
 /// The half-life that missed least; the usual one stays unless another is

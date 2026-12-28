@@ -12,7 +12,8 @@ pub(crate) mod show;
 mod status;
 
 pub use analysis::{
-    Outlook, runtime_limit, storage_days, storage_forecast, storage_measured, storage_outlook,
+    Outlook, runtime_limit, storage_course, storage_days, storage_forecast, storage_measured,
+    storage_outlook,
 };
 pub use show::{ShowOptions, show};
 pub use status::{Stats, status};
