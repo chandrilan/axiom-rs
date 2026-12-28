@@ -5,6 +5,7 @@ use super::{
     fsutil, has_tool, locked_run, with_env,
 };
 use crate::dryrun::Command as DryCommand;
+use std::io::IsTerminal as _;
 
 /// `axiom backup run`.
 pub(in crate::cli) fn backup_run(services: &Services, paths: &Paths, clock: &Clock) -> Result<()> {
@@ -193,6 +194,11 @@ pub(in crate::cli) fn borg_check(
     with_env(services, paths, clock, |env| {
         let now = || Timestamp::now().as_second();
         let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
-        crate::borgcheck::BorgCheck::new(env, &settings, &locks, &sleep, &now).run_all(depth)
+        let check = crate::borgcheck::BorgCheck::new(env, &settings, &locks, &sleep, &now);
+        // V-488: a check started by hand by accident runs for hours.
+        if std::io::stdin().is_terminal() && std::env::var_os("AXIOM_TICK_JOB").is_none() {
+            eprintln!("{}", check.outlook(depth));
+        }
+        check.run_all(depth)
     })?
 }

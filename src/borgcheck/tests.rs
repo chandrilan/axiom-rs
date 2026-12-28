@@ -70,6 +70,22 @@ impl Rig {
         self.bench.read(&format!("var/lib/axiom/borg-check-{id}"))
     }
 
+    fn outlook(&self, depth: Depth) -> String {
+        let env = Env {
+            paths: &self.bench.paths,
+            runner: self.bench.runner.as_ref(),
+            logger: &self.bench.logger,
+            notify: &self.bench.notify,
+            history: Some(&self.bench.history),
+            facts: &self.facts,
+            now: NOW,
+            zone: TimeZone::UTC,
+            nightly_run_id: None,
+            aio: self.bench.aio(),
+        };
+        BorgCheck::new(&env, &self.settings, &self.locks, &|_| {}, &|| NOW).outlook(Some(depth))
+    }
+
     fn subjects(&self) -> Vec<(Level, String)> {
         self.bench
             .notify
@@ -469,4 +485,34 @@ fn without_aio_the_check_does_not_wait_for_it() {
         .route(OCC_STATUS, "maintenance: true\nneedsDbUpgrade: false\n");
     rig.run(Some(Depth::Quick)).unwrap();
     assert!(rig.record(REPOSITORY).contains("status=ok"));
+}
+
+#[test]
+fn a_check_by_hand_says_first_how_long_the_last_one_took() {
+    // V-488: started by accident, about two hours.
+    let rig = rig();
+    assert!(rig.outlook(Depth::Quick).contains("not known yet"));
+    for (mode, status, seconds) in [
+        ("full", "ok", 7500),
+        ("quick", "ok", 90),
+        ("full", "deferred", 1),
+    ] {
+        rig.bench
+            .history
+            .try_record(
+                NOW,
+                "bchk",
+                None,
+                &[
+                    ("mode", mode.into()),
+                    ("st", status.into()),
+                    ("d", seconds.into()),
+                ],
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        rig.outlook(Depth::Full),
+        "The last full check took 2 h 5 min (2026-12-12). Ctrl+C stops it without harm; the last result stays."
+    );
 }

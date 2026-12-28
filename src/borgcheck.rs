@@ -767,16 +767,52 @@ impl<'a> BorgCheck<'a> {
         }
     }
 
+    /// The depth this day calls for, without a choice.
+    fn depth(&self, chosen: Option<Depth>) -> Depth {
+        chosen.unwrap_or_else(|| {
+            let stamp = jiff::Timestamp::from_second((self.clock)()).unwrap_or_default();
+            Depth::for_date(self.env.zone.to_datetime(stamp).date())
+        })
+    }
+
+    /// What a person should know before starting this check by hand
+    /// (V-488): how long the last one of its depth took.
+    #[must_use]
+    pub fn outlook(&self, chosen: Option<Depth>) -> String {
+        let mode = self.depth(chosen).as_str();
+        let last = self.env.history.and_then(|history| {
+            history
+                .events(&crate::history::Query {
+                    kind: Some("bchk".to_owned()),
+                    ..crate::history::Query::default()
+                })
+                .ok()?
+                .into_iter()
+                .rev()
+                // A deferred check did not read anything.
+                .find(|e| e.data["mode"] == mode && e.data["st"] != Verdict::Deferred.as_str())
+                .map(|e| (e.time, e.data["d"].as_i64().unwrap_or_default()))
+        });
+        let took = last.map_or_else(
+            || format!("How long a {mode} check takes is not known yet."),
+            |(at, seconds)| {
+                format!(
+                    "The last {mode} check took {} ({}).",
+                    crate::timefmt::duration(seconds),
+                    crate::timefmt::format_epoch(at, &self.env.zone, "%Y-%m-%d")
+                )
+            },
+        );
+        format!("{took} Ctrl+C stops it without harm; the last result stays.")
+    }
+
     /// `borg check [--full|--quick]`; without a choice the date decides.
     ///
     /// # Errors
     /// A failed or deferred check, after the alert was sent.
     pub fn run_all(&self, chosen: Option<Depth>) -> Result<()> {
         let env = self.env;
-        let depth = chosen.unwrap_or_else(|| {
-            let stamp = jiff::Timestamp::from_second((self.clock)()).unwrap_or_default();
-            Depth::for_date(env.zone.to_datetime(stamp).date())
-        });
+        let depth = self.depth(chosen);
         // V-150: a second check during a full one is no failure and no alert.
         if let Some(reason) = crate::repohold::reason(env.paths, &env.zone) {
             env.logger.info(&format!(
