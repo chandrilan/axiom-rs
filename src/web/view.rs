@@ -899,6 +899,7 @@ pub fn build(
     });
     // Added on their own: one literal more would be too deep for the macro.
     data["pools"] = super::raid::pools(env);
+    super::raid::recall(store, &mut data["pools"]);
     data["start"] = json!(super::wish::start_page(env.paths));
     let mut growth = super::space::growth(store)?;
     for disk in data["disks"].as_array_mut().into_iter().flatten() {

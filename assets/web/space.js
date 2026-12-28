@@ -112,6 +112,14 @@ const SIGNS = {
 };
 const sign = d => s('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, s('path', { d }));
 const openPools = new Set();
+// Which disk is which: the serial number printed on it first, then model,
+// device and USB port; of a missing one what was last in its place.
+const diskName = (d, id, called) => {
+  const seen = d.serial ? d : d.last, port = seen?.port && `USB ${seen.port}`;
+  const title = seen?.serial ? tr`Serial ${seen.serial}` : id ? called(id) : d.name;
+  const rest = [seen?.label || d.model, d.dev, port].filter(Boolean).join(' · ');
+  return [h('b', {}, text(title)), h('small', { class: 'dim' }, text(d.serial || !d.last ? rest : tr('last seen here') + ': ' + rest))];
+};
 const pools = (D, smart, called, by_dev) => {
   const list = D.pools || [];
   $('poolsw').hidden = !list.length; if (!list.length) return;
@@ -131,7 +139,7 @@ const pools = (D, smart, called, by_dev) => {
         h('span', { class: 'fill' }, h('span', {}, bytes(used)), h('span', { class: 'track' }, h('i', { class: share > .9 ? 'bad' : '', css: { left: 0, width: Math.min(100, share * 100) + '%' } }))),
         h('span', {}, bytes(all ? all - (used || 0) : null)), h('span', { class: p.scrub?.uncorrectable ? 'lost' : 'dim' }, scrubbed(p.scrub))),
       h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Disk', 'State', 'Size', 'Temperature', 'Read errors', 'Write errors', 'Checksum errors'].map(x => h('th', {}, tr(x)))),
-        p.disks.map(d => { const id = by_dev(d.dev || d.name), temp = smart?.[id]?.at(-1)?.[1]; return h('tr', {}, h('td', {}, text(id ? `${called(id)} (${d.name})` : d.name), h('small', { class: 'dim' }, text(d.model || ''))), h('td', { class: d.gone ? 'lost' : '' }, d.gone ? tr('missing') : 'ONLINE'), h('td', {}, d.size ? size(d.size) : '–'), h('td', {}, temp > 0 ? num(temp) + ' °C' : '–'), [d.read, d.write, d.checksum].map(x => h('td', { class: x ? 'lost' : '' }, count(x)))) }))),
+        p.disks.map(d => { const id = by_dev(d.dev || d.name), temp = smart?.[id]?.at(-1)?.[1]; return h('tr', {}, h('td', {}, diskName(d, id, called)), h('td', { class: d.gone ? 'lost' : '' }, d.gone ? tr('missing') : 'ONLINE'), h('td', {}, d.size ? size(d.size) : '–'), h('td', {}, temp > 0 ? num(temp) + ' °C' : '–'), [d.read, d.write, d.checksum].map(x => h('td', { class: x ? 'lost' : '' }, count(x)))) }))),
       p.scrub?.errors && h('p', { class: 'dim' }, text(tr`The last scrub found: ${p.scrub.errors}` + (p.scrub.corrected ? ', ' + tr`${num(p.scrub.corrected)} corrected` : '') + (p.scrub.uncorrectable ? ', ' + tr`${num(p.scrub.uncorrectable)} uncorrectable` : ''))));
   }));
 };

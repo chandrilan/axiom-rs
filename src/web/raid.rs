@@ -296,6 +296,79 @@ fn below(env: &Env<'_>, dir: &Path, name: &str) -> Below {
     }
 }
 
+/// What tells one disk from the other: model and serial number as printed on
+/// it, and the USB port it hangs on (as the kernel messages name it).
+fn label(env: &Env<'_>, disk: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let dir = env.paths.disk_by_id_dir();
+    let mut names: Vec<(usize, String)> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let order = ["ata-", "nvme-", "usb-"]
+                .iter()
+                .position(|p| name.starts_with(p))?;
+            let target = fs::read_link(e.path()).ok()?;
+            (target.file_name()? == disk).then_some((order, name))
+        })
+        .collect();
+    names.sort();
+    let (model, serial) = names.first().map_or((None, None), |(_, name)| {
+        let name = name.split_once('-').map_or(name.as_str(), |(_, rest)| rest);
+        // A USB name ends with the unit, "-0:0".
+        let name = name.rsplit_once('-').map_or(
+            name,
+            |(rest, end)| {
+                if end.contains(':') { rest } else { name }
+            },
+        );
+        match name.rsplit_once('_') {
+            Some((model, serial)) => (Some(model.replace('_', " ")), Some(serial.to_owned())),
+            None => (Some(name.replace('_', " ")), None),
+        }
+    });
+    let port = fs::canonicalize(env.paths.root().join("sys/class/block").join(disk))
+        .ok()
+        .and_then(|real| {
+            real.iter()
+                .filter_map(|part| part.to_str())
+                .rfind(|part| {
+                    part.split_once('-').is_some_and(|(bus, at)| {
+                        !bus.is_empty()
+                            && bus.chars().all(|c| c.is_ascii_digit())
+                            && !at.is_empty()
+                            && at.chars().all(|c| c.is_ascii_digit() || c == '.')
+                    })
+                })
+                .map(str::to_owned)
+        });
+    (model, serial, port)
+}
+
+/// A missing disk says nothing about itself any more: what was last seen in
+/// its place is remembered.
+pub fn recall(store: &Store, pools: &mut Value) {
+    for pool in pools.as_array_mut().into_iter().flatten() {
+        for disk in pool["disks"].as_array_mut().into_iter().flatten() {
+            let key = format!("member:{}", disk["of"].as_str().unwrap_or_default());
+            if disk["serial"].is_string() && disk["gone"] != true {
+                let seen = json!([disk["label"], disk["serial"], disk["port"]]).to_string();
+                if store.get(&key).as_deref() != Some(seen.as_str()) {
+                    // Not kept, a missing disk is only not named.
+                    let _ = store.put(&key, &seen);
+                }
+            } else if let Some(seen) = store
+                .get(&key)
+                .and_then(|t| serde_json::from_str::<[Value; 3]>(&t).ok())
+            {
+                let [label, serial, port] = seen;
+                disk["last"] = json!({"label": label, "serial": serial, "port": port});
+            }
+        }
+    }
+}
+
 /// Every mounted Btrfs, also one with a single disk, for "Storage" (V-425).
 #[must_use]
 pub fn pools(env: &Env<'_>) -> Value {
@@ -315,7 +388,11 @@ pub fn pools(env: &Env<'_>) -> Value {
                 let name = name.map_or_else(|| format!("devid {}", d.id), str::to_owned);
                 let [read, write, checksum] = errors(&dir, d.id);
                 let below = below(env, &dir, &name);
-                json!({"name": name, "size": below.bytes, "dev": below.disk, "model": below.model,
+                let (maker, serial, port) = below
+                    .disk
+                    .as_deref()
+                    .map_or((None, None, None), |disk| label(env, disk));
+                json!({"of": format!("{}/{}", fs.uuid, d.id), "label": maker, "serial": serial, "port": port,"name": name, "size": below.bytes, "dev": below.disk, "model": below.model,
                     "gone": gone.contains(&d.id), "read": read, "write": write, "checksum": checksum})
             })
             .collect();
@@ -627,6 +704,25 @@ mod tests {
         assert_eq!(
             (found.bytes, found.disk.as_deref()),
             (Some(51_200), Some("sdb"))
+        );
+    }
+
+    #[test]
+    fn a_missing_disk_is_named_by_what_was_last_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("web.db")).unwrap();
+        let pool = |disk: Value| json!([{"disks": [disk]}]);
+        recall(
+            &store,
+            &mut pool(
+                json!({"of": "u/1", "label": "WDC X", "serial": "AB12", "port": "2-3.4", "gone": false}),
+            ),
+        );
+        let mut now = pool(json!({"of": "u/1", "serial": null, "gone": true}));
+        recall(&store, &mut now);
+        assert_eq!(
+            now[0]["disks"][0]["last"],
+            json!({"label": "WDC X", "serial": "AB12", "port": "2-3.4"})
         );
     }
 }
