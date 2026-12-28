@@ -190,3 +190,9 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **Weekly (V-405, V-406):** faults at every program call and many random inputs block nothing; a red run becomes a proposal.
 - **Back after an update (V-409):** only if the old version passed the same checks and can still read the state.
 - **Renames in the history are migrated, not repaired when shown (V-449, operator 2026-12-27):** whoever changes how a disk, container or job is named there adds a step in `src/history/migrate.rs` with a test that starts from both names. The steps leave the schema version alone, so that a rollback still works.
+
+## Maintenance page as an error answer (operator 2026-12-28)
+
+- **Requirement:** never a page in front of a service that runs and answers, also after aborts, restarts and rollbacks; only the operator may set one on purpose.
+- **Error routes instead of replaced sites:** Caddy shows the page only when the proxying fails (502, 503, 504), so no timing, crash or wrong guess of AXIOM can hide a working service. The list of what AXIOM stopped only decides which failing sites say "maintenance" instead of the plain error. The static page that replaces a site is left for `axiom maintenance on`.
+- **Kept in one place:** `state/maintenance-page` names what a run stopped, what was stopped by hand and what was set by hand; the tick tells a restarted proxy again and drops what no run holds any more.

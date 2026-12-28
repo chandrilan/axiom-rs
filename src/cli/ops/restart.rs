@@ -288,6 +288,8 @@ pub(in crate::cli) fn restart(
             failed: false,
         };
         run.run(&plan, held);
+        // Whatever was not started again is no longer being worked on.
+        crate::maintenance::end_run(env);
         (run.lines, run.failed)
     });
     // Also after a failure: then the monitor has something to say.

@@ -4,7 +4,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Web:** `axiom maintenance on|off` sets the maintenance page by hand, also in front of running services (V-415).
+
 ### Changed
+
+- **Web:** the maintenance page is only the answer of the proxy for a stopped service it cannot reach, per service; a running service is never behind it, also after an abort or a failed start. `axiom stop NAME` and a stop of Nextcloud AIO show it too, sites of services AXIOM does not manage never (V-415).
 
 - **Config:** `config sync` adds a yes/no setting as a commented line with its default; a quoted `"true"` is refused with the way to write it (V-492).
 - **Config:** the comment above settings that `config sync` adds names the version (V-493).

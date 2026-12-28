@@ -354,6 +354,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | Symptom | Look at / do |
 |---------|--------------|
 | Every website shows the maintenance page while only one service is stopped (up to 0.29.0) | Fixed in 0.30.0. At once: `sudo docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile` (with the name of your Caddy container). |
+| A running service stood behind the maintenance page (up to 0.34.2: before a stop, or after a run that died) | Fixed: the page is only Caddy's answer for a stopped service that cannot be reached. One set with `axiom maintenance on` stays until `sudo axiom maintenance off`. |
 | All services are down while the backup runs (0.29.0, "No snapshot" or no start after the snapshot) | A night with a pull counted every group as updated; fixed in 0.30.0: `sudo axiom self-update`. The running backup starts each group again after its archive. |
 | The machine does not come back after a boot; the screen shows "Kernel panic", for example after `run-init: nuking initramfs contents` | Switch it off and on. So that it restarts by itself: add `panic=30` to `GRUB_CMDLINE_LINUX` in `/etc/default/grub` and run `sudo update-grub` (Raspberry Pi: append it to the line in `/boot/firmware/cmdline.txt`). The initramfs then restarts on its own errors too instead of giving a shell. |
 | "before the Btrfs at … was mounted, devid … had the same generation … and a different log" | A disk refused writes just before a power cut or crash, and the file system was mounted from the older state (V-464). Check the files saved in those minutes, or get them from the backup. The message stays until the next restart. |
@@ -422,6 +423,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | The monitor reports `restarts:<container>` or `oom:<container>` | `docker logs --tail 100 <container>`; out of memory: raise its `mem_limit` or find out what grew. The finding ends by itself once it has been quiet for some hours |
 | The monitor reports `ports:open` | Close the port (router, firewall, `ports:` of the stack) or add it to `ports` in `[web]`. "Too old": `cat /var/lib/offsite-pull/last-ports` on the Pi |
 | The monitor status says "waiting for the first backup" | A service was added to the backup and no backup has begun since. Nothing to do; if the next one leaves it out, the alert comes |
+| Show the maintenance page for a site yourself | `sudo axiom maintenance on NAME` (or `all`, or the host name), later `sudo axiom maintenance off` |
 | A changed Compose file shall be loaded | `sudo axiom restart NAME` (one project), `services`, `aio` (with the file of the master container) or `all` |
 | The monitor reports `job:<name>` | The job ended with an error the last time (`job-result-<name>` in the state directory); the message names the reason, `axiom history` and the incidents show more; the next success clears it |
 | A single error in a container log right after the nightly restart | Usually a service it needs was not up yet. A single error appears in no message; `axiom monitor log-sample` shows it |

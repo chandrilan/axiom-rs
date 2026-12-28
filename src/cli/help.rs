@@ -323,6 +323,24 @@ pub(super) const COMMANDS: &[Command] = &[
         ["sudo axiom restart aio"]
     ),
     command!(
+        "maintenance",
+        "SERVICES",
+        SERVER,
+        "Set the maintenance page by hand",
+        [
+            ("", "What it is set for by hand"),
+            (
+                "on all|NAME|HOST...",
+                "Put it in front of these sites, also while they run (NAME: a Compose project or aio)"
+            ),
+            (
+                "off [NAME|HOST...]",
+                "Take it down again, without a name everywhere"
+            )
+        ],
+        ["sudo axiom maintenance on photos"]
+    ),
+    command!(
         "snapshot",
         "BACKUP AND SNAPSHOTS",
         SERVER,

@@ -136,7 +136,7 @@ pub const ITEMS: &[Item] = &[
         "maintenance-page",
         State,
         "services",
-        "the container of the proxy while it serves the maintenance page (V-415)",
+        "what the proxy was told about the maintenance page, also the one set by hand (V-415)",
     ),
     item(
         "system-copy",

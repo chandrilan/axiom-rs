@@ -13,6 +13,9 @@ pub(in crate::cli) fn tick(paths: &Paths, clock: &Clock, dry: bool) -> Result<()
     use crate::tick::{Mode, SystemSpawner, Tick};
     let logger = silent_logger(paths, clock, "tick");
     let locks = Locks::open(paths.lock_dir())?;
+    if !dry {
+        maintenance_page(paths, clock, &locks);
+    }
     let spawner = SystemSpawner::new(paths);
     let started = std::time::Instant::now();
     let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -27,6 +30,22 @@ pub(in crate::cli) fn tick(paths: &Paths, clock: &Clock, dry: bool) -> Result<()
         owner: OwnerCheck::Root,
     }
     .run(if dry { Mode::DryRun } else { Mode::Run }, &elapsed)
+}
+
+/// V-415: the maintenance page survives a restart of the proxy and does not
+/// outlive its reason. Only while there is one; a failure waits for the next
+/// minute.
+fn maintenance_page(paths: &Paths, clock: &Clock, locks: &Locks) {
+    if !paths.state_dir().join("maintenance-page").exists() {
+        return;
+    }
+    let Ok(services) = super::services(paths, OwnerCheck::Root, false, clock) else {
+        return;
+    };
+    let busy = locks.is_held("maintenance") || locks.is_held("nightly");
+    let _ = with_env(&services, paths, clock, |env| {
+        crate::maintenance::sync(env, busy);
+    });
 }
 
 /// `axiom schedule ...`.

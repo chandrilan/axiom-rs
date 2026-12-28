@@ -206,7 +206,9 @@ pub(super) fn dispatch(
         | ["updates", "run", "--only" | "--skip", _]
         | ["reboot", "evaluate" | "run"]
         | ["reboot", "run", "--test"]
-        | ["start" | "stop" | "restart" | "script", _] => {
+        | ["start" | "stop" | "restart" | "script", _]
+        | ["maintenance"]
+        | ["maintenance", "on" | "off", ..] => {
             root_command(&words, paths, owner, debug, clock, out, err)
         }
         ["backup", "coverage", "--ignore", path, reason] => finish(
@@ -720,6 +722,9 @@ pub(super) fn root_command(
                 None => ops::switch_one(&services, paths, clock, *verb == "start", what, out)
                     .map(|()| true),
             },
+            ["maintenance", rest @ ..] => {
+                ops::maintenance(&services, paths, clock, rest, out).map(|()| true)
+            }
             ["restart", what] => ops::restart(&services, paths, clock, what, out).map(|()| true),
             ["updates", "run", rest @ ..] => {
                 let kinds =

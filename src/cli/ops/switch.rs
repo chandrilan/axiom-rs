@@ -7,11 +7,12 @@
 use super::{
     Clock, Error, Locks, PRODUCTION_PATH, Paths, Result, Services, check_private_dirs, with_env,
 };
-use crate::aio::control::{Control, Held};
+use crate::aio::control::{Control, Held, PROJECT};
 use crate::exec::Command;
 use crate::lists::{self, List};
 use crate::lock::Mode;
-use crate::services::{COMPOSE_LIMIT, STOP_TIMEOUT};
+use crate::maintenance::By;
+use crate::services::{COMPOSE_LIMIT, STOP_TIMEOUT, project_name};
 use std::io::Write;
 use std::time::Duration;
 
@@ -86,28 +87,20 @@ pub(in crate::cli) fn switch(
                     .runner
                     .run(&project(start, file))
                     .is_ok_and(|o| o.success());
+                if ok && start {
+                    crate::maintenance::uncover(env, &[project_name(file)]);
+                }
                 lines.push(format!("{} {file}", if ok { "ok:    " } else { "FAILED:" }));
                 bad |= !ok;
             }
             bad
         };
         if start {
-            crate::maintenance::off(env);
             if target.services() {
                 failed |= projects(&compose, &mut lines);
             }
             if aio {
-                if control.inspect().state.ready() {
-                    lines.push("ok:     AIO is already running.".to_owned());
-                } else {
-                    match control.start(&proof) {
-                        Ok(text) => lines.push(format!("ok:     {text}")),
-                        Err(reason) => {
-                            failed = true;
-                            lines.push(format!("FAILED: {reason}"));
-                        }
-                    }
-                }
+                start_aio(env, &control, &proof, &mut lines, &mut failed);
             }
         } else {
             if aio {
@@ -123,7 +116,10 @@ pub(in crate::cli) fn switch(
                     control.stop(held)
                 })();
                 match stopped {
-                    Ok(text) => lines.push(format!("ok:     {text}")),
+                    Ok(text) => {
+                        crate::maintenance::keep(env, &[PROJECT.to_owned()]);
+                        lines.push(format!("ok:     {text}"));
+                    }
                     Err(reason) => {
                         failed = true;
                         lines.push(format!("FAILED: {reason}"));
@@ -132,11 +128,13 @@ pub(in crate::cli) fn switch(
             }
             if target.services() {
                 let mut reversed: Vec<String> = compose.iter().rev().cloned().collect();
-                // V-415: the proxy stays to say that the server is stopped.
+                // V-415: the proxy stays to say that the services are stopped.
                 if let Some(proxy) = crate::maintenance::proxy_project(env)
-                    && crate::maintenance::on(env, now(), false, None)
+                    && crate::maintenance::possible(env)
                 {
-                    reversed.retain(|file| crate::services::project_name(file) != proxy);
+                    reversed.retain(|file| project_name(file) != proxy);
+                    let names: Vec<String> = reversed.iter().map(|f| project_name(f)).collect();
+                    crate::maintenance::cover_stopping(env, now(), By::Hand, &names);
                     lines.push(format!(
                         "ok:     {proxy} keeps running and serves the maintenance page."
                     ));
@@ -144,11 +142,15 @@ pub(in crate::cli) fn switch(
                 failed |= projects(&reversed, &mut lines);
             }
         }
+        crate::maintenance::end_run(env);
     })?;
     for line in &lines {
         let _ = writeln!(out, "{line}");
     }
     after(paths, clock, (start, failed), target, out)?;
+    if start {
+        note_by_hand(paths, out);
+    }
     if failed {
         return Err(Error::failure(if start {
             "Not everything could be started; see the lines above."
@@ -157,6 +159,39 @@ pub(in crate::cli) fn switch(
         }));
     }
     Ok(())
+}
+
+fn start_aio(
+    env: &crate::job::Env<'_>,
+    control: &Control<'_>,
+    proof: &crate::lock::MaintenanceLock,
+    lines: &mut Vec<String>,
+    failed: &mut bool,
+) {
+    if control.inspect().state.ready() {
+        crate::maintenance::uncover(env, &[PROJECT.to_owned()]);
+        lines.push("ok:     AIO is already running.".to_owned());
+        return;
+    }
+    match control.start(proof) {
+        Ok(text) => lines.push(format!("ok:     {text}")),
+        Err(reason) => {
+            *failed = true;
+            lines.push(format!("FAILED: {reason}"));
+        }
+    }
+}
+
+/// A page set by hand is not taken down by a start.
+fn note_by_hand(paths: &Paths, out: &mut dyn Write) {
+    let set = crate::maintenance::by_hand(paths);
+    if !set.is_empty() {
+        let _ = writeln!(
+            out,
+            "note:   The maintenance page set by hand for {} stays; take it down with 'axiom maintenance off'.",
+            set.join(", ")
+        );
+    }
 }
 
 /// The monitor hold of the switch; after a start of all services none is
@@ -187,14 +222,8 @@ pub(in crate::cli) fn switch_one(
 ) -> Result<()> {
     crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
     let compose = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;
-    let names: Vec<String> = compose
-        .iter()
-        .map(|f| crate::services::project_name(f))
-        .collect();
-    let Some(file) = compose
-        .iter()
-        .find(|f| crate::services::project_name(f) == name)
-    else {
+    let names: Vec<String> = compose.iter().map(|f| project_name(f)).collect();
+    let Some(file) = compose.iter().find(|f| project_name(f) == name) else {
         return Err(Error::usage(format!(
             "There is no managed Compose project '{name}'. Usage: axiom start|stop aio|services|all|NAME; the names: {}.",
             if names.is_empty() {
@@ -227,13 +256,19 @@ pub(in crate::cli) fn switch_one(
                     .any(|p| p == name));
         if !needed {
             // Noted first: the monitor must not report what is being stopped.
+            let projects = [name.to_owned()];
             if !start {
                 let _ = crate::monitor::stopped::set(paths, Some(name), true);
+                crate::maintenance::cover_stopping(env, clock.now, By::Hand, &projects);
             }
             done = env
                 .runner
                 .run(&project(start, file))
                 .is_ok_and(|o| o.success());
+            if done == start {
+                // Started, or not stopped after all.
+                crate::maintenance::uncover(env, &projects);
+            }
         }
     })?;
     if needed {
@@ -251,12 +286,75 @@ pub(in crate::cli) fn switch_one(
     if start {
         crate::monitor::stopped::set(paths, Some(name), false)?;
         let _ = writeln!(out, "ok:     {file} runs.");
+        note_by_hand(paths, out);
     } else {
         let _ = writeln!(
             out,
             "ok:     {file} is stopped. Start again with 'axiom start {name}'."
         );
     }
+    Ok(())
+}
+
+/// `axiom maintenance`, `axiom maintenance on|off NAME...` (V-415): the page
+/// by hand, the one case in which it may stand in front of a running service.
+pub(in crate::cli) fn maintenance(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    words: &[&str],
+    out: &mut dyn Write,
+) -> Result<()> {
+    let Some((verb, names)) = words.split_first() else {
+        let set = crate::maintenance::by_hand(paths);
+        let _ = writeln!(
+            out,
+            "{}",
+            if set.is_empty() {
+                "No maintenance page is set by hand.".to_owned()
+            } else {
+                format!("Maintenance page set by hand for: {}.", set.join(", "))
+            }
+        );
+        return Ok(());
+    };
+    let on = *verb == "on";
+    if on && names.is_empty() {
+        return Err(Error::usage(
+            "Usage: axiom maintenance on all|NAME|HOST ...",
+        ));
+    }
+    crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
+    let locks = Locks::open(paths.lock_dir())?;
+    let _proof = locks.maintenance()?.ok_or_else(|| {
+        crate::notify::note_known_failure();
+        Error::failure("Another AXIOM maintenance run is active; nothing was changed.")
+    })?;
+    check_private_dirs(paths)?;
+    let names: Vec<String> = names
+        .iter()
+        .map(|n| if *n == "aio" { PROJECT } else { n }.to_owned())
+        .collect();
+    with_env(services, paths, clock, |env| {
+        if on {
+            crate::maintenance::set_by_hand(env, &names)
+        } else {
+            crate::maintenance::lift_by_hand(env, &names)
+        }
+    })??;
+    let set = crate::maintenance::by_hand(paths);
+    let _ = writeln!(
+        out,
+        "ok:     {}",
+        if set.is_empty() {
+            "No maintenance page is set by hand any more.".to_owned()
+        } else {
+            format!(
+                "Maintenance page set for {}. It stays until 'axiom maintenance off'.",
+                set.join(", ")
+            )
+        }
+    );
     Ok(())
 }
 

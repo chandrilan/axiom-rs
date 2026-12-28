@@ -523,6 +523,99 @@ check "the pull succeeds with only the local backup" run pi10 axiom storage pull
 check "and leaves a new snapshot" no is "$(snapshots | tail -1)" "$newest"
 check "its repository is sound" run check10 borg check /mnt/backup/@backup/server-backup/borg || show check10
 
+# --- 10b ----------------------------------------------------------------------
+say "10b. The maintenance page: only where a service is stopped and cannot be reached (V-415)"
+fetch caddy:2-alpine local/caddy || exit 1
+cp /etc/axiom/config.toml "$WORK/config.ten"
+mkdir -p /opt/docker/caddy /opt/docker/shop
+docker network create edge >/dev/null
+cat > /opt/docker/caddy/compose.yml <<YML
+services:
+  caddy:
+    image: local/caddy
+    container_name: caddy
+    restart: always
+    ports: ["127.0.0.1:8088:80"]
+    volumes: ["/opt/docker/caddy:/etc/caddy:ro"]
+    networks: [edge]
+networks: {edge: {external: true}}
+YML
+cat > /opt/docker/caddy/Caddyfile <<'CADDY'
+{
+	auto_https off
+}
+http://cockpit.test {
+	respond "cockpit"
+}
+http://shop.test {
+	reverse_proxy shop:8000
+}
+http://other.test {
+	reverse_proxy other:8000
+}
+CADDY
+cat > /opt/docker/shop/compose.yml <<YML
+services:
+  shop:
+    image: local/busybox
+    restart: always
+    command: ["sh", "-c", "mkdir -p /w && echo shop > /w/index.html && trap exit TERM; httpd -f -p 8000 -h /w & wait"]
+    networks: [edge]
+networks: {edge: {external: true}}
+YML
+cat >> /etc/axiom/config.toml <<TOML
+
+[web]
+enabled = true
+host = "cockpit.test"
+
+[[compose]]
+file = "/opt/docker/caddy/compose.yml"
+
+[[compose]]
+file = "/opt/docker/shop/compose.yml"
+TOML
+docker compose -f /opt/docker/caddy/compose.yml up -d >/dev/null 2>&1
+docker compose -f /opt/docker/shop/compose.yml up -d >/dev/null 2>&1
+# page SITE: status and text as a visitor gets them.
+page() { curl -s --noproxy '*' -w ' %{http_code}' -H "Host: $1" http://127.0.0.1:8088/ | tr '\n' ' '; }
+# gets SITE STATUS WORD: within a few seconds.
+gets() {
+  for _ in $(seq 20); do
+    [[ $(page "$1") == *"$3"*" $2" ]] && return 0
+    sleep 0.5
+  done
+  printf '        got "%s"\n' "$(page "$1" | head -c 200)"; return 1
+}
+check "the running service answers" gets shop.test 200 shop
+check "'stop shop' succeeds" run stop10b axiom stop shop || show stop10b
+check "the stopped service shows the page" gets shop.test 503 Maintenance
+check "a site that is merely broken does not" gets other.test 502 ''
+check "the proxy restarts" run restart10b docker restart caddy
+check "the tick tells it again" run tick10b axiom tick
+check "the page is back" gets shop.test 503 Maintenance
+docker compose -f /opt/docker/shop/compose.yml up -d >/dev/null 2>&1
+check "started by other hands: no page in front of it" gets shop.test 200 shop
+check "'stop shop' succeeds again" run stop10c axiom stop shop || show stop10c
+check "'start shop' succeeds" run start10b axiom start shop || show start10b
+check "and the service answers" gets shop.test 200 shop
+docker compose -f /opt/docker/shop/compose.yml stop >/dev/null 2>&1
+check "stopped by something else: no page, the error shows" gets shop.test 502 ''
+docker compose -f /opt/docker/shop/compose.yml up -d >/dev/null 2>&1
+check "by hand the page stands in front of a running service" run on10b axiom maintenance on shop || show on10b
+check "as asked" gets shop.test 503 Maintenance
+check "a run does not take it down" run backup10b axiom backup run || show backup10b
+check "still there" gets shop.test 503 Maintenance
+check "and off it goes" run off10b axiom maintenance off || show off10b
+check "the service answers" gets shop.test 200 shop
+check "a backup succeeds with the proxy" run backup10c axiom backup run || show backup10c
+check "no page is left behind" gets shop.test 200 shop
+docker compose -f /opt/docker/caddy/compose.yml down >/dev/null 2>&1
+docker compose -f /opt/docker/shop/compose.yml down >/dev/null 2>&1
+docker network rm edge >/dev/null
+rm -rf /opt/docker/caddy /opt/docker/shop
+cp "$WORK/config.ten" /etc/axiom/config.toml
+
 # --- 11 -----------------------------------------------------------------------
 # V-396: what the tests above do by calling a command, the machine does through
 # its units; every job runs once as the command the tick starts.

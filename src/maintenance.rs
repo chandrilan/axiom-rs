@@ -1,24 +1,89 @@
-//! The maintenance page (V-415): while AXIOM holds services down, the proxy
-//! (Caddy) answers their sites with 503 and says when they are expected back.
-//! Every other site, the cockpit and its login stay as they are. The normal
-//! configuration comes back before the services start, after an abort too; a
-//! restart of the proxy loads it anyway. It needs the cockpit, which names
-//! the proxy and the own host (`[web]`).
+//! The maintenance page (V-415). While AXIOM holds a service down, Caddy
+//! answers for its site with a page that says so **only when it cannot reach
+//! the service** (an error route for 502, 503 and 504): a service that runs
+//! and answers is never behind it, whatever a run does, also after an abort.
+//! It comes per service, as each one goes, and goes again as it is back.
+//! Only what the operator sets by hand (`axiom maintenance on`) stands in
+//! front of a site whether it answers or not. It needs the cockpit, which
+//! names the proxy and the own host (`[web]`); the cockpit and its login
+//! never get it.
 
+use crate::aio::control::{MASTER, PROJECT};
+use crate::error::{Error, Result};
 use crate::exec::{Command, Output};
 use crate::history::Query;
 use crate::job::Env;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
 const FILE: &str = "/etc/caddy/Caddyfile";
 /// Runs that tell how long the services are usually away.
 const LAST: usize = 5;
+/// The target of the page by hand that means every site.
+const ALL: &str = "all";
+const PS: &str = "{{.Names}}\t{{.Label \"com.docker.compose.service\"}}\t{{.Label \"com.docker.compose.project\"}}\t{{.Ports}}";
+
+/// Who took a service away.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum By {
+    /// A run; the entry ends with the run.
+    Run,
+    /// The operator (`axiom stop`); it ends with the start.
+    Hand,
+}
+
+/// What the proxy was told, kept so that it can be told again.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct State {
+    /// The container of the proxy.
+    proxy: String,
+    #[serde(default)]
+    run: BTreeMap<String, Gone>,
+    #[serde(default)]
+    held: BTreeMap<String, Gone>,
+    #[serde(default)]
+    manual: BTreeMap<String, Gone>,
+    /// When the services are expected back and after how many seconds.
+    #[serde(default)]
+    back: Option<(String, i64)>,
+}
+
+impl State {
+    fn empty(&self) -> bool {
+        self.run.is_empty() && self.held.is_empty() && self.manual.is_empty()
+    }
+
+    /// Everything a stop took, without the page by hand.
+    fn gone(&self) -> Gone {
+        let mut all = Gone::default();
+        for gone in self.run.values().chain(self.held.values()) {
+            all.names.extend(gone.names.iter().cloned());
+            all.ports.extend(gone.ports.iter().cloned());
+        }
+        all
+    }
+}
 
 fn marker(env: &Env<'_>) -> PathBuf {
     env.paths.state_dir().join("maintenance-page")
+}
+
+fn read(env: &Env<'_>) -> Option<State> {
+    let text = std::fs::read_to_string(marker(env)).ok()?;
+    // An older version noted the container in the first line, as plain text:
+    // nothing of it is kept, the normal configuration is loaded again.
+    Some(serde_json::from_str(&text).unwrap_or_else(|_| State {
+        proxy: text.lines().next().unwrap_or_default().trim().to_owned(),
+        ..State::default()
+    }))
+}
+
+fn write(env: &Env<'_>, state: &State) -> bool {
+    serde_json::to_vec(state)
+        .is_ok_and(|text| crate::fsutil::write_atomic(&marker(env), &text, 0o600).is_ok())
 }
 
 fn docker(env: &Env<'_>, args: &[&str], stdin: Option<Vec<u8>>) -> Option<Output> {
@@ -192,9 +257,11 @@ pub fn login_projects(env: &Env<'_>) -> Vec<String> {
 
 /// What the stop of some projects takes away: the names of their containers
 /// and services, and the ports they publish on the host.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Gone {
+    #[serde(default)]
     names: BTreeSet<String>,
+    #[serde(default)]
     ports: BTreeSet<String>,
 }
 
@@ -209,7 +276,11 @@ fn gone(running: &str, projects: &[String]) -> Gone {
         else {
             continue;
         };
-        if !projects.iter().any(|p| p == project) {
+        // AIO's containers carry no project; its master container stays.
+        let of_aio = projects.iter().any(|p| p == PROJECT)
+            && name != MASTER
+            && name.starts_with("nextcloud-aio-");
+        if name == MASTER || !of_aio && !projects.iter().any(|p| p == project) {
             others.extend([name, service]);
             continue;
         }
@@ -224,32 +295,14 @@ fn gone(running: &str, projects: &[String]) -> Gone {
             }
         }
     }
-    gone.names.retain(|n| !others.contains(n.as_str()));
+    gone.names
+        .retain(|n| !n.is_empty() && !others.contains(n.as_str()));
     gone
 }
 
 impl Gone {
-    /// The marker of the page: the proxy, then what is covered so far.
-    fn written(&self, proxy: &str) -> String {
-        let names = self.names.iter().map(|n| format!("\nname {n}"));
-        let ports = self.ports.iter().map(|p| format!("\nport {p}"));
-        std::iter::once(proxy.to_owned())
-            .chain(names)
-            .chain(ports)
-            .collect()
-    }
-
-    /// Adds what earlier stops of this run took away: their containers are no
-    /// longer listed.
-    fn and_noted(mut self, marker: &str) -> Self {
-        for line in marker.lines() {
-            match line.split_once(' ') {
-                Some(("name", n)) => self.names.insert(n.to_owned()),
-                Some(("port", p)) => self.ports.insert(p.to_owned()),
-                _ => false,
-            };
-        }
-        self
+    fn empty(&self) -> bool {
+        self.names.is_empty() && self.ports.is_empty()
     }
 
     /// Whether the address `dial` of an upstream leads to one of them. An
@@ -317,49 +370,131 @@ fn inside(value: &mut Value, hit: &dyn Fn(&Value) -> bool, answer: &Value) {
     }
 }
 
-/// The configuration with the page in place of the sites whose services are
-/// away: with `stopped` those that lead to one of them, without it (all are
-/// stopped) every one. The cockpit and its login always stay. `None` if it is
-/// no configuration of Caddy, no site is the cockpit, or nothing changes.
-fn with_page(adapted: &str, own: &str, answer: &Value, stopped: Option<&Gone>) -> Option<String> {
+/// The sites among `routes` that lead to one of the stopped services, as the
+/// `match` entries of an error route; `None` for a site without host names
+/// that is alone on its server.
+fn sites(
+    routes: &[Value],
+    hit: &dyn Fn(&Value) -> bool,
+    alone: bool,
+    found: &mut BTreeSet<String>,
+    nameless: &mut bool,
+) {
+    for route in routes {
+        if has_sites(route) {
+            each_routes(route, &mut |inner| {
+                sites(inner, hit, false, found, nameless);
+            });
+        } else if hit(route) {
+            let mut named = false;
+            for host in hosts(route) {
+                found.insert(host.to_owned());
+                named = true;
+            }
+            *nameless |= !named && alone;
+        }
+    }
+}
+
+fn each_routes(value: &Value, run: &mut dyn FnMut(&[Value])) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                match inner.as_array() {
+                    Some(routes) if key == "routes" => run(routes),
+                    _ => each_routes(inner, run),
+                }
+            }
+        }
+        Value::Array(list) => list.iter().for_each(|v| each_routes(v, run)),
+        _ => {}
+    }
+}
+
+/// The configuration with the page: for the sites of what is stopped as their
+/// answer when the service cannot be reached, for those set by hand in place
+/// of the site. The cockpit and its login always stay. `None` if it is no
+/// configuration of Caddy or no site is the cockpit; else the configuration
+/// and whether any site got the page.
+fn with_page(
+    adapted: &str,
+    own: &str,
+    state: &State,
+    answer: &dyn Fn(bool) -> Value,
+) -> Option<(String, bool)> {
     let mut config: Value = serde_json::from_str(adapted).ok()?;
     let login = logins(&config, own)?;
     let host = own.split(':').next().unwrap_or(own);
-    let hit = |route: &Value| {
-        let (mut to, mut asked) = (BTreeSet::new(), BTreeSet::new());
+    let kept = |route: &Value| {
+        let mut to = BTreeSet::new();
         upstreams(route, false, &mut to);
-        upstreams(route, true, &mut asked);
-        if hosts(route).any(|h| h == host) || !to.is_disjoint(&login) {
-            return false;
-        }
-        stopped.is_none_or(|gone| to.iter().chain(&asked).any(|dial| gone.takes(dial)))
+        hosts(route).any(|h| h == host) || !to.is_disjoint(&login)
     };
+    let dials = |route: &Value| {
+        let mut to = BTreeSet::new();
+        upstreams(route, false, &mut to);
+        to
+    };
+    let by_hand = |route: &Value| {
+        !kept(route)
+            && state.manual.iter().any(|(target, gone)| {
+                target == ALL
+                    || hosts(route).any(|h| h == target)
+                    || dials(route).iter().any(|dial| gone.takes(dial))
+            })
+    };
+    let away = state.gone();
+    let stopped = |route: &Value| !kept(route) && dials(route).iter().any(|d| away.takes(d));
     let before = config.clone();
+    let mut errors = false;
     let servers = config.pointer_mut("/apps/http/servers")?.as_object_mut()?;
+    let (manual_page, down_page) = (answer(true), answer(false));
     for server in servers.values_mut() {
-        if let Some(routes) = server["routes"].as_array_mut() {
-            cover(routes, &hit, answer);
+        let Some(routes) = server["routes"].as_array_mut() else {
+            continue;
+        };
+        let (mut found, mut nameless) = (BTreeSet::new(), false);
+        if !away.empty() {
+            sites(
+                routes,
+                &stopped,
+                routes.len() == 1,
+                &mut found,
+                &mut nameless,
+            );
         }
+        if !state.manual.is_empty() {
+            cover(routes, &by_hand, &manual_page);
+        }
+        if found.is_empty() && !nameless {
+            continue;
+        }
+        errors = true;
+        let mut when = json!({"expression": "{http.error.status_code} in [502, 503, 504]"});
+        if !found.is_empty() {
+            when["host"] = found.into_iter().collect();
+        }
+        let page = json!({"match": [when], "handle": [down_page], "terminal": true});
+        // Before the site's own error pages.
+        let error_routes = server
+            .as_object_mut()?
+            .entry("errors")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()?
+            .entry("routes")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()?;
+        error_routes.insert(0, page);
     }
-    (config != before).then(|| config.to_string())
+    let changed = errors || config != before;
+    Some((config.to_string(), changed))
 }
 
 /// What a visitor gets. No braces: Caddy would take them for placeholders.
-fn answer(env: &Env<'_>, now: i64, estimate: bool) -> Value {
-    let span = if estimate { usual(env, now) } else { None };
-    let back = span.and_then(|span| {
-        jiff::Timestamp::from_second(now + span).ok().map(|t| {
-            (
-                span,
-                t.to_zoned_datetime(env.zone.clone())
-                    .strftime("%H:%M")
-                    .to_string(),
-            )
-        })
-    });
-    let (english, german) = back.as_ref().map_or_else(
+fn answer(back: Option<&(String, i64)>) -> Value {
+    let (english, german) = back.map_or_else(
         || (String::new(), String::new()),
-        |(_, at)| {
+        |(at, _)| {
             (
                 format!(" Expected back around {at}."),
                 format!(" Voraussichtlich gegen {at} Uhr wieder da."),
@@ -369,7 +504,7 @@ fn answer(env: &Env<'_>, now: i64, estimate: bool) -> Value {
     let body = format!(
         "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Maintenance</title><body style=\"font:18px/1.6 system-ui,sans-serif;max-width:32em;margin:18vh auto;padding:0 20px\"><h1>Maintenance</h1><p>The server is being looked after.{english}</p><p lang=\"de\">Der Server wird gerade gewartet.{german}</p>"
     );
-    let retry = back.map_or(600, |(span, _)| span.max(60));
+    let retry = back.map_or(600, |(_, span)| (*span).max(60));
     json!({
         "handler": "static_response",
         "status_code": 503,
@@ -382,84 +517,16 @@ fn answer(env: &Env<'_>, now: i64, estimate: bool) -> Value {
     })
 }
 
-/// Puts the page up for the sites of the projects about to stop (`None`: all
-/// services stop, every site gets it). `true` if the proxy is fine to stay:
-/// it serves the page, or no site needs one. `estimate`: the page says when
-/// they are expected back. A failure is only a warning: the night goes on
-/// without a page.
-#[allow(clippy::must_use_candidate)] // the page goes up either way
-pub fn on(env: &Env<'_>, now: i64, estimate: bool, stopping: Option<&[String]>) -> bool {
-    let Some((_, host, name)) = proxy(env) else {
-        return false;
-    };
-    let stopped = match stopping {
-        None => None,
-        Some(projects) => {
-            let format = "{{.Names}}\t{{.Label \"com.docker.compose.service\"}}\t{{.Label \"com.docker.compose.project\"}}\t{{.Ports}}";
-            let Some(out) = docker(env, &["ps", "--format", format], None) else {
-                env.logger
-                    .warn("The containers could not be listed; no maintenance page.");
-                return false;
-            };
-            let noted = std::fs::read_to_string(marker(env)).unwrap_or_default();
-            Some(gone(&out.stdout, projects).and_noted(&noted))
-        }
-    };
-    let adapted = docker(
-        env,
-        &["exec", &name, "caddy", "adapt", "--config", FILE],
-        None,
-    );
-    let answer = answer(env, now, estimate);
-    let config = adapted
-        .as_ref()
-        .and_then(|out| with_page(&out.stdout, &host, &answer, stopped.as_ref()));
-    let Some(config) = config else {
-        // Nothing to cover is no failure.
-        let fine = adapted.is_some_and(|out| {
-            serde_json::from_str(&out.stdout)
-                .ok()
-                .and_then(|c| logins(&c, &host))
-                .is_some()
-        });
-        if !fine {
-            env.logger
-                .warn("The maintenance page could not be put up; the run goes on without it.");
-        }
-        return fine;
-    };
-    // Noted first: whatever happens now, `off` takes it back.
-    let noted = stopped
-        .as_ref()
-        .map_or_else(|| name.clone(), |gone| gone.written(&name));
-    let loaded = crate::fsutil::write_atomic(&marker(env), noted.as_bytes(), 0o600).is_ok()
-        && docker(
-            env,
-            &["exec", "-i", &name, "caddy", "reload", "--config", "-"],
-            Some(config.into_bytes()),
-        )
-        .is_some();
-    if loaded {
-        env.logger.info(if stopping.is_some() {
-            "The proxy serves the maintenance page for the stopped services."
-        } else {
-            "The proxy serves the maintenance page."
-        });
-    } else {
-        env.logger
-            .warn("The maintenance page could not be put up; the run goes on without it.");
-        off(env);
-    }
-    loaded
+/// When the services are expected back, from the last runs.
+fn expected(env: &Env<'_>, now: i64) -> Option<(String, i64)> {
+    let span = usual(env, now)?;
+    let at = jiff::Timestamp::from_second(now + span).ok()?;
+    let at = at.to_zoned_datetime(env.zone.clone()).strftime("%H:%M");
+    Some((at.to_string(), span))
 }
 
-/// Takes the page down. Without one nothing happens.
-pub fn off(env: &Env<'_>) {
-    let file = marker(env);
-    let Ok(name) = std::fs::read_to_string(&file) else {
-        return;
-    };
-    let name = name.lines().next().unwrap_or_default().trim();
+/// Loads the normal configuration again; a restart of the proxy does too.
+fn normal(env: &Env<'_>, name: &str) -> bool {
     let reload = [
         "exec",
         name,
@@ -470,15 +537,291 @@ pub fn off(env: &Env<'_>) {
         "--adapter",
         "caddyfile",
     ];
-    // A restart loads the normal configuration too.
-    if docker(env, &reload, None).is_some() || docker(env, &["restart", name], None).is_some() {
-        let _ = std::fs::remove_file(file);
-        env.logger.info("The proxy serves the sites again.");
-    } else {
-        env.logger.error(&format!(
-            "The maintenance page could not be taken down; restart the container {name}."
+    docker(env, &reload, None).is_some() || docker(env, &["restart", name], None).is_some()
+}
+
+/// Tells the proxy what `state` says; `false` if it could not.
+fn apply(env: &Env<'_>, state: &State) -> bool {
+    if state.empty() {
+        let done = normal(env, &state.proxy);
+        if done {
+            let _ = std::fs::remove_file(marker(env));
+            env.logger.info("The proxy serves the sites again.");
+        } else {
+            env.logger.error(&format!(
+                "The maintenance page could not be taken down; restart the container {}.",
+                state.proxy
+            ));
+        }
+        return done;
+    }
+    let loaded = load(env, state);
+    if loaded.is_none() {
+        env.logger
+            .warn("The maintenance page could not be put up; it goes on without it.");
+        // Nothing of what was told before may stay in front of a site.
+        let _ = normal(env, &state.proxy);
+    }
+    loaded.is_some()
+}
+
+/// Whether any site got the page.
+fn load(env: &Env<'_>, state: &State) -> Option<bool> {
+    let (_, host, name) = proxy(env)?;
+    let adapted = docker(
+        env,
+        &["exec", &name, "caddy", "adapt", "--config", FILE],
+        None,
+    )?;
+    let back = state.back.clone();
+    let page = |by_hand: bool| answer(back.as_ref().filter(|_| !by_hand));
+    let (config, changed) = with_page(&adapted.stdout, &host, state, &page)?;
+    docker(
+        env,
+        &["exec", "-i", &name, "caddy", "reload", "--config", "-"],
+        Some(config.into_bytes()),
+    )?;
+    Some(changed)
+}
+
+fn containers(env: &Env<'_>) -> Option<String> {
+    docker(env, &["ps", "--format", PS], None).map(|out| out.stdout)
+}
+
+/// Says that these projects are about to stop: their sites get the page as
+/// soon as they cannot be reached. A failure is only a warning.
+pub fn cover_stopping(env: &Env<'_>, now: i64, by: By, projects: &[String]) {
+    let Some((_, _, name)) = proxy(env) else {
+        return;
+    };
+    let Some(running) = containers(env) else {
+        env.logger
+            .warn("The containers could not be listed; no maintenance page.");
+        return;
+    };
+    let mut state = read(env).unwrap_or_default();
+    state.proxy = name;
+    let mut added = Vec::new();
+    for project in projects {
+        let mut taken = gone(&running, std::slice::from_ref(project));
+        if let Some(before) = state.run.get(project).or_else(|| state.held.get(project)) {
+            taken.names.extend(before.names.iter().cloned());
+            taken.ports.extend(before.ports.iter().cloned());
+        }
+        if taken.empty() {
+            continue;
+        }
+        match by {
+            By::Run => state.run.insert(project.clone(), taken),
+            By::Hand => state.held.insert(project.clone(), taken),
+        };
+        added.push(project.clone());
+    }
+    if added.is_empty() {
+        return;
+    }
+    if by == By::Run && state.back.is_none() {
+        state.back = expected(env, now);
+    }
+    // Noted first: whatever happens now, it is taken back from the note.
+    let loaded = write(env, &state).then(|| load(env, &state)).flatten();
+    match loaded {
+        Some(true) => env.logger.info(&format!(
+            "The proxy shows the maintenance page for {} while it cannot be reached.",
+            added.join(", ")
+        )),
+        Some(false) => {}
+        None => env
+            .logger
+            .warn("The maintenance page could not be put up; it goes on without it."),
+    }
+}
+
+fn change(env: &Env<'_>, edit: impl FnOnce(&mut State)) {
+    let Some(mut state) = read(env) else {
+        return;
+    };
+    let before = (state.run.len(), state.held.len(), state.manual.len());
+    edit(&mut state);
+    if state.run.is_empty() && state.held.is_empty() {
+        state.back = None;
+    }
+    let after = (state.run.len(), state.held.len(), state.manual.len());
+    if before != after || state.empty() {
+        let _ = write(env, &state);
+        apply(env, &state);
+    }
+}
+
+/// These projects are back.
+pub fn uncover(env: &Env<'_>, projects: &[String]) {
+    change(env, |state| {
+        for project in projects {
+            state.run.remove(project);
+            state.held.remove(project);
+        }
+    });
+}
+
+/// What a run took down stays stopped on purpose (`axiom stop`).
+pub fn keep(env: &Env<'_>, projects: &[String]) {
+    change(env, |state| {
+        for project in projects {
+            if let Some(gone) = state.run.remove(project) {
+                state.held.insert(project.clone(), gone);
+            }
+        }
+    });
+}
+
+/// A run is over: what it took down is no longer being looked after.
+pub fn end_run(env: &Env<'_>) {
+    change(env, |state| state.run.clear());
+}
+
+/// From the tick: tells a restarted proxy again and forgets what is over.
+/// `busy`: a run holds the maintenance, its entries stay.
+pub fn sync(env: &Env<'_>, busy: bool) {
+    let Some(mut state) = read(env) else {
+        return;
+    };
+    if busy {
+        return;
+    }
+    let before = (state.run.len(), state.held.len());
+    state.run.clear();
+    // What runs again is not stopped any more.
+    if !state.held.is_empty()
+        && let Some(running) = containers(env)
+    {
+        state
+            .held
+            .retain(|project, _| gone(&running, std::slice::from_ref(project)).empty());
+    }
+    if state.held.is_empty() {
+        state.back = None;
+    }
+    if before != (state.run.len(), state.held.len()) {
+        let _ = write(env, &state);
+    }
+    apply(env, &state);
+}
+
+/// Whether the proxy can serve a page at all.
+#[must_use]
+pub fn possible(env: &Env<'_>) -> bool {
+    let Some((_, host, name)) = proxy(env) else {
+        return false;
+    };
+    docker(
+        env,
+        &["exec", &name, "caddy", "adapt", "--config", FILE],
+        None,
+    )
+    .and_then(|out| serde_json::from_str(&out.stdout).ok())
+    .and_then(|config| logins(&config, &host))
+    .is_some()
+}
+
+/// The targets of the page set by hand (`axiom maintenance`).
+#[must_use]
+pub fn by_hand(paths: &crate::paths::Paths) -> Vec<String> {
+    std::fs::read_to_string(paths.state_dir().join("maintenance-page"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<State>(&text).ok())
+        .map(|state| state.manual.into_keys().collect())
+        .unwrap_or_default()
+}
+
+/// Puts the page by hand in front of `targets` (`all`, a Compose project,
+/// `nextcloud-aio` or the host name of a site), whether they answer or not.
+///
+/// # Errors
+/// No page can be served here, or a target names no site.
+pub fn set_by_hand(env: &Env<'_>, targets: &[String]) -> Result<()> {
+    let Some((_, host, name)) = proxy(env) else {
+        return Err(Error::failure(
+            "No maintenance page: it needs the cockpit ([web] host) and Caddy as its proxy, running.",
+        ));
+    };
+    let running =
+        containers(env).ok_or_else(|| Error::failure("The containers cannot be listed."))?;
+    let adapted = docker(
+        env,
+        &["exec", &name, "caddy", "adapt", "--config", FILE],
+        None,
+    )
+    .ok_or_else(|| Error::failure("Caddy does not accept its configuration."))?;
+    let mut state = read(env).unwrap_or_default();
+    state.proxy = name;
+    for target in targets {
+        let known = state
+            .held
+            .get(target)
+            .or_else(|| state.manual.get(target))
+            .cloned();
+        let taken = if target == ALL {
+            Gone::default()
+        } else {
+            let mut taken = gone(&running, std::slice::from_ref(target));
+            if taken.empty() {
+                taken = known.unwrap_or_default();
+            }
+            taken
+        };
+        let alone = State {
+            proxy: String::new(),
+            manual: BTreeMap::from([(target.clone(), taken.clone())]),
+            ..State::default()
+        };
+        let page = answer(None);
+        if !with_page(&adapted.stdout, &host, &alone, &|_| page.clone()).is_some_and(|(_, hit)| hit)
+        {
+            return Err(Error::usage(format!(
+                "'{target}' leads to no site of Caddy (the cockpit and its login never get the page). Use 'all', the name of a running Compose project or the host name of a site."
+            )));
+        }
+        state.manual.insert(target.clone(), taken);
+    }
+    if !write(env, &state) || !apply(env, &state) {
+        return Err(Error::failure(
+            "The maintenance page could not be put up; see the log.",
         ));
     }
+    Ok(())
+}
+
+/// Takes the page by hand away from `targets`; without any from all.
+///
+/// # Errors
+/// A target has none, or the proxy could not be told.
+pub fn lift_by_hand(env: &Env<'_>, targets: &[String]) -> Result<()> {
+    let Some(mut state) = read(env) else {
+        return Err(Error::failure("No maintenance page is set by hand."));
+    };
+    if state.manual.is_empty() {
+        return Err(Error::failure("No maintenance page is set by hand."));
+    }
+    if let Some(unknown) = targets
+        .iter()
+        .find(|t| t.as_str() != ALL && !state.manual.contains_key(*t))
+    {
+        return Err(Error::usage(format!(
+            "No maintenance page is set by hand for '{unknown}'; set are: {}.",
+            state.manual.keys().cloned().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    if targets.is_empty() || targets.iter().any(|t| t == ALL) {
+        state.manual.clear();
+    } else {
+        state.manual.retain(|key, _| !targets.contains(key));
+    }
+    if !write(env, &state) || !apply(env, &state) {
+        return Err(Error::failure(
+            "The maintenance page could not be taken down; see the log.",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -515,60 +858,100 @@ mod tests {
         assert!(logins(&config, "other.example.org").is_none());
     }
 
-    #[test]
-    fn only_the_cockpit_and_its_login_stay_as_they_are() {
-        let page = json!({"handler": "static_response", "status_code": 503});
-        let made = with_page(&adapted(), "cockpit.example.org", &page, None).unwrap();
-        let made: Value = serde_json::from_str(&made).unwrap();
-        let routes = made["apps"]["http"]["servers"]["srv0"]["routes"]
-            .as_array()
-            .unwrap();
-        let handler = |i: usize| routes[i]["handle"][0]["handler"].as_str().unwrap();
-        assert_eq!(handler(0), "subroute");
-        assert_eq!(handler(1), "subroute");
-        // Guarded by the login, but not the login itself.
-        assert_eq!(handler(2), "static_response");
-        assert_eq!(handler(3), "static_response");
-        assert_eq!(routes[3]["match"][0]["host"][0], "cloud.example.org");
-        assert_eq!(
-            with_page(&adapted(), "other.example.org", &page, None),
-            None
-        );
-        assert_eq!(with_page("{}", "cockpit.example.org", &page, None), None);
-    }
-
-    #[test]
-    fn only_the_sites_of_what_stops_get_the_page() {
-        // Incident 2026-12-27: while one service stood, every site was away.
-        let running = "photos\tweb\tphotos\t\ncloud-1\tcloud\tcloud\t0.0.0.0:8080->80/tcp, [::]:8080->80/tcp\nlogin\tlogin\tauth\t\n";
-        let page = json!({"handler": "static_response", "status_code": 503});
-        let made = |stopped: &Gone| {
-            with_page(&adapted(), "cockpit.example.org", &page, Some(stopped)).map(|made| {
-                let made: Value = serde_json::from_str(&made).unwrap();
-                (0..4)
-                    .filter(|i| {
-                        made["apps"]["http"]["servers"]["srv0"]["routes"][*i]["handle"][0]
-                            ["handler"]
-                            == "static_response"
-                    })
-                    .collect::<Vec<_>>()
-            })
+    fn state(held: &[(&str, Gone)], manual: &[(&str, Gone)]) -> State {
+        let map = |list: &[(&str, Gone)]| {
+            list.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect()
         };
-        let photos = gone(running, &["photos".to_owned()]);
-        assert_eq!(made(&photos), Some(vec![2]));
-        // A published port counts for an address of the host only.
-        let cloud = gone(running, &["cloud".to_owned()]);
-        assert!(cloud.takes("172.17.0.1:8080") && cloud.takes("host.docker.internal:8080"));
-        assert!(!cloud.takes("elsewhere:8080"));
-        // Nothing of the proxy leads to it: no site is touched.
-        assert_eq!(made(&gone(running, &["other".to_owned()])), None);
-        // A later stop of the run keeps the earlier ones covered.
-        let later = gone("", &[]).and_noted(&photos.written("caddy"));
-        assert_eq!(made(&later), Some(vec![2]));
+        State {
+            held: map(held),
+            manual: map(manual),
+            ..State::default()
+        }
+    }
+
+    fn made(config: &str, state: &State) -> Option<(Value, bool)> {
+        with_page(
+            config,
+            "cockpit.example.org",
+            state,
+            &|by_hand| json!({"handler": "static_response", "by_hand": by_hand}),
+        )
+        .map(|(made, hit)| (serde_json::from_str(&made).unwrap(), hit))
+    }
+
+    /// The sites replaced by the page, and the hosts of the error routes.
+    fn shown(made: &Value) -> (Vec<usize>, Vec<String>) {
+        let server = &made["apps"]["http"]["servers"]["srv0"];
+        let replaced = (0..4)
+            .filter(|i| server["routes"][*i]["handle"][0]["handler"] == "static_response")
+            .collect();
+        let hosts = server["errors"]["routes"][0]["match"][0]["host"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|h| h.as_str().map(str::to_owned))
+            .collect();
+        (replaced, hosts)
+    }
+
+    const RUNNING: &str = "photos\tweb\tphotos\t\ncloud-1\tcloud\tcloud\t0.0.0.0:8080->80/tcp, [::]:8080->80/tcp\nlogin\tlogin\tauth\t\nnextcloud-aio-apache\t\t\t0.0.0.0:11000->11000/tcp\nnextcloud-aio-mastercontainer\t\tnextcloud-aio\t0.0.0.0:8443->8080/tcp\n";
+
+    #[test]
+    fn a_stopped_service_only_gets_the_page_when_it_cannot_be_reached() {
+        // Incident 2026-12-27: while one service stood, every site was away.
+        let photos = gone(RUNNING, &["photos".to_owned()]);
+        let (config, hit) = made(&adapted(), &state(&[("photos", photos)], &[])).unwrap();
+        assert!(hit);
+        // No site is replaced: the page is only the answer to a failure.
+        assert_eq!(
+            shown(&config),
+            (vec![], vec!["photos.example.org".to_owned()])
+        );
+        let route = &config["apps"]["http"]["servers"]["srv0"]["errors"]["routes"][0];
+        assert_eq!(
+            route["match"][0]["expression"],
+            "{http.error.status_code} in [502, 503, 504]"
+        );
+        assert_eq!(route["handle"][0]["by_hand"], false);
     }
 
     #[test]
-    fn a_wildcard_site_is_covered_by_its_hosts() {
+    fn names_and_published_ports_lead_to_their_project() {
+        let cloud = gone(RUNNING, &["cloud".to_owned()]);
+        assert!(cloud.takes("172.17.0.1:8080") && cloud.takes("host.docker.internal:8080"));
+        // A published port counts for an address of the host only.
+        assert!(!cloud.takes("elsewhere:8080"));
+        // AIO's containers carry no project; its master container stays.
+        let aio = gone(RUNNING, &[PROJECT.to_owned()]);
+        assert!(aio.takes("nextcloud-aio-apache:11000") && aio.takes("localhost:11000"));
+        assert!(!aio.takes("localhost:8443"));
+        // Nothing of the proxy leads to it: no site is touched.
+        let other = gone(RUNNING, &["other".to_owned()]);
+        assert!(other.empty());
+        let (config, hit) = made(&adapted(), &state(&[("other", other)], &[])).unwrap();
+        assert!(!hit);
+        assert_eq!(config, serde_json::from_str::<Value>(&adapted()).unwrap());
+    }
+
+    #[test]
+    fn by_hand_it_replaces_the_sites_but_never_the_cockpit_and_its_login() {
+        let (config, _) = made(&adapted(), &state(&[], &[(ALL, Gone::default())])).unwrap();
+        assert_eq!(shown(&config), (vec![2, 3], vec![]));
+        let routes = &config["apps"]["http"]["servers"]["srv0"]["routes"];
+        // The names stay, so that their certificates do.
+        assert_eq!(routes[3]["match"][0]["host"][0], "cloud.example.org");
+        assert_eq!(routes[3]["handle"][0]["by_hand"], true);
+        let one = state(&[], &[("cloud.example.org", Gone::default())]);
+        assert_eq!(shown(&made(&adapted(), &one).unwrap().0).0, vec![3]);
+        let photos = state(&[], &[("photos", gone(RUNNING, &["photos".to_owned()]))]);
+        assert_eq!(shown(&made(&adapted(), &photos).unwrap().0).0, vec![2]);
+        assert!(with_page("{}", "cockpit.example.org", &one, &|_| json!({})).is_none());
+    }
+
+    #[test]
+    fn a_wildcard_site_gets_the_page_by_its_hosts() {
         let site = |host: &str, dial: &str| {
             json!({"match": [{"host": [host]}], "handle": [{"handler": "reverse_proxy",
                 "upstreams": [{"dial": dial}]}]})
@@ -579,18 +962,20 @@ mod tests {
                 "routes": [site("a.example.net", "a:80"), site("b.example.net", "b:80")]}]}
         ]}}}}})
         .to_string();
-        let page = json!({"handler": "static_response"});
-        let stopped = gone("a\ta\ta\t\n", &["a".to_owned()]);
-        let made = with_page(&config, "cockpit.example.org", &page, Some(&stopped)).unwrap();
-        let made: Value = serde_json::from_str(&made).unwrap();
-        let inner = &made["apps"]["http"]["servers"]["srv0"]["routes"][1]["handle"][0]["routes"];
+        let a = gone("a\ta\ta\t\n", &["a".to_owned()]);
+        let (made_config, _) = made(&config, &state(&[("a", a.clone())], &[])).unwrap();
+        assert_eq!(shown(&made_config).1, ["a.example.net"]);
+        let (by_hand, _) = made(&config, &state(&[], &[("a", a)])).unwrap();
+        let inner = &by_hand["apps"]["http"]["servers"]["srv0"]["routes"][1]["handle"][0]["routes"];
         assert_eq!(inner[0]["handle"][0]["handler"], "static_response");
         assert_eq!(inner[1]["handle"][0]["handler"], "reverse_proxy");
     }
 
-    #[test]
-    fn the_page_goes_up_and_comes_down_again() {
-        let b = Bench::new();
+    const COMPOSE_PS: &str = "docker ps --format {{.Names}}\t{{.Label \"com.docker.compose.service\"}}\t{{.Label \"com.docker.compose.project\"}}\t{{.Ports}}";
+    const LOAD: &str = "reload --config -";
+    const NORMAL: &str = "--adapter caddyfile";
+
+    fn web(b: &Bench) {
         b.write(
             "etc/axiom/config.toml",
             "[web]\nenabled = true\nhost = \"cockpit.example.org\"\n",
@@ -608,8 +993,40 @@ mod tests {
             "docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile",
             "",
         );
+        b.route(COMPOSE_PS, "photos\tweb\tphotos\t\n");
+    }
+
+    macro_rules! env {
+        ($b:ident, $env:ident) => {
+            let facts = crate::record::Facts::from_env(&$b.paths);
+            let $env = Env {
+                paths: &$b.paths,
+                runner: &$b.runner,
+                logger: &$b.logger,
+                notify: &$b.notify,
+                history: Some(&$b.history),
+                facts: &facts,
+                now: 1_800_000_000,
+                zone: jiff::tz::TimeZone::UTC,
+                nightly_run_id: None,
+                aio: false,
+            };
+        };
+    }
+
+    fn count(b: &Bench, part: &str) -> usize {
+        b.runner
+            .calls()
+            .iter()
+            .filter(|c| c.display().contains(part))
+            .count()
+    }
+
+    #[test]
+    fn a_run_covers_each_service_and_the_entry_ends_with_it() {
+        let b = Bench::new();
+        web(&b);
         // Two nights: the services were away for 10 and for 30 minutes.
-        let now = 1_800_000_000;
         for (at, what) in [
             (0, "stop"),
             (600, "start"),
@@ -618,30 +1035,16 @@ mod tests {
         ] {
             b.history
                 .try_record(
-                    now - 200_000 + at,
+                    1_800_000_000 - 200_000 + at,
                     "svc",
                     None,
                     &[("n", "app".into()), ("st", what.into())],
                 )
                 .unwrap();
         }
-        let facts = crate::record::Facts::from_env(&b.paths);
-        let env = Env {
-            paths: &b.paths,
-            runner: &b.runner,
-            logger: &b.logger,
-            notify: &b.notify,
-            history: Some(&b.history),
-            facts: &facts,
-            now,
-            zone: jiff::tz::TimeZone::UTC,
-            nightly_run_id: None,
-            aio: false,
-        };
-        assert_eq!(usual(&env, now), Some(1800));
-        assert_eq!(proxy_project(&env).as_deref(), Some("caddy"));
-        assert!(on(&env, now, true, None));
-        assert!(marker(&env).exists());
+        env!(b, env);
+        assert_eq!(usual(&env, env.now), Some(1800));
+        cover_stopping(&env, env.now, By::Run, &["photos".to_owned()]);
         let sent = b
             .runner
             .calls()
@@ -652,34 +1055,53 @@ mod tests {
         assert!(
             sent.contains("Expected back around") && sent.contains("\"Retry-After\":[\"1800\"]")
         );
-        off(&env);
+        // A busy run keeps its entry, the tick leaves it alone.
+        sync(&env, true);
+        assert_eq!(count(&b, NORMAL), 0);
+        // After a run that died the tick takes it away.
+        sync(&env, false);
         assert!(!marker(&env).exists());
+        assert_eq!(count(&b, NORMAL), 1);
+    }
+
+    #[test]
+    fn a_stop_by_hand_lasts_until_it_runs_again() {
+        let b = Bench::new();
+        web(&b);
+        env!(b, env);
+        cover_stopping(&env, env.now, By::Hand, &["photos".to_owned()]);
+        end_run(&env);
+        assert!(marker(&env).exists());
+        // Still running (a stop that did nothing): forgotten by the tick.
+        sync(&env, false);
+        assert!(!marker(&env).exists());
+    }
+
+    #[test]
+    fn by_hand_it_stays_until_it_is_lifted() {
+        let b = Bench::new();
+        web(&b);
+        env!(b, env);
+        assert!(set_by_hand(&env, &["nothing".to_owned()]).is_err());
+        set_by_hand(&env, &["photos".to_owned()]).unwrap();
+        assert_eq!(by_hand(&b.paths), ["photos"]);
+        // Neither a run nor the tick takes it down, the tick tells it again.
+        end_run(&env);
+        uncover(&env, &["photos".to_owned()]);
+        let before = count(&b, LOAD);
+        sync(&env, false);
+        assert_eq!(count(&b, LOAD), before + 1);
+        assert_eq!(by_hand(&b.paths), ["photos"]);
+        assert!(lift_by_hand(&env, &["cloud".to_owned()]).is_err());
+        lift_by_hand(&env, &[]).unwrap();
+        assert!(by_hand(&b.paths).is_empty() && !marker(&env).exists());
     }
 
     #[test]
     fn the_backup_stops_the_services_but_not_the_proxy() {
         let b = Bench::new();
-        b.write(
-            "etc/axiom/config.toml",
-            "[web]\nenabled = true\nhost = \"cockpit.example.org\"\n",
-        );
-        b.route(
-            "docker ps --filter label=com.docker.compose.project=caddy --format {{.Names}}\t{{.Image}}",
-            "caddy\tcaddy:latest\n",
-        );
-        b.route(
-            "docker exec caddy caddy adapt --config /etc/caddy/Caddyfile",
-            &adapted(),
-        );
-        b.route("docker exec -i caddy caddy reload --config -", "");
-        b.route(
-            "docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile",
-            "",
-        );
-        b.route(
-            "docker ps --format {{.Names}}\t{{.Label \"com.docker.compose.service\"}}\t{{.Label \"com.docker.compose.project\"}}\t{{.Ports}}",
-            "cloud\tweb\tapp\t\n",
-        );
+        web(&b);
+        b.route(COMPOSE_PS, "cloud\tweb\tapp\t\n");
         let files = [
             "/opt/caddy/compose.yml".to_owned(),
             "/opt/app/compose.yml".to_owned(),
@@ -699,35 +1121,22 @@ mod tests {
             "",
         );
         b.route("docker compose -f /opt/app/compose.yml up -d web", "");
-        let facts = crate::record::Facts::from_env(&b.paths);
-        let env = Env {
-            paths: &b.paths,
-            runner: &b.runner,
-            logger: &b.logger,
-            notify: &b.notify,
-            history: Some(&b.history),
-            facts: &facts,
-            now: 1_800_000_000,
-            zone: jiff::tz::TimeZone::UTC,
-            nightly_run_id: None,
-            aio: false,
-        };
+        env!(b, env);
         let state = crate::state::RunState::new(b.paths.run_marker());
         let clock = || 1_800_000_000;
         let sleep = |_: Duration| {};
         let mut managed = crate::services::Managed::new(&env, &state, &files, &clock, &sleep);
         managed.keep_proxy();
         managed.begin().unwrap();
-        let ok = managed.stop_files(&files);
-        assert!(ok, "{}", b.log.text());
+        assert!(managed.stop_files(&files), "{}", b.log.text());
         assert!(marker(&env).exists());
         assert!(managed.restore(false));
         assert!(!marker(&env).exists());
         let ran: Vec<String> = b.runner.calls().iter().map(Command::display).collect();
         let at = |part: &str| ran.iter().position(|c| c.contains(part));
         assert!(at("caddy/compose.yml down").is_none(), "{ran:#?}");
-        // The page is up before the first service goes and down before it comes.
-        assert!(at("reload --config -") < at("app/compose.yml down"));
-        assert!(at("--adapter caddyfile") < at("app/compose.yml up"));
+        // Told before the service goes, taken back after it runs again.
+        assert!(at(LOAD) < at("app/compose.yml down"));
+        assert!(at(NORMAL) > at("app/compose.yml up"));
     }
 }

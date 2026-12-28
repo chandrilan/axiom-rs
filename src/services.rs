@@ -107,6 +107,13 @@ pub fn away(paths: &crate::paths::Paths) -> Vec<String> {
 
 /// The event `svc`: `project` goes away (`stop`) or is back (`start`).
 pub(crate) fn note_moved(env: &Env<'_>, now: i64, project: &str, what: &str) {
+    // The maintenance page follows each service (V-415).
+    let projects = [project.to_owned()];
+    if what == "stop" {
+        crate::maintenance::cover_stopping(env, now, crate::maintenance::By::Run, &projects);
+    } else {
+        crate::maintenance::uncover(env, &projects);
+    }
     if let Some(history) = env.history {
         history.record(
             env.logger,
@@ -159,8 +166,8 @@ impl<'a> Managed<'a> {
         self.keep_proxy = true;
     }
 
-    /// Puts the maintenance page up before the first of these projects goes,
-    /// and takes the proxy out of the list where it stays to serve it.
+    /// Takes the proxy out of the list where it stays to serve the
+    /// maintenance page; the page itself comes per project (`note_moved`).
     fn announce(&mut self, mut todo: Vec<String>) -> Vec<String> {
         let Some(proxy) = crate::maintenance::proxy_project(self.env) else {
             return todo;
@@ -173,14 +180,7 @@ impl<'a> Managed<'a> {
         }
         let kept = |file: &str| stay.contains(&project_name(file));
         let others = todo.iter().any(|f| !kept(f));
-        let stopping: Vec<String> = todo
-            .iter()
-            .filter(|f| !kept(f))
-            .map(|f| project_name(f))
-            .collect();
-        let served =
-            others && crate::maintenance::on(self.env, (self.clock)(), true, Some(&stopping));
-        if self.keep_proxy && (served || !others) {
+        if self.keep_proxy && (!others || crate::maintenance::possible(self.env)) {
             todo.retain(|file| {
                 if !kept(file) {
                     return true;
@@ -644,9 +644,6 @@ impl<'a> Managed<'a> {
 
     fn start_entries(&mut self, entries: &[(String, Vec<String>)]) -> bool {
         let _cleanup = crate::signals::CleanupGuard::begin();
-        // Before the start: some services reach each other through their own
-        // domain (V-415).
-        crate::maintenance::off(self.env);
         let logger = self.env.logger;
         let mut failed = false;
         let mut started = Vec::new();
@@ -725,6 +722,8 @@ impl<'a> Managed<'a> {
                 if failed { " (not all verified)" } else { "" }
             ));
         }
+        // Started or not: nobody works on them any more.
+        crate::maintenance::uncover(self.env, &started);
         if failed {
             self.env.notify.set_matrix_stopped(true);
             if !self.plan.alerted {
