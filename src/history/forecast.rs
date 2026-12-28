@@ -63,7 +63,8 @@ pub struct Way {
     pub at_most: Option<i64>,
     pub per_day: i64,
     pub half_life: u16,
-    /// By how many bytes the replayed forecasts missed on average.
+    /// By how many bytes the replayed forecasts missed on average, too
+    /// little counted twice.
     pub missed: Option<i64>,
     /// In how many percent of the replayed forecasts the disk did not grow
     /// more than the careful bound said.
@@ -266,6 +267,16 @@ fn actual(changes: &[Change], known: usize, days: usize) -> Option<f64> {
     None
 }
 
+/// How far a forecast was off. Too little growth said counts double: a disk
+/// that is full sooner than announced is the worse surprise.
+fn miss(said: f64, came: f64) -> f64 {
+    if came > said {
+        2.0 * (came - said)
+    } else {
+        said - came
+    }
+}
+
 /// Replays the past nights with what was known then.
 #[allow(clippy::cast_precision_loss)]
 fn replay(changes: &[Change], method: Method, half_life: u16) -> Option<Score> {
@@ -300,7 +311,7 @@ fn replay(changes: &[Change], method: Method, half_life: u16) -> Option<Score> {
         };
         for (days, (number, bound)) in AHEAD.into_iter().zip(forecast) {
             if let Some(came) = actual(changes, known, days) {
-                missed += (number - came).abs();
+                missed += miss(number, came);
                 // Half a byte: sums of the same numbers differ in the last bit.
                 inside += f64::from(u8::from(came <= bound + 0.5));
                 said += 1.0;
@@ -450,6 +461,12 @@ mod tests {
             simulation.at_least < simulation.days && simulation.days < simulation.at_most,
             "{simulation:?}"
         );
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // whole numbers
+    fn too_little_growth_said_counts_double() {
+        assert_eq!((miss(10.0, 15.0), miss(15.0, 10.0)), (10.0, 5.0));
     }
 
     #[test]
