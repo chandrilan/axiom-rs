@@ -4,25 +4,21 @@
 //! Like the Bash version they only look at the previous and the current
 //! UTC month; a missing or unreadable archive means "no data".
 
+use super::forecast::{self, Change, Way};
 use super::show::previous_utc_month_start;
 use super::{History, Query};
 use crate::notify::{Level, Notify, Why};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Nightly runs considered for the run time limit.
 const RUNS_CONSIDERED: usize = 14;
 /// Fewer successful runs than this: the fixed cap applies.
 const RUNS_NEEDED: usize = 5;
-/// After so long a change counts half as much; nothing is thrown away.
-const FORECAST_HALF_LIFE: f64 = 90.0 * 86_400.0;
-const FORECAST_RECENT: i64 = 30 * 86_400;
 /// Fewer seconds of data: no number at all.
 const FORECAST_SHOWN_FROM: i64 = 2 * 86_400;
-/// Fewer seconds of data: a number on the page, but no message, and no own
-/// say for the last 30 days.
+/// Fewer seconds of data: a number on the page, but no message.
 const FORECAST_MIN_SPAN: i64 = 7 * 86_400;
-/// The forecast is a whole number of at most nine digits.
-const FORECAST_MAX_DAYS: f64 = 999_999_999.0;
 
 fn integer(value: Option<&Value>) -> Option<i64> {
     value.and_then(Value::as_i64)
@@ -67,22 +63,19 @@ pub fn runtime_limit(
 
 /// How the file system `name` fills: the bytes a day, the days until it is
 /// full (none without growth), the fewest and most that the scatter of the
-/// measurements allows, and the days of data behind it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// measurements allows, and the days of data behind it; by the way that came
+/// closer so far (V-531).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outlook {
     pub days: Option<i64>,
     pub at_least: Option<i64>,
     pub at_most: Option<i64>,
     pub per_day: i64,
     pub data_days: i64,
-}
-
-/// The change between two measurements.
-#[derive(Clone, Copy)]
-struct Change {
-    end: i64,
-    seconds: i64,
-    bytes: i64,
+    /// All ways, the average first; `used` is the one the numbers above are
+    /// of.
+    pub ways: [Way; 3],
+    pub used: usize,
 }
 
 /// The changes of `name` and its free bytes now. A cleanup (used space fell
@@ -127,65 +120,44 @@ fn changes(history: &History, name: &str) -> Option<(Vec<Change>, i64)> {
     Some((found, last?.2))
 }
 
-/// The growth in bytes a second with its standard error: all bytes added by
-/// all time passed, each change weighted by `weight`.
-#[allow(clippy::cast_precision_loss)]
-fn growth(changes: &[Change], weight: impl Fn(&Change) -> f64) -> (f64, f64) {
-    let (bytes, seconds) = changes.iter().fold((0.0, 0.0), |(b, s), c| {
-        let w = weight(c);
-        (b + w * c.bytes as f64, s + w * c.seconds as f64)
-    });
-    let by = bytes / seconds;
-    let n = changes.len() as f64;
-    let left: f64 = changes
-        .iter()
-        .map(|c| (weight(c) * (c.bytes as f64 - by * c.seconds as f64)).powi(2))
-        .sum();
-    let error = if changes.len() > 1 {
-        (left * n / (n - 1.0)).sqrt() / seconds
-    } else {
-        0.0
-    };
-    (by, error)
-}
-
-/// The days until `free` bytes are taken at `by` bytes a second.
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-fn days_of(free: i64, by: f64) -> Option<i64> {
-    let days = free as f64 / by / 86_400.0;
-    (by > 0.0 && (0.0..=FORECAST_MAX_DAYS).contains(&days)).then(|| (days + 1e-6).trunc() as i64)
-}
-
-/// The forecast (V-445, V-523): the growth of the whole history, the older the
-/// lighter. A sudden surge of the last 30 days counts if it ends sooner, so
-/// that a long calm history hides nothing. `None` with less than 2 days of
-/// data.
+/// The forecast (V-445, V-523, V-531) from the whole history. `None` with
+/// less than 2 days of data.
 #[must_use]
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 pub fn storage_outlook(history: &History, now: i64, name: &str) -> Option<Outlook> {
     let (all, free) = changes(history, name)?;
-    let span = |c: &[Change]| c.iter().map(|c| c.seconds).sum::<i64>();
-    if span(&all) < FORECAST_SHOWN_FROM {
+    let span: i64 = all.iter().map(|c| c.seconds).sum();
+    if span < FORECAST_SHOWN_FROM {
         return None;
     }
-    let (mut by, error) = growth(&all, |c| {
-        0.5_f64.powf((now - c.end).max(0) as f64 / FORECAST_HALF_LIFE)
-    });
-    let recent: Vec<Change> = all
-        .iter()
-        .copied()
-        .filter(|c| c.end - c.seconds >= now - FORECAST_RECENT)
-        .collect();
-    if span(&recent) >= FORECAST_MIN_SPAN {
-        by = by.max(growth(&recent, |_| 1.0).0);
-    }
+    let (ways, used) = forecast::ways(&all, now, free);
+    let way = ways[used];
     Some(Outlook {
-        days: days_of(free, by),
-        at_least: days_of(free, by + 2.0 * error),
-        at_most: days_of(free, by - 2.0 * error),
-        per_day: (by * 86_400.0).round() as i64,
-        data_days: span(&all) / 86_400,
+        days: way.days,
+        at_least: way.at_least,
+        at_most: way.at_most,
+        per_day: way.per_day,
+        data_days: span / 86_400,
+        ways,
+        used,
     })
+}
+
+/// The time of the newest measurement of `name`: a forecast stays the same
+/// until there is another one.
+#[must_use]
+pub fn storage_measured(history: &History, name: &str) -> Option<i64> {
+    let events = history
+        .events(&Query {
+            kind: Some("mnt".to_owned()),
+            since: None,
+            until: None,
+        })
+        .unwrap_or_default();
+    events
+        .iter()
+        .rev()
+        .find(|event| event.data.get("p").and_then(Value::as_str) == Some(name))
+        .map(|event| event.time)
 }
 
 /// Days until the file system `name` (`root`, `backup`, `raid`) is full, if
@@ -194,7 +166,9 @@ pub fn storage_outlook(history: &History, now: i64, name: &str) -> Option<Outloo
 pub fn storage_days(history: &History, now: i64, name: &str) -> Option<i64> {
     storage_outlook(history, now, name)
         .filter(|o| o.data_days * 86_400 >= FORECAST_MIN_SPAN)
-        .and_then(|o| o.days)
+        // Messages stay with the average until the other way has proven
+        // itself (V-531).
+        .and_then(|o| o.ways[0].days)
 }
 
 /// Once per night after the measurements: under 14 days left an alert, under

@@ -69,7 +69,31 @@ fn map(env: &Env<'_>, found: &Found, settings: &Settings) -> Value {
     json!({"proxy": settings.proxy, "stacks": list, "links": found.links, "problem": found.problem})
 }
 
-fn disks(env: &Env<'_>) -> Value {
+/// The forecast of a disk, worked out once for every measurement: replaying
+/// the past takes too long for every minute.
+fn outlook(
+    now: i64,
+    history: &crate::history::History,
+    store: &Store,
+    name: &str,
+) -> Option<crate::history::Outlook> {
+    let key = format!("outlook:{name}");
+    let measured = crate::history::storage_measured(history, name)?;
+    let kept = store
+        .get(&key)
+        .and_then(|t| serde_json::from_str::<(i64, crate::history::Outlook)>(&t).ok());
+    if let Some((of, found)) = kept
+        && of == measured
+    {
+        return Some(found);
+    }
+    let found = crate::history::storage_outlook(history, now, name)?;
+    // Not kept, it is only worked out again.
+    let _ = store.put(&key, &json!([measured, found]).to_string());
+    Some(found)
+}
+
+fn disks(env: &Env<'_>, store: &Store) -> Value {
     let mut mounts: Vec<(&str, &str, PathBuf)> = vec![("system", "root", PathBuf::from("/"))];
     mounts.extend(env.paths.data_mount().map(|m| ("data", "raid", m)));
     mounts.push(("backup", "backup", env.paths.backup_mount()));
@@ -79,18 +103,17 @@ fn disks(env: &Env<'_>) -> Value {
             .map(|(id, name, mount)| {
                 let (used, all) = stacks::disk(env, &mount).unzip();
                 // The same calculation that raises the alert.
-                let outlook = env
-                    .history
-                    .and_then(|h| crate::history::storage_outlook(h, env.now, name));
+                let outlook = env.history.and_then(|h| outlook(env.now, h, store, name));
                 let full_in = outlook.and_then(|o| o.days);
                 let range = outlook.map(|o| (o.at_least, o.at_most));
                 let trend = outlook.map(|o| (o.per_day, o.data_days));
+                let ways = outlook.map(|o| json!({"used": o.used, "all": o.ways}));
                 // Files that can still be made, in percent used.
                 let inodes = rustix::fs::statvfs(&mount)
                     .ok()
                     .filter(|s| s.f_files > 0)
                     .map(|s| 100 - s.f_ffree.saturating_mul(100) / s.f_files);
-                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "inodes": inodes})
+                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "ways": ways, "inodes": inodes})
             })
             .collect(),
     )
@@ -749,7 +772,7 @@ pub fn build(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "map": map(env, found, env.settings),
         "doors": doors,
         "domains": domains,
-        "disks": disks(env),
+        "disks": disks(env, store),
         "problems": problems(env),
         "alerts": {
             "until": crate::kv::epoch(&env.paths.state_dir().join("monitor-hold"), "until")
