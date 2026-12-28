@@ -266,6 +266,8 @@ A USB disk that drops out comes back under another name, and a mounted Btrfs doe
 7. In `/etc/fstab` with `UUID=` and `nofail`; in `config.toml` `BTRFS_REJOIN = true`.
 8. Where `/etc/smartd.conf` names the disks of the mirror one by one, give each line `-d removable` (besides a `-d sat` it may have), then `sudo systemctl restart smartmontools`. Else `smartd` exits when one disk is missing at boot and watches none; `axiom check` warns.
 
+The rejoin also stops, and starts again, every running container with a mount from the file system, listed or not (`axiom check` names the unlisted ones), and after the unmount looks whether the kernel let it go; if not, the report names who holds it (V-498).
+
 A disk that was missing at boot is not taken up by the mapping alone: the job `btrfs-rejoin` stops the services for a moment and mounts again. Files with `chattr +C` have no checksum and can stay old on a disk that was away for longer. The monitor reports a USB disk that is used directly although `/etc/multipath.conf` is there.
 
 ## A disk of a Btrfs mirror is dead
@@ -371,6 +373,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | The machine does not come back after a boot; the screen shows "Kernel panic", for example after `run-init: nuking initramfs contents` | Switch it off and on. So that it restarts by itself: add `panic=30` to `GRUB_CMDLINE_LINUX` in `/etc/default/grub` and run `sudo update-grub` (Raspberry Pi: append it to the line in `/boot/firmware/cmdline.txt`). The initramfs then restarts on its own errors too instead of giving a shell. |
 | "before the Btrfs at … was mounted, devid … had the same generation … and a different log" | A disk refused writes just before a power cut or crash, and the file system was mounted from the older state (V-464). Check the files saved in those minutes, or get them from the backup. The message stays until the next restart. |
 | The page "Storage" shows every disk twice, once without the last four characters of the name | Disks were named by model alone before; the history of both names is one line since this version. Nothing to do. |
+| "the file system is unmounted, but the kernel still holds it: …" after a rejoin | The named process has it mounted in a mount namespace of its own (a container, a sandboxed unit). Stop it, then `sudo axiom storage rejoin`; a restart also helps. |
 | "the Btrfs at … uses /dev/sdX directly and not through dm-multipath" after a boot; `journalctl -b` shows "multipath … failed to get sysfs uid" and "Device or resource busy" | The udev rule `59-axiom-multipath-usb.rules` of step 3 under "USB disks of a Btrfs mirror" is missing; `sudo axiom setup` writes it. Then restart. |
 | "history database: database is locked" in the log, runs missing in the history (up to 0.31.0) | Every start wrote to the database and gave up after 5 s on a busy disk (defrag, scrub). Fixed in 0.32.0; the events lost then stay lost. |
 | The map says "NaN errors" at a mirror (up to 0.32.0) | A scrub found something and the page read its error summary as a number; the disks were not affected by it. Fixed after 0.32.0; the values are under the mirror and in `btrfs scrub status` |

@@ -16,6 +16,7 @@ const HEALTHY: &str = include_str!("../../tests/fixtures/btrfs/stats.json");
 const MISSING: &str = include_str!("../../tests/fixtures/btrfs/stats-missing.json");
 
 /// Mounting again brings the second disk back, unless it must fail.
+#[allow(clippy::struct_excessive_bools)]
 struct Sim {
     mounted_again: AtomicBool,
     busy: bool,
@@ -25,6 +26,8 @@ struct Sim {
     /// How `systemctl start` of the mount unit ends while mounting works.
     unit: i32,
     calls: Mutex<Vec<String>>,
+    /// An unlisted container uses the file system.
+    unlisted: bool,
 }
 
 impl Sim {
@@ -36,6 +39,7 @@ impl Sim {
             degraded_only: false,
             unit: 0,
             calls: Mutex::new(Vec::new()),
+            unlisted: false,
         }
     }
 
@@ -58,6 +62,10 @@ impl Runner for Sim {
                 ok(&HEALTHY.replace("/dev/sdb1", "/dev/sdc1"))
             }
             STATS => ok(MISSING),
+            "docker ps -q" if self.unlisted => ok("c1\n"),
+            l if self.unlisted && l.starts_with("docker inspect --format {{.Name}}|") => {
+                ok("/tool|extra|/mnt/data/tool;/etc/localtime;\n")
+            }
             l if l.starts_with("blkid") => ok("/dev/sda1\n/dev/sdc1\n"),
             l if l.starts_with("umount") && self.busy => {
                 Ok(Output::exited(32, "", "target is busy"))
@@ -471,4 +479,41 @@ fn files_without_a_checksum_are_counted_and_the_first_named() {
         "{note}"
     );
     assert_eq!(unchecked_note(&unchecked_files(&root, &|_| false)), "");
+}
+
+#[test]
+fn a_container_outside_the_list_is_stopped_and_started_again() {
+    let (rig, mut sim) = (Rig::new(), Sim::new());
+    sim.unlisted = true;
+    rig.step(&sim, NOW);
+    assert!(rig.run(&sim, NOW + 600).is_ok());
+    let calls = sim.calls.lock().unwrap().clone();
+    let at = |start: &str| calls.iter().position(|c| c.starts_with(start)).unwrap();
+    assert!(at("docker stop --timeout 300 tool") < at("umount -- /mnt/data"));
+    assert!(at("umount -- /mnt/data") < at("docker start tool"));
+    assert!(!rig.bench.paths.state_dir().join(STOPPED).exists());
+    let warnings = unlisted_warnings(&sim, None, &[]);
+    assert!(
+        warnings.iter().any(|w| w.contains("\"extra\"")),
+        "{warnings:?}"
+    );
+    assert!(unlisted_warnings(&sim, None, &["/opt/extra/compose.yaml".to_owned()]).is_empty());
+}
+
+#[test]
+fn a_file_system_the_kernel_still_holds_is_reported_with_its_holder() {
+    let (rig, sim) = (Rig::new(), Sim::new());
+    rig.step(&sim, NOW);
+    rig.bench.write(&format!("sys/fs/btrfs/{UUID}/label"), "");
+    rig.bench.write(
+        "proc/77/mountinfo",
+        "99 1 0:40 / /x rw shared:1 - btrfs /dev/sda1 rw\n",
+    );
+    rig.bench.write("proc/77/comm", "smbd\n");
+    let failed = rig.run(&sim, NOW + 600).unwrap_err();
+    assert!(
+        failed.error.message().contains("smbd (77)"),
+        "{}",
+        failed.error.message()
+    );
 }

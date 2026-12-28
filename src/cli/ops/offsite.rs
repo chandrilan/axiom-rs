@@ -428,6 +428,12 @@ fn rejoin(
                 }
                 return Ok(0);
             }
+            // V-498: what a run that died left stopped.
+            if let Some(_proof) = locks.maintenance()?
+                && !job.resume_stopped()
+            {
+                say("Containers that a rejoin stopped could not be started yet.");
+            }
             let mut code = 0;
             for (fs, step) in job.look(chosen)? {
                 let ready = match step {

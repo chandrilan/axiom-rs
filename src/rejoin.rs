@@ -29,6 +29,9 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 const FILE: &str = "btrfs-rejoin";
+/// Containers outside the service list that a rejoin stopped, one per line,
+/// until they run again.
+const STOPPED: &str = "btrfs-rejoin-stopped";
 /// So long the returned devices must be there without change.
 pub const SETTLE: i64 = 600;
 const PAUSE: i64 = 86_400;
@@ -331,6 +334,133 @@ fn decide(env: &Env<'_>, fs: &FileSystem, memory: &mut Memory) -> Result<Step> {
     Ok(Step::Rejoin(returned))
 }
 
+/// A running container with a mount from one of these file systems.
+struct Holder {
+    name: String,
+    /// Its Compose project, empty without one.
+    project: String,
+}
+
+/// The running containers with a mount below one of `mounts` (V-498). The
+/// mastercontainer of AIO is left out: AIO is stopped and started through it.
+fn containers_on(env_runner: &dyn crate::exec::Runner, mounts: &[&str]) -> Option<Vec<Holder>> {
+    let docker = |args: &[&str]| {
+        env_runner
+            .run(&Command::new("docker", args, Duration::from_mins(2)))
+            .ok()
+            .filter(Output::success)
+            .map(|out| out.stdout)
+    };
+    let ids = docker(&["ps", "-q"])?;
+    let ids: Vec<&str> = ids.split_whitespace().collect();
+    if ids.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut args = vec![
+        "inspect",
+        "--format",
+        "{{.Name}}|{{index .Config.Labels \"com.docker.compose.project\"}}|{{range .Mounts}}{{.Source}};{{end}}",
+    ];
+    args.extend(ids);
+    let text = docker(&args)?;
+    Some(
+        text.lines()
+            .filter_map(|line| {
+                let mut fields = line.splitn(3, '|');
+                let name = fields.next()?.trim_start_matches('/');
+                let (project, sources) = (fields.next()?, fields.next()?);
+                let on = sources.split(';').any(|source| {
+                    // A path through a link leads there all the same.
+                    let real = std::fs::canonicalize(source);
+                    let real = real.as_deref().unwrap_or(std::path::Path::new(source));
+                    mounts.iter().any(|m| real.starts_with(m))
+                });
+                (on && name != crate::aio::control::MASTER).then(|| Holder {
+                    name: name.to_owned(),
+                    project: project.to_owned(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// `axiom check`: a container on a mirror that no list names (V-498). A rejoin
+/// stops it all the same, but nothing else of AXIOM looks after it.
+#[must_use]
+pub fn unlisted_warnings(
+    runner: &dyn crate::exec::Runner,
+    chosen: Option<&str>,
+    compose: &[String],
+) -> Vec<String> {
+    let mirrors: Vec<FileSystem> = btrfs::file_systems(runner, chosen)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|fs| !fs.mounts.iter().any(|m| m == "/"))
+        .filter(|fs| btrfs::members(runner, &fs.mount).is_ok_and(|d| d.len() > 1))
+        .collect();
+    let mounts: Vec<&str> = mirrors
+        .iter()
+        .flat_map(|fs| fs.mounts.iter().map(String::as_str))
+        .collect();
+    if mounts.is_empty() {
+        return Vec::new();
+    }
+    let listed: Vec<String> = compose
+        .iter()
+        .map(|file| crate::services::project_name(file))
+        .collect();
+    let mut unlisted: Vec<String> = containers_on(runner, &mounts)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| !listed.contains(&c.project) && !c.name.starts_with("nextcloud-aio-"))
+        .map(|c| {
+            if c.project.is_empty() {
+                c.name
+            } else {
+                c.project
+            }
+        })
+        .collect();
+    unlisted.sort();
+    unlisted.dedup();
+    unlisted
+        .iter()
+        .map(|name| {
+            format!("\"{name}\" has a mount from a Btrfs mirror but is not in the service list: the backup and the nightly run do not stop it.")
+        })
+        .collect()
+}
+
+/// The processes that have one of `devices` mounted, also in a mount namespace
+/// of their own.
+fn holders(paths: &crate::paths::Paths, devices: &[String]) -> String {
+    let mut names = std::collections::BTreeSet::new();
+    let proc = paths.root().join("proc");
+    for entry in std::fs::read_dir(proc).into_iter().flatten().flatten() {
+        let pid = entry.file_name().to_string_lossy().into_owned();
+        if !pid.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let read =
+            |name: &str| std::fs::read_to_string(entry.path().join(name)).unwrap_or_default();
+        let holds = read("mountinfo").lines().any(|line| {
+            line.split_once(" - ").is_some_and(|(_, after)| {
+                let mut words = after.split_whitespace();
+                words.next() == Some("btrfs")
+                    && words.next().is_some_and(|s| devices.iter().any(|d| d == s))
+            })
+        });
+        if holds {
+            names.insert(format!("{} ({pid})", read("comm").trim()));
+        }
+    }
+    if names.is_empty() {
+        "nothing that /proc shows".to_owned()
+    } else {
+        names.into_iter().take(5).collect::<Vec<_>>().join(", ")
+    }
+}
+
 /// Everything one run needs.
 pub struct Rejoin<'a> {
     pub env: &'a Env<'a>,
@@ -351,6 +481,76 @@ impl Rejoin<'_> {
 
     fn tell(&self, level: Level, subject: &str, text: &str) {
         self.env.notify.notify(level, subject, text, None);
+    }
+
+    fn stopped_file(&self) -> std::path::PathBuf {
+        self.env.paths.state_dir().join(STOPPED)
+    }
+
+    /// Stops what the service list does not name but uses the file system.
+    fn stop_others(&self, fs: &FileSystem) -> std::result::Result<(), String> {
+        let mounts: Vec<&str> = fs.mounts.iter().map(String::as_str).collect();
+        let others = containers_on(self.env.runner, &mounts)
+            .ok_or_else(|| "the running containers could not be listed".to_owned())?;
+        if others.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<&str> = others.iter().map(|c| c.name.as_str()).collect();
+        // Noted first: a run that dies must not leave them stopped for good.
+        crate::fsutil::write_atomic(&self.stopped_file(), names.join("\n").as_bytes(), 0o600)
+            .map_err(|e| e.message().to_owned())?;
+        self.env.logger.info(&format!(
+            "Stopping containers outside the service list that use the file system: {}.",
+            names.join(", ")
+        ));
+        let mut args = vec!["stop", "--timeout", "300"];
+        args.extend(names.iter().copied());
+        if self.run_program("docker", &args, Duration::from_mins(20)) {
+            Ok(())
+        } else {
+            Err(format!("{} could not be stopped", names.join(", ")))
+        }
+    }
+
+    /// Starts what [`Self::stop_others`] stopped, also after a run that died.
+    /// The caller holds the maintenance lock. Nothing while a mount is missing:
+    /// they would write into an empty folder.
+    #[must_use]
+    pub fn resume_stopped(&self) -> bool {
+        let Ok(names) = std::fs::read_to_string(self.stopped_file()) else {
+            return true;
+        };
+        let mounted = fstab_btrfs(self.env).is_ok_and(|all| {
+            all.iter()
+                .filter(|(t, o)| t.starts_with('/') && !o.split(',').any(|o| o == "noauto"))
+                .all(|(t, _)| {
+                    t == "/"
+                        || self.run_program("mountpoint", &["-q", "--", t], Duration::from_mins(1))
+                })
+        });
+        if !mounted {
+            return false;
+        }
+        let mut args = vec!["start"];
+        args.extend(names.split_whitespace());
+        let started = self.run_program("docker", &args, Duration::from_mins(10));
+        if started {
+            let _ = std::fs::remove_file(self.stopped_file());
+        }
+        started
+    }
+
+    /// Whether the kernel let the file system go: an unmount that succeeds
+    /// does not say so while another mount namespace still has it.
+    fn released(&self, uuid: &str) -> bool {
+        let dir = self.env.paths.root().join("sys/fs/btrfs").join(uuid);
+        (0..30).any(|_| {
+            let gone = !dir.exists();
+            if !gone {
+                (self.sleep)(Duration::from_secs(1));
+            }
+            gone
+        })
     }
 
     /// What would happen; changes nothing.
@@ -463,9 +663,15 @@ impl Rejoin<'_> {
             .and_then(|_| match managed.stop() {
                 Ok(true) => Ok(()),
                 _ => Err("a service could not be stopped".to_owned()),
-            });
+            })
+            .and_then(|()| self.stop_others(fs));
         let mut failure = stopped.err();
         let mut unmounted: Vec<&str> = Vec::new();
+        let devices: Vec<String> = btrfs::members(self.env.runner, &fs.mount)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|d| d.path)
+            .collect();
         if failure.is_none() {
             phase("rejoin-umount");
             for mount in fs.mounts.iter().rev() {
@@ -477,6 +683,12 @@ impl Rejoin<'_> {
                 }
                 unmounted.push(mount);
             }
+        }
+        if failure.is_none() && !self.released(&fs.uuid) {
+            failure = Some(format!(
+                "the file system is unmounted, but the kernel still holds it: {}",
+                holders(self.env.paths, &devices)
+            ));
         }
         phase("rejoin-mount");
         // Also after a failure: what was unmounted has to be there again.
@@ -508,7 +720,9 @@ impl Rejoin<'_> {
             });
         }
         phase("rejoin-start");
-        let restored = control.restore_all(&mut managed, &mut aio_stopped, held().ok());
+        // First: a listed service may need one of them.
+        let others = self.resume_stopped();
+        let restored = control.restore_all(&mut managed, &mut aio_stopped, held().ok()) && others;
         if failure.is_none() {
             let whole = btrfs::members(self.env.runner, &fs.mount)
                 .is_ok_and(|d| btrfs::gone(self.env.paths, &fs.uuid, &d).is_empty());
