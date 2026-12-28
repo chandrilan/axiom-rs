@@ -1348,3 +1348,13 @@ fn a_restore_runs_aios_own_container_and_starts_aio_again() {
     });
     assert!(failed.unwrap_err().contains("Failed to extract"));
 }
+
+#[test]
+fn a_start_before_apache_was_ever_made_is_no_error() {
+    // From the run of "aio tests" 2026-12-28.
+    let real = "Daily backup script has started\nAPACHE_PORT is not set which is not expected...\nStopping containers...\nStarting containers without updating them...\nDaily backup script has finished\nerror: no such object: nextcloud-aio-apache\n";
+    assert!(!output_has_error(real));
+    assert!(output_has_error(
+        "error: no such object: nextcloud-aio-database\n"
+    ));
+}

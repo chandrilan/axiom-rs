@@ -101,7 +101,16 @@ pub fn borg_log_has_error(log: &str) -> bool {
 /// Whether an output of the AIO script reports a problem.
 #[must_use]
 pub fn output_has_error(text: &str) -> bool {
-    error_pattern().is_match(text)
+    // The script asks Docker for Apache's port first. Before AIO's containers
+    // were ever made (after a restore into a new AIO) that is no failure.
+    let judged: Vec<&str> = text
+        .lines()
+        .filter(|l| {
+            !l.trim()
+                .eq_ignore_ascii_case("error: no such object: nextcloud-aio-apache")
+        })
+        .collect();
+    error_pattern().is_match(&judged.join("\n"))
 }
 
 fn container_id(text: &str) -> Option<&str> {
