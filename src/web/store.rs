@@ -179,6 +179,10 @@ impl Store {
                  ip TEXT NOT NULL, program TEXT NOT NULL, verdict TEXT NOT NULL, line TEXT NOT NULL,
                  status INTEGER NOT NULL, ms INTEGER, bytes INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS req_t ON req (t);
+             -- V-536: what the page asks every minute, without the long lines.
+             CREATE INDEX IF NOT EXISTS req_who ON req (t, src, verdict, stack, ip, ms, bytes);
+             CREATE INDEX IF NOT EXISTS req_failed ON req (t) WHERE verdict = 'failed';
+             CREATE INDEX IF NOT EXISTS req_scan ON req (t) WHERE src = 'scanner';
              CREATE TABLE IF NOT EXISTS agg (
                  t INTEGER NOT NULL, stack TEXT NOT NULL, src TEXT NOT NULL, verdict TEXT NOT NULL,
                  n INTEGER NOT NULL, bytes INTEGER NOT NULL,

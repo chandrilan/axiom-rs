@@ -452,6 +452,21 @@ fn keep(store: &Store, now: i64, container: &str, sizes: &[(String, String, i64)
 pub fn read(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
     let known = known(store);
     let mut list = Vec::new();
+    let day = env.now - DAY;
+    // Once for all containers: asked for each, the values of the whole day
+    // would be read through again and again (V-536).
+    let mut measured: BTreeMap<String, Vec<(i64, f64)>> = BTreeMap::new();
+    for row in rows(
+        store,
+        "SELECT k, t, v FROM sample WHERE t >= ?1
+         AND ((k >= 'conn:' AND k < 'conn;') OR (k >= 'ops:' AND k < 'ops;')) ORDER BY t",
+        &[&day],
+        3,
+    )? {
+        if let (Some(key), Some(t), Some(v)) = (row[0].as_str(), row[1].as_i64(), row[2].as_f64()) {
+            measured.entry(key.to_owned()).or_default().push((t, v));
+        }
+    }
     for (stack, container) in found
         .stacks
         .iter()
@@ -475,34 +490,36 @@ pub fn read(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
             4,
         )?;
         let key = format!("{CONNECTIONS}{name}");
-        let day = env.now - DAY;
-        let series = rows(
-            store,
-            "SELECT t, v FROM sample WHERE k = ?1 AND t >= ?2 ORDER BY t",
-            &[&key, &day],
-            2,
-        )?;
+        let series: Vec<Value> = measured
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|(t, v)| json!([t, v]))
+            .collect();
         let peak = rows(
             store,
             "SELECT MAX(high) FROM dayline WHERE k = ?1 AND t >= ?2",
             &[&key, &(env.now - 30 * DAY)],
             1,
         )?;
-        let work = format!("{WORK}{name}");
-        let rate = rows(
-            store,
-            "SELECT v FROM sample WHERE k = ?1 AND t >= ?2 ORDER BY t DESC LIMIT 1",
-            &[&work, &(env.now - 300)],
-            1,
-        )?;
-        let rates = rows(
-            store,
-            "SELECT t / 900 * 900, AVG(v) FROM sample WHERE k = ?1 AND t >= ?2 GROUP BY 1 ORDER BY 1",
-            &[&work, &day],
-            2,
-        )?;
+        let work = measured.get(&format!("{WORK}{name}"));
+        let rate = work
+            .and_then(|w| w.last())
+            .filter(|(t, _)| *t >= env.now - 300)
+            .map(|(_, v)| *v);
+        // The mean of each quarter of an hour.
+        let mut quarters: BTreeMap<i64, (f64, u32)> = BTreeMap::new();
+        for (t, v) in work.into_iter().flatten() {
+            let sum = quarters.entry(t / 900 * 900).or_default();
+            sum.0 += v;
+            sum.1 += 1;
+        }
+        let rates: Vec<Value> = quarters
+            .into_iter()
+            .map(|(t, (sum, n))| json!([t, sum / f64::from(n)]))
+            .collect();
         list.push(json!({
-            "rate": rate.first().map(|r| &r[0]), "rates": rates,
+            "rate": rate, "rates": rates,
             "container": name, "stack": stack, "kind": kind.name(&container.image), "version": state.version,
             "support": state.version.as_deref().and_then(|v| support_end(kind.name(&container.image), v)),
             "connections": state.connections, "problem": state.problem,

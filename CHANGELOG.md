@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Cockpit job** takes less processor time: indexes for the queries of the page, the databases read once for all, the finished steps of the last day kept (V-536). The country statistics are up to 10 minutes old.
+
 ## 0.40.0 (2026-12-28)
 
 ### Before the update

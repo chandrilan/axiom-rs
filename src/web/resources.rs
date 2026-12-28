@@ -63,6 +63,43 @@ fn range(store: &Store, start: i64, step: i64, count: usize) -> Result<Value> {
     Ok(written(start, step, lines))
 }
 
+/// The last day in steps of five minutes. The steps that are over stay as
+/// they are and are worked out once; only the running one is read anew
+/// (V-536).
+fn day_range(store: &Store, five: i64) -> Result<Value> {
+    const STEPS: usize = 288;
+    let of = format!("{five}/{}", crate::version());
+    let kept = store
+        .get("kept:near-day")
+        .and_then(|t| serde_json::from_str::<(String, Value)>(&t).ok())
+        .filter(|(kept_of, _)| *kept_of == of);
+    let mut whole = if let Some((_, closed)) = kept {
+        closed
+    } else {
+        let closed = range(store, five - DAY + 300, 300, STEPS - 1)?;
+        store.put("kept:near-day", &json!([of, closed]).to_string())?;
+        closed
+    };
+    let running = range(store, five, 300, 1)?;
+    for part in ["avg", "max"] {
+        let (Some(lines), Some(last)) = (whole[part].as_object_mut(), running[part].as_object())
+        else {
+            continue;
+        };
+        for key in last.keys() {
+            lines
+                .entry(key.clone())
+                .or_insert_with(|| Value::Array(vec![Value::Null; STEPS - 1]));
+        }
+        for (key, line) in lines {
+            if let Some(line) = line.as_array_mut() {
+                line.push(last.get(key).map_or(Value::Null, |v| v[0].clone()));
+            }
+        }
+    }
+    Ok(whole)
+}
+
 fn written(start: i64, step: i64, lines: BTreeMap<String, (Vec<Value>, Vec<Value>)>) -> Value {
     let mut average = Map::new();
     let mut peak = Map::new();
@@ -148,7 +185,7 @@ pub fn near(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
         "projects": projects(found),
         "boot": super::sample::since_boot(env),
         "hour": range(store, minute - HOUR + 60, 60, 60)?,
-        "day": range(store, five - DAY + 300, 300, 288)?,
+        "day": day_range(store, five)?,
     }))
 }
 
@@ -192,6 +229,19 @@ mod tests {
         assert_eq!(seen["avg"]["c.cpu:app"], json!([20, 5, null]));
         assert_eq!(seen["max"]["c.cpu:app"], Value::Null);
         assert_eq!(seen["avg"]["cpu:blog"], Value::Null);
+        // The day put together from the steps that are over and the running
+        // one is the day worked out in one go, before and after new values.
+        let whole = |five: i64| range(&store, five - DAY + 300, 300, 288).unwrap();
+        for _ in 0..2 {
+            assert_eq!(day_range(&store, 900).unwrap(), whole(900));
+        }
+        store
+            .measure(
+                960,
+                &[("cpu".to_owned(), 50.0), ("cpu:new".to_owned(), 1.0)],
+            )
+            .unwrap();
+        assert_eq!(day_range(&store, 900).unwrap(), whole(900));
         assert_eq!(short(1234.0), json!(1230));
         assert_eq!(short(0.012_34), json!(0.0123));
     }

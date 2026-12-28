@@ -92,6 +92,29 @@ fn once<T: serde::Serialize + serde::de::DeserializeOwned>(
     Some(found)
 }
 
+/// For parts that hardly move within minutes (V-536): worked out anew every
+/// `seconds` and by every new version.
+fn kept_for(
+    env: &Env<'_>,
+    store: &Store,
+    key: &str,
+    seconds: i64,
+    work: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    let of = format!("{}/{}", env.now.div_euclid(seconds), crate::version());
+    let kept = store
+        .get(key)
+        .and_then(|t| serde_json::from_str::<(String, Value)>(&t).ok());
+    if let Some((kept_of, found)) = kept
+        && kept_of == of
+    {
+        return Ok(found);
+    }
+    let found = work()?;
+    store.put(key, &json!([of, found]).to_string())?;
+    Ok(found)
+}
+
 /// The forecast of a disk.
 fn outlook(
     now: i64,
@@ -686,8 +709,10 @@ fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         "days": days, "tail": tail, "programs": programs, "before": looked["before"], "slowest": looked["slowest"], "errors": looked["errors"], "guests": guests, "addresses": looked["addresses"],
         "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,
         "all": times(store, "'all'", start)?,
-        "played": played(env, store, seen)?, "world": world(env, store, seen)?,
-        "lands": lands(env, store, seen)?, "unusual": unusual(env, store)?,
+        "played": played(env, store, seen)?,
+        // Countries over a day and a week: ten minutes old is as good.
+        "world": kept_for(env, store, "kept:world", 600, || world(env, store, seen))?,
+        "lands": kept_for(env, store, "kept:lands", 600, || lands(env, store, seen))?, "unusual": unusual(env, store)?,
         "logs": log.logs, "unread": log.unread, "unknown": log.unknown,
     }))
 }
@@ -708,16 +733,19 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
         &[],
         2,
     )?;
-    // Without the outer two percent on each side.
-    let usual = rows(
-        store,
-        "SELECT k, MIN(v), MAX(v), COUNT(*) FROM (
-             SELECT k, v, PERCENT_RANK() OVER (PARTITION BY k ORDER BY v) AS place
-             FROM sample WHERE t >= ?1 AND t % 300 < 60 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' AND k NOT LIKE 'p.%' AND k NOT LIKE 'h.%')
-         WHERE place BETWEEN 0.02 AND 0.98 GROUP BY k",
-        &[&(env.now - 7 * DAY)],
-        4,
-    )?;
+    // Without the outer two percent on each side. It is made of one value in
+    // five minutes, so it cannot change more often.
+    let usual = kept_for(env, store, "kept:usual", 300, || {
+        Ok(json!(rows(
+            store,
+            "SELECT k, MIN(v), MAX(v), COUNT(*) FROM (
+                 SELECT k, v, PERCENT_RANK() OVER (PARTITION BY k ORDER BY v) AS place
+                 FROM sample WHERE t >= ?1 AND t % 300 < 60 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' AND k NOT LIKE 'p.%' AND k NOT LIKE 'h.%')
+             WHERE place BETWEEN 0.02 AND 0.98 GROUP BY k",
+            &[&(env.now - 7 * DAY)],
+            4,
+        )?))
+    })?;
     Ok(json!({"start": start, "bin": 900, "series": series, "now": newest, "usual": usual}))
 }
 

@@ -10,7 +10,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-536 | Change | Web | Make the cockpit job of every minute cheaper (for example build the page data less often while nobody looks), after `sudo axiom web update` showed where the time goes (talk it over with the operator first). Done: the page only every 10 minutes while nobody looks. Left: keep what is finished in the expensive parts (traffic, databases, resources data). | 2026-12-28: 9.5 s and 7.2 s of processor time every minute on the server; counted as `axiom-tick`. | approved |
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 
