@@ -137,7 +137,11 @@ const seconds = n => {
   for (const r of live) {
     const i = Math.floor((r[0] - start) / step); if (i < 0 || i >= n) continue;
     COLUMNS.forEach((k, c) => { if (r[c + 1] !== null) line(avg, k)[i] = line(max, k)[i] = r[c + 1] });
-    for (const [name, of] of Object.entries(r[COLUMNS.length + 1] || {})) EACH.forEach((k, c) => { if (of[c] !== null) line(avg, `c.${k}:${name}`)[i] = of[c] });
+    for (const [name, of] of Object.entries(r[COLUMNS.length + 1] || {})) {
+      // "@name" is a service of the host, with processor and RAM.
+      const unit = name[0] === '@';
+      EACH.slice(0, unit ? 2 : EACH.length).forEach((k, c) => { if (of[c] !== null) line(avg, unit ? `u.${k}:${name.slice(1)}` : `c.${k}:${name}`)[i] = of[c] });
+    }
   }
   take(minute, avg, 'avg', minute); take(minute, max, 'max', minute);
   return { start, step, n, avg, max };
@@ -208,7 +212,7 @@ const middle = list => { const k = known(list); return k.length ? sum(k, x => x)
 
 // Containers or projects with their line of one kind, the largest first.
 const users = (v, k, group) => {
-  const of = new Map(), prefix = group === 'process' ? `p.${k}:` : group === 'host' ? `h.${k}:` : `c.${k}:`;
+  const of = new Map(), prefix = group === 'process' ? `p.${k}:` : group === 'host' ? `u.${k}:` : `c.${k}:`;
   for (const [key, line] of Object.entries(v.avg)) {
     if (!key.startsWith(prefix) || !known(line).length) continue;
     const container = key.slice(prefix.length), name = group === 'project' ? near.projects[container] || container : container, have = of.get(name);
@@ -386,8 +390,14 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const fill = (into, i, all) => {
     const host = areas.find(a => a.host && !a.dim)?.line[i];
     const rows = [...split.filter(x => fits(x.name, mode)).map(x => [x.name, x.line[i]]), ...(host ? [[null, host]] : [])].filter(x => x[1] !== null && x[1] !== undefined && x[1] > 0).sort((a, b) => b[1] - a[1]);
-    // The largest programs of the host, of each minute.
-    const programs = host && id !== 'swap' ? users(v, k, 'host').map(x => [x.name, x.line[i]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5) : [];
+    // What the host takes, service by service; what none of them does, is the
+    // kernel and what started and ended in between.
+    let services = [];
+    if (host && (k === 'cpu' || k === 'mem')) {
+      const list = users(v, k, 'host').map(x => [x.name, x.line[i]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+      const top = list.slice(0, 5), others = list.slice(5), left = host - sum(list, x => x[1]);
+      services = list.length ? [...top, ...(others.length ? [[tr`${others.length} more`, sum(others, x => x[1])]] : []), ...(left > 0 ? [[tr('Kernel and short-lived'), left]] : [])] : [];
+    }
     // Of the RAM of the server the share of the sum.
     const total = id === 'mem' ? v.avg['mem.all']?.[i] : null, added = sum(rows, x => x[1]);
     const li = (dot, name, x) => h('li', {}, h('i', dot ? { css: { background: dot } } : {}), h('span', {}, document.createTextNode(name)), h('em', {}, unit(x)));
@@ -397,8 +407,8 @@ const chart = (v, [id, title, unit, lines, top]) => {
       all ? h('div', { class: 'rtop' }, head, h('button', { class: 'rfull', 'data-k': 'shut:' + id, title: tr('Close'), 'aria-label': tr('Close'), on: { click: () => { pointed = ''; hold(null) } } }, '✕')) : head,
       h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, mode), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
       all && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
-      programs.length > 0 && h('b', {}, tr('Programs on the host')),
-      programs.length > 0 && h('ul', {}, programs.map(([name, x]) => li('', name, x))),
+      services.length > 0 && h('b', {}, tr('Services on the host')),
+      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name, x))),
     ].filter(Boolean));
   };
   // Where the finger went down: a drag sideways lists the moment, scrolling does not.

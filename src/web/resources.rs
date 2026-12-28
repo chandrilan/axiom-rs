@@ -13,8 +13,8 @@ use std::fs;
 const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
 /// Projects and databases have charts of their own.
-const LEFT_OUT: &str =
-    "k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'cpu:%' AND k NOT LIKE 'mem:%'";
+const LEFT_OUT: &str = "k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'cpu:%' AND k NOT LIKE 'mem:%'\
+     AND k NOT LIKE 'h.%'";
 
 /// Three significant digits are all a chart shows.
 fn short(value: f64) -> Value {
@@ -32,7 +32,7 @@ fn short(value: f64) -> Value {
 
 /// A container has one curve; the server also the highest value of each step.
 fn has_peak(key: &str) -> bool {
-    !key.starts_with("c.") && !key.starts_with("p.") && !key.starts_with("h.")
+    !key.starts_with("c.") && !key.starts_with("p.") && !key.starts_with("u.")
 }
 
 /// `count` steps of `step` seconds from `start` on: per key the average and

@@ -110,8 +110,14 @@ pub(super) fn rates(
     new: &BTreeMap<String, u64>,
     seconds: f64,
 ) -> Vec<(String, f64)> {
-    // A counter that is smaller now started again (boot).
-    let step = |key: &str| Some(real(new.get(key)?.checked_sub(*old.get(key)?)?));
+    // A counter that is smaller now started again (boot). A service that was
+    // not there before began at zero.
+    let units = old.keys().any(|k| k.starts_with("u."));
+    let step = |key: &str| {
+        let before = old.get(key).copied();
+        let before = before.or_else(|| (units && key.starts_with("u.")).then_some(0));
+        Some(real(new.get(key)?.checked_sub(before?)?))
+    };
     let mut found = Vec::new();
     if let (Some(all), Some(idle), Some(wait)) =
         (step("cpu.all"), step("cpu.idle"), step("cpu.wait"))
@@ -135,6 +141,11 @@ pub(super) fn rates(
         if let Some(value) = step(key) {
             if key.starts_with("c.cpu:") {
                 found.push((key.clone(), value / seconds / 10_000.0));
+            } else if key.starts_with("u.cpu:") {
+                let percent = value / seconds / 10_000.0;
+                if percent >= UNIT_LEAST.0 {
+                    found.push((key.clone(), percent));
+                }
             } else if key.starts_with("c.io:") || key.starts_with("c.net:") {
                 found.push((key.clone(), value / seconds));
             } else if key.starts_with("psi.") {
@@ -454,12 +465,10 @@ const TOP: usize = 5;
 /// bytes.
 type Programs = BTreeMap<String, (u64, u64)>;
 
-/// What every program uses, and of that what runs on the host itself, outside
-/// every group in `containers` (V-403). Only the name the kernel holds, never
-/// the arguments.
-pub fn programs(root: &Path, containers: &[String]) -> (Programs, Programs) {
+/// What every program uses. Only the name the kernel holds, never the
+/// arguments.
+pub fn programs(root: &Path) -> Programs {
     let mut found = Programs::new();
-    let mut host = Programs::new();
     for entry in fs::read_dir(root.join("proc"))
         .into_iter()
         .flatten()
@@ -495,40 +504,85 @@ pub fn programs(root: &Path, containers: &[String]) -> (Programs, Programs) {
             .unwrap_or(0);
         // A number at the end says which of the same worker it is.
         let name = name.split('/').next().unwrap_or(name).to_owned();
-        let group = text(&entry.path().join("cgroup"));
-        let group = group.lines().find_map(|l| l.strip_prefix("0::/"));
-        let inside = group.is_some_and(|g| {
-            containers.iter().any(|c| {
-                g.strip_prefix(c)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            })
-        });
-        let add = |into: &mut Programs| {
-            let of = into.entry(name.clone()).or_default();
-            of.0 += ticks(11) + ticks(12);
-            of.1 += memory * 1024;
-        };
-        add(&mut found);
-        if !inside {
-            add(&mut host);
-        }
+        let of = found.entry(name).or_default();
+        of.0 += ticks(11) + ticks(12);
+        of.1 += memory * 1024;
     }
-    (found, host)
+    found
 }
 
-/// The cgroups of the running containers, as `/proc/PID/cgroup` names them.
-fn groups(root: &Path, found: &Found) -> Vec<String> {
-    found
-        .details
-        .values()
-        .filter(|d| d.pid > 0)
-        .filter_map(|d| {
-            let groups = text(&root.join(format!("proc/{}/cgroup", d.pid)));
-            let group = groups.lines().find_map(|l| l.strip_prefix("0::/"))?;
-            (!group.is_empty()).then(|| group.to_owned())
-        })
+/// A service or session of the host under `dir` with its cgroup, containers
+/// left out: a slice is looked into, everything else counts as a whole.
+fn units_in(dir: &Path, found: &mut Vec<(String, std::path::PathBuf)>) {
+    for entry in fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(std::result::Result::ok)
+    {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // The containers of both cgroup drivers of Docker.
+        let container = name.starts_with("docker-") && name.strip_suffix(".scope").is_some();
+        if name == "docker" || container {
+            continue;
+        }
+        if name.strip_suffix(".slice").is_some() && name != "user.slice" {
+            units_in(&entry.path(), found);
+            continue;
+        }
+        found.push((unit_name(&name), entry.path()));
+    }
+}
+
+/// The name of a unit as the page shows it: without its kind, and units that
+/// are started anew each time under one name.
+fn unit_name(unit: &str) -> String {
+    let name = unit
+        .strip_suffix(".service")
+        .or_else(|| unit.strip_suffix(".scope"))
+        .unwrap_or(unit);
+    match name {
+        "init" => return "systemd".to_owned(),
+        "user.slice" => return "user sessions".to_owned(),
+        _ if name.starts_with("run-") => return "systemd-run".to_owned(),
+        _ => {}
+    }
+    let name = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    name.trim_end_matches(['-', '@'])
+        .chars()
+        .filter(|c| !matches!(c, ',' | ';' | '='))
         .collect()
 }
+
+/// The processor time and memory of every service of the host (V-524), from
+/// its cgroup: nothing is missed that started and ended within it. Counters
+/// (`u.cpu:`) go to `counters`, the memory of now is returned.
+pub(super) fn units(root: &Path, counters: &mut BTreeMap<String, u64>) -> Vec<(String, f64)> {
+    let mut found = Vec::new();
+    units_in(&root.join("sys/fs/cgroup"), &mut found);
+    let mut memory: BTreeMap<String, u64> = BTreeMap::new();
+    for (name, group) in found {
+        let field = |file: &str, key: &str| {
+            text(&group.join(file))
+                .lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        };
+        if let Some(used) = field("cpu.stat", "usage_usec") {
+            *counters.entry(format!("u.cpu:{name}")).or_default() += used;
+        }
+        if let Ok(used) = text(&group.join("memory.current")).trim().parse::<u64>() {
+            let idle = field("memory.stat", "inactive_file").unwrap_or(0);
+            *memory.entry(format!("u.mem:{name}")).or_default() += used.saturating_sub(idle);
+        }
+    }
+    memory.into_iter().map(|(k, v)| (k, real(v))).collect()
+}
+
+/// So little is not worth a line: percent of one core, and bytes of memory.
+pub(super) const UNIT_LEAST: (f64, f64) = (0.05, 10_485_760.0);
 
 /// The largest of the programs of this minute.
 fn top(mut list: Vec<(String, f64)>) -> impl Iterator<Item = (String, f64)> {
@@ -574,18 +628,20 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         .filter(|(_, d)| d.pid > 0)
         .map(|(n, d)| (n.as_str(), d.pid, d.host_network));
     values.extend(containers(root, running, &mut new));
-    // `p.` is every program, `h.` only those outside the containers.
-    let (all, host) = programs(root, &groups(root, found));
-    let kinds = [("p", "proc.", all), ("h", "host.", host)];
-    for (kind, counter, programs) in &kinds {
-        let memory = programs
-            .iter()
-            .map(|(n, (_, m))| (format!("{kind}.mem:{n}"), real(*m)));
-        values.extend(top(memory.collect()));
-        for (name, (ticks, _)) in programs {
-            new.insert(format!("{counter}{name}"), *ticks);
-        }
+    // `p.` is every program, `u.` the services of the host.
+    let all = programs(root);
+    let memory_of = all
+        .iter()
+        .map(|(n, (_, m))| (format!("p.mem:{n}"), real(*m)));
+    values.extend(top(memory_of.collect()));
+    for (name, (ticks, _)) in &all {
+        new.insert(format!("proc.{name}"), *ticks);
     }
+    values.extend(
+        units(root, &mut new)
+            .into_iter()
+            .filter(|(_, v)| *v >= UNIT_LEAST.1),
+    );
     if let Some((time, old)) = store
         .get("counters")
         .and_then(|t| serde_json::from_str::<(i64, BTreeMap<String, u64>)>(&t).ok())
@@ -595,14 +651,12 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         values.extend(rates(&old, &new, f64::from(seconds)));
         // Percent of one core; a program whose processes ended counts less
         // than before and is left out.
-        for (kind, counter, _) in &kinds {
-            let busy = new.iter().filter_map(|(k, v)| {
-                let name = k.strip_prefix(counter)?;
-                let ran = v.checked_sub(*old.get(k)?)?;
-                Some((format!("{kind}.cpu:{name}"), real(ran) / f64::from(seconds)))
-            });
-            values.extend(top(busy.collect()));
-        }
+        let busy = new.iter().filter_map(|(k, v)| {
+            let name = k.strip_prefix("proc.")?;
+            let ran = v.checked_sub(*old.get(k)?)?;
+            Some((format!("p.cpu:{name}"), real(ran) / f64::from(seconds)))
+        });
+        values.extend(top(busy.collect()));
     }
     store.put(
         "counters",
@@ -718,19 +772,42 @@ mod tests {
             )
             .unwrap();
         }
-        fs::write(
-            dir.path().join("proc/1/cgroup"),
-            "0::/system.slice/docker-a.scope\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("proc/2/cgroup"),
-            "0::/system.slice/nginx.service\n",
-        )
-        .unwrap();
-        let (found, host) = programs(dir.path(), &["system.slice/docker-a.scope".to_owned()]);
-        assert_eq!(host["nginx"], (8, 204_800));
+        let found = programs(dir.path());
         assert_eq!(found["nginx"], (14, 307_200));
         assert_eq!(found["a b)"], (2, 0));
+    }
+
+    #[test]
+    fn services_of_the_host_are_counted_from_their_cgroups_without_containers() {
+        let bench = crate::testing::Bench::new();
+        let put = |group: &str, used: u64| {
+            let dir = format!("sys/fs/cgroup/{group}");
+            bench.write(&format!("{dir}/cpu.stat"), &format!("usage_usec {used}\n"));
+            bench.write(&format!("{dir}/memory.current"), "3000\n");
+            bench.write(&format!("{dir}/memory.stat"), "inactive_file 1000\n");
+        };
+        put("init.scope", 5);
+        put("system.slice/containerd.service", 10);
+        put("system.slice/docker-ab.scope", 99);
+        put("system.slice/system-getty.slice/getty@tty1.service", 2);
+        put("system.slice/axiom-cockpit-job-1798000000.service", 3);
+        put("user.slice", 7);
+        let mut counters = BTreeMap::new();
+        let memory = units(bench.paths.root(), &mut counters);
+        assert_eq!(
+            counters.keys().collect::<Vec<_>>(),
+            [
+                "u.cpu:axiom-cockpit-job",
+                "u.cpu:containerd",
+                "u.cpu:getty@tty",
+                "u.cpu:systemd",
+                "u.cpu:user sessions",
+            ]
+        );
+        assert_eq!(memory.len(), 5);
+        // A service that began between two readings counts from zero.
+        let old = BTreeMap::from([("u.cpu:containerd".to_owned(), 0)]);
+        let new = BTreeMap::from([("u.cpu:monitor".to_owned(), 600_000)]);
+        assert_eq!(rates(&old, &new, 60.0), [("u.cpu:monitor".to_owned(), 1.0)]);
     }
 }

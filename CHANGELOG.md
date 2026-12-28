@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Cockpit:** what the host takes is listed by systemd service, measured from its cgroup every 5 s, with "Kernel and short-lived" for the rest, so that it adds up to "Host" (V-524, V-522).
+
 ### Fixed
 
 - **Cockpit:** the question mark and the full screen button of a chart are squares of the same size (V-525).

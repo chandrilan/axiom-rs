@@ -6,7 +6,7 @@ use super::sample;
 use crate::error::Result;
 use crate::paths::Paths;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
@@ -103,7 +103,8 @@ impl Seconds {
         let running = containers
             .iter()
             .map(|(n, (pid, host))| (n.as_str(), *pid, *host));
-        let held = sample::containers(root, running, &mut new);
+        let mut held = sample::containers(root, running, &mut new);
+        held.extend(sample::units(root, &mut new));
         let before = self.last.replace((now, new));
         let (Some((at, old)), Some((_, new))) = (before, self.last.as_ref()) else {
             return Ok(());
@@ -147,6 +148,25 @@ impl Seconds {
                 }
             }
             each.insert(name.clone(), json!(of));
+        }
+        // The services of the host follow as `@name=cpu;mem`.
+        let units: BTreeSet<&str> = values
+            .keys()
+            .filter_map(|k| {
+                k.strip_prefix("u.cpu:")
+                    .or_else(|| k.strip_prefix("u.mem:"))
+            })
+            .collect();
+        for name in units {
+            let cpu = values.get(&format!("u.cpu:{name}")).copied();
+            let mem = values.get(&format!("u.mem:{name}")).copied();
+            if cpu.is_none() && mem.is_none_or(|m| m < sample::UNIT_LEAST.1) {
+                continue;
+            }
+            let of = [cpu.map(tenth), mem.map(tenth)];
+            let text = of.map(|v| v.map_or(String::new(), |v| v.to_string()));
+            let _ = write!(line, ",@{name}={}", text.join(";"));
+            each.insert(format!("@{name}"), json!(of));
         }
         newest.push(Value::Object(each));
         self.newest = newest;
@@ -256,10 +276,14 @@ fn steps<'a>(lines: impl Iterator<Item = &'a str>, now: i64, step: i64, count: u
         };
         for (column, field) in fields.enumerate() {
             if let Some((name, values)) = field.split_once('=') {
-                for (kind, value) in PER_CONTAINER.iter().zip(values.split(';')) {
+                let (prefix, name, kinds): (_, _, &[&str]) = match name.strip_prefix('@') {
+                    Some(unit) => ("u", unit, &PER_CONTAINER[..2]),
+                    None => ("c", name, &PER_CONTAINER),
+                };
+                for (kind, value) in kinds.iter().zip(values.split(';')) {
                     if !value.is_empty() {
                         containers
-                            .entry(format!("c.{kind}:{name}"))
+                            .entry(format!("{prefix}.{kind}:{name}"))
                             .or_insert_with(|| Line::new(count))
                             .add(at, value);
                     }
@@ -311,6 +335,14 @@ mod tests {
         assert_eq!(seconds.newest[12]["app"][1], json!(2048.0));
         assert_eq!(seconds.due(1009).unwrap()["avg"]["c.mem:app"][719], 2048.0);
         assert!(seconds.due(1010).is_none());
+        let host = steps(
+            ["1001,1,,,,,,,,,,,@docker=2.5;100"].into_iter(),
+            1009,
+            10,
+            1,
+        );
+        assert_eq!(host["avg"]["u.cpu:docker"], json!([2.5]));
+        assert_eq!(host["avg"]["u.mem:docker"], json!([100.0]));
         // Lines of older versions have six columns and no containers.
         let old = steps(["1001,1,2,3,4,5,6"].into_iter(), 1009, 10, 1);
         assert_eq!(old["avg"]["load"], json!([6.0]));
