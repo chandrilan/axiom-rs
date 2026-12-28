@@ -4,9 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.37.0 (2026-12-28)
+
 ### Before the update
 
-- Nothing to do. `[updates] ignore_units` is gone; `axiom setup` / `config sync` takes it out of `config.toml` (the file before is kept).
+- Nothing to do. `axiom setup` / `config sync` takes the removed `[updates] ignore_units` out of `config.toml` and orders the file by topic; the files before are kept.
 
 ### New
 

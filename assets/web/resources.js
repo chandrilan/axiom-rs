@@ -52,7 +52,7 @@ const HELP = {
   swap: 'RAM contents moved out to disk. A little is normal; if it grows and waiting for RAM rises, there is too little RAM.',
   load: 'How many tasks run or wait for a core or a disk, on average. Above the number of cores, tasks queue up.',
   disk: 'What all disks together read and write per second.',
-  volio: 'What each disk reads and writes per second, and below it in all since the start of the server. For a mirror both disks count: a write goes to both.',
+  volio: 'What each disk reads and writes per second; behind "Details" also how much in all since the start of the server. For a mirror both disks count: a write goes to both.',
   use: 'How full each disk is.',
   busy: 'The share of the time in which a disk had something to read or write. Near 100 % it is the bottleneck. Of a mirror the busier disk counts.',
   iotime: 'The time all reads and writes took together, against the time that passed. Above 100 % several ran at once.',
@@ -278,7 +278,7 @@ const times = (v, count) => {
 // What a split chart adds up, where the server has two lines.
 const BOTH = { disk: 'Read and written together', net: 'Received and sent together' };
 
-const chart = (v, [id, title, unit, lines, top]) => {
+const chart = (v, [id, title, unit, lines, top], large) => {
   if (typeof lines === 'string') {
     const all = Object.keys(v.avg).filter(k => k.startsWith(lines) && k !== 'temp.cpu' && k !== 'temp.disk').sort();
     lines = all.map(k => [k, k.slice(lines.length), colour(k)]);
@@ -333,10 +333,10 @@ const chart = (v, [id, title, unit, lines, top]) => {
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
   // Of the disks a table (a line each, read and written beside each other).
   const disks = () => {
-    const cell = new Map(shown.map(l => { const value = h('em', {}); values.push(value); return [l[0], h('td', {}, h('i', { css: { background: tone(l[2]) } }), value, near?.boot?.[l[0]] !== undefined && h('small', {}, tr`${size(near.boot[l[0]])} in all`))] }));
+    const cell = new Map(shown.map(l => { const value = h('em', {}); values.push(value); return [l[0], h('td', {}, h('i', { css: { background: tone(l[2]) } }), value, large && near?.boot?.[l[0]] !== undefined && h('small', {}, tr`${size(near.boot[l[0]])} in all`))] }));
     return h('table', { class: 'dlegend' }, h('tr', {}, ['Disk', 'Read', 'Written'].map(x => h('th', {}, tr(x)))),
       [['system', 'System disk'], ['data', 'Data disk'], ['backup', 'Backup disk']].filter(([d]) => cell.has('vol.read.' + d) || cell.has('vol.write.' + d)).map(([d, name]) => h('tr', {}, h('th', {}, tr(name)), cell.get('vol.read.' + d) || h('td'), cell.get('vol.write.' + d) || h('td'))),
-      near?.boot && h('caption', {}, tr('Small below: moved since the start of the server, not how full the disk is')));
+      large && near?.boot && h('caption', {}, tr('Small below: moved since the start of the server, not how full the disk is')));
   };
   const legend = !single && !areas.length && id === 'volio' ? disks() : !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
@@ -539,7 +539,7 @@ const paint = () => {
     });
   put('rescharts', kids.filter(Boolean), h('button', { class: 'rswitch', 'data-every': '', 'data-k': 'every' }, tr(every_chart ? 'Only the main charts' : 'All charts at once')));
   // The charts shown large are drawn a second time.
-  const dialog = $('bigdlg'), large = dialog.open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c)).filter(Boolean) : [];
+  const dialog = $('bigdlg'), large = dialog.open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c, true)).filter(Boolean) : [];
   if (dialog.open) {
     chips('bigrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0 });
     $('bigtwo').hidden = !!detail;
