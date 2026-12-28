@@ -707,6 +707,9 @@ fn the_result_of_the_pi_is_kept_and_nothing_else_gets_through() {
         (NOW, Some(60), Some(17))
     );
     assert_eq!((found.bytes, found.disk), (Some(5), Some(40)));
+    tell("status=ok seconds=60 disk=40 used=400 free=600").unwrap();
+    let found = PullResult::read(&rig.bench.paths).unwrap();
+    assert_eq!((found.used, found.free), (Some(400), Some(600)));
     let reason = plain_reason("the connection broke (rsync status 12).\n<b>$x");
     tell(&format!("status=failed count=1 reason={reason}")).unwrap();
     let found = PullResult::read(&rig.bench.paths).unwrap();

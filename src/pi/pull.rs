@@ -30,6 +30,10 @@ const REFUSED: &str = "offsite transfer refused: ";
 /// rsync statuses that mean "the connection broke" (protocol error, timeout,
 /// connection timeout, ssh status 255).
 const CONNECTION_STATUSES: [i32; 4] = [12, 30, 35, 255];
+/// A failed update is tried again after this long, and reported from this
+/// many tries on.
+const UPDATE_AGAIN: i64 = 3600;
+const UPDATE_WARN: i64 = 3;
 /// So many failed pulls in a row over so many seconds are an alert (V-188,
 /// V-360). Less is normal: the router reconnects every morning, and the next
 /// start is minutes away. A little under half an hour, because the starts are
@@ -487,38 +491,69 @@ impl Pi<'_> {
         })
     }
 
-    /// V-427: the server runs a newer AXIOM, so this one updates itself:
-    /// the signed release, taken back by itself if it fails the self test.
-    /// Once in six hours at most for one version.
+    /// V-427: the server runs a newer AXIOM, so this one updates itself to
+    /// exactly that version: the signed release, taken back by itself if it
+    /// fails the self test. A failed try is repeated after an hour and
+    /// reported from the third on, then once a day. An update whose `setup`
+    /// did not finish is set up again, although the version is already right.
     fn follow(&self, server: Option<crate::selfupdate::Version>) {
-        let own = crate::selfupdate::Version::parse(env!("CARGO_PKG_VERSION"));
-        let Some(server) = server.filter(|server| own.is_some_and(|own| *server > own)) else {
+        let Some(own) = crate::selfupdate::Version::parse(env!("CARGO_PKG_VERSION")) else {
             return;
         };
         let file = self.at("var/lib/offsite-pull/self-update");
-        let now = (self.clock)();
         let text = std::fs::read_to_string(&file).unwrap_or_default();
-        let tried = text.split_once(' ').is_some_and(|(version, at)| {
-            version == server.to_string()
-                && at.trim().parse::<i64>().is_ok_and(|at| now - at < 6 * 3600)
-        });
-        let noted = || {
-            file.parent()
-                .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-                && std::fs::write(&file, format!("{server} {now}\n")).is_ok()
+        let mut words = text.split_whitespace();
+        let noted = words.next().and_then(crate::selfupdate::Version::parse);
+        let number = |word: Option<&str>| word.and_then(|w| w.parse::<i64>().ok()).unwrap_or(0);
+        let (at, tries) = (number(words.next()), number(words.next()));
+        let done = words.next() == Some("done");
+        let unfinished = noted == Some(own) && !done;
+        let Some(target) = server
+            .filter(|server| *server > own)
+            .or(unfinished.then_some(own))
+        else {
+            return;
         };
-        // Without the note it could be tried every five minutes.
-        if tried || !noted() {
+        let now = (self.clock)();
+        let same = noted == Some(target);
+        if same && (0..UPDATE_AGAIN).contains(&(now - at)) {
             return;
         }
-        (self.say)(&format!(
-            "offsite-pull: the server runs AXIOM {server}; updating this machine."
-        ));
-        if !self
-            .run("axiom", &["self-update"], 900)
+        let tries = if same { tries + 1 } else { 1 };
+        // Without the note it could be tried every five minutes.
+        let kept = file
+            .parent()
+            .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+            && std::fs::write(&file, format!("{target} {now} {tries}\n")).is_ok();
+        if !kept {
+            return;
+        }
+        let version = target.to_string();
+        let args: &[&str] = if target == own {
+            (self.say)(&format!(
+                "offsite-pull: the update to AXIOM {version} was not finished; running setup."
+            ));
+            &["setup"]
+        } else {
+            (self.say)(&format!(
+                "offsite-pull: the server runs AXIOM {version}; updating this machine."
+            ));
+            &["self-update", "--version", &version]
+        };
+        if self
+            .run("axiom", args, 900)
             .is_some_and(|out| out.success())
         {
-            (self.say)("offsite-pull: the update did not happen; it is tried again in six hours.");
+            // Kept, so it is not run again at the next start.
+            let _ = std::fs::write(&file, format!("{target} {now} 0 done\n"));
+            return;
+        }
+        (self.say)("offsite-pull: the update did not happen; it is tried again in an hour.");
+        if tries >= UPDATE_WARN && (tries - UPDATE_WARN) % 24 == 0 {
+            let message = format!(
+                "⚠️ AXIOM update of the Pi FAILED\nThe server runs {version}; {tries} tries did not bring this machine there.\nNext: tried again every hour; look with 'sudo axiom self-update --version {version}'."
+            );
+            self.deliver(&message, "update-undelivered", 1);
         }
     }
 
@@ -1121,9 +1156,10 @@ impl Pi<'_> {
         if let Some(bytes) = bytes {
             let _ = write!(result, " bytes={bytes}");
         }
-        if let Some((used, total)) = self.disk_usage() {
+        if let Some((used, total, free)) = self.disk_space() {
             let percent = (used * 100).checked_div(total).unwrap_or(0);
-            let _ = write!(result, " disk={percent}");
+            // The server keeps the bytes for its forecast.
+            let _ = write!(result, " disk={percent} used={used} free={free}");
         }
         self.tell_server(&result);
         self.recovered(Some(&name));

@@ -294,6 +294,8 @@ impl Fetch for GithubFetch {
 pub enum Mode {
     /// Install the newest release if there is one.
     Update,
+    /// Install exactly this release if it is newer (the Pi follows the server).
+    To(Version),
     /// Only say whether a newer release exists.
     Check,
     /// Build from the source and install the result.
@@ -359,11 +361,15 @@ impl SelfUpdate<'_> {
                 let candidate = self.build()?;
                 self.install_candidate(&candidate, None, out)
             }
-            Mode::Update => {
+            Mode::Update | Mode::To(_) => {
                 if !self.is_installed_binary() {
                     return self.install_self(out);
                 }
-                match self.newer()? {
+                let found = match mode {
+                    Mode::To(version) => self.tagged(version)?,
+                    _ => self.newer()?,
+                };
+                match found {
                     None => {
                         let _ = writeln!(out, "axiom {} is up to date.", self.current);
                         Ok(())
@@ -410,12 +416,33 @@ impl SelfUpdate<'_> {
     }
 
     fn latest(&self) -> Result<Release> {
-        let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
+        self.release(&format!(
+            "https://api.github.com/repos/{REPOSITORY}/releases/latest"
+        ))
+    }
+
+    fn release(&self, url: &str) -> Result<Release> {
         let body = self
             .fetch
-            .get(&url, "application/vnd.github+json", MAX_TEXT)
+            .get(url, "application/vnd.github+json", MAX_TEXT)
             .map_err(|e| Error::failure(format!("Cannot read the release information: {e}.")))?;
         parse_release(&String::from_utf8_lossy(&body), &self.arch)
+    }
+
+    /// The release of exactly `version`; `None` if it is not newer.
+    fn tagged(&self, version: Version) -> Result<Option<Release>> {
+        if version <= self.current {
+            return Ok(None);
+        }
+        let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/tags/v{version}");
+        let release = self.release(&url)?;
+        if release.version != version {
+            return Err(Error::failure(format!(
+                "Asked for release {version}, got {}.",
+                release.version
+            )));
+        }
+        Ok(Some(release))
     }
 
     fn newer(&self) -> Result<Option<Release>> {

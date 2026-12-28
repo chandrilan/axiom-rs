@@ -216,13 +216,19 @@ impl<'a> Pi<'a> {
 
     /// Used and total bytes of the backup disk.
     pub fn disk_usage(&self) -> Option<(u64, u64)> {
+        self.disk_space().map(|(used, total, _)| (used, total))
+    }
+
+    /// Used, size and free bytes of the backup disk.
+    pub fn disk_space(&self) -> Option<(u64, u64, u64)> {
         let mount = self.mount().display().to_string();
         let text = self.text("df", &["-P", "-B1", "--", &mount], 30)?;
         let line = text.lines().last()?;
         let fields: Vec<&str> = line.split_whitespace().collect();
         let total: u64 = fields.get(1)?.parse().ok()?;
         let used: u64 = fields.get(2)?.parse().ok()?;
-        Some((used, total))
+        let free: u64 = fields.get(3)?.parse().ok()?;
+        Some((used, total, free))
     }
 
     /// `used of total (percent)` of the backup disk.

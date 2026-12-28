@@ -192,6 +192,7 @@ fn rsync_statistics_are_read_with_thousands_separators() {
 // ---- a whole pull against a simulated disk and server ----
 
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)]
 struct Plan0 {
     rsync_exit: i32,
     /// What the server says instead of serving.
@@ -204,6 +205,8 @@ struct Plan0 {
     without: Option<&'static str>,
     /// Up to 0.15.0: takes the version, answers nothing.
     old_server: bool,
+    /// The update of this machine does not get through.
+    update_fails: bool,
 }
 
 struct Sim {
@@ -268,10 +271,11 @@ impl Runner for Sim {
                 }
                 Ok(Output::exited(plan.rsync_exit, STATS, ""))
             }
-            ("axiom", ["self-update"]) => {
+            ("axiom", ["self-update", "--version", _] | ["setup"]) => {
                 self.updated
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                Ok(Output::exited(0, "", ""))
+                let fails = self.plan.lock().unwrap().update_fails;
+                Ok(Output::exited(i32::from(fails), "", ""))
             }
             ("ssh", args)
                 if args
@@ -361,6 +365,7 @@ fn rig() -> Rig {
         rsync_exit: 0,
         refusal: None,
         paused: false,
+        update_fails: false,
         state: None,
         old_server: false,
         manifest: Some(manifest(
@@ -457,7 +462,9 @@ fn a_good_pull_snapshots_prunes_and_reports_success() {
     assert_eq!(rig.pull(), 0);
     assert_eq!(
         rig.sim.told.lock().unwrap().as_slice(),
-        ["axiom-result status=ok snapshot=2026-12-12_1001 seconds=0 kept=9 bytes=1572864 disk=40"]
+        [
+            "axiom-result status=ok snapshot=2026-12-12_1001 seconds=0 kept=9 bytes=1572864 disk=40 used=400000000000 free=600000000000"
+        ]
     );
     // Good news is a line in the nightly message of the server (V-189).
     assert!(rig.sent.lock().unwrap().is_empty());
@@ -1026,4 +1033,38 @@ fn a_newer_server_makes_the_pi_update_itself_once() {
     rig.sim.plan.lock().unwrap().state = Some("busy=yes backup=1000 version=0.1.0\n");
     assert_eq!(rig.pull(), 0);
     assert_eq!(updates(), 1);
+}
+
+#[test]
+fn a_failed_update_is_tried_hourly_reported_and_its_setup_finished_later() {
+    let rig = rig();
+    {
+        let mut plan = rig.sim.plan.lock().unwrap();
+        plan.state = Some("busy=yes backup=1000 version=999.0.0\n");
+        plan.update_fails = true;
+    }
+    let updates = || rig.sim.updated.load(std::sync::atomic::Ordering::SeqCst);
+    let alerts = || rig.sent.lock().unwrap().len();
+    for hour in 0..3 {
+        assert_eq!(rig.pull_at(NOW + hour * 3600), 0);
+        assert_eq!(rig.pull_at(NOW + hour * 3600 + 300), 0);
+    }
+    assert_eq!(
+        (updates(), alerts()),
+        (3, 1),
+        "reported from the third try on"
+    );
+    // The new version is there, but its setup did not get through.
+    let note = rig.sim.root.join("var/lib/offsite-pull/self-update");
+    std::fs::write(&note, format!("{} {NOW} 1\n", env!("CARGO_PKG_VERSION"))).unwrap();
+    {
+        let mut plan = rig.sim.plan.lock().unwrap();
+        plan.state = Some("busy=yes backup=1000 version=0.1.0\n");
+        plan.update_fails = false;
+    }
+    assert_eq!(rig.pull_at(NOW + 4 * 3600), 0);
+    assert_eq!(updates(), 4);
+    assert!(std::fs::read_to_string(&note).unwrap().ends_with("done\n"));
+    assert_eq!(rig.pull_at(NOW + 9 * 3600), 0);
+    assert_eq!(updates(), 4, "a finished update is left alone");
 }

@@ -1063,6 +1063,9 @@ pub struct PullResult {
     pub kept: Option<u64>,
     /// How full the disk of the Pi is, in percent.
     pub disk: Option<u64>,
+    /// Bytes used and free on the disk of the Pi.
+    pub used: Option<u64>,
+    pub free: Option<u64>,
     pub reason: String,
 }
 
@@ -1105,6 +1108,8 @@ impl PullResult {
                 "bytes" => found.bytes = number()?,
                 "kept" => found.kept = number()?,
                 "disk" => found.disk = number()?,
+                "used" => found.used = number()?,
+                "free" => found.free = number()?,
                 "status" => return None,
                 // A newer Pi may say more.
                 _ => {}
@@ -1120,6 +1125,8 @@ impl PullResult {
             ("bytes", self.bytes),
             ("kept", self.kept),
             ("disk", self.disk),
+            ("used", self.used),
+            ("free", self.free),
         ] {
             if let Some(value) = value {
                 let _ = writeln!(body, "{key}={value}");
@@ -1142,6 +1149,8 @@ impl PullResult {
             bytes: number("bytes"),
             kept: number("kept"),
             disk: number("disk"),
+            used: number("used"),
+            free: number("free"),
             reason: value("reason").unwrap_or_default(),
         })
     }
@@ -1217,6 +1226,13 @@ impl Offsite<'_> {
         let result = PullResult::parse(text, (self.clock)())
             .ok_or_else(|| Error::usage("The result of the Pi is not a result."))?;
         result.write(self.env.paths)?;
+        if let (Some(used), Some(free)) = (result.used, result.free) {
+            // Like the server's own disks, so the same forecast reads it.
+            self.history(
+                &[("p", json!("pi")), ("u", json!(used)), ("f", json!(free))],
+                "mnt",
+            );
+        }
         self.env.logger.info(&format!(
             "The Pi reports its pull: {}{}{}.",
             result.status,

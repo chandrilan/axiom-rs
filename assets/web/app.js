@@ -36,7 +36,7 @@ const stamp = t => (D.at - t < 64800 && t <= D.at ? '' : date(t) + ', ') + clock
 const long = x => x >= 172800 ? tr`${Math.round(x / 86400)} days` : x >= 7200 ? Math.round(x / 3600) + ' h' : x >= 120 ? Math.round(x / 60) + ' min' : Math.round(x) + ' s';
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
 const middle = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
-const NAMES = { 'nextcloud-aio': 'Nextcloud', mas: 'MAS', searxng: 'SearXNG', mariadb: 'MariaDB', postgres: 'PostgreSQL', wordpress: 'WordPress', system: 'System disk', data: 'Data disk', backup: 'Backup disk', pi: 'Second copy', net: 'Internet', home: 'At home', self: 'Server itself' };
+const NAMES = { 'nextcloud-aio': 'Nextcloud', mas: 'MAS', searxng: 'SearXNG', mariadb: 'MariaDB', postgres: 'PostgreSQL', wordpress: 'WordPress', system: 'System disk', data: 'Data disk', backup: 'Backup disk', pi: 'Second copy', 'pi-disk': 'Backup disk of the Pi', net: 'Internet', home: 'At home', self: 'Server itself' };
 const nice = id => id.endsWith('/db') ? tr`${nice(id.slice(0, -3))} DB` : (NAMES[id] && tr(NAMES[id])) || id.split('-').map(w => NAMES[w] || w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 const SRC = { server: 'Server itself', home: 'At home', device: 'Named devices', browser: 'Outside: browsers', app: 'Outside: apps', other: 'Outside: other programs', matrix: 'Matrix federation', bot: 'Bots', scanner: 'Attack attempts' };
 const WHY = {
@@ -134,7 +134,7 @@ AX.disks = (io, at) => {
   for (const n of N) if (n.part) { n.sub = diskSub(n.part); const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"] em`); if (e) e.textContent = n.sub }
   if (view === 'live' && N.find(n => n.id === sel)?.part) panel();
 };
-const GROW = { system: 'root', data: 'raid', backup: 'backup' };
+const GROW = { system: 'root', data: 'raid', backup: 'backup', 'pi-disk': 'pi' };
 const lastUse = id => { const g = D.growth[GROW[id]]; return g?.length ? g.at(-1)[1] / 10 : null };
 const problems = () => D.problems.filter(p => !p.key.startsWith('versions:'));
 const shape = () => {
@@ -153,7 +153,7 @@ const shape = () => {
     // Databases a project brings itself get a node of their own.
     if (own.length) { const id = x.id + '/db'; N.push({ id, inner: x.id, zone: 'db', kind: 'db', containers: own, state: stateOf(own), sub: [...new Set(own.map(c => (['Postgres', 'MariaDB', 'MySQL', 'Valkey', 'Redis', 'Mongo', 'Memcached'].find(k => c.image.toLowerCase().includes(k.toLowerCase())) || 'DB')))].join(' + ') }); L.push([x.id, id, 'needs']); disk(id, own) }
   }
-  for (const d of D.disks) N.push({ id: d.id, zone: 'disk', kind: 'disk', disk: d, state: d.all ? (d.used / d.all > .9 ? 'part' : 'up') : 'unknown', sub: d.all ? tr`${Math.round(d.used / d.all * 100)} % used` : lastUse(d.id) !== null ? tr`${Math.round(lastUse(d.id))} % last night` : 'not mounted' });
+  for (const d of D.disks.filter(d => d.id !== 'pi-disk')) N.push({ id: d.id, zone: 'disk', kind: 'disk', disk: d, state: d.all ? (d.used / d.all > .9 ? 'part' : 'up') : 'unknown', sub: d.all ? tr`${Math.round(d.used / d.all * 100)} % used` : lastUse(d.id) !== null ? tr`${Math.round(lastUse(d.id))} % last night` : 'not mounted' });
   // A mirror: the ways to its volume run apart into its disks, which are
   // bound to each other.
   for (const r of D.raid) {
@@ -609,7 +609,7 @@ const storage = () => {
     fold('ways:' + d.id, 'ways', tr('Compare the ways'), compare(d),
       h('p', { class: 'dim' }, tr('"Missed by": how far off the replayed forecasts for 7 and 30 days were, on average; too little growth counts double, so a careful way scores better than one that only hits the middle. "Held": how often the disk did not grow more than the careful bound said.'))),
   ];
-  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + ', ' + forecast(d) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : ''), d.ways && h('small', { class: 'way' }, tr`Forecast: ${tr(WAYS[d.ways.all[d.ways.used].method])}`)), ways(d), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
+  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + (d.told ? ' (' + tr`as of ${date(d.told)}` + ')' : '') + ', ' + forecast(d) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : ''), d.ways && h('small', { class: 'way' }, tr`Forecast: ${tr(WAYS[d.ways.all[d.ways.used].method])}`)), ways(d), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
   for (const c of document.querySelectorAll('.chart')) {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }

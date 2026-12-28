@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Backup disk of the Pi:** the Pi tells the server how much is used and free after each new copy. "Storage" shows it with the same forecast as the other disks, and the night warns before it is full. Needs this version on both machines; the line appears after the first new copy.
+- **The Pi follows the server more reliably:** it installs exactly the server's version (`axiom self-update --version X.Y.Z`), tries again after an hour instead of six, finishes a `setup` that did not get through, and alerts from the third failed try.
+
 ### Fixed
 
 - **Cockpit:** "Waiting for disks" and "Files kept in RAM" are measured every 5 s like the lines beside them and no longer end earlier.

@@ -577,6 +577,7 @@ pub(super) const COMMANDS: &[Command] = &[
         [
             ("", "INSTALLS the newest release"),
             ("--check", "Only look for a newer release"),
+            ("--version X.Y.Z", "Install exactly this newer release"),
             ("--build", "Build from source instead"),
             ("--rollback", "Back to the previous version")
         ],

@@ -178,7 +178,12 @@ pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_mon
         ("root", "the system disk"),
         ("backup", "the backup disk"),
         ("raid", "the data disk"),
+        ("pi", "the backup disk of the Pi"),
     ] {
+        // The Pi tells its disk only with a new copy.
+        if name == "pi" && storage_measured(history, name).is_none_or(|at| now - at > 3 * 86_400) {
+            continue;
+        }
         let Some(days) = storage_days(history, now, name) else {
             continue;
         };

@@ -97,6 +97,7 @@ fn disks(env: &Env<'_>, store: &Store) -> Value {
     let mut mounts: Vec<(&str, &str, PathBuf)> = vec![("system", "root", PathBuf::from("/"))];
     mounts.extend(env.paths.data_mount().map(|m| ("data", "raid", m)));
     mounts.push(("backup", "backup", env.paths.backup_mount()));
+    let pi = pi_disk(env, store);
     Value::Array(
         mounts
             .into_iter()
@@ -115,8 +116,28 @@ fn disks(env: &Env<'_>, store: &Store) -> Value {
                     .map(|s| 100 - s.f_ffree.saturating_mul(100) / s.f_files);
                 json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "ways": ways, "inodes": inodes})
             })
+            .chain(pi)
             .collect(),
     )
+}
+
+/// The backup disk of the Pi, as far as the Pi told it.
+fn pi_disk(env: &Env<'_>, store: &Store) -> Option<Value> {
+    let last = events(env, "mnt", 36_500)
+        .into_iter()
+        .rev()
+        .find(|e| e.data.get("p").and_then(Value::as_str) == Some("pi"))?;
+    let number = |key: &str| last.data.get(key).and_then(Value::as_u64);
+    let (used, free) = (number("u")?, number("f")?);
+    let outlook = env.history.and_then(|h| outlook(env.now, h, store, "pi"));
+    Some(json!({
+        "id": "pi-disk", "name": "pi", "used": used, "all": used + free,
+        "full_in": outlook.and_then(|o| o.days),
+        "range": outlook.map(|o| (o.at_least, o.at_most)),
+        "trend": outlook.map(|o| (o.per_day, o.data_days)),
+        "ways": outlook.map(|o| json!({"used": o.used, "all": o.ways})),
+        "told": last.time,
+    }))
 }
 
 pub(super) fn events(env: &Env<'_>, kind: &str, days: i64) -> Vec<Event> {

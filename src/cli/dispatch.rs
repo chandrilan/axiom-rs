@@ -148,13 +148,14 @@ pub(super) fn dispatch(
                 Err(error) => fail(err, &error),
             }
         }
-        ["self-update", rest @ ..] if rest.len() <= 1 => {
+        ["self-update", rest @ ..] if rest.len() <= 2 => {
             use crate::selfupdate::Mode;
             let mode = match rest {
                 [] => Some(Mode::Update),
                 ["--check"] => Some(Mode::Check),
                 ["--build"] => Some(Mode::Build),
                 ["--rollback"] => Some(Mode::Rollback),
+                ["--version", version] => crate::selfupdate::Version::parse(version).map(Mode::To),
                 _ => None,
             };
             let Some(mode) = mode else {
