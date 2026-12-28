@@ -4,7 +4,8 @@
 //! is stopped, it is unmounted and mounted again, and started again.
 //!
 //! Only with `BTRFS_REJOIN = true`. Only when every member is back and stayed
-//! for ten minutes, nothing else runs, and at most once a day. Never a lazy
+//! for a minute, nothing else runs; after a failed try the next one comes an
+//! hour later at the earliest, three in a day at most (V-499, V-500). Never a lazy
 //! unmount, never a restart of the machine.
 //!
 //! With `dm-multipath` below the members (V-395) the device stays the same and
@@ -33,7 +34,10 @@ const FILE: &str = "btrfs-rejoin";
 /// until they run again.
 const STOPPED: &str = "btrfs-rejoin-stopped";
 /// So long the returned devices must be there without change.
-pub const SETTLE: i64 = 600;
+pub const SETTLE: i64 = 60;
+/// Between two tries, and how many there are in a [`PAUSE`] (V-500).
+const RETRY: i64 = 3600;
+const TRIES: usize = 3;
 const PAUSE: i64 = 86_400;
 const HINT: Why = Why::ActionNeeded("axiom storage rejoin --dry-run");
 /// The pause between two tries to mount.
@@ -218,7 +222,8 @@ struct Memory {
     /// The returned devices and since when exactly these are there.
     devices: String,
     since: Option<i64>,
-    tried: Option<i64>,
+    /// When the last tries were, within a day.
+    tried: Vec<i64>,
     /// Whole again; balance and scrub are still to do.
     check: bool,
     /// The last clean check: lost writes start one a day at most.
@@ -232,7 +237,9 @@ impl Memory {
         Self {
             devices: value("devices").unwrap_or_default(),
             since: value("since").and_then(|v| v.parse().ok()),
-            tried: value("tried").and_then(|v| v.parse().ok()),
+            tried: value("tried")
+                .map(|v| v.split(',').filter_map(|t| t.parse().ok()).collect())
+                .unwrap_or_default(),
             check: value("check").is_some_and(|v| v == "yes"),
             checked: value("checked").and_then(|v| v.parse().ok()),
         }
@@ -256,8 +263,9 @@ impl Memory {
         if let Some(since) = self.since {
             let _ = writeln!(text, "{prefix}since={since}");
         }
-        if let Some(tried) = self.tried {
-            let _ = writeln!(text, "{prefix}tried={tried}");
+        if !self.tried.is_empty() {
+            let tried: Vec<String> = self.tried.iter().map(i64::to_string).collect();
+            let _ = writeln!(text, "{prefix}tried={}", tried.join(","));
         }
         if self.check {
             let _ = writeln!(text, "{prefix}check=yes");
@@ -319,12 +327,25 @@ fn decide(env: &Env<'_>, fs: &FileSystem, memory: &mut Memory) -> Result<Step> {
     }
     if memory.since.is_some_and(|at| env.now - at < SETTLE) {
         return Ok(Step::Wait(format!(
-            "{} is back; waiting until it stayed for ten minutes",
+            "{} is back; waiting until it stayed for a minute",
             returned.join(", ")
         )));
     }
-    if memory.tried.is_some_and(|at| env.now - at < PAUSE) {
-        return Ok(Step::Wait("one try in a day was made already".to_owned()));
+    let tries: Vec<i64> = memory
+        .tried
+        .iter()
+        .copied()
+        .filter(|at| env.now - at < PAUSE)
+        .collect();
+    if tries.len() >= TRIES {
+        return Ok(Step::Wait(
+            "three tries in a day were made already".to_owned(),
+        ));
+    }
+    if tries.iter().any(|at| env.now - at < RETRY) {
+        return Ok(Step::Wait(
+            "the last try was less than an hour ago".to_owned(),
+        ));
     }
     if fs.mounts.iter().any(|m| m == "/") {
         return Ok(Step::Wait(
@@ -625,7 +646,8 @@ impl Rejoin<'_> {
         };
         let held = || Held::new(proof, &repository);
         let mut memory = Memory::load(self.env, &fs.uuid);
-        memory.tried = Some(self.env.now);
+        memory.tried.retain(|at| self.env.now - at < PAUSE);
+        memory.tried.push(self.env.now);
         memory.store(self.env, &fs.uuid).map_err(early)?;
         self.tell(
             Level::Info,
@@ -744,7 +766,7 @@ impl Rejoin<'_> {
                 Level::Alert(HINT),
                 "AXIOM Btrfs rejoin failed",
                 &format!(
-                    "{reason}. The services run again; the next try is in a day at the earliest."
+                    "{reason}. The services run again; the next try is in an hour at the earliest, three a day at most."
                 ),
             );
             return Err(early(Error::failure(reason)));
@@ -814,7 +836,7 @@ impl Rejoin<'_> {
         }
         let mut memory = Memory::load(self.env, &fs.uuid);
         memory.check = false;
-        memory.tried = None;
+        memory.tried.clear();
         memory.checked = Some(self.env.now);
         if memory.store(self.env, &fs.uuid).is_err() {
             return false;

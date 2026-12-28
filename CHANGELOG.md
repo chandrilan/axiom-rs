@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Storage:** a returned Btrfs disk is taken up after one to two minutes instead of up to twenty (V-499).
+- **Storage:** a failed rejoin is tried again after an hour, three times a day at most, instead of once a day (V-500).
+
 ## 0.35.1 (2026-12-28)
 
 ### New

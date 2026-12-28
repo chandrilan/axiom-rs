@@ -94,7 +94,7 @@ pub const ITEMS: &[Item] = &[
         "btrfs-rejoin",
         State,
         "rejoin",
-        "since when returned Btrfs devices are there, the last try, and whether a scrub is still to do (V-379)",
+        "since when returned Btrfs devices are there, the tries of the last day, and whether a scrub is still to do (V-379)",
     ),
     item(
         "btrfs-accepted",

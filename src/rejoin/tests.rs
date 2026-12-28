@@ -170,10 +170,10 @@ impl Rig {
 }
 
 #[test]
-fn it_acts_only_after_the_device_stayed_for_ten_minutes_and_once_a_day() {
+fn it_acts_after_a_minute_and_tries_again_an_hour_later_three_times_a_day() {
     let (rig, sim) = (Rig::new(), Sim::new());
-    assert!(matches!(rig.step(&sim, NOW), Step::Wait(why) if why.contains("ten minutes")));
-    assert!(matches!(rig.step(&sim, NOW + 599), Step::Wait(_)));
+    assert!(matches!(rig.step(&sim, NOW), Step::Wait(why) if why.contains("a minute")));
+    assert!(matches!(rig.step(&sim, NOW + 59), Step::Wait(_)));
     assert_eq!(
         rig.step(&sim, NOW + 600),
         Step::Rejoin(vec!["/dev/sdc1".to_owned()])
@@ -185,7 +185,17 @@ fn it_acts_only_after_the_device_stayed_for_ten_minutes_and_once_a_day() {
     assert_eq!(busy.called("mount --"), 0);
     assert!(!rig.bench.paths.run_marker().exists());
     assert_eq!(rig.told().last().unwrap(), "AXIOM Btrfs rejoin failed");
-    assert!(matches!(rig.step(&sim, NOW + 700), Step::Wait(why) if why.contains("in a day")));
+    assert!(matches!(rig.step(&sim, NOW + 700), Step::Wait(why) if why.contains("an hour")));
+    assert!(rig.run(&busy, NOW + 600 + 3600).is_err());
+    assert!(rig.run(&busy, NOW + 600 + 7200).is_err());
+    assert!(
+        matches!(rig.step(&sim, NOW + 600 + 10_800), Step::Wait(why) if why.contains("three tries"))
+    );
+    // A day after the first one there is room again.
+    assert!(matches!(
+        rig.step(&sim, NOW + 600 + 86_400),
+        Step::Rejoin(_)
+    ));
 }
 
 #[test]

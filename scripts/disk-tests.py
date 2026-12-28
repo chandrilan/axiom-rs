@@ -183,11 +183,11 @@ whole() { axiom storage rejoin --dry-run 2>&1 | grep -q "all devices are there";
 mirrored() { no grep -qs . <(ls -d /sys/fs/btrfs/*-*/allocation/{data,metadata,system}/single 2>/dev/null); }
 mounted() { [ "$(findmnt -no FSTYPE $M)" = btrfs ]; }
 
-# The job as the tick starts it, without the ten minutes of waiting.
+# The job as the tick starts it, without the minute of waiting.
 rejoin() {
   local code
   axiom storage rejoin >/run/rejoin 2>&1; code=$?
-  if grep -q "ten minutes" /run/rejoin; then sed -i 's/since=.*/since=1/' $STATE; axiom storage rejoin >/run/rejoin 2>&1; code=$?; fi
+  if grep -q "stayed for a minute" /run/rejoin; then sed -i 's/since=.*/since=1/' $STATE; axiom storage rejoin >/run/rejoin 2>&1; code=$?; fi
   check "the rejoin succeeds" test $code = 0
   [ $code = 0 ] || sed 's/^/NOTE /' /run/rejoin
   check "all devices are there and nothing is left to do" whole
