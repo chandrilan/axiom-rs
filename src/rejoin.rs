@@ -842,8 +842,11 @@ impl Rejoin<'_> {
             return false;
         }
         // The scrub sends its own report.
-        if scrub(mount) != 0 {
-            return false;
+        match scrub(mount) {
+            0 => {}
+            // V-505: another scrub runs. Not a failure; the check stays due.
+            crate::pi::EXIT_BUSY => return true,
+            _ => return false,
         }
         if self.run_program(
             "btrfs",

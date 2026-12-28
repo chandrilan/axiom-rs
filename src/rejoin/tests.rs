@@ -241,6 +241,11 @@ fn a_scrub_with_errors_keeps_the_counters_and_is_tried_again() {
     assert!(!rig.with(&sim, NOW + 700, |r| r.check(&fs, &dirty)));
     assert_eq!(sim.called("btrfs device stats -z"), 0);
     assert_eq!(rig.step(&sim, NOW + 800), Step::Check);
+    // 2026-12-28 (V-505): a scrub that already runs is no error.
+    let busy = |_: &str| crate::pi::EXIT_BUSY;
+    assert!(rig.with(&sim, NOW + 900, |r| r.check(&fs, &busy)));
+    assert_eq!(sim.called("btrfs device stats -z"), 0);
+    assert_eq!(rig.step(&sim, NOW + 1000), Step::Check);
 }
 
 #[test]
