@@ -85,31 +85,132 @@ At least one must be set up; two that do not depend on each other are better.
 
 ## Optional settings
 
-Empty or missing means default. Ranges are checked by `axiom check --config`.
+Empty or missing means default. Ranges are checked by `axiom check --config`; a dash means there is none.
 
-| Group | Keys (default; range) |
-|-------|-----------------------|
-| Messages | `MATRIX_ROOM_VERSIONS` (room for the version watcher; default: the info room). `HEARTBEAT_URL` (address of a dead man's switch, default off): every monitor run calls it, see [operations.md](operations.md#setting-up-a-dead-mans-switch) |
-| Emergency | `RECOVERY_KIT_CHECKED` (date `YYYY-MM-DD`, `service-node` only): when you last checked that everything needed after a total loss exists outside the server; if missing or older than a year, `axiom check` reminds you |
-| Disks of the server | `BACKUP_MOUNT` (`/mnt/data-backup`): mount point of the backup disk, `DATA_MOUNT` (`/mnt/data-raid`): mount point of the data disk, `"off"` if there is none. The backup and the recovery after a boot run only if they are mounted, the monitor watches both |
-| Storage | `STORAGE_MOUNT` (`/mnt/backup`): mount point of the data disk for `storage pull`, `storage scrub` and the disk check |
-| Btrfs | `BTRFS_MOUNTS` (unset: every mounted Btrfs is found by itself): the mount points to watch and scrub, separated by spaces; `off` watches none |
-| Daily snapshots | The snapshots the backup reads stay for `SNAPSHOT_KEEP_NIGHTS` (3; 1–30) nights; `SNAPSHOT_PATHS` (`[]`) names further subvolumes to save at that moment, such as `["/mnt/data-raid/photos"]`. See "Daily snapshots" in [operations.md](operations.md#daily-snapshots) |
-| Btrfs rejoin | `BTRFS_REJOIN` (off): `true` lets the job `btrfs-rejoin` (every 3 minutes) take up a device that is back and stayed for a minute; after a failed try the next one comes an hour later at the earliest, three a day at most: services stop, the file system is unmounted and mounted again (its mount points must be in `/etc/fstab`), balance and scrub follow. Over `dm-multipath` ("USB disks of a Btrfs mirror" in `docs/operations.md`) nothing is stopped, only the scrub follows. Independent of it: a Btrfs of `/etc/fstab` that is not mounted at boot is mounted by `axiom-mount.service`, after `BTRFS_DEGRADED_AFTER_SECONDS` with `-o degraded`; give these entries `nofail` |
-| Btrfs at boot | `BTRFS_DEGRADED_AFTER_SECONDS` (60; 10–600): so long a disk that is late has to appear before `storage mount` takes the file system `degraded`, on the server and the Pi. A disk left out costs a scrub |
-| Link to the server (Pi) | `OFFSITE_PORT` (22), `OFFSITE_KEY` (`/home/pi/.ssh/offsite-backup`); `PULL_LIMIT_HOURS` (20; 1–72): total time of one pull, `PULL_IDLE_MINUTES` (15; 1–60): how long rsync may receive nothing; `PULL_KEEP_DAILY` (7; 1–365), `PULL_KEEP_WEEKLY` (4; 0–104), `PULL_KEEP_MONTHLY` (6; 0–120): snapshots kept; `PULL_KEEP_STALE` (3; 1–30): stale ones kept |
-| Borg time limits | `BACKUP_CREATE_LIMIT_HOURS` (6; 1–72), `BACKUP_PRUNE_LIMIT_HOURS` (2; 1–24), `BACKUP_COMPACT_LIMIT_HOURS` (6; 1–24): longest run of `borg create`, pruning and `compact` |
-| Retention | `BACKUP_KEEP_DAILY` (30; 1–365), `BACKUP_KEEP_MONTHLY` (6; 0–120): days and months for which the last backup is kept; the emergency retention is never longer |
-| Offsite | `OFFSITE_WAIT_SECONDS` (5400; up to 7000), `OFFSITE_MAX_AGE_SECONDS` (129600; 3600–604800), `OFFSITE_PULL_OVERDUE_SECONDS` (259200; 43200–604800), `OFFSITE_MAX_SESSION_SECONDS` (28800; 600–72000; reaching it is a pause, not an error) |
-| Nightly run | `NIGHTLY_SKIP` (empty; steps to leave out, comma separated: `snapshot`, `reboot`; backup, update and recovery cannot be switched off), `NIGHTLY_LATEST_START` (05:00; after this the run no longer waits for another maintenance run), `NIGHTLY_WARN_AT` (08:00; a run started before that and still active is reported by the monitor; there is no hard stop), `NIGHTLY_RUNTIME_WARN_FACTOR` (3; 2–10), `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` (120; 10–720): beyond this the monitor alerts, unless `borg` is still reading (then only after 30 minutes of standstill or 12 hours), `MISSED_RUN_HOURS` (26; 25–168), `NEXTCLOUD_APP_UPDATE_WEEKDAY` (6; 1 = Monday … 7, 0 = off) |
-| Monitor limits | `MONITOR_BACKUP_MAX_HOURS` (36; 6–720): maximum age of the backup, `MONITOR_TLS_MIN_DAYS` (14; 1–60): remaining certificate days, `MONITOR_MEMORY_MIN_MB` (300; 50–8192): free memory, `MONITOR_INODE_PERCENT` (90; 50–99): inode use; a value outside the range counts as not set |
-| Monitor | `MONITOR_THRESHOLD` (2; 1–6), `MONITOR_REMIND_HOURS` (24; 0–168, 0 = off; only for problems that endanger data), `MONITOR_MAINT_GRACE_MINUTES` (15; 0–120; a stopped AIO core without a run always alerts after 15 minutes), `MONITOR_STOPPED_MINUTES` (15; 0–720, 0 = off): a service that stands longer while a run holds the maintenance is reported, Nextcloud only with `AIO_OWN_BACKUP`; not what `axiom stop` stopped, AIO updating itself or an update of Docker; the monitor looks every ten minutes, `LOAD_MINUTES` (30; 10–720): how long the load must exceed the limit; `axiom monitor expect-load 3w --reason "Import"` allows twice the limit for that time and keeps the processor warning quiet. `CPU_BUSY_MINUTES` (60; 0–720, 0 = off): processor above 90 % for that long (needs the cockpit); `TEMP_CPU_WARN` (85; 0–110) and `TEMP_DISK_WARN` (60; 0–90) in °C, 0 = off |
-| Borg | `BORG_RESTORE_SAMPLE` (yes) |
-| Nextcloud AIO | `AIO_ENABLED` (yes), see [Without Nextcloud AIO](#without-nextcloud-aio); `AIO_OWN_BACKUP` (no): AXIOM backs up AIO itself, only after your own test restore, see [operations](operations.md#axioms-own-backup-of-nextcloud-aio) |
-| System snapshots | With `/` on the Btrfs subvolume `@` AXIOM takes them itself; `SNAPSHOT_KEEP_NIGHTS` (3; 1–30) says how long they stay ([going back](operations.md#back-after-a-broken-update-root-on-btrfs)) |
-| Services | `ADMIN_USER` |
-| Self-update | `GITHUB_TOKEN` (secret), `SELF_UPDATE_BUILD_USER`, `SELF_UPDATE_REPO` |
-| Tick | `TICK_SYSTEMD_SCOPE` (on; jobs run in their own `systemd-run --scope`) |
+### Messages and emergency
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `MATRIX_ROOM_VERSIONS` | info room | – | room for the version watcher |
+| `HEARTBEAT_URL` | off | – | address of a [dead man's switch](operations.md#setting-up-a-dead-mans-switch), called by every monitor run |
+| `RECOVERY_KIT_CHECKED` | – | `YYYY-MM-DD` | `service-node`: when you last checked that everything needed after a total loss exists outside the server; `axiom check` reminds you if missing or older than a year |
+
+### Disks
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `BACKUP_MOUNT` | `/mnt/data-backup` | – | mount point of the backup disk of the server |
+| `DATA_MOUNT` | `/mnt/data-raid` | – | mount point of the data disk, `"off"` if there is none |
+| `STORAGE_MOUNT` | `/mnt/backup` | – | mount point of the data disk for `storage pull`, `storage scrub` and the disk check |
+| `BTRFS_MOUNTS` | all mounted | – | mount points to watch and scrub, separated by spaces; `off` watches none |
+
+The backup and the recovery after a boot run only if the server's disks are mounted; the monitor watches both.
+
+### Btrfs: late and returned disks
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `BTRFS_DEGRADED_AFTER_SECONDS` | 60 | 10–600 | how long a late disk has to appear before `storage mount` takes the file system `degraded` (server and Pi). A disk left out costs a scrub |
+| `BTRFS_REJOIN` | off | – | `true` switches on the job `btrfs-rejoin`, see below |
+
+**Rejoin.** The job `btrfs-rejoin` (every 3 minutes) takes up a device that is back and stayed for a minute. Services stop, the file system is unmounted and mounted again (its mount points must be in `/etc/fstab`), then balance and scrub follow. After a failed try the next one comes an hour later at the earliest, at most three a day. With [`dm-multipath`](operations.md#usb-disks-of-a-btrfs-mirror) nothing is stopped, only the scrub follows.
+
+**At boot** (independent of the rejoin) `axiom-mount.service` mounts a Btrfs of `/etc/fstab` that is missing, after the waiting time above with `-o degraded`. Give these entries `nofail`.
+
+### Snapshots
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `SNAPSHOT_KEEP_NIGHTS` | 3 | 1–30 | nights that the daily snapshots of the data and of the system stay ([daily snapshots](operations.md#daily-snapshots)) |
+| `SNAPSHOT_PATHS` | `[]` | – | further subvolumes to save at that moment, such as `["/mnt/data-raid/photos"]` |
+
+With `/` on the Btrfs subvolume `@` AXIOM takes system snapshots by itself ([going back](operations.md#back-after-a-broken-update-root-on-btrfs)).
+
+### Backup and retention
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `BACKUP_KEEP_DAILY` | 30 | 1–365 | days for which the last backup is kept |
+| `BACKUP_KEEP_MONTHLY` | 6 | 0–120 | months for which the last backup is kept; the emergency retention is never longer |
+| `BACKUP_CREATE_LIMIT_HOURS` | 6 | 1–72 | longest run of `borg create` |
+| `BACKUP_PRUNE_LIMIT_HOURS` | 2 | 1–24 | longest run of pruning |
+| `BACKUP_COMPACT_LIMIT_HOURS` | 6 | 1–24 | longest run of `borg compact` |
+| `BORG_RESTORE_SAMPLE` | yes | – | restore sample after a good weekly check |
+
+### Offsite copy: server
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `OFFSITE_WAIT_SECONDS` | 5400 | up to 7000 |  |
+| `OFFSITE_MAX_AGE_SECONDS` | 129600 | 3600–604800 |  |
+| `OFFSITE_PULL_OVERDUE_SECONDS` | 259200 | 43200–604800 | after so long without a pull the server alerts |
+| `OFFSITE_MAX_SESSION_SECONDS` | 28800 | 600–72000 | reaching it is a pause, not an error |
+
+### Offsite copy: Pi
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `OFFSITE_PORT` | 22 | – | SSH port of the server |
+| `OFFSITE_KEY` | `/home/pi/.ssh/offsite-backup` | – | SSH key for the pull |
+| `PULL_LIMIT_HOURS` | 20 | 1–72 | total time of one pull |
+| `PULL_IDLE_MINUTES` | 15 | 1–60 | how long rsync may receive nothing |
+| `PULL_KEEP_DAILY` | 7 | 1–365 | daily snapshots kept |
+| `PULL_KEEP_WEEKLY` | 4 | 0–104 | weekly snapshots kept |
+| `PULL_KEEP_MONTHLY` | 6 | 0–120 | monthly snapshots kept |
+| `PULL_KEEP_STALE` | 3 | 1–30 | stale snapshots kept |
+
+### Nightly run
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `NIGHTLY_SKIP` | empty | `snapshot`, `reboot` | steps to leave out, comma separated; backup, update and recovery cannot be switched off |
+| `NIGHTLY_LATEST_START` | 05:00 | – | after this the run no longer waits for another maintenance run |
+| `NIGHTLY_WARN_AT` | 08:00 | – | a run started before and still active is reported by the monitor; there is no hard stop |
+| `NIGHTLY_RUNTIME_WARN_FACTOR` | 3 | 2–10 | the monitor alerts about a run that takes this many times as long as usual … |
+| `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` | 120 | 10–720 | … plus this; while `borg` is still reading only after 30 minutes of standstill or 12 hours |
+| `MISSED_RUN_HOURS` | 26 | 25–168 | so long without a night is a missed run |
+| `NEXTCLOUD_APP_UPDATE_WEEKDAY` | 6 | 0–7 | 1 = Monday … 7, 0 = off |
+
+### Monitor: when to report
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `MONITOR_THRESHOLD` | 2 | 1–6 | failures in a row before a report |
+| `MONITOR_REMIND_HOURS` | 24 | 0–168 | reminder, only for problems that endanger data; 0 = off |
+| `MONITOR_MAINT_GRACE_MINUTES` | 15 | 0–120 | quiet time after maintenance (a stopped AIO core without a run always alerts after 15 minutes) |
+| `MONITOR_STOPPED_MINUTES` | 15 | 0–720 | report a service that stands longer while a run holds the maintenance (Nextcloud only with `AIO_OWN_BACKUP`; not what `axiom stop` stopped, AIO or Docker updating themselves); 0 = off |
+
+### Monitor: limits
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `MONITOR_BACKUP_MAX_HOURS` | 36 | 6–720 | maximum age of the backup |
+| `MONITOR_TLS_MIN_DAYS` | 14 | 1–60 | remaining days of a certificate |
+| `MONITOR_MEMORY_MIN_MB` | 300 | 50–8192 | free memory |
+| `MONITOR_INODE_PERCENT` | 90 | 50–99 | inode use |
+| `LOAD_MINUTES` | 30 | 10–720 | how long the load must exceed the limit |
+| `CPU_BUSY_MINUTES` | 60 | 0–720 | processor above 90 % for that long (needs the cockpit); 0 = off |
+| `TEMP_CPU_WARN` | 85 | 0–110 | processor temperature in °C; 0 = off |
+| `TEMP_DISK_WARN` | 60 | 0–90 | disk temperature in °C; 0 = off |
+
+The monitor looks every ten minutes. A value outside its range counts as not set. `axiom monitor expect-load 3w --reason "Import"` allows twice the load limit for that time and keeps the processor warning quiet.
+
+### Nextcloud AIO
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `AIO_ENABLED` | yes | – | see [Without Nextcloud AIO](#without-nextcloud-aio) |
+| `AIO_OWN_BACKUP` | no | – | AXIOM backs up AIO itself, only after [your own test restore](operations.md#axioms-own-backup-of-nextcloud-aio) |
+
+### Machine and updates
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `ADMIN_USER` | – | – | services |
+| `GITHUB_TOKEN` | – | – | secret, for self-update |
+| `SELF_UPDATE_BUILD_USER` | – | – | self-update by build |
+| `SELF_UPDATE_REPO` | – | – | self-update of a fork ([forks](installation.md#forks)) |
+| `TICK_SYSTEMD_SCOPE` | on | – | jobs run in their own `systemd-run --scope` |
 
 The paths under `/mnt/…` are defaults; set your own.
 

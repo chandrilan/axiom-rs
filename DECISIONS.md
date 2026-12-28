@@ -198,3 +198,8 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **Requirement:** never a page in front of a service that runs and answers, also after aborts, restarts and rollbacks; only the operator may set one on purpose.
 - **Error routes instead of replaced sites:** Caddy shows the page only when the proxying fails (502, 503, 504), so no timing, crash or wrong guess of AXIOM can hide a working service. The list of what AXIOM stopped only decides which failing sites say "maintenance" instead of the plain error. The static page that replaces a site is left for `axiom maintenance on`.
 - **Kept in one place:** `state/maintenance-page` names what a run stopped, what was stopped by hand and what was set by hand; the tick tells a restarted proxy again and drops what no run holds any more.
+
+## Documentation of runs and commands (operator 2026-12-28)
+
+- **Runs and concepts are written by hand** (`docs/runs.md`, `docs/concepts.md`), with Mermaid diagrams that GitHub draws; a change to the order of a run changes its section in the same commit.
+- **The command list is generated:** `docs/commands.md` comes from the help table, a test fails when it is out of date (`AXIOM_BLESS=1 cargo test --lib the_command_list` writes it).

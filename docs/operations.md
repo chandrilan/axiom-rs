@@ -153,7 +153,7 @@ Back: set it to `false`; the night uses AIO's daily backup again. Kept snapshots
 
 ## Back after a broken update (root on Btrfs)
 
-With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps `SNAPSHOT_KEEP_NIGHTS` of them (1 to 30, default 3, the same for the data) (the backup's snapshot of `/` is the one; the step `timeshift` takes its own only if the backup left none); Timeshift is not used and can be removed with its old snapshots (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
+With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps `SNAPSHOT_KEEP_NIGHTS` of them (1 to 30, default 3, the same for the data) (the backup's snapshot of `/` is the one; the step `snapshot` takes its own only if the backup left none); Timeshift is not used and can be removed with its old snapshots (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
 
 ```sh
 sudo axiom snapshot list
@@ -208,17 +208,51 @@ The server is gone (fire, theft, all disks dead), only the Pi is alive. With the
 
 The Pi holds the second copy, ideally in another building. It needs no open port and never restarts on its own. Its jobs:
 
-| Command | Purpose |
-|---------|---------|
-| `axiom storage pull` (job `storage-pull`) | pulls the backup from the server (with a snapshot); unattended it first asks the server ("is a run active? is there a newer backup?") and ends at once if there is nothing to fetch; runs every 5 minutes by default (`every 5m at :02`), `sudo axiom schedule storage-pull 04:30` sets a daily slot |
-| `axiom updates run [--dry-run]` on the Pi (job `storage-apt`) | apt updates without a restart; removals only for packages the same plan replaces |
-| `axiom storage scrub [--dry-run]` (job `storage-scrub`) | Btrfs scrub of the backup disk and of every other Btrfs (also on a server), evaluation of the device counters; after a clean scrub a balance when little space is unallocated, and every January, April, July and October one of the data chunks that are less than half full (a message only if space stays short) |
-| `axiom storage balance [--dry-run]` (job `storage-balance`, every 10 minutes) | does nothing until a Btrfs can make no new chunk (under 1 GiB unallocated); then balances data chunks in steps (`-dusage` 0, 10, 25, 50) and says what it freed or that data must go; after a balance that did not help the next comes a day later |
-| `axiom storage defrag [--dry-run]` (job `storage-defrag`, 15 April and October at 04:30) | writes extents smaller than 32 MiB anew, subvolume by subvolume and without snapshots; only while 15 % and at least 20 GiB are free. It runs until every subvolume was done once: before the next subvolume it stops for maintenance and goes on afterwards, also after a restart. Snapshots keep the old blocks until they go |
-| `axiom storage mount` (unit `axiom-mount.service` at boot, not on a storage node alone) | Mounts every Btrfs of `/etc/fstab` that is missing; after `BTRFS_DEGRADED_AFTER_SECONDS` (60) of tries with `-o degraded` |
-| `axiom storage rejoin [--dry-run]` (job `btrfs-rejoin`, only with `BTRFS_REJOIN = true`) | Takes up a Btrfs device that dropped out and is back under another name |
-| `axiom health accept` | accepts today's SMART and Btrfs values (after a warning you have checked) |
-| `axiom disk-check --boot` | the message after a restart with the last state before it |
+| Command | Job | Purpose |
+|---------|-----|---------|
+| `axiom storage pull` | `storage-pull` | fetch the backup from the server |
+| `axiom updates run [--dry-run]` | `storage-apt` | apt updates without a restart |
+| `axiom storage scrub [--dry-run]` | `storage-scrub` | check every Btrfs |
+| `axiom storage balance [--dry-run]` | `storage-balance` | free chunks when a Btrfs runs out |
+| `axiom storage defrag [--dry-run]` | `storage-defrag` | rewrite small extents, twice a year |
+| `axiom storage mount` | – | mount what is missing at boot |
+| `axiom storage rejoin [--dry-run]` | `btrfs-rejoin` | takes up a Btrfs device that dropped out and came back |
+| `axiom health accept` | – | accepts today's SMART and Btrfs values (after a warning you have checked) |
+| `axiom disk-check --boot` | – | the message after a restart with the last state before it |
+
+**`axiom storage pull`**
+
+- Pulls the backup from the server (with a snapshot)
+- Unattended it first asks the server ("is a run active? is there a newer backup?") and ends at once if there is nothing to fetch
+- Runs every 5 minutes by default (`every 5m at :02`), `sudo axiom schedule storage-pull 04:30` sets a daily slot
+
+**`axiom updates run [--dry-run]`**
+
+- Apt updates without a restart
+- Removals only for packages the same plan replaces
+
+**`axiom storage scrub [--dry-run]`**
+
+- Btrfs scrub of the backup disk and of every other Btrfs (also on a server), evaluation of the device counters
+- After a clean scrub a balance when little space is unallocated, and every January, April, July and October one of the data chunks that are less than half full (a message only if space stays short)
+
+**`axiom storage balance [--dry-run]`**
+
+- Does nothing until a Btrfs can make no new chunk (under 1 GiB unallocated)
+- Then balances data chunks in steps (`-dusage` 0, 10, 25, 50) and says what it freed or that data must go
+- After a balance that did not help the next comes a day later
+
+**`axiom storage defrag [--dry-run]`**
+
+- Writes extents smaller than 32 MiB anew, subvolume by subvolume and without snapshots
+- Only while 15 % and at least 20 GiB are free
+- It runs until every subvolume was done once: before the next subvolume it stops for maintenance and goes on afterwards, also after a restart
+- Snapshots keep the old blocks until they go
+
+**`axiom storage mount`** (unit `axiom-mount.service` at boot, not on a storage node alone)
+
+- Mounts every Btrfs of `/etc/fstab` that is missing
+- After `BTRFS_DEGRADED_AFTER_SECONDS` (60) of tries with `-o degraded`
 
 Which jobs run by default depends on the role: a job of another role is `off` and can be switched on with `sudo axiom schedule <job> <time>`. The monitor watches the Pi's disk (SMART once a day, Btrfs counters, mount; keys `pi:smart`, `pi:smart-counters`, `pi:btrfs`); rising counters report with a reminder until they are accepted with `axiom health accept`.
 

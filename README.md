@@ -22,6 +22,8 @@
 
 AXIOM turns the routine operations of a Debian server into one disciplined, verifiable process: every night it secures the data, patches the system, checks the result and reports it. A single static Rust binary, driven by systemd, runs the Docker Compose host and the Raspberry Pi that holds its off-site copy.
 
+![The cockpit: services, their dependencies, disks and the off-site copy (invented data)](docs/img/cockpit-overview.jpg)
+
 ## Why AXIOM
 
 - **Backup first, always.** apt updates require a confirmed backup, and a failed container image is rolled back automatically.
@@ -155,6 +157,9 @@ myserver · 2026-11-02 03:10 · took 9 min 41 s
 
 | Document | Content |
 |----------|---------|
+| [docs/concepts.md](docs/concepts.md) | The ideas in a few pictures: roles, locks, run markers, snapshots |
+| [docs/runs.md](docs/runs.md) | Every run step by step, with flowcharts |
+| [docs/commands.md](docs/commands.md) | All commands (generated from `axiom help`) |
 | [docs/installation.md](docs/installation.md) | Installation, updates, rollback, forks |
 | [docs/configuration.md](docs/configuration.md) | Settings, lists, schedule |
 | [docs/operations.md](docs/operations.md) | Runbook: nightly run, alerts, restore, total loss, Pi |
