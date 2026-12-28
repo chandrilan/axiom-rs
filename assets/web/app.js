@@ -590,7 +590,7 @@ const storage = () => {
     const rows = [['Full in', w => span(w.days)], ['At least', w => span(w.at_least)], ['A day', w => (w.per_day < 0 ? '−' : '+') + size(Math.abs(w.per_day))], ['Missed by', w => w.missed === null ? '–' : size(w.missed)], ['Held', w => w.inside === null ? '–' : num(w.inside) + ' %']];
     const cell = (tag, i, ...x) => h(tag, { class: i === used ? 'used' : all[i].method === 'theilsen' ? 'aside' : '' }, ...x);
     const head = (w, i) => cell('th', i, h('button', { class: 'pickway', 'data-k': 'way:' + d.id + i, 'aria-pressed': String(i === open), on: { click: () => { picked.set(d.id, i); storage() } } }, tr(WAYS[w.method])), i === used && h('small', {}, tr('in use')));
-    return [h('table', {}, h('tr', {}, h('th'), all.map(head)), rows.map(([name, of]) => h('tr', {}, h('td', {}, tr(name)), all.map((w, i) => cell('td', i, of(w)))))), services(d, open)];
+    return [h('table', { class: 'byway' }, h('tr', {}, h('th'), all.map(head)), rows.map(([name, of]) => h('tr', {}, h('td', {}, tr(name)), all.map((w, i) => cell('td', i, of(w)))))), services(d, open)];
   };
   // Who adds it, by the way tapped above; what belongs to no service is the rest.
   const services = (d, way) => {
