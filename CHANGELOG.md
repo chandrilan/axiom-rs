@@ -17,6 +17,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Internal
 
+- **Web:** the curves of the page are added up in AXIOM instead of by `GROUP BY`, several times as fast, with the same values.
 - **Release:** built without caches and only on GitHub's runners; the own-machine choice (V-376) is gone.
 
 ## 0.44.1 (2026-12-29)

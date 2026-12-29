@@ -737,16 +737,29 @@ fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     }))
 }
 
+/// The curves of the page, without those of containers, programs and
+/// databases.
+fn server_curve(key: &str) -> bool {
+    !["conn:", "ops:", "c.", "p.", "h."]
+        .iter()
+        .any(|p| key.starts_with(p))
+}
+
 /// The measurements of the last day in quarters of an hour, the newest
 /// values, and the usual range from the last week.
 fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
     let start = env.now - env.now.rem_euclid(900) - DAY + 900;
-    let series = rows(
-        store,
-        "SELECT k, (t - ?1) / 900, AVG(v) FROM sample WHERE t >= ?1 AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' AND k NOT LIKE 'p.%' AND k NOT LIKE 'h.%' GROUP BY 1, 2",
-        &[&start],
-        3,
-    )?;
+    let sql = "SELECT t, k, v FROM sample WHERE t >= ?1";
+    // Far more steps than a day has: a clock that was ahead leaves later ones.
+    let series: Vec<Value> =
+        super::resources::steps(store, sql, start, 900, 100_000, server_curve)?
+            .into_iter()
+            .flat_map(|(key, line)| {
+                line.into_iter()
+                    .enumerate()
+                    .filter_map(move |(at, one)| Some(json!([key, at, rounded(one.average()?)])))
+            })
+            .collect();
     let newest = rows(
         store,
         "SELECT k, v FROM sample WHERE t = (SELECT MAX(t) FROM sample) AND k NOT LIKE 'conn:%' AND k NOT LIKE 'ops:%' AND k NOT LIKE 'c.%' AND k NOT LIKE 'p.%' AND k NOT LIKE 'h.%'",

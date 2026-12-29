@@ -7,7 +7,7 @@ use super::stacks::Found;
 use super::store::{Store, failed};
 use crate::error::Result;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -36,31 +36,106 @@ fn has_peak(key: &str) -> bool {
     !key.starts_with("c.") && !key.starts_with("p.") && !key.starts_with("u.")
 }
 
-/// `count` steps of `step` seconds from `start` on: per key the average and
-/// the highest value of each, `null` where nothing was measured.
-fn range(store: &Store, start: i64, step: i64, count: usize) -> Result<Value> {
-    let sql = format!(
-        "SELECT k, (t - ?1) / ?2, AVG(v), MAX(v) FROM sample
-         WHERE t >= ?1 AND {LEFT_OUT} GROUP BY 1, 2"
-    );
-    let mut lines: BTreeMap<String, (Vec<Value>, Vec<Value>)> = BTreeMap::new();
-    let mut statement = store.db.prepare(&sql).map_err(failed)?;
-    let mut rows = statement.query([start, step]).map_err(failed)?;
+/// Sum, number and highest value of one step.
+#[derive(Clone, Copy)]
+pub(super) struct Step {
+    sum: f64,
+    /// What the sum lost to rounding.
+    lost: f64,
+    number: u32,
+    pub(super) highest: f64,
+}
+
+const EMPTY: Step = Step {
+    sum: 0.0,
+    lost: 0.0,
+    number: 0,
+    highest: f64::MIN,
+};
+
+impl Step {
+    /// The summation of `AVG` in `SQLite` (Kahan, Babuska, Neumaier), so that
+    /// the values are the same to the last bit.
+    fn add(&mut self, value: f64) {
+        let sum = self.sum + value;
+        self.lost += if self.sum.abs() > value.abs() {
+            (self.sum - sum) + value
+        } else {
+            (value - sum) + self.sum
+        };
+        self.sum = sum;
+        self.number += 1;
+        self.highest = self.highest.max(value);
+    }
+
+    /// `None` for a step without a value.
+    pub(super) fn average(&self) -> Option<f64> {
+        (self.number > 0).then(|| (self.sum + self.lost) / f64::from(self.number))
+    }
+}
+
+/// The measurements `sql` gives (time, key, value, from `start` on) in steps
+/// of `step` seconds, per key that `wanted` lets through; a line ends with its
+/// last value. Added up here: for `GROUP BY` `SQLite` sorts every row first,
+/// which takes several times as long (millions of rows for the weeks).
+pub(super) fn steps(
+    store: &Store,
+    sql: &str,
+    start: i64,
+    step: i64,
+    count: usize,
+    wanted: fn(&str) -> bool,
+) -> Result<BTreeMap<String, Vec<Step>>> {
+    let mut found: HashMap<String, Vec<Step>> = HashMap::new();
+    let mut statement = store.db.prepare(sql).map_err(failed)?;
+    let mut rows = statement.query([start]).map_err(failed)?;
     while let Some(row) = rows.next().map_err(failed)? {
-        let key: String = row.get(0).map_err(failed)?;
-        let at: i64 = row.get(1).map_err(failed)?;
-        let Ok(at) = usize::try_from(at) else {
+        let time: i64 = row.get(0).map_err(failed)?;
+        let Ok(at) = usize::try_from((time - start) / step) else {
             continue;
         };
         if at >= count {
             continue;
         }
-        let line = lines
-            .entry(key)
-            .or_insert_with(|| (vec![Value::Null; count], vec![Value::Null; count]));
-        line.0[at] = short(row.get(2).map_err(failed)?);
-        line.1[at] = short(row.get(3).map_err(failed)?);
+        let key = row
+            .get_ref(1)
+            .map_err(failed)?
+            .as_str()
+            .map_err(|e| failed(e.into()))?;
+        let value: f64 = row.get(2).map_err(failed)?;
+        if !found.contains_key(key) {
+            if !wanted(key) {
+                continue;
+            }
+            found.insert(key.to_owned(), Vec::new());
+        }
+        if let Some(line) = found.get_mut(key) {
+            if line.len() <= at {
+                line.resize(at + 1, EMPTY);
+            }
+            line[at].add(value);
+        }
     }
+    Ok(found.into_iter().collect())
+}
+
+/// `count` steps of `step` seconds from `start` on: per key the average and
+/// the highest value of each, `null` where nothing was measured.
+fn range(store: &Store, start: i64, step: i64, count: usize) -> Result<Value> {
+    let sql = "SELECT t, k, v FROM sample WHERE t >= ?1";
+    let lines = steps(store, sql, start, step, count, shown)?
+        .into_iter()
+        .map(|(key, line)| {
+            let mut values = (vec![Value::Null; count], vec![Value::Null; count]);
+            for (at, one) in line.iter().enumerate() {
+                if let Some(average) = one.average() {
+                    values.0[at] = short(average);
+                    values.1[at] = short(one.highest);
+                }
+            }
+            (key, values)
+        })
+        .collect();
     Ok(written(start, step, lines))
 }
 
@@ -285,6 +360,38 @@ pub fn far(env: &Env<'_>, store: &Store) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_add_up_as_the_database_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("web.db")).unwrap();
+        let start = 6000;
+        for n in 0..400_i32 {
+            // Sizes far apart, so that a plain sum would round differently.
+            let value = [1.0e11, 0.1, -3.3, 7.0e-4][usize::try_from(n % 4).unwrap()] * f64::from(n);
+            let time = start + i64::from(n) * 7;
+            store.measure(time, &[("cpu".to_owned(), value)]).unwrap();
+        }
+        let sql = "SELECT t, k, v FROM sample WHERE t >= ?1";
+        let ours = steps(&store, sql, start, 600, 100, |_| true).unwrap();
+        let theirs: Vec<(f64, f64)> = store
+            .db
+            .prepare("SELECT AVG(v), MAX(v) FROM sample GROUP BY (t - 6000) / 600")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(std::result::Result::unwrap)
+            .collect();
+        let ours: Vec<(u64, u64)> = ours["cpu"]
+            .iter()
+            .map(|s| (s.average().unwrap().to_bits(), s.highest.to_bits()))
+            .collect();
+        let theirs: Vec<(u64, u64)> = theirs
+            .iter()
+            .map(|(a, m)| (a.to_bits(), m.to_bits()))
+            .collect();
+        assert_eq!(ours, theirs);
+    }
 
     #[test]
     fn steps_hold_the_average_and_for_the_server_the_highest_value() {
