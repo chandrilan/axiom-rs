@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.48.0 (2026-12-29)
+
 ### Before the update
 
 - A machine below 0.45.0 updates to 0.47.0 first (`axiom self-update --version 0.47.0`): the old command `config validate` is gone (V-622).
