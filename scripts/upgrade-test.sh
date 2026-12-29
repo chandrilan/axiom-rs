@@ -14,11 +14,17 @@ new=$(realpath "$2")
 say "The last release: $(axiom version)"
 disks
 web_service
+# V-636: 'check --config' is what self-update of the last release asks the new
+# program (src/selfupdate.rs, selftest); a Pi has other settings than a server.
+axiom setup --role storage-node >"$WORK/pi-setup.log" 2>&1 || cat "$WORK/pi-setup.log"
+check "the new one accepts the last release's Pi" run pi-config "$new" check --config
+rm -f /etc/axiom/config.toml
 configure '["service-node"]'
 hold_packages
 check "old: setup enables the units" run old-enable axiom setup --enable-timers
 check "old: the backup succeeds" run old-backup axiom backup run
 check "old: the service runs" runs
+check "the new one accepts the server before it is installed" run selftest "$new" check --config
 
 say "Update to $("$new" version)"
 check "the new binary installs itself" run install "$new" self-update

@@ -14,6 +14,11 @@ install -m 0755 "$1" /usr/local/bin/axiom
 say "Setup on $(uname -m)"
 disks
 web_service
+# V-636: a Pi has no lists. 'check --config' is what self-update asks a new
+# program before it installs it.
+axiom setup --role storage-node >"$WORK/pi-setup.log" 2>&1 || cat "$WORK/pi-setup.log"
+check "a Pi as setup leaves it passes the check of self-update" run pi-config axiom check --config
+rm -f /etc/axiom/config.toml
 configure '["service-node", "storage-node"]'
 hold_packages
 truncate -s 2G "$WORK/pi.img" && mkfs.btrfs -q "$WORK/pi.img"

@@ -12,7 +12,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 |----|------|------|----------|--------|--------|
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
 | V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule left in the disk forecast (the chosen half-life, the disk swap) on and off; a rule that does not make it better is removed. | The replay has to judge against the raw growth. | approved |
-| V-636 | New | CI | The real test of the Pi uses a `config.toml` as `axiom setup` writes it for a Pi (no lists), and the upgrade test runs the previous release's `self-update` checks against the new build for both roles. | 2026-12-29: no Pi could update itself from 0.45.0 to 0.47.0; the Pi test has the server's lists and did not see it. | open |
 
 ## Later
 
