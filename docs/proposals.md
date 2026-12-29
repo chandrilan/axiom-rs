@@ -13,6 +13,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 | V-548 | New | Schedule / Monitor | The monitor reports a job that the tick started but that never ran (no run of it left a trace), with the line of `cron.log`. The class behind the incident of 2026-12-27: a job that silently does not start. | `axiom schedule` said "started" for 33 h. | proposed |
+| V-551 | New | CI | A test fails when a file or folder in the repository root is not on a short list. The page test refuses an `AXIOM_PAGE_DIR` that is the repository root. | 2026-12-28: a commit (4d4a0c8) added 32 files of the built web page to the root, and nothing noticed. | rejected |
 
 ## Later
 
