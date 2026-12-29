@@ -11,7 +11,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-623 | Other behaviour | Web | The curves of the last 14 days keep the sums of finished hours; only the running hour is added up again. | Every build of the long view adds up all 336 hours again. | approved |
 | V-624 | Other behaviour | Web | The page asks `btrfs` for the file systems and their members once per build and hands the answer to the mirrors, pools and roles. | Today each of the three asks again. | approved |
 | V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | approved |
 | V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule left in the disk forecast (the chosen half-life, the disk swap) on and off; a rule that does not make it better is removed. | The replay has to judge against the raw growth. | approved |

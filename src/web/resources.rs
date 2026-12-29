@@ -176,24 +176,24 @@ fn range(store: &Store, start: i64, step: i64, count: usize) -> Result<Value> {
     Ok(written(start, step, lines))
 }
 
-/// The last day in steps of five minutes. The steps that are over stay as
-/// they are and are worked out once; only the running one is read anew
-/// (V-536).
-fn day_range(store: &Store, five: i64) -> Result<Value> {
-    const STEPS: usize = 288;
-    let of = format!("{five}/{}", crate::version());
+/// The last `steps` steps of `step` seconds, the running one from `last` on.
+/// Those that are over stay as they are and are worked out once; only the
+/// running one is read anew (V-536, V-623).
+fn kept_range(store: &Store, name: &str, last: i64, step: i64, steps: usize) -> Result<Value> {
+    let of = format!("{last}/{}", crate::version());
     let kept = store
-        .get("kept:near-day")
+        .get(name)
         .and_then(|t| serde_json::from_str::<(String, Value)>(&t).ok())
         .filter(|(kept_of, _)| *kept_of == of);
     let mut whole = if let Some((_, closed)) = kept {
         closed
     } else {
-        let closed = range(store, five - DAY + 300, 300, STEPS - 1)?;
-        store.put("kept:near-day", &json!([of, closed]).to_string())?;
+        let back = step * i64::try_from(steps - 1).unwrap_or(0);
+        let closed = range(store, last - back, step, steps - 1)?;
+        store.put(name, &json!([of, closed]).to_string())?;
         closed
     };
-    let running = range(store, five, 300, 1)?;
+    let running = range(store, last, step, 1)?;
     for part in ["avg", "max"] {
         let (Some(lines), Some(last)) = (whole[part].as_object_mut(), running[part].as_object())
         else {
@@ -202,7 +202,7 @@ fn day_range(store: &Store, five: i64) -> Result<Value> {
         for key in last.keys() {
             lines
                 .entry(key.clone())
-                .or_insert_with(|| Value::Array(vec![Value::Null; STEPS - 1]));
+                .or_insert_with(|| Value::Array(vec![Value::Null; steps - 1]));
         }
         for (key, line) in lines {
             if let Some(line) = line.as_array_mut() {
@@ -376,7 +376,7 @@ pub fn near(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
         "projects": projects(found),
         "boot": super::sample::since_boot(env),
         "hour": range(store, minute - HOUR + 60, 60, 60)?,
-        "day": day_range(store, five)?,
+        "day": kept_range(store, "kept:near-day", five, 300, 288)?,
     }))
 }
 
@@ -389,7 +389,7 @@ pub fn far(env: &Env<'_>, store: &Store) -> Result<Value> {
     let hour = env.now - env.now.rem_euclid(HOUR);
     Ok(json!({
         "at": env.now,
-        "week": range(store, hour - 14 * DAY + HOUR, HOUR, 336)?,
+        "week": kept_range(store, "kept:far-weeks", hour, HOUR, 336)?,
         "days": days(store)?,
     }))
 }
@@ -466,7 +466,7 @@ mod tests {
         // one is the day worked out in one go, before and after new values.
         let whole = |five: i64| range(&store, five - DAY + 300, 300, 288).unwrap();
         for _ in 0..2 {
-            assert_eq!(day_range(&store, 900).unwrap(), whole(900));
+            assert_eq!(kept_range(&store, "d", 900, 300, 288).unwrap(), whole(900));
         }
         store
             .measure(
@@ -474,7 +474,7 @@ mod tests {
                 &[("cpu".to_owned(), 50.0), ("cpu:new".to_owned(), 1.0)],
             )
             .unwrap();
-        assert_eq!(day_range(&store, 900).unwrap(), whole(900));
+        assert_eq!(kept_range(&store, "d", 900, 300, 288).unwrap(), whole(900));
         // A window of the past from the file of its day is the same.
         let files = tempfile::tempdir().unwrap();
         fs::write(
