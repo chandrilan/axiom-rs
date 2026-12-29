@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-582.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-584.
 
 ## Active
 
@@ -19,6 +19,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-579 | Other implementation | Storage | The simulation draws blocks of consecutive days (e.g. 7) instead of single days. | Single draws lose weekly rhythm and "uploaded, removed a few days later"; the replay shows whether blocks miss less. | open |
 | V-580 | New | Storage | Also forecast when a disk reaches a warning fill level (e.g. 90 %), and alert on that. | 100 % is too late: btrfs and services get into trouble before. | open |
 | V-581 | Other | Code | Correct the head comment of `history/analysis.rs`: the forecast reads the whole history, only the run time limit looks at two months. | The comment is outdated and misleads. | open |
+| V-582 | Other behaviour | Web | In "Per service" sort the line "Rest" in by its size instead of putting it last. | On a system disk most growth can be in "Rest", which on a phone is below the screen while the listed services explain only a few percent. | open |
+| V-583 | Other behaviour | Web | "Compare the ways" says how many forecasts for 7 and for 30 days are behind "Missed by" and "Held". | In the first weeks only 7-day forecasts can be judged, the explanation names both. | open |
 
 ## Later
 
