@@ -122,7 +122,7 @@ fn outlook(
     store: &Store,
     name: &str,
 ) -> Option<crate::history::Outlook> {
-    let measured = crate::history::storage_measured(history, name)?;
+    let measured = crate::history::storage_measured(history, now, name)?;
     once(store, &format!("outlook:{name}"), measured, || {
         crate::history::storage_outlook(history, now, name)
     })
@@ -131,9 +131,11 @@ fn outlook(
 /// The ways of the forecast as the page shows them.
 fn ways(env: &Env<'_>, store: &Store, name: &str, found: &crate::history::Outlook) -> Value {
     let course = env.history.and_then(|history| {
-        let measured = crate::history::storage_measured(history, name)?;
+        let measured = crate::history::storage_measured(history, env.now, name)?;
         once(store, &format!("course:{name}"), measured, || {
-            Some(crate::history::storage_course(history, name, found))
+            Some(crate::history::storage_course(
+                history, env.now, name, found,
+            ))
         })
     });
     json!({"all": found.ways, "course": course})

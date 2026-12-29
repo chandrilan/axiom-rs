@@ -7,7 +7,7 @@
 
 use super::forecast::{self, Point, Until, Way};
 use super::show::previous_utc_month_start;
-use super::{History, Query};
+use super::{Event, History, Query};
 use crate::notify::{Level, Notify, Why};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -80,15 +80,24 @@ pub struct Outlook {
     pub until_limit: Until,
 }
 
-/// The measurements of `name` and its free bytes now.
-fn points(history: &History, name: &str) -> Option<(Vec<Point>, i64)> {
-    let events = history
+/// So far ahead of the clock a measurement still counts, in seconds.
+const AHEAD_OF_CLOCK: i64 = 600;
+
+/// The measurements, without those dated after `now`: a clock that ran ahead
+/// wrote them, and the newest would stand for the disk until then (V-618).
+fn measurements(history: &History, now: i64) -> Vec<Event> {
+    history
         .events(&Query {
             kind: Some("mnt".to_owned()),
             since: None,
-            until: None,
+            until: Some(now.saturating_add(AHEAD_OF_CLOCK)),
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The measurements of `name` and its free bytes now.
+fn points(history: &History, now: i64, name: &str) -> Option<(Vec<Point>, i64)> {
+    let events = measurements(history, now);
     let mut found = Vec::new();
     let mut free_now = 0;
     for event in events
@@ -118,8 +127,13 @@ fn points(history: &History, name: &str) -> Option<(Vec<Point>, i64)> {
 
 /// For each way of `outlook` how its mean miss moved, night by night.
 #[must_use]
-pub fn storage_course(history: &History, name: &str, outlook: &Outlook) -> Vec<Vec<(i64, i64)>> {
-    let all = points(history, name).map_or_else(Vec::new, |(all, _)| all);
+pub fn storage_course(
+    history: &History,
+    now: i64,
+    name: &str,
+    outlook: &Outlook,
+) -> Vec<Vec<(i64, i64)>> {
+    let all = points(history, now, name).map_or_else(Vec::new, |(all, _)| all);
     forecast::courses(&all, &outlook.ways)
 }
 
@@ -127,7 +141,7 @@ pub fn storage_course(history: &History, name: &str, outlook: &Outlook) -> Vec<V
 /// less than 2 days of data.
 #[must_use]
 pub fn storage_outlook(history: &History, now: i64, name: &str) -> Option<Outlook> {
-    let (all, free) = points(history, name)?;
+    let (all, free) = points(history, now, name)?;
     let span: i64 = forecast::changes(&all).iter().map(|c| c.seconds).sum();
     if span < FORECAST_SHOWN_FROM {
         return None;
@@ -153,15 +167,8 @@ pub fn storage_outlook(history: &History, now: i64, name: &str) -> Option<Outloo
 /// The time of the newest measurement of `name`: a forecast stays the same
 /// until there is another one.
 #[must_use]
-pub fn storage_measured(history: &History, name: &str) -> Option<i64> {
-    let events = history
-        .events(&Query {
-            kind: Some("mnt".to_owned()),
-            since: None,
-            until: None,
-        })
-        .unwrap_or_default();
-    events
+pub fn storage_measured(history: &History, now: i64, name: &str) -> Option<i64> {
+    measurements(history, now)
         .iter()
         .rev()
         .find(|event| event.data.get("p").and_then(Value::as_str) == Some(name))
@@ -185,7 +192,9 @@ pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_mon
         ("pi", "the backup disk of the Pi"),
     ] {
         // The Pi tells its disk only with a new copy.
-        if name == "pi" && storage_measured(history, name).is_none_or(|at| now - at > 3 * 86_400) {
+        if name == "pi"
+            && storage_measured(history, now, name).is_none_or(|at| now - at > 3 * 86_400)
+        {
             continue;
         }
         let Some(outlook) = for_message(history, now, name) else {
@@ -381,6 +390,17 @@ mod tests {
             for_message(&history, NOW, "backup").unwrap().days,
             Some(440)
         );
+    }
+
+    #[test]
+    fn a_measurement_from_a_clock_that_ran_ahead_is_left_out() {
+        let (_dir, history) = open();
+        mnt(&history, NOW - 10 * DAY, "root", 1000, 9000);
+        mnt(&history, NOW, "root", 2000, 8000);
+        let before = storage_outlook(&history, NOW, "root").unwrap();
+        mnt(&history, NOW + 30 * DAY, "root", 9000, 1000);
+        assert_eq!(storage_measured(&history, NOW, "root"), Some(NOW));
+        assert_eq!(storage_outlook(&history, NOW, "root"), Some(before));
     }
 
     #[test]

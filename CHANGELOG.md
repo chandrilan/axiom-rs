@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Storage forecast:** measurements dated after the clock, left by a clock that ran ahead, are ignored until their time has come (V-618).
 - **Cockpit:** the scale of a percent curve no longer goes to 120 % when the values are close to 100 %.
 
 ## 0.47.0 (2026-12-29)

@@ -87,7 +87,7 @@ fn report(history: &History, now: i64, zone: &TimeZone, month: &str, open: &[Str
         .filter(|e| e.data.get("st").and_then(Value::as_str) == Some("ok"))
         .count();
     let _ = writeln!(text, "Backups: {good} of {} succeeded.", backups.len());
-    if let Some(at) = storage_measured(history, "pi") {
+    if let Some(at) = storage_measured(history, now, "pi") {
         let _ = writeln!(
             text,
             "Second copy: last on {}.",
