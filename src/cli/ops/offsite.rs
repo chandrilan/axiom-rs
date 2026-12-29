@@ -464,7 +464,9 @@ fn rejoin(
                     }
                     Step::Check => true,
                     Step::Rejoin(_) => {
-                        let Some(proof) = locks.maintenance()? else {
+                        let Some(proof) =
+                            locks.maintenance()?.filter(|_| !locks.is_held("nightly"))
+                        else {
                             say("Another maintenance run is active; the rejoin waits.");
                             continue;
                         };

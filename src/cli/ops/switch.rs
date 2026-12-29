@@ -62,17 +62,7 @@ pub(in crate::cli) fn switch(
     let aio = target.with_aio(services.config.aio_enabled())?;
     crate::exec::require_tools(PRODUCTION_PATH, &["docker"])?;
     let locks = Locks::open(paths.lock_dir())?;
-    let proof = locks.maintenance()?.ok_or_else(|| {
-        crate::notify::note_known_failure();
-        Error::failure("Another AXIOM maintenance run is active; nothing was switched.")
-    })?;
-    // V-257: between two steps of the night the maintenance lock is free.
-    if locks.is_held("nightly") {
-        crate::notify::note_known_failure();
-        return Err(Error::failure(
-            "The nightly run is active; nothing was switched. Try again when it has ended.",
-        ));
-    }
+    let proof = super::stop_proof(&locks, "switched")?;
     check_private_dirs(paths)?;
     let compose = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;
     let mut lines: Vec<String> = Vec::new();
@@ -260,16 +250,7 @@ pub(in crate::cli) fn switch_one(
         )));
     };
     let locks = Locks::open(paths.lock_dir())?;
-    let _proof = locks.maintenance()?.ok_or_else(|| {
-        crate::notify::note_known_failure();
-        Error::failure("Another AXIOM maintenance run is active; nothing was switched.")
-    })?;
-    if locks.is_held("nightly") {
-        crate::notify::note_known_failure();
-        return Err(Error::failure(
-            "The nightly run is active; nothing was switched. Try again when it has ended.",
-        ));
-    }
+    let _proof = super::stop_proof(&locks, "switched")?;
     check_private_dirs(paths)?;
     let mut needed = false;
     let mut done = false;

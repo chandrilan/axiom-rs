@@ -383,7 +383,7 @@ pub(in crate::cli) fn snapshot_command(
                 rest == ["--yes"],
                 &mut std::io::stdin().lock(),
                 out,
-                &lock()?,
+                &super::stop_proof(&locks, "changed")?,
             ),
             _ => Err(Error::usage(
                 "Usage: axiom snapshot list|create|rollback NAME",

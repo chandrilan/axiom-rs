@@ -270,16 +270,7 @@ pub(in crate::cli) fn restart(
     let managed = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;
     let plan = plan(what, managed, services.config.aio_enabled())?;
     let locks = Locks::open(paths.lock_dir())?;
-    let proof = locks.maintenance()?.ok_or_else(|| {
-        crate::notify::note_known_failure();
-        Error::failure("Another AXIOM maintenance run is active; nothing was restarted.")
-    })?;
-    if locks.is_held("nightly") {
-        crate::notify::note_known_failure();
-        return Err(Error::failure(
-            "The nightly run is active; nothing was restarted. Try again when it has ended.",
-        ));
-    }
+    let proof = super::stop_proof(&locks, "restarted")?;
     check_private_dirs(paths)?;
     let repository = if plan.aio {
         let lock = locks

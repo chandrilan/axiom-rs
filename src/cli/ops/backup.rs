@@ -191,10 +191,7 @@ pub(in crate::cli) fn restore_nextcloud(
             )
         })?;
     let locks = Locks::open(paths.lock_dir())?;
-    let proof = locks.maintenance()?.filter(|_| !locks.is_held("nightly"));
-    let proof = proof.ok_or_else(|| {
-        Error::failure("Another AXIOM maintenance run is active; nothing was restored.")
-    })?;
+    let proof = super::stop_proof(&locks, "restored")?;
     let lock = locks
         .repository(crate::restore::REPOSITORY, Mode::Exclusive)?
         .ok_or_else(|| {

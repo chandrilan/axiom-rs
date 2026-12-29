@@ -208,6 +208,27 @@ pub(super) fn check_private_dirs(paths: &Paths) -> Result<()> {
 }
 
 /// Runs a job that holds the maintenance lock and may leave a run marker:
+/// The leave to stop services by hand: the maintenance lock, and no night at
+/// work (V-257: between two steps of the night the maintenance lock is free).
+/// `done` ends the sentence "nothing was ...".
+pub(super) fn stop_proof(locks: &Locks, done: &str) -> Result<crate::lock::MaintenanceLock> {
+    let refused = |why: String| {
+        crate::notify::note_known_failure();
+        Error::failure(why)
+    };
+    let proof = locks.maintenance()?.ok_or_else(|| {
+        refused(format!(
+            "Another AXIOM maintenance run is active; nothing was {done}."
+        ))
+    })?;
+    if locks.is_held("nightly") {
+        return Err(refused(format!(
+            "The nightly run is active; nothing was {done}. Try again when it has ended."
+        )));
+    }
+    Ok(proof)
+}
+
 /// concludes the marker if the job failed.
 pub(super) fn locked_run<T>(
     services: &Services,
