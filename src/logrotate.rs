@@ -33,6 +33,13 @@ fn generation(base: &Path, n: u32) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Where the copy grows until it is whole.
+fn part(base: &Path) -> PathBuf {
+    let mut name = base.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
 /// Moves `.N.gz` up by one; the oldest falls out.
 fn shift(base: &Path) {
     let _ = fs::remove_file(generation(base, GENERATIONS));
@@ -51,12 +58,15 @@ fn shift(base: &Path) {
 /// of microseconds between the last read and the cut remains; cron writes
 /// into `cron.log` from outside, so only a copy-and-cut reaches both logs.
 fn rotate_one(path: &Path) -> io::Result<()> {
-    rotate_one_with(path, &|| {})
+    let done = rotate_one_with(path, &|| {});
+    if done.is_err() {
+        let _ = fs::remove_file(part(path));
+    }
+    done
 }
 
 /// [`rotate_one`] with a hook after the first pass (the tests write there).
 fn rotate_one_with(path: &Path, after_first_pass: &dyn Fn()) -> io::Result<()> {
-    shift(path);
     // Never through a symlink: the log directory is private, but a link
     // planted there must not make root write somewhere else.
     let nofollow = rustix::fs::OFlags::NOFOLLOW.bits().cast_signed();
@@ -64,32 +74,44 @@ fn rotate_one_with(path: &Path, after_first_pass: &dyn Fn()) -> io::Result<()> {
         .read(true)
         .custom_flags(nofollow)
         .open(path)?;
+    // Written beside the generations: they move up only once the copy is
+    // whole, so a full disk never pushes them out one by one.
+    let part = part(path);
     let target = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
         .custom_flags(nofollow)
-        .open(generation(path, 1))?;
+        .open(&part)?;
     let mut encoder = GzEncoder::new(target, Compression::default());
     // The big part, made durable before anything is cut.
     io::copy(&mut source, &mut encoder)?;
     encoder.flush()?;
     encoder.get_ref().sync_data()?;
     after_first_pass();
-    // The rest is small: read until nothing new arrives, then cut at once.
+    // The rest is small: read until nothing new arrives. Then the copy takes
+    // its place among the generations, and after one more look the log is
+    // cut at once.
+    let mut placed = false;
     loop {
         let more = io::copy(&mut source, &mut encoder)?;
-        if more == 0 {
-            OpenOptions::new()
-                .write(true)
-                .truncate(true)
-                .custom_flags(nofollow)
-                .open(path)?;
+        if more > 0 {
+            encoder.flush()?;
+        } else if placed {
             break;
+        } else {
+            encoder.get_ref().sync_data()?;
+            shift(path);
+            fs::rename(&part, generation(path, 1))?;
+            placed = true;
         }
-        encoder.flush()?;
     }
+    OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .custom_flags(nofollow)
+        .open(path)?;
     encoder.finish()?.sync_all()
 }
 

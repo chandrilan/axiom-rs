@@ -128,3 +128,18 @@ fn lines_written_while_the_log_is_compressed_are_not_lost() {
 fn shift_free_rotate(log: &Path, hook: &dyn Fn()) {
     rotate_one_with(log, hook).unwrap();
 }
+
+#[test]
+fn a_copy_that_fails_moves_no_generation() {
+    let bench = Bench::new();
+    let text = big("line\n");
+    bench.write("var/log/axiom/axiom.log", &text);
+    bench.write("var/log/axiom/axiom.log.1.gz", "old");
+    // The copy cannot be written, as on a full disk.
+    bench.write("var/log/axiom/axiom.log.part/x", "");
+    let log = bench.paths.log_dir().join("axiom.log");
+    assert!(rotate_one(&log).is_err());
+    assert_eq!(fs::read_to_string(generation(&log, 1)).unwrap(), "old");
+    assert!(!generation(&log, 2).exists());
+    assert_eq!(fs::read_to_string(&log).unwrap(), text);
+}
