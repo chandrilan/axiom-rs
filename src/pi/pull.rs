@@ -568,6 +568,14 @@ impl Pi<'_> {
             .unwrap_or(0)
     }
 
+    /// Whether the server's newest backup is here already. An older one counts
+    /// too, unless the stored time lies in the future: then a clock was wrong,
+    /// and the pull runs and sets it right.
+    fn fetched(&self, backup: i64) -> bool {
+        let stamp = self.fetched_stamp();
+        backup == stamp || (backup < stamp && stamp <= (self.clock)())
+    }
+
     /// The arguments of every `ssh` call to the server, then `rest`.
     pub(super) fn ssh_args<'b>(&'b self, rest: &[&'b str]) -> Vec<&'b str> {
         let mut args = vec![
@@ -1064,7 +1072,7 @@ impl Pi<'_> {
                     );
                     return 0;
                 }
-                if backup > 0 && backup <= self.fetched_stamp() {
+                if backup > 0 && self.fetched(backup) {
                     (self.say)("offsite-pull: no new backup on the server; nothing to fetch.");
                     // Otherwise two short drops days apart would add up.
                     self.recovered(None);

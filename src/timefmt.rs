@@ -17,6 +17,14 @@ pub fn format_epoch(epoch: i64, zone: &TimeZone, pattern: &str) -> String {
     }
 }
 
+/// Whether `then` lies less than `window` seconds back. A time in the future
+/// does not: a clock that ran ahead and was set right must not keep a pause
+/// going for the length of the jump.
+#[must_use]
+pub fn within(then: i64, now: i64, window: i64) -> bool {
+    then <= now && now.saturating_sub(then) < window
+}
+
 /// The epoch of today's `HH:MM` (as `clock` says) in `zone`, for the day
 /// that `now` is in; `None` if the text is not a time of day.
 #[must_use]
@@ -51,6 +59,14 @@ pub fn duration(seconds: impl TryInto<i64>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_time_in_the_future_is_not_within_a_window() {
+        assert!(super::within(100, 100, 10));
+        assert!(super::within(100, 109, 10));
+        assert!(!super::within(100, 110, 10));
+        assert!(!super::within(3_700, 100, 10));
+    }
+
     use super::*;
 
     #[test]

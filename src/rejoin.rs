@@ -343,7 +343,10 @@ fn decide(env: &Env<'_>, fs: &FileSystem, memory: &mut Memory) -> Result<Step> {
         memory.devices = list;
         memory.since = Some(env.now);
     }
-    if memory.since.is_some_and(|at| env.now - at < SETTLE) {
+    if memory
+        .since
+        .is_some_and(|at| crate::timefmt::within(at, env.now, SETTLE))
+    {
         return Ok(Step::Wait(format!(
             "{} is back; waiting until it stayed for a minute",
             returned.join(", ")
@@ -353,14 +356,17 @@ fn decide(env: &Env<'_>, fs: &FileSystem, memory: &mut Memory) -> Result<Step> {
         .tried
         .iter()
         .copied()
-        .filter(|at| env.now - at < PAUSE)
+        .filter(|at| crate::timefmt::within(*at, env.now, PAUSE))
         .collect();
     if tries.len() >= TRIES {
         return Ok(Step::Wait(
             "three tries in a day were made already".to_owned(),
         ));
     }
-    if tries.iter().any(|at| env.now - at < RETRY) {
+    if tries
+        .iter()
+        .any(|at| crate::timefmt::within(*at, env.now, RETRY))
+    {
         return Ok(Step::Wait(
             "the last try was less than an hour ago".to_owned(),
         ));
@@ -664,7 +670,9 @@ impl Rejoin<'_> {
         };
         let held = || Held::new(proof, &repository);
         let mut memory = Memory::load(self.env, &fs.uuid);
-        memory.tried.retain(|at| self.env.now - at < PAUSE);
+        memory
+            .tried
+            .retain(|at| crate::timefmt::within(*at, self.env.now, PAUSE));
         memory.tried.push(self.env.now);
         memory.store(self.env, &fs.uuid).map_err(early)?;
         self.tell(

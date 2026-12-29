@@ -277,7 +277,11 @@ impl Store {
                 settings.rest_remind_hours
             };
             let due = hours > 0
-                && now - entry.last_alert >= i64::try_from(hours * 3600).unwrap_or(i64::MAX);
+                && !crate::timefmt::within(
+                    entry.last_alert,
+                    now,
+                    i64::try_from(hours * 3600).unwrap_or(i64::MAX),
+                );
             open.push((result.key.clone(), risk, due));
         }
         // V-227: one reminder for all of a class, not one clock per problem.
@@ -396,7 +400,7 @@ impl Reporter<'_> {
     fn deliver(&self, level: Level, subject: &str, body: &str, html: Option<&str>) -> bool {
         let file = state_file(self.paths, "monitor-delivery-failed");
         if let Some(last) = crate::kv::epoch(&file, "failed_at")
-            && self.now - last < DELIVERY_RETRY
+            && crate::timefmt::within(last, self.now, DELIVERY_RETRY)
         {
             self.logger
                 .debug("The previous delivery failed recently; the next attempt waits.");

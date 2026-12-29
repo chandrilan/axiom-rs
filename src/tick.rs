@@ -832,7 +832,7 @@ impl Tick<'_> {
         let heartbeat = read_line(&self.run_file("monitor-heartbeat"))
             .and_then(|l| crate::kv::digits(l.strip_prefix("started=").unwrap_or(&l)));
         if let Some(started) = heartbeat {
-            if self.now - started <= HEAL_SECONDS {
+            if crate::timefmt::within(started, self.now, HEAL_SECONDS + 1) {
                 return;
             }
         } else {
@@ -850,7 +850,7 @@ impl Tick<'_> {
         let healed = read_line(&self.run_file("tick-heal"))
             .and_then(|l| crate::kv::digits(&l))
             .unwrap_or(0);
-        if self.now - healed <= HEAL_SECONDS {
+        if crate::timefmt::within(healed, self.now, HEAL_SECONDS + 1) {
             return;
         }
         let _ = fs::write(self.run_file("tick-heal"), format!("{}\n", self.now));

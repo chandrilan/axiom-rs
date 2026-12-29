@@ -528,9 +528,9 @@ impl Damping {
         let key = Self::key(subject, text);
         let now = (self.now)();
         let mut entries = self.read();
-        entries.retain(|e| now - e.sent < DAMPING_FORGET);
+        entries.retain(|e| crate::timefmt::within(e.sent, now, DAMPING_FORGET));
         if let Some(entry) = entries.iter_mut().find(|e| e.key == key)
-            && now - entry.sent < window
+            && crate::timefmt::within(entry.sent, now, window)
         {
             entry.suppressed += 1;
             let count = entry.suppressed;
@@ -560,7 +560,7 @@ impl Damping {
     fn sent(&self, key: &str) {
         let now = (self.now)();
         let mut entries = self.read();
-        entries.retain(|e| now - e.sent < DAMPING_FORGET);
+        entries.retain(|e| crate::timefmt::within(e.sent, now, DAMPING_FORGET));
         match entries.iter_mut().find(|e| e.key == key) {
             Some(entry) => {
                 entry.sent = now;
