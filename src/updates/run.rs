@@ -233,9 +233,7 @@ impl Updates<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     fn run_stages(&mut self, proof: &MaintenanceLock) -> std::result::Result<(), RunFailure> {
-        let logger = self.env.logger;
         let early = |message: String| RunFailure {
             error: Error::failure(message),
             safe: true,
@@ -262,6 +260,29 @@ impl Updates<'_> {
             return Ok(());
         }
 
+        self.aio_gate(proof)?;
+        let (plan, policy) = self.plan_apt()?;
+        match policy.mode {
+            Mode::None => return self.nothing_to_install(),
+            Mode::Apply => {}
+            Mode::Deferred => return self.install_security_only(plan.as_ref(), &policy),
+        }
+
+        let mut title = "AXIOM apt updates completed";
+        if policy.docker {
+            title = "AXIOM Docker updates completed";
+            if let Some(why) = self.install_docker(proof)? {
+                return self.defer(&why);
+            }
+        } else {
+            self.install_apt()?;
+        }
+        self.after_apt(title, &policy)
+    }
+
+    /// The AIO backup and the health after it; what blocks the apt stages.
+    fn aio_gate(&mut self, proof: &MaintenanceLock) -> std::result::Result<(), RunFailure> {
+        let logger = self.env.logger;
         let aio_status = self.attempt_aio_backup(proof);
         if aio_status == 2 && self.aio_status == AioBackup::Blocked {
             // A busy AIO repository (for example the quarterly data
@@ -322,7 +343,11 @@ impl Updates<'_> {
                 safe: false,
             });
         }
+        Ok(())
+    }
 
+    /// Refreshes the package lists and decides what may be installed.
+    fn plan_apt(&mut self) -> std::result::Result<(Option<apt::Plan>, apt::Policy), RunFailure> {
         self.phase("apt-refresh");
         let planned = self.refresh_and_plan();
         if !planned.refresh_valid || planned.plan.is_err() {
@@ -341,9 +366,12 @@ impl Updates<'_> {
                 &format!("{reason} No package installation was attempted."),
                 None,
             );
-            return Err(early(
-                "apt refresh or simulation failed; no packages were installed.".to_owned(),
-            ));
+            return Err(RunFailure {
+                error: Error::failure(
+                    "apt refresh or simulation failed; no packages were installed.",
+                ),
+                safe: true,
+            });
         }
         let plan = planned.plan.ok();
         let policy = apt::evaluate(planned.refresh_valid, plan.as_ref());
@@ -351,39 +379,45 @@ impl Updates<'_> {
         if let Some(plan) = &plan {
             self.changes.clone_from(&plan.changes);
         }
+        Ok((plan, policy))
+    }
 
-        match policy.mode {
-            Mode::None => {
-                self.image_stages()?;
-                self.final_stages()?;
-                self.finish_marker();
-                self.report_completion(
-                    "AXIOM update checks completed",
-                    &format!(
-                        "No apt package updates were available. {}",
-                        self.crowdsec_reason
-                    ),
-                );
-                logger.info("No apt package updates are available.");
-                return Ok(());
-            }
-            Mode::Apply => {}
-            Mode::Deferred => {
-                // V-197: removals the plan does not replace hold back the
-                // whole plan; the security packages that need no removal
-                // are installed on their own.
-                let Some(plan) = plan.as_ref().filter(|p| !p.removals.is_empty()) else {
-                    return self.defer(&policy.reason);
-                };
-                self.phase("apt-security");
-                let block = Apt {
-                    runner: self.env.runner,
-                    sleep: self.sleep,
-                };
-                return match block.install_security(plan) {
-                    Security::NoneInPlan => self.defer(&policy.reason),
-                    Security::Held(names) => {
-                        self.env.notify.notify(
+    /// A night without apt packages: images and the final stages.
+    fn nothing_to_install(&mut self) -> std::result::Result<(), RunFailure> {
+        let logger = self.env.logger;
+        self.image_stages()?;
+        self.final_stages()?;
+        self.finish_marker();
+        self.report_completion(
+            "AXIOM update checks completed",
+            &format!(
+                "No apt package updates were available. {}",
+                self.crowdsec_reason
+            ),
+        );
+        logger.info("No apt package updates are available.");
+        Ok(())
+    }
+
+    /// V-197: removals the plan does not replace hold back the whole plan;
+    /// the security packages that need no removal are installed on their own.
+    fn install_security_only(
+        &mut self,
+        plan: Option<&apt::Plan>,
+        policy: &apt::Policy,
+    ) -> std::result::Result<(), RunFailure> {
+        let Some(plan) = plan.filter(|p| !p.removals.is_empty()) else {
+            return self.defer(&policy.reason);
+        };
+        self.phase("apt-security");
+        let block = Apt {
+            runner: self.env.runner,
+            sleep: self.sleep,
+        };
+        match block.install_security(plan) {
+            Security::NoneInPlan => self.defer(&policy.reason),
+            Security::Held(names) => {
+                self.env.notify.notify(
                             Level::Alert(Why::ActionNeeded("apt list --upgradable")),
                             "AXIOM security updates held back",
                             &format!(
@@ -393,112 +427,124 @@ impl Updates<'_> {
                             ),
                             None,
                         );
-                        self.defer(&policy.reason)
-                    }
-                    Security::Failed(reason) => {
-                        self.apply_reason.clone_from(&reason);
-                        Err(self.fail(
-                            &format!("apt transaction failed: {reason}"),
-                            "AXIOM apt transaction failed",
-                            &crate::error::sentence(&reason),
-                            &format!("apt transaction failed: {reason}"),
-                        ))
-                    }
-                    Security::Installed(changes) => {
-                        let names: Vec<String> = changes.iter().map(|c| c.name.clone()).collect();
-                        self.changes = changes;
-                        self.record_apt_facts();
-                        let health = self.check_health();
-                        if !health.healthy {
-                            let reason = health.reason;
-                            return Err(self.fail(
-                                &format!("System health degraded after apt: {reason}"),
-                                "AXIOM system health degraded after apt",
-                                &crate::error::sentence(&reason),
-                                &format!("Post-update system health check failed: {reason}"),
-                            ));
-                        }
-                        self.defer(&format!(
+                self.defer(&policy.reason)
+            }
+            Security::Failed(reason) => {
+                self.apply_reason.clone_from(&reason);
+                Err(self.fail(
+                    &format!("apt transaction failed: {reason}"),
+                    "AXIOM apt transaction failed",
+                    &crate::error::sentence(&reason),
+                    &format!("apt transaction failed: {reason}"),
+                ))
+            }
+            Security::Installed(changes) => {
+                let names: Vec<String> = changes.iter().map(|c| c.name.clone()).collect();
+                self.changes = changes;
+                self.record_apt_facts();
+                let health = self.check_health();
+                if !health.healthy {
+                    let reason = health.reason;
+                    return Err(self.fail(
+                        &format!("System health degraded after apt: {reason}"),
+                        "AXIOM system health degraded after apt",
+                        &crate::error::sentence(&reason),
+                        &format!("Post-update system health check failed: {reason}"),
+                    ));
+                }
+                self.defer(&format!(
                             "Security update(s) installed ({}); the rest of the plan waits for the operator. {}",
                             names.join(", "),
                             policy.reason
                         ))
-                    }
-                };
             }
         }
+    }
 
-        let mut title = "AXIOM apt updates completed";
-        if policy.docker {
-            // All or nothing: Docker/containerd packages need today's
-            // backups, a free AIO repository and stopped services. Without
-            // them the whole plan waits for the next night.
-            title = "AXIOM Docker updates completed";
-            let today = self.backup_today();
-            if !self.aio_confirmed() || !today {
-                let yes = |value: bool| if value { "yes" } else { "no" };
-                return self.defer(&if self.env.aio {
-                    format!(
-                        "The plan contains Docker/containerd packages, which need a confirmed AIO backup and a confirmed backup from today (AIO backup: {}, backup of today: {}); all updates wait for the next run.",
-                        self.aio_status.as_str(),
-                        yes(today)
-                    )
-                } else {
-                    "The plan contains Docker/containerd packages, which need a confirmed backup from today (there is none); all updates wait for the next run.".to_owned()
-                });
+    /// All or nothing: Docker/containerd packages need today's backups, a
+    /// free AIO repository and stopped services. `Some` says why the whole
+    /// plan waits for the next night.
+    fn install_docker(
+        &mut self,
+        proof: &MaintenanceLock,
+    ) -> std::result::Result<Option<String>, RunFailure> {
+        let today = self.backup_today();
+        if !self.aio_confirmed() || !today {
+            let yes = |value: bool| if value { "yes" } else { "no" };
+            return Ok(Some(if self.env.aio {
+                format!(
+                    "The plan contains Docker/containerd packages, which need a confirmed AIO backup and a confirmed backup from today (AIO backup: {}, backup of today: {}); all updates wait for the next run.",
+                    self.aio_status.as_str(),
+                    yes(today)
+                )
+            } else {
+                "The plan contains Docker/containerd packages, which need a confirmed backup from today (there is none); all updates wait for the next run.".to_owned()
+            }));
+        }
+        self.phase("docker-maintenance-preflight");
+        match self.docker_transaction(proof) {
+            Ok(()) => {}
+            Err(Transaction::Busy(reason)) => {
+                return Ok(Some(format!(
+                    "{reason} The plan contains Docker/containerd packages; all updates wait for the next run."
+                )));
             }
-            self.phase("docker-maintenance-preflight");
-            match self.docker_transaction(proof) {
-                Ok(()) => {}
-                Err(Transaction::Busy(reason)) => {
-                    return self.defer(&format!(
-                        "{reason} The plan contains Docker/containerd packages; all updates wait for the next run."
-                    ));
-                }
-                Err(Transaction::Failed) => {
-                    let reason = self.apply_reason.clone();
-                    return Err(self.fail(
-                        &format!("Docker/containerd update transaction failed: {reason}"),
-                        "AXIOM Docker update transaction failed",
-                        &crate::error::sentence(&reason),
-                        &format!("Docker/containerd update transaction failed: {reason}"),
-                    ));
-                }
-            }
-        } else {
-            self.phase("apt-install");
-            match self.apply_dist_upgrade() {
-                Ok(()) => if self.removals_allowed {
-                    "The apt dist-upgrade completed."
-                } else {
-                    "The apt dist-upgrade (--no-remove) completed."
-                }
-                .clone_into(&mut self.apply_reason),
-                Err(reason) => {
-                    self.apply_reason.clone_from(&reason);
-                    return Err(self.fail(
-                        &format!("apt transaction failed: {reason}"),
-                        "AXIOM apt transaction failed",
-                        &crate::error::sentence(&reason),
-                        &format!("apt transaction failed: {reason}"),
-                    ));
-                }
-            }
-            // The packages are installed from here on: they belong in the
-            // nightly message even if a later stage fails.
-            self.record_apt_facts();
-            let health = self.check_health();
-            if !health.healthy {
-                let reason = health.reason;
+            Err(Transaction::Failed) => {
+                let reason = self.apply_reason.clone();
                 return Err(self.fail(
-                    &format!("System health degraded after apt: {reason}"),
-                    "AXIOM system health degraded after apt",
+                    &format!("Docker/containerd update transaction failed: {reason}"),
+                    "AXIOM Docker update transaction failed",
                     &crate::error::sentence(&reason),
-                    &format!("Post-update system health check failed: {reason}"),
+                    &format!("Docker/containerd update transaction failed: {reason}"),
                 ));
             }
         }
+        Ok(None)
+    }
 
+    /// The dist-upgrade without Docker, with the health check after it.
+    fn install_apt(&mut self) -> std::result::Result<(), RunFailure> {
+        self.phase("apt-install");
+        match self.apply_dist_upgrade() {
+            Ok(()) => if self.removals_allowed {
+                "The apt dist-upgrade completed."
+            } else {
+                "The apt dist-upgrade (--no-remove) completed."
+            }
+            .clone_into(&mut self.apply_reason),
+            Err(reason) => {
+                self.apply_reason.clone_from(&reason);
+                return Err(self.fail(
+                    &format!("apt transaction failed: {reason}"),
+                    "AXIOM apt transaction failed",
+                    &crate::error::sentence(&reason),
+                    &format!("apt transaction failed: {reason}"),
+                ));
+            }
+        }
+        // The packages are installed from here on: they belong in the
+        // nightly message even if a later stage fails.
+        self.record_apt_facts();
+        let health = self.check_health();
+        if !health.healthy {
+            let reason = health.reason;
+            return Err(self.fail(
+                &format!("System health degraded after apt: {reason}"),
+                "AXIOM system health degraded after apt",
+                &crate::error::sentence(&reason),
+                &format!("Post-update system health check failed: {reason}"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Cleanup, images, final stages and the message.
+    fn after_apt(
+        &mut self,
+        title: &str,
+        policy: &apt::Policy,
+    ) -> std::result::Result<(), RunFailure> {
+        let logger = self.env.logger;
         self.phase("apt-cleanup");
         self.cleanup_packages();
         self.image_stages()?;
