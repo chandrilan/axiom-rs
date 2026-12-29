@@ -298,6 +298,15 @@ pub(in crate::cli) fn restart(
     if mine {
         let _ = crate::monitor::hold_for_switch(paths, &clock.zone, clock.now);
     }
+    // A power cut in the middle leaves the marker, and the recovery at the
+    // boot starts what is down. An older marker stays as it is: a restart is
+    // also how somebody puts things right after it.
+    let state = crate::state::RunState::new(paths.run_marker());
+    let run_id = services.logger.run_id().as_str().to_owned();
+    let boot = crate::reboot::boot_id(paths).unwrap_or_else(|| "unknown".to_owned());
+    let marked = state
+        .begin(&proof, &run_id, &boot, std::process::id(), clock.now)
+        .is_ok();
     let done = with_env(services, paths, clock, |env| {
         let sleep = |pause: Duration| std::thread::sleep(pause);
         let now = || jiff::Timestamp::now().as_second();
@@ -313,6 +322,9 @@ pub(in crate::cli) fn restart(
         crate::maintenance::end_run(env);
         (run.lines, run.failed)
     });
+    if marked && let Err(error) = state.finish(&run_id) {
+        services.logger.warn(error.message());
+    }
     // Also after a failure: then the monitor has something to say.
     if mine {
         let _ = crate::monitor::release_switch(paths);

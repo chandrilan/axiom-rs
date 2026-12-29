@@ -20,6 +20,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Restart:** `axiom restart` leaves a run marker while it works, so a power cut in the middle is recovered at the boot.
 - **Safety:** a rejoin and a snapshot rollback no longer start while the night is at work between two steps.
 - **Snapshots:** the new snapshot is never removed at once after the clock was set back.
 - **Pi:** a full backup disk no longer stays full: one old snapshot goes per failed pull, never below seven.
