@@ -4,6 +4,19 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- Nothing to do.
+
+### Changed
+
+- **Cockpit on the phone:** the header is two rows: page name and "View", then uptime and the state of the data. While new data loads, a ring turns, the text says how old the data is, and the "up" dot rests (V-628).
+- **Cockpit:** opened after a pause, the page is written before this run's measurements, also when the minute run was just busy; the browser reports the visit at once and asks every second (V-629).
+
+### Fixed
+
+- **Cockpit:** Resources and Services no longer stay a minute behind the rest: `res.json` is written before `data.json` (V-630).
+
 ## 0.45.1 (2026-12-29)
 
 ### Before the update

@@ -696,6 +696,30 @@ fn a_maintenance_run_keeps_the_page_fresh_without_a_viewer() {
     assert!(!due());
 }
 
+/// V-629: a wake newer than the page makes the next run write it first.
+#[test]
+fn a_wake_counts_until_the_page_is_made_again() {
+    let b = Bench::new();
+    b.write("run/axiom-gate/wake", "");
+    b.write("run/axiom-gate/look", "");
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+    assert!(super::woken(&b.paths, &store, now));
+    store.put("page-made", &format!("{} 1", now - 300)).unwrap();
+    assert!(super::woken(&b.paths, &store, now));
+    store.put("page-made", &format!("{} 1", now + 1)).unwrap();
+    assert!(!super::woken(&b.paths, &store, now));
+    // Nobody looks any more: nobody waits.
+    store.put("page-made", &format!("{} 1", now - 300)).unwrap();
+    assert!(!super::woken(&b.paths, &store, now + 600));
+}
+
 #[test]
 fn a_machine_that_answers_nothing_still_gets_a_page() {
     let b = Bench::new();

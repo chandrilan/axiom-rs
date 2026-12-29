@@ -433,6 +433,51 @@ fn page_due(env: &Env<'_>, dir: &Path, store: &store::Store, asked: bool) -> boo
         })
 }
 
+/// Whether somebody opened the page after a pause and it was not made since.
+fn woken(paths: &Paths, store: &store::Store, now: i64) -> bool {
+    let Some(at) = fs::metadata(paths.root().join("run/axiom-gate").join(WAKE))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|at| i64::try_from(at.as_secs()).ok())
+    else {
+        return false;
+    };
+    looked(paths, now)
+        && store.get(PAGE_MADE).is_none_or(|made| {
+            made.split_once(' ')
+                .and_then(|(made, _)| made.parse::<i64>().ok())
+                .is_none_or(|made| made < at)
+        })
+}
+
+/// [`woken`] for a run that does not hold the database yet.
+pub(crate) fn waited_for(paths: &Paths, now: i64) -> bool {
+    store::Store::open(&paths.state_dir().join("web.db"))
+        .is_ok_and(|store| woken(paths, &store, now))
+}
+
+/// Writes the files the page reads.
+fn write_page(
+    env: &Env<'_>,
+    store: &store::Store,
+    dir: &Path,
+    seen: &view::Seen<'_>,
+    watch: &mut Stopwatch,
+) -> Result<()> {
+    let data = view::build(env, store, seen, &mut |part| watch.lap(part))?;
+    let near = resources::near(env, store, seen.found)?;
+    // V-630: first, the page loads it as soon as `data.json` is new.
+    write_public(&dir.join("res.json"), near.to_string().as_bytes())?;
+    watch.lap("resources data");
+    write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
+    watch.lap("page data");
+    store.put(
+        PAGE_MADE,
+        &format!("{} {}", env.now, env!("CARGO_PKG_VERSION")),
+    )
+}
+
 /// Says at a terminal how long each part of a job took.
 struct Stopwatch {
     last: std::time::Instant,
@@ -477,6 +522,22 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let land = country::read(env);
     let log = caddy::follow(env, &store, &found, &places)?;
     watch.lap("places and access logs");
+    let outside = outside::record(env, &store, &found, &places, land.as_ref())?;
+    watch.lap("outside");
+    let seen = view::Seen {
+        found: &found,
+        log: &log,
+        places: &places,
+        land: land.as_ref(),
+        outside,
+    };
+    // V-629: somebody who just opened the page gets it first, with what was
+    // measured a minute ago at the most; this run's values follow.
+    let first = woken(env.paths, &store, env.now);
+    if first {
+        store.summarize(env.now, env.zone, true)?;
+        write_page(env, &store, &dir, &seen, &mut watch)?;
+    }
     sample::record(env, &store, &found)?;
     databases::record(env, &store, &found)?;
     databases::count(env, &store, &found)?;
@@ -485,9 +546,11 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     watch.lap("measurements and databases");
     // Both say what this run writes; the sums per day of the curves are only
     // needed for that, and writing them every minute costs gigabytes a day.
-    let page = page_due(env, &dir, &store, watch.shown);
+    let page = !first && page_due(env, &dir, &store, watch.shown);
     let weeks = long_due(env, &dir, &store);
-    store.summarize(env.now, env.zone, page || weeks)?;
+    if !first || weeks {
+        store.summarize(env.now, env.zone, page || weeks)?;
+    }
     // After the sums per day: it adds to them.
     rotated::read(env, &store, &found, &places)?;
     let begin = std::time::Instant::now();
@@ -519,27 +582,10 @@ pub fn update(env: &Env<'_>) -> Result<()> {
         },
     )?;
     renew_gate(env, &store)?;
-    let outside = outside::record(env, &store, &found, &places, land.as_ref())?;
-    watch.lap("safety, trouble, feed, outside");
+    watch.lap("safety, trouble, feed");
     // V-536: the page is the expensive part and only for somebody who looks.
     if page {
-        let seen = view::Seen {
-            found: &found,
-            log: &log,
-            places: &places,
-            land: land.as_ref(),
-            outside,
-        };
-        let data = view::build(env, &store, &seen, &mut |part| watch.lap(part))?;
-        write_public(&dir.join("data.json"), data.to_string().as_bytes())?;
-        watch.lap("page data");
-        let near = resources::near(env, &store, &found)?;
-        write_public(&dir.join("res.json"), near.to_string().as_bytes())?;
-        watch.lap("resources data");
-        store.put(
-            PAGE_MADE,
-            &format!("{} {}", env.now, env!("CARGO_PKG_VERSION")),
-        )?;
+        write_page(env, &store, &dir, &seen, &mut watch)?;
     }
     // The long view changes slowly and grows for years: a file of its own.
     // A new program writes it at once: it may read the history differently.

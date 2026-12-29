@@ -840,17 +840,19 @@ let visible = Date.now();
 const FRESH = 75;
 let waiting = 0;
 const hurry = () => {
-  let left = 15;
+  let left = 120;
   clearInterval(waiting);
-  waiting = setInterval(() => { if (!D || Date.now() / 1000 - D.at <= FRESH || --left < 0) { clearInterval(waiting); waiting = 0; age() } else load() }, 2000);
+  waiting = setInterval(() => { if (!D || document.hidden || lost > 2 || Date.now() / 1000 - D.at <= FRESH || --left < 0) { clearInterval(waiting); waiting = 0; age() } else load() }, 1000);
   age();
 };
+// V-629: says at once that the page is looked at, before the data is here.
+const wake = () => { if (kept('axiom-gate') === '1' && !document.hidden) AX.looking() };
 const age = () => {
   // Just opened, the data may be some minutes old: the new one is on its way.
-  if (!D) return; const old = Date.now() / 1000 - D.at, due = old > (D.gate ? 660 : 240) || old > 240 && Date.now() - visible > 90000, e = $('age'); e.className = due || lost > 2 ? 'late' : '';
+  if (!D) return; const old = Date.now() / 1000 - D.at, due = old > (D.gate ? 660 : 240) || old > 240 && Date.now() - visible > 90000, busy = waiting && old > FRESH && lost <= 2, e = $('age'); e.className = busy ? 'busy' : due || lost > 2 ? 'late' : '';
   if (lost > 2) e.replaceChildren(tr('No connection, or locked'), h('button', { on: { click: () => location.reload() } }, 'Load again'));
-  else e.textContent = waiting && old > FRESH ? tr`Updating, as of ${clock(D.at)}` : due ? tr`Data stands still since ${clock(D.at)}` : AX.streaming && old <= 240 ? tr('Live') : tr`As of ${clock(D.at)}`;
-  uptime(due || lost > 2);
+  else e.textContent = busy ? tr`Loading new data (${long(old)} old)` : due ? tr`Data stands still since ${clock(D.at)}` : AX.streaming && old <= 240 ? tr('Live') : tr`As of ${clock(D.at)}`;
+  uptime(!busy && (due || lost > 2)); $('up').classList.toggle('still', !!busy);
 };
 // Since when the server runs, on every page; not while the data is old.
 const uptime = old => {
@@ -860,17 +862,21 @@ const uptime = old => {
   e.textContent = days ? tr`up ${days} d ${h_ % 24} h` : h_ ? tr`up ${h_} h ${min % 60} min` : tr`up ${min} min`;
   e.title = tr`Running since ${date(D.boot)}, ${clock(D.boot)} (${days} days, ${h_ % 24} hours)`;
 };
-const load = async () => {
+// One look at a time: every second is faster than a slow line.
+let asking_ = null;
+const load = () => asking_ ||= fetchData().finally(() => { asking_ = null });
+const fetchData = async () => {
   try {
     const r = await fetch('data.json', { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status);
     const next = await r.json(); lost = 0;
     if (D && (next.format !== FORMAT || next.axiom !== D.axiom)) return location.reload();
     // V-536: AXIOM makes the page every minute only while one is looked at.
+    if (next.gate) keep('axiom-gate', '1');
     if (next.gate && !document.hidden) AX.looking();
     if (!D || next.at !== D.at) { const first = !D; D = next; count(AX.fresh || []); $('lock').hidden = !D.gate; if (D.source) { $('source').href = D.source; $('source').hidden = false; $('source').textContent = tr`Source code of AXIOM ${D.axiom}` } render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
   } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See sudo axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();
 };
-load().then(hurry); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { visible = Date.now(); load().then(hurry) } });
+wake(); load().then(hurry); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { visible = Date.now(); wake(); load().then(hurry) } });
 }

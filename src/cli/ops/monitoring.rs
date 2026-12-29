@@ -224,12 +224,18 @@ fn web(
         return Ok(());
     }
     let locks = Locks::open(paths.lock_dir())?;
-    let Some(_lock) = locks.acquire(
-        lock,
-        crate::lock::Mode::Exclusive,
-        std::time::Duration::ZERO,
-    )?
-    else {
+    let acquire = |wait| locks.acquire(lock, crate::lock::Mode::Exclusive, wait);
+    let mut held = acquire(std::time::Duration::ZERO)?;
+    // V-629: somebody waits for the page and the run that holds the lock may
+    // not make it: this one stays and looks again afterwards.
+    let waited_for = || lock == "web" && crate::web::waited_for(paths, clock.now);
+    if held.is_none() && waited_for() {
+        held = acquire(std::time::Duration::from_secs(60))?;
+        if held.is_some() && !waited_for() {
+            return Ok(());
+        }
+    }
+    let Some(_lock) = held else {
         say("Nothing done: the same job is running at the moment.");
         return Ok(());
     };
