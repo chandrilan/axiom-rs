@@ -277,12 +277,6 @@ pub const ITEMS: &[Item] = &[
         "run marker of an unfinished run (TOML)",
     ),
     item(
-        "last-interrupted-run",
-        State,
-        "recovery",
-        "old archive of an interrupted run's marker (before V-207); removed by the next recovery",
-    ),
-    item(
         "boot-state",
         State,
         "recovery",

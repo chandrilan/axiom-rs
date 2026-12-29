@@ -79,23 +79,14 @@ pub struct History {
     warned: AtomicBool,
 }
 
-/// Whether the tables are there and no event has an old name.
+/// Whether the tables are there.
 fn up_to_date(connection: &Connection) -> rusqlite::Result<bool> {
-    connection
-        .query_row(
-            "SELECT COUNT(*) = 2 FROM sqlite_master
+    connection.query_row(
+        "SELECT COUNT(*) = 2 FROM sqlite_master
          WHERE name IN ('events_kind_time', 'events_time')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )
-        .and_then(|there| {
-            Ok(there
-                && !connection.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM events WHERE kind = 'wtc')",
-                    [],
-                    |row| row.get::<_, bool>(0),
-                )?)
-        })
+        [],
+        |row| row.get::<_, bool>(0),
+    )
 }
 
 impl History {
@@ -137,8 +128,7 @@ impl History {
                          data TEXT    NOT NULL
                      );
                      CREATE INDEX IF NOT EXISTS events_kind_time ON events (kind, time);
-                     CREATE INDEX IF NOT EXISTS events_time ON events (time);
-                     UPDATE events SET kind = 'ctu' WHERE kind = 'wtc';",
+                     CREATE INDEX IF NOT EXISTS events_time ON events (time);",
                 )
                 .map_err(db_error)?;
             connection
@@ -391,25 +381,6 @@ mod tests {
         assert_eq!(events[0].run.as_deref(), Some("run-1"));
         assert_eq!(events[0].data["s"], json!("backup"));
         assert_eq!(events[0].data["d"], json!(312));
-    }
-
-    #[test]
-    fn the_old_container_update_kind_is_renamed_when_the_archive_opens() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("history/history.db");
-        {
-            let history = History::open(&path).unwrap();
-            history.try_record(5, "wtc", Some("r"), &[]).unwrap();
-        }
-        let history = History::open(&path).unwrap();
-        let events = history
-            .events(&Query {
-                kind: Some("ctu".to_owned()),
-                since: None,
-                until: None,
-            })
-            .unwrap();
-        assert_eq!(events.len(), 1);
     }
 
     #[test]

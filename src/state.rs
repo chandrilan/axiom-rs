@@ -72,7 +72,6 @@ impl RunStatus {
 
 /// The content of the marker file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "RawMarker")]
 pub struct Marker {
     pub format: u32,
     pub run_id: String,
@@ -108,52 +107,6 @@ impl Marker {
     #[must_use]
     pub fn reported_itself(&self) -> bool {
         self.cause == Some(Cause::Failed)
-    }
-}
-
-/// The marker as written, in either format: the status is a word, so the
-/// old statuses can be translated (V-207 transition rule).
-#[derive(Deserialize)]
-struct RawMarker {
-    format: u32,
-    run_id: String,
-    boot_id: String,
-    pid: u32,
-    started_at: i64,
-    phase: String,
-    status: String,
-    #[serde(default)]
-    cause: Option<Cause>,
-    #[serde(default)]
-    exit_status: Option<i32>,
-}
-
-impl TryFrom<RawMarker> for Marker {
-    type Error = String;
-
-    fn try_from(raw: RawMarker) -> std::result::Result<Self, String> {
-        let (status, cause) = match raw.status.as_str() {
-            "running" => (RunStatus::Running, None),
-            "needs-recovery" => (RunStatus::NeedsRecovery, raw.cause),
-            "done" => (RunStatus::Done, raw.cause),
-            // the format before V-207
-            "incomplete" => (RunStatus::NeedsRecovery, Some(Cause::Incomplete)),
-            "failed" => (RunStatus::NeedsRecovery, Some(Cause::Failed)),
-            "failed-recovered" => (RunStatus::Done, Some(Cause::Failed)),
-            "interrupted" => (RunStatus::NeedsRecovery, Some(Cause::Interrupted)),
-            other => return Err(format!("unknown run status '{other}'")),
-        };
-        Ok(Self {
-            format: raw.format,
-            run_id: raw.run_id,
-            boot_id: raw.boot_id,
-            pid: raw.pid,
-            started_at: raw.started_at,
-            phase: raw.phase,
-            status,
-            cause,
-            exit_status: raw.exit_status,
-        })
     }
 }
 
@@ -552,51 +505,8 @@ mod tests {
         }
     }
 
-    /// V-207 transition rule: a marker in the format before the change is
-    /// read as the matching pair of status and cause, and is written in the
-    /// new format by the next change.
     #[test]
-    fn a_marker_of_the_old_format_is_read_as_status_and_cause() {
-        let old = [
-            ("running", RunStatus::Running, None, "running"),
-            (
-                "incomplete",
-                RunStatus::NeedsRecovery,
-                Some(Cause::Incomplete),
-                "incomplete",
-            ),
-            (
-                "failed",
-                RunStatus::NeedsRecovery,
-                Some(Cause::Failed),
-                "failed",
-            ),
-            (
-                "failed-recovered",
-                RunStatus::Done,
-                Some(Cause::Failed),
-                "failed-recovered",
-            ),
-            (
-                "interrupted",
-                RunStatus::NeedsRecovery,
-                Some(Cause::Interrupted),
-                "interrupted",
-            ),
-        ];
-        for (word, status, cause, described) in old {
-            let f = fixture();
-            fs::write(
-                f.state.path(),
-                format!(
-                    "format = 1\nrun_id = \"old\"\nboot_id = \"b\"\npid = 1\nstarted_at = 5\nphase = \"backup\"\nstatus = \"{word}\"\n"
-                ),
-            )
-            .unwrap();
-            let marker = f.state.read().unwrap().unwrap();
-            assert_eq!((marker.status, marker.cause), (status, cause), "{word}");
-            assert_eq!(marker.describe(), described, "{word}");
-        }
+    fn a_marker_round_trips_and_an_unknown_status_is_no_marker() {
         // the new format round-trips, and an unknown word is no marker
         let f = fixture();
         begin(&f, "run-a").unwrap();

@@ -498,28 +498,6 @@ fn only_a_command_line_with_panic_lets_a_panic_restart() {
     }
 }
 
-#[test]
-fn sync_removes_settings_a_version_dropped_and_keeps_the_file_before() {
-    let b = Bench::new();
-    let (logger, log) = chatty_logger();
-    let locks = Locks::open(b.paths.lock_dir()).unwrap();
-    let old = "CONFIG_VERSION = 1\nBACKUP_SNAPSHOT = true\nTIMESHIFT_MODE = \"BTRFS\"\nMY_OWN = 1\n\n[backup]\ntargets = []\n\n[updates]\nexclude = []\nignore_units = [\n  \"old.timer\",\n]\n";
-    b.write("etc/axiom/config.toml", old);
-    fs::set_permissions(
-        b.paths.config_dir().join("config.toml"),
-        fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
-    config_sync(&b.paths, &logger, &locks, OwnerCheck::Ignore).unwrap();
-    let new = read(&b, "config.toml");
-    assert!(!new.contains("BACKUP_SNAPSHOT") && !new.contains("TIMESHIFT_MODE"));
-    // What AXIOM never knew stays.
-    assert!(new.contains("MY_OWN = 1") && new.contains("[backup]"));
-    assert!(new.contains("exclude = []") && !new.contains("old.timer"));
-    assert!(log.text().contains("removed settings that no longer exist"));
-    assert_eq!(read(&b, "config.toml.before-dropped-settings"), old);
-}
-
 /// V-492: a yes/no setting is added commented out, once.
 #[test]
 fn sync_adds_yes_no_settings_as_commented_lines() {

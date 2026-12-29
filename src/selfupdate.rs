@@ -5,7 +5,7 @@
 //! Nothing is replaced before the new file passed four gates: the SHA-256
 //! of the release, the Ed25519 signature of the release (V-193: the checksum
 //! comes from the same place as the file and proves nothing about who made
-//! it), a self-test (`--version`, `config validate`) and a clean
+//! it), a self-test (`--version`, `check --config`) and a clean
 //! swap by hard link and rename, so the target never vanishes. The command
 //! runs by hand only: the caller holds the maintenance lock and refuses
 //! while a nightly run is active.
@@ -590,10 +590,10 @@ impl SelfUpdate<'_> {
             )));
         }
         if self.paths.config_dir().join("config.toml").exists()
-            && !run(&["config", "validate"])?.success()
+            && !run(&["check", "--config"])?.success()
         {
             return Err(Error::failure(
-                "The new file rejects the configuration of this machine ('config validate' failed); nothing was installed.",
+                "The new file rejects the configuration of this machine ('check --config' failed); nothing was installed.",
             ));
         }
         Ok(found)
@@ -1009,7 +1009,7 @@ mod tests {
             .write("etc/axiom/config.toml", "ROLES = [\"service-node\"]\n");
         setup
             .bench
-            .route(&format!("{} config validate", setup.candidate()), "");
+            .route(&format!("{} check --config", setup.candidate()), "");
         let line = format!("{} setup", setup.update("x").target().display());
         let calls = || {
             let all = setup.bench.runner.calls();
@@ -1348,7 +1348,7 @@ mod tests {
         setup.selftest_ok("0.2.0");
         setup
             .bench
-            .route_exit(&format!("{} config validate", setup.candidate()), 3, "");
+            .route_exit(&format!("{} check --config", setup.candidate()), 3, "");
         let error = setup
             .update("usr/local/bin/axiom")
             .run(Mode::Update, &mut Vec::new())

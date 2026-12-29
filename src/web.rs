@@ -541,8 +541,6 @@ pub fn update(env: &Env<'_>) -> Result<()> {
             &format!("{} {}", env.now, env!("CARGO_PKG_VERSION")),
         )?;
     }
-    // Up to 0.20 the values every few seconds were a file of the page.
-    let _ = fs::remove_file(dir.join("sec.json"));
     // The long view changes slowly and grows for years: a file of its own.
     // A new program writes it at once: it may read the history differently.
     if weeks {

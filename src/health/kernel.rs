@@ -188,7 +188,7 @@ fn device_name(run: &Run, port: &str) -> String {
                 .then(|| e.file_name().to_string_lossy().into_owned())
         })
         .find_map(|name| super::smart::model_from_by_id(&run.env.paths.disk_by_id_dir(), &name));
-    if let Some((_, name)) = disk {
+    if let Some(name) = disk {
         return name;
     }
     let says = |file: &str| {

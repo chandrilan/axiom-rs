@@ -152,16 +152,6 @@ pub fn aio_folder(config: &Config, paths: &crate::paths::Paths) -> String {
         )
 }
 
-/// The warning for a leftover of the old operation with two repositories
-/// (V-122): `AIO_BORG_REPO` is gone, the key is ignored.
-#[must_use]
-pub fn old_keys_warning(config: &Config) -> Option<String> {
-    let set = |key: &str| config.text(key).is_some_and(|v| !v.is_empty());
-    (set("AIO_BORG_REPO") || set("AIO_BORG_PASSPHRASE")).then(|| {
-        "AIO_BORG_REPO / AIO_BORG_PASSPHRASE are no longer used (one repository, BORG_REPO): delete the lines from the configuration.".to_owned()
-    })
-}
-
 /// The configured repository as `(id, path)`.
 #[must_use]
 pub fn configured_repositories(config: &Config) -> Vec<(&'static str, String)> {

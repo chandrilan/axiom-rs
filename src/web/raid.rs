@@ -502,8 +502,7 @@ pub fn roles(env: &Env<'_>, store: &Store) -> Value {
         disks.sort();
         disks.dedup();
         for (i, disk) in disks.iter().enumerate() {
-            let Some((_, name)) =
-                crate::health::model_from_by_id(&env.paths.disk_by_id_dir(), disk)
+            let Some(name) = crate::health::model_from_by_id(&env.paths.disk_by_id_dir(), disk)
             else {
                 continue;
             };

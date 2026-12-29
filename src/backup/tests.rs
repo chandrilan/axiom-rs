@@ -872,7 +872,7 @@ fn an_unfinished_earlier_run_blocks_the_start() {
     let w = World::new();
     w.bench.write(
         "var/lib/axiom/active-run",
-        "format = 1\nrun_id = \"old\"\nboot_id = \"b\"\npid = 1\nstarted_at = 1\nphase = \"borg-create\"\nstatus = \"failed\"\n",
+        "format = 1\nrun_id = \"old\"\nboot_id = \"b\"\npid = 1\nstarted_at = 1\nphase = \"borg-create\"\nstatus = \"needs-recovery\"\ncause = \"failed\"\n",
     );
     let failure = w.execute().unwrap_err();
     assert!(

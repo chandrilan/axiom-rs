@@ -179,9 +179,6 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
     if crate::setup::usb_rule_missing(paths) {
         services.logger.warn("/etc/multipath.conf allows USB disks, but the udev rule for them is missing: a boot can mount the raw disks instead of the mappings. \"sudo axiom setup\" writes it.");
     }
-    if let Some(warning) = crate::borgcheck::old_keys_warning(&services.config) {
-        services.logger.warn(&warning);
-    }
     if services.config.roles().has(crate::roles::Role::Service)
         && let Some(warning) = crate::setup::recovery_kit_warning(
             services.config.text("RECOVERY_KIT_CHECKED"),

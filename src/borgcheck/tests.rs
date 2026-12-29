@@ -463,20 +463,6 @@ fn the_sample_is_drawn_from_the_whole_listing_and_is_the_same_all_day() {
 }
 
 #[test]
-fn leftover_keys_of_the_old_operation_are_named() {
-    use crate::config::{Config, Value};
-    let text = |v: &str| Value::Text(v.to_owned());
-    let old = Config::with_values(vec![
-        ("BORG_REPO", text("/mnt/data-backup/nextcloud-aio/borg")),
-        ("AIO_BORG_REPO", text("/mnt/data-backup/nextcloud-aio/borg")),
-    ]);
-    let warning = old_keys_warning(&old).expect("old key");
-    assert!(warning.contains("AIO_BORG_REPO"), "{warning}");
-    let new = Config::with_values(vec![("BORG_REPO", text("/srv/borg"))]);
-    assert_eq!(old_keys_warning(&new), None);
-}
-
-#[test]
 fn without_aio_the_check_does_not_wait_for_it() {
     // V-298: the same machine answers "busy", nobody asks.
     let rig = rig();

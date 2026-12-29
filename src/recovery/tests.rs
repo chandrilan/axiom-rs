@@ -790,22 +790,11 @@ fn leftover_evidence_in_the_same_boot_starts_a_recovery_and_the_old_marker_is_cl
     rig.record_boot(BOOT);
     rig.bench.write(
         "var/lib/axiom/active-run",
-        "format = 1\nrun_id = \"old\"\nboot_id = \"x\"\npid = 1\nstarted_at = 5\nphase = \"stopping-services\"\nstatus = \"failed\"\n",
+        "format = 1\nrun_id = \"old\"\nboot_id = \"x\"\npid = 1\nstarted_at = 5\nphase = \"stopping-services\"\nstatus = \"needs-recovery\"\ncause = \"failed\"\n",
     );
     healthy(&rig);
-    // an archive of the format before V-207 is no longer needed (V-207)
-    rig.bench
-        .write("var/lib/axiom/last-interrupted-run", FAILED_NIGHT_MARKER);
     rig.run(false).unwrap();
     assert!(!rig.bench.paths.run_marker().exists());
-    assert!(
-        !rig.bench
-            .paths
-            .state_dir()
-            .join("last-interrupted-run")
-            .exists(),
-        "the old archive is removed"
-    );
     // no unplanned alert for the same boot
     assert_eq!(
         rig.sent(),
@@ -875,7 +864,7 @@ fn aio_stopped_and_start_fails(rig: &Rig) {
     );
 }
 
-const FAILED_NIGHT_MARKER: &str = "format = 1\nrun_id = \"20261220T041141-289004\"\nboot_id = \"x\"\npid = 1\nstarted_at = 1797736301\nphase = \"aio-daily-backup\"\nstatus = \"failed\"\n";
+const FAILED_NIGHT_MARKER: &str = "format = 1\nrun_id = \"20261220T041141-289004\"\nboot_id = \"x\"\npid = 1\nstarted_at = 1797736301\nphase = \"aio-daily-backup\"\nstatus = \"needs-recovery\"\ncause = \"failed\"\n";
 
 #[test]
 fn a_recovery_that_could_not_start_aio_is_tried_again_by_the_next_check() {
@@ -1003,24 +992,6 @@ fn a_recovery_after_an_interrupted_run_stays_an_alert() {
 }
 
 #[test]
-fn an_old_archive_does_not_turn_the_alert_into_an_info() {
-    // V-185 (a): an archive of an older version may linger. A recovery that
-    // cleared no marker must not take it for the report of a failed night.
-    let rig = rig();
-    rig.record_boot(OLD_BOOT);
-    rig.bench
-        .write("var/lib/axiom/last-interrupted-run", FAILED_NIGHT_MARKER);
-    aio_stopped_and_start_fails(&rig);
-    rig.run_as(false, true).unwrap_err();
-    let level = rig
-        .sent()
-        .into_iter()
-        .find(|(_, s)| s == "AXIOM boot recovery is incomplete")
-        .map(|(l, _)| l);
-    assert_eq!(level, Some(Level::Alert(crate::notify::Why::ServiceDown)));
-}
-
-#[test]
 fn the_delivered_info_does_not_swallow_a_later_alert() {
     // V-185 (b): attempt 1 follows a night that reported itself (info). Its
     // own kept marker is what attempt 2 archives, so attempt 2 is an alert
@@ -1075,18 +1046,23 @@ fn the_alert_for_a_reboot_that_did_not_happen_carries_the_summary_of_the_night()
 /// where the night already reported itself (V-185).
 #[test]
 fn every_marker_way_ends_in_a_cleared_marker_or_a_way_back_and_a_message() {
-    // (status, the night reported itself)
+    // (status, cause, the night reported itself)
     let statuses = [
-        ("running", false),
-        ("incomplete", false),
-        ("failed", true),
-        ("failed-recovered", true),
-        ("interrupted", false),
+        ("running", "", false),
+        ("needs-recovery", "incomplete", false),
+        ("needs-recovery", "failed", true),
+        ("done", "failed", true),
+        ("needs-recovery", "interrupted", false),
     ];
     for broken in [false, true] {
-        for (status, reported) in statuses {
+        for (status, cause, reported) in statuses {
             for nightly in [true, false] {
-                let row = format!("broken={broken} status={status} nightly={nightly}");
+                let row = format!("broken={broken} status={status} {cause} nightly={nightly}");
+                let cause = if cause.is_empty() {
+                    String::new()
+                } else {
+                    format!("cause = \"{cause}\"\n")
+                };
                 let rig = rig();
                 healthy(&rig);
                 if broken {
@@ -1096,7 +1072,7 @@ fn every_marker_way_ends_in_a_cleared_marker_or_a_way_back_and_a_message() {
                 rig.bench.write(
                     "var/lib/axiom/active-run",
                     &format!(
-                        "format = 1\nrun_id = \"old\"\nboot_id = \"{BOOT}\"\npid = 1\nstarted_at = 1\nphase = \"backup\"\nstatus = \"{status}\"\n"
+                        "format = 1\nrun_id = \"old\"\nboot_id = \"{BOOT}\"\npid = 1\nstarted_at = 1\nphase = \"backup\"\nstatus = \"{status}\"\n{cause}"
                     ),
                 );
                 let result = rig.run(nightly);

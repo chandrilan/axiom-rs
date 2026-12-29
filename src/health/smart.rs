@@ -51,11 +51,11 @@ fn smartctl(run: &Run, args: &[&str]) -> (i32, String) {
     }
 }
 
-/// The model name of the disk `kernel_name` (the by-id link without bus
-/// prefix and serial number) and its identity: the model plus the last
-/// characters of the serial number, so that two disks of one model (a RAID
-/// pair) have their own baseline and findings (V-056).
-pub(crate) fn model_from_by_id(dir: &Path, kernel_name: &str) -> Option<(String, String)> {
+/// The identity of the disk `kernel_name`: the model (the by-id link without
+/// bus prefix and serial number) plus the last characters of the serial
+/// number, so that two disks of one model (a RAID pair) have their own
+/// baseline and findings (V-056).
+pub(crate) fn model_from_by_id(dir: &Path, kernel_name: &str) -> Option<String> {
     let mut names: Vec<(usize, String)> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)
@@ -92,7 +92,7 @@ pub(crate) fn model_from_by_id(dir: &Path, kernel_name: &str) -> Option<(String,
         } else {
             format!("{model}-{tail}")
         };
-        return Some((model.to_owned(), identity));
+        return Some(identity);
     }
     None
 }
@@ -354,9 +354,9 @@ fn read_disk(run: &Run, device: &str) -> Reading {
 }
 
 fn check_disk(run: &mut Run, name: &str, rotational: bool) {
-    let (legacy, model) = model_from_by_id(&run.env.paths.disk_by_id_dir(), name)
-        .filter(|(legacy, identity)| MODEL.is_match(legacy) && MODEL.is_match(identity))
-        .unwrap_or_else(|| (name.to_owned(), name.to_owned()));
+    let model = model_from_by_id(&run.env.paths.disk_by_id_dir(), name)
+        .filter(|identity| MODEL.is_match(identity))
+        .unwrap_or_else(|| name.to_owned());
     let device = format!("/dev/{name}");
     let (report, status) = match read_disk(run, &device) {
         Reading::Table(report, status) => (report, status),
@@ -395,10 +395,6 @@ fn check_disk(run: &mut Run, name: &str, rotational: bool) {
     let attributes = report.attributes;
     let (current, log) = (report.temperature, report.nvme);
     run.domain_ran(&format!("smart:{model}"));
-    // Findings under the old key (the model alone) end with the switch.
-    if legacy != model {
-        run.domain_ran(&format!("smart:{legacy}"));
-    }
     let disk = Disk {
         model: &model,
         device: &device,
@@ -539,10 +535,9 @@ mod identity_tests {
         ]);
         let a = model_from_by_id(dir.path(), "sda").unwrap();
         let b = model_from_by_id(dir.path(), "sdb").unwrap();
-        assert_eq!(a.0, b.0, "the model is the same");
-        assert_eq!(a.1, "ST4000DM004-2U9104-AAAA");
-        assert_eq!(b.1, "ST4000DM004-2U9104-BBBB");
-        assert_eq!(model_from_by_id(dir.path(), "sdc").unwrap().1, "NOSERIAL");
+        assert_eq!(a, "ST4000DM004-2U9104-AAAA");
+        assert_eq!(b, "ST4000DM004-2U9104-BBBB");
+        assert_eq!(model_from_by_id(dir.path(), "sdc").unwrap(), "NOSERIAL");
         assert!(model_from_by_id(dir.path(), "sdz").is_none());
     }
 }

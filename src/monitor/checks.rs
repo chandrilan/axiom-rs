@@ -471,8 +471,7 @@ mod option_tests {
     #[test]
     fn empty_repository_settings_count_as_unset() {
         let text = |v: &str| Value::Text(v.to_owned());
-        let config =
-            Config::with_values(vec![("AIO_BORG_REPO", text("")), ("BORG_REPO", text(""))]);
+        let config = Config::with_values(vec![("BORG_REPO", text(""))]);
         let options = Options::from_config(&config);
         assert_eq!(options.borg_repo, None);
 

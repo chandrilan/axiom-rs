@@ -428,8 +428,6 @@ impl Recovery<'_> {
                         )
                     },
                 );
-            // Transition (V-207): the archive of the older format has no use.
-            let _ = fs::remove_file(boot::legacy_interrupted_archive(paths));
             self.env.logger.warn(&format!(
                 "The unfinished run marker was cleared for recovery: {said}."
             ));
@@ -890,7 +888,7 @@ impl Recovery<'_> {
 
     /// Whether the marker archived by this recovery belonged to a run that
     /// ended with a failure and reported it itself (V-185: bound to this
-    /// recovery, not to whatever `last-interrupted-run` holds).
+    /// recovery only).
     fn night_already_reported(&self) -> bool {
         self.run_file("night-reported").exists()
     }

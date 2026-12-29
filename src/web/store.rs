@@ -155,7 +155,6 @@ impl Store {
         db.busy_timeout(Duration::from_secs(10)).map_err(failed)?;
         db.pragma_update(None, "journal_mode", "WAL")
             .map_err(failed)?;
-        // Only 0.11.0 wrote another form, for one day; its logs still exist.
         let form: i64 = db
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failed)?;
@@ -165,11 +164,6 @@ impl Store {
             ));
         }
         if form < FORM {
-            db.execute_batch(
-                "DROP TABLE IF EXISTS req; DROP TABLE IF EXISTS agg;
-                 DROP TABLE IF EXISTS lat; DROP TABLE IF EXISTS pos;",
-            )
-            .map_err(failed)?;
             db.pragma_update(None, "user_version", FORM)
                 .map_err(failed)?;
         }
@@ -193,7 +187,6 @@ impl Store {
              CREATE TABLE IF NOT EXISTS sample (
                  t INTEGER NOT NULL, k TEXT NOT NULL, v REAL NOT NULL,
                  PRIMARY KEY (t, k)) WITHOUT ROWID;
-             DROP TABLE IF EXISTS hourly;
              CREATE TABLE IF NOT EXISTS dayline (
                  k TEXT NOT NULL, t INTEGER NOT NULL, avg REAL NOT NULL, low REAL NOT NULL, high REAL NOT NULL,
                  PRIMARY KEY (k, t)) WITHOUT ROWID;

@@ -38,13 +38,6 @@ pub fn state_file(paths: &Paths) -> PathBuf {
     paths.state_dir().join("boot-state")
 }
 
-/// The archive of an interrupted run's marker that versions before V-207
-/// wrote; nothing writes it any more, the next recovery removes it.
-#[must_use]
-pub fn legacy_interrupted_archive(paths: &Paths) -> PathBuf {
-    paths.state_dir().join("last-interrupted-run")
-}
-
 /// The marker of the planned reboot, fully parsed, or `None` if it does
 /// not hold up (several keys twice, unknown keys, empty values, …).
 fn parse_marker(paths: &Paths) -> Option<BTreeMap<String, String>> {

@@ -430,92 +430,6 @@ pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCh
     sync_with_role(paths, logger, locks, owner, None)
 }
 
-/// Settings of `config.toml` that a version dropped (V-472): whoever removes
-/// one adds it here.
-const DROPPED: [&str; 10] = [
-    "updates.ignore_units",
-    "BACKUP_SNAPSHOT",
-    "TIMESHIFT_CREATE_LIMIT_MINUTES",
-    "TIMESHIFT_ENABLED",
-    "TIMESHIFT_KEEP_DAILY",
-    "TIMESHIFT_KEEP_WEEKLY",
-    "TIMESHIFT_MIN_FREE_GIB",
-    "TIMESHIFT_MODE",
-    "TIMESHIFT_RETRY_PAUSES",
-    "TIMESHIFT_SNAPSHOT_DIR",
-];
-/// The file as it was before [`DROPPED`] settings left it.
-const BEFORE_DROPPED: &str = "config.toml.before-dropped-settings";
-
-/// `text` without the lines of [`DROPPED`] settings (`table.key` in a table),
-/// and their names; `None` if there is none, or the rest would not say the
-/// same.
-fn without_dropped(text: &str) -> Option<(String, Vec<&'static str>)> {
-    let mut table = text.parse::<toml::Table>().ok()?;
-    let mut out = String::new();
-    let (mut gone, mut section) = (Vec::new(), String::new());
-    // Inside the array of a dropped setting that runs over several lines.
-    let mut open = false;
-    for line in text.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if open {
-            open = !trimmed.starts_with(']');
-            continue;
-        }
-        if trimmed.starts_with('[') {
-            trimmed.trim_matches(['[', ']']).clone_into(&mut section);
-        }
-        let found = line.split_once('=').and_then(|(key, value)| {
-            let name = match section.as_str() {
-                "" => key.trim().to_owned(),
-                table => format!("{table}.{}", key.trim()),
-            };
-            let dropped = DROPPED.iter().find(|d| **d == name)?;
-            open = value.trim_start().starts_with('[') && !value.contains(']');
-            Some(*dropped)
-        });
-        match found {
-            Some(name) => gone.push(name),
-            None => out.push_str(line),
-        }
-    }
-    for name in &gone {
-        match name.split_once('.') {
-            Some((of, key)) => {
-                if let Some(of) = table.get_mut(of).and_then(toml::Value::as_table_mut) {
-                    of.remove(key);
-                }
-            }
-            None => {
-                table.remove(*name);
-            }
-        }
-    }
-    // A value that ends otherwise would leave its rest behind.
-    (!gone.is_empty() && out.parse::<toml::Table>().ok() == Some(table)).then_some((out, gone))
-}
-
-/// Takes the [`DROPPED`] settings out of `config.toml`, after a copy of it;
-/// the text it then has.
-fn remove_dropped(file: &Path, old: String, logger: &Logger) -> Result<String> {
-    let Some((text, gone)) = without_dropped(&old) else {
-        return Ok(old);
-    };
-    let copy = file.with_file_name(BEFORE_DROPPED);
-    // The first copy is the one worth having.
-    if fs::symlink_metadata(&copy).is_err() {
-        fsutil::write_atomic(&copy, old.as_bytes(), 0o600)?;
-    }
-    fsutil::write_atomic(file, text.as_bytes(), 0o600)?;
-    logger.info(&format!(
-        "{}: removed settings that no longer exist: {} (the file before: {}).",
-        file.display(),
-        gone.join(", "),
-        copy.display()
-    ));
-    Ok(text)
-}
-
 /// `config sync`, and with `role` (`setup --role`) also writes `ROLES`.
 /// The file as it was before its settings were first put in order.
 const BEFORE_ORDER: &str = "config.toml.before-order";
@@ -585,10 +499,6 @@ fn sync_with_role(
                     file.display()
                 )));
             }
-        };
-        let existing = match existing {
-            Some(text) if kind == Kind::Local => Some(remove_dropped(&file, text, logger)?),
-            other => other,
         };
         // The roles decide which settings are added (V-081): the chosen one,
         // else the one in the file, else (none named yet) all.
@@ -759,21 +669,10 @@ pub(crate) const DEFAULT_KEPT: &str = "\
 /var/lib/apt/lists/**
 ";
 
-/// Creates the list with the defaults when it is absent; a list of the time of
-/// Timeshift is taken over under its new name (V-389).
+/// Creates the list with the defaults when it is absent.
 fn write_default_kept(paths: &Paths, logger: &Logger) -> Result<()> {
     let file = paths.config_dir().join(crate::systemsnap::KEEP_LIST);
     if fs::symlink_metadata(&file).is_ok() {
-        return Ok(());
-    }
-    let old = paths.config_dir().join("timeshift-excludes.list");
-    if fs::symlink_metadata(&old).is_ok() {
-        fs::rename(&old, &file)?;
-        logger.info(&format!(
-            "{}: renamed from {}.",
-            file.display(),
-            old.display()
-        ));
         return Ok(());
     }
     fsutil::write_atomic(&file, DEFAULT_KEPT.as_bytes(), 0o640)?;
