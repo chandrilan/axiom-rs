@@ -392,9 +392,30 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
 ///
 /// # Errors
 /// A malformed container count; the caller then sends the plain summary.
-#[allow(clippy::too_many_lines)]
 pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     let mut c = collect(input.facts)?;
+    tidy_nextcloud(&mut c);
+    let (accent, word) = headline(input, &c);
+    let mut meta = input.hostname.to_owned();
+    if !meta.is_empty() {
+        meta.push_str(" · ");
+    }
+    meta.push_str(input.stamp);
+    if !input.duration_text.is_empty() {
+        let _ = write!(meta, " · {}", input.duration_text);
+    }
+
+    let mut html = format!("<h3>{} AXIOM nightly run · {word}</h3>", font(accent, "●"));
+    let mut text = format!("AXIOM nightly run · {word}");
+    opening(&mut html, &mut text, input, &c);
+    containers(&mut html, &mut text, input, &c);
+    software(&mut html, &mut text, &c);
+    foot(&mut html, &mut text, input, &c, &meta);
+    Ok(Message { text, html })
+}
+
+/// Drops what is no version, and names a major jump.
+fn tidy_nextcloud(c: &mut Collected) {
     if !is_version(&c.nextcloud_old) {
         c.nextcloud_old.clear();
     }
@@ -411,8 +432,11 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             ));
         }
     }
+}
 
-    let (accent, word) = match input.outcome {
+/// The colour and the words of the first line.
+fn headline(input: &Input<'_>, c: &Collected) -> (&'static str, String) {
+    match input.outcome {
         Outcome::Failed => (RED, format!("{} failed step(s)", input.failed_steps)),
         Outcome::Warning => (YELLOW, "completed with a warning".to_owned()),
         Outcome::Reboot => (BLUE, "restarting the server".to_owned()),
@@ -432,19 +456,11 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             }
             _ => (BLUE, "all up to date".to_owned()),
         },
-    };
-
-    let mut meta = input.hostname.to_owned();
-    if !meta.is_empty() {
-        meta.push_str(" · ");
     }
-    meta.push_str(input.stamp);
-    if !input.duration_text.is_empty() {
-        let _ = write!(meta, " · {}", input.duration_text);
-    }
+}
 
-    let mut html = format!("<h3>{} AXIOM nightly run · {word}</h3>", font(accent, "●"));
-    let mut text = format!("AXIOM nightly run · {word}");
+/// The note before a restart and the alerts.
+fn opening(html: &mut String, text: &mut String, input: &Input<'_>, c: &Collected) {
     if input.outcome == Outcome::Reboot
         && let Some(note) = input.note.filter(|n| !n.is_empty())
     {
@@ -467,7 +483,10 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         );
         let _ = write!(text, "\n\n■ {subject}\n{what}");
     }
+}
 
+/// The containers and what was postponed or not pulled.
+fn containers(html: &mut String, text: &mut String, input: &Input<'_>, c: &Collected) {
     // Containers first, then Nextcloud, WordPress, apt, apps.
     if let Some(counts) = c.counts {
         let kept = format!(
@@ -578,8 +597,10 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         let _ = write!(html, "{}<br/>", font(GREY, &escape(&note)));
         let _ = write!(text, "\n{note}");
     }
+}
 
-    let mut footer = Footer::default();
+/// `Nextcloud`, `WordPress`, apt and the apps.
+fn software(html: &mut String, text: &mut String, c: &Collected) {
     if !c.nextcloud_new.is_empty() || !c.aio_html.is_empty() || c.aio_backup_seen {
         if !c.nextcloud_old.is_empty()
             && !c.nextcloud_new.is_empty()
@@ -654,8 +675,12 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
             font(GREY, &format!("({})", escape(&list)))
         );
     }
+}
 
-    if let Some((big, small)) = borg_summary(&c) {
+/// The footer: what is safe, the steps and where the message came from.
+fn foot(html: &mut String, text: &mut String, input: &Input<'_>, c: &Collected, meta: &str) {
+    let mut footer = Footer::default();
+    if let Some((big, small)) = borg_summary(c) {
         let line = match (big.is_empty(), small.is_empty()) {
             (false, false) => format!("{big} {small}"),
             (false, true) => big,
@@ -719,9 +744,8 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
         let _ = write!(html, "{}<br/>", escape(&also));
         let _ = write!(text, "\n{also}");
     }
-    let _ = write!(html, "{}</font>", escape(&meta));
+    let _ = write!(html, "{}</font>", escape(meta));
     let _ = write!(text, "\n{meta}");
-    Ok(Message { text, html })
 }
 
 /// The footer lines of the message (V-099): what is safe, then the steps.
