@@ -5,6 +5,7 @@
 use crate::error::{Error, Result};
 use crate::log::Logger;
 use crate::paths::Paths;
+use crate::roles::{Role, Roles};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -679,7 +680,8 @@ pub fn entries_quiet(paths: &Paths, list: List, check_paths: bool) -> Result<Vec
 
 /// All four lists (`axiom check --config`). `check_targets` controls the
 /// existence check of the backup targets alone (boot recovery passes
-/// `false`).
+/// `false`). A machine that only holds the second copy has none of them; it
+/// runs this too, when `self-update` tries a new program.
 ///
 /// # Errors
 /// The first list that fails.
@@ -689,7 +691,9 @@ pub fn validate(
     check_paths: bool,
     check_targets: bool,
 ) -> Result<()> {
-    for list in List::ALL {
+    let roles = Roles::read(paths);
+    let copy_only = roles.has(Role::Storage) && !roles.has(Role::Service);
+    for list in List::ALL.into_iter().filter(|_| !copy_only) {
         let check = if list == List::BackupTargets {
             check_targets
         } else {
@@ -804,6 +808,21 @@ mod tests {
         b.write("opt/b/compose.yml", "");
         assert!(validate(&b.paths, &b.logger, true, false).is_ok());
         assert!(validate(&b.paths, &b.logger, true, true).is_err());
+    }
+
+    #[test]
+    fn the_second_copy_needs_no_lists() {
+        // A Pi 2026-12-29: no self-update got through, "check --config failed
+        // ... backup.targets contains no entries."
+        let b = Bench::new();
+        b.write("etc/axiom/config.toml", "ROLES = [\"storage-node\"]\n");
+        validate(&b.paths, &b.logger, true, true).unwrap();
+        b.write("etc/axiom/config.toml", "ROLES = [\"service-node\"]\n");
+        let error = validate(&b.paths, &b.logger, false, false).unwrap_err();
+        assert_eq!(
+            error.message().rsplit(": ").next(),
+            Some("backup.targets contains no entries.")
+        );
     }
 
     #[test]
