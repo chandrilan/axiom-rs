@@ -314,7 +314,7 @@ const wires = () => {
   }));
   paint();
 };
-const STEPS = { recovery: 'Put right what was left', pull: 'Pull images', backup: 'Backup', 'aio-backup': 'Borg backup of Nextcloud', snapshot: 'System snapshot (Btrfs)', timeshift: 'System snapshot (Btrfs)', updates: 'System and container updates', apps: 'Nextcloud apps', reboot: 'Restart if needed', offsite: 'Second copy to the Pi (rsync)', offline: 'Services offline' };
+const STEPS = { recovery: 'Put right what was left', pull: 'Images', backup: 'Backup', 'aio-backup': 'Borg backup of Nextcloud', snapshot: 'System snapshot', timeshift: 'System snapshot', updates: 'System and container updates', apps: 'Nextcloud apps', reboot: 'Reboot', offsite: 'Pi copy', offline: 'Services offline', borg: 'Borg backup', prune: 'Borg cleanup' };
 AX.STEPS = STEPS;
 const stepName = x => tr(STEPS[x.name] || x.name);
 const paint = () => {
@@ -542,6 +542,17 @@ let runs = [], chosen = null;
 const choose = start => { chosen = start === runs.at(-1)?.start ? null : start; nights() };
 // V-550: the steps of a night, "snapshot" also under its old name.
 const MAIN = ['pull', 'backup', 'snapshot', 'updates', 'reboot', 'offsite'];
+// Every step a night has today; what only earlier versions ran is not shown.
+AX.nightSteps = [...MAIN, 'recovery', 'aio-backup'];
+// V-568: the rows of "The last nights" are narrow.
+const SHORT = { pull: 'Images', backup: 'Backup', snapshot: 'Snapshot', updates: 'Updates', reboot: 'Reboot', offsite: 'Pi copy', recovery: 'Recovery', 'aio-backup': 'Nextcloud' };
+// V-569: the parts of the backup step, by the phases it enters.
+const split = (a, b, phases) => {
+  const at = (name, from) => phases.find(p => p[1] === name && p[0] >= from && p[0] <= (b ?? Infinity))?.[0];
+  const borg = a === undefined ? undefined : at('borg-create', a), prune = borg === undefined ? undefined : at('borg-prune', borg);
+  return [{ name: 'offline', a, b: borg ?? b }, { name: 'borg', a: borg, b: prune ?? b }, { name: 'prune', a: prune, b }];
+};
+AX.split = split;
 const PHASES = { 'stopping-services': 'Stop services', 'aio-preflight': 'Nextcloud: fetch images, check', 'aio-stop': 'Stop Nextcloud', snapshots: 'Btrfs snapshots', 'starting-services': 'Start services', 'aio-update': 'Nextcloud: update and start', 'borg-create': 'Borg: create archives', sync: 'Write to disk', 'borg-prune': 'Borg prune', 'borg-compact': 'Borg compact', 'final-sync': 'Write to disk', 'apt-refresh': 'apt: fetch lists', 'apt-security': 'apt: security updates', 'apt-install': 'apt: install', 'apt-cleanup': 'apt: clean up', 'docker-stop': 'Docker update: stop everything', 'docker-install': 'Docker update: install', 'docker-restore': 'Docker update: start again', 'containers-up': 'Start containers with new images', 'containers-check': 'Check containers', 'containers-rollback': 'Go back to the old images', crowdsec: 'CrowdSec', 'image-prune': 'Remove old images', healthchecks: 'Health checks' };
 // From the first service that stops to the last that is back.
 const offline = step => {
@@ -557,10 +568,10 @@ const rowsOf = step => {
   if (!away) return [row(STEPS[step.name] || step.name, step.start, step.end)];
   const [from, to] = away, back = (D.phases || []).find(x => x[1] === 'aio-update' && x[0] >= from && x[0] <= step.end), up = back ? Math.max(to, (D.phases || []).find(x => x[0] > back[0])?.[0] ?? to) : to;
   const prune = (D.phases || []).find(x => x[1] === 'borg-prune' && x[0] >= up && x[0] <= step.end)?.[0];
-  return [row('Services offline: stop, snapshots, start', from, up), row('Borg backup', up, prune ?? step.end), ...(prune ? [row('Borg prune and compact', prune, step.end)] : [])].filter(x => x.end > x.start);
+  return [row('Services offline', from, up), row('Borg backup', up, prune ?? step.end), ...(prune ? [row('Borg cleanup', prune, step.end)] : [])].filter(x => x.end > x.start);
 };
 const nights = () => {
-  const m = new Map(); for (const [run, name, status, a, b] of D.nights) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name: name === 'timeshift' ? 'snapshot' : name, status, start: a, end: b }) }
+  const m = new Map(); for (const [run, name, status, a, b] of D.nights.filter(x => AX.nightSteps.includes(x[1] === 'timeshift' ? 'snapshot' : x[1]))) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name: name === 'timeshift' ? 'snapshot' : name, status, start: a, end: b }) }
   runs = [...m.values()].map(r => ({ ...r, start: Math.min(...r.steps.map(x => x.start)), end: Math.max(...r.steps.map(x => x.end)) })).sort((a, b) => a.start - b.start);
   // The Pi comes after the night; its fetch belongs to the picture of it.
   for (const r of runs) {
@@ -579,11 +590,12 @@ const nights = () => {
   $('ncap').textContent = runs.length > 4 ? tr`Usual are ${long(mid)}.` + ' ' + tr(took > mid * 1.5 ? 'This one was clearly longer.' : 'This one was as usual.') : '';
   bars(); durations();
   const show = runs.slice(-30), all = [...new Set(runs.flatMap(r => r.steps.map(x => x.name)))];
-  const line = (n, rare) => h('div', { class: 'sr' }, h('span', {}, tr(STEPS[n] || n)), h('div', { class: 'cells' }, show.map((r, i) => { const x = r.steps.find(y => y.name === n); return h('button', { class: x ? (x.status ? 'bad' : '') : rare ? 'off' : 'none', 'data-c': i, 'data-k': 'c:' + n + i, 'aria-label': `${date(r.start)}, ${tr(STEPS[n] || n)}: ${tr(x ? (x.status ? 'failed' : 'good') : 'not run')}` }) })));
+  const line = (n, rare) => h('div', { class: 'sr' }, h('span', {}, tr(SHORT[n] || n)), h('div', { class: 'cells' }, show.map((r, i) => { const x = r.steps.find(y => y.name === n); return h('button', { class: x ? (x.status ? 'bad' : '') : rare ? 'off' : 'none', 'data-c': i, 'data-k': 'c:' + n + i, 'aria-label': `${date(r.start)}, ${tr(STEPS[n] || n)}: ${tr(x ? (x.status ? 'failed' : 'good') : 'not run')}` }) })));
   // What runs only when needed, or no longer does, stands apart and leaves
   // no gaps that look like something missing.
-  const rare = all.filter(n => !MAIN.includes(n));
-  put('strip', MAIN.filter(n => all.includes(n)).map(n => line(n)), rare.length && h('details', { open: rareOpen, on: { toggle: e => { rareOpen = e.target.open } } }, h('summary', { 'data-k': 'rare' }, tr('Only when needed, or in earlier versions')), rare.map(n => line(n, true))));
+  const recent = runs.slice(-7).flatMap(r => r.steps.map(x => x.name));
+  const rare = all.filter(n => !MAIN.includes(n) && (n !== 'aio-backup' || recent.includes(n)));
+  put('strip', MAIN.filter(n => all.includes(n)).map(n => line(n)), rare.length && h('details', { open: rareOpen, on: { toggle: e => { rareOpen = e.target.open } } }, h('summary', { 'data-k': 'rare' }, tr('Only when needed')), rare.map(n => line(n, true))));
 };
 let rareOpen = false;
 const durations = () => {

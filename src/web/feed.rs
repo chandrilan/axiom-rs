@@ -30,6 +30,10 @@ const RELOAD: u32 = 30;
 /// Without a change the state is written at least this often, in seconds:
 /// the page sees that the service lives.
 const ALIVE: i64 = 10;
+/// While nobody looks the state is made only this often, in seconds (V-564).
+const IDLE: i64 = 60;
+/// How often all of `/proc` is searched for Borg and `rsync` (V-565).
+const SEARCH: i64 = 5;
 
 /// What the requests are judged with; written by `axiom web update`, which
 /// asks Docker and the interfaces.
@@ -255,6 +259,10 @@ pub struct Watch {
     outputs: Outputs,
     /// Of the running fetch: its beginning and what it will take.
     fetch: Option<(i64, u64)>,
+    /// The last search for Borg and what it found.
+    borg: Option<(i64, Option<Value>)>,
+    /// The same for the program that serves the Pi.
+    sent: Option<(i64, Option<u64>)>,
 }
 
 impl Watch {
@@ -310,10 +318,19 @@ impl Watch {
         let repository = held
             .iter()
             .any(|(name, _, _)| name.starts_with("repository"));
-        let borg = (repository || runs.values().any(alive))
-            .then(|| crate::progress::read_borg_activity(&proc_dir))
-            .filter(|a| a.processes > 0)
-            .map(|a| json!([a.read, a.written, a.processes]));
+        let borg = if repository {
+            let fresh = |(at, _): &(i64, _)| (0..SEARCH).contains(&(now - at));
+            if !self.borg.as_ref().is_some_and(fresh) {
+                let found = Some(crate::progress::read_borg_activity(&proc_dir))
+                    .filter(|a| a.processes > 0)
+                    .map(|a| json!([a.read, a.written, a.processes]));
+                self.borg = Some((now, found));
+            }
+            self.borg.as_ref().and_then(|(_, found)| found.clone())
+        } else {
+            self.borg = None;
+            None
+        };
         let session = held.iter().any(|(name, _, _)| name == "offsite-session");
         let fetch = if session {
             let since = crate::kv::value(&lock_dir.join("offsite-session.lock"), "started")
@@ -332,8 +349,17 @@ impl Watch {
                 self.fetch = Some((since, all));
             }
             let all = self.fetch.map(|(_, all)| all).filter(|all| *all > 0);
-            sent(&proc_dir).map(|read| json!([since, read, all]))
+            if !self
+                .sent
+                .is_some_and(|(at, _)| (0..SEARCH).contains(&(now - at)))
+            {
+                self.sent = Some((now, sent(&proc_dir)));
+            }
+            self.sent
+                .and_then(|(_, read)| read)
+                .map(|read| json!([since, read, all]))
         } else {
+            self.sent = None;
             self.fetch = None;
             None
         };
@@ -506,7 +532,12 @@ impl Feed {
             }
             publish(&dir.join("requests"), &text)?;
         }
-        if let Some(hour) = self.seconds.due(env.now) {
+        // V-564: the rest is for an open page only.
+        let watched = super::looked(env.paths, env.now);
+        if !watched && dir.join("state").exists() && (0..IDLE).contains(&(env.now - self.last.0)) {
+            return kept;
+        }
+        if watched && let Some(hour) = self.seconds.due(env.now) {
             kept = kept.and(publish(&dir.join("seconds"), &hour.to_string()));
         }
         let mut state = self.watch.look(env.paths, env.now);
@@ -635,6 +666,13 @@ mod tests {
         b.write("proc/42/comm", "axiom");
         b.write("proc/77/comm", "borg\n");
         b.write("proc/77/io", "rchar: 900\nwchar: 50\n");
+        // Borg is looked for only while a repository is held (V-565).
+        b.write("run/axiom/locks/repository-aio.lock", "");
+        let lock = fs::metadata(b.paths.lock_dir().join("repository-aio.lock")).unwrap();
+        b.write(
+            "proc/locks",
+            &format!("1: FLOCK  ADVISORY  WRITE 42 00:19:{} 0 EOF\n", lock.ino()),
+        );
         b.write(
             "run/axiom/output/nightly",
             "#run 100 42\n#step 101 pull\n#done 110 0\n#step 111 backup\n112 OUT x\n",
@@ -739,5 +777,42 @@ mod tests {
             (&json!("wordpress"), &json!("GET /new"))
         );
         assert!(b.read("run/axiom/live/state").contains("\"at\":1798023600"));
+    }
+
+    #[test]
+    fn without_an_open_page_the_state_is_made_once_a_minute() {
+        let b = Bench::new();
+        let zone = jiff::tz::TimeZone::UTC;
+        let settings = Settings::default();
+        let mut env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now: 1_798_023_600,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        let state = dir(&b.paths).join("state");
+        fs::create_dir_all(dir(&b.paths)).unwrap();
+        let mut feed = Feed::new(env.now);
+        feed.round(&env).unwrap();
+        fs::write(&state, "old").unwrap();
+        env.now += IDLE - 1;
+        feed.round(&env).unwrap();
+        assert_eq!(fs::read_to_string(&state).unwrap(), "old");
+        // Somebody opens a page.
+        b.write("run/axiom-gate/look", "");
+        fs::File::options()
+            .write(true)
+            .open(b.paths.root().join("run/axiom-gate/look"))
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_mins(29_967_061))
+            .unwrap();
+        env.now += 1;
+        feed.round(&env).unwrap();
+        assert_ne!(fs::read_to_string(&state).unwrap(), "old");
     }
 }

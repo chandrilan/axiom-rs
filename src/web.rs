@@ -370,6 +370,16 @@ pub(crate) const LOOKED: u64 = 90;
 const PAGE_EVERY: i64 = 600;
 const PAGE_MADE: &str = "page-made";
 
+/// Whether somebody has a page open and visible.
+pub(crate) fn looked(paths: &Paths, now: i64) -> bool {
+    fs::metadata(paths.root().join("run/axiom-gate").join(LOOK))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|at| i64::try_from(at.as_secs()).ok())
+        .is_some_and(|at| now - at < LOOKED.cast_signed())
+}
+
 /// Whether this run makes the page: at a terminal, without a second lock
 /// (nobody can tell then), while somebody looks, after an update and else
 /// every ten minutes.
@@ -377,13 +387,7 @@ fn page_due(env: &Env<'_>, dir: &Path, store: &store::Store, asked: bool) -> boo
     if asked || !gate::in_use(env.paths) || !dir.join("data.json").exists() {
         return true;
     }
-    let looked = fs::metadata(env.paths.root().join("run/axiom-gate").join(LOOK))
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|at| i64::try_from(at.as_secs()).ok())
-        .is_some_and(|at| env.now - at < LOOKED.cast_signed());
-    looked
+    looked(env.paths, env.now)
         || store.get(PAGE_MADE).is_none_or(|made| {
             let (at, version) = made.split_once(' ').unwrap_or_default();
             version != env!("CARGO_PKG_VERSION")

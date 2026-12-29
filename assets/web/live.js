@@ -53,7 +53,7 @@ const entry = ([time, name, line]) => h('div', { class: 'lvline', css: { '--s': 
 
 const state = () => {
   $('lvpause').textContent = past ? tr('Back to now') : missed ? tr`Resume (${missed} new)` : paused ? tr('Resume') : tr('Pause');
-  $('lvat').hidden = $('lvolder').hidden = mode !== 'access';
+  $('lvatbox').hidden = $('lvolder').hidden = mode !== 'access';
   const empty = mode === 'access' ? (older.busy ? tr('Looking') : requests.some(fits) ? (older.done ? tr('There is nothing older.') : '') : tr(older.done ? 'No request fits.' : 'No request yet.')) : !picked.size ? tr`Choose up to ${CONTAINERS} containers.` : merged().length ? '' : tr('One moment.');
   $('lvnote').textContent = empty;
 };
@@ -193,6 +193,7 @@ $('lvfind').addEventListener('input', e => { find = e.target.value.trim().toLowe
 $('lvpause').addEventListener('click', () => { if (past || paused || missed) return resume(); paused = true; state() });
 $('lvolder').addEventListener('click', more);
 // From a chosen moment backwards.
+$('lvatbtn').onclick = () => { try { $('lvat').showPicker() } catch { $('lvat').focus() } };
 $('lvat').addEventListener('change', e => {
   const at = Math.floor(new Date(e.target.value).getTime() / 1000); if (!at) return resume();
   past = at; requests = []; waiting = []; missed = 0; forget(); older.to = at; put('lvbox'); more();

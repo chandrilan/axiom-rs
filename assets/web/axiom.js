@@ -72,14 +72,33 @@ let past = [];
 const rate = i => { let k = past.length - 1; while (k > 0 && past[k - 1][i] !== null && past[k][i] >= past[k - 1][i]) k--; const a = past[k], b = past.at(-1); return a && b[i] !== null && a[i] !== null && b[0] - a[0] >= 5 ? (b[i] - a[i]) / (b[0] - a[0]) : null };
 // How long a step or job usually takes, from the last ten good times.
 const usual = name => { const v = D().nights.filter(n => n[1] === name && !n[2]).slice(-10).map(n => n[4] - n[3]); return v.length ? middle(v) : null };
-const planned = () => { const last = new Map(); for (const n of D().nights) last.set(n[0], [...(last.get(n[0]) || []), n[1]]); const full = [...last.values()].sort((a, b) => b.length - a.length)[0] || []; return full };
+const planned = () => {
+  const last = new Map(); for (const n of D().nights) last.set(n[0], [...(last.get(n[0]) || []), n[1]]);
+  const all = [...last.values()], recent = all.slice(-7).flat();
+  const full = [...all].sort((a, b) => b.length - a.length)[0] || [];
+  return AX.nightSteps.filter(n => full.includes(n) && (n !== 'aio-backup' || recent.includes(n)));
+};
+// Recorded phases, and the one the run is in now.
+const phases = () => [...(D().phases || []), ...(S?.phase ? [[S.phase[1], S.phase[0]]] : [])].sort((a, b) => a[0] - b[0]);
+// V-569: usual times of the parts of the backup, from the nights with phases.
+const usualParts = () => {
+  const past = D().nights.filter(n => n[1] === 'backup' && !n[2]).map(n => AX.split(n[3], n[4], D().phases || [])).filter(p => p[2].a !== undefined).slice(-10);
+  return past.length ? [0, 1, 2].map(i => middle(past.map(p => p[i].b - p[i].a))) : null;
+};
+const parted = x => {
+  const u = x.name === 'backup' && usualParts(); if (!u) return [x];
+  const list = AX.split(x.a, x.b, phases()).map((p, i) => ({ ...p, usual: u[i] })).filter(p => p.a !== undefined || !x.b);
+  // A failure belongs to the part that was reached last.
+  const reached = list.filter(p => p.a !== undefined).at(-1); if (reached) reached.code = x.code;
+  return list;
+};
 const big = () => { const J = S?.jobs || [], live = J.filter(j => j.live && BIG.test(j.name)); return live.find(j => j.name === 'nightly') || live.sort((a, b) => a.start - b.start)[0] || null };
 const ended = () => { const j = (S?.jobs || []).filter(j => j.end && BIG.test(j.name) && now() - j.end < 7200 && j.end - j.start > 60).sort((a, b) => b.end - a.end)[0]; return j && seen !== j.name + j.start ? j : null };
 let seen = ''; try { seen = localStorage.getItem('axiom-seen') || '' } catch { /* only for this visit */ }
 const stepsOf = j => {
   const done = j.steps.map(([name, a, b, code]) => ({ name, a, b, code, usual: usual(name) }));
   if (j.live && j.name === 'nightly') for (const name of planned()) if (!done.some(x => x.name === name) && name !== 'recovery') done.push({ name, usual: usual(name) });
-  return done;
+  return done.flatMap(parted);
 };
 const rest = (j, steps) => {
   if (j.name !== 'nightly') { const u = usual(STEP[j.name] || j.name) ?? D().jobs.find(x => x.name === j.name)?.usual; return u ? Math.max(0, u - (now() - j.start)) : null }
