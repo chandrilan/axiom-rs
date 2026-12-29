@@ -109,6 +109,12 @@ pub const ITEMS: &[Item] = &[
         "containers a rejoin stopped beside the services, to start them again",
     ),
     item(
+        "storage-warned",
+        State,
+        "nightly",
+        "the \"1 case in 10\" already told per disk, so that it comes again only when closer (V-621)",
+    ),
+    item(
         "monthly",
         State,
         "monitor",

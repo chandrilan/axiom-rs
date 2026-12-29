@@ -9,8 +9,10 @@ use super::forecast::{self, Point, Until, Way};
 use super::show::previous_utc_month_start;
 use super::{Event, History, Query};
 use crate::notify::{Level, Notify, Why};
+use crate::paths::Paths;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Nightly runs considered for the run time limit.
 const RUNS_CONSIDERED: usize = 14;
@@ -180,11 +182,30 @@ fn for_message(history: &History, now: i64, name: &str) -> Option<Outlook> {
     storage_outlook(history, now, name).filter(|o| o.data_days * 86_400 >= FORECAST_MIN_SPAN)
 }
 
+/// What was last told as "1 case in 10", per disk.
+const WARNED: &str = "storage-warned";
+/// So few days in 1 of 10 cases are an alert.
+const SOON: i64 = 7;
+
 /// Once per night after the measurements: a disk that reaches the fill level
 /// of the monitor in under 14 days, or in 1 of 10 cases in under 7, is an
 /// alert; under 30 days an info message on Mondays only. A level already
 /// reached is the monitor's to tell, but it does not look at the Pi.
-pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_monday: bool) {
+pub fn storage_forecast(
+    history: &History,
+    paths: &Paths,
+    notify: &dyn Notify,
+    now: i64,
+    is_monday: bool,
+) {
+    let file = paths.state_dir().join(WARNED);
+    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    // The "1 case in 10" already told, in days, per disk (V-621).
+    let mut told: BTreeMap<String, i64> = before
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter_map(|(name, days)| Some((name.to_owned(), days.parse().ok()?)))
+        .collect();
     for (name, label) in [
         ("root", "the system disk"),
         ("backup", "the backup disk"),
@@ -202,6 +223,11 @@ pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_mon
         };
         let (limit, until) = (outlook.limit, outlook.until_limit);
         let reached = until.days == Some(0);
+        // Forgotten only once it is clearly over: 6 and 7 days in turns
+        // would else be told every other night.
+        if until.at_least.is_none_or(|days| days >= 2 * SOON) {
+            told.remove(name);
+        }
         if reached && name != "pi" {
             continue;
         }
@@ -219,10 +245,15 @@ pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_mon
             (Some(days), _) if days < 14 => alert(format!(
                 "At the current growth, {label} is {limit} % full in about {days} days."
             )),
-            (_, Some(days)) if days < 7 => alert(format!(
-                "{label} can be {limit} % full within {} days (1 case in 10).",
-                days.max(1)
-            )),
+            (_, Some(days)) if days < SOON => {
+                if told.get(name).is_none_or(|last| days < *last) {
+                    told.insert(name.to_owned(), days);
+                    alert(format!(
+                        "{label} can be {limit} % full within {} days (1 case in 10).",
+                        days.max(1)
+                    ));
+                }
+            }
             (Some(days), _) if days < 30 && is_monday => {
                 notify.notify(
                     Level::Info,
@@ -235,6 +266,13 @@ pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_mon
             }
             _ => {}
         }
+    }
+    let after: String = told.iter().fold(String::new(), |all, (name, days)| {
+        all + name + " " + &days.to_string() + "\n"
+    });
+    if after != before {
+        // Lost, the warning only comes once more.
+        let _ = crate::fsutil::write_atomic(&file, after.as_bytes(), 0o600);
     }
 }
 
@@ -402,7 +440,8 @@ mod tests {
 
     #[test]
     fn the_forecast_alerts_under_14_days_and_informs_on_mondays_under_30() {
-        let (_dir, history) = open();
+        let (dir, history) = open();
+        let paths = Paths::with_root(dir.path());
         // root: 90 % in 7 days (growth 100 a day, 700 to go)
         mnt(&history, NOW - 10 * DAY, "root", 1000, 2000);
         mnt(&history, NOW, "root", 2000, 1000);
@@ -414,7 +453,7 @@ mod tests {
         mnt(&history, NOW, "raid", 1001, 98_999);
 
         let notify = RecordingNotify::new(Channel::Matrix);
-        storage_forecast(&history, &notify, NOW, false);
+        storage_forecast(&history, &paths, &notify, NOW, false);
         let sent = notify.sent();
         assert_eq!(sent.len(), 1);
         assert_eq!(
@@ -430,7 +469,7 @@ mod tests {
         );
 
         let notify = RecordingNotify::new(Channel::Matrix);
-        storage_forecast(&history, &notify, NOW, true);
+        storage_forecast(&history, &paths, &notify, NOW, true);
         let sent = notify.sent();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[1].0, Level::Info);
@@ -442,13 +481,14 @@ mod tests {
 
     #[test]
     fn a_reached_level_is_left_to_the_monitor_except_for_the_pi() {
-        let (_dir, history) = open();
+        let (dir, history) = open();
+        let paths = Paths::with_root(dir.path());
         for name in ["root", "pi"] {
             mnt(&history, NOW - 10 * DAY, name, 9400, 600);
             mnt(&history, NOW, name, 9500, 500);
         }
         let notify = RecordingNotify::new(Channel::Matrix);
-        storage_forecast(&history, &notify, NOW, false);
+        storage_forecast(&history, &paths, &notify, NOW, false);
         let sent = notify.sent();
         assert_eq!(sent.len(), 1);
         assert_eq!(
@@ -456,5 +496,33 @@ mod tests {
             "AXIOM storage forecast: the backup disk of the Pi"
         );
         assert!(sent[0].2.contains("over 92 % full"), "{}", sent[0].2);
+    }
+
+    #[test]
+    fn one_case_in_ten_comes_again_only_when_it_gets_closer() {
+        let (dir, history) = open();
+        let paths = Paths::with_root(dir.path());
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        // Usually nothing, now and then a large upload.
+        let mut used = 1000;
+        for day in (0..40).rev() {
+            used += if day % 13 == 0 { 2000 } else { 1 };
+            mnt(&history, NOW - day * DAY, "raid", used, 12_650 - used);
+        }
+        let seen = for_message(&history, NOW, "raid").unwrap();
+        let days = seen.until_limit.at_least.unwrap();
+        assert!(
+            days < SOON && seen.until_limit.days.unwrap() >= 14,
+            "{seen:?}"
+        );
+        let sent = |at: i64| {
+            let notify = RecordingNotify::new(Channel::Matrix);
+            storage_forecast(&history, &paths, &notify, at, false);
+            notify.sent().len()
+        };
+        assert_eq!((sent(NOW), sent(NOW)), (1, 0));
+        // Told as later than it is now: closer, so told again.
+        std::fs::write(paths.state_dir().join(WARNED), "raid 30\n").unwrap();
+        assert_eq!(sent(NOW), 1);
     }
 }
