@@ -4,7 +4,7 @@
 //! (a pipe, not a tab, so an empty field cannot shift the next one).
 
 use super::conf::SPECS;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::paths::Paths;
 use std::collections::BTreeMap;
@@ -56,12 +56,6 @@ fn is_slot_text(text: &str) -> bool {
         })
 }
 
-fn epoch(text: &str) -> Option<i64> {
-    (!text.is_empty() && text.len() <= 12 && text.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| text.parse().ok())
-        .flatten()
-}
-
 impl State {
     /// The state file of a normal run.
     #[must_use]
@@ -75,15 +69,35 @@ impl State {
         paths.state_dir().join("schedule-state.dry-run")
     }
 
-    /// Reads a state file; a missing, linked or unreadable file is empty,
-    /// lines that do not fit are skipped.
+    /// Reads a state file; what cannot be read counts as empty (for whoever
+    /// only shows it; who writes it back uses [`Self::try_read`]).
     #[must_use]
     pub fn read(file: &Path) -> Self {
+        Self::try_read(file).unwrap_or_default()
+    }
+
+    /// Reads a state file; a missing or linked one is empty, lines that do
+    /// not fit are skipped.
+    ///
+    /// # Errors
+    /// V-558: a file that is there and cannot be read. Writing an empty state
+    /// over it would lose the pauses.
+    pub fn try_read(file: &Path) -> Result<Self> {
+        let failed =
+            |err: std::io::Error| Error::failure(format!("cannot read {}: {err}", file.display()));
+        match fs::symlink_metadata(file) {
+            Ok(meta) if meta.file_type().is_file() => {}
+            Ok(_) => return Ok(Self::default()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) => return Err(failed(err)),
+        }
+        // Damaged bytes spoil their line only.
+        let bytes = fs::read(file).map_err(failed)?;
+        Ok(Self::parse(&String::from_utf8_lossy(&bytes)))
+    }
+
+    fn parse(text: &str) -> Self {
         let mut state = Self::default();
-        let regular = fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_file());
-        let Some(text) = regular.then(|| fs::read_to_string(file).ok()).flatten() else {
-            return state;
-        };
         for line in text.lines() {
             let mut fields = line.splitn(7, '|');
             let job = fields.next().unwrap_or("");
@@ -95,10 +109,10 @@ impl State {
             if !slot.is_empty() {
                 entry.slot = Some(slot.to_owned());
             }
-            entry.start = epoch(fields.next().unwrap_or(""));
+            entry.start = crate::kv::digits(fields.next().unwrap_or(""));
             fields.next().unwrap_or("").clone_into(&mut entry.result);
-            entry.paused = epoch(fields.next().unwrap_or(""));
-            entry.pause_since = epoch(fields.next().unwrap_or(""));
+            entry.paused = crate::kv::digits(fields.next().unwrap_or(""));
+            entry.pause_since = crate::kv::digits(fields.next().unwrap_or(""));
             fields
                 .next()
                 .unwrap_or("")
@@ -120,13 +134,21 @@ impl State {
 
     /// The state in force: the held one if the disk did not take it, else
     /// the file.
+    ///
+    /// # Errors
+    /// See [`Self::try_read`].
+    pub fn try_load(paths: &Paths) -> Result<Self> {
+        if Self::is_unsaved(paths) {
+            Self::try_read(&Self::unsaved(paths))
+        } else {
+            Self::try_read(&Self::file(paths))
+        }
+    }
+
+    /// [`Self::try_load`] for whoever only shows the state.
     #[must_use]
     pub fn load(paths: &Paths) -> Self {
-        if Self::is_unsaved(paths) {
-            Self::read(&Self::unsaved(paths))
-        } else {
-            Self::read(&Self::file(paths))
-        }
+        Self::try_load(paths).unwrap_or_default()
     }
 
     /// Writes the file; a held state is obsolete then.

@@ -7,11 +7,12 @@ pub mod command;
 pub mod conf;
 pub mod once;
 pub mod state;
+pub mod status;
 
 use crate::defer;
 use crate::error::{Error, Result};
 use crate::fsutil;
-use crate::lock::Locks;
+use crate::lock::{Locks, Mode as LockMode};
 use crate::log::Logger;
 use crate::paths::Paths;
 use crate::roles::{Role, Roles};
@@ -22,6 +23,7 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use once::Once;
 use state::{JobState, State};
+use status::Status;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::fd::OwnedFd;
@@ -287,19 +289,7 @@ struct Cycle {
 }
 
 fn read_line(file: &Path) -> Option<String> {
-    let meta = fs::symlink_metadata(file).ok()?;
-    if !meta.file_type().is_file() {
-        return None;
-    }
-    fs::read_to_string(file)
-        .ok()
-        .map(|t| t.lines().next().unwrap_or("").to_owned())
-}
-
-fn epoch_of(text: &str) -> Option<i64> {
-    (!text.is_empty() && text.len() <= 12 && text.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| text.parse().ok())
-        .flatten()
+    crate::kv::read(file).map(|t| t.lines().next().unwrap_or("").to_owned())
 }
 
 impl Tick<'_> {
@@ -315,7 +305,7 @@ impl Tick<'_> {
     pub fn run(&self, mode: Mode, elapsed_ms: &dyn Fn() -> u64) -> Result<()> {
         let Some(_lock) = self
             .locks
-            .acquire("tick", Mode_::Exclusive, Duration::ZERO)?
+            .acquire("tick", LockMode::Exclusive, Duration::ZERO)?
         else {
             // A tick still runs: leave a note for the next one.
             if let Ok(mut file) = OpenOptions::new()
@@ -329,12 +319,12 @@ impl Tick<'_> {
         };
         let result = self.cycle(mode, elapsed_ms);
         if let Err(error) = &result {
-            let text = format!(
-                "format=1\nlast_tick={}\nstate=failed\nmode={}\n",
-                self.now,
-                mode.as_str()
-            );
-            let _ = fsutil::write_atomic(&self.run_file("tick-status"), text.as_bytes(), 0o600);
+            let _ = self.write_status(&Status {
+                last_tick: Some(self.now),
+                state: "failed".to_owned(),
+                mode: mode.as_str().to_owned(),
+                ..Status::default()
+            });
             self.logger
                 .error(&format!("The tick failed: {}.", error.message()));
         }
@@ -361,21 +351,7 @@ impl Tick<'_> {
     }
 
     fn cycle(&self, mode: Mode, elapsed_ms: &dyn Fn() -> u64) -> Result<()> {
-        let (mut previous, mut last_overrun) = (String::new(), String::new());
-        let (mut slow, mut overrun) = (Vec::new(), String::new());
-        if let Ok(text) = fs::read_to_string(self.run_file("tick-status")) {
-            for line in text.lines() {
-                if let Some(v) = line.strip_prefix("state=") {
-                    v.clone_into(&mut previous);
-                } else if let Some(v) = line.strip_prefix("last_overrun=") {
-                    v.clone_into(&mut last_overrun);
-                } else if let Some(v) = line.strip_prefix("slow=") {
-                    slow = v.split(',').filter_map(epoch_of).collect();
-                } else if let Some(v) = line.strip_prefix("overrun=") {
-                    v.clone_into(&mut overrun);
-                }
-            }
-        }
+        let previous = Status::read(self.paths).unwrap_or_default();
         let mut cycle = Cycle {
             changed: false,
             word: "ok",
@@ -383,79 +359,107 @@ impl Tick<'_> {
         let config = Config::load(self.paths);
         if let Some(error) = &config.error {
             cycle.word = "config-invalid";
-            if previous != "config-invalid" {
+            if previous.state != "config-invalid" {
                 self.logger.error(&format!(
                     "schedule.conf is invalid ({error}); the default schedules are used."
                 ));
             }
         }
+        self.boot_recovery(mode, config.roles);
+        self.run_jobs(mode, &config, &previous, &mut cycle);
+        self.heal(mode, config.roles);
+        let mut status = Status {
+            last_tick: Some(self.now),
+            mode: mode.as_str().to_owned(),
+            busy_ticks: fs::read_to_string(self.run_file("tick-busy"))
+                .map_or(0, |t| t.lines().count()),
+            duration_ms: elapsed_ms(),
+            ..previous.clone()
+        };
+        self.note_slowness(&mut status);
+        if cycle.word == "ok"
+            && status
+                .last_overrun
+                .is_some_and(|t| self.now - t < OVERRUN_MEMORY)
+        {
+            cycle.word = "overrun";
+        }
+        if previous.state != cycle.word && cycle.word != "config-invalid" {
+            let was = if previous.state.is_empty() {
+                "none"
+            } else {
+                &previous.state
+            };
+            self.logger
+                .info(&format!("Tick state: {} (was {was}).", cycle.word));
+        }
+        cycle.word.clone_into(&mut status.state);
+        self.write_status(&status)
+    }
+
+    fn write_status(&self, status: &Status) -> Result<()> {
+        fsutil::write_atomic(&Status::file(self.paths), status.render().as_bytes(), 0o600)
+    }
+
+    /// Looks at every job and records what was done.
+    fn run_jobs(&self, mode: Mode, config: &Config, previous: &Status, cycle: &mut Cycle) {
         let file = match mode {
             Mode::Run => State::file(self.paths),
             Mode::DryRun => State::dry_run_file(self.paths),
         };
-        let mut state = match mode {
-            Mode::Run => State::load(self.paths),
-            Mode::DryRun => State::read(&file),
+        let read = match mode {
+            Mode::Run => State::try_load(self.paths),
+            Mode::DryRun => State::try_read(&file),
+        };
+        let mut state = match read {
+            Ok(state) => state,
+            Err(error) => {
+                cycle.word = "failed";
+                if previous.state != "failed" {
+                    self.logger.error(&format!(
+                        "No job is started: {}. Move the file away to start anew (pauses are lost).",
+                        error.message()
+                    ));
+                }
+                return;
+            }
         };
         // A held state goes to the disk as soon as it takes it again.
         cycle.changed = mode == Mode::Run && State::is_unsaved(self.paths);
-        self.boot_recovery(mode, config.roles);
         let mut once = Once::read(self.paths);
         let before = once.clone();
         for job in &config.jobs {
-            self.moved_run(mode, job, &mut once, &mut state, &mut cycle);
-            self.evaluate(mode, job, &mut once, &mut state, &mut cycle);
+            self.moved_run(mode, job, &mut once, &mut state, cycle);
+            self.evaluate(mode, job, &mut once, &mut state, cycle);
         }
         if mode == Mode::Run && once != before && once.write(self.paths).is_err() {
             cycle.word = "failed";
             self.logger.error("Cannot write the pending one-off runs.");
         }
-        self.heal(mode, config.roles);
         if cycle.changed {
-            self.save_state(mode, &state, &file, &mut cycle);
+            self.save_state(mode, &state, &file, cycle);
         }
-        let busy = fs::read_to_string(self.run_file("tick-busy")).map_or(0, |t| t.lines().count());
-        let elapsed = elapsed_ms();
-        slow.retain(|t| self.now - t < OVERRUN_MEMORY);
-        if elapsed > MAX_SECONDS * 1000 {
-            slow.push(self.now);
-            let held = self.held_locks();
-            self.logger
-                .warn(&format!("The tick took {elapsed} ms (busy: {held})."));
-            if slow.len() >= SLOW_TICKS || elapsed > HUNG_SECONDS * 1000 {
-                last_overrun = self.now.to_string();
-                overrun = format!(
-                    "a tick took {} s (limit {MAX_SECONDS} s), {} slow in the last hour; busy then: {held}",
-                    elapsed / 1000,
-                    slow.len()
-                );
-            }
+    }
+
+    /// Remembers slow ticks and says when they are an overrun.
+    fn note_slowness(&self, status: &mut Status) {
+        let elapsed = status.duration_ms;
+        status.slow.retain(|t| self.now - t < OVERRUN_MEMORY);
+        if elapsed <= MAX_SECONDS * 1000 {
+            return;
         }
-        if cycle.word == "ok"
-            && epoch_of(&last_overrun).is_some_and(|t| self.now - t < OVERRUN_MEMORY)
-        {
-            cycle.word = "overrun";
+        status.slow.push(self.now);
+        let held = self.held_locks();
+        self.logger
+            .warn(&format!("The tick took {elapsed} ms (busy: {held})."));
+        if status.slow.len() >= SLOW_TICKS || elapsed > HUNG_SECONDS * 1000 {
+            status.last_overrun = Some(self.now);
+            status.overrun = format!(
+                "a tick took {} s (limit {MAX_SECONDS} s), {} slow in the last hour; busy then: {held}",
+                elapsed / 1000,
+                status.slow.len()
+            );
         }
-        if previous != cycle.word && cycle.word != "config-invalid" {
-            let was = if previous.is_empty() {
-                "none"
-            } else {
-                &previous
-            };
-            self.logger
-                .info(&format!("Tick state: {} (was {was}).", cycle.word));
-        }
-        let status = format!(
-            "format=1\nlast_tick={}\nstate={}\nmode={}\nbusy_ticks={busy}\nduration_ms={elapsed}\nlast_overrun={last_overrun}\nslow={}\noverrun={overrun}\n",
-            self.now,
-            cycle.word,
-            mode.as_str(),
-            slow.iter()
-                .map(i64::to_string)
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        fsutil::write_atomic(&self.run_file("tick-status"), status.as_bytes(), 0o600)
     }
 
     /// Writes the state; a real tick holds what the disk does not take.
@@ -486,7 +490,7 @@ impl Tick<'_> {
         };
         let Ok(Some(lock)) = self.locks.acquire(
             &format!("job-{}", job.name),
-            Mode_::Exclusive,
+            LockMode::Exclusive,
             Duration::ZERO,
         ) else {
             return false;
@@ -813,7 +817,7 @@ impl Tick<'_> {
             return;
         }
         let heartbeat = read_line(&self.run_file("monitor-heartbeat"))
-            .and_then(|l| epoch_of(l.strip_prefix("started=").unwrap_or(&l)));
+            .and_then(|l| crate::kv::digits(l.strip_prefix("started=").unwrap_or(&l)));
         if let Some(started) = heartbeat {
             if self.now - started <= HEAL_SECONDS {
                 return;
@@ -831,7 +835,7 @@ impl Tick<'_> {
             }
         }
         let healed = read_line(&self.run_file("tick-heal"))
-            .and_then(|l| epoch_of(&l))
+            .and_then(|l| crate::kv::digits(&l))
             .unwrap_or(0);
         if self.now - healed <= HEAL_SECONDS {
             return;
@@ -870,9 +874,6 @@ impl Tick<'_> {
         self.start(job, false)
     }
 }
-
-/// Alias so the lock mode and the tick mode can both be named `Mode`.
-use crate::lock::Mode as Mode_;
 
 #[cfg(test)]
 mod tests;

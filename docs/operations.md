@@ -481,6 +481,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | `axiom monitor log-sample` says "cannot read the log" | The message contains Docker's own error text |
 | `[[monitor.upstream]]` never reports anything | `axiom monitor run --dry-run` must show `upstream:NAME:image`; if there is only `…:fetch`, the file cannot be fetched |
 | A version is reported that is none ("2 is out") | A tag of a sub-project; set `pattern` for the component in `/etc/axiom/versions.d` |
+| `No job is started: cannot read …/schedule-state` | Check the system disk (`dmesg`); then move the file away, the next tick starts anew; set pauses again |
 | The tick does not run | `systemctl status axiom-tick.timer`, `axiom check`, `sudo axiom schedule check` |
 | "AXIOM: the configuration is invalid" | `config.toml` or `secrets.toml` cannot be used for 30 minutes; until then nothing runs. `sudo axiom check --config` names the error. The message goes through the last valid channel; an all-clear follows |
 | Error in `schedule.conf` | The tick then uses all defaults; `sudo axiom schedule check` shows the line |

@@ -243,7 +243,7 @@ fn a_job_that_still_runs_skips_the_slot() {
     );
     let _held = rig
         .locks
-        .acquire("job-nightly", Mode_::Exclusive, Duration::ZERO)
+        .acquire("job-nightly", LockMode::Exclusive, Duration::ZERO)
         .unwrap()
         .unwrap();
     rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
@@ -517,7 +517,7 @@ fn a_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
     );
     let _held = rig
         .locks
-        .acquire("job-probe", Mode_::Exclusive, Duration::ZERO)
+        .acquire("job-probe", LockMode::Exclusive, Duration::ZERO)
         .unwrap()
         .unwrap();
     rig.run("2026-12-10T03:01:30Z", Mode::Run).unwrap();
@@ -658,7 +658,7 @@ fn a_busy_tick_leaves_a_note_and_does_nothing() {
     let rig = rig();
     let _held = rig
         .locks
-        .acquire("tick", Mode_::Exclusive, Duration::ZERO)
+        .acquire("tick", LockMode::Exclusive, Duration::ZERO)
         .unwrap()
         .unwrap();
     rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
@@ -785,6 +785,42 @@ fn a_state_the_disk_does_not_take_is_held_and_starts_no_job_twice() {
     assert!(!State::is_unsaved(&rig.bench.paths));
     assert_eq!(rig.state().job("nightly").result, "started");
     assert_eq!(nightly_starts(&rig), 1);
+}
+
+#[test]
+fn a_state_that_cannot_be_read_is_an_error_and_not_empty() {
+    // Reading this regular file at its start fails with an I/O error.
+    assert!(State::try_read(Path::new("/proc/self/mem")).is_err());
+    let rig = rig();
+    let file = State::file(&rig.bench.paths);
+    assert_eq!(State::try_read(&file).unwrap(), State::default(), "missing");
+    rig.bench.write(STATE_DIR, BEFORE_THE_SLOT);
+    fs::write(&file, b"nightly|2026-12-09T03:00|1|started|\n\xff\n").unwrap();
+    assert_eq!(
+        State::try_read(&file).unwrap().job("nightly").result,
+        "started"
+    );
+}
+
+#[test]
+fn a_tick_that_cannot_read_the_state_starts_nothing_and_keeps_the_file() {
+    let rig = rig();
+    let file = rig.bench.write(STATE_DIR, &state_with(&[BEFORE_THE_SLOT]));
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&file).is_ok() {
+        return; // root reads it anyway
+    }
+    rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
+    rig.run("2026-12-10T03:01:30Z", Mode::Run).unwrap();
+    assert!(rig.calls().is_empty());
+    assert!(
+        rig.bench
+            .read("run/axiom/tick-status")
+            .contains("state=failed")
+    );
+    assert_eq!(rig.log().matches("No job is started").count(), 1);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(rig.state().job("nightly").result, "started");
 }
 
 #[test]

@@ -14,10 +14,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 | V-548 | New | Schedule / Monitor | The monitor reports a job that the tick started but that never ran (no run of it left a trace), with the line of `cron.log`. The class behind the incident of 2026-12-27: a job that silently does not start. | `axiom schedule` said "started" for 33 h. | proposed |
 | V-551 | New | CI | A test fails when a file or folder in the repository root is not on a short list. The page test refuses an `AXIOM_PAGE_DIR` that is the repository root. | 2026-12-28: a commit (4d4a0c8) added 32 files of the built web page to the root, and nothing noticed. | rejected |
-| V-557 | Implementation | Schedule | Rest of V-557: the job table, the roles and the switches of `web`, `rejoin` and the scripts take one parsed `config.toml`. | An idle tick still opens it several times; needs new signatures in four modules for no noticeable gain. The AI advises to reject. | open |
-| V-558 | Other behaviour | Schedule | A `schedule-state` that exists but cannot be read makes the tick report `failed` and leave the file alone, instead of treating it as empty. | Today a single read error counts every job as new and the next write drops all pauses. Read from the code, not reproduced. | open |
-| V-559 | Implementation | Schedule | Tidy the tick: split `cycle` (status read, jobs, overrun, status write), one parser for epochs and `key=value` lines, the status file as a type, no `Mode_` alias. | `cycle` does several things in about 150 lines; the same parsing exists more than once. | open |
-| V-560 | Other behaviour | Schedule / Nightly | The nightly run does not reboot while `schedule-state` cannot be written (`State::is_unsaved`), and says so. | After a reboot the held state is gone: within the catch-up window the night could start once more. | open |
 
 ## Later
 
@@ -28,6 +24,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-557 | Schedule | Rest of V-557: the whole tick reads `config.toml` once. | Operator 2026-12-29: new signatures in four modules for no noticeable gain. |
 | V-534 | Web | Count per container what goes outside the server. | Operator 2026-12-28: not needed and costly; the real total is drawn over the containers instead. |
 | V-537 | Storage | At boot wait longer for a missing disk on USB before the mirror is mounted degraded. | Operator 2026-12-28: a disk is there within seconds or not at all; waiting only adds downtime. |
 | V-540 | Health | Say in the finding of a dropped USB disk how often that happened. | 2026-12-28: not wanted. |
