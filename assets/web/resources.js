@@ -400,7 +400,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   // the picture at the top (V-487).
   const most = Math.max(1e-9, ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...known(outside || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
   // Percentages fit the values, or always go up to 100: chosen under "⋯".
-  const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : round_(most * 1.02, unit === ram ? 1024 : 1000));
+  const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : unit === percent && most <= 100.5 ? Math.min(100, round_(most * 1.02, 1000)) : round_(most * 1.02, unit === ram ? 1024 : 1000));
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };

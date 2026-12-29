@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **Cockpit:** the scale of a percent curve no longer goes to 120 % when the values are close to 100 %.
+
 ## 0.47.0 (2026-12-29)
 
 ### Before the update
