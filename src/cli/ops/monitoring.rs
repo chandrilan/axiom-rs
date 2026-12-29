@@ -230,7 +230,7 @@ fn web(
     // not make it: this one stays and looks again afterwards.
     let waited_for = || lock == "web" && crate::web::waited_for(paths, clock.now);
     if held.is_none() && waited_for() {
-        held = acquire(std::time::Duration::from_secs(60))?;
+        held = acquire(std::time::Duration::from_mins(1))?;
         if held.is_some() && !waited_for() {
             return Ok(());
         }
