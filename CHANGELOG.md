@@ -4,9 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.45.0 (2026-12-29)
+
 ### Before the update
 
-- Nothing to do.
+- Nothing to do from 0.44.x. A machine on an older version updates to 0.44.1 first (`axiom self-update --version 0.44.1`): this version no longer converts what older ones wrote.
 
 ### Changed
 
