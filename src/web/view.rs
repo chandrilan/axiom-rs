@@ -878,6 +878,7 @@ pub fn build(
         })
         .collect();
     let (doors, domains) = super::door::read(env, store, found)?;
+    let btrfs = super::raid::found(env);
     let mut data = json!({
         "format": FORMAT,
         "at": env.now,
@@ -924,12 +925,11 @@ pub fn build(
         "space": super::space::read(store),
         "unused": super::space::unused(store),
         "load": timed(lap, "load", super::load::read(env, store)?),
-        "raid": super::raid::read(env),
+        "raid": super::raid::read(env, &btrfs),
         "server": timed(lap, "server", super::server::read(env, store, found)?),
     });
     // Added on their own: one literal more would be too deep for the macro.
-    data["pools"] = super::raid::pools(env);
-    super::raid::recall(store, &mut data["pools"]);
+    data["pools"] = super::raid::pools(env, store, &btrfs);
     data["start"] = json!(super::wish::start_page(env.paths));
     data["phases"] = inside(env, "phase", "p");
     data["stops"] = inside(env, "svc", "st");
@@ -950,7 +950,7 @@ pub fn build(
         let id = disk["id"].as_str().unwrap_or_default().to_owned();
         disk["services"] = json!(growth.remove(&id));
     }
-    data["roles"] = super::raid::roles(env, store);
+    data["roles"] = super::raid::roles(env, store, &btrfs);
     super::raid::dropouts(env, store, &mut data["raid"]);
     data["units"] = json!(units(env));
     Ok(data)

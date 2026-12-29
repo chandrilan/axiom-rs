@@ -578,7 +578,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
                 .filter(|(_, d)| d.pid > 0)
                 .map(|(n, d)| (n.clone(), (d.pid, d.host_network)))
                 .collect(),
-            members: raid::members(&raid::read(env)),
+            members: raid::members(&raid::read(env, &raid::found(env))),
         },
     )?;
     renew_gate(env, &store)?;

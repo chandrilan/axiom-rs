@@ -227,15 +227,28 @@ pub fn dropouts(env: &Env<'_>, store: &Store, mirrors: &mut Value) {
     }
 }
 
+/// Every mounted Btrfs with its members, asked once per build (V-624).
+pub type Found = Vec<(FileSystem, Vec<Device>)>;
+
+#[must_use]
+pub fn found(env: &Env<'_>) -> Found {
+    btrfs::file_systems(env.runner, None)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|fs| {
+            let devices = btrfs::members(env.runner, &fs.mount).unwrap_or_default();
+            (fs, devices)
+        })
+        .collect()
+}
+
 /// Every mirror.
 #[must_use]
-pub fn read(env: &Env<'_>) -> Value {
+pub fn read(env: &Env<'_>, found: &Found) -> Value {
     let mut list = Vec::new();
-    let systems = btrfs::file_systems(env.runner, None).unwrap_or_default();
-    for fs in &systems {
-        let devices = btrfs::members(env.runner, &fs.mount).unwrap_or_default();
+    for (fs, devices) in found {
         if devices.len() > 1 {
-            list.push(mirror(env, fs, &devices));
+            list.push(mirror(env, fs, devices));
         }
     }
     Value::Array(list)
@@ -371,15 +384,14 @@ pub fn recall(store: &Store, pools: &mut Value) {
 
 /// Every mounted Btrfs, also one with a single disk, for "Storage" (V-425).
 #[must_use]
-pub fn pools(env: &Env<'_>) -> Value {
+pub fn pools(env: &Env<'_>, store: &Store, found: &Found) -> Value {
     let mut list = Vec::new();
-    for fs in btrfs::file_systems(env.runner, None).unwrap_or_default() {
-        let devices = btrfs::members(env.runner, &fs.mount).unwrap_or_default();
+    for (fs, devices) in found {
         if devices.is_empty() {
             continue;
         }
         let dir = env.paths.root().join("sys/fs/btrfs").join(&fs.uuid);
-        let gone = btrfs::gone(env.paths, &fs.uuid, &devices);
+        let gone = btrfs::gone(env.paths, &fs.uuid, devices);
         let (size, used) = raw(&dir);
         let disks: Vec<Value> = devices
             .iter()
@@ -401,13 +413,15 @@ pub fn pools(env: &Env<'_>) -> Value {
         let scrub = btrfs_says(env, &["scrub", "status", &fs.mount]).and_then(|t| scrub(env, &t));
         // A single disk is not expected to be a mirror.
         let unmirrored = devices.len() > 1 && unmirrored(env, &fs.uuid);
-        let (doing, progress) = activity(env, &fs);
+        let (doing, progress) = activity(env, fs);
         list.push(
             json!({"name": fs.mount, "id": volume(env, &fs.mounts), "level": level,
             "unmirrored": unmirrored, "doing": doing, "progress": progress, "scrub": scrub, "size": size, "used": used, "disks": disks}),
         );
     }
-    Value::Array(list)
+    let mut list = Value::Array(list);
+    recall(store, &mut list);
+    list
 }
 
 /// The disks behind a device of the kernel: through mappings and arrays, and
@@ -467,20 +481,19 @@ fn form(env: &Env<'_>, store: &Store, name: &str, disk: &str) -> String {
 /// What every physical disk is for (V-448), by the name SMART knows it by:
 /// `{role, n, of, size, dev, usb, inches}`.
 #[must_use]
-pub fn roles(env: &Env<'_>, store: &Store) -> Value {
+pub fn roles(env: &Env<'_>, store: &Store, found_btrfs: &Found) -> Value {
     let root = env.paths.root();
     let shown = |path: &Path| format!("/{}", path.strip_prefix(root).unwrap_or(path).display());
     let mut mounts = vec![("system", "/".to_owned())];
     mounts.extend(env.paths.data_mount().map(|m| ("data", shown(&m))));
     mounts.push(("backup", shown(&env.paths.backup_mount())));
-    let systems = btrfs::file_systems(env.runner, None).unwrap_or_default();
     let table = fs::read_to_string(root.join("proc/self/mountinfo")).unwrap_or_default();
     let mut found = serde_json::Map::new();
     for (role, mount) in mounts {
         // A Btrfs has no device of its own in the table of mounts.
-        let kernels: Vec<String> = if systems.iter().any(|f| f.mounts.contains(&mount)) {
-            btrfs::members(env.runner, &mount)
-                .unwrap_or_default()
+        let btrfs = found_btrfs.iter().find(|(f, _)| f.mounts.contains(&mount));
+        let kernels: Vec<String> = if let Some((_, devices)) = btrfs {
+            devices
                 .iter()
                 .filter_map(|d| d.path.as_deref()?.rsplit('/').next())
                 .filter_map(|name| kernel(env, name))
@@ -667,10 +680,10 @@ mod tests {
         );
         let store = Store::open(&b.dir.path().join("web.db")).unwrap();
         let expected = json!({"SSD_128-Z3W4": {"role": "system", "n": 1, "of": 1, "size": 512_000, "dev": "sda", "usb": false, "inches": "2.5"}});
-        assert_eq!(roles(&env, &store), expected);
+        assert_eq!(roles(&env, &store, &found(&env)), expected);
         // Asked once: the second time from what was kept.
         let asked = b.runner.calls().len();
-        assert_eq!(roles(&env, &store), expected);
+        assert_eq!(roles(&env, &store, &found(&env)), expected);
         assert!(
             !b.runner.calls()[asked..]
                 .iter()

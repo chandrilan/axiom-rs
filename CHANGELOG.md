@@ -13,6 +13,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Storage forecast:** every change counts, also what was deleted; large cleanups are no longer left out, only a disk swap is (V-635).
 - **Storage forecast:** the alert "full within 7 days in 1 case in 10" comes once and again only when the number drops (V-621).
 - **Cockpit:** the curves of the last two weeks add up each finished hour once, not at every build (V-623).
+- **Cockpit:** the page asks `btrfs` for the file systems and their members once per build (V-624).
 
 ### Fixed
 
