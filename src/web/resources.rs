@@ -119,11 +119,48 @@ pub(super) fn steps(
     Ok(found.into_iter().collect())
 }
 
+/// The days that are packed already, from `start` on: the rows of a day go
+/// with its packing, and the weeks reach further back than the rows.
+fn add_packed(
+    store: &Store,
+    lines: &mut BTreeMap<String, Vec<Step>>,
+    start: i64,
+    step: i64,
+    count: usize,
+) -> Result<()> {
+    let end = start.saturating_add(step.saturating_mul(i64::try_from(count).unwrap_or(0)));
+    let mut day = start - start.rem_euclid(DAY);
+    while day < end {
+        let (times, of) = super::pack::samples(store, day)?;
+        day += DAY;
+        for (key, values) in of.iter().filter(|(key, _)| shown(key)) {
+            for (time, value) in times.iter().zip(values) {
+                let (Some(value), Ok(at)) =
+                    (value, usize::try_from((time - start).div_euclid(step)))
+                else {
+                    continue;
+                };
+                if at >= count {
+                    continue;
+                }
+                let line = lines.entry(key.clone()).or_default();
+                if line.len() <= at {
+                    line.resize(at + 1, EMPTY);
+                }
+                line[at].add(*value);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `count` steps of `step` seconds from `start` on: per key the average and
 /// the highest value of each, `null` where nothing was measured.
 fn range(store: &Store, start: i64, step: i64, count: usize) -> Result<Value> {
     let sql = "SELECT t, k, v FROM sample WHERE t >= ?1";
-    let lines = steps(store, sql, start, step, count, shown)?
+    let mut found = steps(store, sql, start, step, count, shown)?;
+    add_packed(store, &mut found, start, step, count)?;
+    let lines = found
         .into_iter()
         .map(|(key, line)| {
             let mut values = (vec![Value::Null; count], vec![Value::Null; count]);
@@ -391,6 +428,16 @@ mod tests {
             .map(|(a, m)| (a.to_bits(), m.to_bits()))
             .collect();
         assert_eq!(ours, theirs);
+    }
+
+    #[test]
+    fn packed_days_are_part_of_the_weeks() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("web.db")).unwrap();
+        store.measure(DAY + 60, &[("cpu".to_owned(), 7.0)]).unwrap();
+        super::super::pack::tidy(&store, 30 * DAY).unwrap();
+        let found = range(&store, DAY, HOUR, 2).unwrap();
+        assert!(found.to_string().contains('7'), "{found}");
     }
 
     #[test]

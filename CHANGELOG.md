@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Web:** the week before in the long view is complete; the days that are packed already are read too.
 - **Web:** the folder of the cockpit's wishes is never reached through a link, and nothing but wishes in it is read or removed.
 - **Log:** a full disk no longer pushes the old log generations out one by one.
 - **Restore:** `latest` in `restore files` and `restore get` is AXIOM's newest archive, not one of Nextcloud AIO.
@@ -17,6 +18,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Internal
 
+- **Docs:** the example Caddyfile drops a `Remote-User` sent by the browser and compresses the page.
+- **Web:** the sums per day of the curves are written only in runs that make the page or the long view, today's packed files of the search only hourly while nobody looks, and the usual range is kept for an hour: far fewer writes.
 - **Web:** the curves of the page are added up in AXIOM instead of by `GROUP BY`, several times as fast, with the same values.
 - **Release:** built without caches and only on GitHub's runners; the own-machine choice (V-376) is gone.
 

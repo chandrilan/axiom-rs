@@ -766,9 +766,9 @@ fn measured(env: &Env<'_>, store: &Store) -> Result<Value> {
         &[],
         2,
     )?;
-    // Without the outer two percent on each side. It is made of one value in
-    // five minutes, so it cannot change more often.
-    let usual = kept_for(env, store, "kept:usual", 300, || {
+    // Without the outer two percent on each side. A week hardly changes within
+    // an hour, and reading it costs half a second.
+    let usual = kept_for(env, store, "kept:usual", 3600, || {
         Ok(json!(rows(
             store,
             "SELECT k, MIN(v), MAX(v), COUNT(*) FROM (

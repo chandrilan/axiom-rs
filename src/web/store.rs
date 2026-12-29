@@ -353,7 +353,7 @@ impl Store {
     ///
     /// # Errors
     /// The database cannot be written.
-    pub fn summarize(&self, now: i64, zone: &TimeZone) -> Result<()> {
+    pub fn summarize(&self, now: i64, zone: &TimeZone, curves: bool) -> Result<()> {
         let one = |sql: &str| -> Option<i64> {
             self.db
                 .query_row(sql, [], |row| row.get::<_, Option<i64>>(0))
@@ -361,8 +361,9 @@ impl Store {
                 .flatten()
         };
         let step = self.db.unchecked_transaction().map_err(failed)?;
-        if let Some(from) =
-            one("SELECT MAX(t) FROM dayline").or_else(|| one("SELECT MIN(t) FROM sample"))
+        if let Some(from) = curves
+            .then(|| one("SELECT MAX(t) FROM dayline").or_else(|| one("SELECT MIN(t) FROM sample")))
+            .flatten()
         {
             // Begins with a whole day: half of one would replace it.
             step.execute(

@@ -20,6 +20,8 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// How old the file of the running day may be, in seconds.
 const TODAY: i64 = 300;
+/// The same while nobody looks.
+const TODAY_UNSEEN: i64 = 3600;
 /// So long after its end a day can still get lines of a log read late.
 const LATE: i64 = 3600;
 /// Packed days written per run: the first run does not take minutes.
@@ -39,6 +41,11 @@ pub fn dir(paths: &Paths) -> PathBuf {
 /// # Errors
 /// The database cannot be read or a file cannot be written.
 pub fn export(env: &Env<'_>, store: &Store) -> Result<()> {
+    let today = if crate::web::looked(env.paths, env.now) {
+        TODAY
+    } else {
+        TODAY_UNSEEN
+    };
     let dir = dir(env.paths);
     fs::create_dir_all(&dir)?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
@@ -79,7 +86,7 @@ pub fn export(env: &Env<'_>, store: &Store) -> Result<()> {
         let name = day.to_string();
         let done = have
             .remove(&name)
-            .is_some_and(|at| at >= day + DAY + LATE || (0..TODAY).contains(&(env.now - at)));
+            .is_some_and(|at| at >= day + DAY + LATE || (0..today).contains(&(env.now - at)));
         if !done {
             write(&name, &pack::pack_fresh(store, day)?)?;
         }
@@ -89,7 +96,7 @@ pub fn export(env: &Env<'_>, store: &Store) -> Result<()> {
     for (day, fresh) in pack::sample_days(store)?.into_iter().rev() {
         let name = format!("{day}{}", if fresh { "n" } else { "m" });
         let done = have.remove(&name).is_some_and(|at| {
-            !fresh || at >= day + DAY + LATE || (0..TODAY).contains(&(env.now - at))
+            !fresh || at >= day + DAY + LATE || (0..today).contains(&(env.now - at))
         });
         if done {
             continue;

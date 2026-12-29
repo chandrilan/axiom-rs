@@ -401,6 +401,20 @@ fn signed(paths: &Paths, now: i64, file: &str, within: u64) -> bool {
         .is_some_and(|at| now - at < within.cast_signed())
 }
 
+/// Whether this run writes the long view. It changes slowly and grows for
+/// years; a new program writes it at once, it may read the history
+/// differently.
+fn long_due(env: &Env<'_>, dir: &Path, store: &store::Store) -> bool {
+    let same = store.get("long-by").as_deref() == Some(env!("CARGO_PKG_VERSION"));
+    let last = store
+        .get("long")
+        .filter(|_| same)
+        .and_then(|t| t.parse::<i64>().ok());
+    !dir.join("long.json").exists()
+        || !dir.join("res-long.json").exists()
+        || last.is_none_or(|t| !(0..LONG_EVERY).contains(&(env.now - t)))
+}
+
 /// Whether this run makes the page: at a terminal, without a second lock
 /// (nobody can tell then), while somebody looks, during a night or another
 /// maintenance run (V-571), after an update and else every ten minutes.
@@ -469,7 +483,11 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     load::record(env, &store, &found)?;
     server::record(env, &store, &found)?;
     watch.lap("measurements and databases");
-    store.summarize(env.now, env.zone)?;
+    // Both say what this run writes; the sums per day of the curves are only
+    // needed for that, and writing them every minute costs gigabytes a day.
+    let page = page_due(env, &dir, &store, watch.shown);
+    let weeks = long_due(env, &dir, &store);
+    store.summarize(env.now, env.zone, page || weeks)?;
     // After the sums per day: it adds to them.
     rotated::read(env, &store, &found, &places)?;
     let begin = std::time::Instant::now();
@@ -504,7 +522,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let outside = outside::record(env, &store, &found, &places, land.as_ref())?;
     watch.lap("safety, trouble, feed, outside");
     // V-536: the page is the expensive part and only for somebody who looks.
-    if page_due(env, &dir, &store, watch.shown) {
+    if page {
         let seen = view::Seen {
             found: &found,
             log: &log,
@@ -527,15 +545,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     let _ = fs::remove_file(dir.join("sec.json"));
     // The long view changes slowly and grows for years: a file of its own.
     // A new program writes it at once: it may read the history differently.
-    let same = store.get("long-by").as_deref() == Some(env!("CARGO_PKG_VERSION"));
-    let last = store
-        .get("long")
-        .filter(|_| same)
-        .and_then(|t| t.parse::<i64>().ok());
-    if !dir.join("long.json").exists()
-        || !dir.join("res-long.json").exists()
-        || last.is_none_or(|t| !(0..LONG_EVERY).contains(&(env.now - t)))
-    {
+    if weeks {
         let history = view::long(env, &store)?;
         write_public(&dir.join("long.json"), history.to_string().as_bytes())?;
         let far = resources::far(env, &store)?;

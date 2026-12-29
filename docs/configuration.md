@@ -423,6 +423,8 @@ It also serves the live part of the page under `/gate/live/`, to unlocked browse
 axiom.example.org {
 	header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	route {
+		# Only the sign-in may say who is there.
+		request_header -Remote-User
 		forward_auth authelia:9091 {
 			uri /api/authz/forward-auth
 			copy_headers Remote-User
@@ -435,6 +437,8 @@ axiom.example.org {
 				uri /check
 			}
 			header Cache-Control "no-cache"
+			# The page and its data, never `/gate/*`.
+			encode zstd gzip
 			root * /axiom-web
 			file_server
 		}

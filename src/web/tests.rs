@@ -496,7 +496,7 @@ fn nothing_is_deleted_and_days_and_hours_are_summed_up() {
     let hour = NOW - NOW.rem_euclid(86_400) + 900 * 86_400;
     for (at, v) in [(hour + 60, 10.0), (hour + 120, 30.0)] {
         store.measure(at, &[("cpu".to_owned(), v)]).unwrap();
-        store.summarize(at, &zone).unwrap();
+        store.summarize(at, &zone, true).unwrap();
     }
     let sum: (f64, f64, f64) = store
         .db
