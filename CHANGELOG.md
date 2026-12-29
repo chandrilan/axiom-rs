@@ -4,12 +4,25 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **Schedule:** in the repeated hour of the autumn night an "every" job no longer records an earlier slot as missed or runs it again (V-561).
+- **Schedule:** with an unreadable state no new schedule is written, and `schedule run` no longer fails after the job started (V-562).
+- **Schedule:** an unreadable list of moved runs is not written over (V-563).
+
+## 0.42.0 (2026-12-29)
+
+### Before the update
+
+- Nothing to do. The new step times of a night appear from the first night after the update. A Pi whose scheduled jobs are stuck: `sudo systemctl stop axiom-job-storage-pull.scope` there.
+
 ### New
 
 - **Monitor:** an alert when the tick started a job that never ran, with the last line of `cron.log` (V-548).
 - **Uptime** (V-554): every page of the cockpit says in its head, with a green dot, how long the server has been running.
 - **Older requests in the live view** (V-551): scrolling up loads what came before, "Older" does the same, and a date and time jumps there. While you read further up, new lines only wait.
 - **Looking back on the resources page** (V-552): 1 h to 7 d page back with ‹ › or start at a chosen day; a line says how much is shown, from when to when. Needs the second lock.
+- **Monitor:** a warning when the Pi has not asked the server for 12 hours (`offsite:silent`, V-547).
 
 ### Changed
 
@@ -18,45 +31,26 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **The night in the cockpit** (V-550): "Services offline", "Borg backup" and "Borg prune and compact" instead of one "Backup"; a tap opens the single steps. The step times of prune, compact, snapshots and updates are recorded from now on. Old step names are merged, what runs only when needed is folded away.
 - "Who looked for weak spots" is at the bottom of the traffic page.
 - The 2xx to 5xx filters of the live view say at the pointer what they mean.
-
-### Fixed
-
-- **Schedule:** in the repeated hour of the autumn night an "every" job no longer records an earlier slot as missed or runs it again (V-561).
-- **Schedule:** with an unreadable state no new schedule is written, and `schedule run` no longer fails after the job started (V-562).
-- **Schedule:** an unreadable list of moved runs is not written over (V-563).
-- **Schedule:** a state file that cannot be read is no longer taken as empty and overwritten, which dropped all pauses; the tick starts nothing and reports it (V-558).
-- **Nightly:** no reboot while the schedule state cannot be written, with an alert (V-560).
-- **Schedule:** with a state file that cannot be written (disk full or read-only) no job starts a second time for its slot (V-555).
-
-### Internal
-
-- The scenarios with real programs wait less for the images that are broken on purpose.
-- **Schedule:** an idle tick reads `config.toml` less often (V-557).
-- **Schedule:** the tick split into smaller parts, its status file has one type (V-559).
-
-## 0.42.0 (2026-12-29)
-
-### Before the update
-
-- Nothing to do. A Pi whose scheduled jobs are stuck: `sudo systemctl stop axiom-job-storage-pull.scope` there.
-
-### New
-
-- **Monitor:** a warning when the Pi has not asked the server for 12 hours (`offsite:silent`, V-547).
-
-### Changed
-
 - **Btrfs rejoin:** the job `btrfs-rejoin` runs every 3 minutes instead of every minute; an own line in the schedule stays.
 - **Pools:** each disk is named by its serial number, with model, device and USB port; a missing disk says what was last in its place (not for one already missing at the update).
 - **Shutting down is faster:** AIO and the service groups stop side by side also for the planned restart, `axiom poweroff` and `reboot now`, Docker updates, the Btrfs rejoin, `axiom restart` and `axiom stop all`, as in the backup. A busy AIO is still waited for before anything goes down.
 
 ### Fixed
 
+- **Schedule:** a state file that cannot be read is no longer taken as empty and overwritten, which dropped all pauses; the tick starts nothing and reports it (V-558).
+- **Nightly:** no reboot while the schedule state cannot be written, with an alert (V-560).
+- **Schedule:** with a state file that cannot be written (disk full or read-only) no job starts a second time for its slot (V-555).
 - **Scheduled jobs:** a process that a run leaves behind no longer blocks all later runs of the job (on a Pi no copy was fetched for 33 h after a self-update). Every start has a systemd scope of its own name.
 
 ### Docs
 
 - **New:** concepts, every run step by step with flowcharts, a generated command list and cockpit pictures; long table cells are split up.
+
+### Internal
+
+- The scenarios with real programs wait less for the images that are broken on purpose.
+- **Schedule:** an idle tick reads `config.toml` less often (V-557).
+- **Schedule:** the tick split into smaller parts, its status file has one type (V-559).
 
 ## 0.41.0 (2026-12-28)
 
