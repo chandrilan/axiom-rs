@@ -188,7 +188,7 @@ impl Schedule<'_> {
         let file = State::file(self.paths);
         fsutil::create_private_dir(&self.paths.state_dir())?;
         state
-            .write(&file)
+            .save(self.paths)
             .map_err(|_| Error::failure(format!("Cannot write {}.", file.display())))
     }
 
@@ -240,7 +240,7 @@ impl Schedule<'_> {
     #[allow(clippy::unnecessary_wraps)]
     fn overview(&self, out: &mut dyn Write) -> Result<()> {
         let config = self.config_for_show();
-        let state = State::read(&State::file(self.paths));
+        let state = State::load(self.paths);
         text(
             out,
             &format!(
@@ -362,7 +362,7 @@ impl Schedule<'_> {
             config.unknown.retain(|(n, _)| n != name);
             self.write_config(&config)?;
         }
-        let mut state = State::read(&State::file(self.paths));
+        let mut state = State::load(self.paths);
         state.set(name, JobState::default());
         self.write_state(&state)?;
         crate::scripts::forget(self.paths, name, self.now)?;
@@ -378,7 +378,7 @@ impl Schedule<'_> {
         let job = Self::job_named(&config, name)?;
         let config = self.config_for_show();
         let job = config.job(&job.name);
-        let entry = State::read(&State::file(self.paths)).job(name);
+        let entry = State::load(self.paths).job(name);
         text(
             out,
             &format!(
@@ -464,7 +464,7 @@ impl Schedule<'_> {
         let old_expr = std::mem::replace(&mut job.expr, parsed);
         let job = job.clone();
         self.write_config(&config)?;
-        let mut state = State::read(&State::file(self.paths));
+        let mut state = State::load(self.paths);
         if let Some(slot) = schedule::previous_slot(&job.expr, self.local())
             && let Ok(slot) = schedule::Slot::from_local(&self.zone, slot)
         {
@@ -532,7 +532,7 @@ impl Schedule<'_> {
         };
         let _lock = self.lock()?;
         let mut once = Once::read(self.paths);
-        let entry = State::read(&State::file(self.paths)).job(name);
+        let entry = State::load(self.paths).job(name);
         let pending = match at {
             None => Pending::default(),
             Some(at) => {
@@ -662,7 +662,7 @@ impl Schedule<'_> {
             Some(text) => self.now + parse_duration(text).ok_or_else(usage)?,
         };
         let _lock = self.lock()?;
-        let mut state = State::read(&State::file(self.paths));
+        let mut state = State::load(self.paths);
         for job in &jobs {
             let mut entry = state.job(job);
             entry.paused = Some(until);
@@ -686,7 +686,7 @@ impl Schedule<'_> {
         let target = args.first().copied().unwrap_or("");
         let jobs = self.targets(target)?;
         let _lock = self.lock()?;
-        let mut state = State::read(&State::file(self.paths));
+        let mut state = State::load(self.paths);
         for job in &jobs {
             let mut entry = state.job(job);
             // The end stays recorded: the monitor awaits the next regular run from then on.
@@ -705,7 +705,7 @@ impl Schedule<'_> {
         let target = args.first().copied().unwrap_or("");
         let jobs = self.targets(target)?;
         let _lock = self.lock()?;
-        let mut state = State::read(&State::file(self.paths));
+        let mut state = State::load(self.paths);
         for job in &jobs {
             state.set(job, JobState::default());
         }
@@ -748,7 +748,7 @@ impl Schedule<'_> {
         if !tick.start_by_hand(job) {
             return Err(Error::failure(format!("Could not start {name}.")));
         }
-        let mut state = State::read(&State::file(self.paths));
+        let mut state = State::load(self.paths);
         let mut entry = state.job(name);
         entry.start = Some(self.now);
         "started-by-hand".clone_into(&mut entry.result);
@@ -786,7 +786,7 @@ impl Schedule<'_> {
         if let Some(error) = &config.error {
             self.logger.error(&format!("{}: {error}", file.display()));
         }
-        let state = State::read(&State::file(self.paths));
+        let state = State::load(self.paths);
         let judge = Judge {
             locks: self.locks,
             zone: &self.zone,
@@ -871,7 +871,7 @@ impl Schedule<'_> {
         } else {
             text(out, "tick: no tick recorded since the boot");
         }
-        let state = State::read(&state_file);
+        let state = State::load(self.paths);
         for job in &Config::load(self.paths).jobs {
             let entry = state.job(&job.name);
             if matches!(

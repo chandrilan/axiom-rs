@@ -579,6 +579,12 @@ pub const ITEMS: &[Item] = &[
     ),
     item("tick-status", Run, "tick", "state of the last tick"),
     item(
+        "schedule-state.unsaved",
+        Run,
+        "tick",
+        "schedule state the disk did not take",
+    ),
+    item(
         "tick-busy",
         Run,
         "tick",

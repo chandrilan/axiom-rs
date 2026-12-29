@@ -42,7 +42,7 @@ pub fn record(env: &Env<'_>, store: &Store) -> Result<()> {
 /// The database cannot be read.
 pub fn jobs(env: &Env<'_>, store: &Store) -> Result<Value> {
     let schedule = crate::tick::conf::Config::load(env.paths);
-    let state = crate::tick::state::State::read(&crate::tick::state::State::file(env.paths));
+    let state = crate::tick::state::State::load(env.paths);
     let results = crate::jobresult::all(env.paths);
     let local = jiff::Timestamp::from_second(env.now)
         .unwrap_or(jiff::Timestamp::UNIX_EPOCH)

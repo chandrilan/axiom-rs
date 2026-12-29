@@ -754,6 +754,66 @@ fn an_unwritable_state_file_makes_the_tick_failed_but_still_reports() {
     assert!(rig.log().contains("Cannot write "));
 }
 
+fn nightly_starts(rig: &Rig) -> usize {
+    rig.calls().iter().filter(|c| c.1[0].1 == "nightly").count()
+}
+
+const BEFORE_THE_SLOT: &str = "nightly|2026-12-09T03:00|1796785200|started|";
+
+#[test]
+fn a_state_the_disk_does_not_take_is_held_and_starts_no_job_twice() {
+    let rig = rig();
+    rig.bench.write(STATE_DIR, &state_with(&[BEFORE_THE_SLOT]));
+    // a directory where the temporary file should be: the write fails
+    let block = rig
+        .bench
+        .paths
+        .state_dir()
+        .join(format!(".schedule-state.{}.tmp", std::process::id()));
+    fs::create_dir(&block).unwrap();
+    for time in ["03:00:30", "03:01:30", "03:02:30"] {
+        rig.run(&format!("2026-12-10T{time}Z"), Mode::Run).unwrap();
+    }
+    assert_eq!(nightly_starts(&rig), 1);
+    assert!(State::is_unsaved(&rig.bench.paths));
+    assert_eq!(
+        State::load(&rig.bench.paths).job("nightly").result,
+        "started"
+    );
+    fs::remove_dir(&block).unwrap();
+    rig.run("2026-12-10T03:03:30Z", Mode::Run).unwrap();
+    assert!(!State::is_unsaved(&rig.bench.paths));
+    assert_eq!(rig.state().job("nightly").result, "started");
+    assert_eq!(nightly_starts(&rig), 1);
+}
+
+#[test]
+fn a_failed_start_is_tried_again_within_the_catch_up_window() {
+    let mut rig = rig();
+    rig.bench.write(STATE_DIR, &state_with(&[BEFORE_THE_SLOT]));
+    rig.spawner.fail = true;
+    rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
+    rig.run("2026-12-10T03:01:30Z", Mode::Run).unwrap();
+    assert_eq!(rig.state().job("nightly").result, "start-failed");
+    assert_eq!(rig.log().matches("Could not start nightly").count(), 1);
+    rig.spawner.fail = false;
+    rig.run("2026-12-10T03:02:30Z", Mode::Run).unwrap();
+    rig.run("2026-12-10T03:03:30Z", Mode::Run).unwrap();
+    assert_eq!(nightly_starts(&rig), 3);
+    assert_eq!(rig.state().job("nightly").result, "started");
+}
+
+#[test]
+fn a_failed_start_is_given_up_after_the_catch_up_window() {
+    let mut rig = rig();
+    rig.bench.write(STATE_DIR, &state_with(&[BEFORE_THE_SLOT]));
+    rig.spawner.fail = true;
+    rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
+    rig.spawner.fail = false;
+    rig.run("2026-12-10T05:00:30Z", Mode::Run).unwrap();
+    assert_eq!(nightly_starts(&rig), 1);
+}
+
 #[test]
 fn the_first_tick_after_a_boot_starts_the_boot_recovery_once() {
     let rig = rig();
@@ -824,11 +884,11 @@ fn a_log_that_cannot_be_opened_is_reported_once_and_the_job_still_starts() {
 #[test]
 fn the_switch_is_read_from_the_config_file() {
     let bench = Bench::new();
-    assert!(SystemSpawner::new(&bench.paths).scope, "on by default");
+    assert!(scope_enabled(&bench.paths), "on by default");
     bench.write("etc/axiom/config.toml", "TICK_SYSTEMD_SCOPE = false\n");
-    assert!(!SystemSpawner::new(&bench.paths).scope);
+    assert!(!scope_enabled(&bench.paths));
     bench.write("etc/axiom/config.toml", "this is not toml [[");
-    assert!(SystemSpawner::new(&bench.paths).scope);
+    assert!(scope_enabled(&bench.paths));
 }
 
 #[test]

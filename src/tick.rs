@@ -14,6 +14,7 @@ use crate::fsutil;
 use crate::lock::Locks;
 use crate::log::Logger;
 use crate::paths::Paths;
+use crate::roles::{Role, Roles};
 use crate::schedule::{self, Decision, Entry, Facts, Slot};
 use conf::{Config, Job};
 use jiff::Timestamp;
@@ -80,7 +81,8 @@ pub trait Spawner {
 pub struct SystemSpawner {
     log: Option<PathBuf>,
     /// `TICK_SYSTEMD_SCOPE`: every job runs in its own systemd scope (V-046).
-    scope: bool,
+    scope: Option<bool>,
+    paths: Paths,
     /// The failed opening of `cron.log` was reported already (once per tick).
     warned: std::cell::Cell<bool>,
 }
@@ -92,7 +94,8 @@ impl SystemSpawner {
         let dir = paths.log_dir();
         Self {
             log: dir.is_dir().then(|| dir.join("cron.log")),
-            scope: scope_enabled(paths),
+            scope: None,
+            paths: paths.clone(),
             warned: std::cell::Cell::new(false),
         }
     }
@@ -100,7 +103,7 @@ impl SystemSpawner {
     /// The same with the switch set by hand (tests).
     #[must_use]
     pub fn with_scope(mut self, scope: bool) -> Self {
-        self.scope = scope;
+        self.scope = Some(scope);
         self
     }
 
@@ -134,7 +137,7 @@ impl SystemSpawner {
             .map_or("job", |(_, value)| *value);
         // The cockpit takes seconds every minute: a scope each time would only
         // fill the journal.
-        if self.scope && job != conf::WEB {
+        if job != conf::WEB && self.scope.unwrap_or_else(|| scope_enabled(&self.paths)) {
             words.extend(["systemd-run", "--scope", "--quiet", "--collect"].map(str::to_owned));
             // A name of its own for every start: a process a run leaves
             // behind keeps its scope, and under the same name no later run
@@ -390,8 +393,13 @@ impl Tick<'_> {
             Mode::Run => State::file(self.paths),
             Mode::DryRun => State::dry_run_file(self.paths),
         };
-        let mut state = State::read(&file);
-        self.boot_recovery(mode);
+        let mut state = match mode {
+            Mode::Run => State::load(self.paths),
+            Mode::DryRun => State::read(&file),
+        };
+        // A held state goes to the disk as soon as it takes it again.
+        cycle.changed = mode == Mode::Run && State::is_unsaved(self.paths);
+        self.boot_recovery(mode, config.roles);
         let mut once = Once::read(self.paths);
         let before = once.clone();
         for job in &config.jobs {
@@ -402,11 +410,9 @@ impl Tick<'_> {
             cycle.word = "failed";
             self.logger.error("Cannot write the pending one-off runs.");
         }
-        self.heal(mode);
-        if cycle.changed && state.write(&file).is_err() {
-            cycle.word = "failed";
-            self.logger
-                .error(&format!("Cannot write {}.", file.display()));
+        self.heal(mode, config.roles);
+        if cycle.changed {
+            self.save_state(mode, &state, &file, &mut cycle);
         }
         let busy = fs::read_to_string(self.run_file("tick-busy")).map_or(0, |t| t.lines().count());
         let elapsed = elapsed_ms();
@@ -450,6 +456,19 @@ impl Tick<'_> {
                 .join(",")
         );
         fsutil::write_atomic(&self.run_file("tick-status"), status.as_bytes(), 0o600)
+    }
+
+    /// Writes the state; a real tick holds what the disk does not take.
+    fn save_state(&self, mode: Mode, state: &State, file: &Path, cycle: &mut Cycle) {
+        let saved = match mode {
+            Mode::Run => state.save_or_hold(self.paths),
+            Mode::DryRun => state.write(file),
+        };
+        if saved.is_err() {
+            cycle.word = "failed";
+            self.logger
+                .error(&format!("Cannot write {}.", file.display()));
+        }
     }
 
     /// The program to start, if it exists and can be executed.
@@ -498,6 +517,11 @@ impl Tick<'_> {
             return;
         };
         let mut entry = state.job(name);
+        // It ran already and only 'once' could not be written (V-555).
+        if entry.start.is_some_and(|start| start >= at) {
+            once.set(name, once::Pending::default());
+            return;
+        }
         // A window of at least some ticks, also for `catchup 0`.
         let late = self.now - at;
         let missed = job
@@ -556,7 +580,11 @@ impl Tick<'_> {
         match &verdict.decision {
             Decision::None => {
                 if slot_text.is_some() {
-                    self.retry(mode, job, verdict.late, &mut entry, cycle);
+                    if defer::pending(self.paths, name).is_some() {
+                        self.retry(mode, job, verdict.late, &mut entry, cycle);
+                    } else {
+                        self.retry_failed(mode, job, verdict.late, &mut entry, cycle);
+                    }
                     state.set(name, entry);
                 }
                 return;
@@ -640,7 +668,7 @@ impl Tick<'_> {
     /// The first tick after a boot starts the boot recovery at once (V-020,
     /// the former `@reboot` line). The run directory lives in memory, so a
     /// missing `tick-boot` file means a new boot.
-    fn boot_recovery(&self, mode: Mode) {
+    fn boot_recovery(&self, mode: Mode, roles: Roles) {
         let marker = self.run_file("tick-boot");
         if fs::symlink_metadata(&marker).is_ok() {
             return;
@@ -660,8 +688,7 @@ impl Tick<'_> {
                 .error("The boot recovery could not be started: the executable is missing.");
             return;
         };
-        let roles = crate::roles::Roles::read(self.paths);
-        if roles.has(crate::roles::Role::Service) {
+        if roles.has(Role::Service) {
             let started = self.spawner.spawn(
                 exe,
                 &[("AXIOM_TICK_JOB", "boot-recovery")],
@@ -675,7 +702,7 @@ impl Tick<'_> {
                 self.logger.error("The boot recovery could not be started.");
             }
         }
-        if roles.has(crate::roles::Role::Storage) {
+        if roles.has(Role::Storage) {
             // The former `@reboot` line of the Pi: report the start and the
             // dump from before the restart.
             let started = self.spawner.spawn(
@@ -749,11 +776,40 @@ impl Tick<'_> {
         }
     }
 
+    /// V-556: a slot whose start failed is tried again while its catch-up
+    /// window lasts. The failure was logged when it happened.
+    fn retry_failed(
+        &self,
+        mode: Mode,
+        job: &Job,
+        late: i64,
+        entry: &mut JobState,
+        cycle: &mut Cycle,
+    ) {
+        let name = job.name.as_str();
+        if mode != Mode::Run
+            || entry.result != "start-failed"
+            || job.catchup.seconds().is_some_and(|window| late > window)
+            || entry.paused.unwrap_or(0) > self.now
+            || self.locks.is_held(&format!("job-{name}"))
+            || !self.start(job, true)
+        {
+            return;
+        }
+        "started".clone_into(&mut entry.result);
+        entry.start = Some(self.now);
+        cycle.changed = true;
+        self.logger.info(&format!(
+            "Started {name} (slot {}, {late}s late, after a failed start).",
+            entry.slot.as_deref().unwrap_or("")
+        ));
+    }
+
     /// Starts the monitor once if it has not run for a long time (it has its
     /// own timer). Every role has a monitor; the role selects its checks
     /// (V-085). A machine without a role does nothing (V-100).
-    fn heal(&self, mode: Mode) {
-        if crate::roles::Roles::read(self.paths).is_empty() {
+    fn heal(&self, mode: Mode, roles: Roles) {
+        if roles.is_empty() {
             return;
         }
         let heartbeat = read_line(&self.run_file("monitor-heartbeat"))

@@ -168,7 +168,7 @@ fn paused(ctx: &Ctx, job: &str) -> bool {
     // V-150: a running full repository check holds back the backups the
     // same way; the time it takes is no age.
     (job == "nightly" && crate::repohold::active(&ctx.paths).is_some())
-        || crate::tick::state::State::read(&crate::tick::state::State::file(&ctx.paths))
+        || crate::tick::state::State::load(&ctx.paths)
             .job(job)
             .paused
             .is_some_and(|until| until > ctx.now)
@@ -178,8 +178,7 @@ fn paused(ctx: &Ctx, job: &str) -> bool {
 /// then on, so that after `resume` the next regular run is awaited and no
 /// alarm comes for the time of the pause.
 fn pause_end(ctx: &Ctx, job: &str) -> i64 {
-    let entry =
-        crate::tick::state::State::read(&crate::tick::state::State::file(&ctx.paths)).job(job);
+    let entry = crate::tick::state::State::load(&ctx.paths).job(job);
     let pause = entry
         .paused
         .filter(|until| *until <= ctx.now && entry.pause_since.is_some())

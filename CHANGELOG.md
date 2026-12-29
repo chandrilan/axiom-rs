@@ -12,10 +12,19 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Schedule:** a job whose start failed is tried again every minute within its catch-up window (V-556).
 - A service with an empty or missing path is named with that path instead of only "never backed up" (V-553).
 - **The night in the cockpit** (V-550): "Services offline", "Borg backup" and "Borg prune and compact" instead of one "Backup"; a tap opens the single steps. The step times of prune, compact, snapshots and updates are recorded from now on. Old step names are merged, what runs only when needed is folded away.
 - "Who looked for weak spots" is at the bottom of the traffic page.
 - The 2xx to 5xx filters of the live view say at the pointer what they mean.
+
+### Fixed
+
+- **Schedule:** with a state file that cannot be written (disk full or read-only) no job starts a second time for its slot (V-555).
+
+### Internal
+
+- **Schedule:** an idle tick reads `config.toml` less often (V-557).
 
 ## 0.42.0 (2026-12-29)
 

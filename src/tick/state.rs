@@ -107,6 +107,49 @@ impl State {
         state
     }
 
+    /// Where a state the disk did not take is held, in memory (V-555).
+    fn unsaved(paths: &Paths) -> PathBuf {
+        paths.run_dir().join("schedule-state.unsaved")
+    }
+
+    /// Whether the disk lags behind what the tick has done.
+    #[must_use]
+    pub fn is_unsaved(paths: &Paths) -> bool {
+        fs::symlink_metadata(Self::unsaved(paths)).is_ok_and(|m| m.file_type().is_file())
+    }
+
+    /// The state in force: the held one if the disk did not take it, else
+    /// the file.
+    #[must_use]
+    pub fn load(paths: &Paths) -> Self {
+        if Self::is_unsaved(paths) {
+            Self::read(&Self::unsaved(paths))
+        } else {
+            Self::read(&Self::file(paths))
+        }
+    }
+
+    /// Writes the file; a held state is obsolete then.
+    ///
+    /// # Errors
+    /// Fails if the file cannot be written.
+    pub fn save(&self, paths: &Paths) -> Result<()> {
+        self.write(&Self::file(paths))?;
+        let _ = fs::remove_file(Self::unsaved(paths));
+        Ok(())
+    }
+
+    /// [`Self::save`] for the tick: what the disk does not take is held in
+    /// the run directory, so that no job starts a second time for its slot.
+    ///
+    /// # Errors
+    /// Fails if the file cannot be written.
+    pub fn save_or_hold(&self, paths: &Paths) -> Result<()> {
+        self.save(paths).inspect_err(|_| {
+            let _ = self.write(&Self::unsaved(paths));
+        })
+    }
+
     /// The job's entry (empty if there is none).
     #[must_use]
     pub fn job(&self, name: &str) -> JobState {

@@ -33,7 +33,8 @@ flowchart TD
     F --> G([Write the tick status])
 ```
 
-- A missed slot is made up within the job's catch-up window (nightly: 2 hours).
+- A missed slot is made up within the job's catch-up window (nightly: 2 hours). A start that failed is tried again within it.
+- If the state file cannot be written, the tick holds the state in `/run` and writes it later, so that no slot runs twice. A reboot forgets what is held.
 - `schedule JOB once TIME` moves only the next run; `schedule pause` stops a job until `resume`.
 
 ## Nightly run

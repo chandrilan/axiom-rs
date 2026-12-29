@@ -209,6 +209,8 @@ impl Job {
 pub struct Config {
     /// The built-in jobs, then the own scripts.
     pub jobs: Vec<Job>,
+    /// The roles the jobs were made for.
+    pub roles: Roles,
     pub error: Option<String>,
     /// Why the script folders are not known (`config.toml` is bad).
     pub job_error: Option<String>,
@@ -240,6 +242,7 @@ impl Config {
     pub fn defaults_for(roles: Roles, web: bool) -> Self {
         Self {
             jobs: SPECS.iter().map(|s| Job::built_in(s, roles, web)).collect(),
+            roles,
             error: None,
             job_error: None,
             folders: Vec::new(),
