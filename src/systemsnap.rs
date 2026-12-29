@@ -474,64 +474,7 @@ pub fn rollback(
     for unit in ["docker.socket", "docker.service", "containerd.service"] {
         let _ = run(env, "systemctl", &["stop", unit], QUICK);
     }
-    let swap = || -> Result<PathBuf> {
-        let active = Command::new(
-            "systemctl",
-            &["is-active", "--quiet", "docker.service"],
-            QUICK,
-        );
-        if env.runner.run(&active)?.success() {
-            return Err(Error::failure(
-                "Docker could not be stopped; nothing was changed.",
-            ));
-        }
-        // An earlier try that was cut off: its subvolumes go back first.
-        let new = "@axiom-new";
-        if top.at(new).exists() {
-            move_nested(env, &top, new, "@")?;
-            run(
-                env,
-                "btrfs",
-                &["subvolume", "delete", &text(&top.at(new))],
-                QUICK,
-            )?;
-        }
-        run(
-            env,
-            "btrfs",
-            &[
-                "subvolume",
-                "snapshot",
-                &text(&folder.join(name)),
-                &text(&top.at(new)),
-            ],
-            QUICK,
-        )?;
-        let prepared = carry(env, &top, new, &paths).and_then(|()| move_nested(env, &top, "@", new));
-        let replaced = folder.join(format!("{REPLACED}{}", stamp(env, env.now)));
-        let swapped = prepared.and_then(|()| {
-            fs::rename(top.at("@"), &replaced)?;
-            fs::rename(top.at(new), top.at("@")).map_err(|e| {
-                let back = fs::rename(&replaced, top.at("@"));
-                Error::failure(format!(
-                    "The new system could not take the place of @ ({e}){}.",
-                    if back.is_ok() {
-                        ""
-                    } else {
-                        "; @ is missing now: rename it back before a restart"
-                    }
-                ))
-            })
-        });
-        if let Err(error) = swapped {
-            if let Err(undo) = move_nested(env, &top, new, "@") {
-                env.logger.error(undo.message());
-            }
-            return Err(error);
-        }
-        Ok(replaced)
-    };
-    let replaced = match swap() {
+    let replaced = match swap(env, &top, name, &paths) {
         Ok(replaced) => replaced,
         Err(error) => {
             // The system stays as it is: nothing may stay stopped.
@@ -547,6 +490,67 @@ pub fn rollback(
     ));
     writeln!(out, "Done. Restart now: sudo systemctl reboot").map_err(cannot)?;
     Ok(())
+}
+
+/// The snapshot `name` takes the place of `@`, with what is kept carried
+/// over; the path of the replaced system.
+fn swap(env: &Env<'_>, top: &Top<'_, '_>, name: &str, paths: &[String]) -> Result<PathBuf> {
+    let folder = top.at(FOLDER);
+    let active = Command::new(
+        "systemctl",
+        &["is-active", "--quiet", "docker.service"],
+        QUICK,
+    );
+    if env.runner.run(&active)?.success() {
+        return Err(Error::failure(
+            "Docker could not be stopped; nothing was changed.",
+        ));
+    }
+    // An earlier try that was cut off: its subvolumes go back first.
+    let new = "@axiom-new";
+    if top.at(new).exists() {
+        move_nested(env, top, new, "@")?;
+        run(
+            env,
+            "btrfs",
+            &["subvolume", "delete", &text(&top.at(new))],
+            QUICK,
+        )?;
+    }
+    run(
+        env,
+        "btrfs",
+        &[
+            "subvolume",
+            "snapshot",
+            &text(&folder.join(name)),
+            &text(&top.at(new)),
+        ],
+        QUICK,
+    )?;
+    let prepared = carry(env, top, new, paths).and_then(|()| move_nested(env, top, "@", new));
+    let replaced = folder.join(format!("{REPLACED}{}", stamp(env, env.now)));
+    let swapped = prepared.and_then(|()| {
+        fs::rename(top.at("@"), &replaced)?;
+        fs::rename(top.at(new), top.at("@")).map_err(|e| {
+            let back = fs::rename(&replaced, top.at("@"));
+            Error::failure(format!(
+                "The new system could not take the place of @ ({e}){}.",
+                if back.is_ok() {
+                    ""
+                } else {
+                    "; @ is missing now: rename it back before a restart"
+                }
+            ))
+        })
+    });
+    if let Err(error) = swapped {
+        if let Err(undo) = move_nested(env, top, new, "@") {
+            env.logger.error(undo.message());
+        }
+        return Err(error);
+    }
+    Ok(replaced)
 }
 
 /// `axiom snapshot list`.

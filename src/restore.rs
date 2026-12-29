@@ -796,7 +796,12 @@ mod tests {
     #[test]
     fn list_and_files_read_the_repository() {
         let b = Bench::new();
-        answer(&b.runner, "borg list --short --last 20", 0, "a1\na2\n20261202_040000-nextcloud-aio\n");
+        answer(
+            &b.runner,
+            "borg list --short --last 20",
+            0,
+            "a1\na2\n20261202_040000-nextcloud-aio\n",
+        );
         answer(
             &b.runner,
             "borg list --format {path}{NL} --pattern + re:etc/ --pattern - re: ::a2",
