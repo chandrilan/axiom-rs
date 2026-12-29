@@ -22,6 +22,9 @@ const HALF: i64 = 43_200;
 const SHOWN: usize = 360;
 /// How often the hour is written for the page, in seconds.
 const HOUR_EVERY: i64 = 10;
+/// So long the values of the stream are kept in memory, for a page that is
+/// loaded again (V-575).
+const RECENT: i64 = 600;
 /// The columns behind the time. New ones only at the end: the first six are
 /// all that older lines have.
 const COLUMNS: [&str; 13] = [
@@ -82,6 +85,8 @@ pub struct Seconds {
     hour: Option<VecDeque<String>>,
     /// When the hour was last handed out.
     handed: Option<i64>,
+    /// The time and the text of the values of the stream, newest last.
+    recent: VecDeque<(i64, String)>,
     /// The newest values for the stream: the time, [`COLUMNS`], and an object
     /// with [`PER_CONTAINER`] of every container.
     pub newest: Vec<Value>,
@@ -129,6 +134,10 @@ impl Seconds {
             .as_ref()
             .and_then(|old| row(old, &new, &held, containers))
         {
+            self.recent
+                .push_back((now, Value::from(newest.clone()).to_string()));
+            self.recent
+                .retain(|(at, _)| (0..=RECENT).contains(&(now - at)));
             self.newest = newest;
         }
         let mut kept = Ok(());
@@ -152,8 +161,9 @@ impl Seconds {
         kept
     }
 
-    /// The last hour for the page.
-    pub fn due(&mut self, now: i64) -> Option<Value> {
+    /// The last hour for the page, and under `recent` the values of the
+    /// stream of the last minutes, as fine as they were read.
+    pub fn due(&mut self, now: i64) -> Option<String> {
         let hour = self.hour.as_ref()?;
         if self
             .handed
@@ -163,7 +173,18 @@ impl Seconds {
         }
         self.handed = Some(now);
         let lines = hour.iter().map(String::as_str);
-        Some(steps(lines, now, EVERY, SHOWN))
+        let mut text = steps(lines, now, EVERY, SHOWN).to_string();
+        // The object is opened again for what already is text.
+        text.pop();
+        text.push_str(",\"recent\":[");
+        for (i, (_, row)) in self.recent.iter().enumerate() {
+            if i > 0 {
+                text.push(',');
+            }
+            text.push_str(row);
+        }
+        text.push_str("]}");
+        Some(text)
     }
 
     fn append(&mut self, paths: &Paths, now: i64, line: &str) -> Result<()> {
@@ -395,7 +416,10 @@ mod tests {
         assert_eq!(seen["avg"]["c.mem:app"], json!([null, 2048.0]));
         assert_eq!(seen["max"]["c.mem:app"], Value::Null);
         assert_eq!(seconds.newest[14]["app"][1], json!(2048.0));
-        assert_eq!(seconds.due(1019).unwrap()["avg"]["c.mem:app"][359], 2048.0);
+        let hour: Value = serde_json::from_str(&seconds.due(1019).unwrap()).unwrap();
+        assert_eq!(hour["avg"]["c.mem:app"][359], 2048.0);
+        assert_eq!(hour["recent"][0][0], 1003);
+        assert_eq!(hour["recent"][1][0], 1010);
         assert!(seconds.due(1020).is_none());
         let host = steps(
             ["1001,1,,,,,,,,,,,@docker=2.5;100"].into_iter(),

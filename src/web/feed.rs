@@ -547,7 +547,7 @@ impl Feed {
             return kept;
         }
         if watched && let Some(hour) = self.seconds.due(env.now) {
-            kept = kept.and(publish(&dir.join("seconds"), &hour.to_string()));
+            kept = kept.and(publish(&dir.join("seconds"), &hour));
         }
         let mut state = self.watch.look(env.paths, env.now);
         if !self.seconds.newest.is_empty() {

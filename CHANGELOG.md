@@ -4,6 +4,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- Nothing to do.
+
+### Changed
+
+- **Resources:** the values of the last ten minutes are kept in memory, so a page loaded again shows them as fine as before (V-575).
+- **Resources:** `axiom-feed` is left out of the short curves, as its work grows while somebody looks; "⋯" shows it again. Files and alerts keep it (V-575).
+
 ## 0.44.0 (2026-12-29)
 
 ### Before the update

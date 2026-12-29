@@ -134,6 +134,7 @@ const view = () => {
   if (SHORT[span]) {
     v = seconds(SHORT[span]);
     if (!v) return null;
+    without(v);
   } else {
     const whole = OF_DAY[span] ? near?.day : span === 'week' ? far?.week : far?.days;
     if (!whole) return null;
@@ -214,8 +215,27 @@ AX.second = row => {
   live = [...live.filter(r => r[0] > row[0] - 3600), row]; if (SHORT[span]) paint();
   if (SHORT[span] && missed > fineEnd() && row[0] - asked_at >= 10) {
     asked_at = row[0];
-    read('/gate/live/seconds').then(found => { fine = found || fine; paint() }).catch(() => { /* the next value asks again */ });
+    read('/gate/live/seconds').then(found => { if (found) takeFine(found); paint() }).catch(() => { /* the next value asks again */ });
   }
+};
+// The second lock's answer: the hour, and the values of the stream it still
+// keeps in memory, so that a page loaded again is as fine as before (V-575).
+const takeFine = found => {
+  fine = found; if (!found?.recent) return;
+  const have = new Set(live.map(r => r[0]));
+  live = [...found.recent.filter(r => !have.has(r[0])), ...live].sort((a, b) => a[0] - b[0]);
+};
+// AXIOM's own feed works harder while somebody looks: left out of the short
+// curves, unless it is asked for (V-575).
+let own = (() => { try { return localStorage.getItem('axiom-own') === 'on' } catch { return false } })();
+const without = v => {
+  if (own) return v;
+  for (const [unit, column, per] of [['u.cpu:axiom-feed', 'cpu', near?.cores || 1], ['u.mem:axiom-feed', 'mem.used', 1]]) {
+    const line = v.avg[unit]; if (!line) continue;
+    for (const part of [v.avg, v.max]) if (part[column]) part[column] = part[column].map((x, i) => x === null || !line[i] ? x : Math.max(0, x - line[i] / per));
+    delete v.avg[unit];
+  }
+  return v;
 };
 // The page shows one minute: the server then reads every second (V-574).
 AX.fine = () => AX.ui.view() === 'resources' && span === 'm1';
@@ -581,6 +601,7 @@ const pager = () => {
 const shownSpan = v => {
   const end = v && v.start + v.n * v.step, moment = t => since === null ? stamp(t) : `${date(t)}, ${clock(t)}`;
   $('resspan').textContent = !v ? '' : v.step >= 86400 ? `${long(v.n * v.step)}: ${date(v.start)} – ${date(end - v.step)}` : `${long(v.n * v.step)}: ${moment(v.start)} – ${moment(end)}`;
+  if (v && SHORT[span] && !own) $('resspan').textContent += ' · ' + tr('without AXIOM’s own feed');
 };
 // The charts shown over the whole window, at most two.
 let big = [];
@@ -646,7 +667,7 @@ const load = async () => {
     near = await read('res.json');
     if ((against || !SHORT[span] && !OF_DAY[span]) && (!far || near.at - far.at > 900)) far = await read('res-long.json');
     // Without the second lock the short ranges have the values of each minute.
-    if (SHORT[span]) fine = await read('/gate/live/seconds').catch(() => null);
+    if (SHORT[span]) takeFine(await read('/gate/live/seconds').catch(() => null));
     paint();
   } catch { /* the next look asks again */ } finally { loading = false }
 };
@@ -684,6 +705,8 @@ new ResizeObserver(() => { const w = $('rescharts').clientWidth; if (w && w !== 
 $('reszin').addEventListener('click', () => closer(2));
 $('reszout').addEventListener('click', () => closer(.5));
 $('rescsv').addEventListener('click', () => { $('resmore').open = false; save() });
+$('resown').value = own ? 'on' : 'off';
+$('resown').addEventListener('change', e => { own = e.target.value === 'on'; keep('axiom-own', e.target.value); paint() });
 $('resback').addEventListener('change', e => { against = +e.target.value; paint(); load() });
 addEventListener('pointerdown', e => { if (!e.target.closest?.('#resmore')) $('resmore').open = false });
 // One filter for every chart, the full screen and the list below.
