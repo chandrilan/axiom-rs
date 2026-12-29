@@ -252,7 +252,10 @@ pub fn run(
     record_alive(&ctx.paths, logger, ctx.now);
     // What no channel accepted earlier goes out again now that one works;
     // last, because it may take a while and the state must be safe (V-239).
-    super::undelivered::resend(&ctx.paths, notify, logger);
+    if super::undelivered::resend(&ctx.paths, notify, logger) == 0 {
+        // The channels are up again: a new message need not wait.
+        let _ = std::fs::remove_file(ctx.paths.state_dir().join("monitor-delivery-failed"));
+    }
     super::undelivered::catch_up(&ctx.paths, notify, logger);
     logger.debug(&format!(
         "Monitor run finished: {} new, {} repeated, {} recovered.",

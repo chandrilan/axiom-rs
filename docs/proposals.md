@@ -32,7 +32,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-593 | Other result | Web | "Missed by" shows the plain mean miss; counting too little double is used only to choose. | The page shows a weighted score in GB as if it were how far off the forecast was. | approved |
 | V-600 | Other implementation | Safety | One shared guard "may I stop services now" (maintenance lock, `nightly` lock, unfinished marker) for restart, switch, power, rejoin, rollback, restore. | rejoin and rollback miss the nightly check. | approved |
 | V-601 | New | Recovery | `axiom restart` writes a run marker and service plan. | A power cut in the middle leaves no record of what to bring back. | approved |
-| V-603 | Other behaviour | Alerts | An undelivered monitor alert is retried in one place only. | Duplicate messages once delivery works again. | approved |
 | V-605 | Other behaviour | Records | Incident files are pruned (ten newest of each kind). | They grow without bound. | approved |
 | V-606 | Other behaviour | Diagnose | `[HOST]` masks any dotted name with a letters-only last label, file endings excepted. | Unlisted TLDs reach an export that is passed on. | approved |
 | V-607 | Other behaviour | Snapshots | A new snapshot is never pruned at once when the clock was set back. | It sorts as the oldest. | approved |

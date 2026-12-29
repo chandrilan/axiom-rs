@@ -2850,6 +2850,47 @@ mod undelivered {
     }
 
     #[test]
+    fn a_kept_alert_is_not_repeated_by_the_monitor_too() {
+        // V-603: the copy in `undelivered/` is the one that goes out later.
+        let b = server();
+        let dir = b.paths.undelivered_dir();
+        let net = Net(AtomicBool::new(false));
+        let notifier = Notifier::new(
+            NotifySettings {
+                hostname: "pi".to_owned(),
+                email: String::new(),
+                matrix_url: "https://matrix.example.org".to_owned(),
+                room_info: "!i:example.org".to_owned(),
+                room_alert: "!a:example.org".to_owned(),
+                room_versions: String::new(),
+                matrix_token: "token-123".to_owned(),
+                ntfy_url: String::new(),
+                ntfy_token: String::new(),
+            },
+            &net,
+            b.runner.as_ref(),
+            &b.logger,
+            dir.clone(),
+        )
+        .with_sleep(|_| {});
+        let zone = berlin();
+        let mut store = Store::default();
+        let down = [CheckResult::fail_now("disk:/", "95% used (limit 90%)")];
+        let eval = store.evaluate(&down, &Settings::default(), NOW, &redact);
+        Reporter {
+            paths: &b.paths,
+            notify: &notifier,
+            logger: &b.logger,
+            hostname: "pi",
+            zone: &zone,
+            now: NOW,
+        }
+        .report(&mut store, &eval);
+        assert_eq!(store.entries()["disk:/"].alerted, NOW);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    #[test]
     fn a_dead_channel_neither_multiplies_messages_nor_costs_much_time() {
         // V-239, with the real notifier: every run doubled the files, and
         // soon the pauses took longer than the unit may run.

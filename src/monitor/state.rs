@@ -406,6 +406,8 @@ impl Reporter<'_> {
                 .debug("The previous delivery failed recently; the next attempt waits.");
             return false;
         }
+        let kept = || fs::read_dir(self.paths.undelivered_dir()).map_or(0, Iterator::count);
+        let before = kept();
         let channel = self.notify.notify(level, subject, body, html);
         if channel == Channel::None {
             if fsutil::write_atomic(&file, format!("failed_at={}\n", self.now).as_bytes(), 0o600)
@@ -413,7 +415,10 @@ impl Reporter<'_> {
             {
                 self.logger.warn("Cannot record the failed delivery.");
             }
-            return false;
+            // A message that waits in `undelivered/` is sent from there; a
+            // second copy made here later would arrive twice. One that could
+            // not be kept either is repeated here.
+            return kept() > before;
         }
         let _ = fs::remove_file(&file);
         true
