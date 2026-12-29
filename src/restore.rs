@@ -271,12 +271,14 @@ pub fn run(
                     Error::usage("That is not an archive name ('axiom restore list').")
                 });
         }
-        let listed = call(&borg(QUICK, &["list", "--short", "--last", "1"]))?;
+        // The newest of AXIOM's own: AIO's archives lie in the same
+        // repository and can be newer, but hold none of these files.
+        let listed = call(&borg(QUICK, &["list", "--short", "--last", ARCHIVES]))?;
         listed
             .lines()
-            .last()
+            .rev()
             .map(str::trim)
-            .filter(|name| archive_name(name))
+            .find(|name| archive_name(name) && !name.ends_with("-nextcloud-aio"))
             .map(str::to_owned)
             .ok_or_else(|| Error::failure(format!("{repo} has no archive.")))
     };
@@ -794,8 +796,7 @@ mod tests {
     #[test]
     fn list_and_files_read_the_repository() {
         let b = Bench::new();
-        answer(&b.runner, "borg list --short --last 20", 0, "a1\na2\n");
-        answer(&b.runner, "borg list --short --last 1", 0, "a1\na2\n");
+        answer(&b.runner, "borg list --short --last 20", 0, "a1\na2\n20261202_040000-nextcloud-aio\n");
         answer(
             &b.runner,
             "borg list --format {path}{NL} --pattern + re:etc/ --pattern - re: ::a2",
@@ -817,7 +818,7 @@ mod tests {
         // V-201: the runner keeps 16 MiB; a search in a cut list must not say
         // that a file is not in the archive.
         let b = Bench::new();
-        answer(&b.runner, "borg list --short --last 1", 0, "a2\n");
+        answer(&b.runner, "borg list --short --last 20", 0, "a2\n");
         let cut = format!(
             "etc/hosts\n{} 99 bytes in the middle dropped, the beginning and the end are kept]\nvar/x\n",
             crate::exec::CUT_MARK
