@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Maintenance:** the command dispatch, the backup, the nightly message, the update run, the night and the two largest test files are split into smaller parts.
 - **Old transitions removed:** run markers, web database tables, the Timeshift list, dropped settings, the old AIO Borg keys, the old container update kind and the old SMART finding keys are no longer converted; self-update checks the new program with `check --config`.
 - **Maintenance:** one copy each of the boot id reader, the Compose project name, the SMART counter table and the phase recording.
 - **Config:** `check --config` warns when a message server is reached by `http://` on another machine.
