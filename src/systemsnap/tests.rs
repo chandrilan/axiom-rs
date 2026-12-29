@@ -231,6 +231,14 @@ fn nothing_is_changed_while_it_cannot_be_done_completely() {
     fake.docker_runs = true;
     let (result, _) = go(&bench, &fake, NOW, &name, &format!("{name}\n"));
     assert!(result.unwrap_err().message().contains("Docker"));
+    // What was stopped is started again.
+    assert!(
+        fake.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c == "systemctl start docker.service")
+    );
     fake.fstab = "defaults,subvolid=256\n";
     let (result, _) = go(&bench, &fake, NOW, &name, &format!("{name}\n"));
     assert!(result.unwrap_err().message().contains("subvolid"));

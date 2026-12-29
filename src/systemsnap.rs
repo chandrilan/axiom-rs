@@ -474,60 +474,73 @@ pub fn rollback(
     for unit in ["docker.socket", "docker.service", "containerd.service"] {
         let _ = run(env, "systemctl", &["stop", unit], QUICK);
     }
-    let active = Command::new(
-        "systemctl",
-        &["is-active", "--quiet", "docker.service"],
-        QUICK,
-    );
-    if env.runner.run(&active)?.success() {
-        return Err(Error::failure(
-            "Docker could not be stopped; nothing was changed.",
-        ));
-    }
-    // An earlier try that was cut off: its subvolumes go back first.
-    let new = "@axiom-new";
-    if top.at(new).exists() {
-        move_nested(env, &top, new, "@")?;
+    let swap = || -> Result<PathBuf> {
+        let active = Command::new(
+            "systemctl",
+            &["is-active", "--quiet", "docker.service"],
+            QUICK,
+        );
+        if env.runner.run(&active)?.success() {
+            return Err(Error::failure(
+                "Docker could not be stopped; nothing was changed.",
+            ));
+        }
+        // An earlier try that was cut off: its subvolumes go back first.
+        let new = "@axiom-new";
+        if top.at(new).exists() {
+            move_nested(env, &top, new, "@")?;
+            run(
+                env,
+                "btrfs",
+                &["subvolume", "delete", &text(&top.at(new))],
+                QUICK,
+            )?;
+        }
         run(
             env,
             "btrfs",
-            &["subvolume", "delete", &text(&top.at(new))],
+            &[
+                "subvolume",
+                "snapshot",
+                &text(&folder.join(name)),
+                &text(&top.at(new)),
+            ],
             QUICK,
         )?;
-    }
-    run(
-        env,
-        "btrfs",
-        &[
-            "subvolume",
-            "snapshot",
-            &text(&folder.join(name)),
-            &text(&top.at(new)),
-        ],
-        QUICK,
-    )?;
-    let prepared = carry(env, &top, new, &paths).and_then(|()| move_nested(env, &top, "@", new));
-    let replaced = folder.join(format!("{REPLACED}{}", stamp(env, env.now)));
-    let swapped = prepared.and_then(|()| {
-        fs::rename(top.at("@"), &replaced)?;
-        fs::rename(top.at(new), top.at("@")).map_err(|e| {
-            let back = fs::rename(&replaced, top.at("@"));
-            Error::failure(format!(
-                "The new system could not take the place of @ ({e}){}.",
-                if back.is_ok() {
-                    ""
-                } else {
-                    "; @ is missing now: rename it back before a restart"
-                }
-            ))
-        })
-    });
-    if let Err(error) = swapped {
-        if let Err(undo) = move_nested(env, &top, new, "@") {
-            env.logger.error(undo.message());
+        let prepared = carry(env, &top, new, &paths).and_then(|()| move_nested(env, &top, "@", new));
+        let replaced = folder.join(format!("{REPLACED}{}", stamp(env, env.now)));
+        let swapped = prepared.and_then(|()| {
+            fs::rename(top.at("@"), &replaced)?;
+            fs::rename(top.at(new), top.at("@")).map_err(|e| {
+                let back = fs::rename(&replaced, top.at("@"));
+                Error::failure(format!(
+                    "The new system could not take the place of @ ({e}){}.",
+                    if back.is_ok() {
+                        ""
+                    } else {
+                        "; @ is missing now: rename it back before a restart"
+                    }
+                ))
+            })
+        });
+        if let Err(error) = swapped {
+            if let Err(undo) = move_nested(env, &top, new, "@") {
+                env.logger.error(undo.message());
+            }
+            return Err(error);
         }
-        return Err(error);
-    }
+        Ok(replaced)
+    };
+    let replaced = match swap() {
+        Ok(replaced) => replaced,
+        Err(error) => {
+            // The system stays as it is: nothing may stay stopped.
+            for unit in ["containerd.service", "docker.service", "docker.socket"] {
+                let _ = run(env, "systemctl", &["start", unit], QUICK);
+            }
+            return Err(error);
+        }
+    };
     env.logger.info(&format!(
         "The system goes back to the snapshot {name} with the next restart; the replaced one: {}.",
         replaced.file_name().unwrap_or_default().to_string_lossy()
