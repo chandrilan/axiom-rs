@@ -136,7 +136,7 @@ file = "$STACK/compose.yml"
 TOML
 printf 'BORG_PASSPHRASE = "%s"\nMATRIX_TOKEN = "throwaway-token"\n' "$BORG_PASSPHRASE" > /etc/axiom/secrets.toml
 chmod 600 /etc/axiom/*.toml
-check "the configuration is valid" run validate axiom config validate || show validate
+check "the configuration is valid" run validate axiom check --config || show validate
 
 # --- 1 ------------------------------------------------------------------------
 say "1. Backup and restore with real Borg"
@@ -328,7 +328,7 @@ name = "side"
 compose = "/mnt/snap/two/compose.yml"
 paths = ["/mnt/snap/two"]
 TOML
-check "the configuration with two services is valid" run validate4b axiom config validate || show validate4b
+check "the configuration with two services is valid" run validate4b axiom check --config || show validate4b
 head -c 600M /dev/urandom > /mnt/snap/two/data/big.bin
 check "the pull succeeds" run pull4b axiom updates pull || show pull4b
 start=$(du -sb "$REPO/data" | cut -f1)
@@ -431,7 +431,7 @@ ssh-keyscan -t ed25519 127.0.0.1 >> /root/.ssh/known_hosts 2>/dev/null
 sed -i -e 's/^ROLES = .*/ROLES = ["service-node", "storage-node"]/' \
   -e "/^BORG_REPO/a OFFSITE_TARGET = \"root@127.0.0.1\"\nOFFSITE_PORT = \"22\"\nOFFSITE_KEY = \"$WORK/key\"\nPULL_KEEP_DAILY = 1\nPULL_KEEP_WEEKLY = 0\nPULL_KEEP_MONTHLY = 0" \
   /etc/axiom/config.toml
-check "the configuration is valid with both roles" run validate8 axiom config validate || show validate8
+check "the configuration is valid with both roles" run validate8 axiom check --config || show validate8
 snapshots() { find /mnt/backup/@snapshots -mindepth 1 -maxdepth 1 -printf '%f\n' | sort; }
 count() { snapshots | wc -l; }
 check "the first pull succeeds" run pi1 axiom storage pull || show pi1 80

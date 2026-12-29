@@ -14,7 +14,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 | V-551 | New | CI | A test fails when a file or folder in the repository root is not on a short list. The page test refuses an `AXIOM_PAGE_DIR` that is the repository root. | 2026-12-28: a commit (4d4a0c8) added 32 files of the built web page to the root, and nothing noticed. | rejected |
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-622 | Removal | Update | Drop the `config validate` alias once no installed version calls it: self-update asks with `check --config` since this change, older installed versions still with `config validate`. | Last transition of V-611. | approved |
 | V-620 | Other behaviour | Offsite | The Pi also tells which file system its backup disk is. | Only for this disk a swap is still recognised by its size (more than 5 %). | later |
 | V-621 | Other behaviour | Storage | The alert for "1 case in 10 within 7 days" is sent once and again only when the number drops. | With large uploads now and then it can stay true for weeks and would come every night. | approved |
 | V-623 | Other behaviour | Web | The curves of the last 14 days keep the sums of finished hours; only the running hour is added up again. | Every build of the long view adds up all 336 hours again. | approved |
@@ -22,7 +21,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | approved |
 | V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule left in the disk forecast (the chosen half-life, the disk swap) on and off; a rule that does not make it better is removed. | The replay has to judge against the raw growth. | approved |
 | V-634 | Other behaviour | Web | The first page after opening takes the comparisons, slowest and failed paths from the last build, however old; the next run renews them. | They are older than their 5 minutes whenever nobody looked, so exactly the run somebody waits for works them out again (0.15 s of 400,000 invented requests). | approved |
-| V-635 | Removal | Storage | The disk forecast leaves no drop out any more: every change counts, only a disk swap is skipped. The rules for one-off and recurring cleanups go. | Operator 2026-12-29: transparent, and a refill after a cleanup no longer counts twice; the warning at the fill level stays as the net. | approved |
 
 ## Later
 

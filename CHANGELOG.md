@@ -4,6 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- A machine below 0.45.0 updates to 0.47.0 first (`axiom self-update --version 0.47.0`): the old command `config validate` is gone (V-622).
+
+### Changed
+
+- **Storage forecast:** every change counts, also what was deleted; large cleanups are no longer left out, only a disk swap is (V-635).
+
 ### Fixed
 
 - **Storage forecast:** measurements dated after the clock, left by a clock that ran ahead, are ignored until their time has come (V-618).

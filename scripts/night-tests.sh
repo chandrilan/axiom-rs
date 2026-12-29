@@ -118,7 +118,7 @@ TOML
 printf 'BORG_PASSPHRASE = "%s"\nMATRIX_TOKEN = "throwaway-token"\n' "$BORG_PASSPHRASE" > /etc/axiom/secrets.toml
 chmod 600 /etc/axiom/*.toml
 hold_packages
-check "the configuration is valid" run validate axiom config validate
+check "the configuration is valid" run validate axiom check --config
 
 # --- what a night is made of ------------------------------------------------
 busy_pids=()

@@ -27,7 +27,7 @@ check "the old one is kept" test -x /usr/local/bin/axiom.prev
 # The step every release with new units asks for.
 check "setup enables the units" run enable axiom setup --enable-timers
 units_are_up
-check "the configuration is still valid" run validate axiom config validate
+check "the configuration is still valid" run validate axiom check --config
 check "the backup succeeds" run backup axiom backup run
 check "the service runs" runs
 check "a file of the backup of the old version comes back" run restore axiom restore get latest "${STACK#/}/data/file.txt" --to "$WORK/back"

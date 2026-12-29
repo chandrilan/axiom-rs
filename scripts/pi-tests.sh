@@ -27,7 +27,7 @@ chmod 600 /root/.ssh/authorized_keys
 systemctl start ssh
 ssh-keyscan -t ed25519 127.0.0.1 >> /root/.ssh/known_hosts 2>/dev/null
 sed -i "/^BORG_REPO/a OFFSITE_TARGET = \"root@127.0.0.1\"\nOFFSITE_PORT = \"22\"\nOFFSITE_KEY = \"$WORK/key\"" /etc/axiom/config.toml
-check "the configuration is valid" run validate axiom config validate
+check "the configuration is valid" run validate axiom check --config
 check "setup enables the units" run enable axiom setup --enable-timers
 units_are_up
 

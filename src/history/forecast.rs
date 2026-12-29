@@ -11,39 +11,9 @@ use serde::{Deserialize, Serialize};
 
 const DAY: f64 = 86_400.0;
 const DAY_SECONDS: i64 = 86_400;
-/// What rose this shortly before a drop was only there for a while.
-const PASSING: i64 = 14 * DAY_SECONDS;
-/// A drop above so many times the usual daily change is a cleanup (V-590).
-const LARGE: i64 = 3;
-/// A cleanup with another of a similar size within this time recurs.
-const RECURRING: i64 = 100 * DAY_SECONDS;
 /// A total that changed by more than this many percent is another disk, where
 /// the measurement does not name the file system.
 const OTHER_SIZE: i64 = 5;
-
-/// A drop left out as a cleanup first takes back what had been added shortly
-/// before it, newest first: otherwise a file that came and went would count as
-/// growth, and a disk emptier than before would be forecast to fill up. Only
-/// what rose above the usual (middle) pace is taken back, so that steady
-/// growth between two cleanups stays.
-pub(crate) fn take_back(changes: &mut [Change], now: i64, mut bytes: i64) {
-    let pace = |c: &Change| c.bytes.max(0).saturating_mul(86_400) / c.seconds.max(1);
-    let mut paces: Vec<i64> = changes.iter().map(pace).collect();
-    paces.sort_unstable();
-    let usual = paces
-        .get(paces.len().saturating_sub(1) / 2)
-        .copied()
-        .unwrap_or(0);
-    for change in changes.iter_mut().rev() {
-        if bytes <= 0 || change.end < now - PASSING {
-            break;
-        }
-        let above = change.bytes - usual.saturating_mul(change.seconds) / 86_400;
-        let back = above.clamp(0, bytes);
-        change.bytes -= back;
-        bytes -= back;
-    }
-}
 
 /// The half-lives tried, in days.
 const HALF_LIVES: [u16; 5] = [14, 30, 90, 180, 365];
@@ -98,58 +68,18 @@ fn swapped(was: &Point, now: &Point) -> bool {
     }
 }
 
-/// The growth between the measurements, as it was known at the last of them.
-/// A disk swap is left out. A large drop is a cleanup: one that recurs is part
-/// of the growth, a one-off is left out and takes back what had been added
-/// shortly before it (V-590).
+/// The growth between the measurements. Everything counts, also what was
+/// deleted (V-635); only the step to another disk is left out.
 pub(super) fn changes(points: &[Point]) -> Vec<Change> {
-    let mut all: Vec<(Change, bool)> = Vec::new();
-    // The sizes of the changes a day so far, without the cleanups, sorted.
-    let mut sizes: Vec<i64> = Vec::new();
-    for pair in points.windows(2) {
-        let (was, now) = (&pair[0], &pair[1]);
-        if now.time <= was.time || swapped(was, now) {
-            continue;
-        }
-        let change = Change {
-            end: now.time,
-            seconds: now.time - was.time,
-            bytes: now.used - was.used,
-        };
-        let usual = sizes
-            .get((sizes.len() * 9 / 10).min(sizes.len().saturating_sub(1)))
-            .copied()
-            .unwrap_or(0);
-        let days = change.seconds.max(DAY_SECONDS);
-        let large = change.bytes < 0
-            && i128::from(-change.bytes) * i128::from(DAY_SECONDS)
-                > i128::from(usual) * i128::from(LARGE) * i128::from(days);
-        if !large {
-            let size = i128::from(change.bytes.saturating_abs()) * i128::from(DAY_SECONDS)
-                / i128::from(days);
-            let size = i64::try_from(size).unwrap_or(i64::MAX);
-            sizes.insert(sizes.partition_point(|s| *s < size), size);
-        }
-        all.push((change, large));
-    }
-    let cleanups: Vec<Change> = all.iter().filter(|c| c.1).map(|c| c.0).collect();
-    let recurs = |one: &Change| {
-        cleanups.iter().any(|other| {
-            other.end != one.end
-                && (other.end - one.end).abs() <= RECURRING
-                && other.bytes >= one.bytes.saturating_mul(2)
-                && other.bytes.saturating_mul(2) <= one.bytes
+    points
+        .windows(2)
+        .filter(|pair| pair[1].time > pair[0].time && !swapped(&pair[0], &pair[1]))
+        .map(|pair| Change {
+            end: pair[1].time,
+            seconds: pair[1].time - pair[0].time,
+            bytes: pair[1].used - pair[0].used,
         })
-    };
-    let mut found = Vec::with_capacity(all.len());
-    for (change, large) in all {
-        if large && !recurs(&change) {
-            take_back(&mut found, change.end, -change.bytes);
-        } else {
-            found.push(change);
-        }
-    }
-    found
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -431,7 +361,7 @@ fn actual(changes: &[Change], now: i64, days: usize) -> Option<f64> {
 }
 
 /// The past nights that can be judged, each with only what was known then,
-/// cleanups included (V-591).
+/// as measured (V-591).
 fn nights(points: &[Point]) -> Vec<Night> {
     let all = changes(points);
     let mut found: Vec<Night> = (1..points.len())
@@ -636,8 +566,8 @@ fn way(
 }
 
 /// What the average and Theil-Sen say a day of the sizes `points` (time,
-/// bytes) of one service (V-533), with the half-life of its disk (V-586) and
-/// cleanups as on a disk. None with less than 2 days of data.
+/// bytes) of one service (V-533), with the half-life of its disk (V-586).
+/// None with less than 2 days of data.
 pub(crate) fn per_day(points: &[(i64, i64)], half_life: u16) -> Option<[i64; 2]> {
     let points: Vec<Point> = points
         .iter()
@@ -754,24 +684,15 @@ mod tests {
     }
 
     #[test]
-    fn a_recurring_cleanup_is_part_of_the_growth() {
-        // 2 GB a day, every 30 days 60 GB away: the disk never fills.
-        let history = measured((1..=300).map(|n| if n % 30 == 0 { -58 * GB } else { 2 * GB }));
-        let found = ways(&history, NOW, 100 * GB, 100 * GB).0[0];
-        assert!(found.per_day.abs() < GB / 5, "{found:?}");
-        // Until it came a second time it was taken for a one-off.
-        assert_eq!(
-            changes(&history[..40]).iter().map(|c| c.bytes).min(),
-            Some(2 * GB)
-        );
-    }
-
-    #[test]
-    fn a_single_large_cleanup_is_left_out() {
-        let history = measured((1..=100).map(|n| if n == 50 { -40 * GB } else { GB }));
-        let found = changes(&history);
-        assert_eq!(found.len(), 99);
-        assert!(found.iter().all(|c| c.bytes >= 0), "{found:?}");
+    fn what_was_deleted_and_came_back_is_no_growth() {
+        // 1 GB a day; 100 GB go once and are back five days later.
+        let history = measured((1..=60).map(|n| match n {
+            40 => -100 * GB,
+            41..=45 => 21 * GB,
+            _ => GB,
+        }));
+        let found = ways(&history, NOW, 500 * GB, 400 * GB).0[0];
+        assert!((GB..GB * 11 / 10).contains(&found.per_day), "{found:?}");
     }
 
     #[test]
@@ -809,11 +730,12 @@ mod tests {
     }
 
     #[test]
-    fn a_service_grows_a_day_and_its_cleanup_is_left_out() {
+    fn a_service_grows_a_day_and_a_cleanup_counts_against_it() {
         let points: Vec<(i64, i64)> = (0..30)
             .map(|n| (n * 86_400, if n < 15 { 100 + n } else { n } * GB))
             .collect();
-        assert_eq!(per_day(&points, USUAL), Some([GB, GB]));
+        let found = per_day(&points, USUAL).unwrap();
+        assert!(found.iter().all(|by| *by < 0), "{found:?}");
         assert_eq!(per_day(&points[..2], USUAL), None);
     }
 

@@ -369,19 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cleanup_or_a_disk_swap_is_left_out_and_the_rest_stays() {
-        let (_dir, history) = open();
-        mnt(&history, NOW - 25 * DAY, "backup", 5000, 5000);
-        mnt(&history, NOW - 15 * DAY, "backup", 5500, 4500);
-        // Cleanup: used falls by more than 10 %.
-        mnt(&history, NOW - 10 * DAY, "backup", 3000, 7000);
-        mnt(&history, NOW, "backup", 3500, 6500);
-        let seen = storage_outlook(&history, NOW, "backup").unwrap();
-        assert_eq!(
-            (seen.data_days, seen.per_day, seen.days),
-            (20, 50, Some(130))
-        );
-
+    fn a_disk_swap_is_left_out_and_the_rest_stays() {
         let (_dir, history) = open();
         mnt(&history, NOW - 25 * DAY, "backup", 1000, 1000);
         mnt(&history, NOW - 12 * DAY, "backup", 1500, 4500); // bigger disk

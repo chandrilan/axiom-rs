@@ -1,8 +1,8 @@
 //! The program itself and its setup.
 
 use super::{
-    Call, Write, check_config, config_validate, dry_run_command, fail, finish, help, ops,
-    parse_setup, require_root, with_root, wrong_usage,
+    Call, Write, check_config, dry_run_command, fail, finish, help, ops, parse_setup, require_root,
+    with_root, wrong_usage,
 };
 
 /// help, version and dry runs.
@@ -125,11 +125,6 @@ pub(super) fn install(call: &Call<'_>, out: &mut dyn Write, err: &mut dyn Write)
             }),
         ),
         ["check", "--config"] => check_config(paths, owner, debug, clock, out, err),
-        // `self-update` asks the new program this, also a much older one does.
-        ["config", "validate"] => {
-            let _ = writeln!(err, "axiom: 'config validate' is now 'check --config'.");
-            config_validate(paths, owner, out, err)
-        }
         ["health", sub @ ("run" | "accept")] => finish(
             err,
             with_root(paths, owner, debug, clock, |services| {

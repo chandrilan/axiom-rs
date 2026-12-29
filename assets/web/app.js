@@ -532,7 +532,7 @@ const conclusions = () => {
   const jump = (D.space?.services || []).filter(x => x.day >= 1e9 && x.day > 3 * Math.max(0, x.month || 0) / 30).sort((x, y) => y.day - x.day)[0];
   if (jump) out.push([tr`${nice(jump.id)} suddenly takes ${size(jump.day)} more`, jump.folder ? tr`Since the night before, most of it in ${jump.folder[0]}.` : tr('Since the night before, spread over several folders.'), 'Nightly measurements']);
   const soon = D.disks.filter(d => d.full_in !== null && d.all).sort((x, y) => x.full_in - y.full_in)[0];
-  if (soon && soon.full_in < 1095) out.push([tr`${nice(soon.id)} is full in about ${num(soon.full_in)} days`, tr`It is ${Math.round(soon.used / soon.all * 100)} % full. Calculated from its growth since the last cleanup, at most one year.`, 'Nightly measurements']);
+  if (soon && soon.full_in < 1095) out.push([tr`${nice(soon.id)} is full in about ${num(soon.full_in)} days`, tr`It is ${Math.round(soon.used / soon.all * 100)} % full. Calculated from how it has grown so far.`, 'Nightly measurements']);
   else if (D.disks.some(d => d.all)) out.push([tr('No disk is filling up'), tr('None has grown steadily for a week or longer, or it would take more than three years.'), 'Nightly measurements']);
   const mem = D.measured.now.filter(x => x[0].startsWith('mem:')).sort((x, y) => y[1] - x[1]), total = Object.fromEntries(D.measured.now)['mem.all'];
   if (mem.length > 1 && total) out.push([tr`${nice(mem[0][0].slice(4))} uses the most RAM`, tr`${ram(mem[0][1])} of ${ram(total)} in the server, then ${nice(mem[1][0].slice(4))} with ${ram(mem[1][1])}. This is working memory, not space on the disks.`, 'Docker']);
@@ -704,7 +704,7 @@ const storage = () => {
     fold('what:' + d.id, 'whatis', '?',
       h('p', {}, h('b', {}, tr('Average')), ' ', tr('Everything that was added, divided by the time that passed. 30 GB more in 30 days are 1 GB a day. Newer days count more.')),
       h('p', {}, tr('"At least": the coming days are drawn at random from the measured ones, a thousand times over, and in 9 of 10 cases the disk lasts this long. "Typical month" is the middle one of these: rare large uploads hardly show in it.')),
-      h('p', {}, tr('A large drop that comes again counts against the growth. A single one is left out.')),
+      h('p', {}, tr('Everything counts: what was deleted is taken from what was added.')),
       h('p', { class: 'dim' }, h('b', {}, tr('Theil-Sen')), ' ', tr('For comparison only, never used: the pace between every two nights a week or more apart, and of all these the middle one. Single jumps hardly move it, but growth that comes rarely can look like a jump to it, then it says too little.'))),
     fold('ways:' + d.id, 'ways', tr('Compare the ways'), compare(d),
       h('p', { class: 'dim' }, tr('"Missed by": how far off the replayed forecasts for 7 and 30 days were, on average. "Held": how often the disk did not grow more than in the worst case of 10.'))),

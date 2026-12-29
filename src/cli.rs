@@ -533,13 +533,6 @@ mod tests {
     }
 
     #[test]
-    fn self_update_still_gets_an_answer_to_config_validate() {
-        let (code, _, err) = run_args(&["config", "validate"]);
-        assert!(err.contains("is now 'check --config'"), "{err}");
-        assert_ne!(code, 2, "{err}");
-    }
-
-    #[test]
     fn a_bare_group_answers_without_an_error() {
         for name in ["apps", "backup", "boot", "notify", "storage"] {
             let (code, out, err) = run_args(&[name]);
@@ -933,7 +926,7 @@ mod tests {
 
     #[test]
     fn config_validate_without_an_installation_exits_with_3() {
-        let (code, _, err) = run_args(&["config", "validate"]);
+        let (code, _, err) = run_args(&["check", "--config"]);
         assert_eq!(code, 3);
         assert!(err.contains("axiom setup"));
     }
