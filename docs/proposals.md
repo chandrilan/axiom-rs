@@ -27,10 +27,9 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-587 | Other behaviour | Storage | The simulation may lead only after the same minimum of replayed nights as a half-life (14), counted in replayed nights. | Today more than 21 changes are enough, which with daily data is only 9 replayed nights. | approved |
 | V-588 | Other behaviour | Storage | The storage alert also fires when the careful number is very short (e.g. under 7 days), not only by the middle one. | The page can say "at least 9 days" or less while the alert waits for the middle case to fall under 14. | approved |
 | V-589 | Other implementation | Monitor | The memory and swap trend uses the median of pair slopes (the Theil-Sen of the disks) instead of least squares. | One jump within the three hours tilts least squares; one calculation less to maintain. | approved |
-| V-590 | Other behaviour | Storage | Replace the fixed 10 % rule for cleanups: run "every drop counts" and "one-off drops are left out" (what counts as one-off taken from the disk's own usual changes, not a percentage) in the replay and keep the better; recurring cleanups always count. A disk swap is recognised by the disk or file system, not by 5 % of size. | 9.9 % and 10.1 % are treated completely differently, and the share depends on the disk size; recurring cleanups are part of the growth. Counting every drop blindly would be wrong too: one large cleanup could hide months of growth. | open |
-| V-591 | Other behaviour | Storage | The replay gives each past night only what was known then, cleanups included. | `changes()` takes back growth for later cleanups before the replay slices the list, so past forecasts are judged with knowledge of the future. | open |
-| V-592 | Removal | Storage | Remove Theil-Sen from the disk forecast. | It is never chosen, its range is no uncertainty of a forecast, and it costs a column on a phone. V-532 kept it for comparison. | open |
-| V-593 | Other result | Web | "Missed by" shows the plain mean miss; counting too little double is used only to choose. | The page shows a weighted score in GB as if it were how far off the forecast was. | open |
+| V-590 | Other behaviour | Storage | Replace the fixed 10 % rule for cleanups: run "every drop counts" and "one-off drops are left out" (what counts as one-off taken from the disk's own usual changes, not a percentage) in the replay and keep the better; recurring cleanups always count. A disk swap is recognised by the disk or file system, not by 5 % of size. | 9.9 % and 10.1 % are treated completely differently, and the share depends on the disk size; recurring cleanups are part of the growth. Counting every drop blindly would be wrong too: one large cleanup could hide months of growth. | approved |
+| V-591 | Other behaviour | Storage | The replay gives each past night only what was known then, cleanups included. | `changes()` takes back growth for later cleanups before the replay slices the list, so past forecasts are judged with knowledge of the future. | approved |
+| V-593 | Other result | Web | "Missed by" shows the plain mean miss; counting too little double is used only to choose. | The page shows a weighted score in GB as if it were how far off the forecast was. | approved |
 
 ## Later
 
@@ -41,6 +40,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-592 | Storage | Remove Theil-Sen from the disk forecast. | Operator 2026-12-29: keep it, to see over time whether it ever comes closer. |
 | V-557 | Schedule | Rest of V-557: the whole tick reads `config.toml` once. | Operator 2026-12-29: new signatures in four modules for no noticeable gain. |
 | V-534 | Web | Count per container what goes outside the server. | Operator 2026-12-28: not needed and costly; the real total is drawn over the containers instead. |
 | V-537 | Storage | At boot wait longer for a missing disk on USB before the mirror is mounted degraded. | Operator 2026-12-28: a disk is there within seconds or not at all; waiting only adds downtime. |
