@@ -109,6 +109,7 @@ impl Recorder<'_> {
             ));
         }
         fsutil::write_atomic(&file, body.as_bytes(), 0o600).ok()?;
+        prune_incidents(&dir, kind);
         self.logger
             .info(&format!("Incident recorded: {}", file.display()));
         if let Some(history) = self.history {
@@ -295,6 +296,38 @@ fn create_unique(dir: &Path, prefix: &str) -> Option<(PathBuf, fs::File)> {
         }
     }
     None
+}
+
+/// Keeps the newest `EVIDENCE_KEEP` incident files of `kind`:
+/// `incident-<stamp>-<kind>.txt`, or with `<pid>-<number>-` before the kind.
+fn prune_incidents(dir: &Path, kind: &str) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let of_kind = |name: &str| {
+        let Some(rest) = name
+            .strip_prefix("incident-")
+            .and_then(|r| r.strip_suffix(".txt"))
+            .and_then(|r| r.get("YYYYmmddTHHMMSS-".len()..))
+        else {
+            return false;
+        };
+        let mut parts = rest.splitn(3, '-');
+        let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        rest == kind
+            || matches!((parts.next(), parts.next(), parts.next()),
+                (Some(pid), Some(n), Some(k)) if digits(pid) && digits(n) && k == kind)
+    };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(name, _)| of_kind(name))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in files.into_iter().skip(EVIDENCE_KEEP) {
+        let _ = fs::remove_file(old);
+    }
 }
 
 /// Keeps the newest `EVIDENCE_KEEP` files `<kind>-<digit>*.txt`.
@@ -549,6 +582,30 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn incidents_of_one_kind_are_pruned_and_others_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| fs::write(dir.path().join(name), "x").unwrap();
+        for n in 10..25 {
+            file(&format!("incident-202612{n}T020000-backup.txt"));
+        }
+        file("incident-20261201T020000-12-1-backup.txt");
+        file("incident-20261201T020000-timeshift-backup.txt");
+        prune_incidents(dir.path(), "backup");
+        let left = fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, EVIDENCE_KEEP + 1);
+        assert!(
+            dir.path()
+                .join("incident-20261224T020000-backup.txt")
+                .exists()
+        );
+        assert!(
+            dir.path()
+                .join("incident-20261201T020000-timeshift-backup.txt")
+                .exists()
+        );
     }
 
     #[test]

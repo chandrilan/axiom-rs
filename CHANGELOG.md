@@ -18,6 +18,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Incidents:** only the ten newest incident files of each kind are kept, and the page counts their size.
 - **Alerts:** an alert no channel accepted is sent later from one place only, and no longer twice.
 - **Recovery and state:** recovery replaces the old run marker in one step; a tick state file that is garbled as a whole is reported and no longer read as empty.
 - **Web:** the week before in the long view is complete; the days that are packed already are read too.

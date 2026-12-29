@@ -174,10 +174,15 @@ pub fn read(env: &Env<'_>) -> Value {
         ("web-search", super::search::dir(env.paths)),
         ("history.db", env.paths.history_db()),
         ("log", env.paths.log_dir()),
-        ("incidents", state.join("incidents")),
+        ("incidents", state.join("evidence")),
     ]
     .into_iter()
     .map(|(name, path)| (name, size(&path)))
+    .map(|(name, bytes)| match name {
+        // The incident files lie beside the evidence, in the state folder.
+        "incidents" => (name, bytes + incidents_size(&state)),
+        _ => (name, bytes),
+    })
     .collect();
     json!({
         "sent": sent, "held": held, "waiting": waiting, "sizes": sizes,
@@ -189,6 +194,16 @@ pub fn read(env: &Env<'_>) -> Value {
             crate::kv::epoch(&state.join("monitor-last-run"), "last_run"),
             crate::kv::epoch(&state.join("monitor-hold"), "until").filter(|t| *t > env.now),
         ],
+    })
+}
+
+fn incidents_size(state: &Path) -> u64 {
+    fs::read_dir(state).map_or(0, |dir| {
+        dir.filter_map(std::result::Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("incident-"))
+            .filter_map(|e| e.metadata().ok())
+            .map(|m| m.len())
+            .sum()
     })
 }
 
