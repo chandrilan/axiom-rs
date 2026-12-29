@@ -395,6 +395,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
+| `axiom check` warns "unknown files" `finding-lines.json`, `monthly` or `btrfs-rejoin-stopped` (up to 0.45.0) | They are AXIOM's own files; leave them. Gone with the next version |
 | A service "was never backed up" although its data lies in the archive (up to 0.41.0) | One of its `paths` in `services.toml` is missing or holds no file, for example an empty upload folder: take it out of `paths` or put it into use. From 0.42.0 the cockpit names the path. |
 | A job shows "started" in `axiom schedule` but does nothing; `cron.log`: "Failed to start transient scope unit" (up to 0.41.0) | A process of an earlier run keeps its unit: `sudo systemctl stop axiom-job-NAME.scope` |
 | Alert "the tick started … but it never ran" | The program did not come up: read `cron.log`; once the cause is gone, the next start by the schedule clears the alert (a reboot does too) |

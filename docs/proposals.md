@@ -22,8 +22,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-623 | Other behaviour | Web | The curves of the last 14 days keep the sums of finished hours; only the running hour is added up again. | Every build of the long view adds up all 336 hours again. | open |
 | V-624 | Other behaviour | Web | The page asks `btrfs` for the file systems and their members once per build and hands the answer to the mirrors, pools and roles. | Today each of the three asks again. | open |
 | V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | open |
-| V-626 | Fix | Check | `monthly`, `finding-lines.json` and `btrfs-rejoin-stopped` go into the registry of kept files, and the test for listed state names also reads names given as constants. | Seen on a real server 2026-12-29: `axiom check` warns about AXIOM's own files; the test only sees names written in place. | open |
-| V-627 | Other behaviour | Web | "Compare the ways" says "never" instead of "–" where a way finds no growth, and Theil-Sen gets its "typical month" too. | Seen 2026-12-29: the column looks broken although it is only shrinking and one number is not computed. | open |
 
 ## Later
 

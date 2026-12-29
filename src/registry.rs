@@ -103,6 +103,24 @@ pub const ITEMS: &[Item] = &[
         "since when returned Btrfs devices are there, the tries of the last day, and whether a scrub is still to do (V-379)",
     ),
     item(
+        "btrfs-rejoin-stopped",
+        State,
+        "rejoin",
+        "containers a rejoin stopped beside the services, to start them again",
+    ),
+    item(
+        "monthly",
+        State,
+        "monitor",
+        "the month the monthly message was last sent in (V-544)",
+    ),
+    item(
+        "finding-lines.json",
+        State,
+        "health",
+        "the log lines behind the open kernel findings, for the cockpit (V-545)",
+    ),
+    item(
         "btrfs-accepted",
         State,
         "monitor",
@@ -749,6 +767,14 @@ mod tests {
         assert_eq!(leftovers.len(), 2, "{leftovers:?}");
     }
 
+    /// The files `axiom check` reported on a real server (V-626).
+    #[test]
+    fn files_once_reported_as_unknown_are_listed() {
+        for name in ["finding-lines.json", "monthly", "btrfs-rejoin-stopped"] {
+            assert!(known(Place::State, name), "not in the registry: {name}");
+        }
+    }
+
     /// Every literal name given to the helpers that build a state or run
     /// path appears in the table: a new file must be described here.
     /// The scenarios with real programs run rarely; a file that no longer
@@ -781,6 +807,12 @@ mod tests {
         )
         .unwrap();
         let run = regex::Regex::new(r#"run_file\("([a-z][a-z0-9._-]*)"\)"#).unwrap();
+        // A name given as a constant of the same file, or of the one in front.
+        let constant = regex::Regex::new(r#"const ([A-Z_]+): &str = "([^"]+)";"#).unwrap();
+        let by_constant = regex::Regex::new(
+            r"(?:state_dir\(\)\s*\.join\(|state_file\([^,()]+,)\s*&?(?:[a-z_]+::)*([A-Z][A-Z_]+)\b",
+        )
+        .unwrap();
         let mut files = vec![std::path::PathBuf::from("src")];
         while let Some(path) = files.pop() {
             let Ok(meta) = fs::metadata(&path) else {
@@ -807,6 +839,14 @@ mod tests {
                         .any(|i| i.place == State && i.name.starts_with(&caps[1]));
                 if !listed && !known(State, &caps[1]) {
                     missing.push(format!("{name}: state {}", &caps[1]));
+                }
+            }
+            for caps in by_constant.captures_iter(text) {
+                let value = constant.captures_iter(text).find(|c| c[1] == caps[1]);
+                if let Some(value) = value
+                    && !known(State, &value[2])
+                {
+                    missing.push(format!("{name}: state {}", &value[2]));
                 }
             }
             for caps in run.captures_iter(text) {

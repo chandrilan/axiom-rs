@@ -675,7 +675,7 @@ const storage = () => {
   const compare = d => {
     const { all } = d.ways, open = picked.get(d.id) ?? 0;
     const span = n => n === null ? '–' : tr`${far(n)} days`, signed = n => (n < 0 ? '−' : '+') + size(Math.abs(n));
-    const rows = [['Full in', w => span(w.days)], ['At least', w => span(w.at_least)], ['A day', w => signed(w.per_day)], ['Typical month', w => w.typical === null ? '–' : signed(w.typical)], ['Missed by', w => w.missed === null ? '–' : size(w.missed)], ['Held', w => w.inside === null ? '–' : num(w.inside) + ' %']];
+    const rows = [['Full in', w => w.days === null && w.per_day < 0 ? tr('never') : span(w.days)], ['At least', w => span(w.at_least)], ['A day', w => signed(w.per_day)], ['Typical month', w => w.typical === null ? '–' : signed(w.typical)], ['Missed by', w => w.missed === null ? '–' : size(w.missed)], ['Held', w => w.inside === null ? '–' : num(w.inside) + ' %']];
     const cell = (tag, i, ...x) => h(tag, { class: i === 0 ? 'used' : 'aside' }, ...x);
     const head = (w, i) => cell('th', i, h('button', { class: 'pickway', 'data-k': 'way:' + d.id + i, 'aria-pressed': String(i === open), on: { click: () => { picked.set(d.id, i); storage() } } }, tr(WAYS[w.method])), i === 0 && h('small', {}, tr('in use')));
     const [week, month] = all[0].judged;

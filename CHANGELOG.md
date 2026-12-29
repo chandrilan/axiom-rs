@@ -6,6 +6,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Check:** `axiom check` no longer calls `monthly`, `finding-lines.json` and `btrfs-rejoin-stopped` unknown files (V-626).
+- **Web:** "Compare the ways" says "never" where a way finds the disk shrinking, and both ways show their typical month (V-627).
 - **Web:** under a disk with only a few days of data, "today" and the first date are no longer printed over each other.
 
 ## 0.45.0 (2026-12-29)

@@ -618,12 +618,8 @@ fn way(
     let by = pace(changes, now, method, half_life);
     let mut futures = Futures::new(changes, now, half_life);
     let (full, at_most) = by.map_or((Until::default(), None), |by| until(&mut futures, by, free));
-    let typical = (method == Method::Average)
-        .then(|| {
-            let month = futures.sums(by.unwrap_or(0.0) * DAY, RUNS, false);
-            quantile(&month[1], 5)
-        })
-        .flatten()
+    let typical = by
+        .and_then(|by| quantile(&futures.sums(by * DAY, RUNS, false)[1], 5))
         .map(|bytes| bytes.round() as i64);
     Way {
         method,
@@ -727,7 +723,8 @@ mod tests {
             assert_eq!((way.missed, way.inside), (Some(0), Some(100)), "{way:?}");
             assert_eq!(way.judged, [87, 64], "{way:?}");
         }
-        assert_eq!((found[0].half_life, found[0].typical), (90, Some(30 * GB)));
+        assert_eq!(found[0].half_life, 90);
+        assert_eq!(found.map(|way| way.typical), [Some(30 * GB); 2]);
         assert_eq!((mark.days, mark.at_least), (Some(40), Some(40)));
     }
 
