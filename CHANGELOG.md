@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.47.0 (2026-12-29)
+
 ### Before the update
 
 - Nothing to do.
