@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-566.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-570.
 
 ## Active
 
@@ -15,6 +15,10 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-551 | New | CI | A test fails when a file or folder in the repository root is not on a short list. The page test refuses an `AXIOM_PAGE_DIR` that is the repository root. | 2026-12-28: a commit (4d4a0c8) added 32 files of the built web page to the root, and nothing noticed. | rejected |
 | V-564 | Other behaviour | Web | `axiom web feed` does the live part only while somebody looks: the second lock leaves a mark as for the container logs (V-384); without a fresh one the feed skips the state of jobs and locks, the disk counters, the search through `/proc` and the hour of seconds. Following the access logs and the 5 s history stay. | All of it runs every second (the hour once a minute) around the clock, also with no page open. Gain not measured. | open |
 | V-565 | Other behaviour | Web | The search through all of `/proc` for Borg and for the serving `rsync` runs every 5 s instead of every second, and for Borg only while a repository lock is held, not while any job runs. | It is the most expensive part of a round during the night and a fetch of the Pi; today every live job starts it. Gain not measured. | open |
+| V-566 | Other behaviour | Web | Cockpit head in a narrow window: the sections go into a second row below 1240 px (today below 860 px), and the uptime dot no longer shrinks (`#up::before{flex:none}`). | Operator screenshot 2026-12-29: at about 960 px the sections are cut off and the dot is a tall rectangle. Reproduced; the fix was tried in Chromium. | open |
+| V-567 | Other behaviour | Web | The date and the date-time fields look like the other controls: the same round shape for `datetime-local` as for `date`, and a button such as "29.12." that opens the browser's own picker instead of the raw `TT.MM.JJJJ, --:--`. | Operator 2026-12-29: looks old-fashioned. | open |
+| V-568 | Other behaviour | Web | "The last nights" uses short names: Images, Backup, Snapshot, Updates, Restart, Pi copy. | Operator 2026-12-29: the long names wrap and make the rows high. | open |
+| V-569 | Other behaviour | Web | The running night on the first page and "The last nights" split "Backup" like the last night on the Backup page (V-550): services offline, Borg backup, prune and compact. | Operator 2026-12-29: the first page still shows the old single "Backup". | open |
 
 ## Later
 
