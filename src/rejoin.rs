@@ -684,7 +684,7 @@ impl Rejoin<'_> {
             ),
         );
         let run = self.env.logger.run_id().as_str();
-        let boot = crate::reboot::read_boot_id(self.env).unwrap_or_else(|| "unknown".to_owned());
+        let boot = crate::reboot::boot_id(self.env.paths).unwrap_or_else(|| "unknown".to_owned());
         if let Some(warning) = self
             .state
             .begin(proof, run, &boot, std::process::id(), self.env.now)

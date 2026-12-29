@@ -63,9 +63,7 @@ pub fn inspect_run_marker_at(paths: &crate::paths::Paths) -> RunMarkerInfo {
     }
     let alive = paths.proc_dir().join(marker.pid.to_string()).exists();
     if marker.status == RunStatus::Running && alive {
-        let current = fs::read_to_string(paths.proc_dir().join("sys/kernel/random/boot_id"))
-            .ok()
-            .map(|t| t.trim().to_owned());
+        let current = crate::reboot::boot_id(paths);
         let same_boot = current.is_none_or(|c| {
             marker.boot_id.is_empty() || marker.boot_id == c || marker.boot_id == "unknown"
         });

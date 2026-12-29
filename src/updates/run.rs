@@ -37,8 +37,7 @@ impl Updates<'_> {
 
     pub(super) fn begin_marker(&mut self, proof: &MaintenanceLock) -> Result<()> {
         let boot_id =
-            std::fs::read_to_string(self.env.paths.proc_dir().join("sys/kernel/random/boot_id"))
-                .map_or_else(|_| "unknown".to_owned(), |t| t.trim().to_owned());
+            crate::reboot::boot_id(self.env.paths).unwrap_or_else(|| "unknown".to_owned());
         let warning = self.state.begin(
             proof,
             self.run_id(),

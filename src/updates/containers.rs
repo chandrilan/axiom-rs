@@ -22,6 +22,7 @@ use crate::exec::{
 };
 use crate::job::{Env, RunFailure};
 use crate::notify::{Level, Why};
+use crate::services::project_name;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -326,7 +327,7 @@ pub fn pull(
         if without.contains(file) {
             failed.push(format!(
                 "{} (the running image could not be kept as a way back)",
-                project_label(file)
+                project_name(file)
             ));
             continue;
         }
@@ -363,7 +364,7 @@ pub fn pull(
         } else {
             let reason = failure_reason(&out)
                 .unwrap_or_else(|| format!("exit status {}", out.status_number()));
-            failed.push(format!("{} ({reason})", project_label(file)));
+            failed.push(format!("{} ({reason})", project_name(file)));
         }
     }
     report_pull_failures(env, &failed, pulled)?;
@@ -504,15 +505,6 @@ fn hub_hiccup(out: &Output) -> bool {
     }
     let text = out.combined().to_lowercase();
     text.contains("unauthorized: authentication required") || text.contains("toomanyrequests")
-}
-
-/// The name of a Compose project for messages: the folder of its file.
-fn project_label(file: &str) -> &str {
-    std::path::Path::new(file)
-        .parent()
-        .and_then(|dir| dir.file_name())
-        .and_then(|name| name.to_str())
-        .unwrap_or(file)
 }
 
 /// V-215: a running project that cannot be updated is said aloud, not

@@ -78,7 +78,7 @@ impl Recorder<'_> {
         }
     }
 
-    /// `incident-<Zeit>-<Art>.txt` in the state directory: never overwrites
+    /// `incident-<time>-<kind>.txt` in the state directory: never overwrites
     /// an earlier one, private, atomic. `None` on any problem.
     fn incident(&self, kind: &str, summary: &str, details: Option<&str>) -> Option<PathBuf> {
         if !valid_kind(kind) {
@@ -163,7 +163,7 @@ impl Recorder<'_> {
     }
 
     #[must_use = "the file may be named in a message"]
-    /// Writes the collected `evidence` as `evidence/<kind>-<Zeit>-<Zufall>.txt`
+    /// Writes the collected `evidence` as `evidence/<kind>-<time>-<random>.txt`
     /// (redacted before it is shortened) and prunes old files of the kind.
     /// Never fails; returns the file if one was written.
     #[allow(clippy::needless_pass_by_value)] // the text is spent once it is written

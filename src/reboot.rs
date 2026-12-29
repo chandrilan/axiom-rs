@@ -173,12 +173,6 @@ pub fn valid_boot_id(text: &str) -> bool {
             .all(|(p, n)| p.len() == n && p.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-/// The current boot id, `None` if it cannot be read.
-#[must_use]
-pub fn read_boot_id(env: &Env<'_>) -> Option<String> {
-    boot_id(env.paths)
-}
-
 /// The current boot id of the system below `paths`, `None` if it cannot be
 /// read or is not in UUID form.
 #[must_use]
@@ -286,12 +280,7 @@ impl<'a> Reboot<'a> {
     }
 
     fn phase(&self, phase: &str) {
-        if let Err(error) = self.state.set_phase(self.run_id(), phase) {
-            self.env.logger.warn(&format!(
-                "Cannot record the phase {phase}: {}",
-                error.message()
-            ));
-        }
+        self.state.note_phase(self.env.logger, self.run_id(), phase);
     }
 
     /// An incident with an evidence file; never fails the caller.
@@ -544,7 +533,7 @@ impl<'a> Reboot<'a> {
     ) -> std::result::Result<(), RunFailure> {
         let early = |error: Error| RunFailure { error, safe: true };
         let logger = self.env.logger;
-        let Some(boot_id) = read_boot_id(self.env) else {
+        let Some(boot_id) = boot_id(self.env.paths) else {
             return Err(early(Error::config(
                 "Cannot read the current boot id; no reboot is prepared.",
             )));

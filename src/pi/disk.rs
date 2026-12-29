@@ -9,7 +9,7 @@ const BOOT_WAIT: u64 = 180;
 const BOOT_TRIES: u32 = 10;
 const BOOT_TRY_PAUSE: u64 = 60;
 const BOOT_MAX_CHARS: usize = 1500;
-const COUNTERS: [(&str, &str); 5] = [
+pub(crate) const COUNTERS: [(&str, &str); 5] = [
     ("5", "reallocated sectors"),
     ("187", "reported uncorrectable errors"),
     ("197", "pending sectors"),

@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Maintenance:** one copy each of the boot id reader, the Compose project name, the SMART counter table and the phase recording.
 - **Config:** `check --config` warns when a message server is reached by `http://` on another machine.
 - **Web:** a new passkey and a newly unlocked browser are told by message.
 - **Storage forecast:** one way instead of average and simulation; the look back is chosen among 14 to 365 days, without the extra weight of the last 30 days. "At least" counts the scatter and how little is known; "typical month" stands beside it (V-617, V-577, V-578, V-579, V-584, V-585, V-586, V-591).

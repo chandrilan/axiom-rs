@@ -117,12 +117,7 @@ impl Recovery<'_> {
     }
 
     fn phase(&self, phase: &str) {
-        if let Err(error) = self.state.set_phase(self.run_id(), phase) {
-            self.env.logger.warn(&format!(
-                "Cannot record the phase {phase}: {}",
-                error.message()
-            ));
-        }
+        self.state.note_phase(self.env.logger, self.run_id(), phase);
     }
 
     fn finish_marker(&self) {

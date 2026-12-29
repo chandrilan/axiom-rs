@@ -265,6 +265,16 @@ impl RunState {
         })
     }
 
+    /// [`Self::set_phase`] for a running job: a failure is only a warning.
+    pub fn note_phase(&self, logger: &crate::log::Logger, run_id: &str, phase: &str) {
+        if let Err(error) = self.set_phase(run_id, phase) {
+            logger.warn(&format!(
+                "Cannot record the phase {phase}: {}",
+                error.message()
+            ));
+        }
+    }
+
     /// Records the current phase of the own run.
     ///
     /// # Errors

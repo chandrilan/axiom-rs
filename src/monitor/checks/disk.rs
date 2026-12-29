@@ -14,15 +14,9 @@ use std::time::Duration;
 
 /// SMART is read once a day (a little less, so the hourly run never skips it).
 const SMART_EVERY: i64 = 82_800;
+use crate::pi::disk::COUNTERS;
 const DUMP_LINES: usize = 15;
 const FILE: &str = "pi-disk";
-const COUNTERS: [(&str, &str); 5] = [
-    ("5", "reallocated sectors"),
-    ("187", "reported uncorrectable errors"),
-    ("197", "pending sectors"),
-    ("198", "offline uncorrectable sectors"),
-    ("199", "UDMA CRC errors (cable or adapter)"),
-];
 
 /// What the last SMART reading and the accepted values were.
 #[derive(Default)]

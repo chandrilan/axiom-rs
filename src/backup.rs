@@ -555,12 +555,7 @@ impl<'a> Backup<'a> {
 
     fn phase(&self, phase: &str) {
         crate::history::phase(self.env, (self.clock)(), phase);
-        if let Err(error) = self.state.set_phase(self.run_id(), phase) {
-            self.env.logger.warn(&format!(
-                "Cannot record the phase {phase}: {}",
-                error.message()
-            ));
-        }
+        self.state.note_phase(self.env.logger, self.run_id(), phase);
     }
 
     fn mount(&self) -> std::path::PathBuf {
@@ -1404,8 +1399,7 @@ impl<'a> Backup<'a> {
 
     fn begin_marker(&self, proof: &MaintenanceLock) -> Result<()> {
         let boot_id =
-            std::fs::read_to_string(self.env.paths.proc_dir().join("sys/kernel/random/boot_id"))
-                .map_or_else(|_| "unknown".to_owned(), |t| t.trim().to_owned());
+            crate::reboot::boot_id(self.env.paths).unwrap_or_else(|| "unknown".to_owned());
         let warning = self.state.begin(
             proof,
             self.run_id(),
