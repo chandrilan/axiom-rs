@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.45.1 (2026-12-29)
+
+### Before the update
+
+- Nothing to do.
+
 ### Fixed
 
 - **Check:** `axiom check` no longer calls `monthly`, `finding-lines.json` and `btrfs-rejoin-stopped` unknown files (V-626).
