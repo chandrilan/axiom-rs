@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-622.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-623.
 
 ## Active
 
@@ -14,7 +14,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 | V-551 | New | CI | A test fails when a file or folder in the repository root is not on a short list. The page test refuses an `AXIOM_PAGE_DIR` that is the repository root. | 2026-12-28: a commit (4d4a0c8) added 32 files of the built web page to the root, and nothing noticed. | rejected |
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-623 | Removal | Update | Drop the `config validate` alias once no installed version calls it: self-update asks with `check --config` since this change, older installed versions still with `config validate`. | Last transition of V-611. | approved |
+| V-622 | Removal | Update | Drop the `config validate` alias once no installed version calls it: self-update asks with `check --config` since this change, older installed versions still with `config validate`. | Last transition of V-611. | approved |
 | V-618 | New | Storage | Ignore measurements dated more than a day in the future. | After a wrong clock such a value stays "the newest" until real time catches up: its free space counts, and the page keeps the old forecast. | open |
 | V-619 | New | Web | The forecast of a disk lists the large drops it left out as one-off (day and size). | One sees why a cleanup does or does not count. | open |
 | V-620 | Other behaviour | Offsite | The Pi also tells which file system its backup disk is. | Only for this disk a swap is still recognised by its size (more than 5 %). | open |
