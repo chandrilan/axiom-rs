@@ -314,7 +314,7 @@ const wires = () => {
   }));
   paint();
 };
-const STEPS = { recovery: 'Put right what was left', pull: 'Images', backup: 'Backup', 'aio-backup': 'Borg backup of Nextcloud', snapshot: 'System snapshot', timeshift: 'System snapshot', updates: 'System and container updates', apps: 'Nextcloud apps', reboot: 'Reboot', offsite: 'Pi copy', offline: 'Services offline', borg: 'Borg backup', prune: 'Borg cleanup' };
+const STEPS = { recovery: 'Put right what was left', pull: 'Load images', backup: 'Backup', 'aio-backup': 'Borg backup of Nextcloud', snapshot: 'System snapshot', timeshift: 'System snapshot', updates: 'System and container updates', apps: 'Nextcloud apps', reboot: 'Reboot', offsite: 'Pi copy', offline: 'Services offline', nextcloud: 'Nextcloud update', borg: 'Borg backup', apt: 'Package updates', containers: 'Container updates' };
 AX.STEPS = STEPS;
 const stepName = x => tr(STEPS[x.name] || x.name);
 const paint = () => {
@@ -544,15 +544,35 @@ const choose = start => { chosen = start === runs.at(-1)?.start ? null : start; 
 const MAIN = ['pull', 'backup', 'snapshot', 'updates', 'reboot', 'offsite'];
 // Every step a night has today; what only earlier versions ran is not shown.
 AX.nightSteps = [...MAIN, 'recovery', 'aio-backup'];
-// V-568: the rows of "The last nights" are narrow.
-const SHORT = { pull: 'Images', backup: 'Backup', snapshot: 'Snapshot', updates: 'Updates', reboot: 'Reboot', offsite: 'Pi copy', recovery: 'Recovery', 'aio-backup': 'Nextcloud' };
-// V-569: the parts of the backup step, by the phases it enters.
-const split = (a, b, phases) => {
-  const at = (name, from) => phases.find(p => p[1] === name && p[0] >= from && p[0] <= (b ?? Infinity))?.[0];
-  const borg = a === undefined ? undefined : at('borg-create', a), prune = borg === undefined ? undefined : at('borg-prune', borg);
-  return [{ name: 'offline', a, b: borg ?? b }, { name: 'borg', a: borg, b: prune ?? b }, { name: 'prune', a: prune, b }];
+// V-572: what the rows of a night are, in their order. The backup and the
+// updates are told apart by the phases they enter.
+// V-568: names too long for the narrow rows.
+const SHORT = { snapshot: 'Snapshot', recovery: 'Recovery', 'aio-backup': 'Nextcloud' };
+const PARTS = ['pull', 'offline', 'nextcloud', 'borg', 'snapshot', 'apt', 'containers', 'reboot', 'offsite'];
+// The parts of a step that were reached; a failure belongs to the last one.
+const split = (step, phases) => {
+  const { name, a, b, code } = step;
+  if (a === undefined) return name === 'backup' || name === 'updates' ? [] : [step];
+  if (name !== 'backup' && name !== 'updates') return [step];
+  const own = phases.filter(p => p[0] >= a && p[0] <= (b ?? Infinity)), at = n => own.find(p => p[1] === n)?.[0];
+  let list;
+  // A night from before the phases were recorded counts as a whole.
+  if (!own.length) list = [{ name: b ? (name === 'backup' ? 'borg' : 'containers') : (name === 'backup' ? 'offline' : 'apt'), a, b }];
+  else if (name === 'backup') {
+    const nc = at('aio-update'), borg = at('borg-create'), after = nc === undefined ? undefined : own.find(p => p[0] > nc)?.[0];
+    list = [{ name: 'offline', a, b: nc ?? borg ?? b }];
+    if (nc !== undefined) list.push({ name: 'nextcloud', a: nc, b: after ?? b });
+    if (borg !== undefined) list.push({ name: 'borg', a: borg, b: nc > borg ? nc : b });
+  } else {
+    const cut = at('containers-up') ?? at('crowdsec');
+    list = [{ name: 'apt', a, b: cut ?? b }];
+    if (cut !== undefined) list.push({ name: 'containers', a: cut, b });
+  }
+  const last = list.reduce((x, y) => y.a >= x.a ? y : x);
+  return list.map(p => ({ ...p, code: p === last ? code : 0 }));
 };
 AX.split = split;
+AX.PARTS = PARTS;
 const PHASES = { 'stopping-services': 'Stop services', 'aio-preflight': 'Nextcloud: fetch images, check', 'aio-stop': 'Stop Nextcloud', snapshots: 'Btrfs snapshots', 'starting-services': 'Start services', 'aio-update': 'Nextcloud: update and start', 'borg-create': 'Borg: create archives', sync: 'Write to disk', 'borg-prune': 'Borg prune', 'borg-compact': 'Borg compact', 'final-sync': 'Write to disk', 'apt-refresh': 'apt: fetch lists', 'apt-security': 'apt: security updates', 'apt-install': 'apt: install', 'apt-cleanup': 'apt: clean up', 'docker-stop': 'Docker update: stop everything', 'docker-install': 'Docker update: install', 'docker-restore': 'Docker update: start again', 'containers-up': 'Start containers with new images', 'containers-check': 'Check containers', 'containers-rollback': 'Go back to the old images', crowdsec: 'CrowdSec', 'image-prune': 'Remove old images', healthchecks: 'Health checks' };
 // From the first service that stops to the last that is back.
 const offline = step => {
@@ -562,14 +582,12 @@ const offline = step => {
 };
 // The phases between two moments, each until the next one.
 const phasesIn = (from, to) => { const l = (D.phases || []).filter(x => x[0] >= from && x[0] <= to); return l.map((x, i) => ({ name: PHASES[x[1]], start: x[0], end: l[i + 1]?.[0] ?? to })).filter(x => x.name && x.end > x.start) };
-const rowsOf = step => {
-  const row = (name, start, end, subs) => ({ name, status: step.status, start, end, subs: subs ?? phasesIn(start, end) });
-  const away = step.name === 'backup' && offline(step);
-  if (!away) return [row(STEPS[step.name] || step.name, step.start, step.end)];
-  const [from, to] = away, back = (D.phases || []).find(x => x[1] === 'aio-update' && x[0] >= from && x[0] <= step.end), up = back ? Math.max(to, (D.phases || []).find(x => x[0] > back[0])?.[0] ?? to) : to;
-  const prune = (D.phases || []).find(x => x[1] === 'borg-prune' && x[0] >= up && x[0] <= step.end)?.[0];
-  return [row('Services offline', from, up), row('Borg backup', up, prune ?? step.end), ...(prune ? [row('Borg cleanup', prune, step.end)] : [])].filter(x => x.end > x.start);
-};
+const partsOf = step => split({ name: step.name, a: step.start, b: step.end, code: step.status }, D.phases || []).map(p => ({ name: p.name, status: p.code ?? step.status, start: p.a, end: p.b }));
+// The bars of one step, each with its phases.
+const rowsOf = step => partsOf(step).map(x => {
+  const away = x.name === 'offline' && offline(step), start = away ? away[0] : x.start;
+  return { ...x, start, subs: phasesIn(start, x.end) };
+});
 const nights = () => {
   const m = new Map(); for (const [run, name, status, a, b] of D.nights.filter(x => AX.nightSteps.includes(x[1] === 'timeshift' ? 'snapshot' : x[1]))) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name: name === 'timeshift' ? 'snapshot' : name, status, start: a, end: b }) }
   runs = [...m.values()].map(r => ({ ...r, start: Math.min(...r.steps.map(x => x.start)), end: Math.max(...r.steps.map(x => x.end)) })).sort((a, b) => a.start - b.start);
@@ -581,29 +599,39 @@ const nights = () => {
   if (!runs.some(r => r.start === chosen)) chosen = null;
   night = runs.find(r => r.start === chosen) || runs.at(-1) || null;
   if (night) {
-    night.parts = night.steps.flatMap(x => x.apart ? x.apart.map(f => ({ name: STEPS.offsite, status: 0, start: f[0], end: f[1], subs: [] })) : rowsOf(x)).filter(x => x.end > x.start);
+    night.parts = night.steps.flatMap(x => x.apart ? x.apart.map(f => ({ name: 'offsite', status: 0, start: f[0], end: f[1], subs: [] })) : rowsOf(x)).filter(x => x.end > x.start && (x.name !== 'snapshot' || x.status || x.end - x.start > 60));
     night.until = Math.max(night.end, ...night.parts.map(x => x.end));
   }
   if (!night) { $('nh').textContent = tr('No night yet'); return }
-  const took = night.end - night.start, mid = middle(runs.map(r => r.end - r.start)), away = night.parts.find(x => x.name.startsWith('Services offline'));
-  $('nh').textContent = tr`The night of ${date(night.start)} took ${long(took)}` + (away ? ', ' + tr`services offline ${long(away.end - away.start)}` : '');
-  $('ncap').textContent = runs.length > 4 ? tr`Usual are ${long(mid)}.` + ' ' + tr(took > mid * 1.5 ? 'This one was clearly longer.' : 'This one was as usual.') : '';
+  // V-573: a night that still runs is not measured against the others.
+  const running = D.live?.jobs?.find(j => j.live && j.name === 'nightly'), open = r => running && r.end >= running.start;
+  const took = night.end - night.start, done = runs.filter(r => !open(r)), mid = middle(done.map(r => r.end - r.start)), away = night.parts.find(x => x.name === 'offline');
+  if (running && chosen === null) {
+    $('nh').textContent = tr`The night is running since ${clock(running.start)}`;
+    $('ncap').textContent = tr(open(night) ? 'What is finished stands below.' : 'Below stands the night before.');
+  } else {
+    $('nh').textContent = tr`The night of ${date(night.start)} took ${long(took)}` + (away ? ', ' + tr`services offline ${long(away.end - away.start)}` : '');
+    $('ncap').textContent = done.length > 4 ? tr`Usual are ${long(mid)}.` + ' ' + tr(took > mid * 1.5 ? 'This one was clearly longer.' : 'This one was as usual.') : '';
+  }
   bars(); durations();
-  const show = runs.slice(-30), all = [...new Set(runs.flatMap(r => r.steps.map(x => x.name)))];
-  const line = (n, rare) => h('div', { class: 'sr' }, h('span', {}, tr(SHORT[n] || n)), h('div', { class: 'cells' }, show.map((r, i) => { const x = r.steps.find(y => y.name === n); return h('button', { class: x ? (x.status ? 'bad' : '') : rare ? 'off' : 'none', 'data-c': i, 'data-k': 'c:' + n + i, 'aria-label': `${date(r.start)}, ${tr(STEPS[n] || n)}: ${tr(x ? (x.status ? 'failed' : 'good') : 'not run')}` }) })));
-  // What runs only when needed, or no longer does, stands apart and leaves
-  // no gaps that look like something missing.
+  const show = runs.slice(-30), cells = show.map(r => r.steps.flatMap(x => x.apart ? [{ name: x.name, status: 0 }] : partsOf(x)));
+  // The snapshot of the system takes no time: a row only where it failed.
+  const has = n => cells.some(l => l.some(x => x.name === n && (n !== 'snapshot' || x.status)));
+  const line = (n, rare) => h('div', { class: 'sr' }, h('span', {}, tr(SHORT[n] || STEPS[n] || n)), h('div', { class: 'cells' }, show.map((r, i) => { const x = cells[i].find(y => y.name === n); return h('button', { class: x ? (x.status ? 'bad' : '') : rare ? 'off' : 'none', 'data-c': i, 'data-k': 'c:' + n + i, 'aria-label': `${date(r.start)}, ${tr(STEPS[n] || n)}: ${tr(x ? (x.status ? 'failed' : 'good') : 'not run')}` }) })));
+  // What runs only when needed stands apart and leaves no gaps that look
+  // like something missing.
   const recent = runs.slice(-7).flatMap(r => r.steps.map(x => x.name));
-  const rare = all.filter(n => !MAIN.includes(n) && (n !== 'aio-backup' || recent.includes(n)));
-  put('strip', MAIN.filter(n => all.includes(n)).map(n => line(n)), rare.length && h('details', { open: rareOpen, on: { toggle: e => { rareOpen = e.target.open } } }, h('summary', { 'data-k': 'rare' }, tr('Only when needed')), rare.map(n => line(n, true))));
+  const rare = ['recovery', 'aio-backup'].filter(n => has(n) && (n !== 'aio-backup' || recent.includes(n)));
+  put('strip', PARTS.filter(has).map(n => line(n)), rare.length && h('details', { open: rareOpen, on: { toggle: e => { rareOpen = e.target.open } } }, h('summary', { 'data-k': 'rare' }, tr('Only when needed')), rare.map(n => line(n, true))));
 };
 let rareOpen = false;
 const durations = () => {
-  // Only what still runs; the standstill as a line of its own.
-  const lately = new Set(runs.slice(-7).flatMap(r => r.steps.map(x => x.name))), names = ['offline', ...MAIN.filter(n => lately.has(n))];
-  const of = (r, n) => n !== 'offline' ? r.steps.filter(x => x.name === n && !x.status) : r.steps.filter(x => x.name === 'backup' && !x.status).map(x => offline(x)).filter(Boolean).map(([start, end]) => ({ start, end }));
+  // Only what still runs.
+  const all = runs.map(r => r.steps.flatMap(x => x.apart ? [{ name: x.name, status: 0, start: x.start, end: x.end }] : partsOf(x)));
+  const names = PARTS.filter(n => n !== 'snapshot' && all.slice(-7).some(l => l.some(x => x.name === n)));
+  const of = (i, n) => n !== 'offline' ? all[i].filter(x => x.name === n && !x.status) : runs[i].steps.filter(x => x.name === 'backup' && !x.status).map(x => offline(x)).filter(Boolean).map(([start, end]) => ({ start, end }));
   put('durs', names.map(n => {
-    const v = runs.map(r => of(r, n)).filter(l => l.length).map(l => sum(l, x => x.end - x.start)); if (v.length < 2) return null;
+    const v = runs.map((r, i) => of(i, n)).filter(l => l.length).map(l => sum(l, x => x.end - x.start)); if (v.length < 2) return null;
     const mid = middle(v), l = v.at(-1), slow = v.length > 9 && middle(v.slice(-5)) > middle(v.slice(0, -5)) * 1.3 && mid > 30;
     return h('div', { class: 'dr' }, h('b', {}, tr(STEPS[n] || n)), spark(v, 220, 34, slow ? 'var(--warn)' : null), h('span', {}, long(l)), h('small', { class: slow ? 'new' : 'dim' }, slow ? tr`gets longer, usual were ${long(middle(v.slice(0, -5)))}` : tr`usual ${long(mid)}`));
   }));
@@ -803,11 +831,20 @@ document.fonts.ready.then(() => D && wires());
 
 let lost = 0;
 let visible = Date.now();
+// V-570: opened after a pause, the new data is asked for until it is there.
+const FRESH = 75;
+let waiting = 0;
+const hurry = () => {
+  let left = 15;
+  clearInterval(waiting);
+  waiting = setInterval(() => { if (!D || Date.now() / 1000 - D.at <= FRESH || --left < 0) { clearInterval(waiting); waiting = 0; age() } else load() }, 2000);
+  age();
+};
 const age = () => {
   // Just opened, the data may be some minutes old: the new one is on its way.
   if (!D) return; const old = Date.now() / 1000 - D.at, due = old > (D.gate ? 660 : 240) || old > 240 && Date.now() - visible > 90000, e = $('age'); e.className = due || lost > 2 ? 'late' : '';
   if (lost > 2) e.replaceChildren(tr('No connection, or locked'), h('button', { on: { click: () => location.reload() } }, 'Load again'));
-  else e.textContent = due ? tr`Data stands still since ${clock(D.at)}` : AX.streaming && old <= 240 ? tr('Live') : tr`As of ${clock(D.at)}`;
+  else e.textContent = waiting && old > FRESH ? tr`Updating, as of ${clock(D.at)}` : due ? tr`Data stands still since ${clock(D.at)}` : AX.streaming && old <= 240 ? tr('Live') : tr`As of ${clock(D.at)}`;
   uptime(due || lost > 2);
 };
 // Since when the server runs, on every page; not while the data is old.
@@ -829,7 +866,6 @@ const load = async () => {
   } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See sudo axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();
 };
-load(); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { visible = Date.now(); load(); setTimeout(load, 12000) } });
-setTimeout(load, 12000);
+load().then(hurry); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { visible = Date.now(); load().then(hurry) } });
 }

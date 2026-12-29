@@ -381,13 +381,14 @@ pub(crate) fn looked(paths: &Paths, now: i64) -> bool {
 }
 
 /// Whether this run makes the page: at a terminal, without a second lock
-/// (nobody can tell then), while somebody looks, after an update and else
-/// every ten minutes.
+/// (nobody can tell then), while somebody looks, during a night or another
+/// maintenance run (V-571), after an update and else every ten minutes.
 fn page_due(env: &Env<'_>, dir: &Path, store: &store::Store, asked: bool) -> bool {
     if asked || !gate::in_use(env.paths) || !dir.join("data.json").exists() {
         return true;
     }
     looked(env.paths, env.now)
+        || crate::watch::running(env.paths, env.now).is_some()
         || store.get(PAGE_MADE).is_none_or(|made| {
             let (at, version) = made.split_once(' ').unwrap_or_default();
             version != env!("CARGO_PKG_VERSION")

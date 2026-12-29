@@ -10,11 +10,17 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 
+- **Cockpit:** opened after a pause, it asks for the new data every 2 s until it is there, and says so (V-570).
+- **Cockpit:** during the night and other maintenance runs the page is made every minute, also while nobody looks (V-571).
+- **The night in the cockpit:** the same parts in the running night, its times and "The last nights": services offline, Nextcloud update, Borg backup, package updates, container updates; the system snapshot only where it failed or took long (V-572).
 - **Cockpit:** in a narrow window the sections go into a second row instead of being cut off; the uptime dot stays round (V-566).
 - **Cockpit:** the date and time fields on the resources page and in the live view are buttons like the others; they open the browser's own picker (V-567).
 - **The night in the cockpit:** shorter names; what only earlier versions ran is no longer shown (V-568).
-- **The running night** splits "Backup" into "Services offline", "Borg backup" and "Borg cleanup", with the usual time of each, once a night with these times is recorded (V-569).
 - **Less work of the web feed:** while no page is open the state is made once a minute instead of every second (V-564); Borg and the serving rsync are looked for every 5 s, Borg only while a repository is held (V-565).
+
+### Fixed
+
+- **Cockpit:** a night that still runs is no longer shown on the Backup page as one that is through and was as usual (V-573).
 
 ## 0.42.0 (2026-12-29)
 

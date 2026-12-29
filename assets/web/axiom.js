@@ -80,17 +80,21 @@ const planned = () => {
 };
 // Recorded phases, and the one the run is in now.
 const phases = () => [...(D().phases || []), ...(S?.phase ? [[S.phase[1], S.phase[0]]] : [])].sort((a, b) => a[0] - b[0]);
-// V-569: usual times of the parts of the backup, from the nights with phases.
-const usualParts = () => {
-  const past = D().nights.filter(n => n[1] === 'backup' && !n[2]).map(n => AX.split(n[3], n[4], D().phases || [])).filter(p => p[2].a !== undefined).slice(-10);
-  return past.length ? [0, 1, 2].map(i => middle(past.map(p => p[i].b - p[i].a))) : null;
+// V-569: the usual time of a part, from the nights that have it.
+const usualPart = name => {
+  const of = name === 'apt' || name === 'containers' ? 'updates' : 'backup';
+  const v = D().nights.filter(n => n[1] === of && !n[2]).flatMap(n => AX.split({ name: of, a: n[3], b: n[4] }, (D().phases || []).filter(p => p[0] >= n[3] && p[0] <= n[4])).filter(p => p.name === name && (D().phases || []).some(q => q[0] >= n[3] && q[0] <= n[4]))).slice(-10).map(p => p.b - p.a);
+  return v.length ? middle(v) : null;
 };
 const parted = x => {
-  const u = x.name === 'backup' && usualParts(); if (!u) return [x];
-  const list = AX.split(x.a, x.b, phases()).map((p, i) => ({ ...p, usual: u[i] })).filter(p => p.a !== undefined || !x.b);
-  // A failure belongs to the part that was reached last.
-  const reached = list.filter(p => p.a !== undefined).at(-1); if (reached) reached.code = x.code;
-  return list;
+  if (x.name !== 'backup' && x.name !== 'updates') return [x];
+  const list = AX.split(x, phases()).map(p => ({ ...p, usual: usualPart(p.name) }));
+  // What is still to come stands below what was reached.
+  if (!x.b) for (const name of x.name === 'backup' ? ['offline', 'nextcloud', 'borg'] : ['apt', 'containers']) {
+    const usual = usualPart(name);
+    if (!list.some(p => p.name === name) && (usual !== null || name !== 'nextcloud')) list.push({ name, usual });
+  }
+  return list.sort((a, b) => AX.PARTS.indexOf(a.name) - AX.PARTS.indexOf(b.name));
 };
 const big = () => { const J = S?.jobs || [], live = J.filter(j => j.live && BIG.test(j.name)); return live.find(j => j.name === 'nightly') || live.sort((a, b) => a.start - b.start)[0] || null };
 const ended = () => { const j = (S?.jobs || []).filter(j => j.end && BIG.test(j.name) && now() - j.end < 7200 && j.end - j.start > 60).sort((a, b) => b.end - a.end)[0]; return j && seen !== j.name + j.start ? j : null };
@@ -98,7 +102,8 @@ let seen = ''; try { seen = localStorage.getItem('axiom-seen') || '' } catch { /
 const stepsOf = j => {
   const done = j.steps.map(([name, a, b, code]) => ({ name, a, b, code, usual: usual(name) }));
   if (j.live && j.name === 'nightly') for (const name of planned()) if (!done.some(x => x.name === name) && name !== 'recovery') done.push({ name, usual: usual(name) });
-  return done.flatMap(parted);
+  // V-572: a snapshot of the system that takes no time gets no row.
+  return done.flatMap(parted).filter(x => x.name !== 'snapshot' || x.code || x.usual === null || x.usual > 60);
 };
 const rest = (j, steps) => {
   if (j.name !== 'nightly') { const u = usual(STEP[j.name] || j.name) ?? D().jobs.find(x => x.name === j.name)?.usual; return u ? Math.max(0, u - (now() - j.start)) : null }

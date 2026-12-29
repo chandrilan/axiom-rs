@@ -665,6 +665,38 @@ fn an_update_writes_page_and_data_for_the_web_server() {
 }
 
 #[test]
+fn a_maintenance_run_keeps_the_page_fresh_without_a_viewer() {
+    let b = Bench::new();
+    // The second lock is in use and nobody looks.
+    b.write("var/lib/axiom/web-gate.json", "{}");
+    b.write("var/lib/axiom/web/data.json", "{}");
+    let zone = TimeZone::UTC;
+    let settings = on();
+    let env = Env {
+        paths: &b.paths,
+        runner: b.runner.as_ref(),
+        logger: &b.logger,
+        history: None,
+        settings: &settings,
+        hostname: "server",
+        now: NOW,
+        zone: &zone,
+        fetch: &|_, _| Err(Error::failure("no network in tests")),
+    };
+    let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+    store
+        .put("page-made", &format!("{NOW} {}", env!("CARGO_PKG_VERSION")))
+        .unwrap();
+    let dir = b.dir.path().join("var/lib/axiom/web");
+    let due = || super::page_due(&env, &dir, &store, false);
+    let locks = crate::lock::Locks::open(b.paths.lock_dir()).unwrap();
+    let held = locks.maintenance().unwrap();
+    assert!(due());
+    drop(held);
+    assert!(!due());
+}
+
+#[test]
 fn a_machine_that_answers_nothing_still_gets_a_page() {
     let b = Bench::new();
     run(&b, &on(), NOW).unwrap();
