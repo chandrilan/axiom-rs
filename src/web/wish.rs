@@ -9,12 +9,18 @@ use crate::job::Env;
 use crate::monitor::muted::Muted;
 use crate::notify::Level;
 use crate::paths::Paths;
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, open, openat, unlinkat};
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::ffi::{CStr, CString};
+use std::fs::{self, File};
+use std::io::Read;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 
 /// So many wishes can wait.
 pub const MOST: usize = 20;
+/// So large one wish can be.
+const MOST_BYTES: u64 = 1024;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Wish {
@@ -107,21 +113,59 @@ fn dir(paths: &Paths) -> PathBuf {
     paths.root().join("run/axiom-gate/wish")
 }
 
-fn files(paths: &Paths) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = fs::read_dir(dir(paths))
-        .into_iter()
+/// The folder of wishes and the names waiting in it. The folder belongs to
+/// the service of the second lock, root only visits it: it is never reached
+/// through a link, and everything is done relative to the opened folder, so
+/// that nothing outside of it can be read or removed. A wish is named by
+/// digits only, as that service writes them.
+fn waiting(paths: &Paths) -> Option<(OwnedFd, Vec<CString>)> {
+    let folder = open(
+        dir(paths),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let mut names: Vec<CString> = Dir::read_from(&folder)
+        .ok()?
         .flatten()
-        .flatten()
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-        .map(|e| e.path())
+        .map(|e| e.file_name().to_owned())
+        .filter(|n| {
+            let n = n.to_bytes();
+            !n.is_empty() && n.iter().all(u8::is_ascii_digit)
+        })
         .collect();
-    found.sort();
-    found
+    names.sort();
+    Some((folder, names))
+}
+
+/// The wish in the file, when it is a small ordinary file.
+fn read(folder: &OwnedFd, name: &CStr) -> Option<Wish> {
+    // Not through a link, and a pipe must not make root wait.
+    let file = File::from(
+        openat(
+            folder,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .ok()?,
+    );
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let mut text = Vec::new();
+    file.take(MOST_BYTES + 1).read_to_end(&mut text).ok()?;
+    if text.len() as u64 > MOST_BYTES {
+        return None;
+    }
+    serde_json::from_slice::<Wish>(&text)
+        .ok()
+        .filter(Wish::valid)
 }
 
 #[must_use]
 pub fn pending(paths: &Paths) -> bool {
-    !files(paths).is_empty()
+    waiting(paths).is_some_and(|(_, names)| !names.is_empty())
 }
 
 fn perform(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
@@ -237,16 +281,13 @@ fn start(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
 
 /// Does every waiting wish once.
 pub fn apply(env: &Env<'_>) {
-    for file in files(env.paths) {
-        // Of the entry itself: a link is no wish.
-        let small = fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= 1024);
-        let wish = small
-            .then(|| fs::read(&file).ok())
-            .flatten()
-            .and_then(|text| serde_json::from_slice::<Wish>(&text).ok())
-            .filter(Wish::valid);
+    let Some((folder, names)) = waiting(env.paths) else {
+        return;
+    };
+    for name in names {
+        let wish = read(&folder, &name);
         // Gone before it is done: never twice.
-        if fs::remove_file(&file).is_err() {
+        if unlinkat(&folder, &name, AtFlags::empty()).is_err() {
             env.logger
                 .warn("A wish of the cockpit cannot be removed; it is not done.");
             continue;
@@ -367,6 +408,30 @@ mod tests {
             ]
         );
         assert_eq!(b.notify.sent().len(), 3);
+    }
+
+    #[test]
+    fn a_linked_folder_of_wishes_is_left_alone() {
+        let b = Bench::new();
+        b.write("etc/passwd", "root");
+        b.write("etc/1", r#"{"what":"pause","minutes":60}"#);
+        fs::create_dir_all(b.paths.root().join("run/axiom-gate")).unwrap();
+        std::os::unix::fs::symlink(b.paths.root().join("etc"), dir(&b.paths)).unwrap();
+        assert!(!pending(&b.paths));
+        assert!(waiting(&b.paths).is_none());
+    }
+
+    #[test]
+    fn only_what_is_named_like_a_wish_is_touched() {
+        let b = Bench::new();
+        b.write("run/axiom-gate/wish/passwd", "root");
+        b.write("outside", r#"{"what":"pause","minutes":60}"#);
+        std::os::unix::fs::symlink(b.paths.root().join("outside"), dir(&b.paths).join("1"))
+            .unwrap();
+        let (folder, names) = waiting(&b.paths).unwrap();
+        assert_eq!(names, [CString::new("1").unwrap()]);
+        assert!(read(&folder, &names[0]).is_none());
+        assert!(dir(&b.paths).join("passwd").exists());
     }
 
     #[test]
