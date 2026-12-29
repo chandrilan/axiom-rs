@@ -8,6 +8,7 @@ pub mod conf;
 pub mod once;
 pub mod state;
 pub mod status;
+pub mod unanswered;
 
 use crate::defer;
 use crate::error::{Error, Result};
@@ -498,12 +499,18 @@ impl Tick<'_> {
         let Ok(held) = lock.inheritable() else {
             return false;
         };
-        let mut env = vec![("AXIOM_TICK_JOB", job.name.as_str())];
+        let mut env = vec![(unanswered::JOB_VAR, job.name.as_str())];
         if new_slot {
             env.push(("AXIOM_TICK_NEW_SLOT", "1"));
         }
         let command: Vec<&str> = job.command.iter().map(String::as_str).collect();
-        self.spawner.spawn(exe, &env, &command, Some(held))
+        // Noted first: the job may answer before this process goes on.
+        let noted = unanswered::expect(self.paths, &job.name, self.now);
+        let started = self.spawner.spawn(exe, &env, &command, Some(held));
+        if !started && noted {
+            unanswered::answered(self.paths, &job.name);
+        }
+        started
     }
 
     /// Starts the run that `schedule JOB once` moved to now (V-420).

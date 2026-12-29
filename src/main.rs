@@ -37,6 +37,10 @@ fn main() -> ExitCode {
     // Everything AXIOM creates is private by default.
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let paths = Paths::system().with_configured_mounts();
+    // The first thing a job of the tick does: say that it runs (V-548).
+    if let Ok(job) = std::env::var(axiom::tick::unanswered::JOB_VAR) {
+        axiom::tick::unanswered::answered(&paths, &job);
+    }
     axiom::output::begin(&args, &paths);
     let code = axiom::cli::run(
         &args,

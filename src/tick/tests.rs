@@ -824,6 +824,28 @@ fn a_tick_that_cannot_read_the_state_starts_nothing_and_keeps_the_file() {
 }
 
 #[test]
+fn a_start_is_noted_until_the_job_answers_and_the_oldest_stays() {
+    let rig = rig();
+    let waits = || unanswered::since(&rig.bench.paths, "probe");
+    rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
+    rig.run("2026-12-10T03:05:30Z", Mode::Run).unwrap();
+    assert_eq!(waits(), Some(at("2026-12-10T03:05:30Z")));
+    rig.run("2026-12-10T03:10:30Z", Mode::Run).unwrap();
+    assert_eq!(waits(), Some(at("2026-12-10T03:05:30Z")));
+    unanswered::answered(&rig.bench.paths, "probe");
+    assert_eq!(waits(), None);
+}
+
+#[test]
+fn a_start_that_failed_waits_for_no_answer() {
+    let mut rig = rig();
+    rig.bench.write(STATE_DIR, &state_with(&[BEFORE_THE_SLOT]));
+    rig.spawner.fail = true;
+    rig.run("2026-12-10T03:00:30Z", Mode::Run).unwrap();
+    assert_eq!(unanswered::since(&rig.bench.paths, "nightly"), None);
+}
+
+#[test]
 fn a_failed_start_is_tried_again_within_the_catch_up_window() {
     let mut rig = rig();
     rig.bench.write(STATE_DIR, &state_with(&[BEFORE_THE_SLOT]));

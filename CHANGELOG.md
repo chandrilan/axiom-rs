@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
+- **Monitor:** an alert when the tick started a job that never ran, with the last line of `cron.log` (V-548).
 - **Uptime** (V-554): every page of the cockpit says in its head, with a green dot, how long the server has been running.
 - **Older requests in the live view** (V-551): scrolling up loads what came before, "Older" does the same, and a date and time jumps there. While you read further up, new lines only wait.
 - **Looking back on the resources page** (V-552): 1 h to 7 d page back with ‹ › or start at a chosen day; a line says how much is shown, from when to when. Needs the second lock.

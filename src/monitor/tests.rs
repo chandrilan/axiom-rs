@@ -537,6 +537,7 @@ fn the_real_server_is_healthy_and_yields_the_known_checks() {
             && *k != "backup:coverage"
             && *k != "btrfs:list"
             && !k.starts_with("trend:")
+            && !k.starts_with("unanswered:")
     });
     let dry = fixture("axiom-monitor-dry");
     let expected: Vec<&str> = dry
@@ -974,6 +975,27 @@ fn tick_problems_and_missing_status() {
     std::fs::remove_file(b.dir.path().join("run/axiom/tick-status")).unwrap();
     let results = run_checks(&b, false);
     assert!(detail(&results, "tick:heartbeat").starts_with("the tick has not run since the boot"));
+}
+
+/// The incident of 2026-12-27: started by the schedule, never run.
+#[test]
+fn a_start_that_no_job_answered_is_reported_with_the_cron_line() {
+    let b = server();
+    let note = |age: i64| b.write("run/axiom/unanswered-nightly", &format!("{}\n", NOW - age));
+    b.write(
+        "var/log/axiom/cron.log",
+        "Failed to start transient scope unit: Unit axiom-job-nightly.scope was already loaded.\n\n",
+    );
+    note(60);
+    assert!(find(&run_checks(&b, false), "unanswered:nightly").ok);
+    note(900);
+    let results = run_checks(&b, false);
+    let detail = detail(&results, "unanswered:nightly");
+    assert!(
+        detail.starts_with("the tick started nightly at "),
+        "{detail}"
+    );
+    assert!(detail.ends_with("was already loaded."), "{detail}");
 }
 
 #[test]
