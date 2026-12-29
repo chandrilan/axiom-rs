@@ -275,7 +275,8 @@ impl Runner for Sim {
                 self.updated
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let fails = self.plan.lock().unwrap().update_fails;
-                Ok(Output::exited(i32::from(fails), "", ""))
+                let why = if fails { UPDATE_REFUSED } else { "" };
+                Ok(Output::exited(i32::from(fails), "", why))
             }
             ("ssh", args)
                 if args
@@ -1035,6 +1036,10 @@ fn a_newer_server_makes_the_pi_update_itself_once() {
     assert_eq!(updates(), 1);
 }
 
+/// What `self-update` says when it refuses, on stderr.
+const UPDATE_REFUSED: &str =
+    "axiom: ERROR: A nightly run is active; the binary is not replaced during the night.\n";
+
 #[test]
 fn a_failed_update_is_tried_hourly_reported_and_its_setup_finished_later() {
     let rig = rig();
@@ -1053,6 +1058,11 @@ fn a_failed_update_is_tried_hourly_reported_and_its_setup_finished_later() {
         (updates(), alerts()),
         (3, 1),
         "reported from the third try on"
+    );
+    let told = format!("{:?}", rig.sent.lock().unwrap()[0]);
+    assert!(
+        told.contains("It said: axiom: ERROR: A nightly run"),
+        "{told}"
     );
     // The new version is there, but its setup did not get through.
     let note = rig.sim.root.join("var/lib/offsite-pull/self-update");

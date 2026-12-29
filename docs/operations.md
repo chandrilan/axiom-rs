@@ -465,6 +465,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | A pull breaks off after a long time (Pi: "Timeout, server … not responding") | Many routers disconnect briefly once a day and cut long transfers. Nothing to do: the next start continues after at most 5 minutes; it is reported once the pulls fail for half an hour. If it happens often: `/var/lib/offsite-pull/evidence` on the Pi, the router's log |
 | "Offsite transfer refused: … is missing" or "has too broad permissions" | AXIOM creates missing export directories and releases mounts left over from a killed session by itself; if the message stays, it names the real fault (owner, mode, file instead of directory). By hand: `sudo umount /srv/axiom-offsite-export/<directory>` |
 | Nightly report "The Pi runs AXIOM …, update the older one" | Update the older machine; the Pi names its version at every start, so the hint is gone after a few minutes |
+| The Pi stays on an old version although the server is newer | `sudo cat /var/lib/offsite-pull/self-update` there (version, time, tries) and the line "the update did not happen" in the log, with what the update said (up to 0.47.0 without that: `sudo axiom self-update --version V` shows it) |
 
 **Monitor, schedule and configuration**
 

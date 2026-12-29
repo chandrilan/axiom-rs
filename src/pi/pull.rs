@@ -542,18 +542,26 @@ impl Pi<'_> {
             ));
             &["self-update", "--version", &version]
         };
-        if self
-            .run("axiom", args, 900)
-            .is_some_and(|out| out.success())
-        {
+        let answer = self.run("axiom", args, 900);
+        if answer.as_ref().is_some_and(crate::exec::Output::success) {
             // Kept, so it is not run again at the next start.
             let _ = std::fs::write(&file, format!("{target} {now} 0 done\n"));
             return;
         }
-        (self.say)("offsite-pull: the update did not happen; it is tried again in an hour.");
+        // Its last line says why; without it nobody can tell from here.
+        let why = answer.map(|out| out.combined()).unwrap_or_default();
+        let why = why
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("it did not answer");
+        (self.say)(&format!(
+            "offsite-pull: the update did not happen; it is tried again in an hour. It said: {why}"
+        ));
         if tries >= UPDATE_WARN && (tries - UPDATE_WARN) % 24 == 0 {
             let message = format!(
-                "⚠️ AXIOM update of the Pi FAILED\nThe server runs {version}; {tries} tries did not bring this machine there.\nNext: tried again every hour; look with 'sudo axiom self-update --version {version}'."
+                "⚠️ AXIOM update of the Pi FAILED\nThe server runs {version}; {tries} tries did not bring this machine there.\nIt said: {why}\nNext: tried again every hour; look with 'sudo axiom self-update --version {version}'."
             );
             self.deliver(&message, "update-undelivered", 1);
         }
