@@ -314,7 +314,7 @@ const wires = () => {
   }));
   paint();
 };
-const STEPS = { recovery: 'Put right what was left', pull: 'Fetch new images', backup: 'Backup', 'aio-backup': 'Backup of Nextcloud', snapshot: 'Snapshot', timeshift: 'Snapshot of the system', updates: 'Updates', apps: 'Nextcloud apps', reboot: 'Restart if needed', offsite: 'The Pi fetches the copy' };
+const STEPS = { recovery: 'Put right what was left', pull: 'Pull images', backup: 'Backup', 'aio-backup': 'Borg backup of Nextcloud', snapshot: 'System snapshot (Btrfs)', timeshift: 'System snapshot (Btrfs)', updates: 'System and container updates', apps: 'Nextcloud apps', reboot: 'Restart if needed', offsite: 'Second copy to the Pi (rsync)', offline: 'Services offline' };
 AX.STEPS = STEPS;
 const stepName = x => tr(STEPS[x.name] || x.name);
 const paint = () => {
@@ -540,34 +540,69 @@ const conclusions = () => {
 // ---- nights
 let runs = [], chosen = null;
 const choose = start => { chosen = start === runs.at(-1)?.start ? null : start; nights() };
+// V-550: the steps of a night, "snapshot" also under its old name.
+const MAIN = ['pull', 'backup', 'snapshot', 'updates', 'reboot', 'offsite'];
+const PHASES = { 'stopping-services': 'Stop services', 'aio-preflight': 'Nextcloud: fetch images, check', 'aio-stop': 'Stop Nextcloud', snapshots: 'Btrfs snapshots', 'starting-services': 'Start services', 'aio-update': 'Nextcloud: update and start', 'borg-create': 'Borg: create archives', sync: 'Write to disk', 'borg-prune': 'Borg prune', 'borg-compact': 'Borg compact', 'final-sync': 'Write to disk', 'apt-refresh': 'apt: fetch lists', 'apt-security': 'apt: security updates', 'apt-install': 'apt: install', 'apt-cleanup': 'apt: clean up', 'docker-stop': 'Docker update: stop everything', 'docker-install': 'Docker update: install', 'docker-restore': 'Docker update: start again', 'containers-up': 'Start containers with new images', 'containers-check': 'Check containers', 'containers-rollback': 'Go back to the old images', crowdsec: 'CrowdSec', 'image-prune': 'Remove old images', healthchecks: 'Health checks' };
+// From the first service that stops to the last that is back.
+const offline = step => {
+  const within = (D.stops || []).filter(x => x[0] >= step.start && x[0] <= step.end);
+  const from = within.find(x => x[1] === 'stop')?.[0], to = within.filter(x => x[1] === 'start').at(-1)?.[0];
+  return from !== undefined && to > from ? [from, to] : null;
+};
+// The phases between two moments, each until the next one.
+const phasesIn = (from, to) => { const l = (D.phases || []).filter(x => x[0] >= from && x[0] <= to); return l.map((x, i) => ({ name: PHASES[x[1]], start: x[0], end: l[i + 1]?.[0] ?? to })).filter(x => x.name && x.end > x.start) };
+const rowsOf = step => {
+  const row = (name, start, end, subs) => ({ name, status: step.status, start, end, subs: subs ?? phasesIn(start, end) });
+  const away = step.name === 'backup' && offline(step);
+  if (!away) return [row(STEPS[step.name] || step.name, step.start, step.end)];
+  const [from, to] = away, back = (D.phases || []).find(x => x[1] === 'aio-update' && x[0] >= from && x[0] <= step.end), up = back ? Math.max(to, (D.phases || []).find(x => x[0] > back[0])?.[0] ?? to) : to;
+  const prune = (D.phases || []).find(x => x[1] === 'borg-prune' && x[0] >= up && x[0] <= step.end)?.[0];
+  return [row('Services offline: stop, snapshots, start', from, up), row('Borg backup', up, prune ?? step.end), ...(prune ? [row('Borg prune and compact', prune, step.end)] : [])].filter(x => x.end > x.start);
+};
 const nights = () => {
-  const m = new Map(); for (const [run, name, status, a, b] of D.nights) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name, status, start: a, end: b }) }
+  const m = new Map(); for (const [run, name, status, a, b] of D.nights) { if (!m.has(run)) m.set(run, { steps: [] }); m.get(run).steps.push({ name: name === 'timeshift' ? 'snapshot' : name, status, start: a, end: b }) }
   runs = [...m.values()].map(r => ({ ...r, start: Math.min(...r.steps.map(x => x.start)), end: Math.max(...r.steps.map(x => x.end)) })).sort((a, b) => a.start - b.start);
+  // The Pi comes after the night; its fetch belongs to the picture of it.
+  for (const r of runs) {
+    const fetches = (D.fetches || []).filter(f => f[1] > r.start && f[0] < r.end + 21600);
+    if (fetches.length) r.steps.push({ name: 'offsite', status: 0, start: fetches[0][0], end: Math.max(...fetches.map(f => f[1])), apart: fetches });
+  }
   if (!runs.some(r => r.start === chosen)) chosen = null;
   night = runs.find(r => r.start === chosen) || runs.at(-1) || null;
   if (night) {
-    // The Pi comes after the night; its fetch belongs to the picture of it.
-    const fetches = (D.fetches || []).filter(f => f[1] > night.start && f[0] < night.end + 21600).map(f => ({ name: 'offsite', status: 0, start: f[0], end: f[1] }));
-    night.parts = [...night.steps, ...fetches].filter(x => x.end > x.start); night.until = Math.max(night.end, ...fetches.map(f => f.end));
+    night.parts = night.steps.flatMap(x => x.apart ? x.apart.map(f => ({ name: STEPS.offsite, status: 0, start: f[0], end: f[1], subs: [] })) : rowsOf(x)).filter(x => x.end > x.start);
+    night.until = Math.max(night.end, ...night.parts.map(x => x.end));
   }
   if (!night) { $('nh').textContent = tr('No night yet'); return }
-  const took = night.end - night.start, mid = middle(runs.map(r => r.end - r.start));
-  $('nh').textContent = tr`The night of ${date(night.start)} took ${long(took)}`;
+  const took = night.end - night.start, mid = middle(runs.map(r => r.end - r.start)), away = night.parts.find(x => x.name.startsWith('Services offline'));
+  $('nh').textContent = tr`The night of ${date(night.start)} took ${long(took)}` + (away ? ', ' + tr`services offline ${long(away.end - away.start)}` : '');
   $('ncap').textContent = runs.length > 4 ? tr`Usual are ${long(mid)}.` + ' ' + tr(took > mid * 1.5 ? 'This one was clearly longer.' : 'This one was as usual.') : '';
   bars(); durations();
-  const names = []; for (const r of runs) for (const x of r.steps) if (!names.includes(x.name)) names.push(x.name);
-  const show = runs.slice(-30);
-  put('strip', names.map(n => h('div', { class: 'sr' }, h('span', {}, n), h('div', { class: 'cells' }, show.map((r, i) => { const x = r.steps.find(y => y.name === n); return h('button', { class: x ? (x.status ? 'bad' : '') : 'none', 'data-c': i, 'data-k': 'c:' + n + i, 'aria-label': `${date(r.start)}, ${n}: ${tr(x ? (x.status ? 'failed' : 'good') : 'not run')}` }) })))));
+  const show = runs.slice(-30), all = [...new Set(runs.flatMap(r => r.steps.map(x => x.name)))];
+  const line = (n, rare) => h('div', { class: 'sr' }, h('span', {}, tr(STEPS[n] || n)), h('div', { class: 'cells' }, show.map((r, i) => { const x = r.steps.find(y => y.name === n); return h('button', { class: x ? (x.status ? 'bad' : '') : rare ? 'off' : 'none', 'data-c': i, 'data-k': 'c:' + n + i, 'aria-label': `${date(r.start)}, ${tr(STEPS[n] || n)}: ${tr(x ? (x.status ? 'failed' : 'good') : 'not run')}` }) })));
+  // What runs only when needed, or no longer does, stands apart and leaves
+  // no gaps that look like something missing.
+  const rare = all.filter(n => !MAIN.includes(n));
+  put('strip', MAIN.filter(n => all.includes(n)).map(n => line(n)), rare.length && h('details', { open: rareOpen, on: { toggle: e => { rareOpen = e.target.open } } }, h('summary', { 'data-k': 'rare' }, tr('Only when needed, or in earlier versions')), rare.map(n => line(n, true))));
 };
+let rareOpen = false;
 const durations = () => {
-  const names = [...new Set(runs.flatMap(r => r.steps.map(x => x.name)))];
+  // Only what still runs; the standstill as a line of its own.
+  const lately = new Set(runs.slice(-7).flatMap(r => r.steps.map(x => x.name))), names = ['offline', ...MAIN.filter(n => lately.has(n))];
+  const of = (r, n) => n !== 'offline' ? r.steps.filter(x => x.name === n && !x.status) : r.steps.filter(x => x.name === 'backup' && !x.status).map(x => offline(x)).filter(Boolean).map(([start, end]) => ({ start, end }));
   put('durs', names.map(n => {
-    const v = runs.map(r => r.steps.filter(x => x.name === n && !x.status)).filter(l => l.length).map(l => sum(l, x => x.end - x.start)); if (v.length < 2) return null;
+    const v = runs.map(r => of(r, n)).filter(l => l.length).map(l => sum(l, x => x.end - x.start)); if (v.length < 2) return null;
     const mid = middle(v), l = v.at(-1), slow = v.length > 9 && middle(v.slice(-5)) > middle(v.slice(0, -5)) * 1.3 && mid > 30;
-    return h('div', { class: 'dr' }, h('b', {}, n), spark(v, 220, 34, slow ? 'var(--warn)' : null), h('span', {}, long(l)), h('small', { class: slow ? 'new' : 'dim' }, slow ? tr`gets longer, usual were ${long(middle(v.slice(0, -5)))}` : tr`usual ${long(mid)}`));
+    return h('div', { class: 'dr' }, h('b', {}, tr(STEPS[n] || n)), spark(v, 220, 34, slow ? 'var(--warn)' : null), h('span', {}, long(l)), h('small', { class: slow ? 'new' : 'dim' }, slow ? tr`gets longer, usual were ${long(middle(v.slice(0, -5)))}` : tr`usual ${long(mid)}`));
   }));
 };
-const bars = () => { const t = Math.max(1, night.until - night.start); put('nrows', night.parts.map(x => h('div', { class: 'nr' }, h('span', {}, stepName(x)), h('div', { class: 'track' }, h('i', { class: x.status ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, x.status ? 'failed' : long(x.end - x.start))))) };
+// A row with its parts opens; the times of each stand at the pointer too.
+const openRows = new Set();
+const bars = () => {
+  const t = Math.max(1, night.until - night.start);
+  const line = (x, of, part) => h(part ? 'div' : 'span', { class: 'nr' + (part ? ' part' : ''), title: `${clock(x.start)} – ${clock(x.end)}, ${long(x.end - x.start)}` }, h('span', {}, part ? tr(x.name) : stepName(x)), h('span', { class: 'track' }, h('i', { class: of.status ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, of.status ? 'failed' : long(x.end - x.start)));
+  put('nrows', night.parts.map(x => !x.subs?.length ? h('div', {}, line(x, x)) : h('details', { open: openRows.has(x.name), on: { toggle: e => e.target.open ? openRows.add(x.name) : openRows.delete(x.name) } }, h('summary', { 'data-k': 'n:' + x.name }, line(x, x)), x.subs.map(p => line(p, x, true)))));
+};
 // ---- storage, machine, values
 const unfolded = new Set(), picked = new Map();
 // One colour for each way, in the curves and the forecast lines.
@@ -744,7 +779,7 @@ document.addEventListener('click', e => {
   else if (d.w) { if (d.w === 'clear') F = {}; else if (d.w === 'cockpit') { cockpit = !cockpit; keep('axiom-cockpit', cockpit ? '1' : ''); if (!cockpit) { if (F.s === 'cockpit') F = {}; if (svc === 'cockpit') svc = '' } for (const f of extra.cockpit || []) f(); history_() } else if (d.w === 'hide') { hide = !hide; keep('axiom-hide', hide ? '1' : ''); if (hide && F.src === 'server') F = {} } else win = d.w; traffic() }
   else if (d.f) { const i = d.f.indexOf(':'), k = d.f.slice(0, i), v = d.f.slice(i + 1); F = { ...F, [k]: F[k] === v ? '' : v, ip: '' }; traffic() }
   else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }
-  else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; choose(r.start); document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${x.name} failed (exit ${x.status})` : `${x.name} ${long(x.end - x.start)}`).join(', ') + '.' }
+  else if (d.c !== undefined) { const r = runs.slice(-30)[d.c]; choose(r.start); document.querySelectorAll('#strip .sel').forEach(x => x.classList.remove('sel')); document.querySelectorAll(`#strip [data-c="${d.c}"]`).forEach(x => x.classList.add('sel')); $('cell').textContent = `${date(r.start)}, ${clock(r.start)} – ${clock(r.end)}: ` + r.steps.map(x => x.status ? tr`${stepName(x)} failed (exit ${x.status})` : `${stepName(x)} ${long(x.end - x.start)}`).join(', ') + '.' }
 });
 document.addEventListener('fullscreenchange', () => { if (D) { tools(); scene?.restyle(); scene?.remeasure() } });
 const tool = k => {

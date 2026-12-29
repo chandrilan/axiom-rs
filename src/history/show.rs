@@ -221,6 +221,7 @@ pub(crate) fn describe(event: &Event) -> String {
             field("v")
         ),
         "svc" => format!("service   {} {}", field("n"), field("st")),
+        "phase" => format!("phase     {}", field("p")),
         "arc" => format!(
             "archive   {}: {} bytes, {} new, after {}s",
             optional("n", "all"),
@@ -325,6 +326,8 @@ pub fn show(
     let events: Vec<_> = events
         .into_iter()
         .filter(|e| wanted.len() < 2 || wanted.contains(&e.kind.as_str()))
+        // The phases of the runs only on request: they would drown the rest.
+        .filter(|e| e.kind != "phase" || wanted.contains(&"phase"))
         .collect();
     let mut shown = 0;
     for event in &events {

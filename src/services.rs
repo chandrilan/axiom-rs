@@ -307,6 +307,7 @@ impl<'a> Managed<'a> {
     }
 
     fn phase(&self, phase: &str) {
+        crate::history::phase(self.env, (self.clock)(), phase);
         let run_id = self.env.logger.run_id().as_str();
         if let Err(error) = self.state.set_phase(run_id, phase) {
             self.env.logger.warn(&format!(
