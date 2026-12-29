@@ -11,9 +11,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | approved |
 | V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule left in the disk forecast (the chosen half-life, the disk swap) on and off; a rule that does not make it better is removed. | The replay has to judge against the raw growth. | approved |
-| V-634 | Other behaviour | Web | The first page after opening takes the comparisons, slowest and failed paths from the last build, however old; the next run renews them. | They are older than their 5 minutes whenever nobody looked, so exactly the run somebody waits for works them out again (0.15 s of 400,000 invented requests). | approved |
 
 ## Later
 
@@ -25,6 +23,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-625 | Monitor | Read certificates once a day instead of at every monitor run. | Operator 2026-12-29: only if simple. It needs a state file written by parallel checks and would see a replaced certificate later, for a few connections saved. |
+| V-634 | Web | The first page after opening shows comparisons, slowest and failed paths from the last build, however old. | Operator 2026-12-29: only without a drawback. It would show old numbers as current ones, for 0.15 s. |
 | V-349 | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. |
 | V-408 | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | Operator 2026-12-26: a release does not wait for the disk tests. |
 | V-592 | Storage | Remove Theil-Sen from the disk forecast. | Operator 2026-12-29: keep it, to see over time whether it ever comes closer. |
