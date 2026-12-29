@@ -32,6 +32,21 @@ const PS_LIMIT: Duration = Duration::from_secs(30);
 const HUB_PAUSE: Duration = Duration::from_mins(1);
 const SETTLE_ROUNDS: u32 = 12;
 const SETTLE_DELAY: Duration = Duration::from_secs(15);
+
+/// The pause between two rounds. The scenarios with real programs
+/// (`scripts/real-tests.sh`) shorten it through `AXIOM_SETTLE_SECONDS`: they
+/// wait several times for images that are broken on purpose. It can only get
+/// shorter; the rounds and what counts as working stay.
+fn settle_delay(chosen: Option<&str>) -> Duration {
+    chosen
+        .and_then(|seconds| seconds.parse().ok())
+        .filter(|seconds| (1..SETTLE_DELAY.as_secs()).contains(seconds))
+        .map_or(SETTLE_DELAY, Duration::from_secs)
+}
+
+fn settle_pause() -> Duration {
+    settle_delay(std::env::var("AXIOM_SETTLE_SECONDS").ok().as_deref())
+}
 /// A pull older than this belongs to an earlier night.
 const PENDING_MAX_AGE: i64 = 30 * 3600;
 const CONFIG_FILES: &str = "com.docker.compose.project.config_files";
@@ -430,7 +445,7 @@ pub(crate) fn report_not_staying_up(env: &Env<'_>, files: &[String], sleep: &dyn
         names = verdict.bad;
         names.extend(verdict.starting);
         if round < SETTLE_ROUNDS {
-            sleep(SETTLE_DELAY);
+            sleep(settle_pause());
         }
     }
     let list = names.join(" ");
@@ -651,9 +666,9 @@ impl Updates<'_> {
                 self.env.logger.info(&format!(
                     "{} container(s) not ready yet (round {round} of {SETTLE_ROUNDS}); checking again in {}s.",
                     last.bad.len() + last.starting.len(),
-                    SETTLE_DELAY.as_secs()
+                    settle_pause().as_secs()
                 ));
-                (self.sleep)(SETTLE_DELAY);
+                (self.sleep)(settle_pause());
             }
         }
         let mut names = last.bad;
@@ -840,6 +855,16 @@ fn or_none(names: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_pause_between_rounds_can_only_get_shorter() {
+        use std::time::Duration;
+        let of = |chosen| super::settle_delay(chosen);
+        assert_eq!(of(Some("3")), Duration::from_secs(3));
+        for other in [None, Some("0"), Some("15"), Some("600"), Some("x")] {
+            assert_eq!(of(other), super::SETTLE_DELAY);
+        }
+    }
+
     use super::*;
 
     fn files(list: &[&str]) -> Vec<String> {

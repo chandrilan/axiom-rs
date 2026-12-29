@@ -24,6 +24,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Internal
 
+- The scenarios with real programs wait less for the images that are broken on purpose.
 - **Schedule:** an idle tick reads `config.toml` less often (V-557).
 
 ## 0.42.0 (2026-12-29)

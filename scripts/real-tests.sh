@@ -248,6 +248,9 @@ rm -f /var/lib/axiom/last-successful-aio-backup
 docker rm -f nextcloud-aio-mastercontainer nextcloud-aio-nextcloud nextcloud-aio-apache nextcloud-aio-database >/dev/null
 
 # --- 3 ------------------------------------------------------------------------
+# The waits for the broken images below are most of the run: shorter pauses
+# between the rounds, the same rounds and the same rules.
+export AXIOM_SETTLE_SECONDS=3
 say "3. A new image that does not start is put back"
 build two '["sh","-c","exit 1"]'
 check "the pull succeeds" run pull axiom updates pull || show pull
@@ -277,7 +280,7 @@ say "3c. A new image that crashes after a while is put back"
 build late '["sh","-c","sleep 15; exit 1"]'
 check "the pull succeeds" run pull3c axiom updates pull || show pull3c
 check "the backup of the night succeeds" run backup3c axiom backup run || show backup3c
-sleep 90
+sleep 60
 systemctl reset-failed
 printf '  restarts so far: %s\n' "$(docker inspect -f '{{.RestartCount}}' web)"
 check "the update run ends as failed" no run update3c axiom updates run --only containers
