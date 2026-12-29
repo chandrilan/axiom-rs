@@ -33,7 +33,13 @@ AXIOM turns the routine operations of a Debian server into one disciplined, veri
 - **Lean by design.** One binary for x86_64 and aarch64, no interpreter, no agent stack.
 
 > [!IMPORTANT]
-> AXIOM was built for **one** installation and is not generalized for arbitrary environments. It is published as is, without support or compatibility guarantees. It runs as root, restarts services and machines and deletes expired backups: review it and use `--dry-run` before relying on it.
+> **A personal project, not a product.** AXIOM is tailored to one specific installation and is not generalized for other environments. It is public so that others can read it and borrow ideas, and it comes with no promises:
+>
+> - **No stability guarantee.** Behaviour, commands, configuration and state formats may change in breaking ways at any time, whenever the author's own setup calls for it, without notice period or compatibility layer.
+> - **Bugs are to be expected.** It is tested for the author's machines, not for yours.
+> - **No support and no roadmap.** There is no commitment to answer issues, fix bugs, accept contributions, implement requested features or take other users' needs into account.
+>
+> AXIOM runs as root, restarts services and machines and deletes expired backups. Review the code and try `--dry-run` before relying on it, and use it entirely at your own risk. If you need something it does not do, fork it.
 
 ## Scope
 
