@@ -207,6 +207,13 @@ pub struct SystemSteps {
     pub debug: bool,
 }
 
+/// What the message of the night said.
+struct Report {
+    status: Status,
+    text: String,
+    points: usize,
+}
+
 impl Steps for SystemSteps {
     fn run(&self, args: &[&str], env: &[(String, String)], limit: Option<Duration>) -> i32 {
         let Ok(program) = std::env::current_exe() else {
@@ -727,7 +734,6 @@ impl Nightly<'_> {
     ///
     /// # Errors
     /// Another nightly run is active, or the lock cannot be taken.
-    #[allow(clippy::too_many_lines)]
     pub fn run(&self) -> Result<Status> {
         let started = self.now();
         // Only one nightly run at a time. The probe of `Locks::is_held`
@@ -747,7 +753,6 @@ impl Nightly<'_> {
         self.reporter().step(true);
         alerts::flush(self.paths, self.notify, self.logger);
         self.wait_for_maintenance()?;
-        let mut results = Vec::new();
         // One message per night: the steps record facts and collect their
         // routine messages here.
         let facts_file = if let Ok(file) = FactsFile::create(self.paths) {
@@ -775,6 +780,42 @@ impl Nightly<'_> {
         self.logger.info("Nightly run started.");
         // V-013: the version of the binary, once per night.
         self.event("ver", &[("v", json!(crate::version()))]);
+        let (results, reboot_from) = self.run_steps(&base_env, started);
+        let duration = self.since(started);
+        let night = self.report(&results, &facts_text(), started, reboot_from);
+        let Report {
+            status,
+            text,
+            points,
+        } = night;
+        alerts::clear(self.paths);
+        if status != Status::Ok || points > 0 {
+            // Their messages could not wait; the copy is told when it is there.
+            let _ = self.reporter().keep(None);
+        }
+        if state::write(self.paths, self.now(), status.as_str(), duration, &text).is_err() {
+            self.logger.warn("Could not record the nightly result.");
+        }
+        self.event(
+            "run",
+            &[
+                ("run", json!(self.logger.run_id().as_str())),
+                ("st", json!(status.as_str())),
+                ("d", json!(duration)),
+                ("n", json!(results.len())),
+            ],
+        );
+        // Last, so that the archive never delays a step.
+        (self.after)();
+        self.logger
+            .info(&format!("Nightly run finished: {}.", status.as_str()));
+        Ok(status)
+    }
+
+    /// The steps of the night in their order, and since when the reboot
+    /// step ran.
+    fn run_steps(&self, base_env: &[(String, String)], started: i64) -> (Vec<StepResult>, i64) {
+        let mut results = Vec::new();
         let mut reboot_from = self.now();
         let wanted_steps = STEPS.iter().filter(|def| self.wanted(def)).count();
         let mut position = 0;
@@ -802,7 +843,7 @@ impl Nightly<'_> {
             if def.name == "reboot" {
                 // The summary travels with the reboot marker and is sent
                 // after the verified restart.
-                let mut reboot_env = base_env.clone();
+                let mut reboot_env = base_env.to_vec();
                 reboot_env.push((
                     "AXIOM_NIGHTLY_SUMMARY".to_owned(),
                     format!("Nightly run: {}", summarize(&results).text),
@@ -823,7 +864,7 @@ impl Nightly<'_> {
                 def.name,
                 place(),
                 def.args,
-                &base_env,
+                base_env,
                 def.limit,
             );
             if def.name == "snapshot"
@@ -832,19 +873,49 @@ impl Nightly<'_> {
                 self.snapshot_alert(last);
             }
         }
+        (results, reboot_from)
+    }
 
-        let summary = summarize(&results);
-        let duration = self.since(started);
-        let duration_text = format!("took {}", crate::timefmt::duration(duration));
+    /// The message of a night that needs somebody, as an alert.
+    fn alert_night(
+        &self,
+        title: &str,
+        facts: &str,
+        outcome: Outcome,
+        text: &str,
+        duration_text: &str,
+        failed: u32,
+    ) {
+        let (body, html) = self.message(facts, outcome, text, duration_text, failed, None);
+        self.notify
+            .notify(Level::Alert(Why::DataAtRisk), title, &body, html.as_deref());
+    }
+
+    /// The first line of the message of the night.
+    fn night_text(&self, duration: u64, steps: &str) -> String {
         let mut text = format!(
-            "Nightly run took {}. {}",
-            crate::timefmt::duration(duration),
-            summary.text
+            "Nightly run took {}. {steps}",
+            crate::timefmt::duration(duration)
         );
         if let Some(note) = crate::offsite::pi_version_note(self.paths) {
             text.push(' ');
             text.push_str(&note);
         }
+        text
+    }
+
+    /// Sends the message of the night.
+    fn report(
+        &self,
+        results: &[StepResult],
+        facts: &str,
+        started: i64,
+        reboot_from: i64,
+    ) -> Report {
+        let summary = summarize(results);
+        let duration = self.since(started);
+        let duration_text = format!("took {}", crate::timefmt::duration(duration));
+        let mut text = self.night_text(duration, &summary.text);
         let status;
         // V-190: "pending" needs the reboot step to have ended with 0, that
         // is a confirmed `systemctl reboot`; a failed request that left its
@@ -854,13 +925,8 @@ impl Nightly<'_> {
             .any(|r| r.name == "reboot" && r.status == 0 && r.postponed == 0);
         let reboot_pending_now = reboot_confirmed && self.reboot_requested(reboot_from);
         // V-203: what the night left behind, whatever its steps said.
-        let end_findings = endstate::findings(
-            self.paths,
-            self.now(),
-            started,
-            &results,
-            reboot_pending_now,
-        );
+        let end_findings =
+            endstate::findings(self.paths, self.now(), started, results, reboot_pending_now);
         let attention = end_findings
             .iter()
             .map(|f| f.text.as_str())
@@ -892,19 +958,13 @@ impl Nightly<'_> {
                     text.push(' ');
                     text.push_str(&attention);
                 }
-                let (body, html) = self.message(
-                    &facts_text(),
+                self.alert_night(
+                    &title,
+                    facts,
                     Outcome::Failed,
                     &text,
                     &duration_text,
                     summary.failed,
-                    None,
-                );
-                self.notify.notify(
-                    Level::Alert(Why::DataAtRisk),
-                    &title,
-                    &body,
-                    html.as_deref(),
                 );
             }
         } else if summary.failed > 0 {
@@ -919,19 +979,13 @@ impl Nightly<'_> {
                 text.push(' ');
                 text.push_str(&attention);
             }
-            let (body, html) = self.message(
-                &facts_text(),
+            self.alert_night(
+                &title,
+                facts,
                 Outcome::Failed,
                 &text,
                 &duration_text,
                 summary.failed,
-                None,
-            );
-            self.notify.notify(
-                Level::Alert(Why::DataAtRisk),
-                &title,
-                &body,
-                html.as_deref(),
             );
         } else if !end_findings.is_empty() {
             // V-203: every step ended with 0, but the end state is not fine.
@@ -942,79 +996,28 @@ impl Nightly<'_> {
                 "AXIOM nightly run ended in a state that needs attention ({})",
                 end_findings.len()
             );
-            let (body, html) = self.message(
-                &facts_text(),
-                Outcome::Failed,
-                &text,
-                &duration_text,
-                0,
-                None,
-            );
-            self.notify.notify(
-                Level::Alert(Why::DataAtRisk),
-                &title,
-                &body,
-                html.as_deref(),
-            );
+            self.alert_night(&title, facts, Outcome::Failed, &text, &duration_text, 0);
         } else if points > 0 {
             status = Status::Ok;
-            let (body, html) = self.message(
-                &facts_text(),
-                Outcome::Warning,
-                &text,
-                &duration_text,
-                0,
-                None,
-            );
-            self.notify.notify(
-                Level::Alert(Why::DataAtRisk),
-                &format!("AXIOM nightly run completed, but needs attention ({points})"),
-                &body,
-                html.as_deref(),
-            );
-        } else if summary.warned > 0 {
+            let title = format!("AXIOM nightly run completed, but needs attention ({points})");
+            self.alert_night(&title, facts, Outcome::Warning, &text, &duration_text, 0);
+        } else {
             // A warning is not a failed night; the alert went out when the
             // step failed, so the night's message stays in the info room.
             status = Status::Ok;
-            self.good_message(
-                "AXIOM nightly run completed with a warning",
-                &facts_text(),
-                true,
-                &text,
-                &duration_text,
-            );
-        } else {
-            status = Status::Ok;
-            self.good_message(
-                "AXIOM nightly run completed",
-                &facts_text(),
-                false,
-                &text,
-                &duration_text,
-            );
+            let warned = summary.warned > 0;
+            let title = if warned {
+                "AXIOM nightly run completed with a warning"
+            } else {
+                "AXIOM nightly run completed"
+            };
+            self.good_message(title, facts, warned, &text, &duration_text);
         }
-        alerts::clear(self.paths);
-        if status != Status::Ok || points > 0 {
-            // Their messages could not wait; the copy is told when it is there.
-            let _ = self.reporter().keep(None);
+        Report {
+            status,
+            text,
+            points,
         }
-        if state::write(self.paths, self.now(), status.as_str(), duration, &text).is_err() {
-            self.logger.warn("Could not record the nightly result.");
-        }
-        self.event(
-            "run",
-            &[
-                ("run", json!(self.logger.run_id().as_str())),
-                ("st", json!(status.as_str())),
-                ("d", json!(duration)),
-                ("n", json!(results.len())),
-            ],
-        );
-        // Last, so that the archive never delays a step.
-        (self.after)();
-        self.logger
-            .info(&format!("Nightly run finished: {}.", status.as_str()));
-        Ok(status)
     }
 }
 
