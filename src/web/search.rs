@@ -84,6 +84,22 @@ pub fn export(env: &Env<'_>, store: &Store) -> Result<()> {
             write(&name, &pack::pack_fresh(store, day)?)?;
         }
     }
+    // The measurements of every day, for looking back (V-552): "m" is a
+    // whole day, "n" one that still gets values.
+    for (day, fresh) in pack::sample_days(store)?.into_iter().rev() {
+        let name = format!("{day}{}", if fresh { "n" } else { "m" });
+        let done = have.remove(&name).is_some_and(|at| {
+            !fresh || at >= day + DAY + LATE || (0..TODAY).contains(&(env.now - at))
+        });
+        if done {
+            continue;
+        }
+        if written == PER_RUN && !fresh {
+            continue;
+        }
+        written += usize::from(!fresh);
+        write(&name, &pack::sample_file(store, day)?)?;
+    }
     for name in have.keys() {
         fs::remove_file(dir.join(name))?;
     }
@@ -366,6 +382,8 @@ mod tests {
                 .unwrap()
                 .flatten()
                 .map(|e| e.file_name().into_string().unwrap())
+                // The files of the measurements have their own test.
+                .filter(|n| !n.ends_with(['m', 'n']))
                 .collect();
             names.sort();
             names

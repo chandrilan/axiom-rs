@@ -182,7 +182,18 @@ pub fn read(env: &Env<'_>, found: &Found) -> Value {
                 });
             }
             let there = fetched.and_then(|t| times.range(..=t).next_back());
+            // V-553: one empty or missing path keeps the whole service out of
+            // the confirmed ones; the page names it.
+            let empty: Vec<&String> = services
+                .iter()
+                .filter(|s| s.name == *name)
+                .flat_map(|s| &s.paths)
+                .filter(|p| {
+                    !crate::backup::holds_files(&env.paths.root().join(p.trim_start_matches('/')))
+                })
+                .collect();
             json!({
+                "empty": empty,
                 "name": name, "stack": stack, "borg": times.last(), "pi": there,
                 "nights": own.map_or_else(Vec::new, |found| shown(found)),
             })
@@ -341,6 +352,10 @@ mod tests {
         let seen = with(&b, |env| read(env, &Found::default()));
         assert_eq!(seen["speed"], json!([30, NOW - 50]));
         let list = seen["services"].as_array().unwrap();
+        // A service whose path is empty or missing is named with it (V-553).
+        let empty = |name: &str| list.iter().find(|s| s["name"] == name).unwrap()["empty"].clone();
+        assert_eq!(empty("new"), json!(["/srv/new"]));
+        assert_eq!(empty("blog"), json!([]));
         assert_eq!(list.len(), 3);
         assert_eq!(list[0]["name"], "blog");
         assert_eq!(list[0]["borg"], NOW - 50);

@@ -309,7 +309,7 @@ fn outermost(paths: &[String]) -> Vec<String> {
 
 /// Whether there is anything but folders at or below `path`; what cannot be
 /// looked into counts as something.
-fn holds_files(path: &Path) -> bool {
+pub(crate) fn holds_files(path: &Path) -> bool {
     let Ok(found) = std::fs::symlink_metadata(path) else {
         return false;
     };

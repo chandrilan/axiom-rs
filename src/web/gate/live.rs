@@ -173,6 +173,12 @@ impl Live {
         search::look(&self.place.join("search"), &Question::parse(&ask.query)).to_string()
     }
 
+    /// A window of past measurements as JSON.
+    pub fn past(&self, ask: &Ask) -> String {
+        let _one = self.looking.lock();
+        crate::web::resources::past(&self.place.join("search"), &ask.query).to_string()
+    }
+
     /// Serves a stream until the browser goes away, is locked, or an hour
     /// has passed. `open` tells whether the browser is still unlocked.
     pub fn stream(&self, ask: &Ask, out: &mut impl Write, open: &dyn Fn() -> bool) {

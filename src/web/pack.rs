@@ -147,7 +147,11 @@ fn pack_samples((times, lines): &Samples) -> Result<Vec<u8>> {
     press(&out)
 }
 
-fn unpack_samples(data: &[u8]) -> Result<Samples> {
+/// The measurements of a day as [`sample_file`] wrote them.
+///
+/// # Errors
+/// The data is not a packed day.
+pub fn unpack_samples(data: &[u8]) -> Result<Samples> {
     let raw = unpress(data)?;
     let mut from = Reader(&raw);
     let (mut times, mut last) = (Vec::new(), 0_i64);
@@ -321,6 +325,41 @@ fn days(store: &Store, sql: &str) -> Result<Vec<i64>> {
         .map_err(failed)?
         .collect::<rusqlite::Result<_>>()
         .map_err(failed)
+}
+
+/// The days with measurements, and whether rows of them are still to come.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn sample_days(store: &Store) -> Result<Vec<(i64, bool)>> {
+    let fresh = days(
+        store,
+        "WITH RECURSIVE d(day) AS (
+             SELECT MIN(t) / 86400 * 86400 FROM sample
+             UNION ALL
+             SELECT (SELECT MIN(t) FROM sample WHERE t >= day + 86400) / 86400 * 86400 FROM d
+             WHERE day IS NOT NULL)
+         SELECT day FROM d WHERE day IS NOT NULL",
+    )?;
+    let mut found: BTreeMap<i64, bool> = days(store, "SELECT day FROM pack WHERE kind = 'sample'")?
+        .into_iter()
+        .map(|day| (day, false))
+        .collect();
+    found.extend(fresh.into_iter().map(|day| (day, true)));
+    Ok(found.into_iter().collect())
+}
+
+/// The measurements of a day in the packed form, without storing it.
+///
+/// # Errors
+/// The database cannot be read.
+pub fn sample_file(store: &Store, day: i64) -> Result<Vec<u8>> {
+    let rows = rows_of_samples(store, day)?;
+    match packed(store, "sample", day)? {
+        Some(data) if rows.0.is_empty() => Ok(data),
+        Some(data) => pack_samples(&join(unpack_samples(&data)?, rows)),
+        None => pack_samples(&rows),
+    }
 }
 
 /// Up to this day the addresses of strangers are shortened.

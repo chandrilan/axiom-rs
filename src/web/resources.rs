@@ -9,6 +9,7 @@ use crate::error::Result;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
@@ -98,6 +99,79 @@ fn day_range(store: &Store, five: i64) -> Result<Value> {
         }
     }
     Ok(whole)
+}
+
+/// A window of the past (V-552) as the page shows a range, from the files of
+/// the days: `from` in seconds, `count` steps of `step` seconds.
+#[must_use]
+pub fn past(dir: &Path, query: &str) -> Value {
+    let number = |key: &str| {
+        query
+            .split('&')
+            .find_map(|p| p.strip_prefix(key)?.strip_prefix('='))
+            .and_then(|v| v.parse::<i64>().ok())
+    };
+    let (Some(from), Some(step @ (60 | 300 | 3600)), Some(count @ 1..=400)) =
+        (number("from"), number("step"), number("n"))
+    else {
+        return Value::Null;
+    };
+    let from = from.max(0) - from.max(0) % step;
+    let end = from.saturating_add(step * count);
+    let steps = usize::try_from(count).unwrap_or(0);
+    // Per key: sum, number and highest value of each step.
+    let mut lines: BTreeMap<String, Vec<(f64, u32, f64)>> = BTreeMap::new();
+    let mut day = from - from % DAY;
+    while day < end {
+        let read = ["n", "m"]
+            .iter()
+            .find_map(|kind| fs::read(dir.join(format!("{day}{kind}"))).ok())
+            .and_then(|data| super::pack::unpack_samples(&data).ok());
+        day += DAY;
+        let Some((times, of)) = read else { continue };
+        for (key, values) in of.iter().filter(|(key, _)| shown(key)) {
+            for (time, value) in times.iter().zip(values) {
+                let Some(value) = value.filter(|_| (from..end).contains(time)) else {
+                    continue;
+                };
+                let line = lines
+                    .entry(key.clone())
+                    .or_insert_with(|| vec![(0.0, 0, f64::MIN); steps]);
+                if let Some(at) = usize::try_from((time - from) / step)
+                    .ok()
+                    .and_then(|i| line.get_mut(i))
+                {
+                    *at = (at.0 + value, at.1 + 1, at.2.max(value));
+                }
+            }
+        }
+    }
+    let lines = lines
+        .into_iter()
+        .map(|(key, line)| {
+            let part = |pick: fn(&(f64, u32, f64)) -> f64| {
+                line.iter()
+                    .map(|at| {
+                        if at.1 == 0 {
+                            Value::Null
+                        } else {
+                            short(pick(at))
+                        }
+                    })
+                    .collect()
+            };
+            (key, (part(|at| at.0 / f64::from(at.1)), part(|at| at.2)))
+        })
+        .collect();
+    written(from, step, lines)
+}
+
+/// The keys [`LEFT_OUT`] lets through.
+fn shown(key: &str) -> bool {
+    !["conn:", "ops:", "cpu:", "mem:", "h."]
+        .iter()
+        .any(|p| key.starts_with(p))
+        && !["disk.busy", "disk.wait"].contains(&key)
 }
 
 fn written(start: i64, step: i64, lines: BTreeMap<String, (Vec<Value>, Vec<Value>)>) -> Value {
@@ -242,6 +316,16 @@ mod tests {
             )
             .unwrap();
         assert_eq!(day_range(&store, 900).unwrap(), whole(900));
+        // A window of the past from the file of its day is the same.
+        let files = tempfile::tempdir().unwrap();
+        fs::write(
+            files.path().join("0n"),
+            super::super::pack::sample_file(&store, 0).unwrap(),
+        )
+        .unwrap();
+        let back = past(files.path(), "from=600&step=300&n=3");
+        assert_eq!(back, range(&store, 600, 300, 3).unwrap());
+        assert_eq!(past(files.path(), "from=600&step=1&n=3"), Value::Null);
         assert_eq!(short(1234.0), json!(1230));
         assert_eq!(short(0.012_34), json!(0.0123));
     }

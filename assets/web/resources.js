@@ -2,7 +2,7 @@
 // all of them, and below what the containers or projects take of it.
 'use strict';
 {
-const { h, s, put, $, num, fix, size, ram, clock, date, tr, sum, nice } = AX.ui;
+const { h, s, put, $, num, fix, size, ram, clock, date, tr, sum, nice, stamp, long } = AX.ui;
 const RANGES = [['m1', '1 min'], ['m10', '10 min'], ['m30', '30 min'], ['hour', '1 h'], ['h6', '6 h'], ['h12', '12 h'], ['day', '24 h'], ['week', '7 d'], ['month', '30 d'], ['quarter', '3 mo'], ['half', '6 mo'], ['year', '1 y'], ['all', 'All']];
 const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', degrees = v => fix(v, 0) + ' °C';
 // What a container has: the unit, and the chart of the server it belongs on.
@@ -104,9 +104,33 @@ const rank = v => {
 };
 const colour = name => `hsl(${hues.get(name) ?? [...name].reduce((a, c) => a + c.charCodeAt(0), 0) * 47 % 320} 68% 56%)`;
 
+// Looking back (V-552): where the window of these ranges begins, null for the
+// present one; its length and step in seconds.
+const WINDOWS = { hour: [3600, 60], h6: [21600, 300], h12: [43200, 300], day: [86400, 300], week: [604800, 3600] };
+let since = null, old = null, asking = '', gone = false;
+const address_ = () => { const [whole, step] = WINDOWS[span]; return `/gate/live/past?from=${since}&step=${step}&n=${whole / step}` };
+const lookBack = async () => {
+  if (since === null || !WINDOWS[span]) return;
+  const url = address_(); if (old?.url === url || asking === url) return;
+  asking = url; gone = false;
+  try { const found = await read(url); old = { url, found } } catch { gone = true }
+  if (asking === url) { asking = ''; paint() }
+};
+const moveTo = from => {
+  const whole = WINDOWS[span][0], now = Date.now() / 1000;
+  since = from === null || from + whole >= now ? null : Math.round(from);
+  cursor = null; zoom = 1; gone = false; paint();
+};
+
 // The chosen range as { start, step, n, avg, max }.
 const view = () => {
   let v;
+  if (since !== null && WINDOWS[span]) {
+    if (old?.url !== address_()) return null;
+    const { start, step, avg, max } = old.found, [whole] = WINDOWS[span];
+    v = { start, step, n: whole / step, avg: { ...avg }, max: { ...max } };
+    return coarse(zoom > 1 ? window_(v) : v);
+  }
   if (SHORT[span]) {
     v = seconds(SHORT[span]);
     if (!v) return null;
@@ -406,7 +430,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       // Without a legend the top of the areas is the sum.
       const whole = areas.length ? value(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null)) : null;
       // A sum of its own beside the title, where there is no legend for it.
-      const at_ = x => i === null && x !== '' && x !== '–' ? tr('now') + ' ' + x : x;
+      const at_ = x => i === null && x !== '' && x !== '–' ? tr(since === null ? 'now' : 'at the end') + ' ' + x : x;
       now.textContent = at_(single ? text(value(all[0])) : areas.length ? text(whole) : '');
       if (id === 'mem') {
         const size = value(v.avg['mem.all'] || []), used = value(v.avg['mem.used'] || []);
@@ -509,16 +533,33 @@ arrive(); addEventListener('hashchange', () => { arrive(); paint(); load() });
 const built = new Map();
 const once = (id, state, make) => { if (built.get(id) !== state) { built.set(id, state); put(id, make()) } };
 const chips = (id, list, on, set) => once(id, JSON.stringify([list, on]), () => list.map(([k, t]) => h('button', { 'data-k': id + k, 'aria-pressed': String(on === k), on: { click: () => { set(k); paint() } } }, t)));
+const choose = k => { span = k; cursor = null; zoom = 1; pick = 0; since = null; gone = false };
+// ‹ day › for the short ranges: one window back or on, or from a chosen day.
+const pager = () => {
+  const [whole] = WINDOWS[span], start = since ?? Date.now() / 1000 - whole, day = new Date(start * 1000);
+  const two = x => String(x).padStart(2, '0'), value = `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+  once('respick', JSON.stringify([span, since, value]), () => [
+    h('button', { 'data-k': 'respick-back', 'aria-label': tr('Earlier'), on: { click: () => moveTo((since ?? Date.now() / 1000 - whole) - whole) } }, '‹'),
+    h('input', { type: 'date', 'data-k': 'respick', 'aria-label': tr('Day'), value, on: { change: e => e.target.value && moveTo(new Date(e.target.value + 'T00:00:00').getTime() / 1000) } }),
+    h('button', { 'data-k': 'respick-on', 'aria-label': tr('Later'), disabled: since === null ? '' : null, on: { click: () => moveTo(since + whole) } }, '›'),
+    since !== null && h('button', { 'data-k': 'respick-now', on: { click: () => moveTo(null) } }, tr('Now')),
+  ]);
+};
+// How much is shown, and from when to when.
+const shownSpan = v => {
+  const end = v && v.start + v.n * v.step, moment = t => since === null ? stamp(t) : `${date(t)}, ${clock(t)}`;
+  $('resspan').textContent = !v ? '' : v.step >= 86400 ? `${long(v.n * v.step)}: ${date(v.start)} – ${date(end - v.step)}` : `${long(v.n * v.step)}: ${moment(v.start)} – ${moment(end)}`;
+};
 // The charts shown over the whole window, at most two.
 let big = [];
 const paint = () => {
   if (AX.ui.view() !== 'resources') return;
   document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
-  chips('resrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0 });
+  chips('resrange', RANGES.map(([k, t]) => [k, tr(t)]), span, choose);
   chips('resshow', SHOW.map(([k, t]) => [k, tr(t)]), show, k => { show = k; keep('axiom-show', k); if (k !== 'total') { by = k; chosen = ''; keep('axiom-by', k) } });
   const list = periods(), go = i => { pick = Math.max(0, Math.min(list.length, i)); cursor = null; zoom = 1; paint() };
   const last = span === 'year' ? tr('The last 365 days') : tr('The last 30 days');
-  once('respick', JSON.stringify([list.map(x => x.name), pick, span]), () => list.length > 0 && [
+  if (WINDOWS[span]) pager(); else once('respick', JSON.stringify([list.map(x => x.name), pick, span]), () => list.length > 0 && [
     h('button', { 'data-k': 'respick-back', 'aria-label': tr('Earlier'), disabled: pick >= list.length ? '' : null, on: { click: () => go(pick + 1) } }, '‹'),
     h('select', { 'data-k': 'respick', 'aria-label': tr('Month or year'), on: { change: e => go(+e.target.value) } }, [{ name: last }, ...list].map((x, i) => h('option', { value: i, selected: i === pick ? '' : null }, x.name))),
     h('button', { 'data-k': 'respick-on', 'aria-label': tr('Later'), disabled: pick ? null : '', on: { click: () => go(pick - 1) } }, '›'),
@@ -527,13 +568,15 @@ const paint = () => {
   if (!kinds.includes(kind)) kind = 'cpu';
   chips('reskind', kinds.map(k => [k, tr(KINDS[k][0])]), kind, k => { kind = k });
   chips('resby', [['container', tr('Containers')], ['project', tr('Projects')], ['process', tr('Programs')]], by, k => { by = k; chosen = ''; keep('axiom-by', k) });
-  $('rescmp').hidden = !BEFORE[span];
+  $('rescmp').hidden = !BEFORE[span] || since !== null;
   once('resback', span, () => [[0, 'No comparison'], ...BEFORE[span] || []].map(([k, t]) => h('option', { value: k }, tr(t))));
   $('resback').value = BEFORE[span]?.some(x => x[0] === against) ? against : 0;
   $('reszin').disabled = zoom >= 64; $('reszout').disabled = zoom <= 1;
+  lookBack();
   const v = view();
+  shownSpan(v);
   if (v && near) rank(v);
-  if (!v || !near) return put('rescharts', h('p', { class: 'dim' }, tr('The first measurements come within a minute.')));
+  if (!v || !near) return put('rescharts', h('p', { class: 'dim' }, tr(since === null || !WINDOWS[span] ? 'The first measurements come within a minute.' : gone ? 'Looking back needs the second lock to be open.' : 'One moment.')));
   if (wanted) { const i = Math.round((wanted - v.start) / v.step); cursor = i >= 0 && i < v.n ? i : null; wanted = null }
   if (cursor !== null && cursor >= v.n) cursor = null;
   // A listed moment that left the range takes its list along.
@@ -553,7 +596,7 @@ const paint = () => {
   // The charts shown large are drawn a second time.
   const dialog = $('bigdlg'), large = dialog.open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c, true)).filter(Boolean) : [];
   if (dialog.open) {
-    chips('bigrange', RANGES.map(([k, t]) => [k, tr(t)]), span, k => { span = k; cursor = null; zoom = 1; pick = 0 });
+    chips('bigrange', RANGES.map(([k, t]) => [k, tr(t)]), span, choose);
     $('bigtwo').hidden = !!detail;
     const titles = CHARTS.filter(c => built.has(c[0]) && c[0] !== big[0]);
     once('bigtwo', JSON.stringify([big, titles.map(c => c[0])]), () => [['', 'No second chart'], ...titles.map(c => [c[0], c[1]])].map(([k, t]) => h('option', { value: k, selected: k === (big[1] || '') ? '' : null }, tr(t))));
