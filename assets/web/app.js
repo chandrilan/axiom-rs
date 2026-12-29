@@ -796,6 +796,14 @@ const age = () => {
   if (!D) return; const old = Date.now() / 1000 - D.at, due = old > (D.gate ? 660 : 240) || old > 240 && Date.now() - visible > 90000, e = $('age'); e.className = due || lost > 2 ? 'late' : '';
   if (lost > 2) e.replaceChildren(tr('No connection, or locked'), h('button', { on: { click: () => location.reload() } }, 'Load again'));
   else e.textContent = due ? tr`Data stands still since ${clock(D.at)}` : AX.streaming && old <= 240 ? tr('Live') : tr`As of ${clock(D.at)}`;
+  uptime(due || lost > 2);
+};
+// Since when the server runs, on every page; not while the data is old.
+const uptime = old => {
+  const e = $('up'); e.hidden = old || !D.boot; if (e.hidden) return;
+  const h_ = Math.floor((Date.now() / 1000 - D.boot) / 3600), days = Math.floor(h_ / 24);
+  e.textContent = days ? tr`up ${days} d` : tr`up ${h_} h`;
+  e.title = tr`Running since ${date(D.boot)}, ${clock(D.boot)} (${days} days, ${h_ % 24} hours)`;
 };
 const load = async () => {
   try {
