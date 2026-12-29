@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-635.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-636.
 
 ## Active
 
@@ -15,15 +15,14 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-551 | New | CI | A test fails when a file or folder in the repository root is not on a short list. The page test refuses an `AXIOM_PAGE_DIR` that is the repository root. | 2026-12-28: a commit (4d4a0c8) added 32 files of the built web page to the root, and nothing noticed. | rejected |
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
 | V-622 | Removal | Update | Drop the `config validate` alias once no installed version calls it: self-update asks with `check --config` since this change, older installed versions still with `config validate`. | Last transition of V-611. | approved |
-| V-619 | New | Web | The forecast of a disk lists the large drops it left out as one-off (day and size). | One sees why a cleanup does or does not count. | open |
-| V-620 | Other behaviour | Offsite | The Pi also tells which file system its backup disk is. | Only for this disk a swap is still recognised by its size (more than 5 %). | open |
-| V-621 | Other behaviour | Storage | The alert for "1 case in 10 within 7 days" is sent once and again only when the number drops. | With large uploads now and then it can stay true for weeks and would come every night. | open |
-| V-623 | Other behaviour | Web | The curves of the last 14 days keep the sums of finished hours; only the running hour is added up again. | Every build of the long view adds up all 336 hours again. | open |
-| V-624 | Other behaviour | Web | The page asks `btrfs` for the file systems and their members once per build and hands the answer to the mirrors, pools and roles. | Today each of the three asks again. | open |
-| V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | open |
-| V-632 | Other behaviour | Storage | A one-off large drop also takes back what fills it up again in the 14 days after it (above the usual pace, at most its size), as it does for what came before. | Today only the time before is looked at: the refill counts as growth. Simulated 2026-12-29 with 1 GB a day and 100 GB that go and come back in 5 days: 6.9 GB a day with 19 days of data, 2.0 with 200. | open |
-| V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule of the disk forecast (one-off drops and what they take back, recurring drops, chosen half-life) on and off; a rule that does not make it better is removed. No new rule until then (instead of V-632). | The rules pile up, each patching a case made up or seen once. The replay has to judge against the raw growth, not the already cleaned one. | open |
-| V-634 | Other behaviour | Web | The first page after opening takes the comparisons, slowest and failed paths from the last build, however old; the next run renews them. | They are older than their 5 minutes whenever nobody looked, so exactly the run somebody waits for works them out again (0.15 s of 400,000 invented requests). | open |
+| V-620 | Other behaviour | Offsite | The Pi also tells which file system its backup disk is. | Only for this disk a swap is still recognised by its size (more than 5 %). | later |
+| V-621 | Other behaviour | Storage | The alert for "1 case in 10 within 7 days" is sent once and again only when the number drops. | With large uploads now and then it can stay true for weeks and would come every night. | approved |
+| V-623 | Other behaviour | Web | The curves of the last 14 days keep the sums of finished hours; only the running hour is added up again. | Every build of the long view adds up all 336 hours again. | approved |
+| V-624 | Other behaviour | Web | The page asks `btrfs` for the file systems and their members once per build and hands the answer to the mirrors, pools and roles. | Today each of the three asks again. | approved |
+| V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | approved |
+| V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule left in the disk forecast (the chosen half-life, the disk swap) on and off; a rule that does not make it better is removed. | The replay has to judge against the raw growth. | approved |
+| V-634 | Other behaviour | Web | The first page after opening takes the comparisons, slowest and failed paths from the last build, however old; the next run renews them. | They are older than their 5 minutes whenever nobody looked, so exactly the run somebody waits for works them out again (0.15 s of 400,000 invented requests). | approved |
+| V-635 | Removal | Storage | The disk forecast leaves no drop out any more: every change counts, only a disk swap is skipped. The rules for one-off and recurring cleanups go. | Operator 2026-12-29: transparent, and a refill after a cleanup no longer counts twice; the warning at the fill level stays as the net. | approved |
 
 ## Later
 
@@ -34,6 +33,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-619 | Web | The forecast of a disk lists the large drops it left out as one-off (day and size). | Operator 2026-12-29: the filter of drops is removed instead, so there is nothing to show or to take back. |
+| V-632 | Storage | A one-off large drop also takes back what fills it up again in the 14 days after it (above the usual pace, at most its size), as it does for what came before. | Operator 2026-12-29: the filter of drops is removed instead, so there is nothing to show or to take back. |
 | V-587 | Storage | The simulation may lead only after 14 replayed nights. | Operator 2026-12-29: obsolete, the simulation is no longer a way of its own (V-617). | rejected |
 | V-592 | Storage | Remove Theil-Sen from the disk forecast. | Operator 2026-12-29: keep it, to see over time whether it ever comes closer. |
 | V-557 | Schedule | Rest of V-557: the whole tick reads `config.toml` once. | Operator 2026-12-29: new signatures in four modules for no noticeable gain. |
