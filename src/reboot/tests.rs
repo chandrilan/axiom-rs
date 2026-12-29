@@ -663,3 +663,30 @@ fn a_failed_service_stop_starts_aio_again_and_does_not_reboot() {
     assert!(!calls.iter().any(|c| c == "systemctl reboot"));
     assert!(rig.marker().is_empty());
 }
+
+#[test]
+fn an_unfinished_run_refuses_before_anything_is_announced() {
+    let (rig, base) = Rig::new("unused");
+    rig.state
+        .begin(&rig.maintenance, "old", BOOT, 1, NOW)
+        .unwrap();
+    let sim = Sim::new(base);
+    let env = rig.env(&sim);
+    let clock = || NOW;
+    let sleep = |_: Duration| {};
+    let has_tool = |_: &str| true;
+    let mut reboot = Reboot::new(
+        &env,
+        &rig.state,
+        &rig.locks,
+        &rig.compose,
+        &clock,
+        &sleep,
+        &has_tool,
+        None,
+    );
+    let mut out = Vec::new();
+    let result = reboot.run_by_hand(&rig.maintenance, Power::Off, &mut out);
+    assert!(result.is_err());
+    assert!(rig.titles().is_empty(), "{:?}", rig.titles());
+}

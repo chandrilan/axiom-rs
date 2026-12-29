@@ -587,22 +587,19 @@ impl<'a> Reboot<'a> {
         }
 
         self.discard_stale_marker(&boot_id).map_err(early)?;
-        // Announce before anything is stopped; an abort below is alerted
-        // separately.
-        self.announce();
-        let boot =
-            std::fs::read_to_string(self.env.paths.proc_dir().join("sys/kernel/random/boot_id"))
-                .map_or_else(|_| "unknown".to_owned(), |t| t.trim().to_owned());
         let warning = self
             .state
             .begin(
                 proof,
                 self.run_id(),
-                &boot,
+                &boot_id,
                 std::process::id(),
                 self.env.now,
             )
             .map_err(early)?;
+        // Announced only when the run really starts, and before anything is
+        // stopped; an abort below is alerted separately.
+        self.announce();
         if let Some(text) = warning {
             logger.warn(&text);
         }
