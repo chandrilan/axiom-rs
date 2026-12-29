@@ -22,7 +22,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-623 | Other behaviour | Web | The curves of the last 14 days keep the sums of finished hours; only the running hour is added up again. | Every build of the long view adds up all 336 hours again. | open |
 | V-624 | Other behaviour | Web | The page asks `btrfs` for the file systems and their members once per build and hands the answer to the mirrors, pools and roles. | Today each of the three asks again. | open |
 | V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | open |
-| V-631 | Other behaviour | Web | The traffic part of the page keeps the sums of finished hours and only adds up the running one. | Measured on the server 2026-12-29: 2.4 s of the 4.3 s the page takes to build, the largest single wait after opening. | open |
+| V-631 | Other behaviour | Web | The traffic part of the page keeps the sums of finished hours and only adds up the running one. | Measured on the server 2026-12-29: 2.4 s of the 4.3 s the page takes to build, the largest single wait after opening. | approved |
 
 ## Later
 
