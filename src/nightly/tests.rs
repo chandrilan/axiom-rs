@@ -877,3 +877,17 @@ fn the_example_in_the_readme_is_what_axiom_writes() {
     let readme = include_str!("../../README.md");
     assert!(readme.contains(&message.text), "{}", message.text);
 }
+
+#[test]
+fn a_state_the_disk_did_not_take_holds_the_reboot_back() {
+    let rig = rig(|_, _| 0);
+    let held = rig.bench.paths.run_dir().join("schedule-state.unsaved");
+    fs::create_dir_all(rig.bench.paths.run_dir()).unwrap();
+    fs::write(&held, "format=1\n").unwrap();
+    rig.nightly(false).run().unwrap();
+    assert!(
+        !rig.calls()
+            .iter()
+            .any(|c| c.first().is_some_and(|w| w == "reboot"))
+    );
+}

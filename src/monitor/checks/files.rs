@@ -5,6 +5,7 @@ use crate::monitor::CheckResult;
 use crate::monitor::state::state_file;
 use crate::state::{RunState, RunStatus};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -859,6 +860,52 @@ pub(super) fn undelivered(ctx: &Ctx) -> Vec<CheckResult> {
             None => CheckResult::ok("notify:undelivered"),
         },
     ]
+}
+
+/// How long a started job may take to say that it runs.
+const ANSWER_SECONDS: i64 = 300;
+
+/// V-548: the tick started a job and no program ever ran.
+fn never_ran(ctx: &Ctx, job: &str) -> CheckResult {
+    let key = format!("unanswered:{job}");
+    let Some(since) = crate::tick::unanswered::since(&ctx.paths, job)
+        .filter(|since| ctx.now - since > ANSWER_SECONDS)
+    else {
+        return CheckResult::ok(&key);
+    };
+    let log = ctx.paths.log_dir().join("cron.log");
+    let last = last_line(&log).map_or_else(
+        || format!("see {}", log.display()),
+        |line| format!("last line of cron.log: {line}"),
+    );
+    CheckResult::fail_now(
+        &key,
+        &format!(
+            "the tick started {job} at {}, but it never ran; {last}",
+            crate::timefmt::format_epoch(since, &ctx.zone, "%F %H:%M")
+        ),
+    )
+}
+
+/// The last line with text in the end of a file.
+fn last_line(file: &Path) -> Option<String> {
+    let mut log = fs::File::open(file).ok()?;
+    let length = log.metadata().ok()?.len();
+    log.seek(SeekFrom::Start(length.saturating_sub(4096)))
+        .ok()?;
+    let mut end = Vec::new();
+    log.read_to_end(&mut end).ok()?;
+    String::from_utf8_lossy(&end)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.chars().take(160).collect())
+}
+
+pub(super) fn unanswered(ctx: &Ctx) -> Vec<CheckResult> {
+    let jobs = crate::tick::conf::Config::load(&ctx.paths).jobs;
+    jobs.iter().map(|job| never_ran(ctx, &job.name)).collect()
 }
 
 pub(super) fn tick(ctx: &Ctx) -> Vec<CheckResult> {

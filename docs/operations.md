@@ -397,6 +397,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 |---------|--------------|
 | A service "was never backed up" although its data lies in the archive (up to 0.42.0) | One of its `paths` in `services.toml` is missing or holds no file, for example an empty upload folder: take it out of `paths` or put it into use. From 0.43.0 the cockpit names the path. |
 | A job shows "started" in `axiom schedule` but does nothing; `cron.log`: "Failed to start transient scope unit" (up to 0.41.0) | A process of an earlier run keeps its unit: `sudo systemctl stop axiom-job-NAME.scope` |
+| Alert "the tick started … but it never ran" | The program did not come up: read `cron.log`; once the cause is gone, the next start by the schedule clears the alert (a reboot does too) |
 | Every website shows the maintenance page while only one service is stopped (up to 0.29.0) | Fixed in 0.30.0. At once: `sudo docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile` (with the name of your Caddy container). |
 | A running service stood behind the maintenance page (up to 0.34.2: before a stop, or after a run that died) | Fixed: the page is only Caddy's answer for a stopped service that cannot be reached. One set with `axiom maintenance on` stays until `sudo axiom maintenance off`. |
 | A message came by mail but is missing in Matrix (up to 0.34.2) | Matrix on the same server was not up yet. Now the monitor hands it on when Matrix is back. |
@@ -481,6 +482,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | `axiom monitor log-sample` says "cannot read the log" | The message contains Docker's own error text |
 | `[[monitor.upstream]]` never reports anything | `axiom monitor run --dry-run` must show `upstream:NAME:image`; if there is only `…:fetch`, the file cannot be fetched |
 | A version is reported that is none ("2 is out") | A tag of a sub-project; set `pattern` for the component in `/etc/axiom/versions.d` |
+| `No job is started: cannot read …/schedule-state` | Check the system disk (`dmesg`); then move the file away, the next tick starts anew; set pauses again |
 | The tick does not run | `systemctl status axiom-tick.timer`, `axiom check`, `sudo axiom schedule check` |
 | "AXIOM: the configuration is invalid" | `config.toml` or `secrets.toml` cannot be used for 30 minutes; until then nothing runs. `sudo axiom check --config` names the error. The message goes through the last valid channel; an all-clear follows |
 | Error in `schedule.conf` | The tick then uses all defaults; `sudo axiom schedule check` shows the line |

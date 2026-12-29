@@ -44,7 +44,12 @@ pub fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// time, a counter).
 #[must_use]
 pub fn number(text: &str, key: &str) -> Option<i64> {
-    let value = field(text, key)?;
+    digits(field(text, key)?)
+}
+
+/// `value` if it is a plain number of at most 12 digits.
+#[must_use]
+pub fn digits(value: &str) -> Option<i64> {
     (!value.is_empty() && value.len() <= 12 && value.bytes().all(|b| b.is_ascii_digit()))
         .then(|| value.parse().ok())
         .flatten()

@@ -5,6 +5,7 @@
 use super::conf::{Config, Job, SPECS};
 use super::once::{Once, Pending};
 use super::state::{JobState, PAUSE_FOREVER, State};
+use super::status::Status;
 use super::{Judge, Spawner, Tick};
 use crate::error::{Error, Result};
 use crate::fsutil::{self, OwnerCheck};
@@ -257,22 +258,17 @@ impl Schedule<'_> {
             text(out, &self.row(job, &state));
         }
         self.scripts(&config, &state, out);
-        let status = fs::read_to_string(self.paths.run_dir().join("tick-status"));
-        match status {
-            Ok(status) => {
-                for line in status.lines() {
-                    let value = line.split_once('=').map_or("", |(_, v)| v);
-                    if line.starts_with("last_tick=") {
-                        let last: i64 = value.parse().unwrap_or(0);
-                        let _ = write!(out, "tick: last run {}s ago", (self.now - last).max(0));
-                    } else if line.starts_with("state=") {
-                        let _ = write!(out, ", state {value}");
-                    } else if line.starts_with("mode=") {
-                        let _ = writeln!(out, ", mode {value}");
-                    }
-                }
-            }
-            Err(_) => text(
+        match Status::read(self.paths) {
+            Some(status) => text(
+                out,
+                &format!(
+                    "tick: last run {}s ago, state {}, mode {}",
+                    (self.now - status.last_tick.unwrap_or(0)).max(0),
+                    status.state,
+                    status.mode
+                ),
+            ),
+            None => text(
                 out,
                 "tick: no run recorded since the boot (is axiom-tick.timer enabled? 'systemctl status axiom-tick.timer')",
             ),
@@ -362,7 +358,7 @@ impl Schedule<'_> {
             config.unknown.retain(|(n, _)| n != name);
             self.write_config(&config)?;
         }
-        let mut state = State::load(self.paths);
+        let mut state = State::try_load(self.paths)?;
         state.set(name, JobState::default());
         self.write_state(&state)?;
         crate::scripts::forget(self.paths, name, self.now)?;
@@ -464,7 +460,7 @@ impl Schedule<'_> {
         let old_expr = std::mem::replace(&mut job.expr, parsed);
         let job = job.clone();
         self.write_config(&config)?;
-        let mut state = State::load(self.paths);
+        let mut state = State::try_load(self.paths)?;
         if let Some(slot) = schedule::previous_slot(&job.expr, self.local())
             && let Ok(slot) = schedule::Slot::from_local(&self.zone, slot)
         {
@@ -662,7 +658,7 @@ impl Schedule<'_> {
             Some(text) => self.now + parse_duration(text).ok_or_else(usage)?,
         };
         let _lock = self.lock()?;
-        let mut state = State::load(self.paths);
+        let mut state = State::try_load(self.paths)?;
         for job in &jobs {
             let mut entry = state.job(job);
             entry.paused = Some(until);
@@ -686,7 +682,7 @@ impl Schedule<'_> {
         let target = args.first().copied().unwrap_or("");
         let jobs = self.targets(target)?;
         let _lock = self.lock()?;
-        let mut state = State::load(self.paths);
+        let mut state = State::try_load(self.paths)?;
         for job in &jobs {
             let mut entry = state.job(job);
             // The end stays recorded: the monitor awaits the next regular run from then on.
@@ -705,7 +701,7 @@ impl Schedule<'_> {
         let target = args.first().copied().unwrap_or("");
         let jobs = self.targets(target)?;
         let _lock = self.lock()?;
-        let mut state = State::load(self.paths);
+        let mut state = State::try_load(self.paths)?;
         for job in &jobs {
             state.set(job, JobState::default());
         }
@@ -748,7 +744,7 @@ impl Schedule<'_> {
         if !tick.start_by_hand(job) {
             return Err(Error::failure(format!("Could not start {name}.")));
         }
-        let mut state = State::load(self.paths);
+        let mut state = State::try_load(self.paths)?;
         let mut entry = state.job(name);
         entry.start = Some(self.now);
         "started-by-hand".clone_into(&mut entry.result);
@@ -845,28 +841,19 @@ impl Schedule<'_> {
     /// # Errors
     /// Never; the signature matches the other status parts.
     pub fn status(&self, out: &mut dyn Write) -> Result<()> {
-        let status_file = self.paths.run_dir().join("tick-status");
-        let state_file = State::file(self.paths);
-        if fs::symlink_metadata(&status_file).is_err() && fs::symlink_metadata(&state_file).is_err()
+        if fs::symlink_metadata(Status::file(self.paths)).is_err()
+            && fs::symlink_metadata(State::file(self.paths)).is_err()
         {
             return Ok(());
         }
-        let (mut last, mut word) = (String::new(), String::new());
-        let regular = fs::symlink_metadata(&status_file).is_ok_and(|m| m.file_type().is_file());
-        if regular && let Ok(body) = fs::read_to_string(&status_file) {
-            for line in body.lines() {
-                if let Some(v) = line.strip_prefix("last_tick=") {
-                    v.clone_into(&mut last);
-                } else if let Some(v) = line.strip_prefix("state=") {
-                    v.clone_into(&mut word);
-                }
-            }
-        }
-        let valid =
-            !last.is_empty() && last.len() <= 12 && last.bytes().all(|b| b.is_ascii_digit());
-        if valid {
-            let ago = (self.now - last.parse::<i64>().unwrap_or(0)).max(0);
-            let word = if word.is_empty() { "unknown" } else { &word };
+        let status = Status::read(self.paths).unwrap_or_default();
+        if let Some(last) = status.last_tick {
+            let ago = (self.now - last).max(0);
+            let word = if status.state.is_empty() {
+                "unknown"
+            } else {
+                &status.state
+            };
             text(out, &format!("tick: {word}, last tick {ago}s ago"));
         } else {
             text(out, "tick: no tick recorded since the boot");

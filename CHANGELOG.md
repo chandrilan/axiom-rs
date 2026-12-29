@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### New
 
+- **Monitor:** an alert when the tick started a job that never ran, with the last line of `cron.log` (V-548).
 - **Uptime** (V-554): every page of the cockpit says in its head, with a green dot, how long the server has been running.
 - **Older requests in the live view** (V-551): scrolling up loads what came before, "Older" does the same, and a date and time jumps there. While you read further up, new lines only wait.
 - **Looking back on the resources page** (V-552): 1 h to 7 d page back with ‹ › or start at a chosen day; a line says how much is shown, from when to when. Needs the second lock.
@@ -20,12 +21,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Schedule:** a state file that cannot be read is no longer taken as empty and overwritten, which dropped all pauses; the tick starts nothing and reports it (V-558).
+- **Nightly:** no reboot while the schedule state cannot be written, with an alert (V-560).
 - **Schedule:** with a state file that cannot be written (disk full or read-only) no job starts a second time for its slot (V-555).
 
 ### Internal
 
 - The scenarios with real programs wait less for the images that are broken on purpose.
 - **Schedule:** an idle tick reads `config.toml` less often (V-557).
+- **Schedule:** the tick split into smaller parts, its status file has one type (V-559).
 
 ## 0.42.0 (2026-12-29)
 

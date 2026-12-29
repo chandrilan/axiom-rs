@@ -508,6 +508,22 @@ impl Nightly<'_> {
         );
     }
 
+    /// V-560: what the tick holds in memory is gone after a reboot, and a
+    /// job could run a second time.
+    fn reboot_held_back(&self) {
+        let text = format!(
+            "The schedule state cannot be written, so the server is not rebooted: the night could run a second time afterwards. Check the system disk (full or read-only?), see {}.",
+            self.paths.log_file().display()
+        );
+        self.logger.warn(&text);
+        self.step_notify.notify(
+            Level::Alert(Why::ActionNeeded("df -h /var/lib/axiom")),
+            "AXIOM did not reboot",
+            &text,
+            None,
+        );
+    }
+
     /// True only for a planned-reboot marker that the reboot step of this
     /// run wrote: same boot, created at or after `start`. An older marker
     /// must not turn this run into "reboot pending": that state sends no
@@ -778,6 +794,10 @@ impl Nightly<'_> {
                 self.logger.warn(
                     "An unfinished run marker exists; recovery runs before the nightly steps.",
                 );
+            }
+            if def.name == "reboot" && crate::tick::state::State::is_unsaved(self.paths) {
+                self.reboot_held_back();
+                continue;
             }
             if def.name == "reboot" {
                 // The summary travels with the reboot marker and is sent
