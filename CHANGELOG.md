@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **Web:** under a disk with only a few days of data, "today" and the first date are no longer printed over each other.
+
 ## 0.45.0 (2026-12-29)
 
 ### Before the update
