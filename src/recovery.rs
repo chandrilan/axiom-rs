@@ -433,8 +433,6 @@ impl Recovery<'_> {
                         )
                     },
                 );
-            fs::remove_file(&marker)
-                .map_err(|_| fail("Cannot clear the unfinished run marker."))?;
             // Transition (V-207): the archive of the older format has no use.
             let _ = fs::remove_file(boot::legacy_interrupted_archive(paths));
             self.env.logger.warn(&format!(
@@ -450,15 +448,13 @@ impl Recovery<'_> {
                 );
             }
         }
-        if let Some(text) = self.state.begin(
+        self.state.replace(
             proof,
             self.run_id(),
             &boot.id,
             std::process::id(),
             self.env.now,
-        )? {
-            self.env.logger.warn(&text);
-        }
+        )?;
         self.phase("boot-inspect");
         if boot.kind == Kind::UnplannedReboot {
             let reason = format!(

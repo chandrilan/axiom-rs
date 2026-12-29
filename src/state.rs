@@ -212,7 +212,7 @@ impl RunState {
     /// exit 3 if the marker file itself is unusable.
     pub fn begin(
         &self,
-        _proof: &MaintenanceLock,
+        proof: &MaintenanceLock,
         run_id: &str,
         boot_id: &str,
         pid: u32,
@@ -235,6 +235,23 @@ impl RunState {
                 )));
             }
         }
+        self.replace(proof, run_id, boot_id, pid, now)?;
+        Ok(warning)
+    }
+
+    /// Writes the marker of a new run over whatever is there, in one step:
+    /// recovery takes over, and there is no moment without a marker.
+    ///
+    /// # Errors
+    /// The marker cannot be written.
+    pub fn replace(
+        &self,
+        _proof: &MaintenanceLock,
+        run_id: &str,
+        boot_id: &str,
+        pid: u32,
+        now: i64,
+    ) -> Result<()> {
         self.write(&Marker {
             format: FORMAT,
             run_id: run_id.to_owned(),
@@ -245,8 +262,7 @@ impl RunState {
             status: RunStatus::Running,
             cause: None,
             exit_status: None,
-        })?;
-        Ok(warning)
+        })
     }
 
     /// Records the current phase of the own run.

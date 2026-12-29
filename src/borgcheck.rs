@@ -484,18 +484,15 @@ impl<'a> BorgCheck<'a> {
                 format!("the files of the newest archive of {id} could not be listed"),
             );
         }
-        let lines: Vec<&str> = listing.stdout.lines().filter(|l| !l.is_empty()).collect();
-        if lines.is_empty() {
+        // The listing gives one file, drawn by the day.
+        let Some(line) = listing.stdout.lines().find(|l| !l.is_empty()) else {
             return (
                 Sample::Skipped,
                 format!(
                     "the newest archive of {id} holds no regular file up to {SAMPLE_MAX_BYTES} bytes"
                 ),
             );
-        }
-        let day = (self.clock)() / 86_400;
-        let index = usize::try_from(day).unwrap_or(0) % lines.len();
-        let line = lines[index];
+        };
         let (size, path) = line.split_once('\t').unwrap_or(("", ""));
         let Ok(size) = size.parse::<u64>() else {
             return (

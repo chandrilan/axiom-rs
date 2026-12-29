@@ -80,7 +80,7 @@ impl State {
     /// not fit are skipped.
     ///
     /// # Errors
-    /// V-558: a file that is there and cannot be read. Writing an empty state
+    /// V-558: a file that is there and cannot be read or is garbled. Writing an empty state
     /// over it would lose the pauses.
     pub fn try_read(file: &Path) -> Result<Self> {
         let failed =
@@ -93,7 +93,13 @@ impl State {
         }
         // Damaged bytes spoil their line only.
         let bytes = fs::read(file).map_err(failed)?;
-        Ok(Self::parse(&String::from_utf8_lossy(&bytes)))
+        let text = String::from_utf8_lossy(&bytes);
+        let state = Self::parse(&text);
+        // Garbled as a whole: read as empty it would silently drop the pauses.
+        if state.0.is_empty() && !text.is_empty() && text.lines().next() != Some("format=1") {
+            return Err(failed(std::io::Error::other("it is not a state file")));
+        }
+        Ok(state)
     }
 
     fn parse(text: &str) -> Self {

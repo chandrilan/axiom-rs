@@ -800,6 +800,8 @@ fn a_state_that_cannot_be_read_is_an_error_and_not_empty() {
         State::try_read(&file).unwrap().job("nightly").result,
         "started"
     );
+    fs::write(&file, b"\0\0\0\0").unwrap();
+    assert!(State::try_read(&file).is_err(), "garbled as a whole");
 }
 
 #[test]

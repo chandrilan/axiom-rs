@@ -6,6 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Recovery and state:** recovery replaces the old run marker in one step; a tick state file that is garbled as a whole is reported and no longer read as empty.
 - **Web:** the week before in the long view is complete; the days that are packed already are read too.
 - **Web:** the folder of the cockpit's wishes is never reached through a link, and nothing but wishes in it is read or removed.
 - **Log:** a full disk no longer pushes the old log generations out one by one.
