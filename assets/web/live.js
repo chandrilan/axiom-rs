@@ -6,6 +6,8 @@
 const { h, put, $, tr } = AX.ui;
 const text = x => document.createTextNode(x);
 const MOST = 1000, CONTAINERS = 8;
+// What the four groups of HTTP status codes mean, at the pointer.
+const MEANING = { 2: '2xx: worked, for example 200 OK', 3: '3xx: sent elsewhere or unchanged, for example 302 to the login, 304 unchanged', 4: '4xx: refused or not found, for example 401 not logged in, 403 forbidden, 404 not there', 5: '5xx: the service failed, for example 502 not reachable, 503 not available just now' };
 let mode = 'access', source = null, asked = '', paused = false, missed = 0;
 let requests = [], said = {}, services = new Set(), classes = new Set(), picked = new Set(), find = '';
 const box = () => $('lvbox');
@@ -77,7 +79,7 @@ const chips = () => {
   const chosen = mode === 'access' ? services : picked, key = [mode, ...names, '|', ...chosen, '|', ...classes, AX.lang].join();
   if (key === drawn) return; drawn = key;
   put('lvwhat', ...names.map(n => chip(chosen, n, n, hue(n))));
-  put('lvstatus', ...(mode === 'access' ? ['2', '3', '4', '5'].map(c => chip(classes, c, c + 'xx')) : []));
+  put('lvstatus', ...(mode === 'access' ? ['2', '3', '4', '5'].map(c => Object.assign(chip(classes, c, c + 'xx'), { title: tr(MEANING[c]) })) : []));
 };
 
 const shut = () => { source?.close(); source = null; asked = '' };

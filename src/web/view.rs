@@ -218,6 +218,15 @@ fn nights(env: &Env<'_>) -> Value {
     )
 }
 
+/// What the steps of the nights consist of (V-550): the phases the runs
+/// entered and when services went away and came back.
+fn inside(env: &Env<'_>, kind: &str, field: &str) -> Value {
+    events(env, kind, 35)
+        .iter()
+        .filter_map(|e| Some(json!([e.time, e.data.get(field)?])))
+        .collect()
+}
+
 /// The use of the disks in percent, once per night.
 fn growth(env: &Env<'_>) -> Value {
     let mut lines: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -832,7 +841,7 @@ pub fn build(
         .filter(|e| {
             !matches!(
                 e.kind.as_str(),
-                "mnt" | "repo" | "inst" | "step" | "svc" | "arc"
+                "mnt" | "repo" | "inst" | "step" | "svc" | "arc" | "phase"
             )
         })
         .take(60)
@@ -901,6 +910,8 @@ pub fn build(
     data["pools"] = super::raid::pools(env);
     super::raid::recall(store, &mut data["pools"]);
     data["start"] = json!(super::wish::start_page(env.paths));
+    data["phases"] = inside(env, "phase", "p");
+    data["stops"] = inside(env, "svc", "st");
     let mut growth = super::space::growth(store)?;
     for disk in data["disks"].as_array_mut().into_iter().flatten() {
         let id = disk["id"].as_str().unwrap_or_default().to_owned();

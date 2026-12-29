@@ -54,8 +54,7 @@
 <div class="chips" id="wins"></div>
 <div class="flowbox"><div class="rv"><canvas id="river" aria-hidden="true"></canvas><div id="rlab"></div></div><ul id="tail" aria-label="Latest requests"></ul></div>
 <details id="gwrap"><summary>What the groups mean</summary><ul class="rows" id="groups"></ul></details>
-<div class="grid2 wide"><div><h3>How the services answered</h3><div class="scroll"><table><thead><tr><th>Service</th><th>24 hours</th><th>Requests</th><th>Typical</th><th>Slowest 5&nbsp;%</th><th>Failed</th><th>Sent</th></tr></thead><tbody id="svcs"></tbody></table></div></div>
-<div><h3>Who looked for weak spots</h3><ul class="rows" id="guests"></ul></div></div>
+<div><h3>How the services answered</h3><div class="scroll"><table><thead><tr><th>Service</th><th>24 hours</th><th>Requests</th><th>Typical</th><th>Slowest 5&nbsp;%</th><th>Failed</th><th>Sent</th></tr></thead><tbody id="svcs"></tbody></table></div></div>
 <div class="grid2"><div><h3 class="gap">What fails</h3><p class="dim">The same path with the same answer is one line. Seven days.</p><ul class="rows" id="errors"></ul></div>
 <div><h3 class="gap">What is slow</h3><p class="dim">Typical time per path in 24 hours, asked for at least three times.</p><ul class="rows" id="slowest"></ul></div></div>
 </section>
@@ -68,6 +67,7 @@
 <form id="sform"><input id="sq" type="search" placeholder="status:502 nextcloud" aria-label="Search for" autocomplete="off"><label>from<input id="sfrom" type="date"></label><label>to<input id="sto" type="date"></label><button class="main">Search</button></form>
 <p id="sinfo" class="dim" role="status"></p><div class="scroll"><table class="found"><tbody id="sres"></tbody></table></div><button id="smore" hidden>Look further back</button></section>
 <section class="wrap" id="longt" data-v="traffic"><div class="head"><div><h2>Every day since the beginning</h2><p id="ltcap"></p></div><div class="chips" id="lts"></div></div><div class="box"><svg id="ltc" class="lchart" role="img" aria-label="Requests per day"></svg></div></section>
+<section class="wrap" id="guestw" data-v="traffic"><div class="head"><div><h2>Who looked for weak spots</h2></div></div><ul class="rows" id="guests"></ul></section>
 <section class="wrap" id="poolsw" data-v="storage"><div class="head"><div><h2>Pools</h2><p>The file systems of Btrfs, one line each. Tap a pool to see its disks.</p></div></div><div id="pools"></div></section>
 <section class="wrap" id="storage" data-v="storage"><div class="head"><div><h2 id="sh">Storage</h2><p>Used space in percent, measured every night, with a forecast where a disk grows steadily.</p></div></div><div id="disks"></div></section>
 <section class="wrap" id="spaces" data-v="storage"><div class="head"><div><h2 id="sph">Who uses the space</h2><p id="spcap"></p></div><div class="facts" id="spfacts"></div></div><p class="legend" id="splegend"></p><ul id="splist"></ul></section>

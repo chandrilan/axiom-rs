@@ -394,7 +394,7 @@ fn a_backup_stops_the_services_runs_borg_and_puts_everything_back() {
     assert_eq!(borg[0], "borg info");
     assert_eq!(
         borg[1],
-        "borg create --json --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log --exclude */.axiom-system --exclude */.axiom-kept --exclude */.axiom-daily ::20261210_020431-srv /etc /home"
+        "borg create --json --compression zstd,3 --exclude */.cache/tealdeer --exclude */.local/share/tldr --exclude /home/backup-puller/backup --exclude sh:/opt/docker/*/log --exclude /opt/docker/caddy/not-cs-log --exclude */.axiom-system --exclude */.axiom-kept --exclude */.axiom-daily ::20261210_020501-srv /etc /home"
     );
     // the backup states are pruned as units (V-141), then compacted
     assert_eq!(borg[2], "borg list --short");
@@ -1012,7 +1012,7 @@ fn one_archive_holds_all_services_and_all_stand_before_it() {
     let made = creates(&w);
     assert_eq!(made.len(), 1, "{made:?}");
     assert!(
-        made[0].ends_with(&format!("::20261210_020431-srv {db} {chat}")),
+        made[0].ends_with(&format!("::20261210_020501-srv {db} {chat}")),
         "{made:?}"
     );
     let calls = w.fake.calls();

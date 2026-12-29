@@ -554,6 +554,7 @@ impl<'a> Backup<'a> {
     }
 
     fn phase(&self, phase: &str) {
+        crate::history::phase(self.env, (self.clock)(), phase);
         if let Err(error) = self.state.set_phase(self.run_id(), phase) {
             self.env.logger.warn(&format!(
                 "Cannot record the phase {phase}: {}",
@@ -1583,12 +1584,14 @@ impl<'a> Backup<'a> {
         if let Some(aio) = &mut aio {
             self.aio_snapshot_halted(aio);
         }
+        self.phase("snapshots");
         let (mut create, system) = self.snapshot_system();
         let mut views: Vec<Option<snapshot::View>> = groups
             .iter()
             .enumerate()
             .map(|(n, group)| self.snapshot_group(group, n))
             .collect();
+        self.phase("starting-services");
         self.start_after_snapshots(&groups, &mut views)?;
         // V-470: what AXIOM saves itself is a snapshot of the day.
         self.keep_daily_snapshots(

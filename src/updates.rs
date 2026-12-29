@@ -268,6 +268,7 @@ impl<'a> Updates<'a> {
     }
 
     fn phase(&self, phase: &str) {
+        crate::history::phase(self.env, (self.clock)(), phase);
         if let Err(error) = self.state.set_phase(self.run_id(), phase) {
             self.env.logger.warn(&format!(
                 "Cannot record the phase {phase}: {}",

@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **The night in the cockpit** (V-550): "Services offline", "Borg backup" and "Borg prune and compact" instead of one "Backup"; a tap opens the single steps. The step times of prune, compact, snapshots and updates are recorded from now on. Old step names are merged, what runs only when needed is folded away.
+- "Who looked for weak spots" is at the bottom of the traffic page.
+- The 2xx to 5xx filters of the live view say at the pointer what they mean.
+
 ## 0.42.0 (2026-12-29)
 
 ### Before the update

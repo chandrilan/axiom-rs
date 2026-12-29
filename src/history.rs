@@ -17,6 +17,14 @@ pub use analysis::{
     storage_outlook,
 };
 pub use monthly::monthly;
+
+/// The phase a run enters (V-550): the cockpit shows from them what the steps
+/// of a night consist of.
+pub fn phase(env: &crate::job::Env<'_>, now: i64, name: &str) {
+    if let Some(history) = env.history {
+        history.record(env.logger, now, "phase", None, &[("p", name.into())]);
+    }
+}
 pub use show::{ShowOptions, show};
 pub use status::{Stats, status};
 
