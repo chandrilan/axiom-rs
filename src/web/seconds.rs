@@ -13,14 +13,15 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
-/// One line per so many seconds.
-pub const EVERY: i64 = 5;
+/// One line in the files per so many seconds; an open page gets them more
+/// often (V-574).
+pub const EVERY: i64 = 10;
 /// Seconds in one file; two files are kept.
 const HALF: i64 = 43_200;
 /// Lines the page shows: the last hour.
-const SHOWN: usize = 720;
+const SHOWN: usize = 360;
 /// How often the hour is written for the page, in seconds.
-const HOUR_EVERY: i64 = 60;
+const HOUR_EVERY: i64 = 10;
 /// The columns behind the time. New ones only at the end: the first six are
 /// all that older lines have.
 const COLUMNS: [&str; 13] = [
@@ -65,10 +66,16 @@ fn tail(paths: &Paths) -> VecDeque<String> {
     lines
 }
 
-/// Keeps the counters of the reading before.
+/// The counters of one reading and its time.
+type Reading = (i64, BTreeMap<String, u64>);
+
+/// Keeps the counters of the readings before.
 #[derive(Default)]
 pub struct Seconds {
-    last: Option<(i64, BTreeMap<String, u64>)>,
+    last: Option<Reading>,
+    /// The reading of the last line in the files.
+    written: Option<Reading>,
+    groups: sample::Groups,
     /// When the present file began.
     began: Option<i64>,
     /// The lines of the last hour, read from the files at the start.
@@ -81,8 +88,10 @@ pub struct Seconds {
 }
 
 impl Seconds {
-    /// Reads and appends one line, if it is time for one. `containers`: name →
-    /// first process, and whether it is on the network of the host.
+    /// Reads the values, if it is time for it: every `pace` seconds for the
+    /// page, and every [`EVERY`] seconds a line for the files, which is the
+    /// average since the line before. `containers`: name → first process, and
+    /// whether it is on the network of the host.
     ///
     /// # Errors
     /// The file cannot be written.
@@ -90,13 +99,19 @@ impl Seconds {
         &mut self,
         paths: &Paths,
         now: i64,
+        pace: i64,
         containers: &BTreeMap<String, (u32, bool)>,
     ) -> Result<()> {
-        if self
-            .last
+        let early = |from: &Option<Reading>, pace: i64| {
+            from.as_ref()
+                .is_some_and(|(at, _)| (0..pace).contains(&(now - at)))
+        };
+        // Each step of the files gets one line, however the pace falls.
+        let due = self
+            .written
             .as_ref()
-            .is_some_and(|(at, _)| (0..EVERY).contains(&(now - at)))
-        {
+            .is_none_or(|(at, _)| at.div_euclid(EVERY) != now.div_euclid(EVERY));
+        if !due && early(&self.last, pace) {
             return Ok(());
         }
         let root = paths.root();
@@ -105,83 +120,39 @@ impl Seconds {
         let running = containers
             .iter()
             .map(|(n, (pid, host))| (n.as_str(), *pid, *host));
-        let mut held = sample::containers(root, running, &mut new);
+        let mut held = sample::containers(root, running, &mut new, &mut self.groups);
         held.extend(sample::units(root, &mut new));
-        let before = self.last.replace((now, new));
-        let (Some((at, old)), Some((_, new))) = (before, self.last.as_ref()) else {
-            return Ok(());
-        };
-        let Ok(passed) = u32::try_from(now - at) else {
-            return Ok(());
-        };
-        let values: BTreeMap<String, f64> = sample::rates(&old, new, f64::from(passed))
-            .into_iter()
-            .chain(sample::memory(root))
-            .chain(held)
-            .collect();
-        let tenth = |v: f64| (v * 10.0).round() / 10.0;
-        let mut line = now.to_string();
-        let mut newest = vec![json!(now)];
-        for column in COLUMNS {
-            line.push(',');
-            let value = values.get(column).copied();
-            if let Some(value) = value {
-                // Writing into a `String` cannot fail.
-                let _ = write!(line, "{value:.1}");
-            }
-            newest.push(json!(value.map(tenth)));
+        held.extend(sample::memory(root));
+        let new = (now, new);
+        if let Some((_, newest)) = self
+            .last
+            .as_ref()
+            .and_then(|old| row(old, &new, &held, containers))
+        {
+            self.newest = newest;
         }
-        let mut each = Map::new();
-        for name in containers.keys() {
-            let of: Vec<Option<f64>> = PER_CONTAINER
-                .iter()
-                .map(|kind| values.get(&format!("c.{kind}:{name}")).copied().map(tenth))
-                .collect();
-            if of.iter().all(Option::is_none) {
-                continue;
-            }
-            let _ = write!(line, ",{name}=");
-            for (at, value) in of.iter().enumerate() {
-                if at > 0 {
-                    line.push(';');
+        let mut kept = Ok(());
+        if due {
+            if let Some((mut line, _)) = self
+                .written
+                .as_ref()
+                .and_then(|old| row(old, &new, &held, containers))
+            {
+                let hour = self.hour.get_or_insert_with(|| tail(paths));
+                if hour.len() >= SHOWN {
+                    hour.pop_front();
                 }
-                if let Some(value) = value {
-                    let _ = write!(line, "{value}");
-                }
+                hour.push_back(line.clone());
+                line.push('\n');
+                kept = self.append(paths, now, &line);
             }
-            each.insert(name.clone(), json!(of));
+            self.written = Some(new.clone());
         }
-        // The services of the host follow as `@name=cpu;mem`.
-        let units: BTreeSet<&str> = values
-            .keys()
-            .filter_map(|k| {
-                k.strip_prefix("u.cpu:")
-                    .or_else(|| k.strip_prefix("u.mem:"))
-            })
-            .collect();
-        for name in units {
-            let cpu = values.get(&format!("u.cpu:{name}")).copied();
-            let mem = values.get(&format!("u.mem:{name}")).copied();
-            if cpu.is_none() && mem.is_none_or(|m| m < sample::UNIT_LEAST.1) {
-                continue;
-            }
-            let of = [cpu.map(tenth), mem.map(tenth)];
-            let text = of.map(|v| v.map_or(String::new(), |v| v.to_string()));
-            let _ = write!(line, ",@{name}={}", text.join(";"));
-            each.insert(format!("@{name}"), json!(of));
-        }
-        newest.push(Value::Object(each));
-        self.newest = newest;
-        let hour = self.hour.get_or_insert_with(|| tail(paths));
-        if hour.len() >= SHOWN {
-            hour.pop_front();
-        }
-        hour.push_back(line.clone());
-        line.push('\n');
-        self.append(paths, now, &line)
+        self.last = Some(new);
+        kept
     }
 
-    /// The last hour for the page, once a minute.
+    /// The last hour for the page.
     pub fn due(&mut self, now: i64) -> Option<Value> {
         let hour = self.hour.as_ref()?;
         if self
@@ -216,6 +187,74 @@ impl Seconds {
             .write_all(line.as_bytes())?;
         Ok(())
     }
+}
+
+/// What happened between two readings, as a line of the files and as the
+/// values for the stream.
+fn row(
+    (at, old): &Reading,
+    (now, new): &Reading,
+    held: &[(String, f64)],
+    containers: &BTreeMap<String, (u32, bool)>,
+) -> Option<(String, Vec<Value>)> {
+    let passed = u32::try_from(now - at).ok().filter(|p| *p > 0)?;
+    let values: BTreeMap<String, f64> = sample::rates(old, new, f64::from(passed))
+        .into_iter()
+        .chain(held.iter().cloned())
+        .collect();
+    let tenth = |v: f64| (v * 10.0).round() / 10.0;
+    let mut line = now.to_string();
+    let mut newest = vec![json!(now)];
+    for column in COLUMNS {
+        line.push(',');
+        let value = values.get(column).copied();
+        if let Some(value) = value {
+            // Writing into a `String` cannot fail.
+            let _ = write!(line, "{value:.1}");
+        }
+        newest.push(json!(value.map(tenth)));
+    }
+    let mut each = Map::new();
+    for name in containers.keys() {
+        let of: Vec<Option<f64>> = PER_CONTAINER
+            .iter()
+            .map(|kind| values.get(&format!("c.{kind}:{name}")).copied().map(tenth))
+            .collect();
+        if of.iter().all(Option::is_none) {
+            continue;
+        }
+        let _ = write!(line, ",{name}=");
+        for (at, value) in of.iter().enumerate() {
+            if at > 0 {
+                line.push(';');
+            }
+            if let Some(value) = value {
+                let _ = write!(line, "{value}");
+            }
+        }
+        each.insert(name.clone(), json!(of));
+    }
+    // The services of the host follow as `@name=cpu;mem`.
+    let units: BTreeSet<&str> = values
+        .keys()
+        .filter_map(|k| {
+            k.strip_prefix("u.cpu:")
+                .or_else(|| k.strip_prefix("u.mem:"))
+        })
+        .collect();
+    for name in units {
+        let cpu = values.get(&format!("u.cpu:{name}")).copied();
+        let mem = values.get(&format!("u.mem:{name}")).copied();
+        if cpu.is_none() && mem.is_none_or(|m| m < sample::UNIT_LEAST.1) {
+            continue;
+        }
+        let of = [cpu.map(tenth), mem.map(tenth)];
+        let text = of.map(|v| v.map_or(String::new(), |v| v.to_string()));
+        let _ = write!(line, ",@{name}={}", text.join(";"));
+        each.insert(format!("@{name}"), json!(of));
+    }
+    newest.push(Value::Object(each));
+    Some((line, newest))
 }
 
 /// The last `count` steps of `step` seconds, in the shape of a range of
@@ -335,21 +374,29 @@ mod tests {
         b.write("sys/fs/cgroup/app/memory.current", "2048\n");
         let running = BTreeMap::from([("app".to_owned(), (7, true))]);
         let mut seconds = Seconds::default();
-        seconds.tick(&b.paths, 1000, &running).unwrap();
+        seconds.tick(&b.paths, 1000, 10, &running).unwrap();
         b.write("proc/stat", "cpu 50 0 0 150 0 0 0 0\n");
-        seconds.tick(&b.paths, 1002, &running).unwrap();
-        seconds.tick(&b.paths, 1005, &running).unwrap();
-        let seen = recent(&b.paths, 1009, 10, 2);
-        assert_eq!(seconds.newest[..2], [json!(1005), json!(50.0)]);
-        assert_eq!(seen["start"], 990);
+        // The page gets a value after three seconds, the file only one per step.
+        seconds.tick(&b.paths, 1002, 3, &running).unwrap();
+        assert!(seconds.newest.is_empty());
+        seconds.tick(&b.paths, 1003, 3, &running).unwrap();
+        assert_eq!(seconds.newest[..2], [json!(1003), json!(50.0)]);
+        assert!(
+            recent(&b.paths, 1009, 10, 2)["avg"]
+                .get("c.mem:app")
+                .is_none()
+        );
+        seconds.tick(&b.paths, 1010, 10, &running).unwrap();
+        let seen = recent(&b.paths, 1019, 10, 2);
+        assert_eq!(seen["start"], 1000);
         assert_eq!(seen["avg"]["cpu"], json!([null, 50.0]));
         assert_eq!(seen["avg"]["load"], json!([null, 1.5]));
         assert_eq!(seen["max"]["mem.used"], json!([null, 614_400.0]));
         assert_eq!(seen["avg"]["c.mem:app"], json!([null, 2048.0]));
         assert_eq!(seen["max"]["c.mem:app"], Value::Null);
         assert_eq!(seconds.newest[14]["app"][1], json!(2048.0));
-        assert_eq!(seconds.due(1009).unwrap()["avg"]["c.mem:app"][719], 2048.0);
-        assert!(seconds.due(1010).is_none());
+        assert_eq!(seconds.due(1019).unwrap()["avg"]["c.mem:app"][359], 2048.0);
+        assert!(seconds.due(1020).is_none());
         let host = steps(
             ["1001,1,,,,,,,,,,,@docker=2.5;100"].into_iter(),
             1009,
@@ -377,7 +424,7 @@ mod tests {
         assert_eq!(old["avg"]["load"], json!([6.0]));
         assert_eq!(old["avg"]["net.in"], json!([null]));
         // After twelve hours a new file begins and the old one is kept.
-        seconds.tick(&b.paths, 1005 + HALF, &running).unwrap();
+        seconds.tick(&b.paths, 1020 + HALF, 10, &running).unwrap();
         assert!(files(&b.paths).iter().all(|f| f.exists()));
     }
 }

@@ -200,6 +200,9 @@ impl Gate {
                         .is_ok_and(|since| since.as_secs() < crate::web::LOOKED)
                 });
             fs::write(&look, "")?;
+            if ask.value("fine") == "1" {
+                fs::write(run.join(crate::web::FINE), "")?;
+            }
             if paused {
                 fs::write(run.join(crate::web::WAKE), "")?;
             }

@@ -4,6 +4,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- Nothing to do.
+
+### Changed
+
+- **Web feed:** resource values are read every second while the page shows one minute (and two minutes after), every three seconds while it is open and every ten seconds otherwise; the files keep one line per ten seconds. The page asks again for values it missed. The list of the latest requests is written only for an open page, and where the values of a container lie is asked once (V-574).
+- **Last nights:** long names such as "Nextcloud-Update" and "Container-Updates" no longer wrap, all rows are equally high.
+
 ## 0.43.0 (2026-12-29)
 
 ### Before the update

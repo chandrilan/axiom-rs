@@ -364,20 +364,41 @@ const PACKING: Duration = Duration::from_secs(10);
 /// folder; `WAKE` when somebody opens one after a pause.
 pub(crate) const LOOK: &str = "look";
 pub(crate) const WAKE: &str = "wake";
+/// Written while the page shows one minute of the resources (V-574).
+pub(crate) const FINE: &str = "fine";
 /// So long after the last sign somebody still looks, in seconds.
 pub(crate) const LOOKED: u64 = 90;
 /// Without anybody looking the page is made this often, in seconds.
 const PAGE_EVERY: i64 = 600;
 const PAGE_MADE: &str = "page-made";
 
+/// So long the finest values go on after the page last asked for them.
+const FINE_FOR: u64 = 120;
+
 /// Whether somebody has a page open and visible.
 pub(crate) fn looked(paths: &Paths, now: i64) -> bool {
-    fs::metadata(paths.root().join("run/axiom-gate").join(LOOK))
+    signed(paths, now, LOOK, LOOKED)
+}
+
+/// Seconds between two readings of the values for the page (V-574).
+pub(crate) fn pace(paths: &Paths, now: i64) -> i64 {
+    if !looked(paths, now) {
+        seconds::EVERY
+    } else if signed(paths, now, FINE, FINE_FOR) {
+        1
+    } else {
+        3
+    }
+}
+
+/// Whether the second lock wrote `file` in the last `within` seconds.
+fn signed(paths: &Paths, now: i64, file: &str, within: u64) -> bool {
+    fs::metadata(paths.root().join("run/axiom-gate").join(file))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|at| i64::try_from(at.as_secs()).ok())
-        .is_some_and(|at| now - at < LOOKED.cast_signed())
+        .is_some_and(|at| now - at < within.cast_signed())
 }
 
 /// Whether this run makes the page: at a terminal, without a second lock

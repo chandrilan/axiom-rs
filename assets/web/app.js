@@ -127,6 +127,8 @@ AX.mirror = r => {
   if (r.dropout) rows.push(['Last dropout', stamp(r.dropout[0]) + ', ' + r.dropout[1], false]);
   return rows;
 };
+// Says that the page is open and visible; `AX.fine` asks for every second.
+AX.looking = () => { fetch('/gate/looking' + (AX.fine?.() ? '?fine=1' : ''), { method: 'POST', redirect: 'error', cache: 'no-store' }).catch(() => { /* then every ten minutes */ }) };
 AX.disks = (io, at) => {
   if (counted && at <= counted.at) return;
   if (counted) rates = Object.fromEntries(Object.entries(io).filter(([k]) => counted.io[k]).map(([k, v]) => [k, v.map((x, i) => Math.max(0, x - counted.io[k][i]) / (at - counted.at))]));
@@ -861,7 +863,7 @@ const load = async () => {
     const next = await r.json(); lost = 0;
     if (D && (next.format !== FORMAT || next.axiom !== D.axiom)) return location.reload();
     // V-536: AXIOM makes the page every minute only while one is looked at.
-    if (next.gate && !document.hidden) fetch('/gate/looking', { method: 'POST', redirect: 'error', cache: 'no-store' }).catch(() => { /* then every ten minutes */ });
+    if (next.gate && !document.hidden) AX.looking();
     if (!D || next.at !== D.at) { const first = !D; D = next; count(AX.fresh || []); $('lock').hidden = !D.gate; if (D.source) { $('source').href = D.source; $('source').hidden = false; $('source').textContent = tr`Source code of AXIOM ${D.axiom}` } render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
   } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See sudo axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();

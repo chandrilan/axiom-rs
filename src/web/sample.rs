@@ -7,11 +7,22 @@ use super::{Env, stacks::Found};
 use crate::error::Result;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 
+/// A file of the kernel. Behind `take` no size is asked for first, which
+/// such a file cannot tell anyway (V-574).
 fn text(path: &Path) -> String {
-    fs::read_to_string(path).unwrap_or_default()
+    let mut found = String::new();
+    match fs::File::open(path).map(|f| f.take(1 << 24).read_to_string(&mut found)) {
+        Ok(Ok(_)) => found,
+        _ => String::new(),
+    }
 }
+
+/// Where the values of a container lie, by its name and first process: asked
+/// once, not at every sample (V-574).
+pub(super) type Groups = BTreeMap<(String, u32), PathBuf>;
 
 #[allow(clippy::cast_precision_loss)] // counters shown with three digits
 fn real(number: u64) -> f64 {
@@ -416,14 +427,22 @@ pub(super) fn containers<'a>(
     root: &Path,
     running: impl Iterator<Item = (&'a str, u32, bool)>,
     counters: &mut BTreeMap<String, u64>,
+    groups: &mut Groups,
 ) -> Vec<(String, f64)> {
     let mut values = Vec::new();
     for (name, pid, host_network) in running {
-        let groups = text(&root.join(format!("proc/{pid}/cgroup")));
-        let Some(group) = groups.lines().find_map(|l| l.strip_prefix("0::/")) else {
-            continue;
+        let key = (name.to_owned(), pid);
+        let group = if let Some(group) = groups.get(&key) {
+            group.clone()
+        } else {
+            let found = text(&root.join(format!("proc/{pid}/cgroup")));
+            let Some(group) = found.lines().find_map(|l| l.strip_prefix("0::/")) else {
+                continue;
+            };
+            let group = root.join("sys/fs/cgroup").join(group);
+            groups.insert(key.clone(), group.clone());
+            group
         };
-        let group = root.join("sys/fs/cgroup").join(group);
         let field = |file: &str, key: &str| {
             text(&group.join(file))
                 .lines()
@@ -433,6 +452,9 @@ pub(super) fn containers<'a>(
         let number = |file: &str| text(&group.join(file)).trim().parse::<u64>().ok();
         if let Some(used) = field("cpu.stat", "usage_usec") {
             counters.insert(format!("c.cpu:{name}"), used);
+        } else {
+            // Gone or moved: ask again the next time.
+            groups.remove(&key);
         }
         // Like Docker: file cache that can go at once does not count.
         if let Some(used) = number("memory.current") {
@@ -680,7 +702,7 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         .iter()
         .filter(|(_, d)| d.pid > 0)
         .map(|(n, d)| (n.as_str(), d.pid, d.host_network));
-    values.extend(containers(root, running, &mut new));
+    values.extend(containers(root, running, &mut new, &mut Groups::new()));
     // `p.` is every program, `u.` the services of the host.
     let all = programs(root);
     let memory_of = all

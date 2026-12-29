@@ -67,9 +67,9 @@ const HELP = {
 };
 // The charts whose explanation is open.
 const asked = new Set();
-// The short ranges, in values of five seconds.
-const SHORT = { m1: 12, m10: 120, m30: 360, hour: 720 };
-// What a value of five seconds holds behind its time, then every container.
+// The short ranges, in values of seconds.
+const SHORT = { m1: 60, m10: 600, m30: 1800, hour: 3600 }; // seconds
+// What a value of the stream holds behind its time, then every container.
 const COLUMNS = ['cpu', 'mem.used', 'swap.used', 'disk.read', 'disk.write', 'load', 'net.in', 'net.out', 'psi.cpu', 'psi.mem', 'psi.io', 'iowait', 'mem.cache'];
 const EACH = ['cpu', 'mem', 'swap', 'io', 'net', 'psi'];
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
@@ -148,7 +148,7 @@ const view = () => {
   if (against && BEFORE[span]) compare(v, against);
   return coarse(zoom > 1 ? window_(v) : v);
 };
-// Values of five seconds or minutes make a fur of a long range: so many are
+// Values of seconds or minutes make a fur of a long range: so many are
 // put together that about 150 points remain; of the highest values the highest.
 // An hour of them gets one point a minute, on the full minute: load that comes
 // back every minute then falls into every point alike (V-430).
@@ -161,12 +161,17 @@ const coarse = v => {
   const mean = x => sum(x, y => y) / x.length;
   return { start: v.start - lead * v.step, step: v.step * by, n, avg: cut(v.avg, mean), max: cut(v.max, x => Math.max(...x)), before: cut(v.before, mean), raw: v };
 };
-// Values of five seconds: the last hour from the second lock, then what the
-// stream brought. What neither has, comes from the values of one minute.
-const seconds = n => {
-  const minute = near?.hour, step = 5, length = o => Math.max(0, ...Object.values(o.avg).map(x => x.length));
-  const known_ = Math.max(fine ? fine.start + length(fine) * step : 0, ...live.map(r => r[0] - r[0] % step + step));
-  const end = known_ || (minute ? minute.start + length(minute) * minute.step : 0);
+// Values of seconds: the last hour from the second lock, then what the stream
+// brought. What neither has, comes from the values of one minute.
+const length = o => Math.max(0, ...Object.values(o.avg).map(x => x.length));
+// A line of the second lock is the average of the step before it (V-574).
+const fineEnd = () => fine ? fine.start + (length(fine) - 1) * fine.step : 0;
+// So far apart two values of the stream are still neighbours.
+const NEAR = 15;
+const seconds = whole => {
+  const minute = near?.hour, step = whole > 60 ? 5 : 1, n = whole / step;
+  const known_ = Math.max(fineEnd(), live.length ? live.at(-1)[0] : 0);
+  const end = known_ ? Math.ceil(known_ / step) * step : minute ? minute.start + length(minute) * minute.step : 0;
   if (!end) return null;
   const start = end - n * step, avg = {}, max = {};
   const line = (into, k) => into[k] || (into[k] = Array(n).fill(null));
@@ -176,23 +181,44 @@ const seconds = n => {
       for (let i = 0; i < n; i++) into[i] ??= x[Math.floor((start + i * step - offset.start) / offset.step)] ?? null;
     }
   };
-  take(fine, avg, 'avg', fine); take(fine, max, 'max', fine);
+  if (fine) { const before = { start: fine.start - fine.step, step: fine.step }; take(fine, avg, 'avg', before); take(fine, max, 'max', before) }
+  // A value of the stream stands for the time since the one before; where
+  // several share a step, each counts with its part of it.
+  const sums = {};
+  const add = (k, i, value, part) => { const of = sums[k] || (sums[k] = []); (of[i] || (of[i] = [0, 0, value])); of[i][0] += value * part; of[i][1] += part; of[i][2] = Math.max(of[i][2], value) };
+  let last = null;
   for (const r of live) {
-    const i = Math.floor((r[0] - start) / step); if (i < 0 || i >= n) continue;
-    COLUMNS.forEach((k, c) => { if (r[c + 1] !== null) line(avg, k)[i] = line(max, k)[i] = r[c + 1] });
-    for (const [name, of] of Object.entries(r[COLUMNS.length + 1] || {})) {
-      // "@name" is a service of the host, with processor and RAM.
-      const unit = name[0] === '@';
-      EACH.slice(0, unit ? 2 : EACH.length).forEach((k, c) => { if (of[c] !== null) line(avg, unit ? `u.${k}:${name.slice(1)}` : `c.${k}:${name}`)[i] = of[c] });
+    const t = r[0], from = last !== null && t - last <= NEAR ? last : t - 1; last = t;
+    if (t <= start) continue;
+    for (let i = Math.max(0, Math.floor((from - start) / step)); i < n && start + i * step < t; i++) {
+      const part = Math.min(t, start + (i + 1) * step) - Math.max(from, start + i * step); if (part <= 0) continue;
+      COLUMNS.forEach((k, c) => { if (r[c + 1] !== null) add(k, i, r[c + 1], part) });
+      for (const [name, of] of Object.entries(r[COLUMNS.length + 1] || {})) {
+        // "@name" is a service of the host, with processor and RAM.
+        const unit = name[0] === '@';
+        EACH.slice(0, unit ? 2 : EACH.length).forEach((k, c) => { if (of[c] !== null) add(unit ? `u.${k}:${name.slice(1)}` : `c.${k}:${name}`, i, of[c], part) });
+      }
     }
   }
+  for (const [k, of] of Object.entries(sums)) of.forEach((x, i) => { line(avg, k)[i] = x[0] / x[1]; if (COLUMNS.includes(k)) line(max, k)[i] = x[2] });
   take(minute, avg, 'avg', minute); take(minute, max, 'max', minute);
   return { start, step, n, avg, max };
 };
+// Values that were missed, while the page was away or just opened, are asked
+// for again, until the second lock has them.
+let missed = 0, asked_at = 0;
 AX.second = row => {
   if (live.length && row[0] <= live.at(-1)[0]) return;
-  live = [...live.slice(-719), row]; if (SHORT[span]) paint();
+  const before = live.length ? live.at(-1)[0] : fineEnd();
+  if (before && row[0] - before > NEAR) missed = row[0];
+  live = [...live.filter(r => r[0] > row[0] - 3600), row]; if (SHORT[span]) paint();
+  if (SHORT[span] && missed > fineEnd() && row[0] - asked_at >= 10) {
+    asked_at = row[0];
+    read('/gate/live/seconds').then(found => { fine = found || fine; paint() }).catch(() => { /* the next value asks again */ });
+  }
 };
+// The page shows one minute: the server then reads every second (V-574).
+AX.fine = () => AX.ui.view() === 'resources' && span === 'm1';
 // The calendar months or years that have days, the present one first.
 const periods = () => {
   const W = far?.days, found = []; if (!W || (span !== 'month' && span !== 'year')) return found;
@@ -626,7 +652,7 @@ const load = async () => {
 };
 AX.on('resources', () => { paint(); load() });
 $('resrank').addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if (!b) return; chosen = chosen === b.dataset.r ? '' : b.dataset.r; paint(); address() });
-$('resrange').addEventListener('click', () => { load(); address() });
+$('resrange').addEventListener('click', () => { load(); address(); if (AX.fine()) AX.looking() });
 for (const id of ['rescharts', 'bigbody']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-help]'); if (b) { if (!asked.delete(b.dataset.help)) asked.add(b.dataset.help); paint() } });
 $('rescharts').addEventListener('click', e => {
   const b = e.target.closest('button[data-big], button[data-detail], button[data-every]'); if (!b) return;

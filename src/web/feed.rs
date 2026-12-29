@@ -455,6 +455,7 @@ pub struct Feed {
     tail: Tail,
     watch: Watch,
     list: VecDeque<String>,
+    unwritten: bool,
     number: i64,
     last: (i64, String),
     sources: Sources,
@@ -472,6 +473,7 @@ impl Feed {
             tail: Tail::default(),
             watch: Watch::default(),
             list: VecDeque::new(),
+            unwritten: false,
             // Also grows over a restart, so that an open page goes on.
             number: now * 1000,
             last: (0, String::new()),
@@ -491,9 +493,10 @@ impl Feed {
     pub fn round(&mut self, env: &Env<'_>) -> Result<()> {
         let dir = dir(env.paths);
         // A full or read-only disk must not stop the live stream.
+        let pace = super::pace(env.paths, env.now);
         let mut kept = self
             .seconds
-            .tick(env.paths, env.now, &self.sources.containers);
+            .tick(env.paths, env.now, pace, &self.sources.containers);
         if self.round.is_multiple_of(RELOAD) {
             self.sources = fs::read(sources_file(env.paths))
                 .ok()
@@ -508,7 +511,10 @@ impl Feed {
         self.round = self.round.wrapping_add(1);
         self.logs.round(env)?;
         let news = self.tail.read(env, &self.sources);
-        if !news.is_empty() || !dir.join("requests").exists() {
+        // The list is kept here and written only for an open page (V-574).
+        let watched = super::looked(env.paths, env.now);
+        self.unwritten |= !news.is_empty();
+        if !news.is_empty() {
             for (request, live) in &news {
                 self.number += 1;
                 let country = if self.sources.places.of(&request.ip) == Place::Outside {
@@ -525,15 +531,18 @@ impl Feed {
             while self.list.len() > KEPT {
                 self.list.pop_front();
             }
+        }
+        let requests = dir.join("requests");
+        if (watched && self.unwritten) || !requests.exists() {
             let mut text = String::new();
             for line in &self.list {
                 text.push_str(line);
                 text.push('\n');
             }
-            publish(&dir.join("requests"), &text)?;
+            publish(&requests, &text)?;
+            self.unwritten = false;
         }
         // V-564: the rest is for an open page only.
-        let watched = super::looked(env.paths, env.now);
         if !watched && dir.join("state").exists() && (0..IDLE).contains(&(env.now - self.last.0)) {
             return kept;
         }
@@ -764,6 +773,16 @@ mod tests {
             &(line("/old") + &line("/new?key=secret")),
         );
         b.write("log/late-access.log", &line("/late"));
+        feed.round(&env).unwrap();
+        assert_eq!(b.read("run/axiom/live/requests"), "");
+        // Somebody opens the page: what came meanwhile is all there.
+        b.write("run/axiom-gate/look", "");
+        fs::File::options()
+            .write(true)
+            .open(b.paths.root().join("run/axiom-gate/look"))
+            .unwrap()
+            .set_modified(SystemTime::now())
+            .unwrap();
         feed.round(&env).unwrap();
         let text = b.read("run/axiom/live/requests");
         let rows: Vec<Value> = text
