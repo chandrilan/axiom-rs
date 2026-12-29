@@ -866,6 +866,9 @@ fn the_page_for_the_browser() {
     store.put("unused", &idle.to_string()).unwrap();
     for ago in [3, 2, 1, 0] {
         databases::pretend(&b, "postgres", 1_000_000 - ago * 2400);
+        // The clock of the page is the real one: without this the value kept
+        // for five minutes would be the first one, in some minutes of the hour.
+        store.put("kept:databases", "").unwrap();
         run(&b, &on(), now - ago * 60).unwrap();
         if ago == 3 {
             one_running_container(&b);
