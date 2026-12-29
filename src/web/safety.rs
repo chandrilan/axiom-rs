@@ -15,6 +15,7 @@ use crate::history::Query;
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::time::Duration;
 
 const DAY: i64 = 86_400;
@@ -157,6 +158,21 @@ fn keep(store: &Store, logins: &Logins) -> Result<()> {
     Ok(())
 }
 
+/// Where the news of the cockpit wait for the message.
+const NEWS: &str = "gate-news";
+
+/// The news of the cockpit since the last call, one per line.
+///
+/// # Errors
+/// The database cannot be written.
+pub fn news(store: &Store) -> Result<String> {
+    let news = store.get(NEWS).unwrap_or_default();
+    if !news.is_empty() {
+        store.put(NEWS, "")?;
+    }
+    Ok(news)
+}
+
 fn read_journal(env: &Env<'_>, store: &Store) -> Result<()> {
     let from = store.get("journal").map_or_else(
         || format!("--since=@{}", env.now - FIRST * DAY),
@@ -195,6 +211,26 @@ fn read_journal(env: &Env<'_>, store: &Store) -> Result<()> {
     // Together with the place in the journal: nothing counts twice.
     let step = store.db.unchecked_transaction().map_err(failed)?;
     keep(store, &found.logins)?;
+    // A new passkey or unlocked browser is also told by message; the first
+    // reading covers weeks, that is old news.
+    if store.get("journal").is_some() {
+        let mut news = store.get(NEWS).unwrap_or_default();
+        for (_, change) in &found.changes {
+            let word = |key: &str| change.get(key).and_then(Value::as_str).unwrap_or("");
+            let what = match word("a") {
+                "passkey-added" => "a new passkey",
+                "code" | "passkey" => "a browser was unlocked",
+                _ => continue,
+            };
+            let _ = writeln!(
+                news,
+                "{what}: user {}, {}",
+                word("u").chars().take(60).collect::<String>(),
+                word("b").chars().take(60).collect::<String>()
+            );
+        }
+        store.put(NEWS, &news)?;
+    }
     store.put("journal", cursor)?;
     step.commit().map_err(failed)?;
     for (time, change) in &found.changes {

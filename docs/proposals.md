@@ -21,8 +21,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
 | V-613 | Other implementation | Code | Split `dispatch` by command group; split backup.rs and the longest functions; split the two big test files. | Maintainability. | approved |
 | V-614 | Other implementation | Code | One copy each of boot_id reading, project name, SMART counter table and `phase()`; no German placeholders in doc comments. | The copies can drift apart. | approved |
-| V-615 | New | Config | Warn when the message server is reached by `http://` outside this machine. | The token goes in clear text. | approved |
-| V-616 | New | Web | A new passkey and a new unlock are told by message. | Today only journal and history have them. | approved |
 | V-618 | New | Storage | Ignore measurements dated more than a day in the future. | After a wrong clock such a value stays "the newest" until real time catches up: its free space counts, and the page keeps the old forecast. | open |
 | V-619 | New | Web | The forecast of a disk lists the large drops it left out as one-off (day and size). | One sees why a cleanup does or does not count. | open |
 | V-620 | Other behaviour | Offsite | The Pi also tells which file system its backup disk is. | Only for this disk a swap is still recognised by its size (more than 5 %). | open |

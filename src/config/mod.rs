@@ -195,6 +195,23 @@ impl Config {
             .collect()
     }
 
+    /// Settings whose address sends a token or a message in clear text to
+    /// another machine.
+    #[must_use]
+    pub fn plain_urls(&self) -> Vec<&'static str> {
+        ["MATRIX_URL", "NTFY_URL", "HEARTBEAT_URL"]
+            .into_iter()
+            .filter(|key| {
+                let Some(rest) = self.text(key).and_then(|v| v.strip_prefix("http://")) else {
+                    return false;
+                };
+                !["localhost", "127.", "[::1]"]
+                    .iter()
+                    .any(|own| rest.starts_with(own))
+            })
+            .collect()
+    }
+
     /// A yes/no setting, if set.
     #[must_use]
     pub fn flag(&self, key: &str) -> Option<bool> {

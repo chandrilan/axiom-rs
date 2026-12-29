@@ -557,6 +557,18 @@ pub fn update(env: &Env<'_>) -> Result<()> {
     country::renew(env, &store)
 }
 
+/// What happened in the cockpit and is told by message, one line each.
+///
+/// # Errors
+/// The database cannot be read or written.
+pub fn gate_news(paths: &Paths) -> Result<String> {
+    let file = paths.state_dir().join("web.db");
+    if !file.exists() {
+        return Ok(String::new());
+    }
+    safety::news(&store::Store::open(&file)?)
+}
+
 /// `axiom web space` (V-341): who uses the space, once a night. A job of its
 /// own, because the walk over the disks takes minutes.
 ///

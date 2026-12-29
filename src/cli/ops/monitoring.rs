@@ -156,7 +156,31 @@ pub(in crate::cli) fn web_update(services: &Services, paths: &Paths, clock: &Clo
         "web",
         "Page and data are written.",
         crate::web::update,
-    )
+    )?;
+    tell_gate_news(services, paths)
+}
+
+/// A new passkey or unlocked browser, told as a message.
+fn tell_gate_news(services: &Services, paths: &Paths) -> Result<()> {
+    let news = crate::web::gate_news(paths)?;
+    if news.is_empty() {
+        return Ok(());
+    }
+    let http = UreqHttp::new();
+    let notifier = Notifier::new(
+        NotifySettings::from_config(&services.config)?,
+        &http,
+        &services.runner,
+        &services.logger,
+        paths.undelivered_dir(),
+    );
+    notifier.notify(
+        crate::notify::Level::Info,
+        "AXIOM web cockpit",
+        &format!("{news}\nNot you? sudo axiom web enroll --new"),
+        None,
+    );
+    Ok(())
 }
 
 /// `axiom web space` (V-341): who uses the space.

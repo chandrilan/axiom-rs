@@ -1075,6 +1075,12 @@ pub(super) fn config_validate(
                     "axiom: WARN: Unknown setting {key} is ignored; remove the line if it is obsolete."
                 );
             }
+            for key in config.plain_urls() {
+                let _ = writeln!(
+                    err,
+                    "axiom: WARN: {key} uses http:// to another machine: the token goes in clear text."
+                );
+            }
             let bad = config.out_of_range();
             if !bad.is_empty() {
                 let _ = writeln!(
