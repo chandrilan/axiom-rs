@@ -633,6 +633,12 @@ for unit in axiom-tick.service axiom-monitor.service axiom-mount.service; do
   check "$unit starts" run "start11-$unit" systemctl start "$unit"
 done
 # job NAME COMMAND...: the commands of the table in src/tick/conf.rs.
+# What the tick has started meanwhile holds the lock of its job: wait for it,
+# or the run by hand only says that another one is active.
+for _ in $(seq 300); do
+  [[ -z $(systemctl list-units --no-legend --state=active,activating 'axiom-job-*') ]] && break
+  sleep 1
+done
 job() { local name=$1; shift; check "the job $name" run "job-$name" axiom "$@" || show "job-$name"; }
 job recovery-check boot recover
 job borg-check backup check

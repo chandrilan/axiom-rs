@@ -801,8 +801,9 @@ const age = () => {
 // Since when the server runs, on every page; not while the data is old.
 const uptime = old => {
   const e = $('up'); e.hidden = old || !D.boot; if (e.hidden) return;
-  const h_ = Math.floor((Date.now() / 1000 - D.boot) / 3600), days = Math.floor(h_ / 24);
-  e.textContent = days ? tr`up ${days} d` : tr`up ${h_} h`;
+  const min = Math.max(0, Math.floor((Date.now() / 1000 - D.boot) / 60)), h_ = Math.floor(min / 60), days = Math.floor(h_ / 24);
+  // Always the two largest units: days and hours, hours and minutes, minutes.
+  e.textContent = days ? tr`up ${days} d ${h_ % 24} h` : h_ ? tr`up ${h_} h ${min % 60} min` : tr`up ${min} min`;
   e.title = tr`Running since ${date(D.boot)}, ${clock(D.boot)} (${days} days, ${h_ % 24} hours)`;
 };
 const load = async () => {
