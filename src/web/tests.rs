@@ -973,3 +973,47 @@ fn the_page_for_the_browser() {
         }
     }
 }
+
+/// V-631: the sums per hour say what the single requests say, also for those
+/// that were there before the sums.
+#[test]
+fn the_sums_per_hour_follow_the_requests() {
+    let b = Bench::new();
+    let file = b.dir.path().join("web.db");
+    let store = Store::open(&file).unwrap();
+    let request = |time: i64, source: &str, verdict: &str| super::store::Request {
+        time,
+        stack: "blog".to_owned(),
+        source: source.to_owned(),
+        who: String::new(),
+        ip: FAR.to_owned(),
+        program: String::new(),
+        verdict: verdict.to_owned(),
+        line: "GET /x".to_owned(),
+        status: 200,
+        ms: None,
+        bytes: 1,
+    };
+    let list = [
+        request(NOW, "scanner", "failed"),
+        request(NOW + 1, "browser", "ok"),
+        request(NOW + 2, "server", "ok"),
+    ];
+    store.add(&list, "f", 1, 1).unwrap();
+    let sums = |store: &Store| {
+        let one = |sql: &str| super::view::rows(store, sql, &[], 3).unwrap();
+        (
+            one("SELECT SUM(n), SUM(failed), SUM(scanner) FROM hits"),
+            one("SELECT ip, line, n FROM tries"),
+        )
+    };
+    let added = sums(&store);
+    assert_eq!(added.0, [[json!(2), json!(1), json!(1)]]);
+    assert_eq!(added.1, [[json!(FAR), json!("GET /x"), json!(1)]]);
+    store
+        .db
+        .execute_batch("DROP TABLE hits; DROP TABLE tries;")
+        .unwrap();
+    drop(store);
+    assert_eq!(sums(&Store::open(&file).unwrap()), added);
+}

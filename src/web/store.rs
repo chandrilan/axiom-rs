@@ -101,6 +101,38 @@ pub fn quantile(counts: &[u64], share: u64) -> Option<u64> {
     None
 }
 
+/// V-631: the tables of the sums per hour, filled once from the requests that
+/// are there; from then on every new request adds to them.
+fn hourly(db: &Connection) -> Result<()> {
+    let there: bool = db
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'tries'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(failed)?;
+    if there {
+        return Ok(());
+    }
+    db.execute_batch(
+        "BEGIN IMMEDIATE;
+         CREATE TABLE IF NOT EXISTS hits (
+             t INTEGER NOT NULL, ip TEXT NOT NULL, stack TEXT NOT NULL,
+             n INTEGER NOT NULL, failed INTEGER NOT NULL, scanner INTEGER NOT NULL,
+             PRIMARY KEY (t, ip, stack)) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS tries (
+             t INTEGER NOT NULL, ip TEXT NOT NULL, line TEXT NOT NULL, n INTEGER NOT NULL,
+             PRIMARY KEY (t, ip, line)) WITHOUT ROWID;
+         INSERT OR IGNORE INTO hits
+             SELECT t - t % 3600, ip, stack, COUNT(*), SUM(verdict = 'failed'), SUM(src = 'scanner')
+             FROM req WHERE src != 'server' GROUP BY 1, 2, 3;
+         INSERT OR IGNORE INTO tries
+             SELECT t - t % 3600, ip, line, COUNT(*) FROM req WHERE src = 'scanner' GROUP BY 1, 2, 3;
+         COMMIT;",
+    )
+    .map_err(failed)
+}
+
 /// Writes requests, their sums, and up to where the log was read.
 fn fill(step: &Connection, requests: &[Request], file: &str, inode: u64, at: u64) -> Result<()> {
     let mut one = step
@@ -115,7 +147,26 @@ fn fill(step: &Connection, requests: &[Request], file: &str, inode: u64, at: u64
     let mut lat = step
         .prepare_cached("INSERT INTO lat VALUES (?1,?2,?3,1) ON CONFLICT DO UPDATE SET n = n + 1")
         .map_err(failed)?;
+    // V-631: per hour and address, what the countries are counted from.
+    let mut hit = step
+        .prepare_cached(
+            "INSERT INTO hits VALUES (?1,?2,?3,1,?4,?5) ON CONFLICT DO UPDATE SET
+                 n = n + 1, failed = failed + excluded.failed, scanner = scanner + excluded.scanner",
+        )
+        .map_err(failed)?;
+    let mut tried = step
+        .prepare_cached("INSERT INTO tries VALUES (?1,?2,?3,1) ON CONFLICT DO UPDATE SET n = n + 1")
+        .map_err(failed)?;
     for r in requests {
+        let hour = r.time - r.time.rem_euclid(3600);
+        if r.source != "server" {
+            let scanner = r.source == "scanner";
+            hit.execute(params![hour, r.ip, r.stack, r.verdict == "failed", scanner])
+                .map_err(failed)?;
+            if scanner {
+                tried.execute(params![hour, r.ip, r.line]).map_err(failed)?;
+            }
+        }
         let bytes = i64::try_from(r.bytes).unwrap_or(i64::MAX);
         let bin = r.time - r.time.rem_euclid(BIN);
         one.execute(params![
@@ -236,6 +287,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",
         )
         .map_err(failed)?;
+        hourly(&db)?;
         Ok(Self { db })
     }
 

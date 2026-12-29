@@ -444,6 +444,11 @@ fn country<'a>(seen: &Seen<'a>, ip: &str) -> &'a str {
     }
 }
 
+/// Where the running hour ends.
+fn next_hour(now: i64) -> i64 {
+    now - now.rem_euclid(3600) + 3600
+}
+
 /// Requests per country: all, failed, attack attempts, addresses.
 fn world(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     if seen.land.is_none() {
@@ -454,9 +459,8 @@ fn world(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         let mut sums: BTreeMap<&str, [i64; 4]> = BTreeMap::new();
         for row in rows(
             store,
-            "SELECT ip, COUNT(*), SUM(verdict = 'failed'), SUM(src = 'scanner') FROM req
-             WHERE t >= ?1 AND src != 'server' GROUP BY ip",
-            &[&(env.now - days * DAY)],
+            "SELECT ip, SUM(n), SUM(failed), SUM(scanner) FROM hits WHERE t >= ?1 GROUP BY ip",
+            &[&(next_hour(env.now) - days * DAY)],
             4,
         )? {
             let sum = sums
@@ -553,14 +557,14 @@ fn lands(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     }
     let mut spans = serde_json::Map::new();
     for (name, step, count) in [("day", 3600, 24), ("week", DAY, 7)] {
-        let from = env.now - step * count;
+        // Whole hours: the sums are kept by the hour (V-631).
+        let from = next_hour(env.now) - step * count;
         let count = usize::try_from(count).unwrap_or(0);
         let mut all: BTreeMap<&str, Land> = BTreeMap::new();
         for row in rows(
             store,
-            "SELECT ip, stack, (t - ?1) / ?2, COUNT(*), SUM(verdict = 'failed'),
-                    SUM(src = 'scanner') FROM req
-             WHERE t >= ?1 AND src != 'server' GROUP BY 1, 2, 3",
+            "SELECT ip, stack, (t - ?1) / ?2, SUM(n), SUM(failed), SUM(scanner) FROM hits
+             WHERE t >= ?1 GROUP BY 1, 2, 3",
             &[&from, &step],
             6,
         )? {
@@ -582,7 +586,7 @@ fn lands(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         }
         for row in rows(
             store,
-            "SELECT ip, line, COUNT(*) FROM req WHERE t >= ?1 AND src = 'scanner' GROUP BY 1, 2",
+            "SELECT ip, line, SUM(n) FROM tries WHERE t >= ?1 GROUP BY 1, 2",
             &[&from],
             3,
         )? {

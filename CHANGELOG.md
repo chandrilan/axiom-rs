@@ -4,6 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- Nothing to do.
+
+### Changed
+
+- **Cockpit:** requests per country are counted from sums per hour that grow with the log, so the page is built sooner; the day and the week now begin at a full hour (V-631).
+
 ## 0.46.0 (2026-12-29)
 
 ### Before the update

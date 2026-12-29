@@ -609,7 +609,7 @@ pub fn tidy(store: &Store, now: i64) -> Result<Option<i64>> {
         )
         .map_err(failed)?;
     }
-    for table in ["req", "sample", "agg", "lat"] {
+    for table in ["req", "sample", "agg", "lat", "hits", "tries"] {
         work.execute(&format!("DELETE FROM {table} WHERE t < ?1"), [day + DAY])
             .map_err(failed)?;
     }
@@ -688,7 +688,7 @@ mod tests {
         assert_eq!(count(&store, "pack"), 0);
         let later = START + FRESH + DAY;
         tidy(&store, later).unwrap();
-        for table in ["req", "sample", "agg", "lat"] {
+        for table in ["req", "sample", "agg", "lat", "hits", "tries"] {
             assert_eq!(count(&store, table), 0, "{table}");
         }
         assert_eq!(requests(&store, START).unwrap(), list[1..]);
