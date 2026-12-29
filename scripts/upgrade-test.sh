@@ -16,8 +16,8 @@ disks
 web_service
 # V-636: 'check --config' is what self-update of the last release asks the new
 # program (src/selfupdate.rs, selftest); a Pi has other settings than a server.
-axiom setup --role storage-node >"$WORK/pi-setup.log" 2>&1 || cat "$WORK/pi-setup.log"
-check "the new one accepts the last release's Pi" run pi-config "$new" check --config
+pi_config
+check "the new one accepts the config of a Pi" run pi-config "$new" check --config
 rm -f /etc/axiom/config.toml
 configure '["service-node"]'
 hold_packages

@@ -116,6 +116,20 @@ TOML
   chmod 600 /etc/axiom/*.toml
 }
 
+# pi_config: a filled-in config.toml of a Pi: no lists, no services.
+pi_config() {
+  install -d -m 0755 /etc/axiom
+  cat > /etc/axiom/config.toml <<TOML
+CONFIG_VERSION = 1
+ROLES = ["storage-node"]
+HOSTNAME = "pi"
+EMAIL_ADDRESS = "nobody@example.org"
+OFFSITE_TARGET = "root@127.0.0.1"
+TOML
+  : > /etc/axiom/secrets.toml
+  chmod 600 /etc/axiom/*.toml
+}
+
 # hold_packages: an update run of the runner must neither take an hour nor
 # restart Docker; a reboot must not end the job.
 hold_packages() {
