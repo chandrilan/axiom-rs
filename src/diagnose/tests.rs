@@ -58,6 +58,10 @@ fn the_patterns_remove_addresses_names_and_tokens() {
         ("v6 fe80::1 ok", "v6 [IPv6] ok"),
         ("from 192.168.178.20 to 10.0.0.1", "from [IPv4] to [IPv4]"),
         ("see cloud.example.com and foo.dev", "see [HOST] and [HOST]"),
+        (
+            "box.example.xyz serves /etc/axiom/config.toml",
+            "[HOST] serves /etc/axiom/config.toml",
+        ),
         (&format!("key {}", "a".repeat(40)), "key [TOKEN]"),
     ] {
         assert_eq!(cleaned(input), expected, "{input}");

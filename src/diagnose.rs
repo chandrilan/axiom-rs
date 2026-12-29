@@ -47,6 +47,16 @@ fn rule(pattern: &str, with: &'static str) -> (Regex, &'static str) {
     (Regex::new(pattern).expect("valid redaction pattern"), with)
 }
 
+const HOST: &str = "[HOST]";
+
+/// Last labels that make a dotted name a file, a unit or the like.
+const FILE_ENDINGS: &[&str] = &[
+    "bak", "bin", "cfg", "conf", "crt", "css", "db", "env", "err", "gz", "html", "img", "ini",
+    "js", "json", "key", "list", "lock", "log", "md", "mount", "old", "out", "part", "path", "pem",
+    "py", "rs", "scope", "service", "sh", "slice", "so", "sock", "socket", "tar", "target",
+    "timer", "tmp", "toml", "tsv", "txt", "xml", "yaml", "yml", "zst",
+];
+
 /// The pattern rules, in the order they apply.
 static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     vec![
@@ -78,10 +88,8 @@ static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         rule(r"(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}", "[IPv6]"),
         rule(r"[0-9A-Fa-f:]*::[0-9A-Fa-f:]*", "[IPv6]"),
         rule(r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b", "[IPv4]"),
-        rule(
-            r"\b(?:[A-Za-z0-9-]+\.)+(?:de|com|org|net|eu|io|info|me|app|dev|cloud|invalid|example|local|lan)\b",
-            "[HOST]",
-        ),
+        // Any dotted name may be a host; file names are let through below.
+        rule(r"\b(?:[A-Za-z0-9_-]+\.)+[A-Za-z]{2,}\b", HOST),
         rule(r"[A-Za-z0-9_+=]{32,}", "[TOKEN]"),
     ]
 });
@@ -95,7 +103,20 @@ pub fn redact(text: &str, secrets: &Redactor, known: &[String]) -> String {
         text = text.replace(value.as_str(), "[REDACTED]");
     }
     for (pattern, with) in RULES.iter() {
-        text = pattern.replace_all(&text, *with).into_owned();
+        text = if *with == HOST {
+            pattern
+                .replace_all(&text, |found: &regex::Captures<'_>| {
+                    let ending = found[0].rsplit('.').next().unwrap_or_default();
+                    if FILE_ENDINGS.contains(&ending.to_ascii_lowercase().as_str()) {
+                        found[0].to_owned()
+                    } else {
+                        HOST.to_owned()
+                    }
+                })
+                .into_owned()
+        } else {
+            pattern.replace_all(&text, *with).into_owned()
+        };
     }
     text
 }
