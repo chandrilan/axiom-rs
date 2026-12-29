@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-594.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-617.
 
 ## Active
 
@@ -30,6 +30,29 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-590 | Other behaviour | Storage | Replace the fixed 10 % rule for cleanups: run "every drop counts" and "one-off drops are left out" (what counts as one-off taken from the disk's own usual changes, not a percentage) in the replay and keep the better; recurring cleanups always count. A disk swap is recognised by the disk or file system, not by 5 % of size. | 9.9 % and 10.1 % are treated completely differently, and the share depends on the disk size; recurring cleanups are part of the growth. Counting every drop blindly would be wrong too: one large cleanup could hide months of growth. | approved |
 | V-591 | Other behaviour | Storage | The replay gives each past night only what was known then, cleanups included. | `changes()` takes back growth for later cleanups before the replay slices the list, so past forecasts are judged with knowledge of the future. | approved |
 | V-593 | Other result | Web | "Missed by" shows the plain mean miss; counting too little double is used only to choose. | The page shows a weighted score in GB as if it were how far off the forecast was. | approved |
+| V-594 | Other implementation | Web | Add the running day up into `dayline` only in runs that make the page or the long view. | About 3-4 GB of writes a day while nobody looks (speed review). | approved |
+| V-595 | Other behaviour | Web | Today's packed files of the search are written hourly while nobody looks. | About 150 MB of writes a day. | approved |
+| V-596 | Other implementation | Web | Keep the usual range of the measurements for an hour instead of five minutes. | 0.55 s of CPU every five minutes, most of a cold page. | approved |
+| V-597 | Other behaviour | Web / docs | The example Caddyfile compresses the static page and its data (`encode zstd gzip`, not `/gate/*`). | An open page transfers about 100 MB an hour. | approved |
+| V-598 | Other result | Web | The week before in the long view is complete: the measurements it needs are kept long enough. | `far` asks for 14 days, `tidy` keeps 10, so 3-4 days are always empty. | approved |
+| V-599 | Other behaviour | Restore | The restore sample picks its line by a real rule, or the dead `day % lines.len()` goes. | The index is always 0. | approved |
+| V-600 | Other implementation | Safety | One shared guard "may I stop services now" (maintenance lock, `nightly` lock, unfinished marker) for restart, switch, power, rejoin, rollback, restore. | rejoin and rollback miss the nightly check. | approved |
+| V-601 | New | Recovery | `axiom restart` writes a run marker and service plan. | A power cut in the middle leaves no record of what to bring back. | approved |
+| V-602 | Other implementation | Recovery | `begin_run` replaces the old marker atomically. | No window without evidence. | approved |
+| V-603 | Other behaviour | Alerts | An undelivered monitor alert is retried in one place only. | Duplicate messages once delivery works again. | approved |
+| V-604 | Other behaviour | State | A tick state file without the expected `format=` is reported and set aside. | Pauses vanish silently. | approved |
+| V-605 | Other behaviour | Records | Incident files are pruned (ten newest of each kind). | They grow without bound. | approved |
+| V-606 | Other behaviour | Diagnose | `[HOST]` masks any dotted name with a letters-only last label, file endings excepted. | Unlisted TLDs reach an export that is passed on. | approved |
+| V-607 | Other behaviour | Snapshots | A new snapshot is never pruned at once when the clock was set back. | It sorts as the oldest. | approved |
+| V-608 | New | Pi | When the backup disk is too full for the next transfer, prune the oldest snapshots first, down to a floor. | A failed transfer makes no snapshot, so retention never runs. | approved |
+| V-609 | Removal | State | Drop the translation of old run marker statuses and `legacy_interrupted_archive`. | Dead compatibility code. | approved |
+| V-610 | Removal | Web | Drop the old table drops, `DROP TABLE IF EXISTS hourly` and the `sec.json` removal. | Migrations are done. | approved |
+| V-611 | Removal | Setup / config | Drop the one-off transitions (timeshift list rename, dropped settings, `config validate` notice, AIO_BORG_REPO warning, `wtc` history update, `legacy` SMART domain). | Both machines run the current version. | approved |
+| V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
+| V-613 | Other implementation | Code | Split `dispatch` by command group; split backup.rs and the longest functions; split the two big test files. | Maintainability. | approved |
+| V-614 | Other implementation | Code | One copy each of boot_id reading, project name, SMART counter table and `phase()`; no German placeholders in doc comments. | The copies can drift apart. | approved |
+| V-615 | New | Config | Warn when the message server is reached by `http://` outside this machine. | The token goes in clear text. | approved |
+| V-616 | New | Web | A new passkey and a new unlock are told by message. | Today only journal and history have them. | approved |
 
 ## Later
 
