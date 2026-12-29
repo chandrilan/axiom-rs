@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-633.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-634.
 
 ## Active
 
@@ -24,6 +24,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | open |
 | V-631 | Other behaviour | Web | The traffic part of the page keeps the sums of finished hours and only adds up the running one. | Measured on the server 2026-12-29: 2.4 s of the 4.3 s the page takes to build, the largest single wait after opening. | approved |
 | V-632 | Other behaviour | Storage | A one-off large drop also takes back what fills it up again in the 14 days after it (above the usual pace, at most its size), as it does for what came before. | Today only the time before is looked at: the refill counts as growth. Simulated 2026-12-29 with 1 GB a day and 100 GB that go and come back in 5 days: 6.9 GB a day with 19 days of data, 2.0 with 200. | open |
+| V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule of the disk forecast (one-off drops and what they take back, recurring drops, chosen half-life) on and off; a rule that does not make it better is removed. No new rule until then (instead of V-632). | The rules pile up, each patching a case made up or seen once. The replay has to judge against the raw growth, not the already cleaned one. | open |
 
 ## Later
 
