@@ -18,6 +18,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Snapshots:** the new snapshot is never removed at once after the clock was set back.
 - **Pi:** a full backup disk no longer stays full: one old snapshot goes per failed pull, never below seven.
 - **Diagnose:** every dotted name that is not a file name is masked as a host, whatever its ending.
 - **Incidents:** only the ten newest incident files of each kind are kept, and the page counts their size.
