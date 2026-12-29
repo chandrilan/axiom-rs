@@ -530,3 +530,34 @@ fn an_interval_that_does_not_divide_the_day_is_noted_not_refused() {
         ]
     );
 }
+
+#[test]
+fn an_every_job_never_goes_back_in_the_repeated_hour() {
+    for (text, ran, later) in [
+        // 02:30 CEST ran; in the second pass 00:30 is the last local slot.
+        (
+            "every 2h at :30",
+            "2026-10-25T00:30:00Z",
+            "2026-10-25T01:10:00Z",
+        ),
+        ("every 45m", "2026-10-25T00:20:00Z", "2026-10-25T01:05:00Z"),
+    ] {
+        let expr = expr(text);
+        let at = |now: &str| {
+            current_slot(&expr, &berlin(), now.parse().unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        let (last, slot) = (at(ran), at(later));
+        let entry = entry(&last.text, last.epoch, last.epoch);
+        let decision = decide(&Facts {
+            entry: Some(&entry),
+            slot: Some(&slot),
+            every: true,
+            catchup: Catchup::Any,
+            now: later.parse::<Timestamp>().unwrap().as_second(),
+            busy: false,
+        });
+        assert_eq!(decision, Decision::None, "{text}: {}", slot.text);
+    }
+}

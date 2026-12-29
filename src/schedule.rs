@@ -559,6 +559,11 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
     if !facts.every && base_text(&slot.text) <= base_text(&entry.last_slot) {
         return Decision::None;
     }
+    // V-561: an earlier instant was dealt with already. In the second pass the
+    // current local slot can lie before the last one of the first pass.
+    if facts.every && slot.epoch <= entry.last_slot_epoch {
+        return Decision::None;
+    }
     if entry.pause_until > facts.now {
         return Decision::Paused;
     }

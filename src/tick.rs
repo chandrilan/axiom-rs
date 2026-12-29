@@ -261,10 +261,16 @@ impl Judge<'_> {
     }
 
     fn slot_epoch(&self, text: &str) -> i64 {
-        crate::schedule::base_text(text)
-            .parse::<DateTime>()
+        let base = crate::schedule::base_text(text);
+        // `#2` is the second pass of a repeated hour: every pass has begun.
+        let pass = if base == text {
+            Timestamp::MIN
+        } else {
+            Timestamp::MAX
+        };
+        base.parse::<DateTime>()
             .ok()
-            .and_then(|local| Slot::from_local(self.zone, local).ok())
+            .and_then(|local| Slot::from_local_at(self.zone, local, pass).ok())
             .map_or(0, |s| s.epoch)
     }
 }

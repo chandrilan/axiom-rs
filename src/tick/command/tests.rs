@@ -705,3 +705,38 @@ fn a_new_schedule_ends_a_moved_run_and_wrong_times_are_refused() {
         assert!(rig.run(words).0.is_err(), "{words:?}");
     }
 }
+
+/// Takes the right to read away; `false` where that does not help (root).
+fn lock_up(file: &Path) -> bool {
+    fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::read(file).is_err()
+}
+
+#[test]
+fn an_unreadable_state_keeps_the_schedule_and_does_not_fail_a_start() {
+    let rig = rig();
+    let file = rig
+        .bench
+        .write("var/lib/axiom/schedule-state", "format=1\n");
+    if !lock_up(&file) {
+        return;
+    }
+    rig.err(&["nightly", "02:30"]);
+    assert!(!rig.bench.paths.config_dir().join("schedule.conf").exists());
+    rig.ok(&["run", "nightly"]);
+    assert!(rig.log.text().contains("Cannot record the start"));
+}
+
+#[test]
+fn an_unreadable_moved_run_is_not_written_over() {
+    let rig = rig();
+    let text = "format=1\nborg-check|1796900000|\n";
+    let file = rig.bench.write("var/lib/axiom/schedule-once", text);
+    if !lock_up(&file) {
+        return;
+    }
+    rig.err(&["nightly", "once", "12:00"]);
+    rig.ok(&["reset", "nightly"]);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+}

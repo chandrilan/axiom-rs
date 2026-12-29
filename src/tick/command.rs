@@ -72,6 +72,13 @@ impl Schedule<'_> {
             .to_string()
     }
 
+    /// The slot the tick would see now, the second pass of a repeated hour
+    /// included.
+    fn current_slot(&self, expr: &Expr) -> Option<schedule::Slot> {
+        let now = Timestamp::from_second(self.now).ok()?;
+        schedule::current_slot(expr, &self.zone, now).ok().flatten()
+    }
+
     /// `in 3 h 12 min`, `tomorrow 03:00` or `2026-12-01 (Tue) 07:00`.
     fn when(&self, target: DateTime) -> String {
         let now = self.local();
@@ -354,11 +361,12 @@ impl Schedule<'_> {
     fn forget(&self, name: &str, out: &mut dyn Write) -> Result<()> {
         let _lock = self.lock()?;
         let mut config = self.config_for_change()?;
+        // Read before anything is written (V-562).
+        let mut state = State::try_load(self.paths)?;
         if config.unknown.iter().any(|(n, _)| n == name) {
             config.unknown.retain(|(n, _)| n != name);
             self.write_config(&config)?;
         }
-        let mut state = State::try_load(self.paths)?;
         state.set(name, JobState::default());
         self.write_state(&state)?;
         crate::scripts::forget(self.paths, name, self.now)?;
@@ -451,6 +459,8 @@ impl Schedule<'_> {
         }
         let _lock = self.lock()?;
         let mut config = self.config_for_change()?;
+        // V-562: no new schedule without the state that belongs to it.
+        let mut state = State::try_load(self.paths)?;
         let job = config
             .jobs
             .iter_mut()
@@ -460,10 +470,7 @@ impl Schedule<'_> {
         let old_expr = std::mem::replace(&mut job.expr, parsed);
         let job = job.clone();
         self.write_config(&config)?;
-        let mut state = State::try_load(self.paths)?;
-        if let Some(slot) = schedule::previous_slot(&job.expr, self.local())
-            && let Ok(slot) = schedule::Slot::from_local(&self.zone, slot)
-        {
+        if let Some(slot) = self.current_slot(&job.expr) {
             let mut entry = state.job(name);
             entry.slot = Some(slot.text);
             "rescheduled".clone_into(&mut entry.result);
@@ -527,7 +534,7 @@ impl Schedule<'_> {
             Some(schedule::Slot::from_local(&self.zone, local).map_err(Error::failure)?)
         };
         let _lock = self.lock()?;
-        let mut once = Once::read(self.paths);
+        let mut once = Once::try_read(&Once::file(self.paths))?;
         let entry = State::load(self.paths).job(name);
         let pending = match at {
             None => Pending::default(),
@@ -575,7 +582,17 @@ impl Schedule<'_> {
 
     /// A new schedule or record ends a moved run.
     fn forget_once(&self, names: &[String]) -> Result<()> {
-        let mut once = Once::read(self.paths);
+        // The change itself is made; only the moved runs stay (V-563).
+        let mut once = match Once::try_read(&Once::file(self.paths)) {
+            Ok(once) => once,
+            Err(error) => {
+                self.logger.warn(&format!(
+                    "A moved run is not taken back: {}.",
+                    error.message()
+                ));
+                return Ok(());
+            }
+        };
         let mut changed = false;
         for name in names {
             changed |= once.set(name, Pending::default());
@@ -744,21 +761,12 @@ impl Schedule<'_> {
         if !tick.start_by_hand(job) {
             return Err(Error::failure(format!("Could not start {name}.")));
         }
-        let mut state = State::try_load(self.paths)?;
-        let mut entry = state.job(name);
-        entry.start = Some(self.now);
-        "started-by-hand".clone_into(&mut entry.result);
-        // A job without a record keeps a slot: otherwise the tick would
-        // treat it as unknown.
-        if entry.slot.is_none()
-            && let Some(slot) = schedule::previous_slot(&job.expr, self.local())
-        {
-            entry.slot = schedule::Slot::from_local(&self.zone, slot)
-                .ok()
-                .map(|s| s.text);
-        }
-        state.set(name, entry);
-        if self.write_state(&state).is_err() {
+        // The job runs already: what follows only records it (V-562).
+        let recorded = State::try_load(self.paths).and_then(|mut state| {
+            self.record_by_hand(&mut state, job);
+            self.write_state(&state)
+        });
+        if recorded.is_err() {
             self.logger.warn(&format!(
                 "Cannot record the start in {}.",
                 State::file(self.paths).display()
@@ -769,6 +777,18 @@ impl Schedule<'_> {
             self.paths.log_file().display()
         ));
         Ok(())
+    }
+
+    fn record_by_hand(&self, state: &mut State, job: &Job) {
+        let mut entry = state.job(&job.name);
+        entry.start = Some(self.now);
+        "started-by-hand".clone_into(&mut entry.result);
+        // A job without a record keeps a slot: otherwise the tick would
+        // treat it as unknown.
+        if entry.slot.is_none() {
+            entry.slot = self.current_slot(&job.expr).map(|slot| slot.text);
+        }
+        state.set(&job.name, entry);
     }
 
     /// Checks the file and shows what the tick would do now. Changes

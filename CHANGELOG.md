@@ -21,6 +21,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Schedule:** in the repeated hour of the autumn night an "every" job no longer records an earlier slot as missed or runs it again (V-561).
+- **Schedule:** with an unreadable state no new schedule is written, and `schedule run` no longer fails after the job started (V-562).
+- **Schedule:** an unreadable list of moved runs is not written over (V-563).
 - **Schedule:** a state file that cannot be read is no longer taken as empty and overwritten, which dropped all pauses; the tick starts nothing and reports it (V-558).
 - **Nightly:** no reboot while the schedule state cannot be written, with an alert (V-560).
 - **Schedule:** with a state file that cannot be written (disk full or read-only) no job starts a second time for its slot (V-555).

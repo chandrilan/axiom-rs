@@ -5,14 +5,14 @@
 //! done) and the slot that gives way (empty when passed). A file of its own:
 //! an older AXIOM after a roll-back ignores it.
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::paths::Paths;
 use crate::schedule::base_text;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What is pending for one job.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,14 +31,29 @@ impl Once {
         paths.state_dir().join("schedule-once")
     }
 
-    /// A missing or linked file is empty, lines that do not fit are skipped.
+    /// For who only looks: a file that cannot be read is empty.
     #[must_use]
     pub fn read(paths: &Paths) -> Self {
-        let file = Self::file(paths);
-        let regular = fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file());
-        let text = regular.then(|| fs::read_to_string(&file).ok()).flatten();
+        Self::try_read(&Self::file(paths)).unwrap_or_default()
+    }
+
+    /// A missing or linked file is empty, lines that do not fit are skipped.
+    ///
+    /// # Errors
+    /// V-563: a file that is there and cannot be read. Writing over it would
+    /// drop the pending runs of the other jobs.
+    pub fn try_read(file: &Path) -> Result<Self> {
+        let failed =
+            |err: std::io::Error| Error::failure(format!("cannot read {}: {err}", file.display()));
+        match fs::symlink_metadata(file) {
+            Ok(meta) if meta.file_type().is_file() => {}
+            Ok(_) => return Ok(Self::default()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) => return Err(failed(err)),
+        }
+        let bytes = fs::read(file).map_err(failed)?;
         let mut once = Self::default();
-        for line in text.unwrap_or_default().lines() {
+        for line in String::from_utf8_lossy(&bytes).lines() {
             let mut fields = line.split('|');
             let job = fields.next().unwrap_or("");
             let pending = Pending {
@@ -49,7 +64,7 @@ impl Once {
                 once.set(job, pending);
             }
         }
-        once
+        Ok(once)
     }
 
     #[must_use]
