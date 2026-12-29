@@ -217,6 +217,7 @@ sequenceDiagram
 - A broken transfer keeps the partial files; the next start goes on.
 - The server refuses a pull that could be inconsistent and marks an old state as *stale*.
 - Kept snapshots: 7 daily, 4 weekly, 6 monthly.
+- A full backup disk: the oldest snapshot goes, one per pull, the newest seven stay.
 - A newer server version makes the Pi update itself to exactly that version.
 - Failed pulls alert after half an hour of failing, then at most once a day.
 

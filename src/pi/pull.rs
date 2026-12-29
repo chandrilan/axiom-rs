@@ -40,6 +40,8 @@ const UPDATE_WARN: i64 = 3;
 /// not on the second.
 const ALERT_AFTER: u32 = 3;
 const ALERT_SECONDS: i64 = 29 * 60;
+/// So many snapshots stay whatever the disk says.
+const FLOOR: usize = 7;
 /// Seconds between two alerts while the pulls keep failing: a day, and enough
 /// more that the damping of equal alerts (24 hours) does not swallow it.
 const REMIND_AFTER: i64 = 86_400 + 600;
@@ -664,6 +666,39 @@ impl Pi<'_> {
         Err(Failure { reason, output })
     }
 
+    /// A failed transfer makes no snapshot, so retention never runs, and a
+    /// full disk stays full. One old snapshot goes per pull, and never below
+    /// [`FLOOR`]: a server that writes the disk full on purpose cannot take
+    /// the history with it.
+    fn make_room(&self, mut failure: Failure) -> Failure {
+        if !failure.output.contains("No space left on device") {
+            return failure;
+        }
+        let (all, _) = self.valid_snapshots();
+        let Some(oldest) = all.first().filter(|_| all.len() > FLOOR) else {
+            failure.reason.push_str(" The backup disk is full.");
+            return failure;
+        };
+        let path = self.snapshots_dir().join(&oldest.name);
+        let path = path.display().to_string();
+        let removed = self
+            .btrfs(&["subvolume", "delete", &path])
+            .is_some_and(|o| o.success());
+        let name = &oldest.name;
+        let _ = if removed {
+            write!(
+                failure.reason,
+                " The backup disk is full; the oldest snapshot {name} was removed, the next pull goes on."
+            )
+        } else {
+            write!(
+                failure.reason,
+                " The backup disk is full, and the oldest snapshot {name} could not be removed."
+            )
+        };
+        failure
+    }
+
     fn failures_file(&self) -> PathBuf {
         self.at("var/lib/offsite-pull/failures")
     }
@@ -1123,7 +1158,7 @@ impl Pi<'_> {
                 );
                 return 0;
             }
-            Err(failure) => return failed(&failure),
+            Err(failure) => return failed(&self.make_room(failure)),
         };
         let amount = match (bytes, files) {
             (Some(bytes), Some(files)) => format!("{} in {files} file(s)", iec(bytes)),

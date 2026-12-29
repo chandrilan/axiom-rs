@@ -1068,3 +1068,17 @@ fn a_failed_update_is_tried_hourly_reported_and_its_setup_finished_later() {
     assert_eq!(rig.pull_at(NOW + 9 * 3600), 0);
     assert_eq!(updates(), 4, "a finished update is left alone");
 }
+
+#[test]
+fn a_full_disk_costs_one_old_snapshot_and_never_the_last_seven() {
+    let full = "rsync: [receiver] write failed: No space left on device (28)\n";
+    let rig = rig();
+    rig.sim.plan.lock().unwrap().refusal = Some(full);
+    for day in 1..=8 {
+        rig.add_snapshot(&format!("2026-12-{day:02}_0430"), false);
+    }
+    rig.fails_with("the oldest snapshot 2026-12-01_0430 was removed");
+    assert_eq!(rig.snapshots().len(), 7);
+    rig.fails_with("The backup disk is full.");
+    assert_eq!(rig.snapshots().len(), 7);
+}

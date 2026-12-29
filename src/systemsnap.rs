@@ -219,10 +219,11 @@ fn add(env: &Env<'_>, top: &Top<'_, '_>, of: &Path, origin: &str, nights: u64) -
         env.logger.warn(error.message());
     }
     let (snapshots, replaced) = names(&folder);
-    for old in &snapshots[..snapshots
-        .len()
-        .saturating_sub(usize::try_from(nights).unwrap_or(3))]
-    {
+    // The new one never goes: after a clock that was set back it sorts as the
+    // oldest.
+    let others: Vec<&String> = snapshots.iter().filter(|s| **s != name).collect();
+    let keep = usize::try_from(nights).unwrap_or(3).saturating_sub(1);
+    for old in &others[..others.len().saturating_sub(keep)] {
         delete(env, &folder.join(old));
     }
     let limit = format!("{REPLACED}{}", stamp(env, env.now - REPLACED_DAYS * 86_400));

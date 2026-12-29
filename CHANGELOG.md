@@ -18,6 +18,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
+- **Pi:** a full backup disk no longer stays full: one old snapshot goes per failed pull, never below seven.
 - **Diagnose:** every dotted name that is not a file name is masked as a host, whatever its ending.
 - **Incidents:** only the ten newest incident files of each kind are kept, and the page counts their size.
 - **Alerts:** an alert no channel accepted is sent later from one place only, and no longer twice.

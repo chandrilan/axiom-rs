@@ -16,7 +16,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-600 | Other implementation | Safety | One shared guard "may I stop services now" (maintenance lock, `nightly` lock, unfinished marker) for restart, switch, power, rejoin, rollback, restore. | rejoin and rollback miss the nightly check. | approved |
 | V-601 | New | Recovery | `axiom restart` writes a run marker and service plan. | A power cut in the middle leaves no record of what to bring back. | approved |
 | V-607 | Other behaviour | Snapshots | A new snapshot is never pruned at once when the clock was set back. | It sorts as the oldest. | approved |
-| V-608 | New | Pi | When the backup disk is too full for the next transfer, prune the oldest snapshots first, down to a floor. | A failed transfer makes no snapshot, so retention never runs. | approved |
 | V-609 | Removal | State | Drop the translation of old run marker statuses and `legacy_interrupted_archive`. | Dead compatibility code. | approved |
 | V-610 | Removal | Web | Drop the old table drops, `DROP TABLE IF EXISTS hourly` and the `sec.json` removal. | Migrations are done. | approved |
 | V-611 | Removal | Setup / config | Drop the one-off transitions (timeshift list rename, dropped settings, `config validate` notice, AIO_BORG_REPO warning, `wtc` history update, `legacy` SMART domain). | Both machines run the current version. | approved |
