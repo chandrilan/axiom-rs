@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-576.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-582.
 
 ## Active
 
@@ -13,6 +13,12 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 | V-551 | New | CI | A test fails when a file or folder in the repository root is not on a short list. The page test refuses an `AXIOM_PAGE_DIR` that is the repository root. | 2026-12-28: a commit (4d4a0c8) added 32 files of the built web page to the root, and nothing noticed. | rejected |
+| V-576 | Other behaviour | Storage | The storage message uses the way the page shows, not always the average. | Once the simulation leads, page and message can name different days for the same disk; nothing says when it has "proven itself" (V-531). | open |
+| V-577 | Other result | Storage | Judge the ways per horizon as a miss per day, then take the mean of 7 and 30 days. | Misses are added in bytes, so the 30-day ones are much larger and the 7-day replay hardly counts. | open |
+| V-578 | Removal | Storage | Drop the 30-day surge of the average and let the replay choose, with an added half-life of 14 days. If it stays, take its band from the same 30 days. | One large upload is carried on as growth for a month; today the surge number gets the error of the whole weighted history, which does not belong to it. | open |
+| V-579 | Other implementation | Storage | The simulation draws blocks of consecutive days (e.g. 7) instead of single days. | Single draws lose weekly rhythm and "uploaded, removed a few days later"; the replay shows whether blocks miss less. | open |
+| V-580 | New | Storage | Also forecast when a disk reaches a warning fill level (e.g. 90 %), and alert on that. | 100 % is too late: btrfs and services get into trouble before. | open |
+| V-581 | Other | Code | Correct the head comment of `history/analysis.rs`: the forecast reads the whole history, only the run time limit looks at two months. | The comment is outdated and misleads. | open |
 
 ## Later
 
