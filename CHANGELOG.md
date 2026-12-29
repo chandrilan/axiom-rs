@@ -4,6 +4,18 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- Nothing to do.
+
+### Changed
+
+- **Storage forecast:** one way instead of average and simulation; the look back is chosen among 14 to 365 days, without the extra weight of the last 30 days. "At least" counts the scatter and how little is known; "typical month" stands beside it (V-617, V-577, V-578, V-579, V-584, V-585, V-586, V-591).
+- **Storage forecast:** a large cleanup that comes again counts against the growth, a one-off is left out; a disk swap is recognised by the file system (V-590).
+- **Storage message:** it warns before the fill level of the monitor (90 %, backup disks 92 %) instead of before 100 %, also when 1 case in 10 reaches it within 7 days (V-576, V-580, V-588).
+- **Cockpit:** "Compare the ways" says how many forecasts were judged and shows the plain miss; "Rest" stands by its size (V-582, V-583, V-593).
+- **Monitor:** one jump of memory or swap use is no longer taken for steady growth (V-589).
+
 ### Fixed
 
 - **Alerts:** an alert no channel accepted is sent later from one place only, and no longer twice.

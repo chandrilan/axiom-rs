@@ -6,15 +6,14 @@
 
 mod analysis;
 mod forecast;
-pub(crate) use forecast::per_day as growth_per_day;
+pub(crate) use forecast::{USUAL as USUAL_HALF_LIFE, per_day as growth_per_day};
 mod migrate;
 mod monthly;
 pub(crate) mod show;
 mod status;
 
 pub use analysis::{
-    Outlook, runtime_limit, storage_course, storage_days, storage_forecast, storage_measured,
-    storage_outlook,
+    Outlook, runtime_limit, storage_course, storage_forecast, storage_measured, storage_outlook,
 };
 pub use monthly::monthly;
 

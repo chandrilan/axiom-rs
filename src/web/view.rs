@@ -136,7 +136,7 @@ fn ways(env: &Env<'_>, store: &Store, name: &str, found: &crate::history::Outloo
             Some(crate::history::storage_course(history, name, found))
         })
     });
-    json!({"used": found.used, "all": found.ways, "course": course})
+    json!({"all": found.ways, "course": course})
 }
 
 fn disks(env: &Env<'_>, store: &Store) -> Value {
@@ -160,7 +160,8 @@ fn disks(env: &Env<'_>, store: &Store) -> Value {
                     .ok()
                     .filter(|s| s.f_files > 0)
                     .map(|s| 100 - s.f_ffree.saturating_mul(100) / s.f_files);
-                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "ways": ways, "inodes": inodes})
+                let limit = outlook.map(|o| (o.limit, o.until_limit.days));
+                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "limit": limit, "ways": ways, "inodes": inodes})
             })
             .chain(pi)
             .collect(),
@@ -181,6 +182,7 @@ fn pi_disk(env: &Env<'_>, store: &Store) -> Option<Value> {
         "full_in": outlook.and_then(|o| o.days),
         "range": outlook.map(|o| (o.at_least, o.at_most)),
         "trend": outlook.map(|o| (o.per_day, o.data_days)),
+        "limit": outlook.map(|o| (o.limit, o.until_limit.days)),
         "ways": outlook.map(|o| ways(env, store, "pi", &o)),
         "told": last.time,
     }))
@@ -925,7 +927,19 @@ pub fn build(
     data["start"] = json!(super::wish::start_page(env.paths));
     data["phases"] = inside(env, "phase", "p");
     data["stops"] = inside(env, "svc", "st");
-    let mut growth = super::space::growth(store)?;
+    let half_lives = data["disks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|disk| {
+            let half_life = disk["ways"]["all"][0]["half_life"].as_u64()?;
+            Some((
+                disk["id"].as_str()?.to_owned(),
+                u16::try_from(half_life).ok()?,
+            ))
+        })
+        .collect();
+    let mut growth = super::space::growth(store, &half_lives)?;
     for disk in data["disks"].as_array_mut().into_iter().flatten() {
         let id = disk["id"].as_str().unwrap_or_default().to_owned();
         disk["services"] = json!(growth.remove(&id));

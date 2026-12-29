@@ -991,11 +991,14 @@ pub fn read(store: &Store) -> Value {
 }
 
 /// What every service adds a day by each way of the forecast (V-533), by the
-/// disk most of it lies on.
+/// disk most of it lies on, with the half-life of that disk (V-586).
 ///
 /// # Errors
 /// The database cannot be read.
-pub fn growth(store: &Store) -> Result<BTreeMap<String, Vec<Value>>> {
+pub fn growth(
+    store: &Store,
+    half_lives: &BTreeMap<String, u16>,
+) -> Result<BTreeMap<String, Vec<Value>>> {
     let mut points: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
     for row in rows(
         store,
@@ -1021,12 +1024,17 @@ pub fn growth(store: &Store) -> Result<BTreeMap<String, Vec<Value>>> {
                 .map(|(disk, _)| disk.clone())
         });
         let id = service["id"].as_str().unwrap_or_default();
-        if let (Some(disk), Some(per_day)) = (
-            disk,
-            points
-                .get(id)
-                .and_then(|p| crate::history::growth_per_day(p)),
-        ) {
+        let Some(disk) = disk else {
+            continue;
+        };
+        let half_life = half_lives
+            .get(&disk)
+            .copied()
+            .unwrap_or(crate::history::USUAL_HALF_LIFE);
+        if let Some(per_day) = points
+            .get(id)
+            .and_then(|p| crate::history::growth_per_day(p, half_life))
+        {
             found.entry(disk).or_default().push(json!([id, per_day]));
         }
     }

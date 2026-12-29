@@ -340,9 +340,10 @@ pub(super) fn storage(ctx: &Ctx) -> Vec<CheckResult> {
     let mut points = vec![backup.as_path()];
     points.extend(data.as_deref());
     let mut out = mounts(ctx, &points);
-    let mut limits = vec![(root, 90)];
-    limits.extend(data.map(|data| (data.to_string_lossy().into_owned(), 90)));
-    limits.push((backup.to_string_lossy().into_owned(), 92));
+    let limit = |name| u64::from(crate::storage::fill_limit(name));
+    let mut limits = vec![(root, limit("root"))];
+    limits.extend(data.map(|data| (data.to_string_lossy().into_owned(), limit("raid"))));
+    limits.push((backup.to_string_lossy().into_owned(), limit("backup")));
     out.extend(space(ctx, &limits));
     out
 }
@@ -654,18 +655,30 @@ fn busy(ctx: &Ctx) -> Option<CheckResult> {
 /// So far ahead a memory or swap that fills is reported.
 const AHEAD_HOURS: f64 = 6.0;
 
-/// Seconds until `total` is reached, by a straight line through the values
-/// (step number, value); `None` if they do not rise.
-fn until_full(points: &[(f64, f64)], step: f64, total: f64) -> Option<f64> {
-    #[allow(clippy::cast_precision_loss)]
-    let n = points.len() as f64;
-    let (x, y) = points
+/// The middle one of the slopes between all pairs of points (Theil-Sen, V-589).
+fn pair_slope(points: &[(f64, f64)]) -> Option<f64> {
+    let mut slopes: Vec<f64> = points
         .iter()
-        .fold((0.0, 0.0), |(x, y), p| (x + p.0 / n, y + p.1 / n));
-    let (above, below) = points.iter().fold((0.0, 0.0), |(a, b), p| {
-        (a + (p.0 - x) * (p.1 - y), b + (p.0 - x) * (p.0 - x))
-    });
-    let slope = above / below / step;
+        .enumerate()
+        .flat_map(|(i, a)| {
+            points[i + 1..]
+                .iter()
+                .map(move |b| (b.1 - a.1) / (b.0 - a.0))
+        })
+        .collect();
+    let middle = slopes.len() / 2;
+    (!slopes.is_empty()).then(|| *slopes.select_nth_unstable_by(middle, f64::total_cmp).1)
+}
+
+/// Seconds until `total` is reached, at the middle pace of the values (step
+/// number, value); `None` if they do not rise. Both halves have to rise too:
+/// one jump in the middle would else pass for growth.
+fn until_full(points: &[(f64, f64)], step: f64, total: f64) -> Option<f64> {
+    let (first, second) = points.split_at(points.len() / 2);
+    if pair_slope(first)? <= 0.0 || pair_slope(second)? <= 0.0 {
+        return None;
+    }
+    let slope = pair_slope(points)? / step;
     let last = points.last()?.1;
     (slope > 0.0).then(|| (total - last).max(0.0) / slope)
 }
@@ -881,6 +894,16 @@ pub fn mishaps(ctx: &Ctx) -> Vec<CheckResult> {
 #[cfg(test)]
 mod tests {
     use super::until_full;
+
+    #[test]
+    fn one_jump_is_no_growth_wherever_it_lies() {
+        for at in 1..18 {
+            let jump: Vec<(f64, f64)> = (0..18)
+                .map(|i| (f64::from(i), if i < at { 60.0 } else { 90.0 }))
+                .collect();
+            assert_eq!(until_full(&jump, 600.0, 100.0), None, "jump at {at}");
+        }
+    }
 
     #[test]
     fn a_rising_line_says_when_it_is_full_and_a_level_one_nothing() {

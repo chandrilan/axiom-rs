@@ -1,10 +1,11 @@
 //! Evaluations of the archive that other areas use: the run time limit of
 //! the monitor and the storage forecast.
 //!
-//! Like the Bash version they only look at the previous and the current
-//! UTC month; a missing or unreadable archive means "no data".
+//! The run time limit only looks at the previous and the current UTC month,
+//! the forecast reads the whole history. A missing or unreadable archive
+//! means "no data".
 
-use super::forecast::{self, Change, Way};
+use super::forecast::{self, Point, Until, Way};
 use super::show::previous_utc_month_start;
 use super::{History, Query};
 use crate::notify::{Level, Notify, Why};
@@ -61,10 +62,10 @@ pub fn runtime_limit(
     by_factor.max(by_margin).min(cap_seconds)
 }
 
-/// How the file system `name` fills: the bytes a day, the days until it is
-/// full (none without growth), the fewest and most that the scatter of the
-/// measurements allows, and the days of data behind it; by the way that came
-/// closer so far (V-531).
+/// How the file system `name` fills (V-617): the bytes a day, the days until
+/// it is full (none without growth), the days it lasts in 9 of 10 cases and
+/// in 1 of 10, the days of data behind it, and when it reaches the fill level
+/// the monitor alerts at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outlook {
     pub days: Option<i64>,
@@ -72,17 +73,15 @@ pub struct Outlook {
     pub at_most: Option<i64>,
     pub per_day: i64,
     pub data_days: i64,
-    /// All ways, the average first; `used` is the one the numbers above are
-    /// of.
-    pub ways: [Way; 3],
-    pub used: usize,
+    /// Both ways, the average first: the numbers above are its.
+    pub ways: [Way; 2],
+    /// The fill level in percent and the days until then; 0 once reached.
+    pub limit: u8,
+    pub until_limit: Until,
 }
 
-/// The changes of `name` and its free bytes now. A cleanup (used space fell
-/// by more than 10 %) or a disk swap (the total size changed by more than
-/// 5 %) is a step and no growth: it is left out, what came before stays; a
-/// cleanup also takes back what had been added shortly before it.
-fn changes(history: &History, name: &str) -> Option<(Vec<Change>, i64)> {
+/// The measurements of `name` and its free bytes now.
+fn points(history: &History, name: &str) -> Option<(Vec<Point>, i64)> {
     let events = history
         .events(&Query {
             kind: Some("mnt".to_owned()),
@@ -91,7 +90,7 @@ fn changes(history: &History, name: &str) -> Option<(Vec<Change>, i64)> {
         })
         .unwrap_or_default();
     let mut found = Vec::new();
-    let mut last: Option<(i64, i64, i64)> = None;
+    let mut free_now = 0;
     for event in events
         .iter()
         .filter(|event| event.data.get("p").and_then(Value::as_str) == Some(name))
@@ -102,52 +101,43 @@ fn changes(history: &History, name: &str) -> Option<(Vec<Change>, i64)> {
         ) else {
             continue;
         };
-        if let Some((time, before, was_free)) = last {
-            #[allow(clippy::cast_precision_loss)]
-            let (swapped, cleaned) = {
-                let (total, was) = ((used + free) as f64, (before + was_free) as f64);
-                (
-                    total > was * 1.05 || total < was * 0.95,
-                    (used as f64) < (before as f64) * 0.9,
-                )
-            };
-            if cleaned && !swapped {
-                forecast::take_back(&mut found, event.time, before - used);
-            } else if !swapped && event.time > time {
-                found.push(Change {
-                    end: event.time,
-                    seconds: event.time - time,
-                    bytes: used - before,
-                });
-            }
-        }
-        last = Some((event.time, used, free));
+        found.push(Point {
+            time: event.time,
+            used,
+            total: used.saturating_add(free),
+            disk: event
+                .data
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
+        free_now = free;
     }
-    Some((found, last?.2))
+    (!found.is_empty()).then_some((found, free_now))
 }
 
 /// For each way of `outlook` how its mean miss moved, night by night.
 #[must_use]
 pub fn storage_course(history: &History, name: &str, outlook: &Outlook) -> Vec<Vec<(i64, i64)>> {
-    let all = changes(history, name).map_or_else(Vec::new, |(all, _)| all);
-    outlook
-        .ways
-        .iter()
-        .map(|way| forecast::course(&all, way.method, way.half_life))
-        .collect()
+    let all = points(history, name).map_or_else(Vec::new, |(all, _)| all);
+    forecast::courses(&all, &outlook.ways)
 }
 
-/// The forecast (V-445, V-523, V-531) from the whole history. `None` with
+/// The forecast (V-445, V-523, V-617) from the whole history. `None` with
 /// less than 2 days of data.
 #[must_use]
 pub fn storage_outlook(history: &History, now: i64, name: &str) -> Option<Outlook> {
-    let (all, free) = changes(history, name)?;
-    let span: i64 = all.iter().map(|c| c.seconds).sum();
+    let (all, free) = points(history, name)?;
+    let span: i64 = forecast::changes(&all).iter().map(|c| c.seconds).sum();
     if span < FORECAST_SHOWN_FROM {
         return None;
     }
-    let (ways, used) = forecast::ways(&all, now, free);
-    let way = ways[used];
+    let limit = crate::storage::fill_limit(name);
+    let last = all.last()?;
+    let mark = i128::from(last.total) * i128::from(limit) / 100 - i128::from(last.used);
+    let mark = i64::try_from(mark.max(0)).unwrap_or(i64::MAX);
+    let (ways, until_limit) = forecast::ways(&all, now, free, mark);
+    let way = ways[0];
     Some(Outlook {
         days: way.days,
         at_least: way.at_least,
@@ -155,7 +145,8 @@ pub fn storage_outlook(history: &History, now: i64, name: &str) -> Option<Outloo
         per_day: way.per_day,
         data_days: span / 86_400,
         ways,
-        used,
+        limit,
+        until_limit,
     })
 }
 
@@ -177,19 +168,15 @@ pub fn storage_measured(history: &History, name: &str) -> Option<i64> {
         .map(|event| event.time)
 }
 
-/// Days until the file system `name` (`root`, `backup`, `raid`) is full, if
-/// there is data enough for a message.
-#[must_use]
-pub fn storage_days(history: &History, now: i64, name: &str) -> Option<i64> {
-    storage_outlook(history, now, name)
-        .filter(|o| o.data_days * 86_400 >= FORECAST_MIN_SPAN)
-        // Messages stay with the average until the other way has proven
-        // itself (V-531).
-        .and_then(|o| o.ways[0].days)
+/// The forecast of `name`, if there is data enough for a message.
+fn for_message(history: &History, now: i64, name: &str) -> Option<Outlook> {
+    storage_outlook(history, now, name).filter(|o| o.data_days * 86_400 >= FORECAST_MIN_SPAN)
 }
 
-/// Once per night after the measurements: under 14 days left an alert, under
-/// 30 days an info message on Mondays only.
+/// Once per night after the measurements: a disk that reaches the fill level
+/// of the monitor in under 14 days, or in 1 of 10 cases in under 7, is an
+/// alert; under 30 days an info message on Mondays only. A level already
+/// reached is the monitor's to tell, but it does not look at the Pi.
 pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_monday: bool) {
     for (name, label) in [
         ("root", "the system disk"),
@@ -201,26 +188,43 @@ pub fn storage_forecast(history: &History, notify: &dyn Notify, now: i64, is_mon
         if name == "pi" && storage_measured(history, name).is_none_or(|at| now - at > 3 * 86_400) {
             continue;
         }
-        let Some(days) = storage_days(history, now, name) else {
+        let Some(outlook) = for_message(history, now, name) else {
             continue;
         };
+        let (limit, until) = (outlook.limit, outlook.until_limit);
+        let reached = until.days == Some(0);
+        if reached && name != "pi" {
+            continue;
+        }
         let subject = format!("AXIOM storage forecast: {label}");
-        if days < 14 {
+        let alert = |text: String| {
             notify.notify(
                 Level::Alert(Why::ActionNeeded("axiom history show --days 30")),
                 &subject,
-                &format!(
-                    "At the current growth, {label} is full in about {days} days. Free space or extend it before then."
-                ),
+                &format!("{text} Free space or extend it before then."),
                 None,
             );
-        } else if days < 30 && is_monday {
-            notify.notify(
-                Level::Info,
-                &subject,
-                &format!("At the current growth, {label} is full in about {days} days."),
-                None,
-            );
+        };
+        match (until.days, until.at_least) {
+            _ if reached => alert(format!("{label} is over {limit} % full.")),
+            (Some(days), _) if days < 14 => alert(format!(
+                "At the current growth, {label} is {limit} % full in about {days} days."
+            )),
+            (_, Some(days)) if days < 7 => alert(format!(
+                "{label} can be {limit} % full within {} days (1 case in 10).",
+                days.max(1)
+            )),
+            (Some(days), _) if days < 30 && is_monday => {
+                notify.notify(
+                    Level::Info,
+                    &subject,
+                    &format!(
+                        "At the current growth, {label} is {limit} % full in about {days} days."
+                    ),
+                    None,
+                );
+            }
+            _ => {}
         }
     }
 }
@@ -312,15 +316,15 @@ mod tests {
             (seen.days, seen.per_day, seen.data_days),
             (Some(445), 20, 5)
         );
-        assert_eq!(storage_days(&history, NOW, "root"), None);
+        assert_eq!(for_message(&history, NOW, "root"), None);
         mnt(&history, NOW, "root", 1140, 8860);
         mnt(&history, NOW + DAY, "root", 1160, 8840);
-        assert!(storage_days(&history, NOW + DAY, "root").is_some());
-        assert_eq!(storage_days(&history, NOW, "raid"), None);
+        assert!(for_message(&history, NOW + DAY, "root").is_some());
+        assert_eq!(for_message(&history, NOW, "raid"), None);
     }
 
     #[test]
-    fn a_long_history_gives_the_range_and_a_surge_counts() {
+    fn a_long_history_gives_the_range_around_the_number() {
         let (_dir, history) = open();
         // 300 days with 10 bytes a day, a little up and down.
         for day in 0..30 {
@@ -330,23 +334,17 @@ mod tests {
                 NOW - (300 - day * 10) * DAY,
                 "root",
                 used,
-                100_000 - used,
+                10_000 - used,
             );
         }
-        let calm = storage_outlook(&history, NOW, "root").unwrap();
+        let found = storage_outlook(&history, NOW, "root").unwrap();
         assert!(
-            calm.at_least.unwrap() < calm.days.unwrap()
-                && calm.days.unwrap() < calm.at_most.unwrap(),
-            "{calm:?}"
+            found.at_least.unwrap() <= found.days.unwrap()
+                && found.days.unwrap() <= found.at_most.unwrap()
+                && found.at_least < found.at_most,
+            "{found:?}"
         );
-        // 50 000 bytes in the last 8 days: that ends far sooner.
-        mnt(&history, NOW - 9 * DAY, "root", 3900, 96_100);
-        mnt(&history, NOW - DAY, "root", 53_900, 46_100);
-        let surge = storage_outlook(&history, NOW, "root").unwrap();
-        assert!(
-            surge.days.unwrap() < 100 && surge.days < calm.days,
-            "{surge:?}"
-        );
+        assert!(found.until_limit.days < found.days, "{found:?}");
     }
 
     #[test]
@@ -379,7 +377,10 @@ mod tests {
         mnt(&history, NOW - 25 * DAY, "backup", 1000, 1000);
         mnt(&history, NOW - 12 * DAY, "backup", 1500, 4500); // bigger disk
         mnt(&history, NOW - 2 * DAY, "backup", 1600, 4400);
-        assert_eq!(storage_days(&history, NOW, "backup"), Some(440));
+        assert_eq!(
+            for_message(&history, NOW, "backup").unwrap().days,
+            Some(440)
+        );
     }
 
     #[test]
@@ -394,10 +395,10 @@ mod tests {
     #[test]
     fn the_forecast_alerts_under_14_days_and_informs_on_mondays_under_30() {
         let (_dir, history) = open();
-        // root: 10 days left (growth 100/day, free 1000)
+        // root: 90 % in 7 days (growth 100 a day, 700 to go)
         mnt(&history, NOW - 10 * DAY, "root", 1000, 2000);
         mnt(&history, NOW, "root", 2000, 1000);
-        // backup: 20 days left
+        // backup: 92 % in 16 days
         mnt(&history, NOW - 10 * DAY, "backup", 1000, 3000);
         mnt(&history, NOW, "backup", 2000, 2000);
         // raid: far away
@@ -417,7 +418,7 @@ mod tests {
         assert_eq!(sent[0].1, "AXIOM storage forecast: the system disk");
         assert_eq!(
             sent[0].2,
-            "At the current growth, the system disk is full in about 10 days. Free space or extend it before then."
+            "At the current growth, the system disk is 90 % full in about 7 days. Free space or extend it before then."
         );
 
         let notify = RecordingNotify::new(Channel::Matrix);
@@ -427,7 +428,25 @@ mod tests {
         assert_eq!(sent[1].0, Level::Info);
         assert_eq!(
             sent[1].2,
-            "At the current growth, the backup disk is full in about 20 days."
+            "At the current growth, the backup disk is 92 % full in about 16 days."
         );
+    }
+
+    #[test]
+    fn a_reached_level_is_left_to_the_monitor_except_for_the_pi() {
+        let (_dir, history) = open();
+        for name in ["root", "pi"] {
+            mnt(&history, NOW - 10 * DAY, name, 9400, 600);
+            mnt(&history, NOW, name, 9500, 500);
+        }
+        let notify = RecordingNotify::new(Channel::Matrix);
+        storage_forecast(&history, &notify, NOW, false);
+        let sent = notify.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].1,
+            "AXIOM storage forecast: the backup disk of the Pi"
+        );
+        assert!(sent[0].2.contains("over 92 % full"), "{}", sent[0].2);
     }
 }

@@ -10,6 +10,16 @@ use std::time::Duration;
 /// Time limit of every probe (`STORAGE_PROBE_SECONDS`).
 pub const PROBE_LIMIT: Duration = Duration::from_secs(30);
 
+/// The fill level in percent at which the monitor alerts, and which the
+/// forecast announces ahead (V-580), by the name of the disk in the history.
+#[must_use]
+pub fn fill_limit(name: &str) -> u8 {
+    match name {
+        "root" | "raid" => 90,
+        _ => 92,
+    }
+}
+
 /// `df -P` use of a disk in percent; `None` if it cannot be read.
 #[must_use]
 pub fn disk_use(runner: &dyn Runner, mount: &Path) -> Option<u32> {

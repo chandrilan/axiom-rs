@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-617.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-622.
 
 ## Active
 
@@ -13,23 +13,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-349 | New | Web | **Dropped:** Wall display; three origins instead of the groups; requests per user of the login; certificates; age of the last dump; speed of the internet line; tested restores; scanner for known holes; skip one version. | Choice of the operator 2026-12-23 from a list of 90 proposals. | rejected |
 | V-408 | Other behaviour | CI / Release | **A release also needs green `disk tests`** for the storage code it contains, like the real-program scenarios (V-373). | The workflow runs on push and weekly, but `release` does not wait for it: a release can go out while it is running or red. | rejected (operator 2026-12-26: a release does not wait for the disk tests) |
 | V-551 | New | CI | A test fails when a file or folder in the repository root is not on a short list. The page test refuses an `AXIOM_PAGE_DIR` that is the repository root. | 2026-12-28: a commit (4d4a0c8) added 32 files of the built web page to the root, and nothing noticed. | rejected |
-| V-576 | Other behaviour | Storage | The storage message uses the way the page shows, not always the average. | Once the simulation leads, page and message can name different days for the same disk; nothing says when it has "proven itself" (V-531). | approved |
-| V-577 | Other result | Storage | Judge the ways per horizon as a miss per day, then take the mean of 7 and 30 days. | Misses are added in bytes, so the 30-day ones are much larger and the 7-day replay hardly counts. | approved |
-| V-578 | Removal | Storage | Drop the 30-day surge of the average and let the replay choose, with an added half-life of 14 days. If it stays, take its band from the same 30 days. | One large upload is carried on as growth for a month; today the surge number gets the error of the whole weighted history, which does not belong to it. | approved |
-| V-579 | Other implementation | Storage | The simulation draws blocks of consecutive days (e.g. 7) instead of single days. | Single draws lose weekly rhythm and "uploaded, removed a few days later"; the replay shows whether blocks miss less. | approved |
-| V-580 | New | Storage | Also forecast when a disk reaches a warning fill level (e.g. 90 %), and alert on that. | 100 % is too late: btrfs and services get into trouble before. | approved |
-| V-581 | Other | Code | Correct the head comment of `history/analysis.rs`: the forecast reads the whole history, only the run time limit looks at two months. | The comment is outdated and misleads. | approved |
-| V-582 | Other behaviour | Web | In "Per service" sort the line "Rest" in by its size instead of putting it last. | On a system disk most growth can be in "Rest", which on a phone is below the screen while the listed services explain only a few percent. | approved |
-| V-583 | Other behaviour | Web | "Compare the ways" says how many forecasts for 7 and for 30 days are behind "Missed by" and "Held". | In the first weeks only 7-day forecasts can be judged, the explanation names both. | approved |
-| V-584 | Other result | Storage | "At least", "at most" and "Held" mean the same for every way: growth stays below the careful bound in 9 of 10 cases, scatter of the coming days included. | Today the average uses two standard errors of its mean rate only, the simulation the 9 in 10 of drawn futures, Theil-Sen the tenth of pair slopes: the columns cannot be compared. | approved |
-| V-585 | Other result | Storage | "A day" of the simulation (disk and per service) is the mean of the drawn growth, not the median. | With rare uploads the median of 30 days is 0 while a full date is still named; medians of services do not add up, so "Rest" takes the difference. | approved |
-| V-586 | Other behaviour | Storage | Per service uses the same half-life per way as the disk the service is on. | The disk chooses its half-life by replay, the services always use 90 days: parts and whole are computed differently. | approved |
-| V-587 | Other behaviour | Storage | The simulation may lead only after the same minimum of replayed nights as a half-life (14), counted in replayed nights. | Today more than 21 changes are enough, which with daily data is only 9 replayed nights. | approved |
-| V-588 | Other behaviour | Storage | The storage alert also fires when the careful number is very short (e.g. under 7 days), not only by the middle one. | The page can say "at least 9 days" or less while the alert waits for the middle case to fall under 14. | approved |
-| V-589 | Other implementation | Monitor | The memory and swap trend uses the median of pair slopes (the Theil-Sen of the disks) instead of least squares. | One jump within the three hours tilts least squares; one calculation less to maintain. | approved |
-| V-590 | Other behaviour | Storage | Replace the fixed 10 % rule for cleanups: run "every drop counts" and "one-off drops are left out" (what counts as one-off taken from the disk's own usual changes, not a percentage) in the replay and keep the better; recurring cleanups always count. A disk swap is recognised by the disk or file system, not by 5 % of size. | 9.9 % and 10.1 % are treated completely differently, and the share depends on the disk size; recurring cleanups are part of the growth. Counting every drop blindly would be wrong too: one large cleanup could hide months of growth. | approved |
-| V-591 | Other behaviour | Storage | The replay gives each past night only what was known then, cleanups included. | `changes()` takes back growth for later cleanups before the replay slices the list, so past forecasts are judged with knowledge of the future. | approved |
-| V-593 | Other result | Web | "Missed by" shows the plain mean miss; counting too little double is used only to choose. | The page shows a weighted score in GB as if it were how far off the forecast was. | approved |
 | V-600 | Other implementation | Safety | One shared guard "may I stop services now" (maintenance lock, `nightly` lock, unfinished marker) for restart, switch, power, rejoin, rollback, restore. | rejoin and rollback miss the nightly check. | approved |
 | V-601 | New | Recovery | `axiom restart` writes a run marker and service plan. | A power cut in the middle leaves no record of what to bring back. | approved |
 | V-605 | Other behaviour | Records | Incident files are pruned (ten newest of each kind). | They grow without bound. | approved |
@@ -44,6 +27,10 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-614 | Other implementation | Code | One copy each of boot_id reading, project name, SMART counter table and `phase()`; no German placeholders in doc comments. | The copies can drift apart. | approved |
 | V-615 | New | Config | Warn when the message server is reached by `http://` outside this machine. | The token goes in clear text. | approved |
 | V-616 | New | Web | A new passkey and a new unlock are told by message. | Today only journal and history have them. | approved |
+| V-618 | New | Storage | Ignore measurements dated more than a day in the future. | After a wrong clock such a value stays "the newest" until real time catches up: its free space counts, and the page keeps the old forecast. | open |
+| V-619 | New | Web | The forecast of a disk lists the large drops it left out as one-off (day and size). | One sees why a cleanup does or does not count. | open |
+| V-620 | Other behaviour | Offsite | The Pi also tells which file system its backup disk is. | Only for this disk a swap is still recognised by its size (more than 5 %). | open |
+| V-621 | Other behaviour | Storage | The alert for "1 case in 10 within 7 days" is sent once and again only when the number drops. | With large uploads now and then it can stay true for weeks and would come every night. | open |
 
 ## Later
 
@@ -54,6 +41,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-587 | Storage | The simulation may lead only after 14 replayed nights. | Operator 2026-12-29: obsolete, the simulation is no longer a way of its own (V-617). | rejected |
 | V-592 | Storage | Remove Theil-Sen from the disk forecast. | Operator 2026-12-29: keep it, to see over time whether it ever comes closer. |
 | V-557 | Schedule | Rest of V-557: the whole tick reads `config.toml` once. | Operator 2026-12-29: new signatures in four modules for no noticeable gain. |
 | V-534 | Web | Count per container what goes outside the server. | Operator 2026-12-28: not needed and costly; the real total is drawn over the containers instead. |

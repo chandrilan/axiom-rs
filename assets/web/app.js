@@ -662,22 +662,25 @@ const storage = () => {
     const basis = tr`${rate} a day, from ${num(days)} days of data` + (days < 7 ? ', ' + tr('still rough') : '');
     if (d.full_in === null) return tr('not growing') + ' (' + basis + ')' + (least !== null ? ', ' + tr`at the earliest full in ${far(least)} days` : '');
     const range = least !== null && most !== null && least < most ? ' ' + tr`(between ${far(least)} and ${far(most)})` : least !== null && least < d.full_in ? ' ' + tr`(at the earliest in ${far(least)} days)` : '';
-    return tr`full in about ${far(d.full_in)} days` + range + ', ' + basis;
+    const [limit, until] = d.limit, mark = until > 0 ? ', ' + tr`${num(limit)} % full in about ${far(until)} days` : '';
+    return tr`full in about ${far(d.full_in)} days` + range + mark + ', ' + basis;
   };
-  // The two ways to forecast (V-531): which one is used, what they are, and
-  // how close each came when the past is replayed.
-  const WAYS = { average: 'Average', simulation: 'Simulation', theilsen: 'Theil-Sen' };
+  // The forecast (V-617) and Theil-Sen beside it: what they are, and how
+  // close each came when the past is replayed.
+  const WAYS = { average: 'Average', theilsen: 'Theil-Sen' };
   // While the ways are compared, the chart shows each of them.
   const fold = (key, cls, head, ...inside) => h('details', { class: cls, open: unfolded.has(key), on: { toggle: e => { if (e.target.open === unfolded.has(key)) return; e.target.open ? unfolded.add(key) : unfolded.delete(key); if (cls === 'ways') storage() } } }, h('summary', { 'data-k': key, title: cls === 'whatis' ? tr('What is this?') : null }, head), ...inside);
-  // One column per way: two fit beside each other on a phone.
+  // One column per way: two fit beside each other on a phone. The first is
+  // the forecast, the other is for comparison.
   const compare = d => {
-    const { all, used } = d.ways, open = picked.get(d.id) ?? used;
-    const span = n => n === null ? '–' : tr`${far(n)} days`;
-    const rows = [['Full in', w => span(w.days)], ['At least', w => span(w.at_least)], ['A day', w => (w.per_day < 0 ? '−' : '+') + size(Math.abs(w.per_day))], ['Missed by', w => w.missed === null ? '–' : size(w.missed)], ['Held', w => w.inside === null ? '–' : num(w.inside) + ' %']];
-    const cell = (tag, i, ...x) => h(tag, { class: i === used ? 'used' : all[i].method === 'theilsen' ? 'aside' : '' }, ...x);
-    const head = (w, i) => cell('th', i, h('button', { class: 'pickway', 'data-k': 'way:' + d.id + i, 'aria-pressed': String(i === open), on: { click: () => { picked.set(d.id, i); storage() } } }, tr(WAYS[w.method])), i === used && h('small', {}, tr('in use')));
-    const course = missed(d);
-    return [h('table', { class: 'byway' }, h('tr', {}, h('th'), all.map(head)), rows.map(([name, of]) => h('tr', {}, h('td', {}, tr(name)), all.map((w, i) => cell('td', i, of(w)))))), course, services(d, open)];
+    const { all } = d.ways, open = picked.get(d.id) ?? 0;
+    const span = n => n === null ? '–' : tr`${far(n)} days`, signed = n => (n < 0 ? '−' : '+') + size(Math.abs(n));
+    const rows = [['Full in', w => span(w.days)], ['At least', w => span(w.at_least)], ['A day', w => signed(w.per_day)], ['Typical month', w => w.typical === null ? '–' : signed(w.typical)], ['Missed by', w => w.missed === null ? '–' : size(w.missed)], ['Held', w => w.inside === null ? '–' : num(w.inside) + ' %']];
+    const cell = (tag, i, ...x) => h(tag, { class: i === 0 ? 'used' : 'aside' }, ...x);
+    const head = (w, i) => cell('th', i, h('button', { class: 'pickway', 'data-k': 'way:' + d.id + i, 'aria-pressed': String(i === open), on: { click: () => { picked.set(d.id, i); storage() } } }, tr(WAYS[w.method])), i === 0 && h('small', {}, tr('in use')));
+    const [week, month] = all[0].judged;
+    return [h('table', { class: 'byway' }, h('tr', {}, h('th'), all.map(head)), rows.map(([name, of]) => h('tr', {}, h('td', {}, tr(name)), all.map((w, i) => cell('td', i, of(w)))))),
+      h('p', { class: 'dim' }, tr`Judged so far: ${num(week)} forecasts for 7 days and ${num(month)} for 30 days.`), missed(d), services(d, open)];
   };
   // How the miss of each way moved as more nights could be judged.
   const missed = d => {
@@ -695,25 +698,25 @@ const storage = () => {
     const total = d.ways.all[way].per_day, list = d.services.map(([id, by]) => [nice(id), by[way]]).filter(x => Math.abs(x[1]) >= 1e5).sort((a, b) => b[1] - a[1]);
     const rest = total - list.reduce((a, x) => a + x[1], 0), rate = v => (v < 0 ? '−' : '+') + size(Math.abs(v));
     return h('table', {}, h('caption', {}, tr`Per service, by ${tr(WAYS[d.ways.all[way].method])}`), h('tr', {}, ['Service', 'A day', 'Share'].map(x => h('th', {}, tr(x)))),
-      [...list, [tr('Rest'), rest]].map(([name, by]) => h('tr', {}, h('td', {}, name), h('td', {}, rate(by)), h('td', {}, total > 0 && by >= 0 ? num(Math.min(100, by / total * 100)) + ' %' : '–'))));
+      [...list, [tr('Rest'), rest]].sort((a, b) => b[1] - a[1]).map(([name, by]) => h('tr', {}, h('td', {}, name), h('td', {}, rate(by)), h('td', {}, total > 0 && by >= 0 ? num(Math.min(100, by / total * 100)) + ' %' : '–'))));
   };
   const ways = d => d.ways && [
     fold('what:' + d.id, 'whatis', '?',
       h('p', {}, h('b', {}, tr('Average')), ' ', tr('Everything that was added, divided by the time that passed. 30 GB more in 30 days are 1 GB a day. Newer days count more.')),
-      h('p', {}, h('b', {}, tr('Simulation')), ' ', tr('The coming days are drawn at random from the measured ones, a thousand times over. Shown is the middle case, and how long the disk lasts in 9 of 10 cases. A rare large upload happens there as often as it really did.')),
-      h('p', { class: 'dim' }, h('b', {}, tr('Theil-Sen')), ' ', tr('For comparison only, never chosen: the pace between every two nights a week or more apart, and of all these the middle one. Single jumps hardly move it, but growth that comes rarely can look like a jump to it, then it says too little.')),
-      h('p', {}, tr('Every night AXIOM looks back at what each would have said and compares it with what really came. The simulation is used only when it was clearly closer.'))),
+      h('p', {}, tr('"At least": the coming days are drawn at random from the measured ones, a thousand times over, and in 9 of 10 cases the disk lasts this long. "Typical month" is the middle one of these: rare large uploads hardly show in it.')),
+      h('p', {}, tr('A large drop that comes again counts against the growth. A single one is left out.')),
+      h('p', { class: 'dim' }, h('b', {}, tr('Theil-Sen')), ' ', tr('For comparison only, never used: the pace between every two nights a week or more apart, and of all these the middle one. Single jumps hardly move it, but growth that comes rarely can look like a jump to it, then it says too little.'))),
     fold('ways:' + d.id, 'ways', tr('Compare the ways'), compare(d),
-      h('p', { class: 'dim' }, tr('"Missed by": how far off the replayed forecasts for 7 and 30 days were, on average; too little growth counts double, so a careful way scores better than one that only hits the middle. "Held": how often the disk did not grow more than the careful bound said.'))),
+      h('p', { class: 'dim' }, tr('"Missed by": how far off the replayed forecasts for 7 and 30 days were, on average. "Held": how often the disk did not grow more than in the worst case of 10.'))),
   ];
-  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + (d.told ? ' (' + tr`as of ${date(d.told)}` + ')' : '') + ', ' + forecast(d) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : ''), d.ways && h('small', { class: 'way' }, tr`Forecast: ${tr(WAYS[d.ways.all[d.ways.used].method])}`)), ways(d), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
+  put('disks', list.map(d => h('div', {}, h('h3', {}, nice(d.id)), h('p', { class: 'dim' }, tr`${size(d.used)} of ${size(d.all)}` + (d.told ? ' (' + tr`as of ${date(d.told)}` + ')' : '') + ', ' + forecast(d) + (d.inodes != null && d.inodes > 0 ? ', ' + tr`${num(d.inodes)} % of the files used` : '')), ways(d), s('svg', { class: 'chart', 'data-d': d.id, role: 'img', 'aria-label': tr`Use of ${nice(d.id)}` }))));
   for (const c of document.querySelectorAll('.chart')) {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
     const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), left = fullIn(id);
     // Where the line of a forecast ends at the right edge.
     const reach = n => n === null ? null : Math.min(100, e[1] + (100 - e[1]) * span * .4 / 86400 / Math.max(1, n));
-    const d = D.disks.find(x => x.id === id), all = unfolded.has('ways:' + id) && d?.ways?.all, shown = all ? picked.get(id) ?? d.ways.used : null;
+    const d = D.disks.find(x => x.id === id), all = unfolded.has('ways:' + id) && d?.ways?.all, shown = all ? picked.get(id) ?? 0 : null;
     const v1 = reach(all ? all[shown].days : left);
     const ahead_ = (to, col, width, opacity) => to === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(to)}`, stroke: col, 'stroke-width': width, 'stroke-opacity': opacity, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round', fill: 'none' })];
     const forecasts = all ? all.flatMap((w_, i) => ahead_(reach(w_.days), WAY_COLS[i], i === shown ? 3 : 1.5, i === shown ? 1 : .6)) : ahead_(v1, 'var(--line1)', 2, 1);

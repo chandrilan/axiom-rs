@@ -54,13 +54,24 @@ pub fn record(runner: &dyn Runner, history: &History, logger: &Logger, paths: &P
         let Some((used, free)) = parse_df(&out.stdout) else {
             continue;
         };
-        history.record(
-            logger,
-            now,
-            "mnt",
-            None,
-            &[("p", json!(name)), ("u", json!(used)), ("f", json!(free))],
+        let mut fields = vec![("p", json!(name)), ("u", json!(used)), ("f", json!(free))];
+        // Which file system it is: another one is a disk swap (V-590).
+        let command = Command::new(
+            "findmnt",
+            &["-n", "-o", "UUID", "--target", &shown],
+            Duration::from_secs(15),
         );
+        if let Some(id) = runner
+            .run(&command)
+            .ok()
+            .filter(crate::exec::Output::success)
+        {
+            let id = id.stdout.trim();
+            if !id.is_empty() {
+                fields.push(("id", json!(id)));
+            }
+        }
+        history.record(logger, now, "mnt", None, &fields);
     }
 }
 
@@ -125,6 +136,7 @@ mod tests {
         let backup = bench.paths.backup_mount().display().to_string();
         let raid = bench.paths.data_mount().unwrap().display().to_string();
         bench.route("df -P -B1 -- /", "h 1 400 600 40% /\n");
+        bench.route("findmnt -n -o UUID --target /", "1234-abcd\n");
         bench.route(&format!("mountpoint -q -- {backup}"), "");
         bench.route(&format!("df -P -B1 -- {backup}"), "h 1 10 20 33% /b\n");
         crate::aio::tests::answer(&bench.runner, &format!("mountpoint -q -- {raid}"), 1, "");
@@ -149,7 +161,7 @@ mod tests {
         assert_eq!(
             shown,
             [
-                r#"{"p":"root","u":400,"f":600}"#,
+                r#"{"p":"root","u":400,"f":600,"id":"1234-abcd"}"#,
                 r#"{"p":"backup","u":10,"f":20}"#
             ]
         );
