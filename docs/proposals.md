@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-628.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Rejected ones stay, so that they are not proposed again. The next free ID is V-631.
 
 ## Active
 
@@ -22,6 +22,9 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-623 | Other behaviour | Web | The curves of the last 14 days keep the sums of finished hours; only the running hour is added up again. | Every build of the long view adds up all 336 hours again. | open |
 | V-624 | Other behaviour | Web | The page asks `btrfs` for the file systems and their members once per build and hands the answer to the mirrors, pools and roles. | Today each of the three asks again. | open |
 | V-625 | Other behaviour | Monitor | Certificates are read once a day, or each run once fewer than the warning days plus a week are left. | Today `openssl` connects to every host at every monitor run for a date that changes every few weeks. | open |
+| V-628 | Other behaviour | Web | Phone header in two calm rows: page name and "View" on top, uptime and data state together below, nothing touching. While new data is on its way: a turning ring and "Loading new data (N min old)" until it is there; the "up" dot does not pulse meanwhile. | Today "View" touches the page name, and "Updating, as of …" is still text next to a pulsing dot: it looks as if nothing happens. The text also gives up after 30 s. | open |
+| V-629 | Other behaviour | Web | New data sooner after opening: the run started by `axiom-look.path` writes `data.json` first and measures the slow parts later; if the minute run holds the lock, that run builds the page too (today the second one exits with "Nothing done"); the page says it is looked at before it loads `data.json`, and asks every second until the data is fresh. | Today containers, logs, databases, packing, search export and safety all run before the page is written, and in the unlucky case the new page only comes with the next minute. | open |
+| V-630 | Other behaviour | Web | `res.json` is written before `data.json`. | The page loads `res.json` as soon as `data.json` changes; written afterwards it can still be the old one, so Resources and Services stay a minute or more behind. | open |
 
 ## Later
 
