@@ -38,8 +38,8 @@
   "serial_number": "REDACTED",
   "wwn": {
     "naa": 5,
-    "oui": 9528,
-    "id": 55837236831
+    "oui": 1,
+    "id": 1
   },
   "firmware_version": "MAT2100Q",
   "user_capacity": {

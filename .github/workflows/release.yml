@@ -2,6 +2,8 @@
 # compiler and linker, so the laptop needs no cross toolchain. Started by
 # hand: workflow_dispatch with the version.
 #
+# No caches: what another job of `main` wrote would end up in a signed binary.
+#
 # V-217: both architectures are built at the same time (matrix); only the
 # last job, which holds the signing key, runs in the environment "release".
 name: release
@@ -12,11 +14,6 @@ on:
       version:
         description: "Version X.Y.Z (must match Cargo.toml)"
         required: true
-      runner:
-        description: "Where everything but the scenarios runs, the signature too (V-376); own machine only while the repository is private"
-        type: choice
-        options: [ubuntu-latest, self-hosted]
-        default: ubuntu-latest
 
 env:
   # Without debug information `target` is a fraction of the size.
@@ -38,7 +35,7 @@ jobs:
   tag:
     permissions:
       contents: write
-    runs-on: ${{ inputs.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       made: ${{ steps.tag.outputs.made }}
@@ -57,22 +54,10 @@ jobs:
           echo "made=true" >> "$GITHUB_OUTPUT"
 
   verify:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache of the dependencies
-        # Not on an own machine: it would unpack into the ~/.cargo of its user.
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          # No restore-keys: an old `target` would be carried along and grow
-          # until it fills the runner's disk (seen 2026-12-22).
-          key: release-verify-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: Check the version
         env:
           VERSION: ${{ inputs.version }}
@@ -90,7 +75,7 @@ jobs:
         run: make check
 
   build:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: true
@@ -102,17 +87,6 @@ jobs:
             target: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache of the dependencies (the compiled ones too)
-        # Not on an own machine: it would unpack into the ~/.cargo of its user.
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: release-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: release-${{ runner.os }}-${{ matrix.target }}-
       - name: Check the version
         env:
           VERSION: ${{ inputs.version }}
@@ -147,7 +121,7 @@ jobs:
   # programs. They take 24 minutes, so a run counts as long as the program
   # behind it is the same; the cockpit and the version number do not matter.
   proven:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -158,8 +132,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: The programs of the last job are there (own machine)
-        run: command -v gh && command -v openssl
       - id: look
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,10 +157,9 @@ jobs:
     permissions:
       contents: write
     # V-193: the signing key is a secret of this environment. A required
-    # reviewer is optional (operator 2026-12-21: GitHub offers none for a
-    # private repository of a free account; the check of V-218 is gone).
+    # reviewer is optional (operator 2026-12-29: not wanted).
     environment: release
-    runs-on: ${{ inputs.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,7 +201,7 @@ jobs:
     if: always() && needs.tag.outputs.made == 'true' && needs.publish.result != 'success'
     permissions:
       contents: write
-    runs-on: ${{ inputs.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:

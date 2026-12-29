@@ -44,8 +44,8 @@
   "serial_number": "REDACTED",
   "wwn": {
     "naa": 5,
-    "oui": 3152,
-    "id": 3909210509
+    "oui": 2,
+    "id": 2
   },
   "firmware_version": "0001",
   "user_capacity": {

@@ -396,6 +396,14 @@ impl Gate {
         let Some(key) = key else {
             return Ok(Answer::empty(400));
         };
+        if self
+            .state
+            .passkeys
+            .iter()
+            .any(|p| p.id == id && p.user != ask.user())
+        {
+            return Ok(Answer::empty(400));
+        }
         self.state.passkeys.retain(|p| p.id != id);
         self.state.passkeys.push(Passkey {
             user: ask.user().to_owned(),

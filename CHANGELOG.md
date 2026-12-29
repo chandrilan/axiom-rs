@@ -11,7 +11,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Restore:** `latest` in `restore files` and `restore get` is AXIOM's newest archive, not one of Nextcloud AIO.
 - **Snapshots:** a rollback that fails after Docker was stopped starts it again.
 - **Power:** `poweroff` and `reboot now` announce only when they really start.
+- **Web:** a look back with an absurd start no longer blocks search and history; a request that arrives byte by byte is dropped after 15 seconds; a passkey cannot take the id of another user's.
+- **Pi:** the pull takes only plain files and folders from the server, without set-id bits.
 - **Time:** after a clock that ran ahead was set right, alerts, retries, the tick, the rejoin and the Pi's fetch no longer wait for the length of the jump.
+
+### Internal
+
+- **Release:** built without caches and only on GitHub's runners; the own-machine choice (V-376) is gone.
 
 ## 0.44.1 (2026-12-29)
 

@@ -606,7 +606,19 @@ impl Pi<'_> {
         // result is still read from the captured statistics.
         let live = std::io::IsTerminal::is_terminal(&std::io::stderr());
         let timeout = format!("--timeout={}", self.link.idle);
-        let mut arguments = vec!["-a", "--partial", "--delete-after", "--stats", &timeout];
+        // A Borg repository is plain files and folders: links, devices and
+        // set-id bits of the server never reach this disk.
+        let mut arguments = vec![
+            "-a",
+            "--no-links",
+            "--no-devices",
+            "--no-specials",
+            "--chmod=ugo-s",
+            "--partial",
+            "--delete-after",
+            "--stats",
+            &timeout,
+        ];
         if live {
             arguments.push("--info=progress2");
         }

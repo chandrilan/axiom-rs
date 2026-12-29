@@ -5,6 +5,7 @@
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
+use std::time::{Duration, Instant};
 
 const HEAD: usize = 32 * 1024;
 const BODY: usize = 32 * 1024;
@@ -85,15 +86,22 @@ impl Ask {
     }
 }
 
+/// The time a whole request has to arrive.
+const WHOLE: Duration = Duration::from_secs(15);
+
 /// Reads one request; `None` if it is none or too large.
 pub fn read(stream: &mut impl Read) -> Option<Ask> {
+    // Each read has its own time limit; this one is for the whole request, so
+    // that nobody holds a connection by sending it byte by byte.
+    let began = Instant::now();
+    let late = || began.elapsed() > WHOLE;
     let mut data = Vec::new();
     let mut part = [0; 4096];
     let end = loop {
         if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
             break end;
         }
-        if data.len() > HEAD {
+        if data.len() > HEAD || late() {
             return None;
         }
         match stream.read(&mut part) {
@@ -116,6 +124,9 @@ pub fn read(stream: &mut impl Read) -> Option<Ask> {
     };
     let mut body = data.split_off(end + 4);
     while body.len() < length {
+        if late() {
+            return None;
+        }
         match stream.read(&mut part) {
             Ok(n) if n > 0 => body.extend_from_slice(part.get(..n)?),
             _ => return None,

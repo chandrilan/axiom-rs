@@ -101,6 +101,9 @@ fn day_range(store: &Store, five: i64) -> Result<Value> {
     Ok(whole)
 }
 
+/// No look back begins later than this (the year 5138).
+const LATEST: i64 = 100_000_000_000;
+
 /// A window of the past (V-552) as the page shows a range, from the files of
 /// the days: `from` in seconds, `count` steps of `step` seconds.
 #[must_use]
@@ -116,7 +119,9 @@ pub fn past(dir: &Path, query: &str) -> Value {
     else {
         return Value::Null;
     };
-    let from = from.max(0) - from.max(0) % step;
+    // Bounded: the days are added up from here.
+    let from = from.clamp(0, LATEST);
+    let from = from - from % step;
     let end = from.saturating_add(step * count);
     let steps = usize::try_from(count).unwrap_or(0);
     // Per key: sum, number and highest value of each step.
