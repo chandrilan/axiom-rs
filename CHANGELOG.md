@@ -4,6 +4,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **Web:** the folder of the cockpit's wishes is never reached through a link, and nothing but wishes in it is read or removed.
+- **Log:** a full disk no longer pushes the old log generations out one by one.
+- **Restore:** `latest` in `restore files` and `restore get` is AXIOM's newest archive, not one of Nextcloud AIO.
+- **Snapshots:** a rollback that fails after Docker was stopped starts it again.
+- **Power:** `poweroff` and `reboot now` announce only when they really start.
+- **Time:** after a clock that ran ahead was set right, alerts, retries, the tick, the rejoin and the Pi's fetch no longer wait for the length of the jump.
+
 ## 0.44.1 (2026-12-29)
 
 ### Before the update
