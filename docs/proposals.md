@@ -4,12 +4,14 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-649.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-651.
 
 ## Active
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
+| V-649 | New | Storage | `axiom diagnose` (and the cockpit's storage page) split the use of a Btrfs into: live data per subvolume, held only by snapshots, and allocated but in no file (all files at the top of the file system against what `btrfs` counts as used). | 2026-12-30: the system disk grew, and `du`, `docker system df` and the snapshot list together could not say where; it took several commands by hand. | open |
+| V-650 | Other behaviour | Storage | The disk forecast starts anew when the type of the file system changes (ext4 to Btrfs), as for a swapped disk. | `btrfs-convert` keeps the UUID, so the one-time step of a conversion counts as growth and can bring a false "full soon". | open |
 | V-644 | New | Updates | Also remove tagged images that no container has used for 3 days, and name them in the nightly report. Never: the kept ways back, images of services stopped with `axiom stop`, images built on the machine (no registry to pull them from again). | Today they stay for ever; the Storage page only names them with the command. | approved |
 | V-645 | Other behaviour | Updates | A way back whose tag is already gone (removed by hand) leaves the record. | Today its line stays and the removal is tried every night for ever. | approved |
 | V-648 | Removal | Updates | Do not keep the old image beyond the update run that judged the new one; later the way back is its digest (V-647). Replaces V-646. | The automatic way back happens inside that run. Downside: a fault noticed later needs the registry to still have the old image, and a download. | open |
