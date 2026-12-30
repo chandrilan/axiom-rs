@@ -10,7 +10,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-643 | Other behaviour | Web | While no page is open and visible, the live service does not make the state of what runs at all (today once a minute); it makes it again within a second of the first look. | Nobody reads it then. | open |
+| V-643 | Other behaviour | Web | While no page is open and visible, the live service does not make the state of what runs at all (today once a minute); it makes it again within a second of the first look. | Nobody reads it then. | approved |
 | V-642 | Other behaviour | Web | On a phone, "What it says" shows time and line side by side (narrow time column), not the time on a line of its own. | Every entry takes two lines now, half of the box is times. | open |
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
 
