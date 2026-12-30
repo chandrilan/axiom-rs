@@ -72,7 +72,7 @@ const extra = {};
 AX.on = (v, f) => (extra[v] ??= []).push(f);
 // The requests to the cockpit itself are left out unless asked for (V-468).
 AX.shows = s => cockpit || s !== 'cockpit';
-AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, symbol: n => symbol(n), view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
+AX.ui = { h, s, put, $, tr, num, fix, size, ram, clock, date, stamp, long, sum, middle, nice, both, tech, color, data: () => D, spark: (...a) => spark(...a), go: v => go(v), pick: (id, jump) => pick(id, jump), nodes: () => N, symbol: n => symbol(n), state: n => stateNow(n), away: n => away(n), view: () => view, tail: () => tail(), follow: () => follow(), legend: () => legend(), history: () => history_(), area: (...a) => area(...a), age: () => age() };
 const calmed = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 const kept = k => { try { return localStorage.getItem(k) } catch { return null } };
 let D = null, sel = null, layer = 'all', win = 'day', F = {}, at = 95, night = null;
@@ -195,9 +195,11 @@ let scene = null, flat = calmed(), played = 0, lastPlayed = 0;
 const nodeButton = n => h('button', { class: n.mirror ? 'node fork' : 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
 // Grey: stopped by a run, or the machine is about to go down.
 const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
+// The page is built once a minute, the stops come every second: they win.
+const stateNow = n => away(n) ? 'down' : n.state;
 const look3 = {
-  node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: n.state === 'down', away: away(n), color: `var(${STATE[n.state][0]})` }),
-  link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: l.kind === 'mirror' || busyWay(l.a, l.b) || l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => N.find(n => n.id === i)?.state === 'down') }),
+  node: n => ({ selected: n.id === sel, off: layer !== 'all' && !L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id)), down: stateNow(n) === 'down', away: away(n), color: `var(${STATE[stateNow(n)][0]})` }),
+  link: l => ({ kind: l.kind, off: shownLink(l.kind, l.a, l.b) === false, hot: l.kind === 'mirror' || busyWay(l.a, l.b) || l.a === sel || l.b === sel, dead: [l.a, l.b].some(i => { const n = N.find(n => n.id === i); return !!n && stateNow(n) === 'down' }) }),
   state: x => `var(${(STATE[x] || STATE.unknown)[0]})`,
 };
 // While a backup runs the ways to the backup disk are lit, and to the Pi
@@ -318,25 +320,28 @@ const wires = () => {
 };
 const STEPS = { recovery: 'Put right what was left', pull: 'Load images', backup: 'Backup', 'aio-backup': 'Borg backup of Nextcloud', snapshot: 'System snapshot', timeshift: 'System snapshot', updates: 'System and container updates', apps: 'Nextcloud apps', reboot: 'Reboot', offsite: 'Pi copy', offline: 'Services offline', nextcloud: 'Nextcloud update', borg: 'Borg backup', apt: 'Package updates', containers: 'Container updates' };
 AX.STEPS = STEPS;
+// The stops changed: draw again what shows a state.
+AX.repaint = () => { if (!D) return; if (view === 'live') { paint(); panel() } else if (view === 'services' || view === 'backup') paintView() };
 const stepName = x => tr(STEPS[x.name] || x.name);
 const paint = () => {
   if (!$('map').childElementCount) return;
   const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies'], ['out', 'Outwards']];
   put('layers', LAY.map(([k, t]) => h('button', { 'data-y': k, 'data-k': 'y:' + k, 'aria-pressed': String(layer === k), css: { '--c': `var(--${k})` } }, k !== 'all' && h('i'), t)));
   legend();
+  for (const n of N) if (n.containers) { const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"] em`); if (e) e.textContent = away(n) ? tr('stopped') : n.sub }
   if (scene) { scene.restyle(); return headline() }
   for (const n of N) {
     const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);
     if (!e) continue;
     const on = layer === 'all' || L.some(l => l[2] === layer && (l[0] === n.id || l[1] === n.id));
-    e.className = (n.mirror ? 'node fork' : 'node') + (on ? '' : ' off') + (n.state === 'down' ? ' down' : '') + (away(n) ? ' down away' : '');
-    e.style.setProperty('--s', `var(${STATE[n.state][0]})`);
+    e.className = (n.mirror ? 'node fork' : 'node') + (on ? '' : ' off') + (stateNow(n) === 'down' ? ' down' : '') + (away(n) ? ' away' : '');
+    e.style.setProperty('--s', `var(${STATE[stateNow(n)][0]})`);
     e.setAttribute('aria-pressed', String(n.id === sel));
   }
   for (const [a, b, k] of L) {
     const g = $('map').querySelector(`[data-l="${CSS.escape(a + '|' + b)}"]`);
     if (!g) continue;
-    const off = !shownLink(k, a, b), dead = [a, b].some(i => ['down'].includes(N.find(n => n.id === i).state));
+    const off = !shownLink(k, a, b), dead = [a, b].some(i => stateNow(N.find(n => n.id === i)) === 'down');
     const hot = busyWay(a, b) || a === sel || b === sel;
     g.children[0].setAttribute('class', 'wire' + (off ? ' off' : '') + (hot ? ' hot' : '') + (dead ? ' dead' : ''));
     g.children[1].setAttribute('class', 'flow' + (off || (k === 'traffic' && D.traffic) || (k === 'backup' && !hot) ? ' off' : '') + (dead ? ' dead' : ''));
@@ -344,7 +349,7 @@ const paint = () => {
   headline();
 };
 const headline = () => {
-  const down = N.filter(n => n.containers && !n.inner && n.state !== 'up'), all = N.filter(n => n.containers && !n.inner).length, open = problems().length, stale = !D.backup || D.at - D.backup > 172800;
+  const down = N.filter(n => n.containers && !n.inner && stateNow(n) !== 'up'), all = N.filter(n => n.containers && !n.inner).length, open = problems().length, stale = !D.backup || D.at - D.backup > 172800;
   $('headline').textContent = D.map.problem ? tr('Docker gives no answer') : AX.halting ? tr('The machine is restarting') : down.length ? down.length === 1 ? tr`${nice(down[0].id)} needs a look` : tr`${down.map(n => nice(n.id)).slice(0, 3).join(', ')} need a look` : stale ? (D.backup ? tr`The last backup is ${long(D.at - D.backup)} old` : tr('No backup is known yet')) : open ? open === 1 ? tr('Everything runs, one thing is open') : tr`Everything runs, ${open} things are open` : D.restart ? tr('Everything runs. A restart is waiting.') : tr('Everything runs. Nothing needs you.');
   $('subline').textContent = [D.map.problem, D.night && tr`The last night ended at ${clock(D.night.at || 0)}: ${D.night.status === 'ok' ? tr('good') : D.night.status}.`, D.restart && tr('An update becomes active with the next restart.')].filter(Boolean).join(' ');
   const now = Object.fromEntries(D.measured.now);
@@ -382,10 +387,10 @@ const panel = () => {
   const outs = D.outside.now.filter(o => o[0] === (n.id === 'self' ? 'server' : n.id)); if (outs.length) rows.push(['Connections to the outside', num(sum(outs, o => o[3]))]);
   if (n.id === 'net' && T) rows.push(['Addresses, 24 h', num(T.addresses)], ['Scanners', num(sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]))]);
   const con = [...new Set(L.filter(l => l[0] === sel || l[1] === sel).map(l => l[0] === sel ? l[1] : l[0]))];
-  put('panel', h('div', {}, h('h2', {}, n.name || nice(n.id)), h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), n.part && n.state !== 'up' ? (n.state === 'down' ? 'Missing' : 'Has errors') : n.part ? 'Present' : n.mirror && short(n.mirror) ? 'A disk is missing' : n.disk && n.state === 'part' ? 'Nearly full' : n.disk && n.state === 'up' ? 'Mounted' : STATE[n.state][1])),
+  put('panel', h('div', {}, h('h2', {}, n.name || nice(n.id)), h('span', { class: 'state', css: { '--s': `var(${STATE[stateNow(n)][0]})` } }, h('i'), n.part && n.state !== 'up' ? (n.state === 'down' ? 'Missing' : 'Has errors') : n.part ? 'Present' : n.mirror && short(n.mirror) ? 'A disk is missing' : n.disk && n.state === 'part' ? 'Nearly full' : n.disk && n.state === 'up' ? 'Mounted' : STATE[stateNow(n)][1])),
     rows.length > 0 && h('dl', {}, rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])])),
     con.length > 0 && h('div', {}, h('p', { class: 'dim' }, 'Connected with'), h('div', { class: 'links' }, con.map(c => h('button', { 'data-n': c, 'data-k': 'p:' + c }, called(c))))),
-    n.containers?.length > 0 && h('ul', { class: 'conts' }, n.containers.map(c => h('li', { css: { '--s': `var(${STATE[c.state][0]})` } }, h('i'), h('span', {}, c.name), h('small', {}, [tech ? c.image : c.version, c.status].filter(Boolean).join(', '))))));
+    n.containers?.length > 0 && h('ul', { class: 'conts' }, n.containers.map(c => h('li', { css: { '--s': `var(${STATE[away(n) ? 'down' : c.state][0]})` } }, h('i'), h('span', {}, c.name), h('small', {}, [tech ? c.image : c.version, away(n) ? tr('stopped') : c.status].filter(Boolean).join(', '))))));
 };
 const pick = (id, jump) => { sel = id; paint(); panel(); if (jump) go('live'); else if (innerWidth <= 1180) $('panel').scrollIntoView({ block: 'nearest' }) };
 
@@ -770,11 +775,11 @@ const system = () => {
 // ---- the services
 const services = () => {
   const now = Object.fromEntries(D.measured.now), falls = (id, kind) => sum(D.server.falls.filter(f => f[1] === id && f[2] === kind), f => f[4]);
-  const list = N.filter(n => n.containers && !n.inner).sort((a, b) => (a.state === 'up') - (b.state === 'up') || nice(a.id).localeCompare(nice(b.id)));
+  const list = N.filter(n => n.containers && !n.inner).sort((a, b) => (stateNow(a) === 'up') - (stateNow(b) === 'up') || nice(a.id).localeCompare(nice(b.id)));
   $('seh').textContent = tr`${num(list.length)} services`;
   put('selist', list.map(n => {
     const names = n.containers.map(c => c.name), update = D.versions.filter(v => v.new && names.includes(v.name)), restarts = falls(n.id, 'restart'), memory = falls(n.id, 'memory');
-    return h('tr', {}, h('td', {}, symbol(n), ' ', h('a', { href: '#services/' + n.id, 'data-k': 'sv:' + n.id }, nice(n.id))), h('td', {}, h('span', { class: 'state', css: { '--s': `var(${STATE[n.state][0]})` } }, h('i'), STATE[n.state][1])),
+    return h('tr', {}, h('td', {}, symbol(n), ' ', h('a', { href: '#services/' + n.id, 'data-k': 'sv:' + n.id }, nice(n.id))), h('td', {}, h('span', { class: 'state', css: { '--s': `var(${STATE[stateNow(n)][0]})` } }, h('i'), STATE[stateNow(n)][1])),
       h('td', {}, now['cpu:' + n.id] === undefined ? '–' : ofAll(now['cpu:' + n.id])), h('td', {}, now['mem:' + n.id] === undefined ? '–' : ram(now['mem:' + n.id])),
       h('td', { class: restarts ? 'new' : 'dim' }, num(restarts)), h('td', { class: memory ? 'new' : 'dim' }, num(memory)), h('td', {}, update.length ? document.createTextNode(update.map(v => `${v.name} → ${v.latest}`).join(', ')) : '–'));
   }));

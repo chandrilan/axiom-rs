@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+
+- **Cockpit:** a service that a run has stopped is red at once (map, headline, service list and page, backup); before, it stayed green until the page was built again.
+- **Cockpit:** on a phone each bar of a running job sits with its own step, no longer against the name of the next one.
+
 ## 0.49.0 (2026-12-30)
 
 ### Before the update

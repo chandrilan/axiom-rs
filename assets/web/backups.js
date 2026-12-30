@@ -29,7 +29,7 @@ AX.on('backup', D => {
     const [was, now] = [s.nights.at(-2), s.nights.at(-1)], id = s.stack, away = id ? gone(id, last) : 0, usual = id ? nights.slice(0, -1).map(w => gone(id, w)).filter(Boolean) : [];
     const node = id && AX.ui.nodes().find(n => n.id === id);
     return h('tr', {}, h('td', {}, node ? h('button', { 'data-go': id, 'data-k': 'co:' + id }, name(s)) : name(s)),
-      h('td', { class: 'chain' }, s !== night && h('div', {}, h('span', { class: node && node.state === 'down' ? 'old' : '' }, h('i'), 'Original', h('b', {}, node && node.state === 'down' ? 'stopped' : 'now')), step(s.borg, 'Borg'), step(s.pi, 'Pi'))),
+      h('td', { class: 'chain' }, s !== night && h('div', {}, h('span', { class: node && AX.ui.state(node) === 'down' ? 'old' : '' }, h('i'), 'Original', h('b', {}, node && AX.ui.state(node) === 'down' ? 'stopped' : 'now')), step(s.borg, 'Borg'), step(s.pi, 'Pi'))),
       h('td', {}, now ? size(now[1]) : ''), h('td', {}, now ? size(now[3]) : ''),
       h('td', {}, was && now ? [signed(now[1] - was[1], size), now[4] !== null && was[4] !== null && h('small', {}, tr`${signed(now[4] - was[4], num)} files`)] : ''),
       h('td', {}, away ? long(away) : '–', usual.length > 2 && h('small', {}, tr`usual ${long(middle(usual))}`)),
