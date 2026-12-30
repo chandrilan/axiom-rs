@@ -95,11 +95,12 @@ pub const SPECS: [Spec; 11] = [
         roles: BOTH,
     },
     Spec {
-        // V-462: after the night. Twice a year where only the second copy is
-        // kept: its snapshots stay for months and hold the old blocks. A
-        // server every quarter, see `built_in` (V-687).
+        // V-462: after the night. Once a year where only the second copy is
+        // kept: its snapshots hold the old blocks for weeks, and a repository
+        // has little to win (V-689). A server every quarter, see `built_in`
+        // (V-687).
         name: "storage-defrag",
-        default_expr: "day 15 04:30 apr,oct",
+        default_expr: "day 15 04:30 apr",
         default_catchup: "7d",
         command: &["storage", "defrag"],
         roles: BOTH,

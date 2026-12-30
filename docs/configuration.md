@@ -156,7 +156,7 @@ With `/` on the Btrfs subvolume `@` AXIOM takes system snapshots by itself ([goi
 | `PULL_IDLE_MINUTES` | 15 | 1–60 | how long rsync may receive nothing |
 | `PULL_KEEP_DAILY` | 7 | 1–365 | daily snapshots kept |
 | `PULL_KEEP_WEEKLY` | 4 | 0–104 | weekly snapshots kept |
-| `PULL_KEEP_MONTHLY` | 6 | 0–120 | monthly snapshots kept |
+| `PULL_KEEP_MONTHLY` | 2 | 0–120 | monthly snapshots kept |
 | `PULL_KEEP_STALE` | 3 | 1–30 | stale snapshots kept |
 
 ### Nightly run

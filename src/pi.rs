@@ -32,7 +32,8 @@ impl Default for Keep {
         Self {
             daily: 7,
             weekly: 4,
-            monthly: 6,
+            // V-688: the repository itself keeps six months.
+            monthly: 2,
             stale: 3,
         }
     }

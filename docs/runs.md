@@ -245,7 +245,7 @@ flowchart LR
 |-----|------|
 | `storage-scrub` | monthly: Btrfs reads everything and repairs from the mirror |
 | `storage-balance` | does nothing until a Btrfs runs out of chunks, then balances |
-| `storage-defrag` | January, April, July and October (a Pi: April and October): rewrites everything, only what fits into the free space |
+| `storage-defrag` | January, April, July and October (a Pi: April): rewrites everything, only what fits into the free space |
 | `btrfs-rejoin` | takes up a disk that dropped out and came back (only with `BTRFS_REJOIN`) |
 | `storage-apt` | apt updates on the Pi, without a restart |
 | `web`, `web-space` | data of the cockpit |

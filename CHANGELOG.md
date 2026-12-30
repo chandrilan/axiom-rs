@@ -4,9 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+
+- **Pi:** older monthly snapshots than 2 are removed at the first pull after the update. To keep 6, set `PULL_KEEP_MONTHLY = 6` on the Pi before (V-688).
+
 ### Changed
 
-- **Storage:** a server defragments every quarter (15 January, April, July, October), not twice a year; a Pi stays at April and October. A time set with `axiom schedule` stays (V-687).
+- **Storage:** a server defragments every quarter (15 January, April, July, October), not twice a year; a Pi once, in April (V-689). A time set with `axiom schedule` stays (V-687).
+- **Pi:** 2 monthly snapshots are kept, not 6; older ones go at the next pull (V-688).
 
 ## 0.52.0 (2026-12-31)
 
