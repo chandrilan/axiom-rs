@@ -14,7 +14,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-658 | Other behaviour | Updates | Every night remove unused images at once (V-644 without the 3 days), stopped containers of no stack, and the build cache; never volumes, never ways back still needed. | Operator 2026-12-30: clean Docker more aggressively every night; approved. Replaces the 3 days of V-644. | approved |
 | V-654 | New | Storage | The night rewrites (as V-651) a folder once much of it is allocated but in no file, say over 2 GiB, instead of only twice a year. Needs the measurement of V-649. | Databases build up such blocks again and again; no cleanup command frees them. Operator 2026-12-30: seems sensible; decides after letting the running run finish. | open |
 | V-651 | Other behaviour | Storage | `storage defrag` rewrites everything: no 32 MiB threshold (`defragment -r -czstd`, which alone rewrites every extent), after deleting the snapshots, and it says how much it freed. | Operator 2026-12-30: the threshold is arbitrary, snapshots may go. About 15 GiB of a system disk were allocated but in no file. A higher `-t` alone still skips extents without a neighbour to merge with (kernel `defrag_collect_targets`). Replaces the threshold. | approved |
-| V-652 | New | Updates | The night also removes the Docker build cache (`docker builder prune -a -f`; without `-a` it freed nothing on 2026-12-30) and names the freed size. | Operator 2026-12-30: AXIOM should always do this itself. | approved |
+| V-652 | New | Updates | The night also removes the Docker build cache (`docker builder prune -a -f`: all unused cache, without `-a` only the dangling part) and names the freed size. | Operator 2026-12-30: AXIOM should always do this itself. | approved |
 | V-649 | New | Storage | `axiom diagnose` (and the cockpit's storage page) split the use of a Btrfs into: live data per subvolume, held only by snapshots, and allocated but in no file (all files at the top of the file system against what `btrfs` counts as used). | 2026-12-30: the system disk grew, and `du`, `docker system df` and the snapshot list together could not say where; it took several commands by hand. | approved |
 | V-650 | Other behaviour | Storage | The disk forecast starts anew when the type of the file system changes (ext4 to Btrfs), as for a swapped disk. | `btrfs-convert` keeps the UUID, so the one-time step of a conversion counts as growth and can bring a false "full soon". Operator 2026-12-30: only if it stays a small change. | approved |
 | V-644 | New | Updates | Also remove tagged images that no container has used for 3 days, and name them in the nightly report. Never: the kept ways back, images of services stopped with `axiom stop`, images built on the machine (no registry to pull them from again). | Today they stay for ever; the Storage page only names them with the command. | approved |
@@ -24,7 +24,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-643 | Other behaviour | Web | While no page is open and visible, the live service does not make the state of what runs at all (today once a minute); it makes it again within a second of the first look. | Nobody reads it then. | approved |
 | V-642 | Other behaviour | Web | On a phone, "What it says" shows time and line side by side (narrow time column), not the time on a line of its own. | Every entry takes two lines now, half of the box is times. | approved |
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-659 | Other behaviour | Storage | V-657 with `compress-force=zstd:1` instead of `compress`. | With `compress`, a file whose first part does not shrink is marked and never compressed again, so it keeps large extents; `-force` tries every block. More processor time, the Btrfs documentation advises against it, and `fallocate` files stay uncompressed either way. | open |
 
 ## Later
 
@@ -36,6 +35,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-659 | Storage | `compress-force=zstd:1` instead of `compress` (V-657). | Operator 2026-12-30: no; do not force compression where it does not help. |
 | V-648 | Updates | Do not keep the old image beyond the update run that judged the new one (would replace V-646). | Operator 2026-12-30: no. |
 | V-653 | Updates | Limit the size of the system journal to less than journald's default. | Operator 2026-12-30: no. |
 | V-656 | Updates | The night removes old caches of tools below `/root/.cache`. | Operator 2026-12-30: no. |
