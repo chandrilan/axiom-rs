@@ -69,6 +69,14 @@ const HELP = {
   req: 'Requests to the reverse proxy, and how many of them failed.',
   slow: '95 of 100 answers were faster than this.',
 };
+// Added to the explanation while the chart is split by container or project.
+const HELP_SPLIT = {
+  cpu: 'Stacked: what each container uses; "Host" is what runs outside of containers.',
+  mem: 'Stacked: what each container holds; "Host" is what runs outside of containers.',
+  swap: 'Stacked: what each container has swapped out; "Host" is what runs outside of containers.',
+  psi: 'One line for each of the five that waited most.',
+  disk: 'Stacked: read and written of each container, added up.',
+};
 // The charts whose explanation is open.
 const asked = new Set();
 // The short ranges, in values of seconds.
@@ -419,13 +427,16 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       large && near?.boot && h('caption', {}, tr('Small below: moved since the start of the server, not how full the disk is')));
   };
   const legend = !single && !areas.length && id === 'volio' ? disks() : !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
+  // Of a stack the five largest are named, each with its value.
+  const largest = areas.filter(a => !a.dim).sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0)).slice(0, 5), of_largest = [];
+  const named = largest.length > 0 && h('p', { class: 'legend' }, largest.map(a => { const value = h('em', {}); of_largest.push(value); return h('span', {}, h('i', { css: { background: a.col } }), document.createTextNode(a.title), value) }));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
   // On a narrow screen nothing floats over the chart: the list below is all.
   const tip = areas.length > 0 && !narrow.matches && h('div', { class: 'rtip', hidden: true });
   const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), listed, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id]) + (mode !== 'total' && HELP_SPLIT[id] ? ' ' + tr(HELP_SPLIT[id]) : '')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -479,6 +490,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const all = [...shown.map(l => v.avg[l[0]]), ...areas.map(a => a.line), ...(overlay ? [overlay[0]] : [])];
       const text = x => x === null || x === undefined ? '–' : unit(x);
       values.forEach((e, n) => { e.textContent = text(value(all[n])) });
+      of_largest.forEach((e, n) => { e.textContent = text(value(largest[n].line)) });
       // Without a legend the top of the areas is the sum.
       const whole = areas.length ? value(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null)) : null;
       // A sum of its own beside the title, where there is no legend for it.

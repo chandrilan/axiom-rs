@@ -121,12 +121,30 @@ const refilter = () => {
 
 const chip = (set, x, label, colour) => {
   const b = h('button', { 'aria-pressed': String(set.has(x)), 'data-k': 'lv:' + label, ...(colour && { css: { '--s': colour } }) }, colour && h('i'), text(label));
-  b.addEventListener('click', () => { if (set.has(x)) set.delete(x); else if (set !== picked || set.size < CONTAINERS) set.add(x); repaint(); open() });
+  b.addEventListener('click', () => { if (set.has(x)) set.delete(x); else if (set !== picked || set.size < CONTAINERS) set.add(x); repaint(); open();
+    // Nothing of the chosen service among the lines held: look further back.
+    if (mode === 'access' && services.size && !requests.some(fits)) more();
+  });
   return b;
 };
 let drawn = '';
+// Every service that ever had a request, not only those in the lines shown.
+let ever = null;
+const learn = async () => {
+  ever = [];
+  try { const r = await fetch('long.json', { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw 0; ever = [...new Set((await r.json()).days.map(d => d[1]))] } catch { ever = null; return }
+  chips();
+};
+// The busiest of the last day first, then the others by name.
+const served = () => {
+  const count = new Map();
+  for (const f of AX.ui.data()?.traffic?.flows || []) count.set(f[2], (count.get(f[2]) || 0) + f[3]);
+  return [...new Set([...services, ...requests.map(r => r[6]), ...count.keys(), ...ever || []])].filter(n => n && AX.shows(n))
+    .sort((a, b) => (count.get(b) || 0) - (count.get(a) || 0) || a.localeCompare(b));
+};
 const chips = () => {
-  const names = mode === 'access' ? [...new Set([...services, ...requests.map(r => r[6])])].filter(AX.shows).sort() : [...new Set(AX.ui.nodes().flatMap(n => (n.containers || []).map(c => c.name)))].sort();
+  if (mode === 'access' && ever === null) learn();
+  const names = mode === 'access' ? served() : [...new Set(AX.ui.nodes().flatMap(n => (n.containers || []).map(c => c.name)))].sort();
   const chosen = mode === 'access' ? services : picked, key = [mode, ...names, '|', ...chosen, '|', ...classes, AX.lang].join();
   if (key === drawn) return; drawn = key;
   put('lvwhat', ...names.map(n => chip(chosen, n, n, hue(n))));
