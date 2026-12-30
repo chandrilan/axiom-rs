@@ -504,7 +504,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const main = shown[0], peaks = main ? known(v.max[main[0]] || v.avg[main[0]]) : peak === null ? areas.at(-1).high : [peak];
       const average = main ? middle(v.avg[main[0]]) : middle(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null));
       foot.textContent = i !== null ? when(v, i) + (at.length ? ' · ' + at.join(', ') : '') : id === 'net'
-        ? shown.map(l => `${tr(l[1])}: ${tr('Average')} ${text(middle(v.avg[l[0]]))} · ${tr('peak')} ${text(Math.max(...known(v.max[l[0]] || v.avg[l[0]])))}`).join(' | ')
+        ? shown.map(l => `${tr(l[1])}: ${tr`${size(sum(known(v.avg[l[0]]), x => x) * v.step)} in all`} · ${tr('Average')} ${text(middle(v.avg[l[0]]))} · ${tr('peak')} ${text(Math.max(...known(v.max[l[0]] || v.avg[l[0]])))}`).join('\n')
         : `${tr('Average')} ${text(average)} · ${tr('peak')} ${text(Math.max(...peaks))}`;
     };
   };

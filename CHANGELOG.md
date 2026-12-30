@@ -2,6 +2,16 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.51.4 (2026-12-31)
+
+### Before the update
+
+- Nothing to do.
+
+### New
+
+- **Cockpit:** under "Network to the outside", how much was received and sent in all over the chosen range (V-675).
+
 ## 0.51.3 (2026-12-31)
 
 ### Before the update
