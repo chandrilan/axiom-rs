@@ -403,6 +403,7 @@ pub fn near(env: &Env<'_>, store: &Store, found: &Found) -> Result<Value> {
     Ok(json!({
         "at": env.now,
         "cores": cores(env),
+        "line": env.settings.line,
         "projects": projects(found),
         "boot": super::sample::since_boot(env),
         "hour": range(store, minute - HOUR + 60, 60, 60)?,

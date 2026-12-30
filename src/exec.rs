@@ -707,7 +707,7 @@ pub fn changes_state(command: &Command) -> bool {
         "rsync" | "reboot" | "shutdown" => true,
         "cscli" => matches!(
             words(args, &[]).as_slice(),
-            ["hub", "update" | "upgrade", ..]
+            ["hub", "update" | "upgrade", ..] | ["decisions", "delete", ..]
         ),
         _ => false,
     }
@@ -748,6 +748,16 @@ fn docker_changes(args: &[String]) -> bool {
                 | "run"
                 | "build"
         ),
+        [
+            "exec",
+            _container,
+            "authelia",
+            "storage",
+            "bans",
+            _,
+            "list",
+            ..,
+        ] => false,
         ["exec", _container, program, ..] => !matches!(*program, "true" | "cat" | "test"),
         ["image", "prune" | "rm", ..] | ["builder", "prune", ..] => true,
         [verb, ..] => matches!(

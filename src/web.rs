@@ -112,6 +112,8 @@ pub struct Settings {
     pub countries: bool,
     /// The TCP ports that shall be open from outside (V-346).
     pub ports: Option<Vec<u16>>,
+    /// Megabits a second of the internet line, down and up (V-676).
+    pub line: [Option<u32>; 2],
 }
 
 fn names(section: &toml::Table, key: &str, shown: &str) -> Result<BTreeMap<String, String>> {
@@ -153,8 +155,35 @@ fn ports(section: &toml::Table, shown: &str) -> Result<Option<Vec<u16>>> {
         })
 }
 
+/// The speed of the line, down and up.
+fn line(section: &toml::Table, shown: &str) -> Result<[Option<u32>; 2]> {
+    Ok([
+        speed(section, "line_down_mbit", shown)?,
+        speed(section, "line_up_mbit", shown)?,
+    ])
+}
+
+/// A speed of the line in megabits a second; `None` if it is not set.
+fn speed(section: &toml::Table, key: &str, shown: &str) -> Result<Option<u32>> {
+    let Some(value) = section.get(key) else {
+        return Ok(None);
+    };
+    value
+        .as_integer()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| (1..=1_000_000).contains(n))
+        .map(Some)
+        .ok_or_else(|| {
+            Error::config(format!(
+                "{shown}: web: {key} must be a whole number of megabits a second."
+            ))
+        })
+}
+
 /// The keys of `[web]`.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 12] = [
+    "line_down_mbit",
+    "line_up_mbit",
     "ports",
     "countries",
     "home",
@@ -268,6 +297,7 @@ pub fn settings(table: &toml::Table, shown: &str) -> Result<Settings> {
         logs: names(section, "logs", shown)?,
         countries,
         ports: ports(section, shown)?,
+        line: line(section, shown)?,
     })
 }
 

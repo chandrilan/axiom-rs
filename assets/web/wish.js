@@ -32,7 +32,7 @@ document.addEventListener('click', e => {
   b.disabled = true;
 });
 // The buttons of actions, on any page. The service wants a fresh unlock.
-const SURE = { stop: 'Stop {0}? Whatever needs it stops working.', restart: 'Restart {0}? It is away for a moment.', job: 'Run {0} now?', backup: 'Back up now? The services stand still meanwhile.', reboot: 'Restart the server now?' };
+const SURE = { stop: 'Stop {0}? Whatever needs it stops working.', restart: 'Restart {0}? It is away for a moment.', job: 'Run {0} now?', backup: 'Back up now? The services stand still meanwhile.', reboot: 'Restart the server now?', unban: 'Unblock {0} at CrowdSec? It can try again at once.', unblock: 'Unblock {0} at the login service? It can try again at once.' };
 const act = async (what, key, button) => {
   const label = button.textContent; button.disabled = true;
   let said = 'No answer. The second lock has to be open.';
@@ -50,7 +50,7 @@ document.addEventListener('click', e => {
   const what = b.dataset.act; let key = b.dataset.key || '';
   if (what === 'reboot' && b.dataset.at) { key = $(b.dataset.at).value; if (!key) return }
   const sure = SURE[what] && (what !== 'reboot' || !key);
-  if (!sure || confirm(tr(SURE[what]).replace('{0}', key))) act(what, key, b);
+  if (!sure || confirm(tr(SURE[what]).replace('{0}', b.dataset.name || key))) act(what, key, b);
 });
 AX.on('*', D => { $('acts').hidden = !D.gate });
 }

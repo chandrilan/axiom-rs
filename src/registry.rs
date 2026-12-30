@@ -572,6 +572,12 @@ pub const ITEMS: &[Item] = &[
         "the start page of the web cockpit, chosen for all browsers",
     ),
     item(
+        "web-safety-again",
+        State,
+        "web",
+        "a block was lifted: the cockpit reads the lists anew",
+    ),
+    item(
         "web.db*",
         State,
         "web",

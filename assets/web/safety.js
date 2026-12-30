@@ -7,7 +7,9 @@ const raw = x => document.createTextNode(x);
 const text = (id, x) => { const e = $(id); if (e.textContent !== x) e.textContent = x };
 const PORT = { 21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'Mail', 53: 'DNS', 80: 'HTTP', 110: 'Mail (POP3)', 139: 'Windows shares', 143: 'Mail (IMAP)', 443: 'HTTPS', 445: 'Windows shares', 465: 'Mail', 587: 'Mail', 993: 'Mail (IMAP)', 1883: 'MQTT', 2375: 'Docker', 3306: 'MariaDB', 3389: 'Remote desktop', 5432: 'PostgreSQL', 5900: 'VNC', 6379: 'Redis', 8006: 'Proxmox', 8448: 'Matrix federation' };
 let names = null;
-const from = c => { if (!c) return ''; if (c === 'home') return tr('At home'); try { names ??= new Intl.DisplayNames([AX.lang], { type: 'region' }); return names.of(c) } catch { return c } };
+const from = c => { if (!c) return ''; if (c === 'home') return tr('At home'); try { names ??= new Intl.DisplayNames([AX.lang], { type: 'region' }); return flag(c) + names.of(c) } catch { return c } };
+// The flag of a country, made of the two letters of its code.
+const flag = c => /^[A-Z]{2}$/.test(c) ? String.fromCodePoint(...[...c].map(x => 0x1f1a5 + x.charCodeAt(0))) + ' ' : '';
 const place = (ip, c) => [ip, from(c)].filter(Boolean).join(', ');
 
 // ---- ports
@@ -52,7 +54,16 @@ const crowd = S => {
   const B = S.bans, n = sum(S.banned, x => x[2]);
   text('ch', !B ? tr('CrowdSec does not answer') : B.length === 1 ? tr('One address is blocked') : tr`${num(B.length)} addresses are blocked`);
   text('ccap', B ? tr`${num(n)} decisions of its own in 30 days. The shared list of the community is not counted.` : tr('Without the program cscli on the server there is nothing to show.'));
-  put('clist', (B || []).slice(0, 15).map(b => h('li', {}, h('span', {}, h('b', {}, raw(b[0])), h('small', {}, raw([from(b[6]), why(b[1])].filter(Boolean).join(', ')))), h('small', {}, tr`since ${stamp(b[2])}, until ${stamp(b[3])}`))));
+  put('clist', (B || []).slice(0, 50).map(b => h('li', {}, h('span', {}, h('b', {}, raw(b[0])), h('small', {}, raw([from(b[6]), why(b[1])].filter(Boolean).join(', ')))), h('small', {}, tr`since ${stamp(b[2])}, until ${stamp(b[3])}`), lift('unban', b[0], b[0]))));
+};
+// Lifts a block; wish.js asks back and sends it.
+const lift = (what, key, name) => AX.ui.data().gate && h('button', { 'data-act': what, 'data-key': key, 'data-name': name, 'data-k': what + ':' + key }, tr('Unblock'));
+
+// ---- blocks of the login service (V-684): [kind, id, who, expires, source, reason, country]
+const blocks = S => {
+  const L = S.blocked; $('auw').hidden = !L; if (!L) return;
+  text('auh', L.length === 1 ? tr('The login service blocks one') : tr`The login service blocks ${num(L.length)}`);
+  put('aulist', L.map(([kind, id, who, expires, source, reason, c]) => h('li', {}, h('span', {}, h('b', {}, raw(who)), h('small', {}, raw([tr(kind === 'ip' ? 'Address' : 'User'), kind === 'ip' && from(c), reason || source].filter(Boolean).join(', ')))), h('small', {}, expires === 'never' ? tr('for good') : tr`until ${expires}`), lift('unblock', kind + ':' + id, who))));
 };
 
 // ---- SSH
@@ -74,5 +85,5 @@ const service = S => {
   put('lslist', L.rows.length ? L.rows.map(([at, right, user, how, ip, c]) => h('li', {}, h('span', {}, h('b', {}, raw(user)), h('small', {}, raw(place(ip, c)))), h('span', { class: right ? '' : 'new' }, tr(right ? 'right' : 'wrong') + ' ' + tr(HOW[how] || how), h('small', {}, at ? stamp(at) : '')))) : h('li', {}, 'No try yet.'));
 };
 
-AX.on('security', D => { const S = D.safety; ports(S); crowd(S); ssh(S); service(S); browsers(); ask() });
+AX.on('security', D => { const S = D.safety; ports(S); crowd(S); blocks(S); ssh(S); service(S); browsers(); ask() });
 }

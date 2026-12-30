@@ -14,7 +14,7 @@ const DAY: i64 = 86_400;
 /// So many rows are shown.
 const ROWS: i64 = 30;
 
-fn docker(env: &Env<'_>, args: &[&str]) -> Option<String> {
+pub(super) fn docker(env: &Env<'_>, args: &[&str]) -> Option<String> {
     env.runner
         .run(&Command::new("docker", args, Duration::from_secs(20)))
         .ok()
@@ -22,14 +22,23 @@ fn docker(env: &Env<'_>, args: &[&str]) -> Option<String> {
         .map(|out| out.stdout)
 }
 
-/// The database of the running Authelia, if it is a file on this machine.
-fn database(env: &Env<'_>) -> Option<PathBuf> {
-    let list = docker(env, &["ps", "--format", "{{.Names}}\t{{.Image}}"])?;
-    let name = list.lines().find_map(|line| {
+/// The name of the running Authelia in the list of `docker ps` with
+/// [`PS`].
+pub(super) fn container(list: &str) -> Option<&str> {
+    list.lines().find_map(|line| {
         let (name, image) = line.split_once('\t')?;
         let program = image.split(['@', ':']).next()?.rsplit('/').next()?;
-        (program == "authelia").then(|| name.to_owned())
-    })?;
+        (program == "authelia").then_some(name)
+    })
+}
+
+/// What [`container`] reads.
+pub(super) const PS: [&str; 3] = ["ps", "--format", "{{.Names}}\t{{.Image}}"];
+
+/// The database of the running Authelia, if it is a file on this machine.
+fn database(env: &Env<'_>) -> Option<PathBuf> {
+    let list = docker(env, &PS)?;
+    let name = container(&list)?.to_owned();
     let mounts = docker(
         env,
         &["inspect", "--format", "{{json .Mounts}}", "--", &name],

@@ -378,6 +378,8 @@ host = "axiom.example.org"                   # name of the page, for the second 
 unlock_days = 7                              # how long a browser stays unlocked (1 to 90)
 proxy = "caddy"                              # Compose project of the reverse proxy
 caddy_logs = ["/opt/docker/caddy/log"]       # folders with *-access.log (JSON)
+line_down_mbit = 100                         # speed of the internet line in Mbit/s, drawn as a limit in the network chart
+line_up_mbit = 40
 ports = [22, 80, 443]                        # TCP ports that shall be open from outside; others are marked and reported by the monitor
 countries = true                             # fetch the lists of the address registries once a month (57 MB)
 home = ["/opt/docker/caddy/conf/own_ip.list"]  # also at home: addresses, networks, or files with them
@@ -393,7 +395,9 @@ After switching it on: `sudo axiom setup --enable-timers`. An access log called 
 
 ### Security
 
-The page reads what is there already: `cscli decisions list` (without the list of the community), the journal of `sshd` and of the second lock (`journalctl`, every five minutes), and the commands by hand from the history. Names that strangers tried over SSH are never kept, because people type passwords there; addresses of strangers are shortened after 90 days.
+A block can be lifted on the page: of CrowdSec (`cscli decisions delete --ip`) and of a running Authelia 4.39 or newer (`authelia storage bans`). Like every action it wants an unlock within the last hour and is noted in the history.
+
+The page reads what is there already: `cscli decisions list` (without the list of the community), the bans of Authelia, the journal of `sshd` and of the second lock (`journalctl`, every five minutes), and the commands by hand from the history. Names that strangers tried over SSH are never kept, because people type passwords there; addresses of strangers are shortened after 90 days.
 
 Which ports are open, the Pi finds out: once a day, when there is nothing to fetch, it tries the TCP ports on which the server listens and 28 well-known ones, over IPv4 and IPv6, at the address of `OFFSITE_TARGET`. It waits six seconds after every closed one, so that CrowdSec does not take it for an attack; that makes a few minutes. If the Pi is in the same network, or reaches the server through a VPN, this is not the view from outside. UDP is not checked.
 

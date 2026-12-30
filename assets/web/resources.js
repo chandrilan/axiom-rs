@@ -413,7 +413,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
   // The scale follows the areas and lines alone: a higher dashed peak leaves
   // the picture at the top (V-487).
-  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  // The speed of the internet line, down and up, in bytes a second (V-676).
+  const limits = id === 'net' ? (near?.line || []).map((mbit, n) => mbit && { rate: mbit * 125000, col: n ? 'var(--traffic)' : 'var(--line2)', text: n ? tr`Line up ${mbit} Mbit/s` : tr`Line down ${mbit} Mbit/s` }).filter(Boolean) : [];
+  const most = Math.max(1e-9, ...limits.map(l => l.rate), ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
   // Percentages fit the values, or always go up to 100: chosen under "⋯".
   const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : unit === percent && most <= 100.5 ? Math.min(100, round_(most * 1.02, 1000)) : round_(most * 1.02, unit === ram ? 1024 : 1000));
   const single = shown.length === 1 && !areas.length && !overlay;
@@ -464,6 +466,8 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       ...(v.before ? shown.map(l => v.before[l[0]] && s('path', { d: path(v.before[l[0]]), fill: 'none', stroke: tone(l[2]), 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: .7 })).filter(Boolean) : []),
       // Each with a light filling and a line of its own on top, so that one can
       // follow every single one through the gradient.
+      ...limits.map(l => s('path', { d: `M0 ${Y(l.rate)}H${w}`, fill: 'none', stroke: l.col, 'stroke-width': 1, 'stroke-dasharray': '6 4' }, s('title', {}, l.text))),
+      ...limits.map(l => s('text', { x: w, y: Y(l.rate) - 4, 'text-anchor': 'end' }, l.text)),
       ...areas.map(a => s('path', { d: area(a), fill: a.col, 'fill-opacity': a.dim ? .05 : q ? .55 : .34 }, s('title', {}, a.title))),
       ...areas.map(a => s('path', { d: path(a.high.map((y, i) => a.some[i] ? y : null)), fill: 'none', stroke: a.col, 'stroke-width': 1.3, 'stroke-opacity': a.dim ? .15 : 1 })),
       ...($('peaks').value !== 'off' && (highs || (shown.length === 1 && v.max[shown[0][0]])) ? [s('path', { class: 'rpeak', d: path(highs || v.max[shown[0][0]]) }, s('title', {}, tr('Peaks')))] : []),

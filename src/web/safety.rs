@@ -404,19 +404,83 @@ fn shorten(env: &Env<'_>, store: &Store, places: &Places) -> Result<()> {
     step.commit().map_err(failed)
 }
 
+/// The table `authelia storage bans user|ip list` prints, as
+/// `[id, who, expires, source, reason]`; the columns stand under their
+/// headings. `None` if it is no such table.
+fn blocked(text: &str) -> Option<Vec<[String; 5]>> {
+    let mut lines = text.lines().skip_while(|l| l.trim().is_empty());
+    let head = lines.next()?;
+    if head.trim() == "No results." {
+        return Some(Vec::new());
+    }
+    let starts: Vec<usize> = ["ID", "Expires", "Source", "Reason"]
+        .iter()
+        .map(|name| head.find(name))
+        .collect::<Option<_>>()?;
+    let who = head.find("Username").or_else(|| head.find("IP"))?;
+    let at = [starts[0], who, starts[1], starts[2], starts[3]];
+    let mut list = Vec::new();
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        let signs: Vec<char> = line.chars().collect();
+        let part = |n: usize| {
+            let from = at[n].min(signs.len());
+            let to = at.get(n + 1).map_or(signs.len(), |x| (*x).min(signs.len()));
+            signs[from..to.max(from)]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        let row = [part(0), part(1), part(2), part(3), part(4)];
+        if row[0].parse::<u32>().is_err() {
+            return None;
+        }
+        list.push(row);
+    }
+    Some(list)
+}
+
+/// Who the login service blocks now, as `[kind, id, who, expires, source,
+/// reason]`; nothing without one that answers (V-684).
+fn read_blocked(env: &Env<'_>, store: &Store) -> Result<()> {
+    let found = super::logins::docker(env, &super::logins::PS).and_then(|list| {
+        let name = super::logins::container(&list)?;
+        let mut rows = Vec::new();
+        for kind in ["user", "ip"] {
+            let out = super::logins::docker(
+                env,
+                &["exec", name, "authelia", "storage", "bans", kind, "list"],
+            )?;
+            for [id, who, expires, source, reason] in blocked(&out)? {
+                rows.push(json!([kind, id, who, expires, source, reason]));
+            }
+        }
+        Some(rows)
+    });
+    store.put("blocked", &json!(found).to_string())
+}
+
+/// Where a lifted block leaves word, so that the lists are read at once.
+#[must_use]
+pub fn again(paths: &crate::paths::Paths) -> std::path::PathBuf {
+    paths.state_dir().join("web-safety-again")
+}
+
 /// Asks the programs, every few minutes.
 ///
 /// # Errors
 /// The database cannot be written. A program that does not answer is only
 /// missing.
 pub fn record(env: &Env<'_>, store: &Store, places: &Places) -> Result<()> {
+    let asked = std::fs::remove_file(again(env.paths)).is_ok();
     let last = store.get("safety").and_then(|t| t.parse::<i64>().ok());
-    if last.is_some_and(|t| (0..EVERY).contains(&(env.now - t))) {
+    if !asked && last.is_some_and(|t| (0..EVERY).contains(&(env.now - t))) {
         return Ok(());
     }
     store.put("safety", &env.now.to_string())?;
     read_journal(env, store)?;
     read_bans(env, store)?;
+    read_blocked(env, store)?;
     shorten(env, store, places)
 }
 
@@ -468,6 +532,12 @@ pub fn read(env: &Env<'_>, store: &Store, country: &dyn Fn(&str) -> String) -> R
             let open = |row: &Vec<Value>| row.get(3).and_then(Value::as_i64) > Some(env.now);
             named(list.into_iter().filter(open).collect(), 0)
         });
+    // An address ends the row with its country.
+    let blocked = store
+        .get("blocked")
+        .and_then(|t| serde_json::from_str::<Option<Vec<Vec<Value>>>>(&t).ok())
+        .flatten()
+        .map(|list| named(list, 2));
     let mut log: Vec<Value> = Vec::new();
     for kind in ["cmd", "web"] {
         let found = env.history.and_then(|h| {
@@ -489,7 +559,7 @@ pub fn read(env: &Env<'_>, store: &Store, country: &dyn Fn(&str) -> String) -> R
     let ports = crate::offsite::OpenPorts::read(env.paths)
         .map(|p| json!({"at": p.at, "checked": p.checked, "v4": p.v4, "v6": p.v6}));
     Ok(json!({
-        "bans": bans, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
+        "bans": bans, "blocked": blocked, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
         "days": days, "ports": ports, "wanted": env.settings.ports, "log": log,
         "service": super::logins::read(env, country),
     }))
@@ -604,6 +674,30 @@ mod tests {
         assert_eq!(span("-1m"), Some(0));
         assert_eq!(span("59m59s"), Some(3599));
         assert_eq!(span("soon"), None);
+    }
+
+    #[test]
+    fn the_blocks_of_the_login_service_are_read() {
+        assert_eq!(blocked("No results.\n"), Some(Vec::new()));
+        assert_eq!(blocked("Error: no such command"), None);
+        assert_eq!(blocked(""), None);
+        let text = "ID Username Expires             Source     Reason\n\
+                    3  anna     2026-12-31 12:00:00 regulation Exceeding Maximum Retries\n\
+                    12 bo b     never               cli        \n";
+        let row = |x: [&str; 5]| x.map(str::to_owned);
+        assert_eq!(
+            blocked(text),
+            Some(vec![
+                row([
+                    "3",
+                    "anna",
+                    "2026-12-31 12:00:00",
+                    "regulation",
+                    "Exceeding Maximum Retries"
+                ]),
+                row(["12", "bo b", "never", "cli", ""]),
+            ])
+        );
     }
 
     #[test]

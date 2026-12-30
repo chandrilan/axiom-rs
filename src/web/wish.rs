@@ -1,8 +1,9 @@
 //! What the cockpit asks for (V-325). The service of the second lock has no
 //! rights: it only leaves a wish in its runtime folder. `axiom web update`
 //! does it within a minute, as root, notes it in the history and says so by
-//! Matrix. Only the wishes named here are possible: muting alerts, and
-//! starting one of AXIOM's own commands in a unit of its own.
+//! Matrix. Only the wishes named here are possible: muting alerts, lifting a
+//! block of `CrowdSec` or of the login service, and starting one of AXIOM's own
+//! commands in a unit of its own.
 
 use crate::exec::Command;
 use crate::job::Env;
@@ -25,7 +26,7 @@ const MOST_BYTES: u64 = 1024;
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Wish {
     /// `pause`, `release`, `accept`, `mute`, `unmute`, `dismiss`, `start`, `stop`,
-    /// `restart`, `job`, `backup` or `reboot`.
+    /// `restart`, `job`, `backup`, `reboot`, `unban` or `unblock`.
     pub what: String,
     #[serde(default)]
     pub minutes: u64,
@@ -70,6 +71,13 @@ pub fn start_page(paths: &Paths) -> Option<String> {
     PAGES.contains(&page).then(|| page.to_owned())
 }
 
+/// A block of the login service: `user:ID` or `ip:ID`.
+fn block(text: &str) -> Option<(&str, u32)> {
+    let (kind, id) = text.split_once(':')?;
+    let id = id.parse().ok().filter(|n| *n > 0)?;
+    ["user", "ip"].contains(&kind).then_some((kind, id))
+}
+
 /// `HH:MM`.
 fn time(text: &str) -> Option<jiff::civil::Time> {
     (text.len() == 5)
@@ -102,6 +110,8 @@ impl Wish {
                 name(&self.key) && !["aio", "services", "all"].contains(&self.key.as_str())
             }
             "job" => name(&self.key),
+            "unban" => self.key.parse::<std::net::IpAddr>().is_ok(),
+            "unblock" => block(&self.key).is_some(),
             "startpage" => PAGES.contains(&self.key.as_str()),
             "reboot" => self.key.is_empty() || self.key == "off" || time(&self.key).is_some(),
             _ => false,
@@ -211,7 +221,63 @@ fn perform(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
         "unmute" => Muted::remove(env.paths, &wish.key)
             .map(|()| format!("Reminders about {} come again.", wish.key))
             .map_err(|e| said(&e)),
+        "unban" => unban(env, &wish.key),
+        "unblock" => unblock(env, &wish.key),
         _ => start(env, wish),
+    }
+}
+
+/// The output of a program that succeeded.
+fn answer(env: &Env<'_>, program: &str, args: &[&str]) -> Result<String, String> {
+    let command = Command::new(program, args, std::time::Duration::from_secs(30));
+    let out = env.runner.run(&command).map_err(|e| e.to_string())?;
+    if out.success() {
+        Ok(out.stdout)
+    } else {
+        Err(format!("{program}: {}", out.combined().trim()))
+    }
+}
+
+/// The cockpit reads the lists anew with its next page.
+fn look_again(env: &Env<'_>) {
+    if crate::fsutil::write_atomic(&crate::web::safety::again(env.paths), b"", 0o600).is_err() {
+        env.logger
+            .warn("The lists of blocks are read a few minutes later.");
+    }
+}
+
+/// Takes the decisions of `CrowdSec` about an address away.
+fn unban(env: &Env<'_>, ip: &str) -> Result<String, String> {
+    answer(env, "cscli", &["decisions", "delete", "--ip", ip])?;
+    look_again(env);
+    Ok(format!("{ip} is no longer blocked by CrowdSec."))
+}
+
+/// Lifts one block of the login service.
+fn unblock(env: &Env<'_>, key: &str) -> Result<String, String> {
+    let (kind, id) = block(key).ok_or("Not a block.")?;
+    let ps = ["ps", "--format", "{{.Names}}\t{{.Image}}"];
+    let list = answer(env, "docker", &ps)?;
+    let name = crate::web::logins::container(&list).ok_or("No login service runs.")?;
+    let id = id.to_string();
+    let said = answer(
+        env,
+        "docker",
+        &[
+            "exec", name, "authelia", "storage", "bans", kind, "revoke", "--id", &id,
+        ],
+    )?;
+    look_again(env);
+    // It also succeeds where nothing was lifted; its table tells.
+    if said.contains("SUCCESS") {
+        Ok(format!(
+            "The block {id} ({kind}) of the login service is lifted."
+        ))
+    } else {
+        Err(format!(
+            "The login service did not lift the block: {}",
+            said.trim()
+        ))
     }
 }
 
@@ -408,6 +474,80 @@ mod tests {
             ]
         );
         assert_eq!(b.notify.sent().len(), 3);
+    }
+
+    #[test]
+    fn a_block_is_named_by_its_address_or_number_only() {
+        let wish = |what: &str, key: &str| Wish {
+            what: what.to_owned(),
+            key: key.to_owned(),
+            ..Wish::default()
+        };
+        assert!(wish("unban", "203.0.113.9").valid());
+        assert!(wish("unban", "2001:db8::1").valid());
+        assert!(wish("unblock", "user:3").valid());
+        assert!(wish("unblock", "ip:12").valid());
+        for (what, key) in [
+            ("unban", "--all"),
+            ("unban", "203.0.113.0/24"),
+            ("unblock", "user:0"),
+            ("unblock", "user:anna"),
+            ("unblock", "all:1"),
+        ] {
+            assert!(!wish(what, key).valid(), "{what} {key}");
+        }
+        // Lifting a block wants a fresh unlock.
+        assert!(wish("unban", "203.0.113.9").acts());
+        assert!(wish("unblock", "ip:1").acts());
+    }
+
+    #[test]
+    fn blocks_are_lifted_and_the_lists_read_anew() {
+        let b = Bench::new();
+        std::fs::create_dir_all(b.paths.state_dir()).unwrap();
+        b.write(
+            "run/axiom-gate/wish/1",
+            r#"{"what":"unban","key":"203.0.113.9","by":"op"}"#,
+        );
+        b.write(
+            "run/axiom-gate/wish/2",
+            r#"{"what":"unblock","key":"user:3","by":"op"}"#,
+        );
+        let facts = crate::record::Facts::from_env(&b.paths);
+        let env = Env {
+            paths: &b.paths,
+            runner: &b.runner,
+            logger: &b.logger,
+            notify: &b.notify,
+            history: Some(&b.history),
+            facts: &facts,
+            now: NOW,
+            zone: jiff::tz::TimeZone::UTC,
+            nightly_run_id: None,
+            aio: false,
+        };
+        let unban = "cscli decisions delete --ip 203.0.113.9";
+        let unblock = "docker exec login authelia storage bans user revoke --id 3";
+        b.route(unban, "");
+        b.route(
+            "docker ps --format {{.Names}}\t{{.Image}}",
+            "login\tauthelia/authelia:latest\n",
+        );
+        b.route(
+            unblock,
+            "ID Username Result  Information\n3  anna     SUCCESS N/A\n",
+        );
+        apply(&env);
+        let ran: Vec<String> = b
+            .runner
+            .calls()
+            .iter()
+            .map(crate::exec::Command::display)
+            .collect();
+        assert!(ran.iter().any(|c| c == unban), "{ran:?}");
+        assert!(ran.iter().any(|c| c == unblock), "{ran:?}");
+        assert_eq!(b.notify.sent().len(), 2);
+        assert!(crate::web::safety::again(&b.paths).exists());
     }
 
     #[test]

@@ -2,6 +2,18 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.52.0 (2026-12-31)
+
+### Before the update
+
+- Nothing to do. For the limit of the line in the network chart, set `line_down_mbit` and `line_up_mbit` under `[web]`.
+
+### New
+
+- **Cockpit:** "Security" lists whom Authelia blocks (users and addresses), and both its blocks and those of CrowdSec can be lifted there, after asking back (V-682, V-684).
+- **Cockpit:** the speed of the internet line, down and up, as a limit in "Network to the outside" (V-676).
+- **Cockpit:** countries on "Security" carry their flag.
+
 ## 0.51.4 (2026-12-31)
 
 ### Before the update

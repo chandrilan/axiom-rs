@@ -31,6 +31,7 @@ fn on() -> Settings {
         logs: BTreeMap::from([("blog".to_owned(), "wordpress-alpha".to_owned())]),
         countries: true,
         ports: Some(vec![22, 443]),
+        line: [None, None],
     }
 }
 
