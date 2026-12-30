@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Pi:** after its own update it tells the server the new version at once, not only at the next pull (V-641).
+
 ## 0.48.0 (2026-12-29)
 
 ### Before the update

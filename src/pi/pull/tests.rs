@@ -1030,6 +1030,11 @@ fn a_newer_server_makes_the_pi_update_itself_once() {
     assert_eq!(rig.pull(), 0);
     assert_eq!(rig.pull(), 0);
     assert_eq!(updates(), 1, "once, not at every start");
+    let asked = rig.sim.asked.lock().unwrap().clone();
+    assert_eq!(
+        asked[1], "axiom-hello 999.0.0",
+        "told right after the update"
+    );
     // The same or an older version changes nothing.
     rig.sim.plan.lock().unwrap().state = Some("busy=yes backup=1000 version=0.1.0\n");
     assert_eq!(rig.pull(), 0);

@@ -546,6 +546,8 @@ impl Pi<'_> {
         if answer.as_ref().is_some_and(crate::exec::Output::success) {
             // Kept, so it is not run again at the next start.
             let _ = std::fs::write(&file, format!("{target} {now} 0 done\n"));
+            // V-641: else the server shows the old version until the next pull.
+            let _ = self.ask(&format!("axiom-hello {version}"));
             return;
         }
         // Its last line says why; without it nobody can tell from here.
