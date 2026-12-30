@@ -2,6 +2,17 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.51.1 (2026-12-30)
+
+### Before the update
+
+- Nothing to do.
+
+### Changed
+
+- **Cockpit:** "repaired" after a scrub leaves the picture of the disks 24 hours after the scrub, if all was repaired; the details of the mirror keep it (V-671).
+- **Setup:** asks to fill in settings only when one is missing (V-670).
+
 ## 0.51.0 (2026-12-30)
 
 ### Before the update

@@ -99,7 +99,10 @@ const frameOf = r => {
   if (r.unmirrored) return { tone: 'warn', say: tr('part of the data is on one disk only') };
   if (r.pending) return { tone: 'warn', say: tr('balance and scrub after a rejoin') };
   // `errors` is what btrfs prints (`verify=404 csum=461`), no number.
-  if (s?.errors) return { tone: 'warn', say: s.uncorrectable ? tr`${num(s.uncorrectable)} not repairable` : s.corrected ? tr`${num(s.corrected)} repaired` : tr('Has errors') };
+  // What a scrub repaired is news for a day, not until the next one
+  // (V-671); the details keep it.
+  const old = s?.corrected && !s.uncorrectable && D.at - s.at > 86400;
+  if (s?.errors && !old) return { tone: 'warn', say: s.uncorrectable ? tr`${num(s.uncorrectable)} not repairable` : s.corrected ? tr`${num(s.corrected)} repaired` : tr('Has errors') };
   return { tone: 'good' };
 };
 const WORKING = { resync: 'is being synchronised', recovery: 'is being rebuilt', check: 'is being checked', reshape: 'is being reshaped' };

@@ -427,7 +427,7 @@ fn roles_in(text: &str) -> Roles {
 /// Failure if another maintenance run is active, a file is not valid TOML
 /// or cannot be written; configuration error for unsafe files.
 pub fn config_sync(paths: &Paths, logger: &Logger, locks: &Locks, owner: OwnerCheck) -> Result<()> {
-    sync_with_role(paths, logger, locks, owner, None)
+    sync_with_role(paths, logger, locks, owner, None).map(|_| ())
 }
 
 /// `config sync`, and with `role` (`setup --role`) also writes `ROLES`.
@@ -459,7 +459,7 @@ fn sync_with_role(
     locks: &Locks,
     owner: OwnerCheck,
     role: Option<Roles>,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(_maintenance) = locks.maintenance()? else {
         return Err(Error::failure(
             "Another maintenance run is active; try again later.",
@@ -553,10 +553,12 @@ fn sync_with_role(
         ));
     }
     // V-302: which channel is the operator's choice, but one there must be.
+    let mut complete = open.is_empty();
     for problem in crate::config::missing_channel(|key| filled.iter().any(|k| k == key)) {
         logger.warn(&format!("Messages: {problem}"));
+        complete = false;
     }
-    Ok(())
+    Ok(complete)
 }
 
 /// The text of `config.toml` with `ROLES` set to `chosen` (V-100). An
@@ -641,7 +643,7 @@ pub fn setup(
         fsutil::create_private_dir(&dir)?;
         fsutil::check_private(&dir, owner)?;
     }
-    sync_with_role(paths, logger, locks, owner, role)?;
+    let complete = sync_with_role(paths, logger, locks, owner, role)?;
     let roles = Roles::read(paths);
     if roles.is_empty() {
         return Err(Error::config(
@@ -650,7 +652,12 @@ pub fn setup(
     }
     write_default_kept(paths, logger)?;
     crate::units::write(paths, logger, roles, crate::web::enabled(paths))?;
-    logger.info("Setup finished. Fill in the required settings, then run 'axiom check'.");
+    // Asked for only what is missing, which is named above (V-670).
+    logger.info(if complete {
+        "Setup finished."
+    } else {
+        "Setup finished. Fill in what is named above, then run 'axiom check'."
+    });
     Ok(())
 }
 

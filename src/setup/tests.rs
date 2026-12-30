@@ -165,10 +165,9 @@ fn setup_makes_the_private_directories_and_then_syncs() {
     assert!(b.paths.config_dir().join("secrets.toml").is_file());
     assert!(
         log.text()
-            .ends_with("Setup finished. Fill in the required settings, then run 'axiom check'.\n")
-            || log
-                .text()
-                .contains("Setup finished. Fill in the required settings, then run 'axiom check'.")
+            .contains("Setup finished. Fill in what is named above, then run 'axiom check'."),
+        "{}",
+        log.text()
     );
 }
 
