@@ -31,6 +31,7 @@ pub mod space;
 pub mod stacks;
 pub mod store;
 pub mod trouble;
+pub mod used;
 pub mod view;
 pub mod wish;
 

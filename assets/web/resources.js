@@ -158,8 +158,10 @@ const coarse = v => {
   const by = minute ? Math.round(60 / v.step) : Math.ceil(v.n / 150);
   if (by < 2) return v;
   const lead = minute ? Math.round((v.start % 60) / v.step) : 0, n = Math.ceil((v.n + lead) / by);
-  const cut = (o, of) => o && Object.fromEntries(Object.entries(o).map(([k, line]) => [k, line && Array.from({ length: n }, (_, i) => { const x = known(line.slice(Math.max(0, i * by - lead), (i + 1) * by - lead)); return x.length ? of(x) : null })]));
-  const mean = x => sum(x, y => y) / x.length;
+  const part = (line, i) => known(line.slice(Math.max(0, i * by - lead), (i + 1) * by - lead));
+  // A service of the host (`u.`) counts over every value of the server.
+  const cut = (o, of) => o && Object.fromEntries(Object.entries(o).map(([k, line]) => [k, line && Array.from({ length: n }, (_, i) => { const x = part(line, i), all = k.startsWith('u.') && o.cpu ? part(o.cpu, i).length : 0; return x.length ? of(x, Math.max(all, x.length)) : null })]));
+  const mean = (x, of) => sum(x, y => y) / of;
   return { start: v.start - lead * v.step, step: v.step * by, n, avg: cut(v.avg, mean), max: cut(v.max, x => Math.max(...x)), before: cut(v.before, mean), raw: v };
 };
 // Values of seconds: the last hour from the second lock, then what the stream
@@ -201,7 +203,7 @@ const seconds = whole => {
       }
     }
   }
-  for (const [k, of] of Object.entries(sums)) of.forEach((x, i) => { line(avg, k)[i] = x[0] / x[1]; if (COLUMNS.includes(k)) line(max, k)[i] = x[2] });
+  for (const [k, of] of Object.entries(sums)) of.forEach((x, i) => { line(avg, k)[i] = x[0] / (k.startsWith('u.') && sums.cpu?.[i] ? Math.max(x[1], sums.cpu[i][1]) : x[1]); if (COLUMNS.includes(k)) line(max, k)[i] = x[2] });
   take(minute, avg, 'avg', minute); take(minute, max, 'max', minute);
   return { start, step, n, avg, max };
 };
@@ -308,6 +310,8 @@ const users = (v, k, group) => {
     of.set(name, have ? have.map((x, i) => line[i] === null ? x : (x || 0) + line[i]) : line);
   }
   // Processor of a container counts one core; of the server all of them.
+  // A service of the host that did not run used nothing then (V-665).
+  if (group === 'host') for (const [name, line] of of) of.set(name, line.map((x, i) => x ?? (v.avg.cpu?.[i] != null ? 0 : null)));
   return [...of].map(([name, line]) => ({ name, line: k === 'cpu' ? line.map(x => x === null ? null : x / near.cores) : line }))
     .sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0));
 };
@@ -511,7 +515,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, mode), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
       all && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
       services.length > 0 && h('b', {}, tr('Services on the host')),
-      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name, x))),
+      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name === 'axiom-tick' ? tr('axiom-tick, mostly the cockpit') : name, x))),
     ].filter(Boolean));
   };
   // Where the finger went down: a drag sideways lists the moment, scrolling does not.

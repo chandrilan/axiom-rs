@@ -359,10 +359,10 @@ fn steps<'a>(lines: impl Iterator<Item = &'a str>, now: i64, step: i64, count: u
         }
     }
     // A service that is started anew each time is only there while it works:
-    // its processor time counts over every sample of the step, not only over
+    // what it takes counts over every sample of the step, not only over
     // those, or a job of seconds would look as busy as one that never ends.
     for (name, line) in &mut containers {
-        if name.starts_with("u.cpu:") {
+        if name.starts_with("u.") {
             for (of, taken) in line.of.iter_mut().zip(&samples) {
                 of.1 = *taken;
             }

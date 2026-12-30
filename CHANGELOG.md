@@ -2,6 +2,12 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Fixed
+
+- **Cockpit:** "Services on the host" no longer shows the monitor and the tick far too high: a minute in which a service did not run counts as zero, and the runs of the monitor and the tick count with what they used (V-665).
+
 ## 0.50.0 (2026-12-30)
 
 ### Before the update

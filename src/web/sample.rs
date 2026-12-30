@@ -717,6 +717,8 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
             .into_iter()
             .filter(|(_, v)| *v >= UNIT_LEAST.1),
     );
+    // One-shot units count by what their runs used (V-665).
+    super::used::counters(env.paths, &mut new);
     if let Some((time, old)) = store
         .get("counters")
         .and_then(|t| serde_json::from_str::<(i64, BTreeMap<String, u64>)>(&t).ok())

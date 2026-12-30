@@ -632,6 +632,12 @@ pub const ITEMS: &[Item] = &[
         "monitor",
         "start of the last monitor run",
     ),
+    item(
+        "used.*",
+        Run,
+        "web",
+        "processor time the runs of a one-shot unit used, for the cockpit",
+    ),
     item("defer-*", Run, "defer", "a deferred job waits for a retry"),
     item(
         "recovery-attempts-*",

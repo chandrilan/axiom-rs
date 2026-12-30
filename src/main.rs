@@ -55,6 +55,7 @@ fn main() -> ExitCode {
         Some(signaled) if code < 128 => signaled,
         _ => code,
     };
+    axiom::web::used::report(&paths, &args);
     axiom::output::end(code);
     ExitCode::from(code)
 }

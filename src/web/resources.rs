@@ -160,6 +160,19 @@ fn range(store: &Store, start: i64, step: i64, count: usize) -> Result<Value> {
     let sql = "SELECT t, k, v FROM sample WHERE t >= ?1";
     let mut found = steps(store, sql, start, step, count, shown)?;
     add_packed(store, &mut found, start, step, count)?;
+    // A service of the host that did not run in a minute used nothing then
+    // (V-665): its values count over every minute that was measured.
+    let measured: Vec<u32> = found
+        .get("cpu")
+        .map(|line| line.iter().map(|one| one.number).collect())
+        .unwrap_or_default();
+    for (_, line) in found.iter_mut().filter(|(key, _)| key.starts_with("u.")) {
+        for (one, minutes) in line.iter_mut().zip(&measured) {
+            if one.number > 0 {
+                one.number = one.number.max(*minutes);
+            }
+        }
+    }
     let lines = found
         .into_iter()
         .map(|(key, line)| {
@@ -260,6 +273,18 @@ pub fn past(dir: &Path, query: &str) -> Value {
                 {
                     *at = (at.0 + value, at.1 + 1, at.2.max(value));
                 }
+            }
+        }
+    }
+    let measured: Vec<u32> = lines
+        .get("cpu")
+        .map(|line| line.iter().map(|at| at.1).collect())
+        .unwrap_or_default();
+    // As in `range`: a service of the host counts over every minute (V-665).
+    for (_, line) in lines.iter_mut().filter(|(key, _)| key.starts_with("u.")) {
+        for (at, minutes) in line.iter_mut().zip(&measured) {
+            if at.1 > 0 {
+                at.1 = at.1.max(*minutes);
             }
         }
     }
@@ -397,6 +422,23 @@ pub fn far(env: &Env<'_>, store: &Store) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// V-665: a service that ran in one of four minutes counts a quarter.
+    #[test]
+    fn a_service_of_the_host_counts_over_every_measured_minute() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("web.db")).unwrap();
+        for n in 0..4_i64 {
+            let mut values = vec![("cpu".to_owned(), 10.0)];
+            if n == 0 {
+                values.push(("u.cpu:axiom-monitor".to_owned(), 12.0));
+            }
+            store.measure(6000 + n * 60, &values).unwrap();
+        }
+        let found = range(&store, 6000, 600, 1).unwrap();
+        assert_eq!(found["avg"]["u.cpu:axiom-monitor"], json!([3]));
+        assert_eq!(found["avg"]["cpu"], json!([10]));
+    }
 
     #[test]
     fn steps_add_up_as_the_database_does() {
