@@ -11,8 +11,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-636 | Other behaviour | Web / Storage | With less than 28 days of data, mark "At least" as still rough in "Compare the ways", or hide it. | Single days are drawn until then, and one large jump can dominate the bound ("not growing", yet "at the earliest full in 50 days" from 20 days). | open |
-| V-638 | New | Web / Storage | Show the largest daily jump behind the forecast. | It explains a bound that the mean pace does not. | open |
 
 ## Later
 
@@ -24,6 +22,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-636 | Web / Storage | With less than 28 days of data, mark or hide "At least" in "Compare the ways". | Operator 2026-12-30: no; it goes away with more data. |
+| V-638 | Web / Storage | Show the largest daily jump behind the forecast. | Operator 2026-12-30: no; the page shall not fill up. |
 | V-637 | Storage | In the drawn futures, keep an upload and its later deletion together. | Operator 2026-12-30: no. It would be a new guessing rule, like the removed filter. |
 | V-625 | Monitor | Read certificates once a day instead of at every monitor run. | Operator 2026-12-29: only if simple. It needs a state file written by parallel checks and would see a replaced certificate later, for a few connections saved. |
 | V-634 | Web | The first page after opening shows comparisons, slowest and failed paths from the last build, however old. | Operator 2026-12-29: only without a drawback. It would show old numbers as current ones, for 0.15 s. |
