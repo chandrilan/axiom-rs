@@ -10,7 +10,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-657 | New | Storage | Mount the Btrfs of the system with `compress=zstd` (health names it if missing). | Compressed data lies in pieces of at most 128 KiB, so blocks overwritten in part cannot hold much; it also saves space. Costs some metadata and processor time. | open |
+| V-657 | New | Storage | Mount the Btrfs of the system with `compress=zstd` (health names it if missing). | Compressed data lies in pieces of at most 128 KiB, so blocks overwritten in part cannot hold much; it also saves space. Costs some metadata and processor time. Not for files touched by `fallocate` (often databases) nor marked incompressible: there V-654 is still needed. | open |
 | V-658 | Other behaviour | Updates | Every night remove unused images at once (V-644 without the 3 days), stopped containers of no stack, and the build cache; never volumes, never ways back still needed. | Operator 2026-12-30: clean Docker more aggressively every night; approved. Replaces the 3 days of V-644. | approved |
 | V-653 | New | Updates | Limit the size of the system journal to less than journald's default (not by age: old entries are useful to search). | Operator 2026-12-30: maybe; to be looked at separately. | later |
 | V-654 | New | Storage | The night rewrites (as V-651) a folder once much of it is allocated but in no file, say over 2 GiB, instead of only twice a year. Needs the measurement of V-649. | Databases build up such blocks again and again; no cleanup command frees them. | open |
