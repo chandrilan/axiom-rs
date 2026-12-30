@@ -395,6 +395,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
+| Btrfs uses clearly more than all files add up to | Blocks overwritten in part stay allocated as a whole (databases, after `btrfs-convert`): compare `compsize` "Disk Usage" with "Referenced" per folder; rewriting the folder frees them once the snapshots are gone |
 | `axiom check` warns "unknown files" `finding-lines.json`, `monthly` or `btrfs-rejoin-stopped` (up to 0.45.0) | They are AXIOM's own files; leave them. Gone with the next version |
 | A service "was never backed up" although its data lies in the archive (up to 0.41.0) | One of its `paths` in `services.toml` is missing or holds no file, for example an empty upload folder: take it out of `paths` or put it into use. From 0.42.0 the cockpit names the path. |
 | A job shows "started" in `axiom schedule` but does nothing; `cron.log`: "Failed to start transient scope unit" (up to 0.41.0) | A process of an earlier run keeps its unit: `sudo systemctl stop axiom-job-NAME.scope` |
