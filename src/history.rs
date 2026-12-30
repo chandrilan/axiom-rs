@@ -13,7 +13,8 @@ pub(crate) mod show;
 mod status;
 
 pub use analysis::{
-    Outlook, runtime_limit, storage_course, storage_forecast, storage_measured, storage_outlook,
+    Outlook, forecast_reset, forecast_since, runtime_limit, storage_course, storage_forecast,
+    storage_measured, storage_outlook,
 };
 pub use monthly::monthly;
 

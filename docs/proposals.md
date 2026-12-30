@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-661.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-664.
 
 ## Active
 
@@ -24,7 +24,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-643 | Other behaviour | Web | While no page is open and visible, the live service does not make the state of what runs at all (today once a minute); it makes it again within a second of the first look. | Nobody reads it then. | approved |
 | V-642 | Other behaviour | Web | On a phone, "What it says" shows time and line side by side (narrow time column), not the time on a line of its own. | Every entry takes two lines now, half of the box is times. | approved |
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-660 | Other behaviour | Storage | The disk forecast starts anew after a one-time rewrite or clean-up (`storage defrag`, or one the operator names), as for a swapped disk and V-650; ordinary deletions still count (V-635). A button in the cockpit (and the command) starts it anew at any time. | 2026-12-30: compression, defragmentation and deleted snapshots took a system disk from about 90 to 37 GiB. Counting that step makes the growth far too low; leaving only the step out keeps the earlier growth, which was too high (operator). | approved |
+| V-662 | Other behaviour | Storage | `storage defrag` resets the forecast itself (as `history forecast-reset`) if it freed much. | Part of V-660 not built: a reset every half year would throw away a long history. | open |
+| V-663 | Other behaviour | Web | The disk chart ends with the use measured now, not with that of the last night. | 2026-12-30: after a clean-up the text said 39.5 GB and the chart still ended at 70 %. | open |
 
 ## Later
 

@@ -115,6 +115,20 @@ fn kept_for(
     Ok(found)
 }
 
+/// Under which name a result for a disk is kept: a reset (V-660) makes it
+/// another one, though nothing new was measured.
+fn kept_key(what: &str, history: &crate::history::History, now: i64, name: &str) -> String {
+    match crate::history::forecast_since(history, now, name) {
+        Some(since) => format!("{what}:{name}:{since}"),
+        None => format!("{what}:{name}"),
+    }
+}
+
+/// From when on the forecast of a disk counts, for the chart.
+fn since(env: &Env<'_>, name: &str) -> Option<i64> {
+    crate::history::forecast_since(env.history?, env.now, name)
+}
+
 /// The forecast of a disk.
 fn outlook(
     now: i64,
@@ -123,16 +137,20 @@ fn outlook(
     name: &str,
 ) -> Option<crate::history::Outlook> {
     let measured = crate::history::storage_measured(history, now, name)?;
-    once(store, &format!("outlook:{name}"), measured, || {
-        crate::history::storage_outlook(history, now, name)
-    })
+    once(
+        store,
+        &kept_key("outlook", history, now, name),
+        measured,
+        || crate::history::storage_outlook(history, now, name),
+    )
 }
 
 /// The ways of the forecast as the page shows them.
 fn ways(env: &Env<'_>, store: &Store, name: &str, found: &crate::history::Outlook) -> Value {
     let course = env.history.and_then(|history| {
         let measured = crate::history::storage_measured(history, env.now, name)?;
-        once(store, &format!("course:{name}"), measured, || {
+        let key = kept_key("course", history, env.now, name);
+        once(store, &key, measured, || {
             Some(crate::history::storage_course(
                 history, env.now, name, found,
             ))
@@ -163,7 +181,7 @@ fn disks(env: &Env<'_>, store: &Store) -> Value {
                     .filter(|s| s.f_files > 0)
                     .map(|s| 100 - s.f_ffree.saturating_mul(100) / s.f_files);
                 let limit = outlook.map(|o| (o.limit, o.until_limit.days));
-                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "limit": limit, "ways": ways, "inodes": inodes})
+                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "limit": limit, "ways": ways, "inodes": inodes, "since": since(env, name)})
             })
             .chain(pi)
             .collect(),
@@ -187,6 +205,7 @@ fn pi_disk(env: &Env<'_>, store: &Store) -> Option<Value> {
         "limit": outlook.map(|o| (o.limit, o.until_limit.days)),
         "ways": outlook.map(|o| ways(env, store, "pi", &o)),
         "told": last.time,
+        "since": since(env, "pi"),
     }))
 }
 

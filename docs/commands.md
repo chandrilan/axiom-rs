@@ -54,6 +54,7 @@ The event archive (server and Pi)
 | `axiom history status` | Size, event count and time span |
 | `axiom history show [--days N] [--month YYYY-MM]` | Show events |
 | `axiom history show [--kind KIND] [--grep TEXT]` | Filter events by kind (several with commas; 'updates' = pkg,ctu) or text |
+| `axiom history forecast-reset system\|data\|backup\|pi` | Start the forecast of a disk anew; the chart keeps its history |
 
 ### `axiom diagnose`
 

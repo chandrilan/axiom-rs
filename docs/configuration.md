@@ -9,7 +9,7 @@ Everything lives in `/etc/axiom/` (root, mode 0700 and 0600, no symlinks):
 | `schedule.conf` | changed schedules (only deviations from the default) |
 | `rollback-keep.list` | what `axiom snapshot rollback` keeps as it is; `axiom setup` creates it with defaults if missing and never overwrites it |
 
-Numbers are TOML integers, yes/no values are TOML booleans, an empty string counts as "not set".
+Numbers are TOML integers, yes/no values are TOML booleans, an empty string counts as "not set"; a number or `true`/`false` in quotes is accepted too.
 
 ```sh
 axiom setup            # create missing directories and files

@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+
+- **Storage:** `axiom history forecast-reset system|data|backup|pi` starts the forecast of a disk anew, for example after a large clean-up; the chart keeps its history and marks from where the forecast counts (V-660).
+- **Config:** a number or `true`/`false` written in quotes is accepted, with the same limits (V-661).
+
 ### Fixed
 
 - **Cockpit:** a service that a run has stopped is red at once (map, headline, service list and page, backup); before, it stayed green until the page was built again.

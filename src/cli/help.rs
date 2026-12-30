@@ -128,6 +128,10 @@ pub(super) const COMMANDS: &[Command] = &[
             (
                 "show [--kind KIND] [--grep TEXT]",
                 "Filter events by kind (several with commas; 'updates' = pkg,ctu) or text"
+            ),
+            (
+                "forecast-reset system|data|backup|pi",
+                "Start the forecast of a disk anew; the chart keeps its history"
             )
         ],
         ["sudo axiom history show --days 2"]

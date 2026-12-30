@@ -723,10 +723,13 @@ const storage = () => {
     const reach = n => n === null ? null : Math.min(100, e[1] + (100 - e[1]) * span * .4 / 86400 / Math.max(1, n));
     const d = D.disks.find(x => x.id === id), all = unfolded.has('ways:' + id) && d?.ways?.all, shown = all ? picked.get(id) ?? 0 : null;
     const v1 = reach(all ? all[shown].days : left);
+    // A reset forecast (V-660): what lies before is shown, but does not count.
+    const from = d?.since > t0 ? Math.min(d.since, t1) : null;
+    const before = from === null ? [] : [s('rect', { x: 38, y: 16, width: X(from) - 38, height: H - 44, fill: 'var(--rule)', 'fill-opacity': .35 }), s('path', { d: `M${X(from)} 16V${H - 28}`, stroke: 'var(--foam)', 'stroke-dasharray': '2 3' }), s('text', { x: X(from) + (X(from) < w / 2 ? 4 : -4), y: 28, 'text-anchor': X(from) < w / 2 ? 'start' : 'end' }, tr('forecast from here'))];
     const ahead_ = (to, col, width, opacity) => to === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(to)}`, stroke: col, 'stroke-width': width, 'stroke-opacity': opacity, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round', fill: 'none' })];
     const forecasts = all ? all.flatMap((w_, i) => ahead_(reach(w_.days), WAY_COLS[i], i === shown ? 3 : 1.5, i === shown ? 1 : .6)) : ahead_(v1, 'var(--line1)', 2, 1);
     c.onpointermove = c.onpointerdown = null;
-    c.replaceChildren(...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? 'var(--bad)' : 'var(--rule)' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: 'var(--line1)', 'stroke-width': 2.5 }), ...forecasts, s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: 'var(--foam)' }), ...(X(e[0]) > 110 ? [s('text', { x: 38, y: H - 6 }, date(t0))] : []), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': X(e[0]) > 110 ? 'middle' : 'start' }, 'today'));
+    c.replaceChildren(...before, ...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? 'var(--bad)' : 'var(--rule)' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: 'var(--line1)', 'stroke-width': 2.5 }), ...forecasts, s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: 'var(--foam)' }), ...(X(e[0]) > 110 ? [s('text', { x: 38, y: H - 6 }, date(t0))] : []), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': X(e[0]) > 110 ? 'middle' : 'start' }, 'today'));
     // Under the pointer or finger: the day and how full, measured or forecast.
     const mark = s('path', { class: 'cursor' }), said = s('text', { x: w, y: 12, 'text-anchor': 'end' });
     c.append(mark, said);

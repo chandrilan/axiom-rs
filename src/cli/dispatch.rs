@@ -478,6 +478,42 @@ pub(super) fn history_status(
     }
 }
 
+/// `axiom history forecast-reset DISK` (V-660).
+pub(super) fn forecast_reset(
+    args: &[&str],
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let result = (|| {
+        let (shown, name) = match args {
+            ["system"] => ("system", "root"),
+            ["data"] => ("data", "raid"),
+            ["backup"] => ("backup", "backup"),
+            ["pi"] => ("Pi", "pi"),
+            _ => {
+                return Err(crate::error::Error::usage(
+                    "history forecast-reset takes one disk: system, data, backup or pi.",
+                ));
+            }
+        };
+        require_root(owner)?;
+        let history = crate::history::History::open(&paths.history_db())?;
+        crate::history::forecast_reset(&history, clock.now, name)?;
+        let _ = writeln!(
+            out,
+            "The forecast of the {shown} disk starts anew; the chart keeps its history. A number shows after 2 days of new measurements, a message after 7."
+        );
+        Ok(())
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => fail(err, &error),
+    }
+}
+
 pub(super) fn history_show(
     args: &[&str],
     paths: &Paths,

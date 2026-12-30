@@ -97,14 +97,44 @@ fn measurements(history: &History, now: i64) -> Vec<Event> {
         .unwrap_or_default()
 }
 
-/// The measurements of `name` and its free bytes now.
+/// The event that starts the forecast of a disk anew (V-660).
+const RESET: &str = "forecast_reset";
+
+/// From when on the forecast of `name` counts (V-660): the newest reset.
+/// Older measurements stay in the archive and in the chart.
+#[must_use]
+pub fn forecast_since(history: &History, now: i64, name: &str) -> Option<i64> {
+    history
+        .events(&Query {
+            kind: Some(RESET.to_owned()),
+            since: None,
+            until: Some(now.saturating_add(AHEAD_OF_CLOCK)),
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter(|event| event.data.get("p").and_then(Value::as_str) == Some(name))
+        .map(|event| event.time)
+        .max()
+}
+
+/// The forecast of `name` counts only what is measured after `now` (V-660).
+///
+/// # Errors
+/// Fails if the archive cannot be written.
+pub fn forecast_reset(history: &History, now: i64, name: &str) -> crate::error::Result<()> {
+    history.try_record(now, RESET, None, &[("p", Value::from(name))])
+}
+
+/// The measurements of `name` since the last reset and its free bytes now.
 fn points(history: &History, now: i64, name: &str) -> Option<(Vec<Point>, i64)> {
+    let since = forecast_since(history, now, name);
     let events = measurements(history, now);
     let mut found = Vec::new();
     let mut free_now = 0;
     for event in events
         .iter()
         .filter(|event| event.data.get("p").and_then(Value::as_str) == Some(name))
+        .filter(|event| since.is_none_or(|since| event.time > since))
     {
         let (Some(used), Some(free)) = (
             integer(event.data.get("u")).filter(|v| *v >= 0),
@@ -427,6 +457,24 @@ mod tests {
         mnt(&history, NOW + 30 * DAY, "root", 9000, 1000);
         assert_eq!(storage_measured(&history, NOW, "root"), Some(NOW));
         assert_eq!(storage_outlook(&history, NOW, "root"), Some(before));
+    }
+
+    #[test]
+    fn a_reset_starts_the_forecast_of_one_disk_anew() {
+        let (_dir, history) = open();
+        for name in ["root", "raid"] {
+            mnt(&history, NOW - 20 * DAY, name, 9000, 1000);
+            mnt(&history, NOW - 11 * DAY, name, 3000, 7000);
+        }
+        forecast_reset(&history, NOW - 10 * DAY, "root").unwrap();
+        assert_eq!(storage_outlook(&history, NOW, "root"), None, "no data yet");
+        mnt(&history, NOW - 9 * DAY, "root", 3000, 7000);
+        mnt(&history, NOW, "root", 3900, 6100);
+        let seen = storage_outlook(&history, NOW, "root").unwrap();
+        assert_eq!((seen.per_day, seen.data_days), (100, 9));
+        assert!(storage_outlook(&history, NOW, "raid").unwrap().per_day < 0);
+        assert_eq!(forecast_since(&history, NOW, "root"), Some(NOW - 10 * DAY));
+        assert_eq!(forecast_since(&history, NOW, "raid"), None);
     }
 
     #[test]
