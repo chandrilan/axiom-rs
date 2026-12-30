@@ -333,6 +333,24 @@ pub struct SelfUpdate<'a> {
     pub replaced_binary: Cell<bool>,
 }
 
+/// The first error `text` names, with the indented lines listed below it, as
+/// one line without the full stop.
+fn first_error(text: &str) -> String {
+    let mut lines = text.lines().skip_while(|line| !line.contains("ERROR: "));
+    let Some(first) = lines.next() else {
+        return "it failed without saying why".to_owned();
+    };
+    let mut said = first
+        .split_once("ERROR: ")
+        .map_or(first, |(_, rest)| rest)
+        .to_owned();
+    for more in lines.take_while(|line| line.starts_with("  ")) {
+        said.push_str(if said.ends_with(':') { " " } else { "; " });
+        said.push_str(more.trim());
+    }
+    said.trim_end_matches('.').to_owned()
+}
+
 impl SelfUpdate<'_> {
     fn target(&self) -> PathBuf {
         self.paths.root().join(TARGET)
@@ -589,12 +607,15 @@ impl SelfUpdate<'_> {
                 "The new file reports version {found}, the release is {expected}; nothing was installed."
             )));
         }
-        if self.paths.config_dir().join("config.toml").exists()
-            && !run(&["check", "--config"])?.success()
-        {
-            return Err(Error::failure(
-                "The new file rejects the configuration of this machine ('check --config' failed); nothing was installed.",
-            ));
+        if self.paths.config_dir().join("config.toml").exists() {
+            let checked = run(&["check", "--config"])?;
+            if !checked.success() {
+                // One line: the Pi passes on the last one only (V-639).
+                return Err(Error::failure(format!(
+                    "The new file rejects the configuration of this machine ('check --config': {}); nothing was installed.",
+                    first_error(&checked.combined())
+                )));
+            }
         }
         Ok(found)
     }
@@ -1346,19 +1367,32 @@ mod tests {
         let binary = b"new binary";
         setup.publish("v0.2.0", binary, &sha256_hex(binary));
         setup.selftest_ok("0.2.0");
-        setup
-            .bench
-            .route_exit(&format!("{} check --config", setup.candidate()), 3, "");
+        setup.bench.route_exit(
+            &format!("{} check --config", setup.candidate()),
+            3,
+            "axiom: ERROR: /etc/axiom/config.toml: backup.targets contains no entries.\n",
+        );
         let error = setup
             .update("usr/local/bin/axiom")
             .run(Mode::Update, &mut Vec::new())
             .unwrap_err();
         assert!(
-            error.message().contains("rejects the configuration"),
+            error.message().contains(
+                "('check --config': /etc/axiom/config.toml: backup.targets contains no entries);"
+            ),
             "{}",
             error.message()
         );
         assert_eq!(setup.bench.read("usr/local/bin/axiom"), "old binary");
+    }
+
+    #[test]
+    fn a_list_of_problems_is_one_line() {
+        let text = "axiom: ERROR: Configuration is invalid (2 problem(s)):\n  HOSTNAME: is required but empty\n  OFFSITE_TARGET: is required but empty\nnoise\n";
+        assert_eq!(
+            first_error(text),
+            "Configuration is invalid (2 problem(s)): HOSTNAME: is required but empty; OFFSITE_TARGET: is required but empty"
+        );
     }
 
     #[test]

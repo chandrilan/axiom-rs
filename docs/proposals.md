@@ -11,8 +11,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-639 | Other behaviour | Self-update | When the new program fails the check, the closing error names its first error line, not only that the check failed. | The Pi passes on the last line, which today is the general one (2026-12-29: the cause was two lines above). | open |
-| V-640 | Other behaviour | Offsite | `axiom status` says "the Pi updates itself at its next pull" instead of "update the older one" while the Pi is the older one and no try has failed. | 2026-12-30: the line read like a task although nothing was to do. | open |
 
 ## Later
 
@@ -24,6 +22,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-640 | Offsite | `axiom status` says that the Pi updates itself instead of "update the older one". | Operator 2026-12-30: no. |
 | V-636 | Web / Storage | With less than 28 days of data, mark or hide "At least" in "Compare the ways". | Operator 2026-12-30: no; it goes away with more data. |
 | V-638 | Web / Storage | Show the largest daily jump behind the forecast. | Operator 2026-12-30: no; the page shall not fill up. |
 | V-637 | Storage | In the drawn futures, keep an upload and its later deletion together. | Operator 2026-12-30: no. It would be a new guessing rule, like the removed filter. |
