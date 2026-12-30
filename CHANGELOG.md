@@ -2,7 +2,11 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.50.1 (2026-12-30)
+
+### Before the update
+
+- Nothing to do.
 
 ### Changed
 
