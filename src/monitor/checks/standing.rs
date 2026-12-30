@@ -50,16 +50,7 @@ fn running(ctx: &Ctx, phase: &str) -> Vec<(String, bool)> {
         if stopped.contains(&name) {
             continue;
         }
-        let args = [
-            "compose",
-            "-f",
-            file,
-            "ps",
-            "--services",
-            "--status",
-            "running",
-        ];
-        if let Some(text) = succeeded_text(ctx, "docker", &args, 40) {
+        if let Some(text) = super::system::running_services(ctx, file) {
             out.push((name, text.lines().any(|l| !l.is_empty())));
         }
     }

@@ -4,6 +4,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+
+- **Monitor:** a run asks each Compose project once, not twice, which of its services run; same checks, less processor time (V-666).
+
 ### Fixed
 
 - **Cockpit:** "Services on the host" no longer shows the monitor and the tick far too high: a minute in which a service did not run counts as zero, and the runs of the monitor and the tick count with what they used (V-665).

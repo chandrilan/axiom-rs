@@ -576,6 +576,7 @@ fn a_long_run_is_fine_while_borg_reads_and_an_alarm_when_it_stands_still() {
             now,
             started_by_tick: false,
             deadline: std::time::Duration::from_secs(30),
+            asked: std::sync::Mutex::default(),
         })
     };
     b.write("proc/4242/stat", "x");
@@ -628,6 +629,7 @@ fn the_monitor_stays_quiet_during_a_long_run_while_borg_reads() {
         now,
         started_by_tick: false,
         deadline: std::time::Duration::from_secs(30),
+        asked: std::sync::Mutex::default(),
     };
     let quiet =
         |now: i64| monitor::quiet_reason(&ctx(now), &|| monitor::AioState::Other, &b.logger);

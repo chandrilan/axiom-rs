@@ -40,6 +40,30 @@ pub(super) fn succeeded_text(
     succeeded(ctx, program, args, limit).map(|o| o.stdout)
 }
 
+/// The running services of the project of `file`. `docker compose` takes
+/// longer than any other question of a run, so each project is asked once
+/// for all checks (V-666).
+pub(super) fn running_services(ctx: &Ctx, file: &str) -> Option<String> {
+    let known = |ctx: &Ctx| ctx.asked.lock().ok()?.get(file).cloned();
+    if let Some(answer) = known(ctx) {
+        return answer;
+    }
+    let args = [
+        "compose",
+        "-f",
+        file,
+        "ps",
+        "--services",
+        "--status",
+        "running",
+    ];
+    let answer = succeeded_text(ctx, "docker", &args, 40);
+    if let Ok(mut asked) = ctx.asked.lock() {
+        asked.insert(file.to_owned(), answer.clone());
+    }
+    answer
+}
+
 fn lines(text: &str) -> Vec<&str> {
     text.lines().filter(|l| !l.is_empty()).collect()
 }
@@ -240,21 +264,12 @@ pub(super) fn stacks(ctx: &Ctx) -> Vec<CheckResult> {
             ));
             continue;
         }
-        let args = [
-            "compose",
-            "-f",
-            file,
-            "ps",
-            "--services",
-            "--status",
-            "running",
-        ];
-        match succeeded(ctx, "docker", &args, 40) {
+        match running_services(ctx, file) {
             None => out.push(CheckResult::fail(
                 &key,
                 "the state of the stack cannot be read",
             )),
-            Some(o) if lines(&o.stdout).is_empty() => out.push(CheckResult::fail(
+            Some(text) if lines(&text).is_empty() => out.push(CheckResult::fail(
                 &key,
                 "no service of this managed stack is running",
             )),

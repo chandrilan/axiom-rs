@@ -200,6 +200,7 @@ fn without_aio_nothing_of_it_is_checked() {
         now: NOW,
         started_by_tick: false,
         deadline: std::time::Duration::from_secs(30),
+        asked: std::sync::Mutex::default(),
     });
     let results = checks::collect(&ctx);
     assert!(

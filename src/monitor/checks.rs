@@ -186,7 +186,12 @@ pub struct Ctx {
     pub started_by_tick: bool,
     /// All checks together must be done by then.
     pub deadline: Duration,
+    /// What [`system::running_services`] was told in this run.
+    pub asked: Asked,
 }
+
+/// Per Compose file the answer of `ps`, `None` if it could not be had.
+pub type Asked = std::sync::Mutex<std::collections::HashMap<String, Option<String>>>;
 
 /// Time for all checks together.
 pub const JOB_DEADLINE: Duration = Duration::from_mins(2);

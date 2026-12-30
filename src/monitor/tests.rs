@@ -238,6 +238,7 @@ fn context(b: &Bench, now: i64, started_by_tick: bool) -> std::sync::Arc<Ctx> {
         now,
         started_by_tick,
         deadline: std::time::Duration::from_secs(30),
+        asked: std::sync::Mutex::default(),
     })
 }
 

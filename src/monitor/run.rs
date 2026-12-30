@@ -332,6 +332,7 @@ pub fn prepare(
             now,
             started_by_tick,
             deadline: checks::JOB_DEADLINE,
+            asked: std::sync::Mutex::default(),
         }),
         warnings,
     }
