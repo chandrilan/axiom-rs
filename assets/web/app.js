@@ -700,7 +700,7 @@ const storage = () => {
   // Who adds it, by the way tapped above; what belongs to no service is the rest.
   const services = (d, way) => {
     if (!d.services?.length) return null;
-    const total = d.ways.all[way].per_day, list = d.services.map(([id, by]) => [nice(id), by[way]]).filter(x => Math.abs(x[1]) >= 1e5).sort((a, b) => b[1] - a[1]);
+    const total = d.nights?.[way] ?? d.ways.all[way].per_day, list = d.services.map(([id, by]) => [nice(id), by[way]]).filter(x => Math.abs(x[1]) >= 1e5).sort((a, b) => b[1] - a[1]);
     const rest = total - list.reduce((a, x) => a + x[1], 0), rate = v => (v < 0 ? '−' : '+') + size(Math.abs(v));
     return h('table', {}, h('caption', {}, tr`Per service, by ${tr(WAYS[d.ways.all[way].method])}`), h('tr', {}, ['Service', 'A day', 'Share'].map(x => h('th', {}, tr(x)))),
       [...list, [tr('Rest'), rest]].sort((a, b) => b[1] - a[1]).map(([name, by]) => h('tr', {}, h('td', {}, name), h('td', {}, rate(by)), h('td', {}, total > 0 && by >= 0 ? num(Math.min(100, by / total * 100)) + ' %' : '–'))));

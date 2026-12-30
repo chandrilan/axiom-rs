@@ -178,7 +178,34 @@ pub fn storage_course(
 /// less than 2 days of data.
 #[must_use]
 pub fn storage_outlook(history: &History, now: i64, name: &str) -> Option<Outlook> {
-    let (all, free) = points(history, now, name)?;
+    storage_outlook_live(history, now, name, None)
+}
+
+/// [`storage_outlook`] with what is used now, `(used, size)`, as one more
+/// measurement (V-667): what was cleared or added since the night counts at
+/// once, and the days are counted from there.
+#[must_use]
+pub fn storage_outlook_live(
+    history: &History,
+    now: i64,
+    name: &str,
+    live: Option<(u64, u64)>,
+) -> Option<Outlook> {
+    let (mut all, mut free) = points(history, now, name)?;
+    if let (Some((used, size)), Some(last)) = (live, all.last())
+        && now > last.time
+        && let (Ok(used), Ok(total)) = (i64::try_from(used), i64::try_from(size))
+    {
+        free = total.saturating_sub(used).max(0);
+        let point = Point {
+            time: now,
+            used,
+            total,
+            disk: last.disk.clone(),
+            kind: last.kind.clone(),
+        };
+        all.push(point);
+    }
     let span: i64 = forecast::changes(&all).iter().map(|c| c.seconds).sum();
     if span < FORECAST_SHOWN_FROM {
         return None;
@@ -480,6 +507,18 @@ mod tests {
         assert!(storage_outlook(&history, NOW, "raid").unwrap().per_day < 0);
         assert_eq!(forecast_since(&history, NOW, "root"), Some(NOW - 10 * DAY));
         assert_eq!(forecast_since(&history, NOW, "raid"), None);
+    }
+
+    /// V-667: a clean-up after the night counts at once.
+    #[test]
+    fn what_is_used_now_is_the_newest_measurement() {
+        let (_dir, history) = open();
+        mnt(&history, NOW - 11 * DAY, "root", 1000, 9000);
+        mnt(&history, NOW - DAY, "root", 7000, 3000);
+        let nights = storage_outlook(&history, NOW, "root").unwrap();
+        assert_eq!(nights.days, Some(5));
+        let live = storage_outlook_live(&history, NOW, "root", Some((800, 10_000))).unwrap();
+        assert_eq!((live.days, live.data_days), (None, 11));
     }
 
     #[test]

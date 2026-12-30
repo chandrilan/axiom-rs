@@ -135,13 +135,20 @@ fn outlook(
     history: &crate::history::History,
     store: &Store,
     name: &str,
+    live: Option<(u64, u64)>,
 ) -> Option<crate::history::Outlook> {
+    let kept = if live.is_some() { "outlook" } else { "nights" };
     let measured = crate::history::storage_measured(history, now, name)?;
+    // Worked out anew with a measurement, and when a percent of the disk more
+    // or less is used (V-667).
+    let percent = live.map_or(0, |(used, size)| used.saturating_mul(100) / size.max(1));
     once(
         store,
-        &kept_key("outlook", history, now, name),
-        measured,
-        || crate::history::storage_outlook(history, now, name),
+        &kept_key(kept, history, now, name),
+        measured
+            .saturating_mul(1000)
+            .saturating_add(i64::try_from(percent).unwrap_or(0)),
+        || crate::history::storage_outlook_live(history, now, name, live),
     )
 }
 
@@ -168,9 +175,12 @@ fn disks(env: &Env<'_>, store: &Store) -> Value {
         mounts
             .into_iter()
             .map(|(id, name, mount)| {
-                let (used, all) = stacks::disk(env, &mount).unzip();
-                // The same calculation that raises the alert.
-                let outlook = env.history.and_then(|h| outlook(env.now, h, store, name));
+                let live = stacks::disk(env, &mount);
+                let (used, all) = live.unzip();
+                // The calculation that raises the alert, up to now.
+                let outlook = env
+                    .history
+                    .and_then(|h| outlook(env.now, h, store, name, live));
                 let full_in = outlook.and_then(|o| o.days);
                 let range = outlook.map(|o| (o.at_least, o.at_most));
                 let trend = outlook.map(|o| (o.per_day, o.data_days));
@@ -181,7 +191,13 @@ fn disks(env: &Env<'_>, store: &Store) -> Value {
                     .filter(|s| s.f_files > 0)
                     .map(|s| 100 - s.f_ffree.saturating_mul(100) / s.f_files);
                 let limit = outlook.map(|o| (o.limit, o.until_limit.days));
-                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "limit": limit, "ways": ways, "inodes": inodes, "since": since(env, name)})
+                // The services are measured at night only: what they add
+                // stands beside the pace of the nights, not the live one.
+                let nights = env
+                    .history
+                    .and_then(|h| self::outlook(env.now, h, store, name, None))
+                    .map(|o| o.ways.map(|w| w.per_day));
+                json!({"id": id, "name": name, "used": used, "all": all, "full_in": full_in, "range": range, "trend": trend, "limit": limit, "ways": ways, "inodes": inodes, "since": since(env, name), "nights": nights})
             })
             .chain(pi)
             .collect(),
@@ -196,7 +212,9 @@ fn pi_disk(env: &Env<'_>, store: &Store) -> Option<Value> {
         .find(|e| e.data.get("p").and_then(Value::as_str) == Some("pi"))?;
     let number = |key: &str| last.data.get(key).and_then(Value::as_u64);
     let (used, free) = (number("u")?, number("f")?);
-    let outlook = env.history.and_then(|h| outlook(env.now, h, store, "pi"));
+    let outlook = env
+        .history
+        .and_then(|h| outlook(env.now, h, store, "pi", None));
     Some(json!({
         "id": "pi-disk", "name": "pi", "used": used, "all": used + free,
         "full_in": outlook.and_then(|o| o.days),

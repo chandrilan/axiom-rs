@@ -358,14 +358,13 @@ fn steps<'a>(lines: impl Iterator<Item = &'a str>, now: i64, step: i64, count: u
             }
         }
     }
-    // A service that is started anew each time is only there while it works:
-    // what it takes counts over every sample of the step, not only over
-    // those, or a job of seconds would look as busy as one that never ends.
-    for (name, line) in &mut containers {
-        if name.starts_with("u.") {
-            for (of, taken) in line.of.iter_mut().zip(&samples) {
-                of.1 = *taken;
-            }
+    // A service that is started anew each time, or a container of a job, is
+    // only there while it works: what it takes counts over every sample of
+    // the step, not only over those, or a job of seconds would look as busy
+    // as one that never ends.
+    for line in containers.values_mut() {
+        for (of, taken) in line.of.iter_mut().zip(&samples) {
+            of.1 = *taken;
         }
     }
     let mut averages = Map::new();

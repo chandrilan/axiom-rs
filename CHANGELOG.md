@@ -2,6 +2,18 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.50.2 (2026-12-30)
+
+### Before the update
+
+- Nothing to do.
+
+### Fixed
+
+- **Cockpit:** the disk forecast counts what is used now, not what the last night saw: after a clean-up the days and the pace change at once, and fit the line of the chart. No `forecast-reset` needed (V-667).
+- **Cockpit:** under "Resources", a container or program that did not always run is no longer shown too high on average: a minute in which it did not run counts as zero, as for the services on the host (V-665). Days already summed up keep their old value.
+- **Cockpit:** "Per service" under the forecast puts the services, measured at night, beside the pace of the nights, not beside the live one (V-667).
+
 ## 0.50.1 (2026-12-30)
 
 ### Before the update

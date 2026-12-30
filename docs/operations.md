@@ -44,6 +44,7 @@ If the run is interrupted (signal, crash, power cut), the run marker `active-run
 | How is everything? | `axiom status` (`--json` for machines) |
 | What happened? | `axiom history show --days 1` (filters: `--month`, `--kind`, `--grep`) |
 | How large is the archive? | `axiom history status` |
+| The days until a disk is full do not fit what is used now | The Storage page counts what is used now as the newest measurement. Alerts, mail and the monthly report count the nights. |
 | The disk forecast is off after a large clean-up | `sudo axiom history forecast-reset system` (or `data`, `backup`, `pi`): only newer measurements count, the chart keeps everything. A number shows after 2 days, a message after 7 (on the Pi's disk, which only the forecast watches, too) |
 | Which state files are there? | `axiom status --state` |
 | What does the health check say? | `axiom health` (open findings); the monitor reports them as `health:<key>` with reminder and all-clear, `axiom health accept` accepts today's values (on the Pi also those of the backup disk) |

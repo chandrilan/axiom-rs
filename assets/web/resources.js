@@ -159,8 +159,8 @@ const coarse = v => {
   if (by < 2) return v;
   const lead = minute ? Math.round((v.start % 60) / v.step) : 0, n = Math.ceil((v.n + lead) / by);
   const part = (line, i) => known(line.slice(Math.max(0, i * by - lead), (i + 1) * by - lead));
-  // A service of the host (`u.`) counts over every value of the server.
-  const cut = (o, of) => o && Object.fromEntries(Object.entries(o).map(([k, line]) => [k, line && Array.from({ length: n }, (_, i) => { const x = part(line, i), all = k.startsWith('u.') && o.cpu ? part(o.cpu, i).length : 0; return x.length ? of(x, Math.max(all, x.length)) : null })]));
+  // What did not always run counts over every value of the server.
+  const cut = (o, of) => o && Object.fromEntries(Object.entries(o).map(([k, line]) => [k, line && Array.from({ length: n }, (_, i) => { const x = part(line, i), all = PART_TIME.test(k) && o.cpu ? part(o.cpu, i).length : 0; return x.length ? of(x, Math.max(all, x.length)) : null })]));
   const mean = (x, of) => sum(x, y => y) / of;
   return { start: v.start - lead * v.step, step: v.step * by, n, avg: cut(v.avg, mean), max: cut(v.max, x => Math.max(...x)), before: cut(v.before, mean), raw: v };
 };
@@ -203,7 +203,7 @@ const seconds = whole => {
       }
     }
   }
-  for (const [k, of] of Object.entries(sums)) of.forEach((x, i) => { line(avg, k)[i] = x[0] / (k.startsWith('u.') && sums.cpu?.[i] ? Math.max(x[1], sums.cpu[i][1]) : x[1]); if (COLUMNS.includes(k)) line(max, k)[i] = x[2] });
+  for (const [k, of] of Object.entries(sums)) of.forEach((x, i) => { line(avg, k)[i] = x[0] / (PART_TIME.test(k) && sums.cpu?.[i] ? Math.max(x[1], sums.cpu[i][1]) : x[1]); if (COLUMNS.includes(k)) line(max, k)[i] = x[2] });
   take(minute, avg, 'avg', minute); take(minute, max, 'max', minute);
   return { start, step, n, avg, max };
 };
@@ -301,6 +301,8 @@ const when = (v, i) => { const t = v.start + i * v.step; return v.step >= 86400 
 const known = list => list.filter(x => x !== null && x !== undefined);
 const middle = list => { const k = known(list); return k.length ? sum(k, x => x) / k.length : null };
 
+// What has no value while it does not run: containers, programs, services.
+const PART_TIME = /^[cpu]\./;
 // Containers or projects with their line of one kind, the largest first.
 const users = (v, k, group) => {
   const of = new Map(), prefix = group === 'process' ? `p.${k}:` : group === 'host' ? `u.${k}:` : `c.${k}:`;
@@ -310,8 +312,8 @@ const users = (v, k, group) => {
     of.set(name, have ? have.map((x, i) => line[i] === null ? x : (x || 0) + line[i]) : line);
   }
   // Processor of a container counts one core; of the server all of them.
-  // A service of the host that did not run used nothing then (V-665).
-  if (group === 'host') for (const [name, line] of of) of.set(name, line.map((x, i) => x ?? (v.avg.cpu?.[i] != null ? 0 : null)));
+  // What did not run used nothing then (V-665).
+  for (const [name, line] of of) of.set(name, line.map((x, i) => x ?? (v.avg.cpu?.[i] != null ? 0 : null)));
   return [...of].map(([name, line]) => ({ name, line: k === 'cpu' ? line.map(x => x === null ? null : x / near.cores) : line }))
     .sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0));
 };

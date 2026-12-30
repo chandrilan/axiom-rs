@@ -11,7 +11,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-654 | New | Storage | The night rewrites (as `storage defrag`) single folders the operator names (say database folders, `DEFRAG_FOLDERS`) once their file system shows much allocated but in no file, and they fit into the free space. | Checked 2026-12-30, the approved form is not built: the waste can only be measured per file system, not per folder (`btrfs filesystem du` has no extent sizes; `compsize` would be a new dependency, qgroups slow the file system), and with `compress=zstd` (V-657) `du` counts uncompressed sizes, so that a measured 52 MB of waste showed as 0. A rewrite of everything on that signal would be far too costly. Measuring itself is cheap (200,000 files about 4 s cold). Alternative: drop it, `storage defrag` runs twice a year and `diagnose` shows the need. | open |
-| V-667 | Other behaviour | Web / Storage | The days until a disk is full (and until its limit) on the Storage page are counted from what is used now, not from what the last night saw; the pace stays that of the nights. | 2026-12-30, a fault shown by V-663: after a clean-up the page said 39.5 GB of 125 GB and "full in 19 days" at 1.8 GB a day (counted from 91 GB of the night before), and the forecast line ran from today's 32 % far too steeply. | open |
 
 ## Later
 

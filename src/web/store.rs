@@ -412,8 +412,18 @@ impl Store {
         {
             // Begins with a whole day: half of one would replace it.
             step.execute(
+                // Containers, programs and services of the host count over
+                // every minute of the day in which the server was measured.
                 "INSERT OR REPLACE INTO dayline
-                 SELECT k, t / 86400 * 86400, AVG(v), MIN(v), MAX(v) FROM sample
+                 WITH minutes AS (
+                     SELECT t / 86400 AS day, COUNT(*) AS n FROM sample
+                     WHERE t >= ?1 AND k = 'cpu' GROUP BY 1)
+                 SELECT k, t / 86400 * 86400,
+                     CASE WHEN substr(k, 1, 2) IN ('c.', 'p.', 'u.')
+                         THEN SUM(v) / MAX(COUNT(*), IFNULL(MAX(n), 0))
+                         ELSE AVG(v) END,
+                     MIN(v), MAX(v)
+                 FROM sample LEFT JOIN minutes ON minutes.day = t / 86400
                  WHERE t >= ?1 GROUP BY 1, 2",
                 [from - from.rem_euclid(86_400)],
             )
