@@ -87,7 +87,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 - **`self-update` (V-193, V-024):** installs only a release with a valid Ed25519 signature; without a built-in key it installs none (`--build` stays possible; what it builds is installed and run by root, so the unprivileged build user is as trusted as root). The old binary becomes `axiom.prev` by hard link, the new one replaces the target by `rename`; before that a self-test must pass. The signing key is a secret of the protected GitHub environment `release`.
 
 - **Where the space of a Btrfs went (V-649):** `btrfs filesystem du` over the top level and over every subvolume's own files, against the used data of `filesystem df`. No new dependency (`compsize`), no qgroups (they slow the file system). With compression `du` counts the uncompressed size, so "in no file" is only a lower bound, and it is known per file system, not per folder.
-- **No automatic rewrite of single folders (V-654):** that bound cannot say which folder wastes the space, and a rewrite needs room for a second copy while snapshots keep the first. `storage defrag` twice a year rewrites all, and only a subvolume that fits into the free space (V-651).
+- **No automatic rewrite of single folders (V-654):** that bound cannot say which folder wastes the space, and a rewrite needs room for a second copy while snapshots keep the first. `storage defrag` (a server every quarter, a Pi once a year) rewrites all, and only a subvolume that fits into the free space (V-651).
 
 ## Offsite copy
 
