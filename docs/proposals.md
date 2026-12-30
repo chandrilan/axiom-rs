@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-664.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-665.
 
 ## Active
 
@@ -12,8 +12,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 |----|------|------|----------|--------|--------|
 | V-657 | New | Storage | Mount the Btrfs of the system with `compress=zstd` (health names it if missing). | Compressed data lies in pieces of at most 128 KiB, so blocks overwritten in part cannot hold much; it also saves space. Costs some metadata and processor time. The operator set `compress=zstd:1` by hand on 2026-12-30; health accepts any level. Not for files touched by `fallocate` (often databases) nor marked incompressible: there V-654 is still needed. | approved |
 | V-658 | Other behaviour | Updates | Every night remove unused images at once (V-644 without the 3 days), stopped containers of no stack, and the build cache; never volumes, never ways back still needed. | Operator 2026-12-30: clean Docker more aggressively every night; approved. Replaces the 3 days of V-644. | approved |
-| V-654 | New | Storage | The night rewrites (as V-651) a folder once much of it is allocated but in no file, say over 2 GiB, instead of only twice a year. It keeps the snapshots (unlike V-651); the space comes free as they expire. Needs the measurement of V-649. | Databases build up such blocks again and again; no cleanup command frees them. Operator 2026-12-30: seems sensible; decides after letting the running run finish. Approved by the operator 2026-12-30 only if it is not very costly in effort, space or computing time: check that first. What the snapshots still hold must not set it off again. | approved |
-| V-651 | Other behaviour | Storage | `storage defrag` rewrites everything: no 32 MiB threshold (`defragment -r -czstd`, which alone rewrites every extent), after deleting the snapshots, and it says how much it freed. | Operator 2026-12-30: the threshold is arbitrary, snapshots may go. About 15 GiB of a system disk were allocated but in no file. A higher `-t` alone still skips extents without a neighbour to merge with (kernel `defrag_collect_targets`). Replaces the threshold. | approved |
+| V-654 | New | Storage | The night rewrites (as V-651) a folder once much of it is allocated but in no file, say over 2 GiB, instead of only twice a year. It keeps the snapshots (as V-651); the space comes free as they expire. Needs the measurement of V-649. | Databases build up such blocks again and again; no cleanup command frees them. Operator 2026-12-30: seems sensible; decides after letting the running run finish. Approved by the operator 2026-12-30 only if it is not very costly in effort, space or computing time: check that first. What the snapshots still hold must not set it off again. | approved |
+| V-651 | Other behaviour | Storage | `storage defrag` rewrites everything: no 32 MiB threshold (`defragment -r -czstd`, which alone rewrites every extent), keeping the snapshots (their old blocks come free as they expire), and it says how much it freed. | Operator 2026-12-30: the threshold is arbitrary, operator later: keep the snapshot. About 15 GiB of a system disk were allocated but in no file. A higher `-t` alone still skips extents without a neighbour to merge with (kernel `defrag_collect_targets`). Replaces the threshold. | approved |
 | V-652 | New | Updates | The night also removes the Docker build cache (`docker builder prune -a -f`: all unused cache, without `-a` only the dangling part) and names the freed size. | Operator 2026-12-30: AXIOM should always do this itself. | approved |
 | V-649 | New | Storage | `axiom diagnose` (and the cockpit's storage page) split the use of a Btrfs into: live data per subvolume, held only by snapshots, and allocated but in no file (all files at the top of the file system against what `btrfs` counts as used). | 2026-12-30: the system disk grew, and `du`, `docker system df` and the snapshot list together could not say where; it took several commands by hand. | approved |
 | V-650 | Other behaviour | Storage | The disk forecast starts anew when the type of the file system changes (ext4 to Btrfs), as for a swapped disk. | `btrfs-convert` keeps the UUID, so the one-time step of a conversion counts as growth and can bring a false "full soon". Operator 2026-12-30: only if it stays a small change. | approved |
@@ -23,20 +23,21 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | V-646 | Other behaviour | Updates | Keep the old image of an update 3 days instead of 14 (V-284). | Frees space sooner; a fault noticed after 3 days has no way back by image any more. | approved |
 | V-643 | Other behaviour | Web | While no page is open and visible, the live service does not make the state of what runs at all (today once a minute); it makes it again within a second of the first look. | Nobody reads it then. | approved |
 | V-642 | Other behaviour | Web | On a phone, "What it says" shows time and line side by side (narrow time column), not the time on a line of its own. | Every entry takes two lines now, half of the box is times. | approved |
-| V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-662 | Other behaviour | Storage | `storage defrag` resets the forecast itself (as `history forecast-reset`) if it freed much. | Part of V-660 not built: a reset every half year would throw away a long history. | open |
-| V-663 | Other behaviour | Web | The disk chart ends with the use measured now, not with that of the last night. | 2026-12-30: after a clean-up the text said 39.5 GB and the chart still ended at 70 %. | open |
+| V-663 | Other behaviour | Web | The disk chart ends with the use measured now, not with that of the last night. | 2026-12-30: after a clean-up the text said 39.5 GB and the chart still ended at 70 %. | approved |
+| V-664 | Other behaviour | Storage | `SNAPSHOT_KEEP_NIGHTS` is 1 unless set (was 3). | Operator 2026-12-30: one snapshot of the last night is enough; freed space comes back a night later. | approved |
 
 ## Later
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
+| V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | later |
 | V-620 | Other behaviour | Offsite | The Pi also tells which file system its backup disk is. | Only for this disk a swap is still recognised by its size (more than 5 %). | later |
 
 ## Rejected
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-662 | Storage | `storage defrag` resets the disk forecast itself. | Operator 2026-12-30: no; by hand with `history forecast-reset`. |
 | V-659 | Storage | `compress-force=zstd:1` instead of `compress` (V-657). | Operator 2026-12-30: no; do not force compression where it does not help. |
 | V-648 | Updates | Do not keep the old image beyond the update run that judged the new one (would replace V-646). | Operator 2026-12-30: no. |
 | V-653 | Updates | Limit the size of the system journal to less than journald's default. | Operator 2026-12-30: no. |
