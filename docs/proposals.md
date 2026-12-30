@@ -11,7 +11,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-654 | New | Storage | The night rewrites (as `storage defrag`) single folders the operator names (say database folders, `DEFRAG_FOLDERS`) once their file system shows much allocated but in no file, and they fit into the free space. | Checked 2026-12-30, the approved form is not built: the waste can only be measured per file system, not per folder (`btrfs filesystem du` has no extent sizes; `compsize` would be a new dependency, qgroups slow the file system), and with `compress=zstd` (V-657) `du` counts uncompressed sizes, so that a measured 52 MB of waste showed as 0. A rewrite of everything on that signal would be far too costly. Measuring itself is cheap (200,000 files about 4 s cold). Alternative: drop it, `storage defrag` runs twice a year and `diagnose` shows the need. | open |
-| V-666 | Other behaviour | Monitor | Next cut: one `docker ps` for the running services of all projects, by their Compose labels, in place of one `docker compose … ps` per project. | Measured 2026-12-30: a run takes 7.4 to 8.2 s of processor time and `docker compose` is the largest part; asking each project once instead of twice is done. Drawback of this step: a broken Compose file would no longer be named by the monitor within 10 minutes, only by the night. | open |
 
 ## Later
 
@@ -23,6 +22,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-666 | Monitor | One `docker ps` for the running services of all projects, in place of one `docker compose … ps` per project (asking each once instead of twice is done). | Operator 2026-12-30: no; a broken Compose file would no longer be named within 10 minutes. |
 | V-620 | Offsite | The Pi also tells which file system its backup disk is. | Operator 2026-12-30: no; a swap of nearly the same size is rare, and `history forecast-reset pi` covers it. |
 | V-662 | Storage | `storage defrag` resets the disk forecast itself. | Operator 2026-12-30: no; by hand with `history forecast-reset`. |
 | V-659 | Storage | `compress-force=zstd:1` instead of `compress` (V-657). | Operator 2026-12-30: no; do not force compression where it does not help. |
