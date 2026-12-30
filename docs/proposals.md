@@ -31,12 +31,12 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | later |
-| V-620 | Other behaviour | Offsite | The Pi also tells which file system its backup disk is. | Only for this disk a swap is still recognised by its size (more than 5 %). | later |
 
 ## Rejected
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-620 | Offsite | The Pi also tells which file system its backup disk is. | Operator 2026-12-30: no; a swap of nearly the same size is rare, and `history forecast-reset pi` covers it. |
 | V-662 | Storage | `storage defrag` resets the disk forecast itself. | Operator 2026-12-30: no; by hand with `history forecast-reset`. |
 | V-659 | Storage | `compress-force=zstd:1` instead of `compress` (V-657). | Operator 2026-12-30: no; do not force compression where it does not help. |
 | V-648 | Updates | Do not keep the old image beyond the update run that judged the new one (would replace V-646). | Operator 2026-12-30: no. |
