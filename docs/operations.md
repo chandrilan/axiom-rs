@@ -217,7 +217,7 @@ The Pi holds the second copy, ideally in another building. It needs no open port
 | `axiom updates run [--dry-run]` | `storage-apt` | apt updates without a restart |
 | `axiom storage scrub [--dry-run]` | `storage-scrub` | check every Btrfs |
 | `axiom storage balance [--dry-run]` | `storage-balance` | free chunks when a Btrfs runs out |
-| `axiom storage defrag [--dry-run]` | `storage-defrag` | rewrite everything, twice a year |
+| `axiom storage defrag [--dry-run]` | `storage-defrag` | rewrite everything, every quarter (a Pi: twice a year) |
 | `axiom storage mount` | – | mount what is missing at boot |
 | `axiom storage rejoin [--dry-run]` | `btrfs-rejoin` | takes up a Btrfs device that dropped out and came back |
 | `axiom health accept` | – | accepts today's SMART and Btrfs values (after a warning you have checked) |

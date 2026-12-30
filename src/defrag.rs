@@ -1,4 +1,5 @@
-//! `axiom storage defrag [--dry-run]` (V-462, V-651): every half year every
+//! `axiom storage defrag [--dry-run]` (V-462, V-651, V-687): every quarter on a
+//! server, twice a year on a Pi, every
 //! extent is written anew, compressed, one subvolume after the other. That
 //! frees the space that is allocated but in no file. Snapshots keep the old
 //! blocks until they expire and share nothing with the new ones, therefore a

@@ -125,7 +125,7 @@ fn the_overview_lists_all_jobs_with_their_next_run() {
     );
     assert_eq!(
         lines[5],
-        "storage-defrag  day 15 04:30 apr,oct           2027-04-15 (Thu) 04:30     none"
+        "storage-defrag  day 15 04:30 jan,apr,jul,oct   2027-01-15 (Fri) 04:30     none"
     );
     assert_eq!(
         lines[6],

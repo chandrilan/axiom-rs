@@ -2,6 +2,12 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Changed
+
+- **Storage:** a server defragments every quarter (15 January, April, July, October), not twice a year; a Pi stays at April and October. A time set with `axiom schedule` stays (V-687).
+
 ## 0.52.0 (2026-12-31)
 
 ### Before the update

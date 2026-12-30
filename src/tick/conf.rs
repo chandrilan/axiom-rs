@@ -95,7 +95,9 @@ pub const SPECS: [Spec; 11] = [
         roles: BOTH,
     },
     Spec {
-        // V-462: twice a year, after the night.
+        // V-462: after the night. Twice a year where only the second copy is
+        // kept: its snapshots stay for months and hold the old blocks. A
+        // server every quarter, see `built_in` (V-687).
         name: "storage-defrag",
         default_expr: "day 15 04:30 apr,oct",
         default_catchup: "7d",
@@ -180,7 +182,12 @@ impl Job {
     fn built_in(spec: &Spec, roles: Roles, web: bool) -> Self {
         let relevant =
             roles.any_of(spec.roles) && (web || spec.command[0] != "web") && spec.name != REJOIN;
-        let default_expr = if relevant { spec.default_expr } else { "off" };
+        let default_expr = match spec.name {
+            _ if !relevant => "off",
+            // Its daily snapshots are gone after a night (V-687).
+            "storage-defrag" if roles.has(Role::Service) => "day 15 04:30 jan,apr,jul,oct",
+            _ => spec.default_expr,
+        };
         Self::new(
             spec.name.to_owned(),
             spec.command.iter().map(|w| (*w).to_owned()).collect(),
