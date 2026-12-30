@@ -11,7 +11,6 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
-| V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule left in the disk forecast (the chosen half-life, the disk swap) on and off; a rule that does not make it better is removed. | The replay has to judge against the raw growth. | approved |
 | V-636 | Other behaviour | Web / Storage | With less than 28 days of data, mark "At least" as still rough in "Compare the ways", or hide it. | Single days are drawn until then, and one large jump can dominate the bound ("not growing", yet "at the earliest full in 50 days" from 20 days). | open |
 | V-637 | Other behaviour | Storage | In the drawn futures, keep an upload and its later deletion together. | Days are drawn independently (blocks of 7 from 28 days), so a large upload can come several times without its deletion. | open |
 | V-638 | New | Web / Storage | Show the largest daily jump behind the forecast. | It explains a bound that the mean pace does not. | open |
