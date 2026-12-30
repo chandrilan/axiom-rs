@@ -56,6 +56,8 @@ pub(super) struct Point {
     pub disk: Option<String>,
     /// Its type, such as `ext4` or `btrfs`.
     pub kind: Option<String>,
+    /// The step that ends here does not count (V-668).
+    pub skipped: bool,
 }
 
 /// Whether `now` was measured on another disk than `was`.
@@ -77,11 +79,14 @@ fn swapped(was: &Point, now: &Point) -> bool {
 }
 
 /// The growth between the measurements. Everything counts, also what was
-/// deleted (V-635); only the step to another disk is left out.
+/// deleted (V-635); only the step to another disk is left out, and one the
+/// operator named (V-668).
 pub(super) fn changes(points: &[Point]) -> Vec<Change> {
     points
         .windows(2)
-        .filter(|pair| pair[1].time > pair[0].time && !swapped(&pair[0], &pair[1]))
+        .filter(|pair| {
+            pair[1].time > pair[0].time && !pair[1].skipped && !swapped(&pair[0], &pair[1])
+        })
         .map(|pair| Change {
             end: pair[1].time,
             seconds: pair[1].time - pair[0].time,
@@ -711,6 +716,7 @@ mod tests {
             total: 1000,
             disk: Some(disk.to_owned()),
             kind: None,
+            skipped: false,
         };
         let history = [point(1, 10, "a"), point(2, 20, "a"), point(3, 900, "b")];
         assert_eq!(changes(&history).len(), 1);

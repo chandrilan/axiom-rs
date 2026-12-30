@@ -55,6 +55,7 @@ The event archive (server and Pi)
 | `axiom history show [--days N] [--month YYYY-MM]` | Show events |
 | `axiom history show [--kind KIND] [--grep TEXT]` | Filter events by kind (several with commas; 'updates' = pkg,ctu) or text |
 | `axiom history forecast-reset system\|data\|backup\|pi` | Start the forecast of a disk anew; the chart keeps its history |
+| `axiom history forecast-skip system\|data\|backup\|pi [DATE [TIME]] [--undo]` | List the changes of a disk; with a date leave that one out of the forecast, or take it back |
 
 ### `axiom diagnose`
 

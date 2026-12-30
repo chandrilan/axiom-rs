@@ -132,6 +132,10 @@ pub(super) const COMMANDS: &[Command] = &[
             (
                 "forecast-reset system|data|backup|pi",
                 "Start the forecast of a disk anew; the chart keeps its history"
+            ),
+            (
+                "forecast-skip system|data|backup|pi [DATE [TIME]] [--undo]",
+                "List the changes of a disk; with a date leave that one out of the forecast, or take it back"
             )
         ],
         ["sudo axiom history show --days 2"]

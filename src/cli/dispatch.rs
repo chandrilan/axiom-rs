@@ -11,6 +11,7 @@ mod jobs;
 mod manage;
 mod messages;
 mod show;
+mod skip;
 
 /// The command words after the preparation, with what every command needs.
 #[derive(Clone, Copy)]
@@ -478,6 +479,20 @@ pub(super) fn history_status(
     }
 }
 
+/// The disk a word of the command line means: how it is shown, and its name
+/// in the archive.
+fn disk_of(word: &str, arg: &str) -> crate::error::Result<(&'static str, &'static str)> {
+    match arg {
+        "system" => Ok(("system", "root")),
+        "data" => Ok(("data", "raid")),
+        "backup" => Ok(("backup", "backup")),
+        "pi" => Ok(("Pi", "pi")),
+        _ => Err(crate::error::Error::usage(format!(
+            "history {word} takes one disk: system, data, backup or pi."
+        ))),
+    }
+}
+
 /// `axiom history forecast-reset DISK` (V-660).
 pub(super) fn forecast_reset(
     args: &[&str],
@@ -488,17 +503,8 @@ pub(super) fn forecast_reset(
     err: &mut dyn Write,
 ) -> u8 {
     let result = (|| {
-        let (shown, name) = match args {
-            ["system"] => ("system", "root"),
-            ["data"] => ("data", "raid"),
-            ["backup"] => ("backup", "backup"),
-            ["pi"] => ("Pi", "pi"),
-            _ => {
-                return Err(crate::error::Error::usage(
-                    "history forecast-reset takes one disk: system, data, backup or pi.",
-                ));
-            }
-        };
+        let arg = if args.len() == 1 { args[0] } else { "" };
+        let (shown, name) = disk_of("forecast-reset", arg)?;
         require_root(owner)?;
         let history = crate::history::History::open(&paths.history_db())?;
         crate::history::forecast_reset(&history, clock.now, name)?;

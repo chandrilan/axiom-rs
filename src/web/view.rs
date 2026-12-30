@@ -118,10 +118,9 @@ fn kept_for(
 /// Under which name a result for a disk is kept: a reset (V-660) makes it
 /// another one, though nothing new was measured.
 fn kept_key(what: &str, history: &crate::history::History, now: i64, name: &str) -> String {
-    match crate::history::forecast_since(history, now, name) {
-        Some(since) => format!("{what}:{name}:{since}"),
-        None => format!("{what}:{name}"),
-    }
+    let since = crate::history::forecast_since(history, now, name).unwrap_or(0);
+    let skips = crate::history::forecast_skips(history, now, name);
+    format!("{what}:{name}:{since}:{skips:?}")
 }
 
 /// From when on the forecast of a disk counts, for the chart.

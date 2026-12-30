@@ -776,7 +776,8 @@ const months = () => {
 };
 const history_ = async () => { if (long_ && Date.now() / 1000 - long_.at < 1000) { months(); return long_ } try { const r = await fetch('long.json', { cache: 'no-store', redirect: 'error' }); if (r.ok) { long_ = await r.json(); months() } } catch { /* the next visit asks again */ } return long_ };
 const system = () => {
-  put('versions', D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
+  // AXIOM itself first.
+  put('versions', h('li', {}, h('span', {}, h('b', {}, 'AXIOM')), h('span', { class: 'dim' }, D.axiom)), D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
 };
 // ---- the services
 const services = () => {
@@ -884,7 +885,7 @@ const fetchData = async () => {
     // V-536: AXIOM makes the page every minute only while one is looked at.
     if (next.gate) keep('axiom-gate', '1');
     if (next.gate && !document.hidden) AX.looking();
-    if (!D || next.at !== D.at) { const first = !D; D = next; count(AX.fresh || []); $('lock').hidden = !D.gate; if (D.source) { $('source').href = D.source; $('source').hidden = false; $('source').textContent = tr`Source code of AXIOM ${D.axiom}` } render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
+    if (!D || next.at !== D.at) { const first = !D; D = next; $('ver').textContent = 'AXIOM ' + D.axiom; count(AX.fresh || []); $('lock').hidden = !D.gate; if (D.source) { $('source').href = D.source; $('source').hidden = false; $('source').textContent = tr`Source code of AXIOM ${D.axiom}` } render(); if (first) scrollTo({ top: 0, behavior: 'instant' }) }
   } catch (e) { lost++; if (!D) { $('headline').textContent = tr('The data cannot be read'); $('subline').textContent = tr('Does the job web run? See sudo axiom schedule web on the server.') } if (e instanceof TypeError === false) console.error(e) }
   age();
 };

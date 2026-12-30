@@ -125,6 +125,127 @@ pub fn forecast_reset(history: &History, now: i64, name: &str) -> crate::error::
     history.try_record(now, RESET, None, &[("p", Value::from(name))])
 }
 
+/// The event that leaves one step of a disk out of its forecast (V-668), or
+/// takes it back in. The step is named by the measurement it starts with.
+const SKIP: &str = "forecast_skip";
+/// So far back `forecast-skip` lists the steps, in seconds.
+const STEPS_LISTED: i64 = 30 * 86_400;
+
+/// The starts of the steps of `name` that are left out, oldest first.
+#[must_use]
+pub fn forecast_skips(history: &History, now: i64, name: &str) -> Vec<i64> {
+    let mut found = std::collections::BTreeSet::new();
+    let events = history
+        .events(&Query {
+            kind: Some(SKIP.to_owned()),
+            since: None,
+            until: Some(now.saturating_add(AHEAD_OF_CLOCK)),
+        })
+        .unwrap_or_default();
+    // In the order written: the last word about a step counts.
+    for event in &events {
+        if event.data.get("p").and_then(Value::as_str) != Some(name) {
+            continue;
+        }
+        let Some(from) = integer(event.data.get("from")) else {
+            continue;
+        };
+        if integer(event.data.get("x")) == Some(0) {
+            found.remove(&from);
+        } else {
+            found.insert(from);
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// Leaves the step of `name` that starts at `from` out of the forecast, or
+/// takes it back in (V-668).
+///
+/// # Errors
+/// Fails if the archive cannot be written.
+pub fn forecast_skip(
+    history: &History,
+    now: i64,
+    name: &str,
+    from: i64,
+    skip: bool,
+) -> crate::error::Result<()> {
+    history.try_record(
+        now,
+        SKIP,
+        None,
+        &[
+            ("p", Value::from(name)),
+            ("from", Value::from(from)),
+            ("x", Value::from(i64::from(skip))),
+        ],
+    )
+}
+
+/// The change from one measurement to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub from: i64,
+    /// None while the next measurement has not come.
+    pub to: Option<i64>,
+    pub bytes: i64,
+    pub skipped: bool,
+}
+
+/// The steps of the last 30 days, the newest last, to choose from.
+#[must_use]
+pub fn forecast_steps(
+    history: &History,
+    now: i64,
+    name: &str,
+    live: Option<(u64, u64)>,
+) -> Vec<Step> {
+    let Some((mut all, _)) = points(history, now, name) else {
+        return Vec::new();
+    };
+    let under_way = append(&mut all, now, live).is_some();
+    leave_out(&mut all, &forecast_skips(history, now, name));
+    let count = all.len();
+    all.windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[1].time > pair[0].time && pair[1].time > now - STEPS_LISTED)
+        .map(|(i, pair)| Step {
+            from: pair[0].time,
+            to: (!under_way || i + 2 < count).then_some(pair[1].time),
+            bytes: pair[1].used - pair[0].used,
+            skipped: pair[1].skipped,
+        })
+        .collect()
+}
+
+/// Adds what is used now, `(used, size)`, as one more measurement, and gives
+/// its free bytes.
+fn append(all: &mut Vec<Point>, now: i64, live: Option<(u64, u64)>) -> Option<i64> {
+    let ((used, size), last) = (live?, all.last()?);
+    let (used, total) = (i64::try_from(used).ok()?, i64::try_from(size).ok()?);
+    if now <= last.time {
+        return None;
+    }
+    let point = Point {
+        time: now,
+        used,
+        total,
+        disk: last.disk.clone(),
+        kind: last.kind.clone(),
+        skipped: false,
+    };
+    all.push(point);
+    Some(total.saturating_sub(used).max(0))
+}
+
+/// Marks the steps that start at one of `skips`.
+fn leave_out(all: &mut [Point], skips: &[i64]) {
+    for i in 1..all.len() {
+        all[i].skipped = skips.contains(&all[i - 1].time);
+    }
+}
+
 /// The measurements of `name` since the last reset and its free bytes now.
 fn points(history: &History, now: i64, name: &str) -> Option<(Vec<Point>, i64)> {
     let since = forecast_since(history, now, name);
@@ -156,6 +277,7 @@ fn points(history: &History, now: i64, name: &str) -> Option<(Vec<Point>, i64)> 
                 .get("t")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            skipped: false,
         });
         free_now = free;
     }
@@ -170,7 +292,8 @@ pub fn storage_course(
     name: &str,
     outlook: &Outlook,
 ) -> Vec<Vec<(i64, i64)>> {
-    let all = points(history, now, name).map_or_else(Vec::new, |(all, _)| all);
+    let mut all = points(history, now, name).map_or_else(Vec::new, |(all, _)| all);
+    leave_out(&mut all, &forecast_skips(history, now, name));
     forecast::courses(&all, &outlook.ways)
 }
 
@@ -192,20 +315,8 @@ pub fn storage_outlook_live(
     live: Option<(u64, u64)>,
 ) -> Option<Outlook> {
     let (mut all, mut free) = points(history, now, name)?;
-    if let (Some((used, size)), Some(last)) = (live, all.last())
-        && now > last.time
-        && let (Ok(used), Ok(total)) = (i64::try_from(used), i64::try_from(size))
-    {
-        free = total.saturating_sub(used).max(0);
-        let point = Point {
-            time: now,
-            used,
-            total,
-            disk: last.disk.clone(),
-            kind: last.kind.clone(),
-        };
-        all.push(point);
-    }
+    free = append(&mut all, now, live).unwrap_or(free);
+    leave_out(&mut all, &forecast_skips(history, now, name));
     let span: i64 = forecast::changes(&all).iter().map(|c| c.seconds).sum();
     if span < FORECAST_SHOWN_FROM {
         return None;
@@ -519,6 +630,30 @@ mod tests {
         assert_eq!(nights.days, Some(5));
         let live = storage_outlook_live(&history, NOW, "root", Some((800, 10_000))).unwrap();
         assert_eq!((live.days, live.data_days), (None, 11));
+    }
+
+    /// V-668: the step the operator names is left out, and no other.
+    #[test]
+    fn the_named_step_is_left_out_until_taken_back() {
+        let (_dir, history) = open();
+        mnt(&history, NOW - 20 * DAY, "root", 1000, 9000);
+        mnt(&history, NOW - 11 * DAY, "root", 1900, 8100);
+        mnt(&history, NOW - DAY, "root", 2900, 7100);
+        let live = Some((900, 10_000));
+        let steps = forecast_steps(&history, NOW, "root", live);
+        let last = steps.last().unwrap();
+        assert_eq!((last.from, last.to, last.bytes), (NOW - DAY, None, -2000));
+        forecast_skip(&history, NOW, "root", last.from, true).unwrap();
+        let seen = storage_outlook_live(&history, NOW, "root", live).unwrap();
+        assert_eq!((seen.per_day, seen.data_days), (100, 19));
+        // The night after gives the step its end; it stays the same step.
+        mnt(&history, NOW + DAY, "root", 1000, 9000);
+        let later = storage_outlook(&history, NOW + DAY, "root").unwrap();
+        assert_eq!((later.per_day, later.data_days), (100, 19));
+        assert!(forecast_skips(&history, NOW + DAY, "raid").is_empty());
+        forecast_skip(&history, NOW + DAY, "root", last.from, false).unwrap();
+        let back = storage_outlook(&history, NOW + DAY, "root").unwrap();
+        assert_eq!(back.data_days, 21);
     }
 
     #[test]

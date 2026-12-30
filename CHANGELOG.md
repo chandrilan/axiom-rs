@@ -2,6 +2,17 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.51.0 (2026-12-30)
+
+### Before the update
+
+- Nothing to do.
+
+### New
+
+- **Cockpit:** the version of AXIOM heads "Versions" on the System page and stands at the end of the Overview (V-669).
+- **Storage:** `axiom history forecast-skip system|data|backup|pi` lists the changes of a disk; with a date it leaves that one, such as a clean-up, out of the forecast and keeps all other data; `--undo` takes it back (V-668).
+
 ## 0.50.2 (2026-12-30)
 
 ### Before the update

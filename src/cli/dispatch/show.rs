@@ -1,5 +1,6 @@
 //! What shows the state.
 
+use super::skip::forecast_skip;
 use super::{
     Call, OwnerCheck, Write, fail, forecast_reset, help, history_show, history_status,
     monitor_command, ops, require_root, status_remark, wrong_usage,
@@ -155,6 +156,9 @@ pub(super) fn records(call: &Call<'_>, out: &mut dyn Write, err: &mut dyn Write)
         ["monitor", rest @ ..] => monitor_command(rest, paths, owner, clock, debug, out, err),
         ["history", "forecast-reset", rest @ ..] => {
             forecast_reset(rest, paths, owner, clock, out, err)
+        }
+        ["history", "forecast-skip", rest @ ..] => {
+            forecast_skip(rest, paths, owner, clock, out, err)
         }
         ["history", "show", rest @ ..] => history_show(rest, paths, owner, clock, out, err),
         ["history"] | ["history", "status"] => history_status(paths, owner, clock, out, err),

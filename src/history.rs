@@ -13,8 +13,9 @@ pub(crate) mod show;
 mod status;
 
 pub use analysis::{
-    Outlook, forecast_reset, forecast_since, runtime_limit, storage_course, storage_forecast,
-    storage_measured, storage_outlook, storage_outlook_live,
+    Outlook, Step, forecast_reset, forecast_since, forecast_skip, forecast_skips, forecast_steps,
+    runtime_limit, storage_course, storage_forecast, storage_measured, storage_outlook,
+    storage_outlook_live,
 };
 pub use monthly::monthly;
 
