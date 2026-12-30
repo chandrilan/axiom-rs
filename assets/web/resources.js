@@ -6,7 +6,7 @@ const { h, s, put, $, num, fix, size, ram, clock, date, tr, sum, nice, stamp, lo
 const RANGES = [['m1', '1 min'], ['m10', '10 min'], ['m30', '30 min'], ['hour', '1 h'], ['h6', '6 h'], ['h12', '12 h'], ['day', '24 h'], ['week', '7 d'], ['month', '30 d'], ['quarter', '3 mo'], ['half', '6 mo'], ['year', '1 y'], ['all', 'All']];
 const percent = v => fix(v, v < 10 ? 1 : 0) + ' %', rate = v => size(v) + '/s', degrees = v => fix(v, 0) + ' °C';
 // What a container has: the unit, and the chart of the server it belongs on.
-const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], net: ['Network', rate, 'net'], psi: ['Waiting', percent, 'psi'] };
+const KINDS = { cpu: ['Processor', percent, 'cpu'], mem: ['RAM', ram, 'mem'], swap: ['Swap', ram, 'swap'], io: ['Disk read and written', rate, 'disk'], net: ['Network', rate, 'netc'], psi: ['Waiting', percent, 'psi'] };
 const per_volume = what => [[`vol.${what}.system`, 'System disk', '--line1'], [`vol.${what}.data`, 'Data disk', '--traffic'], [`vol.${what}.backup`, 'Backup disk', '--backup']];
 const light = col => `color-mix(in srgb, var(${col}) 45%, var(--foam))`;
 // Chart: title, unit, lines of [key, name, colour].
@@ -23,7 +23,9 @@ const CHARTS = [
   ['iotime', 'Time of reads and writes', percent, per_volume('time')],
   ['queue', 'Queue depth', v => fix(v, v < 10 ? 2 : 0), per_volume('queue')],
   ['wait', 'Time for one read or write', v => fix(v, v < 10 ? 1 : 0) + ' ms', per_volume('await')],
-  ['net', 'Network', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
+  ['net', 'Network to the outside', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
+  // Only split by container or project: it has no line of the server.
+  ['netc', 'Network of the containers', rate, []],
   ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--line1']]],
   ['sensors', 'All sensors', degrees, 'temp.'],
   ['fans', 'Fans', v => num(Math.round(v)) + ' rpm', 'fan.'],
@@ -42,7 +44,8 @@ const AREAS = [
   ['Space used', 'use', []],
   ['Temperature', 'temp', ['sensors', 'fans']],
 ];
-const areas_of = () => show === 'total' ? AREAS : AREAS.map(a => a[1] === 'volio' ? [a[0], 'disk', ['volio', ...a[2].filter(x => x !== 'disk')]] : a);
+const areas_of = () => show === 'total' ? AREAS : AREAS.flatMap(a => a[1] === 'volio' ? [[a[0], 'disk', ['volio', ...a[2].filter(x => x !== 'disk')]]]
+  : a[1] === 'net' ? [a, ['Containers', 'netc', []]] : [a]);
 let every_chart = false, detail = '';
 // What a chart shows, behind its question mark.
 const HELP = {
@@ -59,6 +62,7 @@ const HELP = {
   queue: 'How many reads and writes were under way or waiting at once, on average.',
   wait: 'How long one read or write takes, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
   net: 'What goes through the network cards of the server: to the internet and the home network. Traffic between containers is not in it.',
+  netc: 'What each container receives and sends, added up, also among the containers: the same data counts at both ends, so the sum is far more than what leaves the server.',
   temp: 'The hottest sensor of the processor and of the disks.',
   sensors: 'Every temperature sensor the hardware reports.',
   fans: 'Turns per minute of every fan the hardware reports.',
@@ -352,7 +356,7 @@ const times = (v, count) => {
 };
 
 // What a split chart adds up, where the server has two lines.
-const BOTH = { disk: 'Read and written together', net: 'Received and sent together' };
+const BOTH = { disk: 'Read and written together', netc: 'Received and sent together, counted at both ends' };
 
 const chart = (v, [id, title, unit, lines, top], large) => {
   if (typeof lines === 'string') {
@@ -363,7 +367,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const k = Object.keys(KINDS).find(k => KINDS[k][2] === id);
   // A filter needs the single ones: under "Total" it shows the containers.
   const q = words().length > 0, mode = show === 'total' && q ? (by === 'project' ? 'project' : 'container') : show;
-  let shown = lines, areas = [], outside = null, overlay = null, peak = null, highs = null, note = mode !== 'total' && !k ? tr('Server only') : '';
+  let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = mode !== 'total' && !k && id !== 'net' ? tr('Server only') : '';
   const split = mode !== 'total' && k ? users(v, k, mode) : [];
   if (split.length && id === 'psi') {
     // Times spent waiting cannot be added up: a line for each of the worst.
@@ -394,9 +398,6 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     else if (v.raw) { const each = users(v.raw, k, mode); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
     shown = [];
     note = BOTH[id] ? tr(BOTH[id]) : '';
-    // What really crossed the network cards, as a line above the containers.
-    if (id === 'net' && v.avg['net.in']) outside = v.avg['net.in'].map((x, i) => x === null ? null : x + (v.avg['net.out']?.[i] || 0));
-    if (id === 'net') note = tr('Inside Docker: also between containers, counted at both ends. What really leaves the server is under "Total".');
   }
   if (!shown.length && !areas.length) return null;
   // What has moved since the start of the server, where the chart is of that.
@@ -404,7 +405,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
   // The scale follows the areas and lines alone: a higher dashed peak leaves
   // the picture at the top (V-487).
-  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...known(outside || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  const most = Math.max(1e-9, ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
   // Percentages fit the values, or always go up to 100: chosen under "⋯".
   const highest = top || (unit === percent && $('scale').value === 'full' ? 100 : unit === percent && most <= 100.5 ? Math.min(100, round_(most * 1.02, 1000)) : round_(most * 1.02, unit === ram ? 1024 : 1000));
   const single = shown.length === 1 && !areas.length && !overlay;
@@ -424,7 +425,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, outside && h('p', { class: 'legend' }, h('span', {}, h('i', { css: { background: 'var(--foam)' } }), document.createTextNode(tr('Outside: the whole server')))), h('div', { class: 'rbox' }, svg, tip), listed, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id])), legend, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -456,7 +457,6 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       ...areas.map(a => s('path', { d: path(a.high.map((y, i) => a.some[i] ? y : null)), fill: 'none', stroke: a.col, 'stroke-width': 1.3, 'stroke-opacity': a.dim ? .15 : 1 })),
       ...($('peaks').value !== 'off' && (highs || (shown.length === 1 && v.max[shown[0][0]])) ? [s('path', { class: 'rpeak', d: path(highs || v.max[shown[0][0]]) }, s('title', {}, tr('Peaks')))] : []),
       ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8, 'stroke-opacity': l[3] ? .15 : 1 })].filter(Boolean) }),
-      ...(outside ? [s('path', { d: path(outside), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 }, s('title', {}, tr('Outside: the whole server')))] : []),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
       pin, mark,
       ...[.5, 1].map(f => s('text', { x: 0, y: Y(highest * f) - 4 }, unit(highest * f))),
@@ -469,7 +469,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       // The held moment keeps its mark while the pointer goes on.
       pin.setAttribute('d', kept_ === null ? '' : `M${X(kept_)} 14V${H - 18}`);
       // Never a second box while a list is open: the two would lie over each other.
-      if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (!q && top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)); const out = outside?.[i]; if (out !== null && out !== undefined) tip.firstChild.append(' · ' + tr('Outside: the whole server') + ' ' + unit(out)) } }
+      if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (!q && top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
       if (listed) {
         const n = held?.id === id ? heldAt(v) : null; listed.hidden = n === null;
         if (n !== null) { fill(listed, n, true); listed.style.top = svg.parentNode.offsetTop + svg.parentNode.offsetHeight + 'px' }
@@ -491,7 +491,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const at = i === null ? [] : [...marks, ...happened].filter(m => m[0] < v.start + (i + 1) * v.step && m[1] >= v.start + i * v.step).map(m => m[2]);
       const main = shown[0], peaks = main ? known(v.max[main[0]] || v.avg[main[0]]) : peak === null ? areas.at(-1).high : [peak];
       const average = main ? middle(v.avg[main[0]]) : middle(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null));
-      foot.textContent = i !== null ? when(v, i) + (at.length ? ' · ' + at.join(', ') : '') : `${tr('Average')} ${text(average)} · ${tr('peak')} ${text(Math.max(...peaks))}`;
+      foot.textContent = i !== null ? when(v, i) + (at.length ? ' · ' + at.join(', ') : '') : id === 'net'
+        ? shown.map(l => `${tr(l[1])}: ${tr('Average')} ${text(middle(v.avg[l[0]]))} · ${tr('peak')} ${text(Math.max(...known(v.max[l[0]] || v.avg[l[0]])))}`).join(' | ')
+        : `${tr('Average')} ${text(average)} · ${tr('peak')} ${text(Math.max(...peaks))}`;
     };
   };
   // Every container at a moment: short in the box beside the pointer, all of

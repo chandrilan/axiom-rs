@@ -2,6 +2,16 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.51.2 (2026-12-30)
+
+### Before the update
+
+- Nothing to do.
+
+### Changed
+
+- **Cockpit:** "Network to the outside" shows received and sent as two lines of the server's network cards, under every split, with average and peak of each; the containers have their own chart behind "Details", no longer in the same picture.
+
 ## 0.51.1 (2026-12-30)
 
 ### Before the update
