@@ -2,17 +2,41 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
+## 0.50.0 (2026-12-30)
+
+### Before the update
+
+- **Snapshots:** the system now keeps the snapshot of **one** night (was 3); set `SNAPSHOT_KEEP_NIGHTS = 3` first if you want the older ones kept, or they go at the next night (V-664).
+- **Docker:** every night removes stopped containers of no stack, all images nothing uses or names (only those a registry can give back), and the whole build cache; volumes are never touched. Start or remove by hand what you still need (V-658, V-644, V-652).
+- **Updates:** the old image of an update is kept 3 days instead of 14 (V-646).
+- **Btrfs:** `axiom health` now warns if the system's Btrfs is mounted without `compress=zstd`; add it in `/etc/fstab` ([installation](docs/installation.md), V-657).
 
 ### New
 
 - **Storage:** `axiom history forecast-reset system|data|backup|pi` starts the forecast of a disk anew, for example after a large clean-up; the chart keeps its history and marks from where the forecast counts (V-660).
 - **Config:** a number or `true`/`false` written in quotes is accepted, with the same limits (V-661).
+- **Storage:** `axiom diagnose` and the cockpit's storage page say where the space of a Btrfs went: each subvolume, only held by snapshots, and allocated but in no file (V-649).
+- **Cockpit:** the charts of the storage page show a line under the pointer or finger, with time and values; the read and written curves too.
+- **Updates:** the night names what the Docker clean-up removed (V-644, V-658).
+- **Updates:** `axiom updates history` still names the registry digest of an old image that is deleted, so it can be pulled again (V-647).
+
+### Changed
+
+- **Updates:** the night cleans Docker harder: unused images at once, stopped containers of no stack, the build cache (V-658, V-652).
+- **Updates:** old images of an update are kept 3 days (V-646).
+- **Storage:** `axiom storage defrag` rewrites every file, not only small pieces, compresses with zstd, leaves a folder that does not fit into the free space, and says how much it freed (V-651).
+- **Storage:** the system snapshot of one night is kept (V-664).
+- **Storage:** the disk forecast starts anew when the file system changes its type, for example ext4 to Btrfs (V-650).
+- **Cockpit:** while no page is open, the live service does not make the state of what runs (V-643).
+- **Cockpit:** on a phone "What it says" shows time and line side by side (V-642).
+- **Health:** a system Btrfs without `compress=zstd` is a warning (V-657).
 
 ### Fixed
 
 - **Cockpit:** a service that a run has stopped is red at once (map, headline, service list and page, backup); before, it stayed green until the page was built again.
 - **Cockpit:** on a phone each bar of a running job sits with its own step, no longer against the name of the next one.
+- **Cockpit:** the disk chart ends with the use measured now, not with that of the last night (V-663).
+- **Updates:** a way back whose tag is gone leaves the record instead of being removed again every night (V-645).
 
 ## 0.49.0 (2026-12-30)
 

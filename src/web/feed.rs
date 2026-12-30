@@ -30,8 +30,6 @@ const RELOAD: u32 = 30;
 /// Without a change the state is written at least this often, in seconds:
 /// the page sees that the service lives.
 const ALIVE: i64 = 10;
-/// While nobody looks the state is made only this often, in seconds (V-564).
-const IDLE: i64 = 60;
 /// How often all of `/proc` is searched for Borg and `rsync` (V-565).
 const SEARCH: i64 = 5;
 
@@ -542,8 +540,9 @@ impl Feed {
             publish(&requests, &text)?;
             self.unwritten = false;
         }
-        // V-564: the rest is for an open page only.
-        if !watched && dir.join("state").exists() && (0..IDLE).contains(&(env.now - self.last.0)) {
+        // V-564, V-643: the rest is for an open page only. The first state
+        // tells the page that the feed is there.
+        if !watched && dir.join("state").exists() {
             return kept;
         }
         if watched && let Some(hour) = self.seconds.due(env.now) {
@@ -799,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn without_an_open_page_the_state_is_made_once_a_minute() {
+    fn without_an_open_page_the_state_is_not_made() {
         let b = Bench::new();
         let zone = jiff::tz::TimeZone::UTC;
         let settings = Settings::default();
@@ -819,7 +818,7 @@ mod tests {
         let mut feed = Feed::new(env.now);
         feed.round(&env).unwrap();
         fs::write(&state, "old").unwrap();
-        env.now += IDLE - 1;
+        env.now += 3600;
         feed.round(&env).unwrap();
         assert_eq!(fs::read_to_string(&state).unwrap(), "old");
         // Somebody opens a page.
@@ -828,7 +827,7 @@ mod tests {
             .write(true)
             .open(b.paths.root().join("run/axiom-gate/look"))
             .unwrap()
-            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_mins(29_967_061))
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(env.now.cast_unsigned() + 1))
             .unwrap();
         env.now += 1;
         feed.round(&env).unwrap();

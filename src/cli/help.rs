@@ -412,7 +412,7 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             (
                 "defrag [--dry-run]",
-                "Defragment every Btrfs, only with 30 % free space"
+                "Rewrite every Btrfs, where it fits into the free space"
             ),
             (
                 "rejoin [--dry-run]",

@@ -749,7 +749,7 @@ fn docker_changes(args: &[String]) -> bool {
                 | "build"
         ),
         ["exec", _container, program, ..] => !matches!(*program, "true" | "cat" | "test"),
-        ["image", "prune" | "rm", ..] => true,
+        ["image", "prune" | "rm", ..] | ["builder", "prune", ..] => true,
         [verb, ..] => matches!(
             *verb,
             "pull" | "rm" | "rmi" | "stop" | "start" | "restart" | "kill" | "run" | "tag"

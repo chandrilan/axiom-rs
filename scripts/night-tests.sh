@@ -66,6 +66,8 @@ fetch() {
   return 1
 }
 fetch registry:2 local/registry && fetch busybox:stable local/busybox || exit 1
+# Built here, so that no Docker cleanup of an update run removes the base (V-658).
+printf 'FROM local/busybox\nLABEL kept=base\n' | docker build -q -t local/busybox - >/dev/null || exit 1
 docker run -d --name registry -p 127.0.0.1:5000:5000 --restart always local/registry >/dev/null || exit 1
 good='["sh","-c","trap exit TERM; while :; do sleep 1; done"]'
 # build VERSION: a new image in the registry, so that the night has an update.

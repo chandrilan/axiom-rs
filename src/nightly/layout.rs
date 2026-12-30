@@ -162,6 +162,8 @@ struct Collected {
     docker_postponed: String,
     /// Projects whose images could not be pulled, with the reason (V-220).
     pull_failed: String,
+    /// What the cleanup of Docker removed (V-658).
+    cleaned: Vec<String>,
 }
 
 /// The part of `text` before the first `|` and the rest.
@@ -219,6 +221,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 let _ = write!(c.aio_text, "\n■ {name} {tail}");
             }
             "aio_backup" => c.aio_backup_seen = value != "included",
+            "cleaned" if !value.is_empty() => c.cleaned.push(value.to_owned()),
             "docker_postponed" if !value.is_empty() => value.clone_into(&mut c.docker_postponed),
             "pull_failed" if !value.is_empty() => value.clone_into(&mut c.pull_failed),
             "wordpress_version" => {
@@ -409,6 +412,7 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     let mut text = format!("AXIOM nightly run · {word}");
     opening(&mut html, &mut text, input, &c);
     containers(&mut html, &mut text, input, &c);
+    cleanup(&mut html, &mut text, &c);
     software(&mut html, &mut text, &c);
     foot(&mut html, &mut text, input, &c, &meta);
     Ok(Message { text, html })
@@ -596,6 +600,14 @@ fn containers(html: &mut String, text: &mut String, input: &Input<'_>, c: &Colle
         let note = format!("Docker updates postponed: {}", c.docker_postponed);
         let _ = write!(html, "{}<br/>", font(GREY, &escape(&note)));
         let _ = write!(text, "\n{note}");
+    }
+}
+
+/// What the cleanup of Docker removed.
+fn cleanup(html: &mut String, text: &mut String, c: &Collected) {
+    for line in &c.cleaned {
+        let _ = write!(html, "{}<br/>", font(GREY, &escape(line)));
+        let _ = write!(text, "\n{line}");
     }
 }
 

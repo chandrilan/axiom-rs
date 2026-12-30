@@ -59,6 +59,10 @@ sudo umount /mnt && sudo reboot
 
 A system installed directly into the top level of the Btrfs has no subvolume to rename; it has to be moved into a new one from a live system.
 
+## Compression
+
+Mount a Btrfs of the system with `compress=zstd:1` (add it to the options of `/` and `/home` in `/etc/fstab`, then restart; `axiom storage defrag` compresses what is there already). Compressed data lies in small pieces, so that blocks overwritten in part hold little, and it saves space; it costs some metadata and processor time. `axiom health` warns while `/` is mounted without it.
+
 ## Raspberry Pi
 
 The same binary for `aarch64`, used the same way: `axiom setup`, `config.toml` with `ROLES = ["storage-node"]` and `OFFSITE_TARGET`, a [message channel](configuration.md#message-channels), then `axiom setup --enable-timers`. The tick starts `storage-pull` (every 5 minutes), `storage-scrub` (on the 1st at 06:00), `storage-defrag` (15 April and October) and `storage-apt` (06:00, apt updates without reboot; switch Debian's own updater off afterwards: `sudo systemctl disable --now unattended-upgrades.service apt-daily-upgrade.timer`; `axiom check` warns while one of them is on). After a reboot, `disk-check --boot` reports the last state before it. The monitor also watches the backup disk; there is no nightly run on the Pi. It needs no open ports and never reboots on its own.

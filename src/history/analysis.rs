@@ -151,6 +151,11 @@ fn points(history: &History, now: i64, name: &str) -> Option<(Vec<Point>, i64)> 
                 .get("id")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            kind: event
+                .data
+                .get("t")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         });
         free_now = free;
     }

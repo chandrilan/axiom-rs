@@ -875,27 +875,6 @@ pub fn build(
     let night = crate::nightly::state::read(env.paths);
     let (copied, copy) = stacks::second_copy(env);
     let pi = crate::offsite::pi_version(env.paths);
-    let journal: Vec<Value> = events(env, "", 3)
-        .iter()
-        .rev()
-        .filter(|e| {
-            !matches!(
-                e.kind.as_str(),
-                "mnt" | "repo" | "inst" | "step" | "svc" | "arc" | "phase"
-            )
-        })
-        .take(60)
-        .map(|e| {
-            json!([
-                e.time,
-                e.kind,
-                crate::history::show::describe(e)
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ])
-        })
-        .collect();
     let (doors, domains) = super::door::read(env, store, found)?;
     let btrfs = super::raid::found(env);
     let mut data = json!({
@@ -933,7 +912,7 @@ pub fn build(
         // Until the stream is there, and without it once a minute.
         "live": super::feed::Watch::default().look(env.paths, env.now),
         "versions": timed(lap, "versions", versions(env, store)?),
-        "journal": journal,
+        "journal": journal(env),
         "traffic": timed(lap, "traffic", traffic(env, store, seen)?),
         "measured": timed(lap, "measured", measured(env, store)?),
         "pulse": timed(lap, "pulse", pulse(env, store)?),
@@ -943,6 +922,7 @@ pub fn build(
         "safety": timed(lap, "safety", super::safety::read(env, store, &|ip| country(seen, ip).to_owned())?),
         "space": super::space::read(store),
         "unused": super::space::unused(store),
+        "btrfsuse": super::space::used_up(store),
         "load": timed(lap, "load", super::load::read(env, store)?),
         "raid": super::raid::read(env, &btrfs),
         "server": timed(lap, "server", super::server::read(env, store, found)?),
@@ -973,6 +953,31 @@ pub fn build(
     super::raid::dropouts(env, store, &mut data["raid"]);
     data["units"] = json!(units(env));
     Ok(data)
+}
+
+/// The last events worth a line of their own.
+fn journal(env: &Env<'_>) -> Vec<Value> {
+    events(env, "", 3)
+        .iter()
+        .rev()
+        .filter(|e| {
+            !matches!(
+                e.kind.as_str(),
+                "mnt" | "repo" | "inst" | "step" | "svc" | "arc" | "phase"
+            )
+        })
+        .take(60)
+        .map(|e| {
+            json!([
+                e.time,
+                e.kind,
+                crate::history::show::describe(e)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ])
+        })
+        .collect()
 }
 
 /// `value`, once `lap` has heard that it is worked out.

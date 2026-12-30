@@ -31,9 +31,12 @@ ID 259 gen 7 top level 256 path @/data/nightly/2026-12-27
     );
     ok("df -Pk -- /", "h\n/dev/sda2 100 1 30000000 1% /\n");
     ok("df -Pi -- /", "h\n/dev/sda2 0 0 0 - /\n");
+    ok("btrfs filesystem sync /", "");
+    ok("df -P -B1 -- /", "h\n/dev/sda2 100 9000000000 1 1% /\n");
     for folder in ["/", "/data/nested", "/home"] {
+        ok(&format!("du -sx --block-size=1 -- {folder}"), "1000\t/\n");
         ok(
-            &format!("ionice -c3 btrfs filesystem defragment -r -t 32M {folder}"),
+            &format!("ionice -c3 btrfs filesystem defragment -r -czstd {folder}"),
             "",
         );
     }
@@ -112,4 +115,22 @@ fn a_pass_cut_off_goes_on_where_it_stood() {
     let (done, _) = pass(&runner(40), &record, false, &|| None);
     assert_eq!(done, ["/data/nested", "/home"]);
     assert!(!record.exists());
+}
+
+/// V-651: what does not fit beside itself is left, and the pass says how much
+/// it freed.
+#[test]
+fn a_folder_too_large_is_left_and_the_gain_is_said() {
+    let r = runner(40);
+    r.route(
+        "du -sx --block-size=1 -- /home",
+        Output::exited(0, "99000000000\t/home\n", ""),
+    );
+    let (done, said) = run(&r, false, None);
+    assert_eq!(done, ["/", "/data/nested"]);
+    assert!(
+        said.iter().any(|s| s.contains("/home holds 99.00 GB")),
+        "{said:?}"
+    );
+    assert!(said.last().unwrap().contains("/: 0 B freed"), "{said:?}");
 }

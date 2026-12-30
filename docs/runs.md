@@ -129,12 +129,13 @@ flowchart TD
     E --> I
     I --> J{Healthy and URLs answer?}
     J -- no --> K[Put the old images back, alert]
-    J -- yes --> L[CrowdSec, image cleanup,<br/>endpoint checks, Nextcloud apps]
+    J -- yes --> L[CrowdSec, Docker cleanup,<br/>endpoint checks, Nextcloud apps]
 ```
 
 - A rollback brings back **images only, never data**.
 - Without a confirmed backup from today no container is changed; already started new images go back.
-- The old image of every updated container is kept for 14 days (`axiom updates history`).
+- The old image of every updated container is kept for 3 days (`axiom updates history`); afterwards only its registry digest, to pull it again.
+- Every night the Docker cleanup removes what nothing uses: stopped containers of no stack, images no container or managed Compose file names (only those their registry can give back), dangling images and the build cache. Never volumes.
 - Nextcloud apps are updated on their weekday, then every night until it works.
 
 ## Reboot
@@ -244,7 +245,7 @@ flowchart LR
 |-----|------|
 | `storage-scrub` | monthly: Btrfs reads everything and repairs from the mirror |
 | `storage-balance` | does nothing until a Btrfs runs out of chunks, then balances |
-| `storage-defrag` | April and October: rewrites small extents, only with room to spare |
+| `storage-defrag` | April and October: rewrites everything, only what fits into the free space |
 | `btrfs-rejoin` | takes up a disk that dropped out and came back (only with `BTRFS_REJOIN`) |
 | `storage-apt` | apt updates on the Pi, without a restart |
 | `web`, `web-space` | data of the cockpit |

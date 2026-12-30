@@ -54,10 +54,18 @@ pub(super) struct Point {
     pub total: i64,
     /// The file system, where the measurement names it.
     pub disk: Option<String>,
+    /// Its type, such as `ext4` or `btrfs`.
+    pub kind: Option<String>,
 }
 
 /// Whether `now` was measured on another disk than `was`.
 fn swapped(was: &Point, now: &Point) -> bool {
+    // A converted file system keeps its UUID, but its use steps (V-650).
+    if let (Some(a), Some(b)) = (&was.kind, &now.kind)
+        && a != b
+    {
+        return true;
+    }
     match (&was.disk, &now.disk) {
         (Some(a), Some(b)) => a != b,
         _ => {
@@ -702,6 +710,7 @@ mod tests {
             used,
             total: 1000,
             disk: Some(disk.to_owned()),
+            kind: None,
         };
         let history = [point(1, 10, "a"), point(2, 20, "a"), point(3, 900, "b")];
         assert_eq!(changes(&history).len(), 1);
@@ -710,6 +719,20 @@ mod tests {
         grown.total = 2000;
         let history = [point(1, 10, "a"), point(2, 20, "a"), grown];
         assert_eq!(changes(&history).len(), 2);
+        // Converted in place (V-650): the UUID stays, the step does not count.
+        let typed = |time, used, kind: &str| Point {
+            kind: Some(kind.to_owned()),
+            ..point(time, used, "a")
+        };
+        let history = [
+            typed(1, 10, "ext4"),
+            typed(2, 20, "ext4"),
+            typed(3, 90, "btrfs"),
+        ];
+        assert_eq!(changes(&history).len(), 1);
+        // Measurements of before the type was noted stay.
+        let history = [point(1, 10, "a"), typed(2, 20, "btrfs")];
+        assert_eq!(changes(&history).len(), 1);
     }
 
     #[test]

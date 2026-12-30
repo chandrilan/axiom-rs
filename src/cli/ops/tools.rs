@@ -291,6 +291,25 @@ pub(in crate::cli) fn notify_send(
     Ok(())
 }
 
+/// The names of this machine, to be blanked out.
+fn own_names(runner: &dyn crate::exec::Runner) -> Vec<String> {
+    [&["hostname"][..], &["hostname", "-f"]]
+        .into_iter()
+        .filter_map(|args| {
+            let output = runner
+                .run(&crate::exec::Command::new(
+                    "hostname",
+                    &args[1..],
+                    std::time::Duration::from_secs(5),
+                ))
+                .ok()?;
+            output
+                .success()
+                .then(|| output.combined().trim().to_owned())
+        })
+        .collect()
+}
+
 /// `axiom diagnose [--print]`: the redacted export (see `crate::diagnose`).
 pub(in crate::cli) fn diagnose(
     services: &Services,
@@ -324,21 +343,7 @@ pub(in crate::cli) fn diagnose(
     let snapshot_text = text_of(&mut |buffer| {
         let _ = snapshot_command(services, paths, clock, &["list"], buffer);
     });
-    let own_names: Vec<String> = [&["hostname"][..], &["hostname", "-f"]]
-        .into_iter()
-        .filter_map(|args| {
-            let output = runner
-                .run(&crate::exec::Command::new(
-                    "hostname",
-                    &args[1..],
-                    std::time::Duration::from_secs(5),
-                ))
-                .ok()?;
-            output
-                .success()
-                .then(|| output.combined().trim().to_owned())
-        })
-        .collect();
+    let own_names = own_names(runner);
     let known = dg::known_values(&services.config, &own_names);
     let has_docker = has_tool("docker");
     let redactor = services.logger.redactor();
@@ -372,6 +377,18 @@ pub(in crate::cli) fn diagnose(
             title: "System",
             limit: 5500,
             text: dg::system_section(runner, paths),
+        },
+        Section {
+            title: "Btrfs use",
+            limit: 2500,
+            text: crate::btrfsuse::report(
+                runner,
+                &paths.run_dir(),
+                services
+                    .config
+                    .text("BTRFS_MOUNTS")
+                    .filter(|v| !v.is_empty()),
+            ),
         },
         Section {
             title: "Docker",

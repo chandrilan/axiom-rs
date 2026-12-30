@@ -718,22 +718,25 @@ const storage = () => {
   for (const c of document.querySelectorAll('.chart')) {
     const id = c.dataset.d, p = (D.growth[GROW[id]] || []).map(x => [x[0], x[1] / 10]), w = c.clientWidth || 320, H = 220;
     if (p.length < 2) { c.replaceChildren(s('text', { x: 0, y: 20 }, 'The first line needs two nights.')); continue }
+    // V-663: the line ends with what is used now, not with what the last night saw.
+    const bytes = (D.growth[GROW[id]] || []).map(x => x[2]), d = D.disks.find(x => x.id === id);
+    if (id !== 'pi-disk' && d?.all && D.at > p.at(-1)[0]) { p.push([D.at, d.used / d.all * 100]); bytes.push(d.used) }
     const t0 = p[0][0], span = Math.max(p.at(-1)[0] - t0, 30 * 86400), t1 = p.at(-1)[0] + span * .4, lo = Math.max(0, Math.floor(Math.min(...p.map(x => x[1])) / 10) * 10 - 10), X = t => 38 + (t - t0) / (t1 - t0) * (w - 44), Y = v => H - 28 - (v - lo) / (100 - lo) * (H - 44), e = p.at(-1), left = fullIn(id);
     // Where the line of a forecast ends at the right edge.
     const reach = n => n === null ? null : Math.min(100, e[1] + (100 - e[1]) * span * .4 / 86400 / Math.max(1, n));
-    const d = D.disks.find(x => x.id === id), all = unfolded.has('ways:' + id) && d?.ways?.all, shown = all ? picked.get(id) ?? 0 : null;
+    const all = unfolded.has('ways:' + id) && d?.ways?.all, shown = all ? picked.get(id) ?? 0 : null;
     const v1 = reach(all ? all[shown].days : left);
     // A reset forecast (V-660): what lies before is shown, but does not count.
     const from = d?.since > t0 ? Math.min(d.since, t1) : null;
     const before = from === null ? [] : [s('rect', { x: 38, y: 16, width: X(from) - 38, height: H - 44, fill: 'var(--rule)', 'fill-opacity': .35 }), s('path', { d: `M${X(from)} 16V${H - 28}`, stroke: 'var(--foam)', 'stroke-dasharray': '2 3' }), s('text', { x: X(from) + (X(from) < w / 2 ? 4 : -4), y: 28, 'text-anchor': X(from) < w / 2 ? 'start' : 'end' }, tr('forecast from here'))];
     const ahead_ = (to, col, width, opacity) => to === null ? [] : [s('path', { d: `M${X(e[0])} ${Y(e[1])}L${X(t1)} ${Y(to)}`, stroke: col, 'stroke-width': width, 'stroke-opacity': opacity, 'stroke-dasharray': '3 6', 'stroke-linecap': 'round', fill: 'none' })];
     const forecasts = all ? all.flatMap((w_, i) => ahead_(reach(w_.days), WAY_COLS[i], i === shown ? 3 : 1.5, i === shown ? 1 : .6)) : ahead_(v1, 'var(--line1)', 2, 1);
-    c.onpointermove = c.onpointerdown = null;
+    c.onpointermove = c.onpointerdown = c.onpointerleave = null;
     c.replaceChildren(...before, ...[lo, (lo + 100) / 2, 100].flatMap(v => [s('path', { d: `M38 ${Y(v)}H${w}`, stroke: v === 100 ? 'var(--bad)' : 'var(--rule)' }), s('text', { x: 0, y: Y(v) + 4 }, Math.round(v) + '')]), s('path', { d: 'M' + p.map(x => X(x[0]).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: 'var(--line1)', 'stroke-width': 2.5 }), ...forecasts, s('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: 'var(--foam)' }), ...(X(e[0]) > 110 ? [s('text', { x: 38, y: H - 6 }, date(t0))] : []), s('text', { x: X(e[0]), y: H - 6, 'text-anchor': X(e[0]) > 110 ? 'middle' : 'start' }, 'today'));
     // Under the pointer or finger: the day and how full, measured or forecast.
     const mark = s('path', { class: 'cursor' }), said = s('text', { x: w, y: 12, 'text-anchor': 'end' });
     c.append(mark, said);
-    const bytes = (D.growth[GROW[id]] || []).map(x => x[2]);
+    c.onpointerleave = ev => { if (ev.pointerType === 'mouse') { mark.setAttribute('d', ''); said.textContent = '' } };
     c.onpointermove = c.onpointerdown = ev => {
       const m = c.getScreenCTM(); if (!m) return;
       const t = t0 + (Math.max(38, Math.min(w - 6, (ev.clientX - m.e) / m.a)) - 38) / (w - 44) * (t1 - t0);

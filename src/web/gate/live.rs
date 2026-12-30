@@ -51,6 +51,11 @@ impl Whole {
         Self { file, seen: None }
     }
 
+    /// Takes what is there as seen.
+    fn skip(&mut self) {
+        let _ = self.news();
+    }
+
     /// Its text, if it is another one than at the last look.
     fn news(&mut self) -> Option<String> {
         let meta = fs::metadata(&self.file).ok()?;
@@ -62,6 +67,14 @@ impl Whole {
         self.seen = Some(now);
         Some(text)
     }
+}
+
+/// Whether the feed wrote `file` just now.
+fn fresh(file: &Path) -> bool {
+    fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .is_some_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(30)))
 }
 
 /// The lines after number `last`, as one list, and the newest number.
@@ -211,6 +224,11 @@ impl Live {
         )?;
         let mut requests = Whole::new(self.place.join("live/requests"));
         let mut state = Whole::new(self.place.join("live/state"));
+        // V-643: the feed makes none while nobody looks; what lies there
+        // from the last look is of no use.
+        if !fresh(&state.file) {
+            state.skip();
+        }
         let mut said = Growing {
             file: self.place.join("output").join(&job),
             inode: 0,

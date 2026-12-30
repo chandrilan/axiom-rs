@@ -29,6 +29,8 @@ const DAY: i64 = 86_400;
 const KEPT: &str = "space";
 /// Volumes and images nobody uses, in the same table.
 const IDLE: &str = "unused";
+/// Where the space of each Btrfs went (V-649), in the same table.
+const USE: &str = "use";
 /// The kind of a night in the table `pack`.
 const PACK: &str = "space";
 /// Set once the names below the main folders are gone from older nights.
@@ -779,7 +781,46 @@ pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
     publish(env, store, &night)?;
     // Only a list for the page: without it the measurement is good all the same.
     let idle = idle(env, &containers).unwrap_or(Value::Null);
-    store.put(IDLE, &idle.to_string())
+    store.put(IDLE, &idle.to_string())?;
+    store.put(USE, &uses(env).to_string())
+}
+
+/// Where the space of each Btrfs went. A subvolume counts with its first
+/// folder: what lies deeper on the data disk has no name here (V-359).
+fn uses(env: &Env<'_>) -> Value {
+    let mut found = Vec::new();
+    for fs in crate::btrfs::file_systems(env.runner, None).unwrap_or_default() {
+        match crate::btrfsuse::split(env.runner, &env.paths.run_dir(), &fs) {
+            Ok(mut split) => {
+                let mut first: BTreeMap<String, u64> = BTreeMap::new();
+                for (name, bytes) in &split.live {
+                    let name = name.split('/').find(|p| !p.is_empty()).unwrap_or("/");
+                    *first.entry(name.to_owned()).or_default() += bytes;
+                }
+                split.live = first.into_iter().collect();
+                split
+                    .live
+                    .sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+                let mut value = json!(split);
+                value["mount"] = json!(fs.mount);
+                found.push(value);
+            }
+            Err(reason) => env.logger.warn(&format!(
+                "The use of the Btrfs at {} was not measured: {reason}",
+                fs.mount
+            )),
+        }
+    }
+    Value::Array(found)
+}
+
+/// What [`uses`] found in the last night.
+#[must_use]
+pub fn used_up(store: &Store) -> Value {
+    store
+        .get(USE)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null)
 }
 
 /// Writes what the page shows of the newest night.

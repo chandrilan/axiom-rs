@@ -121,7 +121,7 @@ The backup and the recovery after a boot run only if the server's disks are moun
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
-| `SNAPSHOT_KEEP_NIGHTS` | 3 | 1–30 | nights that the daily snapshots of the data and of the system stay ([daily snapshots](operations.md#daily-snapshots)) |
+| `SNAPSHOT_KEEP_NIGHTS` | 1 | 1–30 | nights that the daily snapshots of the data and of the system stay ([daily snapshots](operations.md#daily-snapshots)) |
 | `SNAPSHOT_PATHS` | `[]` | – | further subvolumes to save at that moment, such as `["/mnt/data-raid/photos"]` |
 
 With `/` on the Btrfs subvolume `@` AXIOM takes system snapshots by itself ([going back](operations.md#back-after-a-broken-update-root-on-btrfs)).

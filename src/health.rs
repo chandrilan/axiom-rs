@@ -7,6 +7,7 @@
 //! archive. Every check is best effort: a failing check means "not checkable", never
 //! "healthy", and never fails the night.
 
+mod compress;
 mod kernel;
 mod nextcloud;
 mod smart;
@@ -206,6 +207,7 @@ pub fn run(env: &Env) -> u32 {
     smart::run(&mut run);
     kernel::run(&mut run);
     nextcloud::run(&mut run);
+    compress::run(&mut run);
     run.close_findings();
     run.finish()
 }

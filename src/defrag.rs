@@ -1,10 +1,12 @@
-//! `axiom storage defrag [--dry-run]` (V-462): every half year the extents
-//! smaller than 32 MiB are written anew, one subvolume after the other. What
-//! is large already is left alone, so later runs are short. Snapshots stop
-//! sharing what is rewritten, therefore only with room to spare. A pass runs
+//! `axiom storage defrag [--dry-run]` (V-462, V-651): every half year every
+//! extent is written anew, compressed, one subvolume after the other. That
+//! frees the space that is allocated but in no file. Snapshots keep the old
+//! blocks until they expire and share nothing with the new ones, therefore a
+//! subvolume is only taken when it fits into what is free. A pass runs
 //! until every subvolume was done once (V-485): what maintenance or a restart
 //! cut off is noted and goes on afterwards.
 
+use crate::backup::borg_size;
 use crate::btrfs::file_systems;
 use crate::exec::{Command, Runner};
 use crate::fsutil;
@@ -21,6 +23,9 @@ pub const RECORD: &str = "defrag-left";
 const MAX_USE: u32 = 85;
 /// And at least this much, for small file systems.
 const MIN_FREE_KIB: u64 = 20 * 1024 * 1024;
+/// What stays free beside the copy of a subvolume.
+const BESIDE_KIB: u64 = 5 * 1024 * 1024;
+const ASK: Duration = Duration::from_mins(30);
 /// Not a time limit for the work, only an end for a command that hangs.
 const HUNG: Duration = Duration::from_hours(7 * 24);
 
@@ -61,6 +66,7 @@ impl Defrag<'_> {
         }
         let mut code = 0;
         for fs in list {
+            let before = (!dry).then(|| self.used(&fs.mount)).flatten();
             let folders = match layout.subvolume_folders(&fs.uuid) {
                 Ok(folders) => folders,
                 Err(reason) => {
@@ -83,15 +89,7 @@ impl Defrag<'_> {
                     ));
                     break;
                 }
-                let args = [
-                    "-c3",
-                    "btrfs",
-                    "filesystem",
-                    "defragment",
-                    "-r",
-                    "-t",
-                    "32M",
-                ];
+                let args = ["-c3", "btrfs", "filesystem", "defragment", "-r", "-czstd"];
                 let args: Vec<&str> = args.into_iter().chain([shown.as_str()]).collect();
                 if dry {
                     (self.say)(&format!("A real run would now defragment {shown}"));
@@ -100,6 +98,10 @@ impl Defrag<'_> {
                 if let Some(reason) = (self.busy)() {
                     (self.say)(&format!("storage defrag: stopped, {reason}."));
                     return code;
+                }
+                if let Err(reason) = self.fits(&fs.mount, &shown) {
+                    (self.say)(&format!("storage defrag: {shown} {reason}; left as it is."));
+                    continue;
                 }
                 (self.say)(&format!("storage defrag: {shown}"));
                 let mut command = Command::new("ionice", &args, HUNG);
@@ -120,6 +122,9 @@ impl Defrag<'_> {
                 done.insert(shown);
                 self.note(&done);
             }
+            if let Some(before) = before {
+                self.report(&fs.mount, before);
+            }
         }
         if !dry {
             self.forget();
@@ -130,6 +135,52 @@ impl Defrag<'_> {
     fn has_room(&self, mount: &Path) -> bool {
         disk_use(self.runner, mount).is_some_and(|used| used <= MAX_USE)
             && require_available_space(self.runner, mount, MIN_FREE_KIB, 0).is_ok()
+    }
+
+    /// The bytes in use, after what is still in memory was written.
+    fn used(&self, mount: &str) -> Option<u64> {
+        let sync = Command::new("btrfs", &["filesystem", "sync", mount], ASK);
+        let _ = self.runner.run(&sync);
+        let command = Command::new("df", &["-P", "-B1", "--", mount], ASK);
+        let out = self
+            .runner
+            .run(&command)
+            .ok()
+            .filter(crate::exec::Output::success)?;
+        crate::nightly::measure::parse_df(&out.stdout).map(|(used, _)| used)
+    }
+
+    fn report(&self, mount: &str, before: u64) {
+        let Some(after) = self.used(mount) else {
+            return;
+        };
+        (self.say)(&if after <= before {
+            format!(
+                "storage defrag: {mount}: {} freed.",
+                borg_size(before - after)
+            )
+        } else {
+            format!(
+                "storage defrag: {mount}: {} more in use; snapshots keep the old blocks until they expire.",
+                borg_size(after - before)
+            )
+        });
+    }
+
+    /// A rewrite takes as much as the subvolume holds, until the snapshots of
+    /// before have expired.
+    fn fits(&self, mount: &str, folder: &str) -> Result<(), String> {
+        let command = Command::new("du", &["-sx", "--block-size=1", "--", folder], ASK);
+        let size = self
+            .runner
+            .run(&command)
+            .ok()
+            .filter(crate::exec::Output::success)
+            .and_then(|o| o.stdout.split_whitespace().next()?.parse::<u64>().ok())
+            .ok_or("could not be measured")?;
+        let needed = (size / 1024 + BESIDE_KIB).max(MIN_FREE_KIB);
+        require_available_space(self.runner, Path::new(mount), needed, 0)
+            .map_err(|_| format!("holds {}, more than fits beside it", borg_size(size)))
     }
 
     fn note(&self, done: &BTreeSet<String>) {

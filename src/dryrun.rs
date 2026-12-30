@@ -590,7 +590,7 @@ fn update_steps(kinds: crate::updates::Kinds, facts: &Facts) -> Vec<String> {
     }
     let hub = if kinds.system { "CrowdSec hub, " } else { "" };
     steps.push(format!(
-        "final stages: {hub}image care, {} endpoint(s), WordPress",
+        "final stages: {hub}Docker cleanup, {} endpoint(s), WordPress",
         entries(facts.healthchecks.as_ref()).len()
     ));
     steps.push(if facts.aio {

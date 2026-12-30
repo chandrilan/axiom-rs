@@ -2,7 +2,7 @@
 // areas to click into, what is read and written by whom, RAID and SMART.
 'use strict';
 {
-const { h, s, put, $, num, fix, size, date, tr, sum, nice, spark } = AX.ui;
+const { h, s, put, $, num, fix, size, date, stamp, tr, sum, nice, spark } = AX.ui;
 // What it is; where it lies is said in words below (V-446).
 const KIND = { files: ['Files', '--traffic'], db: ['Database', '--needs'], image: ['Image', '--backup'], own: ['Inside the container, and its log', '--gone'] };
 const ON = { system: 'System disk', data: 'Data disk', backup: 'Backup disk' };
@@ -37,6 +37,15 @@ const idle = D => {
   $('idh').textContent = list.length ? tr`${size(sum(list, x => x.bytes))} that nobody uses` : tr('No volume and no image lies around unused');
   put('idlist', list.slice(0, everything ? 999 : 8).map(x => h('li', {}, h('span', {}, h('b', {}, text(x.name)), h('small', {}, text(x.note)), h('code', {}, text(x.run))), h('span', {}, size(x.bytes)))),
     list.length > 8 && h('li', {}, h('button', { 'data-k': 'idmore', on: { click: () => { everything = !everything; idle(D) } } }, everything ? 'Show less' : tr`Show all ${num(list.length)}`)));
+};
+
+// ---- where the space of a Btrfs went (V-649)
+const where = D => {
+  const list = D.btrfsuse || [];
+  $('wherew').hidden = !list.length;
+  const row = (name, bytes) => h('li', {}, h('span', {}, h('b', {}, name)), h('span', {}, bytes));
+  put('wherelist', list.map(x => h('div', {}, h('h3', {}, text(x.mount)), h('p', { class: 'dim' }, tr`${size(x.used)} of data in use`),
+    h('ul', { class: 'rows' }, x.live.map(([name, bytes]) => row(text(name), size(bytes))), row(tr('Held only by snapshots'), size(x.snapshots)), row(tr('Allocated but in no file'), x.compressed ? tr`at least ${size(x.unreferenced)}` : size(x.unreferenced))))));
 };
 
 // ---- the disks as areas
@@ -78,9 +87,21 @@ const fetchMap = async D => {
 };
 
 // ---- read and written
-const lines = (id, series) => {
+// Under the pointer or finger a line stands where one is, with the time and
+// both rates of that quarter of an hour.
+const lines = (id, series, start) => {
   const p = ['r', 'w'].map(k => series.filter(x => x[0] === `io.${k}.${id}`).map(x => [x[1], x[2]])), hi = Math.max(1, ...p.flat().map(x => x[1])), W = 600, H = 120, Y = v => H - 4 - Math.sqrt(v / hi) * (H - 12);
-  return s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', class: 'rw', role: 'img', 'aria-label': tr`Read and written on ${nice(id)} in 24 hours` }, p.map((l, i) => l.length > 1 && s('path', { d: 'M' + l.map(x => (x[0] / 95 * W).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: i ? 'var(--backup)' : 'var(--traffic)', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' })));
+  const c = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', class: 'rw', role: 'img', 'aria-label': tr`Read and written on ${nice(id)} in 24 hours` }, p.map((l, i) => l.length > 1 && s('path', { d: 'M' + l.map(x => (x[0] / 95 * W).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: i ? 'var(--backup)' : 'var(--traffic)', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' })));
+  const mark = s('path', { class: 'cursor', 'vector-effect': 'non-scaling-stroke' }), said = h('p', { class: 'dim at' }, '\u00a0');
+  c.append(mark);
+  c.onpointermove = c.onpointerdown = e => {
+    const m = c.getScreenCTM(); if (!m) return;
+    const x = (e.clientX - m.e) / m.a, i = Math.max(0, Math.min(95, Math.round(x / W * 95))), at = k => p[k].find(q => q[0] === i)?.[1];
+    mark.setAttribute('d', `M${i / 95 * W} 0V${H}`);
+    said.textContent = `${stamp(start + i * 900)} · ` + [at(0) === undefined ? '–' : tr`${size(at(0))}/s read`, at(1) === undefined ? '–' : tr`${size(at(1))}/s written`].join(', ');
+  };
+  c.onpointerleave = e => { if (e.pointerType === 'mouse') { mark.setAttribute('d', ''); said.textContent = '\u00a0' } };
+  return [c, said];
 };
 const loads = D => {
   const L = D.load, ids = D.disks.map(d => d.id).filter(id => L.day.some(x => x[0] === id)); $('loads').hidden = !ids.length; if (!ids.length) return;
@@ -90,7 +111,7 @@ const loads = D => {
   put('lolist', ids.map(id => {
     const list = L[span].filter(x => x[0] === id), whole = list.find(x => !x[1]) || [id, '', 0, 0], own = list.filter(x => x[1]).sort((a, b) => b[2] + b[3] - a[2] - a[3]), rest = ['', '', Math.max(0, whole[2] - sum(own, x => x[2])), Math.max(0, whole[3] - sum(own, x => x[3]))];
     const shown = own.slice(0, 6), other = own.slice(6), rows = [...shown.map(x => [nice(x[1]), x[2], x[3]]), other.length > 0 && [tr('Other services'), sum(other, x => x[2]), sum(other, x => x[3])], [tr('System and AXIOM'), rest[2], rest[3]]].filter(x => x && x[1] + x[2] > 0), top = Math.max(1, ...rows.map(x => x[1] + x[2]));
-    return h('div', {}, h('h3', {}, nice(id)), h('p', { class: 'legend' }, h('span', {}, h('i', { css: { background: 'var(--traffic)' } }), tr`${size(whole[2])} read`), h('span', {}, h('i', { css: { background: 'var(--backup)' } }), tr`${size(whole[3])} written`)), lines(id, D.measured.series),
+    return h('div', {}, h('h3', {}, nice(id)), h('p', { class: 'legend' }, h('span', {}, h('i', { css: { background: 'var(--traffic)' } }), tr`${size(whole[2])} read`), h('span', {}, h('i', { css: { background: 'var(--backup)' } }), tr`${size(whole[3])} written`)), ...lines(id, D.measured.series, D.measured.start),
       h('ul', { class: 'moved' }, rows.map(x => h('li', { title: tr`${size(x[1])} read` + ', ' + tr`${size(x[2])} written` }, h('span', {}, text(x[0])), h('div', { class: 'stack', css: { width: Math.max(1, (x[1] + x[2]) / top * 100) + '%' } }, x[1] > 0 && h('i', { css: { flex: x[1] + ' 1 0', background: 'var(--traffic)' } }), x[2] > 0 && h('i', { css: { flex: x[2] + ' 1 0', background: 'var(--backup)' } })), h('b', {}, size(x[1] + x[2]))))));
   }));
 };
@@ -162,7 +183,7 @@ const health = (D, smart) => {
 
 let smart = null;
 AX.on('storage', async D => {
-  services(D); idle(D); areas(); loads(D); health(D, smart); fetchMap(D);
+  services(D); idle(D); where(D); areas(); loads(D); health(D, smart); fetchMap(D);
   const L = await AX.ui.history();
   if (L && (L.space !== long || L.smart !== smart)) { long = L.space; smart = L.smart; if (AX.ui.view() === 'storage') { services(AX.ui.data()); health(AX.ui.data(), smart) } }
 });

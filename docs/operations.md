@@ -50,9 +50,10 @@ If the run is interrupted (signal, crash, power cut), the run marker `active-run
 | When do the jobs run? | `sudo axiom schedule` |
 | Is the monitor running? | `axiom monitor status` |
 | Which updates are pending? | `axiom updates simulate`, `axiom updates check` |
-| Which old images are ready for a rollback (the previous one per container, for 14 days)? | `axiom updates history` |
+| Which old images are ready for a rollback (the previous one per container, for 3 days; after that only its registry digest)? | `axiom updates history` |
 | How does it all hang together, who visits it? | The web cockpit, if it is on ([configuration](configuration.md#web-cockpit-web)) |
 | Logs | `/var/log/axiom/axiom.log`, `cron.log` (rotated from 2 MiB, 30 generations, 30 days) |
+| Where did the space go? | `axiom diagnose --print`, section "Btrfs use", or "Where the space went" on the cockpit's storage page: each subvolume, held only by snapshots, allocated but in no file |
 | Something odd that you want to pass on | `axiom diagnose` (redacted export) |
 
 Failed changing runs leave **incidents** (`incident-*.txt` in the state directory) and evidence files (`evidence/`, redacted, at most 256 KiB, the ten newest of each kind, incidents and evidence alike).
@@ -154,7 +155,7 @@ Back: set it to `false`; the night uses AIO's daily backup again. Kept snapshots
 
 ## Back after a broken update (root on Btrfs)
 
-With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps `SNAPSHOT_KEEP_NIGHTS` of them (1 to 30, default 3, the same for the data) (the backup's snapshot of `/` is the one; the step `snapshot` takes its own only if the backup left none); Timeshift is not used and can be removed with its old snapshots (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
+With `/` on the Btrfs subvolume `@`, AXIOM takes one read-only snapshot of the system every night before the updates and keeps `SNAPSHOT_KEEP_NIGHTS` of them (1 to 30, default 1, the same for the data) (the backup's snapshot of `/` is the one; the step `snapshot` takes its own only if the backup left none); Timeshift is not used and can be removed with its old snapshots (`sudo apt purge timeshift`). The snapshots lie in `@axiom-snapshots` at the top of the file system. Going back:
 
 ```sh
 sudo axiom snapshot list
@@ -215,7 +216,7 @@ The Pi holds the second copy, ideally in another building. It needs no open port
 | `axiom updates run [--dry-run]` | `storage-apt` | apt updates without a restart |
 | `axiom storage scrub [--dry-run]` | `storage-scrub` | check every Btrfs |
 | `axiom storage balance [--dry-run]` | `storage-balance` | free chunks when a Btrfs runs out |
-| `axiom storage defrag [--dry-run]` | `storage-defrag` | rewrite small extents, twice a year |
+| `axiom storage defrag [--dry-run]` | `storage-defrag` | rewrite everything, twice a year |
 | `axiom storage mount` | – | mount what is missing at boot |
 | `axiom storage rejoin [--dry-run]` | `btrfs-rejoin` | takes up a Btrfs device that dropped out and came back |
 | `axiom health accept` | – | accepts today's SMART and Btrfs values (after a warning you have checked) |
@@ -245,8 +246,9 @@ The Pi holds the second copy, ideally in another building. It needs no open port
 
 **`axiom storage defrag [--dry-run]`**
 
-- Writes extents smaller than 32 MiB anew, subvolume by subvolume and without snapshots
-- Only while 15 % and at least 20 GiB are free
+- Writes every extent anew and compressed (zstd), subvolume by subvolume, snapshots left out; frees space that is allocated but in no file
+- Only while 15 % and at least 20 GiB are free, and only a subvolume that holds less than what is free: snapshots keep the old blocks until they expire
+- Says how much each Btrfs freed
 - It runs until every subvolume was done once: before the next subvolume it stops for maintenance and goes on afterwards, also after a restart
 - Snapshots keep the old blocks until they go
 
@@ -373,7 +375,7 @@ Afterwards run `sudo axiom restore umount [DIRECTORY]`: while something is mount
 
 ## Daily snapshots
 
-What the nightly backup reads stays afterwards as read-only snapshots for `SNAPSHOT_KEEP_NIGHTS` nights (1 to 30, default 3), to fetch a deleted or damaged file back at once. It lies at the top of the mounted file system and only root can read it: A subvolume the backup does not read is saved at the same moment if `SNAPSHOT_PATHS` names it. Deleted data keeps its space that long.
+What the nightly backup reads stays afterwards as read-only snapshots for `SNAPSHOT_KEEP_NIGHTS` nights (1 to 30, default 1), to fetch a deleted or damaged file back at once. It lies at the top of the mounted file system and only root can read it: A subvolume the backup does not read is saved at the same moment if `SNAPSHOT_PATHS` names it. Deleted data keeps its space that long.
 
 ```
 sudo ls /mnt/data-raid/.axiom-daily/
@@ -396,7 +398,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 
 | Symptom | Look at / do |
 |---------|--------------|
-| Btrfs uses clearly more than all files add up to | Blocks overwritten in part stay allocated as a whole (databases, after `btrfs-convert`): compare `compsize` "Disk Usage" with "Referenced" per folder; rewriting the folder frees them once the snapshots are gone |
+| Btrfs uses clearly more than all files add up to | See `axiom diagnose` (section "Btrfs use"): blocks overwritten in part stay allocated as a whole (databases, after `btrfs-convert`), and snapshots keep what was deleted. `sudo axiom storage defrag` rewrites them; the space comes back once the snapshots are gone |
 | `axiom check` warns "unknown files" `finding-lines.json`, `monthly` or `btrfs-rejoin-stopped` (up to 0.45.0) | They are AXIOM's own files; leave them. Gone with the next version |
 | A service "was never backed up" although its data lies in the archive (up to 0.41.0) | One of its `paths` in `services.toml` is missing or holds no file, for example an empty upload folder: take it out of `paths` or put it into use. From 0.42.0 the cockpit names the path. |
 | A job shows "started" in `axiom schedule` but does nothing; `cron.log`: "Failed to start transient scope unit" (up to 0.41.0) | A process of an earlier run keeps its unit: `sudo systemctl stop axiom-job-NAME.scope` |

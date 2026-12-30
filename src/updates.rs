@@ -7,6 +7,7 @@ mod aio;
 pub mod apt;
 mod aptblock;
 pub mod aptjob;
+mod cleanup;
 pub mod containers;
 pub(crate) mod gate;
 pub(crate) mod rollback;

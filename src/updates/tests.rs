@@ -25,6 +25,8 @@ const SECURITY_WITH_REMOVAL: &str = "Inst openssl [3.0.1] (3.0.2 Debian-Security
 const INSTALL_SECURITY: &str = "apt-get -y --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install openssl";
 const DIST: &str = "apt-get -y --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade";
 
+const STOPPED: &str = "docker ps -a --filter status=exited --filter status=created --filter status=dead --format {{.Names}}|{{.Label \"com.docker.compose.project\"}}";
+
 fn healthy_system(r: &RoutedRunner) {
     idle_routes(r);
     answer(r, "systemctl is-system-running", 0, "running\n");
@@ -38,6 +40,9 @@ fn healthy_system(r: &RoutedRunner) {
         "Hit:1 http://deb.debian.org stable InRelease\n",
     );
     answer(r, "docker image prune -f", 0, "Total reclaimed space: 0B\n");
+    answer(r, STOPPED, 0, "");
+    answer(r, "docker image ls --no-trunc --quiet", 0, "");
+    answer(r, "docker builder prune -a -f", 0, "Total:\t0B\n");
     answer(r, "docker ps --format json", 0, "");
     answer(
         r,
@@ -828,7 +833,7 @@ fn observing_the_restart_names_changed_containers_and_touches_nothing() {
 }
 
 #[test]
-fn old_rollback_images_are_removed_after_two_weeks() {
+fn old_rollback_images_are_removed_after_three_days() {
     let rig = Rig::new();
     let day = |ago: i64| {
         jiff::Timestamp::from_second(NOW - ago * 86_400)
@@ -841,11 +846,23 @@ fn old_rollback_images_are_removed_after_two_weeks() {
         "var/lib/axiom/image-rollback.tsv",
         &format!(
             "old\timg:1\ta\tb\t{}\t\t\t\nfresh\timg:2\ta\tb\t{}\t\t\t\n",
-            day(20),
-            day(5)
+            day(4),
+            day(3)
         ),
     );
     let r = &rig.bench.runner;
+    answer(
+        r,
+        "docker image ls --quiet axiom-rollback/old:previous",
+        0,
+        "abc\n",
+    );
+    answer(
+        r,
+        "docker image ls --quiet axiom-rollback/fresh:previous",
+        0,
+        "def\n",
+    );
     answer(r, "docker rmi axiom-rollback/old:previous", 0, "");
     let env = rig.env(r.as_ref());
     rollback::Rollback::new(&env).expire(NOW);
@@ -1179,4 +1196,116 @@ fn only_an_image_that_was_really_pulled_is_held_or_counted() {
             .any(|c| c.starts_with("docker tag ") && c.contains("redis")),
         "{calls:?}"
     );
+}
+
+/// V-645, V-647: a tag removed by hand leaves the way back without another
+/// try; the digest stays to pull the image again.
+#[test]
+fn a_way_back_that_is_gone_keeps_only_its_digest() {
+    let rig = Rig::new();
+    let digest = format!("img@sha256:{}", "c".repeat(64));
+    rig.bench.write(
+        "var/lib/axiom/image-rollback.tsv",
+        &format!(
+            "kept\timg:1\ta\tb\t2026-01-01\t\t\t\t{digest}\nlost\timg:2\ta\tb\t2026-01-01\t\t\t\t\n"
+        ),
+    );
+    let r = &rig.bench.runner;
+    answer(
+        r,
+        "docker image ls --quiet axiom-rollback/kept:previous",
+        0,
+        "",
+    );
+    answer(
+        r,
+        "docker image ls --quiet axiom-rollback/lost:previous",
+        0,
+        "",
+    );
+    let env = rig.env(r.as_ref());
+    rollback::Rollback::new(&env).expire(NOW);
+    let record = rig.bench.read("var/lib/axiom/image-rollback.tsv");
+    assert!(!record.contains("lost\t"), "{record}");
+    assert!(record.ends_with(&format!("{digest}\tgone\n")), "{record}");
+    assert!(rollback::missing_old_images(&env).is_empty());
+    let mut out = Vec::new();
+    rollback::show(&env, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains(&format!("docker pull {digest}")), "{out}");
+    assert!(
+        out.contains("docker tag ") && out.contains(" img:1"),
+        "{out}"
+    );
+}
+
+/// V-644, V-658, V-652: stopped containers of no project and images nothing
+/// names go; a managed project that is down keeps its images, one built here
+/// stays.
+#[test]
+fn the_cleanup_removes_what_nothing_uses() {
+    let rig = Rig::new();
+    let r = &rig.bench.runner;
+    answer(
+        r,
+        STOPPED,
+        0,
+        "lonely|\nweb-1|web\nnextcloud-aio-borgbackup|\n",
+    );
+    answer(r, "docker rm lonely", 0, "");
+    answer(
+        r,
+        "docker image ls --no-trunc --quiet",
+        0,
+        "a\nb\nc\nd\ne\n",
+    );
+    answer(r, "docker ps -a -q --no-trunc", 0, "x\n");
+    answer(r, "docker inspect --format {{.Image}} x", 0, "a\n");
+    answer(
+        r,
+        "docker compose -f /srv/a/compose.yml config --images",
+        0,
+        "docker.io/library/down\n",
+    );
+    let format =
+        "docker image inspect --format {{.Id}}\t{{json .RepoTags}}\t{{json .RepoDigests}} b c d e";
+    answer(
+        r,
+        format,
+        0,
+        concat!(
+            "b\t[\"down:latest\"]\t[\"down@sha256:1\"]\n",
+            "c\t[\"built:latest\"]\t[]\n",
+            "d\t[\"axiom-rollback/web:previous\"]\t[\"web@sha256:2\"]\n",
+            "e\t[\"old:1\"]\t[\"old@sha256:3\"]\n",
+        ),
+    );
+    answer(r, "docker manifest inspect old@sha256:3", 0, "{}");
+    answer(r, "docker rmi old:1", 0, "");
+    answer(r, "docker image prune -f", 0, "");
+    answer(r, "docker builder prune -a -f", 0, "Total:\t1.5GB\n");
+    let (logger, log) = crate::testing::chatty_logger();
+    let mut env = rig.env(r.as_ref());
+    env.logger = &logger;
+    let clock = || NOW;
+    let sleep = |_: Duration| {};
+    let has_tool = |_: &str| false;
+    Updates::new(
+        &env, &rig.state, &rig.locks, &rig.lists, &clock, &sleep, &has_tool, "host",
+    )
+    .clean_docker();
+    let ran: Vec<String> = r
+        .calls()
+        .iter()
+        .map(crate::exec::Command::display)
+        .collect();
+    assert!(ran.contains(&"docker rm lonely".to_owned()), "{ran:?}");
+    assert_eq!(
+        ran.iter().filter(|c| c.starts_with("docker rmi")).count(),
+        1,
+        "{ran:?}"
+    );
+    let text = log.text();
+    assert!(text.contains("Removed unused images: old:1"), "{text}");
+    assert!(text.contains("build cache: 1.5GB"), "{text}");
 }

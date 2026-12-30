@@ -66,7 +66,7 @@ A **snapshot** is a frozen view of a Btrfs folder, made in a moment. It makes th
 
 | What | Where | Helps against | Kept |
 |------|-------|---------------|------|
-| Snapshots | same disk | a deleted file, a bad update | 3 nights |
+| Snapshots | same disk | a deleted file, a bad update | 1 night |
 | Borg archive | backup disk of the server | a dead data disk | 30 days, 6 months |
 | Copy on the Pi | another building | fire, theft, a compromised server | 7 days, 4 weeks, 6 months |
 

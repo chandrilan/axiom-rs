@@ -1,5 +1,5 @@
 //! The stages of a run besides the packages themselves: apt calls, the
-//! container restart, `CrowdSec`, the image cleanup, the endpoint checks and the
+//! container restart, `CrowdSec`, the endpoint checks and the
 //! `WordPress` version.
 
 use super::Updates;
@@ -121,18 +121,6 @@ impl Updates<'_> {
         Ok(())
     }
 
-    /// Removes old rollback images (V-284) and dangling images; other tagged
-    /// images, stopped containers and volumes stay.
-    fn prune_images(&mut self) {
-        self.rollback.expire((self.clock)());
-        let output = self.command(Duration::from_mins(10), "docker", &["image", "prune", "-f"]);
-        if !output.success() {
-            let reason = "docker image prune failed.";
-            self.add_warning(reason);
-            self.incident(reason);
-        }
-    }
-
     /// Containers that were just recreated need time to answer: the
     /// endpoints that fail are checked again in rounds.
     pub(super) fn healthchecks(&self) -> Result<(), String> {
@@ -182,7 +170,7 @@ impl Updates<'_> {
             ));
         }
         self.phase("image-prune");
-        self.prune_images();
+        self.clean_docker();
         self.phase("healthchecks");
         if let Err(reason) = self.healthchecks() {
             return Err(self.abort(

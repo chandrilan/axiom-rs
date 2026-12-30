@@ -23,8 +23,10 @@ const INSPECT_LIMIT: Duration = Duration::from_secs(30);
 const TAG_LIMIT: Duration = Duration::from_secs(15);
 const REVERT_LIMIT: Duration = Duration::from_mins(10);
 
-/// How long the old image of an update is kept (V-284).
-const KEEP_PREVIOUS: i64 = 14 * 86_400;
+/// How long the old image of an update is kept (V-284, V-646).
+const KEEP_PREVIOUS: i64 = 3 * 86_400;
+/// The tenth field of a line whose old image is no longer held (V-645, V-647).
+const GONE: &str = "gone";
 
 /// A container as recorded before the image stages.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +57,34 @@ fn valid_image_id(id: &str) -> bool {
 /// The rollback repository of a container (Docker wants lower case).
 fn repository(name: &str) -> String {
     format!("{REPOSITORY}/{}", name.to_lowercase())
+}
+
+/// The repository of a reference, without tag, digest and the parts Docker
+/// Hub leaves out.
+pub(crate) fn bare_repository(reference: &str) -> &str {
+    let name = reference.split('@').next().unwrap_or_default();
+    let name = match name.rfind(':') {
+        // A colon before the last slash is the port of the registry.
+        Some(colon) if !name[colon..].contains('/') => &name[..colon],
+        _ => name,
+    };
+    let name = name.strip_prefix("docker.io/").unwrap_or(name);
+    name.strip_prefix("library/").unwrap_or(name)
+}
+
+fn valid_digest(text: &str) -> bool {
+    text.split_once('@').is_some_and(|(repo, id)| {
+        !repo.is_empty()
+            && repo
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/' | ':'))
+            && valid_image_id(id)
+    })
+}
+
+/// Whether a line of the record holds no way back any more.
+fn is_gone(line: &str) -> bool {
+    line.split('\t').nth(9) == Some(GONE)
 }
 
 /// One container that runs a new image.
@@ -139,6 +169,25 @@ impl<'a> Rollback<'a> {
                 _ => c.is_ascii_digit(),
             });
         if shaped { day } else { String::new() }
+    }
+
+    /// `repository@sha256:…` under which the registry still has this image
+    /// (V-647); empty for one that was built here.
+    fn digest(&self, id: &str, reference: &str) -> String {
+        let Some(out) = self.run(
+            INSPECT_LIMIT,
+            &["image", "inspect", "--format", "{{json .RepoDigests}}", id],
+        ) else {
+            return String::new();
+        };
+        let list: Vec<String> = serde_json::from_str(out.stdout.trim()).unwrap_or_default();
+        let wanted = bare_repository(reference);
+        list.iter()
+            .find(|d| bare_repository(d) == wanted)
+            .or_else(|| list.first())
+            .filter(|d| valid_digest(d))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// The build dates of an image pair, asked only for containers whose
@@ -454,6 +503,7 @@ impl<'a> Rollback<'a> {
                         old_built,
                         new_built,
                     });
+                    let digest = self.digest(&seen.id, &seen.reference);
                     lines.insert(
                         name.clone(),
                         [
@@ -465,6 +515,7 @@ impl<'a> Rollback<'a> {
                             &seen.files,
                             &seen.service,
                             &seen.project,
+                            &digest,
                         ]
                         .join("\t"),
                     );
@@ -500,7 +551,7 @@ impl<'a> Rollback<'a> {
                 file.display()
             ));
         }
-        found.kept = lines.len();
+        found.kept = lines.values().filter(|line| !is_gone(line)).count();
         self.clear_pending();
         found
     }
@@ -591,32 +642,55 @@ impl<'a> Rollback<'a> {
         held
     }
 
-    /// V-284: the old image of an update is kept two weeks, then its tag
-    /// and its line go; the prune that follows removes the image.
+    /// V-284, V-646: the old image of an update is kept three days, then its
+    /// tag goes and the cleanup that follows removes the image. A tag that
+    /// is gone already (removed by hand) is not tried again (V-645). The
+    /// line stays with the digest, so that the image can be pulled again
+    /// (V-647); without one it goes.
     pub fn expire(&self, now: i64) {
         let cutoff = Timestamp::from_second(now - KEEP_PREVIOUS)
             .unwrap_or(Timestamp::UNIX_EPOCH)
             .to_zoned_datetime(self.env.zone.clone())
             .strftime("%Y-%m-%d")
             .to_string();
-        let mut lines = self.read_lines();
-        let before = lines.len();
-        lines.retain(|name, line| {
+        let lines = self.read_lines();
+        let mut kept: BTreeMap<String, String> = BTreeMap::new();
+        let mut changed = false;
+        for (name, line) in lines {
+            if is_gone(&line) {
+                kept.insert(name, line);
+                continue;
+            }
             let old = line
                 .split('\t')
                 .nth(4)
                 .is_some_and(|day| day.len() == 10 && day < cutoff.as_str());
-            if !old {
-                return true;
+            let tag = format!("{}:previous", repository(&name));
+            // `None`: Docker did not answer, so nothing is concluded.
+            let listed = self
+                .run(TAG_LIMIT, &["image", "ls", "--quiet", &tag])
+                .map(|out| !out.stdout.trim().is_empty());
+            let gone = match listed {
+                Some(false) => true,
+                // A tag that cannot be removed keeps its line: next night again.
+                _ => old && self.run(TAG_LIMIT, &["rmi", &tag]).is_some(),
+            };
+            if !gone {
+                kept.insert(name, line);
+                continue;
             }
-            let tag = format!("{}:previous", repository(name));
-            // A tag that cannot be removed keeps its line: next night again.
-            self.run(TAG_LIMIT, &["rmi", &tag]).is_none()
-        });
-        if lines.len() == before {
+            changed = true;
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.get(8).is_some_and(|d| valid_digest(d)) {
+                let mut fields: Vec<&str> = fields.into_iter().take(9).collect();
+                fields.push(GONE);
+                kept.insert(name, fields.join("\t"));
+            }
+        }
+        if !changed {
             return;
         }
-        let data: String = lines.values().fold(String::new(), |mut acc, l| {
+        let data: String = kept.values().fold(String::new(), |mut acc, l| {
             acc.push_str(l);
             acc.push('\n');
             acc
@@ -746,6 +820,7 @@ pub fn missing_old_images(env: &Env<'_>) -> Vec<String> {
         .and_then(|_| fs::read_to_string(&file).ok())
         .unwrap_or_default();
     text.lines()
+        .filter(|line| !is_gone(line))
         .filter_map(|line| line.split('\t').next())
         .filter(|name| valid_container(name))
         .filter(|name| {
@@ -790,7 +865,7 @@ pub fn show(env: &Env<'_>, out: &mut dyn Write) -> Result<()> {
     );
     let mut shown = 0;
     for line in text.lines() {
-        let mut fields = line.splitn(8, '\t');
+        let mut fields = line.splitn(10, '\t');
         let name = fields.next().unwrap_or_default();
         if !valid_container(name) {
             continue;
@@ -802,15 +877,17 @@ pub fn show(env: &Env<'_>, out: &mut dyn Write) -> Result<()> {
         let files = fields.next().unwrap_or_default();
         let service = fields.next().unwrap_or_default();
         let project = fields.next().unwrap_or_default();
+        let digest = fields.next().filter(|d| valid_digest(d));
         let repo = repository(name);
-        let present = env
-            .runner
-            .run(&Command::new(
-                "docker",
-                &["image", "inspect", &format!("{repo}:previous")],
-                Duration::from_secs(30),
-            ))
-            .is_ok_and(|o| o.success());
+        let present = !is_gone(line)
+            && env
+                .runner
+                .run(&Command::new(
+                    "docker",
+                    &["image", "inspect", &format!("{repo}:previous")],
+                    Duration::from_secs(30),
+                ))
+                .is_ok_and(|o| o.success());
         shown += 1;
         let gone = if present {
             ""
@@ -818,10 +895,15 @@ pub fn show(env: &Env<'_>, out: &mut dyn Write) -> Result<()> {
             " - the old image is gone"
         };
         let _ = writeln!(out, "\n{name}: image {old} -> {new} ({day}){gone}");
-        if !present {
+        if present {
+            let _ = writeln!(out, "  docker tag {repo}:previous {reference}");
+        } else if let Some(digest) = digest {
+            // V-647: the registry still knows the old image by its digest.
+            let _ = writeln!(out, "  docker pull {digest}");
+            let _ = writeln!(out, "  docker tag {digest} {reference}");
+        } else {
             continue;
         }
-        let _ = writeln!(out, "  docker tag {repo}:previous {reference}");
         if !files.is_empty() && !service.is_empty() && files != "<no value>" {
             let project_option = if valid_project(project) {
                 format!("-p {project} ")
