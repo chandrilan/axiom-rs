@@ -4,13 +4,14 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-667.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-668.
 
 ## Active
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-654 | New | Storage | The night rewrites (as `storage defrag`) single folders the operator names (say database folders, `DEFRAG_FOLDERS`) once their file system shows much allocated but in no file, and they fit into the free space. | Checked 2026-12-30, the approved form is not built: the waste can only be measured per file system, not per folder (`btrfs filesystem du` has no extent sizes; `compsize` would be a new dependency, qgroups slow the file system), and with `compress=zstd` (V-657) `du` counts uncompressed sizes, so that a measured 52 MB of waste showed as 0. A rewrite of everything on that signal would be far too costly. Measuring itself is cheap (200,000 files about 4 s cold). Alternative: drop it, `storage defrag` runs twice a year and `diagnose` shows the need. | open |
+| V-667 | Other behaviour | Web / Storage | The days until a disk is full (and until its limit) on the Storage page are counted from what is used now, not from what the last night saw; the pace stays that of the nights. | 2026-12-30, a fault shown by V-663: after a clean-up the page said 39.5 GB of 125 GB and "full in 19 days" at 1.8 GB a day (counted from 91 GB of the night before), and the forecast line ran from today's 32 % far too steeply. | open |
 
 ## Later
 
