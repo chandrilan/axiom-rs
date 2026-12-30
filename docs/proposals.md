@@ -4,28 +4,27 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-659.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-660.
 
 ## Active
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-657 | New | Storage | Mount the Btrfs of the system with `compress=zstd` (health names it if missing). | Compressed data lies in pieces of at most 128 KiB, so blocks overwritten in part cannot hold much; it also saves space. Costs some metadata and processor time. Not for files touched by `fallocate` (often databases) nor marked incompressible: there V-654 is still needed. | approved |
+| V-657 | New | Storage | Mount the Btrfs of the system with `compress=zstd` (health names it if missing). | Compressed data lies in pieces of at most 128 KiB, so blocks overwritten in part cannot hold much; it also saves space. Costs some metadata and processor time. The operator set `compress=zstd:1` by hand on 2026-12-30; health accepts any level. Not for files touched by `fallocate` (often databases) nor marked incompressible: there V-654 is still needed. | approved |
 | V-658 | Other behaviour | Updates | Every night remove unused images at once (V-644 without the 3 days), stopped containers of no stack, and the build cache; never volumes, never ways back still needed. | Operator 2026-12-30: clean Docker more aggressively every night; approved. Replaces the 3 days of V-644. | approved |
-| V-653 | New | Updates | Limit the size of the system journal to less than journald's default (not by age: old entries are useful to search). | Operator 2026-12-30: maybe; to be looked at separately. | later |
-| V-654 | New | Storage | The night rewrites (as V-651) a folder once much of it is allocated but in no file, say over 2 GiB, instead of only twice a year. Needs the measurement of V-649. | Databases build up such blocks again and again; no cleanup command frees them. | open |
+| V-654 | New | Storage | The night rewrites (as V-651) a folder once much of it is allocated but in no file, say over 2 GiB, instead of only twice a year. Needs the measurement of V-649. | Databases build up such blocks again and again; no cleanup command frees them. Operator 2026-12-30: seems sensible; decides after letting the running run finish. | open |
 | V-651 | Other behaviour | Storage | `storage defrag` rewrites everything: no 32 MiB threshold (`defragment -r -czstd`, which alone rewrites every extent), after deleting the snapshots, and it says how much it freed. | Operator 2026-12-30: the threshold is arbitrary, snapshots may go. About 15 GiB of a system disk were allocated but in no file. A higher `-t` alone still skips extents without a neighbour to merge with (kernel `defrag_collect_targets`). Replaces the threshold. | approved |
 | V-652 | New | Updates | The night also removes the Docker build cache (`docker builder prune -a -f`; without `-a` it freed nothing on 2026-12-30) and names the freed size. | Operator 2026-12-30: AXIOM should always do this itself. | approved |
 | V-649 | New | Storage | `axiom diagnose` (and the cockpit's storage page) split the use of a Btrfs into: live data per subvolume, held only by snapshots, and allocated but in no file (all files at the top of the file system against what `btrfs` counts as used). | 2026-12-30: the system disk grew, and `du`, `docker system df` and the snapshot list together could not say where; it took several commands by hand. | approved |
 | V-650 | Other behaviour | Storage | The disk forecast starts anew when the type of the file system changes (ext4 to Btrfs), as for a swapped disk. | `btrfs-convert` keeps the UUID, so the one-time step of a conversion counts as growth and can bring a false "full soon". Operator 2026-12-30: only if it stays a small change. | approved |
 | V-644 | New | Updates | Also remove tagged images that no container has used for 3 days, and name them in the nightly report. Never: the kept ways back, images of services stopped with `axiom stop`, images built on the machine (no registry to pull them from again). | Today they stay for ever; the Storage page only names them with the command. | approved |
 | V-645 | Other behaviour | Updates | A way back whose tag is already gone (removed by hand) leaves the record. | Today its line stays and the removal is tried every night for ever. | approved |
-| V-648 | Removal | Updates | Do not keep the old image beyond the update run that judged the new one; later the way back is its digest (V-647). Replaces V-646. | The automatic way back happens inside that run. Downside: a fault noticed later needs the registry to still have the old image, and a download. | open |
 | V-647 | New | Updates | After the old image is deleted, `axiom updates history` still names its registry digest (`repo@sha256:…`), so it can be pulled again. | With `latest` one otherwise does not know which image ran before. | approved |
 | V-646 | Other behaviour | Updates | Keep the old image of an update 3 days instead of 14 (V-284). | Frees space sooner; a fault noticed after 3 days has no way back by image any more. | approved |
 | V-643 | Other behaviour | Web | While no page is open and visible, the live service does not make the state of what runs at all (today once a minute); it makes it again within a second of the first look. | Nobody reads it then. | approved |
 | V-642 | Other behaviour | Web | On a phone, "What it says" shows time and line side by side (narrow time column), not the time on a line of its own. | Every entry takes two lines now, half of the box is times. | approved |
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
+| V-659 | Other behaviour | Storage | V-657 with `compress-force=zstd:1` instead of `compress`. | With `compress`, a file whose first part does not shrink is marked and never compressed again, so it keeps large extents; `-force` tries every block. More processor time, the Btrfs documentation advises against it, and `fallocate` files stay uncompressed either way. | open |
 
 ## Later
 
@@ -37,6 +36,8 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 | ID | Area | Proposal | Reason for the rejection |
 |----|------|----------|--------------------------|
+| V-648 | Updates | Do not keep the old image beyond the update run that judged the new one (would replace V-646). | Operator 2026-12-30: no. |
+| V-653 | Updates | Limit the size of the system journal to less than journald's default. | Operator 2026-12-30: no. |
 | V-656 | Updates | The night removes old caches of tools below `/root/.cache`. | Operator 2026-12-30: no. |
 | V-640 | Offsite | `axiom status` says that the Pi updates itself instead of "update the older one". | Operator 2026-12-30: no. |
 | V-636 | Web / Storage | With less than 28 days of data, mark or hide "At least" in "Compare the ways". | Operator 2026-12-30: no; it goes away with more data. |
