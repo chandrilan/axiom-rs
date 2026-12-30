@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-636.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-639.
 
 ## Active
 
@@ -12,6 +12,9 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 |----|------|------|----------|--------|--------|
 | V-612 | Removal | Backup | Drop the old archive-name format in retention and restore, once no such archive is left (6 months). | Simpler naming rules. | approved |
 | V-633 | Removal | Storage | Around April 2027, with months of real data, replay each special rule left in the disk forecast (the chosen half-life, the disk swap) on and off; a rule that does not make it better is removed. | The replay has to judge against the raw growth. | approved |
+| V-636 | Other behaviour | Web / Storage | With less than 28 days of data, mark "At least" as still rough in "Compare the ways", or hide it. | Single days are drawn until then, and one large jump can dominate the bound ("not growing", yet "at the earliest full in 50 days" from 20 days). | open |
+| V-637 | Other behaviour | Storage | In the drawn futures, keep an upload and its later deletion together. | Days are drawn independently (blocks of 7 from 28 days), so a large upload can come several times without its deletion. | open |
+| V-638 | New | Web / Storage | Show the largest daily jump behind the forecast. | It explains a bound that the mean pace does not. | open |
 
 ## Later
 
