@@ -4,17 +4,21 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-678.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-681.
 
 ## Open wishes and questions (operator, 2026-12-30/31)
 
-A handover: what was wished, where it stands, what is still to be asked. Delete an entry when it is done or decided.
+A handover, so that the work can go on without the conversation. Delete an entry when it is done or decided.
 
-- **Goal:** what goes out of the server and what comes in must be readable at a glance, with values, apart from each other; traffic between containers never in the same picture.
-- **Done, not yet released** (0.51.2, 0.51.3): own chart for the outside with received and sent; own chart of the containers; stacked charts name their five largest; explanations follow the split; live access logs offer every service.
-- **Wished, not built:** outside traffic per container or application, filterable, under a less prominent option (V-672, V-673); more network figures (V-674 to V-677); texts that fit the view everywhere in the monitoring (done for the split charts; other places not yet looked through).
-- **Access logs of media:** only requests through the reverse proxy are logged. A service reached over VPN or LAN directly (the operator does so with Jellyfin) has none there. Open: is that wanted, and how (through the proxy, or the service's own log)?
-- **Question:** which of V-672 to V-677 first?
+- **Goal:** what goes out of the server and what comes in is readable at a glance, with values, apart from each other; traffic between containers never in the same picture. Container and project views are as clear as the others, and every explanation fits the view shown, in all of the monitoring.
+- **What was wrong (0.51.1):** the network chart stacked container counters (each byte counted several times), drew received plus sent of the server as one line over them, and took "now", average and peak from the container sum, so the figures went far beyond the speed of the line.
+- **Done, not yet released:** 0.51.2 own chart of the outside with received and sent; own chart of the containers. 0.51.3 stacked charts name their five largest; explanations of the split charts follow the split; live access logs offer every service that ever had a request, the busiest first (before: only those among the lines loaded).
+- **Not yet looked at:** explanations outside the split charts; the new views with real data on a phone.
+- **Release:** the operator wants it only after the next points, not after each change. The operator starts the release workflow.
+- **Access logs:** the requests through the reverse proxy stay as they are. Requests that do not pass it (media over VPN or LAN) should appear in the same list of access logs if they can be had, visibly marked as of another source (V-679). Container logs stay in their own view, never mixed in. Containers have no access logs of their own: the list is by service.
+- **Network figures:** V-672 to V-677 are all welcome, to be discussed here; more ideas too. A limit of the line (its speed), not a volume limit (V-676). Totals and a monthly evaluation are of great interest (V-675, V-678).
+- **Order:** basics first, then what is easiest or most useful; the AI chooses.
+- **Line speed:** a detail of the installation, see `docker-stacks`.
 
 ## Active
 
@@ -26,6 +30,9 @@ A handover: what was wished, where it stands, what is still to be asked. Delete 
 | V-675 | New | Web / Network | Volume received and sent per day and month. | Rates alone do not say how much was moved. | open |
 | V-676 | New | Web / Network | Set the speed of the internet line and draw it as the limit of the chart. | Shows at once whether the upload is full. | open |
 | V-677 | New | Web / Network | In the chart of the containers, received and sent of each apart (today only their sum is measured). | Operator 2026-12-31: a sum of both says little. | open |
+| V-678 | New | Web / Network | Monthly evaluation against the speed of the line: share of the month in which upload and download each were free, partly used or full. | Operator 2026-12-31. Needs V-676 and counts taken while measuring: averages over long steps would hide full minutes. | open |
+| V-679 | New | Web / Logs | In the access logs also the requests of a service that do not pass the reverse proxy (its own log, or VPN traffic led through the proxy), marked by source. | Operator 2026-12-31: Jellyfin over VPN and LAN is missing. To check first: what the service's own log holds. | open |
+| V-680 | Change | Internal | `src/web/gate/live.rs`: `is_ok_and` in place of `.ok().is_some_and(..)`. | A newer clippy than the pinned one rejects it; the next toolchain update would stop `make check`. | open |
 | V-654 | New | Storage | The night rewrites (as `storage defrag`) single folders the operator names (say database folders, `DEFRAG_FOLDERS`) once their file system shows much allocated but in no file, and they fit into the free space. | Checked 2026-12-30, the approved form is not built: the waste can only be measured per file system, not per folder (`btrfs filesystem du` has no extent sizes; `compsize` would be a new dependency, qgroups slow the file system), and with `compress=zstd` (V-657) `du` counts uncompressed sizes, so that a measured 52 MB of waste showed as 0. A rewrite of everything on that signal would be far too costly. Measuring itself is cheap (200,000 files about 4 s cold). Alternative: drop it, `storage defrag` runs twice a year and `diagnose` shows the need. | open |
 
 ## Later
