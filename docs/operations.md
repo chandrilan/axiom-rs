@@ -394,6 +394,9 @@ Known, not solved, and accepted for now.
 
 ## Common problems
 
+- **Curves with holes of a minute or two while the server ran (up to 0.57.0):** a measurement that came late left a minute without a value; since then one such minute is filled, and `axiom.log` says `resources: … minute(s) without a measurement` with the seconds since the one before.
+- **An upload in the home network looks like internet traffic far above the line (up to 0.57.0):** "Network to the outside" held both; there are now two cards, and the global IPv6 prefixes on the server's links count as home network (`nft list set inet axiom_count own6`).
+
 - **After the planned restart the night shows "reboot failed with exit status 143", and `smartctl` or the kernel log are called missing:** up to 0.55.0 the night went on checking while the machine went down. `sudo axiom health run` clears the findings.
 
 Every message about an error names its evidence file (`evidence/…`) and the incident (`incident-…`) in the state directory at the end; the incident names the evidence and the state of the machine at that time (load, free memory, uptime). If a message reached nobody, AXIOM sends it again at the next run.

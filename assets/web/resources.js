@@ -17,19 +17,25 @@ const CHARTS = [
   ['swap', 'Swap', ram, [['swap.used', 'Swap used', '--rose']]],
   ['load', 'Load', v => fix(v, 2), [['load', 'Load', '--line1']]],
   ['disk', 'Disk read and written', rate, [['disk.read', 'Read', '--traffic'], ['disk.write', 'Written', '--backup']]],
-  ['volio', 'Disks: read and written', rate, [['vol.read.system', 'System: read', '--line1'], ['vol.write.system', 'System: written', light('--line1')], ['vol.read.data', 'Data: read', '--traffic'], ['vol.write.data', 'Data: written', light('--traffic')], ['vol.read.backup', 'Backup: read', '--backup'], ['vol.write.backup', 'Backup: written', light('--backup')]]],
+  // One card per disk (V-723).
+  ...[['system', 'System disk: read and written'], ['data', 'Data disk: read and written'], ['backup', 'Backup disk: read and written']].map(([d, title]) => ['io.' + d, title, rate, [['vol.read.' + d, 'Read', '--traffic'], ['vol.write.' + d, 'Written', '--backup']]]),
   ['use', 'Space used', percent, [['use.system', 'System disk', '--line1'], ['use.data', 'Data disk', '--traffic'], ['use.backup', 'Backup disk', '--backup']], 100],
   ['busy', 'Disk in use', percent, per_volume('busy'), 100],
   ['iotime', 'Time of reads and writes', percent, per_volume('time')],
   ['queue', 'Queue depth', v => fix(v, v < 10 ? 2 : 0), per_volume('queue')],
   ['wait', 'Time for one read or write', v => fix(v, v < 10 ? 1 : 0) + ' ms', per_volume('await')],
-  ['net', 'Network to the outside', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
+  // From the counting table of AXIOM in the firewall (V-674): the internet
+  // and the home network apart (V-722). The VPN is in no sum: its packets are
+  // already counted on the card they pass.
+  ['net', 'Network: internet', rate, [['net.internet.in', 'Received', '--line2'], ['net.internet.out', 'Sent out', '--traffic']]],
+  ['nethome', 'Network: home network', rate, [['net.home.in', 'Received', '--line2'], ['net.home.out', 'Sent out', '--traffic']]],
+  // Where the two were not counted apart: no `nft`, or before it was.
+  ['netall', 'Network: all network cards', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
   // What has added up in the time shown (V-713).
-  ['netsum', 'Network, added up', size, [['sum.net.in', 'Received', '--line2'], ['sum.net.out', 'Sent out', '--traffic']]],
-  // Only split by container or project: it has no line of the server.
+  ['netsum', 'Internet, added up', size, [['sum.net.internet.in', 'Received', '--line2'], ['sum.net.internet.out', 'Sent out', '--traffic']]],
+  // Only split by container or project: it has no line of the server, and it
+  // holds traffic between containers, so it never stands under "Total" (V-727).
   ['netc', 'Network of the containers', rate, []],
-  // From the counting table of AXIOM in the firewall (V-674).
-  ['netsplit', 'Internet and home network', rate, [['net.internet.in', 'Internet: received', '--line2'], ['net.internet.out', 'Internet: sent out', '--traffic'], ['net.home.in', 'Home network: received', light('--line2')], ['net.home.out', 'Home network: sent out', light('--traffic')], ['net.vpn.in', 'VPN: received', '--line1'], ['net.vpn.out', 'VPN: sent out', light('--line1')]]],
   ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--line1']]],
   ['sensors', 'All sensors', degrees, 'temp.'],
   ['fans', 'Fans', v => num(Math.round(v)) + ' rpm', 'fan.'],
@@ -37,43 +43,51 @@ const CHARTS = [
   ['req', 'Requests', v => num(Math.round(v)), [['req', 'Requests', '--traffic'], ['req.bad', 'Failed', '--bad']]],
   ['slow', 'Slowest 5 % of answers', v => num(Math.round(v)) + ' ms', [['req.slow', 'Slowest 5 % of answers', '--needs']]],
 ];
-// The page shows one chart of each area (V-530); what belongs to it opens
+// The page shows the main charts of each area (V-530); what belongs to it opens
 // behind "Details". "All charts" lays every one out, by area. Under a split by
 // container the disks are the chart of all of them, which can be split.
 const AREAS = [
-  ['Processor', 'cpu', ['psi', 'load']],
-  ['RAM', 'mem', ['swap']],
-  ['Network', 'net', ['netsum', 'netsplit', 'netc', 'req', 'slow']],
-  ['Disks', 'volio', ['busy', 'wait', 'queue', 'iotime', 'disk']],
-  ['Space used', 'use', []],
-  ['Temperature', 'temp', ['sensors', 'fans']],
+  ['Processor', ['cpu'], ['psi', 'load']],
+  ['RAM', ['mem'], ['swap']],
+  ['Network', ['net', 'nethome', 'netall'], ['netsum', 'netc', 'req', 'slow']],
+  ['Disks', ['io.system', 'io.data', 'io.backup'], ['busy', 'wait', 'queue', 'iotime', 'disk']],
+  ['Space used', ['use'], []],
+  ['Temperature', ['temp'], ['sensors', 'fans']],
 ];
-const areas_of = () => show === 'total' ? AREAS : AREAS.flatMap(a => a[1] === 'volio' ? [[a[0], 'disk', ['volio', ...a[2].filter(x => x !== 'disk')]]]
-  : [a]);
+// Under a split by container the disks are the chart of all of them, which can be split.
+const areas_of = () => show === 'total' ? AREAS : AREAS.map(a => a[0] === 'Disks' ? [a[0], ['disk'], [...a[1], ...a[2].filter(x => x !== 'disk')]] : a);
+// The cards of the server that have a footer line for each of their two curves.
+const PAIRS = ['net', 'nethome', 'netall', 'io.system', 'io.data', 'io.backup'];
 let every_chart = false, detail = '';
 // What a chart shows, behind its question mark.
 const HELP = {
-  cpu: 'How much of all processor cores is at work. "Waiting for disks" is time in which a core had nothing to do but wait for a disk.',
-  mem: 'RAM in use by programs. "Files kept in RAM" speeds up reading and is given back as soon as a program needs it: it counts as free.',
+  cpu: 'How much of all processor cores is at work.',
+  mem: 'RAM in use by programs.',
   psi: 'The share of the time in which at least one program had to wait: for a free core, for RAM, or for a disk. Near 0 % is good; steady high values mean that resource is too small or too slow.',
   swap: 'RAM contents moved out to disk. A little is normal; if it grows and waiting for RAM rises, there is too little RAM.',
   load: 'How many tasks run or wait for a core or a disk, on average. Above the number of cores, tasks queue up.',
   disk: 'What all disks together read and write per second.',
-  netsum: 'Everything received and sent since the left edge, added up: the curve rises with what goes through.',
-  volio: 'What each disk reads and writes per second; behind "Details" also how much in all since the start of the server. For a mirror both disks count: a write goes to both.',
+  netsum: 'Everything received from and sent to the internet since the left edge, added up: the curve rises with what goes through.',
+  net: 'What the server exchanges with the internet through its network cards, by the address at the other end. Counted once a minute. A dashed line is the speed of your line, if it is set.',
+  nethome: 'What the server exchanges with devices in the home network. Counted once a minute.',
+  netall: 'What goes through the network cards of the server, to the internet and the home network together: shown where the two were not counted apart.',
+  ...Object.fromEntries(['io.system', 'io.data', 'io.backup'].map(id => [id, 'What this disk reads and writes per second. For a mirror both disks count: a write goes to both.'])),
   use: 'How full each disk is.',
   busy: 'The share of the time in which a disk had something to read or write. Near 100 % it is the bottleneck. Of a mirror the busier disk counts.',
   iotime: 'The time all reads and writes took together, against the time that passed. Above 100 % several ran at once.',
   queue: 'How many reads and writes were under way or waiting at once, on average.',
   wait: 'How long one read or write takes, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
-  netsplit: 'What goes through the network cards and the VPN, by the address at the other end. Traffic of the VPN also shows as what carries it, in the home network or the internet.',
-  net: 'What goes through the network cards of the server: to the internet and the home network. Traffic between containers is not in it.',
   netc: 'What each container receives and sends, added up, also among the containers: the same data counts at both ends, so the sum is far more than what leaves the server.',
   temp: 'The hottest sensor of the processor and of the disks.',
   sensors: 'Every temperature sensor the hardware reports.',
   fans: 'Turns per minute of every fan the hardware reports.',
   req: 'Requests to the reverse proxy, and how many of them failed.',
   slow: '95 of 100 answers were faster than this.',
+};
+// Added while the lines it speaks of are drawn: not under a split (V-726).
+const HELP_TOTAL = {
+  cpu: '"Waiting for disks" is time in which a core had nothing to do but wait for a disk.',
+  mem: '"Files kept in RAM" speeds up reading and is given back as soon as a program needs it: it counts as free.',
 };
 // Added to the explanation while the chart is split by container or project.
 const HELP_SPLIT = {
@@ -145,7 +159,7 @@ const view = () => added(ranged());
 // The rates of the network, summed up from the first moment shown.
 const added = v => {
   if (!v) return v;
-  for (const key of ['net.in', 'net.out']) {
+  for (const key of ['net.internet.in', 'net.internet.out']) {
     const line = v.avg[key]; if (!line || !known(line).length) continue;
     let all = 0;
     v.avg['sum.' + key] = line.map(x => x === null || x === undefined ? null : all += x * v.step);
@@ -235,6 +249,14 @@ const seconds = whole => {
   }
   for (const [k, of] of Object.entries(sums)) of.forEach((x, i) => { line(avg, k)[i] = x[0] / (PART_TIME.test(k) && sums.cpu?.[i] ? Math.max(x[1], sums.cpu[i][1]) : x[1]); if (COLUMNS.includes(k)) line(max, k)[i] = x[2] });
   take(minute, avg, 'avg', minute); take(minute, max, 'max', minute);
+  // What is measured once a minute holds until the next value is due (V-724):
+  // without it the newest stretch, or the whole short view, would be empty.
+  for (const lines of [avg, max]) for (const [k, into] of Object.entries(lines)) {
+    if (COLUMNS.includes(k) || PART_TIME.test(k) || !minute?.avg[k]) continue;
+    const at = minute.avg[k].findLastIndex(x => x !== null), until = minute.start + (at + 1) * minute.step;
+    if (at < 0) continue;
+    for (let i = 0; i < n; i++) if (start + i * step >= until && start + i * step < until + 90) into[i] ??= minute[lines === avg ? 'avg' : 'max'][k][at];
+  }
   return { start, step, n, avg, max };
 };
 // Values that were missed, while the page was away or just opened, are asked
@@ -397,8 +419,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   lines = lines.filter(l => known(v.avg[l[0]] || []).length);
   const k = Object.keys(KINDS).find(k => KINDS[k][2] === id);
   // A filter needs the single ones: under "Total" it shows the containers.
-  const q = words().length > 0, mode = show === 'total' && (q || id === 'netc') ? (by === 'project' ? 'project' : 'container') : show;
-  let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = mode !== 'total' && !k && id !== 'net' ? tr('Server only') : '';
+  const q = words().length > 0, mode = show === 'total' && q ? (by === 'project' ? 'project' : 'container') : show;
+  const server_only = mode !== 'total' && !k ? tr('Server only') : '';
+  let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = server_only;
   // A choice without values in this range is not offered, and the chart stays.
   const ways = id === 'netc' ? WAYS.filter(w => w[0] === 'net' || users(v, w[0], mode === 'total' ? 'container' : mode).length) : [], shownWay = ways.some(w => w[0] === way) ? way : 'net';
   const split = mode !== 'total' && k ? users(v, id === 'netc' ? shownWay : k, mode) : [];
@@ -434,7 +457,10 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   }
   if (!shown.length && !areas.length) return null;
   // What moved in the time shown, where the chart is of rates (V-712).
-  if (!note && unit === rate && id !== 'volio') note = shown.map(l => { const of = (v.raw || v).avg[l[0]], some = of && known(of); return some?.length && `${tr(l[1])} ${size(sum(some, x => x) * (v.raw || v).step)}` }).filter(Boolean).join(' · ').replace(/^./, x => tr('In the time shown') + ': ' + x);
+  if ((!note || note === server_only) && unit === rate) {
+    const moved = shown.map(l => { const of = (v.raw || v).avg[l[0]], some = of && known(of); return some?.length && `${tr(l[1])} ${size(sum(some, x => x) * (v.raw || v).step)}` }).filter(Boolean).join(' · ').replace(/^./, x => tr('In the time shown') + ': ' + x);
+    note = [server_only, moved].filter(Boolean).join(' · ');
+  }
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
   // The scale follows the areas and lines alone: a higher dashed peak leaves
   // the picture at the top (V-487).
@@ -446,14 +472,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
-  // Of the disks a table (a line each, read and written beside each other).
-  const disks = () => {
-    const cell = new Map(shown.map(l => { const value = h('em', {}); values.push(value); return [l[0], h('td', {}, h('i', { css: { background: tone(l[2]) } }), value, large && near?.boot?.[l[0]] !== undefined && h('small', {}, tr`${size(near.boot[l[0]])} in all`))] }));
-    return h('table', { class: 'dlegend' }, h('tr', {}, ['Disk', 'Read', 'Written'].map(x => h('th', {}, tr(x)))),
-      [['system', 'System disk'], ['data', 'Data disk'], ['backup', 'Backup disk']].filter(([d]) => cell.has('vol.read.' + d) || cell.has('vol.write.' + d)).map(([d, name]) => h('tr', {}, h('th', {}, tr(name)), cell.get('vol.read.' + d) || h('td'), cell.get('vol.write.' + d) || h('td'))),
-      large && near?.boot && h('caption', {}, tr('Small below: moved since the start of the server, not how full the disk is')));
-  };
-  const legend = !single && !areas.length && id === 'volio' ? disks() : !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
+  const legend = !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
   // Of a stack the five largest are named, each with its value.
   const largest = areas.filter(a => !a.dim).sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0)).slice(0, 5), of_largest = [];
   const named = largest.length > 0 && h('p', { class: 'legend' }, largest.map(a => { const value = h('em', {}); of_largest.push(value); return h('span', {}, h('i', { css: { background: a.col } }), document.createTextNode(a.title), value) }));
@@ -463,7 +482,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Enlarge'), 'aria-label': tr('Enlarge') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id]) + (mode !== 'total' && HELP_SPLIT[id] ? ' ' + tr(HELP_SPLIT[id]) : '')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -532,8 +551,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const at = i === null ? [] : [...marks, ...happened].filter(m => m[0] < v.start + (i + 1) * v.step && m[1] >= v.start + i * v.step).map(m => m[2]);
       const main = shown[0], peaks = main ? known(v.max[main[0]] || v.avg[main[0]]) : peak === null ? areas.at(-1).high : [peak];
       const average = main ? middle(v.avg[main[0]]) : middle(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null));
-      foot.textContent = i !== null ? when(v, i) + (at.length ? ' · ' + at.join(', ') : '') : id === 'net'
-        ? shown.map(l => `${tr(l[1])}: ${tr`${size(sum(known(v.avg[l[0]]), x => x) * v.step)} in all`} · ${tr('Average')} ${text(middle(v.avg[l[0]]))} · ${tr('peak')} ${text(Math.max(...known(v.max[l[0]] || v.avg[l[0]])))}`).join('\n')
+      foot.textContent = i !== null ? when(v, i) + (at.length ? ' · ' + at.join(', ') : '') : PAIRS.includes(id) && !areas.length
+        // Enlarged, a disk also says what moved since the start (V-520).
+        ? [...shown.map(l => `${tr(l[1])}: ${tr`${size(sum(known(v.avg[l[0]]), x => x) * v.step)} in all`} · ${tr('Average')} ${text(middle(v.avg[l[0]]))} · ${tr('peak')} ${text(Math.max(...known(v.max[l[0]] || v.avg[l[0]])))}${large && near?.boot?.[l[0]] !== undefined && id.startsWith('io.') ? ' · ' + tr`since the start of the server ${size(near.boot[l[0]])}` : ''}`), id === 'net' && vpn(v)].filter(Boolean).join('\n')
         : `${tr('Average')} ${text(average)} · ${tr('peak')} ${text(Math.max(...peaks))}`;
     };
   };
@@ -597,6 +617,12 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move); svg.addEventListener('pointerup', address);
   svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { pointed = ''; point(null) } });
   return { box, draw };
+};
+
+// The VPN in the time shown, as a line of its own that enters no sum (V-722).
+const vpn = v => {
+  const [got, sent] = ['net.vpn.in', 'net.vpn.out'].map(k => sum(known(v.avg[k] || []), x => x) * v.step);
+  return (got || sent) && tr`VPN, already counted here or in the home network: received ${size(got)} · sent out ${size(sent)}`;
 };
 
 const ranking = v => {
@@ -685,19 +711,20 @@ const paint = () => {
   // A listed moment that left the range takes its list along.
   if (held && heldAt(v) === null) { held = null; every = false }
   if (held && !pointed) cursor = heldAt(v);
-  const built = new Map(CHARTS.map(c => [c[0], chart(v, c)]).filter(x => x[1]));
+  const built = new Map(CHARTS.filter(c => show !== 'total' || c[0] !== 'netc').map(c => [c[0], chart(v, c)]).filter(x => x[1]));
+  if (built.has('net') || built.has('nethome')) built.delete('netall');
   const areas = areas_of(), made = [];
   const take = id => { const c = built.get(id); if (c) made.push(c); return c?.box };
   const kids = every_chart
-    ? areas.flatMap(([name, main, more]) => { const boxes = [main, ...more].map(take).filter(Boolean); return boxes.length ? [h('h3', { class: 'rarea' }, tr(name)), ...boxes] : [] })
-    : areas.map(([, main, more]) => {
-      const box = take(main);
-      if (box && more.some(id => built.has(id))) box.append(h('button', { class: 'rmore', 'data-detail': main, 'data-k': 'detail:' + main }, tr('Details') + ' ›'));
-      return box;
+    ? areas.flatMap(([name, main, more]) => { const boxes = [...main, ...more].map(take).filter(Boolean); return boxes.length ? [h('h3', { class: 'rarea' }, tr(name)), ...boxes] : [] })
+    : areas.flatMap(([name, main, more]) => {
+      const boxes = main.map(take).filter(Boolean);
+      if (boxes.length && more.some(id => built.has(id))) boxes.at(-1).append(h('button', { class: 'rmore', 'data-detail': name, 'data-k': 'detail:' + name }, tr('Details') + ' ›'));
+      return boxes;
     });
   put('rescharts', kids.filter(Boolean), h('button', { class: 'rswitch', 'data-every': '', 'data-k': 'every' }, tr(every_chart ? 'Only the main charts' : 'All charts at once')));
   // The charts shown large are drawn a second time.
-  const open = big.length > 0, large = open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c, true)).filter(Boolean) : [];
+  const open = big.length > 0, large = open ? big.filter(id => built.has(id)).map(id => CHARTS.find(c => c[0] === id)).map(c => chart(v, c, true)).filter(Boolean) : [];
   $('bigview').hidden = !open;
   $('rescharts').hidden = open;
   document.body.classList.toggle('bigopen', open);
@@ -731,8 +758,8 @@ $('rescharts').addEventListener('click', e => {
   const b = e.target.closest('button[data-big], button[data-detail], button[data-every]'); if (!b) return;
   if (b.dataset.every !== undefined) { every_chart = !every_chart; paint(); return }
   detail = b.dataset.detail || '';
-  const area = areas_of().find(a => a[1] === detail);
-  big = area ? [area[1], ...area[2]] : [b.dataset.big];
+  const area = areas_of().find(a => a[0] === detail);
+  big = area ? [...area[1], ...area[2]] : [b.dataset.big];
   $('bigview').classList.toggle('details', !!area);
   left = scrollY; paint(); $('resw').scrollIntoView();
   // On a phone one chart takes the whole screen, without the bars of the browser.

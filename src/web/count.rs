@@ -7,7 +7,8 @@ use super::store::Store;
 use crate::error::Result;
 use crate::exec::{Command, Output};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv6Addr;
 use std::time::Duration;
 
 const TABLE: &str = include_str!("count.nft");
@@ -17,6 +18,91 @@ fn ask(env: &Env<'_>, command: &Command) -> Option<Output> {
     env.runner.run(command).ok().filter(Output::success)
 }
 
+/// An IPv6 prefix on a link: address and length.
+type Prefix = (Ipv6Addr, u8);
+
+fn within((inner, long): Prefix, (outer, short): Prefix) -> bool {
+    short <= long
+        && (u128::from(inner) ^ u128::from(outer))
+            .checked_shr(128 - u32::from(short))
+            .unwrap_or(0)
+            == 0
+}
+
+/// The global prefixes that are on a link of the server (V-725): a device of
+/// the home network that reaches it by its public address is at home. From
+/// the routes, not the addresses, which can be single ones. `None`: unknown.
+fn on_link(env: &Env<'_>) -> Option<BTreeSet<Prefix>> {
+    let routes = Command::new("ip", &["-j", "-6", "route", "show", "table", "main"], LIMIT);
+    let found: Vec<Value> = serde_json::from_str(&ask(env, &routes)?.stdout).ok()?;
+    let inner = ["lo", "br-", "docker", "veth", "tailscale", "wg"];
+    let all: BTreeSet<Prefix> = found
+        .iter()
+        .filter(|r| r.get("gateway").is_none())
+        .filter(|r| {
+            r["dev"]
+                .as_str()
+                .is_some_and(|d| !inner.iter().any(|i| d.starts_with(i)))
+        })
+        .filter_map(|r| {
+            let dst = r["dst"].as_str()?;
+            let (address, long) = dst.split_once('/').unwrap_or((dst, "128"));
+            Some((address.parse::<Ipv6Addr>().ok()?, long.parse::<u8>().ok()?))
+        })
+        // Global addresses only: the others are in the fixed set.
+        .filter(|(address, long)| {
+            address.segments()[0] & 0xe000 == 0x2000 && (3..=128).contains(long)
+        })
+        .collect();
+    // The set takes no prefix inside another.
+    Some(
+        all.iter()
+            .copied()
+            .filter(|one| !all.iter().any(|other| other != one && within(*one, *other)))
+            .collect(),
+    )
+}
+
+/// What the set of the table holds now.
+fn held(text: &str) -> BTreeSet<Prefix> {
+    let value: Value = serde_json::from_str(text).unwrap_or_default();
+    value["nftables"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["set"]["name"] == "own6")
+        .flat_map(|o| o["set"]["elem"].as_array().into_iter().flatten())
+        .filter_map(|e| {
+            let prefix = &e["prefix"];
+            match e.as_str() {
+                Some(one) => Some((one.parse().ok()?, 128)),
+                None => Some((
+                    prefix["addr"].as_str()?.parse().ok()?,
+                    u8::try_from(prefix["len"].as_u64()?).ok()?,
+                )),
+            }
+        })
+        .collect()
+}
+
+fn fill(prefixes: &BTreeSet<Prefix>) -> String {
+    let flush = "flush set inet axiom_count own6\n";
+    if prefixes.is_empty() {
+        return flush.to_owned();
+    }
+    let list: Vec<String> = prefixes.iter().map(|(a, l)| format!("{a}/{l}")).collect();
+    format!(
+        "{flush}add element inet axiom_count own6 {{ {} }}\n",
+        list.join(", ")
+    )
+}
+
+fn load(env: &Env<'_>, rules: String) {
+    let mut command = Command::new("nft", &["-f", "-"], LIMIT);
+    command.stdin = Some(rules.into_bytes());
+    ask(env, &command);
+}
+
 /// Adds the counters `net.<where>.<in|out>` to `counters`.
 pub(super) fn add(env: &Env<'_>, counters: &mut BTreeMap<String, u64>) {
     let list = Command::new(
@@ -24,13 +110,19 @@ pub(super) fn add(env: &Env<'_>, counters: &mut BTreeMap<String, u64>) {
         &["-j", "list", "table", "inet", "axiom_count"],
         LIMIT,
     );
-    // Missing, or the one of 0.53.0 that counted containers too (V-702).
-    let Some(out) = ask(env, &list).filter(|out| !out.stdout.contains("\"c_in\"")) else {
-        let mut make = Command::new("nft", &["-f", "-"], LIMIT);
-        make.stdin = Some(TABLE.as_bytes().to_vec());
-        ask(env, &make);
+    let own = on_link(env);
+    // Missing, or one of an older AXIOM without the set of the own prefixes.
+    let Some(out) = ask(env, &list).filter(|out| out.stdout.contains("\"own6\"")) else {
+        load(
+            env,
+            TABLE.to_owned() + &own.as_ref().map(fill).unwrap_or_default(),
+        );
         return;
     };
+    // A new prefix of the provider: only the set changes, the counters stay.
+    if let Some(own) = own.filter(|own| *own != held(&out.stdout)) {
+        load(env, fill(&own));
+    }
     counters.append(&mut parse(&out.stdout));
 }
 
@@ -107,6 +199,46 @@ mod tests {
         assert_eq!(class(50_000.0, 8), 0);
         assert_eq!(class(100_000.0, 8), 1);
         assert_eq!(class(800_000.0, 8), 2);
+    }
+
+    /// V-725: the prefixes on the links count as home; routes through a
+    /// router, the ones of containers and local ones do not.
+    #[test]
+    fn the_prefixes_on_the_links_are_kept_in_the_set() {
+        let bench = crate::testing::Bench::new();
+        let routes = serde_json::json!([
+            {"dst": "2001:db8:1:2::/64", "dev": "eth0"},
+            {"dst": "2001:db8:1:2::7", "dev": "eth0"},
+            {"dst": "2001:db8:9::/56", "gateway": "fe80::1", "dev": "eth0"},
+            {"dst": "2001:db8:d::/64", "dev": "br-0123"},
+            {"dst": "fe80::/64", "dev": "eth0"},
+            {"dst": "default", "gateway": "fe80::1", "dev": "eth0"},
+        ]);
+        bench.runner.route(
+            "ip -j -6 route show table main",
+            Output::exited(0, &routes.to_string(), ""),
+        );
+        let settings = crate::web::Settings::default();
+        let zone = jiff::tz::TimeZone::UTC;
+        let env = Env {
+            paths: &bench.paths,
+            runner: bench.runner.as_ref(),
+            logger: &bench.logger,
+            history: Some(&bench.history),
+            settings: &settings,
+            hostname: "",
+            now: 0,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        let own = on_link(&env).unwrap();
+        assert_eq!(
+            fill(&own),
+            "flush set inet axiom_count own6\nadd element inet axiom_count own6 { 2001:db8:1:2::/64 }\n"
+        );
+        let table = serde_json::json!({"nftables": [{"set": {"name": "own6", "elem": [{"prefix": {"addr": "2001:db8:1:2::", "len": 64}}]}}]});
+        assert_eq!(held(&table.to_string()), own);
+        assert_eq!(fill(&BTreeSet::new()), "flush set inet axiom_count own6\n");
     }
 
     #[test]

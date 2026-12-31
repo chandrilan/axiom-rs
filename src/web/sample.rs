@@ -763,12 +763,74 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     )?;
     values.extend(projects(&values, found));
     super::count::tally(env, store, &values)?;
+    if let Some((at, _)) = last {
+        bridge(env, store, at, &values)?;
+    }
     store.measure(env.now, &values)
+}
+
+/// V-724: a run that came late, or too soon after the one before to measure,
+/// leaves a minute without a value. What is measured now covers that time, so
+/// one such minute gets it; a longer gap stays one. Both are logged.
+fn bridge(env: &Env<'_>, store: &Store, last: i64, values: &[(String, f64)]) -> Result<()> {
+    let passed = env.now - last;
+    let missed = env.now.div_euclid(60) - last.div_euclid(60) - 1;
+    // After longer nothing is known: the server was off.
+    if missed < 1 || passed > 900 {
+        return Ok(());
+    }
+    env.logger.info(&format!(
+        "resources: {missed} minute(s) without a measurement: {passed} s since the one before{}",
+        if missed == 1 {
+            ", filled from this one"
+        } else {
+            ", the gap stays"
+        }
+    ));
+    if missed == 1 {
+        store.measure(env.now - 60, values)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Incident 2026-12-31: holes of one to two minutes in the curves that
+    /// only have minute values, while the server ran: a run that came late
+    /// left a minute out.
+    #[test]
+    fn one_minute_without_a_measurement_is_filled_from_the_next() {
+        let bench = crate::testing::Bench::new();
+        let store = Store::open(&bench.dir.path().join("web.db")).unwrap();
+        let settings = crate::web::Settings::default();
+        let zone = jiff::tz::TimeZone::UTC;
+        let values = [("temp.cpu".to_owned(), 41.0)];
+        let minutes = |last: i64, now: i64| {
+            let env = Env {
+                paths: &bench.paths,
+                runner: bench.runner.as_ref(),
+                logger: &bench.logger,
+                history: Some(&bench.history),
+                settings: &settings,
+                hostname: "",
+                now,
+                zone: &zone,
+                fetch: &|_, _| Ok(()),
+            };
+            bridge(&env, &store, last, &values).unwrap();
+            let count = |sql| store.db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+            count("SELECT COUNT(*) FROM sample")
+        };
+        // 12:00:59 and 12:01:01 are neighbours: nothing is missing.
+        assert_eq!(minutes(59, 61), 0);
+        // Two minutes without a value stay a gap, and so does a long pause.
+        assert_eq!(minutes(58, 182), 0);
+        assert_eq!(minutes(0, 4000), 0);
+        // The minute from 60 to 119 got none: it gets this measurement.
+        assert_eq!(minutes(58, 123), 1);
+    }
 
     /// Incident 2026-12-31: the one-minute view of the network to the outside
     /// stayed at 0 during a video, because the feed reads in a network of its

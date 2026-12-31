@@ -5,7 +5,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### Changed
+- **Web:** "Network: internet" and "Network: home network" replace "Network to the outside" and "Internet and home network"; "Internet, added up" counts the internet only, the VPN is a line of its own in no sum. Both have one value a minute, also in the shortest ranges. (V-722)
+- **Web:** one card per disk, "… read and written", replaces "Disks: read and written". (V-723)
+- **Web:** "Network of the containers" shows only under "Per container" and "Per project". (V-727)
 - **Web:** on a phone, full screen of the live lines shows nothing but the lines and a button to leave, and an enlarged chart takes the whole screen; the back gesture leaves both.
+
+### Fixed
+- **Web:** one minute without a measurement is filled from the next and logged, and what is measured once a minute reaches the right edge of the short ranges. (V-724)
+- **Web:** a device of the home network that reaches the server by its public IPv6 address counts as home network. (V-725)
+- **Web:** explanations fit the view shown, "Server only" also stands on the network cards, the text above the charts no longer promises a hidden line, and "?" and "⛶" no longer lie over an explanation. (V-726)
 
 ## 0.57.0 (2026-12-31)
 
