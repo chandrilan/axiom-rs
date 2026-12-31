@@ -139,7 +139,10 @@ pub(super) fn rates(
                 if percent >= UNIT_LEAST.0 {
                     found.push((key.clone(), percent));
                 }
-            } else if key.starts_with("c.io:") || key.starts_with("c.net:") {
+            } else if ["c.io:", "c.net:", "c.rx:", "c.tx:"]
+                .iter()
+                .any(|p| key.starts_with(p))
+            {
                 found.push((key.clone(), value / seconds));
             } else if key.starts_with("psi.") {
                 found.push((key.clone(), percent_waited(value, seconds)));
@@ -479,7 +482,7 @@ pub(super) fn containers<'a>(
         // A container on the network of the host has no counters of its own.
         if !host_network {
             let dev = text(&root.join(format!("proc/{pid}/net/dev")));
-            let bytes: Vec<u64> = dev
+            let bytes: Vec<(u64, u64)> = dev
                 .lines()
                 .filter_map(|l| l.split_once(':'))
                 .filter(|(name, _)| name.trim() != "lo")
@@ -488,11 +491,17 @@ pub(super) fn containers<'a>(
                         .split_whitespace()
                         .filter_map(|v| v.parse().ok())
                         .collect();
-                    (v.len() >= 16).then(|| v[0] + v[8])
+                    (v.len() >= 16).then(|| (v[0], v[8]))
                 })
                 .collect();
             if !bytes.is_empty() {
-                counters.insert(format!("c.net:{name}"), bytes.iter().sum());
+                let (received, sent) = bytes
+                    .iter()
+                    .fold((0, 0), |(r, s), (more_r, more_s)| (r + more_r, s + more_s));
+                counters.insert(format!("c.net:{name}"), received + sent);
+                // V-677: each way on its own too.
+                counters.insert(format!("c.rx:{name}"), received);
+                counters.insert(format!("c.tx:{name}"), sent);
             }
         }
         for (kind, _) in PRESSURES {

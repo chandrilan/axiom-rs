@@ -366,6 +366,9 @@ const times = (v, count) => {
 // What a split chart adds up, where the server has two lines.
 const BOTH = { disk: 'Read and written together', netc: 'Received and sent together, counted at both ends' };
 
+// V-677: the containers' network together or one way only.
+let way = 'net';
+const WAYS = [['net', 'Both'], ['rx', 'Received'], ['tx', 'Sent out']];
 const chart = (v, [id, title, unit, lines, top], large) => {
   if (typeof lines === 'string') {
     const all = Object.keys(v.avg).filter(k => k.startsWith(lines) && k !== 'temp.cpu' && k !== 'temp.disk').sort();
@@ -376,7 +379,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   // A filter needs the single ones: under "Total" it shows the containers.
   const q = words().length > 0, mode = show === 'total' && q ? (by === 'project' ? 'project' : 'container') : show;
   let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = mode !== 'total' && !k && id !== 'net' ? tr('Server only') : '';
-  const split = mode !== 'total' && k ? users(v, k, mode) : [];
+  const split = mode !== 'total' && k ? users(v, id === 'netc' ? way : k, mode) : [];
   if (split.length && id === 'psi') {
     // Times spent waiting cannot be added up: a line for each of the worst.
     const found = split.filter(x => fits(x.name, mode));
@@ -405,7 +408,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     if (server) { highs = v.max[lines[0][0]]; peak = Math.max(...known(highs)) }
     else if (v.raw) { const each = users(v.raw, k, mode); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
     shown = [];
-    note = BOTH[id] ? tr(BOTH[id]) : '';
+    note = id === 'netc' && way !== 'net' ? tr(way === 'rx' ? 'Received' : 'Sent out') : BOTH[id] ? tr(BOTH[id]) : '';
   }
   if (!shown.length && !areas.length) return null;
   // What has moved since the start of the server, where the chart is of that.
@@ -438,7 +441,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id]) + (mode !== 'total' && HELP_SPLIT[id] ? ' ' + tr(HELP_SPLIT[id]) : '')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), id === 'netc' && h('div', { class: 'chips' }, WAYS.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(way === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id]) + (mode !== 'total' && HELP_SPLIT[id] ? ' ' + tr(HELP_SPLIT[id]) : '')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -714,6 +717,7 @@ $('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value)
 try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'on' ? 'on' : 'off' } catch { $('peaks').value = 'off' }
 $('peaks').addEventListener('change', e => { keep('axiom-peaks', e.target.value); paint() });
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
+for (const id of ['rescharts', 'bigbody']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-way]'); if (b) { way = b.dataset.way; paint() } });
 $('bigshut').addEventListener('click', () => $('bigdlg').close());
 $('bigdlg').addEventListener('close', () => { big = []; detail = ''; put('bigbody'); paint() });
 $('bigbody').addEventListener('click', e => { if (e.target.closest('button[data-big]')) $('bigdlg').close() });
