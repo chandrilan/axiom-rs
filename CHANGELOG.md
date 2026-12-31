@@ -12,6 +12,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **Cockpit:** "Security" shows the addresses Nextcloud slows down and can forget their failed tries (V-681).
 
+### Changed
+
+- **Cockpit:** the network of the containers lies under "Details" of "Network", also in the split by container; what they exchange with the outside is a choice there instead of a chart of its own (V-698).
+
+### Fixed
+
+- **Cockpit:** in the live views "Network to the outside" stayed at 0, because the feed counted in a network of its own.
+
 ## 0.53.0 (2026-12-31)
 
 ### Before the update

@@ -47,17 +47,23 @@ pub(super) fn counters(root: &Path) -> BTreeMap<String, u64> {
         }
     }
     let (mut received, mut sent) = (0, 0);
-    for line in text(&root.join("proc/net/dev")).lines() {
+    // The network of the first process: the live feed has one of its own,
+    // where only `lo` is and every counter of the outside stayed 0.
+    let mut dev = text(&root.join("proc/1/net/dev"));
+    if dev.is_empty() {
+        dev = text(&root.join("proc/net/dev"));
+    }
+    let physical = |name: &str| {
+        ["sys/class/net", "proc/1/root/sys/class/net"]
+            .iter()
+            .any(|dir| root.join(dir).join(name).join("device").exists())
+    };
+    for line in dev.lines() {
         let Some((name, rest)) = line.split_once(':') else {
             continue;
         };
         // Bridges and the ends of containers count everything twice.
-        if !root
-            .join("sys/class/net")
-            .join(name.trim())
-            .join("device")
-            .exists()
-        {
+        if !physical(name.trim()) {
             continue;
         }
         let values: Vec<u64> = rest
@@ -763,6 +769,25 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Incident 2026-12-31: the one-minute view of the network to the outside
+    /// stayed at 0 during a video, because the feed reads in a network of its
+    /// own.
+    #[test]
+    fn the_network_is_read_from_the_first_process() {
+        let bench = crate::testing::Bench::new();
+        let line = |name: &str, received: u64, sent: u64| {
+            format!("  {name}: {received} 1 0 0 0 0 0 0 {sent} 1 0 0 0 0 0 0\n")
+        };
+        bench.write("proc/net/dev", &line("lo", 7, 7));
+        bench.write(
+            "proc/1/net/dev",
+            &(line("lo", 7, 7) + &line("enp1s0", 4000, 9000) + &line("br-ab", 5, 5)),
+        );
+        bench.write("proc/1/root/sys/class/net/enp1s0/device/x", "");
+        let found = counters(bench.paths.root());
+        assert_eq!((found["net.in"], found["net.out"]), (4000, 9000));
+    }
 
     #[test]
     fn a_mirror_counts_both_disks_and_a_mapping_is_found_by_its_name() {

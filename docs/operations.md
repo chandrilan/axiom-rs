@@ -493,6 +493,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | `No job is started: cannot read …/schedule-state` | Check the system disk (`dmesg`); then move the file away, the next tick starts anew; set pauses again |
 | The tick does not run | `systemctl status axiom-tick.timer`, `axiom check`, `sudo axiom schedule check` |
 | "AXIOM: the configuration is invalid" | `config.toml` or `secrets.toml` cannot be used for 30 minutes; until then nothing runs. `sudo axiom check --config` names the error. The message goes through the last valid channel; an all-clear follows |
+| "Network to the outside" is 0 in the views of the last minutes while something is transferred (up to 0.53.0) | The live feed counted in a network of its own; update |
 | Error in `schedule.conf` | The tick then uses all defaults; `sudo axiom schedule check` shows the line |
 | `config.toml: duplicate key` after adding a value | The key is already in the file, empty (`""`): remove the empty line or fill it in there |
 
