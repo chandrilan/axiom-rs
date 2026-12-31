@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-721.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-722.
 
 ## Open wishes (operator, 2026-12-30/31)
 
@@ -21,7 +21,8 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-720 | Change | Tick | Find out why the tick reports "Scheduled job … missed its slot" every 10 to 17 minutes for jobs like `recovery-check` although they ran on time, and fix it. | Seen in the log of the server on 2026-12-30 and 2026-12-31. | open |
+| V-720 | Change | Tick | `tick --dry-run` no longer warns "Scheduled job … missed its slot": it judges the slots from the state of the real tick (read only) instead of its own old one. The separate state `schedule-state.dry-run` goes. | False warnings in the log: the self-update runs `tick --dry-run` before and after the swap, and its own state is as old as the last dry run. | open |
+| V-721 | Change | Web / Monitoring | "Details" and a large chart are a page inside the monitoring instead of a full screen window: its whole navigation (views, choice of container or project, time range) stays usable. | Operator 2026-12-31: in the full screen the navigation is gone, the container cannot be switched. | open |
 
 ## Rejected
 
