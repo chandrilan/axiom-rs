@@ -1089,7 +1089,7 @@ fn old_backup_states_go_together_with_aios_archives_and_foreign_archives_stay() 
     *w.fake.listing.lock().unwrap() = [
         "borg-benchmark-crud2",
         "20261201_020000-nextcloud-aio",
-        "srv-2026-12-01_03-00",
+        "20261201_030000-srv",
         "20261202_020000-nextcloud-aio",
         "20261202_030000-srv",
         "20261203_020000-nextcloud-aio",
@@ -1105,7 +1105,7 @@ fn old_backup_states_go_together_with_aios_archives_and_foreign_archives_stay() 
         deleted,
         [
             "borg delete --list ::20261201_020000-nextcloud-aio",
-            "borg delete --list ::srv-2026-12-01_03-00",
+            "borg delete --list ::20261201_030000-srv",
         ]
     );
 }

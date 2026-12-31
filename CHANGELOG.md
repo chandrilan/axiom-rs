@@ -6,7 +6,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Before the update
 
-- Nothing to do. For the limit of the line in the network chart, set `line_down_mbit` and `line_up_mbit` under `[web]`.
+- An archive still named `<host>-YYYY-MM-DD_HH-MM[-name]` is no longer seen by retention and restore; rename it first with `borg rename` to `YYYYMMDD_HHMM00-<host>[-name]` (V-612).
+- Otherwise nothing to do. For the limit of the line in the network chart, set `line_down_mbit` and `line_up_mbit` under `[web]`.
 
 ### New
 
@@ -19,6 +20,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **Storage:** a server defragments every quarter (15 January, April, July, October), not twice a year; a Pi once, in April (V-689). A time set with `axiom schedule` stays (V-687).
 - **Pi:** 2 monthly snapshots are kept, not 6; older ones go at the next pull (V-688).
+- **Backup:** the old archive-name format is no longer read (V-612).
 
 ### Docs
 

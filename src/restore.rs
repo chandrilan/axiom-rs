@@ -433,27 +433,18 @@ pub fn run(
     Ok(())
 }
 
-/// `(day, stamp, series)` of an archive name: `<YYYYMMDD_HHMMSS>-<series>`
-/// (AIO's and AXIOM's current names) or `<host>-YYYY-MM-DD_HH-MM[-<service>]`.
+/// `(day, stamp, series)` of an archive name `<YYYYMMDD_HHMMSS>-<series>`
+/// (AIO's and AXIOM's names).
 pub(crate) fn split_name(name: &str) -> Option<(String, String, String)> {
     use std::sync::LazyLock;
-    static NEW: LazyLock<regex::Regex> =
+    static NAME: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^(\d{8})_(\d{6})-(.+)$").unwrap());
-    static OLD: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^(.+?)-(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})(-.+)?$").unwrap()
-    });
-    if let Some(found) = NEW.captures(name) {
-        return Some((
-            found[1].to_owned(),
-            format!("{}_{}", &found[1], &found[2]),
-            found[3].to_owned(),
-        ));
-    }
-    let found = OLD.captures(name)?;
-    let day = format!("{}{}{}", &found[2], &found[3], &found[4]);
-    let stamp = format!("{day}_{}{}00", &found[5], &found[6]);
-    let series = format!("{}{}", &found[1], found.get(7).map_or("", |m| m.as_str()));
-    Some((day, stamp, series))
+    let found = NAME.captures(name)?;
+    Some((
+        found[1].to_owned(),
+        format!("{}_{}", &found[1], &found[2]),
+        found[3].to_owned(),
+    ))
 }
 
 /// The archives of one backup state: the last archive of each series on
@@ -934,7 +925,7 @@ mod tests {
         assert!(result.unwrap_err().message().contains("is in use"));
     }
 
-    const LISTING: &str = "borg-benchmark-crud2\n20261201_020000-nextcloud-aio\n20261202_020000-nextcloud-aio\n20261202_030000-srv\n20261202_030000-srv-db\nsrv-2026-12-01_03-00\n20261203_020000-nextcloud-aio\n";
+    const LISTING: &str = "borg-benchmark-crud2\n20261201_020000-nextcloud-aio\n20261202_020000-nextcloud-aio\n20261202_030000-srv\n20261202_030000-srv-db\n20261201_030000-srv\n20261203_020000-nextcloud-aio\n";
 
     #[test]
     fn a_state_is_the_last_archive_of_each_series_on_one_day() {
@@ -947,10 +938,10 @@ mod tests {
                 "20261202_030000-srv-db"
             ]
         );
-        // The old name of the host series counts for its day.
+        // A day can be written with dashes.
         assert_eq!(
             day("2026-12-01"),
-            ["20261201_020000-nextcloud-aio", "srv-2026-12-01_03-00"]
+            ["20261201_020000-nextcloud-aio", "20261201_030000-srv"]
         );
         assert_eq!(day("latest"), ["20261203_020000-nextcloud-aio"]);
         assert!(state_archives(LISTING, "20250101").is_err());

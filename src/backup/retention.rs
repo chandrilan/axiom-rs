@@ -9,12 +9,17 @@ use std::collections::BTreeSet;
 pub const FULL: &str = "-full";
 
 /// The sortable stamp `YYYYMMDD_HHMMSS` of one of this host's archives:
-/// `<stamp>-<host>[-<name>]` (V-146) or the older
-/// `<host>-YYYY-MM-DD_HH-MM[-<name>]`. Anything else (AIO's archives, test
+/// `<stamp>-<host>[-<name>]` (V-146). Anything else (AIO's archives, test
 /// archives) has none.
 #[must_use]
 pub fn stamp_of(archive: &str, host: &str) -> Option<String> {
-    new_stamp(archive, host).or_else(|| old_stamp(archive, host))
+    let stamp = archive.get(..15)?;
+    let shape = stamp.bytes().enumerate().all(|(i, b)| match i {
+        8 => b == b'_',
+        _ => b.is_ascii_digit(),
+    });
+    let rest = archive.get(15..)?.strip_prefix('-')?.strip_prefix(host)?;
+    (shape && matches!(rest.as_bytes().first(), None | Some(b'-'))).then(|| stamp.to_owned())
 }
 
 /// Stamp and series name of one of this host's archives: `20261218_030012-srv-chat`
@@ -24,11 +29,7 @@ pub fn stamp_of(archive: &str, host: &str) -> Option<String> {
 #[must_use]
 pub fn series_of(archive: &str, host: &str) -> Option<(String, String)> {
     let stamp = stamp_of(archive, host)?;
-    let suffix = if archive.get(..15) == Some(stamp.as_str()) {
-        archive.get(16 + host.len()..)?
-    } else {
-        archive.get(host.len() + 1 + 16..)?
-    };
+    let suffix = archive.get(16 + host.len()..)?;
     Some((stamp, suffix.to_owned()))
 }
 
@@ -41,36 +42,6 @@ pub fn checkpoint_base(name: &str) -> Option<&str> {
         .strip_prefix('.')
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     (rest.is_empty() || numbered).then_some(base)
-}
-
-fn new_stamp(archive: &str, host: &str) -> Option<String> {
-    let stamp = archive.get(..15)?;
-    let shape = stamp.bytes().enumerate().all(|(i, b)| match i {
-        8 => b == b'_',
-        _ => b.is_ascii_digit(),
-    });
-    let rest = archive.get(15..)?.strip_prefix('-')?.strip_prefix(host)?;
-    (shape && matches!(rest.as_bytes().first(), None | Some(b'-'))).then(|| stamp.to_owned())
-}
-
-fn old_stamp(archive: &str, host: &str) -> Option<String> {
-    let rest = archive.strip_prefix(host)?.strip_prefix('-')?;
-    let stamp = rest.get(..16)?;
-    let shape = stamp.bytes().enumerate().all(|(i, b)| match i {
-        4 | 7 | 13 => b == b'-',
-        10 => b == b'_',
-        _ => b.is_ascii_digit(),
-    });
-    (shape && matches!(rest.as_bytes().get(16), None | Some(b'-'))).then(|| {
-        format!(
-            "{}{}{}_{}{}00",
-            &stamp[..4],
-            &stamp[5..7],
-            &stamp[8..10],
-            &stamp[11..13],
-            &stamp[14..16]
-        )
-    })
 }
 
 /// What stays, for several archive series that share their backup states
@@ -154,10 +125,6 @@ mod tests {
             pair("20261218_030145-srv-matrix-chat"),
             Some(("20261218_030145".to_owned(), "-matrix-chat".to_owned()))
         );
-        assert_eq!(
-            pair("srv-2026-12-18_03-00-chat"),
-            Some(("20261218_030000".to_owned(), "-chat".to_owned()))
-        );
         assert_eq!(pair("20261218_021606-nextcloud-aio"), None);
     }
 
@@ -166,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stamp_is_read_from_new_and_old_names() {
+    fn the_stamp_is_read_from_this_hosts_archives() {
         assert_eq!(
             stamp_of("20261218_030012-srv", "srv").as_deref(),
             Some("20261218_030012")
@@ -175,13 +142,9 @@ mod tests {
             stamp_of("20261218_030012-srv-chat", "srv").as_deref(),
             Some("20261218_030012")
         );
-        assert_eq!(
-            stamp_of("srv-2026-12-18_03-00-chat", "srv").as_deref(),
-            Some("20261218_030000")
-        );
         assert_eq!(stamp_of("20261218_021606-nextcloud-aio", "srv"), None);
         assert_eq!(stamp_of("20261218_030012-srvx", "srv"), None);
-        assert_eq!(stamp_of("srv-2026-12-18_03-00x", "srv"), None);
+        assert_eq!(stamp_of("srv-2026-12-18_03-00", "srv"), None);
         assert_eq!(stamp_of("borg-benchmark-crud2", "srv"), None);
     }
 
