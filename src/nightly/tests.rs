@@ -92,6 +92,7 @@ impl Rig {
             aio: self.bench.aio(),
             skip: &[],
             maintenance_wait: Duration::from_millis(50),
+            restart_until: None,
             zone: TimeZone::UTC,
             clock: &*self.clock_fn,
             after: &*self.after_fn,
@@ -556,6 +557,7 @@ fn a_maintenance_run_that_ends_in_time_does_not_spoil_the_night() {
     });
     let nightly = Nightly {
         maintenance_wait: Duration::from_secs(5),
+        restart_until: None,
         ..rig.nightly(false)
     };
     let status = nightly.run().unwrap();
@@ -904,4 +906,26 @@ fn a_state_the_disk_did_not_take_holds_the_reboot_back() {
             .iter()
             .any(|c| c.first().is_some_and(|w| w == "reboot"))
     );
+}
+
+#[test]
+fn late_in_the_day_nothing_begins_that_restarts() {
+    // V-740: START is 02:00 UTC.
+    for (until, late) in [(Some("01:00"), true), (Some("06:00"), false), (None, false)] {
+        let rig = rig(|_, _| 0);
+        let mut night = rig.nightly(false);
+        night.restart_until = until.map(str::to_owned);
+        night.run().unwrap();
+        let calls = rig.calls();
+        let has = |words: &str| calls.iter().any(|c| c.join(" ") == words);
+        assert_eq!(has("updates run --only containers"), late, "{calls:?}");
+        assert_eq!(has("reboot run"), !late, "{calls:?}");
+        assert!(has("backup run"), "{calls:?}");
+        let told = rig.bench.notify.sent();
+        assert_eq!(
+            told.iter()
+                .any(|m| m.1 == "AXIOM put off the restarts of the night"),
+            late
+        );
+    }
 }

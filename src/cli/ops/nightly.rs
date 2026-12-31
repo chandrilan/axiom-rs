@@ -267,6 +267,16 @@ pub(in crate::cli) fn nightly_run(
         aio: services.config.aio_enabled(),
         skip: &skip,
         maintenance_wait: latest_start_wait(&services.config, clock),
+        restart_until: std::env::var("AXIOM_TICK_JOB")
+            .is_ok_and(|job| job == "nightly")
+            .then(|| {
+                services
+                    .config
+                    .text("NIGHTLY_LATEST_RESTART")
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("06:00")
+                    .to_owned()
+            }),
         zone: clock.zone.clone(),
         clock: &now,
         after: &after,

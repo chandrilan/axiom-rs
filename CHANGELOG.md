@@ -5,6 +5,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### Changed
+- **Nightly:** a scheduled night that is still at work after 06:00 (`NIGHTLY_LATEST_RESTART`) begins no apt updates and no reboot; they wait for the next night and an alert says so. (V-740)
 - **Backup, updates:** the start after the snapshot already uses the pulled images, so containers restart once. If the backup then fails they stay, the day's snapshots are kept and no further image is pulled until a backup succeeds. (V-741)
 
 ### Fixed

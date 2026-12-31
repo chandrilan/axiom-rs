@@ -288,6 +288,9 @@ pub struct Nightly<'a> {
     /// How long the night waits for a maintenance run that holds the
     /// maintenance lock when the night starts (V-084).
     pub maintenance_wait: Duration,
+    /// V-740: from this time of day (`HH:MM`) a scheduled night begins
+    /// nothing that restarts; `None` for a run by hand.
+    pub restart_until: Option<String>,
     pub zone: TimeZone,
     /// Seconds since the epoch, read again each time.
     pub clock: &'a dyn Fn() -> i64,
@@ -847,6 +850,24 @@ impl Nightly<'_> {
                 self.reboot_held_back();
                 continue;
             }
+            // V-740: late in the day nothing begins that restarts.
+            let late = matches!(def.name, "updates" | "reboot") && self.too_late_to_restart();
+            if late && def.name == "reboot" {
+                continue;
+            }
+            if late {
+                self.restarts_put_off();
+                let containers = ["updates", "run", "--only", "containers"];
+                self.step(
+                    &mut results,
+                    def.name,
+                    place(),
+                    &containers,
+                    base_env,
+                    def.limit,
+                );
+                continue;
+            }
             if def.name == "reboot" {
                 // The summary travels with the reboot marker and is sent
                 // after the verified restart.
@@ -889,6 +910,27 @@ impl Nightly<'_> {
             }
         }
         (results, reboot_from)
+    }
+
+    /// Whether the time for restarts is over: from `restart_until` until the
+    /// evening.
+    fn too_late_to_restart(&self) -> bool {
+        let at = |text: &str| crate::timefmt::clock_today(self.now(), &self.zone, text);
+        self.restart_until.as_deref().is_some_and(|until| {
+            let from = at(until).or_else(|| at("06:00"));
+            matches!((from, at("20:00")), (Some(from), Some(to)) if (from..to).contains(&self.now()))
+        })
+    }
+
+    fn restarts_put_off(&self) {
+        let text = "The night is too late for restarts: apt updates and a reboot wait for the next night. If a fix cannot wait, run 'axiom updates run' and 'axiom reboot run'.";
+        self.logger.warn(text);
+        self.notify.notify(
+            Level::Alert(Why::ActionNeeded("axiom updates run")),
+            "AXIOM put off the restarts of the night",
+            text,
+            None,
+        );
     }
 
     /// The message of a night that needs somebody, as an alert.

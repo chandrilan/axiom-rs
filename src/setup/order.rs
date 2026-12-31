@@ -74,6 +74,7 @@ pub(super) const GROUPS: [(&str, &[&str]); 10] = [
         "Nightly run",
         &[
             "NIGHTLY_LATEST_START",
+            "NIGHTLY_LATEST_RESTART",
             "NIGHTLY_SKIP",
             "NIGHTLY_WARN_AT",
             "NIGHTLY_RUNTIME_WARN_FACTOR",

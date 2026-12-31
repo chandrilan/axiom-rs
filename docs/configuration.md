@@ -166,6 +166,7 @@ With `/` on the Btrfs subvolume `@` AXIOM takes system snapshots by itself ([goi
 |-----|---------|-------|---------|
 | `NIGHTLY_SKIP` | empty | `snapshot`, `reboot` | steps to leave out, comma separated; backup, update and recovery cannot be switched off |
 | `NIGHTLY_LATEST_START` | 05:00 | – | after this the run no longer waits for another maintenance run |
+| `NIGHTLY_LATEST_RESTART` | 06:00 | – | a scheduled night begins no apt updates and no reboot from this time until 20:00; the backup and containers run, an alert says it |
 | `NIGHTLY_WARN_AT` | 08:00 | – | a run started before and still active is reported by the monitor; there is no hard stop |
 | `NIGHTLY_RUNTIME_WARN_FACTOR` | 3 | 2–10 | the monitor alerts about a run that takes this many times as long as usual … |
 | `NIGHTLY_RUNTIME_WARN_MARGIN_MINUTES` | 120 | 10–720 | … plus this; while `borg` is still reading only after 30 minutes of standstill or 12 hours |

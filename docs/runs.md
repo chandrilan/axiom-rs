@@ -67,6 +67,8 @@ flowchart TD
 | `updates` | 12 h | always | see [Updates](#updates) |
 | `reboot` | 3 h | always, restarts only if needed | alert |
 
+A scheduled night begins nothing that restarts after `NIGHTLY_LATEST_RESTART` (06:00): no apt updates, no reboot, until the next night.
+
 While a full repository check runs, the steps that need the repository are **postponed** to the next night, not failed.
 
 **The message.** One per night. A good night waits for the offsite copy (10 minutes, up to 3 hours while a pull runs). A failed night is an alert at once. If a restart is pending, the boot recovery sends the summary afterwards.
