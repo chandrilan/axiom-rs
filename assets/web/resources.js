@@ -756,26 +756,37 @@ AX.on('resources', () => { paint(); load() });
 $('resrank').addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if (!b) return; chosen = chosen === b.dataset.r ? '' : b.dataset.r; paint(); address() });
 $('resrange').addEventListener('click', () => { load(); address(); if (AX.fine()) AX.looking() });
 for (const id of ['rescharts', 'bigbody']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-help]'); if (b) { if (!asked.delete(b.dataset.help)) asked.add(b.dataset.help); paint() } });
+// Shows the details of an area, or else one chart, as a page of its own.
+const enlarge = (name, id) => {
+  detail = name;
+  const area = areas_of().find(a => a[0] === detail);
+  big = area ? [...area[1], ...area[2]] : [id];
+  $('bigview').classList.toggle('details', !!area);
+  paint(); $('resw').scrollIntoView();
+  // On a phone one chart takes the whole screen, without the bars of the browser.
+  if (!area && matchMedia('(max-width:860px),(pointer:coarse)').matches) $('bigview').requestFullscreen?.().then(() => { filled = true }).catch(() => {});
+};
+// Where one was in all charts, and in the details a chart was enlarged from.
+let left = 0, from = null;
 $('rescharts').addEventListener('click', e => {
   const b = e.target.closest('button[data-big], button[data-detail], button[data-every]'); if (!b) return;
   if (b.dataset.every !== undefined) { every_chart = !every_chart; paint(); return }
-  detail = b.dataset.detail || '';
-  const area = areas_of().find(a => a[0] === detail);
-  big = area ? [...area[1], ...area[2]] : [b.dataset.big];
-  $('bigview').classList.toggle('details', !!area);
-  left = scrollY; paint(); $('resw').scrollIntoView();
-  // On a phone one chart takes the whole screen, without the bars of the browser.
-  if (!area && matchMedia('(max-width:860px),(pointer:coarse)').matches) $('bigview').requestFullscreen?.().then(() => { filled = true }).catch(() => {});
+  left = scrollY; from = null; enlarge(b.dataset.detail || '', b.dataset.big);
 });
-// Drawn anew at the new size; leaving full screen goes back to all charts.
+// Drawn anew at the new size; leaving full screen goes one step back.
 let filled = false;
 document.addEventListener('fullscreenchange', () => {
   if (document.fullscreenElement === $('bigview')) paint();
   else if (filled) { filled = false; shut() }
+  else paint();
 });
-// Back to all charts, at the place where one left them.
-let left = 0;
-const shut = () => { if (!big.length) return; if (document.fullscreenElement === $('bigview')) { filled = false; document.exitFullscreen() } big = []; detail = ''; put('bigbody'); paint(); scrollTo(0, left) };
+// One step back, at the place where one left: to the details, or to all charts.
+const shut = () => {
+  if (!big.length) return;
+  if (document.fullscreenElement === $('bigview')) { filled = false; document.exitFullscreen() }
+  if (from) { const { name, at } = from; from = null; enlarge(name); scrollTo(0, at); return }
+  big = []; detail = ''; put('bigbody'); paint(); scrollTo(0, left);
+};
 try { $('scale').value = localStorage.getItem('axiom-scale') === 'full' ? 'full' : 'fit' } catch { $('scale').value = 'fit' }
 $('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value); paint() });
 try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'on' ? 'on' : 'off' } catch { $('peaks').value = 'off' }
@@ -783,9 +794,14 @@ $('peaks').addEventListener('change', e => { keep('axiom-peaks', e.target.value)
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
 for (const id of ['rescharts', 'bigbody']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-way]'); if (b) { way = b.dataset.way; paint() } });
 $('bigshut').addEventListener('click', shut);
-document.querySelector('header a[href="#resources"]')?.addEventListener('click', shut);
+document.querySelector('header a[href="#resources"]')?.addEventListener('click', () => { from = null; shut() });
 addEventListener('keydown', e => { if (!held && e.key === 'Escape' && AX.ui.view() === 'resources') shut() });
-$('bigbody').addEventListener('click', e => { if (e.target.closest('button[data-big]')) shut() });
+// "⛶" in the details enlarges that chart, on an enlarged one it goes back.
+$('bigbody').addEventListener('click', e => {
+  const b = e.target.closest('button[data-big]'); if (!b) return;
+  if (!detail) return shut();
+  from = { name: detail, at: scrollY }; enlarge('', b.dataset.big);
+});
 // A finger beside the charts takes the list away.
 addEventListener('pointerdown', e => { if (pointed && !e.target.closest?.('.rchart, .rall')) { pointed = ''; point(null) } });
 // A click or tap beside the charts and the list closes it, and so does Escape.

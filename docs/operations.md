@@ -394,6 +394,7 @@ Known, not solved, and accepted for now.
 
 ## Common problems
 
+- **"⛶" under "Details" closed the view instead of enlarging the chart (up to 0.59.0):** fixed; the page check now clicks through "Details", "⛶" and "Back".
 - **Curves with holes of a minute or two while the server ran (up to 0.57.0):** a measurement that came late left a minute without a value; since then one such minute is filled, and `axiom.log` says `resources: … minute(s) without a measurement` with the seconds since the one before.
 - **An upload in the home network looks like internet traffic far above the line (up to 0.57.0):** "Network to the outside" held both; there are now two cards, and the global IPv6 prefixes on the server's links count as home network (`nft list set inet axiom_count own6`).
 

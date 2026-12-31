@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+- **Web:** "⛶" on a chart under "Details" enlarges it instead of going back to all charts; from there one step back returns to the details.
+
 ## 0.59.0 (2026-12-31)
 
 ### Before the update

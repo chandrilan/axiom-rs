@@ -32,6 +32,20 @@
           if ([...range.getClientRects()].some(line => lies(line, own.getBoundingClientRect()))) bad.push(`"${button.textContent}" lies over the explanation: ${name}`);
         }
       }
+      // "⛶" in "Details" enlarges that chart, "Back" returns step by step.
+      doc.querySelector('#rescharts [data-every]')?.click();
+      const big = doc.querySelector('#bigview'), shown = () => big.hidden ? 0 : big.querySelectorAll('.res').length;
+      // Full screen needs a real press; without one Chrome complains.
+      big.requestFullscreen = null;
+      for (const name of [...doc.querySelectorAll('#rescharts [data-detail]')].map(b => b.dataset.detail)) {
+        doc.querySelector(`#rescharts [data-detail="${name}"]`).click();
+        const all = shown();
+        big.querySelector('[data-big]')?.click();
+        if (shown() !== 1) bad.push(`"⛶" in the details does not enlarge: ${name}`);
+        doc.querySelector('#bigshut').click();
+        if (all > 1 && shown() !== all) bad.push(`"Back" does not return to the details: ${name}`);
+        if (!big.hidden) doc.querySelector('#bigshut').click();
+      }
     }
     const wide = doc.documentElement.scrollWidth - doc.documentElement.clientWidth;
     if (wide > 1) bad.push(`the page scrolls sideways by ${wide} px`);
