@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-706.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-708.
 
 ## Open wishes (operator, 2026-12-30/31)
 
@@ -21,12 +21,9 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-697 | New | Notify / Web | A weekly report as a message, with what the page of the last seven days shows. | Carried over from the removed web concept (V-692). The nightly and monthly reports may be enough. Operator 2026-12-31: no need. | rejected |
 | V-698 | Change | Web | On "Traffic" the three folded tables that 0.53.0 added (by service, per day and month, how busy the line was) become one fold "Volume" with a choice of the view. | Operator 2026-12-31 asked whether the pages are overloaded by now. The part about the two container charts is done; about the tables the operator is not sure yet. | open |
-| V-699 | New | Web | A scenario runs the live feed in its systemd sandbox and fails when a source reads nothing that the minute measurement sees (network, disks, containers). | Incident 2026-12-31: the sandbox hid the network card and the views showed 0 without any error. The unit tests read files and cannot see a sandbox. Operator 2026-12-31: probably not needed, it was noticed. | rejected |
 | V-701 | Removal | Web | Take out the table "How busy the line was" (V-678) with its monthly counts. | Self-review 2026-12-31: seldom looked at, and the line in the network chart already shows the limit. | open |
-| V-704 | Change | Web | Keep only received and sent of each container and add them up when shown, instead of a third series `c.net`. | Self-review 2026-12-31: V-677 and V-673 added three series per container and minute. Old days keep `c.net`. Operator 2026-12-31: only without a drawback. There is one: old days hold only `c.net`, so the page would need both ways of reading; it saves one of nine series. | rejected |
-| V-700 | New | Web / Network | In "Network of the containers" under "Outside only", one area "The server itself and the rest": what the server exchanged with the outside minus the containers. Per systemd service it can be counted too (rules of the counting table matching the cgroup of each service); single processes cannot. | Operator 2026-12-31 asked whether programs of the host show in the split; today only containers do. Operator 2026-12-31: no; counted only per service it is half a solution. | rejected |
+| V-707 | New | Web | Show the city of an address in "Security", read on the server from a city database (the one CrowdSec already keeps, or a free list fetched monthly); no address is sent to anybody. | Operator 2026-12-31: wants to see the city. Cities of data centres are often wrong; reading the database needs a small reader of its format. | open |
 
 ## Rejected
 
@@ -62,3 +59,7 @@ What no row below says. Delete an entry when it is done or decided.
 | V-062 | Backup | No emergency prune before a new archive. | the order stays: prune first, then create |
 | V-355 | Backup / Web | The largest new or changed files per service of the last night, from `borg diff`. | 2026-12-23: privacy, file names do not belong into the cockpit |
 | V-374 | Tests | Rehearse the total loss: a scenario that deletes everything and brings it back from the Borg repository alone. | 2026-12-24: not the job of AXIOM |
+| V-697 | Notify / Web | A weekly report as a message, with what the page of the last seven days shows. | Carried over from the removed web concept (V-692). The nightly and monthly reports may be enough. Operator 2026-12-31: no need. |
+| V-699 | Web | A scenario runs the live feed in its systemd sandbox and fails when a source reads nothing that the minute measurement sees (network, disks, containers). | Incident 2026-12-31: the sandbox hid the network card and the views showed 0 without any error. The unit tests read files and cannot see a sandbox. Operator 2026-12-31: probably not needed, it was noticed. |
+| V-704 | Web | Keep only received and sent of each container and add them up when shown, instead of a third series `c.net`. | Self-review 2026-12-31: V-677 and V-673 added three series per container and minute. Old days keep `c.net`. Operator 2026-12-31: only without a drawback. There is one: old days hold only `c.net`, so the page would need both ways of reading; it saves one of nine series. |
+| V-700 | Web / Network | In "Network of the containers" under "Outside only", one area "The server itself and the rest": what the server exchanged with the outside minus the containers. Per systemd service it can be counted too (rules of the counting table matching the cgroup of each service); single processes cannot. | Operator 2026-12-31 asked whether programs of the host show in the split; today only containers do. Operator 2026-12-31: no; counted only per service it is half a solution. |

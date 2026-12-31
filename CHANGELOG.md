@@ -11,7 +11,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Changed
 
 - **Cockpit:** an action that needs a fresh unlock leads straight to it and runs when you are back, without a second click (V-705).
-- **Cockpit:** every address CrowdSec knows stands once: the blocked ones in the list, the others in the fold below (V-703).
+- **Cockpit:** "Security" shows one dense table of everything blocked or noticed, by CrowdSec, the login service and Nextcloud: blocked first, with origin, reason, requests, times and the button to unblock; a tap on an address shows what it asked (V-703, V-706).
 - **Cockpit:** what a container exchanged with the outside is no longer counted; the counting table is made anew (V-702).
 
 ### Fixed

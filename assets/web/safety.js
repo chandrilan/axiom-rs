@@ -47,58 +47,76 @@ document.addEventListener('click', async e => {
   ask();
 });
 
-// ---- CrowdSec
+// ---- blocked and noticed (V-706): one dense table of what CrowdSec, the login
+// service and Nextcloud hold against somebody, the blocked ones first.
 const WHYS = { 'ssh-bf': 'guessed SSH passwords', 'ssh-slow-bf': 'guessed SSH passwords slowly', 'http-probing': 'tried many paths', 'http-crawl-non_statics': 'read the pages like a robot', 'http-sensitive-files': 'looked for secret files', 'http-bad-user-agent': 'a known bad program', 'http-path-traversal-probing': 'tried to leave the web folder', 'http-cve-probing': 'tried known holes', 'iptables-scan-multi_ports': 'scanned the ports' };
-const why = x => { const k = x.split('/').pop(); return !AX.tech && WHYS[k] ? tr(WHYS[k]) : x };
-const crowd = S => {
-  const B = S.bans, n = sum(S.banned, x => x[2]);
-  text('ch', !B ? tr('CrowdSec does not answer') : B.length === 1 ? tr('One address is blocked') : tr`${num(B.length)} addresses are blocked`);
-  text('ccap', B ? tr`${num(n)} decisions of its own in 30 days. The shared list of the community is not counted.` : tr('Without the program cscli on the server there is nothing to show.'));
-};
-// ---- what CrowdSec noticed (V-681): [address, country, network, alerts,
-// events, first, last, blocked until, [[reason, count]], paths, programs, names]
-let by = 'reason';
-const open = new Set();
-const noticed = S => {
-  const L = S.noticed || [];
-  $('csw').hidden = !S.noticed;
-  text('cscap', L.length ? tr`${num(L.length)} addresses in 30 days, the latest first.` : tr('Nothing noticed in 30 days.'));
-  const counts = new Map(), add = (key, n) => key && counts.set(key, (counts.get(key) || 0) + n);
-  for (const a of L) { if (by === 'reason') for (const [r, n] of a[8]) add(why(r), n); else add(by === 'country' ? from(a[1]) : a[2], 1) }
-  put('csby', [['reason', 'Reason'], ['country', 'Country'], ['network', 'Network']].map(([k, x]) => h('button', { 'data-csby': k, 'data-k': 'cs:' + k, 'aria-pressed': String(by === k) }, x)));
-  put('cssum', [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([key, n]) => h('li', {}, h('span', {}, raw(key)), h('b', {}, num(n)))));
-  const line = (name, list) => list.length > 0 && h('p', {}, h('small', {}, tr(name) + ': '), h('small', {}, raw(list.join(', '))));
-  // Every address once (V-703): the blocked ones in the open list, the rest
-  // in the fold below.
-  const bans = new Map((S.bans || []).map(b => [b[0], b])), known = new Map(L.map(a => [a[0], a]));
-  const row = (ip, a, ban) => {
-    const c = a ? a[1] : ban[6], reasons = a ? a[8].map(r => why(r[0])).join(', ') : why(ban[1]), until = ban ? ban[3] : 0;
-    const fold = h('details', { 'data-cs': ip }, h('summary', {}, h('b', {}, raw(ip)), raw(' ' + [from(c), reasons].filter(Boolean).join(', ')), ban && h('span', { class: 'new' }, ' ' + tr`until ${stamp(until)}`)),
-      a ? [h('p', {}, h('small', {}, (a[5] < a[6] ? tr`first ${stamp(a[5])}, last ${stamp(a[6])}` : stamp(a[6])) + '. ' + tr`${num(a[4])} requests, reported ${num(a[3])} times.`)), line('Network', a[2] ? [a[2]] : []), line('Asked for', a[9]), line('Names', a[11]), line('Program', a[10])] : h('p', {}, h('small', {}, tr`since ${stamp(ban[2])}, until ${stamp(until)}`)),
-      ban && lift('unban', ip, ip));
-    fold.open = open.has(ip);
-    return h('li', {}, fold);
-  };
-  put('clist', [...bans.values()].slice(0, 50).map(b => row(b[0], known.get(b[0]), b)));
-  put('cslist', L.filter(a => !bans.has(a[0])).slice(0, 100).map(a => row(a[0], a)));
-};
-document.addEventListener('toggle', e => { const ip = e.target.dataset?.cs; if (ip) e.target.open ? open.add(ip) : open.delete(ip) }, true);
-document.addEventListener('click', e => { const b = e.target.closest?.('[data-csby]'); if (b) { by = b.dataset.csby; noticed(AX.ui.data().safety) } });
+const why = x => { const k = x.split('/').pop(); return !AX.tech && WHYS[k] ? tr(WHYS[k]) : k };
 // Lifts a block; wish.js asks back and sends it.
 const lift = (what, key, name) => AX.ui.data().gate && h('button', { 'data-act': what, 'data-key': key, 'data-name': name, 'data-k': what + ':' + key }, tr('Unblock'));
-
-// ---- Nextcloud's count of failed tries (V-681): [address, tries, country]
-const cloud = S => {
-  const L = S.nextcloud; $('ncw').hidden = !L?.length; if (!L?.length) return;
-  put('nclist', L.map(([ip, n, c]) => h('li', {}, h('span', {}, h('b', {}, raw(ip)), h('small', {}, from(c))), h('small', {}, tr`${num(n)} tries`), lift('ncreset', ip, ip))));
+// One entry for each address or user. From S:
+// bans [ip, why, since, until, kind, events, country]; noticed [ip, country,
+// network, alerts, events, first, last, until, [[reason, count]], paths,
+// programs, names]; blocked [kind, id, who, expires, source, reason, country];
+// nextcloud [ip, tries, country].
+const entries = S => {
+  const all = new Map();
+  const of = key => all.get(key) || all.set(key, { key, c: '', net: '', by: [], why: new Set(), n: 0, last: 0, more: [] }).get(key);
+  for (const [ip, c, net, alerts, events, first, last, , reasons, paths, programs, hosts] of S.noticed || []) {
+    const e = of(ip); Object.assign(e, { c, net, n: events, last });
+    for (const [r] of reasons) e.why.add(why(r));
+    e.more.push(['Asked for', paths.join('  ')], ['Names', hosts.join(', ')], ['Program', programs.join(', ')], ['Reported', tr`${num(alerts)} times, first ${stamp(first)}`]);
+  }
+  for (const [ip, reason, since, until, , events, c] of S.bans || []) {
+    const e = of(ip); e.c ||= c; e.n ||= events; e.last ||= since; e.why.add(why(reason));
+    e.by.push({ who: 'CrowdSec', since, until: stamp(until), act: ['unban', ip] });
+  }
+  for (const [kind, id, who, expires, source, reason, c] of S.blocked || []) {
+    const e = of(who); e.c ||= kind === 'ip' ? c : ''; e.user = kind === 'user'; e.why.add(reason || source);
+    e.by.push({ who: 'Login service', until: expires === 'never' ? tr('for good') : expires, act: ['unblock', kind + ':' + id] });
+  }
+  for (const [ip, tries, c] of S.nextcloud || []) {
+    const e = of(ip); e.c ||= c; e.why.add(tr`${num(tries)} tries`);
+    e.by.push({ who: 'Nextcloud', until: '', act: ['ncreset', ip] });
+  }
+  return [...all.values()].sort((a, b) => !a.by.length - !b.by.length || b.last - a.last);
 };
-
-// ---- blocks of the login service (V-684): [kind, id, who, expires, source, reason, country]
-const blocks = S => {
-  const L = S.blocked; $('auw').hidden = !L; if (!L) return;
-  text('auh', L.length === 1 ? tr('The login service blocks one') : tr`The login service blocks ${num(L.length)}`);
-  put('aulist', L.map(([kind, id, who, expires, source, reason, c]) => h('li', {}, h('span', {}, h('b', {}, raw(who)), h('small', {}, raw([tr(kind === 'ip' ? 'Address' : 'User'), kind === 'ip' && from(c), reason || source].filter(Boolean).join(', ')))), h('small', {}, expires === 'never' ? tr('for good') : tr`until ${expires}`), lift('unblock', kind + ':' + id, who))));
+let only = 'all', by = 'reason', every = false;
+const open = new Set();
+const HEAD = ['Address or user', 'From', 'Blocked by', 'Why', 'Requests', 'Last seen', 'Until', ''];
+const locks = S => {
+  const L = entries(S), blocked = L.filter(e => e.by.length);
+  text('ch', blocked.length === 1 ? tr('One is blocked') : blocked.length ? tr`${num(blocked.length)} are blocked` : tr('Nobody is blocked'));
+  text('ccap', (S.bans ? '' : tr('CrowdSec does not answer') + '. ') + tr`${num(L.length)} noticed in 30 days. Tap an address for what it asked. The shared list of the community is not counted.`);
+  put('csfilter', [['all', 'All'], ['blocked', 'Blocked']].map(([k, x]) => h('button', { 'data-only': k, 'data-k': 'on:' + k, 'aria-pressed': String(only === k) }, x)));
+  const shown = only === 'blocked' ? blocked : L;
+  put('cshead', h('tr', {}, HEAD.map(x => h('th', {}, x ? tr(x) : ''))));
+  put('cslist', shown.length ? shown.slice(0, every ? 500 : 25).map(e => {
+    const is = open.has(e.key), reasons = [...e.why].join(', ');
+    return [h('tr', { class: e.by.length ? 'held' : '' },
+      h('td', {}, e.more.length ? h('button', { 'data-cs': e.key, 'data-k': 'ip:' + e.key, 'aria-expanded': String(is) }, raw(e.key)) : raw(e.key), e.user && h('small', {}, ' ' + tr('User'))),
+      h('td', {}, raw(from(e.c)), e.net && h('small', {}, raw(' ' + e.net))),
+      h('td', {}, e.by.length ? e.by.map(b => h('div', {}, tr(b.who))) : '–'),
+      h('td', { class: 'why', title: reasons }, raw(reasons)),
+      h('td', {}, e.n ? num(e.n) : ''),
+      h('td', {}, e.last ? stamp(e.last) : ''),
+      h('td', {}, e.by.map(b => h('div', {}, b.until))),
+      h('td', {}, e.by.map(b => h('div', {}, lift(b.act[0], b.act[1], e.key))))),
+      is && h('tr', { class: 'more' }, h('td', { colspan: String(HEAD.length) }, e.more.filter(m => m[1]).map(([name, x]) => h('div', {}, h('small', {}, tr(name) + ': '), raw(x)))))];
+  }) : h('tr', {}, h('td', { colspan: String(HEAD.length) }, tr('Nothing to show.'))));
+  put('csall', shown.length > 25 && h('button', { class: 'rmore', 'data-every': '', 'data-k': 'csall' }, every ? tr('Fewer') : tr`All (${shown.length})`));
+  const counts = new Map(), add = (key, n) => key && counts.set(key, (counts.get(key) || 0) + n);
+  for (const a of S.noticed || []) { if (by === 'reason') for (const [r, n] of a[8]) add(why(r), n); else add(by === 'country' ? from(a[1]) : a[2], 1) }
+  $('csw').hidden = !counts.size;
+  put('csby', [['reason', 'Reason'], ['country', 'Country'], ['network', 'Network']].map(([k, x]) => h('button', { 'data-csby': k, 'data-k': 'cs:' + k, 'aria-pressed': String(by === k) }, x)));
+  put('cssum', [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([key, n]) => h('li', {}, h('span', {}, raw(key)), h('b', {}, num(n)))));
 };
+$('security').addEventListener('click', e => {
+  const b = e.target.closest?.('[data-cs],[data-csby],[data-only],[data-every]'); if (!b) return;
+  const d = b.dataset;
+  if (d.cs !== undefined) { if (!open.delete(d.cs)) open.add(d.cs) }
+  else if (d.csby) by = d.csby; else if (d.only) { only = d.only; every = false } else every = !every;
+  locks(AX.ui.data().safety);
+});
 
 // ---- SSH
 const ssh = S => {
@@ -119,5 +137,5 @@ const service = S => {
   put('lslist', L.rows.length ? L.rows.map(([at, right, user, how, ip, c]) => h('li', {}, h('span', {}, h('b', {}, raw(user)), h('small', {}, raw(place(ip, c)))), h('span', { class: right ? '' : 'new' }, tr(right ? 'right' : 'wrong') + ' ' + tr(HOW[how] || how), h('small', {}, at ? stamp(at) : '')))) : h('li', {}, 'No try yet.'));
 };
 
-AX.on('security', D => { const S = D.safety; ports(S); crowd(S); noticed(S); blocks(S); cloud(S); ssh(S); service(S); browsers(); ask() });
+AX.on('security', D => { const S = D.safety; ports(S); locks(S); ssh(S); service(S); browsers(); ask() });
 }
