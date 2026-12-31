@@ -113,8 +113,13 @@ impl Schedule<'_> {
             out.push(' ');
             out.push_str(&state.result);
         }
+        // Named only where it was not the slot itself.
         if let Some(start) = state.start {
-            let _ = write!(out, ", started {}", self.stamp(start));
+            let start = self.stamp(start);
+            let slot = state.slot.as_deref().map(|slot| slot.replace('T', " "));
+            if slot.is_none_or(|slot| !slot.starts_with(&start)) {
+                let _ = write!(out, ", started {start}");
+            }
         }
         out
     }
@@ -252,8 +257,8 @@ impl Schedule<'_> {
         text(
             out,
             &format!(
-                "{:<15} {:<30} {:<26} {}",
-                "JOB", "SCHEDULE", "NEXT", "LAST SLOT"
+                "{:<15} {:<30} {:<11} {:<26} {}",
+                "JOB", "SCHEDULE", "MAINTENANCE", "NEXT", "LAST SLOT"
             ),
         );
         for job in config.jobs.iter().filter(|job| job.script.is_none()) {
@@ -265,7 +270,6 @@ impl Schedule<'_> {
             text(out, &self.row(job, &state));
         }
         self.scripts(&config, &state, out);
-        Self::rules(&config, out);
         match Status::read(self.paths) {
             Some(status) => text(
                 out,
@@ -284,31 +288,6 @@ impl Schedule<'_> {
         Ok(())
     }
 
-    /// V-738: which job waits for maintenance. Every other fact is the same
-    /// for all: what is put off or cut off by a restart is started again.
-    fn rules(config: &Config, out: &mut dyn Write) {
-        use crate::tick::conf::Beside;
-        text(out, "");
-        for (kind, label) in [
-            (Beside::Runs, "beside maintenance"),
-            (Beside::Waits, "wait for maintenance"),
-            (Beside::Excludes, "keep maintenance out"),
-            (Beside::Own, "own rule (docs)"),
-        ] {
-            let names: Vec<&str> = config
-                .jobs
-                .iter()
-                .filter(|job| {
-                    (job.relevant || job.expr_text != job.default_expr) && job.beside == kind
-                })
-                .map(|job| job.name.as_str())
-                .collect();
-            if !names.is_empty() {
-                text(out, &format!("{label}: {}", names.join(", ")));
-            }
-        }
-    }
-
     fn row(&self, job: &Job, state: &State) -> String {
         let entry = state.job(&job.name);
         let moved = Once::read(self.paths).job(&job.name).at;
@@ -319,9 +298,10 @@ impl Schedule<'_> {
             )
         });
         format!(
-            "{:<15} {:<30} {:<26} {}",
+            "{:<15} {:<30} {:<11} {:<26} {}",
             job.name,
             job.expr_text,
+            job.beside.word(),
             next,
             self.last_text(&entry)
         )

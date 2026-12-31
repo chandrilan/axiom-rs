@@ -47,12 +47,36 @@ pub enum Beside {
     Own,
 }
 
+impl Beside {
+    /// The column `MAINTENANCE` of `axiom schedule` (V-744).
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Runs => "runs",
+            Self::Waits => "waits",
+            Self::Excludes => "blocks",
+            Self::Own => "is it",
+        }
+    }
+}
+
+/// The exception of the start check: these wait, but look themselves. An
+/// unfinished run counts as maintenance for everybody else and is exactly
+/// what they have to repair.
+#[must_use]
+pub fn looks_itself(name: &str) -> bool {
+    matches!(name, "recovery-check" | "btrfs-rejoin")
+}
+
 /// How a job of AXIOM stands to maintenance.
 #[must_use]
 pub fn beside(name: &str) -> Beside {
     match name {
-        "web" | "web-space" | "storage-scrub" | "storage-balance" | "storage-pull" => Beside::Runs,
-        "storage-defrag" | "storage-tidy" | "storage-apt" => Beside::Waits,
+        "web" | "web-space" | "storage-scrub" | "storage-balance" | "storage-pull"
+        | "borg-check" => Beside::Runs,
+        "storage-defrag" | "storage-tidy" | "storage-apt" | "recovery-check" | "btrfs-rejoin" => {
+            Beside::Waits
+        }
         _ => Beside::Own,
     }
 }

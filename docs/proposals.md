@@ -21,7 +21,6 @@ What no row below says. Delete an entry when it is done or decided.
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. | open |
-| V-744 | Change | Schedule | `axiom schedule` shows the rule in a column `MAINTENANCE` of the table (`runs`, `waits`, `blocks`; the night: `is it`) instead of lists below it, and `LAST SLOT` without the second copy of the time. `own rule` goes: `recovery-check` and `btrfs-rejoin` are declared `waits`, `borg-check` `runs`, and their code is checked against that. | Operator 2026-12-31: the lists below are not good, and too many jobs have a rule of their own. | open |
 
 ## Rejected
 

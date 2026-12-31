@@ -4,6 +4,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.60.2 (2026-12-31)
+
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Schedule:** `axiom schedule` shows in a column `MAINTENANCE` whether a job runs beside it, waits, blocks it or is it, instead of lists below; `LAST SLOT` names the start only where it differs from the slot. Only the nightly run keeps a rule of its own. (V-744)
+
 ### Fixed
 - **Setup:** a deleted `NIGHTLY_LATEST_START` is not added again. (V-738)
 

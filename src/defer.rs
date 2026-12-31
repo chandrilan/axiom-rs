@@ -92,7 +92,7 @@ pub fn gate_command(paths: &Paths, words: &[&str]) -> Option<(String, String)> {
     let job = config.jobs.iter().find(|job| {
         job.script.is_none() && (job.relevant || job.expr_text != "off") && job.command == words
     })?;
-    if job.beside != Beside::Waits {
+    if job.beside != Beside::Waits || crate::tick::conf::looks_itself(&job.name) {
         return None;
     }
     let locks = Locks::open(paths.lock_dir()).ok()?;
@@ -214,6 +214,11 @@ mod tests {
         assert!(gate_command(paths, &["storage", "scrub"]).is_none());
         drop(held);
         assert!(gate_command(paths, &words).is_none());
+        // V-744: the recovery is not held back by what it has to repair.
+        bench.write("etc/axiom/config.toml", "ROLES = [\"service-node\"]\n");
+        let held = locks.maintenance().unwrap();
+        assert!(gate_command(paths, &["boot", "recover"]).is_none());
+        drop(held);
         assert!(matches!(
             gate(paths, &locks, Beside::Excludes).unwrap(),
             Start::Go(Some(_))

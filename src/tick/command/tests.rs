@@ -105,50 +105,40 @@ fn the_overview_lists_all_jobs_with_their_next_run() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
         lines[0],
-        "JOB             SCHEDULE                       NEXT                       LAST SLOT"
+        "JOB             SCHEDULE                       MAINTENANCE NEXT                       LAST SLOT"
     );
     assert_eq!(
         lines[1],
-        "nightly         03:00                          tomorrow 03:00             none"
+        "nightly         03:00                          is it       tomorrow 03:00             none"
     );
     assert_eq!(
         lines[2],
-        "recovery-check  every 10m at :03               in 3 min                   none"
+        "recovery-check  every 10m at :03               waits       in 3 min                   none"
     );
     assert_eq!(
         lines[3],
-        "borg-check      sun 06:00                      2026-12-13 (Sun) 06:00     none"
+        "borg-check      sun 06:00                      runs        2026-12-13 (Sun) 06:00     none"
     );
     assert_eq!(
         lines[4],
-        "storage-scrub   day 1 06:00                    2027-01-01 (Fri) 06:00     none"
+        "storage-scrub   day 1 06:00                    runs        2027-01-01 (Fri) 06:00     none"
     );
     assert_eq!(
         lines[5],
-        "storage-defrag  day 15 04:30 jan,apr,jul,oct   2027-01-15 (Fri) 04:30     none"
+        "storage-defrag  day 15 04:30 jan,apr,jul,oct   waits       2027-01-15 (Fri) 04:30     none"
     );
     assert_eq!(
         lines[6],
-        "storage-tidy    sun 01:30                      2026-12-13 (Sun) 01:30     none"
+        "storage-tidy    sun 01:30                      waits       2026-12-13 (Sun) 01:30     none"
     );
     assert_eq!(
         lines[7],
-        "storage-balance every 10m at :04               in 4 min                   none"
-    );
-    // V-738: each job's rule, then the tick.
-    assert_eq!(lines[8], "");
-    assert_eq!(
-        &lines[9..12],
-        [
-            "beside maintenance: storage-scrub, storage-balance",
-            "wait for maintenance: storage-defrag, storage-tidy",
-            "own rule (docs): nightly, recovery-check, borg-check",
-        ]
+        "storage-balance every 10m at :04               runs        in 4 min                   none"
     );
     assert!(
-        lines[12].starts_with("tick: no run recorded since the boot"),
+        lines[8].starts_with("tick: no run recorded since the boot"),
         "{}",
-        lines[12]
+        lines[8]
     );
 }
 
@@ -170,11 +160,11 @@ fn the_overview_shows_the_last_slot_pauses_and_the_tick_status() {
     );
     let out = rig.ok(&[]);
     assert!(
-        out.contains("nightly         03:00                          tomorrow 03:00             2026-12-10T03:00 started, started 2026-12-10 03:00\n"),
+        out.contains("nightly         03:00                          is it       tomorrow 03:00             2026-12-10T03:00 started\n"),
         "{out}"
     );
     assert!(
-        out.contains("borg-check      sun 06:00                      paused until 2026-12-10 11:30 2026-12-10T10:25 missed, started 2026-12-10 10:25\n"),
+        out.contains("borg-check      sun 06:00                      runs        paused until 2026-12-10 11:30 2026-12-10T10:25 missed\n"),
         "{out}"
     );
     assert!(
