@@ -69,7 +69,7 @@ jobs:
           last=$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // ""')
           scripts/release-notes.sh "$VERSION" "${last#v}" > notes.md
       - name: Tools
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-nextest,cargo-deny
       - name: make check
