@@ -19,7 +19,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-736 | Change | CI / Web | The page check presses every button of every view once, in desktop and phone width, and fails when a script throws or a press leads somewhere it should not (first: what a button opens, "Back" closes again). | Incident 2026-12-31: "⛶" under "Details" closed the view; no check ever pressed it. So far only this one path is clicked. | open |
 
 ## Rejected
 

@@ -1,19 +1,51 @@
 'use strict';
-// V-733: opens a view in the width of a phone, in German, and says what is
-// wrong with it in the attribute `data-probe` of its own page.
+// Opens a view and says what is wrong with it in the attribute `data-probe` of
+// its own page: in the width of a phone and in German how it looks (V-733),
+// with `press=WIDTH` what its buttons do (V-736).
 (() => {
-  const view = new URLSearchParams(location.search).get('view');
+  const asked = new URLSearchParams(location.search), view = asked.get('view'), press = +asked.get('press');
+  localStorage.clear();
   localStorage.setItem('axiom-lang', 'de');
   const frame = document.createElement('iframe');
-  frame.width = 390; frame.height = 844;
+  frame.width = press || 390; frame.height = 844;
   frame.src = `index.html#${view}`;
   document.body.append(frame);
   const wait = ms => new Promise(done => setTimeout(done, ms));
   const lies = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom - 3 && a.bottom > b.top + 3;
+  // What a button can open over the view, and the button that closes it again.
+  const OVER = [['#logdlg[open]', '#logshut'], ['#bigview:not([hidden])', '#bigshut'], ['#follow.wide', '#lvwide']];
+  const clicks = async (doc, bad) => {
+    const win = frame.contentWindow, seen = new Set();
+    // A click made by a script may not do these; and no question is answered.
+    win.Element.prototype.requestFullscreen = () => Promise.resolve();
+    if (win.navigator.clipboard) win.navigator.clipboard.writeText = () => Promise.resolve();
+    win.confirm = () => false;
+    const key = b => b.dataset.k || b.id || `${b.closest('[id]')?.id}:${b.textContent}`;
+    const can = b => !b.disabled && b.checkVisibility() && !seen.has(key(b));
+    let closing = 0;
+    for (let n = 0; ; n++) {
+      if (n === 1000) { bad.push('more than 1000 presses: not every button was tried'); break }
+      if (frame.contentWindow !== win || !win.location.pathname.endsWith('/index.html')) { bad.push(`a button left the page: ${[...seen].at(-1)}`); break }
+      if (win.location.hash.split('/')[0] !== `#${view}`) { win.location.hash = view; await wait(50) }
+      const over = OVER.find(([open]) => doc.querySelector(open));
+      const close = over && doc.querySelector(over[1]);
+      const next = [...(over ? doc.querySelector(over[0]) : doc).querySelectorAll('button')].find(b => b !== close && can(b));
+      if (next) { seen.add(key(next)); next.click() }
+      else if (!over) break;
+      else if (++closing > 30) { bad.push(`"${close.textContent}" does not close what was opened: ${over[0]}`); break }
+      else close.click();
+      if (!over) closing = 0;
+      await wait(10);
+    }
+    if (view === 'resources' && seen.size < 20) bad.push(`only ${seen.size} buttons were pressed`);
+  };
   const look = async () => {
     await wait(3000);
     const doc = frame.contentDocument, bad = [];
-    if (view === 'resources') {
+    // On a busy machine the charts can take longer than that.
+    for (let i = 0; view === 'resources' && i < 30 && !doc.querySelector('#rescharts .res'); i++) await wait(100);
+    if (press) await clicks(doc, bad);
+    else if (view === 'resources') {
       doc.querySelector('#rescharts [data-every]')?.click();
       for (let i = 0; i < 60; i++) {
         const next = doc.querySelector('#rescharts [data-help][aria-expanded="false"]');
@@ -48,8 +80,8 @@
       }
     }
     const wide = doc.documentElement.scrollWidth - doc.documentElement.clientWidth;
-    if (wide > 1) bad.push(`the page scrolls sideways by ${wide} px`);
-    for (const table of doc.querySelectorAll('table.cards')) {
+    if (!press && wide > 1) bad.push(`the page scrolls sideways by ${wide} px`);
+    for (const table of press ? [] : doc.querySelectorAll('table.cards')) {
       const over = table.parentElement.scrollWidth - table.parentElement.clientWidth;
       if (table.offsetParent && over > 1) bad.push(`a table is cut off by ${over} px`);
     }

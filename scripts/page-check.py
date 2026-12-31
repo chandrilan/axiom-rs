@@ -6,7 +6,8 @@ Usage: scripts/page-check.py DIR [CHROME]. DIR is what the test
 reports an error, or the page does not get as far as showing its data. Every
 view is opened once more in the width of a phone and in German (V-733): then
 it also fails if something lies over an explanation, one is missing, or the
-page scrolls sideways; and if a text of the charts has no translation."""
+page scrolls sideways; and if a text of the charts has no translation. And
+every button of every view is pressed once, in both widths (V-736)."""
 
 import functools
 import html
@@ -64,6 +65,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.path = "/gate.html" if self.path.split("?")[0] == "/gate/" else self.path[5:]
             super().do_GET()
 
+    def do_POST(self):
+        # What a pressed button asks for is accepted and does nothing.
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
     def log_message(self, *_):
         pass
 
@@ -73,7 +83,7 @@ def look(chrome, port, page):
     with tempfile.TemporaryDirectory() as profile:
         done = subprocess.run(
             [chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
-             "--enable-logging=stderr", "--virtual-time-budget=8000", f"--window-size={size}",
+             "--enable-logging=stderr", f"--virtual-time-budget={60000 if 'press=' in path else 8000}", f"--window-size={size}",
              f"--lang={lang}", f"--user-data-dir={profile}", "--dump-dom",
              f"http://127.0.0.1:{port}/{path}"],
             capture_output=True, text=True, timeout=60, check=False)
@@ -134,6 +144,8 @@ def main():
         (f"index.html#{view}", size, lang)
         for view in views for size, lang in [("1400,1000", "en"), ("500,900", "en")]]
     pages += [(f"probe.html?view={view}", "500,900", "de") for view in views]
+    pages += [(f"probe.html?view={view}&press={width}", f"{max(width + 40, 500)},900", "en")
+              for view in views for width in (1400, 390)]
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda page: look(chrome, server.server_port, page), pages))
     failed = 0
