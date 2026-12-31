@@ -67,50 +67,6 @@
      "255.255.255.255"
     ]
    }
-  },
-  {
-   "set": {
-    "family": "inet",
-    "name": "c_in",
-    "table": "axiom_count",
-    "type": "ipv4_addr",
-    "flags": [
-     "dynamic"
-    ],
-    "elem": [
-     {
-      "elem": {
-       "val": "172.18.0.2",
-       "counter": {
-        "packets": 2,
-        "bytes": 1104
-       }
-      }
-     }
-    ]
-   }
-  },
-  {
-   "set": {
-    "family": "inet",
-    "name": "c_out",
-    "table": "axiom_count",
-    "type": "ipv4_addr",
-    "flags": [
-     "dynamic"
-    ],
-    "elem": [
-     {
-      "elem": {
-       "val": "172.18.0.2",
-       "counter": {
-        "packets": 2,
-        "bytes": 1584
-       }
-      }
-     }
-    ]
-   }
   }
  ]
 }

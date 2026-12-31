@@ -26,7 +26,7 @@ const CHARTS = [
   ['net', 'Network to the outside', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
   // Only split by container or project: it has no line of the server.
   ['netc', 'Network of the containers', rate, []],
-  // From the counting table of AXIOM in the firewall (V-674, V-673).
+  // From the counting table of AXIOM in the firewall (V-674).
   ['netsplit', 'Internet and home network', rate, [['net.internet.in', 'Internet: received', '--line2'], ['net.internet.out', 'Internet: sent out', '--traffic'], ['net.home.in', 'Home network: received', light('--line2')], ['net.home.out', 'Home network: sent out', light('--traffic')], ['net.vpn.in', 'VPN: received', '--line1'], ['net.vpn.out', 'VPN: sent out', light('--line1')]]],
   ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--line1']]],
   ['sensors', 'All sensors', degrees, 'temp.'],
@@ -371,7 +371,7 @@ const BOTH = { disk: 'Read and written together', netc: 'Received and sent toget
 
 // V-677: the containers' network together or one way only.
 let way = 'net';
-const WAYS = [['net', 'Both'], ['rx', 'Received'], ['tx', 'Sent out'], ['x', 'Outside only']];
+const WAYS = [['net', 'Both'], ['rx', 'Received'], ['tx', 'Sent out']];
 const chart = (v, [id, title, unit, lines, top], large) => {
   if (typeof lines === 'string') {
     const all = Object.keys(v.avg).filter(k => k.startsWith(lines) && k !== 'temp.cpu' && k !== 'temp.disk').sort();
@@ -413,7 +413,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     if (server) { highs = v.max[lines[0][0]]; peak = Math.max(...known(highs)) }
     else if (v.raw) { const each = users(v.raw, k, mode); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
     shown = [];
-    note = id === 'netc' && shownWay !== 'net' ? tr(shownWay === 'rx' ? 'Received' : shownWay === 'tx' ? 'Sent out' : 'With the home network, the internet and the VPN') : BOTH[id] ? tr(BOTH[id]) : '';
+    note = id === 'netc' && shownWay !== 'net' ? tr(shownWay === 'rx' ? 'Received' : 'Sent out') : BOTH[id] ? tr(BOTH[id]) : '';
   }
   if (!shown.length && !areas.length) return null;
   // What has moved since the start of the server, where the chart is of that.

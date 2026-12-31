@@ -8,6 +8,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - Nothing to do.
 
+### Changed
+
+- **Cockpit:** an action that needs a fresh unlock leads straight to it and runs when you are back, without a second click (V-705).
+- **Cockpit:** every address CrowdSec knows stands once: the blocked ones in the list, the others in the fold below (V-703).
+- **Cockpit:** what a container exchanged with the outside is no longer counted; the counting table is made anew (V-702).
+
 ### Fixed
 
 - **Cockpit:** in the views of the last hour, "Received" or "Sent out" made the chart of the containers disappear; the live feed counts each way now, and a choice without values is not offered.

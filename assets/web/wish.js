@@ -33,13 +33,19 @@ document.addEventListener('click', e => {
 });
 // The buttons of actions, on any page. The service wants a fresh unlock.
 const SURE = { stop: 'Stop {0}? Whatever needs it stops working.', restart: 'Restart {0}? It is away for a moment.', job: 'Run {0} now?', backup: 'Back up now? The services stand still meanwhile.', reboot: 'Restart the server now?', unban: 'Unblock {0} at CrowdSec? It can try again at once.', unblock: 'Unblock {0} at the login service? It can try again at once.', ncreset: 'Forget the failed tries of {0} in Nextcloud? It can try again at once.' };
-const act = async (what, key, button) => {
+// What waits for an unlock (V-705): done once when the browser comes back.
+const WAITS = 'axiom-wish';
+const act = async (what, key, button, again) => {
   const label = button.textContent; button.disabled = true;
   let said = 'No answer. The second lock has to be open.';
   try {
     const r = await fetch('/gate/wish', { method: 'POST', body: JSON.stringify({ what, key }), redirect: 'error', cache: 'no-store' });
     if (r.status === 202) said = 'Noted. AXIOM does it within a minute.';
-    else if (r.status === 403 && (await r.json().catch(() => ({}))).fresh === false) { if (confirm(tr('Unlock again first: actions need an unlock within the last hour.'))) location.href = '/gate/?again'; said = null }
+    else if (r.status === 403 && (await r.json().catch(() => ({}))).fresh === false) {
+      // Straight to the unlock, once: a second refusal is only said.
+      if (!again) { sessionStorage.setItem(WAITS, JSON.stringify({ what, key, at: Date.now() })); location.href = '/gate/?again' + location.hash; return }
+      said = 'Refused. The second lock has to be open.';
+    }
     else said = 'Refused. The second lock has to be open.';
   } catch { /* said already */ }
   button.textContent = said ? tr(said) : label;
@@ -52,5 +58,12 @@ document.addEventListener('click', e => {
   const sure = SURE[what] && (what !== 'reboot' || !key);
   if (!sure || confirm(tr(SURE[what]).replace('{0}', b.dataset.name || key))) act(what, key, b);
 });
-AX.on('*', D => { $('acts').hidden = !D.gate });
+AX.on('*', D => {
+  $('acts').hidden = !D.gate;
+  const kept = sessionStorage.getItem(WAITS); if (!kept || !D.gate) return;
+  sessionStorage.removeItem(WAITS);
+  const { what, key, at } = JSON.parse(kept); if (Date.now() - at > 180000) return;
+  // After the views have drawn their buttons.
+  setTimeout(() => act(what, key, document.querySelector(`[data-act="${CSS.escape(what)}"][data-key="${CSS.escape(key)}"]`) || h('button', {}), true), 500);
+});
 }

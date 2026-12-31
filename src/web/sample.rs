@@ -151,7 +151,7 @@ pub(super) fn rates(
                 if percent >= UNIT_LEAST.0 {
                     found.push((key.clone(), percent));
                 }
-            } else if ["c.io:", "c.net:", "c.rx:", "c.tx:", "c.x:"]
+            } else if ["c.io:", "c.net:", "c.rx:", "c.tx:"]
                 .iter()
                 .any(|p| key.starts_with(p))
             {

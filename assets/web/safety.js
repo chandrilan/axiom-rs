@@ -54,27 +54,33 @@ const crowd = S => {
   const B = S.bans, n = sum(S.banned, x => x[2]);
   text('ch', !B ? tr('CrowdSec does not answer') : B.length === 1 ? tr('One address is blocked') : tr`${num(B.length)} addresses are blocked`);
   text('ccap', B ? tr`${num(n)} decisions of its own in 30 days. The shared list of the community is not counted.` : tr('Without the program cscli on the server there is nothing to show.'));
-  put('clist', (B || []).slice(0, 50).map(b => h('li', {}, h('span', {}, h('b', {}, raw(b[0])), h('small', {}, raw([from(b[6]), why(b[1])].filter(Boolean).join(', ')))), h('small', {}, tr`since ${stamp(b[2])}, until ${stamp(b[3])}`), lift('unban', b[0], b[0]))));
 };
 // ---- what CrowdSec noticed (V-681): [address, country, network, alerts,
 // events, first, last, blocked until, [[reason, count]], paths, programs, names]
 let by = 'reason';
 const open = new Set();
 const noticed = S => {
-  const L = S.noticed; $('csw').hidden = !L; if (!L) return;
+  const L = S.noticed || [];
+  $('csw').hidden = !S.noticed;
   text('cscap', L.length ? tr`${num(L.length)} addresses in 30 days, the latest first.` : tr('Nothing noticed in 30 days.'));
   const counts = new Map(), add = (key, n) => key && counts.set(key, (counts.get(key) || 0) + n);
   for (const a of L) { if (by === 'reason') for (const [r, n] of a[8]) add(why(r), n); else add(by === 'country' ? from(a[1]) : a[2], 1) }
   put('csby', [['reason', 'Reason'], ['country', 'Country'], ['network', 'Network']].map(([k, x]) => h('button', { 'data-csby': k, 'data-k': 'cs:' + k, 'aria-pressed': String(by === k) }, x)));
   put('cssum', [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([key, n]) => h('li', {}, h('span', {}, raw(key)), h('b', {}, num(n)))));
   const line = (name, list) => list.length > 0 && h('p', {}, h('small', {}, tr(name) + ': '), h('small', {}, raw(list.join(', '))));
-  put('cslist', L.slice(0, 100).map(([ip, c, network, alerts, events, first, last, until, reasons, paths, programs, hosts]) => {
-    const blocked = until > AX.ui.data().at, fold = h('details', { 'data-cs': ip }, h('summary', {}, h('b', {}, raw(ip)), raw(' ' + [from(c), reasons.map(r => why(r[0])).join(', ')].filter(Boolean).join(', ')), blocked && h('span', { class: 'new' }, ' ' + tr`until ${stamp(until)}`)),
-      h('p', {}, h('small', {}, (first < last ? tr`first ${stamp(first)}, last ${stamp(last)}` : stamp(last)) + '. ' + tr`${num(events)} requests, reported ${num(alerts)} times.`)),
-      line('Network', network ? [network] : []), line('Asked for', paths), line('Names', hosts), line('Program', programs), blocked && lift('unban', ip, ip));
+  // Every address once (V-703): the blocked ones in the open list, the rest
+  // in the fold below.
+  const bans = new Map((S.bans || []).map(b => [b[0], b])), known = new Map(L.map(a => [a[0], a]));
+  const row = (ip, a, ban) => {
+    const c = a ? a[1] : ban[6], reasons = a ? a[8].map(r => why(r[0])).join(', ') : why(ban[1]), until = ban ? ban[3] : 0;
+    const fold = h('details', { 'data-cs': ip }, h('summary', {}, h('b', {}, raw(ip)), raw(' ' + [from(c), reasons].filter(Boolean).join(', ')), ban && h('span', { class: 'new' }, ' ' + tr`until ${stamp(until)}`)),
+      a ? [h('p', {}, h('small', {}, (a[5] < a[6] ? tr`first ${stamp(a[5])}, last ${stamp(a[6])}` : stamp(a[6])) + '. ' + tr`${num(a[4])} requests, reported ${num(a[3])} times.`)), line('Network', a[2] ? [a[2]] : []), line('Asked for', a[9]), line('Names', a[11]), line('Program', a[10])] : h('p', {}, h('small', {}, tr`since ${stamp(ban[2])}, until ${stamp(until)}`)),
+      ban && lift('unban', ip, ip));
     fold.open = open.has(ip);
     return h('li', {}, fold);
-  }));
+  };
+  put('clist', [...bans.values()].slice(0, 50).map(b => row(b[0], known.get(b[0]), b)));
+  put('cslist', L.filter(a => !bans.has(a[0])).slice(0, 100).map(a => row(a[0], a)));
 };
 document.addEventListener('toggle', e => { const ip = e.target.dataset?.cs; if (ip) e.target.open ? open.add(ip) : open.delete(ip) }, true);
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-csby]'); if (b) { by = b.dataset.csby; noticed(AX.ui.data().safety) } });
