@@ -863,6 +863,10 @@ pub fn long(env: &Env<'_>, store: &Store) -> Result<Value> {
         "temp.disk",
         "net.in",
         "net.out",
+        "net.internet.in",
+        "net.internet.out",
+        "net.home.in",
+        "net.home.out",
         "power.cpu",
     ] {
         lines.insert(

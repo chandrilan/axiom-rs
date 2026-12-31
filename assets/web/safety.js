@@ -87,7 +87,7 @@ const open = new Set();
 const HEAD = ['Address or user', 'From', 'Blocked by', 'Why', 'Requests', 'Last seen', 'Until', ''];
 const locks = S => {
   const L = entries(S), blocked = L.filter(e => e.by.length);
-  text('ch', blocked.length === 1 ? tr('One is blocked') : blocked.length ? tr`${num(blocked.length)} are blocked` : tr('Nobody is blocked'));
+  text('ch', blocked.length === 1 ? tr('One is blocked') : blocked.length ? tr`${num(blocked.length)} are blocked` : tr(S.bans ? 'Nobody is blocked' : 'Who is blocked is not known'));
   text('ccap', (S.bans ? '' : tr('CrowdSec does not answer') + '. ') + tr`${num(L.length)} noticed in 30 days. Tap an address for what it asked. The shared list of the community is not counted.`);
   put('csfilter', [['all', 'All'], ['blocked', 'Blocked']].map(([k, x]) => h('button', { 'data-only': k, 'data-k': 'on:' + k, 'aria-pressed': String(only === k) }, x)));
   const shown = only === 'blocked' ? blocked : L;

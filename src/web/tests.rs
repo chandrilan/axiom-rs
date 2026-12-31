@@ -921,6 +921,11 @@ fn the_page_for_the_browser() {
     let idle = json!({"at": now, "volumes": [["blog_data", "blog", 3_000_000_000_u64]],
         "images": [[["x/old:1"], "sha256:0123456789abcdef", 900_000_000], [[], "sha256:fedcba9876543210", 5_000_000]]});
     store.put("unused", &idle.to_string()).unwrap();
+    // V-733: for the browser an hour of every curve, so that each card is
+    // drawn and looked at.
+    if target.is_some() {
+        curves_of_an_hour(&store, now);
+    }
     for ago in [3, 2, 1, 0] {
         databases::pretend(&b, "postgres", 1_000_000 - ago * 2400);
         // The clock of the page is the real one: without this the value kept
@@ -972,6 +977,49 @@ fn the_page_for_the_browser() {
             let entry = entry.unwrap();
             fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
         }
+    }
+}
+
+/// Invented values for every curve of the resources.
+fn curves_of_an_hour(store: &Store, now: i64) {
+    let mut keys: Vec<String> = [
+        "cpu",
+        "iowait",
+        "mem.used",
+        "mem.cache",
+        "mem.all",
+        "swap.used",
+        "load",
+        "psi.cpu",
+        "psi.mem",
+        "psi.io",
+        "disk.read",
+        "disk.write",
+        "net.in",
+        "net.out",
+        "temp.cpu",
+        "temp.disk",
+        "temp.board",
+        "fan.case",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for place in ["internet", "home", "vpn"] {
+        keys.extend(["in", "out"].map(|way| format!("net.{place}.{way}")));
+    }
+    for volume in ["system", "data", "backup"] {
+        keys.extend(
+            ["read", "write", "busy", "time", "queue", "await"]
+                .map(|what| format!("vol.{what}.{volume}")),
+        );
+        keys.push(format!("use.{volume}"));
+    }
+    keys.extend(
+        ["cpu", "mem", "swap", "io", "net", "rx", "tx", "psi"].map(|k| format!("c.{k}:app")),
+    );
+    let values: Vec<(String, f64)> = keys.into_iter().map(|k| (k, 12.0)).collect();
+    for minute in 4..60 {
+        store.measure(now - minute * 60, &values).unwrap();
     }
 }
 

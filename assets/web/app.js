@@ -539,6 +539,7 @@ const traffic = () => {
   put('slowest', slows.length ? slows.slice(0, 12).map(e => h('li', {}, h('span', {}, h('b', {}, `${nice(e[0])}: ${e[1]}`), h('small', {}, tr`${num(e[3])} requests, slowest ${num(e[5])} ms`)), h('b', {}, num(e[4]) + ' ms'))) : h('li', {}, 'Nothing was asked for three times.'));
   const ids = [...new Set(seenBy.map(f => f[2]))].map(id => [id, sum(seenBy.filter(f => f[2] === id), f => f[3])]).sort((x, y) => y[1] - x[1]);
   put('svcs', ids.map(([id, n]) => { const f = seenBy.filter(x => x[2] === id), bad = sum(f.filter(x => x[1] === 'failed'), x => x[3]), v = Array(48).fill(0), q = T.times[id]; for (const x of T.halves) if (x[0] === id && x[1] < 48) v[x[1]] = x[2]; return h('tr', {}, h('td', {}, N.some(m => m.id === id) ? h('button', { 'data-go': id, 'data-k': 'g:' + id }, nice(id)) : id), h('td', {}, spark(v.slice(0, 47), 120, 30)), h('td', {}, num(n)), h('td', {}, q ? q[0] + ' ms' : ''), h('td', {}, q ? q[1] + ' ms' : ''), h('td', {}, `${num(bad)} (${fix(bad / n * 100, 1)} %)`), h('td', {}, size(sum(f, x => x[4])))) }));
+  labelled('svcs');
   volumes();
   lineUse();
   amounts();
@@ -807,14 +808,20 @@ const area = (id, p, col, show, bar) => {
 // V-675: a day's average rate times its seconds; today only as far as it is.
 let movedMonths = false;
 const moved = () => {
-  const by = new Map();
-  for (const [at, key] of ['net.in', 'net.out'].entries()) for (const [t, avg] of long_.lines[key]) {
-    const day = new Date(t * 1000), when = movedMonths ? Date.UTC(day.getUTCFullYear(), day.getUTCMonth()) / 1000 : t;
-    const sums = by.get(when) || [0, 0]; sums[at] += avg * Math.min(86400, Math.max(0, long_.at - t)); by.set(when, sums);
+  const SPLIT = ['net.internet.in', 'net.internet.out', 'net.home.in', 'net.home.out'];
+  const line = key => long_.lines[key] || [], when = t => { const day = new Date(t * 1000); return movedMonths ? Date.UTC(day.getUTCFullYear(), day.getUTCMonth()) / 1000 : t };
+  // V-729: the day the counting began is a part of a day only: it has the sum.
+  const first = line('net.internet.in')[0]?.[0] ?? Infinity, by = new Map(), split = new Set(line('net.internet.in').map(x => x[0]).filter(t => t > first));
+  for (const [at, key] of ['net.in', 'net.out', ...SPLIT].entries()) for (const [t, avg] of line(key)) {
+    if (at > 1 && !split.has(t)) continue;
+    const row = by.get(when(t)) || { sums: [0, 0, 0, 0, 0, 0], whole: true }; row.sums[at] += avg * Math.min(86400, Math.max(0, long_.at - t)); by.set(when(t), row);
+    if (!at && !split.has(t)) row.whole = false;
   }
   const name = t => new Date(t * 1000).toLocaleDateString(loc === 'de-DE' ? loc : 'en-GB', movedMonths ? { month: 'long', year: 'numeric', timeZone: 'UTC' } : { day: 'numeric', month: 'short', timeZone: 'UTC' });
   put('movedby', [['Days', false], ['Months', true]].map(([x, m]) => h('button', { 'data-months': String(m), 'data-k': 'mv:' + x, 'aria-pressed': String(movedMonths === m) }, x)));
-  put('moved', [...by].sort((a, b) => b[0] - a[0]).slice(0, movedMonths ? 120 : 31).map(([t, [got, sent]]) => h('tr', {}, h('td', {}, name(t)), h('td', {}, size(got)), h('td', {}, size(sent)))));
+  const cell = x => h('td', {}, size(x));
+  put('moved', [...by].sort((a, b) => b[0] - a[0]).slice(0, movedMonths ? 120 : 31).map(([t, r]) => h('tr', {}, h('td', {}, name(t)),
+    r.whole ? r.sums.slice(2).map(cell) : h('td', { colspan: '4', class: 'dim' }, tr`Not counted apart: received ${size(r.sums[0])} · sent out ${size(r.sums[1])}`))));
 };
 document.getElementById('movedwrap').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !long_) return;
@@ -835,6 +842,8 @@ const system = () => {
   // AXIOM itself first.
   put('versions', h('li', {}, h('span', {}, h('b', {}, 'AXIOM')), h('span', { class: 'dim' }, D.axiom)), D.versions.length ? [...D.versions].sort((a, b) => b.new - a.new).map(v => h('li', {}, h('span', {}, h('b', {}, v.name)), h('span', { class: v.new ? 'new' : 'dim' }, v.running || 'unknown', v.new && ' → ' + v.latest, v.new && v.notes && [' ', h('a', { href: v.notes, rel: 'noopener noreferrer', target: '_blank' }, 'notes')]))) : h('li', {}, 'No software is watched.'));
 };
+// On a phone a row of these tables is a card: every value says what it is (V-732).
+const labelled = id => { const names = [...$(id).parentNode.tHead.rows[0].cells].map(c => c.textContent); for (const row of $(id).rows) [...row.cells].forEach((c, i) => { c.dataset.l = names[i] }) };
 // ---- the services
 const services = () => {
   const now = Object.fromEntries(D.measured.now), falls = (id, kind) => sum(D.server.falls.filter(f => f[1] === id && f[2] === kind), f => f[4]);
@@ -846,6 +855,7 @@ const services = () => {
       h('td', {}, now['cpu:' + n.id] === undefined ? '–' : ofAll(now['cpu:' + n.id])), h('td', {}, now['mem:' + n.id] === undefined ? '–' : ram(now['mem:' + n.id])),
       h('td', { class: restarts ? 'new' : 'dim' }, num(restarts)), h('td', { class: memory ? 'new' : 'dim' }, num(memory)), h('td', {}, update.length ? document.createTextNode(update.map(v => `${v.name} → ${v.latest}`).join(', ')) : '–'));
   }));
+  labelled('selist');
 };
 
 // ---- together

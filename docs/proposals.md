@@ -10,7 +10,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 What no row below says. Delete an entry when it is done or decided.
 
-- **Goal:** what goes out of the server and what comes in is readable at a glance, with values, apart from each other; traffic between containers never in the same picture. Container and project views are as clear as the others, and every explanation fits the view shown, in all of the monitoring. Open: the operator's judgement after the release; V-728, V-729.
+- **Goal:** what goes out of the server and what comes in is readable at a glance, with values, apart from each other; traffic between containers never in the same picture. Container and project views are as clear as the others, and every explanation fits the view shown, in all of the monitoring. Open: the operator's judgement after the release; V-728.
 - **Not yet looked at:** the new views with real data on a phone; explanations outside the view "Resources".
 - **Release:** only after a batch of changes, not after each one. The operator starts the release workflow.
 - **Line speed:** a detail of the installation, see `docker-stacks`.
@@ -19,11 +19,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-733 | New | CI / Web | `scripts/page-check.py` also opens every view at phone size and fails when something lies over an explanation, a text shows untranslated in German, or the page scrolls sideways. | 2026-12-31: the overlap of "?" and "⛶" and five explanations lost in a change were only found by a script written for the occasion. | open |
-| V-732 | Change | Web / Phone | On a phone the tables of "Services" and "Traffic" drop or stack columns instead of cutting a number off at the edge. | Seen 2026-12-31 in a phone-sized browser with invented data: "How the services answered" ends inside "35 m". | open |
-| V-731 | Fix | Web | Headlines with one item use the singular ("1 Datenbanken", "1 Systemdienste sind fehlgeschlagen"). | Seen 2026-12-31. | open |
-| V-730 | Fix | Web / Security | While CrowdSec does not answer, the headline does not say "Nobody is blocked" but that it is not known. | Seen 2026-12-31: the headline says nobody, the line below that CrowdSec does not answer. | open |
-| V-729 | Change | Web / Traffic | The table "By day and month" of the network has columns for internet and home network apart; days before the counting show only the sum. | Seen 2026-12-31 while building V-722: the table still adds both. | open |
 | V-728 | Change | Web / Network | Internet and home network also every few seconds, as the network cards were live before: a small service of its own with `CAP_NET_ADMIN` and no input reads the counting table and writes the numbers for the live feed. | V-722 puts the counted values on the main cards, and they exist once a minute; the feed has no access to the table. It is a new service with a right over the network, so the operator decides. | open |
 
 ## Rejected
